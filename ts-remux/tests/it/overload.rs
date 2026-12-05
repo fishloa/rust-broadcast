@@ -22,7 +22,7 @@ fn feed_all_without_polling(r: &mut Remux, bytes: &[u8]) -> Vec<Error> {
     for chunk in bytes.chunks(188 * 16) {
         if let Err(e) = r.feed(
             Fed {
-                input: InputId(0),
+                input: InputId::new(0),
                 bytes: chunk,
             },
             Instant::ZERO,
@@ -38,7 +38,7 @@ fn backpressure_refuses_the_batch_and_loses_nothing() {
     let bytes = fx::read("ts/france2.ts");
     let mut r = Remux::new(small_queue_config()).expect("remux");
     r.add_input(
-        InputId(0),
+        InputId::new(0),
         InputConfig::new(Selection::All, Overflow::Backpressure),
     )
     .expect("input");
@@ -53,7 +53,7 @@ fn backpressure_refuses_the_batch_and_loses_nothing() {
         let end = (pos + 188 * 16).min(bytes.len());
         match r.feed(
             Fed {
-                input: InputId(0),
+                input: InputId::new(0),
                 bytes: &bytes[pos..end],
             },
             Instant::ZERO,
@@ -66,12 +66,12 @@ fn backpressure_refuses_the_batch_and_loses_nothing() {
             }
             Err(e) => panic!("{e}"),
         }
-        assert!(r.queued(InputId(0)).expect("input") <= QUEUE);
+        assert!(r.queued(InputId::new(0)).expect("input") <= QUEUE);
         if refused > 100_000 {
             panic!("the stage never drained");
         }
     }
-    r.finish_input(InputId(0));
+    r.finish_input(InputId::new(0));
     r.finish().expect("finish");
     drain(&mut r, &mut run);
     assert!(refused > 0, "the queue bound was reached");
@@ -80,7 +80,7 @@ fn backpressure_refuses_the_batch_and_loses_nothing() {
             .iter()
             .all(|d| d.kind() != DamageKind::MediaUnitDropped)
     );
-    assert_es_identity(&bytes, &run, InputId(0));
+    assert_es_identity(&bytes, &run, InputId::new(0));
 }
 
 #[test]
@@ -88,18 +88,18 @@ fn a_batch_larger_than_the_whole_queue_can_never_be_accepted() {
     let bytes = fx::read("ts/france2.ts");
     let mut r = Remux::new(small_queue_config()).expect("remux");
     r.add_input(
-        InputId(0),
+        InputId::new(0),
         InputConfig::new(Selection::All, Overflow::Backpressure),
     )
     .expect("input");
     let err = r.feed(
         Fed {
-            input: InputId(0),
+            input: InputId::new(0),
             bytes: &bytes[..188 * (QUEUE + 1)],
         },
         Instant::ZERO,
     );
-    assert_eq!(err, Err(Error::BatchExceedsQueue(InputId(0), QUEUE + 1)));
+    assert_eq!(err, Err(Error::BatchExceedsQueue(InputId::new(0), QUEUE + 1)));
 }
 
 #[test]
@@ -107,14 +107,14 @@ fn drop_newest_reports_every_drop_and_keeps_every_pcr_packet() {
     let bytes = fx::read("ts/france2.ts");
     let mut r = Remux::new(small_queue_config()).expect("remux");
     r.add_input(
-        InputId(0),
+        InputId::new(0),
         InputConfig::new(Selection::All, Overflow::DropNewest),
     )
     .expect("input");
     let errors = feed_all_without_polling(&mut r, &bytes);
     assert!(errors.is_empty(), "{errors:?}");
-    assert!(r.queued(InputId(0)).expect("input") <= QUEUE);
-    r.finish_input(InputId(0));
+    assert!(r.queued(InputId::new(0)).expect("input") <= QUEUE);
+    r.finish_input(InputId::new(0));
     r.finish().expect("finish");
     let mut run = Run {
         bytes: Vec::new(),
@@ -158,7 +158,7 @@ fn disconnect_removes_the_input_and_its_programmes_leave() {
     let bytes = fx::read("ts/france2.ts");
     let mut r = Remux::new(small_queue_config()).expect("remux");
     r.add_input(
-        InputId(0),
+        InputId::new(0),
         InputConfig::new(Selection::All, Overflow::DisconnectInput),
     )
     .expect("input");
@@ -177,7 +177,7 @@ fn disconnect_removes_the_input_and_its_programmes_leave() {
     }
     assert!(
         run.events
-            .contains(&Event::InputDisconnected { input: InputId(0) }),
+            .contains(&Event::InputDisconnected { input: InputId::new(0) }),
         "{:?}",
         run.events
     );
@@ -194,11 +194,11 @@ fn disconnect_removes_the_input_and_its_programmes_leave() {
     assert_eq!(
         r.feed(
             Fed {
-                input: InputId(0),
+                input: InputId::new(0),
                 bytes: &bytes[..188]
             },
             Instant::ZERO
         ),
-        Err(Error::UnknownInput(InputId(0)))
+        Err(Error::UnknownInput(InputId::new(0)))
     );
 }

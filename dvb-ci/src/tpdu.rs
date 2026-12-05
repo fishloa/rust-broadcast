@@ -44,9 +44,21 @@ pub mod tags {
 /// (shall be zero) and preserved here for fidelity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct SbValue(pub u8);
+pub struct SbValue(u8);
 
 impl SbValue {
+    /// Build an `SB_value` from its raw octet.
+    #[must_use]
+    pub const fn from_byte(value: u8) -> Self {
+        Self(value)
+    }
+
+    /// The raw octet.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+
     /// DA (Data Available): true when the module has a message for the host.
     #[must_use]
     pub const fn data_available(self) -> bool {
@@ -420,7 +432,7 @@ impl<'a> Parse<'a> for ResponseTpdu<'a> {
             tag,
             t_c_id: bytes[start],
             data: &bytes[start + 1..data_end],
-            sb_value: SbValue(bytes[sb_body + 1]),
+            sb_value: SbValue::from_byte(bytes[sb_body + 1]),
             block: DataBlock::from_tag(tag),
             length_form,
             status_length_form,
@@ -524,6 +536,13 @@ pub fn tc_object_bytes(o: &TcObject) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sb_value_accessor_round_trip() {
+        assert_eq!(SbValue::from_byte(0x81).get(), 0x81);
+        assert!(SbValue::from_byte(0x81).data_available());
+        assert!(!SbValue::from_byte(0x01).data_available());
+    }
 
     #[test]
     fn tc_object_rejects_foreign_tags_both_ways() {

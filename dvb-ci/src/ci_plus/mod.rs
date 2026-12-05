@@ -73,27 +73,27 @@ pub mod uri;
 
 /// Multi-stream resource — Class 144, Type 1, Version 1 (`0x00900041`).
 /// §6.4.2.1 Table 2.
-pub const MULTISTREAM: ResourceId = ResourceId(0x0090_0041);
+pub const MULTISTREAM: ResourceId = ResourceId::new(0x0090_0041);
 /// Content Control multi-stream resource — Class 140, Type 65, Version 1
 /// (`0x008C1041`). §6.4.3.1 Table 6.
-pub const CONTENT_CONTROL: ResourceId = ResourceId(0x008C_1041);
+pub const CONTENT_CONTROL: ResourceId = ResourceId::new(0x008C_1041);
 /// Multi-stream Host Control resource — Class 32, Type 2, Version 1
 /// (`0x00200081`). §6.4.5, Table 17. Based on DVB Host Control v3.
-pub const MULTISTREAM_HOST_CONTROL: ResourceId = ResourceId(0x0020_0081);
+pub const MULTISTREAM_HOST_CONTROL: ResourceId = ResourceId::new(0x0020_0081);
 /// Base DVB Host Control v3 resource — Class 32, Type 1, Version 3
 /// (`0x00200043`). §13. The multi-stream tune APDUs derive from this; both ids
 /// route to [`CiPlusResource::MultistreamHostControl`], distinguished only by the
 /// `tune_ip_req` reserved-bit budget ([`multistream_host_control::HostControlMode`]).
-pub const HOST_CONTROL_V3: ResourceId = ResourceId(0x0020_0043);
+pub const HOST_CONTROL_V3: ResourceId = ResourceId::new(0x0020_0043);
 /// Sample decryption resource — Class 146, Type 1, Version 1 (`0x00920041`).
 /// §7.4, Table 30.
-pub const SAMPLE_DECRYPTION: ResourceId = ResourceId(0x0092_0041);
+pub const SAMPLE_DECRYPTION: ResourceId = ResourceId::new(0x0092_0041);
 /// CICAM Player resource — Class 147, Type 1, Version 1 (`0x00930041`).
 /// §8.8, Table 71.
-pub const CICAM_PLAYER: ResourceId = ResourceId(0x0093_0041);
+pub const CICAM_PLAYER: ResourceId = ResourceId::new(0x0093_0041);
 /// Auxiliary File System resource (CICAM file retrieval) — Class 145, Type 1,
 /// Version 1 (`0x00910041`). §9, Table 75.
-pub const FILE_RETRIEVAL: ResourceId = ResourceId(0x0091_0041);
+pub const FILE_RETRIEVAL: ResourceId = ResourceId::new(0x0091_0041);
 
 /// The CI Plus resource a [`ResourceId`] denotes, for the resources dispatched by
 /// [`CiPlusApdu`]. Returns `None` for any other resource (including the
@@ -214,7 +214,7 @@ impl<'a> CiPlusApdu<'a> {
                 file_retrieval::FileRetrievalApdu::parse(body)?,
             )),
             None => Err(Error::UnknownResource {
-                resource_id: resource_id.0,
+                resource_id: resource_id.get(),
             }),
         }
     }
@@ -280,9 +280,9 @@ mod tests {
             classify(FILE_RETRIEVAL),
             Some(CiPlusResource::FileRetrieval)
         );
-        assert_eq!(classify(ResourceId(0xDEAD_BEEF)), None);
+        assert_eq!(classify(ResourceId::new(0xDEAD_BEEF)), None);
         // The deferred CA Support multi-stream type is intentionally not classified.
-        assert_eq!(classify(ResourceId(0x000C_0041)), None);
+        assert_eq!(classify(ResourceId::new(0x000C_0041)), None);
     }
 
     #[test]
@@ -407,7 +407,7 @@ mod tests {
     fn unknown_resource_errors() {
         let body = [0x9F, 0x92, 0x00, 0x00];
         assert!(matches!(
-            CiPlusApdu::parse(ResourceId(0x1234_5678), &body),
+            CiPlusApdu::parse(ResourceId::new(0x1234_5678), &body),
             Err(Error::UnknownResource { .. })
         ));
     }

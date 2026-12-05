@@ -141,11 +141,25 @@ impl ExtensionStatus {
 
 /// A number that is not a three-digit RFC 2326 status code (`100..=999`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InvalidStatusCode(pub u16);
+pub struct InvalidStatusCode(u16);
+
+impl InvalidStatusCode {
+    /// Build the rejection for a number outside `100..=999`.
+    #[must_use]
+    pub const fn new(code: u16) -> Self {
+        Self(code)
+    }
+
+    /// The rejected number.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
 
 impl fmt::Display for InvalidStatusCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} is not a three-digit status code", self.0)
+        write!(f, "{} is not a three-digit status code", self.get())
     }
 }
 
@@ -267,7 +281,7 @@ impl StatusCode {
             551 => Self::OptionNotSupported,
             553 => Self::ProxyUnavailable,
             _ if (FIRST_CODE..=LAST_CODE).contains(&code) => Self::Extension(ExtensionStatus(code)),
-            _ => return Err(InvalidStatusCode(code)),
+            _ => return Err(InvalidStatusCode::new(code)),
         })
     }
 
@@ -404,8 +418,9 @@ mod tests {
     #[test]
     fn a_code_that_is_not_three_digits_is_refused() {
         for bad in [0, 5, 99, 1000, u16::MAX] {
-            assert_eq!(StatusCode::from_code(bad), Err(InvalidStatusCode(bad)));
+            assert_eq!(StatusCode::from_code(bad), Err(InvalidStatusCode::new(bad)));
         }
+        assert_eq!(InvalidStatusCode::new(99).get(), 99);
     }
 
     #[test]
@@ -417,7 +432,7 @@ mod tests {
             );
         }
         for code in [99, 1000] {
-            assert_eq!(StatusCode::from_code(code), Err(InvalidStatusCode(code)));
+            assert_eq!(StatusCode::from_code(code), Err(InvalidStatusCode::new(code)));
             assert_eq!(
                 StatusCode::from_wire(rtsp_types::StatusCode::from(code)),
                 None

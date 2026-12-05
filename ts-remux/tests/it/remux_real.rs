@@ -11,9 +11,9 @@ fn one_spts_becomes_a_cbr_stream_with_exact_pcr() {
     let bytes = fx::read("ts/gulli-opengop.ts");
     let run = run_free(
         config(CBR),
-        vec![(InputId(0), input(Selection::All), bytes.clone())],
+        vec![(InputId::new(0), input(Selection::All), bytes.clone())],
     );
-    assert_es_identity(&bytes, &run, InputId(0));
+    assert_es_identity(&bytes, &run, InputId::new(0));
     assert_clean(&run.bytes, CBR);
     let pcr = check_pcr(&run.bytes, CBR);
     assert_eq!(pcr.per_pid.keys().copied().collect::<Vec<_>>(), vec![0x100]);
@@ -31,16 +31,16 @@ fn two_spts_with_every_id_in_common_become_one_mpts() {
     let run = run_free(
         config(CBR),
         vec![
-            (InputId(0), input(Selection::All), a.clone()),
-            (InputId(1), input(Selection::All), b.clone()),
+            (InputId::new(0), input(Selection::All), a.clone()),
+            (InputId::new(1), input(Selection::All), b.clone()),
         ],
     );
     assert_clean(&run.bytes, CBR);
     check_pcr(&run.bytes, CBR);
-    assert_es_identity(&a, &run, InputId(0));
-    assert_es_identity(&b, &run, InputId(1));
-    let m0 = mapped(&run, InputId(0));
-    let m1 = mapped(&run, InputId(1));
+    assert_es_identity(&a, &run, InputId::new(0));
+    assert_es_identity(&b, &run, InputId::new(1));
+    let m0 = mapped(&run, InputId::new(0));
+    let m1 = mapped(&run, InputId::new(1));
     assert_eq!(m0.get(&0x100), Some(&0x100));
     assert_ne!(
         m1.get(&0x100),
@@ -76,9 +76,9 @@ fn an_mpts_is_cut_to_a_subset_with_five_pcr_pids_restamped() {
     let bytes = fx::read("ts/france-tnt-pcr.ts");
     let all = run_free(
         config(CBR),
-        vec![(InputId(0), input(Selection::All), bytes.clone())],
+        vec![(InputId::new(0), input(Selection::All), bytes.clone())],
     );
-    assert_es_identity(&bytes, &all, InputId(0));
+    assert_es_identity(&bytes, &all, InputId::new(0));
     assert_clean(&all.bytes, CBR);
     let pcr = check_pcr(&all.bytes, CBR);
     assert_eq!(pcr.per_pid.len(), 5);
@@ -86,12 +86,12 @@ fn an_mpts_is_cut_to_a_subset_with_five_pcr_pids_restamped() {
     let subset = run_free(
         config(CBR),
         vec![(
-            InputId(0),
+            InputId::new(0),
             input(Selection::Programmes(vec![1537, 1545])),
             bytes.clone(),
         )],
     );
-    assert_es_identity(&bytes, &subset, InputId(0));
+    assert_es_identity(&bytes, &subset, InputId::new(0));
     assert_clean(&subset.bytes, CBR);
     let si = read_si(&subset.bytes);
     let mut services = si.pat.iter().map(|(n, _)| *n).collect::<Vec<_>>();

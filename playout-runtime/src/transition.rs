@@ -151,7 +151,7 @@ mod tests {
             kind,
             planned_start,
             source_start_pts,
-            codec_config: CodecConfigId(codec_config),
+            codec_config: CodecConfigId::new(codec_config),
         }
     }
 

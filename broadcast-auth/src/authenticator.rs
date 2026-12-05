@@ -138,7 +138,7 @@ impl Authenticator {
                         method: ctx.method,
                         body: ctx.body,
                     })
-                    .map_err(|e| Error::ResponseCompute(HttpAuthError(e)))
+                    .map_err(|e| Error::ResponseCompute(HttpAuthError::new(e)))
             }
         }
     }
@@ -199,7 +199,7 @@ fn choose_client(
         return Ok(client);
     }
     match parse_error {
-        Some(message) => Err(Error::ChallengeParse(HttpAuthError(message))),
+        Some(message) => Err(Error::ChallengeParse(HttpAuthError::new(message))),
         None => Err(Error::SchemeNotOffered),
     }
 }

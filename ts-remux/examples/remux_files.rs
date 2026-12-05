@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut remux = Remux::new(config)?;
     let mut files = Vec::new();
     for (index, path) in INPUTS.iter().enumerate() {
-        let id = InputId(u16::try_from(index)?);
+        let id = InputId::new(u16::try_from(index)?);
         remux.add_input(id, InputConfig::new(Selection::All, Overflow::Backpressure))?;
         files.push((id, File::open(test_fixtures::path(path))?, false));
     }
@@ -91,7 +91,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         for id in want {
-            let (_, file, done) = &mut files[usize::from(id.0)];
+            let (_, file, done) = &mut files[usize::from(id.get())];
             let n = if *done { 0 } else { file.read(&mut buf)? };
             let whole = n - n % PACKET;
             if whole == 0 {
@@ -121,7 +121,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("  PID {pid:#06x}: {count}");
     }
     for (input, from, to) in &moved {
-        println!("input {} PID {from} moved to {to}", input.0);
+        println!("input {} PID {from} moved to {to}", input.get());
     }
     assert!(!moved.is_empty(), "the colliding PIDs were remapped");
     Ok(())

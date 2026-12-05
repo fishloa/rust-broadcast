@@ -1031,7 +1031,7 @@ pub(crate) mod tests {
         use dvb_ci::tpdu::{SbValue, tags as tpdu_tags};
         let mut v = vec![tpdu_tags::DATA_LAST, (1 + spdu.len()) as u8, tcid];
         v.extend_from_slice(spdu);
-        v.extend_from_slice(&[tpdu_tags::SB, 0x02, tcid, SbValue::new(false).0]);
+        v.extend_from_slice(&[tpdu_tags::SB, 0x02, tcid, SbValue::new(false).get()]);
         v
     }
 
@@ -1051,7 +1051,7 @@ pub(crate) mod tests {
     /// queued host write per turn (#337).
     pub(crate) fn sb() -> Vec<u8> {
         use dvb_ci::tpdu::{SbValue, tags as tpdu_tags};
-        vec![tpdu_tags::SB, 0x02, 0x01, SbValue::new(false).0]
+        vec![tpdu_tags::SB, 0x02, 0x01, SbValue::new(false).get()]
     }
 
     /// Feed one scripted module frame into the mock and pump it, then pump a

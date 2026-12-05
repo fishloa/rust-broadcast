@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `HttpAuthError` keeps its diagnostic string private: build it with `HttpAuthError::new` and read it with `get` (#4800).
+
 ### Added
 
 - `AuthLimits::for_profile` and `DigestLimits::for_profile` size the cookie jar and Digest replay table for the four deployment profiles (#4766).

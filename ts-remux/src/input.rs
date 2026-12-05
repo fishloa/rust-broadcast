@@ -189,7 +189,7 @@ mod tests {
     fn report_once_stops_at_the_callers_key_bound() {
         let gate = NonZeroUsize::new(16).expect("non-zero");
         let mut input = Input::new(
-            InputId(0),
+            InputId::new(0),
             InputConfig::new(Selection::All, Overflow::Backpressure),
             gate,
             core::time::Duration::from_secs(1),

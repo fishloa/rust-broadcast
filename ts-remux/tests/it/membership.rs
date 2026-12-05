@@ -51,7 +51,7 @@ fn a_supplied_nit_is_repeated_and_the_pat_names_its_pid() {
     let run = run_free(
         cfg,
         vec![(
-            InputId(0),
+            InputId::new(0),
             input(Selection::All),
             fx::read("ts/gulli-opengop.ts"),
         )],
@@ -73,9 +73,9 @@ fn an_input_removed_mid_stream_takes_its_programme_and_a_new_pat_version_with_it
     let a = fx::read("ts/gulli-opengop.ts");
     let b = fx::read("ts/h264-aac-40s.ts");
     let mut r = Remux::new(config(CBR)).expect("remux");
-    r.add_input(InputId(0), input(Selection::All))
+    r.add_input(InputId::new(0), input(Selection::All))
         .expect("input");
-    r.add_input(InputId(1), input(Selection::All))
+    r.add_input(InputId::new(1), input(Selection::All))
         .expect("input");
     let mut run = Run {
         bytes: Vec::new(),
@@ -95,7 +95,7 @@ fn an_input_removed_mid_stream_takes_its_programme_and_a_new_pat_version_with_it
             continue;
         }
         for id in want {
-            let i = usize::from(id.0);
+            let i = usize::from(id.get());
             if removed && i == 1 {
                 continue;
             }
@@ -116,20 +116,17 @@ fn an_input_removed_mid_stream_takes_its_programme_and_a_new_pat_version_with_it
         }
         drain(&mut r, &mut run);
         if !removed && pos[1] > 188 * 2000 {
-            r.remove_input(InputId(1));
+            r.remove_input(InputId::new(1));
             removed = true;
         }
     }
     r.finish().expect("finish");
     drain(&mut r, &mut run);
     assert!(removed);
-    assert!(run.events.iter().any(|e| matches!(
-        e,
-        Event::ProgrammeRemoved {
-            input: InputId(1),
-            ..
-        }
-    )));
+    assert!(run.events.iter().any(|e| match e {
+        Event::ProgrammeRemoved { input, .. } => *input == InputId::new(1),
+        _ => false,
+    }));
     let pat_versions: Vec<u8> = run
         .events
         .iter()
@@ -153,7 +150,7 @@ fn an_input_removed_mid_stream_takes_its_programme_and_a_new_pat_version_with_it
 fn a_restarted_input_keeps_its_continuity_counters_contiguous_across_the_seam() {
     let bytes = fx::read("ts/gulli-opengop.ts");
     let mut r = Remux::new(config(CBR)).expect("remux");
-    r.add_input(InputId(0), input(Selection::All))
+    r.add_input(InputId::new(0), input(Selection::All))
         .expect("input");
     let mut run = Run {
         bytes: Vec::new(),
@@ -168,7 +165,7 @@ fn a_restarted_input_keeps_its_continuity_counters_contiguous_across_the_seam() 
                 let end = (pos + 188 * 16).min(bytes.len());
                 r.feed(
                     Fed {
-                        input: InputId(0),
+                        input: InputId::new(0),
                         bytes: &bytes[pos..end],
                     },
                     Instant::ZERO,
@@ -179,10 +176,10 @@ fn a_restarted_input_keeps_its_continuity_counters_contiguous_across_the_seam() 
             drain(&mut r, &mut run);
         }
         if pass == 0 {
-            r.restart_input(InputId(0));
+            r.restart_input(InputId::new(0));
         }
     }
-    r.finish_input(InputId(0));
+    r.finish_input(InputId::new(0));
     r.finish().expect("finish");
     drain(&mut r, &mut run);
     assert!(
@@ -225,11 +222,11 @@ fn configuration_mistakes_are_typed_errors() {
 
     let mut remux = Remux::new(config(CBR)).expect("remux");
     remux
-        .add_input(InputId(0), input(Selection::All))
+        .add_input(InputId::new(0), input(Selection::All))
         .expect("input");
     assert_eq!(
-        remux.add_input(InputId(0), input(Selection::All)),
-        Err(ConfigError::DuplicateInput(InputId(0)))
+        remux.add_input(InputId::new(0), input(Selection::All)),
+        Err(ConfigError::DuplicateInput(InputId::new(0)))
     );
     let mut clash = InputConfig::new(Selection::All, Overflow::Backpressure);
     clash.pid_overrides = vec![
@@ -237,23 +234,23 @@ fn configuration_mistakes_are_typed_errors() {
         (Pid::from_const(0x0101), Pid::from_const(0x0300)),
     ];
     assert_eq!(
-        remux.add_input(InputId(1), clash),
+        remux.add_input(InputId::new(1), clash),
         Err(ConfigError::PidOverrideConflict(Pid::from_const(0x0300)))
     );
     let mut reserved = InputConfig::new(Selection::All, Overflow::Backpressure);
     reserved.pid_overrides = vec![(Pid::from_const(0x0100), Pid::from_const(0x0011))];
     assert!(matches!(
-        remux.add_input(InputId(2), reserved),
+        remux.add_input(InputId::new(2), reserved),
         Err(ConfigError::PidOverrideConflict(_))
     ));
     let mut progs = InputConfig::new(Selection::All, Overflow::Backpressure);
     progs.programme_overrides = vec![(1, 5), (2, 5)];
     assert_eq!(
-        remux.add_input(InputId(3), progs),
+        remux.add_input(InputId::new(3), progs),
         Err(ConfigError::ProgrammeOverrideConflict(5))
     );
     assert_eq!(
-        remux.set_time_source(Some(InputId(9))),
-        Err(ConfigError::TimeSource(InputId(9)))
+        remux.set_time_source(Some(InputId::new(9))),
+        Err(ConfigError::TimeSource(InputId::new(9)))
     );
 }

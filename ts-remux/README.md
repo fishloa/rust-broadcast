@@ -94,11 +94,11 @@ let limits = RemuxLimits {
 let range = PidAllocator::new(Pid::try_new(0x0100)?, Pid::try_new(0x1EFF)?)?;
 let config = RemuxConfig::new(0x0001, Bitrate::bps(38_000_000).expect("rate"), Pacing::Free, range, limits);
 let mut remux = Remux::new(config)?;
-remux.add_input(InputId(0), InputConfig::new(Selection::All, Overflow::Backpressure))?;
+remux.add_input(InputId::new(0), InputConfig::new(Selection::All, Overflow::Backpressure))?;
 
 let packets: Vec<u8> = Vec::new();
-remux.feed(Fed { input: InputId(0), bytes: &packets }, Instant::ZERO)?;
-remux.finish_input(InputId(0));
+remux.feed(Fed { input: InputId::new(0), bytes: &packets }, Instant::ZERO)?;
+remux.finish_input(InputId::new(0));
 remux.finish()?;
 while let Some(out) = remux.poll() {
     if let Out::Packets { bytes, .. } = out {

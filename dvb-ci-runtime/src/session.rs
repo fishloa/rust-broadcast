@@ -390,14 +390,14 @@ mod tests {
 
         for resource in 0..MAX_SESSIONS as u32 {
             let out = s
-                .on_spdu(&open(ResourceId(0x0100_0000 + resource)), |_| true)
+                .on_spdu(&open(ResourceId::new(0x0100_0000 + resource)), |_| true)
                 .unwrap();
             assert_eq!(out.opened.len(), 1, "session {resource} must be granted");
         }
         assert_eq!(s.len(), MAX_SESSIONS);
 
         let out = s
-            .on_spdu(&open(ResourceId(0x0100_0000 + MAX_SESSIONS as u32)), |_| {
+            .on_spdu(&open(ResourceId::new(0x0100_0000 + MAX_SESSIONS as u32)), |_| {
                 true
             })
             .unwrap();
@@ -418,7 +418,7 @@ mod tests {
             ser(&OpenSessionResponse {
                 length_form: dvb_ci::length::LengthForm::Minimal,
                 status,
-                resource: ResourceId(0x0100_0000 + resource),
+                resource: ResourceId::new(0x0100_0000 + resource),
                 session_nb,
             })
             .unwrap()
@@ -431,7 +431,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 out.opened,
-                vec![(i + 1, ResourceId(0x0100_0000 + u32::from(i)))]
+                vec![(i + 1, ResourceId::new(0x0100_0000 + u32::from(i)))]
             );
         }
         assert_eq!(s.len(), MAX_SESSIONS);
@@ -463,7 +463,7 @@ mod tests {
         let resp = ser(&OpenSessionResponse {
             length_form: dvb_ci::length::LengthForm::Minimal,
             status: SessionStatus::ResourceBusy,
-            resource: ResourceId(0x0004_1001),
+            resource: ResourceId::new(0x0004_1001),
             session_nb: 7,
         })
         .unwrap();
@@ -479,7 +479,7 @@ mod tests {
     fn create_session_emits_the_open_session_request_spdu() {
         let mut s = SessionLayer::new(MAX_SESSIONS);
         assert_eq!(
-            s.create_session(ResourceId(0x0004_1001)).unwrap(),
+            s.create_session(ResourceId::new(0x0004_1001)).unwrap(),
             vec![0x91, 0x04, 0x00, 0x04, 0x10, 0x01]
         );
     }
@@ -492,7 +492,7 @@ mod tests {
         for i in 0..5u32 {
             let req = ser(&OpenSessionRequest {
                 length_form: dvb_ci::length::LengthForm::Minimal,
-                resource: ResourceId(0x0100_0000 + i),
+                resource: ResourceId::new(0x0100_0000 + i),
             })
             .unwrap();
             let out = s.on_spdu(&req, |_| true).unwrap();

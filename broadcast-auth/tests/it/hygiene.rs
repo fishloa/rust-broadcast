@@ -38,7 +38,8 @@ fn bearer_error_labels_match_the_rfc6750_codes() {
 
 #[test]
 fn http_auth_error_displays_its_diagnostic() {
-    assert_eq!(HttpAuthError("boom".to_string()).to_string(), "boom");
+    assert_eq!(HttpAuthError::new("boom".to_string()).to_string(), "boom");
+    assert_eq!(HttpAuthError::new("boom".into()).get(), "boom");
 }
 
 #[test]
