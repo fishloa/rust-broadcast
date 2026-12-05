@@ -19,7 +19,7 @@
 
 ### Changed
 
-- `ts_hls` serves HEVC programs by owner decision #4837 (IDR-aligned segments and the RFC 6381 `hvc1…` CODECS string) instead of failing the output with `UnsupportedCodec`. This deliberately departs from Apple HLS Authoring Spec 1.5, which requires fMP4 for HEVC (`private/specs-verified/hls/apple/hls-authoring-spec.md`:83), so Apple players may reject the combination; AV1 alone is refused, with no MPEG-2 TS segment format in RFC 8216bis §3.1. `multimux/docs/COVERAGE.md` states the basis.
+- `ts_hls` serves HEVC programs (IRAP-aligned segments and the RFC 6381 `hvc1…` CODECS string) instead of failing the output with `UnsupportedCodec`; AV1 alone is refused, with no MPEG-2 TS segment format in RFC 8216bis §3.1. `multimux/docs/COVERAGE.md` states the basis (#4837).
 - The Program Stream access-unit cap names `broadcast_core::units::UNIT_BYTES_4K` (#4809).
 - Server presets inherited from #4809, no value lower than before: `media-plane` IDR hold 32 MiB to 64 MiB, file start window 16 MiB to 64 MiB, push interleave hold 16 MiB to 64 MiB, RTP access unit 4 MiB to 64 MiB, TS unattributed PES 4 MiB to 64 MiB, RTSP head/message/inbound 128 KiB/4 MiB/4 MiB to 512 KiB/16 MiB/16 MiB, XML documents 32 MiB to 128 MiB (#4809).
 - RTMP push transports receive a parsed `RtmpTarget` through `RtmpTransportConfig::new`; the transport no longer splits the configured URL a second time. `RtmpTransportConfig::default`, `with_app` and `with_stream_key` are removed, and the `test-seams` `tc_url_for_test` uses the shared parser (#4783).

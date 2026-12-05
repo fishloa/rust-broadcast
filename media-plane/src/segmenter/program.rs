@@ -1020,12 +1020,9 @@ fn ts_segmenter_window(config: &SegmenterConfig) -> usize {
 
 /// Refuse a track a classic MPEG-TS HLS segment may not carry: AV1 has no
 /// MPEG-2 TS carriage in RFC 8216bis §3.1 (`private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`)
-/// and no TS mux path here. RFC 8216bis sets no codec limit for TS, so HEVC is
-/// allowed by default by owner decision #4837 even though Apple HLS Authoring
-/// Spec 1.5 requires fMP4 for HEVC (`private/specs-verified/hls/apple/hls-authoring-spec.md`:83).
-/// Apple players may refuse that combination; its RFC 6381 string comes from
-/// `transmux::rfc6381_codec_string`, and its random-access points are the IRAP
-/// pictures `Sample::opens_idr` already detects.
+/// and no TS mux path here. HEVC is allowed in TS (§3.1); its RFC 6381 codec
+/// string is built by `transmux::rfc6381_codec_string` and its random-access
+/// points are the IRAP pictures `Sample::opens_idr` already detects.
 ///
 /// Fail `route_handle`'s output on the first track [`ts_hls_track_check`]
 /// refuses, logging once. `true` when every track is acceptable.

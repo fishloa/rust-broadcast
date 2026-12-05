@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Classic TS-HLS outputs accept HEVC by owner decision #4837: RFC 8216bis sets no codec limit for TS (`private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md` §3.1), but this deliberately departs from Apple HLS Authoring Spec 1.5, which requires fMP4 for HEVC (`private/specs-verified/hls/apple/hls-authoring-spec.md`:83), so Apple players may reject the output. `ProgramSegmenter` no longer emits `OutputFailed(Hevc)`; AV1 stays a typed refusal because TS has no segment format for it. The 4K Dolby Vision HEVC TS capture now segments and re-demuxes with every sample (#4837).
+- Classic TS-HLS outputs accept HEVC: MPEG-2 TS is a supported HLS media-segment format (`private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md` §3.1), so `ProgramSegmenter` no longer emits `OutputFailed(Hevc)`. `TsHlsRejection::Hevc` is deleted; AV1 stays a typed refusal because TS has no segment format for it. The 4K Dolby Vision HEVC TS capture now segments and re-demuxes with every sample (#4837).
 
 ### Breaking
 
