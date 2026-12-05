@@ -268,4 +268,8 @@ pub const NET_DEPENDENTS: &[(&str, &str)] = &[
     ("srt-runtime", "SRT engine"),
     ("test-harness", "shared test bridges for the runtimes"),
     ("webrtc-runtime", "sans-IO WHIP/WHEP engine"),
+    (
+        "workspace-guards",
+        "dev-only: the preset guard calls its `for_profile` constructors",
+    ),
 ];
