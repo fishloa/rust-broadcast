@@ -40,7 +40,7 @@ const INVALID: &str = "invalid";
 /// ([`Sample::misb`](transmux::ir::Sample::misb)): a whole KLV packet or the Local Set value alone. The
 /// container identity is irrelevant, so a packet carried over a TS private
 /// PES, an MP4 `gpmd` sample entry or a Matroska track decodes the same way.
-pub struct St0601Decoder;
+pub(crate) struct St0601Decoder;
 
 impl PayloadDecoder for St0601Decoder {
     fn name(&self) -> &'static str {

@@ -205,7 +205,6 @@ impl WatchLimits {
             },
         }
     }
-
     /// Replace [`Self::si_gate_capacity`].
     #[must_use]
     pub fn with_si_gate_capacity(mut self, si_gate_capacity: core::num::NonZeroUsize) -> Self {
