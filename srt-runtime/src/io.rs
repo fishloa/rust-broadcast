@@ -733,7 +733,7 @@ pub struct SrtSocket {
     /// Damage reports received ahead of a payload the caller asked for with
     /// [`SrtSocket::recv`], held for [`SrtSocket::next_damage`].
     pending_damage: VecDeque<Damage>,
-    /// The driver task; aborted on drop.
+    /// The driver task; joined by [`Self::close`] and detached on drop after a close request.
     driver: Option<tokio::task::JoinHandle<()>>,
     stats: Arc<Counters>,
     /// The connection's socket, for the receive-buffer query.
@@ -744,7 +744,6 @@ pub struct SrtSocket {
     close_damage: Arc<std::sync::Mutex<Option<Damage>>>,
     /// Keeps a listener's background tasks alive while this accepted
     /// connection is; `None` for a [`connect`](Self::connect)ed caller.
-    /// Declared last so it drops after the SHUTDOWN in `Drop`.
     _life: Option<Arc<ListenerLife>>,
 }
 
@@ -1209,7 +1208,7 @@ impl SrtSocket {
         let (close_tx, close_rx) = mpsc::channel::<()>(1);
 
         let udp = Arc::clone(&p.udp);
-        let (peer_addr, _) = (p.peer_addr, p.peer_socket_id);
+        let peer_addr = p.peer_addr;
         let stats = Arc::clone(&p.stats);
         let life = p.life.clone();
         let close_damage = Arc::new(std::sync::Mutex::new(None));
