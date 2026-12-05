@@ -14,6 +14,10 @@
 //! Loaded through `test_fixtures::require` (skips loudly without the private
 //! repo; fails under `REQUIRE_PRIVATE_FIXTURES=1`).
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
@@ -26,6 +30,7 @@ use core::time::Duration;
 
 use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
+use broadcast_core::stage::Instant;
 use buffering_runtime::input_log::{Input, InputLog};
 use buffering_runtime::{ControllerConfig, Event, PolicyConfig, Reason};
 
@@ -129,7 +134,7 @@ fn replay_with(name: &str, cfg: ControllerConfig, pre: &[u32], closed: bool) -> 
         chunks: 0,
     };
     for (n, input) in log.inputs.iter().enumerate() {
-        let now = input.now_us();
+        let now = input.now().since_epoch();
         if n == 0 {
             for t in pre {
                 c.register_track(*t);
@@ -144,7 +149,7 @@ fn replay_with(name: &str, cfg: ControllerConfig, pre: &[u32], closed: bool) -> 
         }
         match input {
             Input::Tick { .. } if closed => Input::Tick {
-                now_us: now,
+                now: as_instant(now),
                 pts: Some(rend.pos(now)),
             }
             .apply(&mut c),
@@ -191,10 +196,10 @@ fn max_audio_gap_us(name: &str, from_us: u64) -> u64 {
     log.rebase();
     let (mut last, mut max) = (None::<u64>, 0);
     for input in &log.inputs {
-        if let Input::TrackMedia { now_us, track, .. } = *input
+        if let Input::TrackMedia { now, track, .. } = *input
             && track == AUDIO
         {
-            let at = now_us.as_micros() as u64;
+            let at = now.as_micros();
             if let Some(l) = last
                 && at >= from_us
             {

@@ -432,7 +432,21 @@ pub fn limit_budget_test_app(ordinary: usize, queue: Duration) -> Router {
 /// the server (`serve_hyper_util`; a handler reachable only through an axum
 /// `Router` has no stream to ask).
 #[derive(Clone, Copy, Debug)]
-pub struct LocalAddr(pub std::net::SocketAddr);
+pub struct LocalAddr(std::net::SocketAddr);
+
+impl LocalAddr {
+    /// Wrap the local address of an accepted connection.
+    #[must_use]
+    pub const fn new(address: std::net::SocketAddr) -> Self {
+        Self(address)
+    }
+
+    /// The local address.
+    #[must_use]
+    pub const fn get(self) -> std::net::SocketAddr {
+        self.0
+    }
+}
 
 /// How long a client may take to finish its request header before the
 /// connection is closed (SP2.1). `axum::serve` sets none.
@@ -802,7 +816,7 @@ where
             use tower::Layer as _;
             let local_addr = stream.local_addr().ok();
             let svc = axum::Extension(ConnectInfo(remote_addr as SocketAddr))
-                .layer(axum::Extension(local_addr.map(LocalAddr)).layer(app));
+                .layer(axum::Extension(local_addr.map(LocalAddr::new)).layer(app));
             let mut builder =
                 hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
             builder
@@ -5540,5 +5554,11 @@ mod tests {
     #[tokio::test]
     async fn healthz_answers_ok() {
         assert_eq!(healthz().await, StatusCode::OK);
+    }
+
+    #[test]
+    fn local_addr_accessor_round_trip() {
+        let address: std::net::SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        assert_eq!(LocalAddr::new(address).get(), address);
     }
 }

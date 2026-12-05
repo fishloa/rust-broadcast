@@ -10,12 +10,12 @@ fn the_continuity_structure_of_the_input_is_kept_including_a_legal_duplicate() {
     let bytes = fx::read("ts/m6-duplicate.ts");
     let run = run_free(
         config(CBR),
-        vec![(InputId(0), input(Selection::All), bytes.clone())],
+        vec![(InputId::new(0), input(Selection::All), bytes.clone())],
     );
-    assert_es_identity(&bytes, &run, InputId(0));
+    assert_es_identity(&bytes, &run, InputId::new(0));
     let before = cc_by_pid(&bytes);
     let after = cc_by_pid(&run.bytes);
-    let map = mapped(&run, InputId(0));
+    let map = mapped(&run, InputId::new(0));
     assert!(!map.is_empty());
     let mut duplicates = 0;
     for (from, to) in &map {
@@ -36,11 +36,11 @@ fn a_continuity_gap_in_the_input_stays_visible_in_the_output() {
     let bytes = fx::read("ts/m6-discontinuity.ts");
     let run = run_free(
         config(CBR),
-        vec![(InputId(0), input(Selection::All), bytes.clone())],
+        vec![(InputId::new(0), input(Selection::All), bytes.clone())],
     );
     let before = cc_by_pid(&bytes);
     let after = cc_by_pid(&run.bytes);
-    for (from, to) in mapped(&run, InputId(0)) {
+    for (from, to) in mapped(&run, InputId::new(0)) {
         if let Some(input_cc) = before.get(&from) {
             assert_eq!(
                 Some(input_cc),

@@ -275,7 +275,10 @@ impl SessionStep {
         if let Some(credentials) = credentials {
             session.set_credentials(credentials, now).map_err(|e| {
                 MultimuxError::Auth(broadcast_auth::Error::ChallengeParse(
-                    broadcast_auth::HttpAuthError(format!("{labels}: {e}", labels = labels.what)),
+                    broadcast_auth::HttpAuthError::new(format!(
+                        "{labels}: {e}",
+                        labels = labels.what
+                    )),
                 ))
             })?;
         }
@@ -582,7 +585,7 @@ impl SessionStep {
         let what = self.labels.what;
         let auth = |detail: String| {
             MultimuxError::Auth(broadcast_auth::Error::ChallengeParse(
-                broadcast_auth::HttpAuthError(format!("{what}: {detail}")),
+                broadcast_auth::HttpAuthError::new(format!("{what}: {detail}")),
             ))
         };
         match class {
@@ -621,7 +624,7 @@ impl SessionStep {
     fn http_error(&self, status: http::StatusCode) -> MultimuxError {
         if status == http::StatusCode::UNAUTHORIZED {
             MultimuxError::Auth(broadcast_auth::Error::ChallengeParse(
-                broadcast_auth::HttpAuthError(format!("{}: {status}", self.labels.what)),
+                broadcast_auth::HttpAuthError::new(format!("{}: {status}", self.labels.what)),
             ))
         } else {
             MultimuxError::Connect {

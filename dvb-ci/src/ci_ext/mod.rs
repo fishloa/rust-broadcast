@@ -43,32 +43,32 @@ pub mod stream_input;
 // --- Resource identifiers (TS 101 699 Table 87) ---
 
 /// Resource Manager v2 — class 1, type 1, version 2 (`0x00010042`). Fixed ID.
-pub const RESOURCE_MANAGER_V2: ResourceId = ResourceId(0x0001_0042);
+pub const RESOURCE_MANAGER_V2: ResourceId = ResourceId::new(0x0001_0042);
 /// Application Information v2 — class 2, type 1, version 2 (`0x00020042`). Fixed ID.
-pub const APPLICATION_INFO_V2: ResourceId = ResourceId(0x0002_0042);
+pub const APPLICATION_INFO_V2: ResourceId = ResourceId::new(0x0002_0042);
 /// Power Manager — class 34, type 1, version 1 (`0x00220041`). Fixed ID.
-pub const POWER_MANAGER: ResourceId = ResourceId(0x0022_0041);
+pub const POWER_MANAGER: ResourceId = ResourceId::new(0x0022_0041);
 /// Application MMI — class 65, type 1, version 1 (`0x00410041`). Fixed ID.
-pub const APPLICATION_MMI: ResourceId = ResourceId(0x0041_0041);
+pub const APPLICATION_MMI: ResourceId = ResourceId::new(0x0041_0041);
 /// Download resource — class 5, type 1, version 1 (`0x00051041`). Fixed ID.
 ///
 /// (Table 87 prints `0x000510041`, a 9-hex-digit spec typo; the authoritative
 /// binary packs to `0x00051041` — see `private/specs-verified/dvb/dvb-ci/ci_plus/resource-ids.md`.)
-pub const DOWNLOAD: ResourceId = ResourceId(0x0005_1041);
+pub const DOWNLOAD: ResourceId = ResourceId::new(0x0005_1041);
 
 /// StreamInput template — class 128, type 1\*, version 1 (`0x00801ii1`, `ii` =
 /// Module ID). Match with [`MODULE_ID_MASK`].
-pub const STREAM_INPUT_TEMPLATE: ResourceId = ResourceId(0x0080_1001);
+pub const STREAM_INPUT_TEMPLATE: ResourceId = ResourceId::new(0x0080_1001);
 /// BroadcastServiceGateway template — class 129, type 1\* (`0x00811ii1`).
-pub const BROADCAST_SERVICE_GATEWAY_TEMPLATE: ResourceId = ResourceId(0x0081_1001);
+pub const BROADCAST_SERVICE_GATEWAY_TEMPLATE: ResourceId = ResourceId::new(0x0081_1001);
 /// StatusQuery template — class 33, type 1\* (`0x00211ii1`).
-pub const STATUS_QUERY_TEMPLATE: ResourceId = ResourceId(0x0021_1001);
+pub const STATUS_QUERY_TEMPLATE: ResourceId = ResourceId::new(0x0021_1001);
 /// Event Manager template — class 35, type 1\* (`0x00231ii1`).
-pub const EVENT_MANAGER_TEMPLATE: ResourceId = ResourceId(0x0023_1001);
+pub const EVENT_MANAGER_TEMPLATE: ResourceId = ResourceId::new(0x0023_1001);
 /// Copy Protection template — class 4, type 1\* (`0x00041ii1`).
-pub const COPY_PROTECTION_TEMPLATE: ResourceId = ResourceId(0x0004_1001);
+pub const COPY_PROTECTION_TEMPLATE: ResourceId = ResourceId::new(0x0004_1001);
 /// CA Pipeline template — class 6, type 1\* (`0x00061ii1`).
-pub const CA_PIPELINE_TEMPLATE: ResourceId = ResourceId(0x0006_1001);
+pub const CA_PIPELINE_TEMPLATE: ResourceId = ResourceId::new(0x0006_1001);
 
 /// Mask that clears the 6-bit Module ID (`ii`) of a `type = 1*` resource ID —
 /// the low 6 bits of the 10-bit `resource_type` field, i.e. bits `[11:6]`
@@ -78,7 +78,7 @@ pub const MODULE_ID_MASK: u32 = 0xFFFF_F03F;
 /// Extract the 6-bit Module ID (`ii`) from a `type = 1*` resource ID.
 #[must_use]
 pub const fn module_id(id: ResourceId) -> u8 {
-    ((id.0 >> 6) & 0x3F) as u8
+    ((id.get() >> 6) & 0x3F) as u8
 }
 
 /// The DVB CI-extension resource a [`ResourceId`] denotes. `type = 1*` resources
@@ -159,7 +159,7 @@ pub fn classify(id: ResourceId) -> Option<CiExtResource> {
         _ => {}
     }
     let ii = module_id(id);
-    match ResourceId(id.0 & MODULE_ID_MASK) {
+    match ResourceId::new(id.get() & MODULE_ID_MASK) {
         STREAM_INPUT_TEMPLATE => Some(CiExtResource::StreamInput(ii)),
         BROADCAST_SERVICE_GATEWAY_TEMPLATE => Some(CiExtResource::BroadcastServiceGateway(ii)),
         STATUS_QUERY_TEMPLATE => Some(CiExtResource::StatusQuery(ii)),
@@ -246,7 +246,7 @@ impl<'a> CiExtApdu<'a> {
                 Ok(Self::CaPipeline(ca_pipeline::CaPipelineApdu::parse(body)?))
             }
             _ => Err(Error::UnknownResource {
-                resource_id: resource_id.0,
+                resource_id: resource_id.get(),
             }),
         }
     }
@@ -267,24 +267,24 @@ mod tests {
             Some(CiExtResource::ApplicationInfoV2)
         );
         assert_eq!(classify(POWER_MANAGER), Some(CiExtResource::PowerManager));
-        assert_eq!(classify(ResourceId(0xDEAD_BEEF)), None);
+        assert_eq!(classify(ResourceId::new(0xDEAD_BEEF)), None);
         // The EN 50221 v1 Resource Manager (0x00010041) is NOT the v2 ID.
-        assert_eq!(classify(ResourceId(0x0001_0041)), None);
+        assert_eq!(classify(ResourceId::new(0x0001_0041)), None);
     }
 
     #[test]
     fn classify_masks_module_id() {
         // Copy Protection module_id 3 -> 0x000410C1 (TS 101 699 §6.6.1.1 example).
-        let cp3 = ResourceId(0x0004_10C1);
+        let cp3 = ResourceId::new(0x0004_10C1);
         assert_eq!(classify(cp3), Some(CiExtResource::CopyProtection(3)));
         assert_eq!(module_id(cp3), 3);
         // Event Manager module_id 1 -> 0x00231041, module_id 2 -> 0x00231081.
         assert_eq!(
-            classify(ResourceId(0x0023_1041)),
+            classify(ResourceId::new(0x0023_1041)),
             Some(CiExtResource::EventManager(1))
         );
         assert_eq!(
-            classify(ResourceId(0x0023_1081)),
+            classify(ResourceId::new(0x0023_1081)),
             Some(CiExtResource::EventManager(2))
         );
         // module_id 0 still classifies.
@@ -307,10 +307,10 @@ mod tests {
         let pm = CiExtApdu::parse(POWER_MANAGER, &pm_body).unwrap();
         assert!(matches!(pm, CiExtApdu::PowerManager(_)));
 
-        let cp = CiExtApdu::parse(ResourceId(0x0004_10C1), &cp_body).unwrap();
+        let cp = CiExtApdu::parse(ResourceId::new(0x0004_10C1), &cp_body).unwrap();
         assert!(matches!(cp, CiExtApdu::CopyProtection(_)));
 
-        let em = CiExtApdu::parse(ResourceId(0x0023_1041), &em_body).unwrap();
+        let em = CiExtApdu::parse(ResourceId::new(0x0023_1041), &em_body).unwrap();
         assert!(matches!(em, CiExtApdu::EventManager(_)));
     }
 
@@ -318,17 +318,17 @@ mod tests {
     fn stream_input_and_bsg_classify_and_mask() {
         // StreamInput type=1*: module_id 1 -> 0x00801041, module_id 5 -> 0x00801141.
         assert_eq!(
-            classify(ResourceId(0x0080_1041)),
+            classify(ResourceId::new(0x0080_1041)),
             Some(CiExtResource::StreamInput(1))
         );
         assert_eq!(
-            classify(ResourceId(0x0080_1141)),
+            classify(ResourceId::new(0x0080_1141)),
             Some(CiExtResource::StreamInput(5))
         );
-        assert_eq!(module_id(ResourceId(0x0080_1141)), 5);
+        assert_eq!(module_id(ResourceId::new(0x0080_1141)), 5);
         // BroadcastServiceGateway module_id 1 -> 0x00811041 (md example).
         assert_eq!(
-            classify(ResourceId(0x0081_1041)),
+            classify(ResourceId::new(0x0081_1041)),
             Some(CiExtResource::BroadcastServiceGateway(1))
         );
         // module_id 0 templates still classify.
@@ -348,7 +348,7 @@ mod tests {
         // resource, even with the new resources added.
         // StreamInput 9F8000 = DeliverySystemInfoReq (header-only).
         let si_body = [0x9F, 0x80, 0x00, 0x00];
-        let si = CiExtApdu::parse(ResourceId(0x0080_1041), &si_body).unwrap();
+        let si = CiExtApdu::parse(ResourceId::new(0x0080_1041), &si_body).unwrap();
         assert!(matches!(
             si,
             CiExtApdu::StreamInput(stream_input::StreamInputApdu::DeliverySystemInfoReq(_))
@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn bsg_dispatch_routes_eit_and_inherited() {
-        let bsg = ResourceId(0x0081_1041);
+        let bsg = ResourceId::new(0x0081_1041);
         // 9F8010 EITSectionReq (BSG-specific extension).
         let eit = [
             0x9F, 0x80, 0x10, 0x08, 0x00, 0x4E, 0x00, 0x64, 0x00, 0x00, 0x01, 0x00,
@@ -390,21 +390,21 @@ mod tests {
     fn new_type1_ids_classify_and_mask() {
         // StatusQuery type=1*: module_id 1 -> 0x00211041, module_id 2 -> 0x00211081.
         assert_eq!(
-            classify(ResourceId(0x0021_1041)),
+            classify(ResourceId::new(0x0021_1041)),
             Some(CiExtResource::StatusQuery(1))
         );
         assert_eq!(
-            classify(ResourceId(0x0021_1081)),
+            classify(ResourceId::new(0x0021_1081)),
             Some(CiExtResource::StatusQuery(2))
         );
-        assert_eq!(module_id(ResourceId(0x0021_1081)), 2);
+        assert_eq!(module_id(ResourceId::new(0x0021_1081)), 2);
         // CA Pipeline type=1*: 0x00061041 (module 1), 0x00061081 (module 2) — md examples.
         assert_eq!(
-            classify(ResourceId(0x0006_1041)),
+            classify(ResourceId::new(0x0006_1041)),
             Some(CiExtResource::CaPipeline(1))
         );
         assert_eq!(
-            classify(ResourceId(0x0006_1081)),
+            classify(ResourceId::new(0x0006_1081)),
             Some(CiExtResource::CaPipeline(2))
         );
         // module_id 0 templates still classify.
@@ -432,7 +432,7 @@ mod tests {
 
         // StatusQuery 9F8000 = StatusQueryReq (needs a 4-byte StatusItem body).
         let sq_body = [0x9F, 0x80, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01];
-        let sq = CiExtApdu::parse(ResourceId(0x0021_1041), &sq_body).unwrap();
+        let sq = CiExtApdu::parse(ResourceId::new(0x0021_1041), &sq_body).unwrap();
         assert!(matches!(
             sq,
             CiExtApdu::StatusQuery(status_query::StatusQueryApdu::StatusQueryReq(_))
@@ -454,14 +454,14 @@ mod tests {
         ));
 
         // CA Pipeline 9F8000 = CAPipelineRequest (opaque body).
-        let cap = CiExtApdu::parse(ResourceId(0x0006_1041), &body).unwrap();
+        let cap = CiExtApdu::parse(ResourceId::new(0x0006_1041), &body).unwrap();
         assert!(matches!(
             cap,
             CiExtApdu::CaPipeline(ca_pipeline::CaPipelineApdu::Request(_))
         ));
 
         // StreamInput 9F8000 = DeliverySystemInfoReq — an *earlier* resource's 9F8000.
-        let si = CiExtApdu::parse(ResourceId(0x0080_1041), &body).unwrap();
+        let si = CiExtApdu::parse(ResourceId::new(0x0080_1041), &body).unwrap();
         assert!(matches!(
             si,
             CiExtApdu::StreamInput(stream_input::StreamInputApdu::DeliverySystemInfoReq(_))
@@ -477,7 +477,7 @@ mod tests {
     fn unknown_resource_errors() {
         let body = [0x9F, 0x80, 0x00, 0x00];
         assert!(matches!(
-            CiExtApdu::parse(ResourceId(0x1234_5678), &body),
+            CiExtApdu::parse(ResourceId::new(0x1234_5678), &body),
             Err(Error::UnknownResource { .. })
         ));
     }

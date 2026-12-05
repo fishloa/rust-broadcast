@@ -52,6 +52,7 @@ pub(crate) fn io_config() -> crate::io::IoConfig {
         drift_sample_count: TEST_DRIFT_SAMPLE_COUNT,
         channels: CHANNELS,
         max_bw: crate::livecc::MaxBwConfig::Set(125_000_000),
+        close: crate::io::CloseTimings::for_profile(broadcast_core::Profile::Server),
     }
 }
 

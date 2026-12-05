@@ -954,7 +954,7 @@ async fn whip_post(
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
-    let local = ext.0.map(|l| l.0);
+    let local = ext.0.map(crate::origin::LocalAddr::get);
     match whip_post_inner(state, peer, local, &body).await {
         Ok(resp) => resp,
         Err(e) => {

@@ -70,7 +70,7 @@ const WHAT_DISCONNECT: &str = "input disconnected on overflow";
 
 fn damage(kind: DamageKind, severity: Severity, what: &'static str, input: InputId) -> Damage {
     Damage::new(kind, severity, what).with_location(
-        DamageLocation::new().with_track(broadcast_core::ids::TrackId::new(u32::from(input.0))),
+        DamageLocation::new().with_track(broadcast_core::ids::TrackId::new(u32::from(input.get()))),
     )
 }
 
@@ -482,7 +482,7 @@ impl Core {
                 self.report(
                     damage(kind, sev, what, id).with_location(
                         DamageLocation::new()
-                            .with_track(broadcast_core::ids::TrackId::new(u32::from(id.0)))
+                            .with_track(broadcast_core::ids::TrackId::new(u32::from(id.get())))
                             .with_ordinal(count),
                     ),
                 );

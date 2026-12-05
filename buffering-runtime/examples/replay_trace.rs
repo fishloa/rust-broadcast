@@ -25,6 +25,7 @@
 //! A silence longer than `--reconnect-gap-ms` before a chunk is treated as a
 //! reconnect: `SourceEnded` at the last chunk, `Reconnected` before the new one.
 
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
@@ -200,23 +201,23 @@ fn main() -> ExitCode {
     for (i, (arrival, bytes, pcr)) in chunks.iter().enumerate() {
         let arrival = micros_as_duration(arrival - t0);
         if i > 0 && arrival.saturating_sub(last_arrival).as_micros() as u64 >= gap_us {
-            c.on_hint(last_arrival, Hint::SourceEnded);
-            c.on_hint(arrival, Hint::Reconnected);
+            c.on_hint(Instant::after_epoch(last_arrival), Hint::SourceEnded);
+            c.on_hint(Instant::after_epoch(arrival), Hint::Reconnected);
             out(&mut c, arrival, &mut running, &mut clock, &mut t_set);
         }
         while (next_tick.as_micros() as u64) <= (arrival.as_micros() as u64) {
             let p = running.then(|| pos(clock, t_set, next_tick));
             c.on_tick(
-                next_tick,
+                Instant::after_epoch(next_tick),
                 (running || clock != zero).then_some(p.unwrap_or(clock)),
             );
             out(&mut c, next_tick, &mut running, &mut clock, &mut t_set);
             next_tick += Duration::from_micros(tick_us);
         }
-        c.on_chunk(arrival, *bytes, pcr.map(clock27));
+        c.on_chunk(Instant::after_epoch(arrival), *bytes, pcr.map(clock27));
         if let Some(pcr) = pcr {
             let end = shift(*pcr, -offset);
-            c.on_media(arrival, clock27(end));
+            c.on_media(Instant::after_epoch(arrival), clock27(end));
         }
         last_arrival = arrival;
     }

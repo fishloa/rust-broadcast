@@ -4,6 +4,10 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+### Breaking
+
+- `schedule::CodecConfigId` keeps its fingerprint private: build it with `new` and read it with `get` (#4800).
+
 ## [0.9.0] - 2026-12-04
 ### Breaking
 

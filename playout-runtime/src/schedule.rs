@@ -81,7 +81,21 @@ broadcast_core::impl_spec_display!(EntryKind);
 /// re-encodes or conforms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct CodecConfigId(pub u64);
+pub struct CodecConfigId(u64);
+
+impl CodecConfigId {
+    /// Build a caller-chosen config fingerprint.
+    #[must_use]
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    /// The caller-chosen fingerprint.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
 
 /// One entry in the schedule: a source, its kind, and when it is planned to
 /// start on the shared channel timeline.
@@ -197,13 +211,18 @@ impl Schedule {
 mod tests {
     use super::*;
 
+    #[test]
+    fn codec_config_id_accessor_round_trip() {
+        assert_eq!(CodecConfigId::new(7).get(), 7);
+    }
+
     fn entry(id: &str, kind: EntryKind, planned_start: u64) -> ScheduleEntry {
         ScheduleEntry {
             id: id.into(),
             kind,
             planned_start,
             source_start_pts: 0,
-            codec_config: CodecConfigId(1),
+            codec_config: CodecConfigId::new(1),
         }
     }
 

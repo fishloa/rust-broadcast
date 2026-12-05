@@ -505,7 +505,7 @@ mod tests {
     fn r_data(tcid: u8, spdu: &[u8]) -> Vec<u8> {
         let mut v = vec![tpdu_tags::DATA_LAST, (1 + spdu.len()) as u8, tcid];
         v.extend_from_slice(spdu);
-        v.extend_from_slice(&[tpdu_tags::SB, 0x02, tcid, SbValue::new(false).0]);
+        v.extend_from_slice(&[tpdu_tags::SB, 0x02, tcid, SbValue::new(false).get()]);
         v
     }
 
@@ -694,7 +694,7 @@ mod tests {
                 tpdu_tags::SB,
                 0x02,
                 0x01,
-                SbValue::new(false).0,
+                SbValue::new(false).get(),
             ]));
             let wrote = a.iter().any(|x| matches!(x, Action::Write(_)));
             all.extend(a);
@@ -1060,7 +1060,7 @@ mod tests {
             }
         }
 
-        let resource = ResourceId(0x0BAD_0001);
+        let resource = ResourceId::new(0x0BAD_0001);
         let mut s = CiStack::new(STACK, Arc::new(|| None));
         s.register(Box::new(TickCounter(resource)));
         s.session.bind_for_test(10, resource);

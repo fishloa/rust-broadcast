@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Breaking
+- `SdpError` and `origin::LocalAddr` keep their fields private: build them with `new` and read them with `get` (#4800).
 
 - Every test seam is deleted from the public API: `Config::prebound`/`PreboundBinds`, `ServeRequest::with_prebound_*`, `origin::serve_hyper_util_with_*`, `output::whep::{WhepRunHarness, run_whep_on, run_whep_on_probed}`, `WhepProbes::live_resources`, `source::whip::{WhipRouteShared::live_resources, from_spec}`, `ingest_golden`, `test_seam` and every `*_for_test` helper are crate-private and `#[cfg(test)]`; the `test-seams` and `test-hooks` features and the self dev-dependency enabling them are removed. The integration tests that used them now run as unit tests (#4799).
 - `Config::for_profile` now takes RTSP limits from `rtsp_runtime::RtspLimits::for_profile`: Server changes `max_head_bytes` 64 KiB to 128 KiB, `max_message_bytes` 2 MiB to 4 MiB, `max_inbound_bytes` 1 MiB to 4 MiB, `max_session_warnings` 16 to 128, `max_pending_media_frames` 1024 to 128, `max_drain_items` 64 to 256 and `max_auth_retries` 3 to 4. `max_pending_requests` (64), `min_keepalive_interval` (1 s) and `max_auth_challenges` (16) are unchanged (#4775).
@@ -25,6 +26,8 @@
 
 ### Fixed
 - Tests that start an external server spawn it through `test_fixtures::process::spawn_tied_to_parent`: a stdin-EOF watchdog kills the server when a test exits, panics or is SIGKILLed by nextest. All mediamtx and long-lived ffmpeg processes use this one helper (#4812).
+- Failure-driven push retirement closes immediately instead of waiting out the SRT linger against a dead peer; clean stops and cancellation still drain (#4819).
+- SRT push shutdown drains sent-but-unacknowledged packets before SHUTDOWN, using `srt_runtime::io::CloseTimings::for_profile(Profile::Server)` from the `IoConfig` preset; an expired linger is reported as damage instead of silently losing the tail. `PushTransport::close_gracefully` is the async drain path the push loop awaits (#4819).
 - RTSP push now sends an RFC 3550 sender report on interleaved channel 1 before its first RTP packet and every five seconds thereafter, with the sender's SSRC, cumulative RTP packet and payload-octet counts, and an NTP timestamp paired with the current 90 kHz RTP timestamp (#4752).
 - The SRT push test now waits for the source's exact end-of-stream byte count under a generous deadline instead of ending the capture after an idle gap, so a loaded runner cannot truncate the tail. The RTSP/ffmpeg test server sends an RFC 3550 sender report before the first RTP frame, asserts it on the wire, and treats ffmpeg's guessed start-up timestamps and UDP loss explicitly instead of demanding exact frame spacing from the recording (#4776, #4752).
 - A push URL with an instance segment (`rtmp://h/app/inst/key`) now publishes to app `app` with key `inst/key`; it used to publish to app `app/inst` with key `key` (#4783).

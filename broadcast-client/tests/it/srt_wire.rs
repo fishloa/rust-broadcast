@@ -428,6 +428,7 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
             accept: core::num::NonZeroUsize::new(64).expect("non-zero"),
         },
         srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
+        srt_runtime::io::CloseTimings::for_profile(broadcast_core::Profile::Server),
     )
     .expect("valid config")
 }

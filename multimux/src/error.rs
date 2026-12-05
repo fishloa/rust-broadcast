@@ -565,17 +565,31 @@ pub enum ProtocolFailure {
 /// Error carrying an SDP rejection reason.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-pub struct SdpError(pub String);
+pub struct SdpError(String);
+
+impl SdpError {
+    /// Build an error carrying an SDP rejection reason.
+    #[must_use]
+    pub fn new(reason: String) -> Self {
+        Self(reason)
+    }
+
+    /// The rejection reason.
+    #[must_use]
+    pub fn get(&self) -> &str {
+        &self.0
+    }
+}
 
 impl From<String> for SdpError {
     fn from(s: String) -> Self {
-        SdpError(s)
+        Self::new(s)
     }
 }
 
 impl From<&str> for SdpError {
     fn from(s: &str) -> Self {
-        SdpError(s.to_string())
+        Self::new(s.to_string())
     }
 }
 
@@ -585,6 +599,12 @@ pub type Result<T> = core::result::Result<T, MultimuxError>;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod phase_tests {
     use super::*;
+
+    #[test]
+    fn sdp_error_accessor_and_conversions() {
+        assert_eq!(SdpError::new("rejected".into()).get(), "rejected");
+        assert_eq!(SdpError::from("rejected").get(), "rejected");
+    }
 
     #[test]
     fn phase_labels_are_exact() {
