@@ -847,7 +847,7 @@ const PENDING_MAX_SAMPLES_DEVICE: core::num::NonZeroUsize = crate::units::non_ze
 const PENDING_MAX_SAMPLES_SERVER: core::num::NonZeroUsize = crate::units::non_zero(7200);
 /// Headend: 7200 samples, the production headend value.
 const PENDING_MAX_SAMPLES_HEADEND: core::num::NonZeroUsize = crate::units::non_zero(7200);
-/// Every profile: the shared 4K unit ceiling, so one un-cut 4K segment fits (#4809).
+/// Every profile: the old maximum un-cut bound per track, 512 MiB (#4809).
 const PENDING_MAX_BYTES: core::num::NonZeroUsize =
     crate::units::non_zero(512 * crate::units::BYTES_PER_MIB);
 

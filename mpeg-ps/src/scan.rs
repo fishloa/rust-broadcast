@@ -63,7 +63,7 @@ const PACK_STUFFING_LENGTH_MASK: u8 = 0x07;
 /// Trailing bytes retained when searching for a start code across feed
 /// boundaries: a `00 00 01` prefix is three bytes.
 const START_CODE_PREFIX_LEN: usize = crate::PACKET_START_CODE_PREFIX.len();
-/// Every profile: the shared 4K-safe per-unit PES packet ceiling (#4809).
+/// Every profile: one PES is held at a time, so the 16-bit `PES_packet_length` maximum keeps every conformant packet acceptable.
 const PES_CAP: usize = MAX_PES_BYTES;
 
 impl PsLimits {

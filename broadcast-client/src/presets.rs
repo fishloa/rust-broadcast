@@ -521,7 +521,7 @@ const PLAYOUT_LIVE_START_LEAD_SERVER: Duration = Duration::from_secs(6);
 const PLAYOUT_LIVE_START_LEAD_HEADEND: Duration = Duration::from_secs(6);
 /// Every profile: a started gate pauses only when nothing is buffered.
 const PLAYOUT_PAUSE_LEAD: Duration = Duration::ZERO;
-/// Every profile: the old Headend cookie ceiling, 32 KiB, a hostile-input bound (#4809).
+/// Every profile: the old Headend cookie ceiling, 16 KiB, a hostile-input bound (#4809).
 const AUTH_MAX_COOKIE_BYTES: usize = 16 << 10;
 /// Embedded: 50 cookies, the count RFC 6265 section 6.1 asks every user agent to accept. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_COOKIES_EMBEDDED: usize = 50;
@@ -531,9 +531,9 @@ const AUTH_MAX_COOKIES_DEVICE: usize = 50;
 const AUTH_MAX_COOKIES_SERVER: usize = 50;
 /// Headend: 200 cookies.
 const AUTH_MAX_COOKIES_HEADEND: usize = 200;
-/// Every profile: the old Headend cookie-path ceiling, 8 KiB, a hostile-input bound (#4809).
+/// Every profile: the old Headend cookie-path ceiling, 4 KiB, a hostile-input bound (#4809).
 const AUTH_MAX_PATH_BYTES: usize = 4 << 10;
-/// Every profile: the old Headend `Cookie` header ceiling, 256 KiB, a hostile-input bound (#4809).
+/// Every profile: the old Headend `Cookie` header ceiling, 64 KiB, a hostile-input bound (#4809).
 const AUTH_MAX_HEADER_BYTES: usize = 64 << 10;
 /// Embedded: 16 challenges per response. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_CHALLENGES_EMBEDDED: usize = 16;
@@ -576,7 +576,7 @@ const HLS_MAX_INIT_SLOTS_DEVICE: usize = 32;
 const HLS_MAX_INIT_SLOTS_SERVER: usize = 64;
 /// Headend: 256 init segments kept.
 const HLS_MAX_INIT_SLOTS_HEADEND: usize = 256;
-/// Every profile: the shared 4K-safe per-unit init segment ceiling (#4809).
+/// Every profile: the shared 4K unit ceiling for one init segment, 64 MiB (#4809).
 const HLS_MAX_INIT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Embedded: 1024 diagnostics reported. Provisional until measured on armv7/wasm32 (#4766).
 const HLS_MAX_REPORTED_DIAGNOSTICS_EMBEDDED: usize = 1024;

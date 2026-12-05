@@ -9,6 +9,7 @@
 ### Changed
 
 - `ReassemblerLimits::for_profile` carousel module cap is 64 MiB on every profile (was 1/4/16/64 MiB); total held bytes and slot counts still scale (#4809).
+
 ## [17.0.0] - 2026-12-04
 ### Fixed
 

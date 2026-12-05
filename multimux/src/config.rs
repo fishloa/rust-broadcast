@@ -14,20 +14,12 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::Duration;
 
-/// The origin's nonce lifetime: long enough for a stale nonce to be retried
-/// after a proxied round trip (#4809).
-const DIGEST_NONCE_LIFETIME: Duration = Duration::from_secs(3600);
-/// The origin's replay-table size: 65 536 `(nonce, cnonce)` pairs (#4809).
-const DIGEST_NC_CAPACITY: usize = 65_536;
-
-/// The Digest limits every output and ingest verifier uses: the Server
-/// preset with the origin's long nonce lifetime and replay table restored.
-#[must_use]
-pub fn digest_limits() -> broadcast_auth::DigestLimits {
-    broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server)
-        .with_nonce_lifetime(DIGEST_NONCE_LIFETIME)
-        .with_nc_capacity(DIGEST_NC_CAPACITY)
-}
+/// The Digest nonce lifetime (one hour) and replay-table size (65 536 pairs, about 8 MiB) every
+/// multimux Digest output and ingest verifier is built with.
+pub const DEFAULT_DIGEST_LIMITS: broadcast_auth::DigestLimits = broadcast_auth::DigestLimits {
+    nonce_lifetime: Duration::from_secs(3600),
+    nc_capacity: 65_536,
+};
 
 /// Default [`Route::outputs`] when a route's config omits the field: LL-HLS
 /// only, preserving pre-#663-P4 behaviour for every existing config.
@@ -932,7 +924,7 @@ impl OutputAuthSpec {
                 username.clone(),
                 password.clone(),
                 realm,
-                crate::config::digest_limits(),
+                crate::config::DEFAULT_DIGEST_LIMITS,
                 jiff::Timestamp::now,
             )
             .map_err(auth_error)?,
@@ -7649,14 +7641,5 @@ mod pinned_limits {
             rendered,
             r#"SignedUrlKeySpec { kid: "kid-7", secret: "***" }"#
         );
-    }
-    #[cfg(test)]
-    mod digest_limits_tests {
-        #[test]
-        fn the_origin_digest_behaviour_is_unchanged() {
-            let limits = super::digest_limits();
-            assert_eq!(limits.nonce_lifetime, std::time::Duration::from_secs(3600));
-            assert_eq!(limits.nc_capacity, 65_536);
-        }
     }
 }

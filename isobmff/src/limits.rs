@@ -129,7 +129,7 @@ pub(crate) const TEST_LIMITS: Limits = Limits {
 
 /// Every profile walks 16 levels, deeper than any real box tree.
 const PRESET_MAX_DEPTH: u32 = 16;
-/// Every profile: the shared 4K-safe per-unit moov ceiling (#4809).
+/// Every profile: the old Server and Headend moov ceiling, 256 MiB (#4809).
 const PRESET_MAX_MOOV_BYTES: u64 = 256 * broadcast_core::units::MIB;
 /// Embedded: one million samples, hours of one track. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_SAMPLES_PER_TRACK_EMBEDDED: u32 = 1_000_000;
@@ -139,11 +139,11 @@ const PRESET_MAX_SAMPLES_PER_TRACK_DEVICE: u32 = 10_000_000;
 const PRESET_MAX_SAMPLES_PER_TRACK_SERVER: u32 = 50_000_000;
 /// Headend: fifty million samples, the packager's value.
 const PRESET_MAX_SAMPLES_PER_TRACK_HEADEND: u32 = 50_000_000;
-/// Every profile: the shared 4K-safe per-unit sample ceiling (#4809).
+/// Every profile: the shared 4K unit ceiling for one sample (#4809).
 const PRESET_MAX_SAMPLE_BYTES: u32 = broadcast_core::units::UNIT_BYTES_4K as u32;
-/// Every profile: the shared 4K-safe per-unit fragment ceiling (#4809).
+/// Every profile: the shared 4K unit ceiling for one fragment (#4809).
 const PRESET_MAX_FRAGMENT_BYTES: u64 = broadcast_core::units::UNIT_BYTES_4K as u64;
-/// Every profile: the shared 4K-safe per-unit metadata item ceiling (#4809).
+/// Every profile: the old maximum metadata item ceiling, 16 MiB, a non-media bound (#4809).
 const PRESET_MAX_METADATA_ITEM_BYTES: u64 = 16 * BYTES_PER_MIB;
 /// Embedded: 1024 items, a gridded still image. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_ITEMS_EMBEDDED: u32 = 1024;

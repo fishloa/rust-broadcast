@@ -16,14 +16,15 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Changed
 
-- `DashifIngestLimits::max_buffered_object_bytes` is 64 MiB on every profile (was 4/16/64/256 MiB), so one 4K media object fits on Embedded (#4809).
-- The duplicate `MEDIA_UNIT_MAX_BYTES` constants are deleted; the segment, object and pending-unit caps name `broadcast_core::units::UNIT_BYTES_4K` (#4809).
+- `DashifIngestLimits::max_buffered_object_bytes` is 256 MiB on every profile (was 4/16/64/256 MiB), the old Headend value, so no profile refuses a 4K object (#4809).
+- The duplicate `MEDIA_UNIT_MAX_BYTES` constants are deleted; the segment and object caps name `broadcast_core::units::UNIT_BYTES_4K` (#4809).
 - `DashBounds::for_profile` UTC response cap is 16 KiB on every profile (was 1/4/4/16 KiB); `PullLimits::for_profile` reads a 64 MiB MPD with 1 MiB attributes on every profile (was 1/4/16/64 MiB and 16/64/256/1024 KiB) (#4809).
 - Every profile, Embedded included, accepts a 4K media segment: `PullLimits::max_segment_bytes` and `DashifIngestLimits::max_object_bytes` are 64 MiB on all four profiles (Server was 128 MiB, Headend 256 MiB and 512 MiB, Embedded 32 MiB). A per-unit byte cap is a ceiling, not an allocation, so profiles differ in counts and concurrency only (#4766).
 
 ### Documentation
 
 - Corrected the crate summary: the MPD model and bounded parser live in `broadcast-dash`; this crate consumes them (#4797).
+
 ## [0.8.0] - 2026-12-04
 ### Fixed
 

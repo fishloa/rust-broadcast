@@ -112,9 +112,9 @@ pub struct SegmentHandle {
 pub struct DashifIngestConfig {
     /// Hard cap on one ingested object's body.
     pub max_object_bytes: usize,
-    /// Cap on one buffered (non-segment) object. Equal to
-    /// `max_object_bytes` on every profile: both are 64 MiB unit ceilings, so
-    /// no profile refuses a 4K object (#4809).
+    /// Cap on one buffered (non-segment) object: manifests and init segments,
+    /// held in memory until consumed. The effective cap is the smaller of this
+    /// and `max_object_bytes`.
     pub max_buffered_object_bytes: usize,
     /// Bytes of non-segment objects held buffered at once, summed over
     /// concurrent requests; a request that would exceed it is refused.
@@ -129,8 +129,8 @@ pub struct DashifIngestConfig {
     pub mpd_limits: broadcast_dash::limits::Limits,
 }
 
-/// Every profile: one 4K media object is a ceiling, not an allocation (#4809).
-const INGEST_MAX_BUFFERED_OBJECT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
+/// Every profile: the old Headend buffered-object ceiling, 256 MiB (#4809).
+const INGEST_MAX_BUFFERED_OBJECT_BYTES: usize = 256 << 20;
 
 /// Embedded: the total buffered object bytes for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const INGEST_BUFFERED_BUDGET_BYTES_EMBEDDED: usize = 16 << 20;
@@ -1123,7 +1123,7 @@ mod ingest_presets {
     fn ingest_presets_pin_every_server_field_as_a_literal() {
         let l = DashifIngestLimits::for_profile(Profile::Server);
         assert_eq!(l.max_object_bytes, 64 * 1024 * 1024);
-        assert_eq!(l.max_buffered_object_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.max_buffered_object_bytes, 256 * 1024 * 1024);
         assert_eq!(l.buffered_budget_bytes, 256 * 1024 * 1024);
         assert_eq!(l.max_buffered_samples, 4096);
         assert_eq!(l.max_read_bytes, 16 * 1024 * 1024);
@@ -1133,7 +1133,7 @@ mod ingest_presets {
     fn ingest_presets_pin_every_headend_field_as_a_literal() {
         let l = DashifIngestLimits::for_profile(Profile::Headend);
         assert_eq!(l.max_object_bytes, 64 * 1024 * 1024);
-        assert_eq!(l.max_buffered_object_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.max_buffered_object_bytes, 256 * 1024 * 1024);
         assert_eq!(l.buffered_budget_bytes, 512 * 1024 * 1024);
         assert_eq!(l.max_buffered_samples, 16 * 1024);
         assert_eq!(l.max_read_bytes, 64 * 1024 * 1024);
