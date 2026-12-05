@@ -32,7 +32,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use test_fixtures::process::{free_tcp_port, output_bounded};
+use test_fixtures::process::{KillOnDrop, free_tcp_port, output_bounded};
 
 /// Hard deadline for a `--version`/`-version` availability probe.
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
@@ -100,11 +100,12 @@ macro_rules! skip_unless_tools_available {
 /// disabled so it never contends for a well-known port with anything else
 /// on the host).
 struct MediaMtx {
-    child: std::process::Child,
+    _child: KillOnDrop,
     rtsp_port: u16,
     /// The control API (`/v3/paths/get/{path}`), used to learn when a reader
     /// is attached instead of sleeping and hoping.
     api_port: u16,
+    _dir: test_fixtures::process::Scratch,
 }
 
 impl MediaMtx {
@@ -151,12 +152,14 @@ impl MediaMtx {
         );
         std::fs::write(&config_path, config).expect("write mediamtx config");
 
-        let child = Command::new(test_fixtures::process::tool("mediamtx"))
-            .arg(&config_path)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn mediamtx");
+        let child = KillOnDrop(
+            Command::new(test_fixtures::process::tool("mediamtx"))
+                .arg(&config_path)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn mediamtx"),
+        );
 
         // Wait for the RTSP listener to actually accept connections — a
         // just-spawned process needs to parse its config and bind before
@@ -175,9 +178,10 @@ impl MediaMtx {
         }
 
         Self {
-            child,
+            _child: child,
             rtsp_port,
             api_port,
+            _dir: config_dir,
         }
     }
 
@@ -213,13 +217,6 @@ impl MediaMtx {
 
     fn url_with_creds(&self, user: &str, pass: &str, path: &str) -> String {
         format!("rtsp://{user}:{pass}@127.0.0.1:{}/{path}", self.rtsp_port)
-    }
-}
-
-impl Drop for MediaMtx {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

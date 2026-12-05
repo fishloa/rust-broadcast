@@ -1,4 +1,3 @@
-#![cfg(all(feature = "whip", feature = "whep", feature = "test-hooks"))]
 //! A publisher whose connection is reset (`SO_LINGER 0`) makes the session read
 //! fail (`ReadOutcome::TransportError`). The session must be finished and reaped
 //! so its `max_sessions` slot is free for the next publisher: more resets than
@@ -6,13 +5,13 @@
 
 use std::time::Duration;
 
-use multimux::source::rtmp::DEFAULT_RTMP_MAX_SESSIONS;
+use crate::source::rtmp::DEFAULT_RTMP_MAX_SESSIONS;
 use tokio::io::AsyncWriteExt as _;
 
 #[tokio::test]
 async fn a_reset_publisher_releases_its_slot_so_later_publishers_are_still_admitted() {
     let (server_addr, handle, token) =
-        multimux::test_seam::serve_rtmp_for_test_with_read_load().await;
+        crate::test_seam::serve_rtmp_for_test_with_read_load().await;
 
     let rounds = DEFAULT_RTMP_MAX_SESSIONS + 6;
     let mut admitted = Ok(0);

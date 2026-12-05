@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
+#[doc = "Test-only item."]
 pub async fn exchange(addr: SocketAddr, request: &str, deadline: Duration) -> String {
     let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
     s.write_all(request.as_bytes()).await.unwrap();
@@ -12,17 +13,24 @@ pub async fn exchange(addr: SocketAddr, request: &str, deadline: Duration) -> St
 }
 
 #[cfg(all(any(feature = "whip", feature = "whep"), feature = "test-hooks"))]
+#[doc = "Test-only item."]
 pub const EXCHANGE_DEADLINE: Duration = Duration::from_secs(5);
 
 #[cfg(all(any(feature = "whip", feature = "whep"), feature = "test-hooks"))]
+#[doc = "Test-only item."]
 pub struct Resp {
+    #[doc = "Test-only item."]
     pub status: u16,
+    #[cfg(test)]
+    #[doc = "Test-only item."]
     pub headers: Vec<(String, String)>,
+    #[doc = "Test-only item."]
     pub body: String,
 }
 
-#[cfg(all(any(feature = "whip", feature = "whep"), feature = "test-hooks"))]
+#[cfg(test)]
 impl Resp {
+    #[doc = "Test-only item."]
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -32,6 +40,7 @@ impl Resp {
 }
 
 #[cfg(all(any(feature = "whip", feature = "whep"), feature = "test-hooks"))]
+#[doc = "Test-only item."]
 pub async fn http(
     addr: SocketAddr,
     method: &str,

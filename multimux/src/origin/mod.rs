@@ -44,7 +44,6 @@
 
 pub mod admin;
 #[cfg(feature = "test-seams")]
-#[doc(hidden)]
 pub mod limit;
 #[cfg(not(feature = "test-seams"))]
 mod limit;
@@ -399,7 +398,6 @@ pub(crate) fn router_with_budget(state: Arc<AppState>, budget: limit::BudgetLimi
 /// `multimux/tests/it/limit_budgets.rs` drives to hold a permit in an unread response
 /// body and prove the shared pool sheds a cross-route request.
 #[cfg(any(test, feature = "test-seams"))]
-#[doc(hidden)]
 pub fn limit_budget_test_app(ordinary: usize, queue: Duration) -> Router {
     let store = Arc::new(RouteHandle::new(
         RouteConfig::default()
@@ -516,7 +514,6 @@ pub(crate) async fn serve_hyper_util(
 }
 
 /// [`serve_hyper_util`] with explicit header-read + drain timeouts (test-only).
-#[doc(hidden)]
 #[cfg(feature = "test-seams")]
 pub async fn serve_hyper_util_with_timeout(
     listener: tokio::net::TcpListener,
@@ -531,7 +528,6 @@ pub async fn serve_hyper_util_with_timeout(
 /// [`serve_hyper_util`] with explicit header-read + drain timeouts AND a
 /// connection cap (test-only): the cap is what the connection-cap test dials
 /// low so it can observe over-cap sockets being closed at `accept`.
-#[doc(hidden)]
 #[cfg(feature = "test-seams")]
 pub async fn serve_hyper_util_with_limits(
     listener: tokio::net::TcpListener,
@@ -558,7 +554,6 @@ pub async fn serve_hyper_util_with_limits(
 /// connection cap AND a per-IP cap (test-only): the per-IP cap is what the
 /// per-peer connection-cap test dials low to observe the second connection
 /// from one address being closed at `accept`.
-#[doc(hidden)]
 #[cfg(feature = "test-seams")]
 pub async fn serve_hyper_util_with_per_ip_limit(
     listener: tokio::net::TcpListener,
@@ -586,7 +581,6 @@ pub async fn serve_hyper_util_with_per_ip_limit(
 /// is called for every connection and must return the next connection's
 /// `(stream, remote_addr)`, allowing a test to inject a transient `accept()`
 /// error (EMFILE) and prove the listener survives it.
-#[doc(hidden)]
 #[cfg(feature = "test-seams")]
 pub async fn serve_hyper_util_with_accept_source<A, Fut>(
     listener: tokio::net::TcpListener,
@@ -619,7 +613,6 @@ where
 /// tracks the number of connection tasks currently spawned but not yet
 /// reaped, so a test can assert the finished-task set stays bounded across
 /// many sequential connections (finding N1).
-#[doc(hidden)]
 #[cfg(feature = "test-seams")]
 pub async fn serve_hyper_util_with_task_gauge(
     listener: tokio::net::TcpListener,

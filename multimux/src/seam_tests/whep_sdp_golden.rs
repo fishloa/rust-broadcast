@@ -1,4 +1,3 @@
-#![cfg(all(feature = "whep", feature = "test-hooks"))]
 //! Byte-for-byte golden of the WHEP SDP answer as rendered by
 //! `sdp_types::Session::write` (deterministic: the offer, local address, ICE
 //! credentials, codec config, fingerprint and candidate lines are all caller
@@ -45,9 +44,9 @@ fn config() -> isobmff::AVCDecoderConfigurationRecord {
 
 #[test]
 fn whep_answer_matches_golden() {
-    let answer = multimux::test_seam::whep::render_whep_answer_for_test(
+    let answer = crate::test_seam::whep::render_whep_answer_for_test(
         OFFER,
-        multimux::output::whep::WhepAnswerParams::new(
+        crate::output::whep::WhepAnswerParams::new(
             "127.0.0.1:54321".parse().unwrap(),
             "localufrag",
             "localpwdlocalpwdlocalpwd12",

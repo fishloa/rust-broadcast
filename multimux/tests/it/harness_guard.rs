@@ -197,3 +197,55 @@ fn no_new_bare_sleeps_in_the_test_harness() {
         hits.join("\n")
     );
 }
+
+#[test]
+fn raw_http_response_header_lookup() {
+    let resp = crate::support::raw_http::Resp {
+        status: 200,
+        headers: vec![("content-type".to_owned(), "text/plain".to_owned())],
+        body: String::new(),
+    };
+    assert_eq!(resp.header("content-type"), Some("text/plain"));
+    assert_eq!(resp.header("missing"), None);
+}
+
+#[test]
+fn external_servers_use_kill_on_drop() {
+    let root = workspace_guards::crate_dir("multimux");
+    for file in [
+        root.join("tests/support/mediamtx.rs"),
+        root.join("tests/it/push_rtsp.rs"),
+    ] {
+        let source = std::fs::read_to_string(&file).expect("read test source");
+        assert!(source.contains("KillOnDrop"), "{} must own its server with KillOnDrop", file.display());
+        assert!(
+            !source.contains("impl Drop for Mediamtx") && !source.contains("impl Drop for MediaMtx"),
+            "{} must not replace KillOnDrop with a local Drop impl",
+            file.display()
+        );
+    }
+}
+
+#[test]
+fn mediamtx_is_dead_after_a_forced_panic() {
+    if !crate::support::mediamtx::available() {
+        eprintln!("SKIP mediamtx_is_dead_after_a_forced_panic: mediamtx not on PATH");
+        return;
+    }
+    let server = crate::support::mediamtx::Mediamtx::start("panic-gate", false, "  all_others:\n");
+    let pid = server.pid();
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _server = server;
+        panic!("forced panic with a live mediamtx");
+    }));
+    assert!(!process_alive(pid), "mediamtx {pid} leaked after panic");
+}
+
+fn process_alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}

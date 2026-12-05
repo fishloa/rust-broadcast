@@ -5,16 +5,16 @@
 //! URL the `url` parser rejects — redact.rs's documented contract.
 #![cfg(feature = "test-seams")]
 
-use multimux::redact::{redact_destination, redact_url};
-use multimux::test_seam::parse_srt_url_for_test;
+use crate::redact::{redact_destination, redact_url};
+use crate::test_seam::parse_srt_url_for_test;
 
 /// CHARACTERISATION (passes on old code too — main already brackets IPv6;
 /// pins the bracketing across the `url`/`RtmpTarget` migration).
 #[test]
 fn an_ipv6_host_is_bracketed_in_the_connect_address_and_tc_url() {
-    let tc = multimux::test_seam::tc_url_for_test("rtmp://[::1]:1935/live/stream").unwrap();
+    let tc = crate::test_seam::tc_url_for_test("rtmp://[::1]:1935/live/stream").unwrap();
     assert_eq!(tc, "rtmp://[::1]:1935/live");
-    let control = multimux::test_seam::control_url_for_test("rtsp://[2001:db8::1]:554/live")
+    let control = crate::test_seam::control_url_for_test("rtsp://[2001:db8::1]:554/live")
         .expect("valid rtsp URL");
     assert_eq!(control, "rtsp://[2001:db8::1]:554/live/trackID=0");
     assert!(!tc.contains("://::1"));
@@ -23,7 +23,7 @@ fn an_ipv6_host_is_bracketed_in_the_connect_address_and_tc_url() {
 
 #[test]
 fn the_first_segment_reaches_the_rtmp_tc_url() {
-    let tc = multimux::test_seam::tc_url_for_test("rtmp://h/app/inst/key").unwrap();
+    let tc = crate::test_seam::tc_url_for_test("rtmp://h/app/inst/key").unwrap();
     assert_eq!(tc, "rtmp://h/app");
 }
 
@@ -68,12 +68,12 @@ fn an_srt_query_keeps_the_address_and_streamid_separate() {
 /// `path_segments_mut` `expect`.
 #[test]
 fn a_cannot_be_a_base_rtsp_url_is_rejected_not_panicked() {
-    let err = multimux::test_seam::control_url_for_test("rtsp:cam")
+    let err = crate::test_seam::control_url_for_test("rtsp:cam")
         .expect_err("`rtsp:cam` has no authority and must be rejected");
     assert!(
         matches!(err, rtsp_runtime::Error::InvalidUrl { what, .. } if what.contains("authority")),
         "the error must explain the missing host: {err}"
     );
     // A real authority-bearing URL is still accepted.
-    assert!(multimux::test_seam::control_url_for_test("rtsp://cam/live").is_ok());
+    assert!(crate::test_seam::control_url_for_test("rtsp://cam/live").is_ok());
 }

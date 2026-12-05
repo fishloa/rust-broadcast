@@ -1,4 +1,3 @@
-#![cfg(all(feature = "whep", feature = "test-hooks"))]
 //! SP1.4 / defect 3: every detached spawn a route makes is owned by a tracked
 //! task, and cancelling the route's token drains them all and releases the
 //! route's listen port.
@@ -14,7 +13,7 @@ async fn cancelling_a_whep_route_drains_its_session_tracker_and_releases_the_por
     // `run_whep` return — i.e. every tracked session has drained — and release
     // the port.
     let (addr, sessions, handle, cancel) =
-        multimux::test_seam::whep::serve_whep_run_for_test().await;
+        crate::test_seam::whep::serve_whep_run_for_test().await;
 
     // Wait until the signalling server is actually accepting — a bounded
     // condition wait (`yield_now`, no fixed delay).
@@ -33,11 +32,11 @@ async fn cancelling_a_whep_route_drains_its_session_tracker_and_releases_the_por
     // Admit a real viewer session (a POST /whep with a valid offer), so the
     // tracker is non-empty before cancel — otherwise the drain below would be
     // vacuous.
-    let client = crate::support::http::client();
+    let client = crate::test_support::http::client();
     let resp = client
         .post(format!("http://{addr}/whep"))
         .header(reqwest::header::CONTENT_TYPE, "application/sdp")
-        .body(multimux::test_seam::whep::WHEP_TEST_OFFER)
+        .body(crate::test_seam::whep::WHEP_TEST_OFFER)
         .send()
         .await
         .expect("POST /whep must reach the WHEP signalling server");

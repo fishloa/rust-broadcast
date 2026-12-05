@@ -22,6 +22,8 @@
 - The trunk, ingest, segmenter, pending, publish-queue, audio-follower, pre-programme hold and push-interleave bounds come from the `Profile::Server` presets of `media-plane` and `transmux`; the private `BASE_TRUNK_LIMITS`, `PENDING_LIMITS`, `SEGMENTER_LIMITS` and `PUBLISH_QUEUE_LIMITS` constants are deleted. The values are unchanged (#4766).
 
 ### Fixed
+- Every test seam (`test_seam`, `ingest_golden` and the `*_for_test` helpers) is crate-private; the WHIP/WHEP and golden tests that used them now run as this crate's unit tests (#4799).
+- Tests that start `mediamtx` own the child through `test_fixtures::process::KillOnDrop`, including the scratch directory, so a panic cannot leave a server behind (#4812).
 
 - RTSP push now sends an RFC 3550 sender report on interleaved channel 1 before its first RTP packet and every five seconds thereafter, with the sender's SSRC, cumulative RTP packet and payload-octet counts, and an NTP timestamp paired with the current 90 kHz RTP timestamp (#4752).
 - The SRT push test now waits for the source's exact end-of-stream byte count under a generous deadline instead of ending the capture after an idle gap, so a loaded runner cannot truncate the tail. The RTSP/ffmpeg test server sends an RFC 3550 sender report before the first RTP frame, asserts it on the wire, and treats ffmpeg's guessed start-up timestamps and UDP loss explicitly instead of demanding exact frame spacing from the recording (#4776, #4752).

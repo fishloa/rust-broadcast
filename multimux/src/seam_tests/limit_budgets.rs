@@ -10,14 +10,14 @@
 
 use std::time::Duration;
 
-use crate::support::origin::get;
+use crate::test_support::origin::get;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use tower::ServiceExt;
 
 #[test]
 fn a_query_that_merely_contains_the_marker_is_not_a_blocking_reload() {
-    use multimux::origin::limit::{Budget, classify};
+    use crate::origin::limit::{Budget, classify};
     let u = |s: &str| s.parse::<axum::http::Uri>().unwrap();
     assert_eq!(
         classify(&u("/cam1/media.m3u8?_HLS_msnx=1")),
@@ -52,7 +52,7 @@ fn a_query_that_merely_contains_the_marker_is_not_a_blocking_reload() {
 /// then makes one pool per route and the cross-route request gets `200`.
 #[tokio::test(start_paused = true)]
 async fn an_exhausted_ordinary_budget_sheds_and_ops_routes_still_answer() {
-    let app = multimux::origin::limit_budget_test_app(1, Duration::from_millis(50));
+    let app = crate::origin::limit_budget_test_app(1, Duration::from_millis(50));
     let hold = app.clone().oneshot(get("/cam1/master.m3u8")).await.unwrap();
 
     let shed = app.clone().oneshot(get("/cam1/media.m3u8")).await.unwrap();
@@ -78,7 +78,7 @@ async fn an_exhausted_ordinary_budget_sheds_and_ops_routes_still_answer() {
 /// #2948: the queue wait is the helper's `queue` argument, not the default.
 #[tokio::test(start_paused = true)]
 async fn the_queue_wait_is_the_configured_timeout() {
-    let app = multimux::origin::limit_budget_test_app(1, Duration::from_millis(37));
+    let app = crate::origin::limit_budget_test_app(1, Duration::from_millis(37));
     let hold = app.clone().oneshot(get("/cam1/master.m3u8")).await.unwrap();
 
     let started = tokio::time::Instant::now();
@@ -110,7 +110,7 @@ async fn a_shared_concurrency_pool_is_one_across_routes() {
     use tower::ServiceExt as _;
 
     // The real production WHEP router, cap 1 (dialled low to observe sharing).
-    let router = multimux::output::whep::whep_router_for_test(None, 1);
+    let router = crate::output::whep::whep_router_for_test(None, 1);
 
     // Hold the single shared permit by streaming a body that never finishes:
     // axum's `Bytes` extractor inside the concurrency layer keeps the request
@@ -179,7 +179,7 @@ async fn a_shared_concurrency_pool_is_one_across_routes() {
 #[tokio::test]
 async fn the_whip_router_uses_one_shared_pool_across_routes() {
     // The real production WHIP router, cap 1 (dialled low to observe sharing).
-    let router = multimux::test_seam::whip_router_for_test(1, 1);
+    let router = crate::test_seam::whip_router_for_test(1, 1);
 
     // Hold the single shared permit by streaming a body that never finishes.
     let hold = tokio::spawn({
@@ -240,13 +240,13 @@ async fn the_whip_router_uses_one_shared_pool_across_routes() {
 #[tokio::test]
 async fn a_whole_body_response_keeps_its_content_length() {
     for h2 in [false, true] {
-        let app = multimux::origin::limit_budget_test_app(8, Duration::from_millis(50));
+        let app = crate::origin::limit_budget_test_app(8, Duration::from_millis(50));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");
         let addr = listener.local_addr().expect("local addr");
         let token = tokio_util::sync::CancellationToken::new();
-        let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_timeout(
+        let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
             listener,
             app,
             token.clone(),
@@ -256,12 +256,12 @@ async fn a_whole_body_response_keeps_its_content_length() {
         test_fixtures::process::wait_for_port(addr).await;
 
         let client = if h2 {
-            crate::support::http::client_builder()
+            crate::test_support::http::client_builder()
                 .http2_prior_knowledge()
                 .build()
                 .expect("h2c client")
         } else {
-            crate::support::http::client()
+            crate::test_support::http::client()
         };
         let resp = client
             .get(format!("http://{addr}/metrics"))

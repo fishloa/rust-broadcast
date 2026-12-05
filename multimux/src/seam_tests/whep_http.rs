@@ -1,4 +1,3 @@
-#![cfg(all(feature = "whep", feature = "test-hooks"))]
 //! SP2.1/SP2.4: the WHEP endpoint on axum, sharing the origin's output-auth
 //! middleware — a 401 must still carry CORS so a cross-origin browser can
 //! see the challenge.
@@ -30,7 +29,7 @@ a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f
 #[tokio::test]
 async fn whep_post_without_credentials_is_401_with_challenge_and_cors() {
     let (app, _token) =
-        multimux::test_seam::whep::serve_whep_for_test(Some(basic_verifier("user", "pass"))).await;
+        crate::test_seam::whep::serve_whep_for_test(Some(basic_verifier("user", "pass"))).await;
     let resp = app
         .oneshot(
             Request::builder()
@@ -58,7 +57,7 @@ async fn whep_post_without_credentials_is_401_with_challenge_and_cors() {
 /// CHARACTERISATION (pins existing behaviour across the router move).
 #[tokio::test]
 async fn whep_post_with_credentials_against_a_live_trunk_is_201_with_location() {
-    let (app, _token) = multimux::test_seam::whep::serve_whep_for_test_with_trunk(None).await;
+    let (app, _token) = crate::test_seam::whep::serve_whep_for_test_with_trunk(None).await;
     let resp = app
         .oneshot(
             Request::builder()
@@ -86,7 +85,7 @@ async fn whep_post_with_credentials_against_a_live_trunk_is_201_with_location() 
 /// CHARACTERISATION.
 #[tokio::test]
 async fn whep_options_preflight_is_204_with_cors() {
-    let (app, _token) = multimux::test_seam::whep::serve_whep_for_test(None).await;
+    let (app, _token) = crate::test_seam::whep::serve_whep_for_test(None).await;
     let resp = app
         .oneshot(
             Request::builder()
@@ -109,7 +108,7 @@ async fn whep_options_preflight_is_204_with_cors() {
 /// CHARACTERISATION: RequestBodyLimitLayer rejects on Content-Length alone.
 #[tokio::test]
 async fn a_body_over_64_kib_is_rejected_413() {
-    let (app, _token) = multimux::test_seam::whep::serve_whep_for_test(None).await;
+    let (app, _token) = crate::test_seam::whep::serve_whep_for_test(None).await;
     let resp = app
         .oneshot(
             Request::builder()
@@ -129,7 +128,7 @@ async fn a_body_over_64_kib_is_rejected_413() {
 /// multi-candidate offer well below it is accepted.
 #[tokio::test]
 async fn a_body_of_65537_is_rejected_413_even_with_an_empty_body() {
-    let (app, _token) = multimux::test_seam::whep::serve_whep_for_test(None).await;
+    let (app, _token) = crate::test_seam::whep::serve_whep_for_test(None).await;
     let resp = app
         .oneshot(
             Request::builder()
@@ -147,7 +146,7 @@ async fn a_body_of_65537_is_rejected_413_even_with_an_empty_body() {
 
 #[tokio::test]
 async fn a_valid_16_kib_offer_is_accepted_201() {
-    let (app, _token) = multimux::test_seam::whep::serve_whep_for_test_with_trunk(None).await;
+    let (app, _token) = crate::test_seam::whep::serve_whep_for_test_with_trunk(None).await;
     let mut body = OFFER.to_string();
     body.push_str(&format!("a=x-pad:{}\r\n", "x".repeat(16 * 1024)));
     let len = body.len();
@@ -185,7 +184,7 @@ fn basic_verifier(username: &str, password: &str) -> std::sync::Arc<broadcast_au
 /// path is no resource at all. Full behaviour: `whep_session_resource.rs`.
 #[tokio::test]
 async fn whep_patch_and_delete_on_an_unknown_resource_are_404() {
-    let (app, _token) = multimux::test_seam::whep::serve_whep_for_test(None).await;
+    let (app, _token) = crate::test_seam::whep::serve_whep_for_test(None).await;
     for method in ["PATCH", "DELETE"] {
         for path in ["/whep/session/nope", "/whep/session"] {
             let resp = app

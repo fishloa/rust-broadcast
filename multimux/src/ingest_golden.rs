@@ -34,11 +34,6 @@ pub struct Recorded {
 }
 
 impl Recorded {
-    /// This event, rendered as one golden line.
-    pub fn event(&self) -> &str {
-        &self.event
-    }
-
     fn of(event: &SessionEvent) -> Self {
         let event = match event {
             SessionEvent::Established => "Established".to_string(),
@@ -231,21 +226,6 @@ impl Recorder {
         log.iter().map(|r| r.event.clone()).collect()
     }
 
-    /// How many events have been recorded.
-    pub fn len(&self) -> usize {
-        let log = self.log.lock();
-        log.len()
-    }
-
-    /// Whether no event has been recorded yet.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// How many sessions the driver has accepted.
-    pub fn accepted(&self) -> usize {
-        self.accepted.load(Ordering::SeqCst)
-    }
 }
 
 /// Build a [`ListenDriver`] over the sessions in `pending`, recording into a

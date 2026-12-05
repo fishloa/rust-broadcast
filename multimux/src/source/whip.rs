@@ -78,7 +78,7 @@
 //! split RTMP draws between `RtmpConnection::next_events` (I/O) and
 //! `RtmpIngestSession::feed` (sans-IO translation).
 
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 use crate::route::RouteConfig;
 use broadcast_core::ids::TrackId;
 use parking_lot::Mutex;
@@ -111,7 +111,7 @@ use webrtc_runtime::media::{Datagram, MediaEvent, MediaTransport, MediaTransport
 use crate::config::SignallingLimits;
 use crate::error::{MultimuxError, Result};
 use crate::route::RouteHandle;
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 use crate::source::handshake_policy;
 use crate::source::{DriverProgress, Source, Timeouts};
 use crate::webrtc_session::{ResourceGuard, ResourceTable, SessionControl, ensure_connect_info};
@@ -141,23 +141,23 @@ pub const DEFAULT_WHIP_MAX_SESSIONS: usize = 16;
 
 /// Target duration, part target and window of the harness route a
 /// test-hooks load driver runs.
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 const HARNESS_TARGET_DURATION: Duration = Duration::from_secs(1);
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 const HARNESS_PART_TARGET: Duration = Duration::from_millis(500);
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 const HARNESS_WINDOW_SEGMENTS: usize = 8;
 
 /// Ring slots of the harness `Trunk`.
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 const HARNESS_TIMED_SLOTS: usize = 64;
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 const HARNESS_SPARSE_SLOTS: usize = 16;
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 const HARNESS_SEGMENT_SLOTS: usize = 8;
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 const HARNESS_EVENT_SLOTS: usize = 8;
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 const HARNESS_PART_SLOTS: usize = 8;
 
 /// Bound on the accept-pump task's channel — see
@@ -167,7 +167,7 @@ const ACCEPT_QUEUE_CAPACITY: usize = 32;
 /// The handshake budget the test harnesses start a session under when they do
 /// not exercise it: a session offered at harness start is long established
 /// before it elapses.
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 const NEVER_DUE_BUDGET: Duration = Duration::from_secs(600);
 
 /// Max UDP datagram this source reads in one `recv` — matches
@@ -416,7 +416,6 @@ impl WhipRoute {
 /// Test handle over a running `WhipRoute`: the live session count and the
 /// transport-timer fire counter, for bounded condition waits.
 #[cfg(feature = "test-hooks")]
-#[doc(hidden)]
 pub struct WhipRouteShared {
     infra: Arc<WhipInfra>,
 }
@@ -518,9 +517,8 @@ impl WhipRouteShared {
 /// Test harness: bind an ephemeral listener, start the WHIP signalling
 /// server over it, and return the bound address + a shared handle + the
 /// cancel token.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test() -> (
+#[cfg(test)]
+pub(crate) async fn serve_for_test() -> (
     std::net::SocketAddr,
     WhipRouteShared,
     tokio_util::sync::CancellationToken,
@@ -534,9 +532,8 @@ pub async fn serve_for_test() -> (
 ///
 /// When the ephemeral bind or the route's own server start fails — a
 /// harness fatal, which every check is run for.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test_with_read_timeout(
+#[cfg(test)]
+pub(crate) async fn serve_for_test_with_read_timeout(
     read: Duration,
 ) -> (
     std::net::SocketAddr,
@@ -563,9 +560,8 @@ pub async fn serve_for_test_with_read_timeout(
 /// steady read" needs the read loop running). Returns the signalling address,
 /// the shared handle and a cancel token that stops both the server and the
 /// forever-looping `run_whip` task.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test_with_read_load() -> (
+#[cfg(test)]
+pub(crate) async fn serve_for_test_with_read_load() -> (
     std::net::SocketAddr,
     WhipRouteShared,
     tokio_util::sync::CancellationToken,
@@ -577,9 +573,8 @@ pub async fn serve_for_test_with_read_load() -> (
 /// (test-only): a short timeout lets a test observe an idle session being
 /// reaped — and its `last_datagram` entry dropped — without waiting out the
 /// default.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test_with_read_load_and_timeout(
+#[cfg(test)]
+pub(crate) async fn serve_for_test_with_read_load_and_timeout(
     read: Duration,
 ) -> (
     std::net::SocketAddr,
@@ -596,9 +591,8 @@ pub async fn serve_for_test_with_read_load_and_timeout(
 /// session through the `Events` path — a datagram feed advancing past the
 /// deadline turns the session terminal and drops its `last_datagram` entry —
 /// rather than through the read-timeout path.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test_with_read_load_timeout_and_policy(
+#[cfg(test)]
+pub(crate) async fn serve_for_test_with_read_load_timeout_and_policy(
     read: Duration,
     handshake_timeout: Duration,
 ) -> (
@@ -612,9 +606,8 @@ pub async fn serve_for_test_with_read_load_timeout_and_policy(
 /// [`serve_for_test_with_read_load`] with an explicit concurrent-session cap
 /// (test-only): a cap of 1 lets a test prove a `DELETE`d session's capacity
 /// slot is reusable.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test_with_read_load_and_max_sessions(
+#[cfg(test)]
+pub(crate) async fn serve_for_test_with_read_load_and_max_sessions(
     max_sessions: usize,
 ) -> (
     std::net::SocketAddr,
@@ -637,7 +630,7 @@ pub async fn serve_for_test_with_read_load_and_max_sessions(
 ///
 /// When the ephemeral bind or the route's own server start fails — a
 /// harness fatal, which every check is run for.
-#[cfg(feature = "test-hooks")]
+#[cfg(test)]
 async fn serve_read_load_inner(
     read: Duration,
     handshake_timeout: Duration,
@@ -690,23 +683,21 @@ async fn serve_read_load_inner(
     (addr, shared, token)
 }
 
-/// `#[doc(hidden)]` test hook: parse a WHIP offer's ICE credentials (media
+/// test hook: parse a WHIP offer's ICE credentials (media
 /// level first, session level fallback) so `multimux/tests/it/whip_whep_sdp.rs` can pin
 /// the media-first decision.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub fn parse_offer_for_test(offer: &str) -> (String, String) {
+#[cfg(test)]
+pub(crate) fn parse_offer_for_test(offer: &str) -> (String, String) {
     let parsed = parse_whip_offer(offer).expect("parse offer");
     (parsed.remote_ufrag, parsed.remote_pwd)
 }
 
-/// `#[doc(hidden)]` test hook: render a WHIP SDP answer deterministically —
+/// test hook: render a WHIP SDP answer deterministically —
 /// the offer, local address, ICE credentials, fingerprint and candidate lines
 /// are all caller-supplied, so `multimux/tests/it/whip_whep_sdp_documents.rs`
 /// can pin the document without the random cert/candidate values.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub fn render_answer_for_test(
+#[cfg(test)]
+pub(crate) fn render_answer_for_test(
     offer: &str,
     local_addr: std::net::SocketAddr,
     local_ice_ufrag: &str,
@@ -920,9 +911,8 @@ fn whip_router_with_cap(state: Arc<WhipServeState>, max_pending: usize) -> axum:
 /// hand-build a `Router` with `GlobalConcurrencyLimitLayer` (N2b). `max_pending`
 /// overrides [`whip_router_with_cap`]'s concurrency cap so the test can dial it
 /// low and observe the shared pool.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub fn whip_router_for_test(max_sessions: usize, max_pending: usize) -> axum::Router {
+#[cfg(test)]
+pub(crate) fn whip_router_for_test(max_sessions: usize, max_pending: usize) -> axum::Router {
     let (tx, _rx) = mpsc::channel(ACCEPT_QUEUE_CAPACITY);
     let state = Arc::new(WhipServeState {
         tx,

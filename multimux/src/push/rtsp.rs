@@ -83,7 +83,6 @@ pub struct RtspTransportConfig {
     /// A fixed SSRC and RTP clock origin, so a test can record byte-exact
     /// wire output. `None` (production) draws both per connection.
     #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
     pub test_wire: Option<RtpWireState>,
 }
 
@@ -96,7 +95,6 @@ fn per_connection_wire() -> RtpWireState {
 /// The per-connection SSRC and RTP clock origin (RFC 3550 §5.1, RFC 2250
 /// §2's 90 kHz clock). Production draws both per connection; a recorded wire
 /// golden pins both.
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
 pub type RtpWireState = transmux::rtp::RtpClockOrigin;
 
 impl Default for RtspTransportConfig {
@@ -142,7 +140,6 @@ impl RtspTransportConfig {
 
     /// Set a fixed SSRC and RTP clock origin (test hooks only).
     #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
     #[must_use]
     pub fn with_test_wire(mut self, test_wire: RtpWireState) -> Self {
         self.test_wire = Some(test_wire);
@@ -468,9 +465,8 @@ impl RtspTransport {
 /// `test-seams` hook: parse `url` and return [`control_url`], so the
 /// URL-construction test exercises the real path. The failure is the typed one
 /// each step already returns (an invalid URL, or a cannot-be-a-base `rtsp:cam`).
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub fn control_url_for_test(url: &str) -> Result<String, rtsp_runtime::Error> {
+#[cfg(test)]
+pub(crate) fn control_url_for_test(url: &str) -> Result<String, rtsp_runtime::Error> {
     let parsed = url::Url::parse(url)
         .map_err(|_| rtsp_runtime::Error::invalid_url("rtsp URL did not parse"))?;
     rtsp_runtime::sdp::control_url(&parsed)
@@ -506,17 +502,15 @@ fn push_media() -> SdpMedia {
 
 /// `test-seams` hook: the SDP the push announces, so the golden recorded in
 /// `rtsp-runtime`'s tests can reach the private builder.
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub fn push_sdp_for_test() -> Result<String, RtspPushError> {
+#[cfg(test)]
+pub(crate) fn push_sdp_for_test() -> Result<String, RtspPushError> {
     build_sdp()
 }
 
 /// `test-seams` hook: the media sections whose `m=` block the push announces
 /// (see [`push_sdp_for_test`]).
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub fn push_media_for_test() -> Vec<SdpMedia> {
+#[cfg(test)]
+pub(crate) fn push_media_for_test() -> Vec<SdpMedia> {
     vec![push_media()]
 }
 

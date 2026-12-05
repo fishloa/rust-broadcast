@@ -4,6 +4,7 @@
 
 use rustls_platform_verifier::BuilderVerifierExt;
 
+#[doc = "Test-only item."]
 pub fn client_builder() -> reqwest::ClientBuilder {
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let tls = rustls::ClientConfig::builder_with_provider(provider)
@@ -15,6 +16,7 @@ pub fn client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder().use_preconfigured_tls(tls)
 }
 
+#[doc = "Test-only item."]
 pub fn client() -> reqwest::Client {
     client_builder().build().expect("reqwest client")
 }

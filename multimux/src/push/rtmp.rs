@@ -393,9 +393,8 @@ pub enum RtmpProtocolError {
 }
 
 /// `test-seams` hook: the `tcUrl` the shared URL parser gives the transport.
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub fn tc_url_for_test(url: &str) -> Result<String, String> {
+#[cfg(test)]
+pub(crate) fn tc_url_for_test(url: &str) -> Result<String, String> {
     RtmpTarget::parse(url)
         .map(|target| target.tc_url().to_owned())
         .map_err(|err| err.to_string())

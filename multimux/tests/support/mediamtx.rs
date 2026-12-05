@@ -1,16 +1,22 @@
 //! A throw-away `mediamtx` (MIT, an independent RTSP and WebRTC implementation) on ephemeral
 //! loopback ports, killed on drop. Every protocol except the ones a test asks for is off.
 
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use test_fixtures::process::{free_tcp_port, free_udp_port, scratch_dir};
+use test_fixtures::process::{
+    KillOnDrop, free_tcp_port, free_udp_port, scratch_dir,
+};
 
 const READY_WAIT: Duration = Duration::from_secs(60);
 const READY_POLL: Duration = Duration::from_millis(50);
 
+pub fn available() -> bool {
+    test_fixtures::process::tool_available("mediamtx", "--version")
+}
+
 pub struct Mediamtx {
-    child: Child,
+    child: KillOnDrop,
     pub rtsp_port: u16,
     pub webrtc_port: u16,
     dir: test_fixtures::process::Scratch,
@@ -59,13 +65,15 @@ impl Mediamtx {
         std::fs::write(&config_path, config).expect("write mediamtx config");
         let log = std::fs::File::create(dir.join("mediamtx.log")).expect("mediamtx log");
         let log_err = log.try_clone().expect("clone log handle");
-        let child = Command::new(test_fixtures::process::tool("mediamtx"))
-            .arg(&config_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(log))
-            .stderr(Stdio::from(log_err))
-            .spawn()
-            .expect("spawn mediamtx");
+        let child = KillOnDrop(
+            Command::new(test_fixtures::process::tool("mediamtx"))
+                .arg(&config_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::from(log))
+                .stderr(Stdio::from(log_err))
+                .spawn()
+                .expect("spawn mediamtx"),
+        );
         let me = Self {
             child,
             rtsp_port,
@@ -91,6 +99,10 @@ impl Mediamtx {
         }
     }
 
+    pub fn pid(&self) -> u32 {
+        self.child.0.id()
+    }
+
     pub fn log(&self) -> String {
         std::fs::read_to_string(self.dir.join("mediamtx.log")).unwrap_or_default()
     }
@@ -107,12 +119,5 @@ impl Mediamtx {
     #[cfg(all(feature = "whip", feature = "test-hooks"))]
     pub fn whep_url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}/{path}/whep", self.webrtc_port)
-    }
-}
-
-impl Drop for Mediamtx {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }

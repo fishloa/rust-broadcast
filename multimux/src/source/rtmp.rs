@@ -130,7 +130,7 @@
 //!   preserved, only the "reads don't hang forever" property), freeing its
 //!   `max_sessions` slot for the next publisher.
 
-#[cfg(any(test, feature = "test-seams"))]
+#[cfg(test)]
 use crate::route::RouteConfig;
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -171,23 +171,23 @@ pub const DEFAULT_RTMP_MAX_SESSIONS: usize = 16;
 
 /// Target duration, part target and window of the harness route a test-seams
 /// load driver runs.
-#[cfg(feature = "test-seams")]
+#[cfg(test)]
 const HARNESS_TARGET_DURATION: Duration = Duration::from_secs(1);
-#[cfg(feature = "test-seams")]
+#[cfg(test)]
 const HARNESS_PART_TARGET: Duration = Duration::from_millis(500);
-#[cfg(feature = "test-seams")]
+#[cfg(test)]
 const HARNESS_WINDOW_SEGMENTS: usize = 8;
 
 /// Ring slots of the harness `Trunk`.
-#[cfg(feature = "test-seams")]
+#[cfg(test)]
 const HARNESS_TIMED_SLOTS: usize = 64;
-#[cfg(feature = "test-seams")]
+#[cfg(test)]
 const HARNESS_SPARSE_SLOTS: usize = 16;
-#[cfg(feature = "test-seams")]
+#[cfg(test)]
 const HARNESS_SEGMENT_SLOTS: usize = 8;
-#[cfg(feature = "test-seams")]
+#[cfg(test)]
 const HARNESS_EVENT_SLOTS: usize = 8;
-#[cfg(feature = "test-seams")]
+#[cfg(test)]
 const HARNESS_PART_SLOTS: usize = 8;
 
 /// Bound on the accept-pump task's channel — see [`RtmpRoute::ensure_infra`].
@@ -233,7 +233,7 @@ struct RtmpInfra {
     /// Set by the accept pump as it ends, so the next [`RtmpRoute::ensure_infra`]
     /// rebinds instead of reusing a listener whose pump is gone.
     dead: Arc<AtomicBool>,
-    #[cfg(any(test, feature = "test-seams"))]
+    #[cfg(test)]
     local_addr: std::net::SocketAddr,
 }
 
@@ -269,7 +269,7 @@ impl RtmpAcceptor {
         }
     }
 
-    #[cfg(any(test, feature = "test-seams"))]
+    #[cfg(test)]
     fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
         match self {
             RtmpAcceptor::Server(server) => server.local_addr(),
@@ -435,7 +435,7 @@ impl RtmpRoute {
                     })?,
             )),
         };
-        #[cfg(any(test, feature = "test-seams"))]
+        #[cfg(test)]
         let local_addr = acceptor.local_addr().map_err(|e| MultimuxError::Connect {
             reason: format!("rtmp: local address of {}: {e}", self.listen),
         })?;
@@ -469,7 +469,7 @@ impl RtmpRoute {
             tracker,
             cancel,
             dead,
-            #[cfg(any(test, feature = "test-seams"))]
+            #[cfg(test)]
             local_addr,
         });
         *slot = Some(Arc::clone(&infra));
@@ -642,8 +642,8 @@ impl RtmpIngestSession {
     /// Read the next batch of events off the connection — the read `run_rtmp`
     /// drives per session — `test-seams` only, so a golden can step a real
     /// session one protocol read at a time.
-    #[cfg(any(test, feature = "test-seams"))]
-    pub async fn next_events_for_test(&mut self) -> std::io::Result<Option<Vec<ServerEvent>>> {
+    #[cfg(any(test, test))]
+    pub(crate) async fn next_events_for_test(&mut self) -> std::io::Result<Option<Vec<ServerEvent>>> {
         match self.conn.get_mut().as_mut() {
             Some(conn) => conn.next_events().await,
             None => Ok(None),
@@ -816,7 +816,6 @@ async fn advance(
 /// Test harness handle over a running `RtmpRoute`: the monotonic admission
 /// count and the accept-pump notify, for a bounded condition wait.
 #[cfg(any(test, feature = "test-seams"))]
-#[doc(hidden)]
 pub struct RtmpRouteShared {
     admitted_total: Arc<AtomicUsize>,
     admit_count_notify: Arc<tokio::sync::Notify>,
@@ -858,9 +857,8 @@ impl RtmpRouteShared {
 
 /// Bind a route on an ephemeral loopback port, start `run_rtmp` against it,
 /// and return that bound address + a handle + a cancel token.
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub async fn serve_for_test_with_read_load() -> (
+#[cfg(test)]
+pub(crate) async fn serve_for_test_with_read_load() -> (
     std::net::SocketAddr,
     Arc<RtmpRouteShared>,
     tokio_util::sync::CancellationToken,
@@ -899,7 +897,7 @@ pub async fn serve_for_test_with_read_load() -> (
     (addr, shared, token)
 }
 
-#[cfg(feature = "test-seams")]
+#[cfg(test)]
 fn trunk_config_for_test() -> TrunkConfig {
     use std::num::NonZeroUsize;
     let nz = |n: usize| NonZeroUsize::new(n).unwrap();
@@ -911,7 +909,7 @@ fn trunk_config_for_test() -> TrunkConfig {
         .with_part_capacity(nz(HARNESS_PART_SLOTS))
 }
 
-#[cfg(feature = "test-seams")]
+#[cfg(test)]
 fn handshake_for_test() -> HandshakePolicy {
     HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX))
 }

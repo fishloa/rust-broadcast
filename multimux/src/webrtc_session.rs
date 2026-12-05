@@ -407,9 +407,8 @@ pub(crate) fn plan_restart(
     })
 }
 
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub fn restart_fragment_for_test(
+#[cfg(test)]
+pub(crate) fn restart_fragment_for_test(
     fragment: &[u8],
     current_remote_ufrag: &str,
     local_candidates: &[String],

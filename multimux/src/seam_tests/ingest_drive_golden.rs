@@ -1,9 +1,8 @@
-#![cfg(all(feature = "whip", feature = "test-hooks"))]
 //! Issue #2373 step 1: the behaviour the WHIP and RTMP ingest session drive
 //! loops must preserve when they collapse into one shared driver.
 //!
 //! Each case drives a REAL protocol session the way `run_whip`/`run_rtmp` do
-//! today, through `multimux::ingest_golden`'s recording
+//! today, through `crate::ingest_golden`'s recording
 //! [`Listener`](media_plane::ingress::Listener), and compares the resulting
 //! ordered `SessionEvent` sequence — plus the program and track specs it
 //! lands, and the session's final health — against a committed golden under
@@ -32,11 +31,11 @@ use broadcast_core::Serialize;
 use broadcast_core::stage::Instant;
 use media_plane::ingress::{HandshakePolicy, ListenDriver, SessionId};
 use media_plane::trunk::TrunkConfig;
-use multimux::ingest_golden::{
+use crate::ingest_golden::{
     Recorder, RecordingListener, recording_driver, render_health, render_programs,
 };
-use multimux::source::rtmp::RtmpIngestSession;
-use multimux::source::whip::WhipIngestSession;
+use crate::source::rtmp::RtmpIngestSession;
+use crate::source::whip::WhipIngestSession;
 use rtmp_runtime::io::{RtmpConnection, RtmpServerConfig};
 use rtmp_runtime::server::{ServerEvent, ServerSession};
 
@@ -380,7 +379,7 @@ async fn rtmp_publish_event_sequence_matches_the_golden() {
         server,
         RtmpServerConfig::new(
             rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Server),
-            multimux::source::default_timeouts(),
+            crate::source::default_timeouts(),
         ),
     );
     let session = RtmpIngestSession::from_connection(conn);

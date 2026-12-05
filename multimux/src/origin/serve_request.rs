@@ -71,7 +71,6 @@ impl ServeRequest {
     /// live address and passes the listener in, so no test reserves a port and
     /// then races to re-bind it.
     #[cfg(feature = "test-seams")]
-    #[doc(hidden)]
     #[must_use]
     pub fn with_prebound_listeners(
         mut self,
@@ -89,7 +88,6 @@ impl ServeRequest {
     /// (`test-seams` only, SP7.1); the admin path needs
     /// [`Self::with_prebound_listeners`].
     #[cfg(feature = "test-seams")]
-    #[doc(hidden)]
     #[must_use]
     pub fn with_prebound_media(mut self, media: tokio::net::TcpListener) -> Self {
         self.prebound = Some(PreboundListeners { media, admin: None });
@@ -103,7 +101,6 @@ impl ServeRequest {
     /// listener/socket in uses this setter: the binds are spliced into the
     /// config before it is served.
     #[cfg(feature = "test-seams")]
-    #[doc(hidden)]
     #[must_use]
     pub fn with_prebound_binds(mut self, prebound: crate::config::PreboundBinds) -> Self {
         self.config.prebound = prebound;
