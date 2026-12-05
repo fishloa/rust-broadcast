@@ -318,9 +318,15 @@ impl RtpAncPacket {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
-pub struct ExtendedSequenceNumber(pub u16);
+pub struct ExtendedSequenceNumber(u16);
 
 impl ExtendedSequenceNumber {
+    /// Build the high half of an extended sequence number.
+    #[must_use]
+    pub const fn new(value: u16) -> Self {
+        Self(value)
+    }
+
     /// Bits this field contributes to the extended 32-bit counter.
     pub const WIDTH_BITS: u32 = 16;
 
@@ -427,7 +433,7 @@ impl<'a> Parse<'a> for AncRtpPayload {
     fn parse(b: &'a [u8]) -> Result<Self> {
         need_in(b, ANC_RTP_PAYLOAD_HEADER_LEN, "ANC RTP payload header")?;
         let extended_sequence_number =
-            ExtendedSequenceNumber(u16::from_be_bytes(be::<U16_LEN>(b, 0)?));
+            ExtendedSequenceNumber::new(u16::from_be_bytes(be::<U16_LEN>(b, 0)?));
         let length = usize::from(u16::from_be_bytes(be::<U16_LEN>(b, LENGTH_WORD_OFFSET)?));
         let anc_count = usize::from(b[ANC_COUNT_OFFSET]);
         let f_bits = b[FIELD_SENSE_OFFSET] >> F_SHIFT;
@@ -522,9 +528,16 @@ mod tests {
     use alloc::string::ToString;
     use alloc::vec;
 
+    #[test]
+    fn extended_sequence_number_accessor_round_trip() {
+        let number = ExtendedSequenceNumber::new(0x00AB);
+        assert_eq!(number.value(), 0x00AB);
+        assert_eq!(number.high_half(), 0x00AB_0000);
+    }
+
     fn sample_payload() -> AncRtpPayload {
         AncRtpPayload {
-            extended_sequence_number: ExtendedSequenceNumber(0x0001),
+            extended_sequence_number: ExtendedSequenceNumber::new(0x0001),
             field_sense: FieldSense::ProgressiveOrUnspecified,
             anc_packets: vec![
                 RtpAncPacket {
@@ -565,10 +578,10 @@ mod tests {
     /// width defined for a different field.
     #[test]
     fn extended_sequence_number_joins_the_rtp_sequence_number() {
-        let extended = ExtendedSequenceNumber(0x00AB);
+        let extended = ExtendedSequenceNumber::new(0x00AB);
         assert_eq!(extended.high_half(), 0x00AB_0000);
         assert_eq!(extended.extended(0xCDEF), 0x00AB_CDEF);
-        let top = ExtendedSequenceNumber(u16::MAX).extended(u16::MAX);
+        let top = ExtendedSequenceNumber::new(u16::MAX).extended(u16::MAX);
         assert_eq!(top, u32::MAX);
         assert_eq!(top.wrapping_add(1), 0);
     }
@@ -595,7 +608,7 @@ mod tests {
     #[test]
     fn empty_payload_has_zero_count_and_length() {
         let p = AncRtpPayload {
-            extended_sequence_number: ExtendedSequenceNumber(0),
+            extended_sequence_number: ExtendedSequenceNumber::new(0),
             field_sense: FieldSense::ProgressiveOrUnspecified,
             anc_packets: vec![],
         };
@@ -796,7 +809,7 @@ mod tests {
     fn rejects_too_many_anc_packets() {
         let one = &sample_payload().anc_packets[0];
         let mut p = AncRtpPayload {
-            extended_sequence_number: ExtendedSequenceNumber(0),
+            extended_sequence_number: ExtendedSequenceNumber::new(0),
             field_sense: FieldSense::ProgressiveOrUnspecified,
             anc_packets: Vec::new(),
         };

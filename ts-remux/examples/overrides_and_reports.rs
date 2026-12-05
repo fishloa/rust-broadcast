@@ -75,13 +75,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     second
         .pid_overrides
         .push((Pid::try_new(INPUT_AUDIO)?, Pid::try_new(PINNED_AUDIO)?));
-    remux.add_input(InputId(0), first)?;
-    remux.add_input(InputId(1), second)?;
+    remux.add_input(InputId::new(0), first)?;
+    remux.add_input(InputId::new(1), second)?;
 
     let mut files = Vec::new();
     for (index, path) in INPUTS.iter().enumerate() {
         files.push((
-            InputId(u16::try_from(index)?),
+            InputId::new(u16::try_from(index)?),
             File::open(test_fixtures::path(path))?,
             false,
         ));
@@ -118,7 +118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         for id in want {
-            let (_, file, done) = &mut files[usize::from(id.0)];
+            let (_, file, done) = &mut files[usize::from(id.get())];
             let n = if *done { 0 } else { file.read(&mut buf)? };
             let whole = n - n % PACKET;
             if whole == 0 {

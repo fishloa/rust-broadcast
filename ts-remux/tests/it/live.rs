@@ -23,7 +23,7 @@ fn live_output_follows_the_callers_clock_slot_for_slot() {
     let mut cfg = config(BITRATE);
     cfg.pacing = Pacing::Live;
     let mut r = Remux::new(cfg).expect("remux");
-    r.add_input(InputId(0), input(Selection::All))
+    r.add_input(InputId::new(0), input(Selection::All))
         .expect("input");
     let start = 5_000;
     let mut produced = 0u64;
@@ -32,7 +32,7 @@ fn live_output_follows_the_callers_clock_slot_for_slot() {
     while fed + 188 * 7 <= bytes.len() && base.is_none() {
         r.feed(
             Fed {
-                input: InputId(0),
+                input: InputId::new(0),
                 bytes: &bytes[fed..fed + 188 * 7],
             },
             Instant::from_micros(start),
@@ -51,10 +51,10 @@ fn live_output_follows_the_callers_clock_slot_for_slot() {
     let base = base.expect("the output started");
     for step in 1..=20u64 {
         let now = base + step * 10_000;
-        if r.queued(InputId(0)).expect("input") < 100 && fed + 188 * 64 <= bytes.len() {
+        if r.queued(InputId::new(0)).expect("input") < 100 && fed + 188 * 64 <= bytes.len() {
             r.feed(
                 Fed {
-                    input: InputId(0),
+                    input: InputId::new(0),
                     bytes: &bytes[fed..fed + 188 * 64],
                 },
                 Instant::from_micros(now),

@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `InvalidStatusCode` keeps its number private: build it with `new` and read it with `get` (#4800).
+
 ### Added
 
 - `RtspLimits::for_profile` sizes the framing caps and queue depths for the four deployment profiles; every profile keeps the established 1 s keepalive floor, and the Embedded inbound cap is 128 KiB so the largest valid interleaved frame is not refused (#4766).

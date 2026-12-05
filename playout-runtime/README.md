@@ -71,7 +71,7 @@ schedule
         kind: EntryKind::Programme,
         planned_start: 0,
         source_start_pts: 0,
-        codec_config: CodecConfigId(1),
+        codec_config: CodecConfigId::new(1),
     })
     .unwrap();
 // A 30 s ad at 10 minutes (90 kHz ticks), cut from an asset whose own clock
@@ -82,7 +82,7 @@ schedule
         kind: EntryKind::Ad,
         planned_start: 54_000_000,
         source_start_pts: 5_000,
-        codec_config: CodecConfigId(2),
+        codec_config: CodecConfigId::new(2),
     })
     .unwrap();
 

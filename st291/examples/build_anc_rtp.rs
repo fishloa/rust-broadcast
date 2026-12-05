@@ -16,7 +16,7 @@ fn main() {
     // The RFC 8331 §2.1 ANC payload: two ANC packets, on lines 9 and 10 (as
     // in RFC 8331 Figure 1's own worked example).
     let anc_payload = AncRtpPayload {
-        extended_sequence_number: ExtendedSequenceNumber(0),
+        extended_sequence_number: ExtendedSequenceNumber::new(0),
         field_sense: FieldSense::ProgressiveOrUnspecified,
         anc_packets: vec![
             RtpAncPacket {

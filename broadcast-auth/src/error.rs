@@ -124,7 +124,21 @@ impl Error {
 /// Underlying error returned by the `http-auth` crate (a diagnostic string).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
-pub struct HttpAuthError(pub String);
+pub struct HttpAuthError(String);
+
+impl HttpAuthError {
+    /// Wrap the diagnostic string returned by the underlying auth crate.
+    #[must_use]
+    pub fn new(message: String) -> Self {
+        Self(message)
+    }
+
+    /// The diagnostic string.
+    #[must_use]
+    pub fn get(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Why a trusted-proxy entry is not an IP address or CIDR block.
 #[non_exhaustive]

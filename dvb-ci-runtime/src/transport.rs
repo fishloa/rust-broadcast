@@ -36,7 +36,7 @@ fn parse_sb(bytes: &[u8]) -> Option<(u8, SbValue)> {
         return None;
     }
     let body = bytes.get(1 + hdr..1 + hdr + SB_LENGTH_VALUE)?;
-    Some((body[0], SbValue(body[1])))
+    Some((body[0], SbValue::from_byte(body[1])))
 }
 
 /// The numbers a [`Transport`] runs on, all chosen by the caller: EN 50221 §A.4 mandates only
@@ -542,7 +542,7 @@ mod tests {
         v.push((1 + data.len()) as u8);
         v.push(tcid);
         v.extend_from_slice(data);
-        v.extend_from_slice(&[tags::SB, 0x02, tcid, SbValue::new(da).0]);
+        v.extend_from_slice(&[tags::SB, 0x02, tcid, SbValue::new(da).get()]);
         v
     }
 
@@ -625,7 +625,7 @@ mod tests {
         );
 
         // Module acknowledges with a standalone T_SB (data_available = 0).
-        let after_sb = t.on_frame(&[tags::SB, 0x02, 0x01, SbValue::new(false).0]);
+        let after_sb = t.on_frame(&[tags::SB, 0x02, 0x01, SbValue::new(false).get()]);
         assert_eq!(
             after_sb.writes.len(),
             1,
@@ -899,7 +899,7 @@ mod tests {
             0x00,
             0x02,
             0x01,
-            SbValue::new(true).0,
+            SbValue::new(true).get(),
         ]);
         assert_eq!(t.state(), TcState::Active);
         assert_eq!(out.writes, vec![vec![tags::RCV, 0x01, 0x01]]);
@@ -1095,7 +1095,7 @@ mod tests {
             "held until the module answers"
         );
 
-        let out = t.on_frame(&[tags::SB, 0x02, 0x09, SbValue::new(false).0]);
+        let out = t.on_frame(&[tags::SB, 0x02, 0x09, SbValue::new(false).get()]);
         assert_eq!(
             out.error,
             Some(TransportError::WrongTcId {

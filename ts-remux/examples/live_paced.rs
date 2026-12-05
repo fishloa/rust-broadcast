@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut remux = Remux::new(config)?;
     remux.add_input(
-        InputId(0),
+        InputId::new(0),
         InputConfig::new(Selection::All, Overflow::DropNewest),
     )?;
     let mut file = File::open(test_fixtures::path(INPUT))?;
@@ -69,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let n = file.read(&mut buf)?;
         remux.feed(
             Fed {
-                input: InputId(0),
+                input: InputId::new(0),
                 bytes: &buf[..n - n % PACKET],
             },
             Instant::from_micros(now),
@@ -87,10 +87,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for step in 1..=STEPS {
         now = base + step * STEP_MICROS;
         let n = file.read(&mut buf)?;
-        if n >= PACKET && remux.queued(InputId(0)).unwrap_or(0) < 4096 {
+        if n >= PACKET && remux.queued(InputId::new(0)).unwrap_or(0) < 4096 {
             remux.feed(
                 Fed {
-                    input: InputId(0),
+                    input: InputId::new(0),
                     bytes: &buf[..n - n % PACKET],
                 },
                 Instant::from_micros(now),

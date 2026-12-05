@@ -201,12 +201,12 @@ mod tests {
     fn a_free_pid_is_kept_and_a_taken_one_is_reallocated() {
         let mut t = table();
         let a = t.allocate(
-            Key::Es(InputId(0), Pid::from_const(0x0300)),
+            Key::Es(InputId::new(0), Pid::from_const(0x0300)),
             Pid::from_const(0x0300),
             None,
         );
         let b = t.allocate(
-            Key::Es(InputId(1), Pid::from_const(0x0300)),
+            Key::Es(InputId::new(1), Pid::from_const(0x0300)),
             Pid::from_const(0x0300),
             None,
         );
@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn reserved_pids_are_never_handed_out_and_exhaustion_is_reported() {
         let mut t = table();
-        let key = |n: u16| Key::Es(InputId(0), Pid::from_const(0x0200 + n));
+        let key = |n: u16| Key::Es(InputId::new(0), Pid::from_const(0x0200 + n));
         assert_eq!(
             t.allocate(key(0), Pid::from_const(0x0011), None),
             Some(Pid::from_const(0x0100))
@@ -240,13 +240,13 @@ mod tests {
         let mut t = table();
         assert!(t.reserve(Pid::from_const(0x0500)));
         let kept = t.allocate(
-            Key::Es(InputId(0), Pid::from_const(0x0500)),
+            Key::Es(InputId::new(0), Pid::from_const(0x0500)),
             Pid::from_const(0x0500),
             None,
         );
         assert_eq!(kept, Some(Pid::from_const(0x0100)));
         let over = t.allocate(
-            Key::Es(InputId(1), Pid::from_const(0x0900)),
+            Key::Es(InputId::new(1), Pid::from_const(0x0900)),
             Pid::from_const(0x0900),
             Some(Pid::from_const(0x0500)),
         );
@@ -256,11 +256,11 @@ mod tests {
     #[test]
     fn programme_numbers_are_kept_when_unique_and_remapped_when_not() {
         let mut t = ProgrammeTable::new();
-        assert_eq!(t.allocate(InputId(0), 0x0401, None), Some(0x0401));
-        assert_eq!(t.allocate(InputId(1), 0x0401, None), Some(1));
-        assert_eq!(t.allocate(InputId(1), 0x0401, None), Some(1));
-        assert_eq!(t.release(InputId(1), 0x0401), Some(1));
-        assert_eq!(t.allocate(InputId(2), 0x0401, None), Some(1));
+        assert_eq!(t.allocate(InputId::new(0), 0x0401, None), Some(0x0401));
+        assert_eq!(t.allocate(InputId::new(1), 0x0401, None), Some(1));
+        assert_eq!(t.allocate(InputId::new(1), 0x0401, None), Some(1));
+        assert_eq!(t.release(InputId::new(1), 0x0401), Some(1));
+        assert_eq!(t.allocate(InputId::new(2), 0x0401, None), Some(1));
     }
 
     struct Rng(u64);
@@ -281,7 +281,7 @@ mod tests {
             let mut t = table();
             let mut live: BTreeMap<Key, Pid> = BTreeMap::new();
             for _ in 0..400 {
-                let input = InputId(rng.next(4) as u16);
+                let input = InputId::new(rng.next(4) as u16);
                 let wanted = Pid::from_wire_masked(rng.next(0x2000) as u16);
                 let key = Key::Es(input, wanted);
                 if rng.next(5) == 0 {

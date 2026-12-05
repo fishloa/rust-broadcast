@@ -26,7 +26,7 @@ fn main() {
             kind: EntryKind::Programme,
             planned_start: 0,
             source_start_pts: 0,
-            codec_config: CodecConfigId(1), // the channel's steady-state encode.
+            codec_config: CodecConfigId::new(1), // the channel's steady-state encode.
         })
         .unwrap();
 
@@ -39,7 +39,7 @@ fn main() {
             kind: EntryKind::Ad,
             planned_start: 10 * 60 * TICKS_PER_SECOND,
             source_start_pts: 5_000,
-            codec_config: CodecConfigId(2),
+            codec_config: CodecConfigId::new(2),
         })
         .unwrap();
 
@@ -50,7 +50,7 @@ fn main() {
             kind: EntryKind::Programme,
             planned_start: 10 * 60 * TICKS_PER_SECOND + 30 * TICKS_PER_SECOND,
             source_start_pts: 10 * 60 * TICKS_PER_SECOND, // resuming mid-asset.
-            codec_config: CodecConfigId(1),
+            codec_config: CodecConfigId::new(1),
         })
         .unwrap();
 

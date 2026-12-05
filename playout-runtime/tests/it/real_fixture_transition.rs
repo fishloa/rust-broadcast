@@ -84,14 +84,14 @@ fn transition_into_a_real_non_idr_aligned_cue_plans_a_continuous_timeline() {
         kind: EntryKind::Programme,
         planned_start: 0,
         source_start_pts: 0,
-        codec_config: CodecConfigId(1),
+        codec_config: CodecConfigId::new(1),
     };
     let ad = ScheduleEntry {
         id: "ad-1".into(),
         kind: EntryKind::Ad,
         planned_start: NEAREST_KEYFRAME_PTS,
         source_start_pts: AD_SOURCE_START_PTS,
-        codec_config: CodecConfigId(2), // a different codec config: real SSAI splices commonly do.
+        codec_config: CodecConfigId::new(2), // a different codec config: real SSAI splices commonly do.
     };
 
     let mut schedule = Schedule::new();
