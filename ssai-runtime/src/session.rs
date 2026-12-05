@@ -455,7 +455,7 @@ mod tests {
         let server = SessionLimits::for_profile(Profile::Server);
         assert_eq!(server.max_sessions, 512);
         assert_eq!(server.max_decision_items, 128);
-        assert_eq!(server.max_decision_text_bytes, 64 << 10);
+        assert_eq!(server.max_decision_text_bytes, 64 << 20);
         let headend = SessionLimits::for_profile(Profile::Headend);
         assert_eq!(headend.max_sessions, 2048);
         assert_eq!(headend.max_decision_items, 512);

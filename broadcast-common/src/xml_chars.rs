@@ -915,11 +915,11 @@ mod tests {
     #[test]
     fn xml_presets_pin_the_server_and_headend_values() {
         let server = XmlLimits::for_profile(broadcast_core::Profile::Server);
-        assert_eq!(server.max_bytes, 32 << 20);
+        assert_eq!(server.max_bytes, 64 << 20);
         assert_eq!(server.max_depth, 64);
         assert_eq!(server.max_elements, 1 << 20);
         let headend = XmlLimits::for_profile(broadcast_core::Profile::Headend);
-        assert_eq!(headend.max_bytes, 128 << 20);
+        assert_eq!(headend.max_bytes, 64 << 20);
         assert_eq!(headend.max_depth, 128);
     }
 

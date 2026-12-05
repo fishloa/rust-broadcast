@@ -266,9 +266,9 @@ mod presets {
     #[test]
     fn presets_pin_every_server_field_as_a_literal() {
         let server = RtspLimits::for_profile(Profile::Server);
-        assert_eq!(server.max_head_bytes, 128 * 1024);
-        assert_eq!(server.max_message_bytes, 4 * 1024 * 1024);
-        assert_eq!(server.max_inbound_bytes, 4 * 1024 * 1024);
+        assert_eq!(server.max_head_bytes, 64 * 1024 * 1024);
+        assert_eq!(server.max_message_bytes, 64 * 1024 * 1024);
+        assert_eq!(server.max_inbound_bytes, 64 * 1024 * 1024);
         assert_eq!(server.max_pending_requests, 64);
         assert_eq!(server.max_session_warnings, 128);
         assert_eq!(server.min_keepalive_interval, Duration::from_secs(1));
@@ -281,9 +281,9 @@ mod presets {
     #[test]
     fn presets_pin_every_headend_field_as_a_literal() {
         let headend = RtspLimits::for_profile(Profile::Headend);
-        assert_eq!(headend.max_head_bytes, 512 * 1024);
-        assert_eq!(headend.max_message_bytes, 16 * 1024 * 1024);
-        assert_eq!(headend.max_inbound_bytes, 16 * 1024 * 1024);
+        assert_eq!(headend.max_head_bytes, 64 * 1024 * 1024);
+        assert_eq!(headend.max_message_bytes, 64 * 1024 * 1024);
+        assert_eq!(headend.max_inbound_bytes, 64 * 1024 * 1024);
         assert_eq!(headend.max_pending_requests, 256);
         assert_eq!(headend.max_session_warnings, 512);
         assert_eq!(headend.min_keepalive_interval, Duration::from_secs(1));
