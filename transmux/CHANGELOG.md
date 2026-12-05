@@ -7,17 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+### Breaking
 
-- Media-unit presets now name `broadcast_core::units::UNIT_BYTES_4K` instead of restating 64 MiB (#4809).
-
-### Changed
-
-- Per-unit caps now 64 MiB on all profiles: RTP access unit was 1/4/4/4 MiB, Program Stream unit was 4/16/64/64 MiB and TS unattributed PES unit was 1/4/4/4 MiB (#4809). Real 4K TS and MP4 fixtures demux under `Profile::Embedded`.
-
-### Fixed
-
-- Smooth fragment probes treat a byte run with no `moof` as undetermined rather than clear (#4791).
+- `TsDemuxLimits::for_profile` accepts real 4K and contribution media on every profile: a per-unit cap is a ceiling, not an allocation, so it is the same on all four. `max_pes_unit_bytes` is 64 MiB everywhere (was Embedded 2 MiB, Device 4 MiB, Server 4 MiB, Headend 4 MiB); `max_probe_backlog_bytes` is 64 MiB everywhere (was 1, 4, 4 and 4 MiB); `max_probe_backlog_total_bytes` is 64 MiB everywhere (was 4, 16, 64 and 64 MiB); `max_pes_total_bytes` holds one unit, Embedded 8 MiB to 64 MiB and Device 32 MiB to 64 MiB. The `transmux` binary's own 64 MiB PES unit ceiling is deleted, since the preset now carries it; its per-PID probe backlog rises from 4 MiB to 64 MiB (#4775).
+- `DiscontinuityKind::TimelineReanchored` is a struct variant `TimelineReanchored { step }`; match it with `{ .. }` (#4771).
 
 ### Added
 
@@ -29,17 +22,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `PendingLimits::max_bytes` is 64 MiB on every profile (was 32/128/512/512 MiB) and `InterleaveLimits::max_held_bytes` is 64 MiB (was 4/16/16/16 MiB), so one 4K access unit and one un-cut segment fit on Embedded (#4809).
+- `PsDemuxLimits::max_held_bytes` on Embedded is 64 MiB (was 8 MiB), enough to hold one 4K access unit while a track is announced (#4809).
+- The CLI headend preset carries 16 MiB of top-level box bodies, restoring its byte-exact-rewrite behaviour (#4809).
+- The 4K gate drives a synthetic 20 MiB fMP4 sample through the writer/reader and a 5 MiB RTP access unit, both under `Profile::Embedded`; each assertion fails with the former cap (#4809).
+- `PsDemuxLimits::max_total_held_bytes` is 512 MiB on every profile (was 16/128/512/512 MiB), never below the per-stream hold (#4809).
+- Media-unit presets now name `broadcast_core::units::UNIT_BYTES_4K` instead of restating 64 MiB (#4809).
+- Per-unit caps now 64 MiB on all profiles: RTP access unit was 1/4/4/4 MiB, Program Stream unit was 4/16/64/64 MiB and TS unattributed PES unit was 1/4/4/4 MiB (#4809). Real 4K TS and MP4 fixtures demux under `Profile::Embedded`.
 - The FLV demuxer skips a video info/command frame (FrameType 5) before parsing an AVC packet header, so a legal short command frame is no longer reported as a dropped media unit (#4789-review).
 - The FLV demuxer reports a truncated AVC or AAC tag body as `DamageKind::MediaUnitDropped` at that tag's offset instead of skipping it silently; non-AVC/non-AAC tags stay out of scope (#4792).
 - PMT `ES_info` merging stops at the first malformed inherited descriptor and drops its incomplete tail before appending synthesized descriptors, so the emitted loop is framed correctly and codec-identifying descriptors are no longer swallowed by a declared-but-missing body. The dropped tail is reported through `TsMuxStage::take_damage()` as `DamageKind::MetadataSkipped` (#4789).
 - The RTP packetiser sets the marker bit only on the last packet of an AAC access unit, including after a discontinuity: RFC 3640 §3.1's marker is the end of the AU, not RFC 3551 §4.1's generic start-of-talkspurt. A fragmented first AU after a break is no longer discarded by reassemblers (#4781).
 - The `transmux` binary sizes its limits with `Profile::Headend` in place of its own constants. Its values are unchanged except the MP4/HEIF caps that were unlimited, which are now the preset's finite numbers (2^24 items, properties and references, 2^30 fragment samples, 2^24 item ranges, a 1 GiB resync scan); the 64 MiB TS PES unit ceiling stays the binary's own (#4766). The binary now keeps up to 16 MiB of top-level `free`, `skip`, `uuid` and file-level `meta` boxes it read (`max_carried_box_bytes` was 0) so a rewrite reproduces them byte-exact instead of dropping them (#4766).
 
-### Breaking
+### Fixed
 
-- `TsDemuxLimits::for_profile` accepts real 4K and contribution media on every profile: a per-unit cap is a ceiling, not an allocation, so it is the same on all four. `max_pes_unit_bytes` is 64 MiB everywhere (was Embedded 2 MiB, Device 4 MiB, Server 4 MiB, Headend 4 MiB); `max_probe_backlog_bytes` is 64 MiB everywhere (was 1, 4, 4 and 4 MiB); `max_probe_backlog_total_bytes` is 64 MiB everywhere (was 4, 16, 64 and 64 MiB); `max_pes_total_bytes` holds one unit, Embedded 8 MiB to 64 MiB and Device 32 MiB to 64 MiB. The `transmux` binary's own 64 MiB PES unit ceiling is deleted, since the preset now carries it; its per-PID probe backlog rises from 4 MiB to 64 MiB (#4775).
-- `DiscontinuityKind::TimelineReanchored` is a struct variant `TimelineReanchored { step }`; match it with `{ .. }` (#4771).
-
+- Smooth fragment probes treat a byte run with no `moof` as undetermined rather than clear (#4791).
 ## [0.34.0] - 2026-12-04
 - SCTE 35 `emsg` examples and tests use version 1 with a PeriodStart-relative `presentation_time` (ANSI/SCTE 214-1:2024 §7.7.1(2), §7.7.3, `private/specs-verified/scte/dash/scte-214-1-2024.md`).
 
@@ -5860,20 +5858,3 @@ folded in here for a complete record, newest first).
   box framing.
 
 _Unreleased — `transmux` has not yet been published to crates.io._
-
-### Changed
-
-- `PendingLimits::max_bytes` is 64 MiB on every profile (was 32/128/512/512 MiB) and `InterleaveLimits::max_held_bytes` is 64 MiB (was 4/16/16/16 MiB), so one 4K access unit and one un-cut segment fit on Embedded (#4809).
-- `PsDemuxLimits::max_held_bytes` on Embedded is 64 MiB (was 8 MiB), enough to hold one 4K access unit while a track is announced (#4809).
-
-### Changed
-
-- The CLI headend preset carries 16 MiB of top-level box bodies, restoring its byte-exact-rewrite behaviour (#4809).
-
-### Changed
-
-- The 4K gate drives a synthetic 20 MiB fMP4 sample through the writer/reader and a 5 MiB RTP access unit, both under `Profile::Embedded`; each assertion fails with the former cap (#4809).
-
-### Changed
-
-- `PsDemuxLimits::max_total_held_bytes` is 512 MiB on every profile (was 16/128/512/512 MiB), never below the per-stream hold (#4809).

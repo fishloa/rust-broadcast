@@ -7,14 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- The held-media preset is one `UNIT_BYTES_4K` value, not a select over four equal values (#4809).
-
-### Changed
-
-- `SegmenterLimits::for_profile` IDR hold is 64 MiB on every profile (was 4/16/32/64 MiB) and `FileStreamLimits::for_profile` start window is 64 MiB (was 4/16/16/16 MiB), so a 4K file stream never stalls on a small profile (#4809).
-
 ### Breaking
 
 - Pacing, publish-queue and segmenter-timeline clocks come from the caller's `broadcast_core::stage::Instant`: `StreamingFileSession` uses the `Stage::feed` now, `IngestDriver::now` carries it to segmenters, and `next_due` returns a stage instant. `WallClock` is deleted. A new `deadlines` guard rejects unreviewed host-clock reads in this crate and `dvb-ci-runtime`; the one blocking `SegmentWriter::publish_segment` wait is documented and allowlisted (#4801).
@@ -24,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `for_profile(Profile)` presets and a typed `with_*` setter per field on `TrunkLimits`, `SegmenterLimits`, `AudioFollowerLimits`, `PublishQueueLimits`, `HeldLimits`, `TsSessionLimits` and `FileStreamLimits` (which also takes the Matroska stage's `MatroskaDemuxConfig`), and `IngestConfig::for_profile(profile, handshake)` with `with_handshake`. Every preset number is a documented constant; `Embedded` values are provisional until measured on armv7/wasm32 (#4766).
 - `TrunkConfig` and `IngestConfig` derive `PartialEq` and `Eq` (#4766).
 
+### Changed
+
+- `HeldLimits::bytes` on Embedded and Device is 64 MiB (was 8 and 32 MiB), enough to hold one 4K access unit before the programme is announced (#4809).
+- The held-media preset is one `UNIT_BYTES_4K` value, not a select over four equal values (#4809).
+- `SegmenterLimits::for_profile` IDR hold is 64 MiB on every profile (was 4/16/32/64 MiB) and `FileStreamLimits::for_profile` start window is 64 MiB (was 4/16/16/16 MiB), so a 4K file stream never stalls on a small profile (#4809).
 ## [0.15.0] - 2026-12-04
 ### Breaking
 
@@ -1063,7 +1060,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `Trunk::writer()`/`.publish()`/`.publish_event()` directly) needs to
     take a second handle via the new `Trunk::segment_writer()` for
     `publish_segment`/`publish_part`/`note_segment_start`/`set_time_anchor`.
-
-### Changed
-
-- `HeldLimits::bytes` on Embedded and Device is 64 MiB (was 8 and 32 MiB), enough to hold one 4K access unit before the programme is announced (#4809).

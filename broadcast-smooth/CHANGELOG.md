@@ -7,14 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- `SmoothLimits::for_profile` codec-private-data cap is 256 KiB on every profile (was 4/16/64/256 KiB) (#4809).
-
 ### Added
 
 - `SmoothLimits::for_profile` sizes the chunk-run and codec-private-data caps for the four deployment profiles (#4766).
 
+### Changed
+
+- `SmoothLimits::for_profile` codec-private-data cap is 256 KiB on every profile (was 4/16/64/256 KiB) (#4809).
 ## [0.4.0] - 2026-12-04
 ### Breaking
 

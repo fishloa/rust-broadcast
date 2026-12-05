@@ -6,14 +6,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
-
-- `AuthLimits::for_profile` per-header caps are their old Headend values on every profile: cookie 32 KiB, path 8 KiB, header 256 KiB (was 4/8/16/32 KiB, 512 B/1/4/8 KiB and 8/16/64/256 KiB) (#4809). Counts still scale by profile.
-
 ### Added
 
 - `AuthLimits::for_profile` and `DigestLimits::for_profile` size the cookie jar and Digest replay table for the four deployment profiles (#4766).
 
+### Changed
+
+- `AuthLimits::for_profile` per-header caps are their old Headend values on every profile: cookie 32 KiB, path 8 KiB, header 256 KiB (was 4/8/16/32 KiB, 512 B/1/4/8 KiB and 8/16/64/256 KiB) (#4809). Counts still scale by profile.
 ## [0.10.0] - 2026-12-04
 ### Breaking
 
