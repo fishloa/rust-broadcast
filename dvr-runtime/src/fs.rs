@@ -54,7 +54,7 @@ const CACHE_SEGMENTS_DEVICE: usize = 16 << 10;
 const CACHE_SEGMENTS_SERVER: usize = 64 << 10;
 /// Headend: a whole multiplex's segments.
 const CACHE_SEGMENTS_HEADEND: usize = 1 << 20;
-/// Every profile: the shared 4K-safe per-unit playlist ceiling (#4809).
+/// Every profile: the old Headend playlist ceiling, 64 MiB, a non-media hostile-input bound (#4809).
 const CACHE_PLAYLIST_BYTES: usize = 64 << 20;
 
 /// Embedded: few segments in a small playlist. Provisional until measured on armv7/wasm32 (#4766).

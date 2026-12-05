@@ -201,7 +201,6 @@ const PRESET_MAX_REMEMBERED_INDEXES_DEVICE: usize = 16;
 const PRESET_MAX_REMEMBERED_INDEXES_SERVER: usize = 16;
 /// Headend: 16 remembered sidx indexes, the packager's value.
 const PRESET_MAX_REMEMBERED_INDEXES_HEADEND: usize = 16;
-/// Every profile: the shared 4K-safe per-unit carried box ceiling (#4809).
 /// Embedded: carry no top-level box body for a rewrite. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_CARRIED_BOX_BYTES_EMBEDDED: u64 = 0;
 /// Device: carry no top-level box body for a rewrite.

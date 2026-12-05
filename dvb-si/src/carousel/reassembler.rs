@@ -133,8 +133,8 @@ impl ReassemblerLimits {
         self
     }
 }
-/// Every profile: the shared 4K-safe per-unit carousel module ceiling (#4809).
-const REASSEMBLER_MODULE: u32 = broadcast_core::units::UNIT_BYTES_4K as u32;
+/// Every profile: the old Headend carousel module ceiling, 64 MiB (#4809).
+const REASSEMBLER_MODULE: u32 = 64 << 20;
 /// Embedded: 2 MiB held across carousels. Provisional until measured on armv7/wasm32 (#4766).
 const REASSEMBLER_BYTES_EMBEDDED: usize = 2 << 20;
 /// Device: 8 MiB held across carousels.

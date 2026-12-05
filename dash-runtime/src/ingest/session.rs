@@ -112,10 +112,9 @@ pub struct SegmentHandle {
 pub struct DashifIngestConfig {
     /// Hard cap on one ingested object's body.
     pub max_object_bytes: usize,
-    /// Cap on one buffered (non-segment) object: manifests and init segments
-    /// are kilobytes and every buffered byte is held in memory until consumed,
-    /// so this is far below `max_object_bytes`, which bounds a streamed media
-    /// segment. The effective cap is the smaller of the two.
+    /// Cap on one buffered (non-segment) object. Equal to
+    /// `max_object_bytes` on every profile: both are 64 MiB unit ceilings, so
+    /// no profile refuses a 4K object (#4809).
     pub max_buffered_object_bytes: usize,
     /// Bytes of non-segment objects held buffered at once, summed over
     /// concurrent requests; a request that would exceed it is refused.
