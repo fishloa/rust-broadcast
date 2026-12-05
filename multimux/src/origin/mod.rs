@@ -4229,10 +4229,7 @@ mod tests {
         // Advance the clock past the nonce lifetime before the client's
         // (otherwise-correct) answer ever reaches the server.
         now.fetch_add(
-            crate::config::digest_limits()
-                .nonce_lifetime
-                .as_secs()
-                + 1,
+            crate::config::digest_limits().nonce_lifetime.as_secs() + 1,
             Ordering::SeqCst,
         );
 

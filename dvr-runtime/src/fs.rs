@@ -37,7 +37,6 @@ use crate::{
     ArchiveConfig, ArchiveContainer, ArchiveError, ArchiveName, ConfigError, PeriodNum, WriterEvent,
 };
 
-
 /// Embedded: a few playlists on a small device. Provisional until measured on armv7/wasm32 (#4766).
 const CACHE_ENTRIES_EMBEDDED: usize = 8;
 /// Device: one service's recent periods.

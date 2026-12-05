@@ -117,7 +117,6 @@ pub struct DashConfig {
     pub forced_resync_min_gap: Duration,
 }
 
-
 /// Embedded: the MPD reader bounds for that deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
     max_bytes: 64 << 20,

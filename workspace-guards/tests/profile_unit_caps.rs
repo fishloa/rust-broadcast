@@ -14,25 +14,46 @@ use std::path::{Path, PathBuf};
 type Caps = BTreeMap<(String, String), BTreeMap<String, String>>;
 
 const ALLOWED_DIFFERENCES: &[(&str, &str)] = &[
-    ("PS_DEMUX_MAX_PROBE_BYTES", "probe backlog, not one media unit"),
-    ("PS_DEMUX_MAX_HELD_BYTES", "aggregate PES hold before announcement"),
-    ("PS_DEMUX_MAX_TOTAL_HELD_BYTES", "aggregate hold across streams"),
+    (
+        "PS_DEMUX_MAX_PROBE_BYTES",
+        "probe backlog, not one media unit",
+    ),
+    (
+        "PS_DEMUX_MAX_HELD_BYTES",
+        "aggregate PES hold before announcement",
+    ),
+    (
+        "PS_DEMUX_MAX_TOTAL_HELD_BYTES",
+        "aggregate hold across streams",
+    ),
     ("REASSEMBLER_BYTES", "aggregate carousel hold"),
     ("SESSION_MAX_QUEUED_BYTES", "session-wide sample queue"),
-    ("SESSION_TRACKS_HOLD_MAX_INPUT_BYTES", "track announcement hold"),
+    (
+        "SESSION_TRACKS_HOLD_MAX_INPUT_BYTES",
+        "track announcement hold",
+    ),
     ("SESSION_TRACKS_HOLD_QUIET_INPUT_BYTES", "quiet-track hold"),
     ("UDP_REORDER_BYTES", "RTP reorder window"),
     ("HLS_MAX_PENDING_KEYED_BYTES", "keyed segment backlog"),
     ("HLS_MAX_PENDING_DEMUX_BYTES", "demux backlog"),
     ("HLS_DEMUX_FEED_BYTES", "one feed chunk, not a unit cap"),
     ("SMOOTH_MAX_HELD_BYTES", "chunk-plan hold"),
-    ("TS_HTTP_MAX_REFUSED_REASON_BYTES", "non-media refusal reason"),
-    ("CHUNK_MAX_IN_PROGRESS_BYTES", "aggregate in-flight RTMP messages"),
+    (
+        "TS_HTTP_MAX_REFUSED_REASON_BYTES",
+        "non-media refusal reason",
+    ),
+    (
+        "CHUNK_MAX_IN_PROGRESS_BYTES",
+        "aggregate in-flight RTMP messages",
+    ),
     ("FILE_STREAM_MAX_QUEUED_BYTES", "aggregate file-read queue"),
     ("INGEST_BUFFERED_BUDGET_BYTES", "aggregate ingest budget"),
     ("INGEST_MAX_READ_BYTES", "one read chunk, not a unit cap"),
     ("PRESET_MAX_CARRIED_BOX_BYTES", "rewrite behaviour switch"),
-    ("PRESET_MAX_RESYNC_SCAN_BYTES", "hostile-box resync scan budget"),
+    (
+        "PRESET_MAX_RESYNC_SCAN_BYTES",
+        "hostile-box resync scan budget",
+    ),
     ("RETENTION_BYTES", "DVR retention, not a per-unit cap"),
     ("CLIENT_DEMUX_FEED_BYTES", "one feed chunk, not a unit cap"),
 ];
@@ -76,10 +97,12 @@ fn scan(caps: &mut Caps, file: &Path, source: &str) {
         let Some((_, value)) = rest.split_once('=') else {
             continue;
         };
-        caps.entry((file.display().to_string(), base.to_string())).or_default().insert(
-            profile.to_string(),
-            value.trim().trim_end_matches(';').to_string(),
-        );
+        caps.entry((file.display().to_string(), base.to_string()))
+            .or_default()
+            .insert(
+                profile.to_string(),
+                value.trim().trim_end_matches(';').to_string(),
+            );
     }
 }
 
@@ -102,7 +125,10 @@ fn collect() -> Caps {
 fn every_media_byte_cap_is_equal_across_profiles() {
     let caps = collect();
     for ((file, name), values) in &caps {
-        if ALLOWED_DIFFERENCES.iter().any(|(allowed, _)| allowed == name) {
+        if ALLOWED_DIFFERENCES
+            .iter()
+            .any(|(allowed, _)| allowed == name)
+        {
             continue;
         }
         let values: Vec<_> = values.values().collect();
@@ -144,7 +170,10 @@ fn the_scanner_bites_on_a_profile_differing_media_cap() {
         "const RTP_STREAM_MAX_AU_BYTES_EMBEDDED: usize = 1 << 20;\nconst RTP_STREAM_MAX_AU_BYTES_DEVICE: usize = 4 << 20;\n",
     );
     let values = caps
-        .get(&("self-test.rs".to_string(), "RTP_STREAM_MAX_AU_BYTES".to_string()))
+        .get(&(
+            "self-test.rs".to_string(),
+            "RTP_STREAM_MAX_AU_BYTES".to_string(),
+        ))
         .expect("scanned cap");
     assert_ne!(values["EMBEDDED"], values["DEVICE"]);
 }

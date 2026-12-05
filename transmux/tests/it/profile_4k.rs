@@ -8,8 +8,8 @@ use broadcast_core::Profile;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use test_harness::collect::{Collected, CollectedTrack, media_from_events};
 use transmux::ir::CodecConfig;
-use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
+use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{StreamingTsDemux, TsDemuxLimits};
 
 const TS: &str = "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.ts";
@@ -126,14 +126,7 @@ fn synthetic_ts() -> Vec<u8> {
     let mut data = vec![0xAA; SYNTHETIC_UNIT];
     data[..4].copy_from_slice(&((SYNTHETIC_UNIT - 4) as u32).to_be_bytes());
     data[4] = 0x41;
-    let sample = transmux::Sample::new(
-        data,
-        Some(0),
-        Some(0),
-        Some(90_000),
-        true,
-    )
-    .expect("sample");
+    let sample = transmux::Sample::new(data, Some(0), Some(0), Some(90_000), true).expect("sample");
     Stage::feed(
         &mut stage,
         MuxInput::Sample {
@@ -170,7 +163,7 @@ fn embedded_fmp4_reader_accepts_a_fragment_over_16_mib() {
     use broadcast_core::ids::TrackId;
     use broadcast_core::timescale::Timescale;
     use isobmff::writer::{
-        FragmentTrack, FragmentedWriter, FragmentOptions, SampleData, SampleMeta, SampleEntry,
+        FragmentOptions, FragmentTrack, FragmentedWriter, SampleData, SampleEntry, SampleMeta,
         TrackSetup, Writer, fragmented_segment,
     };
     use isobmff::{Mode, Reader, ReaderConfig, SampleOrder, Step};
@@ -249,7 +242,10 @@ fn embedded_fmp4_reader_accepts_a_fragment_over_16_mib() {
             other => eprintln!("STEP {other:?}"),
         }
     }
-    assert!(largest >= SYNTHETIC_UNIT, "the 20 MiB MP4 sample was not read");
+    assert!(
+        largest >= SYNTHETIC_UNIT,
+        "the 20 MiB MP4 sample was not read"
+    );
 }
 
 fn rtp_avc_config() -> CodecConfig {
@@ -276,9 +272,9 @@ fn rtp_avc_config() -> CodecConfig {
 #[test]
 fn embedded_rtp_depacketiser_accepts_an_access_unit_over_4_mib() {
     use broadcast_core::ids::TrackId;
-    use transmux::rtp_stream::{RtpStreamDepacketiser, RtpStreamTrack};
-    use transmux::rtp::RtpMediaKind;
     use transmux::RtpStreamLimits;
+    use transmux::rtp::RtpMediaKind;
+    use transmux::rtp_stream::{RtpStreamDepacketiser, RtpStreamTrack};
 
     let id = TrackId::new(1);
     let mut depacketiser = RtpStreamDepacketiser::new(
@@ -296,5 +292,7 @@ fn embedded_rtp_depacketiser_accepts_an_access_unit_over_4_mib() {
     packet.extend_from_slice(&[0, 0, 0, 0]);
     packet.push(0x65);
     packet.resize(13 + 5 * 1024 * 1024, 0xAA);
-    depacketiser.push(id, &packet).expect("a 5 MiB AU is accepted");
+    depacketiser
+        .push(id, &packet)
+        .expect("a 5 MiB AU is accepted");
 }
