@@ -816,8 +816,8 @@ fn bytes_past_a_boxs_declared_fields_are_carried_or_refused() {
 /// or refuses.
 const PINNED_REWRITES_PAST_FIELDS: &[&str] = &[
     "clap", "ctts", "elng", "elst", "frma", "hmhd", "iinf", "iloc", "iods", "kind", "mdhd", "mehd",
-    "mfhd", "mfro", "mvhd", "nmhd", "pasp", "pitm", "prft", "saio", "sbgp", "schi", "sgpd", "sinf",
-    "smhd", "srat", "ssix", "stco", "stsc", "stss", "stts", "tfdt", "tkhd", "trex", "vmhd",
+    "mfhd", "mfro", "mvhd", "nmhd", "pasp", "pitm", "prft", "saio", "sbgp", "schi", "sgpd", "smhd",
+    "srat", "ssix", "stco", "stsc", "stss", "stts", "tfdt", "tkhd", "trex", "vmhd",
 ];
 
 #[test]

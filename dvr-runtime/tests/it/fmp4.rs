@@ -148,7 +148,7 @@ pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
     let archive_config = ArchiveConfig::new(
         ArchiveContainer::Fmp4,
         Duration::from_secs(2),
-        RetentionLimits::unset().with_periods(nz(10)),
+        RetentionLimits::unlimited().with_periods(nz(10)),
         3,
         std::num::NonZeroUsize::MAX,
         test_harness::limits::hls().max_playlist_bytes,

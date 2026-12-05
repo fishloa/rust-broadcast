@@ -2614,6 +2614,12 @@ pub struct Mp4AudioEnhancementSampleEntry {
 }
 
 impl Mp4AudioEnhancementSampleEntry {
+    /// Bytes of the fixed part before the children, QuickTime extension
+    /// included.
+    pub(crate) fn fixed_len(&self) -> usize {
+        self.entry.fixed_len()
+    }
+
     /// The box type.
     pub const FOURCC: [u8; BOX_TYPE_SIZE] = *b"m4ae";
     /// The `esds` box type.

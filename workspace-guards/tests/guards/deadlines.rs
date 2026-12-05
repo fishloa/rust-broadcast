@@ -60,7 +60,7 @@ const CLOCK_OPERANDS: &[&str] = &["Instant", "_at"];
 /// The production code of a file as `(line number, line)` pairs, from the shared
 /// lexer so a brace or quote inside a string cannot desynchronise it.
 fn code_lines(text: &str) -> Vec<(usize, String)> {
-    workspace_guards::scan::non_test_source_blanked(text)
+    workspace_guards::scan::non_test_source(text)
         .lines()
         .enumerate()
         .filter(|(_, line)| !line.trim_start().starts_with("//"))

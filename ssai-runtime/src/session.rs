@@ -46,6 +46,33 @@ impl BreakState {
     }
 }
 
+/// Embedded: one channel's ad breaks on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const SSAI_MAX_SESSIONS_EMBEDDED: usize = 16;
+/// Device: one playback session plus a few followers.
+const SSAI_MAX_SESSIONS_DEVICE: usize = 64;
+/// Server: the ad breaks of a few channels.
+const SSAI_MAX_SESSIONS_SERVER: usize = 512;
+/// Headend: a whole multiplex's breaks.
+const SSAI_MAX_SESSIONS_HEADEND: usize = 2048;
+
+/// Embedded: a short decision on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const SSAI_MAX_DECISION_ITEMS_EMBEDDED: usize = 8;
+/// Device: the identifiers one ad decision carries.
+const SSAI_MAX_DECISION_ITEMS_DEVICE: usize = 32;
+/// Server: a decision from several providers.
+const SSAI_MAX_DECISION_ITEMS_SERVER: usize = 128;
+/// Headend: the widest decision carried.
+const SSAI_MAX_DECISION_ITEMS_HEADEND: usize = 512;
+
+/// Embedded: short identifiers on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const SSAI_MAX_DECISION_TEXT_BYTES_EMBEDDED: usize = 4 << 10;
+/// Device: one decision's URIs.
+const SSAI_MAX_DECISION_TEXT_BYTES_DEVICE: usize = 16 << 10;
+/// Server: several providers' URIs.
+const SSAI_MAX_DECISION_TEXT_BYTES_SERVER: usize = 64 << 10;
+/// Headend: the widest decision text carried.
+const SSAI_MAX_DECISION_TEXT_BYTES_HEADEND: usize = 256 << 10;
+
 /// The bounds a [`SessionStore`] holds, all chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionLimits {
@@ -55,6 +82,55 @@ pub struct SessionLimits {
     pub max_decision_items: usize,
     /// Bytes of the decision's `ID` and asset URI taken together.
     pub max_decision_text_bytes: usize,
+}
+
+impl SessionLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_sessions: profile.select(
+                SSAI_MAX_SESSIONS_EMBEDDED,
+                SSAI_MAX_SESSIONS_DEVICE,
+                SSAI_MAX_SESSIONS_SERVER,
+                SSAI_MAX_SESSIONS_HEADEND,
+            ),
+            max_decision_items: profile.select(
+                SSAI_MAX_DECISION_ITEMS_EMBEDDED,
+                SSAI_MAX_DECISION_ITEMS_DEVICE,
+                SSAI_MAX_DECISION_ITEMS_SERVER,
+                SSAI_MAX_DECISION_ITEMS_HEADEND,
+            ),
+            max_decision_text_bytes: profile.select(
+                SSAI_MAX_DECISION_TEXT_BYTES_EMBEDDED,
+                SSAI_MAX_DECISION_TEXT_BYTES_DEVICE,
+                SSAI_MAX_DECISION_TEXT_BYTES_SERVER,
+                SSAI_MAX_DECISION_TEXT_BYTES_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_sessions`].
+    #[must_use]
+    pub fn with_max_sessions(mut self, max_sessions: usize) -> Self {
+        self.max_sessions = max_sessions;
+        self
+    }
+
+    /// Replace [`Self::max_decision_items`].
+    #[must_use]
+    pub fn with_max_decision_items(mut self, max_decision_items: usize) -> Self {
+        self.max_decision_items = max_decision_items;
+        self
+    }
+
+    /// Replace [`Self::max_decision_text_bytes`].
+    #[must_use]
+    pub fn with_max_decision_text_bytes(mut self, max_decision_text_bytes: usize) -> Self {
+        self.max_decision_text_bytes = max_decision_text_bytes;
+        self
+    }
 }
 
 /// Per-session ad-break records.
@@ -383,5 +459,35 @@ mod tests {
         impl<T: Default> AmbiguousIfDefault<u8> for T {}
         <SessionLimits as AmbiguousIfDefault<_>>::some_item();
         <SessionStore as AmbiguousIfDefault<_>>::some_item();
+    }
+
+    #[test]
+    fn session_presets_pin_the_server_and_headend_values() {
+        use broadcast_core::Profile;
+        let server = SessionLimits::for_profile(Profile::Server);
+        assert_eq!(server.max_sessions, 512);
+        assert_eq!(server.max_decision_items, 128);
+        assert_eq!(server.max_decision_text_bytes, 64 << 10);
+        let headend = SessionLimits::for_profile(Profile::Headend);
+        assert_eq!(headend.max_sessions, 2048);
+        assert_eq!(headend.max_decision_items, 512);
+    }
+
+    #[test]
+    fn session_caps_grow_with_the_profile() {
+        use broadcast_core::Profile;
+        let values = Profile::ALL.map(|p| {
+            let l = SessionLimits::for_profile(p);
+            [
+                l.max_sessions,
+                l.max_decision_items,
+                l.max_decision_text_bytes,
+            ]
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].iter().zip(w[1].iter()).all(|(a, b)| a <= b))
+        );
     }
 }

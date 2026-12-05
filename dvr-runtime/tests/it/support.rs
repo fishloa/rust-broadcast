@@ -123,11 +123,11 @@ pub fn config(
 }
 
 pub fn periods(n: usize) -> RetentionLimits {
-    RetentionLimits::unset().with_periods(std::num::NonZeroUsize::new(n).expect("nonzero"))
+    RetentionLimits::unlimited().with_periods(std::num::NonZeroUsize::new(n).expect("nonzero"))
 }
 
 pub fn bytes_limit(n: u64) -> RetentionLimits {
-    RetentionLimits::unset().with_bytes(std::num::NonZeroU64::new(n).expect("nonzero"))
+    RetentionLimits::unlimited().with_bytes(std::num::NonZeroU64::new(n).expect("nonzero"))
 }
 
 pub fn plan(step: Step) -> dvr_runtime::writer::Plan {

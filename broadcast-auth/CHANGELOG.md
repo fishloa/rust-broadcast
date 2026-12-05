@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `AuthLimits::for_profile` and `DigestLimits::for_profile` size the cookie jar and Digest replay table for the four deployment profiles (#4766).
+
 ## [0.10.0] - 2026-12-04
 ### Breaking
 

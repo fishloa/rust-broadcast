@@ -105,7 +105,7 @@ fn check(c: &Crate, files: &[(String, String)]) -> Vec<String> {
     };
 
     for (rel, text) in files {
-        let text = workspace_guards::scan::non_test_source_blanked(text);
+        let text = workspace_guards::scan::non_test_source(text);
         let masked = workspace_guards::scan::blank_comments_and_strings(&text);
 
         for fourcc in BOX_TYPES {

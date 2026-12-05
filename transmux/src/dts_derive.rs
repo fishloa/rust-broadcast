@@ -537,6 +537,7 @@ mod tests {
         use isobmff::nalu_types::{HevcNalArray, HevcNalUnit};
         CodecConfig::Hevc {
             config: HEVCConfigurationBox::new(HEVCDecoderConfigurationRecord {
+                reserved: isobmff::HvcCReserved::default(),
                 configuration_version: 1,
                 general_profile_space: 0,
                 general_tier_flag: false,

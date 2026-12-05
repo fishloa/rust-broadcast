@@ -603,6 +603,9 @@ pub const TABLE: &[Crate] = &[
             "ProgramArchive",
             "FamilyError",
             "CatchupKind",
+            // A caller-built retention choice, not a wire field; the cap is
+            // written as a typed value, never a spec label.
+            "RetentionCap",
         ],
         expected: Some(&[
             "ArchiveContainer",

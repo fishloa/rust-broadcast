@@ -336,6 +336,24 @@ impl From<XmlError> for SmoothParseError {
 // Unbounded-input caps (remote alloc-DoS defense)
 // ---------------------------------------------------------------------------
 
+/// Embedded: a short repeat run on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const SMOOTH_MAX_CHUNK_RUN_EMBEDDED: usize = 1024;
+/// Device: one service's live window.
+const SMOOTH_MAX_CHUNK_RUN_DEVICE: usize = 8192;
+/// Server: a long catch-up window.
+const SMOOTH_MAX_CHUNK_RUN_SERVER: usize = 65_536;
+/// Headend: many programs' manifests.
+const SMOOTH_MAX_CHUNK_RUN_HEADEND: usize = 1 << 20;
+
+/// Embedded: a short codec private data value. Provisional until measured on armv7/wasm32 (#4766).
+const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_EMBEDDED: usize = 4 << 10;
+/// Device: an AAC or AVC configuration.
+const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_DEVICE: usize = 16 << 10;
+/// Server: a configuration with many tracks.
+const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_SERVER: usize = 64 << 10;
+/// Headend: the widest configuration carried.
+const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_HEADEND: usize = 256 << 10;
+
 /// The caller's bounds on a Manifest's hostile input: the document bounds
 /// ([`XmlLimits`]) and the two this crate adds. The crate chooses no number.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,6 +367,53 @@ pub struct SmoothLimits {
     /// Longest `QualityLevel@CodecPrivateData` hex string, checked before any
     /// decode allocation.
     pub max_codec_private_data_hex_len: usize,
+}
+
+impl SmoothLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            xml: XmlLimits::for_profile(profile),
+            max_chunk_run: profile.select(
+                SMOOTH_MAX_CHUNK_RUN_EMBEDDED,
+                SMOOTH_MAX_CHUNK_RUN_DEVICE,
+                SMOOTH_MAX_CHUNK_RUN_SERVER,
+                SMOOTH_MAX_CHUNK_RUN_HEADEND,
+            ),
+            max_codec_private_data_hex_len: profile.select(
+                SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_EMBEDDED,
+                SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_DEVICE,
+                SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_SERVER,
+                SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::xml`].
+    #[must_use]
+    pub fn with_xml(mut self, xml: XmlLimits) -> Self {
+        self.xml = xml;
+        self
+    }
+
+    /// Replace [`Self::max_chunk_run`].
+    #[must_use]
+    pub fn with_max_chunk_run(mut self, max_chunk_run: usize) -> Self {
+        self.max_chunk_run = max_chunk_run;
+        self
+    }
+
+    /// Replace [`Self::max_codec_private_data_hex_len`].
+    #[must_use]
+    pub fn with_max_codec_private_data_hex_len(
+        mut self,
+        max_codec_private_data_hex_len: usize,
+    ) -> Self {
+        self.max_codec_private_data_hex_len = max_codec_private_data_hex_len;
+        self
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1988,5 +2053,30 @@ mod tests {
         for (error, expected) in cases {
             assert_eq!(error.to_string(), expected, "{error:?}");
         }
+    }
+
+    #[test]
+    fn smooth_presets_pin_the_server_and_headend_values() {
+        use broadcast_core::Profile;
+        let server = SmoothLimits::for_profile(Profile::Server);
+        assert_eq!(server.max_chunk_run, 65_536);
+        assert_eq!(server.max_codec_private_data_hex_len, 64 << 10);
+        let headend = SmoothLimits::for_profile(Profile::Headend);
+        assert_eq!(headend.max_chunk_run, 1 << 20);
+        assert_eq!(headend.max_codec_private_data_hex_len, 256 << 10);
+    }
+
+    #[test]
+    fn smooth_caps_grow_with_the_profile() {
+        use broadcast_core::Profile;
+        let values = Profile::ALL.map(|p| {
+            let l = SmoothLimits::for_profile(p);
+            [l.max_chunk_run, l.max_codec_private_data_hex_len]
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0][0] <= w[1][0] && w[0][1] <= w[1][1])
+        );
     }
 }

@@ -7,6 +7,7 @@ use multimux::push::{PushTransport, RtmpTransport, RtmpTransportConfig};
 use rtmp_runtime::amf0::{Amf0Value, Command};
 use rtmp_runtime::chunk::ChunkAssembler;
 use rtmp_runtime::server::{ServerEvent, ServerSession};
+use rtmp_runtime::target::RtmpTarget;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -19,9 +20,11 @@ const MSG_COMMAND_AMF0: rtmp_runtime::message::MessageTypeId =
     rtmp_runtime::message::MessageTypeId::CommandAmf0;
 
 /// The write bound is the `write` field of the config's `timeouts`.
-fn config_with_write_bound() -> RtmpTransportConfig {
-    RtmpTransportConfig::default()
-        .with_timeouts(multimux::source::default_timeouts().with_write(Duration::from_millis(300)))
+fn config_with_write_bound(url: &str) -> RtmpTransportConfig {
+    RtmpTransportConfig::new(
+        RtmpTarget::parse(url).expect("a valid test target"),
+        multimux::source::default_timeouts().with_write(Duration::from_millis(300)),
+    )
 }
 
 /// What the scripted peer does once the client's `publish` was accepted.
@@ -106,14 +109,15 @@ async fn control_the_captured_tc_url_is_readable_for_an_ipv4_target() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let peer = spawn_peer(listener, AfterPublish::DrainToEof);
-    let cfg = RtmpTransportConfig::default().with_stream_key("key".into());
-    let mut t = tokio::time::timeout(
-        GUARD,
-        RtmpTransport::connect(&format!("rtmp://127.0.0.1:{port}/live/key"), &cfg),
-    )
-    .await
-    .expect("connect must not hang")
-    .expect("connect");
+    let url = format!("rtmp://127.0.0.1:{port}/live/key");
+    let cfg = RtmpTransportConfig::new(
+        RtmpTarget::parse(&url).expect("a valid test target"),
+        multimux::source::default_timeouts(),
+    );
+    let mut t = tokio::time::timeout(GUARD, RtmpTransport::connect(&url, &cfg))
+        .await
+        .expect("connect must not hang")
+        .expect("connect");
     t.close();
     drop(t);
     let raw = tokio::time::timeout(GUARD, peer)
@@ -142,14 +146,15 @@ async fn an_ipv6_push_target_sends_a_bracketed_tc_url() {
     };
     let port = listener.local_addr().unwrap().port();
     let peer = spawn_peer(listener, AfterPublish::DrainToEof);
-    let cfg = RtmpTransportConfig::default().with_stream_key("key".into());
-    let mut t = tokio::time::timeout(
-        GUARD,
-        RtmpTransport::connect(&format!("rtmp://[::1]:{port}/live/key"), &cfg),
-    )
-    .await
-    .expect("connect must not hang")
-    .expect("connect over IPv6");
+    let url = format!("rtmp://[::1]:{port}/live/key");
+    let cfg = RtmpTransportConfig::new(
+        RtmpTarget::parse(&url).expect("a valid test target"),
+        multimux::source::default_timeouts(),
+    );
+    let mut t = tokio::time::timeout(GUARD, RtmpTransport::connect(&url, &cfg))
+        .await
+        .expect("connect must not hang")
+        .expect("connect over IPv6");
     t.close();
     drop(t);
     let raw = tokio::time::timeout(GUARD, peer)
@@ -166,14 +171,12 @@ async fn a_stalled_peer_fails_send_at_the_write_bound() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let _peer = spawn_peer(listener, AfterPublish::StopReading);
-    let cfg = config_with_write_bound().with_stream_key("key".into());
-    let mut t = tokio::time::timeout(
-        GUARD,
-        RtmpTransport::connect(&format!("rtmp://127.0.0.1:{port}/live/key"), &cfg),
-    )
-    .await
-    .expect("connect must not hang")
-    .expect("connect");
+    let url = format!("rtmp://127.0.0.1:{port}/live/key");
+    let cfg = config_with_write_bound(&url);
+    let mut t = tokio::time::timeout(GUARD, RtmpTransport::connect(&url, &cfg))
+        .await
+        .expect("connect must not hang")
+        .expect("connect");
     let chunk = vec![0u8; 256 * 1024];
     let failed = tokio::time::timeout(GUARD, async {
         for _ in 0..4096 {

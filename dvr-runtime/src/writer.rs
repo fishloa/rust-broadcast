@@ -1298,7 +1298,7 @@ impl ArchiveWriter {
         let mut remaining = self.closed.len() + usize::from(closed_now.is_some());
         let mut oldest_first = ledger.clone();
         let mut evicted = Vec::new();
-        if let Some(cap) = self.config.retention.bytes {
+        if let crate::RetentionCap::Limited(cap) = self.config.retention.bytes {
             let mut known = ledger
                 .filter_map(|c| c.file_bytes)
                 .fold(0u64, u64::saturating_add);
@@ -1313,7 +1313,7 @@ impl ArchiveWriter {
                 });
             }
         }
-        if let Some(periods) = self.config.retention.periods {
+        if let crate::RetentionCap::Limited(periods) = self.config.retention.periods {
             while remaining > periods.get() {
                 let Some(period) = oldest_first.next() else {
                     break;
@@ -1793,7 +1793,7 @@ mod tests {
         ArchiveConfig::new(
             ArchiveContainer::Ts,
             Duration::from_secs(2),
-            RetentionLimits::unset()
+            RetentionLimits::unlimited()
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
             std::num::NonZeroUsize::MAX,
@@ -2052,7 +2052,7 @@ mod tests {
         let config = ArchiveConfig::new(
             ArchiveContainer::Ts,
             Duration::from_secs(2),
-            RetentionLimits::unset()
+            RetentionLimits::unlimited()
                 .with_bytes(std::num::NonZeroU64::new(1650).expect("nonzero"))
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
@@ -2078,7 +2078,7 @@ mod tests {
         let config = ArchiveConfig::new(
             ArchiveContainer::Fmp4,
             Duration::from_secs(2),
-            RetentionLimits::unset()
+            RetentionLimits::unlimited()
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
             3,
             std::num::NonZeroUsize::MAX,

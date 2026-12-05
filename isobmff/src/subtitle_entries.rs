@@ -120,6 +120,15 @@ pub struct XmlSubtitleSampleEntry {
 }
 
 impl XmlSubtitleSampleEntry {
+    /// Bytes of the fixed part before the children: the SampleEntry base and
+    /// the three null-terminated strings.
+    pub(crate) fn fixed_len(&self) -> usize {
+        SAMPLE_ENTRY_FIXED_LEN
+            + cstring_len(&self.namespace)
+            + cstring_len(&self.schema_location)
+            + cstring_len(&self.auxiliary_mime_types)
+    }
+
     /// Create a new `stpp` sample entry with the given namespace.
     pub fn new(namespace: impl Into<String>) -> Self {
         Self {
@@ -188,13 +197,7 @@ impl Serialize for XmlSubtitleSampleEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        // box header (8) + reserved(6) + dri(2)
-        let mut n = BOX_HEADER_MIN_SIZE + SAMPLE_ENTRY_FIXED_LEN;
-        // three null-terminated strings
-        n += cstring_len(&self.namespace);
-        n += cstring_len(&self.schema_location);
-        n += cstring_len(&self.auxiliary_mime_types);
-        // optional extra boxes
+        let mut n = BOX_HEADER_MIN_SIZE + self.fixed_len();
         for eb in &self.extra_boxes {
             n += eb.serialized_len();
         }
@@ -1211,6 +1214,12 @@ pub struct TextSubtitleSampleEntry {
 }
 
 impl TextSubtitleSampleEntry {
+    /// Bytes of the fixed part before the children: the SampleEntry base and
+    /// the two null-terminated strings.
+    pub(crate) fn fixed_len(&self) -> usize {
+        SAMPLE_ENTRY_FIXED_LEN + self.content_encoding.len() + 1 + self.mime_format.len() + 1
+    }
+
     /// Build one from its two MIME strings.
     #[must_use]
     pub fn new(content_encoding: &[u8], mime_format: &[u8]) -> Self {
@@ -1282,14 +1291,7 @@ impl Serialize for TextSubtitleSampleEntry {
             .map(Serialize::serialized_len)
             .sum();
         crate::box_types::box_len(
-            BOX_HEADER_MIN_SIZE
-                + SAMPLE_ENTRY_FIXED_LEN
-                + self.content_encoding.len()
-                + 1
-                + self.mime_format.len()
-                + 1
-                + children
-                + self.trailing.len(),
+            BOX_HEADER_MIN_SIZE + self.fixed_len() + children + self.trailing.len(),
         )
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {

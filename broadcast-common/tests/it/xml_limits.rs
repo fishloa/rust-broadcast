@@ -140,3 +140,19 @@ fn a_foreign_child_keeps_its_own_namespace() {
     assert_eq!(tree.children[0].name, "a");
     assert_eq!(tree.children[0].text(), "x");
 }
+
+#[test]
+fn committed_mpd_parses_under_the_embedded_xml_preset() {
+    #[derive(Copy, Clone, PartialEq, Eq)]
+    struct DashNs;
+    impl Namespace for DashNs {
+        const TARGET: Self = DashNs;
+        const NONE: Self = DashNs;
+        fn classify(_uri: &str) -> Self {
+            DashNs
+        }
+    }
+    let limits = XmlLimits::for_profile(broadcast_core::Profile::Embedded);
+    let xml = test_fixtures::read("dash/livesim2/segtimeline_time_a.mpd");
+    read_tree::<DashNs>(&xml, "MPD", &limits).expect("a real MPD parses under the Embedded preset");
+}

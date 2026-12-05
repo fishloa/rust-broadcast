@@ -267,6 +267,12 @@ impl<C: EntryChild> AudioCodecEntry<C> {
         self.quicktime.as_ref()
     }
 
+    /// Bytes of the fixed part before the children: the ISO audio fields
+    /// plus any QuickTime version 1/2 extension.
+    pub(crate) fn fixed_len(&self) -> usize {
+        crate::quicktime::sound::fixed_len(&self.quicktime)
+    }
+
     /// The children, in wire order.
     #[must_use]
     pub fn children(&self) -> &[C] {
@@ -317,7 +323,7 @@ impl<C: EntryChild> Serialize for AudioCodecEntry<C> {
     fn serialized_len(&self) -> usize {
         box_len(
             BOX_HEADER_MIN_SIZE
-                + crate::quicktime::sound::fixed_len(&self.quicktime)
+                + self.fixed_len()
                 + children_len(&self.children)
                 + self.trailing.len(),
         )

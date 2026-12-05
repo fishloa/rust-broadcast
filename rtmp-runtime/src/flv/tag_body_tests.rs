@@ -74,7 +74,12 @@ fn audio_tag_header_byte_layout() {
 #[test]
 fn an_over_range_code_in_the_first_byte_is_refused_not_masked() {
     let mut buf = [0u8; 16];
-    let video = VideoTagHeader::new(FrameType::Unknown(0x1F), CodecId::Avc, None, None);
+    let video = VideoTagHeader::new(
+        FrameType::Unknown(0x1F),
+        CodecId::Avc,
+        Some(AvcPacketType::Nalu),
+        None,
+    );
     assert!(matches!(
         video.serialize_into(&mut buf),
         Err(RtmpError::FieldOverflow(_))
@@ -95,6 +100,35 @@ fn an_over_range_code_in_the_first_byte_is_refused_not_masked() {
         audio.first_byte(),
         Err(RtmpError::FieldOverflow(_))
     ));
+}
+
+/// An AVC/AAC body without its packet-type byte cannot be written: parsing
+/// the bytes back would read coded data as the packet header and lose bytes
+/// (#4782).
+#[test]
+fn an_avc_header_without_a_packet_type_does_not_serialize() {
+    let mut header = VideoTagHeader::new(FrameType::Keyframe, CodecId::Avc, None, Some(5));
+    header.data = &[1, 2, 3, 4, 5];
+    assert!(
+        header.to_bytes().is_err(),
+        "a body without AVCPacketType would parse back differently"
+    );
+}
+
+#[test]
+fn an_aac_header_without_a_packet_type_does_not_serialize() {
+    let mut header = AudioTagHeader::new(
+        SoundFormat::Aac,
+        SoundRate::Khz44,
+        SoundSize::Bits16,
+        SoundType::Stereo,
+        None,
+    );
+    header.data = &[0x12, 0x10];
+    assert!(
+        header.to_bytes().is_err(),
+        "a body without AACPacketType would parse back differently"
+    );
 }
 
 #[test]

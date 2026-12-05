@@ -7,12 +7,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `ClientBounds::for_profile` sets `max_pending_keyed_bytes` and `max_pending_demux_bytes` (a body over either is refused) to 64 MiB, and `max_init_bytes` to 16 MiB, on every profile, so a 4K segment is accepted on Embedded too. Counts, capacities and retention still scale with the profile (#4766).
+
 ### Fixed
 
 - The origin clock anchor is left unset when a segment's timeline position does not fit in 90 kHz media-time ticks, instead of silently saturating to the tick sentinel (#4774).
 
 ### Added
 
+- `ClientBounds::for_profile` and `HlsOriginConfig::for_profile` size the client and origin limits for the four deployment profiles; a per-field `with_*` setter replaces any preset number. The frame-rate ceiling is 300 Hz in every profile and Headend uses 16 cached renders with 8 init generations (#4766).
 - `process_unique_instance()` (feature `std`): a non-zero `HlsOriginConfig` instance token that differs on every call and on every process start, so a caller no longer hand-rolls one. It is the only place the crate reads a clock; the engines stay sans-IO and a caller wanting determinism still passes its own value (#4769).
 
 ## [0.17.0] - 2026-12-04

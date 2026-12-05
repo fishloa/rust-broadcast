@@ -4289,6 +4289,7 @@ mod segmenter_tests {
     fn hevc_config() -> CodecConfig {
         CodecConfig::Hevc {
             config: isobmff::HEVCConfigurationBox::new(isobmff::HEVCDecoderConfigurationRecord {
+                reserved: isobmff::HvcCReserved::default(),
                 configuration_version: 1,
                 general_profile_space: 0,
                 general_tier_flag: false,
