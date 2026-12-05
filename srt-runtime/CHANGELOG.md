@@ -16,8 +16,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- A close now recognises a close request already queued when the inbound datagram channel ends, so the unacknowledged tail is reported as damage and SHUTDOWN is sent instead of being lost to a select-arm race (#4830).
-- The close-drain tests wait for the driver's SHUTDOWN datagram instead of assuming one scheduler yield, and the libsrt interop receiver ignores SRT control datagrams that libsrt also writes to the discard UDP socket before the forwarded payload (#4830).
+- A queued close is now armed before every driver exit (ingress loss, outbound send failure, peer idle, link end), so a request that lost the select race can no longer drop the unacknowledged-tail damage or SHUTDOWN; the close arm is biased first (#4830).
+- Close-drain tests await datagrams under a deadline instead of assuming one scheduler yield, and the libsrt interop receiver locks to the payload's source address after sender logging showed foreign datagrams from parallel tests on the same discard socket (#4830).
 - A close forwards every payload already handed to `send` before arming its linger, keeps the link's own retransmit/keepalive deadlines while draining, and reports unacknowledged packets as damage on every drain exit, not just linger expiry (#4819). The duplicate `Link::unacknowledged_count` accessor is deleted in favour of `buffered_count`.
 - `link::Link::next_ack` returns no deadline when the clock domain plus the receiver deadline overflows, instead of saturating into a past deadline (#4774).
 - A close no longer sends SHUTDOWN while the sender still holds unacknowledged packets, so an injected loss of the final ACK cannot truncate the tail (#4819).
