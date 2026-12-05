@@ -11,6 +11,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `io::IoConfig::km_refresh_thresholds` and `IoConfig::with_km_refresh_thresholds` are now present in every feature configuration, not only with `crypto`; the type carries no crypto dependency. Conditional `#[cfg(feature = "crypto")]` code around the field must be removed (#4798).
 - `io::IoConfig::new` takes `io::CloseTimings` as its final argument (new public field `io::IoConfig::close`); `CloseTimings::for_profile(Profile)` is an equal-value preset on all four profiles. A socket close now drains every sent-but-unacknowledged packet until the ACK arrives or the caller's linger expires, then sends SHUTDOWN; the expiry is a `Damage` on the event channel and from `SrtSocket::close`. Dropping the handle no longer aborts the driver or sends SHUTDOWN ahead of the tail (#4819).
 - `SrtSocket::close(&mut self) -> Result<Option<Damage>>` and `link::Link::unacknowledged_count()` are added.
 

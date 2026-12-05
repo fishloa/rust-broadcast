@@ -197,3 +197,172 @@ fn no_new_bare_sleeps_in_the_test_harness() {
         hits.join("\n")
     );
 }
+
+#[test]
+fn raw_http_response_header_lookup() {
+    let resp = crate::support::raw_http::Resp {
+        status: 200,
+        headers: vec![("content-type".to_owned(), "text/plain".to_owned())],
+        body: String::new(),
+    };
+    assert_eq!(resp.header("content-type"), Some("text/plain"));
+    assert_eq!(resp.header("missing"), None);
+}
+
+#[test]
+fn external_servers_use_parent_death_watchdog() {
+    let root = workspace_guards::crate_dir("multimux");
+    for file in [
+        root.join("tests/support/mediamtx.rs"),
+        root.join("tests/it/push_rtsp.rs"),
+    ] {
+        let source = std::fs::read_to_string(&file).expect("read test source");
+        assert!(
+            source.contains("spawn_tied_to_parent"),
+            "{} must spawn its server under the parent-death watchdog",
+            file.display()
+        );
+        assert!(
+            !source.contains("impl Drop for Mediamtx")
+                && !source.contains("impl Drop for MediaMtx"),
+            "{} must not replace KillOnDrop with a local Drop impl",
+            file.display()
+        );
+    }
+}
+
+fn process_alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[test]
+fn shared_test_helpers_are_reachable() {
+    use crate::support::oracle_media::{
+        VIDEO_TIMEBASE_HZ, assert_paced_at_25fps, fetch_segments, span, wait_for_segments,
+    };
+    assert_eq!(VIDEO_TIMEBASE_HZ, 90_000);
+    assert_eq!(span(&[(1, 10), (2, 25)]), 15);
+    let _fetch = fetch_segments;
+    let _wait = wait_for_segments;
+    let _pace = assert_paced_at_25fps;
+    let _ceiling = crate::support::shared_it::OBSERVE_CEILING;
+    let _fixture = crate::support::shared_it::fixture_string;
+    let _exchange = crate::support::raw_http::exchange;
+    let _observe = crate::support::shared_it::observe_extinf;
+    let _poll = crate::support::shared_it::poll_until_extinf;
+    let _poll_yield = crate::support::shared_it::poll_until_extinf_yield;
+    let resp = crate::support::raw_http::Resp {
+        status: 201,
+        headers: Vec::new(),
+        body: "ok".to_owned(),
+    };
+    assert_eq!((resp.status, resp.body.as_str()), (201, "ok"));
+}
+
+#[cfg(all(any(feature = "whip", feature = "whep"), test))]
+#[test]
+fn raw_http_client_helpers_are_reachable() {
+    let _exchange = crate::support::raw_http::EXCHANGE_DEADLINE;
+    let _http = crate::support::raw_http::http;
+}
+
+const WATCHDOG_PID_FILE: &str = "MX_WATCHDOG_PID_FILE";
+
+#[test]
+fn watchdog_child_starts_a_server_and_reports_its_pid() {
+    let Ok(path) = std::env::var(WATCHDOG_PID_FILE) else {
+        return;
+    };
+    if !crate::support::mediamtx::available() {
+        return;
+    }
+    let server =
+        crate::support::mediamtx::Mediamtx::start("watchdog-child", false, "  all_others:\n");
+    std::fs::write(path, server.pid().to_string()).expect("write child server pid");
+    loop {
+        std::thread::park();
+    }
+}
+
+#[test]
+fn a_sigkilled_test_process_leaves_no_server() {
+    if !crate::support::mediamtx::available() {
+        eprintln!("SKIP a_sigkilled_test_process_leaves_no_server: mediamtx not on PATH");
+        return;
+    }
+    let file = test_fixtures::process::scratch_file("watchdog-parent", "pid");
+    let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "harness_guard::watchdog_child_starts_a_server_and_reports_its_pid",
+            "--nocapture",
+        ])
+        .env(WATCHDOG_PID_FILE, &*file)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn child test");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let pid = loop {
+        if let Ok(text) = std::fs::read_to_string(&file)
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            break pid;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "child never reported its server PID"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let name = server_name(pid);
+    assert_eq!(name, "mediamtx", "PID {pid} is not the mediamtx we started");
+    let _ = child.kill();
+    let _ = child.wait();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while process_alive(pid) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "mediamtx {pid} leaked after SIGKILL"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn server_name(pid: u32) -> String {
+    std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_normally_dropped_mediamtx_is_gone() {
+    if !crate::support::mediamtx::available() {
+        eprintln!("SKIP a_normally_dropped_mediamtx_is_gone: mediamtx not on PATH");
+        return;
+    }
+    let pid = {
+        let server =
+            crate::support::mediamtx::Mediamtx::start("normal-drop", false, "  all_others:\n");
+        let pid = server.pid();
+        assert_eq!(server_name(pid), "mediamtx", "PID {pid} is not mediamtx");
+        pid
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while process_alive(pid) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "mediamtx {pid} survived a normal drop"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_ne!(server_name(pid), "mediamtx", "PID {pid} was reused");
+}

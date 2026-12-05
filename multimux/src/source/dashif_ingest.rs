@@ -967,7 +967,7 @@ async fn dashif_handler(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

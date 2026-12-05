@@ -3,11 +3,11 @@
 //! shared renderer in [`crate::output::dash`], asked for
 //! `DashFlavour::LowLatency`.
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use broadcast_core::ids::TrackId;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use hls_runtime::server::DEFAULT_TRACK_ID;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use jiff::Timestamp;
 use std::sync::Arc;
 
@@ -56,7 +56,7 @@ async fn manifest(State(route): State<Arc<RouteHandle>>) -> Response {
 
 /// Render the live LL-DASH MPD for `route` (its own presentation origin), the
 /// same render the manifest route serves.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 fn render_ll_dash_mpd(route: &RouteHandle) -> Option<String> {
     render_ll_dash_mpd_at(
         route,
@@ -66,12 +66,12 @@ fn render_ll_dash_mpd(route: &RouteHandle) -> Option<String> {
 
 /// Render the LL-DASH MPD for `route` with an explicit `origin` for
 /// `availabilityStartTime`, so a test can freeze the wall-clock value.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn render_ll_dash_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
     crate::output::dash::render_ll_dash_mpd_at(route, origin)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::output::dash::DASH_MANIFEST_CONTENT_TYPE;

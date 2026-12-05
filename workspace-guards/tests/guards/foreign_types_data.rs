@@ -117,10 +117,6 @@ pub const TABLE: &[Crate] = &[
                 "serde-json",
                 "`serde_json::Value` is the opaque parameter bag of a plug-in scheme (`Custom { params }`); 1.x",
             ),
-            (
-                "parking-lot",
-                "pub fields of the `test-seams` listener table; removed with the test-seam item of audit-26 #4566",
-            ),
         ],
         type_allow: &[],
         facade: &[],

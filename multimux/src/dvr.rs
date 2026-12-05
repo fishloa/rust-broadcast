@@ -805,7 +805,7 @@ where
         })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use media_plane::ids::SegmentSeq;

@@ -34,7 +34,7 @@ pub mod rtp_udp;
 pub mod rtsp;
 pub mod sdp;
 pub mod segment;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod segment_tests;
 
 /// Default demand (in bytes) a source asks the pipeline to feed per
@@ -42,7 +42,7 @@ mod segment_tests;
 pub(crate) const INGEST_DEMAND_BYTES: usize = 4096;
 pub(crate) mod client_host;
 pub mod smooth_pull;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod smooth_pull_golden;
 pub(crate) mod split_audio;
 pub(crate) mod split_subtitle;
@@ -614,7 +614,7 @@ pub fn release_route<S: media_plane::ingress::IngestSession>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod driver_progress_tests {
     //! Coverage for [`report_driver_progress`] — the shared ingest-side
     //! registry/health bookkeeping every driver-backed `run_*` entry point
@@ -948,7 +948,7 @@ mod driver_progress_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod advance_route_tests {
     //! Coverage for [`advance_route`] — the one facade call replacing a
     //! caller-assembled `report_driver_progress` + `segment::drive_program_segmenters`
@@ -1024,7 +1024,7 @@ pub trait Source {
     fn stream_name(&self) -> &str;
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod metric_tests {
     use super::*;
 
@@ -1132,7 +1132,7 @@ mod metric_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod trunk_sizing_tests {
     use super::*;
 
@@ -1161,7 +1161,7 @@ mod trunk_sizing_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod server_preset_pins {
     use broadcast_core::Profile;
     use std::num::NonZeroUsize;

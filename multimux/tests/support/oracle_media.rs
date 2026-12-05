@@ -6,10 +6,14 @@ use std::time::Duration;
 
 use test_fixtures::process::output_bounded;
 
+#[doc = "Test-only item."]
 pub const TOOL_DEADLINE: Duration = Duration::from_secs(60);
+#[doc = "Test-only item."]
 pub const VIDEO_TICKS_PER_FRAME_25FPS: i64 = 3600;
+#[doc = "Test-only item."]
 pub const VIDEO_TIMEBASE_HZ: i64 = 90_000;
 
+#[doc = "Test-only item."]
 pub fn codec_of(path: &Path, stream: &str) -> String {
     let out = output_bounded(
         Command::new(test_fixtures::process::tool("ffprobe"))
@@ -27,6 +31,7 @@ pub fn codec_of(path: &Path, stream: &str) -> String {
         .to_string()
 }
 
+#[doc = "Test-only item."]
 pub fn packets(path: &Path, stream: &str) -> Vec<(i64, i64)> {
     let out = output_bounded(
         Command::new(test_fixtures::process::tool("ffprobe"))
@@ -45,6 +50,7 @@ pub fn packets(path: &Path, stream: &str) -> Vec<(i64, i64)> {
         .collect()
 }
 
+#[doc = "Test-only item."]
 pub fn span(packets: &[(i64, i64)]) -> i64 {
     match (packets.first(), packets.last()) {
         (Some(first), Some(last)) => last.1 - first.1,
@@ -52,6 +58,7 @@ pub fn span(packets: &[(i64, i64)]) -> i64 {
     }
 }
 
+#[doc = "Test-only item."]
 pub fn assert_decodes_a_keyframe(path: &Path) {
     let decode = output_bounded(
         Command::new(test_fixtures::process::tool("ffmpeg"))
@@ -68,6 +75,7 @@ pub fn assert_decodes_a_keyframe(path: &Path) {
     );
 }
 
+#[doc = "Test-only item."]
 pub fn assert_paced_at_25fps(video: &[(i64, i64)]) {
     let deltas: Vec<i64> = video.windows(2).map(|w| w[1].1 - w[0].1).collect();
     let on_pace = deltas
@@ -80,6 +88,7 @@ pub fn assert_paced_at_25fps(video: &[(i64, i64)]) {
     );
 }
 
+#[doc = "Test-only item."]
 pub async fn fetch_segments(client: &reqwest::Client, base: &str, uris: &[String]) -> Vec<u8> {
     let mut joined = Vec::new();
     for uri in uris {
@@ -96,6 +105,7 @@ pub async fn fetch_segments(client: &reqwest::Client, base: &str, uris: &[String
     joined
 }
 
+#[doc = "Test-only item."]
 pub async fn wait_for_segments(
     client: &reqwest::Client,
     playlist_url: &str,

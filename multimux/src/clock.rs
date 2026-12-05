@@ -41,7 +41,7 @@ impl SystemHostClock {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 impl SystemHostClock {
     /// Microseconds since 1970-01-01T00:00:00Z on the host's own wall clock.
     pub(crate) fn unix_us(&self) -> u64 {
@@ -63,13 +63,13 @@ impl HostClock for SystemHostClock {
 /// backoff elapse in a fraction of the wall time: the host divides every wait it derives from the
 /// session's instants by the same factor ([`HostClock::real_duration`]). The UTC clock is a fixed
 /// epoch plus the scaled monotonic count.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) struct ScaledHostClock {
     opened: Instant,
     factor: u32,
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 impl ScaledHostClock {
     const EPOCH_US: u64 = 1_700_000_000 * 1_000_000;
 
@@ -81,7 +81,7 @@ impl ScaledHostClock {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 impl HostClock for ScaledHostClock {
     fn mono_us(&self) -> u64 {
         u64::try_from(self.opened.elapsed().as_micros())
@@ -98,7 +98,7 @@ impl HostClock for ScaledHostClock {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

@@ -1025,6 +1025,7 @@ Resolves `<workspace>/fixtures` once, in one place, so test suites cannot get th
 - **Version (in-tree):** 0.1.0 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 1
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`test-harness`](#test-harness)
+- **Links:** [CHANGELOG](../test-fixtures/CHANGELOG.md)
 
 #### test-harness
 

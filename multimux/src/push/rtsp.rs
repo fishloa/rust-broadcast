@@ -82,8 +82,7 @@ pub struct RtspTransportConfig {
     pub timeouts: broadcast_net::timeouts::Timeouts,
     /// A fixed SSRC and RTP clock origin, so a test can record byte-exact
     /// wire output. `None` (production) draws both per connection.
-    #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub test_wire: Option<RtpWireState>,
 }
 
@@ -96,7 +95,6 @@ fn per_connection_wire() -> RtpWireState {
 /// The per-connection SSRC and RTP clock origin (RFC 3550 §5.1, RFC 2250
 /// §2's 90 kHz clock). Production draws both per connection; a recorded wire
 /// golden pins both.
-#[cfg_attr(not(feature = "test-hooks"), doc(hidden))]
 pub type RtpWireState = transmux::rtp::RtpClockOrigin;
 
 impl Default for RtspTransportConfig {
@@ -104,7 +102,7 @@ impl Default for RtspTransportConfig {
         Self {
             credentials: None,
             timeouts: crate::source::default_timeouts(),
-            #[cfg(feature = "test-hooks")]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             test_wire: None,
         }
     }
@@ -141,8 +139,7 @@ impl RtspTransportConfig {
     }
 
     /// Set a fixed SSRC and RTP clock origin (test hooks only).
-    #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[must_use]
     pub fn with_test_wire(mut self, test_wire: RtpWireState) -> Self {
         self.test_wire = Some(test_wire);
@@ -281,9 +278,9 @@ impl PushTransport for RtspTransport {
             Err(e) => return Err(RtspPushError::Protocol(e.into())),
         }
 
-        #[cfg(feature = "test-hooks")]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         let wire = config.test_wire.unwrap_or_else(per_connection_wire);
-        #[cfg(not(feature = "test-hooks"))]
+        #[cfg(not(all(test, feature = "whip", feature = "whep")))]
         let wire = per_connection_wire();
         Ok(Self {
             client: Some(client),
@@ -465,12 +462,11 @@ impl RtspTransport {
     }
 }
 
-/// `test-seams` hook: parse `url` and return [`control_url`], so the
+/// test hook: parse `url` and return [`control_url`], so the
 /// URL-construction test exercises the real path. The failure is the typed one
 /// each step already returns (an invalid URL, or a cannot-be-a-base `rtsp:cam`).
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub fn control_url_for_test(url: &str) -> Result<String, rtsp_runtime::Error> {
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn control_url_for_test(url: &str) -> Result<String, rtsp_runtime::Error> {
     let parsed = url::Url::parse(url)
         .map_err(|_| rtsp_runtime::Error::invalid_url("rtsp URL did not parse"))?;
     rtsp_runtime::sdp::control_url(&parsed)
@@ -504,19 +500,17 @@ fn push_media() -> SdpMedia {
     media
 }
 
-/// `test-seams` hook: the SDP the push announces, so the golden recorded in
+/// test hook: the SDP the push announces, so the golden recorded in
 /// `rtsp-runtime`'s tests can reach the private builder.
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub fn push_sdp_for_test() -> Result<String, RtspPushError> {
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn push_sdp_for_test() -> Result<String, RtspPushError> {
     build_sdp()
 }
 
-/// `test-seams` hook: the media sections whose `m=` block the push announces
+/// test hook: the media sections whose `m=` block the push announces
 /// (see [`push_sdp_for_test`]).
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub fn push_media_for_test() -> Vec<SdpMedia> {
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn push_media_for_test() -> Vec<SdpMedia> {
     vec![push_media()]
 }
 
@@ -588,7 +582,7 @@ pub enum RtspProtocolError {
     NotTsAligned,
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use rtp_packet::payload::mp2t::MAX_PAYLOAD as MP2T_MAX_PAYLOAD;
@@ -653,7 +647,7 @@ mod tests {
 
     /// The `test-hooks` builder actually pins the wire state a recording
     /// relies on.
-    #[cfg(feature = "test-hooks")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[test]
     fn with_test_wire_sets_the_ssrc_and_clock_origin() {
         let started = Instant::now();

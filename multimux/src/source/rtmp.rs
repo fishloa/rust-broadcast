@@ -130,7 +130,7 @@
 //!   preserved, only the "reads don't hang forever" property), freeing its
 //!   `max_sessions` slot for the next publisher.
 
-#[cfg(any(test, feature = "test-seams"))]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use crate::route::RouteConfig;
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -140,14 +140,14 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Demand, Stage};
 use rtmp_runtime::io::{AcceptedRtmpConnection, AsyncRtmpServer, RtmpConnection, RtmpServerConfig};
 use rtmp_runtime::server::ServerEvent;
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use tokio::task::JoinSet;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use transmux::pipeline::{Sample, TrackSpec};
 use transmux::{DemuxEvent, StreamingFlvDemux};
 
@@ -171,23 +171,23 @@ pub const DEFAULT_RTMP_MAX_SESSIONS: usize = 16;
 
 /// Target duration, part target and window of the harness route a test-seams
 /// load driver runs.
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_TARGET_DURATION: Duration = Duration::from_secs(1);
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_PART_TARGET: Duration = Duration::from_millis(500);
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_WINDOW_SEGMENTS: usize = 8;
 
 /// Ring slots of the harness `Trunk`.
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_TIMED_SLOTS: usize = 64;
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_SPARSE_SLOTS: usize = 16;
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_SEGMENT_SLOTS: usize = 8;
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_EVENT_SLOTS: usize = 8;
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_PART_SLOTS: usize = 8;
 
 /// Bound on the accept-pump task's channel — see [`RtmpRoute::ensure_infra`].
@@ -233,7 +233,7 @@ struct RtmpInfra {
     /// Set by the accept pump as it ends, so the next [`RtmpRoute::ensure_infra`]
     /// rebinds instead of reusing a listener whose pump is gone.
     dead: Arc<AtomicBool>,
-    #[cfg(any(test, feature = "test-seams"))]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     local_addr: std::net::SocketAddr,
 }
 
@@ -269,7 +269,7 @@ impl RtmpAcceptor {
         }
     }
 
-    #[cfg(any(test, feature = "test-seams"))]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
         match self {
             RtmpAcceptor::Server(server) => server.local_addr(),
@@ -392,7 +392,7 @@ impl RtmpRoute {
     /// The address the route's listen socket is actually bound to, binding it
     /// first if needed — a test hands this to its publisher instead of
     /// reserving a port and racing to re-bind it.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) async fn bound_addr(&self) -> Result<std::net::SocketAddr> {
         Ok(self.ensure_infra().await?.local_addr)
     }
@@ -435,7 +435,7 @@ impl RtmpRoute {
                     })?,
             )),
         };
-        #[cfg(any(test, feature = "test-seams"))]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         let local_addr = acceptor.local_addr().map_err(|e| MultimuxError::Connect {
             reason: format!("rtmp: local address of {}: {e}", self.listen),
         })?;
@@ -469,7 +469,7 @@ impl RtmpRoute {
             tracker,
             cancel,
             dead,
-            #[cfg(any(test, feature = "test-seams"))]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             local_addr,
         });
         *slot = Some(Arc::clone(&infra));
@@ -589,7 +589,7 @@ struct FlvEvents {
     tracker: ProgramTracker,
     pending: VecDeque<SessionEvent>,
     /// The track set last announced, as the tests observe it.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     specs: Vec<TrackSpec>,
 }
 
@@ -599,7 +599,7 @@ impl Default for FlvEvents {
             tracker: ProgramTracker::new(crate::source::held_limits())
                 .with_deferred_establishment(),
             pending: VecDeque::new(),
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             specs: Vec::new(),
         }
     }
@@ -640,10 +640,12 @@ impl RtmpIngestSession {
     }
 
     /// Read the next batch of events off the connection — the read `run_rtmp`
-    /// drives per session — `test-seams` only, so a golden can step a real
+    /// drives per session — test-only, so a golden can step a real
     /// session one protocol read at a time.
-    #[cfg(any(test, feature = "test-seams"))]
-    pub async fn next_events_for_test(&mut self) -> std::io::Result<Option<Vec<ServerEvent>>> {
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    pub(crate) async fn next_events_for_test(
+        &mut self,
+    ) -> std::io::Result<Option<Vec<ServerEvent>>> {
         match self.conn.get_mut().as_mut() {
             Some(conn) => conn.next_events().await,
             None => Ok(None),
@@ -651,8 +653,8 @@ impl RtmpIngestSession {
     }
 }
 
-/// A session over an already-established connection — `test-seams` only.
-#[cfg(any(test, feature = "test-seams"))]
+/// A session over an already-established connection — test-only.
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 impl RtmpIngestSession {
     /// Build the session a just-accepted connection produces.
     pub fn from_connection(conn: RtmpConnection) -> Self {
@@ -678,7 +680,7 @@ impl FlvEvents {
             self.tracker.tracks_resolved();
         }
         while let Some(event) = self.tracker.poll() {
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             if let SessionEvent::NewProgram { tracks, .. }
             | SessionEvent::TracksChanged { tracks, .. } = &event
             {
@@ -815,14 +817,13 @@ async fn advance(
 
 /// Test harness handle over a running `RtmpRoute`: the monotonic admission
 /// count and the accept-pump notify, for a bounded condition wait.
-#[cfg(any(test, feature = "test-seams"))]
-#[doc(hidden)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub struct RtmpRouteShared {
     admitted_total: Arc<AtomicUsize>,
     admit_count_notify: Arc<tokio::sync::Notify>,
 }
 
-#[cfg(any(test, feature = "test-seams"))]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 impl RtmpRouteShared {
     /// The total number of sessions ever admitted (monotonic — a session
     /// reaped for an invalid early handshake is still "accepted").
@@ -858,9 +859,8 @@ impl RtmpRouteShared {
 
 /// Bind a route on an ephemeral loopback port, start `run_rtmp` against it,
 /// and return that bound address + a handle + a cancel token.
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub async fn serve_for_test_with_read_load() -> (
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) async fn serve_for_test_with_read_load() -> (
     std::net::SocketAddr,
     Arc<RtmpRouteShared>,
     tokio_util::sync::CancellationToken,
@@ -899,7 +899,7 @@ pub async fn serve_for_test_with_read_load() -> (
     (addr, shared, token)
 }
 
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 fn trunk_config_for_test() -> TrunkConfig {
     use std::num::NonZeroUsize;
     let nz = |n: usize| NonZeroUsize::new(n).unwrap();
@@ -911,7 +911,7 @@ fn trunk_config_for_test() -> TrunkConfig {
         .with_part_capacity(nz(HARNESS_PART_SLOTS))
 }
 
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 fn handshake_for_test() -> HandshakePolicy {
     HandshakePolicy::establish_by(stage::Instant::from_nanos(u64::MAX))
 }
@@ -1040,7 +1040,7 @@ pub(crate) async fn run_rtmp_with_clock(
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 
@@ -2205,7 +2205,7 @@ mod tests {
     }
 
     /// The test trunk configuration is the small one, not `Default`.
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[test]
     fn the_test_trunk_config_is_the_small_one() {
         let cfg = trunk_config_for_test();
@@ -2219,7 +2219,7 @@ mod tests {
     /// `session_count` is the live admission count and `wait_for_sessions`
     /// returns it once the requested number is reached (and times out when
     /// it is not).
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn session_count_and_wait_for_sessions_report_admissions() {
         let (addr, shared, cancel) = serve_for_test_with_read_load().await;

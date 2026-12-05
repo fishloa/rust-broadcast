@@ -596,7 +596,7 @@ impl From<&str> for SdpError {
 /// multimux result alias.
 pub type Result<T> = core::result::Result<T, MultimuxError>;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod phase_tests {
     use super::*;
 

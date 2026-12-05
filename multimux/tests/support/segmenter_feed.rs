@@ -5,13 +5,19 @@ use transmux::avc_config_from_sprop;
 use transmux::ll_hls::LlHlsSegmenter;
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
+#[doc = "Test-only item."]
 pub const SPROP: &str = "Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
+#[doc = "Test-only item."]
 pub const VIDEO_TIMESCALE: broadcast_core::timescale::Timescale =
     broadcast_core::timescale!(90_000);
+#[doc = "Test-only item."]
 pub const FRAME_DUR: u32 = VIDEO_TIMESCALE.get() / 30;
+#[doc = "Test-only item."]
 pub const TARGET_DURATION: Duration = Duration::from_secs(1);
+#[doc = "Test-only item."]
 pub const PART_TARGET_MS: u32 = 500;
 
+#[doc = "Test-only item."]
 pub fn video_track_spec_sized(width: u16, height: u16) -> TrackSpec {
     let config = avc_config_from_sprop(SPROP).expect("valid sprop");
     TrackSpec::new(
@@ -25,10 +31,12 @@ pub fn video_track_spec_sized(width: u16, height: u16) -> TrackSpec {
     )
 }
 
+#[doc = "Test-only item."]
 pub fn video_track_spec() -> TrackSpec {
     video_track_spec_sized(0, 0)
 }
 
+#[doc = "Test-only item."]
 pub fn video_batches_n(n: u32) -> Vec<Vec<(u32, Sample)>> {
     (0..n)
         .map(|i| {
@@ -90,6 +98,7 @@ pub fn feed_via_segmenter(
     drain_ready(store, &mut seg);
 }
 
+#[doc = "Test-only item."]
 pub fn drain_ready(store: &RouteHandle, seg: &mut LlHlsSegmenter) {
     let program = media_plane::ProgramId::new(0);
     for part in seg.take_ready_parts() {
