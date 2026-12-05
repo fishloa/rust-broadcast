@@ -203,8 +203,10 @@ pub enum MultimuxError {
 
     /// An output cannot carry a codec the ingested program delivered, so the
     /// output was failed instead of emitting an invalid stream (Apple HLS
-    /// Authoring Spec 1.5: HEVC and AV1 are not allowed in MPEG-TS HLS
-    /// segments). Known only once the program's tracks arrive.
+    /// Authoring Spec 1.5 requires fMP4 for HEVC, so an HEVC program needs an
+    /// LL-HLS or CMAF HLS route; AV1 has no MPEG-TS carriage here
+    /// (`private/specs-verified/hls/apple/hls-authoring-spec.md`, section 1.5)).
+    /// Known only once the program's tracks arrive.
     #[error("{output} output cannot carry {codec}: {reason}")]
     #[non_exhaustive]
     UnsupportedCodec {
