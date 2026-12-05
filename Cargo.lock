@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-auth"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-bitstream"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "broadcast-core",
  "isobmff",
@@ -403,7 +403,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-client"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "broadcast-auth",
  "broadcast-bitstream",
@@ -449,7 +449,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-codec"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "broadcast-core",
  "test-harness",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-common"
-version = "15.0.0"
+version = "15.1.0"
 dependencies = [
  "base64 0.23.1",
  "broadcast-core",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-dash"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -496,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-hls"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-net"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "broadcast-core",
  "broadcast-dash",
@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-smooth"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -568,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "buffering-runtime"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -624,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "caption-convert"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "cc-data"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "compliance-probe"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "dash-runtime"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1209,7 +1209,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-bbframe"
-version = "17.0.0"
+version = "17.1.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1223,7 +1223,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-ci"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1237,7 +1237,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-ci-runtime"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1254,7 +1254,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-conformance"
-version = "17.0.0"
+version = "17.1.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1290,7 +1290,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-si"
-version = "17.0.0"
+version = "17.1.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1353,7 +1353,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-t2mi"
-version = "17.0.0"
+version = "17.1.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1372,7 +1372,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-tools"
-version = "17.0.0"
+version = "17.1.0"
 dependencies = [
  "clap",
  "dvb-si",
@@ -1398,7 +1398,7 @@ dependencies = [
 
 [[package]]
 name = "dvr-runtime"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1461,7 +1461,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1768,7 +1768,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hls-runtime"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
@@ -2100,7 +2100,7 @@ checksum = "ad7d3f647f560b2e5c7d7da6d9326223893247feb3e086a388a14654683aa2f2"
 
 [[package]]
 name = "isobmff"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -2381,7 +2381,7 @@ dependencies = [
 
 [[package]]
 name = "media-doctor"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
@@ -2419,7 +2419,7 @@ dependencies = [
 
 [[package]]
 name = "media-plane"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
@@ -2573,7 +2573,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ps"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -2586,7 +2586,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ts"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -2600,7 +2600,7 @@ dependencies = [
 
 [[package]]
 name = "multimux"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -2898,7 +2898,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "playout-runtime"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -3511,7 +3511,7 @@ version = "0.7.0"
 
 [[package]]
 name = "rtmp-runtime"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -3545,7 +3545,7 @@ dependencies = [
 
 [[package]]
 name = "rtsp-runtime"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "broadcast-auth",
  "broadcast-common",
@@ -3610,7 +3610,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3667,7 +3667,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3747,7 +3747,7 @@ dependencies = [
 
 [[package]]
 name = "scte35-splice"
-version = "9.0.0"
+version = "9.1.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -4010,7 +4010,7 @@ dependencies = [
 
 [[package]]
 name = "srt-runtime"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "aes 0.9.4",
  "aes-kw",
@@ -4038,7 +4038,7 @@ dependencies = [
 
 [[package]]
 name = "ssai-runtime"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -4074,7 +4074,7 @@ dependencies = [
 
 [[package]]
 name = "st291"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -4322,7 +4322,7 @@ dependencies = [
 
 [[package]]
 name = "timed-metadata"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -4546,7 +4546,7 @@ dependencies = [
 
 [[package]]
 name = "transmux"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "aes 0.9.4",
  "broadcast-bitstream",
@@ -4618,7 +4618,7 @@ dependencies = [
 
 [[package]]
 name = "ts-remux"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -4638,7 +4638,7 @@ version = "0.3.0"
 
 [[package]]
 name = "ttml-subtitle"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -4872,7 +4872,7 @@ dependencies = [
 
 [[package]]
 name = "webrtc-runtime"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "aes 0.9.4",
  "axum",
@@ -4929,7 +4929,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
