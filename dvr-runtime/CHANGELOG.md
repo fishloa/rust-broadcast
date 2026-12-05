@@ -15,6 +15,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- The seeded-period restart test uses the retrying `support::recorder_of` helper instead of calling `FsRecorder::new` directly. Cause: a child spawned by a parallel test at the moment the predecessor drops its `flock` briefly shares the lock's open file description until it execs, so an immediate drop-then-new restart can get `FsError::Locked`; the product already handles this through `RecorderSlot`'s `LockRetry`. `FsRecorder::new` and `FsError::Locked` now document that window and tell drop-then-new hosts to retry or use `RecorderSlot::take_over` (#4811).
 - A failed `RecorderSlot` no longer reports a clean handover: the error that failed it and the backlog it dropped are carried into `Handover::error` and `Handover::lost`, including after a later `finish` attempt or a retarget. The backlog stays owned by the slot so segments published after the failure are counted at handover, not when it fails (#4780).
 
 ### Breaking

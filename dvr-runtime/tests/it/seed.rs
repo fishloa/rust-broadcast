@@ -525,13 +525,7 @@ fn a_restart_counts_each_seeded_periods_real_size() {
     for fill in [0x11u8, 0x22] {
         let trunk = trunk();
         let writer = trunk.segment_writer().expect("writer");
-        let mut recorder = FsRecorder::new(
-            &root,
-            ArchiveName::new("sized").expect("name"),
-            cfg.clone(),
-            &trunk,
-        )
-        .expect("recorder");
+        let mut recorder = recorder_of(&root, "sized", cfg.clone(), &trunk);
         writer
             .publish_segment(SegmentEntry::new(
                 Bytes::from(vec![fill; 1500]),
