@@ -17,6 +17,7 @@ pub const WORKSPACES: &[&str] = &[
     "fuzz",
     "demo",
     "tools/differential-sweep",
+    "tools/embedded-wasm-harness",
     "bindings/python",
 ];
 
