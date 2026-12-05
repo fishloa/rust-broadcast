@@ -8,6 +8,7 @@ use broadcast_core::Profile;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use test_harness::collect::{Collected, CollectedTrack, media_from_events};
 use transmux::ir::CodecConfig;
+use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use transmux::{StreamingTsDemux, TsDemuxLimits};
 
@@ -103,4 +104,197 @@ fn embedded_mp4_profile_demuxes_the_real_4k_fixture() {
         isobmff::Limits::for_profile(Profile::Embedded).max_sample_bytes as usize,
         broadcast_core::units::UNIT_BYTES_4K
     );
+}
+
+const SYNTHETIC_UNIT: usize = 20 * 1024 * 1024;
+
+fn synthetic_ts() -> Vec<u8> {
+    let fixture = test_fixtures::read("ts/h264-aac.ts");
+    let media = test_harness::collect::media_from_ts(&fixture).expect("fixture demux");
+    let track = media.tracks[0].spec.clone();
+    let mut stage = transmux::TsMuxStage::new(
+        Some(transmux::DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
+    Stage::feed(
+        &mut stage,
+        MuxInput::Track(Box::new(track.clone())),
+        Instant::ZERO,
+    )
+    .expect("announce track");
+    let mut data = vec![0xAA; SYNTHETIC_UNIT];
+    data[..4].copy_from_slice(&((SYNTHETIC_UNIT - 4) as u32).to_be_bytes());
+    data[4] = 0x41;
+    let sample = transmux::Sample::new(
+        data,
+        Some(0),
+        Some(0),
+        Some(90_000),
+        true,
+    )
+    .expect("sample");
+    Stage::feed(
+        &mut stage,
+        MuxInput::Sample {
+            track: track.track_id,
+            sample,
+        },
+        Instant::ZERO,
+    )
+    .expect("mux 4K unit");
+    Stage::finish(&mut stage).expect("mux finish");
+    let mut bytes = Vec::new();
+    while let Some(MuxOutput::Bytes(chunk)) = stage.poll() {
+        bytes.extend_from_slice(&chunk);
+    }
+    bytes
+}
+
+#[test]
+fn embedded_ts_demux_accepts_a_synthetic_4k_unit_over_16_mib() {
+    let bytes = synthetic_ts();
+    let media = collect_ts(&bytes);
+    assert!(
+        media
+            .tracks
+            .iter()
+            .flat_map(|track| &track.samples)
+            .any(|sample| sample.data.len() >= SYNTHETIC_UNIT),
+        "the 20 MiB unit was not recovered"
+    );
+}
+
+#[test]
+fn embedded_fmp4_reader_accepts_a_fragment_over_16_mib() {
+    use broadcast_core::ids::TrackId;
+    use broadcast_core::timescale::Timescale;
+    use isobmff::writer::{
+        FragmentTrack, FragmentedWriter, FragmentOptions, SampleData, SampleMeta, SampleEntry,
+        TrackSetup, Writer, fragmented_segment,
+    };
+    use isobmff::{Mode, Reader, ReaderConfig, SampleOrder, Step};
+
+    let limits = isobmff::Limits::for_profile(Profile::Embedded);
+    assert!(
+        limits.max_sample_bytes as usize >= SYNTHETIC_UNIT,
+        "Embedded sample cap must hold a 4K unit"
+    );
+    let setup = TrackSetup::new(
+        TrackId::new(1),
+        *b"vide",
+        b"VideoHandler\0".to_vec(),
+        Timescale::try_new(1000).expect("timescale"),
+        SampleEntry::Raw {
+            fourcc: *b"avc1",
+            body: vec![0, 0, 0, 8, b'a', b'v', b'c', b'1'],
+        },
+    );
+    let writer: FragmentedWriter = Writer::fragmented(
+        vec![setup],
+        Timescale::try_new(1000).expect("timescale"),
+        limits,
+    )
+    .expect("writer");
+    let mut bytes = writer.init().expect("init");
+    let sample = vec![0xAA; SYNTHETIC_UNIT];
+    let meta = SampleMeta {
+        duration: 1,
+        composition_offset: 0,
+        sync: true,
+        aux: None,
+        description_index: 1,
+    };
+    let samples = [SampleData {
+        meta: &meta,
+        data: &sample,
+    }];
+    let tracks = [FragmentTrack {
+        track_id: TrackId::new(1),
+        base_decode_time: 0,
+        samples: &samples,
+        trex: Default::default(),
+    }];
+    let fragment = fragmented_segment(
+        &tracks,
+        &FragmentOptions {
+            sequence_number: 1,
+            styp: None,
+            events: &[],
+            layout: None,
+            position: 0,
+        },
+    )
+    .expect("fragment");
+    bytes.extend_from_slice(&fragment.bytes);
+
+    let mut reader = Reader::new(
+        ReaderConfig::new(limits)
+            .with_total_len(Some(bytes.len() as u64))
+            .with_order(SampleOrder::DecodeTime)
+            .with_mode(Mode::Permissive),
+    );
+    let mut largest = 0usize;
+    loop {
+        match reader.step().expect("reader step") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("end")).expect("end");
+                reader
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
+                    .expect("supply");
+            }
+            Step::Sample(sample) => largest = largest.max(sample.size as usize),
+            Step::Done => break,
+            other => eprintln!("STEP {other:?}"),
+        }
+    }
+    assert!(largest >= SYNTHETIC_UNIT, "the 20 MiB MP4 sample was not read");
+}
+
+fn rtp_avc_config() -> CodecConfig {
+    use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+    CodecConfig::Avc {
+        config: AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
+            configuration_version: 1,
+            profile_indication: 0x42,
+            profile_compatibility: 0,
+            level_indication: 0x1E,
+            length_size_minus_one: 3,
+            sps: vec![],
+            pps: vec![],
+            chroma_format: None,
+            bit_depth_luma_minus8: None,
+            bit_depth_chroma_minus8: None,
+            sps_ext: vec![],
+        }),
+        width: 0,
+        height: 0,
+    }
+}
+
+#[test]
+fn embedded_rtp_depacketiser_accepts_an_access_unit_over_4_mib() {
+    use broadcast_core::ids::TrackId;
+    use transmux::rtp_stream::{RtpStreamDepacketiser, RtpStreamTrack};
+    use transmux::rtp::RtpMediaKind;
+    use transmux::RtpStreamLimits;
+
+    let id = TrackId::new(1);
+    let mut depacketiser = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            id,
+            RtpMediaKind::H264,
+            rtp_avc_config(),
+            test_harness::values::timescale(90_000),
+        )],
+        RtpStreamLimits::for_profile(Profile::Embedded),
+    );
+    let mut packet = vec![0x80u8, 0x80 | 96];
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    packet.extend_from_slice(&1000u32.to_be_bytes());
+    packet.extend_from_slice(&[0, 0, 0, 0]);
+    packet.push(0x65);
+    packet.resize(13 + 5 * 1024 * 1024, 0xAA);
+    depacketiser.push(id, &packet).expect("a 5 MiB AU is accepted");
 }

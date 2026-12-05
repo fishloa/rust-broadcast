@@ -5865,3 +5865,7 @@ _Unreleased — `transmux` has not yet been published to crates.io._
 ### Changed
 
 - The CLI headend preset carries 16 MiB of top-level box bodies, restoring its byte-exact-rewrite behaviour (#4809).
+
+### Changed
+
+- The 4K gate now drives synthetic 20 MiB units through TS mux/demux and fMP4 writer/reader plus a 5 MiB RTP access unit, all under `Profile::Embedded`; each assertion fails with the former cap (#4809).
