@@ -1534,6 +1534,24 @@ impl Driver {
         }
     }
 
+    /// Arm a close from a request already taken from the channel or one still queued on it, so
+    /// an exit chosen by another select arm cannot lose the tail.
+    fn arm_close(
+        &mut self,
+        app_out: &mut mpsc::Receiver<Outgoing>,
+        app_open: &mut bool,
+        close_deadline: &mut Option<Instant>,
+        request_seen: bool,
+    ) -> bool {
+        if !request_seen && self.close_rx.try_recv().is_err() {
+            return false;
+        }
+        *app_open = false;
+        self.drain_app_out(app_out);
+        close_deadline.get_or_insert(Instant::now() + self.close_linger.linger);
+        true
+    }
+
     /// Report packets left unacknowledged when a close ends for any reason.
     fn report_close_damage(&mut self) {
         let unacked = self.link.buffered_count();
@@ -1567,6 +1585,17 @@ impl Driver {
                 app_open && close_deadline.is_none() && self.link.send_window_open();
 
             tokio::select! {
+                biased;
+                maybe = self.close_rx.recv() => {
+                    if maybe.is_some() {
+                        self.arm_close(
+                            &mut app_out,
+                            &mut app_open,
+                            &mut close_deadline,
+                            true,
+                        );
+                    }
+                }
                 maybe = app_out.recv(), if accept_app_data => {
                     match maybe {
                         Some(outgoing) => {
@@ -1574,33 +1603,25 @@ impl Driver {
                             self.link.send(&outgoing.payload, handed_over_at);
                         }
                         None => {
-                            app_open = false;
-                            self.drain_app_out(&mut app_out);
-                            close_deadline.get_or_insert(
-                                Instant::now() + self.close_linger.linger,
+                            self.arm_close(
+                                &mut app_out,
+                                &mut app_open,
+                                &mut close_deadline,
+                                true,
                             );
                         }
-                    }
-                }
-                maybe = self.close_rx.recv() => {
-                    if maybe.is_some() {
-                        app_open = false;
-                        self.drain_app_out(&mut app_out);
-                        close_deadline.get_or_insert(
-                            Instant::now() + self.close_linger.linger,
-                        );
                     }
                 }
                 maybe = self.rx.recv() => {
                     match maybe {
                         Some(bytes) => self.ingress(bytes),
                         None => {
-                            if self.close_rx.try_recv().is_ok() {
-                                self.drain_app_out(&mut app_out);
-                                close_deadline.get_or_insert(
-                                    Instant::now() + self.close_linger.linger,
-                                );
-                            }
+                            self.arm_close(
+                                &mut app_out,
+                                &mut app_open,
+                                &mut close_deadline,
+                                false,
+                            );
                             if close_deadline.is_some() {
                                 self.report_close_damage();
                             }
@@ -1620,12 +1641,14 @@ impl Driver {
                 counter.fetch_add(1, Ordering::Relaxed);
             }
             if self.flush_outbound(sent).await.is_err() {
+                self.arm_close(&mut app_out, &mut app_open, &mut close_deadline, false);
                 if close_deadline.is_some() {
                     self.report_close_damage();
                 }
                 break;
             }
             if self.peer_idle(Instant::now()) {
+                self.arm_close(&mut app_out, &mut app_open, &mut close_deadline, false);
                 if close_deadline.is_some() {
                     self.report_close_damage();
                 }
@@ -1638,6 +1661,7 @@ impl Driver {
                 break;
             }
             if self.link.is_ended() || self.stopped {
+                self.arm_close(&mut app_out, &mut app_open, &mut close_deadline, false);
                 if close_deadline.is_some() {
                     self.report_close_damage();
                 }
@@ -5774,6 +5798,55 @@ mod adapter_tests {
             broadcast_core::damage::DamageKind::MediaUnitDropped
         );
         assert!(report.what().contains("unacknowledged"), "{report:?}");
+    }
+
+    /// A close request pending when the peer-idle exit is chosen must still arm the drain: the
+    /// unacknowledged tail is reported and the peer receives SHUTDOWN.
+    #[tokio::test(start_paused = true)]
+    async fn a_close_pending_at_peer_idle_reports_damage_and_shuts_down() {
+        const IDLE: Duration = Duration::from_millis(10);
+        const ROUNDS: u32 = 20;
+        for round in 0..ROUNDS {
+            let (mut driver, _rx, _datagrams) = test_driver_with_flags(8192, true, 0, IDLE).await;
+            let sink = UdpSocket::bind("127.0.0.1:0").await.expect("sink bind");
+            driver.peer_addr = sink.local_addr().expect("sink addr");
+            driver.close_linger = CloseTimings::new(Duration::from_secs(5));
+            let report_slot = Arc::clone(&driver.close_damage);
+            let (close_tx, close_rx) = mpsc::channel(1);
+            driver.close_rx = close_rx;
+            let (app_tx, app_rx) =
+                mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY.get());
+            app_tx
+                .try_send(Outgoing {
+                    payload: Bytes::from_static(b"tail"),
+                    handed_over_at: Instant::now(),
+                })
+                .expect("queue payload");
+            close_tx.send(()).await.expect("close request");
+            let handle = tokio::spawn(driver.run(app_rx));
+            tokio::time::advance(IDLE * 2).await;
+            tokio::time::timeout(Duration::from_secs(1), handle)
+                .await
+                .expect("close must finish")
+                .expect("driver task");
+            assert!(
+                report_slot.lock().expect("damage slot").is_some(),
+                "round {round}: pending close lost the unacknowledged tail"
+            );
+            let mut buf = [0u8; 2048];
+            let mut shutdown = false;
+            while !shutdown {
+                let n = tokio::time::timeout(Duration::from_secs(1), sink.recv(&mut buf))
+                    .await
+                    .expect("SHUTDOWN was not sent")
+                    .expect("SHUTDOWN datagram");
+                shutdown = matches!(
+                    SrtPacket::parse(&buf[..n]),
+                    Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
+                );
+            }
+            assert!(shutdown, "round {round}: SHUTDOWN follows the close");
+        }
     }
 
     // -----------------------------------------------------------------------
