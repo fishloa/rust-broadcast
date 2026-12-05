@@ -220,8 +220,9 @@ pub fn read_attributes_checked<E>(
     Ok(out)
 }
 
-/// Every profile: the shared 4K-safe per-unit document ceiling (#4809).
-const XML_MAX_BYTES: usize = crate::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend document ceiling, 128 MiB, kept as one
+/// hostile-input bound (#4809).
+const XML_MAX_BYTES: usize = 128 << 20;
 
 /// Embedded: a shallow document. Provisional until measured on armv7/wasm32 (#4766).
 const XML_MAX_DEPTH_EMBEDDED: usize = 16;

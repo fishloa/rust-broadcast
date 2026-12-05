@@ -122,4 +122,12 @@ fn document_and_media_unit_caps_are_equal_and_4k_safe() {
     caps("carousel module", |p| {
         dvb_si::carousel::ReassemblerLimits::for_profile(p).max_module_size as usize
     });
+    assert_eq!(
+        isobmff::Limits::for_profile(Profile::Embedded).max_moov_bytes,
+        256 * broadcast_core::units::MIB
+    );
+    assert_eq!(
+        broadcast_common::xml_chars::XmlLimits::for_profile(Profile::Embedded).max_bytes,
+        128 << 20
+    );
 }

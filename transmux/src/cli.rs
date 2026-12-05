@@ -3736,7 +3736,7 @@ mod headend_preset_pins {
             isobmff_limits(),
             isobmff::Limits {
                 max_depth: 16,
-                max_moov_bytes: 64 * MIB_U64,
+                max_moov_bytes: 256 * MIB_U64,
                 max_samples_per_track: 50_000_000,
                 max_sample_bytes: 64 << 20,
                 max_fragment_bytes: 64 * MIB_U64,

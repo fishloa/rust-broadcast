@@ -133,7 +133,7 @@ pub(crate) const TEST_LIMITS: Limits = Limits {
 /// Every profile walks 16 levels, deeper than any real box tree.
 const PRESET_MAX_DEPTH: u32 = 16;
 /// Every profile: the shared 4K-safe per-unit moov ceiling (#4809).
-const PRESET_MAX_MOOV_BYTES: u64 = 64 * broadcast_core::units::MIB;
+const PRESET_MAX_MOOV_BYTES: u64 = 256 * broadcast_core::units::MIB;
 /// Embedded: one million samples, hours of one track. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_SAMPLES_PER_TRACK_EMBEDDED: u32 = 1_000_000;
 /// Device: ten million samples, a day of 60 fps video.
