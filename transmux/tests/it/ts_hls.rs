@@ -599,3 +599,32 @@ fn configured_media_sequence_is_rendered() {
         "a non-zero starting sequence must reach the playlist: {playlist}"
     );
 }
+
+#[test]
+fn hevc_fixture_is_segmented_by_the_low_level_segmenter() {
+    let ir = demux(&test_fixtures::read("ts/hevc/main.ts"));
+    let want = ir
+        .tracks
+        .iter()
+        .find(|track| matches!(track.spec.config, CodecConfig::Hevc { .. }))
+        .expect("an HEVC track in the fixture")
+        .samples
+        .len();
+    let out = package(&ir, 1);
+    assert!(!out.segments.is_empty(), "HEVC must not be refused here");
+    assert!(out.playlist.contains("#EXT-X-ENDLIST"));
+    let got: usize = out
+        .segments
+        .iter()
+        .map(|segment| {
+            demux(segment)
+                .tracks
+                .iter()
+                .find(|track| matches!(track.spec.config, CodecConfig::Hevc { .. }))
+                .expect("HEVC survives each TS-HLS segment")
+                .samples
+                .len()
+        })
+        .sum();
+    assert_eq!(got, want, "every HEVC sample must survive segmentation");
+}

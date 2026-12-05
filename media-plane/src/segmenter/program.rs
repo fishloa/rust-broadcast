@@ -442,7 +442,9 @@ impl TsHlsIdrStatus {
 broadcast_core::impl_spec_display!(TsHlsIdrStatus);
 
 /// Why a classic MPEG-TS HLS output could not be produced: the codec a track
-/// carries that Apple HLS Authoring Spec 1.5 (AVC-only video in TS) forbids.
+/// carries that a TS segment may not carry. HEVC needs an fMP4 route (LL-HLS
+/// or CMAF HLS) under Apple HLS Authoring Spec 1.5
+/// (`private/specs-verified/hls/apple/hls-authoring-spec.md`, section 1.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TsHlsRejection {
@@ -465,7 +467,9 @@ impl TsHlsRejection {
     /// user-facing message adds the `ts_hls output cannot carry <codec>:` prefix.
     pub fn reason(&self) -> &'static str {
         match self {
-            TsHlsRejection::Hevc => "HEVC is not allowed in MPEG-TS HLS segments",
+            TsHlsRejection::Hevc => {
+                "HEVC needs an fMP4 route (LL-HLS or CMAF HLS): HEVC is not allowed in MPEG-TS HLS segments (Apple HLS Authoring Spec 1.5, private/specs-verified/hls/apple/hls-authoring-spec.md)"
+            }
             TsHlsRejection::Av1 => "AV1 is not allowed in MPEG-TS HLS segments",
         }
     }
@@ -1023,8 +1027,10 @@ fn ts_segmenter_window(config: &SegmenterConfig) -> usize {
 }
 
 /// Refuse a track a classic MPEG-TS HLS segment may not carry: Apple HLS
-/// Authoring Spec 1.5 allows only AVC video in TS, so HEVC and AV1 fail the
-/// output rather than producing an invalid stream.
+/// Authoring Spec 1.5 (`private/specs-verified/hls/apple/hls-authoring-spec.md`,
+/// section 1.5) requires fMP4 for HEVC, so HEVC is routed to LL-HLS or CMAF
+/// HLS instead of producing a TS stream outside the authoring spec. AV1 has
+/// no TS carriage here either.
 ///
 /// Fail `route_handle`'s output on the first track [`ts_hls_track_check`]
 /// refuses, logging once. `true` when every track is acceptable.
@@ -4110,7 +4116,7 @@ mod segmenter_tests {
         assert_eq!(TsHlsRejection::Av1.name(), "AV1");
         assert_eq!(
             TsHlsRejection::Hevc.reason(),
-            "HEVC is not allowed in MPEG-TS HLS segments"
+            "HEVC needs an fMP4 route (LL-HLS or CMAF HLS): HEVC is not allowed in MPEG-TS HLS segments (Apple HLS Authoring Spec 1.5, private/specs-verified/hls/apple/hls-authoring-spec.md)"
         );
         assert_eq!(
             TsHlsRejection::Av1.reason(),
@@ -4118,7 +4124,7 @@ mod segmenter_tests {
         );
         assert_eq!(
             TsHlsRejection::Hevc.message(),
-            "ts_hls output cannot carry HEVC: HEVC is not allowed in MPEG-TS HLS segments"
+            "ts_hls output cannot carry HEVC: HEVC needs an fMP4 route (LL-HLS or CMAF HLS): HEVC is not allowed in MPEG-TS HLS segments (Apple HLS Authoring Spec 1.5, private/specs-verified/hls/apple/hls-authoring-spec.md)"
         );
         assert_eq!(
             TsHlsRejection::Av1.message(),
