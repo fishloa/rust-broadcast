@@ -70,7 +70,11 @@ fn duplicated_helpers_have_one_home() {
             failures.push(format!(
                 "{helper} must be declared once in {home}; found {} declaration(s){}",
                 declarations.len(),
-                if wrong_home.is_empty() { String::new() } else { format!(" outside: {}", wrong_home.join(", ")) }
+                if wrong_home.is_empty() {
+                    String::new()
+                } else {
+                    format!(" outside: {}", wrong_home.join(", "))
+                }
             ));
         }
     }

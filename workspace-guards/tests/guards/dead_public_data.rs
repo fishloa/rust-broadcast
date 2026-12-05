@@ -74,19 +74,7 @@ pub const DEAD: &[Dead] = &[
         crates: &["media-doctor"],
     },
     Dead {
-        declaration: "pub struct DeclaredStream {",
-        crates: &["media-doctor"],
-    },
-    Dead {
         declaration: "pub struct St0601Decoder;",
-        crates: &["media-doctor"],
-    },
-    Dead {
-        declaration: "pub struct CheckHlsArgs {",
-        crates: &["media-doctor"],
-    },
-    Dead {
-        declaration: "pub struct CheckDashArgs {",
         crates: &["media-doctor"],
     },
 ];

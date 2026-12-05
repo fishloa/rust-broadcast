@@ -183,8 +183,8 @@ pub struct RemuxLimits {
 }
 
 impl RemuxLimits {
-    /// The [`broadcast_core::Profile`] preset; replace any field with its
-    /// `with_*` setter.
+    /// The [`broadcast_core::Profile`] preset; replace any field in the
+    /// returned literal before passing it to the caller.
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
@@ -255,83 +255,6 @@ impl RemuxLimits {
                 REMUX_MAX_REPORT_KEYS_HEADEND,
             ),
         }
-    }
-
-    /// Replace `max_queued_packets_per_input`.
-    #[must_use]
-    pub fn with_max_queued_packets_per_input(mut self, value: NonZeroUsize) -> Self {
-        self.max_queued_packets_per_input = value;
-        self
-    }
-
-    /// Replace `max_displacement`.
-    #[must_use]
-    pub fn with_max_displacement(mut self, value: Duration) -> Self {
-        self.max_displacement = value;
-        self
-    }
-
-    /// Replace `startup_wait`.
-    #[must_use]
-    pub fn with_startup_wait(mut self, value: Duration) -> Self {
-        self.startup_wait = value;
-        self
-    }
-
-    /// Replace `pre_resolve_packets`.
-    #[must_use]
-    pub fn with_pre_resolve_packets(mut self, value: usize) -> Self {
-        self.pre_resolve_packets = value;
-        self
-    }
-
-    /// Replace `max_burst_packets`.
-    #[must_use]
-    pub fn with_max_burst_packets(mut self, value: NonZeroUsize) -> Self {
-        self.max_burst_packets = value;
-        self
-    }
-
-    /// Replace `max_programmes`.
-    #[must_use]
-    pub fn with_max_programmes(mut self, value: NonZeroUsize) -> Self {
-        self.max_programmes = value;
-        self
-    }
-
-    /// Replace `si_gate_capacity`.
-    #[must_use]
-    pub fn with_si_gate_capacity(mut self, value: NonZeroUsize) -> Self {
-        self.si_gate_capacity = value;
-        self
-    }
-
-    /// Replace `max_si_queue_packets`.
-    #[must_use]
-    pub fn with_max_si_queue_packets(mut self, value: NonZeroUsize) -> Self {
-        self.max_si_queue_packets = value;
-        self
-    }
-
-    /// Replace `pcr_max_interval`.
-    #[must_use]
-    pub fn with_pcr_max_interval(mut self, value: Duration) -> Self {
-        self.pcr_max_interval = value;
-        self
-    }
-
-    /// Replace `max_pending_reports`.
-    #[must_use]
-    pub fn with_max_pending_reports(mut self, value: NonZeroUsize) -> Self {
-        self.max_pending_reports = value;
-        self
-    }
-
-    /// Replace `max_report_keys`.
-    #[must_use]
-    pub fn with_max_report_keys(mut self, value: usize) -> Self {
-        self.max_report_keys = value;
-        self
     }
 }
 
@@ -542,12 +465,5 @@ mod preset_tests {
         assert!(embedded.max_programmes <= device.max_programmes);
         assert!(device.max_programmes <= server.max_programmes);
         assert!(server.max_programmes <= headend.max_programmes);
-        assert_eq!(
-            headend
-                .with_si_gate_capacity(crate::preset_units::non_zero(1))
-                .si_gate_capacity
-                .get(),
-            1
-        );
     }
 }

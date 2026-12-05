@@ -213,13 +213,6 @@ impl WatchLimits {
         self
     }
 
-    /// Replace [`Self::conformance_keys`].
-    #[must_use]
-    pub fn with_conformance_keys(mut self, conformance_keys: core::num::NonZeroUsize) -> Self {
-        self.conformance_keys = conformance_keys;
-        self
-    }
-
     /// Replace [`Self::scte35`].
     #[must_use]
     pub fn with_scte35(mut self, scte35: scte35_splice::TrackerLimits) -> Self {

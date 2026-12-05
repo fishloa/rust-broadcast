@@ -271,24 +271,9 @@ mod tests {
     /// jump from a legal wrap (owned by `broadcast_common::clock33`).
     const PTS_WRAP_MIDPOINT: u64 = broadcast_common::clock33::WRAP_33BIT_HALF;
 
+    use crate::diagnostics::codec_common::tests::make_pes_packet;
     use crate::report::Report;
     use alloc::{vec, vec::Vec};
-
-    /// Build a TS packet (188 bytes) containing a PES fragment with the given
-    /// raw PES bytes at the start of its payload (payload_unit_start=true).
-    fn make_pes_packet(pid: Pid, cc: u8, pes_bytes: &[u8]) -> Vec<u8> {
-        let mut pkt = vec![0x47u8; 188];
-        pkt[1] = ((pid.value() >> 8) as u8) & 0x1F;
-        pkt[2] = (pid.value() & 0xFF) as u8;
-        // AFC=01 (payload only), PUSI=1, CC=cc.
-        // Byte 1: PUSI=1 at bit 6, no adaptation
-        pkt[1] |= 0x40; // payload_unit_start
-        pkt[3] = 0x10 | (cc & 0x0F); // no adaptation, payload only
-
-        let len = pes_bytes.len().min(184);
-        pkt[4..4 + len].copy_from_slice(&pes_bytes[..len]);
-        pkt
-    }
 
     /// Build a complete PES packet with PTS (PTS_DTS_flags = 0b10).
     /// Returns the PES bytes (not wrapped in TS).

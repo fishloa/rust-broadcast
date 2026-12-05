@@ -30,7 +30,7 @@ use transmux::payload::PayloadValue;
 use transmux::{StreamingTsDemux, TsDemuxLimits};
 
 /// The payload plug-ins compiled into this build.
-pub const PLUGINS: &[&str] = &[
+const PLUGINS: &[&str] = &[
     #[cfg(feature = "motion-imagery-metadata")]
     crate::st0601::NAME,
 ];
