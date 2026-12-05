@@ -10,7 +10,21 @@ use crate::error::ConfigError;
 
 /// Identifies one input. Chosen by the caller, stable for the remux lifetime.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct InputId(pub u16);
+pub struct InputId(u16);
+
+impl InputId {
+    /// Identify one input. The caller chooses the number and keeps it stable.
+    #[must_use]
+    pub const fn new(value: u16) -> Self {
+        Self(value)
+    }
+
+    /// The caller-chosen number.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
 
 /// The output bit rate in bits per second.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -503,7 +517,12 @@ impl InputConfig {
 
 #[cfg(test)]
 mod preset_tests {
-    use super::RemuxLimits;
+    use super::*;
+
+    #[test]
+    fn input_id_accessor_round_trip() {
+        assert_eq!(InputId::new(9).get(), 9);
+    }
 
     #[test]
     fn profile_presets_are_pinned() {

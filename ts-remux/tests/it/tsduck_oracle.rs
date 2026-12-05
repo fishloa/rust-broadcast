@@ -64,8 +64,8 @@ fn tsduck_reads_a_two_input_multiplex_without_errors_at_the_stated_rate() {
     let run = run_free(
         config(CBR),
         vec![
-            (InputId(0), input(Selection::All), a),
-            (InputId(1), input(Selection::All), b),
+            (InputId::new(0), input(Selection::All), a),
+            (InputId::new(1), input(Selection::All), b),
         ],
     );
     let Some((ts, pids)) = analyse(&run.bytes) else {
@@ -97,7 +97,7 @@ fn tsduck_reads_a_subset_of_an_mpts_with_every_pcr_pid_clean() {
     let run = run_free(
         config(CBR),
         vec![(
-            InputId(0),
+            InputId::new(0),
             input(Selection::Programmes(vec![1537, 1545])),
             bytes,
         )],

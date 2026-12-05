@@ -118,7 +118,7 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "ci_ext/mod.rs",
-                "match ResourceId(id.0 & MODULE_ID_MASK) {",
+                "match ResourceId::new(id.get() & MODULE_ID_MASK) {",
                 "read-side accessor: extracts bits from a stored value, nothing is written",
             ),
             (

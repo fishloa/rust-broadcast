@@ -385,7 +385,7 @@ mod tests {
     fn profile_reply_multi_round_trips_and_bites() {
         let p = ProfileReply {
             length_form: crate::length::LengthForm::Minimal,
-            resources: alloc::vec![ResourceId(0x0001_0042), ResourceId(0x0002_0042)],
+            resources: alloc::vec![ResourceId::new(0x0001_0042), ResourceId::new(0x0002_0042)],
         };
         let bytes = p.try_to_bytes().unwrap();
         // tag(3) + len(1) + 2*4 = 12; len = 0x08.
@@ -397,7 +397,7 @@ mod tests {
         );
         assert_eq!(ProfileReply::parse(&bytes).unwrap(), p);
         let mut other = p.clone();
-        other.resources[1] = ResourceId(0x0022_0041);
+        other.resources[1] = ResourceId::new(0x0022_0041);
         assert_ne!(bytes, other.try_to_bytes().unwrap());
     }
 

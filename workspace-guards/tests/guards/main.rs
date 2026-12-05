@@ -43,6 +43,7 @@ mod oracle_tool_runner;
 mod panic_idioms;
 mod panic_idioms_data;
 mod public_fields;
+mod public_fields_data;
 mod scan_self_tests;
 mod scratch;
 mod scratch_data;

@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+
+### Breaking
+
+- `config::InputId` keeps its number private: build it with `new` and read it with `get` (#4800).
+
 ### Added
 
 - `RemuxLimits::for_profile` sizes every remux bound by `broadcast_core::Profile`, with a typed setter per field and a reason on each preset constant. Headend carries the production 65 536 queued packets, 65 536 section gate keys and 2048 report keys; the CLI's `DEFAULT_MAX_DISPLACEMENT_MS` is renamed to a plain named constant (#4766).

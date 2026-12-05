@@ -19,11 +19,23 @@ const RESOURCE_ID_LEN: usize = core::mem::size_of::<u32>();
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
-pub struct ResourceId(pub u32);
+pub struct ResourceId(u32);
 
 impl ResourceId {
     /// Wire length of a `resource_identifier()` in bytes.
     pub const LEN: usize = 4;
+
+    /// Build a resource identity from its four octets.
+    #[must_use]
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    /// The identity as its four octets.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
 
     /// `resource_id_type` — the two MSBs of the first octet (0/1/2 = public,
     /// 3 = private).
@@ -111,17 +123,17 @@ impl Serialize for ResourceId {
 }
 
 /// Resource Manager — `00010041` (Table 57).
-pub const RESOURCE_MANAGER: ResourceId = ResourceId(0x0001_0041);
+pub const RESOURCE_MANAGER: ResourceId = ResourceId::new(0x0001_0041);
 /// Application Information — `00020041`.
-pub const APPLICATION_INFORMATION: ResourceId = ResourceId(0x0002_0041);
+pub const APPLICATION_INFORMATION: ResourceId = ResourceId::new(0x0002_0041);
 /// Conditional Access Support — `00030041`.
-pub const CONDITIONAL_ACCESS_SUPPORT: ResourceId = ResourceId(0x0003_0041);
+pub const CONDITIONAL_ACCESS_SUPPORT: ResourceId = ResourceId::new(0x0003_0041);
 /// Host Control — `00200041`.
-pub const HOST_CONTROL: ResourceId = ResourceId(0x0020_0041);
+pub const HOST_CONTROL: ResourceId = ResourceId::new(0x0020_0041);
 /// Date-Time — `00240041`.
-pub const DATE_TIME: ResourceId = ResourceId(0x0024_0041);
+pub const DATE_TIME: ResourceId = ResourceId::new(0x0024_0041);
 /// MMI — `00400041`.
-pub const MMI: ResourceId = ResourceId(0x0040_0041);
+pub const MMI: ResourceId = ResourceId::new(0x0040_0041);
 
 #[cfg(test)]
 mod tests {
@@ -146,11 +158,13 @@ mod tests {
             CONDITIONAL_ACCESS_SUPPORT.name(),
             "conditional_access_support"
         );
+        assert_eq!(RESOURCE_MANAGER.get(), 0x0001_0041);
+        assert_eq!(ResourceId::new(0x0001_0041), RESOURCE_MANAGER);
     }
 
     #[test]
     fn private_resource_type() {
-        let p = ResourceId(0xC000_0000);
+        let p = ResourceId::new(0xC000_0000);
         assert!(p.is_private());
         assert_eq!(p.id_type(), 3);
         assert_eq!(p.name(), "unknown");

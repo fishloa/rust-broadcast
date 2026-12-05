@@ -102,7 +102,7 @@ impl FromStr for InputFile {
     fn from_str(text: &str) -> Result<Self, String> {
         let (id, path) = split(text, '=', "ID=PATH")?;
         Ok(Self {
-            id: InputId(short(id)?),
+            id: InputId::new(short(id)?),
             path: PathBuf::from(path),
         })
     }
@@ -115,7 +115,7 @@ impl FromStr for PerInput<Vec<u16>> {
         let (id, list) = split(text, ':', "ID:PROGRAMME[,PROGRAMME...]")?;
         let programmes = list.split(',').map(short).collect::<Result<_, _>>()?;
         Ok(Self {
-            id: InputId(short(id)?),
+            id: InputId::new(short(id)?),
             value: programmes,
         })
     }
@@ -128,7 +128,7 @@ impl FromStr for PerInput<PidPair> {
         let (id, pair) = split(text, ':', "ID:FROM=TO")?;
         let (from, to) = split(pair, '=', "FROM=TO")?;
         Ok(Self {
-            id: InputId(short(id)?),
+            id: InputId::new(short(id)?),
             value: PidPair {
                 from: short(from)?,
                 to: short(to)?,
@@ -156,7 +156,7 @@ impl FromStr for PerInput<OverflowFor> {
             }
         };
         Ok(Self {
-            id: InputId(short(id)?),
+            id: InputId::new(short(id)?),
             value: OverflowFor(policy),
         })
     }
@@ -320,7 +320,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
         );
     }
-    remux.set_time_source(cli.time_source.map(InputId))?;
+    remux.set_time_source(cli.time_source.map(InputId::new))?;
 
     let output = File::create(&cli.output)
         .map_err(|e| format!("cannot write {}: {e}", cli.output.display()))?;

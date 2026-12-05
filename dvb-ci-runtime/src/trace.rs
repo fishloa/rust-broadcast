@@ -113,7 +113,7 @@ fn spdu_label(spdu: &[u8]) -> String {
         Some(spdu_tags::OPEN_SESSION_REQUEST)
             if spdu.len() >= SPDU_RESOURCE_ID_OFFSET + U32_LEN =>
         {
-            let r = ResourceId(u32::from_be_bytes([
+            let r = ResourceId::new(u32::from_be_bytes([
                 spdu[SPDU_RESOURCE_ID_OFFSET],
                 spdu[SPDU_RESOURCE_ID_OFFSET + 1],
                 spdu[SPDU_RESOURCE_ID_OFFSET + U16_LEN],
@@ -124,7 +124,7 @@ fn spdu_label(spdu: &[u8]) -> String {
         Some(spdu_tags::CREATE_SESSION)
             if spdu.len() >= SPDU_CREATE_SESSION_NB_OFFSET + U16_LEN =>
         {
-            let r = ResourceId(u32::from_be_bytes([
+            let r = ResourceId::new(u32::from_be_bytes([
                 spdu[SPDU_RESOURCE_ID_OFFSET],
                 spdu[SPDU_RESOURCE_ID_OFFSET + 1],
                 spdu[SPDU_RESOURCE_ID_OFFSET + U16_LEN],
@@ -140,7 +140,7 @@ fn spdu_label(spdu: &[u8]) -> String {
             if spdu.len() >= SPDU_RESPONSE_NB_OFFSET + U16_LEN =>
         {
             let status = spdu[SPDU_STATUS_OFFSET];
-            let r = ResourceId(u32::from_be_bytes([
+            let r = ResourceId::new(u32::from_be_bytes([
                 spdu[SPDU_RESPONSE_RESOURCE_ID_OFFSET],
                 spdu[SPDU_RESPONSE_RESOURCE_ID_OFFSET + 1],
                 spdu[SPDU_RESPONSE_RESOURCE_ID_OFFSET + U16_LEN],
@@ -171,7 +171,7 @@ pub fn decode_frame(frame: &[u8]) -> String {
             Some(&sb) => format!(
                 "T_SB tcid={} DA={}",
                 frame.get(TPDU_TCID_OFFSET).copied().unwrap_or(0),
-                u8::from(SbValue(sb).data_available())
+                u8::from(SbValue::from_byte(sb).data_available())
             ),
             None => "T_SB (short)".to_string(),
         },

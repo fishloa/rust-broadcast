@@ -75,7 +75,7 @@ fuzz_target!(|data: &[u8]| {
             Selection::Programmes(vec![u16::from(mode) % 4, 1, 2])
         };
         let policy = policies[(usize::from(mode) + i) % policies.len()];
-        let _ = remux.add_input(InputId(i as u16), InputConfig::new(select, policy));
+        let _ = remux.add_input(InputId::new(i as u16), InputConfig::new(select, policy));
     }
     let share = (rest.len() / INPUTS).max(PACKET);
     let streams: Vec<&[u8]> = rest.chunks(share).take(INPUTS).collect();
@@ -95,7 +95,7 @@ fuzz_target!(|data: &[u8]| {
             if remux
                 .feed(
                     Fed {
-                        input: InputId(i as u16),
+                        input: InputId::new(i as u16),
                         bytes: chunk,
                     },
                     Instant::from_micros(now),
@@ -106,7 +106,7 @@ fuzz_target!(|data: &[u8]| {
                 progressed = true;
             }
             if round % 17 == 16 {
-                remux.restart_input(InputId(i as u16));
+                remux.restart_input(InputId::new(i as u16));
             }
         }
         remux

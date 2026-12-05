@@ -12,7 +12,7 @@ fn a_flagged_discontinuity_on_a_secondary_pcr_pid_is_flagged_in_the_output_and_s
     let bytes = fx::read("ts/france-pcr-discontinuity.ts");
     let run = run_free(
         config(CBR),
-        vec![(InputId(0), input(Selection::All), bytes.clone())],
+        vec![(InputId::new(0), input(Selection::All), bytes.clone())],
     );
     let flagged: Vec<_> = pcrs(&run.bytes).into_iter().filter(|p| p.3).collect();
     assert_eq!(
@@ -31,7 +31,7 @@ fn a_flagged_discontinuity_on_a_secondary_pcr_pid_is_flagged_in_the_output_and_s
         0,
         "{counts:?}"
     );
-    assert_es_identity(&bytes, &run, InputId(0));
+    assert_es_identity(&bytes, &run, InputId::new(0));
 }
 
 #[test]
@@ -40,7 +40,7 @@ fn a_flagged_discontinuity_on_the_master_pcr_pid_re_anchors_the_input() {
     let run = run_free(
         config(CBR),
         vec![(
-            InputId(0),
+            InputId::new(0),
             input(Selection::Programmes(vec![1544])),
             bytes.clone(),
         )],
@@ -59,7 +59,7 @@ fn a_flagged_discontinuity_on_the_master_pcr_pid_re_anchors_the_input() {
     assert_eq!(pcrs(&run.bytes).iter().filter(|p| p.3).count(), 1);
     check_pcr(&run.bytes, CBR);
     assert_clean(&run.bytes, CBR);
-    assert_es_identity(&bytes, &run, InputId(0));
+    assert_es_identity(&bytes, &run, InputId::new(0));
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn pcrs_that_cross_the_wrap_are_a_small_forward_step_and_stay_monotonic() {
     assert!(crossed, "the shifted capture really crosses the PCR wrap");
     let run = run_free(
         config(CBR),
-        vec![(InputId(0), input(Selection::All), bytes.clone())],
+        vec![(InputId::new(0), input(Selection::All), bytes.clone())],
     );
     assert!(
         !run.events
@@ -85,5 +85,5 @@ fn pcrs_that_cross_the_wrap_are_a_small_forward_step_and_stay_monotonic() {
     );
     check_pcr(&run.bytes, CBR);
     assert_clean(&run.bytes, CBR);
-    assert_es_identity(&bytes, &run, InputId(0));
+    assert_es_identity(&bytes, &run, InputId::new(0));
 }
