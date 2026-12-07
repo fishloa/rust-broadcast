@@ -213,12 +213,16 @@ pub struct ControllerConfig {
 }
 
 /// Default of [`ControllerConfig::track_silence_timeout`].
+#[cfg(any(feature = "serde", test))]
 const SERDE_TRACK_SILENCE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Default of [`ControllerConfig::track_granularity`].
+#[cfg(any(feature = "serde", test))]
 const SERDE_TRACK_GRANULARITY: bool = true;
 /// Default of [`ControllerConfig::granularity_hold`].
+#[cfg(any(feature = "serde", test))]
 const SERDE_GRANULARITY_HOLD: Duration = Duration::from_secs(30);
 /// Default of [`ControllerConfig::granularity_decay`].
+#[cfg(any(feature = "serde", test))]
 const SERDE_GRANULARITY_DECAY: Duration = Duration::from_secs(30);
 
 #[cfg(feature = "serde")]
@@ -239,7 +243,6 @@ fn default_granularity_decay() -> Duration {
 }
 
 impl ControllerConfig {
-
     /// Replace the per-track silence timeout and re-validate.
     ///
     /// # Errors

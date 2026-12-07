@@ -32,6 +32,13 @@
 //!    its preset value instead of breaking every caller's literal
 //!    (`docs/API-CONVENTIONS.md`, "Construction").
 //!
+//! 7. A public `new` on a `*Config`/`*Limits`/`*Bounds`/`*Timings`/
+//!    `*Timeouts`/`*Tuning`/`*Policy`/`*Options`/`*Settings`/`*Budget` type
+//!    that takes a bare number, `Duration` or `bool`: the argument list would
+//!    grow with every number the type gains. Identity values and whole value
+//!    structs may be arguments; a spec model whose arguments are its wire
+//!    fields is a reasoned allowlist entry.
+//!
 //! A named preset (#4766) is the one sanctioned exception: a constant that a
 //! file names only inside `fn for_profile` bodies is the documented value of a
 //! [`broadcast_core::Profile`] preset, so neither its name nor a literal
@@ -125,6 +132,29 @@ pub const KIND_OPTION: &str = "optional-limit";
 pub const KIND_LITERAL: &str = "literal";
 pub const KIND_NON_EXHAUSTIVE: &str = "exhaustive-value-struct";
 pub const KIND_PROFILE: &str = "profile-choice";
+pub const KIND_POSITIONAL: &str = "positional-policy-new";
+const POLICY_TYPE_SUFFIXES: &[&str] = &[
+    "Config", "Limits", "Bounds", "Timings", "Timeouts", "Tuning", "Policy", "Options", "Settings",
+    "Budget",
+];
+const BARE_POLICY_TYPES: &[&str] = &[
+    "usize",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "i32",
+    "i64",
+    "f32",
+    "f64",
+    "bool",
+    "Duration",
+    "NonZeroUsize",
+    "NonZeroU8",
+    "NonZeroU16",
+    "NonZeroU32",
+    "NonZeroU64",
+];
 const VALUE_STRUCT_SUFFIXES: &[&str] = &["Limits", "Timings", "Bounds", "Tuning"];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -323,6 +353,54 @@ fn detect_non_exhaustive_value_structs(src: &Source, hits: &mut Vec<Hit>) {
                 kind: KIND_NON_EXHAUSTIVE,
                 text: src.docs[i].trim().to_string(),
             });
+        }
+    }
+}
+
+/// A public `new` on a configuration, limits, policy or timeouts type that
+/// takes a bare number, `Duration` or `bool`: such an argument list grows
+/// whenever the type gains a number, breaking every caller. Identity values
+/// and whole value structs may be arguments; a number lives in a value
+/// struct with a preset, or is set through `with_*`.
+fn detect_positional_policy_new(src: &Source, hits: &mut Vec<Hit>) {
+    for (at, _) in src.flat.match_indices("impl ") {
+        let line_start = src.flat[..at].rfind('\n').map_or(0, |n| n + 1);
+        if !src.flat[line_start..at].trim().is_empty() {
+            continue;
+        }
+        let Some(ty) = ident_after(&src.flat[at..], "impl ") else {
+            continue;
+        };
+        let after = &src.flat[at + "impl ".len() + ty.len()..];
+        if !after.trim_start().starts_with('{') || !ends_with_any(ty, POLICY_TYPE_SUFFIXES) {
+            continue;
+        }
+        let Some((open, close)) = src.body_after(at) else {
+            continue;
+        };
+        for needle in ["pub fn new(", "pub const fn new("] {
+            for (fn_at, _) in src.flat[open..close].match_indices(needle) {
+                let args_from = open + fn_at + needle.len();
+                let Some(args_len) = src.flat[args_from..].find(')') else {
+                    continue;
+                };
+                let args = &src.flat[args_from..args_from + args_len];
+                let bare = args.split(',').any(|arg| {
+                    arg.split_once(':').is_some_and(|(_, ty)| {
+                        let ty = ty.trim();
+                        let last = ty.rsplit("::").next().unwrap_or(ty);
+                        BARE_POLICY_TYPES.contains(&last)
+                    })
+                });
+                if bare {
+                    let line = src.line_of(open + fn_at);
+                    hits.push(Hit {
+                        line,
+                        kind: KIND_POSITIONAL,
+                        text: src.docs[line - 1].trim().to_string(),
+                    });
+                }
+            }
         }
     }
 }
@@ -772,6 +850,7 @@ fn detect_all(src: &Source) -> Vec<Hit> {
     detect_option_setters(src, &mut hits);
     detect_literal_timings(src, &mut hits);
     detect_profile_choice(src, &mut hits);
+    detect_positional_policy_new(src, &mut hits);
     hits.sort_by_key(|h| (h.line, h.kind));
     hits.dedup();
     hits
@@ -915,6 +994,37 @@ fn detector_preset_allowance_needs_a_limit_type_impl() {
     assert_eq!(kinds(other_type), [KIND_LITERAL]);
     let config = "/// Our choice.\nconst WAIT_SERVER: Duration = Duration::from_secs(5);\nimpl IngestConfig {\n    pub fn for_profile(p: Profile) -> Duration {\n        WAIT_SERVER\n    }\n}\n";
     assert!(kinds(config).is_empty());
+}
+
+#[test]
+fn detector_positional_policy_new() {
+    assert_eq!(
+        kinds(
+            "impl RtmpServerConfig {\n    pub fn new(limits: ServerLimits, chunk_size: u32) -> Self {\n        todo()\n    }\n}\n"
+        ),
+        [KIND_POSITIONAL]
+    );
+    assert_eq!(
+        kinds(
+            "impl Timeouts {\n    pub const fn new(connect: core::time::Duration) -> Self {\n        todo()\n    }\n}\n"
+        ),
+        [KIND_POSITIONAL]
+    );
+    assert!(
+        kinds("impl RtspServerConfig {\n    pub fn new(limits: RtspLimits, timeouts: Timeouts) -> Self {\n        todo()\n    }\n}\n")
+            .is_empty(),
+        "identity and whole value structs are allowed"
+    );
+    assert!(
+        kinds("impl SiDemuxConfig {\n    pub(crate) fn new(gate: NonZeroUsize) -> Self {\n        todo()\n    }\n}\n")
+            .is_empty(),
+        "a crate-private constructor is the type's own"
+    );
+    assert!(
+        kinds("impl Packet {\n    pub fn new(len: usize) -> Self {\n        todo()\n    }\n}\n")
+            .is_empty(),
+        "only configuration, limits, policy and timeouts types"
+    );
 }
 
 #[test]

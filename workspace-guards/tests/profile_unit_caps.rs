@@ -302,6 +302,16 @@ fn check_runtimes(run: &mut Run) {
         l.playlist.max_segment_bytes
     });
     run.all(dvr_runtime::RetentionLimits::for_profile);
+    let archive = run.all(|p| {
+        dvr_runtime::ArchiveConfig::for_profile(
+            p,
+            dvr_runtime::ArchiveContainer::Fmp4,
+            std::time::Duration::from_secs(6),
+        )
+    });
+    run.non_media("ArchiveConfig::max_playlist_bytes", &archive, |l| {
+        l.max_playlist_bytes
+    });
 
     let client = run.all(hls_runtime::client::ClientBounds::for_profile);
     run.media("ClientBounds::max_pending_keyed_bytes", &client, |l| {
