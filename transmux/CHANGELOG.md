@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A silent or sparse non-video PID declared in a PMT no longer holds the tracks behind it for the whole capture. The live step-over bound is the caller's `max_probe_backlog_bytes`, capped at the pre-#4809 4 MiB per-PID horizon, so 0.34.1's 64 MiB Device bound held a silent head's later tracks for about 357 000 packets (about 2 minutes of a real mux) instead of about 22 000 (#4843).
+
 ## [0.34.1] - 2026-12-05
 
 ### Added

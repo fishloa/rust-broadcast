@@ -410,6 +410,19 @@ const MAX_PROBE_BACKLOG_BYTES: usize = 4 * 1024 * 1024;
 /// happens while the parked tracks are still intact.
 const HEAD_STEP_OVER_DIVISOR: usize = 2;
 
+/// Most input a sparse or silent non-video head may hold the PIDs behind it
+/// for: the pre-#4809 per-PID backlog. [`TsDemuxLimits::max_probe_backlog_bytes`]
+/// is sized for one 4K access unit, which says nothing about how long a
+/// stalled head should keep later tracks waiting, so the step-over is capped
+/// here whatever the memory bound.
+const STEP_OVER_HORIZON_BYTES: usize = 4 * crate::units::BYTES_PER_MIB;
+
+/// The step-over horizon in bytes for a caller's backlog bound: that bound,
+/// but never more than [`STEP_OVER_HORIZON_BYTES`].
+fn step_over_bytes(max_probe_backlog_bytes: usize) -> usize {
+    max_probe_backlog_bytes.min(STEP_OVER_HORIZON_BYTES)
+}
+
 // ── stream_type → codec (ISO/IEC 13818-1 Table 2-34 + ETSI TS 101 154) ──────
 
 /// MPEG-2 video (ITU-T H.262 / ISO/IEC 13818-2) — ISO/IEC 13818-1 Table 2-34.
@@ -5209,7 +5222,10 @@ pub struct TsDemuxLimits {
     /// still unknown or its track waits its declaration-order turn. A PID
     /// past it is abandoned ([`DemuxEvent::TrackAbandoned`] with
     /// [`AbandonReason::BudgetExceeded`]); half of it is also where a silent
-    /// or unframeable head stops holding the PIDs behind it.
+    /// or unframeable video head stops holding the PIDs behind it. A silent
+    /// or sparse non-video head stops at half of it, capped at 4 MiB of input
+    /// (a stalled head does not hold later tracks for longer because the
+    /// memory bound was raised).
     pub max_probe_backlog_bytes: usize,
     /// Bytes of access units all PIDs together may hold that way. A PMT
     /// names the PIDs, so without this a hostile one multiplies
@@ -5380,14 +5396,14 @@ impl StreamingTsDemux {
     }
 
     /// Packets of input after a PID was declared past which a still
-    /// `Probing` non-video head stops holding back its program: the number
-    /// of packets the caller's [`TsDemuxLimits::max_probe_backlog_bytes`]
-    /// spans. The backstop for a head too sparse for half the backlog bound
-    /// (a data PID with ten packets in 20 MB, an audio PID whose PES
-    /// trickles). Never applied to video: its legitimate wait for an IDR
-    /// scales with the video bitrate.
+    /// `Probing` non-video head stops holding back its program: the packets
+    /// [`step_over_bytes`] spans. The backstop for a head too sparse
+    /// for the step-over criteria (a data PID with ten packets in 20 MB, an
+    /// audio PID whose PES trickles). Never applied to video: its legitimate
+    /// wait for an IDR scales with the video bitrate.
     fn stuck_head_input_packets(&self) -> u64 {
-        u64::try_from(self.limits.max_probe_backlog_bytes / TS_PACKET_SIZE).unwrap_or(u64::MAX)
+        u64::try_from(step_over_bytes(self.limits.max_probe_backlog_bytes) / TS_PACKET_SIZE)
+            .unwrap_or(u64::MAX)
     }
 
     /// The caller-supplied PES unit ceiling.
@@ -7079,10 +7095,15 @@ impl StreamingTsDemux {
                         stream.codec,
                         Codec::H264 | Codec::Hevc | Codec::Vvc | Codec::Mpeg2Video
                     );
+                    let no_access_bound = if is_video {
+                        self.limits.max_probe_backlog_bytes
+                    } else {
+                        step_over_bytes(self.limits.max_probe_backlog_bytes)
+                    };
                     let no_access_unit = stream.probe_aus == 0
                         && usize::try_from(stream.payload_packets)
                             .map_or(usize::MAX, |n| n.saturating_mul(TS_PACKET_SIZE))
-                            >= self.limits.max_probe_backlog_bytes / HEAD_STEP_OVER_DIVISOR;
+                            >= no_access_bound / HEAD_STEP_OVER_DIVISOR;
                     let declared_at = stream.declared_at_packet;
                     let released = stream.unit_released;
                     let own_backlog = stream.backlog_bytes;
@@ -7090,7 +7111,8 @@ impl StreamingTsDemux {
                         let total =
                             *unresolved_backlog.get_or_insert_with(|| self.unresolved_backlog());
                         total.saturating_sub(own_backlog)
-                            >= self.limits.max_probe_backlog_bytes / HEAD_STEP_OVER_DIVISOR
+                            >= step_over_bytes(self.limits.max_probe_backlog_bytes)
+                                / HEAD_STEP_OVER_DIVISOR
                     };
                     let live_stuck = !self.strict_pmt_order
                         && (no_access_unit
@@ -17516,6 +17538,18 @@ pub(crate) mod tests {
             ..test_limits()
         });
         assert_eq!(demux.stuck_head_input_packets(), PACKETS as u64);
+    }
+
+    #[test]
+    fn the_stuck_head_window_is_capped_at_the_step_over_horizon() {
+        let demux = StreamingTsDemux::new(TsDemuxLimits {
+            max_probe_backlog_bytes: broadcast_core::units::UNIT_BYTES_4K,
+            ..test_limits()
+        });
+        assert_eq!(
+            demux.stuck_head_input_packets(),
+            (STEP_OVER_HORIZON_BYTES / TS_PACKET_SIZE) as u64
+        );
     }
 
     #[test]
