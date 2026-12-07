@@ -69,17 +69,20 @@ fn io_config() -> Result<IoConfig, srt_runtime::Error> {
         deliver: NonZeroUsize::new(4096).expect("non-zero"),
         accept: NonZeroUsize::new(16).expect("non-zero"),
     };
-    IoConfig::new(
-        MTU as usize,
-        timeouts,
-        cadence,
-        listener,
-        arq,
-        1000,
-        channels,
-        MaxBwConfig::Set(125_000_000),
-        srt_runtime::io::CloseTimings::for_profile(broadcast_core::Profile::Server),
-    )
+    let config = IoConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_max_datagram(MTU as usize)
+        .with_timeouts(timeouts)
+        .with_cadence(cadence)
+        .with_listener(listener)
+        .with_arq(arq)
+        .with_drift_sample_count(1000)
+        .with_channels(channels)
+        .with_max_bw(MaxBwConfig::Set(125_000_000))
+        .with_close(srt_runtime::io::CloseTimings::for_profile(
+            broadcast_core::Profile::Server,
+        ));
+    config.validate()?;
+    Ok(config)
 }
 
 fn handshake(sek: Vec<u8>) -> HandshakeConfig {

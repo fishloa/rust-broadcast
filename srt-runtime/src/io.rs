@@ -258,45 +258,11 @@ impl CloseTimings {
 }
 
 impl IoConfig {
-    /// A config with the caller's datagram size, `timeouts`, link `cadence`
-    /// and `listener` bounds, `arq` bounds and channel capacities, and the spec-recommended KM
-    /// refresh thresholds.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::InvalidConfig`] naming the field, for a value [`IoConfig::validate`] refuses.
-    pub fn new(
-        max_datagram: usize,
-        timeouts: Timeouts,
-        cadence: LinkCadence,
-        listener: ListenerLimits,
-        arq: crate::arq::ArqBounds,
-        drift_sample_count: u32,
-        channels: ChannelCapacities,
-        max_bw: MaxBwConfig,
-        close: CloseTimings,
-    ) -> Result<Self> {
-        let config = IoConfig {
-            max_datagram,
-            timeouts,
-            km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
-            cadence,
-            listener,
-            arq,
-            drift_sample_count,
-            channels,
-            max_bw,
-            close,
-        };
-        config.validate()?;
-        Ok(config)
-    }
-
     /// Refuse a value that cannot work: a datagram size outside
     /// [`MIN_MAX_DATAGRAM`]..=[`MAX_MAX_DATAGRAM`], a zero listener bound or tick, or an
     /// ARQ bound [`crate::arq::ArqBounds::validate`] refuses. Channel capacities cannot be zero
-    /// by type. Run by [`IoConfig::new`] and again by every connect and bind, so a field set
-    /// afterwards is refused too.
+    /// by type. Run by every connect and bind, so a value set through a `with_*`
+    /// setter or a public field is refused there.
     ///
     /// # Errors
     ///
@@ -352,6 +318,55 @@ impl IoConfig {
     #[must_use]
     pub fn with_km_refresh_thresholds(mut self, t: crate::km_refresh::KmRefreshThresholds) -> Self {
         self.km_refresh_thresholds = t;
+        self
+    }
+
+    /// Replace [`Self::cadence`].
+    #[must_use]
+    pub fn with_cadence(mut self, cadence: LinkCadence) -> Self {
+        self.cadence = cadence;
+        self
+    }
+
+    /// Replace [`Self::listener`].
+    #[must_use]
+    pub fn with_listener(mut self, listener: ListenerLimits) -> Self {
+        self.listener = listener;
+        self
+    }
+
+    /// Replace [`Self::arq`].
+    #[must_use]
+    pub fn with_arq(mut self, arq: crate::arq::ArqBounds) -> Self {
+        self.arq = arq;
+        self
+    }
+
+    /// Replace [`Self::drift_sample_count`].
+    #[must_use]
+    pub fn with_drift_sample_count(mut self, drift_sample_count: u32) -> Self {
+        self.drift_sample_count = drift_sample_count;
+        self
+    }
+
+    /// Replace [`Self::channels`].
+    #[must_use]
+    pub fn with_channels(mut self, channels: ChannelCapacities) -> Self {
+        self.channels = channels;
+        self
+    }
+
+    /// Replace [`Self::close`].
+    #[must_use]
+    pub fn with_close(mut self, close: CloseTimings) -> Self {
+        self.close = close;
+        self
+    }
+
+    /// Replace [`Self::max_bw`].
+    #[must_use]
+    pub fn with_max_bw(mut self, max_bw: MaxBwConfig) -> Self {
+        self.max_bw = max_bw;
         self
     }
 }
@@ -3506,20 +3521,20 @@ mod adapter_tests {
     }
 
     #[test]
-    fn io_config_new_refuses_every_zero_bound() {
+    fn io_config_validate_refuses_every_zero_bound() {
         use crate::test_support as t;
         let make = |listener: ListenerLimits, arq: crate::arq::ArqBounds, drift: u32| {
-            IoConfig::new(
-                1500,
-                t::SRT_TIMEOUTS,
-                t::DEFAULT_CADENCE,
-                listener,
-                arq,
-                drift,
-                t::CHANNELS,
-                crate::livecc::MaxBwConfig::Set(125_000_000),
-                CloseTimings::for_profile(broadcast_core::Profile::Server),
-            )
+            IoConfig::for_profile(broadcast_core::Profile::Server)
+                .with_max_datagram(1500)
+                .with_timeouts(t::SRT_TIMEOUTS)
+                .with_cadence(t::DEFAULT_CADENCE)
+                .with_listener(listener)
+                .with_arq(arq)
+                .with_drift_sample_count(drift)
+                .with_channels(t::CHANNELS)
+                .with_max_bw(crate::livecc::MaxBwConfig::Set(125_000_000))
+                .with_close(CloseTimings::for_profile(broadcast_core::Profile::Server))
+                .validate()
         };
         let listener = t::DEFAULT_LISTENER_LIMITS;
         let arq = t::ARQ_BOUNDS;

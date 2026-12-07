@@ -115,24 +115,24 @@ mod io_support {
             .with_recent_accept_ttl(Duration::from_secs(10));
 
     pub fn io_config() -> IoConfig {
-        IoConfig::new(
-            1500,
-            SRT_TIMEOUTS,
-            CADENCE,
-            LISTENER,
-            crate::ARQ_BOUNDS,
-            1000,
-            srt_runtime::io::ChannelCapacities {
+        IoConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_max_datagram(1500)
+            .with_timeouts(SRT_TIMEOUTS)
+            .with_cadence(CADENCE)
+            .with_listener(LISTENER)
+            .with_arq(crate::ARQ_BOUNDS)
+            .with_drift_sample_count(1000)
+            .with_channels(srt_runtime::io::ChannelCapacities {
                 rx: std::num::NonZeroUsize::new(4096).expect("non-zero"),
                 unrouted: std::num::NonZeroUsize::new(1024).expect("non-zero"),
                 send: std::num::NonZeroUsize::new(1024).expect("non-zero"),
                 deliver: std::num::NonZeroUsize::new(4096).expect("non-zero"),
                 accept: std::num::NonZeroUsize::new(64).expect("non-zero"),
-            },
-            srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
-            srt_runtime::io::CloseTimings::for_profile(broadcast_core::Profile::Server),
-        )
-        .expect("valid config")
+            })
+            .with_max_bw(srt_runtime::livecc::MaxBwConfig::Set(125_000_000))
+            .with_close(srt_runtime::io::CloseTimings::for_profile(
+                broadcast_core::Profile::Server,
+            ))
     }
 
     /// Handshake retries span the whole I/O timeout: a loaded host cannot make
