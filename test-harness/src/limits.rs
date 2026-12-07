@@ -40,18 +40,17 @@ pub fn smooth_limits() -> broadcast_smooth::SmoothLimits {
 }
 
 pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
-    smooth_runtime::SmoothTuning {
-        manifest: smooth_limits(),
-        live_join_fragments: 2,
-        max_fragment_failures: 5,
-        max_manifest_failures: 5,
-        max_refresh_misses: 5,
-        max_held_bytes: 32 << 20,
-        max_fragment_bytes: 16 << 20,
-        max_plan_len: 10_000,
-        refresh_min: std::time::Duration::from_millis(500),
-        refresh_max: std::time::Duration::from_secs(5),
-    }
+    smooth_runtime::SmoothTuning::for_profile(broadcast_core::Profile::Headend)
+        .with_manifest(smooth_limits())
+        .with_live_join_fragments(2)
+        .with_max_fragment_failures(5)
+        .with_max_manifest_failures(5)
+        .with_max_refresh_misses(5)
+        .with_max_held_bytes(32 << 20)
+        .with_max_fragment_bytes(16 << 20)
+        .with_max_plan_len(10_000)
+        .with_refresh_min(std::time::Duration::from_millis(500))
+        .with_refresh_max(std::time::Duration::from_secs(5))
 }
 
 pub fn ts_max_pcr_fill() -> std::time::Duration {

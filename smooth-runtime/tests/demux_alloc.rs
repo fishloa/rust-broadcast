@@ -112,9 +112,9 @@ fn a_fragment_is_never_concatenated_with_the_init_segment() {
     let mut client = SmoothClient::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_manifest_url(Url::parse(&format!("{ORIGIN}{MANIFEST}")).expect("url")),
     );

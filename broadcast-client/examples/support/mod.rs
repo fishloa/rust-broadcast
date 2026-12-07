@@ -93,30 +93,31 @@ pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits =
         .with_max_top_level_boxes(1 << 20);
 /// The Smooth engine settings `config` carries.
 pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
-    smooth_runtime::SmoothTuning {
-        manifest: broadcast_smooth::SmoothLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_xml(
-                broadcast_common::xml_chars::XmlLimits::for_profile(
-                    broadcast_core::Profile::Headend,
+    smooth_runtime::SmoothTuning::for_profile(broadcast_core::Profile::Headend)
+        .with_manifest(
+            broadcast_smooth::SmoothLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_xml(
+                    broadcast_common::xml_chars::XmlLimits::for_profile(
+                        broadcast_core::Profile::Headend,
+                    )
+                    .with_max_bytes(4 << 20)
+                    .with_max_depth(32)
+                    .with_max_elements(100_000)
+                    .with_max_attribute_bytes(128 * 1024)
+                    .with_max_attributes(256),
                 )
-                .with_max_bytes(4 << 20)
-                .with_max_depth(32)
-                .with_max_elements(100_000)
-                .with_max_attribute_bytes(128 * 1024)
-                .with_max_attributes(256),
-            )
-            .with_max_chunk_run(100_000)
-            .with_max_codec_private_data_hex_len(65_536),
-        live_join_fragments: 2,
-        max_fragment_failures: 5,
-        max_manifest_failures: 5,
-        max_refresh_misses: 5,
-        max_held_bytes: 32 << 20,
-        max_fragment_bytes: 16 << 20,
-        max_plan_len: 10_000,
-        refresh_min: Duration::from_millis(500),
-        refresh_max: Duration::from_secs(5),
-    }
+                .with_max_chunk_run(100_000)
+                .with_max_codec_private_data_hex_len(65_536),
+        )
+        .with_live_join_fragments(2)
+        .with_max_fragment_failures(5)
+        .with_max_manifest_failures(5)
+        .with_max_refresh_misses(5)
+        .with_max_held_bytes(32 << 20)
+        .with_max_fragment_bytes(16 << 20)
+        .with_max_plan_len(10_000)
+        .with_refresh_min(Duration::from_millis(500))
+        .with_refresh_max(Duration::from_secs(5))
 }
 
 /// The DASH engine settings `config` carries.
@@ -516,14 +517,13 @@ pub fn config() -> Config {
                 .with_play_buffer(Duration::from_secs(3))
                 .with_flv_max_resync_bytes(FLV_MAX_RESYNC_BYTES),
             ),
-        broadcast_client::bounds::SourceTuning {
-            ts_http: ts_http_config(),
-            dash: dash_config(),
-            smooth: smooth_tuning(),
-            udp: udp_config(),
-            srt: srt_caller_config(),
-            playout: playout_config(),
-        },
+        broadcast_client::bounds::SourceTuning::for_profile(broadcast_core::Profile::Headend)
+            .with_ts_http(ts_http_config())
+            .with_dash(dash_config())
+            .with_smooth(smooth_tuning())
+            .with_udp(udp_config())
+            .with_srt(srt_caller_config())
+            .with_playout(playout_config()),
         controller_config(),
     )
 }

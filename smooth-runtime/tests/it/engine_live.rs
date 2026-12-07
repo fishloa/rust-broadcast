@@ -18,9 +18,9 @@ fn live_manifest(attrs: &str) -> Vec<u8> {
 fn live_host(attrs: &str) -> Host {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(live_manifest(attrs))]);
@@ -54,9 +54,9 @@ fn live_join_honours_a_zero_look_ahead_by_starting_at_the_edge() {
     let mut host = Host::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_live_join_fragments(0),
     );
@@ -73,9 +73,9 @@ fn live_join_is_clamped_to_the_dvr_window() {
     let mut host = Host::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_live_join_fragments(10),
     );
@@ -134,9 +134,9 @@ fn a_refresh_past_the_plan_cap_drops_the_oldest_chunks_with_a_discontinuity() {
     let mut host = Host::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_plan_len(3),
     );
@@ -208,9 +208,9 @@ fn held_fragments_are_bounded_by_abandoning_a_stream_that_never_announces() {
     let mut host = Host::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_held_bytes(cap),
     );
@@ -383,9 +383,9 @@ fn live_manifest_with_last_duration(last: &str) -> Vec<u8> {
 fn deadline_after_drain(last: &str) -> Option<u64> {
     let mut client = smooth_runtime::SmoothClient::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(id, &live_manifest_with_last_duration(last), now(0));
@@ -406,9 +406,9 @@ fn the_live_refresh_waits_half_the_last_chunk_clamped_to_the_bounds() {
 fn an_in_flight_manifest_refresh_schedules_no_second_one() {
     let mut client = smooth_runtime::SmoothClient::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(id, &live_manifest(""), now(0));
@@ -431,9 +431,9 @@ fn an_in_flight_manifest_refresh_schedules_no_second_one() {
 fn a_live_404_schedules_the_next_manifest_fetch_at_once() {
     let mut client = smooth_runtime::SmoothClient::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(id, &live_manifest(""), now(0));
@@ -459,9 +459,9 @@ fn a_live_404_schedules_the_next_manifest_fetch_at_once() {
 fn a_live_500_does_not_force_a_manifest_refresh() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(live_manifest(""))]);
@@ -479,9 +479,9 @@ fn a_live_500_does_not_force_a_manifest_refresh() {
 fn a_static_404_does_not_force_a_manifest_refresh() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.serve_dir("av");
     host.route("Manifest", vec![Reply::Body(fixture("av/Manifest"))]);
@@ -498,9 +498,9 @@ fn a_fatal_after_announcing_schedules_no_refresh() {
     let mut host = Host::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_manifest_failures(1),
     );
@@ -527,9 +527,9 @@ fn a_fatal_session_polls_nothing_and_has_no_deadline() {
     let mut client = smooth_runtime::SmoothClient::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_manifest_failures(1),
     );
@@ -576,9 +576,9 @@ fn a_stream_missing_from_five_refreshes_is_abandoned() {
     let chunks = "<c t=\"0\" d=\"10214580\" />\n";
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.serve_dir("av");
     host.route(
@@ -632,9 +632,9 @@ fn held_bytes_at_the_cap_do_not_abandon_a_stream() {
     let mut client = smooth_runtime::SmoothClient::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_held_bytes(first.len()),
     );
@@ -681,9 +681,9 @@ fn a_held_fragment_with_every_stream_abandoned_fails_without_announcing() {
     let mut client = smooth_runtime::SmoothClient::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_fragment_failures(10)
         .with_max_held_bytes(0),

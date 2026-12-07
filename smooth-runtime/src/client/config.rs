@@ -106,9 +106,10 @@ pub struct SmoothClientConfig {
     pub max_queued_output_bytes: NonZeroUsize,
 }
 
-/// The numbers a [`SmoothClientConfig`] runs on, all the caller's: no value is
-/// chosen by this crate.
+/// The numbers a [`SmoothClientConfig`] runs on, from the caller's
+/// [`SmoothTuning::for_profile`] preset and `with_*` setters.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SmoothTuning {
     /// See [`SmoothClientConfig::manifest`].
     pub manifest: SmoothLimits,
@@ -130,6 +131,261 @@ pub struct SmoothTuning {
     pub refresh_min: Duration,
     /// See [`SmoothClientConfig::refresh_max`].
     pub refresh_max: Duration,
+    /// See [`SmoothClientConfig::max_queued_output_bytes`].
+    pub max_queued_output_bytes: NonZeroUsize,
+}
+
+/// Every profile: the old Headend Smooth manifest ceiling, 16 MiB, a hostile-input bound (#4809).
+const SMOOTH_MAX_MANIFEST_BYTES: usize = 16 << 20;
+/// Embedded: 16 levels, several times a Smooth manifest's nesting. No run-time cost: a timing or retry count.
+const SMOOTH_MAX_DEPTH_EMBEDDED: usize = 16;
+/// Device: 32 levels.
+const SMOOTH_MAX_DEPTH_DEVICE: usize = 32;
+/// Server: 32, the value the origin always used.
+const SMOOTH_MAX_DEPTH_SERVER: usize = 32;
+/// Headend: 64 levels.
+const SMOOTH_MAX_DEPTH_HEADEND: usize = 64;
+/// Embedded: 25 000 manifest elements. Provisional until measured (#4834): a Smooth manifest pull would exercise it.
+const SMOOTH_MAX_ELEMENTS_EMBEDDED: usize = 25_000;
+/// Device: 50 000 manifest elements.
+const SMOOTH_MAX_ELEMENTS_DEVICE: usize = 50_000;
+/// Server: 100 000, the value the origin always used.
+const SMOOTH_MAX_ELEMENTS_SERVER: usize = 100_000;
+/// Headend: 400 000 manifest elements.
+const SMOOTH_MAX_ELEMENTS_HEADEND: usize = 400_000;
+/// Every profile: 128 KiB, twice the longest `CodecPrivateData`, so no real manifest is refused.
+const SMOOTH_MAX_ATTRIBUTE_BYTES: usize = 128 << 10;
+/// Embedded: 64 attributes on one element. Provisional until measured (#4834): a Smooth manifest pull would exercise it.
+const SMOOTH_MAX_ATTRIBUTES_EMBEDDED: usize = 64;
+/// Device: 128 attributes on one element.
+const SMOOTH_MAX_ATTRIBUTES_DEVICE: usize = 128;
+/// Server: 256, the value the origin always used.
+const SMOOTH_MAX_ATTRIBUTES_SERVER: usize = 256;
+/// Headend: 1024 attributes on one element.
+const SMOOTH_MAX_ATTRIBUTES_HEADEND: usize = 1024;
+/// Embedded: 25 000 chunks from one `c@r` run. Provisional until measured (#4834): a Smooth manifest pull would exercise it.
+const SMOOTH_MAX_CHUNK_RUN_EMBEDDED: usize = 25_000;
+/// Device: 50 000 chunks from one `c@r` run.
+const SMOOTH_MAX_CHUNK_RUN_DEVICE: usize = 50_000;
+/// Server: 100 000, the value the origin always used.
+const SMOOTH_MAX_CHUNK_RUN_SERVER: usize = 100_000;
+/// Headend: 400 000 chunks from one `c@r` run.
+const SMOOTH_MAX_CHUNK_RUN_HEADEND: usize = 400_000;
+/// Every profile: a 65 536-character `CodecPrivateData`, above any real codec configuration.
+const SMOOTH_CODEC_PRIVATE_DATA_HEX_LEN: usize = 65_536;
+/// Every profile: a live join starts 2 fragments before the edge.
+const SMOOTH_LIVE_JOIN_FRAGMENTS: usize = 2;
+/// Embedded: 4 consecutive failures of one fragment. No run-time cost: a timing or retry count.
+const SMOOTH_MAX_FRAGMENT_FAILURES_EMBEDDED: u32 = 4;
+/// Device: 8 consecutive failures of one fragment.
+const SMOOTH_MAX_FRAGMENT_FAILURES_DEVICE: u32 = 8;
+/// Server: 8, the value the origin always used.
+const SMOOTH_MAX_FRAGMENT_FAILURES_SERVER: u32 = 8;
+/// Headend: 16 consecutive failures of one fragment.
+const SMOOTH_MAX_FRAGMENT_FAILURES_HEADEND: u32 = 16;
+/// Embedded: 4 consecutive manifest failures. No run-time cost: a timing or retry count.
+const SMOOTH_MAX_MANIFEST_FAILURES_EMBEDDED: u32 = 4;
+/// Device: 8 consecutive manifest failures.
+const SMOOTH_MAX_MANIFEST_FAILURES_DEVICE: u32 = 8;
+/// Server: 8, the value the origin always used.
+const SMOOTH_MAX_MANIFEST_FAILURES_SERVER: u32 = 8;
+/// Headend: 16 consecutive manifest failures.
+const SMOOTH_MAX_MANIFEST_FAILURES_HEADEND: u32 = 16;
+/// Every profile: a stream missing from 5 refreshes in a row is abandoned.
+const SMOOTH_MAX_REFRESH_MISSES: u32 = 5;
+/// Embedded: 64 MiB held until every stream has its track id, room for one largest fragment. Provisional until measured (#4834): a Smooth manifest pull would exercise it.
+const SMOOTH_MAX_HELD_BYTES_EMBEDDED: usize = 64 << 20;
+/// Device: 64 MiB held until every stream has its track id, room for one largest fragment.
+const SMOOTH_MAX_HELD_BYTES_DEVICE: usize = 64 << 20;
+/// Server: 64 MiB held until every stream has its track id, room for one largest fragment.
+const SMOOTH_MAX_HELD_BYTES_SERVER: usize = 64 << 20;
+/// Headend: 128 MiB held until every stream has its track id.
+const SMOOTH_MAX_HELD_BYTES_HEADEND: usize = 128 << 20;
+/// Every profile: 64 MiB, a ceiling not an allocation, so a 4K or contribution-rate fragment is never refused.
+const SMOOTH_MAX_FRAGMENT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
+/// Embedded: 2500 chunks per stream plan. Provisional until measured (#4834): a Smooth manifest pull would exercise it.
+const SMOOTH_MAX_PLAN_LEN_EMBEDDED: usize = 2500;
+/// Device: 5000 chunks per stream plan.
+const SMOOTH_MAX_PLAN_LEN_DEVICE: usize = 5000;
+/// Server: 10 000, the value the origin always used.
+const SMOOTH_MAX_PLAN_LEN_SERVER: usize = 10_000;
+/// Headend: 40 000 chunks per stream plan.
+const SMOOTH_MAX_PLAN_LEN_HEADEND: usize = 40_000;
+/// Every profile: a live manifest refresh waits at least 500 ms.
+const SMOOTH_REFRESH_MIN: Duration = Duration::from_millis(500);
+/// Every profile: a live manifest refresh waits at most 5 s.
+const SMOOTH_REFRESH_MAX: Duration = Duration::from_secs(5);
+/// Embedded: 64 MiB of queued output, room for one largest unit (the broadcast-client session value).
+const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_EMBEDDED: NonZeroUsize = nz(64 << 20);
+/// Device: 64 MiB of queued output, room for one largest unit.
+const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_DEVICE: NonZeroUsize = nz(64 << 20);
+/// Server: 256 MiB of queued output, the origin's value.
+const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_SERVER: NonZeroUsize = nz(256 << 20);
+/// Headend: 512 MiB of queued output across a multiplex.
+const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_HEADEND: NonZeroUsize = nz(512 << 20);
+
+const fn nz(n: usize) -> NonZeroUsize {
+    match NonZeroUsize::new(n) {
+        Some(n) => n,
+        None => NonZeroUsize::MIN,
+    }
+}
+
+impl SmoothTuning {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented
+    /// constant of this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
+        let manifest = SmoothLimits::for_profile(profile);
+        let xml = manifest
+            .xml
+            .with_max_bytes(SMOOTH_MAX_MANIFEST_BYTES)
+            .with_max_depth(profile.select(
+                SMOOTH_MAX_DEPTH_EMBEDDED,
+                SMOOTH_MAX_DEPTH_DEVICE,
+                SMOOTH_MAX_DEPTH_SERVER,
+                SMOOTH_MAX_DEPTH_HEADEND,
+            ))
+            .with_max_elements(profile.select(
+                SMOOTH_MAX_ELEMENTS_EMBEDDED,
+                SMOOTH_MAX_ELEMENTS_DEVICE,
+                SMOOTH_MAX_ELEMENTS_SERVER,
+                SMOOTH_MAX_ELEMENTS_HEADEND,
+            ))
+            .with_max_attribute_bytes(SMOOTH_MAX_ATTRIBUTE_BYTES)
+            .with_max_attributes(profile.select(
+                SMOOTH_MAX_ATTRIBUTES_EMBEDDED,
+                SMOOTH_MAX_ATTRIBUTES_DEVICE,
+                SMOOTH_MAX_ATTRIBUTES_SERVER,
+                SMOOTH_MAX_ATTRIBUTES_HEADEND,
+            ));
+        Self {
+            manifest: manifest
+                .with_xml(xml)
+                .with_max_chunk_run(profile.select(
+                    SMOOTH_MAX_CHUNK_RUN_EMBEDDED,
+                    SMOOTH_MAX_CHUNK_RUN_DEVICE,
+                    SMOOTH_MAX_CHUNK_RUN_SERVER,
+                    SMOOTH_MAX_CHUNK_RUN_HEADEND,
+                ))
+                .with_max_codec_private_data_hex_len(SMOOTH_CODEC_PRIVATE_DATA_HEX_LEN),
+            live_join_fragments: SMOOTH_LIVE_JOIN_FRAGMENTS,
+            max_fragment_failures: profile.select(
+                SMOOTH_MAX_FRAGMENT_FAILURES_EMBEDDED,
+                SMOOTH_MAX_FRAGMENT_FAILURES_DEVICE,
+                SMOOTH_MAX_FRAGMENT_FAILURES_SERVER,
+                SMOOTH_MAX_FRAGMENT_FAILURES_HEADEND,
+            ),
+            max_manifest_failures: profile.select(
+                SMOOTH_MAX_MANIFEST_FAILURES_EMBEDDED,
+                SMOOTH_MAX_MANIFEST_FAILURES_DEVICE,
+                SMOOTH_MAX_MANIFEST_FAILURES_SERVER,
+                SMOOTH_MAX_MANIFEST_FAILURES_HEADEND,
+            ),
+            max_refresh_misses: SMOOTH_MAX_REFRESH_MISSES,
+            max_held_bytes: profile.select(
+                SMOOTH_MAX_HELD_BYTES_EMBEDDED,
+                SMOOTH_MAX_HELD_BYTES_DEVICE,
+                SMOOTH_MAX_HELD_BYTES_SERVER,
+                SMOOTH_MAX_HELD_BYTES_HEADEND,
+            ),
+            max_fragment_bytes: SMOOTH_MAX_FRAGMENT_BYTES,
+            max_plan_len: profile.select(
+                SMOOTH_MAX_PLAN_LEN_EMBEDDED,
+                SMOOTH_MAX_PLAN_LEN_DEVICE,
+                SMOOTH_MAX_PLAN_LEN_SERVER,
+                SMOOTH_MAX_PLAN_LEN_HEADEND,
+            ),
+            refresh_min: SMOOTH_REFRESH_MIN,
+            refresh_max: SMOOTH_REFRESH_MAX,
+            max_queued_output_bytes: profile.select(
+                SMOOTH_MAX_QUEUED_OUTPUT_BYTES_EMBEDDED,
+                SMOOTH_MAX_QUEUED_OUTPUT_BYTES_DEVICE,
+                SMOOTH_MAX_QUEUED_OUTPUT_BYTES_SERVER,
+                SMOOTH_MAX_QUEUED_OUTPUT_BYTES_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::manifest`].
+    #[must_use]
+    pub const fn with_manifest(mut self, manifest: SmoothLimits) -> Self {
+        self.manifest = manifest;
+        self
+    }
+
+    /// Replace [`Self::live_join_fragments`].
+    #[must_use]
+    pub const fn with_live_join_fragments(mut self, live_join_fragments: usize) -> Self {
+        self.live_join_fragments = live_join_fragments;
+        self
+    }
+
+    /// Replace [`Self::max_fragment_failures`].
+    #[must_use]
+    pub const fn with_max_fragment_failures(mut self, max_fragment_failures: u32) -> Self {
+        self.max_fragment_failures = max_fragment_failures;
+        self
+    }
+
+    /// Replace [`Self::max_manifest_failures`].
+    #[must_use]
+    pub const fn with_max_manifest_failures(mut self, max_manifest_failures: u32) -> Self {
+        self.max_manifest_failures = max_manifest_failures;
+        self
+    }
+
+    /// Replace [`Self::max_refresh_misses`].
+    #[must_use]
+    pub const fn with_max_refresh_misses(mut self, max_refresh_misses: u32) -> Self {
+        self.max_refresh_misses = max_refresh_misses;
+        self
+    }
+
+    /// Replace [`Self::max_held_bytes`].
+    #[must_use]
+    pub const fn with_max_held_bytes(mut self, max_held_bytes: usize) -> Self {
+        self.max_held_bytes = max_held_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_fragment_bytes`].
+    #[must_use]
+    pub const fn with_max_fragment_bytes(mut self, max_fragment_bytes: usize) -> Self {
+        self.max_fragment_bytes = max_fragment_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_plan_len`].
+    #[must_use]
+    pub const fn with_max_plan_len(mut self, max_plan_len: usize) -> Self {
+        self.max_plan_len = max_plan_len;
+        self
+    }
+
+    /// Replace [`Self::refresh_min`].
+    #[must_use]
+    pub const fn with_refresh_min(mut self, refresh_min: Duration) -> Self {
+        self.refresh_min = refresh_min;
+        self
+    }
+
+    /// Replace [`Self::refresh_max`].
+    #[must_use]
+    pub const fn with_refresh_max(mut self, refresh_max: Duration) -> Self {
+        self.refresh_max = refresh_max;
+        self
+    }
+
+    /// Replace [`Self::max_queued_output_bytes`].
+    #[must_use]
+    pub const fn with_max_queued_output_bytes(
+        mut self,
+        max_queued_output_bytes: NonZeroUsize,
+    ) -> Self {
+        self.max_queued_output_bytes = max_queued_output_bytes;
+        self
+    }
 }
 
 impl SmoothClientConfig {
@@ -140,12 +396,10 @@ impl SmoothClientConfig {
     /// takes a `Url` already parsed.
     pub fn new(
         manifest_url: impl Into<String>,
-        max_queued_output_bytes: NonZeroUsize,
         isobmff_limits: isobmff::Limits,
         tuning: SmoothTuning,
     ) -> Self {
-        let mut config =
-            Self::with_placeholder_url(max_queued_output_bytes, isobmff_limits, tuning);
+        let mut config = Self::with_placeholder_url(isobmff_limits, tuning);
         let Ok(url) = Url::parse(&manifest_url.into()) else {
             return config;
         };
@@ -162,11 +416,7 @@ impl SmoothClientConfig {
 }
 
 impl SmoothClientConfig {
-    fn with_placeholder_url(
-        max_queued_output_bytes: NonZeroUsize,
-        isobmff_limits: isobmff::Limits,
-        tuning: SmoothTuning,
-    ) -> Self {
+    fn with_placeholder_url(isobmff_limits: isobmff::Limits, tuning: SmoothTuning) -> Self {
         Self {
             manifest_url: DEFAULT_MANIFEST_URL.clone(),
             damage_policy: broadcast_core::damage::DamagePolicy::default(),
@@ -182,7 +432,7 @@ impl SmoothClientConfig {
             refresh_min: tuning.refresh_min,
             refresh_max: tuning.refresh_max,
             video_quality: QualitySelector::first(),
-            max_queued_output_bytes,
+            max_queued_output_bytes: tuning.max_queued_output_bytes,
         }
     }
 }
@@ -299,6 +549,7 @@ mod tests {
             max_plan_len: 10_000,
             refresh_min: Duration::from_millis(500),
             refresh_max: Duration::from_secs(5),
+            max_queued_output_bytes: NonZeroUsize::MAX,
         }
     }
 
@@ -306,9 +557,8 @@ mod tests {
     fn new_carries_the_manifest_url_bytes_for_bytes() {
         let config = SmoothClientConfig::new(
             "http://origin.example/live/Manifest?token=a%20b",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            tuning(),
+            (tuning()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         );
         assert_eq!(
             config.manifest_url.as_str(),
@@ -320,9 +570,8 @@ mod tests {
     fn with_manifest_url_replaces_the_url_and_keeps_the_tunables() {
         let config = SmoothClientConfig::new(
             "http://a.example/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            tuning(),
+            (tuning()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_live_join_fragments(7)
         .with_manifest_url(Url::parse("http://b.example/Manifest").expect("URL"));
@@ -335,9 +584,8 @@ mod tests {
         assert!(
             SmoothClientConfig::new(
                 "http://localhost/Manifest",
-                core::num::NonZeroUsize::MAX,
                 test_harness::isobmff_limits(),
-                tuning()
+                (tuning()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX)
             )
             .manifest_url
             .has_host()
@@ -349,9 +597,8 @@ mod tests {
         let tuning = tuning();
         let config = SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            tuning.clone(),
+            (tuning.clone()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         );
         assert_eq!(config.max_held_bytes, tuning.max_held_bytes);
         assert_eq!(config.max_fragment_bytes, tuning.max_fragment_bytes);
@@ -362,9 +609,8 @@ mod tests {
     fn every_timing_setter_reads_back() {
         let config = SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            tuning(),
+            (tuning()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_refresh_misses(7)
         .with_refresh_min(Duration::from_millis(150))

@@ -459,14 +459,13 @@ pub fn config() -> Config {
                 .with_play_buffer(Duration::from_secs(3))
                 .with_flv_max_resync_bytes(core::num::NonZeroUsize::MAX),
             ),
-        broadcast_client::bounds::SourceTuning {
-            ts_http: ts_http_config(),
-            dash: dash_config(),
-            smooth: crate::limits::smooth_tuning(),
-            udp: udp_config(),
-            srt: srt_caller_config(),
-            playout: playout_config(),
-        },
+        broadcast_client::bounds::SourceTuning::for_profile(broadcast_core::Profile::Headend)
+            .with_ts_http(ts_http_config())
+            .with_dash(dash_config())
+            .with_smooth(crate::limits::smooth_tuning())
+            .with_udp(udp_config())
+            .with_srt(srt_caller_config())
+            .with_playout(playout_config()),
         controller_config(),
     )
 }

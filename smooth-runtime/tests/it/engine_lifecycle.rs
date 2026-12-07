@@ -7,9 +7,9 @@ use crate::common::{Host, Reply, fixture, is_ended, now};
 fn the_lifecycle_accessors_track_a_static_presentation() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.serve_dir("av");
     assert!(!host.client.is_started());
@@ -35,9 +35,9 @@ fn the_lifecycle_accessors_track_a_static_presentation() {
 fn a_live_presentation_reports_live_and_never_ends() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.serve_dir("av");
     let live = String::from_utf8(fixture("av/Manifest"))
@@ -57,9 +57,9 @@ fn a_live_presentation_reports_live_and_never_ends() {
 fn a_new_client_has_nothing_to_emit_before_its_manifest() {
     let mut client = SmoothClient::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     assert!(matches!(
         client.poll(now(0)),
@@ -72,9 +72,9 @@ fn a_new_client_has_nothing_to_emit_before_its_manifest() {
 fn set_manifest_url_rebases_the_next_manifest_fetch() {
     let mut client = SmoothClient::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let rebased = Url::parse("http://edge.test/live/Manifest").expect("url");
     client.set_manifest_url(rebased.clone());

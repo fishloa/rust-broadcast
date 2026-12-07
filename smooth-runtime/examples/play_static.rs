@@ -52,9 +52,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let config = SmoothClientConfig::new(
         format!("{ORIGIN}{MANIFEST_FILE}"),
-        core::num::NonZeroUsize::MAX,
         isobmff_limits(),
-        tuning(),
+        (tuning()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     );
     assert_eq!(
         config.manifest_url,
@@ -157,26 +156,27 @@ fn isobmff_limits() -> isobmff::Limits {
 }
 
 fn tuning() -> SmoothTuning {
-    SmoothTuning {
-        manifest: broadcast_smooth::SmoothLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_xml(
-                XmlLimits::for_profile(broadcast_core::Profile::Headend)
-                    .with_max_bytes(4 << 20)
-                    .with_max_depth(32)
-                    .with_max_elements(100_000)
-                    .with_max_attribute_bytes(128 * 1024)
-                    .with_max_attributes(256),
-            )
-            .with_max_chunk_run(100_000)
-            .with_max_codec_private_data_hex_len(65_536),
-        live_join_fragments: 2,
-        max_fragment_failures: 5,
-        max_manifest_failures: 5,
-        max_refresh_misses: 5,
-        max_held_bytes: 32 << 20,
-        max_fragment_bytes: 16 << 20,
-        max_plan_len: 10_000,
-        refresh_min: std::time::Duration::from_millis(500),
-        refresh_max: std::time::Duration::from_secs(5),
-    }
+    SmoothTuning::for_profile(broadcast_core::Profile::Headend)
+        .with_manifest(
+            broadcast_smooth::SmoothLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_xml(
+                    XmlLimits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_bytes(4 << 20)
+                        .with_max_depth(32)
+                        .with_max_elements(100_000)
+                        .with_max_attribute_bytes(128 * 1024)
+                        .with_max_attributes(256),
+                )
+                .with_max_chunk_run(100_000)
+                .with_max_codec_private_data_hex_len(65_536),
+        )
+        .with_live_join_fragments(2)
+        .with_max_fragment_failures(5)
+        .with_max_manifest_failures(5)
+        .with_max_refresh_misses(5)
+        .with_max_held_bytes(32 << 20)
+        .with_max_fragment_bytes(16 << 20)
+        .with_max_plan_len(10_000)
+        .with_refresh_min(std::time::Duration::from_millis(500))
+        .with_refresh_max(std::time::Duration::from_secs(5))
 }

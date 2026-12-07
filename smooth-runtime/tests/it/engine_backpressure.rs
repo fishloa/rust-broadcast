@@ -14,9 +14,9 @@ fn body(stream: usize, start: u64) -> Vec<u8> {
 fn start(bound: NonZeroUsize) -> SmoothClient {
     let config = SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     )
     .with_manifest_url(manifest_url())
     .with_max_queued_output_bytes(bound);

@@ -134,6 +134,7 @@ pub struct RtmpPlayBounds {
 
 /// The per-source parts of a [`crate::Config`], each built from its own groups.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct SourceTuning {
     /// See [`crate::Config::ts_http`].
     pub ts_http: crate::TsHttpConfig,

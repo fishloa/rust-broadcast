@@ -125,7 +125,7 @@ pub const KIND_OPTION: &str = "optional-limit";
 pub const KIND_LITERAL: &str = "literal";
 pub const KIND_NON_EXHAUSTIVE: &str = "exhaustive-value-struct";
 pub const KIND_PROFILE: &str = "profile-choice";
-const VALUE_STRUCT_SUFFIXES: &[&str] = &["Limits", "Timings", "Bounds"];
+const VALUE_STRUCT_SUFFIXES: &[&str] = &["Limits", "Timings", "Bounds", "Tuning"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Hit {
