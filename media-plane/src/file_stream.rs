@@ -1079,11 +1079,10 @@ const FILE_STREAM_MAX_SAMPLES_PER_DRAIN_HEADEND: core::num::NonZeroUsize =
 impl FileStreamLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented
     /// constant of this module or the matching stage's own preset, replaceable
-    /// through its `with_*` setter. The Matroska stage's configuration is the
-    /// caller's until its limits carry a preset (#4766). The MP4 and Matroska
-    /// stages are given no total length: a file playout sets it.
+    /// through its `with_*` setter. The MP4 and Matroska stages are given no
+    /// total length: a file playout sets it.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile, matroska: MatroskaDemuxConfig) -> Self {
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_queued_bytes: profile.select(
                 FILE_STREAM_MAX_QUEUED_BYTES_EMBEDDED,
@@ -1111,7 +1110,7 @@ impl FileStreamLimits {
             ts: TsDemuxLimits::for_profile(profile),
             ps: PsDemuxLimits::for_profile(profile),
             flv: transmux::FlvDemuxLimits::for_profile(profile),
-            matroska,
+            matroska: MatroskaDemuxConfig::for_profile(profile),
         }
     }
 
@@ -1209,13 +1208,17 @@ mod file_stream_limits_presets {
     use broadcast_core::Profile;
 
     fn test_matroska() -> MatroskaDemuxConfig {
-        MatroskaDemuxConfig::new(test_harness::collect::matroska_limits(), 1 << 20, 1 << 20)
+        MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_limits(test_harness::collect::matroska_limits())
+            .with_max_held_bytes(1 << 20)
+            .with_max_unspaced_hold_bytes(1 << 20)
     }
 
     #[test]
     fn every_field_is_its_named_constant() {
         {
-            let limits = FileStreamLimits::for_profile(Profile::Embedded, test_matroska());
+            let limits =
+                FileStreamLimits::for_profile(Profile::Embedded).with_matroska(test_matroska());
             assert_eq!(
                 limits.max_queued_bytes, FILE_STREAM_MAX_QUEUED_BYTES_EMBEDDED,
                 "max_queued_bytes"
@@ -1263,7 +1266,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let limits = FileStreamLimits::for_profile(Profile::Device, test_matroska());
+            let limits =
+                FileStreamLimits::for_profile(Profile::Device).with_matroska(test_matroska());
             assert_eq!(
                 limits.max_queued_bytes, FILE_STREAM_MAX_QUEUED_BYTES_DEVICE,
                 "max_queued_bytes"
@@ -1303,7 +1307,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let limits = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let limits =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             assert_eq!(
                 limits.max_queued_bytes, FILE_STREAM_MAX_QUEUED_BYTES_SERVER,
                 "max_queued_bytes"
@@ -1343,7 +1348,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let limits = FileStreamLimits::for_profile(Profile::Headend, test_matroska());
+            let limits =
+                FileStreamLimits::for_profile(Profile::Headend).with_matroska(test_matroska());
             assert_eq!(
                 limits.max_queued_bytes, FILE_STREAM_MAX_QUEUED_BYTES_HEADEND,
                 "max_queued_bytes"
@@ -1394,20 +1400,29 @@ mod file_stream_limits_presets {
 
     #[test]
     fn capacities_grow_with_the_profile() {
-        let v = Profile::ALL
-            .map(|p| FileStreamLimits::for_profile(p, test_matroska()).max_queued_bytes);
+        let v = Profile::ALL.map(|p| {
+            FileStreamLimits::for_profile(p)
+                .with_matroska(test_matroska())
+                .max_queued_bytes
+        });
         assert!(
             v.windows(2).all(|w| w[0] <= w[1]),
             "max_queued_bytes: {v:?}"
         );
-        let v = Profile::ALL
-            .map(|p| FileStreamLimits::for_profile(p, test_matroska()).start_window_bytes);
+        let v = Profile::ALL.map(|p| {
+            FileStreamLimits::for_profile(p)
+                .with_matroska(test_matroska())
+                .start_window_bytes
+        });
         assert!(
             v.windows(2).all(|w| w[0] <= w[1]),
             "start_window_bytes: {v:?}"
         );
-        let v = Profile::ALL
-            .map(|p| FileStreamLimits::for_profile(p, test_matroska()).max_samples_per_drain);
+        let v = Profile::ALL.map(|p| {
+            FileStreamLimits::for_profile(p)
+                .with_matroska(test_matroska())
+                .max_samples_per_drain
+        });
         assert!(
             v.windows(2).all(|w| w[0] <= w[1]),
             "max_samples_per_drain: {v:?}"
@@ -1417,7 +1432,8 @@ mod file_stream_limits_presets {
     #[test]
     fn each_setter_changes_only_its_field() {
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             let value = 1;
             let changed = base.clone().with_max_queued_bytes(value);
             assert_eq!(changed.max_queued_bytes, value);
@@ -1447,7 +1463,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             let value = core::time::Duration::from_millis(1);
             let changed = base.clone().with_read_ahead(value);
             assert_eq!(changed.read_ahead, value);
@@ -1480,7 +1497,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             let value = core::time::Duration::from_millis(1);
             let changed = base.clone().with_interleave_skew(value);
             assert_eq!(changed.interleave_skew, value);
@@ -1510,7 +1528,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             let value = core::time::Duration::from_millis(1);
             let changed = base.clone().with_start_window(value);
             assert_eq!(changed.start_window, value);
@@ -1543,7 +1562,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             let value = 1;
             let changed = base.clone().with_start_window_bytes(value);
             assert_eq!(changed.start_window_bytes, value);
@@ -1573,7 +1593,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             let value = 1;
             let changed = base.clone().with_pts_window(value);
             assert_eq!(changed.pts_window, value);
@@ -1606,7 +1627,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             let value = crate::preset_units::non_zero(1);
             let changed = base.clone().with_max_samples_per_drain(value);
             assert_eq!(changed.max_samples_per_drain, value);
@@ -1636,7 +1658,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             let value = Mp4DemuxConfig::new(isobmff::Limits::for_profile(Profile::Embedded));
             let changed = base.clone().with_mp4(value.clone());
             assert_eq!(changed.mp4.limits(), value.limits());
@@ -1669,7 +1692,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             let value = TsDemuxLimits::for_profile(Profile::Embedded);
             let changed = base.clone().with_ts(value);
             assert_eq!(changed.ts, value);
@@ -1702,7 +1726,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             let value = PsDemuxLimits::for_profile(Profile::Embedded);
             let changed = base.clone().with_ps(value);
             assert_eq!(changed.ps, value);
@@ -1735,7 +1760,8 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
             let value = transmux::FlvDemuxLimits::for_profile(Profile::Embedded);
             let changed = base.clone().with_flv(value);
             assert_eq!(changed.flv, value);
@@ -1768,8 +1794,12 @@ mod file_stream_limits_presets {
             );
         }
         {
-            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
-            let value = MatroskaDemuxConfig::new(test_harness::collect::matroska_limits(), 1, 1);
+            let base =
+                FileStreamLimits::for_profile(Profile::Server).with_matroska(test_matroska());
+            let value = MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_limits(test_harness::collect::matroska_limits())
+                .with_max_held_bytes(1)
+                .with_max_unspaced_hold_bytes(1);
             let changed = base.clone().with_matroska(value.clone());
             assert_eq!(changed.matroska.max_held_bytes(), value.max_held_bytes());
             assert_eq!(

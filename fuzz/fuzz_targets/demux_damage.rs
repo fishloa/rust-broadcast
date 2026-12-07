@@ -137,23 +137,24 @@ fn drive_mkv(bytes: &[u8]) {
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let mut demux = MatroskaDemux::seekable(
-        MatroskaDemuxConfig::new(
-            broadcast_matroska::Limits::for_profile(broadcast_core::Profile::Headend)
-                .with_max_depth(32)
-                .with_max_element_bytes(1 << 24)
-                .with_max_children(1 << 16)
-                .with_max_master_bytes(1 << 20)
-                .with_max_tracks(256)
-                .with_max_lace_frames(256)
-                .with_max_cues(1 << 16)
-                .with_max_clusters(1 << 16)
-                .with_max_block_header_bytes(1 << 16)
-                .with_max_read_bytes(1 << 20)
-                .with_max_resync_bytes(1 << 20),
-            16 << 20,
-            16 << 20,
-        )
-        .with_total_len(Some(total)),
+        MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Server)
+            .with_limits(
+                broadcast_matroska::Limits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_depth(32)
+                    .with_max_element_bytes(1 << 24)
+                    .with_max_children(1 << 16)
+                    .with_max_master_bytes(1 << 20)
+                    .with_max_tracks(256)
+                    .with_max_lace_frames(256)
+                    .with_max_cues(1 << 16)
+                    .with_max_clusters(1 << 16)
+                    .with_max_block_header_bytes(1 << 16)
+                    .with_max_read_bytes(1 << 20)
+                    .with_max_resync_bytes(1 << 20),
+            )
+            .with_max_held_bytes(16 << 20)
+            .with_max_unspaced_hold_bytes(16 << 20)
+            .with_total_len(Some(total)),
     );
     for _ in 0..64 {
         let demand = demux.demand();

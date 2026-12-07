@@ -1355,7 +1355,10 @@ pub fn media_from_matroska_with_policy(
 ) -> Result<Collected, transmux::Error> {
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let config = MatroskaDemuxConfig::new(matroska_limits(), 64 << 20, 64 << 20)
+    let config = MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(matroska_limits())
+        .with_max_held_bytes(64 << 20)
+        .with_max_unspaced_hold_bytes(64 << 20)
         .with_total_len(Some(total_len));
     let mut demux = match mode {
         CollectMode::Seekable => MatroskaDemux::seekable(config),

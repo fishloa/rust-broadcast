@@ -579,7 +579,8 @@ const FILE_PS_FALLBACK_FRAME_DURATION: u32 = 3600;
 /// The memory and merge bounds of a file route's playout for a file of
 /// `total_len` bytes; the numbers are this server's, media-plane has none.
 fn file_stream_limits(total_len: u64) -> FileStreamLimits {
-    FileStreamLimits::for_profile(broadcast_core::Profile::Headend, matroska_config(total_len))
+    FileStreamLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_matroska(matroska_config(total_len))
         .with_max_queued_bytes(FILE_MAX_QUEUED_BYTES)
         .with_read_ahead(FILE_READ_AHEAD)
         .with_interleave_skew(FILE_INTERLEAVE_SKEW)
@@ -670,12 +671,11 @@ fn matroska_limits() -> broadcast_matroska::Limits {
 
 /// The Matroska stage policy for a file of `total_len` bytes.
 fn matroska_config(total_len: u64) -> transmux::matroska_demux::MatroskaDemuxConfig {
-    transmux::matroska_demux::MatroskaDemuxConfig::new(
-        matroska_limits(),
-        MATROSKA_MAX_HELD_BYTES,
-        MATROSKA_MAX_HELD_BYTES,
-    )
-    .with_total_len(Some(total_len))
+    transmux::matroska_demux::MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(matroska_limits())
+        .with_max_held_bytes(MATROSKA_MAX_HELD_BYTES)
+        .with_max_unspaced_hold_bytes(MATROSKA_MAX_HELD_BYTES)
+        .with_total_len(Some(total_len))
 }
 
 /// Read exactly `len` bytes at absolute `offset`, or fewer only at end of

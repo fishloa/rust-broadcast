@@ -245,7 +245,43 @@ pub struct MatroskaDemuxConfig {
     max_unspaced_hold_bytes: usize,
 }
 
+/// Every profile: 64 MiB of Blocks held behind an earlier track that has not
+/// announced, the shared 4K unit ceiling (#4809): a hold smaller than one
+/// unit could not keep a single keyframe.
+const MKV_DEMUX_MAX_HELD_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
+/// Every profile: 64 MiB of Blocks held while a track's spacing is unknown,
+/// the same unit ceiling.
+const MKV_DEMUX_MAX_UNSPACED_HOLD_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
+
 impl MatroskaDemuxConfig {
+    /// The [`broadcast_core::Profile`] preset: the profile's
+    /// [`Limits::for_profile`] and the documented hold constants of this
+    /// module, no total length; each is replaceable through its `with_*`
+    /// setter.
+    #[must_use]
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            limits: Limits::for_profile(profile),
+            total_len: None,
+            max_held_bytes: MKV_DEMUX_MAX_HELD_BYTES,
+            max_unspaced_hold_bytes: MKV_DEMUX_MAX_UNSPACED_HOLD_BYTES,
+        }
+    }
+
+    /// Replace the bound on Blocks held before an earlier track announces.
+    #[must_use]
+    pub const fn with_max_held_bytes(mut self, max_held_bytes: usize) -> Self {
+        self.max_held_bytes = max_held_bytes;
+        self
+    }
+
+    /// Replace the bound on Blocks held while a track's spacing is unknown.
+    #[must_use]
+    pub const fn with_max_unspaced_hold_bytes(mut self, max_unspaced_hold_bytes: usize) -> Self {
+        self.max_unspaced_hold_bytes = max_unspaced_hold_bytes;
+        self
+    }
+
     /// A configuration under the caller's hostile-input `limits` (the library
     /// holds no default for any of them) and `max_held_bytes`: the most bytes
     /// of Blocks the tracks may hold while an earlier-declared track has not
@@ -260,7 +296,11 @@ impl MatroskaDemuxConfig {
     /// the track declares no `DefaultDuration`); past it those tracks flow
     /// with a zero nominal duration.
     #[must_use]
-    pub fn new(limits: Limits, max_held_bytes: usize, max_unspaced_hold_bytes: usize) -> Self {
+    pub(crate) fn new(
+        limits: Limits,
+        max_held_bytes: usize,
+        max_unspaced_hold_bytes: usize,
+    ) -> Self {
         Self {
             limits,
             total_len: None,

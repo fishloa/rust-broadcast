@@ -78,22 +78,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
-        broadcast_matroska::Limits::for_profile(broadcast_core::Profile::Headend)
-            .with_max_depth(32)
-            .with_max_element_bytes(256 << 20)
-            .with_max_children(1_000_000)
-            .with_max_master_bytes(16 << 20)
-            .with_max_tracks(256)
-            .with_max_lace_frames(256)
-            .with_max_cues(1_000_000)
-            .with_max_clusters(1_000_000)
-            .with_max_block_header_bytes(64 << 10)
-            .with_max_read_bytes(1 << 20)
-            .with_max_resync_bytes(1 << 20),
-        64 << 20,
-        64 << 20,
-    ));
+    let mut demux = MatroskaDemux::sequential(
+        MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_limits(
+                broadcast_matroska::Limits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_depth(32)
+                    .with_max_element_bytes(256 << 20)
+                    .with_max_children(1_000_000)
+                    .with_max_master_bytes(16 << 20)
+                    .with_max_tracks(256)
+                    .with_max_lace_frames(256)
+                    .with_max_cues(1_000_000)
+                    .with_max_clusters(1_000_000)
+                    .with_max_block_header_bytes(64 << 10)
+                    .with_max_read_bytes(1 << 20)
+                    .with_max_resync_bytes(1 << 20),
+            )
+            .with_max_held_bytes(64 << 20)
+            .with_max_unspaced_hold_bytes(64 << 20),
+    );
     let mut mux = CmafMuxStage::new(IR_TIMESCALE, FragmentCut::OnFlush, 1, limits());
     let mut tracks: Vec<TrackSummary> = Vec::new();
     let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);

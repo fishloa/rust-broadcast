@@ -117,11 +117,10 @@ fn strip_generics(name: &str) -> String {
 }
 
 fn matroska_config() -> transmux::matroska_demux::MatroskaDemuxConfig {
-    transmux::matroska_demux::MatroskaDemuxConfig::new(
-        test_harness::collect::matroska_limits(),
-        0,
-        0,
-    )
+    transmux::matroska_demux::MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(test_harness::collect::matroska_limits())
+        .with_max_held_bytes(0)
+        .with_max_unspaced_hold_bytes(0)
 }
 
 fn trunk(profile: Profile) -> Arc<media_plane::Trunk> {
@@ -347,8 +346,9 @@ fn check_runtimes(run: &mut Run) {
 }
 
 fn check_media_plane(run: &mut Run) {
-    let file =
-        run.all(|p| media_plane::file_stream::FileStreamLimits::for_profile(p, matroska_config()));
+    let file = run.all(|p| {
+        media_plane::file_stream::FileStreamLimits::for_profile(p).with_matroska(matroska_config())
+    });
     run.media("FileStreamLimits::start_window_bytes", &file, |l| {
         l.start_window_bytes
     });

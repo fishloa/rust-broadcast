@@ -126,7 +126,7 @@ let dash = DashPackager::new(Duration::from_secs(2));       // MPD@minBufferTime
 Also required now: `PendingLimits::for_profile(broadcast_core::Profile::Server)
     .with_max_samples(max_samples)
     .with_max_bytes(max_bytes)` as the last
-argument of every segmenter constructor, `MatroskaDemuxConfig::new(max_held_bytes)`,
+argument of every segmenter constructor, `MatroskaDemuxConfig::for_profile(profile)` (with `with_max_held_bytes`),
 `StreamingPsDemux::new(PsDemuxLimits)` (whose `new` takes
 `fallback_frame_duration`), `RtpStreamLimits::for_profile(..)` with `.with_max_track_wall_skew(..)`
 and `.with_max_loss_events(..)`, and a capacity for `SegmentSummaryLog`.
