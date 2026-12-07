@@ -5194,7 +5194,7 @@ struct PmtState {
 /// The caller's memory bounds for [`StreamingTsDemux`]. There is no default:
 /// the caller states each one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct TsDemuxLimits {
     /// Ceiling on one PID's in-progress PES buffer, or `None` for none. A PES
@@ -5264,7 +5264,6 @@ pub struct TsDemuxLimits {
     /// [`UnitLossPolicy::DeliverFlagged`] delivers it with
     /// [`SampleFlags::damaged`] set and a [`DamageKind::MediaUnitDamaged`]
     /// report. A scrambled packet is dropped and reported under both.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub damaged_units: UnitLossPolicy,
 }
 

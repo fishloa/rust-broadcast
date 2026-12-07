@@ -99,7 +99,7 @@ broadcast_core::impl_spec_display!(ClientMode);
 
 /// The bounds a [`ClientSession`] holds its peer to. The crate supplies none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct ClientLimits {
     /// The chunk reassembly bounds (message length, chunk streams, total in-progress bytes,

@@ -83,7 +83,7 @@ pub mod marker {
 /// Object, otherwise expand into millions of `Amf0Value`s from a single message; a decode past it
 /// returns [`RtmpError::Amf0TooManyValues`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct Amf0Limits {
     /// Deepest container nesting a decode descends into.

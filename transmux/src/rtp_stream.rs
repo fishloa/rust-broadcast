@@ -216,7 +216,7 @@ pub(crate) fn test_rtp_limits() -> RtpStreamLimits {
 /// The caller's memory bounds for [`RtpStreamDepacketiser`]. RTP is
 /// untrusted remote input; there is no default: the caller states each one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct RtpStreamLimits {
     /// Bytes one track's in-progress access unit (the raw RTP packets since

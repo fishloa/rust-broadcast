@@ -40,7 +40,7 @@ pub const DEFAULT_CHUNK_SIZE: ChunkSize = ChunkSize::new_unchecked(DEFAULT_CHUNK
 /// The four bounds [`ChunkAssembler`] holds a peer to, all chosen by the caller: the crate
 /// supplies none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct ChunkLimits {
     /// Largest chunk size the peer may announce with Set Chunk Size (§5.4.1). The wire field is
