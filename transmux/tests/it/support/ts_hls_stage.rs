@@ -51,7 +51,7 @@ pub fn hls(media: &Media, target_secs: u32) -> HlsOutput {
     let specs: Vec<transmux::TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
     let mut seg = StreamingTsHlsSegmenter::new(
         specs,
-        target_secs,
+        core::time::Duration::from_secs(u64::from(target_secs)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

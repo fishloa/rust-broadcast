@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Technically breaking: `StreamingTsHlsSegmenter::new` and `with_start_sequence` take the segment target as `target_duration: Duration` (like `segmenter::Segmenter::new`) instead of whole seconds, so a fractional target is kept; a zero target is refused with `Error::InvalidConfig`.
 - Technically breaking: `FlvDemuxLimits`, `InterleaveLimits`, `PsDemuxLimits`, `RtpStreamLimits`, `PendingLimits`, `TsDemuxLimits`, `TsHlsTimings` are `#[non_exhaustive]`. Build each with `for_profile(profile)` and the `with_*` setters (now `const fn` where the body allows) instead of a struct literal, so a field added later takes its preset value instead of breaking the caller.
 - Technically breaking: `matroska_demux::MatroskaDemuxConfig::new` is removed and `TimelineJumpConfig::new` is crate-private; build them with `for_profile(profile)` and their setters. `TsDemuxLimits` and `RtpStreamLimits` still `Serialize` but no longer `Deserialize`.
 - Technically breaking: the positional constructors `TsDemuxLimits::new`, `PsDemuxLimits::new`, `RtpStreamLimits::new` and `FlvDemuxLimits::new` are removed. Build each with its `for_profile(profile)` and a `with_*` setter for every field; `for_profile` and the setters are now `const fn`. Every workspace caller moves in this release.

@@ -128,7 +128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut ts_hls = StreamingTsHlsSegmenter::new(
         vec![track],
-        2,
+        core::time::Duration::from_secs(2),
         3,
         pending(),
         TsHlsTimings::for_profile(broadcast_core::Profile::Headend)

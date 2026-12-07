@@ -52,7 +52,7 @@ fn stream(bytes: &[u8]) -> Streamed {
 fn segments(streamed: &Streamed) -> Vec<Vec<u8>> {
     let mut seg = StreamingTsHlsSegmenter::new(
         streamed.specs.clone(),
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -172,7 +172,7 @@ fn catch_up_segmenter_holding(
     let (vid, aud) = (video.track_id, audio.track_id);
     let seg = StreamingTsHlsSegmenter::new(
         vec![video, audio],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings().with_catch_up_hold(catch_up_hold),
@@ -273,7 +273,7 @@ fn a_track_that_has_delivered_no_media_never_defers_the_cut() {
     );
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![video, audio, data],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -318,7 +318,7 @@ fn a_non_anchor_section_track_with_samples_never_defers_the_cut() {
     );
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![audio, data],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

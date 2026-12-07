@@ -577,7 +577,7 @@ fn configured_media_sequence_is_rendered() {
     let specs: Vec<transmux::TrackSpec> = ir.tracks.iter().map(|t| t.spec.clone()).collect();
     let mut seg = transmux::StreamingTsHlsSegmenter::with_start_sequence(
         specs,
-        6,
+        core::time::Duration::from_secs(6),
         usize::MAX,
         42,
         test_harness::pending_limits(),

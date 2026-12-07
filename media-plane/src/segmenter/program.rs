@@ -1224,7 +1224,7 @@ impl ProgramSegmenter {
                 }
                 match StreamingTsHlsSegmenter::with_start_sequence(
                     tracks.to_vec(),
-                    target_secs,
+                    core::time::Duration::from_secs(u64::from(target_secs)),
                     ts_segmenter_window(&config),
                     u64::from(next_seq.value().saturating_sub(1)),
                     config.limits.pending,
@@ -2064,7 +2064,7 @@ impl ProgramSegmenter {
                     }
                     match StreamingTsHlsSegmenter::with_start_sequence(
                         new_tracks.to_vec(),
-                        round_secs_u32(self.config.target_duration),
+                        self.config.target_duration,
                         ts_segmenter_window(&self.config),
                         u64::from(next_seq.value().saturating_sub(1)),
                         self.config.limits.pending,
@@ -2583,7 +2583,7 @@ mod segmenter_tests {
         let seg = AnySegmenter::Ts(
             StreamingTsHlsSegmenter::new(
                 vec![track_spec(TrackId::new(1))],
-                1,
+                core::time::Duration::from_secs(1),
                 8,
                 test_harness::pending_limits(),
                 test_harness::limits::ts_hls_timings(),
@@ -4143,7 +4143,7 @@ mod segmenter_tests {
             Container::MpegTs => AnySegmenter::Ts(
                 StreamingTsHlsSegmenter::new(
                     tracks,
-                    1,
+                    core::time::Duration::from_secs(1),
                     8,
                     test_harness::pending_limits(),
                     test_harness::limits::ts_hls_timings(),

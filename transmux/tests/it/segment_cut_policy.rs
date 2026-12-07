@@ -127,7 +127,7 @@ fn run_with(spec: &TrackSpec, samples: &[Sample], seg: StreamingTsHlsSegmenter) 
 fn run(spec: &TrackSpec, samples: &[Sample], policy: SegmentCutPolicy) -> Run {
     let seg = StreamingTsHlsSegmenter::new(
         vec![spec.clone()],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -540,7 +540,7 @@ fn gap_restarts_at_next_idr() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![v.spec.clone()],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -600,7 +600,7 @@ fn default_policy_is_any_rap() {
     let v = require_video("ts/gulli-opengop.ts");
     let seg = StreamingTsHlsSegmenter::new(
         vec![v.spec.clone()],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -656,7 +656,7 @@ fn with_cut_policy_returns_the_configured_policy() {
     let v = require_video("ts/france2.ts");
     let seg = StreamingTsHlsSegmenter::new(
         vec![v.spec.clone()],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -674,7 +674,7 @@ fn fall_back_to_any_rap_opens_the_next_sync_sample() {
     let stream = looped_to_seconds(&g);
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![g.spec.clone()],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -721,7 +721,7 @@ fn with_cut_policy_does_not_rearm_after_samples_are_buffered() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![v.spec.clone()],
-        u32::MAX,
+        core::time::Duration::from_secs(u64::from(u32::MAX)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -770,7 +770,7 @@ fn vvc_idr_opens_the_first_segment_under_idr_only() {
     let idr = vvc_au(7);
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![spec],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -818,7 +818,7 @@ fn a_marked_discontinuity_before_any_cut_does_not_flag_the_first_segment() {
     let stream = looped(&v.samples, 4);
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![v.spec.clone()],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

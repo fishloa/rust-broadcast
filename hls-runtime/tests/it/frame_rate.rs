@@ -168,7 +168,7 @@ fn ts_origin_fed_with(
     let specs: Vec<TrackSpec> = tracks.iter().map(|t| t.spec.clone()).collect();
     let mut segmenter = transmux::ts_hls::StreamingTsHlsSegmenter::new(
         specs.clone(),
-        SEGMENT_TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(SEGMENT_TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -403,7 +403,7 @@ fn video_piece(
     let specs = vec![track.spec.clone()];
     let mut segmenter = transmux::ts_hls::StreamingTsHlsSegmenter::new(
         specs.clone(),
-        SEGMENT_TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(SEGMENT_TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

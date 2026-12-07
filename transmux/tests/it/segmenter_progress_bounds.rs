@@ -333,7 +333,7 @@ fn c1_zero_duration_anchor_still_cuts_parts_and_segments_in_ll_hls() {
 fn c1_zero_duration_anchor_still_cuts_segments_in_streaming_ts_hls() {
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![avc_track(1)],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),
@@ -410,7 +410,7 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
         matches!(
             StreamingTsHlsSegmenter::new(
                 tracks(),
-                1,
+                core::time::Duration::from_secs(1),
                 4,
                 test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
                 test_harness::limits::ts_hls_timings()
@@ -606,7 +606,7 @@ fn c2_infinite_gop_is_bounded_in_streaming_ts_hls() {
     let samples = infinite_gop_stream();
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![avc_track(1)],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),
@@ -784,7 +784,7 @@ fn section_sample_lands_in_the_same_segment_batch_and_streaming() {
     // require for the two paths to agree.
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![avc_track(VIDEO_ID), scte35_track(SCTE_ID)],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),

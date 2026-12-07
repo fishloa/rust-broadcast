@@ -146,7 +146,7 @@ fn a_ts_hls_segment_with_one_huge_sample_duration_stays_bounded_and_reports() {
     );
     let mut seg = transmux::StreamingTsHlsSegmenter::new(
         vec![spec],
-        SEGMENT_TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(SEGMENT_TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         transmux::TsHlsTimings::for_profile(broadcast_core::Profile::Headend)

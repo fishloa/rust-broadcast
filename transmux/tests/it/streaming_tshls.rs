@@ -104,7 +104,7 @@ fn streaming_reproduces_batch_segment_boundaries_and_bytes() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         track_specs(&ir),
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),
@@ -134,7 +134,7 @@ fn streaming_emits_segments_progressively_and_loses_nothing() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         track_specs(&ir),
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),
@@ -186,7 +186,7 @@ fn rolling_playlist_windows_and_advances_media_sequence() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         track_specs(&ir),
-        1,
+        core::time::Duration::from_secs(1),
         window,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),
@@ -290,7 +290,7 @@ fn nal_sample(is_sync: bool, dur: u32) -> Sample {
 fn build_worked_example(window: usize) -> (StreamingTsHlsSegmenter, Vec<String>) {
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![single_video_track()],
-        1,
+        core::time::Duration::from_secs(1),
         window,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),
@@ -523,7 +523,7 @@ fn set_start_time_moves_a_90_khz_anchor_to_ten_seconds() {
     let data = first_avc_sample_bytes();
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![spec],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),
@@ -547,7 +547,7 @@ fn set_start_time_moves_a_48_khz_audio_anchor_to_ten_seconds() {
     let id = spec.track_id;
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![spec],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),
@@ -572,7 +572,7 @@ fn set_start_time_after_a_push_is_a_no_op() {
     let data = first_avc_sample_bytes();
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![spec],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),
@@ -596,7 +596,7 @@ fn streaming_playlist_pins_extinf_version_and_target_duration() {
     let id = spec.track_id;
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![spec],
-        2,
+        core::time::Duration::from_secs(2),
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),
@@ -641,7 +641,7 @@ fn demand_saturates_at_the_pending_sample_bound() {
     let id = spec.track_id;
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![spec],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
         test_harness::limits::ts_hls_timings(),

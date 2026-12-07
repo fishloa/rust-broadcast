@@ -1204,7 +1204,7 @@ impl CliStream {
             OutputFormat::TsHls => {
                 let mut segmenter = StreamingTsHlsSegmenter::new(
                     specs.clone(),
-                    opts.segment_duration,
+                    core::time::Duration::from_secs(u64::from(opts.segment_duration)),
                     usize::MAX,
                     pending_limits(),
                     ts_hls_timings(),

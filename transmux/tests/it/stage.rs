@@ -672,7 +672,7 @@ fn ts_hls_segmenter_stage_matches_stepwise_draining() {
     // Stepwise: drain after every feed.
     let mut stepped = StreamingTsHlsSegmenter::new(
         vec![track.clone()],
-        1,
+        core::time::Duration::from_secs(1),
         10,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -701,7 +701,7 @@ fn ts_hls_segmenter_stage_matches_stepwise_draining() {
     // Batch: drain once at the end.
     let mut batched = StreamingTsHlsSegmenter::new(
         vec![track],
-        1,
+        core::time::Duration::from_secs(1),
         10,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

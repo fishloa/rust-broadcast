@@ -723,6 +723,10 @@ compiling.
 - The HLS, DASH and Smooth clients take their output bound from their bounds
   group (`ClientBounds`, `PullLimits`, `SmoothTuning`), not a constructor
   argument.
+- `transmux::StreamingTsHlsSegmenter::new` and `with_start_sequence` take the
+  segment target as a `Duration` (`target_duration`), like
+  `segmenter::Segmenter::new`, instead of whole seconds; a zero target is
+  refused.
 - A type that applies another type's bounds holds it as one field:
   `broadcast_dash::limits::Limits::xml`, `TtmlLimits::flatten`,
   `RemuxLimits::si_mux`, `RtmpPlayBounds::flv`, `SegmenterLimits::ts`,

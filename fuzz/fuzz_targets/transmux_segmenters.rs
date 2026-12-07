@@ -488,11 +488,10 @@ fuzz_target!(|data: &[u8]| {
         1 => {
             let Ok(mut stage) = StreamingTsHlsSegmenter::new(
                 specs,
-                u32::from(script.flags & 3) + 1,
+                core::time::Duration::from_secs(u64::from(u32::from(script.flags & 3) + 1)),
                 TS_WINDOW,
                 script.limits,
-                TS_HLS_TIMINGS,
-            ) else {
+                TS_HLS_TIMINGS) else {
                 return;
             };
             drive(&mut stage, &script, Family::TsHls, |_, _, _| {});
