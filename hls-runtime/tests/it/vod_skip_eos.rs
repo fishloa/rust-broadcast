@@ -20,14 +20,16 @@ fn fixture(name: &str) -> Vec<u8> {
 }
 
 fn client() -> HlsClient {
-    HlsClient::new(HlsClientConfig::new(
-        Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        test_harness::limits::hls(),
-        crate::client_bounds::bounds().with_max_segment_failures(1),
-        test_harness::isobmff_limits(),
-    ))
+    HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            test_harness::limits::hls(),
+            crate::client_bounds::bounds().with_max_segment_failures(1),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    )
 }
 
 fn outputs(client: &mut HlsClient) -> Vec<Output> {

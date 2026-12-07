@@ -244,7 +244,34 @@ pub struct ClientBounds {
     /// pull retrying for as long as it runs, [`RetryLimit::AtMost`] gives up
     /// once that many reloads in a row have failed.
     pub max_playlist_failures: RetryLimit,
+    /// Queued [`Output`] weight (sample bytes, one for every other output) at
+    /// which [`HlsClient::poll`] stops handing out fetches until the consumer
+    /// drains [`HlsClient::next_output`]. A response already in flight still
+    /// lands, so the queue can exceed it by the bodies of the fetches already
+    /// handed out (each bounded by the playlist limits' `max_segment_bytes`).
+    pub max_queued_output_bytes: NonZeroUsize,
 }
+
+/// Embedded: 64 MiB of queued output, room for one largest unit (the broadcast-client session value).
+const CLIENT_MAX_QUEUED_OUTPUT_BYTES_EMBEDDED: NonZeroUsize = match NonZeroUsize::new(64 << 20) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Device: 64 MiB of queued output, room for one largest unit.
+const CLIENT_MAX_QUEUED_OUTPUT_BYTES_DEVICE: NonZeroUsize = match NonZeroUsize::new(64 << 20) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Server: 256 MiB of queued output, the origin's value.
+const CLIENT_MAX_QUEUED_OUTPUT_BYTES_SERVER: NonZeroUsize = match NonZeroUsize::new(256 << 20) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Headend: 512 MiB of queued output across a multiplex.
+const CLIENT_MAX_QUEUED_OUTPUT_BYTES_HEADEND: NonZeroUsize = match NonZeroUsize::new(512 << 20) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
 
 impl ClientBounds {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
@@ -309,7 +336,23 @@ impl ClientBounds {
                 CLIENT_MAX_PLAYLIST_FAILURES_SERVER,
                 CLIENT_MAX_PLAYLIST_FAILURES_HEADEND,
             ),
+            max_queued_output_bytes: profile.select(
+                CLIENT_MAX_QUEUED_OUTPUT_BYTES_EMBEDDED,
+                CLIENT_MAX_QUEUED_OUTPUT_BYTES_DEVICE,
+                CLIENT_MAX_QUEUED_OUTPUT_BYTES_SERVER,
+                CLIENT_MAX_QUEUED_OUTPUT_BYTES_HEADEND,
+            ),
         }
+    }
+
+    /// Replace [`Self::max_queued_output_bytes`].
+    #[must_use]
+    pub const fn with_max_queued_output_bytes(
+        mut self,
+        max_queued_output_bytes: NonZeroUsize,
+    ) -> Self {
+        self.max_queued_output_bytes = max_queued_output_bytes;
+        self
     }
 
     /// Replace [`Self::max_pending_keyed_bytes`].
@@ -1040,24 +1083,18 @@ pub struct HlsClientConfig {
     /// caller sets a tolerance it can justify for its own content; one frame
     /// of a 30 fps segment is `Duration::from_millis(34)`.
     pub segment_duration_tolerance: Option<core::time::Duration>,
-    /// Queued [`Output`] weight (sample bytes, one for every other output) at
-    /// which [`HlsClient::poll`] stops handing out fetches until the consumer
-    /// drains [`HlsClient::next_output`]. A response already in flight still
-    /// lands, so the queue can exceed it by the bodies of the fetches already
-    /// handed out (each bounded by the playlist limits' `max_segment_bytes`).
-    pub max_queued_output_bytes: NonZeroUsize,
-    /// The memory and pacing bounds; see [`ClientBounds`].
+    /// The memory and pacing bounds, the output queue bound among them; see
+    /// [`ClientBounds`].
     pub bounds: ClientBounds,
 }
 
 impl HlsClientConfig {
-    /// A config following `playlist_url` with the default [`abr::Policy`], the
-    /// caller's output bound ([`HlsClientConfig::max_queued_output_bytes`]),
+    /// A config following `playlist_url` with the default [`abr::Policy`],
     /// demuxing classic-TS segments within the caller's `ts_demux` bounds, the
-    /// parser `limits`, the [`ClientBounds`] and the ISO BMFF reader's `isobmff_limits`.
+    /// parser `limits`, the [`ClientBounds`] (whose `max_queued_output_bytes`
+    /// is the output bound) and the ISO BMFF reader's `isobmff_limits`.
     pub fn new(
         playlist_url: Url,
-        max_queued_output_bytes: NonZeroUsize,
         ts_demux: TsDemuxLimits,
         limits: Limits,
         bounds: ClientBounds,
@@ -1072,7 +1109,6 @@ impl HlsClientConfig {
             ts_demux,
             damage_policy: broadcast_core::damage::DamagePolicy::default(),
             segment_duration_tolerance: None,
-            max_queued_output_bytes,
             bounds,
         }
     }
@@ -1084,10 +1120,10 @@ impl HlsClientConfig {
         self
     }
 
-    /// Replace [`HlsClientConfig::max_queued_output_bytes`].
+    /// Replace the output queue bound, `bounds.max_queued_output_bytes`.
     #[must_use]
     pub fn with_max_queued_output_bytes(mut self, bytes: NonZeroUsize) -> Self {
-        self.max_queued_output_bytes = bytes;
+        self.bounds.max_queued_output_bytes = bytes;
         self
     }
 
@@ -1154,7 +1190,7 @@ impl HlsClient {
             pending_errors: VecDeque::new(),
             wait_anchor: None,
             pending_outputs: WeightedQueue::new(output_weight),
-            max_queued_output_bytes: config.max_queued_output_bytes,
+            max_queued_output_bytes: config.bounds.max_queued_output_bytes,
             inits: BTreeMap::new(),
             next_init_id: 0,
             init_target: None,
@@ -4293,18 +4329,19 @@ mod tests {
             max_outstanding_resource_fetches: NonZeroUsize::MAX,
             max_segment_failures: u32::MAX,
             max_playlist_failures: RetryLimit::Forever,
+            max_queued_output_bytes: NonZeroUsize::MAX,
         }
     }
 
     fn config(url: &str) -> HlsClientConfig {
         HlsClientConfig::new(
             Url::parse(url).expect("test URL"),
-            core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
             test_harness::limits::hls(),
             tests_bounds(),
             test_harness::isobmff_limits(),
         )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX)
     }
 
     // Audit 20 finding 52 (#2863): the reload cadence is derived from the

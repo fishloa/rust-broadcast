@@ -10,14 +10,16 @@ use url::Url;
 const PLAYLIST_URL: &str = "http://fixture/index.m3u8";
 
 fn client() -> HlsClient {
-    HlsClient::new(HlsClientConfig::new(
-        Url::parse(PLAYLIST_URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        crate::client_bounds::bounds(),
-        test_harness::isobmff_limits(),
-    ))
+    HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(PLAYLIST_URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    )
 }
 
 fn drain(client: &mut HlsClient) -> Vec<Action> {

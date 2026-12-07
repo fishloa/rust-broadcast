@@ -23,14 +23,7 @@ fn main() {
         "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n\
          #EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2.0,\nseg0.ts\n#EXT-X-ENDLIST\n"
     );
-    let config = HlsClientConfig::new(
-        Url::parse(PLAYLIST_URL).expect("a test names a URL"),
-        std::num::NonZeroUsize::new(1 << 20).expect("non-zero"),
-        transmux::TsDemuxLimits::for_profile(Profile::Embedded),
-        broadcast_hls::limits::Limits::for_profile(Profile::Embedded),
-        hls_runtime::client::ClientBounds::for_profile(Profile::Embedded),
-        isobmff::Limits::for_profile(Profile::Embedded),
-    );
+    let config = HlsClientConfig::new(Url::parse(PLAYLIST_URL).expect("a test names a URL"), transmux::TsDemuxLimits::for_profile(Profile::Embedded), broadcast_hls::limits::Limits::for_profile(Profile::Embedded), hls_runtime::client::ClientBounds::for_profile(Profile::Embedded), isobmff::Limits::for_profile(Profile::Embedded)).with_max_queued_output_bytes(std::num::NonZeroUsize::new(1 << 20).expect("non-zero"));
     let (peak, ()) = ALLOC.peak_during(|| {
         let mut client = HlsClient::new(config);
         client.on_playlist(playlist.as_bytes()).expect("playlist");

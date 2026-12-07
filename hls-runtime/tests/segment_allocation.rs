@@ -75,14 +75,16 @@ fn demuxing_a_segment_allocates_nothing_near_its_length() {
     let playlist = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n\
                     #EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"init.mp4\"\n\
                     #EXTINF:2.0,\nseg0.m4s\n#EXT-X-ENDLIST\n";
-    let mut client = HlsClient::new(HlsClientConfig::new(
-        Url::parse(PLAYLIST_URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        test_harness::limits::hls(),
-        bounds(),
-        test_harness::isobmff_limits(),
-    ));
+    let mut client = HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(PLAYLIST_URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            test_harness::limits::hls(),
+            bounds(),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
     COUNTER.set_armed(false);
     let _ = drain(&mut client);
     client

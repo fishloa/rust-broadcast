@@ -43,14 +43,16 @@ fn run(bad_init: Vec<u8>, expected: impl Fn(&Error) -> bool) {
     }
     playlist.push_str("#EXT-X-ENDLIST\n");
 
-    let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
-        Url::parse(URL).unwrap(),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        crate::client_bounds::bounds(),
-        test_harness::isobmff_limits(),
-    ));
+    let mut client = HlsClient::new(
+        hls_runtime::client::HlsClientConfig::new(
+            Url::parse(URL).unwrap(),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
     drain(&mut client);
     client.on_playlist(playlist.as_bytes()).unwrap();
     let key_id = drain(&mut client)

@@ -21,14 +21,16 @@ fn fetch_urls(client: &mut HlsClient) -> Vec<String> {
 
 #[test]
 fn relative_uris_resolve_against_the_playlist_base_not_the_request_url() {
-    let mut control = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
-        Url::parse(ORIGIN_URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        crate::client_bounds::bounds(),
-        test_harness::isobmff_limits(),
-    ));
+    let mut control = HlsClient::new(
+        hls_runtime::client::HlsClientConfig::new(
+            Url::parse(ORIGIN_URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
     control.poll();
     let _ = control.on_playlist(PLAYLIST.as_bytes());
     let before = fetch_urls(&mut control);
@@ -42,12 +44,12 @@ fn relative_uris_resolve_against_the_playlist_base_not_the_request_url() {
     let mut client = HlsClient::new(
         hls_runtime::client::HlsClientConfig::new(
             Url::parse(ORIGIN_URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
             crate::client_bounds::limits(),
             crate::client_bounds::bounds(),
             test_harness::isobmff_limits(),
         )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX)
         .with_playlist_base(Url::parse(FINAL_URL).expect("URL")),
     );
     client.poll();

@@ -142,7 +142,6 @@ impl HlsSource {
         let client = HlsClient::new(
             HlsClientConfig::new(
                 url.clone(),
-                config.output_bound()?,
                 config.ts_http.ts_demux,
                 config.hls_limits,
                 config
@@ -150,6 +149,7 @@ impl HlsSource {
                     .with_max_segment_failures(config.max_segment_failures),
                 config.isobmff_limits,
             )
+            .with_max_queued_output_bytes(config.output_bound()?)
             .with_variant_policy(config.variant_policy.clone())
             .with_damage_policy(config.damage_policy.clone()),
         );

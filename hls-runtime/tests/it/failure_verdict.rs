@@ -38,16 +38,18 @@ fn live() -> &'static str {
 }
 
 fn client(max_segment_failures: u32, max_playlist_failures: RetryLimit) -> HlsClient {
-    let mut client = HlsClient::new(HlsClientConfig::new(
-        Url::parse(URL).expect("URL"),
-        NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        crate::client_bounds::bounds()
-            .with_max_segment_failures(max_segment_failures)
-            .with_max_playlist_failures(max_playlist_failures),
-        test_harness::isobmff_limits(),
-    ));
+    let mut client = HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds()
+                .with_max_segment_failures(max_segment_failures)
+                .with_max_playlist_failures(max_playlist_failures),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(NonZeroUsize::MAX),
+    );
     while client.poll().is_some() {}
     client
 }

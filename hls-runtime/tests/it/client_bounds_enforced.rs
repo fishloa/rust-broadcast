@@ -10,14 +10,16 @@ use url::Url;
 const PLAYLIST_URL: &str = "http://origin/live/index.m3u8";
 
 fn client(bounds: ClientBounds) -> HlsClient {
-    HlsClient::new(HlsClientConfig::new(
-        Url::parse(PLAYLIST_URL).expect("URL"),
-        NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        bounds,
-        test_harness::isobmff_limits(),
-    ))
+    HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(PLAYLIST_URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            bounds,
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(NonZeroUsize::MAX),
+    )
 }
 
 fn drive_ts(bytes: &[u8], bounds: ClientBounds) -> Vec<Output> {

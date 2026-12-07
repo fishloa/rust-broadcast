@@ -37,12 +37,12 @@ fn client() -> HlsClient {
     let mut client = HlsClient::new(
         HlsClientConfig::new(
             Url::parse("http://origin/live/media.m3u8").expect("URL"),
-            NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
             limits,
             bounds(),
             test_harness::isobmff_limits(),
         )
+        .with_max_queued_output_bytes(NonZeroUsize::MAX)
         .with_damage_policy(broadcast_core::damage::DamagePolicy::default()),
     );
     while client.poll().is_some() {}

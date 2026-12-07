@@ -66,15 +66,10 @@ let ts_limits = transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::He
     .with_max_es_pids(2048)
     .with_max_pes_total_bytes(64 << 20)
     .with_damaged_units(transmux::UnitLossPolicy::Drop);
-let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
-    Url::parse("http://origin/live/index.m3u8").unwrap(),
-    core::num::NonZeroUsize::MAX,
-    ts_limits,
-    broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Server)
+let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(Url::parse("http://origin/live/index.m3u8").unwrap(), ts_limits, broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Server)
         .with_max_playlist_bytes(4 << 20)
         .with_max_segments(1_000_000)
-        .with_max_segment_bytes(64 << 20),
-    hls_runtime::client::ClientBounds::for_profile(broadcast_core::Profile::Server)
+        .with_max_segment_bytes(64 << 20), hls_runtime::client::ClientBounds::for_profile(broadcast_core::Profile::Server)
         .with_max_pending_keyed_bytes(1 << 20)
         .with_max_pending_demux_bytes(1 << 20)
         .with_max_pending_errors(16)
@@ -103,8 +98,7 @@ let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
             .with_max_carried_box_bytes(0)
             .with_max_resync_scan_bytes(1 << 20)
             .with_max_mdat_ranges_per_fragment(1 << 10)
-            .with_max_top_level_boxes(1 << 16),
-));
+            .with_max_top_level_boxes(1 << 16)).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX));
 // The first action is always a plain playlist GET.
 assert!(matches!(client.poll(), Some(Action::FetchPlaylist(_))));
 client.on_playlist(playlist.as_bytes()).unwrap();

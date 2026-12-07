@@ -173,7 +173,7 @@ pub struct MasterSelection {
     /// The chosen variant's declaration ([`Variant`]).
     pub variant: Variant,
     /// Renditions exposed by the master playlist. Renditions with a `url` are
-    /// not fetched by this client; create a second `HlsClient::new(hls_runtime::client::HlsClientConfig::new(rendition.url, bound, ..))`
+    /// not fetched by this client; create a second `HlsClient::new(hls_runtime::client::HlsClientConfig::new(rendition.url, ..))`
     /// to play one.
     pub renditions: Vec<RenditionInfo>,
 }
@@ -274,6 +274,6 @@ pub enum Output {
     Damage(broadcast_core::damage::Damage),
     /// A master (multivariant) playlist was parsed and a variant selected.
     /// The caller may inspect [`MasterSelection`] and, for renditions with a
-    /// `url`, create a second client via `HlsClient::new(hls_runtime::client::HlsClientConfig::new(rendition.url, bound, ..))`.
+    /// `url`, create a second client via `HlsClient::new(hls_runtime::client::HlsClientConfig::new(rendition.url, ..))`.
     Master(MasterSelection),
 }

@@ -122,17 +122,19 @@ fn main() {
     let playlist = canned_playlist();
     println!("--- canned media.m3u8 ---\n{playlist}");
 
-    let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
-        Url::parse(PLAYLIST_URL).expect("playlist URL"),
-        core::num::NonZeroUsize::MAX,
-        TS_LIMITS,
-        broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
-            .with_max_playlist_bytes(4 << 20)
-            .with_max_segments(1_000_000)
-            .with_max_segment_bytes(64 << 20),
-        bounds(),
-        isobmff_limits(),
-    ));
+    let mut client = HlsClient::new(
+        hls_runtime::client::HlsClientConfig::new(
+            Url::parse(PLAYLIST_URL).expect("playlist URL"),
+            TS_LIMITS,
+            broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_playlist_bytes(4 << 20)
+                .with_max_segments(1_000_000)
+                .with_max_segment_bytes(64 << 20),
+            bounds(),
+            isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
 
     // The client always seeds a plain (non-blocking) GET first — it hasn't
     // seen a playlist yet, so it doesn't know the origin supports blocking

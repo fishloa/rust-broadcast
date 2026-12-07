@@ -24,10 +24,7 @@ fn failure_of(selector: u8) -> Failure {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
-        url::Url::parse(PLAYLIST_URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+    let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(url::Url::parse(PLAYLIST_URL).expect("URL"), transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
             .with_max_pes_unit_bytes(core::num::NonZeroUsize::new(1 << 20).unwrap())
             .with_max_probe_backlog_bytes(256 << 10)
             .with_max_probe_backlog_total_bytes(1 << 20)
@@ -36,9 +33,7 @@ fuzz_target!(|data: &[u8]| {
             .with_max_programs(512)
             .with_max_es_pids(2048)
             .with_max_pes_total_bytes(64 << 20)
-            .with_damaged_units(transmux::UnitLossPolicy::Drop),
-        test_harness::limits::hls(),
-        hls_runtime::client::ClientBounds::for_profile(broadcast_core::Profile::Headend)
+            .with_damaged_units(transmux::UnitLossPolicy::Drop), test_harness::limits::hls(), hls_runtime::client::ClientBounds::for_profile(broadcast_core::Profile::Headend)
             .with_max_pending_keyed_bytes(1 << 20)
             .with_max_pending_demux_bytes(1 << 20)
             .with_max_pending_errors(64)
@@ -52,9 +47,7 @@ fuzz_target!(|data: &[u8]| {
             .with_max_segment_failures(8)
             .with_max_playlist_failures(broadcast_net::backoff::RetryLimit::AtMost(
                 core::num::NonZeroU32::new(8).unwrap(),
-            )),
-        isobmff_limits::base(),
-    ));
+            )), isobmff_limits::base()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX));
     let mut rest = data;
     for round in 0..MAX_ROUNDS {
         let cut = rest.len() / (SPLIT_SEED + round % 3).max(1);

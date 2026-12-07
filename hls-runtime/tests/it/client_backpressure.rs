@@ -35,12 +35,12 @@ impl Host {
     fn new(bound: NonZeroUsize) -> Self {
         let config = HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
-            bound,
             test_harness::collect::ts_limits(),
             crate::client_bounds::limits(),
             crate::client_bounds::bounds(),
             test_harness::isobmff_limits(),
-        );
+        )
+        .with_max_queued_output_bytes(bound);
         let mut host = Self {
             client: HlsClient::new(config),
             body: segment(),

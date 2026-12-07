@@ -46,7 +46,6 @@
 //! .with_damaged_units(transmux::UnitLossPolicy::Drop);
 //! let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
 //!     Url::parse("http://origin/live/index.m3u8").unwrap(),
-//!     core::num::NonZeroUsize::MAX,
 //!     ts_limits,
 //!     broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Server)
 //!         .with_max_playlist_bytes(4 << 20)
