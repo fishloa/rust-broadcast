@@ -6,6 +6,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Technically breaking: `ArqBounds`, `ReceiverBounds`, `SenderBounds`, `CloseTimings`, `ListenerLimits` are `#[non_exhaustive]`. Build each with `for_profile(profile)` and the `with_*` setters (now `const fn` where the body allows) instead of a struct literal, so a field added later takes its preset value instead of breaking the caller.
+- Technically breaking: `io::IoConfig::new` and `io::CloseTimings::new` are removed and `HandshakeConfig::new` is crate-private. Build each with `for_profile(profile)` and its setters; `IoConfig` gains `with_cadence`, `with_listener`, `with_arq`, `with_drift_sample_count`, `with_channels`, `with_max_bw` and `with_close`, and `IoConfig::validate` still runs on every connect and bind.
+
 ## [0.13.1] - 2026-12-05
 
 ### Added

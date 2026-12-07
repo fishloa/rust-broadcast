@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Technically breaking: `FileStreamLimits`, `PublishQueueLimits`, `AudioFollowerLimits`, `SegmenterLimits`, `TrunkLimits`, `HeldLimits`, `TsSessionLimits` are `#[non_exhaustive]`. Build each with `for_profile(profile)` and the `with_*` setters (now `const fn` where the body allows) instead of a struct literal, so a field added later takes its preset value instead of breaking the caller.
+- Technically breaking: `IngestConfig::new` is crate-private (use `IngestConfig::for_profile(profile, handshake)` and its setters). `FileStreamLimits::for_profile(profile)` builds the Matroska stage's configuration from the profile (`with_matroska` replaces it). `SegmenterLimits::ts` (a `transmux::TsHlsTimings`) replaces `ts_max_pcr_fill` and `ts_catch_up_hold`; their setters still set them.
+
 ## [0.15.1] - 2026-12-05
 
 ### Added

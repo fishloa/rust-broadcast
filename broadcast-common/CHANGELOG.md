@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Technically breaking: `XmlLimits` is `#[non_exhaustive]`. Build it with `for_profile(profile)` and the `with_*` setters (now `const fn` where the body allows) instead of a struct literal, so a field added later takes its preset value instead of breaking the caller.
+- `XmlLimits` is `Copy`.
+
 ## [15.1.0] - 2026-12-05
 
 ### Added

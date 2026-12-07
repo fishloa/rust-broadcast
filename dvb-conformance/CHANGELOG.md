@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Technically breaking: `Config::new` is crate-private; build a `Config` with `Config::for_profile(profile)` and its `with_*` setters. `Config` is `Copy`.
+
 ## [17.1.0] - 2026-12-05
 
 ### Added
