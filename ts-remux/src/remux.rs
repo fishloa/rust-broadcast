@@ -10,7 +10,7 @@ use broadcast_common::clock33::{
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::stage::{Demand, Instant, Stage};
 use dvb_si::demux::SectionEvent;
-use dvb_si::mux::{SectionInterval, SectionKey, SiMux, SiMuxLimits};
+use dvb_si::mux::{SectionInterval, SectionKey, SiMux};
 use dvb_si::table_id::TableId;
 use dvb_si::tables::eit::EitKind;
 use dvb_si::tables::pat::PatSection;
@@ -41,9 +41,6 @@ const CAT_TABLE: u8 = TableId::Cat as u8;
 const TDT_TABLE: u8 = TableId::TimeAndDate as u8;
 const TOT_TABLE: u8 = TableId::TimeOffset as u8;
 const VERSION_MODULUS: u8 = 32;
-/// How many refused sections the output scheduler remembers; the remux only ever registers its own
-/// handful of tables, so this is never reached in practice.
-const SIMUX_REJECTIONS_KEPT: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN;
 const SERVICE_ID_OFFSET: usize = 3;
 const SERVICE_ID_LEN: usize = 2;
 const SECTION_NUMBER_OFFSET: usize = 6;
@@ -157,10 +154,7 @@ impl Remux {
     /// [`ConfigError`] for a NIT section the scheduler refuses, a `max_programmes` above what one
     /// PAT section carries, or a `pre_resolve_packets` above the queue bound.
     pub fn new(config: RemuxConfig) -> Result<Self, ConfigError> {
-        let mut simux = SiMux::new(
-            SiMuxLimits::for_profile(broadcast_core::Profile::Headend)
-                .with_max_rejected(SIMUX_REJECTIONS_KEPT),
-        );
+        let mut simux = SiMux::new(config.limits.si_mux);
         for (index, section) in config.nit.iter().enumerate() {
             simux
                 .upsert_nit(section.clone())

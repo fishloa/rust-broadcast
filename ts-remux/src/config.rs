@@ -166,7 +166,8 @@ impl PidAllocator {
     }
 }
 
-/// Every bound the caller states, built as a literal; there is no default for any of them.
+/// Every bound the remux works within, built from a [`broadcast_core::Profile`] preset
+/// ([`RemuxLimits::for_profile`]) and its `with_*` setters.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub struct RemuxLimits {
@@ -195,6 +196,9 @@ pub struct RemuxLimits {
     /// Distinct "reported once" keys (and unrouted PIDs) each input remembers, so a hostile
     /// stream cannot grow the set.
     pub max_report_keys: usize,
+    /// The output section scheduler's bounds (the PAT, PMT, CAT, SDT and
+    /// forwarded SI it repeats).
+    pub si_mux: dvb_si::mux::SiMuxLimits,
 }
 
 impl RemuxLimits {
@@ -269,6 +273,8 @@ impl RemuxLimits {
                 REMUX_MAX_REPORT_KEYS_SERVER,
                 REMUX_MAX_REPORT_KEYS_HEADEND,
             ),
+            si_mux: dvb_si::mux::SiMuxLimits::for_profile(profile)
+                .with_max_rejected(REMUX_SIMUX_REJECTIONS_KEPT),
         }
     }
     /// Replace `max_queued_packets_per_input`.
@@ -347,7 +353,17 @@ impl RemuxLimits {
         self.max_report_keys = value;
         self
     }
+    /// Replace `si_mux`.
+    #[must_use]
+    pub const fn with_si_mux(mut self, value: dvb_si::mux::SiMuxLimits) -> Self {
+        self.si_mux = value;
+        self
+    }
 }
+
+/// Every profile: one refused section remembered; the remux only ever registers its own
+/// handful of tables, so the scheduler never refuses one in practice.
+const REMUX_SIMUX_REJECTIONS_KEPT: NonZeroUsize = NonZeroUsize::MIN;
 
 /// Embedded: 512 packets cover one 32 Mbit/s program for about 24 ms (512 x 188 x 8 bits / 32 Mbit/s) on a small device; Provisional until measured (#4834): a TS remux run would exercise it.
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_EMBEDDED: NonZeroUsize =
@@ -547,6 +563,8 @@ mod preset_tests {
                 pcr_max_interval: core::time::Duration::from_millis(100),
                 max_pending_reports: crate::preset_units::non_zero(65_536),
                 max_report_keys: 2048,
+                si_mux: dvb_si::mux::SiMuxLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_rejected(core::num::NonZeroUsize::MIN),
             }
         );
 
