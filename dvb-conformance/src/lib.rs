@@ -662,8 +662,8 @@ pub struct Config {
     /// minimum-gap timers (the oldest entry is evicted to make room) and the
     /// EIT P/F sub-tables paired for indicator 3.6.c (once full, further
     /// sub-tables go unpaired). A monitor left running on a noisy or hostile
-    /// stream needs a finite value, which only the caller can judge, so
-    /// [`Config::new`] requires it.
+    /// stream needs a finite value: [`Config::for_profile`] sizes it for the
+    /// deployment class and `with_max_tracked_si_keys` replaces it.
     pub max_tracked_si_keys: NonZeroUsize,
 }
 

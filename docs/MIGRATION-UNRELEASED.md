@@ -15,9 +15,11 @@ moved into them from published crates is listed under "Types moved" below.
 ## 1. Every limit is supplied by the caller
 
 No library type holds a limit, cap, window, queue depth or timeout of its own
-any more. A `*Limits`, `*Bounds` or `*Timings` value is a plain struct built
-as a literal (no `Default`, not `#[non_exhaustive]`), and it is a required
-argument of the constructor or parse function that uses it. Where a bound has
+any more. A `*Limits`, `*Bounds`, `*Timings` or `*Tuning` value is a
+`#[non_exhaustive]` struct with no `Default`, built from the deployment
+class's preset (`for_profile(broadcast_core::Profile::…)`) and its `with_*`
+setters, and it is a required argument of the constructor or parse function
+that uses it (see section 18 for why a struct literal no longer compiles). Where a bound has
 no sensible "none", there is no `Option`/`None` meaning unlimited; a caller
 that really wants an unreachable bound states one. The application crates
 (`multimux`, `multimux-cli`, `transmux`'s CLI, `media-doctor`'s CLI,
@@ -698,3 +700,42 @@ let io = IoConfig::new(
 
 `multimux`: `PushTransport::close_gracefully().await` is the new drain path;
 the synchronous `close()` stays as the immediate teardown.
+
+## 18. Adding a field never breaks a caller
+
+From this release on, a new field on a limits or configuration type takes
+its value from the type's preset, so a caller that builds the type keeps
+compiling.
+
+- Every `*Limits`, `*Bounds`, `*Timings` and `*Tuning` struct is
+  `#[non_exhaustive]`: build it with `for_profile(profile)` and `with_*`
+  (`const fn` where the body allows, so a `const` item still works). A struct
+  literal no longer compiles outside the defining crate.
+- A public `new` takes only identity values (a URL, an address, a trunk, a
+  key, a path) and whole value structs, never a bare number, `Duration` or
+  `bool`. The positional constructors that did are gone or crate-private:
+  `Timeouts`, `SiDemuxConfig`, `PcrLimits`, `CacheLimits`, `IngestConfig`,
+  rtmp-runtime's `RtmpClientConfig`/`RtmpServerConfig`, `HandshakeConfig`,
+  `IoConfig`, `CloseTimings`, `TimelineJumpConfig`, `dvb_conformance::Config`,
+  `MatroskaDemuxConfig`, `MetricsServerConfig`, `ControllerConfig`,
+  `ArchiveConfig`, `HlsOriginConfig`, `ResyncConfig` (now `standard()`), and
+  `broadcast_matroska::Limits` (with `LimitValues` removed).
+- The HLS, DASH and Smooth clients take their output bound from their bounds
+  group (`ClientBounds`, `PullLimits`, `SmoothTuning`), not a constructor
+  argument.
+- A type that applies another type's bounds holds it as one field:
+  `broadcast_dash::limits::Limits::xml`, `TtmlLimits::flatten`,
+  `RemuxLimits::si_mux`, `RtmpPlayBounds::flv`, `SegmenterLimits::ts`,
+  `WatchLimits::si`/`conformance`.
+
+```rust
+// before
+let limits = PsLimits { max_pes_bytes: mpeg_ps::MAX_PES_BYTES };
+let resync = ResyncConfig::new(confirmations, &PacketStride::ALL, Unlocked::KeepWindow);
+let timeouts = Timeouts::new(connect, handshake, read_idle, write);
+// after
+let limits = PsLimits::for_profile(Profile::Server).with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES);
+let resync = ResyncConfig::standard().with_confirmations(confirmations);
+let timeouts = Timeouts::for_profile(Profile::Server).with_connect(connect);
+```
+

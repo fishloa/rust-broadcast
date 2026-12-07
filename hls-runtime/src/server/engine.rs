@@ -1070,7 +1070,7 @@ fn segment_bandwidth_bps(len: usize, duration: Duration) -> Option<u64> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum HlsOriginBuildError {
-    /// [`HlsOriginConfig::new`]'s `target_duration` was zero:
+    /// [`HlsOriginConfig::for_profile`]'s `target_duration` was zero:
     /// `EXT-X-TARGETDURATION` must be a positive integer (RFC 8216bis
     /// §4.4.3.1). A `Duration` is finite and non-negative by construction.
     #[error("HlsOriginConfig::new(.., target_duration, .., 7, 16) must be positive")]
@@ -1486,7 +1486,7 @@ pub struct RenditionSibling {
 
 /// Everything an [`HlsOrigin`] is built from: the [`Trunk`] it serves and the
 /// required `EXT-X-TARGETDURATION` floor and advertised window, set by
-/// [`HlsOriginConfig::new`], plus the optional container/LL/rendition settings
+/// [`HlsOriginConfig::for_profile`], plus the optional container/LL/rendition settings
 /// set with `with_*` and consumed by [`HlsOrigin::new`] (issue #873, #2661 2.3).
 ///
 /// The required values are constructor arguments (as `SmoothOriginConfig::new`
@@ -1726,7 +1726,7 @@ impl HlsOriginConfig {
     }
 
     /// `#EXT-X-TARGETDURATION`'s configured floor (RFC 8216bis §4.4.3.1) —
-    /// required; this is an argument of [`HlsOriginConfig::new`].
+    /// required; this is an argument of [`HlsOriginConfig::for_profile`].
     /// The actually-rendered value is raised to the largest real segment
     /// duration seen, if that ever exceeds this (see `render_playlist`).
     ///
@@ -2821,7 +2821,7 @@ impl HlsOrigin {
 
     /// This origin's instance token: a number that differs for every origin
     /// built, in this process and across restarts (the caller supplies it to
-    /// [`HlsOriginConfig::new`]), and is part of **every resource name
+    /// [`HlsOriginConfig::for_profile`]), and is part of **every resource name
     /// served `immutable`** — `init-{track}-{instance}-{generation}.mp4`,
     /// `seg-{track}-{instance}-{msn}.{ext}`,
     /// `part-{track}-{instance}-{msn}.{idx}.{ext}`. A name therefore maps to
@@ -6464,7 +6464,7 @@ mod tests {
         );
     }
 
-    /// The required values are [`HlsOriginConfig::new`] arguments, so a
+    /// The required values are [`HlsOriginConfig::for_profile`] arguments, so a
     /// "required field was never set" build error is unrepresentable; the
     /// remaining checks still bite on invalid values.
     #[test]

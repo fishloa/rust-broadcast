@@ -148,8 +148,8 @@ pub struct ServerLimits {
 /// Configuration for a [`ServerSession`].
 ///
 /// `#[non_exhaustive]`: fields may grow (e.g. a future `app` gate alongside
-/// `expected_stream_key`). Construct via [`RtmpServerConfig::new`] plus the
-/// `with_*` builder methods rather than a struct literal.
+/// `expected_stream_key`). Construct via [`RtmpServerConfig::for_profile`]
+/// plus the `with_*` builder methods rather than a struct literal.
 #[non_exhaustive]
 #[derive(Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -220,7 +220,7 @@ impl RtmpServerConfig {
     /// Set [`RtmpServerConfig::expected_stream_key`]. `#[non_exhaustive]` forbids
     /// struct-literal construction of this type from outside the crate, so
     /// this (plus the other `with_*` builders below) is how a caller
-    /// customises a field starting from [`RtmpServerConfig::new`].
+    /// customises a field starting from [`RtmpServerConfig::for_profile`].
     #[must_use]
     pub fn with_expected_stream_key(mut self, expected_stream_key: Option<String>) -> Self {
         self.expected_stream_key = expected_stream_key;

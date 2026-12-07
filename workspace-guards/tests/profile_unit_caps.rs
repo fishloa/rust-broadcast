@@ -360,7 +360,7 @@ fn check_runtimes(run: &mut Run) {
 }
 
 fn check_media_plane(run: &mut Run) {
-    let file = run.all(|p| media_plane::file_stream::FileStreamLimits::for_profile(p));
+    let file = run.all(media_plane::file_stream::FileStreamLimits::for_profile);
     run.media("FileStreamLimits::start_window_bytes", &file, |l| {
         l.start_window_bytes
     });

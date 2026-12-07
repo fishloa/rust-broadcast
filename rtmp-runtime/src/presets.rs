@@ -256,7 +256,7 @@ impl RtmpServerConfig {
 impl RtmpClientConfig {
     /// The [`Profile`] preset: a publishing client under
     /// [`ClientLimits::for_profile`]; `app`, `stream_key` and `tc_url` start
-    /// empty, as with [`Self::new`].
+    /// empty.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
         Self::new(

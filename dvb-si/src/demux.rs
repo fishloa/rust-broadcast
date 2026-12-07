@@ -68,7 +68,7 @@
 //!   change hash. `table_id_extension` and `section_number` collapse to 0 in
 //!   the key.
 //!
-//! The gate is bounded (see [`SiDemuxConfig::new`]) and its
+//! The gate is bounded (see [`SiDemuxConfig::for_profile`]) and its
 //! eviction is **per PID**: when a new key needs room, the oldest key of the
 //! PID occupying the most of the gate goes first, and a PID that is already
 //! over its equal share pays for its own keys. A single PID flooding distinct
@@ -264,7 +264,7 @@ pub struct Stats {
     pub malformed_packets: u64,
     /// Gate entries evicted because the gate was at capacity (charged to the
     /// PID occupying the most of the gate — see
-    /// [`SiDemuxConfig::new`]).
+    /// [`SiDemuxConfig::for_profile`]).
     pub gate_evictions: u64,
 }
 
@@ -294,7 +294,7 @@ const DEMUX_GATE_SERVER: NonZeroUsize = crate::preset_units::non_zero(16_384);
 /// Headend: 65 536 gate keys, the production value.
 const DEMUX_GATE_HEADEND: NonZeroUsize = crate::preset_units::non_zero(65_536);
 
-/// Configuration for [`SiDemux`]: [`SiDemuxConfig::new`] plus `with_*`
+/// Configuration for [`SiDemux`]: [`SiDemuxConfig::for_profile`] plus `with_*`
 /// setters, applied with [`SiDemux::new`].
 ///
 /// The gate capacity has no default: the caller states how many distinct gate

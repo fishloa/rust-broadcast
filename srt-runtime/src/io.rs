@@ -199,7 +199,7 @@ pub struct IoConfig {
     /// connection is torn down) and `write` (longest a single `send_to` may
     /// take).
     pub timeouts: Timeouts,
-    /// KM Refresh thresholds (key rotation); [`IoConfig::new`] starts from the
+    /// KM Refresh thresholds (key rotation); [`IoConfig::for_profile`] starts from the
     /// spec-recommended `2^25` / `4000` values. The type carries no crypto
     /// dependency; the value is held in every feature configuration.
     pub km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds,
