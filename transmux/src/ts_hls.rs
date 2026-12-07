@@ -241,6 +241,7 @@ struct DeferredCut {
 /// The two times a [`StreamingTsHlsSegmenter`] is given: the caller owns both
 /// numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TsHlsTimings {
     /// The largest gap between two PCR stamps a segment fills with PCR-only
     /// packets; a larger gap is left unfilled, marked discontinuous and
@@ -1705,7 +1706,7 @@ impl TsHlsTimings {
     /// this module, replaceable through its `with_*` setter. Neither time sizes
     /// memory, so every profile gets the same two.
     #[must_use]
-    pub fn for_profile(_profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(_profile: broadcast_core::Profile) -> Self {
         Self {
             max_pcr_fill: TS_HLS_MAX_PCR_FILL,
             catch_up_hold: TS_HLS_CATCH_UP_HOLD,
@@ -1714,14 +1715,14 @@ impl TsHlsTimings {
 
     /// Replace [`Self::max_pcr_fill`].
     #[must_use]
-    pub fn with_max_pcr_fill(mut self, max_pcr_fill: core::time::Duration) -> Self {
+    pub const fn with_max_pcr_fill(mut self, max_pcr_fill: core::time::Duration) -> Self {
         self.max_pcr_fill = max_pcr_fill;
         self
     }
 
     /// Replace [`Self::catch_up_hold`].
     #[must_use]
-    pub fn with_catch_up_hold(mut self, catch_up_hold: core::time::Duration) -> Self {
+    pub const fn with_catch_up_hold(mut self, catch_up_hold: core::time::Duration) -> Self {
         self.catch_up_hold = catch_up_hold;
         self
     }

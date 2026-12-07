@@ -89,21 +89,20 @@ pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits =
 /// The DASH engine settings `config` carries.
 pub fn dash_config() -> DashConfig {
     DashConfig::new(
-        dash_runtime::client::config::DashTimings {
-            utc_timeout: Duration::from_secs(2),
-            utc_wait: Duration::from_secs(5),
-            utc_max_rtt: Duration::from_secs(2),
-            utc_resync: Some(Duration::from_secs(600)),
-            host_clock_uncertainty: Duration::from_millis(500),
-            availability_margin: Duration::ZERO,
-            early_retry: Duration::from_millis(250),
-            early_retry_cap: Duration::from_secs(1),
-            early_grace: Duration::from_secs(1),
-            min_mpd_refresh: Duration::from_secs(1),
-            missing_tail_max: Duration::from_millis(50),
-            forced_resync_min_gap: Duration::from_secs(30),
-            http_ntp_resolution: Duration::from_millis(1),
-        },
+        dash_runtime::client::config::DashTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_utc_timeout(Duration::from_secs(2))
+            .with_utc_wait(Duration::from_secs(5))
+            .with_utc_max_rtt(Duration::from_secs(2))
+            .with_utc_resync(Some(Duration::from_secs(600)))
+            .with_host_clock_uncertainty(Duration::from_millis(500))
+            .with_availability_margin(Duration::ZERO)
+            .with_early_retry(Duration::from_millis(250))
+            .with_early_retry_cap(Duration::from_secs(1))
+            .with_early_grace(Duration::from_secs(1))
+            .with_min_mpd_refresh(Duration::from_secs(1))
+            .with_missing_tail_max(Duration::from_millis(50))
+            .with_forced_resync_min_gap(Duration::from_secs(30))
+            .with_http_ntp_resolution(Duration::from_millis(1)),
         dash_runtime::client::config::DashBounds::for_profile(broadcast_core::Profile::Headend)
             .with_rotate_after_failures(2)
             .with_max_remembered_done(4096)
@@ -387,6 +386,7 @@ pub fn srt_caller_config() -> SrtCallerConfig {
 
 pub fn config() -> Config {
     Config::new(
+        broadcast_core::Profile::Headend,
         crate::bounds::SessionLimits {
             max_redirects: DEFAULT_MAX_REDIRECTS,
             max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
@@ -465,7 +465,8 @@ pub(crate) fn rtmp_play_bounds() -> crate::bounds::RtmpPlayBounds {
         chunk_size: 4096,
         window_ack_size: 2_500_000,
         play_buffer: Duration::from_secs(3),
-        flv_max_resync_bytes: core::num::NonZeroUsize::MAX,
+        flv: transmux::FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_resync_bytes(core::num::NonZeroUsize::MAX),
     }
 }
 

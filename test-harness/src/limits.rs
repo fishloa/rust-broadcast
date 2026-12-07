@@ -59,8 +59,7 @@ pub fn ts_max_pcr_fill() -> std::time::Duration {
 }
 
 pub fn ts_hls_timings() -> transmux::TsHlsTimings {
-    transmux::TsHlsTimings {
-        max_pcr_fill: ts_max_pcr_fill(),
-        catch_up_hold: std::time::Duration::from_secs(1),
-    }
+    transmux::TsHlsTimings::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pcr_fill(ts_max_pcr_fill())
+        .with_catch_up_hold(std::time::Duration::from_secs(1))
 }

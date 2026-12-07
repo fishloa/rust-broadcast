@@ -223,6 +223,7 @@ pub struct IoConfig {
 
 /// The bound on a closing sender's wait for ACKs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CloseTimings {
     /// Longest wait from the close request to SHUTDOWN.
     pub linger: Duration,
@@ -235,21 +236,17 @@ const CLOSE_LINGER_SERVER: Duration = Duration::from_secs(3);
 const CLOSE_LINGER_HEADEND: Duration = Duration::from_secs(3);
 
 impl CloseTimings {
-    /// A caller-supplied linger bound.
-    #[must_use]
-    pub const fn new(linger: Duration) -> Self {
-        Self { linger }
-    }
-
     /// A complete preset, equal on all four profiles.
     #[must_use]
     pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
-        Self::new(profile.select(
-            CLOSE_LINGER_EMBEDDED,
-            CLOSE_LINGER_DEVICE,
-            CLOSE_LINGER_SERVER,
-            CLOSE_LINGER_HEADEND,
-        ))
+        Self {
+            linger: profile.select(
+                CLOSE_LINGER_EMBEDDED,
+                CLOSE_LINGER_DEVICE,
+                CLOSE_LINGER_SERVER,
+                CLOSE_LINGER_HEADEND,
+            ),
+        }
     }
 
     /// Replace the linger bound.
@@ -5661,7 +5658,8 @@ mod adapter_tests {
         let (mut driver, _rx, datagrams) = test_driver_with_ingress(8192).await;
         let sink = UdpSocket::bind("127.0.0.1:0").await.expect("sink bind");
         driver.peer_addr = sink.local_addr().expect("sink addr");
-        driver.close_linger = CloseTimings::new(Duration::from_secs(5));
+        driver.close_linger = CloseTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_linger(Duration::from_secs(5));
         let (close_tx, close_rx) = mpsc::channel(1);
         driver.close_rx = close_rx;
         let (app_tx, app_rx) =
@@ -5759,7 +5757,8 @@ mod adapter_tests {
     async fn a_close_that_loses_ingress_reports_the_unacknowledged_tail() {
         let (mut driver, _rx, datagrams) = test_driver_with_ingress(8192).await;
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
-        driver.close_linger = CloseTimings::new(Duration::from_secs(5));
+        driver.close_linger = CloseTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_linger(Duration::from_secs(5));
         let damage = Arc::clone(&driver.close_damage);
         let (close_tx, close_rx) = mpsc::channel(1);
         driver.close_rx = close_rx;
@@ -5797,7 +5796,8 @@ mod adapter_tests {
         let (mut driver, _rx, _datagrams) = test_driver_with_ingress(8192).await;
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
         let linger = Duration::from_millis(100);
-        driver.close_linger = CloseTimings::new(linger);
+        driver.close_linger =
+            CloseTimings::for_profile(broadcast_core::Profile::Headend).with_linger(linger);
         let damage = Arc::clone(&driver.close_damage);
         let (close_tx, close_rx) = mpsc::channel(1);
         driver.close_rx = close_rx;
@@ -5848,7 +5848,8 @@ mod adapter_tests {
             let (mut driver, _rx, _datagrams) = test_driver_with_flags(8192, true, 0, IDLE).await;
             let sink = UdpSocket::bind("127.0.0.1:0").await.expect("sink bind");
             driver.peer_addr = sink.local_addr().expect("sink addr");
-            driver.close_linger = CloseTimings::new(Duration::from_secs(5));
+            driver.close_linger = CloseTimings::for_profile(broadcast_core::Profile::Headend)
+                .with_linger(Duration::from_secs(5));
             let report_slot = Arc::clone(&driver.close_damage);
             let (close_tx, close_rx) = mpsc::channel(1);
             driver.close_rx = close_rx;

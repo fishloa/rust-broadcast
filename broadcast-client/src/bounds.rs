@@ -50,6 +50,7 @@ pub struct SessionLimits {
 
 /// Timeouts, waits and holds of a session ([`crate::Config`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SessionTimings {
     /// See [`crate::Config::request_timeout`].
     pub request_timeout: Duration,
@@ -125,9 +126,10 @@ pub struct RtmpPlayBounds {
     pub window_ack_size: u32,
     /// Playback buffer length announced before `play` (§6.7 SetBufferLength).
     pub play_buffer: Duration,
-    /// Most bytes the FLV demuxer examines per feed looking for a tag chain
-    /// behind a damaged header.
-    pub flv_max_resync_bytes: core::num::NonZeroUsize,
+    /// The FLV demuxer's bounds: most bytes examined per feed looking for a
+    /// tag chain behind a damaged header. Its AMF0 bound is always
+    /// [`Self::limits`]' `amf0`, the one the session holds the server to.
+    pub flv: transmux::FlvDemuxLimits,
 }
 
 /// The per-source parts of a [`crate::Config`], each built from its own groups.
@@ -149,6 +151,7 @@ pub struct SourceTuning {
 
 /// Spans of [`crate::TsHttpConfig`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TsHttpTimings {
     /// See [`crate::TsHttpConfig::start_timeout`].
     pub start_timeout: Duration,
@@ -219,6 +222,7 @@ pub struct UdpReorderLimits {
 
 /// Timers of [`crate::srt::SrtCallerConfig`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SrtTimings {
     /// See [`crate::srt::SrtCallerConfig::latency`].
     pub latency: Duration,

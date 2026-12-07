@@ -42,6 +42,7 @@ const MMI_CARD_PRESENT_KEYWORDS: &[&str] = &["entitlement", "card valid", "subsc
 
 /// The numbers a [`Driver`] runs on. The crate supplies none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DriverBounds {
     /// The protocol stack's bounds.
     pub stack: StackBounds,
@@ -79,6 +80,37 @@ impl DriverBounds {
             slot_ready_grace: HOST_SLOT_READY_GRACE,
             slot_retry: HOST_SLOT_RETRY,
         }
+    }
+
+    /// Replace [`Self::stack`].
+    #[must_use]
+    pub const fn with_stack(mut self, stack: StackBounds) -> Self {
+        self.stack = stack;
+        self
+    }
+
+    /// Replace [`Self::max_pending_notifications`].
+    #[must_use]
+    pub const fn with_max_pending_notifications(
+        mut self,
+        max_pending_notifications: usize,
+    ) -> Self {
+        self.max_pending_notifications = max_pending_notifications;
+        self
+    }
+
+    /// Replace [`Self::slot_ready_grace`].
+    #[must_use]
+    pub const fn with_slot_ready_grace(mut self, slot_ready_grace: Duration) -> Self {
+        self.slot_ready_grace = slot_ready_grace;
+        self
+    }
+
+    /// Replace [`Self::slot_retry`].
+    #[must_use]
+    pub const fn with_slot_retry(mut self, slot_retry: Duration) -> Self {
+        self.slot_retry = slot_retry;
+        self
     }
 }
 

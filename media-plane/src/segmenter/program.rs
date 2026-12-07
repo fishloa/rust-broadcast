@@ -135,14 +135,12 @@ pub struct SegmenterLimits {
     pub publish: PublishQueueLimits,
     /// What each of the program's segmenters may hold un-cut per track.
     pub pending: transmux::segmenter::PendingLimits,
-    /// The largest gap between two PCR stamps a TS-HLS segment fills with
-    /// PCR-only packets; a larger gap is left unfilled, marked discontinuous
-    /// and reported as [`SegmenterEvent::Damage`].
-    pub ts_max_pcr_fill: Duration,
-    /// The longest a TS-HLS segment's cut is held for lagging audio, in
-    /// further anchor media; past it the segment is cut with whatever audio
-    /// arrived.
-    pub ts_catch_up_hold: Duration,
+    /// The TS-HLS segmenter's timings: the largest gap between two PCR stamps
+    /// a segment fills with PCR-only packets (a larger gap is left unfilled,
+    /// marked discontinuous and reported as [`SegmenterEvent::Damage`]), and
+    /// the longest a segment's cut is held for lagging audio, in further
+    /// anchor media.
+    pub ts: transmux::TsHlsTimings,
     /// The ring bounds of the sibling trunks a configuration starts with.
     pub trunk: crate::trunk::TrunkLimits,
     /// Leader segment durations remembered to size gap placeholders.
@@ -1230,10 +1228,7 @@ impl ProgramSegmenter {
                     ts_segmenter_window(&config),
                     u64::from(next_seq.value().saturating_sub(1)),
                     config.limits.pending,
-                    transmux::TsHlsTimings {
-                        max_pcr_fill: config.limits.ts_max_pcr_fill,
-                        catch_up_hold: config.limits.ts_catch_up_hold,
-                    },
+                    config.limits.ts,
                 ) {
                     Ok(seg) => AnySegmenter::Ts(seg.with_cut_policy(config.ts_cut_policy)),
                     Err(e) => {
@@ -2073,10 +2068,7 @@ impl ProgramSegmenter {
                         ts_segmenter_window(&self.config),
                         u64::from(next_seq.value().saturating_sub(1)),
                         self.config.limits.pending,
-                        transmux::TsHlsTimings {
-                            max_pcr_fill: self.config.limits.ts_max_pcr_fill,
-                            catch_up_hold: self.config.limits.ts_catch_up_hold,
-                        },
+                        self.config.limits.ts,
                     ) {
                         Ok(seg) => {
                             let mut seg = seg.with_cut_policy(self.config.ts_cut_policy);
@@ -2487,8 +2479,8 @@ fn test_limits() -> SegmenterLimits {
             .expect("the test batch size is non-zero"),
         publish: crate::publish_queue::test_publish_limits(),
         pending: test_harness::pending_limits(),
-        ts_max_pcr_fill: test_harness::limits::ts_max_pcr_fill(),
-        ts_catch_up_hold: test_harness::limits::ts_hls_timings().catch_up_hold,
+        ts: test_harness::limits::ts_hls_timings()
+            .with_max_pcr_fill(test_harness::limits::ts_max_pcr_fill()),
         trunk: crate::trunk::TrunkConfig::for_test_limits(),
         leader_duration_history: TEST_LEADER_DURATION_HISTORY,
     }
@@ -6864,8 +6856,7 @@ impl SegmenterLimits {
             ),
             publish: crate::publish_queue::PublishQueueLimits::for_profile(profile),
             pending: transmux::segmenter::PendingLimits::for_profile(profile),
-            ts_max_pcr_fill: transmux::TsHlsTimings::for_profile(profile).max_pcr_fill,
-            ts_catch_up_hold: transmux::TsHlsTimings::for_profile(profile).catch_up_hold,
+            ts: transmux::TsHlsTimings::for_profile(profile),
             trunk: crate::trunk::TrunkLimits::for_profile(profile),
             leader_duration_history: profile.select(
                 SEGMENTER_LEADER_DURATION_HISTORY_EMBEDDED,
@@ -6927,17 +6918,24 @@ impl SegmenterLimits {
         self
     }
 
-    /// Replace [`Self::ts_max_pcr_fill`].
+    /// Replace [`Self::ts`].
     #[must_use]
-    pub const fn with_ts_max_pcr_fill(mut self, ts_max_pcr_fill: core::time::Duration) -> Self {
-        self.ts_max_pcr_fill = ts_max_pcr_fill;
+    pub const fn with_ts(mut self, ts: transmux::TsHlsTimings) -> Self {
+        self.ts = ts;
         self
     }
 
-    /// Replace [`Self::ts_catch_up_hold`].
+    /// Replace `ts.max_pcr_fill`, the largest PCR gap a TS-HLS segment fills.
+    #[must_use]
+    pub const fn with_ts_max_pcr_fill(mut self, ts_max_pcr_fill: core::time::Duration) -> Self {
+        self.ts.max_pcr_fill = ts_max_pcr_fill;
+        self
+    }
+
+    /// Replace `ts.catch_up_hold`, how long a TS-HLS cut waits for lagging audio.
     #[must_use]
     pub const fn with_ts_catch_up_hold(mut self, ts_catch_up_hold: core::time::Duration) -> Self {
-        self.ts_catch_up_hold = ts_catch_up_hold;
+        self.ts.catch_up_hold = ts_catch_up_hold;
         self
     }
 
@@ -6993,12 +6991,12 @@ mod segmenter_limits_presets {
                 "pending"
             );
             assert_eq!(
-                limits.ts_max_pcr_fill,
+                limits.ts.max_pcr_fill,
                 transmux::TsHlsTimings::for_profile(Profile::Embedded).max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                limits.ts_catch_up_hold,
+                limits.ts.catch_up_hold,
                 transmux::TsHlsTimings::for_profile(Profile::Embedded).catch_up_hold,
                 "ts_catch_up_hold"
             );
@@ -7041,12 +7039,12 @@ mod segmenter_limits_presets {
                 "pending"
             );
             assert_eq!(
-                limits.ts_max_pcr_fill,
+                limits.ts.max_pcr_fill,
                 transmux::TsHlsTimings::for_profile(Profile::Device).max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                limits.ts_catch_up_hold,
+                limits.ts.catch_up_hold,
                 transmux::TsHlsTimings::for_profile(Profile::Device).catch_up_hold,
                 "ts_catch_up_hold"
             );
@@ -7089,12 +7087,12 @@ mod segmenter_limits_presets {
                 "pending"
             );
             assert_eq!(
-                limits.ts_max_pcr_fill,
+                limits.ts.max_pcr_fill,
                 transmux::TsHlsTimings::for_profile(Profile::Server).max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                limits.ts_catch_up_hold,
+                limits.ts.catch_up_hold,
                 transmux::TsHlsTimings::for_profile(Profile::Server).catch_up_hold,
                 "ts_catch_up_hold"
             );
@@ -7137,12 +7135,12 @@ mod segmenter_limits_presets {
                 "pending"
             );
             assert_eq!(
-                limits.ts_max_pcr_fill,
+                limits.ts.max_pcr_fill,
                 transmux::TsHlsTimings::for_profile(Profile::Headend).max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                limits.ts_catch_up_hold,
+                limits.ts.catch_up_hold,
                 transmux::TsHlsTimings::for_profile(Profile::Headend).catch_up_hold,
                 "ts_catch_up_hold"
             );
@@ -7204,11 +7202,11 @@ mod segmenter_limits_presets {
             assert_eq!(changed.publish, base.publish, "publish");
             assert_eq!(changed.pending, base.pending, "pending");
             assert_eq!(
-                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                changed.ts.max_pcr_fill, base.ts.max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                changed.ts.catch_up_hold, base.ts.catch_up_hold,
                 "ts_catch_up_hold"
             );
             assert_eq!(changed.trunk, base.trunk, "trunk");
@@ -7237,11 +7235,11 @@ mod segmenter_limits_presets {
             assert_eq!(changed.publish, base.publish, "publish");
             assert_eq!(changed.pending, base.pending, "pending");
             assert_eq!(
-                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                changed.ts.max_pcr_fill, base.ts.max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                changed.ts.catch_up_hold, base.ts.catch_up_hold,
                 "ts_catch_up_hold"
             );
             assert_eq!(changed.trunk, base.trunk, "trunk");
@@ -7270,11 +7268,11 @@ mod segmenter_limits_presets {
             assert_eq!(changed.publish, base.publish, "publish");
             assert_eq!(changed.pending, base.pending, "pending");
             assert_eq!(
-                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                changed.ts.max_pcr_fill, base.ts.max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                changed.ts.catch_up_hold, base.ts.catch_up_hold,
                 "ts_catch_up_hold"
             );
             assert_eq!(changed.trunk, base.trunk, "trunk");
@@ -7303,11 +7301,11 @@ mod segmenter_limits_presets {
             assert_eq!(changed.publish, base.publish, "publish");
             assert_eq!(changed.pending, base.pending, "pending");
             assert_eq!(
-                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                changed.ts.max_pcr_fill, base.ts.max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                changed.ts.catch_up_hold, base.ts.catch_up_hold,
                 "ts_catch_up_hold"
             );
             assert_eq!(changed.trunk, base.trunk, "trunk");
@@ -7339,11 +7337,11 @@ mod segmenter_limits_presets {
             );
             assert_eq!(changed.pending, base.pending, "pending");
             assert_eq!(
-                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                changed.ts.max_pcr_fill, base.ts.max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                changed.ts.catch_up_hold, base.ts.catch_up_hold,
                 "ts_catch_up_hold"
             );
             assert_eq!(changed.trunk, base.trunk, "trunk");
@@ -7375,11 +7373,11 @@ mod segmenter_limits_presets {
             );
             assert_eq!(changed.publish, base.publish, "publish");
             assert_eq!(
-                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                changed.ts.max_pcr_fill, base.ts.max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                changed.ts.catch_up_hold, base.ts.catch_up_hold,
                 "ts_catch_up_hold"
             );
             assert_eq!(changed.trunk, base.trunk, "trunk");
@@ -7392,7 +7390,7 @@ mod segmenter_limits_presets {
             let base = SegmenterLimits::for_profile(Profile::Server);
             let value = core::time::Duration::from_millis(1);
             let changed = base.with_ts_max_pcr_fill(value);
-            assert_eq!(changed.ts_max_pcr_fill, value);
+            assert_eq!(changed.ts.max_pcr_fill, value);
             assert_eq!(
                 changed.idr_hold_max_bytes, base.idr_hold_max_bytes,
                 "idr_hold_max_bytes"
@@ -7412,7 +7410,7 @@ mod segmenter_limits_presets {
             assert_eq!(changed.publish, base.publish, "publish");
             assert_eq!(changed.pending, base.pending, "pending");
             assert_eq!(
-                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                changed.ts.catch_up_hold, base.ts.catch_up_hold,
                 "ts_catch_up_hold"
             );
             assert_eq!(changed.trunk, base.trunk, "trunk");
@@ -7425,7 +7423,7 @@ mod segmenter_limits_presets {
             let base = SegmenterLimits::for_profile(Profile::Server);
             let value = core::time::Duration::from_millis(1);
             let changed = base.with_ts_catch_up_hold(value);
-            assert_eq!(changed.ts_catch_up_hold, value);
+            assert_eq!(changed.ts.catch_up_hold, value);
             assert_eq!(
                 changed.idr_hold_max_bytes, base.idr_hold_max_bytes,
                 "idr_hold_max_bytes"
@@ -7445,7 +7443,7 @@ mod segmenter_limits_presets {
             assert_eq!(changed.publish, base.publish, "publish");
             assert_eq!(changed.pending, base.pending, "pending");
             assert_eq!(
-                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                changed.ts.max_pcr_fill, base.ts.max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(changed.trunk, base.trunk, "trunk");
@@ -7478,11 +7476,11 @@ mod segmenter_limits_presets {
             assert_eq!(changed.publish, base.publish, "publish");
             assert_eq!(changed.pending, base.pending, "pending");
             assert_eq!(
-                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                changed.ts.max_pcr_fill, base.ts.max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                changed.ts.catch_up_hold, base.ts.catch_up_hold,
                 "ts_catch_up_hold"
             );
             assert_eq!(
@@ -7514,11 +7512,11 @@ mod segmenter_limits_presets {
             assert_eq!(changed.publish, base.publish, "publish");
             assert_eq!(changed.pending, base.pending, "pending");
             assert_eq!(
-                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                changed.ts.max_pcr_fill, base.ts.max_pcr_fill,
                 "ts_max_pcr_fill"
             );
             assert_eq!(
-                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                changed.ts.catch_up_hold, base.ts.catch_up_hold,
                 "ts_catch_up_hold"
             );
             assert_eq!(changed.trunk, base.trunk, "trunk");

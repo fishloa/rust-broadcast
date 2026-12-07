@@ -25,21 +25,20 @@ const MAX_INIT_FAILURES: u32 = 8;
 
 pub fn dash_config() -> dash_runtime::client::DashConfig {
     dash_runtime::client::DashConfig::new(
-        dash_runtime::client::DashTimings {
-            utc_timeout: UTC_TIMEOUT,
-            utc_wait: UTC_WAIT,
-            utc_max_rtt: UTC_MAX_RTT,
-            utc_resync: Some(UTC_RESYNC),
-            host_clock_uncertainty: HOST_CLOCK_UNCERTAINTY,
-            availability_margin: Duration::ZERO,
-            early_retry: EARLY_RETRY,
-            early_retry_cap: EARLY_RETRY_CAP,
-            early_grace: EARLY_GRACE,
-            min_mpd_refresh: MIN_MPD_REFRESH,
-            missing_tail_max: MISSING_TAIL_MAX,
-            forced_resync_min_gap: FORCED_RESYNC_MIN_GAP,
-            http_ntp_resolution: Duration::from_millis(1),
-        },
+        dash_runtime::client::DashTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_utc_timeout(UTC_TIMEOUT)
+            .with_utc_wait(UTC_WAIT)
+            .with_utc_max_rtt(UTC_MAX_RTT)
+            .with_utc_resync(Some(UTC_RESYNC))
+            .with_host_clock_uncertainty(HOST_CLOCK_UNCERTAINTY)
+            .with_availability_margin(Duration::ZERO)
+            .with_early_retry(EARLY_RETRY)
+            .with_early_retry_cap(EARLY_RETRY_CAP)
+            .with_early_grace(EARLY_GRACE)
+            .with_min_mpd_refresh(MIN_MPD_REFRESH)
+            .with_missing_tail_max(MISSING_TAIL_MAX)
+            .with_forced_resync_min_gap(FORCED_RESYNC_MIN_GAP)
+            .with_http_ntp_resolution(Duration::from_millis(1)),
         dash_runtime::client::DashBounds::for_profile(broadcast_core::Profile::Headend)
             .with_rotate_after_failures(ROTATE_AFTER_FAILURES)
             .with_max_remembered_done(MAX_REMEMBERED_DONE)

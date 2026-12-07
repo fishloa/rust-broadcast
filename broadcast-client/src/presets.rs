@@ -997,7 +997,7 @@ impl SessionLimits {
 impl SessionTimings {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             request_timeout: profile.select(
                 SESSION_REQUEST_TIMEOUT_EMBEDDED,
@@ -1057,56 +1057,62 @@ impl SessionTimings {
 
     /// Replace [`Self::request_timeout`].
     #[must_use]
-    pub fn with_request_timeout(mut self, request_timeout: Duration) -> Self {
+    pub const fn with_request_timeout(mut self, request_timeout: Duration) -> Self {
         self.request_timeout = request_timeout;
         self
     }
 
     /// Replace [`Self::segment_timeout`].
     #[must_use]
-    pub fn with_segment_timeout(mut self, segment_timeout: Duration) -> Self {
+    pub const fn with_segment_timeout(mut self, segment_timeout: Duration) -> Self {
         self.segment_timeout = segment_timeout;
         self
     }
 
     /// Replace [`Self::segment_inactivity_timeout`].
     #[must_use]
-    pub fn with_segment_inactivity_timeout(mut self, segment_inactivity_timeout: Duration) -> Self {
+    pub const fn with_segment_inactivity_timeout(
+        mut self,
+        segment_inactivity_timeout: Duration,
+    ) -> Self {
         self.segment_inactivity_timeout = segment_inactivity_timeout;
         self
     }
 
     /// Replace [`Self::hls_key_timeout`].
     #[must_use]
-    pub fn with_hls_key_timeout(mut self, hls_key_timeout: Duration) -> Self {
+    pub const fn with_hls_key_timeout(mut self, hls_key_timeout: Duration) -> Self {
         self.hls_key_timeout = hls_key_timeout;
         self
     }
 
     /// Replace [`Self::wake_tick`].
     #[must_use]
-    pub fn with_wake_tick(mut self, wake_tick: Duration) -> Self {
+    pub const fn with_wake_tick(mut self, wake_tick: Duration) -> Self {
         self.wake_tick = wake_tick;
         self
     }
 
     /// Replace [`Self::track_silence_margin`].
     #[must_use]
-    pub fn with_track_silence_margin(mut self, track_silence_margin: Duration) -> Self {
+    pub const fn with_track_silence_margin(mut self, track_silence_margin: Duration) -> Self {
         self.track_silence_margin = track_silence_margin;
         self
     }
 
     /// Replace [`Self::start_pending_track_wait`].
     #[must_use]
-    pub fn with_start_pending_track_wait(mut self, start_pending_track_wait: Duration) -> Self {
+    pub const fn with_start_pending_track_wait(
+        mut self,
+        start_pending_track_wait: Duration,
+    ) -> Self {
         self.start_pending_track_wait = start_pending_track_wait;
         self
     }
 
     /// Replace [`Self::start_pending_track_hard_cap`].
     #[must_use]
-    pub fn with_start_pending_track_hard_cap(
+    pub const fn with_start_pending_track_hard_cap(
         mut self,
         start_pending_track_hard_cap: Duration,
     ) -> Self {
@@ -1116,14 +1122,14 @@ impl SessionTimings {
 
     /// Replace [`Self::tracks_hold`].
     #[must_use]
-    pub fn with_tracks_hold(mut self, tracks_hold: crate::TracksHold) -> Self {
+    pub const fn with_tracks_hold(mut self, tracks_hold: crate::TracksHold) -> Self {
         self.tracks_hold = tracks_hold;
         self
     }
 
     /// Replace [`Self::tracks_hold_settle`].
     #[must_use]
-    pub fn with_tracks_hold_settle(mut self, tracks_hold_settle: Duration) -> Self {
+    pub const fn with_tracks_hold_settle(mut self, tracks_hold_settle: Duration) -> Self {
         self.tracks_hold_settle = tracks_hold_settle;
         self
     }
@@ -1232,7 +1238,7 @@ impl RetryBounds {
 impl TsHttpTimings {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             start_timeout: profile.select(
                 TS_HTTP_START_TIMEOUT_EMBEDDED,
@@ -1282,56 +1288,56 @@ impl TsHttpTimings {
 
     /// Replace [`Self::start_timeout`].
     #[must_use]
-    pub fn with_start_timeout(mut self, start_timeout: Duration) -> Self {
+    pub const fn with_start_timeout(mut self, start_timeout: Duration) -> Self {
         self.start_timeout = start_timeout;
         self
     }
 
     /// Replace [`Self::stall_notice`].
     #[must_use]
-    pub fn with_stall_notice(mut self, stall_notice: Duration) -> Self {
+    pub const fn with_stall_notice(mut self, stall_notice: Duration) -> Self {
         self.stall_notice = stall_notice;
         self
     }
 
     /// Replace [`Self::stall_reconnect`].
     #[must_use]
-    pub fn with_stall_reconnect(mut self, stall_reconnect: Duration) -> Self {
+    pub const fn with_stall_reconnect(mut self, stall_reconnect: Duration) -> Self {
         self.stall_reconnect = stall_reconnect;
         self
     }
 
     /// Replace [`Self::min_reconnect_interval`].
     #[must_use]
-    pub fn with_min_reconnect_interval(mut self, min_reconnect_interval: Duration) -> Self {
+    pub const fn with_min_reconnect_interval(mut self, min_reconnect_interval: Duration) -> Self {
         self.min_reconnect_interval = min_reconnect_interval;
         self
     }
 
     /// Replace [`Self::max_retry_after`].
     #[must_use]
-    pub fn with_max_retry_after(mut self, max_retry_after: Duration) -> Self {
+    pub const fn with_max_retry_after(mut self, max_retry_after: Duration) -> Self {
         self.max_retry_after = max_retry_after;
         self
     }
 
     /// Replace [`Self::stall_notice_repeat`].
     #[must_use]
-    pub fn with_stall_notice_repeat(mut self, stall_notice_repeat: Duration) -> Self {
+    pub const fn with_stall_notice_repeat(mut self, stall_notice_repeat: Duration) -> Self {
         self.stall_notice_repeat = stall_notice_repeat;
         self
     }
 
     /// Replace [`Self::read_ahead_slice`].
     #[must_use]
-    pub fn with_read_ahead_slice(mut self, read_ahead_slice: Duration) -> Self {
+    pub const fn with_read_ahead_slice(mut self, read_ahead_slice: Duration) -> Self {
         self.read_ahead_slice = read_ahead_slice;
         self
     }
 
     /// Replace [`Self::min_span`].
     #[must_use]
-    pub fn with_min_span(mut self, min_span: Duration) -> Self {
+    pub const fn with_min_span(mut self, min_span: Duration) -> Self {
         self.min_span = min_span;
         self
     }
@@ -1511,7 +1517,7 @@ impl UdpReorderLimits {
 
     /// Replace [`Self::reorder_wait`].
     #[must_use]
-    pub const fn with_reorder_wait(mut self, reorder_wait: Duration) -> Self {
+    pub fn with_reorder_wait(mut self, reorder_wait: Duration) -> Self {
         self.reorder_wait = reorder_wait;
         self
     }
@@ -1570,63 +1576,66 @@ impl SrtTimings {
 
     /// Replace [`Self::latency`].
     #[must_use]
-    pub fn with_latency(mut self, latency: Duration) -> Self {
+    pub const fn with_latency(mut self, latency: Duration) -> Self {
         self.latency = latency;
         self
     }
 
     /// Replace [`Self::timeouts`].
     #[must_use]
-    pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
+    pub const fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
         self.timeouts = timeouts;
         self
     }
 
     /// Replace [`Self::cadence`].
     #[must_use]
-    pub fn with_cadence(mut self, cadence: srt_runtime::link::LinkCadence) -> Self {
+    pub const fn with_cadence(mut self, cadence: srt_runtime::link::LinkCadence) -> Self {
         self.cadence = cadence;
         self
     }
 
     /// Replace [`Self::mtu`].
     #[must_use]
-    pub fn with_mtu(mut self, mtu: u32) -> Self {
+    pub const fn with_mtu(mut self, mtu: u32) -> Self {
         self.mtu = mtu;
         self
     }
 
     /// Replace [`Self::max_flow_window_size`].
     #[must_use]
-    pub fn with_max_flow_window_size(mut self, max_flow_window_size: u32) -> Self {
+    pub const fn with_max_flow_window_size(mut self, max_flow_window_size: u32) -> Self {
         self.max_flow_window_size = max_flow_window_size;
         self
     }
 
     /// Replace [`Self::handshake_retransmit_after`].
     #[must_use]
-    pub fn with_handshake_retransmit_after(mut self, handshake_retransmit_after: Duration) -> Self {
+    pub const fn with_handshake_retransmit_after(
+        mut self,
+        handshake_retransmit_after: Duration,
+    ) -> Self {
         self.handshake_retransmit_after = handshake_retransmit_after;
         self
     }
 
     /// Replace [`Self::handshake_max_retries`].
     #[must_use]
-    pub fn with_handshake_max_retries(mut self, handshake_max_retries: u32) -> Self {
+    pub const fn with_handshake_max_retries(mut self, handshake_max_retries: u32) -> Self {
         self.handshake_max_retries = handshake_max_retries;
         self
     }
 
     /// Replace [`Self::arq`].
     #[must_use]
-    pub fn with_arq(mut self, arq: srt_runtime::arq::ArqBounds) -> Self {
+    pub const fn with_arq(mut self, arq: srt_runtime::arq::ArqBounds) -> Self {
         self.arq = arq;
         self
     }
 
     /// Replace [`Self::drift_window`].
     #[must_use]
-    pub fn with_drift_window(mut self, drift_window: NonZeroU32) -> Self {
+    pub const fn with_drift_window(mut self, drift_window: NonZeroU32) -> Self {
         self.drift_window = drift_window;
         self
     }
@@ -1644,7 +1653,7 @@ impl RtmpPlayBounds {
             chunk_size: session.chunk_size,
             window_ack_size: session.window_ack_size,
             play_buffer: session.play_buffer,
-            flv_max_resync_bytes: transmux::FlvDemuxLimits::for_profile(profile).max_resync_bytes,
+            flv: transmux::FlvDemuxLimits::for_profile(profile),
         }
     }
 
@@ -1676,10 +1685,18 @@ impl RtmpPlayBounds {
         self
     }
 
-    /// Replace [`Self::flv_max_resync_bytes`].
+    /// Replace [`Self::flv`].
+    #[must_use]
+    pub const fn with_flv(mut self, flv: transmux::FlvDemuxLimits) -> Self {
+        self.flv = flv;
+        self
+    }
+
+    /// Replace `flv.max_resync_bytes`, the most bytes the FLV demuxer examines
+    /// per feed behind a damaged header.
     #[must_use]
     pub const fn with_flv_max_resync_bytes(mut self, flv_max_resync_bytes: NonZeroUsize) -> Self {
-        self.flv_max_resync_bytes = flv_max_resync_bytes;
+        self.flv.max_resync_bytes = flv_max_resync_bytes;
         self
     }
 }
@@ -1923,21 +1940,20 @@ impl SourceTuning {
                 max_stall_notices_per_poll: bounds.max_stall_notices_per_poll,
             },
             dash: dash_runtime::client::DashConfig::new(
-                dash_runtime::client::config::DashTimings {
-                    utc_timeout: DASH_UTC_TIMEOUT,
-                    utc_wait: DASH_UTC_WAIT,
-                    utc_max_rtt: DASH_UTC_MAX_RTT,
-                    utc_resync: Some(DASH_UTC_RESYNC),
-                    host_clock_uncertainty: DASH_HOST_CLOCK_UNCERTAINTY,
-                    availability_margin: DASH_AVAILABILITY_MARGIN,
-                    early_retry: DASH_EARLY_RETRY,
-                    early_retry_cap: DASH_EARLY_RETRY_CAP,
-                    early_grace: DASH_EARLY_GRACE,
-                    min_mpd_refresh: DASH_MIN_MPD_REFRESH,
-                    missing_tail_max: DASH_MISSING_TAIL_MAX,
-                    forced_resync_min_gap: DASH_FORCED_RESYNC_MIN_GAP,
-                    http_ntp_resolution: DASH_HTTP_NTP_RESOLUTION,
-                },
+                dash_runtime::client::config::DashTimings::for_profile(profile)
+                    .with_utc_timeout(DASH_UTC_TIMEOUT)
+                    .with_utc_wait(DASH_UTC_WAIT)
+                    .with_utc_max_rtt(DASH_UTC_MAX_RTT)
+                    .with_utc_resync(Some(DASH_UTC_RESYNC))
+                    .with_host_clock_uncertainty(DASH_HOST_CLOCK_UNCERTAINTY)
+                    .with_availability_margin(DASH_AVAILABILITY_MARGIN)
+                    .with_early_retry(DASH_EARLY_RETRY)
+                    .with_early_retry_cap(DASH_EARLY_RETRY_CAP)
+                    .with_early_grace(DASH_EARLY_GRACE)
+                    .with_min_mpd_refresh(DASH_MIN_MPD_REFRESH)
+                    .with_missing_tail_max(DASH_MISSING_TAIL_MAX)
+                    .with_forced_resync_min_gap(DASH_FORCED_RESYNC_MIN_GAP)
+                    .with_http_ntp_resolution(DASH_HTTP_NTP_RESOLUTION),
                 dash_runtime::client::config::DashBounds::for_profile(profile)
                     .with_rotate_after_failures(DASH_ROTATE_AFTER_FAILURES)
                     .with_max_remembered_done(profile.select(
@@ -2090,6 +2106,7 @@ impl Config {
     #[must_use]
     pub fn for_profile(profile: Profile, source: crate::SourceKind) -> Self {
         let mut config = Self::new(
+            profile,
             SessionLimits::for_profile(profile),
             SessionTimings::for_profile(profile),
             RetryBounds::for_profile(profile),
@@ -2220,7 +2237,7 @@ mod tests {
         assert_eq!(config.srt.handshake_max_retries, 12);
         assert_eq!(config.srt.drift_window.get(), 1000);
         assert_eq!(config.rtmp_play.play_buffer, Duration::from_secs(3));
-        assert_eq!(config.rtmp_play.flv_max_resync_bytes.get(), 1 << 20);
+        assert_eq!(config.rtmp_play.flv.max_resync_bytes.get(), 1 << 20);
         assert_eq!(config.rtsp_limits.max_message_bytes, 16 << 20);
         assert_eq!(config.playout.live_start_lead, Duration::from_secs(6));
         assert_eq!(config.buffer.event_queue_cap, 16);

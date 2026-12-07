@@ -122,21 +122,20 @@ pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
 /// The DASH engine settings `config` carries.
 pub fn dash_config() -> DashConfig {
     DashConfig::new(
-        dash_runtime::client::config::DashTimings {
-            utc_timeout: Duration::from_secs(2),
-            utc_wait: Duration::from_secs(5),
-            utc_max_rtt: Duration::from_secs(2),
-            utc_resync: Some(Duration::from_secs(600)),
-            host_clock_uncertainty: Duration::from_millis(500),
-            availability_margin: Duration::ZERO,
-            early_retry: Duration::from_millis(250),
-            early_retry_cap: Duration::from_secs(1),
-            early_grace: Duration::from_secs(1),
-            min_mpd_refresh: Duration::from_secs(1),
-            missing_tail_max: Duration::from_millis(50),
-            forced_resync_min_gap: Duration::from_secs(30),
-            http_ntp_resolution: Duration::from_millis(1),
-        },
+        dash_runtime::client::config::DashTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_utc_timeout(Duration::from_secs(2))
+            .with_utc_wait(Duration::from_secs(5))
+            .with_utc_max_rtt(Duration::from_secs(2))
+            .with_utc_resync(Some(Duration::from_secs(600)))
+            .with_host_clock_uncertainty(Duration::from_millis(500))
+            .with_availability_margin(Duration::ZERO)
+            .with_early_retry(Duration::from_millis(250))
+            .with_early_retry_cap(Duration::from_secs(1))
+            .with_early_grace(Duration::from_secs(1))
+            .with_min_mpd_refresh(Duration::from_secs(1))
+            .with_missing_tail_max(Duration::from_millis(50))
+            .with_forced_resync_min_gap(Duration::from_secs(30))
+            .with_http_ntp_resolution(Duration::from_millis(1)),
         dash_runtime::client::config::DashBounds::for_profile(broadcast_core::Profile::Headend)
             .with_rotate_after_failures(2)
             .with_max_remembered_done(4096)
@@ -326,16 +325,15 @@ pub const DEFAULT_MIN_RECONNECT_INTERVAL: Duration = Duration::from_millis(1_000
 
 pub fn ts_http_config() -> TsHttpConfig {
     TsHttpConfig::new(
-        broadcast_client::bounds::TsHttpTimings {
-            start_timeout: DEFAULT_START_TIMEOUT,
-            stall_notice: DEFAULT_STALL_NOTICE,
-            stall_reconnect: DEFAULT_STALL_RECONNECT,
-            min_reconnect_interval: DEFAULT_MIN_RECONNECT_INTERVAL,
-            max_retry_after: DEFAULT_MAX_RETRY_AFTER,
-            stall_notice_repeat: DEFAULT_STALL_NOTICE_REPEAT,
-            read_ahead_slice: DEFAULT_READ_AHEAD_SLICE,
-            min_span: Duration::from_millis(1),
-        },
+        broadcast_client::bounds::TsHttpTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_start_timeout(DEFAULT_START_TIMEOUT)
+            .with_stall_notice(DEFAULT_STALL_NOTICE)
+            .with_stall_reconnect(DEFAULT_STALL_RECONNECT)
+            .with_min_reconnect_interval(DEFAULT_MIN_RECONNECT_INTERVAL)
+            .with_max_retry_after(DEFAULT_MAX_RETRY_AFTER)
+            .with_stall_notice_repeat(DEFAULT_STALL_NOTICE_REPEAT)
+            .with_read_ahead_slice(DEFAULT_READ_AHEAD_SLICE)
+            .with_min_span(Duration::from_millis(1)),
         broadcast_client::bounds::TsHttpBounds::for_profile(broadcast_core::Profile::Headend)
             .with_backoff(BackoffSteps {
                 steps: DEFAULT_BACKOFF_STEPS.to_vec(),
@@ -375,40 +373,46 @@ pub fn udp_config() -> UdpConfig {
 
 pub fn srt_caller_config() -> SrtCallerConfig {
     SrtCallerConfig::new(
-        broadcast_client::bounds::SrtTimings {
-            latency: DEFAULT_LATENCY,
-            timeouts: Timeouts::new(
+        broadcast_client::bounds::SrtTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_latency(DEFAULT_LATENCY)
+            .with_timeouts(Timeouts::new(
                 Duration::from_secs(10),
                 DEFAULT_HANDSHAKE_TIMEOUT,
                 DEFAULT_PEER_IDLE_TIMEOUT,
                 Duration::from_secs(10),
-            ),
-            cadence: DEFAULT_CADENCE,
-            mtu: 1500,
-            max_flow_window_size: 8192,
-            handshake_retransmit_after: Duration::from_micros(83_333),
-            handshake_max_retries: 12,
-            drift_window: core::num::NonZeroU32::new(1000).expect("non-zero"),
-            arq: srt_runtime::arq::ArqBounds::for_profile(broadcast_core::Profile::Headend)
-                .with_receiver(
-                    srt_runtime::arq::ReceiverBounds::for_profile(broadcast_core::Profile::Headend)
+            ))
+            .with_cadence(DEFAULT_CADENCE)
+            .with_mtu(1500)
+            .with_max_flow_window_size(8192)
+            .with_handshake_retransmit_after(Duration::from_micros(83_333))
+            .with_handshake_max_retries(12)
+            .with_drift_window(core::num::NonZeroU32::new(1000).expect("non-zero"))
+            .with_arq(
+                srt_runtime::arq::ArqBounds::for_profile(broadcast_core::Profile::Headend)
+                    .with_receiver(
+                        srt_runtime::arq::ReceiverBounds::for_profile(
+                            broadcast_core::Profile::Headend,
+                        )
                         .with_max_tracked_window(1 << 18)
                         .with_max_pending_skips(1024)
                         .with_max_outstanding_acks(1024),
-                )
-                .with_sender(
-                    srt_runtime::arq::SenderBounds::for_profile(broadcast_core::Profile::Headend)
+                    )
+                    .with_sender(
+                        srt_runtime::arq::SenderBounds::for_profile(
+                            broadcast_core::Profile::Headend,
+                        )
                         .with_max_nak_seqs_per_packet(1 << 16)
                         .with_min_retransmit_interval(Duration::from_millis(20))
                         .with_pacing_burst_packets(16),
-                ),
-        },
+                    ),
+            ),
         broadcast_net::net::UdpOptions::new(),
     )
 }
 
 pub fn config() -> Config {
     Config::new(
+        broadcast_core::Profile::Headend,
         broadcast_client::bounds::SessionLimits::for_profile(broadcast_core::Profile::Headend)
             .with_max_redirects(DEFAULT_MAX_REDIRECTS)
             .with_max_manifest_bytes(DEFAULT_MAX_MANIFEST_BYTES)
@@ -427,21 +431,20 @@ pub fn config() -> Config {
             .with_tracks_hold_max_input_bytes(DEFAULT_TRACKS_HOLD_MAX_INPUT_BYTES)
             .with_tracks_hold_quiet_input_bytes(DEFAULT_TRACKS_HOLD_QUIET_INPUT_BYTES)
             .with_si_gate_capacity(core::num::NonZeroUsize::new(65_536).expect("non-zero")),
-        broadcast_client::bounds::SessionTimings {
-            request_timeout: DEFAULT_REQUEST_TIMEOUT,
-            segment_timeout: DEFAULT_SEGMENT_TIMEOUT,
-            segment_inactivity_timeout: DEFAULT_SEGMENT_INACTIVITY_TIMEOUT,
-            hls_key_timeout: DEFAULT_HLS_KEY_TIMEOUT,
-            wake_tick: DEFAULT_WAKE_TICK,
-            track_silence_margin: DEFAULT_TRACK_SILENCE_MARGIN,
-            start_pending_track_wait: DEFAULT_START_PENDING_TRACK_WAIT,
-            start_pending_track_hard_cap: DEFAULT_START_PENDING_TRACK_HARD_CAP,
-            tracks_hold: broadcast_client::TracksHold::Bounded {
+        broadcast_client::bounds::SessionTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_request_timeout(DEFAULT_REQUEST_TIMEOUT)
+            .with_segment_timeout(DEFAULT_SEGMENT_TIMEOUT)
+            .with_segment_inactivity_timeout(DEFAULT_SEGMENT_INACTIVITY_TIMEOUT)
+            .with_hls_key_timeout(DEFAULT_HLS_KEY_TIMEOUT)
+            .with_wake_tick(DEFAULT_WAKE_TICK)
+            .with_track_silence_margin(DEFAULT_TRACK_SILENCE_MARGIN)
+            .with_start_pending_track_wait(DEFAULT_START_PENDING_TRACK_WAIT)
+            .with_start_pending_track_hard_cap(DEFAULT_START_PENDING_TRACK_HARD_CAP)
+            .with_tracks_hold(broadcast_client::TracksHold::Bounded {
                 max_media: DEFAULT_TRACKS_HOLD_MAX_MEDIA,
                 max_wall: DEFAULT_TRACKS_HOLD_MAX_WALL,
-            },
-            tracks_hold_settle: Duration::from_millis(500),
-        },
+            })
+            .with_tracks_hold_settle(Duration::from_millis(500)),
         broadcast_client::bounds::RetryBounds::for_profile(broadcast_core::Profile::Headend)
             .with_backoff(BackoffSteps {
                 steps: DEFAULT_BACKOFF_STEPS.to_vec(),

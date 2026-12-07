@@ -1213,8 +1213,8 @@ mod server_preset_pins {
         assert_eq!(segmenter.caption_scan_window, Duration::from_secs(10));
         assert_eq!(segmenter.pump_batch_items, nz(512));
         assert_eq!(segmenter.leader_duration_history, 512);
-        assert_eq!(segmenter.ts_max_pcr_fill, Duration::from_secs(10));
-        assert_eq!(segmenter.ts_catch_up_hold, Duration::from_secs(1));
+        assert_eq!(segmenter.ts.max_pcr_fill, Duration::from_secs(10));
+        assert_eq!(segmenter.ts.catch_up_hold, Duration::from_secs(1));
         assert_eq!(segmenter.publish, publish);
         assert_eq!(segmenter.pending, pending);
         assert_eq!(segmenter.trunk, trunk);

@@ -41,19 +41,19 @@ pub const CLOCK_TABLE: &[ClockCrate] = &[
             ),
             (
                 "src/driver.rs",
-                92,
+                124,
                 "Instant::now",
                 "default source of the optional with_clock override; a test injects its own",
             ),
             (
                 "src/linux.rs",
-                608,
+                623,
                 "Instant::now",
                 "blocking device I/O deadline in the Linux adapter; no sans-IO caller is available",
             ),
             (
                 "src/linux.rs",
-                609,
+                624,
                 "Instant::now",
                 "blocking device I/O deadline in the Linux adapter; no sans-IO caller is available",
             ),
@@ -64,13 +64,13 @@ pub const CLOCK_TABLE: &[ClockCrate] = &[
         allow: &[
             (
                 "src/trunk.rs",
-                2810,
+                2811,
                 "Instant::now",
                 "publish_segment is a blocking API by design; the caller has no clock argument",
             ),
             (
                 "src/trunk.rs",
-                2841,
+                2842,
                 "Instant::now",
                 "publish_segment is a blocking API by design; the caller has no clock argument",
             ),

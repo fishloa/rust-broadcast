@@ -131,10 +131,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         2,
         3,
         pending(),
-        TsHlsTimings {
-            max_pcr_fill: std::time::Duration::from_secs(10),
-            catch_up_hold: std::time::Duration::from_secs(1),
-        },
+        TsHlsTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pcr_fill(std::time::Duration::from_secs(10))
+            .with_catch_up_hold(std::time::Duration::from_secs(1)),
     )?;
     ts_hls.feed(
         MuxInput::Sample {

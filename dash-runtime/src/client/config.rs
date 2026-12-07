@@ -342,6 +342,7 @@ const PULL_MAX_INIT_FAILURES_HEADEND: u32 = 16;
 
 /// The spans a [`DashConfig`] runs on, all the caller's: the library supplies none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DashTimings {
     /// See [`DashConfig::utc_timeout`].
     pub utc_timeout: Duration,
@@ -375,7 +376,7 @@ impl DashTimings {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             utc_timeout: profile.select(
                 DASH_TIMINGS_UTC_TIMEOUT_EMBEDDED,
@@ -460,91 +461,91 @@ impl DashTimings {
 
     /// Replace [`Self::utc_timeout`].
     #[must_use]
-    pub fn with_utc_timeout(mut self, utc_timeout: Duration) -> Self {
+    pub const fn with_utc_timeout(mut self, utc_timeout: Duration) -> Self {
         self.utc_timeout = utc_timeout;
         self
     }
 
     /// Replace [`Self::utc_wait`].
     #[must_use]
-    pub fn with_utc_wait(mut self, utc_wait: Duration) -> Self {
+    pub const fn with_utc_wait(mut self, utc_wait: Duration) -> Self {
         self.utc_wait = utc_wait;
         self
     }
 
     /// Replace [`Self::utc_max_rtt`].
     #[must_use]
-    pub fn with_utc_max_rtt(mut self, utc_max_rtt: Duration) -> Self {
+    pub const fn with_utc_max_rtt(mut self, utc_max_rtt: Duration) -> Self {
         self.utc_max_rtt = utc_max_rtt;
         self
     }
 
     /// Replace [`Self::utc_resync`].
     #[must_use]
-    pub fn with_utc_resync(mut self, utc_resync: Option<Duration>) -> Self {
+    pub const fn with_utc_resync(mut self, utc_resync: Option<Duration>) -> Self {
         self.utc_resync = utc_resync;
         self
     }
 
     /// Replace [`Self::host_clock_uncertainty`].
     #[must_use]
-    pub fn with_host_clock_uncertainty(mut self, host_clock_uncertainty: Duration) -> Self {
+    pub const fn with_host_clock_uncertainty(mut self, host_clock_uncertainty: Duration) -> Self {
         self.host_clock_uncertainty = host_clock_uncertainty;
         self
     }
 
     /// Replace [`Self::availability_margin`].
     #[must_use]
-    pub fn with_availability_margin(mut self, availability_margin: Duration) -> Self {
+    pub const fn with_availability_margin(mut self, availability_margin: Duration) -> Self {
         self.availability_margin = availability_margin;
         self
     }
 
     /// Replace [`Self::early_retry`].
     #[must_use]
-    pub fn with_early_retry(mut self, early_retry: Duration) -> Self {
+    pub const fn with_early_retry(mut self, early_retry: Duration) -> Self {
         self.early_retry = early_retry;
         self
     }
 
     /// Replace [`Self::early_retry_cap`].
     #[must_use]
-    pub fn with_early_retry_cap(mut self, early_retry_cap: Duration) -> Self {
+    pub const fn with_early_retry_cap(mut self, early_retry_cap: Duration) -> Self {
         self.early_retry_cap = early_retry_cap;
         self
     }
 
     /// Replace [`Self::early_grace`].
     #[must_use]
-    pub fn with_early_grace(mut self, early_grace: Duration) -> Self {
+    pub const fn with_early_grace(mut self, early_grace: Duration) -> Self {
         self.early_grace = early_grace;
         self
     }
 
     /// Replace [`Self::min_mpd_refresh`].
     #[must_use]
-    pub fn with_min_mpd_refresh(mut self, min_mpd_refresh: Duration) -> Self {
+    pub const fn with_min_mpd_refresh(mut self, min_mpd_refresh: Duration) -> Self {
         self.min_mpd_refresh = min_mpd_refresh;
         self
     }
 
     /// Replace [`Self::missing_tail_max`].
     #[must_use]
-    pub fn with_missing_tail_max(mut self, missing_tail_max: Duration) -> Self {
+    pub const fn with_missing_tail_max(mut self, missing_tail_max: Duration) -> Self {
         self.missing_tail_max = missing_tail_max;
         self
     }
 
     /// Replace [`Self::forced_resync_min_gap`].
     #[must_use]
-    pub fn with_forced_resync_min_gap(mut self, forced_resync_min_gap: Duration) -> Self {
+    pub const fn with_forced_resync_min_gap(mut self, forced_resync_min_gap: Duration) -> Self {
         self.forced_resync_min_gap = forced_resync_min_gap;
         self
     }
 
     /// Replace [`Self::http_ntp_resolution`].
     #[must_use]
-    pub fn with_http_ntp_resolution(mut self, http_ntp_resolution: Duration) -> Self {
+    pub const fn with_http_ntp_resolution(mut self, http_ntp_resolution: Duration) -> Self {
         self.http_ntp_resolution = http_ntp_resolution;
         self
     }

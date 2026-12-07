@@ -175,10 +175,7 @@ fn catch_up_segmenter_holding(
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        transmux::TsHlsTimings {
-            catch_up_hold,
-            ..test_harness::limits::ts_hls_timings()
-        },
+        test_harness::limits::ts_hls_timings().with_catch_up_hold(catch_up_hold),
     )
     .expect("construct");
     (seg, vid, aud)
