@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Technically breaking: `TsDemuxLimits::new`'s eight positional arguments are removed. Build the limits with `TsDemuxLimits::for_profile(profile)` and a `with_*` setter for each field, which every field has; `for_profile` and the setters are now `const fn`. Every workspace caller moves in this release.
+- Technically breaking: the positional constructors `TsDemuxLimits::new`, `PsDemuxLimits::new`, `RtpStreamLimits::new` and `FlvDemuxLimits::new` are removed. Build each with its `for_profile(profile)` and a `with_*` setter for every field; `for_profile` and the setters are now `const fn`. Every workspace caller moves in this release.
 
 ### Fixed
 

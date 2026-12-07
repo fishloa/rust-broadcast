@@ -290,13 +290,13 @@ pub const DEFAULT_TS_DEMUX: TsDemuxLimits =
 /// Default `config`: the values the RTP depacketiser used before they
 /// became the caller's. A session replaces its loss-event cap with
 /// `Config::max_queued_events`, so the cap stated here is not used.
-pub const DEFAULT_RTP: RtpStreamLimits = RtpStreamLimits::new(
-    4 * MIB,
-    256,
-    16,
-    core::num::NonZeroUsize::MAX,
-    core::time::Duration::from_secs(3600),
-);
+pub const DEFAULT_RTP: RtpStreamLimits =
+    RtpStreamLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_au_bytes(4 * MIB)
+        .with_max_reorder_window(256)
+        .with_reorder_depth(16)
+        .with_max_loss_events(core::num::NonZeroUsize::MAX)
+        .with_max_track_wall_skew(core::time::Duration::from_secs(3600));
 
 /// Default `config`.
 pub const DEFAULT_RTP_ALIGN_HELD_SAMPLES: usize = 256;

@@ -187,32 +187,6 @@ pub struct PsDemuxLimits {
     pub scanner: PsLimits,
 }
 
-impl PsDemuxLimits {
-    /// The caller's bounds, one argument per field.
-    #[must_use]
-    pub const fn new(
-        max_probe_bytes: usize,
-        max_held_samples: usize,
-        max_held_bytes: usize,
-        max_total_held_bytes: usize,
-        max_streams: usize,
-        max_unit_bytes: usize,
-        fallback_frame_duration: u32,
-        scanner: PsLimits,
-    ) -> Self {
-        Self {
-            max_probe_bytes,
-            max_held_samples,
-            max_held_bytes,
-            max_total_held_bytes,
-            max_streams,
-            max_unit_bytes,
-            fallback_frame_duration,
-            scanner,
-        }
-    }
-}
-
 /// Codec class recovered from a `stream_id`. Data-carrying dispatch discriminant,
 /// not a spec label enum - hence no `name()`/`Display` (see the
 /// `workspace-guards/tests/guards/label.rs` policy).
@@ -2708,18 +2682,17 @@ mod private1_tests {
 /// The bounds the in-crate tests run with: the values the `transmux` CLI uses.
 #[cfg(test)]
 fn test_limits() -> PsDemuxLimits {
-    PsDemuxLimits::new(
-        1 << 20,
-        4096,
-        256 << 20,
-        512 << 20,
-        256,
-        64 << 20,
-        3600,
-        PsLimits {
+    PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_probe_bytes(1 << 20)
+        .with_max_held_samples(4096)
+        .with_max_held_bytes(256 << 20)
+        .with_max_total_held_bytes(512 << 20)
+        .with_max_streams(256)
+        .with_max_unit_bytes(64 << 20)
+        .with_fallback_frame_duration(3600)
+        .with_scanner(PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        },
-    )
+        })
 }
 
 #[cfg(test)]
@@ -2730,18 +2703,17 @@ mod unit_limit_tests {
     /// it is dropped and reported, not fatal.
     #[test]
     fn an_h264_unit_past_the_caller_bound_is_dropped_and_reported() {
-        let limits = PsDemuxLimits::new(
-            1 << 20,
-            4096,
-            256 << 20,
-            512 << 20,
-            256,
-            64,
-            3600,
-            PsLimits {
+        let limits = PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_probe_bytes(1 << 20)
+            .with_max_held_samples(4096)
+            .with_max_held_bytes(256 << 20)
+            .with_max_total_held_bytes(512 << 20)
+            .with_max_streams(256)
+            .with_max_unit_bytes(64)
+            .with_fallback_frame_duration(3600)
+            .with_scanner(PsLimits {
                 max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-            },
-        );
+            });
         let mut stream = Stream::new(
             Codec::Video,
             Body::H264(H264State::new(limits.max_unit_bytes)),
@@ -2807,7 +2779,7 @@ impl PsDemuxLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_probe_bytes: profile.select(
                 PS_DEMUX_MAX_PROBE_BYTES_EMBEDDED,
@@ -2842,56 +2814,56 @@ impl PsDemuxLimits {
 
     /// Replace [`Self::max_probe_bytes`].
     #[must_use]
-    pub fn with_max_probe_bytes(mut self, max_probe_bytes: usize) -> Self {
+    pub const fn with_max_probe_bytes(mut self, max_probe_bytes: usize) -> Self {
         self.max_probe_bytes = max_probe_bytes;
         self
     }
 
     /// Replace [`Self::max_held_samples`].
     #[must_use]
-    pub fn with_max_held_samples(mut self, max_held_samples: usize) -> Self {
+    pub const fn with_max_held_samples(mut self, max_held_samples: usize) -> Self {
         self.max_held_samples = max_held_samples;
         self
     }
 
     /// Replace [`Self::max_held_bytes`].
     #[must_use]
-    pub fn with_max_held_bytes(mut self, max_held_bytes: usize) -> Self {
+    pub const fn with_max_held_bytes(mut self, max_held_bytes: usize) -> Self {
         self.max_held_bytes = max_held_bytes;
         self
     }
 
     /// Replace [`Self::max_total_held_bytes`].
     #[must_use]
-    pub fn with_max_total_held_bytes(mut self, max_total_held_bytes: usize) -> Self {
+    pub const fn with_max_total_held_bytes(mut self, max_total_held_bytes: usize) -> Self {
         self.max_total_held_bytes = max_total_held_bytes;
         self
     }
 
     /// Replace [`Self::max_streams`].
     #[must_use]
-    pub fn with_max_streams(mut self, max_streams: usize) -> Self {
+    pub const fn with_max_streams(mut self, max_streams: usize) -> Self {
         self.max_streams = max_streams;
         self
     }
 
     /// Replace [`Self::max_unit_bytes`].
     #[must_use]
-    pub fn with_max_unit_bytes(mut self, max_unit_bytes: usize) -> Self {
+    pub const fn with_max_unit_bytes(mut self, max_unit_bytes: usize) -> Self {
         self.max_unit_bytes = max_unit_bytes;
         self
     }
 
     /// Replace [`Self::fallback_frame_duration`].
     #[must_use]
-    pub fn with_fallback_frame_duration(mut self, fallback_frame_duration: u32) -> Self {
+    pub const fn with_fallback_frame_duration(mut self, fallback_frame_duration: u32) -> Self {
         self.fallback_frame_duration = fallback_frame_duration;
         self
     }
 
     /// Replace [`Self::scanner`].
     #[must_use]
-    pub fn with_scanner(mut self, scanner: PsLimits) -> Self {
+    pub const fn with_scanner(mut self, scanner: PsLimits) -> Self {
         self.scanner = scanner;
         self
     }

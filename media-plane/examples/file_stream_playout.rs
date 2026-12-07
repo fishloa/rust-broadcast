@@ -84,25 +84,23 @@ fn limits() -> FileStreamLimits {
             .with_max_es_pids(2048)
             .with_max_pes_total_bytes(64 * MIB)
             .with_damaged_units(transmux::UnitLossPolicy::Drop),
-        ps: transmux::PsDemuxLimits::new(
-            MIB,
-            4096,
-            256 * MIB,
-            512 << 20,
-            256,
-            64 * MIB,
-            PS_FALLBACK_TICKS,
-            mpeg_ps::PsLimits {
+        ps: transmux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_probe_bytes(MIB)
+            .with_max_held_samples(4096)
+            .with_max_held_bytes(256 * MIB)
+            .with_max_total_held_bytes(512 << 20)
+            .with_max_streams(256)
+            .with_max_unit_bytes(64 * MIB)
+            .with_fallback_frame_duration(PS_FALLBACK_TICKS)
+            .with_scanner(mpeg_ps::PsLimits {
                 max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-            },
-        ),
-        flv: transmux::FlvDemuxLimits::new(
-            rtmp_runtime::amf0::Amf0Limits {
+            }),
+        flv: transmux::FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_amf0(rtmp_runtime::amf0::Amf0Limits {
                 max_depth: MAX_AMF_DEPTH,
                 max_values: MAX_AMF_VALUES,
-            },
-            NonZeroUsize::new(MAX_RESYNC_BYTES).expect("non-zero bound"),
-        ),
+            })
+            .with_max_resync_bytes(NonZeroUsize::new(MAX_RESYNC_BYTES).expect("non-zero bound")),
     }
 }
 

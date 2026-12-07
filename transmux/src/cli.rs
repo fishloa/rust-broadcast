@@ -3771,13 +3771,12 @@ mod headend_preset_pins {
         );
         assert_eq!(
             flv_limits(),
-            crate::FlvDemuxLimits::new(
-                rtmp_runtime::amf0::Amf0Limits {
+            crate::FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_amf0(rtmp_runtime::amf0::Amf0Limits {
                     max_depth: 32,
                     max_values: 4096,
-                },
-                nz(MIB),
-            )
+                })
+                .with_max_resync_bytes(nz(MIB))
         );
         assert_eq!(
             ts_demux_limits(),
@@ -3795,18 +3794,17 @@ mod headend_preset_pins {
         );
         assert_eq!(
             ps_demux_limits(),
-            PsDemuxLimits::new(
-                MIB,
-                4096,
-                256 * MIB,
-                512 * MIB,
-                256,
-                64 * MIB,
-                3600,
-                mpeg_ps::PsLimits {
+            PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_probe_bytes(MIB)
+                .with_max_held_samples(4096)
+                .with_max_held_bytes(256 * MIB)
+                .with_max_total_held_bytes(512 * MIB)
+                .with_max_streams(256)
+                .with_max_unit_bytes(64 * MIB)
+                .with_fallback_frame_duration(3600)
+                .with_scanner(mpeg_ps::PsLimits {
                     max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-                },
-            )
+                })
         );
     }
 }

@@ -205,13 +205,12 @@ const NTP_FRACTION_SCALE: f64 = 4_294_967_296.0;
 /// before they became the caller's.
 #[cfg(test)]
 pub(crate) fn test_rtp_limits() -> RtpStreamLimits {
-    RtpStreamLimits::new(
-        4 << 20,
-        256,
-        16,
-        NonZeroUsize::MAX,
-        core::time::Duration::from_secs(3600),
-    )
+    RtpStreamLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_au_bytes(4 << 20)
+        .with_max_reorder_window(256)
+        .with_reorder_depth(16)
+        .with_max_loss_events(NonZeroUsize::MAX)
+        .with_max_track_wall_skew(core::time::Duration::from_secs(3600))
 }
 
 /// The caller's memory bounds for [`RtpStreamDepacketiser`]. RTP is
@@ -246,26 +245,6 @@ pub struct RtpStreamLimits {
     /// clock; [`RtpStreamDepacketiser::try_sync_start_decode_times`] then
     /// refuses to align them with [`WallSkewExceeded`].
     pub max_track_wall_skew: core::time::Duration,
-}
-
-impl RtpStreamLimits {
-    /// The caller's bounds, one argument per field.
-    #[must_use]
-    pub const fn new(
-        max_au_bytes: usize,
-        max_reorder_window: usize,
-        reorder_depth: usize,
-        max_loss_events: NonZeroUsize,
-        max_track_wall_skew: core::time::Duration,
-    ) -> Self {
-        Self {
-            max_au_bytes,
-            max_reorder_window,
-            reorder_depth,
-            max_loss_events,
-            max_track_wall_skew,
-        }
-    }
 }
 
 /// Second octet of the fixed RTP header (RFC 3550 §5.1): its high bit is the
@@ -408,7 +387,7 @@ impl RtpStreamTrack {
     /// see [`RtpStreamLimits::reorder_depth`] and the module docs' "Loss and reorder
     /// detection" section. `0` disables reordering entirely (any
     /// out-of-order arrival is immediately treated as a gap).
-    pub fn with_reorder_depth(mut self, reorder_depth: usize) -> Self {
+    pub const fn with_reorder_depth(mut self, reorder_depth: usize) -> Self {
         self.reorder_depth = Some(reorder_depth);
         self
     }
@@ -2398,13 +2377,12 @@ mod tests {
                 dummy_avc(),
                 timescale(90_000),
             )],
-            RtpStreamLimits::new(
-                16 << 10,
-                256,
-                0,
-                NonZeroUsize::MAX,
-                core::time::Duration::from_secs(3600),
-            ),
+            RtpStreamLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_au_bytes(16 << 10)
+                .with_max_reorder_window(256)
+                .with_reorder_depth(0)
+                .with_max_loss_events(NonZeroUsize::MAX)
+                .with_max_track_wall_skew(core::time::Duration::from_secs(3600)),
         );
         let tripped = (0..9u16).position(|i| {
             d.push(
@@ -2628,7 +2606,7 @@ impl RtpStreamLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_au_bytes: RTP_STREAM_MAX_AU_BYTES,
             max_reorder_window: profile.select(
@@ -2655,35 +2633,38 @@ impl RtpStreamLimits {
 
     /// Replace [`Self::max_au_bytes`].
     #[must_use]
-    pub fn with_max_au_bytes(mut self, max_au_bytes: usize) -> Self {
+    pub const fn with_max_au_bytes(mut self, max_au_bytes: usize) -> Self {
         self.max_au_bytes = max_au_bytes;
         self
     }
 
     /// Replace [`Self::max_reorder_window`].
     #[must_use]
-    pub fn with_max_reorder_window(mut self, max_reorder_window: usize) -> Self {
+    pub const fn with_max_reorder_window(mut self, max_reorder_window: usize) -> Self {
         self.max_reorder_window = max_reorder_window;
         self
     }
 
     /// Replace [`Self::reorder_depth`].
     #[must_use]
-    pub fn with_reorder_depth(mut self, reorder_depth: usize) -> Self {
+    pub const fn with_reorder_depth(mut self, reorder_depth: usize) -> Self {
         self.reorder_depth = reorder_depth;
         self
     }
 
     /// Replace [`Self::max_loss_events`].
     #[must_use]
-    pub fn with_max_loss_events(mut self, max_loss_events: core::num::NonZeroUsize) -> Self {
+    pub const fn with_max_loss_events(mut self, max_loss_events: core::num::NonZeroUsize) -> Self {
         self.max_loss_events = max_loss_events;
         self
     }
 
     /// Replace [`Self::max_track_wall_skew`].
     #[must_use]
-    pub fn with_max_track_wall_skew(mut self, max_track_wall_skew: core::time::Duration) -> Self {
+    pub const fn with_max_track_wall_skew(
+        mut self,
+        max_track_wall_skew: core::time::Duration,
+    ) -> Self {
         self.max_track_wall_skew = max_track_wall_skew;
         self
     }

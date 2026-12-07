@@ -121,8 +121,8 @@ let dash = DashPackager::new(Duration::from_secs(2));       // MPD@minBufferTime
 Also required now: `PendingLimits { max_samples, max_bytes }` as the last
 argument of every segmenter constructor, `MatroskaDemuxConfig::new(max_held_bytes)`,
 `StreamingPsDemux::new(PsDemuxLimits)` (whose `new` takes
-`fallback_frame_duration`), `RtpStreamLimits::new` (with `max_track_wall_skew`
-and `max_loss_events`), and a capacity for `SegmentSummaryLog`.
+`fallback_frame_duration`), `RtpStreamLimits::for_profile(..)` with `.with_max_track_wall_skew(..)`
+and `.with_max_loss_events(..)`, and a capacity for `SegmentSummaryLog`.
 
 `rtmp-runtime`: `ChunkAssembler::new(ChunkLimits)`, and
 `RtmpServerConfig::new(ServerLimits, chunk_size, window_ack_size, peer_bandwidth)`
@@ -193,7 +193,9 @@ max_codec_private_data_hex_len })`. XML readers take the caller's `XmlLimits`
 (a literal); `parse_with_limits`, `parse_str_with_limits` and `default_limits`
 are deleted in `broadcast-smooth`, `dvb-mabr` and `ttml-subtitle`.
 
-`StreamingFlvDemux::new(FlvDemuxLimits::new(amf0, max_resync_bytes))` and
+`StreamingFlvDemux::new(FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_amf0(amf0)
+    .with_max_resync_bytes(max_resync_bytes))` and
 `RtmpMuxStage::new(ChunkLimits)` carry their limits the same way;
 `StreamingFlvDemux::with_max_resync_bytes(Option<..>)` is deleted, and
 `FileStreamLimits::flv` and `RtmpPlayBounds::flv_max_resync_bytes` carry the
@@ -225,8 +227,7 @@ client.on_mpd(bytes, now)?; client.set_wall_clock(unix, now);
 ```
 
 Where a number of microseconds or milliseconds was passed as a bare integer,
-the field or argument is a `Duration`: `RtpStreamLimits::new(.., max_track_wall_skew:
-Duration)`, `TimelineJump` thresholds, `DashTimings::http_ntp_resolution`.
+the field or argument is a `Duration`: `RtpStreamLimits::for_profile(..).with_max_track_wall_skew(Duration)`, `TimelineJump` thresholds, `DashTimings::http_ntp_resolution`.
 `timed_metadata::MediaTime` and `MediaDuration` keep their tick count private:
 `MediaTime::from_90khz_ticks(ticks)` and `.ticks_90khz()` replace the tuple
 constructor and `.0`. `buffering-runtime`'s `US_PER_S` is removed; use
@@ -548,7 +549,15 @@ caller holds whole (a `SimpleBlock` or `Block`). The `Segment`, `Cluster` and
 a file with a known-size `Segment` over the cap now reads instead of yielding
 nothing. Callers need change nothing; a cap sized for the largest Block you
 accept is now enough.
-`transmux`: `PsDemuxLimits::new(max_probe_bytes, max_held_samples, max_held_bytes, max_total_held_bytes, max_streams, max_unit_bytes, fallback_frame_duration, scanner)` gains the two aggregate bounds; pass the sum you can afford across all streams and the number of distinct streams you will track.
+`transmux`: `PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_probe_bytes(max_probe_bytes)
+    .with_max_held_samples(max_held_samples)
+    .with_max_held_bytes(max_held_bytes)
+    .with_max_total_held_bytes(max_total_held_bytes)
+    .with_max_streams(max_streams)
+    .with_max_unit_bytes(max_unit_bytes)
+    .with_fallback_frame_duration(fallback_frame_duration)
+    .with_scanner(scanner)` gains the two aggregate bounds; pass the sum you can afford across all streams and the number of distinct streams you will track.
 
 ## 13. Review R8 network-runtime follow-ups (#4707)
 `broadcast-auth`: the `Credentials` variant is the caller's choice of scheme

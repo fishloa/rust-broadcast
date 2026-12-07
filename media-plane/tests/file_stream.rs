@@ -49,18 +49,17 @@ fn limits() -> FileStreamLimits {
             .with_max_es_pids(2048)
             .with_max_pes_total_bytes(64 << 20)
             .with_damaged_units(transmux::UnitLossPolicy::Drop),
-        ps: transmux::ps_demux::PsDemuxLimits::new(
-            MIB,
-            4096,
-            256 * MIB,
-            512 << 20,
-            256,
-            64 * MIB,
-            3600,
-            mpeg_ps::PsLimits {
+        ps: transmux::ps_demux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_probe_bytes(MIB)
+            .with_max_held_samples(4096)
+            .with_max_held_bytes(256 * MIB)
+            .with_max_total_held_bytes(512 << 20)
+            .with_max_streams(256)
+            .with_max_unit_bytes(64 * MIB)
+            .with_fallback_frame_duration(3600)
+            .with_scanner(mpeg_ps::PsLimits {
                 max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-            },
-        ),
+            }),
         flv: test_harness::flv_demux_limits(),
     }
 }

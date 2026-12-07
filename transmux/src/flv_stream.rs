@@ -371,17 +371,6 @@ pub struct FlvDemuxLimits {
     pub max_resync_bytes: NonZeroUsize,
 }
 
-impl FlvDemuxLimits {
-    /// The caller's bounds, one argument per field.
-    #[must_use]
-    pub const fn new(amf0: Amf0Limits, max_resync_bytes: NonZeroUsize) -> Self {
-        Self {
-            amf0,
-            max_resync_bytes,
-        }
-    }
-}
-
 impl StreamingFlvDemux {
     /// Create a new streaming demuxer with empty state, under the caller's
     /// [`FlvDemuxLimits`].
@@ -1375,7 +1364,9 @@ mod tests {
         max_values: 4096,
     };
     const TEST_FLV_LIMITS: FlvDemuxLimits =
-        FlvDemuxLimits::new(TEST_AMF0_LIMITS, NonZeroUsize::MAX);
+        FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_amf0(TEST_AMF0_LIMITS)
+            .with_max_resync_bytes(NonZeroUsize::MAX);
     use alloc::vec;
     use broadcast_core::Serialize;
     use bytes::Bytes;
@@ -1943,10 +1934,11 @@ mod tests {
         write_tag(&mut out, tag_type::SCRIPT, 0, &[0, 0, 0, 0]);
         write_tag(&mut out, tag_type::SCRIPT, 0, &[0, 0, 0, 0]);
 
-        let mut demux = StreamingFlvDemux::new(FlvDemuxLimits::new(
-            TEST_AMF0_LIMITS,
-            NonZeroUsize::new(window).expect("a non-zero window"),
-        ));
+        let mut demux = StreamingFlvDemux::new(
+            FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_amf0(TEST_AMF0_LIMITS)
+                .with_max_resync_bytes(NonZeroUsize::new(window).expect("a non-zero window")),
+        );
         let events = feed_and_drain(&mut demux, &out[..window]).expect("a damaged header");
         assert!(
             events.iter().any(|ev| matches!(ev, DemuxEvent::Damage(_))),
@@ -2640,7 +2632,7 @@ impl FlvDemuxLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             amf0: profile.select(
                 FLV_DEMUX_AMF0_EMBEDDED,
@@ -2659,14 +2651,17 @@ impl FlvDemuxLimits {
 
     /// Replace [`Self::amf0`].
     #[must_use]
-    pub fn with_amf0(mut self, amf0: Amf0Limits) -> Self {
+    pub const fn with_amf0(mut self, amf0: Amf0Limits) -> Self {
         self.amf0 = amf0;
         self
     }
 
     /// Replace [`Self::max_resync_bytes`].
     #[must_use]
-    pub fn with_max_resync_bytes(mut self, max_resync_bytes: core::num::NonZeroUsize) -> Self {
+    pub const fn with_max_resync_bytes(
+        mut self,
+        max_resync_bytes: core::num::NonZeroUsize,
+    ) -> Self {
         self.max_resync_bytes = max_resync_bytes;
         self
     }

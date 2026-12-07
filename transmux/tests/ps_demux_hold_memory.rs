@@ -32,18 +32,17 @@ const UNIT: usize = 1 << 20;
 const FALLBACK_FRAME_DURATION: u32 = 3600;
 
 fn limits() -> PsDemuxLimits {
-    PsDemuxLimits::new(
-        PROBE,
-        HELD_SAMPLES,
-        HELD_BYTES,
-        512 << 20,
-        256,
-        UNIT,
-        FALLBACK_FRAME_DURATION,
-        PsLimits {
+    PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_probe_bytes(PROBE)
+        .with_max_held_samples(HELD_SAMPLES)
+        .with_max_held_bytes(HELD_BYTES)
+        .with_max_total_held_bytes(512 << 20)
+        .with_max_streams(256)
+        .with_max_unit_bytes(UNIT)
+        .with_fallback_frame_duration(FALLBACK_FRAME_DURATION)
+        .with_scanner(PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        },
-    )
+        })
 }
 
 /// A pack header, verbatim from a real ffmpeg Program Stream.
@@ -267,18 +266,17 @@ fn an_ac3_substream_without_a_syncframe_is_dropped_at_the_probe_bound() {
 fn junk_before_the_first_h264_start_code_is_held_once() {
     const JUNK: usize = 6 << 20;
     const WIDE_UNIT: usize = 8 << 20;
-    let wide = PsDemuxLimits::new(
-        PROBE,
-        HELD_SAMPLES,
-        HELD_BYTES,
-        512 << 20,
-        256,
-        WIDE_UNIT,
-        FALLBACK_FRAME_DURATION,
-        PsLimits {
+    let wide = PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_probe_bytes(PROBE)
+        .with_max_held_samples(HELD_SAMPLES)
+        .with_max_held_bytes(HELD_BYTES)
+        .with_max_total_held_bytes(512 << 20)
+        .with_max_streams(256)
+        .with_max_unit_bytes(WIDE_UNIT)
+        .with_fallback_frame_duration(FALLBACK_FRAME_DURATION)
+        .with_scanner(PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        },
-    );
+        });
     let mut fed = 0usize;
     let mut pts = 0u64;
     let (_, peak) = run_with(wide, || {
@@ -306,18 +304,17 @@ fn many_streams_are_bounded_together_by_the_aggregate_hold() {
     while payload.len() + unit.len() <= PES_PAYLOAD {
         payload.extend_from_slice(&unit);
     }
-    let bounded = PsDemuxLimits::new(
-        PROBE,
-        HELD_SAMPLES,
-        HELD_BYTES,
-        TOTAL,
-        256,
-        UNIT,
-        FALLBACK_FRAME_DURATION,
-        PsLimits {
+    let bounded = PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_probe_bytes(PROBE)
+        .with_max_held_samples(HELD_SAMPLES)
+        .with_max_held_bytes(HELD_BYTES)
+        .with_max_total_held_bytes(TOTAL)
+        .with_max_streams(256)
+        .with_max_unit_bytes(UNIT)
+        .with_fallback_frame_duration(FALLBACK_FRAME_DURATION)
+        .with_scanner(PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        },
-    );
+        });
     let mut fed = 0usize;
     let mut pts = 0u64;
     let (seen, peak) = run_with(bounded, || {
@@ -343,18 +340,17 @@ fn many_streams_are_bounded_together_by_the_aggregate_hold() {
 /// More distinct streams than the caller allows share one skipped stream.
 #[test]
 fn streams_past_the_stream_limit_are_dropped_and_reported() {
-    let limited = PsDemuxLimits::new(
-        PROBE,
-        HELD_SAMPLES,
-        HELD_BYTES,
-        512 << 20,
-        2,
-        UNIT,
-        FALLBACK_FRAME_DURATION,
-        PsLimits {
+    let limited = PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_probe_bytes(PROBE)
+        .with_max_held_samples(HELD_SAMPLES)
+        .with_max_held_bytes(HELD_BYTES)
+        .with_max_total_held_bytes(512 << 20)
+        .with_max_streams(2)
+        .with_max_unit_bytes(UNIT)
+        .with_fallback_frame_duration(FALLBACK_FRAME_DURATION)
+        .with_scanner(PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        },
-    );
+        });
     let mut id = 0xE0u8;
     let (seen, _) = run_with(limited, || {
         (id < 0xE8).then(|| {

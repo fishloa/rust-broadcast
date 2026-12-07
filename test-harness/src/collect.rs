@@ -508,13 +508,12 @@ fn media_from_stage(
 /// depacketiser used before they became the caller's.
 #[must_use]
 pub const fn rtp_limits() -> transmux::RtpStreamLimits {
-    transmux::RtpStreamLimits::new(
-        4 << 20,
-        256,
-        16,
-        core::num::NonZeroUsize::MAX,
-        core::time::Duration::from_secs(3600),
-    )
+    transmux::RtpStreamLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_au_bytes(4 << 20)
+        .with_max_reorder_window(256)
+        .with_reorder_depth(16)
+        .with_max_loss_events(core::num::NonZeroUsize::MAX)
+        .with_max_track_wall_skew(core::time::Duration::from_secs(3600))
 }
 
 /// The RTP aligner's hold bound the test suites run with: the 256 samples it
@@ -543,18 +542,17 @@ pub const fn ts_limits() -> transmux::TsDemuxLimits {
 /// largest access unit, the conformant PES maximum).
 #[must_use]
 pub const fn ps_limits() -> transmux::PsDemuxLimits {
-    transmux::PsDemuxLimits::new(
-        1 << 20,
-        4096,
-        256 << 20,
-        512 << 20,
-        256,
-        64 << 20,
-        3600,
-        mpeg_ps::PsLimits {
+    transmux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_probe_bytes(1 << 20)
+        .with_max_held_samples(4096)
+        .with_max_held_bytes(256 << 20)
+        .with_max_total_held_bytes(512 << 20)
+        .with_max_streams(256)
+        .with_max_unit_bytes(64 << 20)
+        .with_fallback_frame_duration(3600)
+        .with_scanner(mpeg_ps::PsLimits {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        },
-    )
+        })
 }
 
 /// Drive [`StreamingPsDemux`](transmux::StreamingPsDemux) over a whole
@@ -1700,7 +1698,9 @@ pub const fn amf0_limits() -> rtmp_runtime::amf0::Amf0Limits {
 
 /// Test-size FLV demux bounds.
 pub const fn flv_demux_limits() -> transmux::FlvDemuxLimits {
-    transmux::FlvDemuxLimits::new(amf0_limits(), FLV_MAX_RESYNC_BYTES)
+    transmux::FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_amf0(amf0_limits())
+        .with_max_resync_bytes(FLV_MAX_RESYNC_BYTES)
 }
 
 /// Test-size RTMP chunk-stream bounds.

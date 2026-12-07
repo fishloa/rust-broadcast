@@ -600,18 +600,17 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
             .with_max_es_pids(FILE_TS_ES_PIDS_MAX)
             .with_max_pes_total_bytes(FILE_TS_PES_TOTAL_BYTES)
             .with_damaged_units(transmux::UnitLossPolicy::Drop),
-        ps: transmux::ps_demux::PsDemuxLimits::new(
-            FILE_PS_PROBE_BYTES,
-            FILE_PS_HELD_SAMPLES,
-            FILE_PS_HELD_BYTES,
-            FILE_PS_TOTAL_HELD_BYTES,
-            FILE_PS_MAX_STREAMS,
-            FILE_PS_MAX_ACCESS_UNIT_BYTES,
-            FILE_PS_FALLBACK_FRAME_DURATION,
-            mpeg_ps::PsLimits {
+        ps: transmux::ps_demux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_probe_bytes(FILE_PS_PROBE_BYTES)
+            .with_max_held_samples(FILE_PS_HELD_SAMPLES)
+            .with_max_held_bytes(FILE_PS_HELD_BYTES)
+            .with_max_total_held_bytes(FILE_PS_TOTAL_HELD_BYTES)
+            .with_max_streams(FILE_PS_MAX_STREAMS)
+            .with_max_unit_bytes(FILE_PS_MAX_ACCESS_UNIT_BYTES)
+            .with_fallback_frame_duration(FILE_PS_FALLBACK_FRAME_DURATION)
+            .with_scanner(mpeg_ps::PsLimits {
                 max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-            },
-        ),
+            }),
     }
 }
 
