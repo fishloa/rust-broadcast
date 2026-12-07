@@ -21,11 +21,10 @@ use mpeg_ts::resync::{LOCK_CONFIRMATIONS, PacketStride, ResyncConfig, Unlocked};
 const READ_CHUNK_LEN: NonZeroUsize = NonZeroUsize::MIN.saturating_add((1 << 20) - 1);
 const MAX_SERVICES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1023);
 const MAX_PARTIAL_TABLES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(255);
-const RESYNC: ResyncConfig = ResyncConfig::new(
-    NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1),
-    &PacketStride::ALL,
-    Unlocked::KeepWindow,
-);
+const RESYNC: ResyncConfig = ResyncConfig::standard()
+    .with_confirmations(NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1))
+    .with_strides(&PacketStride::ALL)
+    .with_unlocked(Unlocked::KeepWindow);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = test_fixtures::path("ts/sdt-nit-two-ts-shared-service-id.ts");

@@ -13,11 +13,10 @@ use mpeg_ts::resync::{
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
 
 fn cfg() -> ResyncConfig {
-    ResyncConfig::new(
-        core::num::NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1),
-        &PacketStride::ALL,
-        Unlocked::KeepWindow,
-    )
+    ResyncConfig::standard()
+        .with_confirmations(core::num::NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1))
+        .with_strides(&PacketStride::ALL)
+        .with_unlocked(Unlocked::KeepWindow)
 }
 
 fn assert_loss(loss: &ResyncLoss, offset: u64, dropped_bytes: u64, packet_index: u64, tail: bool) {

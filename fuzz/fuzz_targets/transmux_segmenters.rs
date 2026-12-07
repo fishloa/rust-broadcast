@@ -25,10 +25,10 @@ const FAMILY_SHIFT: u8 = 5;
 const TARGETS_MS: [u64; 4] = [500, 1_000, 2_000, 6_000];
 const CHUNK_SAMPLES: [usize; 3] = [1, 2, 5];
 const TS_WINDOW: usize = 3;
-const TS_HLS_TIMINGS: transmux::TsHlsTimings = transmux::TsHlsTimings {
-    max_pcr_fill: Duration::from_secs(10),
-    catch_up_hold: Duration::from_secs(1),
-};
+const TS_HLS_TIMINGS: transmux::TsHlsTimings =
+    transmux::TsHlsTimings::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pcr_fill(Duration::from_secs(10))
+        .with_catch_up_hold(Duration::from_secs(1));
 
 #[derive(Clone, Copy, PartialEq)]
 enum Family {
@@ -201,9 +201,10 @@ fn drive<S>(
                         track_spans(script, &ids, &model_dts, &opens_timeline)
                     };
                     let stated = stating(script, anchor, &spans);
-                    let (ticks, scale) = stated.map_or((0, script.specs[anchor].timescale.get()), |t| {
-                        (spans[t], script.specs[t].timescale.get())
-                    });
+                    let (ticks, scale) = stated
+                        .map_or((0, script.specs[anchor].timescale.get()), |t| {
+                            (spans[t], script.specs[t].timescale.get())
+                        });
                     let stated_scale = if family == Family::Smooth {
                         segment.summary.timescale
                     } else {
@@ -215,7 +216,8 @@ fn drive<S>(
                         let mut last = model_dts.clone();
                         ids.iter().all(|id| {
                             let sent = &script.sent[id];
-                            let ok = sent.dts >= 0 && last[sent.track].is_none_or(|p| sent.dts >= p);
+                            let ok =
+                                sent.dts >= 0 && last[sent.track].is_none_or(|p| sent.dts >= p);
                             last[sent.track] = Some(sent.dts);
                             ok
                         })
@@ -342,7 +344,10 @@ fn ts_roundtrip(bytes: &[u8], script: &Script) {
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
     let mut read = || {
         while let Some(event) = demux.poll_event() {
-            let DemuxEvent::Sample { track_id, sample, .. } = event else {
+            let DemuxEvent::Sample {
+                track_id, sample, ..
+            } = event
+            else {
                 continue;
             };
             let track = script
@@ -355,7 +360,10 @@ fn ts_roundtrip(bytes: &[u8], script: &Script) {
                 continue;
             }
             let id = u32::from_be_bytes(prefix[..ID_LEN].try_into().expect("id"));
-            assert!(script.sent.contains_key(&id), "an unknown sample in TS: {id}");
+            assert!(
+                script.sent.contains_key(&id),
+                "an unknown sample in TS: {id}"
+            );
             assert!(seen.insert(id), "sample {id} emitted twice through TS");
             assert!(
                 last_per_track[track].is_none_or(|last| last < id),
@@ -399,9 +407,8 @@ fn smooth_spans(
                             u64::from(sent.duration.unwrap_or(0))
                         }
                         None => sent.duration.map(u64::from).unwrap_or_else(|| {
-                            previous[track].map_or(0, |last| {
-                                sent.dts.saturating_sub(last).max(0) as u64
-                            })
+                            previous[track]
+                                .map_or(0, |last| sent.dts.saturating_sub(last).max(0) as u64)
                         }),
                     }
                 })

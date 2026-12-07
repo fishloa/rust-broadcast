@@ -11,7 +11,7 @@
 //! use mpeg_ts::reader::PacketReader;
 //! use mpeg_ts::resync::{PacketStride, ResyncConfig, Unlocked};
 //!
-//! let mut packets = PacketReader::new(File::open("capture.ts")?, NonZeroUsize::new(1 << 20).unwrap(), ResyncConfig::new(NonZeroUsize::new(5).unwrap(), &PacketStride::ALL, Unlocked::KeepWindow));
+//! let mut packets = PacketReader::new(File::open("capture.ts")?, NonZeroUsize::new(1 << 20).unwrap(), ResyncConfig::standard().with_confirmations(NonZeroUsize::new(5).unwrap()).with_strides(&PacketStride::ALL).with_unlocked(Unlocked::KeepWindow));
 //! while let Some(packet) = packets.next() {
 //!     let packet = packet?;
 //!     // one aligned 188-byte TS packet
@@ -114,11 +114,12 @@ mod tests {
     const CHUNK: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4095);
 
     fn resync_config() -> ResyncConfig {
-        ResyncConfig::new(
-            NonZeroUsize::MIN.saturating_add(crate::resync::LOCK_CONFIRMATIONS - 1),
-            &crate::resync::PacketStride::ALL,
-            crate::resync::Unlocked::KeepWindow,
-        )
+        ResyncConfig::standard()
+            .with_confirmations(
+                NonZeroUsize::MIN.saturating_add(crate::resync::LOCK_CONFIRMATIONS - 1),
+            )
+            .with_strides(&crate::resync::PacketStride::ALL)
+            .with_unlocked(crate::resync::Unlocked::KeepWindow)
     }
 
     /// A source that hands out its bytes `step` at a time, so a packet

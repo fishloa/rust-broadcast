@@ -145,7 +145,8 @@ impl SubtitleState {
             return;
         }
         self.pids.push(pid);
-        self.assemblers.insert(pid, PesAssembler::new(PES_UNIT_BYTES));
+        self.assemblers
+            .insert(pid, PesAssembler::new(PES_UNIT_BYTES));
     }
 
     /// Feed one TS packet's payload. A no-op for any PID that wasn't
@@ -181,7 +182,9 @@ impl SubtitleState {
         };
         // The same PID commonly multiplexes padding_stream PES too — only
         // private_stream_1 carrying data_identifier 0x20 is DVB subtitle.
-        if pkt.stream_id != StreamId::PRIVATE_STREAM_1 || pkt.payload.first() != Some(&DATA_IDENTIFIER) {
+        if pkt.stream_id != StreamId::PRIVATE_STREAM_1
+            || pkt.payload.first() != Some(&DATA_IDENTIFIER)
+        {
             return;
         }
         let field = match PesDataField::parse(pkt.payload) {

@@ -81,16 +81,18 @@ fn mutate(seed: &[u8], script: &[u8]) -> Vec<u8> {
 }
 
 fn drive_ts(bytes: &[u8]) {
-    let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-        .with_max_pes_unit_bytes(core::num::NonZeroUsize::new(1 << 20).unwrap())
-        .with_max_probe_backlog_bytes(256 << 10)
-        .with_max_probe_backlog_total_bytes(1 << 20)
-        .with_max_unattributed_bytes(256 << 10)
-        .with_max_degraded_events(1 << 20)
-        .with_max_programs(512)
-        .with_max_es_pids(2048)
-        .with_max_pes_total_bytes(64 << 20)
-        .with_damaged_units(transmux::UnitLossPolicy::Drop));
+    let mut demux = transmux::StreamingTsDemux::new(
+        transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pes_unit_bytes(core::num::NonZeroUsize::new(1 << 20).unwrap())
+            .with_max_probe_backlog_bytes(256 << 10)
+            .with_max_probe_backlog_total_bytes(1 << 20)
+            .with_max_unattributed_bytes(256 << 10)
+            .with_max_degraded_events(1 << 20)
+            .with_max_programs(512)
+            .with_max_es_pids(2048)
+            .with_max_pes_total_bytes(64 << 20)
+            .with_damaged_units(transmux::UnitLossPolicy::Drop),
+    );
     let _ = demux.feed(bytes);
     while demux.poll_event().is_some() {}
     let _ = demux.finish();
@@ -100,17 +102,20 @@ fn drive_ts(bytes: &[u8]) {
 fn drive_ps(bytes: &[u8]) {
     use broadcast_core::stage::Instant;
     use broadcast_core::stage::Stage;
-    let mut demux = transmux::StreamingPsDemux::new(transmux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-        .with_max_probe_bytes(64 << 10)
-        .with_max_held_samples(256)
-        .with_max_held_bytes(16 << 20)
-        .with_max_total_held_bytes(512 << 20)
-        .with_max_streams(256)
-        .with_max_unit_bytes(1 << 20)
-        .with_fallback_frame_duration(3600)
-        .with_scanner(mpeg_ps::PsLimits {
-            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        }));
+    let mut demux = transmux::StreamingPsDemux::new(
+        transmux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_probe_bytes(64 << 10)
+            .with_max_held_samples(256)
+            .with_max_held_bytes(16 << 20)
+            .with_max_total_held_bytes(512 << 20)
+            .with_max_streams(256)
+            .with_max_unit_bytes(1 << 20)
+            .with_fallback_frame_duration(3600)
+            .with_scanner(
+                mpeg_ps::PsLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+            ),
+    );
     for piece in bytes.chunks(4096) {
         let _ = demux.feed(piece, Instant::ZERO);
     }

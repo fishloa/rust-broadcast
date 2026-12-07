@@ -247,14 +247,15 @@ impl WatchLimits {
 
 /// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
 /// (the values `TsResync` always used).
-const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
-    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
-        Some(n) => n,
-        None => core::num::NonZeroUsize::MIN,
-    },
-    &mpeg_ts::resync::PacketStride::ALL,
-    mpeg_ts::resync::Unlocked::KeepWindow,
-);
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
+    .with_confirmations(
+        match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+            Some(n) => n,
+            None => core::num::NonZeroUsize::MIN,
+        },
+    )
+    .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+    .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
 
 /// Half of the 33-bit PTS/DTS range: the threshold distinguishing a genuine
 /// backward jump from a legal wrap (ISO/IEC 13818-1 §2.4.3.7). The modulus

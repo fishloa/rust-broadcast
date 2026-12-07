@@ -24,11 +24,10 @@ const CAROUSEL_PID: Pid = Pid::from_const(0x00AB);
 const DSMCC_CONTROL: u8 = 0x3B;
 const DSMCC_DATA: u8 = 0x3C;
 const READ_CHUNK_LEN: NonZeroUsize = NonZeroUsize::MIN.saturating_add((1 << 20) - 1);
-const RESYNC: ResyncConfig = ResyncConfig::new(
-    NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1),
-    &PacketStride::ALL,
-    Unlocked::KeepWindow,
-);
+const RESYNC: ResyncConfig = ResyncConfig::standard()
+    .with_confirmations(NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1))
+    .with_strides(&PacketStride::ALL)
+    .with_unlocked(Unlocked::KeepWindow);
 const LIMITS: ReassemblerLimits = ReassemblerLimits::for_profile(broadcast_core::Profile::Headend)
     .with_max_module_size(16 << 20)
     .with_max_total_bytes(64 << 20)

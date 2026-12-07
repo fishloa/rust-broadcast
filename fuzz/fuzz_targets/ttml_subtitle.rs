@@ -2,13 +2,13 @@
 
 use libfuzzer_sys::fuzz_target;
 
-const XML_LIMITS: broadcast_common::xml_chars::XmlLimits = broadcast_common::xml_chars::XmlLimits {
-    max_bytes: 64 << 20,
-    max_depth: 128,
-    max_elements: 2_000_000,
-    max_attribute_bytes: 64 * 1024,
-    max_attributes: 256,
-};
+const XML_LIMITS: broadcast_common::xml_chars::XmlLimits =
+    broadcast_common::xml_chars::XmlLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(64 << 20)
+        .with_max_depth(128)
+        .with_max_elements(2_000_000)
+        .with_max_attribute_bytes(64 * 1024)
+        .with_max_attributes(256);
 
 fuzz_target!(|data: &[u8]| {
     // Cap input to 256 KiB to prevent OOM from deeply nested XML

@@ -44,7 +44,10 @@ fuzz_target!(|data: &[u8]| {
             Err(mpeg_pes::Error::FieldOverflow(overflow)) => {
                 assert!(!stream_id.is_video(), "a video packet always writes");
                 assert_eq!(overflow.field, "PES_packet_length");
-                assert!(overflow.value > overflow.max, "refused only when it cannot fit");
+                assert!(
+                    overflow.value > overflow.max,
+                    "refused only when it cannot fit"
+                );
                 continue;
             }
             Err(other) => panic!("a built packet writes: {other}"),

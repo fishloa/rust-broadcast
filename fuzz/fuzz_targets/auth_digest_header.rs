@@ -17,10 +17,9 @@ fuzz_target!(|data: &[u8]| {
         "admin",
         "pw",
         "r",
-        DigestLimits {
-            nonce_lifetime: Duration::from_secs(3600),
-            nc_capacity: 65_536,
-        },
+        DigestLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_nonce_lifetime(Duration::from_secs(3600))
+            .with_nc_capacity(65_536),
         jiff::Timestamp::now,
     ) else {
         return;

@@ -25,11 +25,10 @@ const READ_CHUNK_LEN: NonZeroUsize = NonZeroUsize::MIN.saturating_add((1 << 20) 
 const MAX_SERVICES: usize = 256;
 const MAX_EVENTS_PER_SERVICE: usize = 1024;
 const MAX_PARTIAL_TABLES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(255);
-const RESYNC: ResyncConfig = ResyncConfig::new(
-    NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1),
-    &PacketStride::ALL,
-    Unlocked::KeepWindow,
-);
+const RESYNC: ResyncConfig = ResyncConfig::standard()
+    .with_confirmations(NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1))
+    .with_strides(&PacketStride::ALL)
+    .with_unlocked(Unlocked::KeepWindow);
 
 fn describe(event: Option<&EpgEvent>) -> String {
     let Some(event) = event else {

@@ -6,13 +6,12 @@ use libfuzzer_sys::fuzz_target;
 
 const TCID: u8 = 1;
 const MAX_SESSIONS: usize = 32;
-const BOUNDS: TransportBounds = TransportBounds {
-    poll_interval: core::time::Duration::from_millis(100),
-    reply_timeout: core::time::Duration::from_secs(1),
-    max_setup_attempts: 5,
-    max_reassembly_len: 2 * 1024 * 1024,
-    max_outbound_queue: 64,
-};
+const BOUNDS: TransportBounds = TransportBounds::en50221_host()
+    .with_poll_interval(core::time::Duration::from_millis(100))
+    .with_reply_timeout(core::time::Duration::from_secs(1))
+    .with_max_setup_attempts(5)
+    .with_max_reassembly_len(2 * 1024 * 1024)
+    .with_max_outbound_queue(64);
 
 fuzz_target!(|data: &[u8]| {
     let Some((&mode, frame)) = data.split_first() else {

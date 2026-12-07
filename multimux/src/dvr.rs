@@ -111,14 +111,15 @@ const PROGRAMME_GATE_CAPACITY: NonZeroUsize = match NonZeroUsize::new(65_536) {
 
 /// How the programme-tracking feed locks onto a raw TS stream: five sync
 /// bytes at a 188-, 192- or 204-byte stride.
-const PROGRAMME_RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
-    match NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
-        Some(n) => n,
-        None => NonZeroUsize::MIN,
-    },
-    &mpeg_ts::resync::PacketStride::ALL,
-    mpeg_ts::resync::Unlocked::KeepWindow,
-);
+const PROGRAMME_RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
+    .with_confirmations(
+        match NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+            Some(n) => n,
+            None => NonZeroUsize::MIN,
+        },
+    )
+    .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+    .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
 
 /// The archive name of a route, or of one of its programs (see
 /// [the module docs](self#on-disk-layout)): `dvr_runtime::layout`'s

@@ -1,7 +1,7 @@
 #![no_main]
 
-use broadcast_matroska::reader::{Mode, Reader, Source, Step};
 use broadcast_matroska::Limits;
+use broadcast_matroska::reader::{Mode, Reader, Source, Step};
 use libfuzzer_sys::fuzz_target;
 
 fn limits() -> Limits {

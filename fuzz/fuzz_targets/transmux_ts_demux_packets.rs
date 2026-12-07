@@ -71,7 +71,7 @@ fuzz_target!(|data: &[u8]| {
             .with_max_es_pids(2048)
             .with_max_pes_total_bytes(64 << 20)
             .with_damaged_units(transmux::UnitLossPolicy::Drop)
-        .with_damaged_units(policy),
+            .with_damaged_units(policy),
     );
     let mut packet = [0xFFu8; TS_PACKET_SIZE];
     for chunk in data.chunks(TS_PACKET_SIZE - 1) {

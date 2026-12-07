@@ -94,10 +94,11 @@ fuzz_target!(|data: &[u8]| {
     let Ok(planned) = plan_representation(
         &mpd,
         RepRef::at(0, 0, 0),
-        &PlanOptions::new(dash_runtime::limits::AddressBounds {
-            max_timeline_segments: 1_000_000,
-            max_base_candidates: 64,
-        }),
+        &PlanOptions::new(
+            dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
+                .with_max_timeline_segments(1_000_000)
+                .with_max_base_candidates(64),
+        ),
     ) else {
         return;
     };

@@ -29,11 +29,10 @@ fuzz_target!(|data: &[u8]| {
             itunsmpb.original_samples(),
         );
     }
-    let limits = isobmff::gpmf::GpmfLimits {
-        max_depth: 8,
-        max_entries: 1 << 12,
-        max_values: 1 << 16,
-    };
+    let limits = isobmff::gpmf::GpmfLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(8)
+        .with_max_entries(1 << 12)
+        .with_max_values(1 << 16);
     let (gpmf, _damage) = isobmff::gpmf::Gpmf::parse_report(data, &limits);
     assert_eq!(
         gpmf.try_to_bytes().expect("gpmf serialises"),

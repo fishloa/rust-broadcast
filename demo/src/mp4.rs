@@ -18,14 +18,14 @@
 //! phone or a `faststart` remux produces. The demo is handed the whole file
 //! in browser memory, so it drives the seekable stage over that image.
 
+use broadcast_bitstream::AudioSpecificConfig;
+use broadcast_bitstream::codec_config_ext::{HevcRecordCodecInfo, VvcRecordCodecInfo};
+use broadcast_bitstream::rfc6381::rfc6381_avc1;
 use broadcast_core::Parse;
 use serde::Serialize;
-use broadcast_bitstream::codec_config_ext::{HevcRecordCodecInfo, VvcRecordCodecInfo};
+use transmux::DemuxEvent;
 use transmux::ir::{AbandonReason, CodecConfig, SkippedTrack, TrackSpec};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
-use broadcast_bitstream::rfc6381::rfc6381_avc1;
-use broadcast_bitstream::AudioSpecificConfig;
-use transmux::DemuxEvent;
 
 /// One track's codec identity + coarse throughput stats.
 #[derive(Serialize)]
@@ -312,25 +312,25 @@ const MIB: u64 = 1 << 20;
 /// The hostile-input caps the demo reads MP4 and HEIF under. The library
 /// supplies none; these are the values it used to default to, and a field
 /// that was unlimited stays unlimited.
-const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
-    max_depth: 16,
-    max_moov_bytes: 256 * MIB,
-    max_samples_per_track: 50_000_000,
-    max_sample_bytes: 64 << 20,
-    max_fragment_bytes: 64 * MIB,
-    max_metadata_item_bytes: 16 * MIB,
-    max_items: u32::MAX,
-    max_properties: u32::MAX,
-    max_references: u32::MAX,
-    max_fragment_samples: u64::MAX,
-    max_item_ranges: u64::MAX,
-    max_zero_width_trun_samples: 1 << 20,
-    max_remembered_indexes: 16,
-    max_carried_box_bytes: 0,
-    max_resync_scan_bytes: u64::MAX,
-    max_mdat_ranges_per_fragment: 1 << 16,
-    max_top_level_boxes: 1 << 20,
-};
+const ISOBMFF_LIMITS: isobmff::Limits =
+    isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(16)
+        .with_max_moov_bytes(256 * MIB)
+        .with_max_samples_per_track(50_000_000)
+        .with_max_sample_bytes(64 << 20)
+        .with_max_fragment_bytes(64 * MIB)
+        .with_max_metadata_item_bytes(16 * MIB)
+        .with_max_items(u32::MAX)
+        .with_max_properties(u32::MAX)
+        .with_max_references(u32::MAX)
+        .with_max_fragment_samples(u64::MAX)
+        .with_max_item_ranges(u64::MAX)
+        .with_max_zero_width_trun_samples(1 << 20)
+        .with_max_remembered_indexes(16)
+        .with_max_carried_box_bytes(0)
+        .with_max_resync_scan_bytes(u64::MAX)
+        .with_max_mdat_ranges_per_fragment(1 << 16)
+        .with_max_top_level_boxes(1 << 20);
 
 /// Demux an in-memory MP4 image through the streaming stage, building the
 /// report from `DemuxEvent`s as they arrive (per-track counters, no collected
@@ -399,7 +399,10 @@ fn demux_mp4(bytes: &[u8]) -> Result<Mp4Report, transmux::Error> {
     })
 }
 
-fn skipped_from_reason(reason: AbandonReason, track_id: Option<broadcast_core::ids::TrackId>) -> SkippedTrack {
+fn skipped_from_reason(
+    reason: AbandonReason,
+    track_id: Option<broadcast_core::ids::TrackId>,
+) -> SkippedTrack {
     let (fourcc, text) = match reason {
         AbandonReason::UnsupportedSampleEntry { fourcc, detail } => {
             let fourcc = String::from_utf8_lossy(&fourcc).into_owned();

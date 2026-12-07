@@ -283,11 +283,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     config.original_network_id = cli.original_network_id;
     let mut remux = Remux::new(config)?;
 
-    let resync = ResyncConfig::new(
-        positive(LOCK_CONFIRMATIONS, "lock confirmations")?,
-        &PacketStride::ALL,
-        Unlocked::KeepWindow,
-    );
+    let resync = ResyncConfig::standard()
+        .with_confirmations(positive(LOCK_CONFIRMATIONS, "lock confirmations")?)
+        .with_strides(&PacketStride::ALL)
+        .with_unlocked(Unlocked::KeepWindow);
     let chunk = positive(READ_CHUNK_BYTES, "read chunk")?;
     let mut sources: BTreeMap<InputId, Source> = BTreeMap::new();
     for file in &cli.inputs {

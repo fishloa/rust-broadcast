@@ -32,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
             .with_max_es_pids(2048)
             .with_max_pes_total_bytes(64 << 20)
             .with_damaged_units(transmux::UnitLossPolicy::Drop)
-        .with_damaged_units(policy),
+            .with_damaged_units(policy),
     );
     // A sample whose timing cannot be represented is a typed error, never a
     // panic: a fuzz round only has to survive it.

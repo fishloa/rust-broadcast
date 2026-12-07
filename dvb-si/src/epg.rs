@@ -1242,11 +1242,13 @@ mod tests {
 
     #[cfg(feature = "ts")]
     fn test_resync() -> mpeg_ts::resync::ResyncConfig {
-        mpeg_ts::resync::ResyncConfig::new(
-            core::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
-            &mpeg_ts::resync::PacketStride::ALL,
-            mpeg_ts::resync::Unlocked::KeepWindow,
-        )
+        mpeg_ts::resync::ResyncConfig::standard()
+            .with_confirmations(
+                core::num::NonZeroUsize::MIN
+                    .saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
+            )
+            .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+            .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow)
     }
 
     use super::*;

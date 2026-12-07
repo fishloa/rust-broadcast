@@ -50,14 +50,15 @@ use wasm_bindgen::prelude::*;
 
 /// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
 /// (the values `TsResync` always used).
-const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
-    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
-        Some(n) => n,
-        None => core::num::NonZeroUsize::MIN,
-    },
-    &mpeg_ts::resync::PacketStride::ALL,
-mpeg_ts::resync::Unlocked::KeepWindow,
-);
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
+    .with_confirmations(
+        match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+            Some(n) => n,
+            None => core::num::NonZeroUsize::MIN,
+        },
+    )
+    .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+    .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
 
 /// Distinct section-gate keys and wire-keyed conformance entries this demo
 /// keeps: its own bound for an analyser that runs in a browser tab.
@@ -532,7 +533,10 @@ fn service_type_label(service_type: ServiceType) -> String {
 /// Never panics on malformed input: bad packets, bad sections, bad PES and
 /// bad SCTE-35 sections are all counted and skipped, not raised.
 fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(SI_KEY_CAPACITY));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(SI_KEY_CAPACITY),
+    );
     let mut conformance = ConformanceMonitor::new(SI_KEY_CAPACITY);
 
     let mut tables: Vec<TableEntry> = Vec::new();
@@ -544,7 +548,10 @@ fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
 
     let mut pcr_samples: Vec<PcrSample> = Vec::new();
     let mut pcr_bitrate = PcrBitrateEstimator::new();
-    let mut service_list = ServiceList::new(ServiceListLimits { max_services: MAX_SERVICES });
+    let mut service_list = ServiceList::new(
+        ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(MAX_SERVICES),
+    );
     let mut pts_samples: Vec<TimestampSample> = Vec::new();
     let mut scte35_events: Vec<Scte35Entry> = Vec::new();
 

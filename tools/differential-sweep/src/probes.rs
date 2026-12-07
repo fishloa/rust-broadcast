@@ -414,16 +414,17 @@ use dvb_si::tables::AnyTableSection;
 /// backlog per PID, no total, 4 MiB for PIDs no PMT has claimed (the values
 /// the baseline's demuxer used).
 #[cfg(feature = "head")]
-const TS_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-    .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
-    .with_max_probe_backlog_bytes(4 << 20)
-    .with_max_probe_backlog_total_bytes(usize::MAX)
-    .with_max_unattributed_bytes(4 << 20)
-    .with_max_degraded_events(1 << 20)
-    .with_max_programs(512)
-    .with_max_es_pids(2048)
-    .with_max_pes_total_bytes(64 << 20)
-    .with_damaged_units(transmux::UnitLossPolicy::Drop);
+const TS_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
+        .with_max_probe_backlog_bytes(4 << 20)
+        .with_max_probe_backlog_total_bytes(usize::MAX)
+        .with_max_unattributed_bytes(4 << 20)
+        .with_max_degraded_events(1 << 20)
+        .with_max_programs(512)
+        .with_max_es_pids(2048)
+        .with_max_pes_total_bytes(64 << 20)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop);
 
 #[cfg(feature = "head")]
 fn new_ts_demux() -> transmux::StreamingTsDemux {
@@ -436,15 +437,17 @@ fn new_ts_demux() -> transmux::StreamingTsDemux {
 
 #[cfg(feature = "head")]
 fn new_ts_session() -> media_plane::ts_session::TsIngestSession {
-    media_plane::ts_session::TsIngestSession::new(media_plane::ts_session::TsSessionLimits {
-        demux: TS_LIMITS,
-        held: media_plane::ts_session::HeldLimits {
-            samples: std::num::NonZeroUsize::new(65_536).expect("non-zero"),
-            bytes: 64 << 20,
-        },
-        silent_pid_settle: std::time::Duration::from_secs(1),
-        read_bytes: std::num::NonZeroUsize::new(65_536).expect("non-zero"),
-    })
+    media_plane::ts_session::TsIngestSession::new(
+        media_plane::ts_session::TsSessionLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_demux(TS_LIMITS)
+            .with_held(
+                media_plane::ts_session::HeldLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_samples(std::num::NonZeroUsize::new(65_536).expect("non-zero"))
+                    .with_bytes(64 << 20),
+            )
+            .with_silent_pid_settle(std::time::Duration::from_secs(1))
+            .with_read_bytes(std::num::NonZeroUsize::new(65_536).expect("non-zero")),
+    )
 }
 #[cfg(feature = "baseline")]
 fn new_ts_session() -> media_plane::ts_session::TsIngestSession {
@@ -609,7 +612,10 @@ pub fn dvb_si_sections(fx: &Fixture, _: &Cfg) -> Option<Value> {
     // Pass 1: PIDs that carry sections outside the well-known SI set.
     let mut extra: BTreeSet<u16> = BTreeSet::new();
     {
-        let mut d = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let mut d = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        );
         for pkt in &packets {
             for ev in d.feed(pkt) {
                 if let Ok(AnyTableSection::PmtSection(pmt)) = ev.table_section() {
@@ -624,7 +630,9 @@ pub fn dvb_si_sections(fx: &Fixture, _: &Cfg) -> Option<Value> {
     }
     let mut out = Map::new();
     for (label, repeats) in [("gated", false), ("all", true)] {
-        let mut b = SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_emit_repeats(repeats);
+        let mut b = SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX)
+            .with_emit_repeats(repeats);
         for pid in &extra {
             b = b.with_pid(mpeg_ts::pid::Pid::from_wire_masked(*pid));
         }
@@ -864,11 +872,15 @@ pub fn mpeg_ts(fx: &Fixture, _: &Cfg) -> Option<Value> {
     let flat: Vec<u8> = packets.iter().flat_map(|p| p.iter().copied()).collect();
     let mut resync_counts = Vec::new();
     for chunk in [flat.len().max(1), 7, 1000] {
-        let mut r = mpeg_ts::resync::TsResync::new(mpeg_ts::resync::ResyncConfig::new(
-            core::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
-            &mpeg_ts::resync::PacketStride::ALL,
-            mpeg_ts::resync::Unlocked::KeepWindow,
-        ));
+        let mut r = mpeg_ts::resync::TsResync::new(
+            mpeg_ts::resync::ResyncConfig::standard()
+                .with_confirmations(
+                    core::num::NonZeroUsize::MIN
+                        .saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
+                )
+                .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+                .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow),
+        );
         let mut n = 0usize;
         for c in flat.chunks(chunk) {
             n += r.feed(c).len();
@@ -908,7 +920,10 @@ pub fn scte35(fx: &Fixture, _: &Cfg) -> Option<Value> {
         let packets = ts_packets(&fx.data)?;
         let mut pids: BTreeSet<u16> = BTreeSet::new();
         {
-            let mut d = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+            let mut d = SiDemux::new(
+                SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+                    .with_gate_capacity(core::num::NonZeroUsize::MAX),
+            );
             for pkt in &packets {
                 for ev in d.feed(pkt) {
                     if let Ok(AnyTableSection::PmtSection(pmt)) = ev.table_section() {
@@ -924,7 +939,9 @@ pub fn scte35(fx: &Fixture, _: &Cfg) -> Option<Value> {
         if pids.is_empty() {
             return None;
         }
-        let mut b = SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_emit_repeats(true);
+        let mut b = SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX)
+            .with_emit_repeats(true);
         for p in &pids {
             b = b.with_pid(mpeg_ts::pid::Pid::try_new(*p).expect("pid fits the 13-bit field"));
         }
@@ -1056,9 +1073,10 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
         #[cfg(feature = "baseline")]
         let fps = FpsCadenceCheck;
         #[cfg(feature = "head")]
-        let scte35 = Scte35Check::new(scte35_splice::TrackerLimits {
-            max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
-        });
+        let scte35 = Scte35Check::new(
+            scte35_splice::TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_open_events(core::num::NonZeroUsize::new(1024).expect("non-zero")),
+        );
         #[cfg(feature = "baseline")]
         let scte35 = Scte35Check;
         let diags: [&dyn Diagnostic; 10] = [
@@ -1139,28 +1157,26 @@ fn parse_mpd(bytes: &[u8]) -> Result<broadcast_dash::Mpd, impl std::fmt::Debug> 
 
 #[cfg(feature = "head")]
 fn hls_limits() -> broadcast_hls::limits::Limits {
-    broadcast_hls::limits::Limits {
-        max_playlist_bytes: 4 << 20,
-        max_segments: 1_000_000,
-        max_segment_bytes: 64 << 20,
-    }
+    broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_playlist_bytes(4 << 20)
+        .with_max_segments(1_000_000)
+        .with_max_segment_bytes(64 << 20)
 }
 
 #[cfg(feature = "head")]
 fn mpd_limits() -> broadcast_dash::limits::Limits {
-    broadcast_dash::limits::Limits {
-        max_bytes: 4 << 20,
-        max_depth: 32,
-        max_elements: 100_000,
-        max_attribute_bytes: 8 * 1024,
-        max_attributes: 256,
-        max_periods: 1_000,
-        max_adaptation_sets: 1_000,
-        max_representations: 1_000,
-        max_timeline_entries: 100_000,
-        max_base_urls: 64,
-        max_segment_urls: 100_000,
-    }
+    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(4 << 20)
+        .with_max_depth(32)
+        .with_max_elements(100_000)
+        .with_max_attribute_bytes(8 * 1024)
+        .with_max_attributes(256)
+        .with_max_periods(1_000)
+        .with_max_adaptation_sets(1_000)
+        .with_max_representations(1_000)
+        .with_max_timeline_entries(100_000)
+        .with_max_base_urls(64)
+        .with_max_segment_urls(100_000)
 }
 
 pub fn hls(fx: &Fixture, _: &Cfg) -> Option<Value> {
@@ -1365,25 +1381,25 @@ const MIB: u64 = 1 << 20;
 /// The hostile-input caps the sweep reads MP4 and HEIF under. The library
 /// supplies none; these are the values it used to default to, and a field
 /// that was unlimited stays unlimited.
-const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
-    max_depth: 16,
-    max_moov_bytes: 256 * MIB,
-    max_samples_per_track: 50_000_000,
-    max_sample_bytes: 64 << 20,
-    max_fragment_bytes: 64 * MIB,
-    max_metadata_item_bytes: 16 * MIB,
-    max_items: u32::MAX,
-    max_properties: u32::MAX,
-    max_references: u32::MAX,
-    max_fragment_samples: u64::MAX,
-    max_item_ranges: u64::MAX,
-    max_zero_width_trun_samples: 1 << 20,
-    max_remembered_indexes: 16,
-    max_carried_box_bytes: 0,
-    max_resync_scan_bytes: u64::MAX,
-    max_mdat_ranges_per_fragment: 1 << 16,
-    max_top_level_boxes: 1 << 20,
-};
+const ISOBMFF_LIMITS: isobmff::Limits =
+    isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(16)
+        .with_max_moov_bytes(256 * MIB)
+        .with_max_samples_per_track(50_000_000)
+        .with_max_sample_bytes(64 << 20)
+        .with_max_fragment_bytes(64 * MIB)
+        .with_max_metadata_item_bytes(16 * MIB)
+        .with_max_items(u32::MAX)
+        .with_max_properties(u32::MAX)
+        .with_max_references(u32::MAX)
+        .with_max_fragment_samples(u64::MAX)
+        .with_max_item_ranges(u64::MAX)
+        .with_max_zero_width_trun_samples(1 << 20)
+        .with_max_remembered_indexes(16)
+        .with_max_carried_box_bytes(0)
+        .with_max_resync_scan_bytes(u64::MAX)
+        .with_max_mdat_ranges_per_fragment(1 << 16)
+        .with_max_top_level_boxes(1 << 20);
 
 const SWEEP_FINDING_CAP: usize = 100_000;
 
