@@ -27,16 +27,17 @@ fn make_origin() -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
     );
     let writer = trunk.segment_writer().expect("writer");
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(16),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500)),
     )
     .expect("origin");
@@ -150,16 +151,19 @@ fn no_can_skip_until_means_no_skip() {
             .with_part_capacity(nz(64)),
     );
     let writer = trunk.segment_writer().expect("writer");
-    let origin = HlsOrigin::new(HlsOriginConfig::new(
-        Arc::clone(&trunk),
-        core::time::Duration::from_secs(4),
-        nz(8),
-        7,
-        16,
-        test_harness::isobmff_limits(),
-        8,
-        300_000,
-    ))
+    let origin = HlsOrigin::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
+            Arc::clone(&trunk),
+            core::time::Duration::from_secs(4),
+            nz(8),
+            7,
+            test_harness::isobmff_limits(),
+        )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000),
+    )
     .expect("origin");
     origin.set_init(vec![0xAAu8; 8]);
     for s in 1..=8 {

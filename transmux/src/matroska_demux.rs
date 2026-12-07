@@ -282,33 +282,6 @@ impl MatroskaDemuxConfig {
         self
     }
 
-    /// A configuration under the caller's hostile-input `limits` (the library
-    /// holds no default for any of them) and `max_held_bytes`: the most bytes
-    /// of Blocks the tracks may hold while an earlier-declared track has not
-    /// been announced (announcements follow declaration order). Past it the
-    /// silent tracks are announced from their declared config, or dropped
-    /// and reported when their config needs a frame they have not sent, and
-    /// the held Blocks flow.
-    ///
-    /// `max_unspaced_hold_bytes` is the most bytes of Blocks all announced
-    /// tracks together may hold while their spacing is still unknown (the
-    /// first positive gap between Blocks, RFC 9559 §11, has not arrived and
-    /// the track declares no `DefaultDuration`); past it those tracks flow
-    /// with a zero nominal duration.
-    #[must_use]
-    pub(crate) fn new(
-        limits: Limits,
-        max_held_bytes: usize,
-        max_unspaced_hold_bytes: usize,
-    ) -> Self {
-        Self {
-            limits,
-            total_len: None,
-            max_held_bytes,
-            max_unspaced_hold_bytes,
-        }
-    }
-
     /// The caller's bound on Blocks held while a track's spacing is unknown.
     #[must_use]
     pub fn max_unspaced_hold_bytes(&self) -> usize {
@@ -1949,7 +1922,10 @@ mod tests {
     }
 
     fn test_config() -> MatroskaDemuxConfig {
-        MatroskaDemuxConfig::new(super::test_limits(), 64 << 20, 64 << 20)
+        MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_limits(super::test_limits())
+            .with_max_held_bytes(64 << 20)
+            .with_max_unspaced_hold_bytes(64 << 20)
     }
 
     /// Drive the stage over a whole in-memory file and fold its events.

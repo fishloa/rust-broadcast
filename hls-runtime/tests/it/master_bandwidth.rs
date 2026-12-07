@@ -26,32 +26,36 @@ fn trunk_with(segment_cap: usize, part_cap: usize) -> (Arc<Trunk>, SegmentWriter
 
 fn origin_declared(trunk: &Arc<Trunk>, declared: u64) -> HlsOrigin {
     HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(trunk),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(declared),
     )
     .expect("origin builds")
 }
 
 fn origin_undeclared(trunk: &Arc<Trunk>) -> HlsOrigin {
-    HlsOrigin::new(HlsOriginConfig::new(
-        Arc::clone(trunk),
-        core::time::Duration::from_secs(4),
-        nz(4),
-        7,
-        16,
-        test_harness::isobmff_limits(),
-        8,
-        300_000,
-    ))
+    HlsOrigin::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
+            Arc::clone(trunk),
+            core::time::Duration::from_secs(4),
+            nz(4),
+            7,
+            test_harness::isobmff_limits(),
+        )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000),
+    )
     .expect("origin builds")
 }
 
@@ -139,32 +143,34 @@ fn declared_zero_or_over_u32_rejected_at_build() {
             .with_part_capacity(nz(64)),
     );
     match HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(0),
     ) {
         Err(HlsOriginBuildError::InvalidDeclaredBandwidth) => {}
         _other => panic!("expected InvalidDeclaredBandwidth"),
     }
     match HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(u64::from(u32::MAX) + 1),
     ) {
         Err(HlsOriginBuildError::InvalidDeclaredBandwidth) => {}

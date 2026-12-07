@@ -38,6 +38,7 @@ media-doctor = { path = "../media-doctor", version = "0.19.1", features = ["net"
 media-plane = { path = "../media-plane", version = "0.15.1", features = ["std"] }
 mpeg-ps = { path = "../mpeg-ps", version = "0.11.1" }
 multimux = { path = "../multimux", version = "0.22.1" }
+smooth-runtime = { path = "../smooth-runtime", version = "0.5.0" }
 rtmp-runtime = { path = "../rtmp-runtime", version = "0.13.1" }
 rtsp-runtime = { path = "../rtsp-runtime", version = "0.15.1" }
 scte35-splice = { path = "../scte35-splice", version = "9.1.0" }

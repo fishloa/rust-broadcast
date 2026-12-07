@@ -26,16 +26,19 @@ fn trunk_with() -> (Arc<Trunk>, SegmentWriter) {
 }
 
 fn origin(trunk: &Arc<Trunk>) -> HlsOrigin {
-    HlsOrigin::new(HlsOriginConfig::new(
-        Arc::clone(trunk),
-        core::time::Duration::from_secs(1),
-        nz(8),
-        7,
-        16,
-        test_harness::isobmff_limits(),
-        8,
-        300_000,
-    ))
+    HlsOrigin::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
+            Arc::clone(trunk),
+            core::time::Duration::from_secs(1),
+            nz(8),
+            7,
+            test_harness::isobmff_limits(),
+        )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000),
+    )
     .expect("origin builds")
 }
 

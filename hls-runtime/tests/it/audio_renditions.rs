@@ -18,16 +18,17 @@ fn config() -> HlsOriginConfig {
             .with_event_capacity(nz(8))
             .with_part_capacity(nz(64)),
     );
-    HlsOriginConfig::new(
+    HlsOriginConfig::for_profile(
+        broadcast_core::Profile::Headend,
         trunk,
         core::time::Duration::from_secs(4),
         nz(4),
         7,
-        16,
         test_harness::isobmff_limits(),
-        8,
-        300_000,
     )
+    .with_max_cached_renders(16)
+    .with_init_history(8)
+    .with_max_frame_rate_millihertz(300_000)
     .with_declared_bandwidth_bps(5_000_000)
 }
 

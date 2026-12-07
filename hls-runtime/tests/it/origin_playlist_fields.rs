@@ -45,16 +45,17 @@ fn origin_for(
     low_latency: bool,
     playlist_uri: &str,
 ) -> HlsOrigin {
-    let mut config = HlsOriginConfig::new(
+    let mut config = HlsOriginConfig::for_profile(
+        broadcast_core::Profile::Headend,
         Arc::clone(trunk),
         Duration::from_secs(4),
         nz(capacity),
         7,
-        16,
         test_harness::isobmff_limits(),
-        8,
-        300_000,
     )
+    .with_max_cached_renders(16)
+    .with_init_history(8)
+    .with_max_frame_rate_millihertz(300_000)
     .with_playlist_uri(playlist_uri);
     if low_latency {
         config = config.with_low_latency(Duration::from_millis(500));
@@ -64,16 +65,17 @@ fn origin_for(
 
 fn fsmp4_origin(trunk: &Arc<Trunk>, capacity: usize) -> HlsOrigin {
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(trunk),
             Duration::from_secs(4),
             nz(capacity),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500))
         .with_container(transmux::Container::Fmp4),
     )

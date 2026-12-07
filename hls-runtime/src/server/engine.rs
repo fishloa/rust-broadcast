@@ -938,10 +938,14 @@ fn fmp4_video_rate(
 /// Mean video frame rate of a self-initialising MPEG-TS `segment` from the
 /// demuxed video samples' ticks, which `StreamingTsDemux` unwraps through
 /// `broadcast_common::clock33`.
-fn ts_video_rate(segment: &[u8], max_millihertz: u32) -> Option<u32> {
+fn ts_video_rate(
+    segment: &[u8],
+    max_millihertz: u32,
+    probe: transmux::TsDemuxLimits,
+) -> Option<u32> {
     let whole = segment.len();
     let mut demux = transmux::StreamingTsDemux::new(
-        transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        probe
             .with_max_pes_unit_bytes(
                 core::num::NonZeroUsize::new(whole).unwrap_or(core::num::NonZeroUsize::MIN),
             )
@@ -1509,24 +1513,7 @@ pub struct RenditionSibling {
 ///     .with_track_change_log_capacity(nz(1024))
 ///     .with_stall_ingest_max_wait(std::time::Duration::from_secs(30)))));
 /// let classic_ts = HlsOrigin::new(
-///     HlsOriginConfig::new(Arc::clone(&trunk), core::time::Duration::from_secs(6), nz(4), 7, 16, isobmff::Limits::for_profile(broadcast_core::Profile::Server)
-///         .with_max_depth(16)
-///         .with_max_moov_bytes(1 << 20)
-///         .with_max_samples_per_track(1 << 20)
-///         .with_max_sample_bytes(1 << 20)
-///         .with_max_fragment_bytes(1 << 20)
-///         .with_max_metadata_item_bytes(1 << 20)
-///         .with_max_items(1 << 12)
-///         .with_max_properties(1 << 12)
-///         .with_max_references(1 << 12)
-///         .with_max_fragment_samples(1 << 20)
-///         .with_max_item_ranges(1 << 12)
-///         .with_max_zero_width_trun_samples(1 << 16)
-///         .with_max_remembered_indexes(16)
-///         .with_max_carried_box_bytes(0)
-///         .with_max_resync_scan_bytes(1 << 20)
-///         .with_max_mdat_ranges_per_fragment(1 << 10)
-///         .with_max_top_level_boxes(1 << 16), 8, 300_000)
+///     HlsOriginConfig::for_profile(broadcast_core::Profile::Headend, Arc::clone(&trunk), core::time::Duration::from_secs(6), nz(4), 7, isobmff::Limits::for_profile(broadcast_core::Profile::Server) .with_max_depth(16) .with_max_moov_bytes(1 << 20) .with_max_samples_per_track(1 << 20) .with_max_sample_bytes(1 << 20) .with_max_fragment_bytes(1 << 20) .with_max_metadata_item_bytes(1 << 20) .with_max_items(1 << 12) .with_max_properties(1 << 12) .with_max_references(1 << 12) .with_max_fragment_samples(1 << 20) .with_max_item_ranges(1 << 12) .with_max_zero_width_trun_samples(1 << 16) .with_max_remembered_indexes(16) .with_max_carried_box_bytes(0) .with_max_resync_scan_bytes(1 << 20) .with_max_mdat_ranges_per_fragment(1 << 10) .with_max_top_level_boxes(1 << 16)).with_max_cached_renders(16).with_init_history(8).with_max_frame_rate_millihertz(300_000)
 ///         .with_container(Container::MpegTs),
 ///     // `.with_low_latency(..)` omitted entirely -> classic HLS.
 /// )
@@ -1547,6 +1534,7 @@ pub struct HlsOriginConfig {
     isobmff_limits: isobmff::Limits,
     init_history: usize,
     max_frame_rate_millihertz: u32,
+    ts_probe: transmux::TsDemuxLimits,
     arrival_clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
     declared_bandwidth_bps: Option<u64>,
     audio_renditions: Vec<AudioRenditionDecl>,
@@ -1625,7 +1613,47 @@ impl HlsOriginConfig {
                 ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_SERVER,
                 ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_HEADEND,
             ),
+            transmux::TsDemuxLimits::for_profile(profile),
         )
+    }
+
+    /// Replace how many rendered playlists are cached per stamp (`0` caches none).
+    #[must_use]
+    pub fn with_max_cached_renders(mut self, max_cached_renders: usize) -> Self {
+        self.max_cached_renders = max_cached_renders;
+        self
+    }
+
+    /// Replace the ISO BMFF reader's bounds for the init segments the origin reads.
+    #[must_use]
+    pub fn with_isobmff_limits(mut self, isobmff_limits: isobmff::Limits) -> Self {
+        self.isobmff_limits = isobmff_limits;
+        self
+    }
+
+    /// Replace how many superseded init segments stay resolvable by their
+    /// versioned name.
+    #[must_use]
+    pub fn with_init_history(mut self, init_history: usize) -> Self {
+        self.init_history = init_history;
+        self
+    }
+
+    /// Replace the largest per-segment frame rate, in millihertz, a
+    /// measurement may report in `FRAME-RATE`.
+    #[must_use]
+    pub fn with_max_frame_rate_millihertz(mut self, max_frame_rate_millihertz: u32) -> Self {
+        self.max_frame_rate_millihertz = max_frame_rate_millihertz;
+        self
+    }
+
+    /// Replace the bounds of the TS demultiplexer that measures a classic-TS
+    /// segment's frame rate. Its sizes are raised to the segment being
+    /// measured; every other bound is taken from here.
+    #[must_use]
+    pub fn with_ts_probe(mut self, ts_probe: transmux::TsDemuxLimits) -> Self {
+        self.ts_probe = ts_probe;
+        self
     }
 
     /// A config over `trunk` with the required settings — the
@@ -1643,7 +1671,7 @@ impl HlsOriginConfig {
     /// the caller derives it, or takes [`crate::process_unique_instance`] (feature
     /// `std`).
     #[must_use]
-    pub fn new(
+    pub(crate) fn new(
         trunk: Arc<Trunk>,
         target_duration: Duration,
         window_segments: NonZeroUsize,
@@ -1652,6 +1680,7 @@ impl HlsOriginConfig {
         isobmff_limits: isobmff::Limits,
         init_history: usize,
         max_frame_rate_millihertz: u32,
+        ts_probe: transmux::TsDemuxLimits,
     ) -> Self {
         HlsOriginConfig {
             trunk,
@@ -1666,6 +1695,7 @@ impl HlsOriginConfig {
             isobmff_limits,
             init_history,
             max_frame_rate_millihertz,
+            ts_probe,
             arrival_clock: None,
             declared_bandwidth_bps: None,
             audio_renditions: Vec::new(),
@@ -1937,6 +1967,7 @@ pub struct HlsOrigin {
     // `window` is held except inside `drain` (the cursor poll).
     isobmff_limits: isobmff::Limits,
     max_frame_rate_millihertz: u32,
+    ts_probe: transmux::TsDemuxLimits,
     window: Mutex<Window>,
     /// The fMP4 init segment — see this module's doc for why this, alone, is
     /// not answerable by any `Trunk` ring.
@@ -2120,6 +2151,7 @@ impl HlsOrigin {
             instance: config.instance,
             isobmff_limits: config.isobmff_limits,
             max_frame_rate_millihertz: config.max_frame_rate_millihertz,
+            ts_probe: config.ts_probe,
             max_cached_renders: config.max_cached_renders,
             arrival_clock: config.arrival_clock,
             arrival_origin: Mutex::new(None),
@@ -3173,9 +3205,11 @@ impl HlsOrigin {
                         None
                     } else {
                         match self.container {
-                            Container::MpegTs => {
-                                ts_video_rate(&entry.bytes, self.max_frame_rate_millihertz)
-                            }
+                            Container::MpegTs => ts_video_rate(
+                                &entry.bytes,
+                                self.max_frame_rate_millihertz,
+                                self.ts_probe,
+                            ),
                             _ => video_track_id.zip(video_timescale).and_then(
                                 |(track_id, timescale)| {
                                     fmp4_video_rate(
@@ -4476,12 +4510,12 @@ mod tests {
         );
         let writer = trunk.segment_writer().expect("first segment writer");
         let origin = HlsOrigin::new(
-            HlsOriginConfig::new(
+            HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
                 Arc::clone(&trunk),
                 core::time::Duration::from_secs(4),
                 nz(4),
                 7,
-                16,
                 isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
                     .with_max_depth(16)
                     .with_max_moov_bytes(1 << 20)
@@ -4500,9 +4534,10 @@ mod tests {
                     .with_max_resync_scan_bytes(1 << 20)
                     .with_max_mdat_ranges_per_fragment(1 << 10)
                     .with_max_top_level_boxes(1 << 16),
-                8,
-                300_000,
             )
+            .with_max_cached_renders(16)
+            .with_init_history(8)
+            .with_max_frame_rate_millihertz(300_000)
             .with_low_latency(Duration::from_millis(500))
             .with_media_sequence_offset(media_sequence_offset),
         )
@@ -4542,12 +4577,12 @@ mod tests {
                 .with_part_capacity(nz(64)),
         );
         let offset = HlsOrigin::new(
-            HlsOriginConfig::new(
+            HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
                 trunk,
                 core::time::Duration::from_secs(4),
                 nz(4),
                 7,
-                16,
                 isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
                     .with_max_depth(16)
                     .with_max_moov_bytes(1 << 20)
@@ -4566,9 +4601,10 @@ mod tests {
                     .with_max_resync_scan_bytes(1 << 20)
                     .with_max_mdat_ranges_per_fragment(1 << 10)
                     .with_max_top_level_boxes(1 << 16),
-                8,
-                300_000,
             )
+            .with_max_cached_renders(16)
+            .with_init_history(8)
+            .with_max_frame_rate_millihertz(300_000)
             .with_media_sequence_offset(100),
         )
         .expect("valid configuration");
@@ -4848,12 +4884,12 @@ mod tests {
         );
         let writer = trunk.segment_writer().expect("first segment writer");
         let origin = HlsOrigin::new(
-            HlsOriginConfig::new(
+            HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
                 Arc::clone(&trunk),
                 core::time::Duration::from_secs(4),
                 nz(4),
                 7,
-                16,
                 isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
                     .with_max_depth(16)
                     .with_max_moov_bytes(1 << 20)
@@ -4872,9 +4908,10 @@ mod tests {
                     .with_max_resync_scan_bytes(1 << 20)
                     .with_max_mdat_ranges_per_fragment(1 << 10)
                     .with_max_top_level_boxes(1 << 16),
-                8,
-                300_000,
             )
+            .with_max_cached_renders(16)
+            .with_init_history(8)
+            .with_max_frame_rate_millihertz(300_000)
             .with_low_latency(Duration::from_millis(500))
             .with_hold_cold_playlist(hold),
         )
@@ -4924,33 +4961,36 @@ mod tests {
                 .with_event_capacity(nz(8))
                 .with_part_capacity(nz(64)),
         );
-        let origin = HlsOrigin::new(HlsOriginConfig::new(
-            trunk,
-            core::time::Duration::from_secs(4),
-            nz(4),
-            7,
-            16,
-            isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
-                .with_max_depth(16)
-                .with_max_moov_bytes(1 << 20)
-                .with_max_samples_per_track(1 << 20)
-                .with_max_sample_bytes(1 << 20)
-                .with_max_fragment_bytes(1 << 20)
-                .with_max_metadata_item_bytes(1 << 20)
-                .with_max_items(1 << 12)
-                .with_max_properties(1 << 12)
-                .with_max_references(1 << 12)
-                .with_max_fragment_samples(1 << 20)
-                .with_max_item_ranges(1 << 12)
-                .with_max_zero_width_trun_samples(1 << 16)
-                .with_max_remembered_indexes(16)
-                .with_max_carried_box_bytes(0)
-                .with_max_resync_scan_bytes(1 << 20)
-                .with_max_mdat_ranges_per_fragment(1 << 10)
-                .with_max_top_level_boxes(1 << 16),
-            8,
-            300_000,
-        ))
+        let origin = HlsOrigin::new(
+            HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
+                trunk,
+                core::time::Duration::from_secs(4),
+                nz(4),
+                7,
+                isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_depth(16)
+                    .with_max_moov_bytes(1 << 20)
+                    .with_max_samples_per_track(1 << 20)
+                    .with_max_sample_bytes(1 << 20)
+                    .with_max_fragment_bytes(1 << 20)
+                    .with_max_metadata_item_bytes(1 << 20)
+                    .with_max_items(1 << 12)
+                    .with_max_properties(1 << 12)
+                    .with_max_references(1 << 12)
+                    .with_max_fragment_samples(1 << 20)
+                    .with_max_item_ranges(1 << 12)
+                    .with_max_zero_width_trun_samples(1 << 16)
+                    .with_max_remembered_indexes(16)
+                    .with_max_carried_box_bytes(0)
+                    .with_max_resync_scan_bytes(1 << 20)
+                    .with_max_mdat_ranges_per_fragment(1 << 10)
+                    .with_max_top_level_boxes(1 << 16),
+            )
+            .with_max_cached_renders(16)
+            .with_init_history(8)
+            .with_max_frame_rate_millihertz(300_000),
+        )
         .expect("valid configuration");
         assert!(origin.hold_cold_playlist);
     }
@@ -5021,12 +5061,12 @@ mod tests {
         );
         let writer = trunk.segment_writer().expect("first segment writer");
         let origin = HlsOrigin::new(
-            HlsOriginConfig::new(
+            HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
                 Arc::clone(&trunk),
                 core::time::Duration::from_secs(4),
                 nz(4),
                 7,
-                16,
                 isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
                     .with_max_depth(16)
                     .with_max_moov_bytes(1 << 20)
@@ -5045,9 +5085,10 @@ mod tests {
                     .with_max_resync_scan_bytes(1 << 20)
                     .with_max_mdat_ranges_per_fragment(1 << 10)
                     .with_max_top_level_boxes(1 << 16),
-                8,
-                300_000,
             )
+            .with_max_cached_renders(16)
+            .with_init_history(8)
+            .with_max_frame_rate_millihertz(300_000)
             .with_low_latency(Duration::from_millis(500))
             .with_hold_cold_playlist(true),
         )
@@ -5743,33 +5784,36 @@ mod tests {
                 .with_event_capacity(nz(8))
                 .with_part_capacity(nz(64)),
         );
-        let origin = HlsOrigin::new(HlsOriginConfig::new(
-            trunk,
-            Duration::from_millis(2500),
-            nz(4),
-            7,
-            16,
-            isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
-                .with_max_depth(16)
-                .with_max_moov_bytes(1 << 20)
-                .with_max_samples_per_track(1 << 20)
-                .with_max_sample_bytes(1 << 20)
-                .with_max_fragment_bytes(1 << 20)
-                .with_max_metadata_item_bytes(1 << 20)
-                .with_max_items(1 << 12)
-                .with_max_properties(1 << 12)
-                .with_max_references(1 << 12)
-                .with_max_fragment_samples(1 << 20)
-                .with_max_item_ranges(1 << 12)
-                .with_max_zero_width_trun_samples(1 << 16)
-                .with_max_remembered_indexes(16)
-                .with_max_carried_box_bytes(0)
-                .with_max_resync_scan_bytes(1 << 20)
-                .with_max_mdat_ranges_per_fragment(1 << 10)
-                .with_max_top_level_boxes(1 << 16),
-            8,
-            300_000,
-        ))
+        let origin = HlsOrigin::new(
+            HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
+                trunk,
+                Duration::from_millis(2500),
+                nz(4),
+                7,
+                isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_depth(16)
+                    .with_max_moov_bytes(1 << 20)
+                    .with_max_samples_per_track(1 << 20)
+                    .with_max_sample_bytes(1 << 20)
+                    .with_max_fragment_bytes(1 << 20)
+                    .with_max_metadata_item_bytes(1 << 20)
+                    .with_max_items(1 << 12)
+                    .with_max_properties(1 << 12)
+                    .with_max_references(1 << 12)
+                    .with_max_fragment_samples(1 << 20)
+                    .with_max_item_ranges(1 << 12)
+                    .with_max_zero_width_trun_samples(1 << 16)
+                    .with_max_remembered_indexes(16)
+                    .with_max_carried_box_bytes(0)
+                    .with_max_resync_scan_bytes(1 << 20)
+                    .with_max_mdat_ranges_per_fragment(1 << 10)
+                    .with_max_top_level_boxes(1 << 16),
+            )
+            .with_max_cached_renders(16)
+            .with_init_history(8)
+            .with_max_frame_rate_millihertz(300_000),
+        )
         .expect("valid configuration");
         assert_eq!(origin.published_target_duration(), Duration::from_secs(3));
     }
@@ -5946,12 +5990,12 @@ mod tests {
                 .with_part_capacity(nz(64)),
         );
         let writer = trunk.segment_writer().expect("first segment writer");
-        let mut config = HlsOriginConfig::new(
+        let mut config = HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
                 .with_max_depth(16)
                 .with_max_moov_bytes(1 << 20)
@@ -5970,9 +6014,10 @@ mod tests {
                 .with_max_resync_scan_bytes(1 << 20)
                 .with_max_mdat_ranges_per_fragment(1 << 10)
                 .with_max_top_level_boxes(1 << 16),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_container(container);
         if let Some(ms) = low_latency_ms {
             config = config.with_low_latency(Duration::from_millis(u64::from(ms)));
@@ -6432,43 +6477,13 @@ mod tests {
                 .with_event_capacity(nz(8))
                 .with_part_capacity(nz(64)),
         );
-        match HlsOrigin::new(HlsOriginConfig::new(
-            Arc::clone(&trunk),
-            core::time::Duration::from_secs(0),
-            nz(4),
-            7,
-            16,
-            isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
-                .with_max_depth(16)
-                .with_max_moov_bytes(1 << 20)
-                .with_max_samples_per_track(1 << 20)
-                .with_max_sample_bytes(1 << 20)
-                .with_max_fragment_bytes(1 << 20)
-                .with_max_metadata_item_bytes(1 << 20)
-                .with_max_items(1 << 12)
-                .with_max_properties(1 << 12)
-                .with_max_references(1 << 12)
-                .with_max_fragment_samples(1 << 20)
-                .with_max_item_ranges(1 << 12)
-                .with_max_zero_width_trun_samples(1 << 16)
-                .with_max_remembered_indexes(16)
-                .with_max_carried_box_bytes(0)
-                .with_max_resync_scan_bytes(1 << 20)
-                .with_max_mdat_ranges_per_fragment(1 << 10)
-                .with_max_top_level_boxes(1 << 16),
-            8,
-            300_000,
-        )) {
-            Err(e) => assert_eq!(e, HlsOriginBuildError::InvalidTargetDuration),
-            Ok(_) => panic!("expected an error: target_duration_secs must be positive"),
-        }
         match HlsOrigin::new(
-            HlsOriginConfig::new(
+            HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
                 Arc::clone(&trunk),
-                core::time::Duration::from_secs(4),
+                core::time::Duration::from_secs(0),
                 nz(4),
                 7,
-                16,
                 isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
                     .with_max_depth(16)
                     .with_max_moov_bytes(1 << 20)
@@ -6487,9 +6502,43 @@ mod tests {
                     .with_max_resync_scan_bytes(1 << 20)
                     .with_max_mdat_ranges_per_fragment(1 << 10)
                     .with_max_top_level_boxes(1 << 16),
-                8,
-                300_000,
             )
+            .with_max_cached_renders(16)
+            .with_init_history(8)
+            .with_max_frame_rate_millihertz(300_000),
+        ) {
+            Err(e) => assert_eq!(e, HlsOriginBuildError::InvalidTargetDuration),
+            Ok(_) => panic!("expected an error: target_duration_secs must be positive"),
+        }
+        match HlsOrigin::new(
+            HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
+                Arc::clone(&trunk),
+                core::time::Duration::from_secs(4),
+                nz(4),
+                7,
+                isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_depth(16)
+                    .with_max_moov_bytes(1 << 20)
+                    .with_max_samples_per_track(1 << 20)
+                    .with_max_sample_bytes(1 << 20)
+                    .with_max_fragment_bytes(1 << 20)
+                    .with_max_metadata_item_bytes(1 << 20)
+                    .with_max_items(1 << 12)
+                    .with_max_properties(1 << 12)
+                    .with_max_references(1 << 12)
+                    .with_max_fragment_samples(1 << 20)
+                    .with_max_item_ranges(1 << 12)
+                    .with_max_zero_width_trun_samples(1 << 16)
+                    .with_max_remembered_indexes(16)
+                    .with_max_carried_box_bytes(0)
+                    .with_max_resync_scan_bytes(1 << 20)
+                    .with_max_mdat_ranges_per_fragment(1 << 10)
+                    .with_max_top_level_boxes(1 << 16),
+            )
+            .with_max_cached_renders(16)
+            .with_init_history(8)
+            .with_max_frame_rate_millihertz(300_000)
             .with_low_latency(Duration::ZERO),
         ) {
             Err(e) => assert_eq!(e, HlsOriginBuildError::ZeroPartTarget),

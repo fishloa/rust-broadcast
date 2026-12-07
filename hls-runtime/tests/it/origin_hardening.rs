@@ -49,16 +49,17 @@ fn trunk_with(segment_cap: usize, part_cap: usize) -> (Arc<Trunk>, SegmentWriter
 }
 
 fn origin(trunk: &Arc<Trunk>, window: usize, low_latency: bool) -> HlsOrigin {
-    let mut b = HlsOriginConfig::new(
+    let mut b = HlsOriginConfig::for_profile(
+        broadcast_core::Profile::Headend,
         Arc::clone(trunk),
         core::time::Duration::from_secs(4),
         nz(window),
         7,
-        16,
         test_harness::isobmff_limits(),
-        8,
-        300_000,
-    );
+    )
+    .with_max_cached_renders(16)
+    .with_init_history(8)
+    .with_max_frame_rate_millihertz(300_000);
     if low_latency {
         b = b.with_low_latency(Duration::from_millis(500));
     }
@@ -463,16 +464,17 @@ fn lag_after_a_populated_window_does_not_leave_a_numbering_hole() {
 fn media_sequence_offset_continues_the_numbering_everywhere() {
     let (trunk, w) = trunk_with(8, 64);
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500))
         .with_media_sequence_offset(1000),
     )
@@ -548,16 +550,17 @@ fn is_await_playlist(r: &EgressResponse<HlsBody>) -> bool {
 fn builder_rejects_hostile_configuration() {
     let (trunk, _w) = trunk_with(8, 64);
     let base = || {
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
     };
     assert_eq!(
         HlsOrigin::new(base().with_low_latency(Duration::from_millis(0))).err(),
@@ -675,16 +678,17 @@ media.m3u8
 fn a_new_unparseable_init_drops_the_previous_codecs() {
     let (trunk, _w) = trunk_with(8, 64);
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("origin builds");
@@ -701,16 +705,17 @@ fn a_new_unparseable_init_drops_the_previous_codecs() {
 fn next_media_sequence_continues_into_a_replacement_origin() {
     let (trunk, w) = trunk_with(8, 64);
     let first = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_media_sequence_offset(1000),
     )
     .unwrap();
@@ -728,16 +733,17 @@ fn next_media_sequence_continues_into_a_replacement_origin() {
     // A reconnect: a fresh Trunk restarts at 1, the offset carries on.
     let (trunk2, w2) = trunk_with(8, 64);
     let second = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk2),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_media_sequence_offset(first.next_media_sequence().value().saturating_sub(1)),
     )
     .unwrap();
@@ -1024,16 +1030,19 @@ fn only_a_bounded_history_of_inits_stays_addressable_and_hostile_names_are_not_f
 fn the_init_history_is_the_callers() {
     const KEEP: usize = 2;
     let (trunk, _w) = trunk_with(8, 64);
-    let o = HlsOrigin::new(HlsOriginConfig::new(
-        Arc::clone(&trunk),
-        core::time::Duration::from_secs(4),
-        nz(6),
-        7,
-        16,
-        test_harness::isobmff_limits(),
-        KEEP,
-        300_000,
-    ))
+    let o = HlsOrigin::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
+            Arc::clone(&trunk),
+            core::time::Duration::from_secs(4),
+            nz(6),
+            7,
+            test_harness::isobmff_limits(),
+        )
+        .with_max_cached_renders(16)
+        .with_init_history(KEEP)
+        .with_max_frame_rate_millihertz(300_000),
+    )
     .expect("origin builds");
     for i in 1..=5u8 {
         o.set_init(vec![i; 8]);
@@ -1073,16 +1082,17 @@ fn a_replacement_origin_with_the_offset_reuses_no_segment_name() {
     let (trunk2, w2) = trunk_with(8, 64);
     let collide = origin(&trunk2, 6, false);
     let o2 = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk2),
             core::time::Duration::from_secs(4),
             nz(6),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_media_sequence_offset(o1.next_media_sequence().value().saturating_sub(1)),
     )
     .unwrap();
@@ -1109,16 +1119,19 @@ fn a_hostile_target_duration_is_a_build_error() {
     let (trunk, _w) = trunk_with(8, 64);
     // A `Duration` cannot be NaN, infinite or negative (that is unreachable by
     // type now); zero remains a build error.
-    let result = HlsOrigin::new(HlsOriginConfig::new(
-        Arc::clone(&trunk),
-        Duration::ZERO,
-        nz(4),
-        7,
-        16,
-        test_harness::isobmff_limits(),
-        8,
-        300_000,
-    ));
+    let result = HlsOrigin::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
+            Arc::clone(&trunk),
+            Duration::ZERO,
+            nz(4),
+            7,
+            test_harness::isobmff_limits(),
+        )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000),
+    );
     assert!(
         matches!(result, Err(HlsOriginBuildError::InvalidTargetDuration)),
         "a zero target duration must be rejected"
@@ -1154,16 +1167,17 @@ const INSTANCE_BASE: u64 = 100;
 fn fresh_origin(offset: u64) -> (Arc<Trunk>, SegmentWriter, HlsOrigin) {
     let (trunk, w) = trunk_with(8, 64);
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(6),
             INSTANCE_BASE + offset,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500))
         .with_media_sequence_offset(offset),
     )
@@ -1278,16 +1292,17 @@ fn token_less_names_resolve_but_are_never_immutable() {
 fn a_segmenter_numbering_from_above_one_renders_the_open_segments_parts() {
     let (trunk, w) = trunk_with(8, 64);
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(6),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500))
         .with_hold_cold_playlist(false),
     )

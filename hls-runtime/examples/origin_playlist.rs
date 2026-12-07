@@ -63,16 +63,17 @@ fn main() {
         .segment_writer()
         .expect("first (and only) segment writer");
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             std::sync::Arc::clone(&trunk),
             TARGET_DURATION,
             test_harness::values::nz(WINDOW_SEGMENTS),
             7,
-            16,
             isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(PART_TARGET),
     )
     .expect("valid configuration");

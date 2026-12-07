@@ -25,16 +25,17 @@ fn origin() -> HlsOrigin {
             .with_part_capacity(nz(64)),
     );
     HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             trunk,
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("build")
@@ -120,16 +121,17 @@ fn set_init_reset_clears_frame_rate() {
             .with_part_capacity(nz(64)),
     );
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             trunk,
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_container(Container::Fmp4)
         .with_declared_bandwidth_bps(5_000_000),
     )
@@ -203,16 +205,17 @@ fn ts_origin_fed_with(
     );
     let writer = trunk.segment_writer().expect("segment writer");
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             Duration::from_secs(u64::from(SEGMENT_TARGET_SECS) + 1),
             nz(64),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_container(Container::MpegTs)
         .with_declared_bandwidth_bps(5_000_000),
     )
@@ -447,16 +450,17 @@ impl Feed {
         );
         let writer = trunk.segment_writer().expect("segment writer");
         let origin = HlsOrigin::new(
-            HlsOriginConfig::new(
+            HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
                 trunk,
                 core::time::Duration::from_secs(2),
                 nz(3),
                 7,
-                16,
                 test_harness::isobmff_limits(),
-                8,
-                300_000,
             )
+            .with_max_cached_renders(16)
+            .with_init_history(8)
+            .with_max_frame_rate_millihertz(300_000)
             .with_container(Container::MpegTs)
             .with_declared_bandwidth_bps(5_000_000),
         )

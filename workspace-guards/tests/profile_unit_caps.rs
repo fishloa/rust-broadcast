@@ -116,13 +116,6 @@ fn strip_generics(name: &str) -> String {
     name.split('<').next().unwrap_or(name).to_string()
 }
 
-fn matroska_config() -> transmux::matroska_demux::MatroskaDemuxConfig {
-    transmux::matroska_demux::MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
-        .with_limits(test_harness::collect::matroska_limits())
-        .with_max_held_bytes(0)
-        .with_max_unspaced_hold_bytes(0)
-}
-
 fn trunk(profile: Profile) -> Arc<media_plane::Trunk> {
     media_plane::Trunk::new(media_plane::trunk::TrunkConfig::new(
         media_plane::trunk::TrunkLimits::for_profile(profile),
@@ -223,6 +216,13 @@ fn check_wire_and_manifest_crates(run: &mut Run) {
 }
 
 fn check_transmux(run: &mut Run) {
+    let mkv = run.all(transmux::matroska_demux::MatroskaDemuxConfig::for_profile);
+    run.media("MatroskaDemuxConfig::max_held_bytes", &mkv, |l| {
+        l.max_held_bytes()
+    });
+    run.media("MatroskaDemuxConfig::max_unspaced_hold_bytes", &mkv, |l| {
+        l.max_unspaced_hold_bytes()
+    });
     let ts = run.all(transmux::TsDemuxLimits::for_profile);
     run.media("TsDemuxLimits::max_pes_unit_bytes", &ts, |l| {
         l.max_pes_unit_bytes
@@ -264,6 +264,10 @@ fn check_transmux(run: &mut Run) {
 }
 
 fn check_runtimes(run: &mut Run) {
+    let smooth = run.all(smooth_runtime::SmoothTuning::for_profile);
+    run.non_media("SmoothTuning::max_fragment_bytes", &smooth, |l| {
+        l.max_fragment_bytes
+    });
     run.all(dash_runtime::client::DashTimings::for_profile);
     let bounds = run.all(dash_runtime::client::DashBounds::for_profile);
     run.non_media("DashBounds::utc_max_body_bytes", &bounds, |l| {
@@ -346,9 +350,7 @@ fn check_runtimes(run: &mut Run) {
 }
 
 fn check_media_plane(run: &mut Run) {
-    let file = run.all(|p| {
-        media_plane::file_stream::FileStreamLimits::for_profile(p).with_matroska(matroska_config())
-    });
+    let file = run.all(|p| media_plane::file_stream::FileStreamLimits::for_profile(p));
     run.media("FileStreamLimits::start_window_bytes", &file, |l| {
         l.start_window_bytes
     });

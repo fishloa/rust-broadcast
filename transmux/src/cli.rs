@@ -2301,12 +2301,11 @@ fn drive_seekable<R: Read + Seek>(
         }
         Container::WebM => {
             let mut demux = MatroskaDemux::seekable(
-                MatroskaDemuxConfig::new(
-                    matroska_limits(),
-                    CLI_MATROSKA_MAX_HELD_BYTES,
-                    CLI_MATROSKA_MAX_HELD_BYTES,
-                )
-                .with_total_len(total_len),
+                MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+                    .with_limits(matroska_limits())
+                    .with_max_held_bytes(CLI_MATROSKA_MAX_HELD_BYTES)
+                    .with_max_unspaced_hold_bytes(CLI_MATROSKA_MAX_HELD_BYTES)
+                    .with_total_len(total_len),
             );
             loop {
                 while let Some(event) = demux.poll() {
@@ -2432,11 +2431,12 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::WebM => {
-            let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
-                matroska_limits(),
-                CLI_MATROSKA_MAX_HELD_BYTES,
-                CLI_MATROSKA_MAX_HELD_BYTES,
-            ));
+            let mut demux = MatroskaDemux::sequential(
+                MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+                    .with_limits(matroska_limits())
+                    .with_max_held_bytes(CLI_MATROSKA_MAX_HELD_BYTES)
+                    .with_max_unspaced_hold_bytes(CLI_MATROSKA_MAX_HELD_BYTES),
+            );
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {

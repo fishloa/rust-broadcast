@@ -63,16 +63,17 @@ fn canned_playlist() -> String {
         .segment_writer()
         .expect("first (and only) segment writer");
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             std::sync::Arc::clone(&trunk),
             Duration::from_secs(1),
             test_harness::values::nz(4),
             7,
-            16,
             isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500)),
     )
     .expect("valid configuration");

@@ -216,20 +216,25 @@ const SMOOTH_REFRESH_MIN: Duration = Duration::from_millis(500);
 /// Every profile: a live manifest refresh waits at most 5 s.
 const SMOOTH_REFRESH_MAX: Duration = Duration::from_secs(5);
 /// Embedded: 64 MiB of queued output, room for one largest unit (the broadcast-client session value).
-const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_EMBEDDED: NonZeroUsize = nz(64 << 20);
+const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_EMBEDDED: NonZeroUsize = match NonZeroUsize::new(64 << 20) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
 /// Device: 64 MiB of queued output, room for one largest unit.
-const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_DEVICE: NonZeroUsize = nz(64 << 20);
+const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_DEVICE: NonZeroUsize = match NonZeroUsize::new(64 << 20) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
 /// Server: 256 MiB of queued output, the origin's value.
-const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_SERVER: NonZeroUsize = nz(256 << 20);
+const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_SERVER: NonZeroUsize = match NonZeroUsize::new(256 << 20) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
 /// Headend: 512 MiB of queued output across a multiplex.
-const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_HEADEND: NonZeroUsize = nz(512 << 20);
-
-const fn nz(n: usize) -> NonZeroUsize {
-    match NonZeroUsize::new(n) {
-        Some(n) => n,
-        None => NonZeroUsize::MIN,
-    }
-}
+const SMOOTH_MAX_QUEUED_OUTPUT_BYTES_HEADEND: NonZeroUsize = match NonZeroUsize::new(512 << 20) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
 
 impl SmoothTuning {
     /// The [`broadcast_core::Profile`] preset: every field is a documented

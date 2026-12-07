@@ -5134,6 +5134,7 @@ dependencies = [
  "rtsp-runtime",
  "scte35-splice",
  "serde_json",
+ "smooth-runtime",
  "srt-runtime",
  "ssai-runtime",
  "syn 3.0.10",
