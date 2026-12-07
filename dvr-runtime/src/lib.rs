@@ -38,14 +38,7 @@
 //! use media_plane::ids::SegmentSeq;
 //! use media_plane::trunk::{SegmentCursorItem, SegmentEntry};
 //!
-//! let config = ArchiveConfig::new(
-//!     ArchiveContainer::Ts,
-//!     Duration::from_secs(2),
-//!     RetentionLimits::unlimited().with_periods(NonZeroUsize::new(8).unwrap()),
-//!     3,
-//!     NonZeroUsize::new(4).unwrap(),
-//!     4 << 20,
-//! )
+//! let config = ArchiveConfig::for_profile(broadcast_core::Profile::Headend, ArchiveContainer::Ts, Duration::from_secs(2)).with_retention(RetentionLimits::unlimited().with_periods(NonZeroUsize::new(8).unwrap())).with_store_retries(3).with_max_queued_inits(NonZeroUsize::new(4).unwrap()).with_max_playlist_bytes(4 << 20)
 //! .with_period_duration(Some(Duration::from_secs(3600)));
 //! let mut writer = ArchiveWriter::new(config).unwrap();
 //! let mut playlist = String::new();
@@ -576,13 +569,75 @@ pub struct ArchiveConfig {
     pub max_playlist_bytes: usize,
 }
 
+/// Every profile: a failed segment store is retried 3 times before it is
+/// dropped as a counted gap; a retry count costs no memory.
+const ARCHIVE_STORE_RETRIES: u8 = 3;
+/// Every profile: 64 fMP4 init generations queued while the recorder is not
+/// polling; an init generation is a few kilobytes.
+const ARCHIVE_MAX_QUEUED_INITS: NonZeroUsize = match NonZeroUsize::new(64) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Every profile: a period's playlist stops at 4 MiB, the size the reader
+/// accepts on every deployment.
+const ARCHIVE_MAX_PLAYLIST_BYTES: usize = 4 * 1024 * 1024;
+
 impl ArchiveConfig {
+    /// The [`broadcast_core::Profile`] preset for an archive of `container`
+    /// segments with `target_duration`: the profile's [`RetentionLimits`],
+    /// `None` period duration, no programme tracking, and the documented
+    /// constants of this module for the store retries, the init queue and the
+    /// playlist size. Each is replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(
+        profile: broadcast_core::Profile,
+        container: ArchiveContainer,
+        target_duration: Duration,
+    ) -> Self {
+        Self::new(
+            container,
+            target_duration,
+            RetentionLimits::for_profile(profile),
+            ARCHIVE_STORE_RETRIES,
+            ARCHIVE_MAX_QUEUED_INITS,
+            ARCHIVE_MAX_PLAYLIST_BYTES,
+        )
+    }
+
+    /// Set [`Self::retention`].
+    #[must_use]
+    pub fn with_retention(mut self, retention: RetentionLimits) -> Self {
+        self.retention = retention;
+        self
+    }
+
+    /// Set [`Self::store_retries`].
+    #[must_use]
+    pub fn with_store_retries(mut self, store_retries: u8) -> Self {
+        self.store_retries = store_retries;
+        self
+    }
+
+    /// Set [`Self::max_queued_inits`].
+    #[must_use]
+    pub fn with_max_queued_inits(mut self, max_queued_inits: NonZeroUsize) -> Self {
+        self.max_queued_inits = max_queued_inits;
+        self
+    }
+
+    /// Set [`Self::max_playlist_bytes`].
+    #[must_use]
+    pub fn with_max_playlist_bytes(mut self, max_playlist_bytes: usize) -> Self {
+        self.max_playlist_bytes = max_playlist_bytes;
+        self
+    }
+
     /// A configuration with `None` period duration and no programme tracking,
     /// retrying a failed segment store `store_retries` times and keeping at
     /// most `max_queued_inits` init generations queued, rolling a period
     /// before its playlist passes `max_playlist_bytes`.
     #[must_use]
-    pub fn new(
+    pub(crate) fn new(
         container: ArchiveContainer,
         target_duration: Duration,
         retention: RetentionLimits,

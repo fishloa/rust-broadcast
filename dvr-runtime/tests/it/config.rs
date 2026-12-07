@@ -61,80 +61,86 @@ fn archive_name_rejects_unsafe_components() {
 
 #[test]
 fn config_validation_names_each_rule() {
-    let no_retention = ArchiveConfig::new(
+    let no_retention = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        RetentionLimits::unlimited(),
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
-    );
+    )
+    .with_retention(RetentionLimits::unlimited())
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes);
     assert!(matches!(
         no_retention.validate(),
         Err(ConfigError::NoRetention)
     ));
 
-    let unbounded = ArchiveConfig::new(
+    let unbounded = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        retention(),
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
-    );
+    )
+    .with_retention(retention())
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes);
     assert!(matches!(
         unbounded.validate(),
         Err(ConfigError::UnboundedPeriod)
     ));
 
-    let zero_target = ArchiveConfig::new(
+    let zero_target = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::ZERO,
-        retention(),
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_retention(retention())
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(10)));
     assert!(matches!(
         zero_target.validate(),
         Err(ConfigError::ZeroTargetDuration)
     ));
 
-    let zero_playlist = ArchiveConfig::new(
+    let zero_playlist = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        retention(),
-        3,
-        std::num::NonZeroUsize::MAX,
-        0,
     )
+    .with_retention(retention())
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(0)
     .with_period_duration(Some(Duration::from_secs(10)));
     assert!(matches!(
         zero_playlist.validate(),
         Err(ConfigError::ZeroMaxPlaylistBytes)
     ));
 
-    let mut ok = ArchiveConfig::new(
+    let mut ok = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Fmp4,
         Duration::from_secs(2),
-        retention(),
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
-    );
+    )
+    .with_retention(retention())
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes);
     assert!(matches!(ok.validate(), Err(ConfigError::UnboundedPeriod)));
     ok = ok.with_period_duration(Some(Duration::from_secs(10)));
     ok.validate().expect("a time roll bounds the period");
 
-    let byte_bounded = ArchiveConfig::new(
+    let byte_bounded = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Fmp4,
         Duration::from_secs(2),
-        RetentionLimits::unlimited().with_bytes(NonZeroU64::new(1).expect("nonzero")),
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
-    );
+    )
+    .with_retention(RetentionLimits::unlimited().with_bytes(NonZeroU64::new(1).expect("nonzero")))
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes);
     byte_bounded
         .validate()
         .expect("a byte cap bounds the period");

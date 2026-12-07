@@ -1792,15 +1792,18 @@ mod tests {
     use crate::layout::ArchiveFile;
 
     fn config() -> ArchiveConfig {
-        ArchiveConfig::new(
+        ArchiveConfig::for_profile(
+            broadcast_core::Profile::Headend,
             ArchiveContainer::Ts,
             Duration::from_secs(2),
+        )
+        .with_retention(
             RetentionLimits::unlimited()
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
-            3,
-            std::num::NonZeroUsize::MAX,
-            test_harness::limits::hls().max_playlist_bytes,
         )
+        .with_store_retries(3)
+        .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+        .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
         .with_period_duration(Some(Duration::from_secs(3600)))
     }
 
@@ -2051,16 +2054,19 @@ mod tests {
 
     #[test]
     fn a_byte_budget_roll_repeats_the_programme() {
-        let config = ArchiveConfig::new(
+        let config = ArchiveConfig::for_profile(
+            broadcast_core::Profile::Headend,
             ArchiveContainer::Ts,
             Duration::from_secs(2),
+        )
+        .with_retention(
             RetentionLimits::unlimited()
                 .with_bytes(std::num::NonZeroU64::new(1650).expect("nonzero"))
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
-            3,
-            std::num::NonZeroUsize::MAX,
-            test_harness::limits::hls().max_playlist_bytes,
-        );
+        )
+        .with_store_retries(3)
+        .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+        .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes);
         let mut writer = programmed(config);
         let plan = run(&mut writer, entry(1, 100, false), 2);
         assert_rolled_with_programme(&mut writer, &plan, RollReason::ByteBudget, 2);
@@ -2077,15 +2083,18 @@ mod tests {
 
     #[test]
     fn an_init_change_roll_repeats_the_programme() {
-        let config = ArchiveConfig::new(
+        let config = ArchiveConfig::for_profile(
+            broadcast_core::Profile::Headend,
             ArchiveContainer::Fmp4,
             Duration::from_secs(2),
+        )
+        .with_retention(
             RetentionLimits::unlimited()
                 .with_periods(std::num::NonZeroUsize::new(10).expect("nonzero")),
-            3,
-            std::num::NonZeroUsize::MAX,
-            test_harness::limits::hls().max_playlist_bytes,
         )
+        .with_store_retries(3)
+        .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+        .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
         .with_period_duration(Some(Duration::from_secs(3600)));
         let mut writer = programmed(config);
         writer

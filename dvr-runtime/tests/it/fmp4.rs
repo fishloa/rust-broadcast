@@ -148,14 +148,15 @@ pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
     .with_trunk_config(trunk_config());
     let (segmenter, _) = ProgramSegmenter::try_new(&trunk, config, Instant::ZERO);
     let mut segmenter = segmenter.expect("a segmenter");
-    let archive_config = ArchiveConfig::new(
+    let archive_config = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Fmp4,
         Duration::from_secs(2),
-        RetentionLimits::unlimited().with_periods(nz(10)),
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_retention(RetentionLimits::unlimited().with_periods(nz(10)))
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(3600)));
     let mut recorder = FsRecorder::new(
         &root,

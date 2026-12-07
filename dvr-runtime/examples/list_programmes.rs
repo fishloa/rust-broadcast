@@ -77,14 +77,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_track_change_log_capacity(std::num::NonZeroUsize::MIN.saturating_add(1023))
             .with_stall_ingest_max_wait(std::time::Duration::from_secs(30)),
     ));
-    let config = ArchiveConfig::new(
+    let config = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        RetentionLimits::unlimited().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
-        3,
-        std::num::NonZeroUsize::MAX,
-        PLAYLIST_BYTES,
     )
+    .with_retention(
+        RetentionLimits::unlimited().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
+    )
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(PLAYLIST_BYTES)
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(dvr_runtime::ProgrammeService::new(
         0x0601,

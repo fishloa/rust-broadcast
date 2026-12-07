@@ -512,15 +512,18 @@ fn a_broken_period_is_reported_and_the_others_still_read() {
 fn a_restart_counts_each_seeded_periods_real_size() {
     let root = scratch("seed-bytes");
     let name = ArchiveName::new("sized").expect("name");
-    let cfg = ArchiveConfig::new(
+    let cfg = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::from_secs(2),
+    )
+    .with_retention(
         dvr_runtime::RetentionLimits::unlimited()
             .with_bytes(std::num::NonZeroU64::new(2000).expect("nonzero")),
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(3600)));
     for fill in [0x11u8, 0x22] {
         let trunk = trunk();

@@ -583,14 +583,15 @@ impl DvrConfig {
     ) -> ArchiveConfig {
         let period =
             (self.period_duration_secs > 0).then(|| Duration::from_secs(self.period_duration_secs));
-        let config = ArchiveConfig::new(
+        let config = ArchiveConfig::for_profile(
+            broadcast_core::Profile::Headend,
             container,
             target_duration,
-            self.retention(),
-            self.store_retries,
-            self.max_queued_inits,
-            self.max_playlist_bytes,
         )
+        .with_retention(self.retention())
+        .with_store_retries(self.store_retries)
+        .with_max_queued_inits(self.max_queued_inits)
+        .with_max_playlist_bytes(self.max_playlist_bytes)
         .with_period_duration(period)
         .with_overrun(self.overrun.into())
         .with_seq_offset(seq_offset);

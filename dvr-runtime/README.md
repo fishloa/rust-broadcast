@@ -133,14 +133,7 @@ use media_plane::trunk::SegmentCursorItem;
 let retention = RetentionLimits::unlimited()
     .with_periods(NonZeroUsize::new(8).unwrap());
 // Every number is the host's: retries per segment, queued init generations, playlist size.
-let config = ArchiveConfig::new(
-    ArchiveContainer::Ts,
-    Duration::from_secs(2),
-    retention,
-    3,
-    NonZeroUsize::new(4).unwrap(),
-    1 << 20,
-)
+let config = ArchiveConfig::for_profile(broadcast_core::Profile::Headend, ArchiveContainer::Ts, Duration::from_secs(2)).with_retention(retention).with_store_retries(3).with_max_queued_inits(NonZeroUsize::new(4).unwrap()).with_max_playlist_bytes(1 << 20)
 .with_period_duration(Some(Duration::from_secs(3600)));
 let _name = ArchiveName::new("cam-1").unwrap();
 let mut writer = ArchiveWriter::new(config).unwrap();

@@ -35,14 +35,15 @@ fn trunk_config() -> TrunkConfig {
 
 fn dvr_config() -> ArchiveConfig {
     let retention = RetentionLimits::unlimited().with_periods(nz(8));
-    ArchiveConfig::new(
+    ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        retention,
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_retention(retention)
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(4)))
 }
 
@@ -308,14 +309,15 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
     let root = scratch("real-eit");
     let trunk = Arc::new(Trunk::new(trunk_config()));
     let writer = trunk.segment_writer().expect("writer");
-    let config = ArchiveConfig::new(
+    let config = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        RetentionLimits::unlimited().with_periods(nz(8)),
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_retention(RetentionLimits::unlimited().with_periods(nz(8)))
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(support::programme(TF1));
     let mut recorder = FsRecorder::new(

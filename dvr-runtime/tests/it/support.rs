@@ -112,14 +112,15 @@ pub fn config(
     target_secs: u64,
     retention: RetentionLimits,
 ) -> ArchiveConfig {
-    ArchiveConfig::new(
+    ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         container,
         Duration::from_secs(target_secs),
-        retention,
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_retention(retention)
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(86400)))
 }
 
