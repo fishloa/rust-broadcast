@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `TsDemuxLimits::max_step_over_bytes`: the most input a silent or sparse non-video PID may hold the PIDs behind it for. `for_profile` gives 1 MiB on Embedded and 4 MiB on Device, Server and Headend (the pre-#4809 per-PID backlog), and `with_max_step_over_bytes` replaces it. `TsDemuxLimits::new` keeps its signature and takes the 4 MiB default.
+
 ### Fixed
 
-- A silent or sparse non-video PID declared in a PMT no longer holds the tracks behind it for the whole capture. The live step-over bound is the caller's `max_probe_backlog_bytes`, capped at the pre-#4809 4 MiB per-PID horizon, so 0.34.1's 64 MiB Device bound held a silent head's later tracks for about 357 000 packets (about 2 minutes of a real mux) instead of about 22 000 (#4843).
+- A silent or sparse non-video PID declared in a PMT no longer holds the tracks behind it for the whole capture. The step-over is bounded by the new `TsDemuxLimits::max_step_over_bytes`, not by the 64 MiB `max_probe_backlog_bytes` that #4809 raised, so a silent PMT entry holds later tracks for about 22 000 packets again instead of about 357 000 (#4843).
 
 ## [0.34.1] - 2026-12-05
 

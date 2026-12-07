@@ -410,18 +410,10 @@ const MAX_PROBE_BACKLOG_BYTES: usize = 4 * 1024 * 1024;
 /// happens while the parked tracks are still intact.
 const HEAD_STEP_OVER_DIVISOR: usize = 2;
 
-/// Most input a sparse or silent non-video head may hold the PIDs behind it
-/// for: the pre-#4809 per-PID backlog. [`TsDemuxLimits::max_probe_backlog_bytes`]
-/// is sized for one 4K access unit, which says nothing about how long a
-/// stalled head should keep later tracks waiting, so the step-over is capped
-/// here whatever the memory bound.
+/// The pre-#4809 per-PID backlog: the Device, Server and Headend
+/// [`TsDemuxLimits::max_step_over_bytes`] presets, and the default
+/// [`TsDemuxLimits::new`] gives.
 const STEP_OVER_HORIZON_BYTES: usize = 4 * crate::units::BYTES_PER_MIB;
-
-/// The step-over horizon in bytes for a caller's backlog bound: that bound,
-/// but never more than [`STEP_OVER_HORIZON_BYTES`].
-fn step_over_bytes(max_probe_backlog_bytes: usize) -> usize {
-    max_probe_backlog_bytes.min(STEP_OVER_HORIZON_BYTES)
-}
 
 // ── stream_type → codec (ISO/IEC 13818-1 Table 2-34 + ETSI TS 101 154) ──────
 
@@ -5223,10 +5215,16 @@ pub struct TsDemuxLimits {
     /// past it is abandoned ([`DemuxEvent::TrackAbandoned`] with
     /// [`AbandonReason::BudgetExceeded`]); half of it is also where a silent
     /// or unframeable video head stops holding the PIDs behind it. A silent
-    /// or sparse non-video head stops at half of it, capped at 4 MiB of input
-    /// (a stalled head does not hold later tracks for longer because the
-    /// memory bound was raised).
+    /// or sparse non-video head is bounded by
+    /// [`Self::max_step_over_bytes`] instead.
     pub max_probe_backlog_bytes: usize,
+    /// Most input a silent or sparse non-video PID may hold the PIDs behind
+    /// it for, in bytes; a silent head is stepped over at half of it. Kept
+    /// apart from [`Self::max_probe_backlog_bytes`] because that bound is
+    /// sized for one 4K access unit, which says nothing about how long a
+    /// stalled head should keep later tracks waiting. The presets carry the
+    /// pre-#4809 per-PID backlog: 1 MiB on Embedded, 4 MiB elsewhere.
+    pub max_step_over_bytes: usize,
     /// Bytes of access units all PIDs together may hold that way. A PMT
     /// names the PIDs, so without this a hostile one multiplies
     /// [`Self::max_probe_backlog_bytes`]; the PID whose backlog takes the
@@ -5271,7 +5269,9 @@ pub struct TsDemuxLimits {
 }
 
 impl TsDemuxLimits {
-    /// The caller's bounds, one argument per field.
+    /// The caller's bounds, one argument per field. The step-over bound is
+    /// [`Self::max_step_over_bytes`] at the Device preset's 4 MiB; replace it
+    /// with [`Self::with_max_step_over_bytes`].
     #[must_use]
     pub const fn new(
         max_pes_unit_bytes: NonZeroUsize,
@@ -5293,6 +5293,7 @@ impl TsDemuxLimits {
             max_es_pids,
             max_pes_total_bytes,
             damaged_units: UnitLossPolicy::Drop,
+            max_step_over_bytes: STEP_OVER_HORIZON_BYTES,
         }
     }
 
@@ -5397,13 +5398,12 @@ impl StreamingTsDemux {
 
     /// Packets of input after a PID was declared past which a still
     /// `Probing` non-video head stops holding back its program: the packets
-    /// [`step_over_bytes`] spans. The backstop for a head too sparse
+    /// [`TsDemuxLimits::max_step_over_bytes`] spans. The backstop for a head too sparse
     /// for the step-over criteria (a data PID with ten packets in 20 MB, an
     /// audio PID whose PES trickles). Never applied to video: its legitimate
     /// wait for an IDR scales with the video bitrate.
     fn stuck_head_input_packets(&self) -> u64 {
-        u64::try_from(step_over_bytes(self.limits.max_probe_backlog_bytes) / TS_PACKET_SIZE)
-            .unwrap_or(u64::MAX)
+        u64::try_from(self.limits.max_step_over_bytes / TS_PACKET_SIZE).unwrap_or(u64::MAX)
     }
 
     /// The caller-supplied PES unit ceiling.
@@ -7098,7 +7098,7 @@ impl StreamingTsDemux {
                     let no_access_bound = if is_video {
                         self.limits.max_probe_backlog_bytes
                     } else {
-                        step_over_bytes(self.limits.max_probe_backlog_bytes)
+                        self.limits.max_step_over_bytes
                     };
                     let no_access_unit = stream.probe_aus == 0
                         && usize::try_from(stream.payload_packets)
@@ -7111,8 +7111,7 @@ impl StreamingTsDemux {
                         let total =
                             *unresolved_backlog.get_or_insert_with(|| self.unresolved_backlog());
                         total.saturating_sub(own_backlog)
-                            >= step_over_bytes(self.limits.max_probe_backlog_bytes)
-                                / HEAD_STEP_OVER_DIVISOR
+                            >= self.limits.max_step_over_bytes / HEAD_STEP_OVER_DIVISOR
                     };
                     let live_stuck = !self.strict_pmt_order
                         && (no_access_unit
@@ -17531,17 +17530,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_stuck_head_window_follows_the_callers_backlog_bound() {
+    fn the_stuck_head_window_follows_the_callers_step_over_bound() {
         const PACKETS: usize = 10;
         let demux = StreamingTsDemux::new(TsDemuxLimits {
-            max_probe_backlog_bytes: PACKETS * TS_PACKET_SIZE,
+            max_step_over_bytes: PACKETS * TS_PACKET_SIZE,
             ..test_limits()
         });
         assert_eq!(demux.stuck_head_input_packets(), PACKETS as u64);
     }
 
     #[test]
-    fn the_stuck_head_window_is_capped_at_the_step_over_horizon() {
+    fn a_larger_backlog_does_not_lengthen_the_stuck_head_window() {
         let demux = StreamingTsDemux::new(TsDemuxLimits {
             max_probe_backlog_bytes: broadcast_core::units::UNIT_BYTES_4K,
             ..test_limits()
@@ -19300,6 +19299,14 @@ const TS_DEMUX_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
     crate::units::non_zero(broadcast_core::units::UNIT_BYTES_4K);
 /// Every profile: 64 MiB, so one largest access unit is held while its codec config resolves.
 const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
+/// Embedded: 1 MiB, the pre-#4809 Embedded per-PID backlog.
+const TS_DEMUX_MAX_STEP_OVER_BYTES_EMBEDDED: usize = crate::units::BYTES_PER_MIB;
+/// Device: 4 MiB, the pre-#4809 per-PID backlog.
+const TS_DEMUX_MAX_STEP_OVER_BYTES_DEVICE: usize = STEP_OVER_HORIZON_BYTES;
+/// Server: 4 MiB, the pre-#4809 per-PID backlog.
+const TS_DEMUX_MAX_STEP_OVER_BYTES_SERVER: usize = STEP_OVER_HORIZON_BYTES;
+/// Headend: 4 MiB, the pre-#4809 per-PID backlog.
+const TS_DEMUX_MAX_STEP_OVER_BYTES_HEADEND: usize = STEP_OVER_HORIZON_BYTES;
 /// Every profile: 64 MiB across all PIDs, room for one largest access unit while a PMT naming many PIDs cannot multiply the per-PID bound.
 const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile: the shared 4K-safe per-unit unattributed PES unit ceiling (#4809).
@@ -19347,6 +19354,12 @@ impl TsDemuxLimits {
         Self {
             max_pes_unit_bytes: TS_DEMUX_MAX_PES_UNIT_BYTES,
             max_probe_backlog_bytes: TS_DEMUX_MAX_PROBE_BACKLOG_BYTES,
+            max_step_over_bytes: profile.select(
+                TS_DEMUX_MAX_STEP_OVER_BYTES_EMBEDDED,
+                TS_DEMUX_MAX_STEP_OVER_BYTES_DEVICE,
+                TS_DEMUX_MAX_STEP_OVER_BYTES_SERVER,
+                TS_DEMUX_MAX_STEP_OVER_BYTES_HEADEND,
+            ),
             max_probe_backlog_total_bytes: TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES,
             max_unattributed_bytes: TS_DEMUX_MAX_UNATTRIBUTED_BYTES,
             max_degraded_events: profile.select(
@@ -19388,6 +19401,13 @@ impl TsDemuxLimits {
     #[must_use]
     pub fn with_max_probe_backlog_bytes(mut self, max_probe_backlog_bytes: usize) -> Self {
         self.max_probe_backlog_bytes = max_probe_backlog_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_step_over_bytes`].
+    #[must_use]
+    pub fn with_max_step_over_bytes(mut self, max_step_over_bytes: usize) -> Self {
+        self.max_step_over_bytes = max_step_over_bytes;
         self
     }
 
@@ -19441,6 +19461,22 @@ impl TsDemuxLimits {
 mod ts_demux_limits_presets {
     use super::*;
     use broadcast_core::Profile;
+
+    #[test]
+    fn step_over_bound_is_a_preset_field_the_caller_can_set() {
+        assert_eq!(
+            TsDemuxLimits::for_profile(Profile::Embedded).max_step_over_bytes,
+            TS_DEMUX_MAX_STEP_OVER_BYTES_EMBEDDED
+        );
+        for profile in [Profile::Device, Profile::Server, Profile::Headend] {
+            assert_eq!(
+                TsDemuxLimits::for_profile(profile).max_step_over_bytes,
+                STEP_OVER_HORIZON_BYTES
+            );
+        }
+        let limits = TsDemuxLimits::for_profile(Profile::Device).with_max_step_over_bytes(7);
+        assert_eq!(limits.max_step_over_bytes, 7);
+    }
 
     #[test]
     fn every_field_is_its_named_constant() {
