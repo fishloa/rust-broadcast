@@ -180,6 +180,7 @@ pub const DEFAULT_LIVE_EVENT_QUEUE_BYTES: usize = 32 * 1024 * 1024;
 /// [`crate::config::Config::max_inflight_fetches`] and
 /// [`crate::config::Config::live_event_queue_bytes`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PullLimits {
     /// Largest resource or manifest response body one pull input reads into
     /// memory.
@@ -189,6 +190,29 @@ pub struct PullLimits {
     /// Sample bytes a live (continuous) pull input's session may hold queued
     /// for the host.
     pub live_event_queue_bytes: usize,
+}
+
+impl PullLimits {
+    /// Replace [`Self::max_http_body_bytes`].
+    #[must_use]
+    pub const fn with_max_http_body_bytes(mut self, max_http_body_bytes: usize) -> Self {
+        self.max_http_body_bytes = max_http_body_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_inflight_fetches`].
+    #[must_use]
+    pub const fn with_max_inflight_fetches(mut self, max_inflight_fetches: usize) -> Self {
+        self.max_inflight_fetches = max_inflight_fetches;
+        self
+    }
+
+    /// Replace [`Self::live_event_queue_bytes`].
+    #[must_use]
+    pub const fn with_live_event_queue_bytes(mut self, live_event_queue_bytes: usize) -> Self {
+        self.live_event_queue_bytes = live_event_queue_bytes;
+        self
+    }
 }
 
 /// Whole bodies a segmented input's queue holds: the one being delivered and the
