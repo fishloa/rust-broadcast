@@ -139,19 +139,25 @@ pub struct FileReaderConfig {
 }
 
 impl FileReaderConfig {
-    /// Construct with sensible runtime defaults: pacing on, 3 read retries at
-    /// 500 ms and no loop cap. Use the `with_*` builders to tune the remaining
-    /// knobs.
-    pub fn new(path: PathBuf, loop_file: bool, trunk: Arc<Trunk>) -> Self {
+    /// Construct for `path` feeding `trunk`, with sensible runtime defaults:
+    /// played once, pacing on, 3 read retries at 500 ms and no loop cap. Use
+    /// the `with_*` builders to tune the remaining knobs.
+    pub fn new(path: PathBuf, trunk: Arc<Trunk>) -> Self {
         FileReaderConfig {
             path,
-            loop_file,
+            loop_file: false,
             trunk,
             pace: true,
             max_retries: DEFAULT_MAX_RETRIES,
             retry_interval: DEFAULT_RETRY_INTERVAL,
             max_loops: None,
         }
+    }
+
+    /// Set [`Self::loop_file`]: restart from the beginning at end of file.
+    pub fn with_loop_file(mut self, loop_file: bool) -> Self {
+        self.loop_file = loop_file;
+        self
     }
 
     /// Set [`Self::pace`].
@@ -768,7 +774,7 @@ impl FileReader {
     /// Convenience constructor with pacing and retries on, `loop_file` as
     /// given, and no loop cap.
     pub fn standard(path: PathBuf, loop_file: bool, trunk: Arc<Trunk>) -> Self {
-        FileReader::new(FileReaderConfig::new(path, loop_file, trunk))
+        FileReader::new(FileReaderConfig::new(path, trunk).with_loop_file(loop_file))
     }
 }
 
@@ -1048,7 +1054,8 @@ mod playout_tests {
         let fixture = test_fixtures::path("ts/h264-aac.ts");
         let trunk = media_plane::trunk::Trunk::new(crate::source::driver_trunk_config(8));
         let reader = FileReader::new(
-            FileReaderConfig::new(fixture, true, trunk)
+            FileReaderConfig::new(fixture, trunk)
+                .with_loop_file(true)
                 .with_pace(true)
                 .with_max_retries(0),
         );
@@ -1080,7 +1087,8 @@ mod playout_tests {
         let trunk = media_plane::trunk::Trunk::new(crate::source::driver_trunk_config(8));
         let reader = FileReader::new(
             // `loop_file = true`: a detached task would never end on its own.
-            FileReaderConfig::new(fixture, true, trunk)
+            FileReaderConfig::new(fixture, trunk)
+                .with_loop_file(true)
                 .with_pace(true)
                 .with_max_retries(0),
         );

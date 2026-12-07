@@ -69,7 +69,8 @@ fn reader(
     trunk: Arc<Trunk>,
 ) -> FileReader {
     FileReader::new(
-        FileReaderConfig::new(path, loop_file, trunk)
+        FileReaderConfig::new(path, trunk)
+            .with_loop_file(loop_file)
             .with_pace(pace)
             .with_max_retries(0)
             .with_retry_interval(Duration::from_millis(1))
@@ -762,7 +763,7 @@ async fn second_reader_over_same_trunk_fails_with_writer_unavailable() {
 #[tokio::test]
 async fn a_matroska_file_streams_from_disk() {
     let trunk = trunk();
-    let config = FileReaderConfig::new(fixture("fixtures/mkv/h264-aac.mkv"), false, trunk.clone())
+    let config = FileReaderConfig::new(fixture("fixtures/mkv/h264-aac.mkv"), trunk.clone())
         .with_pace(false)
         .with_max_retries(0);
     let drained = count_published(trunk, FileReader::new(config))
@@ -929,7 +930,7 @@ async fn a_ts_file_larger_than_the_cap_plays() {
     let expected = total_samples(&made);
 
     let trunk = trunk();
-    let config = FileReaderConfig::new(path, false, trunk.clone())
+    let config = FileReaderConfig::new(path, trunk.clone())
         .with_pace(false)
         .with_max_retries(0);
     let drained = count_published(trunk, FileReader::new(config))
@@ -953,7 +954,7 @@ async fn an_flv_file_streams_from_disk() {
     let expected = total_samples(&made);
 
     let trunk = trunk();
-    let config = FileReaderConfig::new(path, false, trunk.clone())
+    let config = FileReaderConfig::new(path, trunk.clone())
         .with_pace(false)
         .with_max_retries(0);
     let drained = count_published(trunk, FileReader::new(config))
@@ -972,7 +973,7 @@ async fn an_mp4_file_streams_from_disk() {
     // MP4 reads by absolute byte range, so no whole-file cap applies.
     let trunk = trunk();
     let reader = FileReader::new(
-        FileReaderConfig::new(fixture("fixtures/mp4/h264-high.mp4"), false, trunk.clone())
+        FileReaderConfig::new(fixture("fixtures/mp4/h264-high.mp4"), trunk.clone())
             .with_pace(false)
             .with_max_retries(0),
     );
@@ -990,7 +991,7 @@ async fn an_mp4_file_streams_from_disk() {
 async fn a_ps_file_streams_from_disk() {
     // A Program Stream streams through `StreamingPsDemux`.
     let trunk = trunk();
-    let config = FileReaderConfig::new(fixture("fixtures/ps/h264-ac3.ps"), false, trunk.clone())
+    let config = FileReaderConfig::new(fixture("fixtures/ps/h264-ac3.ps"), trunk.clone())
         .with_pace(false)
         .with_max_retries(0);
     let drained = count_published(trunk, FileReader::new(config))
