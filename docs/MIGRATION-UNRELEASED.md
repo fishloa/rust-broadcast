@@ -519,8 +519,16 @@ and `Cancelled`, which are `multimux::MultimuxError::{FileRead,
 FileWriterUnavailable, FileNotRegular, FileChangedContainer,
 FileReaderCancelled}`. `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits`,
 `TsDemuxLimits` (which also takes `max_programs`, `max_es_pids` and
-`max_pes_total_bytes`: `TsDemuxLimits::new(pes_unit, probe, probe_total,
-unattributed, degraded, 512, 2048, 64 << 20)` keeps the application values;
+`max_pes_total_bytes`: `TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_pes_unit_bytes(pes_unit)
+    .with_max_probe_backlog_bytes(probe)
+    .with_max_probe_backlog_total_bytes(probe_total)
+    .with_max_unattributed_bytes(unattributed)
+    .with_max_degraded_events(degraded)
+    .with_max_programs(512)
+    .with_max_es_pids(2048)
+    .with_max_pes_total_bytes(64 << 20)
+    .with_damaged_units(transmux::UnitLossPolicy::Drop)` keeps the application values;
 a struct literal names the three fields), dvr-runtime's `RetentionLimits` and `CacheLimits` and
 broadcast-matroska's `Limits` are no longer `#[non_exhaustive]`.
 
@@ -606,8 +614,16 @@ names the unit. A scrambled packet is dropped under both.
 ```rust
 // before: TsDemuxLimits had no policy; a packet held from before the PMT was
 // delivered even when damaged, a live one dropped
-let limits = TsDemuxLimits::new(max_pes, backlog, backlog_total, unattributed,
-    degraded, programs, es_pids, pes_total);
+let limits = TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_pes_unit_bytes(max_pes)
+    .with_max_probe_backlog_bytes(backlog)
+    .with_max_probe_backlog_total_bytes(backlog_total)
+    .with_max_unattributed_bytes(unattributed)
+    .with_max_degraded_events(degraded)
+    .with_max_programs(programs)
+    .with_max_es_pids(es_pids)
+    .with_max_pes_total_bytes(pes_total)
+    .with_damaged_units(transmux::UnitLossPolicy::Drop);
 // after: Drop is the default of `new`; ask for the damaged units explicitly
 let limits = limits.with_damaged_units(UnitLossPolicy::DeliverFlagged);
 ```

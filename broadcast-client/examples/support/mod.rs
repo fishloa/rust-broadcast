@@ -275,16 +275,17 @@ pub const MIB: usize = 1 << 20;
 
 /// Default `config`: the values the TS demuxer used before they
 /// became the caller's.
-pub const DEFAULT_TS_DEMUX: TsDemuxLimits = TsDemuxLimits::new(
-    core::num::NonZeroUsize::MAX,
-    4 * MIB,
-    usize::MAX,
-    4 * MIB,
-    1 << 20,
-    512,
-    2048,
-    64 << 20,
-);
+pub const DEFAULT_TS_DEMUX: TsDemuxLimits =
+    TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
+        .with_max_probe_backlog_bytes(4 * MIB)
+        .with_max_probe_backlog_total_bytes(usize::MAX)
+        .with_max_unattributed_bytes(4 * MIB)
+        .with_max_degraded_events(1 << 20)
+        .with_max_programs(512)
+        .with_max_es_pids(2048)
+        .with_max_pes_total_bytes(64 << 20)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop);
 
 /// Default `config`: the values the RTP depacketiser used before they
 /// became the caller's. A session replaces its loss-event cap with

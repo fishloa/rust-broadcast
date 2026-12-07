@@ -99,7 +99,16 @@ fn demux(bytes: &[u8]) -> Vec<DemuxEvent> {
     // The caller's bounds: no PES ceiling, 4 MiB of probe backlog per PID,
     // 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed, 1 MiB of degraded
     // events, 512 programmes, 2048 elementary PIDs and 64 MiB of PES bytes held.
-    let limits = transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20, 1 << 20, 512, 2048, 64 << 20);
+    let limits = transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
+        .with_max_probe_backlog_bytes(4 << 20)
+        .with_max_probe_backlog_total_bytes(64 << 20)
+        .with_max_unattributed_bytes(4 << 20)
+        .with_max_degraded_events(1 << 20)
+        .with_max_programs(512)
+        .with_max_es_pids(2048)
+        .with_max_pes_total_bytes(64 << 20)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop);
     let mut demux = StreamingTsDemux::new(limits).with_strict_pmt_order();
     demux.feed(bytes).unwrap();
     demux.finish().unwrap();

@@ -3781,17 +3781,17 @@ mod headend_preset_pins {
         );
         assert_eq!(
             ts_demux_limits(),
-            TsDemuxLimits::new(
-                nz(64 * MIB),
-                64 * MIB,
-                64 * MIB,
-                64 * MIB,
-                1 << 20,
-                512,
-                2048,
-                64 * MIB,
-            )
-            .with_damaged_units(UnitLossPolicy::DeliverFlagged)
+            TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_unit_bytes(nz(64 * MIB))
+                .with_max_probe_backlog_bytes(64 * MIB)
+                .with_max_probe_backlog_total_bytes(64 * MIB)
+                .with_max_unattributed_bytes(64 * MIB)
+                .with_max_degraded_events(1 << 20)
+                .with_max_programs(512)
+                .with_max_es_pids(2048)
+                .with_max_pes_total_bytes(64 * MIB)
+                .with_damaged_units(crate::UnitLossPolicy::Drop)
+                .with_damaged_units(UnitLossPolicy::DeliverFlagged)
         );
         assert_eq!(
             ps_demux_limits(),

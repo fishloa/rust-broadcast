@@ -303,16 +303,16 @@ use isobmff::nalu_types::{AvcPps, AvcSps};
 /// and no total.
 #[cfg(test)]
 pub(crate) fn test_limits() -> TsDemuxLimits {
-    TsDemuxLimits::new(
-        NonZeroUsize::MAX,
-        MAX_PROBE_BACKLOG_BYTES,
-        usize::MAX,
-        MAX_UNATTRIBUTED_BYTES,
-        usize::MAX,
-        usize::MAX,
-        usize::MAX,
-        usize::MAX,
-    )
+    TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(NonZeroUsize::MAX)
+        .with_max_probe_backlog_bytes(MAX_PROBE_BACKLOG_BYTES)
+        .with_max_probe_backlog_total_bytes(usize::MAX)
+        .with_max_unattributed_bytes(MAX_UNATTRIBUTED_BYTES)
+        .with_max_degraded_events(usize::MAX)
+        .with_max_programs(usize::MAX)
+        .with_max_es_pids(usize::MAX)
+        .with_max_pes_total_bytes(usize::MAX)
+        .with_damaged_units(crate::UnitLossPolicy::Drop)
 }
 
 /// PID carrying the Program Association Table (§2.4.4.4).
@@ -411,8 +411,7 @@ const MAX_PROBE_BACKLOG_BYTES: usize = 4 * 1024 * 1024;
 const HEAD_STEP_OVER_DIVISOR: usize = 2;
 
 /// The pre-#4809 per-PID backlog: the Device, Server and Headend
-/// [`TsDemuxLimits::max_step_over_bytes`] presets, and the default
-/// [`TsDemuxLimits::new`] gives.
+/// [`TsDemuxLimits::max_step_over_bytes`] presets.
 const STEP_OVER_HORIZON_BYTES: usize = 4 * crate::units::BYTES_PER_MIB;
 
 // ── stream_type → codec (ISO/IEC 13818-1 Table 2-34 + ETSI TS 101 154) ──────
@@ -5259,8 +5258,8 @@ pub struct TsDemuxLimits {
     /// continuity gap inside it) or ended short of its declared length, for
     /// live packets and for packets held from before their PMT alike. Not a
     /// bound: it rides in this struct because every consumer already passes
-    /// the struct down. [`UnitLossPolicy::Drop`], the default of
-    /// [`TsDemuxLimits::new`], drops the unit and reports the loss;
+    /// the struct down. [`UnitLossPolicy::Drop`] drops the unit and reports
+    /// the loss;
     /// [`UnitLossPolicy::DeliverFlagged`] delivers it with
     /// [`SampleFlags::damaged`] set and a [`DamageKind::MediaUnitDamaged`]
     /// report. A scrambled packet is dropped and reported under both.
@@ -5269,34 +5268,6 @@ pub struct TsDemuxLimits {
 }
 
 impl TsDemuxLimits {
-    /// The caller's bounds, one argument per field. The step-over bound is
-    /// [`Self::max_step_over_bytes`] at the Device preset's 4 MiB; replace it
-    /// with [`Self::with_max_step_over_bytes`].
-    #[must_use]
-    pub const fn new(
-        max_pes_unit_bytes: NonZeroUsize,
-        max_probe_backlog_bytes: usize,
-        max_probe_backlog_total_bytes: usize,
-        max_unattributed_bytes: usize,
-        max_degraded_events: usize,
-        max_programs: usize,
-        max_es_pids: usize,
-        max_pes_total_bytes: usize,
-    ) -> Self {
-        Self {
-            max_pes_unit_bytes,
-            max_probe_backlog_bytes,
-            max_probe_backlog_total_bytes,
-            max_unattributed_bytes,
-            max_degraded_events,
-            max_programs,
-            max_es_pids,
-            max_pes_total_bytes,
-            damaged_units: UnitLossPolicy::Drop,
-            max_step_over_bytes: STEP_OVER_HORIZON_BYTES,
-        }
-    }
-
     /// These limits with the damaged-unit policy set to `damaged_units`.
     #[must_use]
     pub const fn with_damaged_units(mut self, damaged_units: UnitLossPolicy) -> Self {
@@ -19350,7 +19321,7 @@ impl TsDemuxLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_pes_unit_bytes: TS_DEMUX_MAX_PES_UNIT_BYTES,
             max_probe_backlog_bytes: TS_DEMUX_MAX_PROBE_BACKLOG_BYTES,
@@ -19392,28 +19363,31 @@ impl TsDemuxLimits {
 
     /// Replace [`Self::max_pes_unit_bytes`].
     #[must_use]
-    pub fn with_max_pes_unit_bytes(mut self, max_pes_unit_bytes: core::num::NonZeroUsize) -> Self {
+    pub const fn with_max_pes_unit_bytes(
+        mut self,
+        max_pes_unit_bytes: core::num::NonZeroUsize,
+    ) -> Self {
         self.max_pes_unit_bytes = max_pes_unit_bytes;
         self
     }
 
     /// Replace [`Self::max_probe_backlog_bytes`].
     #[must_use]
-    pub fn with_max_probe_backlog_bytes(mut self, max_probe_backlog_bytes: usize) -> Self {
+    pub const fn with_max_probe_backlog_bytes(mut self, max_probe_backlog_bytes: usize) -> Self {
         self.max_probe_backlog_bytes = max_probe_backlog_bytes;
         self
     }
 
     /// Replace [`Self::max_step_over_bytes`].
     #[must_use]
-    pub fn with_max_step_over_bytes(mut self, max_step_over_bytes: usize) -> Self {
+    pub const fn with_max_step_over_bytes(mut self, max_step_over_bytes: usize) -> Self {
         self.max_step_over_bytes = max_step_over_bytes;
         self
     }
 
     /// Replace [`Self::max_probe_backlog_total_bytes`].
     #[must_use]
-    pub fn with_max_probe_backlog_total_bytes(
+    pub const fn with_max_probe_backlog_total_bytes(
         mut self,
         max_probe_backlog_total_bytes: usize,
     ) -> Self {
@@ -19423,35 +19397,35 @@ impl TsDemuxLimits {
 
     /// Replace [`Self::max_unattributed_bytes`].
     #[must_use]
-    pub fn with_max_unattributed_bytes(mut self, max_unattributed_bytes: usize) -> Self {
+    pub const fn with_max_unattributed_bytes(mut self, max_unattributed_bytes: usize) -> Self {
         self.max_unattributed_bytes = max_unattributed_bytes;
         self
     }
 
     /// Replace [`Self::max_degraded_events`].
     #[must_use]
-    pub fn with_max_degraded_events(mut self, max_degraded_events: usize) -> Self {
+    pub const fn with_max_degraded_events(mut self, max_degraded_events: usize) -> Self {
         self.max_degraded_events = max_degraded_events;
         self
     }
 
     /// Replace [`Self::max_programs`].
     #[must_use]
-    pub fn with_max_programs(mut self, max_programs: usize) -> Self {
+    pub const fn with_max_programs(mut self, max_programs: usize) -> Self {
         self.max_programs = max_programs;
         self
     }
 
     /// Replace [`Self::max_es_pids`].
     #[must_use]
-    pub fn with_max_es_pids(mut self, max_es_pids: usize) -> Self {
+    pub const fn with_max_es_pids(mut self, max_es_pids: usize) -> Self {
         self.max_es_pids = max_es_pids;
         self
     }
 
     /// Replace [`Self::max_pes_total_bytes`].
     #[must_use]
-    pub fn with_max_pes_total_bytes(mut self, max_pes_total_bytes: usize) -> Self {
+    pub const fn with_max_pes_total_bytes(mut self, max_pes_total_bytes: usize) -> Self {
         self.max_pes_total_bytes = max_pes_total_bytes;
         self
     }

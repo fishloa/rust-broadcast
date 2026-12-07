@@ -940,16 +940,20 @@ fn fmp4_video_rate(
 /// `broadcast_common::clock33`.
 fn ts_video_rate(segment: &[u8], max_millihertz: u32) -> Option<u32> {
     let whole = segment.len();
-    let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
-        core::num::NonZeroUsize::new(whole).unwrap_or(core::num::NonZeroUsize::MIN),
-        whole,
-        whole,
-        whole,
-        whole,
-        whole,
-        whole,
-        whole,
-    ));
+    let mut demux = transmux::StreamingTsDemux::new(
+        transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pes_unit_bytes(
+                core::num::NonZeroUsize::new(whole).unwrap_or(core::num::NonZeroUsize::MIN),
+            )
+            .with_max_probe_backlog_bytes(whole)
+            .with_max_probe_backlog_total_bytes(whole)
+            .with_max_unattributed_bytes(whole)
+            .with_max_degraded_events(whole)
+            .with_max_programs(whole)
+            .with_max_es_pids(whole)
+            .with_max_pes_total_bytes(whole)
+            .with_damaged_units(transmux::UnitLossPolicy::Drop),
+    );
     demux.feed(segment).ok()?;
     demux.finish().ok()?;
     let mut video: Option<(TrackId, Timescale)> = None;

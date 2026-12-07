@@ -31,17 +31,18 @@ const CLI_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
 /// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed. An
 /// analysis tool wants every unit, so a damaged one is delivered flagged
 /// rather than dropped.
-const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
-    CLI_TS_MAX_PES_UNIT_BYTES,
-    4 << 20,
-    64 << 20,
-    4 << 20,
-    1 << 20,
-    512,
-    2048,
-    64 << 20,
-)
-.with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged);
+const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(CLI_TS_MAX_PES_UNIT_BYTES)
+        .with_max_probe_backlog_bytes(4 << 20)
+        .with_max_probe_backlog_total_bytes(64 << 20)
+        .with_max_unattributed_bytes(4 << 20)
+        .with_max_degraded_events(1 << 20)
+        .with_max_programs(512)
+        .with_max_es_pids(2048)
+        .with_max_pes_total_bytes(64 << 20)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop)
+        .with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged);
 
 /// Open splice events each SCTE-35 PID tracker holds.
 const SCTE35_LIMITS: scte35_splice::TrackerLimits = scte35_splice::TrackerLimits {

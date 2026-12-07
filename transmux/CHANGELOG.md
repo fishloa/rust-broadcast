@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `TsDemuxLimits::max_step_over_bytes`: the most input a silent or sparse non-video PID may hold the PIDs behind it for. `for_profile` gives 1 MiB on Embedded and 4 MiB on Device, Server and Headend (the pre-#4809 per-PID backlog), and `with_max_step_over_bytes` replaces it. `TsDemuxLimits::new` keeps its signature and takes the 4 MiB default.
+- `TsDemuxLimits::max_step_over_bytes`: the most input a silent or sparse non-video PID may hold the PIDs behind it for. `for_profile` gives 1 MiB on Embedded and 4 MiB on Device, Server and Headend (the pre-#4809 per-PID backlog), and `with_max_step_over_bytes` replaces it.
+
+### Changed
+
+- Technically breaking: `TsDemuxLimits::new`'s eight positional arguments are removed. Build the limits with `TsDemuxLimits::for_profile(profile)` and a `with_*` setter for each field, which every field has; `for_profile` and the setters are now `const fn`. Every workspace caller moves in this release.
 
 ### Fixed
 

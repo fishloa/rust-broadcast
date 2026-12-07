@@ -92,16 +92,16 @@ fn a_registered_plugin_decodes_each_ts_data_track_sample() {
     let ts = build_ts(&[vec![0xAA; 7], vec![0xBB; 11]]);
     let mut registry = PayloadRegistry::new();
     registry.register(Box::new(LengthPlugin));
-    let limits = transmux::TsDemuxLimits::new(
-        std::num::NonZeroUsize::MAX,
-        1 << 20,
-        1 << 22,
-        1 << 20,
-        1 << 10,
-        512,
-        2048,
-        64 << 20,
-    );
+    let limits = transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(std::num::NonZeroUsize::MAX)
+        .with_max_probe_backlog_bytes(1 << 20)
+        .with_max_probe_backlog_total_bytes(1 << 22)
+        .with_max_unattributed_bytes(1 << 20)
+        .with_max_degraded_events(1 << 10)
+        .with_max_programs(512)
+        .with_max_es_pids(2048)
+        .with_max_pes_total_bytes(64 << 20)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop);
     let mut decoded = Vec::new();
     decode_ts(&ts, limits, &registry, &mut |sample| {
         decoded.push((

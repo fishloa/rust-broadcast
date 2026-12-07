@@ -23,10 +23,16 @@
 //!     VIDEO_CLOCK_TIMESCALE,
 //! };
 //!
-//! let limits = TsDemuxLimits::new(
-//!     std::num::NonZeroUsize::new(1 << 20).unwrap(),
-//!     4 << 20, 64 << 20, 4 << 20, 1 << 20, 512, 2048, 64 << 20,
-//! );
+//! let limits = TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+//! .with_max_pes_unit_bytes(std::num::NonZeroUsize::new(1 << 20).unwrap())
+//! .with_max_probe_backlog_bytes(4 << 20)
+//! .with_max_probe_backlog_total_bytes(64 << 20)
+//! .with_max_unattributed_bytes(4 << 20)
+//! .with_max_degraded_events(1 << 20)
+//! .with_max_programs(512)
+//! .with_max_es_pids(2048)
+//! .with_max_pes_total_bytes(64 << 20)
+//! .with_damaged_units(transmux::UnitLossPolicy::Drop);
 //! let isobmff_limits = isobmff::Limits {
 //!     max_depth: 16,
 //!     max_moov_bytes: 1 << 20,

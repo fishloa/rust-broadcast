@@ -590,16 +590,16 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
         mp4: mp4_config(total_len),
         matroska: matroska_config(total_len),
         flv: transmux::FlvDemuxLimits::for_profile(broadcast_core::Profile::Server),
-        ts: transmux::TsDemuxLimits::new(
-            FILE_TS_MAX_PES_UNIT_BYTES,
-            FILE_TS_PROBE_BYTES,
-            FILE_TS_PROBE_TOTAL_BYTES,
-            FILE_TS_PROBE_BYTES,
-            FILE_TS_DEGRADED_EVENTS_MAX,
-            FILE_TS_PROGRAMMES_MAX,
-            FILE_TS_ES_PIDS_MAX,
-            FILE_TS_PES_TOTAL_BYTES,
-        ),
+        ts: transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pes_unit_bytes(FILE_TS_MAX_PES_UNIT_BYTES)
+            .with_max_probe_backlog_bytes(FILE_TS_PROBE_BYTES)
+            .with_max_probe_backlog_total_bytes(FILE_TS_PROBE_TOTAL_BYTES)
+            .with_max_unattributed_bytes(FILE_TS_PROBE_BYTES)
+            .with_max_degraded_events(FILE_TS_DEGRADED_EVENTS_MAX)
+            .with_max_programs(FILE_TS_PROGRAMMES_MAX)
+            .with_max_es_pids(FILE_TS_ES_PIDS_MAX)
+            .with_max_pes_total_bytes(FILE_TS_PES_TOTAL_BYTES)
+            .with_damaged_units(transmux::UnitLossPolicy::Drop),
         ps: transmux::ps_demux::PsDemuxLimits::new(
             FILE_PS_PROBE_BYTES,
             FILE_PS_HELD_SAMPLES,

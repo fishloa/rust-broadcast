@@ -526,16 +526,16 @@ pub const ALIGN_HELD_SAMPLES: usize = 256;
 /// before they became the caller's, and no total across PIDs.
 #[must_use]
 pub const fn ts_limits() -> transmux::TsDemuxLimits {
-    transmux::TsDemuxLimits::new(
-        core::num::NonZeroUsize::MAX,
-        4 << 20,
-        usize::MAX,
-        4 << 20,
-        1 << 20,
-        usize::MAX,
-        usize::MAX,
-        usize::MAX,
-    )
+    transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
+        .with_max_probe_backlog_bytes(4 << 20)
+        .with_max_probe_backlog_total_bytes(usize::MAX)
+        .with_max_unattributed_bytes(4 << 20)
+        .with_max_degraded_events(1 << 20)
+        .with_max_programs(usize::MAX)
+        .with_max_es_pids(usize::MAX)
+        .with_max_pes_total_bytes(usize::MAX)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop)
 }
 
 /// The Program Stream bounds the test suites run with: the `transmux` CLI's

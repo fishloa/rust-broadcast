@@ -129,17 +129,17 @@ pub(crate) fn ts_demux_limits(
     max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
     damaged_units: transmux::UnitLossPolicy,
 ) -> transmux::TsDemuxLimits {
-    transmux::TsDemuxLimits::new(
-        max_pes_unit_bytes.unwrap_or(core::num::NonZeroUsize::MAX),
-        TS_PROBE_BACKLOG_BYTES,
-        TS_PROBE_BACKLOG_TOTAL_BYTES,
-        TS_UNATTRIBUTED_BYTES,
-        TS_DEGRADED_EVENTS_MAX,
-        TS_PROGRAMMES_MAX,
-        TS_ES_PIDS_MAX,
-        TS_PES_TOTAL_BYTES,
-    )
-    .with_damaged_units(damaged_units)
+    transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(max_pes_unit_bytes.unwrap_or(core::num::NonZeroUsize::MAX))
+        .with_max_probe_backlog_bytes(TS_PROBE_BACKLOG_BYTES)
+        .with_max_probe_backlog_total_bytes(TS_PROBE_BACKLOG_TOTAL_BYTES)
+        .with_max_unattributed_bytes(TS_UNATTRIBUTED_BYTES)
+        .with_max_degraded_events(TS_DEGRADED_EVENTS_MAX)
+        .with_max_programs(TS_PROGRAMMES_MAX)
+        .with_max_es_pids(TS_ES_PIDS_MAX)
+        .with_max_pes_total_bytes(TS_PES_TOTAL_BYTES)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop)
+        .with_damaged_units(damaged_units)
 }
 
 /// How long a TS-carrying input waits for a PID the PMT declares but that has

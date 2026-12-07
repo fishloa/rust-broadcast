@@ -11,16 +11,16 @@ const MIB: usize = 1 << 20;
 
 /// A client for `playlist` with bounds sized for the committed fixtures.
 pub fn client(playlist: Url) -> HlsClient {
-    let ts_limits = transmux::TsDemuxLimits::new(
-        NonZeroUsize::MAX,
-        4 * MIB,
-        64 * MIB,
-        4 * MIB,
-        MIB,
-        512,
-        2048,
-        64 * MIB,
-    );
+    let ts_limits = transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(NonZeroUsize::MAX)
+        .with_max_probe_backlog_bytes(4 * MIB)
+        .with_max_probe_backlog_total_bytes(64 * MIB)
+        .with_max_unattributed_bytes(4 * MIB)
+        .with_max_degraded_events(MIB)
+        .with_max_programs(512)
+        .with_max_es_pids(2048)
+        .with_max_pes_total_bytes(64 * MIB)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop);
     HlsClient::new(HlsClientConfig::new(
         playlist,
         NonZeroUsize::MAX,
