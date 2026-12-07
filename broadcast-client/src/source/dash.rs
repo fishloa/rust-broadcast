@@ -280,9 +280,8 @@ impl DashSource {
         let client = DashClient::new(
             dash_runtime::client::DashClientConfig::new(
                 url.clone(),
-                output_bound,
                 config.dash,
-                pull.clone(),
+                (pull.clone()).with_max_queued_output_bytes(output_bound),
             )
             .with_damage_policy(config.damage_policy.clone()),
         );
@@ -474,9 +473,8 @@ impl DashSource {
         let mut client = DashClient::new(
             dash_runtime::client::DashClientConfig::new(
                 self.mpd_url.clone(),
-                self.output_bound,
                 self.dash_config,
-                self.pull.clone(),
+                (self.pull.clone()).with_max_queued_output_bytes(self.output_bound),
             )
             .with_damage_policy(self.damage_policy.clone()),
         );

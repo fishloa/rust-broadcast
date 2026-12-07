@@ -369,9 +369,9 @@ fn a_trailing_negative_repeat_runs_to_the_fetch_time_plus_the_update_period() {
 fn a_304_nobody_asked_for_is_an_error() {
     let mut c = dash_runtime::client::DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(common::synth::MPD_URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let meta = dash_runtime::client::ResponseMeta::at(now(0));
     assert!(matches!(

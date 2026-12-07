@@ -32,9 +32,9 @@ fn fetched(allow_downgrade: bool, text: &str) -> Vec<String> {
     dash.allow_scheme_downgrade = allow_downgrade;
     let mut client = DashClient::new(DashClientConfig::new(
         Url::parse(DOC).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         dash,
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let at = Instant::from_micros(0);
     let unix =

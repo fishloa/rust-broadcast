@@ -372,27 +372,13 @@ pub struct DashClientConfig {
     /// publishes it as [`Output::Damage`] and keeps playing; `Fail` ends the
     /// presentation with `Fatal(FatalKind::Damage)` carrying the same report.
     pub damage_policy: broadcast_core::damage::DamagePolicy,
-    /// Queued [`Output`] weight (sample bytes, one for every other output) at
-    /// which [`DashClient::poll`] issues no fetch and [`DashClient::next_deadline`]
-    /// is `None` until the consumer drains [`DashClient::next_output`]. Fetches
-    /// already handed out still land, so the queue never exceeds this by more
-    /// than [`PullLimits::max_inflight_segments`] bodies of at most
-    /// [`PullLimits::max_segment_bytes`] each.
-    pub max_queued_output_bytes: core::num::NonZeroUsize,
 }
 
 impl DashClientConfig {
-    /// A config following `mpd_url` with the caller's [`DashConfig`],
-    /// [`PullLimits`] and output bound
-    /// ([`DashClientConfig::max_queued_output_bytes`]).
-    pub fn new(
-        mpd_url: Url,
-        max_queued_output_bytes: core::num::NonZeroUsize,
-        dash: DashConfig,
-        limits: PullLimits,
-    ) -> Self {
+    /// A config following `mpd_url` with the caller's [`DashConfig`] and
+    /// [`PullLimits`] (whose `max_queued_output_bytes` is the output bound).
+    pub fn new(mpd_url: Url, dash: DashConfig, limits: PullLimits) -> Self {
         DashClientConfig {
-            max_queued_output_bytes,
             mpd_url,
             dash,
             limits,
@@ -454,8 +440,8 @@ impl DashClient {
             dash,
             limits,
             damage_policy,
-            max_queued_output_bytes,
         } = config;
+        let max_queued_output_bytes = limits.max_queued_output_bytes;
         let doc_url = Some(mpd_url.clone());
         let mpd_query = mpd_url.query().map(str::to_owned);
         Self {
@@ -2744,9 +2730,9 @@ mod fault_label_tests {
         dash.max_remembered_done = CAP;
         let mut c = super::DashClient::new(super::DashClientConfig::new(
             url::Url::parse("http://dash.test/manifest.mpd").unwrap(),
-            core::num::NonZeroUsize::MAX,
             dash,
-            crate::client::test_support::pull_limits(),
+            (crate::client::test_support::pull_limits())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         ));
         for n in 0..(CAP as u64 + 100) {
             c.mark_done(super::ResourceId::Segment {

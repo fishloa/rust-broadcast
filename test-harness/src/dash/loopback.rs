@@ -267,9 +267,8 @@ pub fn drive(url: &str, cfg: PullLimits, origin: &mut Origin, opts: &mut Drive) 
     let mut client = DashClient::new(
         dash_runtime::client::DashClientConfig::new(
             Url::parse(url).expect("URL"),
-            core::num::NonZeroUsize::MAX,
             opts.dash,
-            crate::dash::pull_limits(),
+            (crate::dash::pull_limits()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_damage_policy(opts.damage_policy.clone())
         .with_limits(cfg),

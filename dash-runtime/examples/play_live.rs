@@ -172,9 +172,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
         url.clone(),
-        core::num::NonZeroUsize::MAX,
         support::dash_config(),
-        support::pull_limits(),
+        (support::pull_limits()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let host_unix = |elapsed: u64| {
         let unix = true_start + i64::try_from(elapsed).unwrap_or(0) + args.skew_ms * 1_000;

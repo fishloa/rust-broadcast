@@ -20,9 +20,8 @@ impl Host {
         Self {
             client: DashClient::new(DashClientConfig::new(
                 url,
-                bound,
                 test_harness::dash::dash_config(),
-                test_harness::dash::pull_limits(),
+                (test_harness::dash::pull_limits()).with_max_queued_output_bytes(bound),
             )),
             origin: Origin::new(),
             fetches: 0,

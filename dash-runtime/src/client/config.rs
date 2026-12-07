@@ -339,6 +339,30 @@ const PULL_MAX_INIT_FAILURES_DEVICE: u32 = 4;
 const PULL_MAX_INIT_FAILURES_SERVER: u32 = 8;
 /// Headend: the consecutive init and index failures before giving up for this deployment class.
 const PULL_MAX_INIT_FAILURES_HEADEND: u32 = 16;
+/// Embedded: 64 MiB of queued output, room for one largest unit (the broadcast-client session value).
+const PULL_MAX_QUEUED_OUTPUT_BYTES_EMBEDDED: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(64 << 20) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Device: 64 MiB of queued output, room for one largest unit.
+const PULL_MAX_QUEUED_OUTPUT_BYTES_DEVICE: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(64 << 20) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Server: 256 MiB of queued output, the origin's value.
+const PULL_MAX_QUEUED_OUTPUT_BYTES_SERVER: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(256 << 20) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Headend: 512 MiB of queued output across a multiplex.
+const PULL_MAX_QUEUED_OUTPUT_BYTES_HEADEND: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(512 << 20) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
 
 /// The spans a [`DashConfig`] runs on, all the caller's: the library supplies none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -728,6 +752,13 @@ pub struct PullLimits {
     pub max_segment_failures: u32,
     /// The same for the init and index resources.
     pub max_init_failures: u32,
+    /// Queued [`Output`](crate::client::Output) weight (sample bytes, one for
+    /// every other output) at which [`DashClient::poll`](crate::client::DashClient::poll)
+    /// issues no fetch and `next_deadline` is `None` until the consumer drains
+    /// `next_output`. Fetches already handed out still land, so the queue
+    /// never exceeds this by more than [`Self::max_inflight_segments`] bodies
+    /// of at most [`Self::max_segment_bytes`] each.
+    pub max_queued_output_bytes: core::num::NonZeroUsize,
 }
 
 impl PullLimits {
@@ -764,7 +795,23 @@ impl PullLimits {
                 PULL_MPD_LIMITS_HEADEND,
             ),
             isobmff_limits: isobmff::Limits::for_profile(profile),
+            max_queued_output_bytes: profile.select(
+                PULL_MAX_QUEUED_OUTPUT_BYTES_EMBEDDED,
+                PULL_MAX_QUEUED_OUTPUT_BYTES_DEVICE,
+                PULL_MAX_QUEUED_OUTPUT_BYTES_SERVER,
+                PULL_MAX_QUEUED_OUTPUT_BYTES_HEADEND,
+            ),
         }
+    }
+
+    /// Replace [`Self::max_queued_output_bytes`].
+    #[must_use]
+    pub const fn with_max_queued_output_bytes(
+        mut self,
+        max_queued_output_bytes: core::num::NonZeroUsize,
+    ) -> Self {
+        self.max_queued_output_bytes = max_queued_output_bytes;
+        self
     }
 
     /// Replace [`Self::max_segment_bytes`].

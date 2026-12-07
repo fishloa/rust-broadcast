@@ -142,7 +142,7 @@ gone.
 types lose `Default`, and the engine numbers they used to fix become named
 fields. For example `HlsClientConfig::new(url, max_queued_output_bytes, limits,
 bounds)` takes the parser `Limits` and a `ClientBounds`;
-`DashClientConfig::new(mpd_url, max_queued_output_bytes, dash, limits)` takes a
+`DashClientConfig::new(mpd_url, dash, (limits).with_max_queued_output_bytes(max_queued_output_bytes))` takes a
 `DashConfig` and `PullLimits` built as literals; `media-plane`'s
 `TrunkConfig::new(TrunkLimits::for_profile(broadcast_core::Profile::Server))` takes six named ring capacities. Each
 crate's changelog names the new fields and the number the old constant held,

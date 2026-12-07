@@ -58,5 +58,6 @@ pub(crate) fn pull_limits() -> PullLimits {
         max_inflight_segments: 4,
         max_segment_failures: 8,
         max_init_failures: 8,
+        max_queued_output_bytes: core::num::NonZeroUsize::MAX,
     }
 }

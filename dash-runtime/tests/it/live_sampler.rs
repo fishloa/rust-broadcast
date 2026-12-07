@@ -30,9 +30,9 @@ fn client_with(elements: &[String], direct: Option<i64>) -> (DashClient, Vec<Act
     let text = synth.mpd_at(AST_US + 41 * MICROS);
     let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(MPD_URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     assert!(matches!(c.poll(now(0)), Some(Action::FetchMpd { .. })));
     c.on_mpd(text.as_bytes(), now(0)).unwrap();

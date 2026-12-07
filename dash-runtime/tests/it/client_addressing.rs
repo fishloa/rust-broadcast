@@ -38,9 +38,9 @@ fn a_segment_address_error_after_the_initial_plan_drops_the_track() {
 
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(DOC).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     client.set_wall_clock(wall_unix(1_767_225_600 * 1_000_000), now(0));
     let Some(Action::FetchMpd { url, .. }) = client.poll(now(0)) else {
@@ -99,9 +99,9 @@ fn an_init_lookup_plan_error_drops_the_track() {
 
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(DOC).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     client.set_wall_clock(wall_unix(1_767_225_600 * 1_000_000), now(0));
     let Some(Action::FetchMpd { url, .. }) = client.poll(now(0)) else {
