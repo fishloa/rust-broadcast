@@ -2597,15 +2597,15 @@ mod tests {
 
 /// Embedded: 16 levels and 1024 values, a small encoder's onMetaData. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const FLV_DEMUX_AMF0_EMBEDDED: Amf0Limits =
-    Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+    Amf0Limits::for_profile(broadcast_core::Profile::Embedded)
         .with_max_depth(16)
         .with_max_values(1024);
 /// Device: 32 levels and 4096 values, above any encoder's onMetaData.
-const FLV_DEMUX_AMF0_DEVICE: Amf0Limits = Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+const FLV_DEMUX_AMF0_DEVICE: Amf0Limits = Amf0Limits::for_profile(broadcast_core::Profile::Device)
     .with_max_depth(32)
     .with_max_values(4096);
 /// Server: 32 levels and 4096 values, the origin's RTMP values.
-const FLV_DEMUX_AMF0_SERVER: Amf0Limits = Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+const FLV_DEMUX_AMF0_SERVER: Amf0Limits = Amf0Limits::for_profile(broadcast_core::Profile::Server)
     .with_max_depth(32)
     .with_max_values(4096);
 /// Headend: 32 levels and 4096 values, the packager's values.

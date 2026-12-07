@@ -137,21 +137,24 @@ fn hit(xml: &str, limits: &Limits) -> Limit {
 fn caller_limits_trip_each_bound_and_can_raise_the_defaults() {
     let xml = mpd(r#"profiles="p""#, "<Period/>");
     assert_eq!(
-        hit(&xml, &tight(|l| l.max_bytes = xml.len() - 1)),
+        hit(&xml, &tight(|l| l.xml.max_bytes = xml.len() - 1)),
         Limit::InputBytes
     );
-    assert_eq!(hit(&xml, &tight(|l| l.max_depth = 1)), Limit::Depth);
-    assert_eq!(hit(&xml, &tight(|l| l.max_elements = 1)), Limit::Elements);
+    assert_eq!(hit(&xml, &tight(|l| l.xml.max_depth = 1)), Limit::Depth);
     assert_eq!(
-        hit(&xml, &tight(|l| l.max_attribute_bytes = 0)),
+        hit(&xml, &tight(|l| l.xml.max_elements = 1)),
+        Limit::Elements
+    );
+    assert_eq!(
+        hit(&xml, &tight(|l| l.xml.max_attribute_bytes = 0)),
         Limit::AttributeBytes
     );
     assert_eq!(
-        hit(&xml, &tight(|l| l.max_attributes = 0)),
+        hit(&xml, &tight(|l| l.xml.max_attributes = 0)),
         Limit::Attributes
     );
     let nested = format!("{}{}", "<x>".repeat(100), "</x>".repeat(100));
     let deep = mpd(r#"profiles="p""#, &nested);
     assert!(parse(&deep).is_err());
-    assert!(Mpd::parse_with(deep.as_bytes(), &tight(|l| l.max_depth = 200)).is_ok());
+    assert!(Mpd::parse_with(deep.as_bytes(), &tight(|l| l.xml.max_depth = 200)).is_ok());
 }

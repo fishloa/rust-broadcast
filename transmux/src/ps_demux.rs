@@ -2773,9 +2773,6 @@ const PS_DEMUX_MAX_STREAMS_HEADEND: usize = 256;
 const PS_DEMUX_MAX_UNIT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile: 3600 ticks of 90 kHz, a 25 frames per second picture.
 const PS_DEMUX_FALLBACK_FRAME_DURATION: u32 = 3600;
-/// Every profile holds the largest PES a 16-bit `PES_packet_length` describes.
-const PS_DEMUX_SCANNER: PsLimits = PsLimits::for_profile(broadcast_core::Profile::Headend)
-    .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES);
 
 impl PsDemuxLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
@@ -2810,7 +2807,8 @@ impl PsDemuxLimits {
             ),
             max_unit_bytes: PS_DEMUX_MAX_UNIT_BYTES,
             fallback_frame_duration: PS_DEMUX_FALLBACK_FRAME_DURATION,
-            scanner: PS_DEMUX_SCANNER,
+            // Every profile holds the largest PES a 16-bit `PES_packet_length` describes.
+            scanner: PsLimits::for_profile(profile).with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
         }
     }
 
@@ -2908,7 +2906,11 @@ mod ps_demux_limits_presets {
                 limits.fallback_frame_duration, PS_DEMUX_FALLBACK_FRAME_DURATION,
                 "fallback_frame_duration"
             );
-            assert_eq!(limits.scanner, PS_DEMUX_SCANNER, "scanner");
+            assert_eq!(
+                limits.scanner,
+                PsLimits::for_profile(Profile::Embedded).with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+                "scanner"
+            );
         }
         {
             let limits = PsDemuxLimits::for_profile(Profile::Device);
@@ -2940,7 +2942,11 @@ mod ps_demux_limits_presets {
                 limits.fallback_frame_duration, PS_DEMUX_FALLBACK_FRAME_DURATION,
                 "fallback_frame_duration"
             );
-            assert_eq!(limits.scanner, PS_DEMUX_SCANNER, "scanner");
+            assert_eq!(
+                limits.scanner,
+                PsLimits::for_profile(Profile::Device).with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+                "scanner"
+            );
         }
         {
             let limits = PsDemuxLimits::for_profile(Profile::Server);
@@ -2972,7 +2978,11 @@ mod ps_demux_limits_presets {
                 limits.fallback_frame_duration, PS_DEMUX_FALLBACK_FRAME_DURATION,
                 "fallback_frame_duration"
             );
-            assert_eq!(limits.scanner, PS_DEMUX_SCANNER, "scanner");
+            assert_eq!(
+                limits.scanner,
+                PsLimits::for_profile(Profile::Server).with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+                "scanner"
+            );
         }
         {
             let limits = PsDemuxLimits::for_profile(Profile::Headend);
@@ -3004,7 +3014,11 @@ mod ps_demux_limits_presets {
                 limits.fallback_frame_duration, PS_DEMUX_FALLBACK_FRAME_DURATION,
                 "fallback_frame_duration"
             );
-            assert_eq!(limits.scanner, PS_DEMUX_SCANNER, "scanner");
+            assert_eq!(
+                limits.scanner,
+                PsLimits::for_profile(Profile::Headend).with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+                "scanner"
+            );
         }
     }
 

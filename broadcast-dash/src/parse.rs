@@ -1052,7 +1052,7 @@ impl ParseWith<'_> for Mpd {
     /// [`MpdError`] for malformed XML, a non-MPD root, a schema violation the
     /// core relies on, an exceeded bound, or an out-of-scope presentation type.
     fn parse_with(bytes: &[u8], limits: &Limits) -> Result<Self, MpdError> {
-        let root = read_tree::<Ns>(bytes, NS_MPD_ROOT, &limits.xml_limits())?;
+        let root = read_tree::<Ns>(bytes, NS_MPD_ROOT, &limits.xml)?;
         let mut ctx = Ctx {
             limits,
             features: MpdFeatures::default(),

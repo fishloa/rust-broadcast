@@ -266,7 +266,7 @@ impl DashSource {
         seed: u64,
     ) -> Result<Self, crate::Error> {
         let mut limits = config.dash_limits;
-        limits.max_bytes = config.max_manifest_bytes;
+        limits.xml.max_bytes = config.max_manifest_bytes;
         let pull = PullLimits::for_profile(broadcast_core::Profile::Headend)
             .with_policy(config.variant_policy.clone())
             .with_preferred_audio_language(config.preferred_audio_language.clone())

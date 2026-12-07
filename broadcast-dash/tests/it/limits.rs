@@ -120,24 +120,24 @@ fn the_xml_limits_forward_every_field() {
 
     let mut l = crate::support::limits();
     let over_len = doc.len() - 1;
-    l.max_bytes = over_len;
+    l.xml.max_bytes = over_len;
     assert_too_large(parse_with(&doc, &l), Limit::InputBytes, over_len);
 
     let mut l = crate::support::limits();
-    l.max_depth = 1;
+    l.xml.max_depth = 1;
     assert_too_large(parse_with(&doc, &l), Limit::Depth, 1);
 
     let mut l = crate::support::limits();
-    l.max_elements = 1;
+    l.xml.max_elements = 1;
     assert_too_large(parse_with(&doc, &l), Limit::Elements, 1);
 
     let long = format!(r#"{OPEN}<Period id="0123456789"/></MPD>"#);
     let mut l = crate::support::limits();
-    l.max_attribute_bytes = 8;
+    l.xml.max_attribute_bytes = 8;
     assert_too_large(parse_with(&long, &l), Limit::AttributeBytes, 8);
 
     let mut l = crate::support::limits();
-    l.max_attributes = 1;
+    l.xml.max_attributes = 1;
     assert_too_large(parse_with(&doc, &l), Limit::Attributes, 1);
 }
 
@@ -215,7 +215,7 @@ fn shared_xml_failures_map_to_their_typed_variants() {
     assert_eq!(wrong_root, MpdError::not_mpd("NotMpd".to_string()));
 
     let mut l = crate::support::limits();
-    l.max_depth = 1;
+    l.xml.max_depth = 1;
     let deep = format!("{OPEN}<Period/></MPD>");
     let limited = Mpd::parse_with(deep.as_bytes(), &l).unwrap_err();
     assert_eq!(limited, MpdError::too_large(Limit::Depth, 1));

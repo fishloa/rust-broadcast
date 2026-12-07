@@ -256,7 +256,7 @@ const XML_MAX_ATTRIBUTES_HEADEND: usize = 512;
 
 /// Hostile-input bounds for a document read from a server the caller does not
 /// control. The caller supplies every number.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct XmlLimits {
     /// Largest document, in bytes.

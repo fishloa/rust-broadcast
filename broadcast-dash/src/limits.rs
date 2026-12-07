@@ -11,16 +11,11 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Limits {
-    /// Largest MPD document accepted, in bytes.
-    pub max_bytes: usize,
-    /// Deepest element nesting accepted.
-    pub max_depth: usize,
-    /// Most elements (of any namespace) accepted in one document.
-    pub max_elements: usize,
-    /// Longest single attribute value accepted, in bytes.
-    pub max_attribute_bytes: usize,
-    /// Most attributes accepted on one element.
-    pub max_attributes: usize,
+    /// The XML-level bounds the MPD reader enforces through an
+    /// [`XmlBudget`](broadcast_common::xml_chars::XmlBudget): the largest
+    /// document in bytes, the deepest nesting, the most elements, the longest
+    /// attribute value and the most attributes on one element.
+    pub xml: broadcast_common::xml_chars::XmlLimits,
     /// Most `Period` elements accepted.
     pub max_periods: usize,
     /// Most `AdaptationSet` elements accepted in one `Period`.
@@ -33,21 +28,6 @@ pub struct Limits {
     pub max_base_urls: usize,
     /// Most `SegmentURL` entries accepted in one `SegmentList`.
     pub max_segment_urls: usize,
-}
-
-impl Limits {
-    /// The XML-level subset of these bounds as the shared
-    /// [`XmlLimits`](broadcast_common::xml_chars::XmlLimits) the MPD reader
-    /// enforces through an [`XmlBudget`](broadcast_common::xml_chars::XmlBudget).
-    #[must_use]
-    pub fn xml_limits(&self) -> broadcast_common::xml_chars::XmlLimits {
-        broadcast_common::xml_chars::XmlLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_max_bytes(self.max_bytes)
-            .with_max_depth(self.max_depth)
-            .with_max_elements(self.max_elements)
-            .with_max_attribute_bytes(self.max_attribute_bytes)
-            .with_max_attributes(self.max_attributes)
-    }
 }
 
 /// Every profile: the old Headend MPD ceiling, 16 MiB, a hostile-input bound (#4809).
@@ -133,26 +113,27 @@ impl Limits {
     #[must_use]
     pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_bytes: DASH_MAX_BYTES,
-            max_depth: profile.select(
-                DASH_MAX_DEPTH_EMBEDDED,
-                DASH_MAX_DEPTH_DEVICE,
-                DASH_MAX_DEPTH_SERVER,
-                DASH_MAX_DEPTH_HEADEND,
-            ),
-            max_elements: profile.select(
-                DASH_MAX_ELEMENTS_EMBEDDED,
-                DASH_MAX_ELEMENTS_DEVICE,
-                DASH_MAX_ELEMENTS_SERVER,
-                DASH_MAX_ELEMENTS_HEADEND,
-            ),
-            max_attribute_bytes: DASH_MAX_ATTRIBUTE_BYTES,
-            max_attributes: profile.select(
-                DASH_MAX_ATTRIBUTES_EMBEDDED,
-                DASH_MAX_ATTRIBUTES_DEVICE,
-                DASH_MAX_ATTRIBUTES_SERVER,
-                DASH_MAX_ATTRIBUTES_HEADEND,
-            ),
+            xml: broadcast_common::xml_chars::XmlLimits::for_profile(profile)
+                .with_max_bytes(DASH_MAX_BYTES)
+                .with_max_depth(profile.select(
+                    DASH_MAX_DEPTH_EMBEDDED,
+                    DASH_MAX_DEPTH_DEVICE,
+                    DASH_MAX_DEPTH_SERVER,
+                    DASH_MAX_DEPTH_HEADEND,
+                ))
+                .with_max_elements(profile.select(
+                    DASH_MAX_ELEMENTS_EMBEDDED,
+                    DASH_MAX_ELEMENTS_DEVICE,
+                    DASH_MAX_ELEMENTS_SERVER,
+                    DASH_MAX_ELEMENTS_HEADEND,
+                ))
+                .with_max_attribute_bytes(DASH_MAX_ATTRIBUTE_BYTES)
+                .with_max_attributes(profile.select(
+                    DASH_MAX_ATTRIBUTES_EMBEDDED,
+                    DASH_MAX_ATTRIBUTES_DEVICE,
+                    DASH_MAX_ATTRIBUTES_SERVER,
+                    DASH_MAX_ATTRIBUTES_HEADEND,
+                )),
             max_periods: profile.select(
                 DASH_MAX_PERIODS_EMBEDDED,
                 DASH_MAX_PERIODS_DEVICE,
@@ -192,38 +173,38 @@ impl Limits {
         }
     }
 
-    /// Replace [`Self::max_bytes`].
+    /// Replace `xml.max_bytes`, one of [`Self::xml`]'s bounds.
     #[must_use]
     pub const fn with_max_bytes(mut self, max_bytes: usize) -> Self {
-        self.max_bytes = max_bytes;
+        self.xml.max_bytes = max_bytes;
         self
     }
 
-    /// Replace [`Self::max_depth`].
+    /// Replace `xml.max_depth`, one of [`Self::xml`]'s bounds.
     #[must_use]
     pub const fn with_max_depth(mut self, max_depth: usize) -> Self {
-        self.max_depth = max_depth;
+        self.xml.max_depth = max_depth;
         self
     }
 
-    /// Replace [`Self::max_elements`].
+    /// Replace `xml.max_elements`, one of [`Self::xml`]'s bounds.
     #[must_use]
     pub const fn with_max_elements(mut self, max_elements: usize) -> Self {
-        self.max_elements = max_elements;
+        self.xml.max_elements = max_elements;
         self
     }
 
-    /// Replace [`Self::max_attribute_bytes`].
+    /// Replace `xml.max_attribute_bytes`, one of [`Self::xml`]'s bounds.
     #[must_use]
     pub const fn with_max_attribute_bytes(mut self, max_attribute_bytes: usize) -> Self {
-        self.max_attribute_bytes = max_attribute_bytes;
+        self.xml.max_attribute_bytes = max_attribute_bytes;
         self
     }
 
-    /// Replace [`Self::max_attributes`].
+    /// Replace `xml.max_attributes`, one of [`Self::xml`]'s bounds.
     #[must_use]
     pub const fn with_max_attributes(mut self, max_attributes: usize) -> Self {
-        self.max_attributes = max_attributes;
+        self.xml.max_attributes = max_attributes;
         self
     }
 
@@ -281,11 +262,12 @@ mod preset_tests {
         assert_eq!(
             server,
             Limits {
-                max_bytes: 16 << 20,
-                max_depth: 32,
-                max_elements: 100_000,
-                max_attribute_bytes: 32 << 10,
-                max_attributes: 256,
+                xml: broadcast_common::xml_chars::XmlLimits::for_profile(Profile::Server)
+                    .with_max_bytes(16 << 20)
+                    .with_max_depth(32)
+                    .with_max_elements(100_000)
+                    .with_max_attribute_bytes(32 << 10)
+                    .with_max_attributes(256),
                 max_periods: 1000,
                 max_adaptation_sets: 1000,
                 max_representations: 1000,
@@ -295,7 +277,7 @@ mod preset_tests {
             }
         );
         let headend = Limits::for_profile(Profile::Headend);
-        assert_eq!(headend.max_bytes, 16 << 20);
+        assert_eq!(headend.xml.max_bytes, 16 << 20);
         assert_eq!(headend.max_timeline_entries, 400_000);
         assert_eq!(headend.max_periods, 4096);
     }
@@ -304,8 +286,8 @@ mod preset_tests {
     fn every_profile_reads_a_real_document() {
         for profile in Profile::ALL {
             let limits = Limits::for_profile(profile);
-            assert!(limits.max_bytes >= 4 << 20, "{profile:?}");
-            assert!(limits.max_attribute_bytes >= 8192, "{profile:?}");
+            assert!(limits.xml.max_bytes >= 4 << 20, "{profile:?}");
+            assert!(limits.xml.max_attribute_bytes >= 8192, "{profile:?}");
         }
     }
 
@@ -313,11 +295,11 @@ mod preset_tests {
     fn capacities_grow_with_the_profile() {
         let all = Profile::ALL.map(Limits::for_profile);
         let fields: [fn(&Limits) -> usize; 11] = [
-            |l| l.max_bytes,
-            |l| l.max_depth,
-            |l| l.max_elements,
-            |l| l.max_attribute_bytes,
-            |l| l.max_attributes,
+            |l| l.xml.max_bytes,
+            |l| l.xml.max_depth,
+            |l| l.xml.max_elements,
+            |l| l.xml.max_attribute_bytes,
+            |l| l.xml.max_attributes,
             |l| l.max_periods,
             |l| l.max_adaptation_sets,
             |l| l.max_representations,
@@ -335,6 +317,6 @@ mod preset_tests {
     fn setters_replace_one_field() {
         let limits = Limits::for_profile(Profile::Device).with_max_segment_urls(7);
         assert_eq!(limits.max_segment_urls, 7);
-        assert_eq!(limits.max_bytes, 16 << 20);
+        assert_eq!(limits.xml.max_bytes, 16 << 20);
     }
 }

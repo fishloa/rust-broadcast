@@ -119,7 +119,7 @@ pub struct DashConfig {
 
 /// Embedded: the MPD reader bounds for that deployment class. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits =
-    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Embedded)
         .with_max_bytes(64 << 20)
         .with_max_depth(16)
         .with_max_elements(1 << 14)
@@ -134,7 +134,7 @@ const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits =
 
 /// Device: the MPD reader bounds for that deployment class.
 const PULL_MPD_LIMITS_DEVICE: broadcast_dash::limits::Limits =
-    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Device)
         .with_max_bytes(64 << 20)
         .with_max_depth(32)
         .with_max_elements(100_000)
@@ -149,7 +149,7 @@ const PULL_MPD_LIMITS_DEVICE: broadcast_dash::limits::Limits =
 
 /// Server: the MPD reader bounds for that deployment class.
 const PULL_MPD_LIMITS_SERVER: broadcast_dash::limits::Limits =
-    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Server)
         .with_max_bytes(64 << 20)
         .with_max_depth(64)
         .with_max_elements(400_000)
@@ -830,9 +830,9 @@ impl PullLimits {
     /// # Errors
     /// [`PullLimitsError`] naming the first zero size bound or zero window.
     pub fn validate(&self) -> Result<(), PullLimitsError> {
-        if self.limits.max_bytes == 0 {
+        if self.limits.xml.max_bytes == 0 {
             return Err(PullLimitsError {
-                field: "limits.max_bytes",
+                field: "limits.xml.max_bytes",
             });
         }
         if self.max_segment_bytes == 0 {

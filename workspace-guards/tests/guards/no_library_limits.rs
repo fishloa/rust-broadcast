@@ -26,8 +26,10 @@
 //!    `Duration::from_{secs,millis,micros,nanos}(<literal>)` outside a `const`
 //!    whose doc comment cites a specification.
 //!
-//! 6. `#[non_exhaustive]` on a `pub struct` named `*Limits`, `*Timings` or
-//!    `*Bounds`: the caller builds those as a literal and passes them to `new`
+//! 6. A `pub struct` named `*Limits`, `*Timings` or `*Bounds` with a public
+//!    field and no `#[non_exhaustive]`: the caller builds one through its
+//!    `for_profile` preset and `with_*` setters, so a field added later takes
+//!    its preset value instead of breaking every caller's literal
 //!    (`docs/API-CONVENTIONS.md`, "Construction").
 //!
 //! A named preset (#4766) is the one sanctioned exception: a constant that a
@@ -121,7 +123,7 @@ pub const KIND_CONST: &str = "const";
 pub const KIND_SENTINEL: &str = "max-sentinel";
 pub const KIND_OPTION: &str = "optional-limit";
 pub const KIND_LITERAL: &str = "literal";
-pub const KIND_NON_EXHAUSTIVE: &str = "non-exhaustive-value-struct";
+pub const KIND_NON_EXHAUSTIVE: &str = "exhaustive-value-struct";
 pub const KIND_PROFILE: &str = "profile-choice";
 const VALUE_STRUCT_SUFFIXES: &[&str] = &["Limits", "Timings", "Bounds"];
 
@@ -301,16 +303,21 @@ fn detect_non_exhaustive_value_structs(src: &Source, hits: &mut Vec<Hit>) {
         else {
             continue;
         };
-        if !ends_with_any(name, VALUE_STRUCT_SUFFIXES) {
+        if !ends_with_any(name, VALUE_STRUCT_SUFFIXES) || !t.ends_with('{') {
             continue;
         }
+        let has_pub_field = src.code[i + 1..]
+            .iter()
+            .map(|l| l.trim())
+            .take_while(|l| *l != "}")
+            .any(|l| l.starts_with("pub "));
         let attributed = src.code[..i]
             .iter()
             .rev()
             .map(|l| l.trim())
             .take_while(|l| l.is_empty() || l.starts_with("#["))
             .any(|l| l == "#[non_exhaustive]");
-        if attributed {
+        if has_pub_field && !attributed {
             hits.push(Hit {
                 line: i + 1,
                 kind: KIND_NON_EXHAUSTIVE,
@@ -647,6 +654,13 @@ fn preset_bodies(src: &Source, name: Option<&str>) -> Vec<(usize, usize)> {
 /// Line spans of the constants this file names only inside `for_profile`
 /// bodies: the documented values of a named preset.
 fn preset_const_spans(src: &Source) -> Vec<(usize, usize)> {
+    preset_const_named_spans(src)
+        .into_iter()
+        .map(|(first, last, _)| (first, last))
+        .collect()
+}
+
+fn preset_const_named_spans(src: &Source) -> Vec<(usize, usize, &str)> {
     let bodies = preset_bodies(src, None);
     if bodies.is_empty() {
         return Vec::new();
@@ -681,7 +695,7 @@ fn preset_const_spans(src: &Source) -> Vec<(usize, usize)> {
             }
         }
         if used && !elsewhere {
-            spans.push((first, last));
+            spans.push((first, last, name));
         }
     }
     spans
@@ -724,7 +738,28 @@ pub fn detect(text: &str) -> Vec<Hit> {
         !(matches!(h.kind, KIND_CONST | KIND_LITERAL)
             && presets.iter().any(|(a, b)| (*a..=*b).contains(&h.line)))
     });
+    let named = preset_const_named_spans(&src);
+    hits.retain(|h| h.kind != KIND_PROFILE || !names_its_own_profile(&src, &named, h.line));
     hits
+}
+
+/// A preset constant for one profile (`*_EMBEDDED`, `*_DEVICE`, `*_SERVER`,
+/// `*_HEADEND`, named only inside `fn for_profile` bodies) may start from that
+/// same profile's preset of another type: it names no deployment class of its
+/// own, and a field the other type gains later takes the matching value.
+fn names_its_own_profile(src: &Source, named: &[(usize, usize, &str)], line: usize) -> bool {
+    let Some((_, _, name)) = named.iter().find(|(a, b, _)| (*a..=*b).contains(&line)) else {
+        return false;
+    };
+    let text = &src.code[line - 1];
+    let mut variants = PROFILE_VARIANTS.iter().filter(|v| {
+        text.match_indices(*v)
+            .any(|(at, _)| word_at(text, at, v.len()))
+    });
+    variants.all(|v| {
+        let suffix = v.trim_start_matches("Profile::").to_ascii_uppercase();
+        name.ends_with(&format!("_{suffix}"))
+    })
 }
 
 fn detect_all(src: &Source) -> Vec<Hit> {
@@ -884,6 +919,17 @@ fn detector_preset_allowance_needs_a_limit_type_impl() {
 
 #[test]
 fn detector_profile_choice_in_library_code() {
+    let preset = |variant: &str, suffix: &str| {
+        format!(
+            "/// Doc.\nconst AMF0_{suffix}: Amf0Limits =\n    Amf0Limits::for_profile(Profile::{variant}).with_max_depth(D);\nimpl FlvDemuxLimits {{\n    pub fn for_profile(profile: Profile) -> Self {{\n        Self {{ amf0: profile.select(AMF0_{suffix}, AMF0_{suffix}, AMF0_{suffix}, AMF0_{suffix}) }}\n    }}\n}}\n"
+        )
+    };
+    assert_eq!(
+        kinds(&preset("Device", "DEVICE")),
+        Vec::<&str>::new(),
+        "a profile's preset constant starts from the same profile"
+    );
+    assert_eq!(kinds(&preset("Headend", "DEVICE")), [KIND_PROFILE]);
     assert_eq!(
         kinds(
             "fn trunk() -> TrunkLimits {\n    TrunkLimits::for_profile(broadcast_core::Profile::Server)\n}\n"
@@ -982,23 +1028,26 @@ fn kinds(src: &str) -> Vec<&'static str> {
 #[test]
 fn detector_non_exhaustive_value_structs() {
     assert_eq!(
-        kinds(
-            "#[derive(Clone)]\n#[non_exhaustive]\npub struct PsDemuxLimits {\n    pub a: usize,\n}\n"
-        ),
+        kinds("#[derive(Clone)]\npub struct PsDemuxLimits {\n    pub a: usize,\n}\n"),
         [KIND_NON_EXHAUSTIVE]
     );
     assert_eq!(
-        kinds("/// docs\n#[non_exhaustive]\npub struct SessionTimings {\n    pub a: u32,\n}\n"),
+        kinds("/// docs\npub struct SessionTimings {\n    pub a: u32,\n}\n"),
         [KIND_NON_EXHAUSTIVE]
     );
     assert!(
-        kinds("#[derive(Clone)]\npub struct PsDemuxLimits {\n    pub a: usize,\n}\n").is_empty()
+        kinds(
+            "#[derive(Clone)]\n#[non_exhaustive]\npub struct PsDemuxLimits {\n    pub a: usize,\n}\n"
+        )
+        .is_empty()
     );
     assert!(
-        kinds("#[non_exhaustive]\npub struct IngestConfig {\n    pub a: usize,\n}\n").is_empty()
+        kinds("pub struct PsDemuxLimits {\n    a: usize,\n}\n").is_empty(),
+        "private fields cannot be built as a literal"
     );
+    assert!(kinds("pub struct IngestConfig {\n    pub a: usize,\n}\n").is_empty());
     assert!(
-        kinds("#[non_exhaustive]\npub enum DemuxLimits {\n    A,\n}\n").is_empty(),
+        kinds("pub enum DemuxLimits {\n    A,\n}\n").is_empty(),
         "only a struct is a value struct"
     );
 }
@@ -1010,7 +1059,9 @@ fn detector_default_limits_type() {
         [KIND_DEFAULT]
     );
     assert_eq!(
-        kinds("#[derive(Clone, Default)]\npub struct PsLimits {\n    pub a: usize,\n}\n"),
+        kinds(
+            "#[derive(Clone, Default)]\n#[non_exhaustive]\npub struct PsLimits {\n    pub a: usize,\n}\n"
+        ),
         [KIND_DEFAULT]
     );
     assert!(

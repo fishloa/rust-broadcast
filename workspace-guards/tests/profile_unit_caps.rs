@@ -148,9 +148,9 @@ fn check_wire_and_manifest_crates(run: &mut Run) {
     });
 
     let dash = run.all(broadcast_dash::limits::Limits::for_profile);
-    run.non_media("dash Limits::max_bytes", &dash, |l| l.max_bytes);
+    run.non_media("dash Limits::max_bytes", &dash, |l| l.xml.max_bytes);
     run.non_media("dash Limits::max_attribute_bytes", &dash, |l| {
-        l.max_attribute_bytes
+        l.xml.max_attribute_bytes
     });
 
     let hls = run.all(broadcast_hls::limits::Limits::for_profile);
@@ -263,10 +263,10 @@ fn check_runtimes(run: &mut Run) {
         l.max_segment_bytes
     });
     run.non_media("PullLimits::limits.max_bytes", &pull, |l| {
-        l.limits.max_bytes
+        l.limits.xml.max_bytes
     });
     run.non_media("PullLimits::limits.max_attribute_bytes", &pull, |l| {
-        l.limits.max_attribute_bytes
+        l.limits.xml.max_attribute_bytes
     });
     let ingest = run.all(dash_runtime::ingest::DashifIngestLimits::for_profile);
     run.media("DashifIngestLimits::max_object_bytes", &ingest, |l| {

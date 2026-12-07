@@ -667,8 +667,8 @@ fn config_validation_names_the_first_bad_field() {
     c.max_segment_bytes = 0;
     assert_eq!(c.validate().unwrap_err().field, "max_segment_bytes");
     let mut c = test_harness::dash::pull_limits();
-    c.limits.max_bytes = 0;
-    assert_eq!(c.validate().unwrap_err().field, "limits.max_bytes");
+    c.limits.xml.max_bytes = 0;
+    assert_eq!(c.validate().unwrap_err().field, "limits.xml.max_bytes");
 }
 
 #[test]
