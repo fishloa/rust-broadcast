@@ -3524,19 +3524,18 @@ const MKV_MAX_READ_BYTES: u64 = 1024 * 1024;
 const MKV_MAX_RESYNC_BYTES: u64 = 1024 * 1024;
 
 fn matroska_limits() -> broadcast_matroska::Limits {
-    broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
-        max_depth: MKV_MAX_DEPTH,
-        max_element_bytes: MKV_MAX_ELEMENT_BYTES,
-        max_children: MKV_MAX_CHILDREN,
-        max_master_bytes: MKV_MAX_MASTER_BYTES,
-        max_tracks: MKV_MAX_TRACKS,
-        max_lace_frames: MKV_MAX_LACE_FRAMES,
-        max_cues: MKV_MAX_CUES,
-        max_clusters: MKV_MAX_CLUSTERS,
-        max_block_header_bytes: MKV_MAX_BLOCK_HEADER_BYTES,
-        max_read_bytes: MKV_MAX_READ_BYTES,
-        max_resync_bytes: MKV_MAX_RESYNC_BYTES,
-    })
+    broadcast_matroska::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(MKV_MAX_DEPTH)
+        .with_max_element_bytes(MKV_MAX_ELEMENT_BYTES)
+        .with_max_children(MKV_MAX_CHILDREN)
+        .with_max_master_bytes(MKV_MAX_MASTER_BYTES)
+        .with_max_tracks(MKV_MAX_TRACKS)
+        .with_max_lace_frames(MKV_MAX_LACE_FRAMES)
+        .with_max_cues(MKV_MAX_CUES)
+        .with_max_clusters(MKV_MAX_CLUSTERS)
+        .with_max_block_header_bytes(MKV_MAX_BLOCK_HEADER_BYTES)
+        .with_max_read_bytes(MKV_MAX_READ_BYTES)
+        .with_max_resync_bytes(MKV_MAX_RESYNC_BYTES)
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 //! The element cap bounds what a reader hands over whole, never a master the
 //! reader only walks: a Segment or Cluster larger than the cap is read through.
 
+use broadcast_matroska::Limits;
 use broadcast_matroska::reader::{Mode, Reader, Source, Step};
-use broadcast_matroska::{LimitValues, Limits};
 
 const CAP: u64 = 64 << 10;
 const CLUSTERS: usize = 16;
@@ -10,19 +10,18 @@ const BLOCKS_PER_CLUSTER: usize = 128;
 const FRAME_BYTES: usize = 1024;
 
 pub(crate) fn caps() -> Limits {
-    Limits::new(LimitValues {
-        max_depth: 32,
-        max_element_bytes: CAP,
-        max_children: 1_000_000,
-        max_master_bytes: CAP,
-        max_tracks: 256,
-        max_lace_frames: 256,
-        max_cues: 1_000_000,
-        max_clusters: 1_000_000,
-        max_block_header_bytes: 1 << 10,
-        max_read_bytes: 1 << 20,
-        max_resync_bytes: 1 << 20,
-    })
+    Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(32)
+        .with_max_element_bytes(CAP)
+        .with_max_children(1_000_000)
+        .with_max_master_bytes(CAP)
+        .with_max_tracks(256)
+        .with_max_lace_frames(256)
+        .with_max_cues(1_000_000)
+        .with_max_clusters(1_000_000)
+        .with_max_block_header_bytes(1 << 10)
+        .with_max_read_bytes(1 << 20)
+        .with_max_resync_bytes(1 << 20)
 }
 
 fn vint8(len: u64) -> Vec<u8> {

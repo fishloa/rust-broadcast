@@ -45,28 +45,24 @@ const ISOBMFF_LIMITS: isobmff::Limits =
         .with_max_mdat_ranges_per_fragment(4096)
         .with_max_top_level_boxes(4096);
 
-const MATROSKA_VALUES: broadcast_matroska::LimitValues = broadcast_matroska::LimitValues {
-    max_depth: 32,
-    max_element_bytes: 64 * MIB as u64,
-    max_children: 4096,
-    max_master_bytes: 64 * MIB as u64,
-    max_tracks: 64,
-    max_lace_frames: 256,
-    max_cues: 4096,
-    max_clusters: 4096,
-    max_block_header_bytes: MIB as u64,
-    max_read_bytes: 64 * MIB as u64,
-    max_resync_bytes: MIB as u64,
-};
+const MATROSKA_LIMITS: broadcast_matroska::Limits =
+    broadcast_matroska::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(32)
+        .with_max_element_bytes(64 * MIB as u64)
+        .with_max_children(4096)
+        .with_max_master_bytes(64 * MIB as u64)
+        .with_max_tracks(64)
+        .with_max_lace_frames(256)
+        .with_max_cues(4096)
+        .with_max_clusters(4096)
+        .with_max_block_header_bytes(MIB as u64)
+        .with_max_read_bytes(64 * MIB as u64)
+        .with_max_resync_bytes(MIB as u64);
 
 fn limits() -> FileStreamLimits {
     FileStreamLimits::for_profile(
         broadcast_core::Profile::Headend,
-        transmux::matroska_demux::MatroskaDemuxConfig::new(
-            broadcast_matroska::Limits::new(MATROSKA_VALUES),
-            64 * MIB,
-            64 * MIB,
-        ),
+        transmux::matroska_demux::MatroskaDemuxConfig::new(MATROSKA_LIMITS, 64 * MIB, 64 * MIB),
     )
     .with_max_queued_bytes(8 * MIB)
     .with_read_ahead(std::time::Duration::from_secs(READ_AHEAD_SECS))
