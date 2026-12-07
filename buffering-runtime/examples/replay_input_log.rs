@@ -57,15 +57,13 @@ fn synthetic_log() -> String {
 }
 
 fn controller_config() -> ControllerConfig {
-    ControllerConfig::new(
-        JitterConfig::for_profile(broadcast_core::Profile::Server),
-        PolicyConfig::for_profile(broadcast_core::Profile::Server),
-        Duration::from_millis(20),
-        Duration::from_millis(200),
-        16,
-        16,
-    )
-    .expect("a valid configuration")
+    ControllerConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_jitter(JitterConfig::for_profile(broadcast_core::Profile::Server))
+        .with_policy(PolicyConfig::for_profile(broadcast_core::Profile::Server))
+        .with_starve_threshold(Duration::from_millis(20))
+        .with_nodata_after(Duration::from_millis(200))
+        .with_event_queue_cap(16)
+        .with_max_tracks(16)
 }
 
 fn main() -> ExitCode {

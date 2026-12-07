@@ -3,8 +3,8 @@
 //! The jitter and policy values are the caller's: a preset
 //! (`JitterConfig::for_profile`, `PolicyConfig::for_profile`,
 //! `ControllerConfig::for_profile`) or its own numbers. There is no `Default`
-//! impl, and the event queue and track caps are always the caller's
-//! (`ControllerConfig::new`). Each value carries its evidence tag in
+//! impl; the event queue and track caps come from the preset or the
+//! caller's `with_*` setters. Each value carries its evidence tag in
 //! `docs/buffering-runtime/DESIGN.md` section 4 (`[tuned]` / `[sourced]` /
 //! `[guess]`); all of them are **implementation-defined** (no standard
 //! specifies a de-jitter policy).
@@ -239,35 +239,6 @@ fn default_granularity_decay() -> Duration {
 }
 
 impl ControllerConfig {
-    /// Build and validate a configuration from the caller's bounds. The four
-    /// per-track fields take the values a config file omits; `for_profile`
-    /// states every field explicitly.
-    ///
-    /// # Errors
-    /// See [`ControllerConfig::validate`].
-    pub fn new(
-        jitter: JitterConfig,
-        policy: PolicyConfig,
-        starve_threshold: Duration,
-        nodata_after: Duration,
-        event_queue_cap: usize,
-        max_tracks: usize,
-    ) -> Result<Self, Error> {
-        let c = Self {
-            jitter,
-            policy,
-            starve_threshold,
-            nodata_after,
-            track_silence_timeout: SERDE_TRACK_SILENCE_TIMEOUT,
-            track_granularity: SERDE_TRACK_GRANULARITY,
-            granularity_hold: SERDE_GRANULARITY_HOLD,
-            granularity_decay: SERDE_GRANULARITY_DECAY,
-            event_queue_cap,
-            max_tracks,
-        };
-        c.validate()?;
-        Ok(c)
-    }
 
     /// Replace the per-track silence timeout and re-validate.
     ///

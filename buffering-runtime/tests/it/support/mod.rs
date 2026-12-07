@@ -25,15 +25,17 @@ use core::time::Duration;
 use std::path::Path;
 
 pub fn controller_config() -> buffering_runtime::ControllerConfig {
-    buffering_runtime::ControllerConfig::new(
-        buffering_runtime::JitterConfig::for_profile(broadcast_core::Profile::Server),
-        buffering_runtime::PolicyConfig::for_profile(broadcast_core::Profile::Server),
-        core::time::Duration::from_millis(20),
-        core::time::Duration::from_millis(200),
-        16,
-        16,
-    )
-    .expect("a valid configuration")
+    buffering_runtime::ControllerConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_jitter(buffering_runtime::JitterConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .with_policy(buffering_runtime::PolicyConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .with_starve_threshold(core::time::Duration::from_millis(20))
+        .with_nodata_after(core::time::Duration::from_millis(200))
+        .with_event_queue_cap(16)
+        .with_max_tracks(16)
 }
 
 pub const TICKS_PER_US: u64 = 27;

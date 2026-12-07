@@ -471,15 +471,17 @@ pub fn config() -> Config {
 }
 
 pub fn controller_config() -> buffering_runtime::ControllerConfig {
-    buffering_runtime::ControllerConfig::new(
-        buffering_runtime::JitterConfig::for_profile(broadcast_core::Profile::Server),
-        buffering_runtime::PolicyConfig::for_profile(broadcast_core::Profile::Server),
-        Duration::from_millis(20),
-        Duration::from_millis(200),
-        16,
-        16,
-    )
-    .expect("a valid buffering configuration")
+    buffering_runtime::ControllerConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_jitter(buffering_runtime::JitterConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .with_policy(buffering_runtime::PolicyConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .with_starve_threshold(Duration::from_millis(20))
+        .with_nodata_after(Duration::from_millis(200))
+        .with_event_queue_cap(16)
+        .with_max_tracks(16)
 }
 
 pub fn srt_arq_bounds() -> srt_runtime::arq::ArqBounds {

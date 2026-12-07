@@ -40,7 +40,13 @@ fn cfg() -> ControllerConfig {
     let d = crate::support::controller_config();
     let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = p.min;
-    ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap()
+    ControllerConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_jitter(d.jitter)
+        .with_policy(p)
+        .with_starve_threshold(d.starve_threshold)
+        .with_nodata_after(d.nodata_after)
+        .with_event_queue_cap(16)
+        .with_max_tracks(16)
 }
 
 type Run = (Vec<(Duration, Event)>, Duration, Vec<Duration>);
@@ -134,8 +140,13 @@ fn chunkless_callers_coalesce_within_a_millisecond() {
         let d = crate::support::controller_config();
         let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
         p.k1_q8 = 1;
-        let cfg = ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16)
-            .unwrap()
+        let cfg = ControllerConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_jitter(d.jitter)
+            .with_policy(p)
+            .with_starve_threshold(d.starve_threshold)
+            .with_nodata_after(d.nodata_after)
+            .with_event_queue_cap(16)
+            .with_max_tracks(16)
             .with_track_granularity(floor);
         let mut c = BufferController::new(cfg, None).unwrap();
         let mut t = dur(1_000_000);

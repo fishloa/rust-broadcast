@@ -52,7 +52,13 @@ fn cfg(initial_us: Duration) -> ControllerConfig {
     let d = crate::support::controller_config();
     let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = initial_us;
-    ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap()
+    ControllerConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_jitter(d.jitter)
+        .with_policy(p)
+        .with_starve_threshold(d.starve_threshold)
+        .with_nodata_after(d.nodata_after)
+        .with_event_queue_cap(16)
+        .with_max_tracks(16)
 }
 
 struct Out {
