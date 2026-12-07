@@ -1300,6 +1300,42 @@ impl LowLatencyConfig {
         self.hold_back = hold_back;
         self
     }
+
+    /// Set `BYTERANGE-START` of `#EXT-X-PRELOAD-HINT` (`None` implies 0).
+    #[must_use]
+    pub fn with_preload_hint_byte_range_start(mut self, start: Option<u64>) -> Self {
+        self.preload_hint_byte_range_start = start;
+        self
+    }
+
+    /// Set `BYTERANGE-LENGTH` of `#EXT-X-PRELOAD-HINT` (`None` means to the
+    /// end of the resource).
+    #[must_use]
+    pub fn with_preload_hint_byte_range_length(mut self, length: Option<u64>) -> Self {
+        self.preload_hint_byte_range_length = length;
+        self
+    }
+
+    /// Set the unmodeled attributes rendered on `#EXT-X-SERVER-CONTROL`.
+    #[must_use]
+    pub fn with_sc_extra_attrs(mut self, attrs: Vec<(String, AttrValue)>) -> Self {
+        self.sc_extra_attrs = attrs;
+        self
+    }
+
+    /// Set the unmodeled attributes rendered on `#EXT-X-PART-INF`.
+    #[must_use]
+    pub fn with_pi_extra_attrs(mut self, attrs: Vec<(String, AttrValue)>) -> Self {
+        self.pi_extra_attrs = attrs;
+        self
+    }
+
+    /// Set the unmodeled attributes rendered on `#EXT-X-PRELOAD-HINT`.
+    #[must_use]
+    pub fn with_ph_extra_attrs(mut self, attrs: Vec<(String, AttrValue)>) -> Self {
+        self.ph_extra_attrs = attrs;
+        self
+    }
 }
 
 impl Default for LowLatencyConfig {
