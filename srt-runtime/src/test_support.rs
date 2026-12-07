@@ -11,12 +11,11 @@ pub(crate) const DEFAULT_CADENCE: LinkCadence = LinkCadence {
     kmreq_min_interval: Duration::from_millis(100),
 };
 
-pub(crate) const SRT_TIMEOUTS: Timeouts = Timeouts::new(
-    Duration::from_secs(10),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-);
+pub(crate) const SRT_TIMEOUTS: Timeouts = Timeouts::for_profile(broadcast_core::Profile::Headend)
+    .with_connect(Duration::from_secs(10))
+    .with_handshake(Duration::from_secs(5))
+    .with_read_idle(Duration::from_secs(5))
+    .with_write(Duration::from_secs(5));
 
 pub(crate) const TEST_DRIFT_SAMPLE_COUNT: u32 = 1000;
 pub(crate) const TEST_DRIFT_WINDOW: core::num::NonZeroU32 =

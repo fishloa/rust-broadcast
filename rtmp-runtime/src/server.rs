@@ -201,7 +201,7 @@ impl RtmpServerConfig {
     /// A configuration advertising `chunk_size`, `window_ack_size` and `peer_bandwidth` on
     /// `connect`, admitting any publisher and holding its peer to `limits`.
     #[must_use]
-    pub fn new(
+    pub(crate) fn new(
         limits: ServerLimits,
         chunk_size: u32,
         window_ack_size: u32,
@@ -248,6 +248,20 @@ impl RtmpServerConfig {
         damage_policy: broadcast_core::damage::DamagePolicy,
     ) -> Self {
         self.damage_policy = damage_policy;
+        self
+    }
+
+    /// Replace [`Self::window_ack_size`].
+    #[must_use]
+    pub const fn with_window_ack_size(mut self, window_ack_size: u32) -> Self {
+        self.window_ack_size = window_ack_size;
+        self
+    }
+
+    /// Replace [`Self::peer_bandwidth`].
+    #[must_use]
+    pub const fn with_peer_bandwidth(mut self, peer_bandwidth: u32) -> Self {
+        self.peer_bandwidth = peer_bandwidth;
         self
     }
 }

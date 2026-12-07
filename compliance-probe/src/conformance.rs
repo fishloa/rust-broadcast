@@ -36,7 +36,7 @@ pub struct PcrLimits {
 impl PcrLimits {
     /// Limits with the given guard and smoothing factor.
     #[must_use]
-    pub const fn new(discontinuity_guard: Duration, ewma_alpha: f64) -> Self {
+    pub(crate) const fn new(discontinuity_guard: Duration, ewma_alpha: f64) -> Self {
         Self {
             discontinuity_guard,
             ewma_alpha,

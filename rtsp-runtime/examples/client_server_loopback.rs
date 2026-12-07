@@ -74,8 +74,15 @@ fn main() {
     // A fixed id is fine for a demo; a real server draws from the CSPRNG
     // (`SessionIdSource::default()`).
     let mut server = ServerSession::new(
-        RtspServerConfig::new(LIMITS, Timeouts::new(TIMEOUT, TIMEOUT, TIMEOUT, TIMEOUT))
-            .with_session_ids(SessionIdSource::counter(0x0123_4567_89ab_cdef)),
+        RtspServerConfig::new(
+            LIMITS,
+            Timeouts::for_profile(broadcast_core::Profile::Headend)
+                .with_connect(TIMEOUT)
+                .with_handshake(TIMEOUT)
+                .with_read_idle(TIMEOUT)
+                .with_write(TIMEOUT),
+        )
+        .with_session_ids(SessionIdSource::counter(0x0123_4567_89ab_cdef)),
     )
     .expect("a server session");
     let mut client = ClientSession::new(RtspClientConfig::new(LIMITS)).expect("a client session");

@@ -57,13 +57,7 @@
 //!
 //! let mut caller = CallerHandshake::new(
 //!     0x1111_1111,
-//!     HandshakeConfig::new(
-//!         Duration::from_millis(120),
-//!         1500,
-//!         8192,
-//!         Duration::from_millis(250),
-//!         12,
-//!     )
+//!     HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_latency(Duration::from_millis(120)).with_mtu(1500).with_max_flow_window_size(8192).with_retransmit_after(Duration::from_millis(250)).with_max_retries(12)
 //!         .with_latency(Duration::from_millis(180))
 //!         .with_stream_id(Some("live/camera-1".into())),
 //! );
@@ -71,13 +65,7 @@
 //! let mut listener = ListenerHandshake::new(
 //!     0x2222_2222,
 //!     0xC0FF_EE42,
-//!     HandshakeConfig::new(
-//!         Duration::from_millis(120),
-//!         1500,
-//!         8192,
-//!         Duration::from_millis(250),
-//!         12,
-//!     ).with_latency(Duration::from_millis(250)),
+//!     HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_latency(Duration::from_millis(120)).with_mtu(1500).with_max_flow_window_size(8192).with_retransmit_after(Duration::from_millis(250)).with_max_retries(12).with_latency(Duration::from_millis(250)),
 //! );
 //!
 //! let mut to_listener = caller.start().unwrap();

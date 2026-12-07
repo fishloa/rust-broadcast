@@ -516,12 +516,11 @@ async fn pending_media_queue_is_capped_while_exchange_waits() {
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn test_timeouts() -> broadcast_net::timeouts::Timeouts {
-    broadcast_net::timeouts::Timeouts::new(
-        core::time::Duration::from_secs(10),
-        core::time::Duration::from_secs(10),
-        core::time::Duration::from_secs(30),
-        core::time::Duration::from_secs(10),
-    )
+    broadcast_net::timeouts::Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(core::time::Duration::from_secs(10))
+        .with_handshake(core::time::Duration::from_secs(10))
+        .with_read_idle(core::time::Duration::from_secs(30))
+        .with_write(core::time::Duration::from_secs(10))
 }
 
 /// Reads bytes off `sock` until a complete RTSP message (terminated by the

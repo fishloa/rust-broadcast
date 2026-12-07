@@ -957,12 +957,11 @@ mod tests {
                     rtsp_runtime::RtspLimits::for_profile(broadcast_core::Profile::Server),
                 ))
                 .expect("a session"),
-                broadcast_net::timeouts::Timeouts::new(
-                    TEARDOWN_TIMEOUT,
-                    TEARDOWN_TIMEOUT,
-                    TEARDOWN_TIMEOUT,
-                    TEARDOWN_TIMEOUT,
-                ),
+                broadcast_net::timeouts::Timeouts::for_profile(broadcast_core::Profile::Headend)
+                    .with_connect(TEARDOWN_TIMEOUT)
+                    .with_handshake(TEARDOWN_TIMEOUT)
+                    .with_read_idle(TEARDOWN_TIMEOUT)
+                    .with_write(TEARDOWN_TIMEOUT),
             ),
         )
         .await

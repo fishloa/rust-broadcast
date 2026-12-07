@@ -40,7 +40,10 @@ pub fn run(path: &str, json: bool) -> ExitCode {
         Err(code) => return code,
     };
 
-    let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(crate::util::SI_GATE_CAPACITY),
+    );
     let mut store = EpgStore::new(EPG_LIMITS);
     // `EpgStore::feed_with_pid` ingests EIT only; SDT must be reassembled
     // separately and handed to `feed_sdt` to attach service names.

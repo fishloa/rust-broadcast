@@ -375,12 +375,13 @@ pub fn srt_caller_config() -> SrtCallerConfig {
     SrtCallerConfig::new(
         broadcast_client::bounds::SrtTimings::for_profile(broadcast_core::Profile::Headend)
             .with_latency(DEFAULT_LATENCY)
-            .with_timeouts(Timeouts::new(
-                Duration::from_secs(10),
-                DEFAULT_HANDSHAKE_TIMEOUT,
-                DEFAULT_PEER_IDLE_TIMEOUT,
-                Duration::from_secs(10),
-            ))
+            .with_timeouts(
+                Timeouts::for_profile(broadcast_core::Profile::Headend)
+                    .with_connect(Duration::from_secs(10))
+                    .with_handshake(DEFAULT_HANDSHAKE_TIMEOUT)
+                    .with_read_idle(DEFAULT_PEER_IDLE_TIMEOUT)
+                    .with_write(Duration::from_secs(10)),
+            )
             .with_cadence(DEFAULT_CADENCE)
             .with_mtu(1500)
             .with_max_flow_window_size(8192)
@@ -480,10 +481,11 @@ pub fn config() -> Config {
             .with_hls_bounds(DEFAULT_HLS_BOUNDS)
             .with_isobmff_limits(DEFAULT_ISOBMFF_LIMITS)
             .with_rtsp_limits(DEFAULT_RTSP_LIMITS)
-            .with_timeline_jump(Some(transmux::TimelineJumpConfig::new(
-                core::time::Duration::from_secs(1),
-                core::time::Duration::from_secs(5),
-            )))
+            .with_timeline_jump(Some(
+                transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+                    .with_backward(core::time::Duration::from_secs(1))
+                    .with_forward_slack(core::time::Duration::from_secs(5)),
+            ))
             .with_rtmp_play(
                 broadcast_client::bounds::RtmpPlayBounds::for_profile(
                     broadcast_core::Profile::Headend,

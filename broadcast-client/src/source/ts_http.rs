@@ -101,7 +101,10 @@ impl TsHttpSource {
             caller_actions: VecDeque::new(),
             last_pcr_27mhz: None,
             now,
-            declared: Some(DeclaredStreams::new(hold_limits.si_gate_capacity)),
+            declared: Some(DeclaredStreams::new(
+                hold_limits.si_gate_capacity,
+                hold_limits.profile,
+            )),
             expected: BTreeMap::new(),
             resolved: BTreeSet::new(),
             hold: None,
@@ -408,7 +411,10 @@ impl TsHttpSource {
             crate::tshttp::Event::Connected => {
                 self.refused = None;
                 self.release_hold();
-                self.declared = Some(DeclaredStreams::new(self.hold_limits.si_gate_capacity));
+                self.declared = Some(DeclaredStreams::new(
+                    self.hold_limits.si_gate_capacity,
+                    self.hold_limits.profile,
+                ));
                 self.expected.clear();
                 self.resolved.clear();
                 self.tracks.clear();

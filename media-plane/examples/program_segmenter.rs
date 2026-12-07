@@ -131,10 +131,11 @@ fn config() -> SegmenterConfig {
             targets: IDR_TARGETS,
             floor: Duration::from_secs(IDR_FLOOR_SECS),
         }),
-        timeline_jump: Some(transmux::TimelineJumpConfig::new(
-            Duration::from_secs(JUMP_BACK_SECS),
-            Duration::from_secs(JUMP_FORWARD_SECS),
-        )),
+        timeline_jump: Some(
+            transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_backward(Duration::from_secs(JUMP_BACK_SECS))
+                .with_forward_slack(Duration::from_secs(JUMP_FORWARD_SECS)),
+        ),
     };
     SegmenterConfig::new(limits, targets).with_container(transmux::Container::MpegTs)
 }

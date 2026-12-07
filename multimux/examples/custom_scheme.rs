@@ -240,7 +240,9 @@ async fn run_demo(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     let mut driver: IngestDriver<DemoSession> = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake, trunk_config, test_harness::values::nz(4)),
+        media_plane::IngestConfig::for_profile(broadcast_core::Profile::Headend, handshake)
+            .with_trunk(trunk_config)
+            .with_max_programs(test_harness::values::nz(4)),
     );
 
     let mut progress = DriverProgress::new();

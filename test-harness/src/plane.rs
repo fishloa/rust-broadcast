@@ -38,5 +38,7 @@ pub fn max_programs() -> NonZeroUsize {
 }
 
 pub fn ingest_config(handshake: HandshakePolicy) -> IngestConfig {
-    IngestConfig::new(handshake, trunk_config(), max_programs())
+    IngestConfig::for_profile(broadcast_core::Profile::Headend, handshake)
+        .with_trunk(trunk_config())
+        .with_max_programs(max_programs())
 }

@@ -581,11 +581,9 @@ fn run_watch(args: &WatchArgs) -> Result<(), Box<dyn std::error::Error>> {
     let (mut publisher, receiver) = metrics_server::channel(&state, PUBLISH_INTERVAL);
     let shutdown = CancellationToken::new();
     let preset = MetricsServerConfig::for_profile(profile);
-    let config = MetricsServerConfig::new(
-        args.metrics_max_conns.unwrap_or(preset.max_conns),
-        args.metrics_io_timeout.unwrap_or(preset.io_timeout),
-        preset.accept_error_backoff,
-    );
+    let config = preset
+        .with_max_conns(args.metrics_max_conns.unwrap_or(preset.max_conns))
+        .with_io_timeout(args.metrics_io_timeout.unwrap_or(preset.io_timeout));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;

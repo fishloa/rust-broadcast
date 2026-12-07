@@ -248,6 +248,7 @@ impl Remux {
                 id,
                 config,
                 limits.si_gate_capacity,
+                limits.profile,
                 limits.pcr_max_interval,
                 limits.max_report_keys,
             ),

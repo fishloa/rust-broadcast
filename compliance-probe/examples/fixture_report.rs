@@ -62,7 +62,9 @@ fn main() {
 
     let mut probe = Probe::new(
         PROBE_SI_KEYS,
-        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        compliance_probe::PcrLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_discontinuity_guard(core::time::Duration::from_secs(10))
+            .with_ewma_alpha(0.1),
     );
     for (i, packet) in PacketReader::new(file, READ_CHUNK_LEN, RESYNC).enumerate() {
         let packet = packet.unwrap_or_else(|e| panic!("fixture read failed: {e}"));

@@ -157,7 +157,9 @@ fn main() {
     // announces one program, so a small ceiling is ample here.
     let mut driver = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake, trunk_config, test_harness::values::nz(4)),
+        media_plane::IngestConfig::for_profile(broadcast_core::Profile::Headend, handshake)
+            .with_trunk(trunk_config)
+            .with_max_programs(test_harness::values::nz(4)),
     );
 
     // Feed the capture in bounded chunks, subscribing a `SampleCursor` the

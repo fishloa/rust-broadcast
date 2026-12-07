@@ -32,7 +32,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let file = std::fs::File::open(&path)?;
 
     let registry = logical_channel_registry();
-    let mut demux = SiDemux::new(SiDemuxConfig::new(NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(NonZeroUsize::MAX),
+    );
     let mut collector = SectionSetCollector::new(MAX_PARTIAL_TABLES);
     let mut list = ServiceList::new(
         ServiceListLimits::for_profile(broadcast_core::Profile::Headend)

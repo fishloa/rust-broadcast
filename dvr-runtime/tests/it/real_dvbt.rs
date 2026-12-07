@@ -47,7 +47,10 @@ fn dvr_config() -> ArchiveConfig {
 }
 
 fn services_in(ts: &[u8]) -> BTreeSet<u16> {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let mut services = BTreeSet::new();
     let mut offset = 0usize;
     while offset + TS_PACKET <= ts.len() {
@@ -242,7 +245,8 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
     const TF1: u16 = 0x0601;
     let ts_bytes = test_fixtures::read(FIXTURE);
     let mut discover = SiDemux::new(
-        SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX)
             .with_dvb_si_pids(false)
             .with_pid(dvb_si::tables::eit::PID),
     );

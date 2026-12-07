@@ -554,7 +554,7 @@ impl HandshakeConfig {
     /// `max_retries` retransmissions. Every number is the caller's: the crate supplies none.
     /// The rest starts as this crate's feature set with no stream id, group or encryption.
     #[must_use]
-    pub fn new(
+    pub(crate) fn new(
         latency: Duration,
         mtu: u32,
         max_flow_window_size: u32,

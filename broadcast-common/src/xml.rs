@@ -235,7 +235,7 @@ pub fn read_tree<N: Namespace>(
     root: &str,
     limits: &XmlLimits,
 ) -> Result<Elem<N>, XmlError> {
-    let budget = XmlBudget::new(limits.clone());
+    let budget = XmlBudget::new(*limits);
     budget.check_input(xml.len()).map_err(XmlError::Limit)?;
     let text = core::str::from_utf8(xml).map_err(|e| XmlError::InvalidUtf8 {
         valid_up_to: e.valid_up_to(),

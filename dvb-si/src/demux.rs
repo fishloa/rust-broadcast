@@ -39,7 +39,7 @@
 //! packet[4] = POINTER_FIELD_START;
 //! packet[5..5 + section.len()].copy_from_slice(&section);
 //!
-//! let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+//! let mut demux = SiDemux::new(SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(core::num::NonZeroUsize::MAX));
 //! let events: Vec<_> = demux.feed(&packet).collect();
 //! assert_eq!(events.len(), 1);
 //! match events[0].table_section() {
@@ -319,7 +319,7 @@ impl SiDemuxConfig {
     /// The capacity is a [`NonZeroUsize`], so a gate that retains nothing is
     /// unrepresentable; `NonZeroUsize::MAX` states no bound.
     #[must_use]
-    pub fn new(gate_capacity: NonZeroUsize) -> Self {
+    pub(crate) fn new(gate_capacity: NonZeroUsize) -> Self {
         Self {
             follow_pat: true,
             dvb_si_pids: true,
@@ -327,6 +327,12 @@ impl SiDemuxConfig {
             gate_capacity,
             extra_pids: Vec::new(),
         }
+    }
+
+    /// The most section keys the version gate keeps.
+    #[must_use]
+    pub fn gate_capacity(&self) -> NonZeroUsize {
+        self.gate_capacity
     }
 
     /// When `true` (default), an emitted (changed) PAT auto-adds each
@@ -757,12 +763,12 @@ mod tests {
     /// A gate capacity of zero retains nothing, so with the old `usize` setter
     /// `gate_capacity(0)` behaved as capacity 1 (an entry was stored, then
     /// evicted on the next insert). The capacity is now a `NonZeroUsize`:
-    /// `SiDemuxConfig::new(NonZeroUsize::new(0)..)`
-    /// does not type-check, and the only representable capacities are >= 1.
+    /// `with_gate_capacity(NonZeroUsize::new(0)..)` does not type-check, and the only representable capacities are >= 1.
     #[test]
     fn gate_capacity_cannot_be_zero() {
         assert!(NonZeroUsize::new(0).is_none());
-        let cfg = SiDemuxConfig::new(NonZeroUsize::MIN);
+        let cfg = SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+            .with_gate_capacity(NonZeroUsize::MIN);
         let mut demux = SiDemux::new(cfg);
         let pat = pat_section(0x0001, 0, &[(1, 0x0100)]);
         assert_eq!(demux.feed(&ts_packet(0x0000, &pat)).count(), 1);
@@ -780,7 +786,8 @@ mod tests {
         const LEGIT_PID: u16 = 0x0100;
         const FLOOD_PID: u16 = 0x0200;
         let mut demux = SiDemux::new(
-            SiDemuxConfig::new(NonZeroUsize::new(CAPACITY).expect("a non-zero gate capacity"))
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(NonZeroUsize::new(CAPACITY).expect("a non-zero gate capacity"))
                 .with_dvb_si_pids(false)
                 .with_pid(Pid::from_const(LEGIT_PID))
                 .with_pid(Pid::from_const(FLOOD_PID)),
@@ -835,7 +842,8 @@ mod tests {
             ),
         );
         let mut quiet = SiDemux::new(
-            SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX)
                 .with_dvb_si_pids(false)
                 .with_emit_repeats(true)
                 .with_pid(crate::tables::eit::PID),
@@ -843,14 +851,20 @@ mod tests {
         assert_eq!(quiet.feed(&pkt).count(), 1);
         assert_eq!(quiet.feed(&pkt).count(), 1, "repeats are emitted");
 
-        let mut elsewhere =
-            SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_dvb_si_pids(false));
+        let mut elsewhere = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX)
+                .with_dvb_si_pids(false),
+        );
         assert_eq!(elsewhere.feed(&pkt).count(), 0, "EIT PID not watched");
     }
 
     #[test]
     fn pat_emits_once_suppresses_repeat_reemits_on_version_change() {
-        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let mut demux = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        );
 
         let pat_v0 = pat_section(0x0001, 0, &[(1, 0x0100)]);
         let pat_v1 = pat_section(0x0001, 1, &[(1, 0x0100)]);
@@ -880,7 +894,10 @@ mod tests {
     #[test]
     fn follow_pat_registers_pmt_pid_and_emits_typed_pmt() {
         use crate::tables::AnyTableSection;
-        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let mut demux = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        );
 
         // PAT maps programme 1 -> PMT on PID 0x0100.
         let pat = pat_section(0x0001, 0, &[(1, 0x0100)]);
@@ -905,7 +922,10 @@ mod tests {
     #[test]
     fn follow_pat_stops_watching_pmt_pid_dropped_by_a_later_pat_version() {
         use crate::tables::AnyTableSection;
-        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let mut demux = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        );
 
         // v0: programme 1 -> PMT on 0x0100.
         let pat_v0 = pat_section(0x0001, 0, &[(1, 0x0100)]);
@@ -943,7 +963,10 @@ mod tests {
             long_section(0x46, 1000, 0, 0, &payload)
         };
         let (a, b) = (sdt(1, 0xA1), sdt(2, 0xB2));
-        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let mut demux = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        );
         for section in [&a, &b] {
             assert_eq!(demux.feed(&ts_packet(0x0011, section)).count(), 1);
         }
@@ -961,7 +984,10 @@ mod tests {
     /// unchanged PMT is emitted again.
     #[test]
     fn a_programme_the_pat_dropped_and_re_adds_emits_its_unchanged_pmt_again() {
-        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let mut demux = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        );
         let pmt = pmt_section(1, 0, 0x0100);
 
         demux
@@ -994,7 +1020,9 @@ mod tests {
     #[test]
     fn follow_pat_never_drops_a_protected_pid() {
         let mut demux = SiDemux::new(
-            SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_pid(Pid::from_const(0x0100)),
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX)
+                .with_pid(Pid::from_const(0x0100)),
         );
 
         let pat_v0 = pat_section(0x0001, 0, &[(1, 0x0100)]);
@@ -1011,7 +1039,10 @@ mod tests {
 
     #[test]
     fn corrupted_crc_sdt_dropped_and_counted() {
-        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let mut demux = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        );
         // SDT actual = table_id 0x42, carried on SDT_BAT pid 0x0011.
         let mut sdt = long_section(0x42, 0x0001, 0, 0, &[0xDE, 0xAD, 0xBE, 0xEF]);
         // Corrupt a payload byte AFTER the CRC was computed.
@@ -1026,7 +1057,10 @@ mod tests {
 
     #[test]
     fn gate_capacity_evicts_fifo_and_reemits() {
-        let mut demux = SiDemux::new(SiDemuxConfig::new(NonZeroUsize::new(2).unwrap()));
+        let mut demux = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(NonZeroUsize::new(2).unwrap()),
+        );
 
         // Three distinct EIT sections (table_id 0x4E) by table_id_extension,
         // all on the EIT pid 0x0012.
@@ -1046,7 +1080,10 @@ mod tests {
 
     #[test]
     fn garbage_packet_counted_no_panic() {
-        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let mut demux = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        );
         let garbage = [0x00u8; TS_PACKET_SIZE]; // bad sync byte
         let evts: Vec<_> = demux.feed(&garbage).collect();
         assert_eq!(evts.len(), 0);
@@ -1056,8 +1093,11 @@ mod tests {
 
     #[test]
     fn emit_repeats_bypasses_suppression() {
-        let mut demux =
-            SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_emit_repeats(true));
+        let mut demux = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX)
+                .with_emit_repeats(true),
+        );
         let pat = pat_section(0x0001, 0, &[(1, 0x0100)]);
         let pkt = ts_packet(0x0000, &pat);
         assert_eq!(demux.feed(&pkt).count(), 1);
@@ -1086,7 +1126,10 @@ mod tests {
             b
         }
 
-        let mut d = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let mut d = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        );
         d.feed(&ts_packet(0, &pat_bytes(0, true, 0, 1, 0x0100)))
             .for_each(drop);
         d.feed(&ts_packet(0, &pat_bytes(0, true, 1, 1, 0x0101)))

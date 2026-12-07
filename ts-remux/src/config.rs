@@ -199,6 +199,10 @@ pub struct RemuxLimits {
     /// The output section scheduler's bounds (the PAT, PMT, CAT, SDT and
     /// forwarded SI it repeats).
     pub si_mux: dvb_si::mux::SiMuxLimits,
+    /// The deployment class these bounds were built for. The input SI
+    /// demultiplexers start from this profile's preset, so a bound that type
+    /// gains later takes this profile's value.
+    pub profile: broadcast_core::Profile,
 }
 
 impl RemuxLimits {
@@ -275,6 +279,7 @@ impl RemuxLimits {
             ),
             si_mux: dvb_si::mux::SiMuxLimits::for_profile(profile)
                 .with_max_rejected(REMUX_SIMUX_REJECTIONS_KEPT),
+            profile,
         }
     }
     /// Replace `max_queued_packets_per_input`.
@@ -351,6 +356,12 @@ impl RemuxLimits {
     #[must_use]
     pub const fn with_max_report_keys(mut self, value: usize) -> Self {
         self.max_report_keys = value;
+        self
+    }
+    /// Replace `profile`.
+    #[must_use]
+    pub const fn with_profile(mut self, value: broadcast_core::Profile) -> Self {
+        self.profile = value;
         self
     }
     /// Replace `si_mux`.
@@ -565,6 +576,7 @@ mod preset_tests {
                 max_report_keys: 2048,
                 si_mux: dvb_si::mux::SiMuxLimits::for_profile(broadcast_core::Profile::Headend)
                     .with_max_rejected(core::num::NonZeroUsize::MIN),
+                profile: broadcast_core::Profile::Headend,
             }
         );
 

@@ -544,11 +544,10 @@ impl DvrConfig {
 
     /// The bounds of one catch-up archive reader's parsed-playlist cache.
     pub(crate) fn cache_limits(&self) -> dvr_runtime::fs::CacheLimits {
-        dvr_runtime::fs::CacheLimits::new(
-            self.index_cache_entries,
-            self.index_cache_segments,
-            self.playlist_limits(),
-        )
+        dvr_runtime::fs::CacheLimits::for_profile(broadcast_core::Profile::Server)
+            .with_entries(self.index_cache_entries)
+            .with_segments(self.index_cache_segments)
+            .with_playlist(self.playlist_limits())
     }
 
     fn playlist_limits(&self) -> broadcast_hls::limits::Limits {
@@ -866,7 +865,10 @@ mod tests {
         assert_eq!(set.store_retries, 0);
         assert_eq!(
             set.cache_limits(),
-            dvr_runtime::fs::CacheLimits::new(8, 64, set.playlist_limits())
+            dvr_runtime::fs::CacheLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_entries(8)
+                .with_segments(64)
+                .with_playlist(set.playlist_limits())
         );
         assert_eq!(
             set.lock_retry(),

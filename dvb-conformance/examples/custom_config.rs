@@ -44,7 +44,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         RepetitionTable::STANDARD.minimum
     );
 
-    let mut config = Config::new(MAX_TRACKED_SI_KEYS);
+    let mut config = Config::for_profile(broadcast_core::Profile::Headend)
+        .with_max_tracked_si_keys(MAX_TRACKED_SI_KEYS);
     config.pat_max_interval = PAT_LIMIT;
     let mut monitor = ConformanceMonitor::with_config(config);
 

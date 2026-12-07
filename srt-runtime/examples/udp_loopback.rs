@@ -33,12 +33,11 @@ const PAYLOADS: usize = 10;
 const PASSPHRASE: &str = "correct-horse-battery";
 
 fn io_config() -> Result<IoConfig, srt_runtime::Error> {
-    let timeouts = Timeouts::new(
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-    );
+    let timeouts = Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(Duration::from_secs(5))
+        .with_handshake(Duration::from_secs(5))
+        .with_read_idle(Duration::from_secs(5))
+        .with_write(Duration::from_secs(5));
     let cadence = LinkCadence {
         handshake_retransmit: Duration::from_millis(250),
         keepalive: Duration::from_secs(1),
@@ -84,19 +83,18 @@ fn io_config() -> Result<IoConfig, srt_runtime::Error> {
 }
 
 fn handshake(sek: Vec<u8>) -> HandshakeConfig {
-    HandshakeConfig::new(
-        Duration::from_millis(120),
-        MTU,
-        8192,
-        Duration::from_millis(250),
-        12,
-    )
-    .with_encryption_field(EncryptionField::Aes128)
-    .with_crypto(Some(CryptoConfig::new(
-        PASSPHRASE.as_bytes().to_vec(),
-        [0x5A; 16],
-        sek,
-    )))
+    HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_latency(Duration::from_millis(120))
+        .with_mtu(MTU)
+        .with_max_flow_window_size(8192)
+        .with_retransmit_after(Duration::from_millis(250))
+        .with_max_retries(12)
+        .with_encryption_field(EncryptionField::Aes128)
+        .with_crypto(Some(CryptoConfig::new(
+            PASSPHRASE.as_bytes().to_vec(),
+            [0x5A; 16],
+            sek,
+        )))
 }
 
 #[tokio::main(flavor = "current_thread")]

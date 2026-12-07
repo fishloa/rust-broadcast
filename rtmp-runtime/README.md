@@ -59,7 +59,7 @@ let limits = ServerLimits::for_profile(broadcast_core::Profile::Server)
     .with_max_command_len(16 * 1024)
     .with_max_failed_publish_attempts(3);
 let capture = std::fs::read("../fixtures/rtmp/obs-publish.bin").unwrap();
-let mut session = ServerSession::new(RtmpServerConfig::new(limits, 4096, 2_500_000, 2_500_000));
+let mut session = ServerSession::new(RtmpServerConfig::for_profile(broadcast_core::Profile::Server).with_limits(limits).with_chunk_size(4096).with_window_ack_size(2_500_000).with_peer_bandwidth(2_500_000));
 let mut flv = Vec::new();
 let mut published = false;
 for chunk in capture.chunks(1400) {
@@ -97,14 +97,7 @@ let chunk = ChunkLimits::for_profile(broadcast_core::Profile::Server)
 let amf0 = Amf0Limits::for_profile(broadcast_core::Profile::Server)
     .with_max_depth(16)
     .with_max_values(1024);
-let mut config = RtmpClientConfig::new(
-    ClientLimits::for_profile(broadcast_core::Profile::Server)
-        .with_chunk(chunk)
-        .with_amf0(amf0),
-    4096,
-    2_500_000,
-    Duration::from_secs(3),
-);
+let mut config = RtmpClientConfig::for_profile(broadcast_core::Profile::Server).with_limits(ClientLimits::for_profile(broadcast_core::Profile::Server) .with_chunk(chunk) .with_amf0(amf0)).with_chunk_size(4096).with_window_ack_size(2_500_000).with_play_buffer(Duration::from_secs(3));
 config.app = "live".into();
 config.stream_key = "key".into();
 let mut client = ClientSession::new(config);
@@ -113,7 +106,7 @@ let server_limits = ServerLimits::for_profile(broadcast_core::Profile::Server)
     .with_amf0(amf0)
     .with_max_command_len(16 * 1024)
     .with_max_failed_publish_attempts(3);
-let mut server = ServerSession::new(RtmpServerConfig::new(server_limits, 4096, 2_500_000, 2_500_000));
+let mut server = ServerSession::new(RtmpServerConfig::for_profile(broadcast_core::Profile::Server).with_limits(server_limits).with_chunk_size(4096).with_window_ack_size(2_500_000).with_peer_bandwidth(2_500_000));
 
 let mut to_server = client.start();
 let (mut publishing, mut accepted) = (false, false);

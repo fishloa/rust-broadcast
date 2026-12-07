@@ -104,6 +104,7 @@ pub(crate) struct RtmpSource {
     damage_policy: broadcast_core::damage::DamagePolicy,
     max_refused_reason_bytes: usize,
     play: RtmpPlayBounds,
+    profile: broadcast_core::Profile,
 }
 
 impl RtmpSource {
@@ -111,6 +112,7 @@ impl RtmpSource {
         url: &Url,
         cfg: &TsConfig,
         play: RtmpPlayBounds,
+        profile: broadcast_core::Profile,
         now_us: u64,
     ) -> Result<Self, Error> {
         let target = parse_target(url)?;
@@ -121,6 +123,7 @@ impl RtmpSource {
             policy,
             demux: StreamingFlvDemux::new(play.flv.with_amf0(play.limits.amf0)),
             play,
+            profile,
             client: None,
             conn: None,
             next_conn: FIRST_CONN_ID,
@@ -319,12 +322,11 @@ impl RtmpSource {
     }
 
     fn client_config(&self) -> RtmpClientConfig {
-        let mut config = RtmpClientConfig::new(
-            self.play.limits,
-            self.play.chunk_size,
-            self.play.window_ack_size,
-            self.play.play_buffer,
-        );
+        let mut config = RtmpClientConfig::for_profile(self.profile)
+            .with_limits(self.play.limits)
+            .with_chunk_size(self.play.chunk_size)
+            .with_window_ack_size(self.play.window_ack_size)
+            .with_play_buffer(self.play.play_buffer);
         config.mode = ClientMode::Play;
         config.app.clone_from(&self.target.app);
         config.stream_key.clone_from(&self.target.stream);
@@ -572,6 +574,7 @@ mod tests {
             &url,
             &crate::test_support::ts_http_config(),
             crate::test_support::rtmp_play_bounds(),
+            broadcast_core::Profile::Headend,
             0,
         )
         .expect("source")

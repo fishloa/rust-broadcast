@@ -1716,28 +1716,30 @@ pub const fn rtmp_chunk_limits() -> rtmp_runtime::chunk::ChunkLimits {
 
 /// Test-size RTMP publish-server configuration.
 pub fn rtmp_server_config() -> rtmp_runtime::server::RtmpServerConfig {
-    rtmp_runtime::server::RtmpServerConfig::new(
-        rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_chunk(rtmp_chunk_limits())
-            .with_amf0(amf0_limits())
-            .with_max_command_len(RTMP_MAX_COMMAND_LEN)
-            .with_max_failed_publish_attempts(RTMP_MAX_FAILED_PUBLISH_ATTEMPTS),
-        RTMP_CHUNK_SIZE,
-        RTMP_WINDOW_ACK_SIZE,
-        RTMP_PEER_BANDWIDTH,
-    )
+    rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(
+            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_chunk(rtmp_chunk_limits())
+                .with_amf0(amf0_limits())
+                .with_max_command_len(RTMP_MAX_COMMAND_LEN)
+                .with_max_failed_publish_attempts(RTMP_MAX_FAILED_PUBLISH_ATTEMPTS),
+        )
+        .with_chunk_size(RTMP_CHUNK_SIZE)
+        .with_window_ack_size(RTMP_WINDOW_ACK_SIZE)
+        .with_peer_bandwidth(RTMP_PEER_BANDWIDTH)
 }
 
 /// Test-size RTMP playback-client configuration.
 pub fn rtmp_client_config() -> rtmp_runtime::client::RtmpClientConfig {
-    rtmp_runtime::client::RtmpClientConfig::new(
-        rtmp_runtime::client::ClientLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_chunk(rtmp_chunk_limits())
-            .with_amf0(amf0_limits()),
-        RTMP_CHUNK_SIZE,
-        RTMP_WINDOW_ACK_SIZE,
-        RTMP_PLAY_BUFFER,
-    )
+    rtmp_runtime::client::RtmpClientConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(
+            rtmp_runtime::client::ClientLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_chunk(rtmp_chunk_limits())
+                .with_amf0(amf0_limits()),
+        )
+        .with_chunk_size(RTMP_CHUNK_SIZE)
+        .with_window_ack_size(RTMP_WINDOW_ACK_SIZE)
+        .with_play_buffer(RTMP_PLAY_BUFFER)
 }
 
 const RTMP_MAX_COMMAND_LEN: usize = 64 * 1024;

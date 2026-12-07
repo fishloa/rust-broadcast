@@ -27,7 +27,10 @@ const SHARED_SERVICE_ID: u16 = 0x0301;
 fn list_from_fixture() -> ServiceList {
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
     let registry = logical_channel_registry();
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     let mut list = ServiceList::new(
         ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
@@ -75,7 +78,10 @@ fn a_service_id_shared_by_two_transport_streams_stays_two_services_with_their_ow
 #[test]
 fn without_a_nit_the_services_sort_by_key_and_carry_no_lcn() {
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     let mut list = ServiceList::new(
         ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
@@ -104,7 +110,10 @@ fn without_a_nit_the_services_sort_by_key_and_carry_no_lcn() {
 #[test]
 fn section_by_section_absorption_agrees_with_the_complete_table() {
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let mut list = ServiceList::new(
         ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
             .with_max_services(MAX_SERVICES),
@@ -126,7 +135,10 @@ fn feed_section_builds_the_same_list_as_the_explicit_absorb_calls() {
     let expected = list_from_fixture().sorted();
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
     let registry = logical_channel_registry();
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     let mut list = ServiceList::new(
         ServiceListLimits::for_profile(broadcast_core::Profile::Headend)

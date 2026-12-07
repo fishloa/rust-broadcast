@@ -44,13 +44,12 @@ pub const DRIFT_WINDOW: core::num::NonZeroU32 =
     core::num::NonZeroU32::new(1000).expect("non-zero test drift window");
 
 pub fn handshake_config() -> srt_runtime::handshake_sm::HandshakeConfig {
-    srt_runtime::handshake_sm::HandshakeConfig::new(
-        std::time::Duration::from_millis(120),
-        1500,
-        8192,
-        std::time::Duration::from_micros(83_333),
-        12,
-    )
+    srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_latency(std::time::Duration::from_millis(120))
+        .with_mtu(1500)
+        .with_max_flow_window_size(8192)
+        .with_retransmit_after(std::time::Duration::from_micros(83_333))
+        .with_max_retries(12)
 }
 
 pub const ARQ_BOUNDS: srt_runtime::arq::ArqBounds =
@@ -95,12 +94,11 @@ mod io_support {
     /// Every bound is far above what a healthy exchange needs, so a host
     /// stalled by other work cannot turn a slow handshake or a slow read into
     /// a failure; a test whose subject is a timeout sets its own.
-    pub const SRT_TIMEOUTS: Timeouts = Timeouts::new(
-        Duration::from_secs(120),
-        Duration::from_secs(120),
-        Duration::from_secs(120),
-        Duration::from_secs(120),
-    );
+    pub const SRT_TIMEOUTS: Timeouts = Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(Duration::from_secs(120))
+        .with_handshake(Duration::from_secs(120))
+        .with_read_idle(Duration::from_secs(120))
+        .with_write(Duration::from_secs(120));
 
     pub const CADENCE: LinkCadence = LinkCadence {
         handshake_retransmit: Duration::from_millis(250),

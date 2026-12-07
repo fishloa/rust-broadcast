@@ -27,7 +27,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let target = receiver.local_addr()?;
     let mut stream = UdpSectionStream::from_socket(
         tokio::net::UdpSocket::from_std(receiver)?,
-        NonZeroUsize::MAX,
+        dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+            .with_gate_capacity(NonZeroUsize::MAX),
     );
 
     let sender = tokio::net::UdpSocket::bind(loopback).await?;

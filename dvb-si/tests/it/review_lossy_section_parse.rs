@@ -48,7 +48,10 @@ where
 fn real_section(file: &str, tid: u8) -> Vec<u8> {
     let path = test_fixtures::path(file);
     let data = std::fs::read(&path).expect("committed fixture");
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     for chunk in data.chunks(TS_PACKET_SIZE) {
         if chunk.len() != TS_PACKET_SIZE {
             continue;

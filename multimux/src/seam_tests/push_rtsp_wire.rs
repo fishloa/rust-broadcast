@@ -307,12 +307,11 @@ async fn serve(mut sock: tokio::net::TcpStream) -> Vec<Recorded> {
                 .with_max_drain_items(64)
                 .with_max_auth_retries(3)
                 .with_max_auth_challenges(16),
-            broadcast_net::timeouts::Timeouts::new(
-                std::time::Duration::from_secs(10),
-                std::time::Duration::from_secs(10),
-                std::time::Duration::from_secs(30),
-                std::time::Duration::from_secs(10),
-            ),
+            broadcast_net::timeouts::Timeouts::for_profile(broadcast_core::Profile::Headend)
+                .with_connect(std::time::Duration::from_secs(10))
+                .with_handshake(std::time::Duration::from_secs(10))
+                .with_read_idle(std::time::Duration::from_secs(30))
+                .with_write(std::time::Duration::from_secs(10)),
         )
         .with_session_ids(SessionIdSource::counter(1)),
     )

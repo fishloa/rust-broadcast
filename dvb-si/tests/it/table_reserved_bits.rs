@@ -101,7 +101,10 @@ fn real_sections() -> Vec<(String, Vec<u8>)> {
         let Ok(data) = std::fs::read(&path) else {
             continue;
         };
-        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let mut demux = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        );
         let mut per_tid = std::collections::BTreeMap::<u8, u32>::new();
         for chunk in data.chunks(TS_PACKET_SIZE) {
             if chunk.len() != TS_PACKET_SIZE || chunk[0] != 0x47 {
@@ -837,7 +840,10 @@ fn archive_sections_in(path: &str, tid: u8, want: &dyn Fn(&[u8]) -> bool) -> Opt
         }
     };
     let mut extra = BTreeSet::new();
-    let mut learn = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut learn = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     packets(&mut |chunk| {
         for ev in learn.feed(chunk) {
             if let Ok(AnyTableSection::PmtSection(pmt)) = ev.table_section() {
@@ -849,7 +855,9 @@ fn archive_sections_in(path: &str, tid: u8, want: &dyn Fn(&[u8]) -> bool) -> Opt
             }
         }
     });
-    let mut builder = SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_emit_repeats(true);
+    let mut builder = SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_gate_capacity(core::num::NonZeroUsize::MAX)
+        .with_emit_repeats(true);
     for pid in &extra {
         builder = builder.with_pid(*pid);
     }

@@ -92,7 +92,7 @@ impl RetrySchedule {
 impl Timeouts {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self::new(
             profile.select(
                 CONNECT_EMBEDDED,

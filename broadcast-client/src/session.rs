@@ -220,7 +220,11 @@ impl Session {
                 config.max_sdp_tracks,
             )?))
         } else if is_srt_scheme {
-            Some(Box::new(Datagram::srt(&parsed, &config.srt)?))
+            Some(Box::new(Datagram::srt(
+                &parsed,
+                &config.srt,
+                config.profile,
+            )?))
         } else {
             None
         };
@@ -286,6 +290,7 @@ impl Session {
                 &parsed,
                 &config.ts_http,
                 config.rtmp_play,
+                config.profile,
                 now_us,
             )?))
         } else {

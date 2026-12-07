@@ -2455,7 +2455,9 @@ fn test_idr_fallback() -> TsHlsIdrFallback {
 
 #[cfg(test)]
 fn test_timeline_jump() -> transmux::TimelineJumpConfig {
-    transmux::TimelineJumpConfig::new(Duration::from_secs(1), Duration::from_secs(5))
+    transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_backward(Duration::from_secs(1))
+        .with_forward_slack(Duration::from_secs(5))
 }
 
 #[cfg(test)]

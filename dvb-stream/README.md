@@ -69,7 +69,7 @@ use futures_util::StreamExt;
 let data = std::fs::read("../fixtures/ts/m6-single.ts").unwrap(); // committed capture
 let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
 let pats = rt.block_on(async {
-    let mut s = SectionStream::new(&data[..], core::num::NonZeroUsize::MAX); // &[u8] implements AsyncRead
+    let mut s = SectionStream::new(&data[..], dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(core::num::NonZeroUsize::MAX)); // &[u8] implements AsyncRead
     let mut pats = 0u32;
     while let Some(event) = s.next().await {
         if let Ok(AnyTableSection::PatSection(pat)) = event.table_section() {
@@ -99,7 +99,7 @@ let options = UdpOptions::new()
     .with_join(join)
     .with_recv_buffer_bytes(NonZeroU32::new(4 << 20).unwrap());
 let socket = broadcast_net::udp_bind::bind_udp(bind_addr, &options)?;
-let _stream = UdpSectionStream::from_socket(tokio::net::UdpSocket::from_std(socket.into())?, core::num::NonZeroUsize::MAX);
+let _stream = UdpSectionStream::from_socket(tokio::net::UdpSocket::from_std(socket.into())?, dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(core::num::NonZeroUsize::MAX));
 # Ok(()) }
 # }
 ```

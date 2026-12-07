@@ -56,7 +56,7 @@
 //!     .with_max_command_len(16 * 1024)
 //!     .with_max_failed_publish_attempts(3);
 //! let capture = test_fixtures::read("rtmp/obs-publish.bin");
-//! let mut session = ServerSession::new(RtmpServerConfig::new(limits, 4096, 2_500_000, 2_500_000));
+//! let mut session = ServerSession::new(RtmpServerConfig::for_profile(broadcast_core::Profile::Server).with_limits(limits).with_chunk_size(4096).with_window_ack_size(2_500_000).with_peer_bandwidth(2_500_000));
 //! let mut flv = Vec::new();
 //! let mut published = false;
 //! for chunk in capture.chunks(1400) {

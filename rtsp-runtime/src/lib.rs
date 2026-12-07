@@ -43,7 +43,7 @@
 //!     .with_max_drain_items(64)
 //!     .with_max_auth_retries(3)
 //!     .with_max_auth_challenges(16);
-//! let timeouts = Timeouts::new(Duration::from_secs(10), Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(10));
+//! let timeouts = Timeouts::for_profile(broadcast_core::Profile::Server).with_connect(Duration::from_secs(10)).with_handshake(Duration::from_secs(10)).with_read_idle(Duration::from_secs(30)).with_write(Duration::from_secs(10));
 //!
 //! let url = "rtsp://127.0.0.1/stream";
 //! let track = "rtsp://127.0.0.1/stream/trackID=0";

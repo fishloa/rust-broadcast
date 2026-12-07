@@ -25,7 +25,11 @@ const TDT: u8 = 0x70;
 const TOT: u8 = 0x73;
 
 fn sections(bytes: &[u8], pid: u16) -> Vec<Vec<u8>> {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(nz(1 << 16)).with_emit_repeats(true));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(nz(1 << 16))
+            .with_emit_repeats(true),
+    );
     let mut out = Vec::new();
     for pkt in packets(bytes) {
         for ev in demux.feed(pkt) {

@@ -25,16 +25,21 @@ pub const SERVER_LIMITS: ServerLimits = ServerLimits::for_profile(broadcast_core
     .with_max_failed_publish_attempts(3);
 
 pub fn server_config() -> RtmpServerConfig {
-    RtmpServerConfig::new(SERVER_LIMITS, 4096, 2_500_000, 2_500_000)
+    RtmpServerConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(SERVER_LIMITS)
+        .with_chunk_size(4096)
+        .with_window_ack_size(2_500_000)
+        .with_peer_bandwidth(2_500_000)
 }
 
 pub fn client_config() -> RtmpClientConfig {
-    RtmpClientConfig::new(
-        ClientLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_chunk(CHUNK_LIMITS)
-            .with_amf0(AMF0_LIMITS),
-        4096,
-        2_500_000,
-        Duration::from_secs(3),
-    )
+    RtmpClientConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(
+            ClientLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_chunk(CHUNK_LIMITS)
+                .with_amf0(AMF0_LIMITS),
+        )
+        .with_chunk_size(4096)
+        .with_window_ack_size(2_500_000)
+        .with_play_buffer(Duration::from_secs(3))
 }

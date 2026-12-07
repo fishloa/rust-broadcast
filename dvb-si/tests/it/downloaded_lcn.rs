@@ -36,7 +36,10 @@ fn france_tnt_lcn_descriptors_parse() {
         .with_logical_channel_for_pds(PDS_EACEM)
         .with_logical_channel_for_pds(PDS_NORDIG);
 
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
 
     let mut nit_sets = 0usize;

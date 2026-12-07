@@ -1533,32 +1533,31 @@ impl SrtTimings {
         let handshake = srt_runtime::HandshakeConfig::for_profile(profile);
         Self {
             latency: handshake.latency,
-            timeouts: Timeouts::new(
-                profile.select(
+            timeouts: Timeouts::for_profile(profile)
+                .with_connect(profile.select(
                     SRT_CONNECT_TIMEOUT_EMBEDDED,
                     SRT_CONNECT_TIMEOUT_DEVICE,
                     SRT_CONNECT_TIMEOUT_SERVER,
                     SRT_CONNECT_TIMEOUT_HEADEND,
-                ),
-                profile.select(
+                ))
+                .with_handshake(profile.select(
                     SRT_HANDSHAKE_TIMEOUT_EMBEDDED,
                     SRT_HANDSHAKE_TIMEOUT_DEVICE,
                     SRT_HANDSHAKE_TIMEOUT_SERVER,
                     SRT_HANDSHAKE_TIMEOUT_HEADEND,
-                ),
-                profile.select(
+                ))
+                .with_read_idle(profile.select(
                     SRT_PEER_IDLE_TIMEOUT_EMBEDDED,
                     SRT_PEER_IDLE_TIMEOUT_DEVICE,
                     SRT_PEER_IDLE_TIMEOUT_SERVER,
                     SRT_PEER_IDLE_TIMEOUT_HEADEND,
-                ),
-                profile.select(
+                ))
+                .with_write(profile.select(
                     SRT_WRITE_TIMEOUT_EMBEDDED,
                     SRT_WRITE_TIMEOUT_DEVICE,
                     SRT_WRITE_TIMEOUT_SERVER,
                     SRT_WRITE_TIMEOUT_HEADEND,
-                ),
-            ),
+                )),
             cadence: srt_runtime::link::LinkCadence::for_profile(profile),
             mtu: handshake.mtu,
             max_flow_window_size: handshake.max_flow_window_size,

@@ -143,12 +143,11 @@ async fn a_response_dripped_one_byte_at_a_time_still_times_out_as_a_whole() {
 use rtsp_runtime::AsyncRtspServer;
 
 fn test_timeouts() -> broadcast_net::timeouts::Timeouts {
-    broadcast_net::timeouts::Timeouts::new(
-        core::time::Duration::from_secs(10),
-        core::time::Duration::from_secs(10),
-        core::time::Duration::from_secs(30),
-        core::time::Duration::from_secs(10),
-    )
+    broadcast_net::timeouts::Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(core::time::Duration::from_secs(10))
+        .with_handshake(core::time::Duration::from_secs(10))
+        .with_read_idle(core::time::Duration::from_secs(30))
+        .with_write(core::time::Duration::from_secs(10))
 }
 
 fn server_over(

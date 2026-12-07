@@ -25,26 +25,27 @@ const FIXTURE: &str = "rtmp/obs-publish.bin";
 const READ_CHUNK_LEN: usize = 64 * 1024;
 
 fn session_config() -> RtmpServerConfig {
-    RtmpServerConfig::new(
-        ServerLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_chunk(
-                ChunkLimits::for_profile(broadcast_core::Profile::Headend)
-                    .with_max_chunk_size(1 << 20)
-                    .with_max_message_len(1 << 20)
-                    .with_max_csids(64)
-                    .with_max_in_progress_bytes(1 << 22),
-            )
-            .with_amf0(
-                Amf0Limits::for_profile(broadcast_core::Profile::Headend)
-                    .with_max_depth(16)
-                    .with_max_values(1024),
-            )
-            .with_max_command_len(16 * 1024)
-            .with_max_failed_publish_attempts(3),
-        4096,
-        2_500_000,
-        2_500_000,
-    )
+    RtmpServerConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(
+            ServerLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_chunk(
+                    ChunkLimits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_chunk_size(1 << 20)
+                        .with_max_message_len(1 << 20)
+                        .with_max_csids(64)
+                        .with_max_in_progress_bytes(1 << 22),
+                )
+                .with_amf0(
+                    Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_depth(16)
+                        .with_max_values(1024),
+                )
+                .with_max_command_len(16 * 1024)
+                .with_max_failed_publish_attempts(3),
+        )
+        .with_chunk_size(4096)
+        .with_window_ack_size(2_500_000)
+        .with_peer_bandwidth(2_500_000)
 }
 
 fn main() -> io::Result<()> {

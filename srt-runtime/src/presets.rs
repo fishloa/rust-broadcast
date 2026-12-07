@@ -620,32 +620,31 @@ impl IoConfig {
     pub fn for_profile(profile: Profile) -> Self {
         Self {
             max_datagram: IO_MAX_DATAGRAM,
-            timeouts: broadcast_net::timeouts::Timeouts::new(
-                profile.select(
+            timeouts: broadcast_net::timeouts::Timeouts::for_profile(profile)
+                .with_connect(profile.select(
                     IO_CONNECT_TIMEOUT_EMBEDDED,
                     IO_CONNECT_TIMEOUT_DEVICE,
                     IO_CONNECT_TIMEOUT_SERVER,
                     IO_CONNECT_TIMEOUT_HEADEND,
-                ),
-                profile.select(
+                ))
+                .with_handshake(profile.select(
                     IO_HANDSHAKE_TIMEOUT_EMBEDDED,
                     IO_HANDSHAKE_TIMEOUT_DEVICE,
                     IO_HANDSHAKE_TIMEOUT_SERVER,
                     IO_HANDSHAKE_TIMEOUT_HEADEND,
-                ),
-                profile.select(
+                ))
+                .with_read_idle(profile.select(
                     IO_READ_IDLE_TIMEOUT_EMBEDDED,
                     IO_READ_IDLE_TIMEOUT_DEVICE,
                     IO_READ_IDLE_TIMEOUT_SERVER,
                     IO_READ_IDLE_TIMEOUT_HEADEND,
-                ),
-                profile.select(
+                ))
+                .with_write(profile.select(
                     IO_WRITE_TIMEOUT_EMBEDDED,
                     IO_WRITE_TIMEOUT_DEVICE,
                     IO_WRITE_TIMEOUT_SERVER,
                     IO_WRITE_TIMEOUT_HEADEND,
-                ),
-            ),
+                )),
             km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
             cadence: LinkCadence::for_profile(profile),
             listener: ListenerLimits::for_profile(profile),

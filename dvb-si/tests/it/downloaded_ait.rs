@@ -32,7 +32,8 @@ fn france_tnt_ait_descriptors_parse() {
     // The demux follows PAT → PMT well-known PIDs, but AIT PIDs are
     // signalled via application_signalling_descriptor, so add them explicitly.
     let mut demux = SiDemux::new(
-        SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX)
             .with_pid(Pid::from_const(0x010E))
             .with_pid(Pid::from_const(0x0302))
             .with_pid(Pid::from_const(0x00AA)),

@@ -20,12 +20,11 @@ pub(crate) fn limits() -> RtspLimits {
 }
 
 pub(crate) fn timeouts() -> Timeouts {
-    Timeouts::new(
-        Duration::from_secs(10),
-        Duration::from_secs(10),
-        Duration::from_secs(30),
-        Duration::from_secs(10),
-    )
+    Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(Duration::from_secs(10))
+        .with_handshake(Duration::from_secs(10))
+        .with_read_idle(Duration::from_secs(30))
+        .with_write(Duration::from_secs(10))
 }
 
 pub(crate) fn session() -> crate::client::ClientSession {

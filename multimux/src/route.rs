@@ -4881,7 +4881,8 @@ mod program_registry_tests {
         use dvb_si::tables::{AnyTableSection, RunningStatus, SectionVersion};
 
         let mut demux = SiDemux::new(
-            SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX)
                 .with_dvb_si_pids(false)
                 .with_pid(EIT_PID),
         );

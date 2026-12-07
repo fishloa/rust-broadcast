@@ -163,7 +163,9 @@ pub struct Si {
 }
 
 pub fn read_si(bytes: &[u8]) -> Si {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(nz(4096)));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend).with_gate_capacity(nz(4096)),
+    );
     let mut si = Si {
         pat: Vec::new(),
         pmts: BTreeMap::new(),
@@ -225,7 +227,9 @@ pub fn fnv(data: &[u8]) -> u64 {
 
 pub fn conformance(bytes: &[u8], bitrate: u64) -> BTreeMap<String, u64> {
     use dvb_conformance::{Config, ConformanceMonitor};
-    let mut monitor = ConformanceMonitor::with_config(Config::new(nz(4096)));
+    let mut monitor = ConformanceMonitor::with_config(
+        Config::for_profile(broadcast_core::Profile::Headend).with_max_tracked_si_keys(nz(4096)),
+    );
     for (i, pkt) in packets(bytes).enumerate() {
         let nanos = (i as u128) * 1504 * 1_000_000_000 / u128::from(bitrate);
         monitor.feed(pkt, Duration::from_nanos(nanos as u64));

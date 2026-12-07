@@ -80,7 +80,9 @@ fn watchdog(bytes: &[u8]) -> WatchState {
 fn probe(bytes: &[u8]) -> Probe {
     let mut probe = Probe::new(
         core::num::NonZeroUsize::MAX,
-        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        compliance_probe::PcrLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_discontinuity_guard(core::time::Duration::from_secs(10))
+            .with_ewma_alpha(0.1),
     );
     for (i, chunk) in bytes.chunks(TS_PACKET_SIZE).enumerate() {
         let Ok(packet) = <&[u8; TS_PACKET_SIZE]>::try_from(chunk) else {
@@ -177,7 +179,9 @@ fn indicator_counts_reports_a_stream_that_raises_events() {
 
     let mut probe = Probe::new(
         core::num::NonZeroUsize::MAX,
-        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        compliance_probe::PcrLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_discontinuity_guard(core::time::Duration::from_secs(10))
+            .with_ewma_alpha(0.1),
     );
     for index in 0..PACKETS {
         let mut packet = [0xFFu8; TS_PACKET_SIZE];

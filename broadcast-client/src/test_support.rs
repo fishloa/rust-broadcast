@@ -342,24 +342,22 @@ pub fn udp_config() -> UdpConfig {
 }
 
 pub fn timeouts() -> Timeouts {
-    Timeouts::new(
-        Duration::from_secs(10),
-        Duration::from_secs(10),
-        Duration::from_secs(30),
-        Duration::from_secs(10),
-    )
+    Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(Duration::from_secs(10))
+        .with_handshake(Duration::from_secs(10))
+        .with_read_idle(Duration::from_secs(30))
+        .with_write(Duration::from_secs(10))
 }
 
 pub fn srt_caller_config() -> SrtCallerConfig {
     SrtCallerConfig::new(
         crate::bounds::SrtTimings {
             latency: DEFAULT_LATENCY,
-            timeouts: Timeouts::new(
-                Duration::from_secs(10),
-                DEFAULT_HANDSHAKE_TIMEOUT,
-                DEFAULT_PEER_IDLE_TIMEOUT,
-                Duration::from_secs(10),
-            ),
+            timeouts: Timeouts::for_profile(broadcast_core::Profile::Headend)
+                .with_connect(Duration::from_secs(10))
+                .with_handshake(DEFAULT_HANDSHAKE_TIMEOUT)
+                .with_read_idle(DEFAULT_PEER_IDLE_TIMEOUT)
+                .with_write(Duration::from_secs(10)),
             cadence: DEFAULT_CADENCE,
             mtu: 1500,
             handshake_retransmit_after: Duration::from_micros(83_333),
@@ -439,10 +437,11 @@ pub fn config() -> Config {
             hls_bounds: DEFAULT_HLS_BOUNDS,
             isobmff_limits: DEFAULT_ISOBMFF_LIMITS,
             rtsp_limits: DEFAULT_RTSP_LIMITS,
-            timeline_jump: Some(transmux::TimelineJumpConfig::new(
-                core::time::Duration::from_secs(1),
-                core::time::Duration::from_secs(5),
-            )),
+            timeline_jump: Some(
+                transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+                    .with_backward(core::time::Duration::from_secs(1))
+                    .with_forward_slack(core::time::Duration::from_secs(5)),
+            ),
             rtmp_play: rtmp_play_bounds(),
         },
         crate::bounds::SourceTuning {

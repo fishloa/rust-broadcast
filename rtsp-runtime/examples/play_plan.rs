@@ -68,9 +68,16 @@ fn exchange(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sdp = describe_body()?;
     let mut server = ServerSession::new(
-        RtspServerConfig::new(LIMITS, Timeouts::new(TIMEOUT, TIMEOUT, TIMEOUT, TIMEOUT))
-            .with_session_ids(SessionIdSource::counter(0x0123_4567_89ab_cdef))
-            .with_describe_sdp(sdp),
+        RtspServerConfig::new(
+            LIMITS,
+            Timeouts::for_profile(broadcast_core::Profile::Headend)
+                .with_connect(TIMEOUT)
+                .with_handshake(TIMEOUT)
+                .with_read_idle(TIMEOUT)
+                .with_write(TIMEOUT),
+        )
+        .with_session_ids(SessionIdSource::counter(0x0123_4567_89ab_cdef))
+        .with_describe_sdp(sdp),
     )?;
     let mut client = ClientSession::new(RtspClientConfig::new(LIMITS))?;
 

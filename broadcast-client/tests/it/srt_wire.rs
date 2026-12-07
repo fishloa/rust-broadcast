@@ -64,14 +64,13 @@ fn the_caller_plays_a_srt_runtime_listener_stream_exactly() {
             let mut listener = SrtListener::bind(
                 "127.0.0.1:0",
                 SrtSocketConfig::new(
-                    HandshakeConfig::new(
-                        core::time::Duration::from_millis(120),
-                        1500,
-                        8192,
-                        core::time::Duration::from_micros(83_333),
-                        12,
-                    )
-                    .with_latency(Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS))),
+                    HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
+                        .with_latency(core::time::Duration::from_millis(120))
+                        .with_mtu(1500)
+                        .with_max_flow_window_size(8192)
+                        .with_retransmit_after(core::time::Duration::from_micros(83_333))
+                        .with_max_retries(12)
+                        .with_latency(Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS))),
                     srt_io_config(),
                     broadcast_net::net::UdpOptions::new(),
                 ),
@@ -400,12 +399,11 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
     use core::time::Duration;
     srt_runtime::io::IoConfig::new(
         1500,
-        broadcast_net::timeouts::Timeouts::new(
-            Duration::from_secs(10),
-            Duration::from_secs(5),
-            Duration::from_secs(5),
-            Duration::from_secs(5),
-        ),
+        broadcast_net::timeouts::Timeouts::for_profile(broadcast_core::Profile::Headend)
+            .with_connect(Duration::from_secs(10))
+            .with_handshake(Duration::from_secs(5))
+            .with_read_idle(Duration::from_secs(5))
+            .with_write(Duration::from_secs(5)),
         srt_runtime::link::LinkCadence {
             handshake_retransmit: Duration::from_millis(250),
             keepalive: Duration::from_secs(1),

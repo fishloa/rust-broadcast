@@ -492,12 +492,11 @@ async fn connection_loop(mut stream: TcpStream, peer: SocketAddr, shared: Shared
             .with_max_drain_items(64)
             .with_max_auth_retries(2)
             .with_max_auth_challenges(16),
-        broadcast_net::timeouts::Timeouts::new(
-            Duration::from_secs(10),
-            Duration::from_secs(10),
-            Duration::from_secs(30),
-            Duration::from_secs(10),
-        ),
+        broadcast_net::timeouts::Timeouts::for_profile(broadcast_core::Profile::Headend)
+            .with_connect(Duration::from_secs(10))
+            .with_handshake(Duration::from_secs(10))
+            .with_read_idle(Duration::from_secs(30))
+            .with_write(Duration::from_secs(10)),
     )
     .with_session_ids(SessionIdSource::counter(1))
     .with_describe_sdp(sdp)

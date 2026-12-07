@@ -30,7 +30,7 @@ pub struct Timeouts {
 impl Timeouts {
     /// Timeouts with every bound given.
     #[must_use]
-    pub const fn new(
+    pub(crate) const fn new(
         connect: Duration,
         handshake: Duration,
         read_idle: Duration,

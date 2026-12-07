@@ -807,7 +807,11 @@ pub struct IngestConfig {
 impl IngestConfig {
     /// Config with the given `handshake`, every program's `trunk` and the
     /// `max_programs` bound.
-    pub fn new(handshake: HandshakePolicy, trunk: TrunkConfig, max_programs: NonZeroUsize) -> Self {
+    pub(crate) fn new(
+        handshake: HandshakePolicy,
+        trunk: TrunkConfig,
+        max_programs: NonZeroUsize,
+    ) -> Self {
         IngestConfig {
             trunk,
             handshake,

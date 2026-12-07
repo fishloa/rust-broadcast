@@ -283,7 +283,10 @@ fn chain_t2mi_bbframe_si_pat() {
     assert_eq!(inner_pkts[0][0], TS_SYNC, "inner TS sync byte restored");
 
     // ── Step E: SiDemux → AnyTableSection::PatSection ─────────────────────────────────────
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let events: Vec<_> = demux.feed(&inner_pkts[0]).collect();
     assert_eq!(events.len(), 1, "SiDemux must emit one section event");
 

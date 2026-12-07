@@ -130,21 +130,6 @@ impl CacheLimits {
         self.playlist = playlist;
         self
     }
-
-    /// At most `entries` playlists holding at most `segments` segments, each
-    /// read under `playlist`.
-    #[must_use]
-    pub const fn new(
-        entries: usize,
-        segments: usize,
-        playlist: broadcast_hls::limits::Limits,
-    ) -> Self {
-        Self {
-            entries,
-            segments,
-            playlist,
-        }
-    }
 }
 
 /// An `fs`-adapter failure.
@@ -2230,7 +2215,10 @@ fn io_read_error(period: PeriodNum, error: std::io::Error) -> ReadError {
 #[cfg(test)]
 mod tests {
     fn test_limits() -> CacheLimits {
-        CacheLimits::new(4096, 65_536, test_harness::limits::hls())
+        CacheLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_entries(4096)
+            .with_segments(65_536)
+            .with_playlist(test_harness::limits::hls())
     }
     use super::*;
     use crate::read::ArchivedSegment;

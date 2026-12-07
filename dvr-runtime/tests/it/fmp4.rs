@@ -136,10 +136,11 @@ pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
                     floor: Duration::from_secs(6),
                 },
             ),
-            timeline_jump: Some(transmux::TimelineJumpConfig::new(
-                Duration::from_secs(1),
-                Duration::from_secs(5),
-            )),
+            timeline_jump: Some(
+                transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+                    .with_backward(Duration::from_secs(1))
+                    .with_forward_slack(Duration::from_secs(5)),
+            ),
         },
     )
     .with_container(Container::Fmp4)

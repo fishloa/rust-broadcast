@@ -314,12 +314,11 @@ impl ReconnectPacing {
 /// connect, handshake, read-idle and write timeouts this application chose.
 #[must_use]
 pub fn default_timeouts() -> Timeouts {
-    Timeouts::new(
-        DEFAULT_CONNECT_TIMEOUT,
-        DEFAULT_TRANSPORT_HANDSHAKE_TIMEOUT,
-        DEFAULT_READ_TIMEOUT,
-        driver::DEFAULT_WRITE_TIMEOUT,
-    )
+    Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(DEFAULT_CONNECT_TIMEOUT)
+        .with_handshake(DEFAULT_TRANSPORT_HANDSHAKE_TIMEOUT)
+        .with_read_idle(DEFAULT_READ_TIMEOUT)
+        .with_write(driver::DEFAULT_WRITE_TIMEOUT)
 }
 
 /// The ingest [`Timeouts`] a [`crate::config::Config`] selects (issue #663 P5,

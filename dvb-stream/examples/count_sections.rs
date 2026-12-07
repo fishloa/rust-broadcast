@@ -22,7 +22,11 @@ async fn main() {
     };
 
     let reader = tokio::io::BufReader::new(file);
-    let mut stream = SectionStream::new(reader, core::num::NonZeroUsize::MAX);
+    let mut stream = SectionStream::new(
+        reader,
+        dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
 
     let mut sections = 0u32;
     while let Some(_event) = stream.next().await {

@@ -31,7 +31,11 @@ fn nit_section() -> Vec<u8> {
 
 fn sections_on(bytes: &[u8], pid: u16) -> Vec<Vec<u8>> {
     use dvb_si::demux::{SiDemux, SiDemuxConfig};
-    let mut demux = SiDemux::new(SiDemuxConfig::new(nz(1024)).with_emit_repeats(true));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(nz(1024))
+            .with_emit_repeats(true),
+    );
     let mut out = Vec::new();
     for pkt in packets(bytes) {
         for ev in demux.feed(pkt) {

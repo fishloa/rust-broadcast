@@ -37,7 +37,11 @@ const LIMITS: RtspLimits = RtspLimits::for_profile(broadcast_core::Profile::Head
 const RTP: [u8; 14] = [0x80, 0x60, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0xde, 0xad];
 
 fn timeouts() -> Timeouts {
-    Timeouts::new(TIMEOUT, TIMEOUT, TIMEOUT, TIMEOUT)
+    Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(TIMEOUT)
+        .with_handshake(TIMEOUT)
+        .with_read_idle(TIMEOUT)
+        .with_write(TIMEOUT)
 }
 
 #[tokio::main(flavor = "current_thread")]

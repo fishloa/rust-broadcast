@@ -62,7 +62,10 @@ fn a_big_ts_analyses_under_a_fixed_budget() {
     let baseline = ThreadCapped::<BUDGET>::live();
     ThreadCapped::<BUDGET>::reset_peak();
 
-    let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(crate::util::SI_GATE_CAPACITY),
+    );
     let mut sections = 0u64;
     let mut bytes = 0u64;
     let mut packets = PacketReader::open(

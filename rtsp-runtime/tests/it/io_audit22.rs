@@ -16,12 +16,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 use url::Url;
 
 fn test_timeouts() -> broadcast_net::timeouts::Timeouts {
-    broadcast_net::timeouts::Timeouts::new(
-        core::time::Duration::from_secs(10),
-        core::time::Duration::from_secs(10),
-        core::time::Duration::from_secs(30),
-        core::time::Duration::from_secs(10),
-    )
+    broadcast_net::timeouts::Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(core::time::Duration::from_secs(10))
+        .with_handshake(core::time::Duration::from_secs(10))
+        .with_read_idle(core::time::Duration::from_secs(30))
+        .with_write(core::time::Duration::from_secs(10))
 }
 
 const URI: &str = "rtsp://127.0.0.1/stream";

@@ -23,7 +23,10 @@ const MAX_PARTIAL_KEYS: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.s
 fn pf_sections() -> BTreeMap<SectionKey, Vec<u8>> {
     use broadcast_core::Parse;
     let data = test_fixtures::read(FIXTURE);
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let mut latest = BTreeMap::new();
     for packet in data.chunks_exact(TS_PACKET_SIZE) {
         for event in demux.feed(packet) {
@@ -64,7 +67,10 @@ fn every_services_present_following_survives_mux_demux_and_collect() {
         broadcast_core::stage::Instant::after_epoch(Duration::from_secs(60)),
         &mut packets,
     );
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let mut collector = SectionSetCollector::new(MAX_PARTIAL_KEYS);
     let mut round_trip = BTreeMap::new();
     let mut complete_sets = 0usize;

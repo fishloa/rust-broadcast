@@ -91,7 +91,7 @@ let v = Verifier::digest(
 let demux = SiDemux::new(SiDemuxConfig::default());          // gate capacity fixed
 let reasm = ModuleReassembler::new();
 // after
-let config = SiDemuxConfig::new(NonZeroUsize::new(65_536).unwrap());
+let config = SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(NonZeroUsize::new(65_536).unwrap());
 let reasm = ModuleReassembler::new(ReassemblerLimits::for_profile(broadcast_core::Profile::Server)
     .with_max_module_size(max_module_size)
     .with_max_total_bytes(max_total_bytes)
@@ -132,8 +132,8 @@ argument of every segmenter constructor, `MatroskaDemuxConfig::new(max_held_byte
 and `.with_max_loss_events(..)`, and a capacity for `SegmentSummaryLog`.
 
 `rtmp-runtime`: `ChunkAssembler::new(ChunkLimits)`, and
-`RtmpServerConfig::new(ServerLimits, chunk_size, window_ack_size, peer_bandwidth)`
-/ `RtmpClientConfig::new(ClientLimits, chunk_size, window_ack_size, play_buffer)`
+`RtmpServerConfig::for_profile(broadcast_core::Profile::Server).with_limits(ServerLimits).with_chunk_size(chunk_size).with_window_ack_size(window_ack_size).with_peer_bandwidth(peer_bandwidth)`
+/ `RtmpClientConfig::for_profile(broadcast_core::Profile::Server).with_limits(ClientLimits).with_chunk_size(chunk_size).with_window_ack_size(window_ack_size).with_play_buffer(play_buffer)`
 replace the `Default`s. Every `DEFAULT_*` and `MAX_*` constant of the crate is
 gone.
 

@@ -14,7 +14,7 @@
 //!
 //! // Stream from a file:
 //! // let f = tokio::fs::File::open("stream.ts").await?;
-//! // let mut s = dvb_stream::SectionStream::new(f, NonZeroUsize::MIN);
+//! // let mut s = dvb_stream::SectionStream::new(f, dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(NonZeroUsize::MIN));
 //! // while let Some(event) = futures_util::StreamExt::next(&mut s).await { ... }
 //! ```
 //!
@@ -24,7 +24,6 @@
 //! spawned. Any pending I/O is abandoned; partially reassembled sections are
 //! discarded.
 
-use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -68,10 +67,10 @@ pub struct SectionStream<R> {
 impl<R: AsyncRead + Unpin> SectionStream<R> {
     /// Create a `SectionStream` with the standard [`SiDemux`] configuration
     /// (all standard DVB/SI PIDs, PAT-follow enabled, version gating) whose
-    /// section gate keeps at most `gate_capacity` keys.
+    /// section gate is bounded by `demux`'s gate capacity.
     #[must_use]
-    pub fn new(reader: R, gate_capacity: NonZeroUsize) -> Self {
-        Self::with_demux(reader, SiDemux::new(SiDemuxConfig::new(gate_capacity)))
+    pub fn new(reader: R, demux: SiDemuxConfig) -> Self {
+        Self::with_demux(reader, SiDemux::new(demux))
     }
 
     /// Create a `SectionStream` with an already-constructed [`SiDemux`].
@@ -128,8 +127,8 @@ pub struct UdpSectionStream {
 impl UdpSectionStream {
     /// Wrap an already-bound socket (tests bind port 0 and read the port back).
     #[must_use]
-    pub fn from_socket(socket: tokio::net::UdpSocket, gate_capacity: NonZeroUsize) -> Self {
-        Self::from_socket_with_demux(socket, SiDemux::new(SiDemuxConfig::new(gate_capacity)))
+    pub fn from_socket(socket: tokio::net::UdpSocket, demux: SiDemuxConfig) -> Self {
+        Self::from_socket_with_demux(socket, SiDemux::new(demux))
     }
 
     /// Like [`from_socket`](Self::from_socket) with an already-constructed [`SiDemux`].
@@ -153,13 +152,13 @@ impl UdpSectionStream {
     pub async fn bind_multicast(
         bind_addr: std::net::SocketAddrV4,
         multicast_addr: std::net::Ipv4Addr,
-        gate_capacity: NonZeroUsize,
+        demux: SiDemuxConfig,
     ) -> std::io::Result<Self> {
         Self::bind(
             std::net::SocketAddr::V4(bind_addr),
             &MulticastJoin::new(std::net::IpAddr::V4(multicast_addr))
                 .with_interface(MulticastInterface::V4(*bind_addr.ip())),
-            gate_capacity,
+            demux,
         )
         .await
     }
@@ -176,7 +175,7 @@ impl UdpSectionStream {
     pub async fn bind(
         bind_addr: std::net::SocketAddr,
         join: &MulticastJoin,
-        gate_capacity: NonZeroUsize,
+        demux: SiDemuxConfig,
     ) -> std::io::Result<Self> {
         let std_socket = broadcast_net::udp_bind::bind_udp(
             bind_addr,
@@ -184,7 +183,7 @@ impl UdpSectionStream {
         )?;
         Ok(Self::from_socket(
             tokio::net::UdpSocket::from_std(std_socket)?,
-            gate_capacity,
+            demux,
         ))
     }
 

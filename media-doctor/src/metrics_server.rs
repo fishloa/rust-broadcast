@@ -121,21 +121,6 @@ impl MetricsServerConfig {
         self.accept_error_backoff = accept_error_backoff;
         self
     }
-
-    /// A config with the given connection cap, per-connection deadline and
-    /// accept-error pause.
-    #[must_use]
-    pub const fn new(
-        max_conns: usize,
-        io_timeout: Duration,
-        accept_error_backoff: Duration,
-    ) -> Self {
-        Self {
-            max_conns,
-            io_timeout,
-            accept_error_backoff,
-        }
-    }
 }
 
 /// Renders [`WatchState`] into the shared body at most once per `interval` of
@@ -344,7 +329,7 @@ mod tests {
     /// (audit a20-56).
     #[test]
     fn responses_share_the_published_body_allocation() {
-        let state = WatchState::new(crate::watch::tests::TEST_SI_GATE_CAPACITY);
+        let state = WatchState::new(crate::watch::tests::test_si_gate_capacity());
         let (_publisher, rx) = channel(&state, Duration::from_millis(100));
         let response = respond(rx.borrow().clone());
         assert_eq!(
@@ -615,7 +600,7 @@ mod tests {
     /// Publisher cadence is driven by the caller's clock (deterministic).
     #[test]
     fn publisher_renders_at_most_once_per_interval_and_flushes_on_demand() {
-        let state = WatchState::new(crate::watch::tests::TEST_SI_GATE_CAPACITY);
+        let state = WatchState::new(crate::watch::tests::test_si_gate_capacity());
         let (mut p, rx) = channel(&state, std::time::Duration::from_millis(250));
         let t = std::time::Duration::from_millis;
         assert!(p.maybe_publish(&state, t(0)), "first call publishes");

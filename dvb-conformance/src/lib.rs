@@ -607,7 +607,7 @@ pub struct IndicatorCount {
 }
 
 /// Configurable hysteresis and timeout parameters.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct Config {
     /// Maximum interval between PAT sections (Table 5.0a 1.3.a / note 3).
@@ -805,7 +805,7 @@ impl Config {
     /// The TR 101 290 v1.4.1 thresholds with the caller's bound on the
     /// wire-keyed tables ([`max_tracked_si_keys`](Self::max_tracked_si_keys)).
     #[must_use]
-    pub fn new(max_tracked_si_keys: NonZeroUsize) -> Self {
+    pub(crate) fn new(max_tracked_si_keys: NonZeroUsize) -> Self {
         Self {
             pat_max_interval: Duration::from_millis(DEFAULT_PAT_MAX_INTERVAL_MS),
             pmt_max_interval: Duration::from_millis(DEFAULT_PMT_MAX_INTERVAL_MS),

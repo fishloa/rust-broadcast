@@ -166,14 +166,15 @@ const WATCH_SCTE35_OPEN_EVENTS_HEADEND: core::num::NonZeroUsize =
     };
 
 /// Caller-supplied bounds for a [`WatchState`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct WatchLimits {
-    /// Version gates the SI demultiplexer retains.
-    pub si_gate_capacity: core::num::NonZeroUsize,
-    /// Wire-keyed SI timers and EIT P/F sub-tables the conformance monitor
-    /// keeps.
-    pub conformance_keys: core::num::NonZeroUsize,
+    /// The SI demultiplexer's configuration, whose gate capacity bounds the
+    /// version gates it retains.
+    pub si: SiDemuxConfig,
+    /// The conformance monitor's configuration, whose key cap bounds the
+    /// wire-keyed SI timers and EIT P/F sub-tables it keeps.
+    pub conformance: ConformanceConfig,
     /// Bound of each SCTE-35 PID's splice tracker.
     pub scte35: scte35_splice::TrackerLimits,
 }
@@ -182,19 +183,21 @@ impl WatchLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            si_gate_capacity: profile.select(
+            si: SiDemuxConfig::for_profile(profile).with_gate_capacity(profile.select(
                 WATCH_SI_GATE_CAPACITY_EMBEDDED,
                 WATCH_SI_GATE_CAPACITY_DEVICE,
                 WATCH_SI_GATE_CAPACITY_SERVER,
                 WATCH_SI_GATE_CAPACITY_HEADEND,
-            ),
-            conformance_keys: profile.select(
-                WATCH_CONFORMANCE_KEYS_EMBEDDED,
-                WATCH_CONFORMANCE_KEYS_DEVICE,
-                WATCH_CONFORMANCE_KEYS_SERVER,
-                WATCH_CONFORMANCE_KEYS_HEADEND,
+            )),
+            conformance: ConformanceConfig::for_profile(profile).with_max_tracked_si_keys(
+                profile.select(
+                    WATCH_CONFORMANCE_KEYS_EMBEDDED,
+                    WATCH_CONFORMANCE_KEYS_DEVICE,
+                    WATCH_CONFORMANCE_KEYS_SERVER,
+                    WATCH_CONFORMANCE_KEYS_HEADEND,
+                ),
             ),
             scte35: scte35_splice::TrackerLimits::for_profile(profile).with_max_open_events(
                 profile.select(
@@ -206,23 +209,31 @@ impl WatchLimits {
             ),
         }
     }
-    /// Replace [`Self::si_gate_capacity`].
+    /// Replace [`Self::si`].
     #[must_use]
-    pub const fn with_si_gate_capacity(
-        mut self,
-        si_gate_capacity: core::num::NonZeroUsize,
-    ) -> Self {
-        self.si_gate_capacity = si_gate_capacity;
+    pub fn with_si(mut self, si: SiDemuxConfig) -> Self {
+        self.si = si;
         self
     }
 
-    /// Replace [`Self::conformance_keys`].
+    /// Replace the SI demultiplexer's gate capacity, `si`'s one bound.
     #[must_use]
-    pub const fn with_conformance_keys(
-        mut self,
-        conformance_keys: core::num::NonZeroUsize,
-    ) -> Self {
-        self.conformance_keys = conformance_keys;
+    pub fn with_si_gate_capacity(mut self, si_gate_capacity: core::num::NonZeroUsize) -> Self {
+        self.si = self.si.with_gate_capacity(si_gate_capacity);
+        self
+    }
+
+    /// Replace [`Self::conformance`].
+    #[must_use]
+    pub fn with_conformance(mut self, conformance: ConformanceConfig) -> Self {
+        self.conformance = conformance;
+        self
+    }
+
+    /// Replace the conformance monitor's key cap, `conformance`'s one bound.
+    #[must_use]
+    pub fn with_conformance_keys(mut self, conformance_keys: core::num::NonZeroUsize) -> Self {
+        self.conformance = self.conformance.with_max_tracked_si_keys(conformance_keys);
         self
     }
 
@@ -400,10 +411,8 @@ impl WatchState {
     pub fn new(limits: WatchLimits) -> Self {
         Self {
             resync: TsResync::new(RESYNC),
-            conformance: ConformanceMonitor::with_config(ConformanceConfig::new(
-                limits.conformance_keys,
-            )),
-            demux: SiDemux::new(SiDemuxConfig::new(limits.si_gate_capacity)),
+            conformance: ConformanceMonitor::with_config(limits.conformance),
+            demux: SiDemux::new(limits.si),
             es_tracks: BTreeMap::new(),
             scte35_limits: limits.scte35,
             scte35_tracks: BTreeMap::new(),
@@ -832,21 +841,23 @@ impl WatchState {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    pub(crate) const TEST_SI_GATE_CAPACITY: WatchLimits = {
+    pub(crate) fn test_si_gate_capacity() -> WatchLimits {
         const KEYS: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
             Some(n) => n,
             None => core::num::NonZeroUsize::MIN,
         };
-        WatchLimits {
-            si_gate_capacity: KEYS,
-            conformance_keys: KEYS,
-            scte35: scte35_splice::TrackerLimits::for_profile(broadcast_core::Profile::Headend)
-                .with_max_open_events(match core::num::NonZeroUsize::new(1024) {
-                    Some(n) => n,
-                    None => core::num::NonZeroUsize::MIN,
-                }),
-        }
-    };
+        WatchLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_si_gate_capacity(KEYS)
+            .with_conformance_keys(KEYS)
+            .with_scte35(
+                scte35_splice::TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_open_events(match core::num::NonZeroUsize::new(1024) {
+                        Some(n) => n,
+                        None => core::num::NonZeroUsize::MIN,
+                    }),
+            )
+    }
+
     use super::*;
     use alloc::string::String;
     use mpeg_ts::ts::{AdaptationFieldControl, ContinuityCounter, ScramblingControl};
@@ -983,7 +994,7 @@ pub(crate) mod tests {
 
     #[test]
     fn empty_state_exposes_every_unlabelled_family_before_any_datagram() {
-        let text = render(&WatchState::new(TEST_SI_GATE_CAPACITY));
+        let text = render(&WatchState::new(test_si_gate_capacity()));
         for name in [
             "media_doctor_packets_total",
             "media_doctor_datagrams_total",
@@ -1241,7 +1252,7 @@ pub(crate) mod tests {
         );
         let expected_packets = bytes.len() / TS_PACKET_SIZE;
 
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         let mut clock = Duration::ZERO;
         for datagram in chunks(&bytes, 7 * TS_PACKET_SIZE) {
             state.feed_datagram(datagram, clock);
@@ -1302,7 +1313,7 @@ pub(crate) mod tests {
         let mut misaligned = alloc::vec![0xAAu8; 37];
         misaligned.extend_from_slice(&bytes[..20 * TS_PACKET_SIZE]);
 
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         state.feed_datagram(&misaligned, Duration::ZERO);
         let text = render(&state);
 
@@ -1324,7 +1335,7 @@ pub(crate) mod tests {
     /// snapshot.
     #[test]
     fn garbage_datagram_never_panics() {
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         state.feed_datagram(&[0u8; 4096], Duration::ZERO);
         let text = render(&state);
         assert_eq!(metric_value(&text, "media_doctor_packets_total"), Some(0.0));
@@ -1456,7 +1467,7 @@ pub(crate) mod tests {
             ))),
         );
 
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         let mut clock = Duration::ZERO;
         // mpeg_ts::resync::TsResync (the same resynchroniser feed_datagram
         // uses) only declares packet-stride lock once it has seen
@@ -1593,7 +1604,7 @@ pub(crate) mod tests {
         let mut pmt_bytes = alloc::vec![0u8; pmt.serialized_len()];
         pmt.serialize_into(&mut pmt_bytes).unwrap();
 
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         let mut clock = Duration::ZERO;
         let mut cc = 0u8;
         let mut feed = |state: &mut WatchState, pid: Pid, sec: &[u8], clock: &mut Duration| {
@@ -1731,7 +1742,7 @@ pub(crate) mod tests {
             pkt
         }
 
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         let mut clock = Duration::ZERO;
         // Reach packet-stride lock first.
         for _ in 0..5 {
@@ -1860,7 +1871,7 @@ pub(crate) mod tests {
             pkt
         }
 
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         let mut clock = Duration::ZERO;
         let mut feed = |state: &mut WatchState, packet: &[u8; TS_PACKET_SIZE]| {
             state.feed_datagram(packet, clock);
@@ -1928,7 +1939,7 @@ pub(crate) mod tests {
     /// event and the decode-timestamp baseline both survive.
     #[test]
     fn pmt_version_bump_with_unchanged_pids_keeps_state() {
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         let mut clock = Duration::ZERO;
         let mut feed = |state: &mut WatchState, packet: &[u8; TS_PACKET_SIZE]| {
             state.feed_datagram(packet, clock);
@@ -1970,7 +1981,7 @@ pub(crate) mod tests {
     /// track.
     #[test]
     fn pid_shared_by_two_programs_survives_one_dropping_it() {
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         let mut clock = Duration::ZERO;
         let mut feed = |state: &mut WatchState, packet: &[u8; TS_PACKET_SIZE]| {
             state.feed_datagram(packet, clock);
@@ -2020,7 +2031,7 @@ pub(crate) mod tests {
     /// match. No video is fed, so nothing else can set `structured`.
     #[test]
     fn stream_type_change_without_version_bump_is_reconciled() {
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         let mut clock = Duration::ZERO;
         let mut feed = |state: &mut WatchState, packet: &[u8; TS_PACKET_SIZE]| {
             state.feed_datagram(packet, clock);
@@ -2057,7 +2068,7 @@ pub(crate) mod tests {
     /// re-appearance is treated as a fresh declaration.
     #[test]
     fn program_leaving_the_pat_releases_its_pids() {
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         state.apply_pmt_declaration(1, 0, &[(SHARED_PID, StreamType::H264)]);
         assert!(
             state.es_tracks.contains_key(&SHARED_PID.value()),
@@ -2089,7 +2100,7 @@ pub(crate) mod tests {
     /// PID is restored to the type the remaining declarer gave it.
     #[test]
     fn shared_pid_type_is_restored_when_a_declarer_leaves() {
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
 
         // Program 1 declares AAC; program 2 then declares the same PID as
         // H.264, so H.264 is current.
@@ -2114,7 +2125,7 @@ pub(crate) mod tests {
     /// declare?" from that PID's own entry instead of scanning every program.
     #[test]
     fn pid_declarers_are_indexed_per_program() {
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         state.apply_pmt_declaration(1, 0, &[(SHARED_PID, StreamType::AacAdts)]);
         state.apply_pmt_declaration(2, 0, &[(SHARED_PID, StreamType::H264)]);
         assert_eq!(
@@ -2140,7 +2151,7 @@ pub(crate) mod tests {
     fn many_programs_sharing_one_pid_reconcile_to_exactly_the_survivors() {
         const PROGRAMS: u16 = 253;
 
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         for program in 1..=PROGRAMS {
             state.apply_pmt_declaration(program, 0, &[(SHARED_PID, StreamType::H264)]);
         }
@@ -2170,7 +2181,7 @@ pub(crate) mod tests {
     /// `feed_datagram`, not only via a direct `retain_programs` call.
     #[test]
     fn pat_dropping_a_program_releases_its_pids() {
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         let mut clock = Duration::ZERO;
         let mut feed = |state: &mut WatchState, packet: &[u8; TS_PACKET_SIZE]| {
             state.feed_datagram(packet, clock);
@@ -2258,7 +2269,7 @@ pub(crate) mod tests {
         null_packet[1] = 0x1F;
         null_packet[2] = 0xFF;
         null_packet[3] = 0x10;
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         state.feed_ts_packet(&null_packet, Duration::from_secs(3));
         // A 3 s ingest clock is ~270 000 ticks of the 90 kHz program clock
         // (3 * 90 000). Asserted literally so a wrong NANOS_PER_TICK cannot
@@ -2282,7 +2293,7 @@ pub(crate) mod tests {
 
     /// Build a state holding one video `EsTrack` per `(pid, prev_decode)`.
     fn state_with_prev_decodes(tracks: &[(u16, u64)]) -> WatchState {
-        let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+        let mut state = WatchState::new(test_si_gate_capacity());
         for &(pid, prev) in tracks {
             state.es_tracks.insert(
                 pid,
@@ -2358,7 +2369,7 @@ pub(crate) mod tests {
 
         /// Decode-timestamp anomalies after the second unit carries `second`.
         fn anomalies_after(second: u64) -> u64 {
-            let mut state = WatchState::new(TEST_SI_GATE_CAPACITY);
+            let mut state = WatchState::new(test_si_gate_capacity());
             state
                 .es_tracks
                 .insert(PID.value(), EsTrack::new(EsKind::Video));
@@ -2419,12 +2430,12 @@ mod watch_presets {
     #[test]
     fn presets_pin_the_server_and_headend_values() {
         let server = WatchLimits::for_profile(Profile::Server);
-        assert_eq!(server.si_gate_capacity.get(), 8192);
-        assert_eq!(server.conformance_keys.get(), 1024);
+        assert_eq!(server.si.gate_capacity().get(), 8192);
+        assert_eq!(server.conformance.max_tracked_si_keys.get(), 1024);
         assert_eq!(server.scte35.max_open_events.get(), 1024);
         let headend = WatchLimits::for_profile(Profile::Headend);
-        assert_eq!(headend.si_gate_capacity.get(), 65_536);
-        assert_eq!(headend.conformance_keys.get(), 2048);
+        assert_eq!(headend.si.gate_capacity().get(), 65_536);
+        assert_eq!(headend.conformance.max_tracked_si_keys.get(), 2048);
         assert_eq!(headend.scte35.max_open_events.get(), 2048);
     }
 
@@ -2433,8 +2444,8 @@ mod watch_presets {
         let values = Profile::ALL.map(|p| {
             let l = WatchLimits::for_profile(p);
             [
-                l.si_gate_capacity.get(),
-                l.conformance_keys.get(),
+                l.si.gate_capacity().get(),
+                l.conformance.max_tracked_si_keys.get(),
                 l.scte35.max_open_events.get(),
             ]
         });

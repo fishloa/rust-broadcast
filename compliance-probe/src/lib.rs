@@ -26,7 +26,7 @@
 //! use compliance_probe::{PcrLimits, Probe};
 //!
 //! let data = test_fixtures::read("ts/m6-single.ts");
-//! let mut probe = Probe::new(std::num::NonZeroUsize::new(1024).unwrap(), PcrLimits::new(Duration::from_secs(10), 0.1));
+//! let mut probe = Probe::new(std::num::NonZeroUsize::new(1024).unwrap(), PcrLimits::for_profile(broadcast_core::Profile::Server).with_discontinuity_guard(Duration::from_secs(10)).with_ewma_alpha(0.1));
 //! for (i, chunk) in data.chunks_exact(188).enumerate() {
 //!     let packet: &[u8; 188] = chunk.try_into().unwrap();
 //!     probe.feed_ts_packet(packet, Duration::from_micros(i as u64 * 40));

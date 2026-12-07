@@ -34,27 +34,31 @@ const AMF0: Amf0Limits = Amf0Limits::for_profile(broadcast_core::Profile::Headen
 const VIDEO_TAG_BODY: [u8; 10] = [0x17, 0x01, 0, 0, 0, 0, 0, 0, 1, 0x65];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut config = RtmpClientConfig::new(
-        ClientLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_chunk(CHUNK)
-            .with_amf0(AMF0),
-        4096,
-        2_500_000,
-        Duration::from_secs(3),
-    );
+    let mut config = RtmpClientConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(
+            ClientLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_chunk(CHUNK)
+                .with_amf0(AMF0),
+        )
+        .with_chunk_size(4096)
+        .with_window_ack_size(2_500_000)
+        .with_play_buffer(Duration::from_secs(3));
     config.app = "live".into();
     config.stream_key = "camera-1".into();
     let mut client = ClientSession::new(config);
-    let mut server = ServerSession::new(RtmpServerConfig::new(
-        ServerLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_chunk(CHUNK)
-            .with_amf0(AMF0)
-            .with_max_command_len(16 * 1024)
-            .with_max_failed_publish_attempts(3),
-        4096,
-        2_500_000,
-        2_500_000,
-    ));
+    let mut server = ServerSession::new(
+        RtmpServerConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_limits(
+                ServerLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_chunk(CHUNK)
+                    .with_amf0(AMF0)
+                    .with_max_command_len(16 * 1024)
+                    .with_max_failed_publish_attempts(3),
+            )
+            .with_chunk_size(4096)
+            .with_window_ack_size(2_500_000)
+            .with_peer_bandwidth(2_500_000),
+    );
 
     let mut to_server = client.start();
     let mut media = Vec::new();
