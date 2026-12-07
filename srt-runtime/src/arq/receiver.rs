@@ -36,6 +36,7 @@ use super::{FULL_ACK_PERIOD, LIGHT_ACK_THRESHOLD, nak_interval, seq, timestamp_t
 /// The bounds an ARQ [`Receiver`] holds a peer to, all chosen by the caller: the crate supplies
 /// none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ReceiverBounds {
     /// The most sequence numbers ahead of the cumulative ack point this receiver will ever track
     /// (a bound on `loss_list` + `out_of_order`, which together can never name more sequence

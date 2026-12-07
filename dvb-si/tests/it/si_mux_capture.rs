@@ -48,9 +48,10 @@ fn every_services_present_following_survives_mux_demux_and_collect() {
         .collect();
     assert!(services.len() >= 5, "the capture carries several services");
 
-    let mut mux = SiMux::new(SiMuxLimits {
-        max_rejected: core::num::NonZeroUsize::MIN,
-    });
+    let mut mux = SiMux::new(
+        SiMuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_rejected(core::num::NonZeroUsize::MIN),
+    );
     for section in input.values() {
         mux.upsert(EIT_PID, section.clone(), EIT_PF_ACTUAL_MAX_INTERVAL)
             .expect("scheduled");

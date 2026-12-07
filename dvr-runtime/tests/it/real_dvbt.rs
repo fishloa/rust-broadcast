@@ -80,15 +80,19 @@ pub struct Recording {
 pub fn record_into(root: test_fixtures::process::Scratch) -> Recording {
     let bytes = test_fixtures::read(FIXTURE);
     let mut driver = IngestDriver::new(
-        TsIngestSession::new(media_plane::ts_session::TsSessionLimits {
-            demux: test_harness::collect::ts_limits(),
-            held: media_plane::ts_session::HeldLimits {
-                samples: std::num::NonZeroUsize::MAX,
-                bytes: usize::MAX,
-            },
-            silent_pid_settle: Duration::from_secs(1),
-            read_bytes: std::num::NonZeroUsize::MIN.saturating_add(65_535),
-        }),
+        TsIngestSession::new(
+            media_plane::ts_session::TsSessionLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_demux(test_harness::collect::ts_limits())
+                .with_held(
+                    media_plane::ts_session::HeldLimits::for_profile(
+                        broadcast_core::Profile::Headend,
+                    )
+                    .with_samples(std::num::NonZeroUsize::MAX)
+                    .with_bytes(usize::MAX),
+                )
+                .with_silent_pid_settle(Duration::from_secs(1))
+                .with_read_bytes(std::num::NonZeroUsize::MIN.saturating_add(65_535)),
+        ),
         test_harness::plane::ingest_config(HandshakePolicy::establish_by(Instant::from_nanos(
             u64::MAX,
         )))

@@ -29,6 +29,7 @@ const LIMIT_DAMAGE: &str =
 /// A plain value the caller builds: the library has no default for either
 /// number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct InterleaveLimits {
     /// The most samples held at once.
     pub max_held_samples: NonZeroUsize,
@@ -459,7 +460,7 @@ impl InterleaveLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_held_samples: profile.select(
                 INTERLEAVE_MAX_HELD_SAMPLES_EMBEDDED,
@@ -473,14 +474,17 @@ impl InterleaveLimits {
 
     /// Replace [`Self::max_held_samples`].
     #[must_use]
-    pub fn with_max_held_samples(mut self, max_held_samples: core::num::NonZeroUsize) -> Self {
+    pub const fn with_max_held_samples(
+        mut self,
+        max_held_samples: core::num::NonZeroUsize,
+    ) -> Self {
         self.max_held_samples = max_held_samples;
         self
     }
 
     /// Replace [`Self::max_held_bytes`].
     #[must_use]
-    pub fn with_max_held_bytes(mut self, max_held_bytes: core::num::NonZeroUsize) -> Self {
+    pub const fn with_max_held_bytes(mut self, max_held_bytes: core::num::NonZeroUsize) -> Self {
         self.max_held_bytes = max_held_bytes;
         self
     }

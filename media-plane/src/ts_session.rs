@@ -72,6 +72,7 @@ use transmux::{DemuxEvent, StreamingTsDemux, TsDemuxLimits};
 /// let _ = media_plane::ts_session::HeldLimits::default();
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HeldLimits {
     /// Most samples held.
     pub samples: NonZeroUsize,
@@ -89,6 +90,7 @@ pub struct HeldLimits {
 /// let _ = media_plane::ts_session::TsSessionLimits::default();
 /// ```
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct TsSessionLimits {
     /// The Transport Stream demuxer's bounds: the PES ceiling, the probe
     /// backlogs and the unattributed buffer. A transport whose bytes arrive
@@ -2280,7 +2282,7 @@ impl HeldLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             samples: profile.select(
                 HELD_SAMPLES_EMBEDDED,
@@ -2294,14 +2296,14 @@ impl HeldLimits {
 
     /// Replace [`Self::samples`].
     #[must_use]
-    pub fn with_samples(mut self, samples: core::num::NonZeroUsize) -> Self {
+    pub const fn with_samples(mut self, samples: core::num::NonZeroUsize) -> Self {
         self.samples = samples;
         self
     }
 
     /// Replace [`Self::bytes`].
     #[must_use]
-    pub fn with_bytes(mut self, bytes: usize) -> Self {
+    pub const fn with_bytes(mut self, bytes: usize) -> Self {
         self.bytes = bytes;
         self
     }
@@ -2372,7 +2374,7 @@ impl TsSessionLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             demux: TsDemuxLimits::for_profile(profile),
             held: HeldLimits::for_profile(profile),
@@ -2383,28 +2385,28 @@ impl TsSessionLimits {
 
     /// Replace [`Self::demux`].
     #[must_use]
-    pub fn with_demux(mut self, demux: TsDemuxLimits) -> Self {
+    pub const fn with_demux(mut self, demux: TsDemuxLimits) -> Self {
         self.demux = demux;
         self
     }
 
     /// Replace [`Self::held`].
     #[must_use]
-    pub fn with_held(mut self, held: HeldLimits) -> Self {
+    pub const fn with_held(mut self, held: HeldLimits) -> Self {
         self.held = held;
         self
     }
 
     /// Replace [`Self::silent_pid_settle`].
     #[must_use]
-    pub fn with_silent_pid_settle(mut self, silent_pid_settle: std::time::Duration) -> Self {
+    pub const fn with_silent_pid_settle(mut self, silent_pid_settle: std::time::Duration) -> Self {
         self.silent_pid_settle = silent_pid_settle;
         self
     }
 
     /// Replace [`Self::read_bytes`].
     #[must_use]
-    pub fn with_read_bytes(mut self, read_bytes: core::num::NonZeroUsize) -> Self {
+    pub const fn with_read_bytes(mut self, read_bytes: core::num::NonZeroUsize) -> Self {
         self.read_bytes = read_bytes;
         self
     }

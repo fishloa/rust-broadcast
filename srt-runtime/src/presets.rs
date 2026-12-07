@@ -272,7 +272,7 @@ use io_values::*;
 impl ReceiverBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             max_tracked_window: profile.select(
                 RECEIVER_MAX_TRACKED_WINDOW_EMBEDDED,
@@ -297,21 +297,21 @@ impl ReceiverBounds {
 
     /// Replace [`Self::max_tracked_window`].
     #[must_use]
-    pub fn with_max_tracked_window(mut self, value: u32) -> Self {
+    pub const fn with_max_tracked_window(mut self, value: u32) -> Self {
         self.max_tracked_window = value;
         self
     }
 
     /// Replace [`Self::max_pending_skips`].
     #[must_use]
-    pub fn with_max_pending_skips(mut self, value: usize) -> Self {
+    pub const fn with_max_pending_skips(mut self, value: usize) -> Self {
         self.max_pending_skips = value;
         self
     }
 
     /// Replace [`Self::max_outstanding_acks`].
     #[must_use]
-    pub fn with_max_outstanding_acks(mut self, value: usize) -> Self {
+    pub const fn with_max_outstanding_acks(mut self, value: usize) -> Self {
         self.max_outstanding_acks = value;
         self
     }
@@ -320,7 +320,7 @@ impl ReceiverBounds {
 impl SenderBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             max_nak_seqs_per_packet: profile.select(
                 SENDER_MAX_NAK_SEQS_PER_PACKET_EMBEDDED,
@@ -345,21 +345,21 @@ impl SenderBounds {
 
     /// Replace [`Self::max_nak_seqs_per_packet`].
     #[must_use]
-    pub fn with_max_nak_seqs_per_packet(mut self, value: usize) -> Self {
+    pub const fn with_max_nak_seqs_per_packet(mut self, value: usize) -> Self {
         self.max_nak_seqs_per_packet = value;
         self
     }
 
     /// Replace [`Self::min_retransmit_interval`].
     #[must_use]
-    pub fn with_min_retransmit_interval(mut self, value: Duration) -> Self {
+    pub const fn with_min_retransmit_interval(mut self, value: Duration) -> Self {
         self.min_retransmit_interval = value;
         self
     }
 
     /// Replace [`Self::pacing_burst_packets`].
     #[must_use]
-    pub fn with_pacing_burst_packets(mut self, value: usize) -> Self {
+    pub const fn with_pacing_burst_packets(mut self, value: usize) -> Self {
         self.pacing_burst_packets = value;
         self
     }
@@ -368,7 +368,7 @@ impl SenderBounds {
 impl ArqBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             receiver: ReceiverBounds::for_profile(profile),
             sender: SenderBounds::for_profile(profile),
@@ -377,14 +377,14 @@ impl ArqBounds {
 
     /// Replace [`Self::receiver`].
     #[must_use]
-    pub fn with_receiver(mut self, value: crate::arq::ReceiverBounds) -> Self {
+    pub const fn with_receiver(mut self, value: crate::arq::ReceiverBounds) -> Self {
         self.receiver = value;
         self
     }
 
     /// Replace [`Self::sender`].
     #[must_use]
-    pub fn with_sender(mut self, value: crate::arq::SenderBounds) -> Self {
+    pub const fn with_sender(mut self, value: crate::arq::SenderBounds) -> Self {
         self.sender = value;
         self
     }
@@ -394,7 +394,7 @@ impl ArqBounds {
 impl ListenerLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             max_pending: profile.select(
                 LISTENER_MAX_PENDING_EMBEDDED,
@@ -425,28 +425,28 @@ impl ListenerLimits {
 
     /// Replace [`Self::max_pending`].
     #[must_use]
-    pub fn with_max_pending(mut self, value: usize) -> Self {
+    pub const fn with_max_pending(mut self, value: usize) -> Self {
         self.max_pending = value;
         self
     }
 
     /// Replace [`Self::pending_tick`].
     #[must_use]
-    pub fn with_pending_tick(mut self, value: Duration) -> Self {
+    pub const fn with_pending_tick(mut self, value: Duration) -> Self {
         self.pending_tick = value;
         self
     }
 
     /// Replace [`Self::cookie_key_rotation`].
     #[must_use]
-    pub fn with_cookie_key_rotation(mut self, value: Duration) -> Self {
+    pub const fn with_cookie_key_rotation(mut self, value: Duration) -> Self {
         self.cookie_key_rotation = value;
         self
     }
 
     /// Replace [`Self::recent_accept_ttl`].
     #[must_use]
-    pub fn with_recent_accept_ttl(mut self, value: Duration) -> Self {
+    pub const fn with_recent_accept_ttl(mut self, value: Duration) -> Self {
         self.recent_accept_ttl = value;
         self
     }

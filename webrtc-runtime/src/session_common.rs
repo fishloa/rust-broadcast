@@ -55,6 +55,7 @@ const AUTH_MAX_REPLAYS_HEADEND: u32 = 8;
 
 /// What bounds the answering of a `401`, all chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AuthBounds {
     /// The most times one request is replayed with credentials; a `401` to a
     /// request already replayed that often is [`AuthFailure::Rejected`].
@@ -67,7 +68,7 @@ impl AuthBounds {
     /// The [`broadcast_core::Profile`] preset: every number is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_replays: profile.select(
                 AUTH_MAX_REPLAYS_EMBEDDED,
@@ -81,14 +82,14 @@ impl AuthBounds {
 
     /// Replace [`Self::max_replays`].
     #[must_use]
-    pub fn with_max_replays(mut self, max_replays: u32) -> Self {
+    pub const fn with_max_replays(mut self, max_replays: u32) -> Self {
         self.max_replays = max_replays;
         self
     }
 
     /// Replace [`Self::limits`].
     #[must_use]
-    pub fn with_limits(mut self, limits: AuthLimits) -> Self {
+    pub const fn with_limits(mut self, limits: AuthLimits) -> Self {
         self.limits = limits;
         self
     }

@@ -35,7 +35,6 @@ use isobmff::integrity::{
 use isobmff::item::{EntityGroupType, GroupId, ItemId, ItemInfoEntry, ItemType};
 use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep, StillImage};
 use isobmff::item_writer::ItemWriter;
-use isobmff::limits::Limits;
 use isobmff::region::{
     AnnotationContainerType, RegionAnnotation, RegionAnnotationAssociation, RegionAnnotationMap,
     RegionGeometry, RegionItem, RegionSampleEntry, RegionTrackConfigBox,
@@ -891,10 +890,7 @@ fn item_limits_still_bound_a_third_edition_file() {
     let mut reader = ItemReader::new(
         ItemReaderConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(bytes.len() as u64))
-            .with_limits(Limits {
-                max_items: 1,
-                ..test_harness::isobmff_limits()
-            }),
+            .with_limits(test_harness::isobmff_limits().with_max_items(1)),
     );
     let outcome = loop {
         match reader.step() {

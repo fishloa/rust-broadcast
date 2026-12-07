@@ -368,12 +368,9 @@ struct Run {
 fn drive(bytes: &[u8]) -> Run {
     let length = u64::try_from(bytes.len()).expect("length");
     let mut reader = Reader::new(
-        ReaderConfig::new(isobmff::Limits {
-            max_carried_box_bytes: length,
-            ..test_harness::isobmff_limits()
-        })
-        .with_total_len(Some(length))
-        .with_order(SampleOrder::File),
+        ReaderConfig::new(test_harness::isobmff_limits().with_max_carried_box_bytes(length))
+            .with_total_len(Some(length))
+            .with_order(SampleOrder::File),
     );
     let mut tracks = Vec::new();
     let mut samples = Vec::new();
@@ -1934,13 +1931,10 @@ fn a_rewritten_omit_base_multi_run_fragment_reads_back() {
     let written = rebuild(&source, &run);
     let length = written.len() as u64;
     let mut reader = Reader::new(
-        ReaderConfig::new(isobmff::Limits {
-            max_carried_box_bytes: length,
-            ..test_harness::isobmff_limits()
-        })
-        .with_total_len(Some(length))
-        .with_order(SampleOrder::File)
-        .with_mode(isobmff::Mode::Strict),
+        ReaderConfig::new(test_harness::isobmff_limits().with_max_carried_box_bytes(length))
+            .with_total_len(Some(length))
+            .with_order(SampleOrder::File)
+            .with_mode(isobmff::Mode::Strict),
     );
     loop {
         match reader.step() {
@@ -1985,13 +1979,10 @@ fn a_traf_left_first_by_a_dropped_one_still_reaches_its_media() {
     let written = rebuild(source, &run);
     let length = written.len() as u64;
     let mut reader = Reader::new(
-        ReaderConfig::new(isobmff::Limits {
-            max_carried_box_bytes: length,
-            ..test_harness::isobmff_limits()
-        })
-        .with_total_len(Some(length))
-        .with_order(SampleOrder::File)
-        .with_mode(isobmff::Mode::Strict),
+        ReaderConfig::new(test_harness::isobmff_limits().with_max_carried_box_bytes(length))
+            .with_total_len(Some(length))
+            .with_order(SampleOrder::File)
+            .with_mode(isobmff::Mode::Strict),
     );
     loop {
         match reader.step().expect("the rewrite reads back strictly") {
@@ -2311,11 +2302,11 @@ fn fragments_finished_together_by_the_mdat_range_allowance_all_deliver() {
     source.extend(plain_box(b"mdat", &[0xA5; 4]));
     let length = u64::try_from(source.len()).expect("length");
     let mut reader = Reader::new(
-        ReaderConfig::new(isobmff::Limits {
-            max_carried_box_bytes: length,
-            max_mdat_ranges_per_fragment: 1,
-            ..test_harness::isobmff_limits()
-        })
+        ReaderConfig::new(
+            test_harness::isobmff_limits()
+                .with_max_carried_box_bytes(length)
+                .with_max_mdat_ranges_per_fragment(1),
+        )
         .with_total_len(Some(length))
         .with_order(SampleOrder::File),
     );

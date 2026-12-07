@@ -12,17 +12,15 @@ fn main() {
     let path = test_fixtures::path("subtitles/subs.ttml");
     let xml = read_file_bounded_string(&path, TTML_LIMIT)
         .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    let xml_limits = XmlLimits {
-        max_bytes: 4 * 1024 * 1024,
-        max_depth: 64,
-        max_elements: 100_000,
-        max_attribute_bytes: 64 * 1024,
-        max_attributes: 64,
-    };
-    let limits = caption_convert::TtmlLimits {
-        xml: xml_limits,
-        max_style_depth: 16,
-    };
+    let xml_limits = XmlLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(4 * 1024 * 1024)
+        .with_max_depth(64)
+        .with_max_elements(100_000)
+        .with_max_attribute_bytes(64 * 1024)
+        .with_max_attributes(64);
+    let limits = caption_convert::TtmlLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_xml(xml_limits)
+        .with_max_style_depth(16);
 
     let vtt = caption_convert::ttml_to_webvtt(&xml, limits.clone()).expect("valid TTML");
     println!("--- WebVTT ---\n{}", vtt.text);

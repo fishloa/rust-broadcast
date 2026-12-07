@@ -14,22 +14,21 @@ const UPDATES: usize = 3000;
 const BYTES_64_MIB: usize = 64 * 1024 * 1024;
 
 fn bounds() -> ClientBounds {
-    ClientBounds {
-        max_pending_keyed_bytes: BYTES_64_MIB,
-        max_pending_demux_bytes: BYTES_64_MIB,
-        max_pending_errors: 256,
-        max_init_slots: 64,
-        max_init_bytes: BYTES_64_MIB,
-        max_reported_diagnostics: 4096,
-        max_reload_wait: core::time::Duration::from_secs(60),
-        reload_divisor: NonZeroU32::new(2).expect("non-zero"),
-        demux_feed_bytes: NonZeroUsize::new(64 * 1024).expect("non-zero"),
-        max_outstanding_resource_fetches: NonZeroUsize::new(32).expect("non-zero"),
-        max_segment_failures: 8,
-        max_playlist_failures: broadcast_net::backoff::RetryLimit::AtMost(
+    ClientBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pending_keyed_bytes(BYTES_64_MIB)
+        .with_max_pending_demux_bytes(BYTES_64_MIB)
+        .with_max_pending_errors(256)
+        .with_max_init_slots(64)
+        .with_max_init_bytes(BYTES_64_MIB)
+        .with_max_reported_diagnostics(4096)
+        .with_max_reload_wait(core::time::Duration::from_secs(60))
+        .with_reload_divisor(NonZeroU32::new(2).expect("non-zero"))
+        .with_demux_feed_bytes(NonZeroUsize::new(64 * 1024).expect("non-zero"))
+        .with_max_outstanding_resource_fetches(NonZeroUsize::new(32).expect("non-zero"))
+        .with_max_segment_failures(8)
+        .with_max_playlist_failures(broadcast_net::backoff::RetryLimit::AtMost(
             core::num::NonZeroU32::new(8).unwrap(),
-        ),
-    }
+        ))
 }
 
 fn client() -> HlsClient {

@@ -29,12 +29,11 @@ const RESYNC: ResyncConfig = ResyncConfig::new(
     &PacketStride::ALL,
     Unlocked::KeepWindow,
 );
-const LIMITS: ReassemblerLimits = ReassemblerLimits {
-    max_module_size: 16 << 20,
-    max_total_bytes: 64 << 20,
-    max_slots: 4096,
-    max_idle: 1 << 20,
-};
+const LIMITS: ReassemblerLimits = ReassemblerLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_module_size(16 << 20)
+    .with_max_total_bytes(64 << 20)
+    .with_max_slots(4096)
+    .with_max_idle(1 << 20);
 
 fn handle_section(
     bytes: &[u8],

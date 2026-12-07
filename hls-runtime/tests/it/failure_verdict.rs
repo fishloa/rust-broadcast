@@ -10,8 +10,7 @@ use core::num::NonZeroUsize;
 use broadcast_net::backoff::RetryLimit;
 use broadcast_net::failures::Failure;
 use hls_runtime::client::{
-    ClientBounds, FailedFetch, FailureVerdict, HlsClient, HlsClientConfig, Output, ResourceId,
-    SkipReason,
+    FailedFetch, FailureVerdict, HlsClient, HlsClientConfig, Output, ResourceId, SkipReason,
 };
 use url::Url;
 
@@ -44,11 +43,9 @@ fn client(max_segment_failures: u32, max_playlist_failures: RetryLimit) -> HlsCl
         NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
         crate::client_bounds::limits(),
-        ClientBounds {
-            max_segment_failures,
-            max_playlist_failures,
-            ..crate::client_bounds::bounds()
-        },
+        crate::client_bounds::bounds()
+            .with_max_segment_failures(max_segment_failures)
+            .with_max_playlist_failures(max_playlist_failures),
         test_harness::isobmff_limits(),
     ));
     while client.poll().is_some() {}

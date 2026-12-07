@@ -118,64 +118,64 @@ pub struct DashConfig {
 }
 
 /// Embedded: the MPD reader bounds for that deployment class. Measured (#4834): exercised on a real fixture by the Embedded harness.
-const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: 64 << 20,
-    max_depth: 16,
-    max_elements: 1 << 14,
-    max_attribute_bytes: 1 << 20,
-    max_attributes: 32,
-    max_periods: 64,
-    max_adaptation_sets: 256,
-    max_representations: 1024,
-    max_timeline_entries: 4096,
-    max_base_urls: 64,
-    max_segment_urls: 4096,
-};
+const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits =
+    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(64 << 20)
+        .with_max_depth(16)
+        .with_max_elements(1 << 14)
+        .with_max_attribute_bytes(1 << 20)
+        .with_max_attributes(32)
+        .with_max_periods(64)
+        .with_max_adaptation_sets(256)
+        .with_max_representations(1024)
+        .with_max_timeline_entries(4096)
+        .with_max_base_urls(64)
+        .with_max_segment_urls(4096);
 
 /// Device: the MPD reader bounds for that deployment class.
-const PULL_MPD_LIMITS_DEVICE: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: 64 << 20,
-    max_depth: 32,
-    max_elements: 100_000,
-    max_attribute_bytes: 1 << 20,
-    max_attributes: 128,
-    max_periods: 256,
-    max_adaptation_sets: 1024,
-    max_representations: 4096,
-    max_timeline_entries: 64 << 10,
-    max_base_urls: 256,
-    max_segment_urls: 64 << 10,
-};
+const PULL_MPD_LIMITS_DEVICE: broadcast_dash::limits::Limits =
+    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(64 << 20)
+        .with_max_depth(32)
+        .with_max_elements(100_000)
+        .with_max_attribute_bytes(1 << 20)
+        .with_max_attributes(128)
+        .with_max_periods(256)
+        .with_max_adaptation_sets(1024)
+        .with_max_representations(4096)
+        .with_max_timeline_entries(64 << 10)
+        .with_max_base_urls(256)
+        .with_max_segment_urls(64 << 10);
 
 /// Server: the MPD reader bounds for that deployment class.
-const PULL_MPD_LIMITS_SERVER: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: 64 << 20,
-    max_depth: 64,
-    max_elements: 400_000,
-    max_attribute_bytes: 1 << 20,
-    max_attributes: 512,
-    max_periods: 1024,
-    max_adaptation_sets: 4096,
-    max_representations: 16 << 10,
-    max_timeline_entries: 1 << 20,
-    max_base_urls: 1024,
-    max_segment_urls: 1 << 20,
-};
+const PULL_MPD_LIMITS_SERVER: broadcast_dash::limits::Limits =
+    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(64 << 20)
+        .with_max_depth(64)
+        .with_max_elements(400_000)
+        .with_max_attribute_bytes(1 << 20)
+        .with_max_attributes(512)
+        .with_max_periods(1024)
+        .with_max_adaptation_sets(4096)
+        .with_max_representations(16 << 10)
+        .with_max_timeline_entries(1 << 20)
+        .with_max_base_urls(1024)
+        .with_max_segment_urls(1 << 20);
 
 /// Headend: the MPD reader bounds for that deployment class.
-const PULL_MPD_LIMITS_HEADEND: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: 64 << 20,
-    max_depth: 128,
-    max_elements: 2 << 20,
-    max_attribute_bytes: 1 << 20,
-    max_attributes: 2048,
-    max_periods: 4096,
-    max_adaptation_sets: 16 << 10,
-    max_representations: 64 << 10,
-    max_timeline_entries: 4 << 20,
-    max_base_urls: 4096,
-    max_segment_urls: 4 << 20,
-};
+const PULL_MPD_LIMITS_HEADEND: broadcast_dash::limits::Limits =
+    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(64 << 20)
+        .with_max_depth(128)
+        .with_max_elements(2 << 20)
+        .with_max_attribute_bytes(1 << 20)
+        .with_max_attributes(2048)
+        .with_max_periods(4096)
+        .with_max_adaptation_sets(16 << 10)
+        .with_max_representations(64 << 10)
+        .with_max_timeline_entries(4 << 20)
+        .with_max_base_urls(4096)
+        .with_max_segment_urls(4 << 20);
 /// Embedded: the UTC fetch timeout for this deployment class. No run-time cost: a timing or retry count.
 const DASH_TIMINGS_UTC_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(1);
 /// Device: the UTC fetch timeout for this deployment class.
@@ -552,6 +552,7 @@ impl DashTimings {
 
 /// The counts a [`DashConfig`] bounds the engine with, all the caller's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DashBounds {
     /// See [`DashConfig::rotate_after_failures`].
     pub rotate_after_failures: u32,
@@ -567,7 +568,7 @@ impl DashBounds {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             rotate_after_failures: profile.select(
                 DASH_BOUNDS_ROTATE_AFTER_FAILURES_EMBEDDED,
@@ -588,28 +589,28 @@ impl DashBounds {
 
     /// Replace [`Self::rotate_after_failures`].
     #[must_use]
-    pub fn with_rotate_after_failures(mut self, rotate_after_failures: u32) -> Self {
+    pub const fn with_rotate_after_failures(mut self, rotate_after_failures: u32) -> Self {
         self.rotate_after_failures = rotate_after_failures;
         self
     }
 
     /// Replace [`Self::max_remembered_done`].
     #[must_use]
-    pub fn with_max_remembered_done(mut self, max_remembered_done: usize) -> Self {
+    pub const fn with_max_remembered_done(mut self, max_remembered_done: usize) -> Self {
         self.max_remembered_done = max_remembered_done;
         self
     }
 
     /// Replace [`Self::utc_max_body_bytes`].
     #[must_use]
-    pub fn with_utc_max_body_bytes(mut self, utc_max_body_bytes: usize) -> Self {
+    pub const fn with_utc_max_body_bytes(mut self, utc_max_body_bytes: usize) -> Self {
         self.utc_max_body_bytes = utc_max_body_bytes;
         self
     }
 
     /// Replace [`Self::address`].
     #[must_use]
-    pub fn with_address(mut self, address: crate::limits::AddressBounds) -> Self {
+    pub const fn with_address(mut self, address: crate::limits::AddressBounds) -> Self {
         self.address = address;
         self
     }
@@ -702,6 +703,7 @@ pub struct PullLimitsError {
 /// HLS"): the session owns them in its own config and passes them in; they
 /// are deliberately not part of [`DashConfig`].
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct PullLimits {
     /// Video Representation selection limits
     /// ([`broadcast_net::abr::Policy`]).
@@ -766,28 +768,28 @@ impl PullLimits {
 
     /// Replace [`Self::max_segment_bytes`].
     #[must_use]
-    pub fn with_max_segment_bytes(mut self, max_segment_bytes: usize) -> Self {
+    pub const fn with_max_segment_bytes(mut self, max_segment_bytes: usize) -> Self {
         self.max_segment_bytes = max_segment_bytes;
         self
     }
 
     /// Replace [`Self::max_inflight_segments`].
     #[must_use]
-    pub fn with_max_inflight_segments(mut self, max_inflight_segments: usize) -> Self {
+    pub const fn with_max_inflight_segments(mut self, max_inflight_segments: usize) -> Self {
         self.max_inflight_segments = max_inflight_segments;
         self
     }
 
     /// Replace [`Self::max_segment_failures`].
     #[must_use]
-    pub fn with_max_segment_failures(mut self, max_segment_failures: u32) -> Self {
+    pub const fn with_max_segment_failures(mut self, max_segment_failures: u32) -> Self {
         self.max_segment_failures = max_segment_failures;
         self
     }
 
     /// Replace [`Self::max_init_failures`].
     #[must_use]
-    pub fn with_max_init_failures(mut self, max_init_failures: u32) -> Self {
+    pub const fn with_max_init_failures(mut self, max_init_failures: u32) -> Self {
         self.max_init_failures = max_init_failures;
         self
     }
@@ -811,14 +813,14 @@ impl PullLimits {
 
     /// Replace [`Self::limits`].
     #[must_use]
-    pub fn with_limits(mut self, limits: broadcast_dash::limits::Limits) -> Self {
+    pub const fn with_limits(mut self, limits: broadcast_dash::limits::Limits) -> Self {
         self.limits = limits;
         self
     }
 
     /// Replace [`Self::isobmff_limits`].
     #[must_use]
-    pub fn with_isobmff_limits(mut self, isobmff_limits: isobmff::Limits) -> Self {
+    pub const fn with_isobmff_limits(mut self, isobmff_limits: isobmff::Limits) -> Self {
         self.isobmff_limits = isobmff_limits;
         self
     }
@@ -917,19 +919,18 @@ mod dash_client_presets {
         let l = PullLimits::for_profile(Profile::Server);
         assert_eq!(
             l.limits,
-            broadcast_dash::limits::Limits {
-                max_bytes: 64 * 1024 * 1024,
-                max_depth: 64,
-                max_elements: 400_000,
-                max_attribute_bytes: 1024 * 1024,
-                max_attributes: 512,
-                max_periods: 1024,
-                max_adaptation_sets: 4096,
-                max_representations: 16 * 1024,
-                max_timeline_entries: 1024 * 1024,
-                max_base_urls: 1024,
-                max_segment_urls: 1024 * 1024,
-            }
+            broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_bytes(64 * 1024 * 1024)
+                .with_max_depth(64)
+                .with_max_elements(400_000)
+                .with_max_attribute_bytes(1024 * 1024)
+                .with_max_attributes(512)
+                .with_max_periods(1024)
+                .with_max_adaptation_sets(4096)
+                .with_max_representations(16 * 1024)
+                .with_max_timeline_entries(1024 * 1024)
+                .with_max_base_urls(1024)
+                .with_max_segment_urls(1024 * 1024)
         );
         assert_eq!(
             l.isobmff_limits,
@@ -948,19 +949,18 @@ mod dash_client_presets {
         let l = PullLimits::for_profile(Profile::Headend);
         assert_eq!(
             l.limits,
-            broadcast_dash::limits::Limits {
-                max_bytes: 64 * 1024 * 1024,
-                max_depth: 128,
-                max_elements: 2 * 1024 * 1024,
-                max_attribute_bytes: 1024 * 1024,
-                max_attributes: 2048,
-                max_periods: 4096,
-                max_adaptation_sets: 16 * 1024,
-                max_representations: 64 * 1024,
-                max_timeline_entries: 4 * 1024 * 1024,
-                max_base_urls: 4096,
-                max_segment_urls: 4 * 1024 * 1024,
-            }
+            broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_bytes(64 * 1024 * 1024)
+                .with_max_depth(128)
+                .with_max_elements(2 * 1024 * 1024)
+                .with_max_attribute_bytes(1024 * 1024)
+                .with_max_attributes(2048)
+                .with_max_periods(4096)
+                .with_max_adaptation_sets(16 * 1024)
+                .with_max_representations(64 * 1024)
+                .with_max_timeline_entries(4 * 1024 * 1024)
+                .with_max_base_urls(4096)
+                .with_max_segment_urls(4 * 1024 * 1024)
         );
         assert_eq!(
             l.isobmff_limits,

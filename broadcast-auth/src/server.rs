@@ -227,6 +227,7 @@ const DIGEST_NC_CAPACITY_HEADEND: usize = 16 << 10;
 /// protection (minimum 1); each costs about 128 bytes (a 32-byte key hash
 /// stored twice, 28 bytes of counters, and hash-map/B-tree overhead).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DigestLimits {
     /// How long an issued nonce is accepted.
     pub nonce_lifetime: Duration,
@@ -238,7 +239,7 @@ impl DigestLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             nonce_lifetime: profile.select(
                 DIGEST_NONCE_LIFETIME_EMBEDDED,
@@ -257,14 +258,14 @@ impl DigestLimits {
 
     /// Replace [`Self::nonce_lifetime`].
     #[must_use]
-    pub fn with_nonce_lifetime(mut self, nonce_lifetime: Duration) -> Self {
+    pub const fn with_nonce_lifetime(mut self, nonce_lifetime: Duration) -> Self {
         self.nonce_lifetime = nonce_lifetime;
         self
     }
 
     /// Replace [`Self::nc_capacity`].
     #[must_use]
-    pub fn with_nc_capacity(mut self, nc_capacity: usize) -> Self {
+    pub const fn with_nc_capacity(mut self, nc_capacity: usize) -> Self {
         self.nc_capacity = nc_capacity;
         self
     }

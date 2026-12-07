@@ -41,6 +41,7 @@ pub const DEFAULT_CHUNK_SIZE: ChunkSize = ChunkSize::new_unchecked(DEFAULT_CHUNK
 /// supplies none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ChunkLimits {
     /// Largest chunk size the peer may announce with Set Chunk Size (§5.4.1). The wire field is
     /// a 31-bit value, so a caller's ceiling is a policy about how much one chunk may hold;

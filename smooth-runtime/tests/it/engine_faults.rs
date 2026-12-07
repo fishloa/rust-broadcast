@@ -494,13 +494,13 @@ fn a_manifest_body_one_byte_past_the_cap_is_a_too_large_fault() {
             test_harness::isobmff_limits(),
             test_harness::limits::smooth_tuning(),
         )
-        .with_manifest(broadcast_smooth::SmoothLimits {
-            xml: broadcast_common::xml_chars::XmlLimits {
-                max_bytes: body.len() - 1,
-                ..test_harness::limits::smooth_limits().xml
-            },
-            ..test_harness::limits::smooth_limits()
-        })
+        .with_manifest(
+            test_harness::limits::smooth_limits().with_xml(
+                test_harness::limits::smooth_limits()
+                    .xml
+                    .with_max_bytes(body.len() - 1),
+            ),
+        )
         .with_max_manifest_failures(1),
     );
     refused.route("Manifest", vec![Reply::Body(body.clone())]);
@@ -518,13 +518,13 @@ fn a_manifest_body_one_byte_past_the_cap_is_a_too_large_fault() {
             test_harness::isobmff_limits(),
             test_harness::limits::smooth_tuning(),
         )
-        .with_manifest(broadcast_smooth::SmoothLimits {
-            xml: broadcast_common::xml_chars::XmlLimits {
-                max_bytes: body.len(),
-                ..test_harness::limits::smooth_limits().xml
-            },
-            ..test_harness::limits::smooth_limits()
-        }),
+        .with_manifest(
+            test_harness::limits::smooth_limits().with_xml(
+                test_harness::limits::smooth_limits()
+                    .xml
+                    .with_max_bytes(body.len()),
+            ),
+        ),
     );
     accepted.route("Manifest", vec![Reply::Body(body)]);
     accepted.run_until(|o| o.iter().any(is_ended));

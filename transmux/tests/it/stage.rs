@@ -368,11 +368,9 @@ fn sequential_stage_rejects_input_past_its_byte_cap() {
     const MAX_BYTES: u64 = 4096;
     const CHUNK: usize = 64;
 
-    let limits = isobmff::Limits {
-        max_moov_bytes: MAX_BYTES,
-        max_fragment_bytes: MAX_BYTES,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits()
+        .with_max_moov_bytes(MAX_BYTES)
+        .with_max_fragment_bytes(MAX_BYTES);
     let config = Mp4DemuxConfig::new(test_harness::isobmff_limits()).with_limits(limits);
     let mut demux = Mp4Demux::sequential(config);
     let mut chunk = vec![0u8; CHUNK];
@@ -412,11 +410,9 @@ fn a_driver_honouring_demand_never_exceeds_the_sequential_cap() {
     let mut bytes = test_fixtures::read("hls/cmaf-fmp4/init.mp4");
     bytes.extend_from_slice(&test_fixtures::read("hls/cmaf-fmp4/index0.m4s"));
 
-    let limits = isobmff::Limits {
-        max_moov_bytes: CAP,
-        max_fragment_bytes: CAP,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits()
+        .with_max_moov_bytes(CAP)
+        .with_max_fragment_bytes(CAP);
     let config = Mp4DemuxConfig::new(test_harness::isobmff_limits()).with_limits(limits);
     let mut demux = Mp4Demux::sequential(config);
     let mut offset = 0usize;

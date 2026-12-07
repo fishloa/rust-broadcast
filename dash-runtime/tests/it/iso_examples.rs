@@ -139,7 +139,7 @@ fn the_sixth_edition_pattern_example_plans_the_durations_its_pattern_states() {
     assert_eq!(segments[0].number, 817_472_154);
 }
 
-const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
-    max_timeline_segments: 1_000_000,
-    max_base_candidates: 64,
-};
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds =
+    dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_timeline_segments(1_000_000)
+        .with_max_base_candidates(64);

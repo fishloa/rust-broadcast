@@ -5195,6 +5195,7 @@ struct PmtState {
 /// the caller states each one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct TsDemuxLimits {
     /// Ceiling on one PID's in-progress PES buffer, or `None` for none. A PES
     /// runs from one `payload_unit_start_indicator` to the next

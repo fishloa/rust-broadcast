@@ -3,9 +3,8 @@
 use ttml_subtitle::Document;
 use ttml_subtitle::flatten::{FindingKind, FlattenLimits, Flattened, TextAlign, flatten};
 
-const LIMITS: FlattenLimits = FlattenLimits {
-    max_style_depth: 64,
-};
+const LIMITS: FlattenLimits =
+    FlattenLimits::for_profile(broadcast_core::Profile::Headend).with_max_style_depth(64);
 
 const NS: &str = "xmlns=\"http://www.w3.org/ns/ttml\" xmlns:tts=\"http://www.w3.org/ns/ttml#styling\" xmlns:ttp=\"http://www.w3.org/ns/ttml#parameter\"";
 
@@ -149,7 +148,11 @@ fn the_style_chain_depth_is_the_callers() {
     let parsed = Document::parse_str(&xml, crate::test_limits()).expect("parse");
     let deep = flatten(&parsed, LIMITS).expect("flatten");
     assert_eq!(deep.paragraphs[0].text_align, Some(TextAlign::Right));
-    let shallow = flatten(&parsed, FlattenLimits { max_style_depth: 0 }).expect("flatten");
+    let shallow = flatten(
+        &parsed,
+        FlattenLimits::for_profile(broadcast_core::Profile::Headend).with_max_style_depth(0),
+    )
+    .expect("flatten");
     assert_eq!(shallow.paragraphs[0].text_align, None);
 }
 
@@ -227,6 +230,10 @@ fn a_chain_past_the_limit_is_reported() {
         crate::test_limits(),
     )
     .expect("parse");
-    let shallow = flatten(&parsed, FlattenLimits { max_style_depth: 0 }).expect("flatten");
+    let shallow = flatten(
+        &parsed,
+        FlattenLimits::for_profile(broadcast_core::Profile::Headend).with_max_style_depth(0),
+    )
+    .expect("flatten");
     assert_eq!(occurrences(&shallow, FindingKind::StyleChainTooDeep), 1);
 }

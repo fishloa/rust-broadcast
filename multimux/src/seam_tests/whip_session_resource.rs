@@ -521,13 +521,14 @@ async fn a_real_peer_session_is_trickled_and_deleted() {
         .with_is_controlling(true),
         client_cert,
         broadcast_core::stage::Instant::from_micros(1),
-        webrtc_runtime::media::MediaTransportBounds {
-            epoch: std::time::Instant::now(),
-            max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
-            timer_floor: core::time::Duration::from_millis(1),
-            replay_window: 1024,
-            max_consecutive_bad_dtls_records: 8,
-        },
+        webrtc_runtime::media::MediaTransportBounds::for_profile(
+            broadcast_core::Profile::Headend,
+            std::time::Instant::now(),
+        )
+        .with_max_remote_candidates(webrtc_runtime::media::MAX_REMOTE_CANDIDATES)
+        .with_timer_floor(core::time::Duration::from_millis(1))
+        .with_replay_window(1024)
+        .with_max_consecutive_bad_dtls_records(8),
     )
     .expect("client transport");
     client_media

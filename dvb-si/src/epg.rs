@@ -345,6 +345,7 @@ pub use crate::collect::EIT_LOGICAL_KEYS_PER_SERVICE;
 
 /// The caps an [`EpgStore`] works within, all chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EpgLimits {
     /// Distinct [`ServiceKey`] entries cached. At the cap a new service evicts
     /// the least-recently-touched one.
@@ -361,7 +362,7 @@ impl EpgLimits {
     /// The [`broadcast_core::Profile`] preset; replace any field with its
     /// `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_services: profile.select(
                 EPG_SERVICES_EMBEDDED,
@@ -386,21 +387,21 @@ impl EpgLimits {
 
     /// Replace the service cap.
     #[must_use]
-    pub fn with_max_services(mut self, value: usize) -> Self {
+    pub const fn with_max_services(mut self, value: usize) -> Self {
         self.max_services = value;
         self
     }
 
     /// Replace the per-service event cap.
     #[must_use]
-    pub fn with_max_events_per_service(mut self, value: usize) -> Self {
+    pub const fn with_max_events_per_service(mut self, value: usize) -> Self {
         self.max_events_per_service = value;
         self
     }
 
     /// Replace the EIT collector key cap.
     #[must_use]
-    pub fn with_collector_max_logical_keys(mut self, value: usize) -> Self {
+    pub const fn with_collector_max_logical_keys(mut self, value: usize) -> Self {
         self.collector_max_logical_keys = value;
         self
     }

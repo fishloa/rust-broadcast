@@ -17,17 +17,16 @@ const TRACK_CHANGES: usize = 1024;
 const STALL_WAIT: Duration = Duration::from_secs(2);
 
 pub fn trunk_limits() -> TrunkLimits {
-    TrunkLimits {
-        timed_capacity: nz(TIMED),
-        sparse_capacity: nz(SPARSE),
-        segment_capacity: nz(SEGMENT),
-        event_capacity: nz(EVENT),
-        part_capacity: nz(PART),
-        waiter_capacity: nz(WAITERS),
-        handover_log_capacity: nz(HANDOVERS),
-        track_change_log_capacity: nz(TRACK_CHANGES),
-        stall_ingest_max_wait: STALL_WAIT,
-    }
+    TrunkLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_timed_capacity(nz(TIMED))
+        .with_sparse_capacity(nz(SPARSE))
+        .with_segment_capacity(nz(SEGMENT))
+        .with_event_capacity(nz(EVENT))
+        .with_part_capacity(nz(PART))
+        .with_waiter_capacity(nz(WAITERS))
+        .with_handover_log_capacity(nz(HANDOVERS))
+        .with_track_change_log_capacity(nz(TRACK_CHANGES))
+        .with_stall_ingest_max_wait(STALL_WAIT)
 }
 
 pub fn trunk_config() -> TrunkConfig {

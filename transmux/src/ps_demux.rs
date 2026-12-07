@@ -153,6 +153,7 @@ const VIDEO_TIMESCALE: Timescale = broadcast_core::timescale!(crate::rtp::VIDEO_
 /// the stream that cannot proceed is reported as a [`Damage`] and dropped, and
 /// the other streams play on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PsDemuxLimits {
     /// Largest elementary-stream prefix examined while a stream's codec or
     /// config is still undecided: the video probe, and the AC-3 bytes searched
@@ -2690,9 +2691,10 @@ fn test_limits() -> PsDemuxLimits {
         .with_max_streams(256)
         .with_max_unit_bytes(64 << 20)
         .with_fallback_frame_duration(3600)
-        .with_scanner(PsLimits {
-            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        })
+        .with_scanner(
+            PsLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+        )
 }
 
 #[cfg(test)]
@@ -2711,9 +2713,10 @@ mod unit_limit_tests {
             .with_max_streams(256)
             .with_max_unit_bytes(64)
             .with_fallback_frame_duration(3600)
-            .with_scanner(PsLimits {
-                max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-            });
+            .with_scanner(
+                PsLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+            );
         let mut stream = Stream::new(
             Codec::Video,
             Body::H264(H264State::new(limits.max_unit_bytes)),
@@ -2771,9 +2774,8 @@ const PS_DEMUX_MAX_UNIT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile: 3600 ticks of 90 kHz, a 25 frames per second picture.
 const PS_DEMUX_FALLBACK_FRAME_DURATION: u32 = 3600;
 /// Every profile holds the largest PES a 16-bit `PES_packet_length` describes.
-const PS_DEMUX_SCANNER: PsLimits = PsLimits {
-    max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-};
+const PS_DEMUX_SCANNER: PsLimits = PsLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES);
 
 impl PsDemuxLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
@@ -3236,7 +3238,8 @@ mod ps_demux_limits_presets {
         }
         {
             let base = PsDemuxLimits::for_profile(Profile::Server);
-            let value = PsLimits { max_pes_bytes: 1 };
+            let value =
+                PsLimits::for_profile(broadcast_core::Profile::Headend).with_max_pes_bytes(1);
             let changed = base.with_scanner(value);
             assert_eq!(changed.scanner, value);
             assert_eq!(

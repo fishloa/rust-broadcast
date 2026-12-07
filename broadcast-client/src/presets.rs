@@ -773,7 +773,7 @@ const SMOOTH_REFRESH_MAX: Duration = Duration::from_secs(5);
 impl SessionLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             max_redirects: profile.select(
                 SESSION_MAX_REDIRECTS_EMBEDDED,
@@ -867,112 +867,118 @@ impl SessionLimits {
 
     /// Replace [`Self::max_redirects`].
     #[must_use]
-    pub fn with_max_redirects(mut self, max_redirects: u32) -> Self {
+    pub const fn with_max_redirects(mut self, max_redirects: u32) -> Self {
         self.max_redirects = max_redirects;
         self
     }
 
     /// Replace [`Self::max_manifest_bytes`].
     #[must_use]
-    pub fn with_max_manifest_bytes(mut self, max_manifest_bytes: usize) -> Self {
+    pub const fn with_max_manifest_bytes(mut self, max_manifest_bytes: usize) -> Self {
         self.max_manifest_bytes = max_manifest_bytes;
         self
     }
 
     /// Replace [`Self::max_segment_bytes`].
     #[must_use]
-    pub fn with_max_segment_bytes(mut self, max_segment_bytes: usize) -> Self {
+    pub const fn with_max_segment_bytes(mut self, max_segment_bytes: usize) -> Self {
         self.max_segment_bytes = max_segment_bytes;
         self
     }
 
     /// Replace [`Self::max_key_bytes`].
     #[must_use]
-    pub fn with_max_key_bytes(mut self, max_key_bytes: usize) -> Self {
+    pub const fn with_max_key_bytes(mut self, max_key_bytes: usize) -> Self {
         self.max_key_bytes = max_key_bytes;
         self
     }
 
     /// Replace [`Self::max_inflight_segments`].
     #[must_use]
-    pub fn with_max_inflight_segments(mut self, max_inflight_segments: usize) -> Self {
+    pub const fn with_max_inflight_segments(mut self, max_inflight_segments: usize) -> Self {
         self.max_inflight_segments = max_inflight_segments;
         self
     }
 
     /// Replace [`Self::max_queued_events`].
     #[must_use]
-    pub fn with_max_queued_events(mut self, max_queued_events: usize) -> Self {
+    pub const fn with_max_queued_events(mut self, max_queued_events: usize) -> Self {
         self.max_queued_events = max_queued_events;
         self
     }
 
     /// Replace [`Self::max_queued_bytes`].
     #[must_use]
-    pub fn with_max_queued_bytes(mut self, max_queued_bytes: usize) -> Self {
+    pub const fn with_max_queued_bytes(mut self, max_queued_bytes: usize) -> Self {
         self.max_queued_bytes = max_queued_bytes;
         self
     }
 
     /// Replace [`Self::max_recorded_buffer_inputs`].
     #[must_use]
-    pub fn with_max_recorded_buffer_inputs(mut self, max_recorded_buffer_inputs: usize) -> Self {
+    pub const fn with_max_recorded_buffer_inputs(
+        mut self,
+        max_recorded_buffer_inputs: usize,
+    ) -> Self {
         self.max_recorded_buffer_inputs = max_recorded_buffer_inputs;
         self
     }
 
     /// Replace [`Self::keep_lane_ceiling`].
     #[must_use]
-    pub fn with_keep_lane_ceiling(mut self, keep_lane_ceiling: usize) -> Self {
+    pub const fn with_keep_lane_ceiling(mut self, keep_lane_ceiling: usize) -> Self {
         self.keep_lane_ceiling = keep_lane_ceiling;
         self
     }
 
     /// Replace [`Self::max_reorder_ahead`].
     #[must_use]
-    pub fn with_max_reorder_ahead(mut self, max_reorder_ahead: usize) -> Self {
+    pub const fn with_max_reorder_ahead(mut self, max_reorder_ahead: usize) -> Self {
         self.max_reorder_ahead = max_reorder_ahead;
         self
     }
 
     /// Replace [`Self::max_reported_notices`].
     #[must_use]
-    pub fn with_max_reported_notices(mut self, max_reported_notices: usize) -> Self {
+    pub const fn with_max_reported_notices(mut self, max_reported_notices: usize) -> Self {
         self.max_reported_notices = max_reported_notices;
         self
     }
 
     /// Replace [`Self::max_sdp_tracks`].
     #[must_use]
-    pub fn with_max_sdp_tracks(mut self, max_sdp_tracks: usize) -> Self {
+    pub const fn with_max_sdp_tracks(mut self, max_sdp_tracks: usize) -> Self {
         self.max_sdp_tracks = max_sdp_tracks;
         self
     }
 
     /// Replace [`Self::max_parked_prefixes`].
     #[must_use]
-    pub fn with_max_parked_prefixes(mut self, max_parked_prefixes: usize) -> Self {
+    pub const fn with_max_parked_prefixes(mut self, max_parked_prefixes: usize) -> Self {
         self.max_parked_prefixes = max_parked_prefixes;
         self
     }
 
     /// Replace [`Self::parked_segments`].
     #[must_use]
-    pub fn with_parked_segments(mut self, parked_segments: usize) -> Self {
+    pub const fn with_parked_segments(mut self, parked_segments: usize) -> Self {
         self.parked_segments = parked_segments;
         self
     }
 
     /// Replace [`Self::tracks_hold_max_input_bytes`].
     #[must_use]
-    pub fn with_tracks_hold_max_input_bytes(mut self, tracks_hold_max_input_bytes: usize) -> Self {
+    pub const fn with_tracks_hold_max_input_bytes(
+        mut self,
+        tracks_hold_max_input_bytes: usize,
+    ) -> Self {
         self.tracks_hold_max_input_bytes = tracks_hold_max_input_bytes;
         self
     }
 
     /// Replace [`Self::tracks_hold_quiet_input_bytes`].
     #[must_use]
-    pub fn with_tracks_hold_quiet_input_bytes(
+    pub const fn with_tracks_hold_quiet_input_bytes(
         mut self,
         tracks_hold_quiet_input_bytes: usize,
     ) -> Self {
@@ -982,7 +988,7 @@ impl SessionLimits {
 
     /// Replace [`Self::si_gate_capacity`].
     #[must_use]
-    pub fn with_si_gate_capacity(mut self, si_gate_capacity: NonZeroUsize) -> Self {
+    pub const fn with_si_gate_capacity(mut self, si_gate_capacity: NonZeroUsize) -> Self {
         self.si_gate_capacity = si_gate_capacity;
         self
     }
@@ -1186,35 +1192,38 @@ impl RetryBounds {
 
     /// Replace [`Self::healthy_connection`].
     #[must_use]
-    pub fn with_healthy_connection(mut self, healthy_connection: Duration) -> Self {
+    pub const fn with_healthy_connection(mut self, healthy_connection: Duration) -> Self {
         self.healthy_connection = healthy_connection;
         self
     }
 
     /// Replace [`Self::max_key_failures`].
     #[must_use]
-    pub fn with_max_key_failures(mut self, max_key_failures: u32) -> Self {
+    pub const fn with_max_key_failures(mut self, max_key_failures: u32) -> Self {
         self.max_key_failures = max_key_failures;
         self
     }
 
     /// Replace [`Self::max_segment_failures`].
     #[must_use]
-    pub fn with_max_segment_failures(mut self, max_segment_failures: u32) -> Self {
+    pub const fn with_max_segment_failures(mut self, max_segment_failures: u32) -> Self {
         self.max_segment_failures = max_segment_failures;
         self
     }
 
     /// Replace [`Self::max_unauthenticated_replays`].
     #[must_use]
-    pub fn with_max_unauthenticated_replays(mut self, max_unauthenticated_replays: u32) -> Self {
+    pub const fn with_max_unauthenticated_replays(
+        mut self,
+        max_unauthenticated_replays: u32,
+    ) -> Self {
         self.max_unauthenticated_replays = max_unauthenticated_replays;
         self
     }
 
     /// Replace [`Self::max_passes_per_instant`].
     #[must_use]
-    pub fn with_max_passes_per_instant(mut self, max_passes_per_instant: u32) -> Self {
+    pub const fn with_max_passes_per_instant(mut self, max_passes_per_instant: u32) -> Self {
         self.max_passes_per_instant = max_passes_per_instant;
         self
     }
@@ -1395,63 +1404,66 @@ impl TsHttpBounds {
 
     /// Replace [`Self::healthy_connection`].
     #[must_use]
-    pub fn with_healthy_connection(mut self, healthy_connection: Duration) -> Self {
+    pub const fn with_healthy_connection(mut self, healthy_connection: Duration) -> Self {
         self.healthy_connection = healthy_connection;
         self
     }
 
     /// Replace [`Self::ts_demux`].
     #[must_use]
-    pub fn with_ts_demux(mut self, ts_demux: transmux::TsDemuxLimits) -> Self {
+    pub const fn with_ts_demux(mut self, ts_demux: transmux::TsDemuxLimits) -> Self {
         self.ts_demux = ts_demux;
         self
     }
 
     /// Replace [`Self::rtp`].
     #[must_use]
-    pub fn with_rtp(mut self, rtp: transmux::RtpStreamLimits) -> Self {
+    pub const fn with_rtp(mut self, rtp: transmux::RtpStreamLimits) -> Self {
         self.rtp = rtp;
         self
     }
 
     /// Replace [`Self::rtp_align_held_samples`].
     #[must_use]
-    pub fn with_rtp_align_held_samples(mut self, rtp_align_held_samples: usize) -> Self {
+    pub const fn with_rtp_align_held_samples(mut self, rtp_align_held_samples: usize) -> Self {
         self.rtp_align_held_samples = rtp_align_held_samples;
         self
     }
 
     /// Replace [`Self::max_read_ahead_slices`].
     #[must_use]
-    pub fn with_max_read_ahead_slices(mut self, max_read_ahead_slices: usize) -> Self {
+    pub const fn with_max_read_ahead_slices(mut self, max_read_ahead_slices: usize) -> Self {
         self.max_read_ahead_slices = max_read_ahead_slices;
         self
     }
 
     /// Replace [`Self::stall_notice_growth`].
     #[must_use]
-    pub fn with_stall_notice_growth(mut self, stall_notice_growth: u32) -> Self {
+    pub const fn with_stall_notice_growth(mut self, stall_notice_growth: u32) -> Self {
         self.stall_notice_growth = stall_notice_growth;
         self
     }
 
     /// Replace [`Self::max_stall_notices_per_poll`].
     #[must_use]
-    pub fn with_max_stall_notices_per_poll(mut self, max_stall_notices_per_poll: u32) -> Self {
+    pub const fn with_max_stall_notices_per_poll(
+        mut self,
+        max_stall_notices_per_poll: u32,
+    ) -> Self {
         self.max_stall_notices_per_poll = max_stall_notices_per_poll;
         self
     }
 
     /// Replace [`Self::max_reconnect_attempts`].
     #[must_use]
-    pub fn with_max_reconnect_attempts(mut self, max_reconnect_attempts: RetryLimit) -> Self {
+    pub const fn with_max_reconnect_attempts(mut self, max_reconnect_attempts: RetryLimit) -> Self {
         self.max_reconnect_attempts = max_reconnect_attempts;
         self
     }
 
     /// Replace [`Self::max_refused_reason_bytes`].
     #[must_use]
-    pub fn with_max_refused_reason_bytes(mut self, max_refused_reason_bytes: usize) -> Self {
+    pub const fn with_max_refused_reason_bytes(mut self, max_refused_reason_bytes: usize) -> Self {
         self.max_refused_reason_bytes = max_refused_reason_bytes;
         self
     }
@@ -1460,7 +1472,7 @@ impl TsHttpBounds {
 impl UdpReorderLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             reorder_packets: profile.select(
                 UDP_REORDER_PACKETS_EMBEDDED,
@@ -1485,21 +1497,21 @@ impl UdpReorderLimits {
 
     /// Replace [`Self::reorder_packets`].
     #[must_use]
-    pub fn with_reorder_packets(mut self, reorder_packets: usize) -> Self {
+    pub const fn with_reorder_packets(mut self, reorder_packets: usize) -> Self {
         self.reorder_packets = reorder_packets;
         self
     }
 
     /// Replace [`Self::reorder_bytes`].
     #[must_use]
-    pub fn with_reorder_bytes(mut self, reorder_bytes: usize) -> Self {
+    pub const fn with_reorder_bytes(mut self, reorder_bytes: usize) -> Self {
         self.reorder_bytes = reorder_bytes;
         self
     }
 
     /// Replace [`Self::reorder_wait`].
     #[must_use]
-    pub fn with_reorder_wait(mut self, reorder_wait: Duration) -> Self {
+    pub const fn with_reorder_wait(mut self, reorder_wait: Duration) -> Self {
         self.reorder_wait = reorder_wait;
         self
     }
@@ -1638,35 +1650,35 @@ impl RtmpPlayBounds {
 
     /// Replace [`Self::limits`].
     #[must_use]
-    pub fn with_limits(mut self, limits: rtmp_runtime::client::ClientLimits) -> Self {
+    pub const fn with_limits(mut self, limits: rtmp_runtime::client::ClientLimits) -> Self {
         self.limits = limits;
         self
     }
 
     /// Replace [`Self::chunk_size`].
     #[must_use]
-    pub fn with_chunk_size(mut self, chunk_size: u32) -> Self {
+    pub const fn with_chunk_size(mut self, chunk_size: u32) -> Self {
         self.chunk_size = chunk_size;
         self
     }
 
     /// Replace [`Self::window_ack_size`].
     #[must_use]
-    pub fn with_window_ack_size(mut self, window_ack_size: u32) -> Self {
+    pub const fn with_window_ack_size(mut self, window_ack_size: u32) -> Self {
         self.window_ack_size = window_ack_size;
         self
     }
 
     /// Replace [`Self::play_buffer`].
     #[must_use]
-    pub fn with_play_buffer(mut self, play_buffer: Duration) -> Self {
+    pub const fn with_play_buffer(mut self, play_buffer: Duration) -> Self {
         self.play_buffer = play_buffer;
         self
     }
 
     /// Replace [`Self::flv_max_resync_bytes`].
     #[must_use]
-    pub fn with_flv_max_resync_bytes(mut self, flv_max_resync_bytes: NonZeroUsize) -> Self {
+    pub const fn with_flv_max_resync_bytes(mut self, flv_max_resync_bytes: NonZeroUsize) -> Self {
         self.flv_max_resync_bytes = flv_max_resync_bytes;
         self
     }
@@ -1721,94 +1733,94 @@ impl EngineBounds {
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
         Self {
-            auth_limits: broadcast_auth::AuthLimits {
-                max_cookie_bytes: AUTH_MAX_COOKIE_BYTES,
-                max_cookies: profile.select(
+            auth_limits: broadcast_auth::AuthLimits::for_profile(profile)
+                .with_max_cookie_bytes(AUTH_MAX_COOKIE_BYTES)
+                .with_max_cookies(profile.select(
                     AUTH_MAX_COOKIES_EMBEDDED,
                     AUTH_MAX_COOKIES_DEVICE,
                     AUTH_MAX_COOKIES_SERVER,
                     AUTH_MAX_COOKIES_HEADEND,
-                ),
-                max_path_bytes: AUTH_MAX_PATH_BYTES,
-                max_header_bytes: AUTH_MAX_HEADER_BYTES,
-                max_challenges: profile.select(
+                ))
+                .with_max_path_bytes(AUTH_MAX_PATH_BYTES)
+                .with_max_header_bytes(AUTH_MAX_HEADER_BYTES)
+                .with_max_challenges(profile.select(
                     AUTH_MAX_CHALLENGES_EMBEDDED,
                     AUTH_MAX_CHALLENGES_DEVICE,
                     AUTH_MAX_CHALLENGES_SERVER,
                     AUTH_MAX_CHALLENGES_HEADEND,
-                ),
-            },
+                )),
             hls_limits: broadcast_hls::limits::Limits::for_profile(profile),
             dash_limits: broadcast_dash::limits::Limits::for_profile(profile),
-            hls_bounds: hls_runtime::client::ClientBounds {
-                max_pending_keyed_bytes: profile.select(
-                    HLS_MAX_PENDING_KEYED_BYTES_EMBEDDED,
-                    HLS_MAX_PENDING_KEYED_BYTES_DEVICE,
-                    HLS_MAX_PENDING_KEYED_BYTES_SERVER,
-                    HLS_MAX_PENDING_KEYED_BYTES_HEADEND,
-                ),
-                max_pending_demux_bytes: profile.select(
-                    HLS_MAX_PENDING_DEMUX_BYTES_EMBEDDED,
-                    HLS_MAX_PENDING_DEMUX_BYTES_DEVICE,
-                    HLS_MAX_PENDING_DEMUX_BYTES_SERVER,
-                    HLS_MAX_PENDING_DEMUX_BYTES_HEADEND,
-                ),
-                max_pending_errors: profile.select(
-                    HLS_MAX_PENDING_ERRORS_EMBEDDED,
-                    HLS_MAX_PENDING_ERRORS_DEVICE,
-                    HLS_MAX_PENDING_ERRORS_SERVER,
-                    HLS_MAX_PENDING_ERRORS_HEADEND,
-                ),
-                max_init_slots: profile.select(
-                    HLS_MAX_INIT_SLOTS_EMBEDDED,
-                    HLS_MAX_INIT_SLOTS_DEVICE,
-                    HLS_MAX_INIT_SLOTS_SERVER,
-                    HLS_MAX_INIT_SLOTS_HEADEND,
-                ),
-                max_init_bytes: HLS_MAX_INIT_BYTES,
-                max_reported_diagnostics: profile.select(
-                    HLS_MAX_REPORTED_DIAGNOSTICS_EMBEDDED,
-                    HLS_MAX_REPORTED_DIAGNOSTICS_DEVICE,
-                    HLS_MAX_REPORTED_DIAGNOSTICS_SERVER,
-                    HLS_MAX_REPORTED_DIAGNOSTICS_HEADEND,
-                ),
-                max_reload_wait: profile.select(
-                    HLS_MAX_RELOAD_WAIT_EMBEDDED,
-                    HLS_MAX_RELOAD_WAIT_DEVICE,
-                    HLS_MAX_RELOAD_WAIT_SERVER,
-                    HLS_MAX_RELOAD_WAIT_HEADEND,
-                ),
-                reload_divisor: profile.select(
-                    HLS_RELOAD_DIVISOR_EMBEDDED,
-                    HLS_RELOAD_DIVISOR_DEVICE,
-                    HLS_RELOAD_DIVISOR_SERVER,
-                    HLS_RELOAD_DIVISOR_HEADEND,
-                ),
-                demux_feed_bytes: profile.select(
-                    HLS_DEMUX_FEED_BYTES_EMBEDDED,
-                    HLS_DEMUX_FEED_BYTES_DEVICE,
-                    HLS_DEMUX_FEED_BYTES_SERVER,
-                    HLS_DEMUX_FEED_BYTES_HEADEND,
-                ),
-                max_outstanding_resource_fetches: profile.select(
-                    HLS_MAX_OUTSTANDING_FETCHES_EMBEDDED,
-                    HLS_MAX_OUTSTANDING_FETCHES_DEVICE,
-                    HLS_MAX_OUTSTANDING_FETCHES_SERVER,
-                    HLS_MAX_OUTSTANDING_FETCHES_HEADEND,
-                ),
-                max_segment_failures: profile.select(
-                    HLS_MAX_SEGMENT_FAILURES_EMBEDDED,
-                    HLS_MAX_SEGMENT_FAILURES_DEVICE,
-                    HLS_MAX_SEGMENT_FAILURES_SERVER,
-                    HLS_MAX_SEGMENT_FAILURES_HEADEND,
-                ),
-                max_playlist_failures: profile.select(
-                    HLS_MAX_PLAYLIST_FAILURES_EMBEDDED,
-                    HLS_MAX_PLAYLIST_FAILURES_DEVICE,
-                    HLS_MAX_PLAYLIST_FAILURES_SERVER,
-                    HLS_MAX_PLAYLIST_FAILURES_HEADEND,
-                ),
-            },
+            hls_bounds: hls_runtime::client::ClientBounds::for_profile(
+                broadcast_core::Profile::Headend,
+            )
+            .with_max_pending_keyed_bytes(profile.select(
+                HLS_MAX_PENDING_KEYED_BYTES_EMBEDDED,
+                HLS_MAX_PENDING_KEYED_BYTES_DEVICE,
+                HLS_MAX_PENDING_KEYED_BYTES_SERVER,
+                HLS_MAX_PENDING_KEYED_BYTES_HEADEND,
+            ))
+            .with_max_pending_demux_bytes(profile.select(
+                HLS_MAX_PENDING_DEMUX_BYTES_EMBEDDED,
+                HLS_MAX_PENDING_DEMUX_BYTES_DEVICE,
+                HLS_MAX_PENDING_DEMUX_BYTES_SERVER,
+                HLS_MAX_PENDING_DEMUX_BYTES_HEADEND,
+            ))
+            .with_max_pending_errors(profile.select(
+                HLS_MAX_PENDING_ERRORS_EMBEDDED,
+                HLS_MAX_PENDING_ERRORS_DEVICE,
+                HLS_MAX_PENDING_ERRORS_SERVER,
+                HLS_MAX_PENDING_ERRORS_HEADEND,
+            ))
+            .with_max_init_slots(profile.select(
+                HLS_MAX_INIT_SLOTS_EMBEDDED,
+                HLS_MAX_INIT_SLOTS_DEVICE,
+                HLS_MAX_INIT_SLOTS_SERVER,
+                HLS_MAX_INIT_SLOTS_HEADEND,
+            ))
+            .with_max_init_bytes(HLS_MAX_INIT_BYTES)
+            .with_max_reported_diagnostics(profile.select(
+                HLS_MAX_REPORTED_DIAGNOSTICS_EMBEDDED,
+                HLS_MAX_REPORTED_DIAGNOSTICS_DEVICE,
+                HLS_MAX_REPORTED_DIAGNOSTICS_SERVER,
+                HLS_MAX_REPORTED_DIAGNOSTICS_HEADEND,
+            ))
+            .with_max_reload_wait(profile.select(
+                HLS_MAX_RELOAD_WAIT_EMBEDDED,
+                HLS_MAX_RELOAD_WAIT_DEVICE,
+                HLS_MAX_RELOAD_WAIT_SERVER,
+                HLS_MAX_RELOAD_WAIT_HEADEND,
+            ))
+            .with_reload_divisor(profile.select(
+                HLS_RELOAD_DIVISOR_EMBEDDED,
+                HLS_RELOAD_DIVISOR_DEVICE,
+                HLS_RELOAD_DIVISOR_SERVER,
+                HLS_RELOAD_DIVISOR_HEADEND,
+            ))
+            .with_demux_feed_bytes(profile.select(
+                HLS_DEMUX_FEED_BYTES_EMBEDDED,
+                HLS_DEMUX_FEED_BYTES_DEVICE,
+                HLS_DEMUX_FEED_BYTES_SERVER,
+                HLS_DEMUX_FEED_BYTES_HEADEND,
+            ))
+            .with_max_outstanding_resource_fetches(profile.select(
+                HLS_MAX_OUTSTANDING_FETCHES_EMBEDDED,
+                HLS_MAX_OUTSTANDING_FETCHES_DEVICE,
+                HLS_MAX_OUTSTANDING_FETCHES_SERVER,
+                HLS_MAX_OUTSTANDING_FETCHES_HEADEND,
+            ))
+            .with_max_segment_failures(profile.select(
+                HLS_MAX_SEGMENT_FAILURES_EMBEDDED,
+                HLS_MAX_SEGMENT_FAILURES_DEVICE,
+                HLS_MAX_SEGMENT_FAILURES_SERVER,
+                HLS_MAX_SEGMENT_FAILURES_HEADEND,
+            ))
+            .with_max_playlist_failures(profile.select(
+                HLS_MAX_PLAYLIST_FAILURES_EMBEDDED,
+                HLS_MAX_PLAYLIST_FAILURES_DEVICE,
+                HLS_MAX_PLAYLIST_FAILURES_SERVER,
+                HLS_MAX_PLAYLIST_FAILURES_HEADEND,
+            )),
             isobmff_limits: isobmff::Limits::for_profile(profile),
             rtsp_limits: rtsp_runtime::RtspLimits::for_profile(profile),
             timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(profile)),
@@ -1818,49 +1830,49 @@ impl EngineBounds {
 
     /// Replace [`Self::auth_limits`].
     #[must_use]
-    pub fn with_auth_limits(mut self, auth_limits: broadcast_auth::AuthLimits) -> Self {
+    pub const fn with_auth_limits(mut self, auth_limits: broadcast_auth::AuthLimits) -> Self {
         self.auth_limits = auth_limits;
         self
     }
 
     /// Replace [`Self::hls_limits`].
     #[must_use]
-    pub fn with_hls_limits(mut self, hls_limits: broadcast_hls::limits::Limits) -> Self {
+    pub const fn with_hls_limits(mut self, hls_limits: broadcast_hls::limits::Limits) -> Self {
         self.hls_limits = hls_limits;
         self
     }
 
     /// Replace [`Self::dash_limits`].
     #[must_use]
-    pub fn with_dash_limits(mut self, dash_limits: broadcast_dash::limits::Limits) -> Self {
+    pub const fn with_dash_limits(mut self, dash_limits: broadcast_dash::limits::Limits) -> Self {
         self.dash_limits = dash_limits;
         self
     }
 
     /// Replace [`Self::hls_bounds`].
     #[must_use]
-    pub fn with_hls_bounds(mut self, hls_bounds: hls_runtime::client::ClientBounds) -> Self {
+    pub const fn with_hls_bounds(mut self, hls_bounds: hls_runtime::client::ClientBounds) -> Self {
         self.hls_bounds = hls_bounds;
         self
     }
 
     /// Replace [`Self::isobmff_limits`].
     #[must_use]
-    pub fn with_isobmff_limits(mut self, isobmff_limits: isobmff::Limits) -> Self {
+    pub const fn with_isobmff_limits(mut self, isobmff_limits: isobmff::Limits) -> Self {
         self.isobmff_limits = isobmff_limits;
         self
     }
 
     /// Replace [`Self::rtsp_limits`].
     #[must_use]
-    pub fn with_rtsp_limits(mut self, rtsp_limits: rtsp_runtime::RtspLimits) -> Self {
+    pub const fn with_rtsp_limits(mut self, rtsp_limits: rtsp_runtime::RtspLimits) -> Self {
         self.rtsp_limits = rtsp_limits;
         self
     }
 
     /// Replace [`Self::timeline_jump`].
     #[must_use]
-    pub fn with_timeline_jump(
+    pub const fn with_timeline_jump(
         mut self,
         timeline_jump: Option<transmux::TimelineJumpConfig>,
     ) -> Self {
@@ -1870,7 +1882,7 @@ impl EngineBounds {
 
     /// Replace [`Self::rtmp_play`].
     #[must_use]
-    pub fn with_rtmp_play(mut self, rtmp_play: RtmpPlayBounds) -> Self {
+    pub const fn with_rtmp_play(mut self, rtmp_play: RtmpPlayBounds) -> Self {
         self.rtmp_play = rtmp_play;
         self
     }
@@ -1928,63 +1940,71 @@ impl SourceTuning {
                     forced_resync_min_gap: DASH_FORCED_RESYNC_MIN_GAP,
                     http_ntp_resolution: DASH_HTTP_NTP_RESOLUTION,
                 },
-                dash_runtime::client::config::DashBounds {
-                    rotate_after_failures: DASH_ROTATE_AFTER_FAILURES,
-                    max_remembered_done: profile.select(
-                        DASH_MAX_REMEMBERED_DONE_EMBEDDED,
-                        DASH_MAX_REMEMBERED_DONE_DEVICE,
-                        DASH_MAX_REMEMBERED_DONE_SERVER,
-                        DASH_MAX_REMEMBERED_DONE_HEADEND,
-                    ),
-                    address: dash_runtime::limits::AddressBounds {
-                        max_timeline_segments: profile.select(
-                            DASH_MAX_TIMELINE_SEGMENTS_EMBEDDED,
-                            DASH_MAX_TIMELINE_SEGMENTS_DEVICE,
-                            DASH_MAX_TIMELINE_SEGMENTS_SERVER,
-                            DASH_MAX_TIMELINE_SEGMENTS_HEADEND,
-                        ),
-                        max_base_candidates: profile.select(
-                            DASH_MAX_BASE_CANDIDATES_EMBEDDED,
-                            DASH_MAX_BASE_CANDIDATES_DEVICE,
-                            DASH_MAX_BASE_CANDIDATES_SERVER,
-                            DASH_MAX_BASE_CANDIDATES_HEADEND,
-                        ),
-                    },
-                    utc_max_body_bytes: DASH_UTC_MAX_BODY_BYTES,
-                },
+                dash_runtime::client::config::DashBounds::for_profile(
+                    broadcast_core::Profile::Headend,
+                )
+                .with_rotate_after_failures(DASH_ROTATE_AFTER_FAILURES)
+                .with_max_remembered_done(profile.select(
+                    DASH_MAX_REMEMBERED_DONE_EMBEDDED,
+                    DASH_MAX_REMEMBERED_DONE_DEVICE,
+                    DASH_MAX_REMEMBERED_DONE_SERVER,
+                    DASH_MAX_REMEMBERED_DONE_HEADEND,
+                ))
+                .with_address(
+                    dash_runtime::limits::AddressBounds::for_profile(
+                        broadcast_core::Profile::Headend,
+                    )
+                    .with_max_timeline_segments(profile.select(
+                        DASH_MAX_TIMELINE_SEGMENTS_EMBEDDED,
+                        DASH_MAX_TIMELINE_SEGMENTS_DEVICE,
+                        DASH_MAX_TIMELINE_SEGMENTS_SERVER,
+                        DASH_MAX_TIMELINE_SEGMENTS_HEADEND,
+                    ))
+                    .with_max_base_candidates(profile.select(
+                        DASH_MAX_BASE_CANDIDATES_EMBEDDED,
+                        DASH_MAX_BASE_CANDIDATES_DEVICE,
+                        DASH_MAX_BASE_CANDIDATES_SERVER,
+                        DASH_MAX_BASE_CANDIDATES_HEADEND,
+                    )),
+                )
+                .with_utc_max_body_bytes(DASH_UTC_MAX_BODY_BYTES),
             ),
             smooth: smooth_runtime::SmoothTuning {
-                manifest: broadcast_smooth::SmoothLimits {
-                    xml: broadcast_common::xml_chars::XmlLimits {
-                        max_bytes: SMOOTH_MAX_MANIFEST_BYTES,
-                        max_depth: profile.select(
-                            SMOOTH_MAX_DEPTH_EMBEDDED,
-                            SMOOTH_MAX_DEPTH_DEVICE,
-                            SMOOTH_MAX_DEPTH_SERVER,
-                            SMOOTH_MAX_DEPTH_HEADEND,
-                        ),
-                        max_elements: profile.select(
-                            SMOOTH_MAX_ELEMENTS_EMBEDDED,
-                            SMOOTH_MAX_ELEMENTS_DEVICE,
-                            SMOOTH_MAX_ELEMENTS_SERVER,
-                            SMOOTH_MAX_ELEMENTS_HEADEND,
-                        ),
-                        max_attribute_bytes: SMOOTH_MAX_ATTRIBUTE_BYTES,
-                        max_attributes: profile.select(
-                            SMOOTH_MAX_ATTRIBUTES_EMBEDDED,
-                            SMOOTH_MAX_ATTRIBUTES_DEVICE,
-                            SMOOTH_MAX_ATTRIBUTES_SERVER,
-                            SMOOTH_MAX_ATTRIBUTES_HEADEND,
-                        ),
-                    },
-                    max_chunk_run: profile.select(
-                        SMOOTH_MAX_CHUNK_RUN_EMBEDDED,
-                        SMOOTH_MAX_CHUNK_RUN_DEVICE,
-                        SMOOTH_MAX_CHUNK_RUN_SERVER,
-                        SMOOTH_MAX_CHUNK_RUN_HEADEND,
-                    ),
-                    max_codec_private_data_hex_len: SMOOTH_CODEC_PRIVATE_DATA_HEX_LEN,
-                },
+                manifest: broadcast_smooth::SmoothLimits::for_profile(
+                    broadcast_core::Profile::Headend,
+                )
+                .with_xml(
+                    broadcast_common::xml_chars::XmlLimits::for_profile(
+                        broadcast_core::Profile::Headend,
+                    )
+                    .with_max_bytes(SMOOTH_MAX_MANIFEST_BYTES)
+                    .with_max_depth(profile.select(
+                        SMOOTH_MAX_DEPTH_EMBEDDED,
+                        SMOOTH_MAX_DEPTH_DEVICE,
+                        SMOOTH_MAX_DEPTH_SERVER,
+                        SMOOTH_MAX_DEPTH_HEADEND,
+                    ))
+                    .with_max_elements(profile.select(
+                        SMOOTH_MAX_ELEMENTS_EMBEDDED,
+                        SMOOTH_MAX_ELEMENTS_DEVICE,
+                        SMOOTH_MAX_ELEMENTS_SERVER,
+                        SMOOTH_MAX_ELEMENTS_HEADEND,
+                    ))
+                    .with_max_attribute_bytes(SMOOTH_MAX_ATTRIBUTE_BYTES)
+                    .with_max_attributes(profile.select(
+                        SMOOTH_MAX_ATTRIBUTES_EMBEDDED,
+                        SMOOTH_MAX_ATTRIBUTES_DEVICE,
+                        SMOOTH_MAX_ATTRIBUTES_SERVER,
+                        SMOOTH_MAX_ATTRIBUTES_HEADEND,
+                    )),
+                )
+                .with_max_chunk_run(profile.select(
+                    SMOOTH_MAX_CHUNK_RUN_EMBEDDED,
+                    SMOOTH_MAX_CHUNK_RUN_DEVICE,
+                    SMOOTH_MAX_CHUNK_RUN_SERVER,
+                    SMOOTH_MAX_CHUNK_RUN_HEADEND,
+                ))
+                .with_max_codec_private_data_hex_len(SMOOTH_CODEC_PRIVATE_DATA_HEX_LEN),
                 live_join_fragments: SMOOTH_LIVE_JOIN_FRAGMENTS,
                 max_fragment_failures: profile.select(
                     SMOOTH_MAX_FRAGMENT_FAILURES_EMBEDDED,

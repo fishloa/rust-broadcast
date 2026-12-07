@@ -195,6 +195,7 @@ const CLIENT_MAX_PLAYLIST_FAILURES_HEADEND: RetryLimit =
 /// The memory and pacing bounds of one [`HlsClient`], all the caller's: the
 /// library supplies no number, so there is no `Default`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ClientBounds {
     /// Ceiling on ciphertext held while its key is still missing (total bytes).
     pub max_pending_keyed_bytes: usize,
@@ -249,7 +250,7 @@ impl ClientBounds {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_pending_keyed_bytes: broadcast_core::units::UNIT_BYTES_4K,
             max_pending_demux_bytes: broadcast_core::units::UNIT_BYTES_4K,
@@ -313,70 +314,70 @@ impl ClientBounds {
 
     /// Replace [`Self::max_pending_keyed_bytes`].
     #[must_use]
-    pub fn with_max_pending_keyed_bytes(mut self, max_pending_keyed_bytes: usize) -> Self {
+    pub const fn with_max_pending_keyed_bytes(mut self, max_pending_keyed_bytes: usize) -> Self {
         self.max_pending_keyed_bytes = max_pending_keyed_bytes;
         self
     }
 
     /// Replace [`Self::max_pending_demux_bytes`].
     #[must_use]
-    pub fn with_max_pending_demux_bytes(mut self, max_pending_demux_bytes: usize) -> Self {
+    pub const fn with_max_pending_demux_bytes(mut self, max_pending_demux_bytes: usize) -> Self {
         self.max_pending_demux_bytes = max_pending_demux_bytes;
         self
     }
 
     /// Replace [`Self::max_pending_errors`].
     #[must_use]
-    pub fn with_max_pending_errors(mut self, max_pending_errors: usize) -> Self {
+    pub const fn with_max_pending_errors(mut self, max_pending_errors: usize) -> Self {
         self.max_pending_errors = max_pending_errors;
         self
     }
 
     /// Replace [`Self::max_init_slots`].
     #[must_use]
-    pub fn with_max_init_slots(mut self, max_init_slots: usize) -> Self {
+    pub const fn with_max_init_slots(mut self, max_init_slots: usize) -> Self {
         self.max_init_slots = max_init_slots;
         self
     }
 
     /// Replace [`Self::max_init_bytes`].
     #[must_use]
-    pub fn with_max_init_bytes(mut self, max_init_bytes: usize) -> Self {
+    pub const fn with_max_init_bytes(mut self, max_init_bytes: usize) -> Self {
         self.max_init_bytes = max_init_bytes;
         self
     }
 
     /// Replace [`Self::max_reported_diagnostics`].
     #[must_use]
-    pub fn with_max_reported_diagnostics(mut self, max_reported_diagnostics: usize) -> Self {
+    pub const fn with_max_reported_diagnostics(mut self, max_reported_diagnostics: usize) -> Self {
         self.max_reported_diagnostics = max_reported_diagnostics;
         self
     }
 
     /// Replace [`Self::max_reload_wait`].
     #[must_use]
-    pub fn with_max_reload_wait(mut self, max_reload_wait: Duration) -> Self {
+    pub const fn with_max_reload_wait(mut self, max_reload_wait: Duration) -> Self {
         self.max_reload_wait = max_reload_wait;
         self
     }
 
     /// Replace [`Self::reload_divisor`].
     #[must_use]
-    pub fn with_reload_divisor(mut self, reload_divisor: core::num::NonZeroU32) -> Self {
+    pub const fn with_reload_divisor(mut self, reload_divisor: core::num::NonZeroU32) -> Self {
         self.reload_divisor = reload_divisor;
         self
     }
 
     /// Replace [`Self::demux_feed_bytes`].
     #[must_use]
-    pub fn with_demux_feed_bytes(mut self, demux_feed_bytes: NonZeroUsize) -> Self {
+    pub const fn with_demux_feed_bytes(mut self, demux_feed_bytes: NonZeroUsize) -> Self {
         self.demux_feed_bytes = demux_feed_bytes;
         self
     }
 
     /// Replace [`Self::max_outstanding_resource_fetches`].
     #[must_use]
-    pub fn with_max_outstanding_resource_fetches(
+    pub const fn with_max_outstanding_resource_fetches(
         mut self,
         max_outstanding_resource_fetches: NonZeroUsize,
     ) -> Self {
@@ -386,14 +387,14 @@ impl ClientBounds {
 
     /// Replace [`Self::max_segment_failures`].
     #[must_use]
-    pub fn with_max_segment_failures(mut self, max_segment_failures: u32) -> Self {
+    pub const fn with_max_segment_failures(mut self, max_segment_failures: u32) -> Self {
         self.max_segment_failures = max_segment_failures;
         self
     }
 
     /// Replace [`Self::max_playlist_failures`].
     #[must_use]
-    pub fn with_max_playlist_failures(mut self, max_playlist_failures: RetryLimit) -> Self {
+    pub const fn with_max_playlist_failures(mut self, max_playlist_failures: RetryLimit) -> Self {
         self.max_playlist_failures = max_playlist_failures;
         self
     }

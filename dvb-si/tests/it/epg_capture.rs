@@ -205,9 +205,8 @@ fn eit_with_registry_surfaces_private_descriptor() {
 const TEST_MAX_LOGICAL_KEYS: usize = 256;
 
 fn test_limits() -> dvb_si::epg::EpgLimits {
-    dvb_si::epg::EpgLimits {
-        max_services: 1024,
-        max_events_per_service: 8192,
-        collector_max_logical_keys: 1024 * dvb_si::epg::EIT_LOGICAL_KEYS_PER_SERVICE,
-    }
+    dvb_si::epg::EpgLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_services(1024)
+        .with_max_events_per_service(8192)
+        .with_collector_max_logical_keys(1024 * dvb_si::epg::EIT_LOGICAL_KEYS_PER_SERVICE)
 }

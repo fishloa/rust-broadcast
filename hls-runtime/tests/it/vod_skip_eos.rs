@@ -1,8 +1,6 @@
 //! A skipped fMP4 segment of an on-demand playlist must not keep the stream open.
 
-use hls_runtime::client::{
-    ClientBounds, HlsClient, HlsClientConfig, Output, ResourceId, SkipReason,
-};
+use hls_runtime::client::{HlsClient, HlsClientConfig, Output, ResourceId, SkipReason};
 use url::Url;
 
 const URL: &str = "http://origin.example/vod/index.m3u8";
@@ -27,10 +25,7 @@ fn client() -> HlsClient {
         core::num::NonZeroUsize::MAX,
         test_harness::collect::ts_limits(),
         test_harness::limits::hls(),
-        ClientBounds {
-            max_segment_failures: 1,
-            ..crate::client_bounds::bounds()
-        },
+        crate::client_bounds::bounds().with_max_segment_failures(1),
         test_harness::isobmff_limits(),
     ))
 }

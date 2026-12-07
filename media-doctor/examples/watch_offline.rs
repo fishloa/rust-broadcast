@@ -22,13 +22,13 @@ const DATAGRAM_BYTES: usize = 7 * 188;
 const DATAGRAM_INTERVAL: Duration = Duration::from_millis(1);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let limits = WatchLimits {
-        si_gate_capacity: NonZeroUsize::new(1024).ok_or("non-zero")?,
-        conformance_keys: NonZeroUsize::new(1024).ok_or("non-zero")?,
-        scte35: scte35_splice::TrackerLimits {
-            max_open_events: NonZeroUsize::new(64).ok_or("non-zero")?,
-        },
-    };
+    let limits = WatchLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_si_gate_capacity(NonZeroUsize::new(1024).ok_or("non-zero")?)
+        .with_conformance_keys(NonZeroUsize::new(1024).ok_or("non-zero")?)
+        .with_scte35(
+            scte35_splice::TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_open_events(NonZeroUsize::new(64).ok_or("non-zero")?),
+        );
     let mut state = WatchState::new(limits);
     let capture = test_fixtures::read("ts/h264-aac.ts");
     for (i, datagram) in capture.chunks(DATAGRAM_BYTES).enumerate() {

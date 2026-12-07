@@ -16,10 +16,10 @@ use std::time::Duration;
 
 /// The Digest nonce lifetime (one hour) and replay-table size (65 536 pairs, about 8 MiB) every
 /// multimux Digest output and ingest verifier is built with.
-pub const DEFAULT_DIGEST_LIMITS: broadcast_auth::DigestLimits = broadcast_auth::DigestLimits {
-    nonce_lifetime: Duration::from_secs(3600),
-    nc_capacity: 65_536,
-};
+pub const DEFAULT_DIGEST_LIMITS: broadcast_auth::DigestLimits =
+    broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_nonce_lifetime(Duration::from_secs(3600))
+        .with_nc_capacity(65_536);
 
 /// Default [`Route::outputs`] when a route's config omits the field: LL-HLS
 /// only, preserving pre-#663-P4 behaviour for every existing config.
@@ -2886,6 +2886,7 @@ fn default_max_inflight_fetches() -> std::num::NonZeroUsize {
 
 /// The bounds on one WHIP/WHEP signalling listener's HTTP requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SignallingLimits {
     /// Concurrent in-flight signalling requests for the listener (a shared
     /// request-concurrency pool, not a TCP
@@ -2917,7 +2918,7 @@ impl SignallingLimits {
     /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`
     /// setters.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_pending_requests: profile.select(
                 SIGNALLING_MAX_PENDING_REQUESTS_EMBEDDED,
@@ -2932,21 +2933,21 @@ impl SignallingLimits {
 
     /// Replace [`Self::max_pending_requests`].
     #[must_use]
-    pub fn with_max_pending_requests(mut self, max_pending_requests: usize) -> Self {
+    pub const fn with_max_pending_requests(mut self, max_pending_requests: usize) -> Self {
         self.max_pending_requests = max_pending_requests;
         self
     }
 
     /// Replace [`Self::max_body_bytes`].
     #[must_use]
-    pub fn with_max_body_bytes(mut self, max_body_bytes: usize) -> Self {
+    pub const fn with_max_body_bytes(mut self, max_body_bytes: usize) -> Self {
         self.max_body_bytes = max_body_bytes;
         self
     }
 
     /// Replace [`Self::read_timeout`].
     #[must_use]
-    pub fn with_read_timeout(mut self, read_timeout: std::time::Duration) -> Self {
+    pub const fn with_read_timeout(mut self, read_timeout: std::time::Duration) -> Self {
         self.read_timeout = read_timeout;
         self
     }

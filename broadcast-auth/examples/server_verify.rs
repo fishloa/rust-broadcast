@@ -36,10 +36,9 @@ fn digest() -> Result<(), broadcast_auth::Error> {
         "admin",
         "hunter2",
         REALM,
-        DigestLimits {
-            nonce_lifetime: Duration::from_secs(300),
-            nc_capacity: 1024,
-        },
+        DigestLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_nonce_lifetime(Duration::from_secs(300))
+            .with_nc_capacity(1024),
         jiff::Timestamp::now,
     )?;
     let challenge = verifier.challenge();

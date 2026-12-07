@@ -420,6 +420,7 @@ pub enum RetentionCap<T> {
 /// finite cap or [`RetentionCap::Unlimited`], and at least one axis must be
 /// limited for the archive to have a bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RetentionLimits {
     /// Closed periods kept.
     pub periods: RetentionCap<NonZeroUsize>,
@@ -431,7 +432,7 @@ impl RetentionLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             periods: RetentionCap::Limited(profile.select(
                 RETENTION_PERIODS_EMBEDDED,
@@ -459,14 +460,14 @@ impl RetentionLimits {
 
     /// Keep at most `periods` closed periods.
     #[must_use]
-    pub fn with_periods(mut self, periods: NonZeroUsize) -> Self {
+    pub const fn with_periods(mut self, periods: NonZeroUsize) -> Self {
         self.periods = RetentionCap::Limited(periods);
         self
     }
 
     /// Keep at most `bytes` bytes across the media files.
     #[must_use]
-    pub fn with_bytes(mut self, bytes: NonZeroU64) -> Self {
+    pub const fn with_bytes(mut self, bytes: NonZeroU64) -> Self {
         self.bytes = RetentionCap::Limited(bytes);
         self
     }

@@ -76,6 +76,7 @@ const RTSP_MAX_AUTH_CHALLENGES_HEADEND: usize = 32;
 
 /// Size and queue bounds of a client or server session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RtspLimits {
     /// Longest header block (start line plus headers, up to and including the
     /// blank line) accepted; a longer head, terminated or not, is rejected.
@@ -109,7 +110,7 @@ impl RtspLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_head_bytes: RTSP_MAX_HEAD_BYTES,
             max_message_bytes: RTSP_MAX_MESSAGE_BYTES,
@@ -161,70 +162,70 @@ impl RtspLimits {
 
     /// Replace [`Self::max_head_bytes`].
     #[must_use]
-    pub fn with_max_head_bytes(mut self, max_head_bytes: usize) -> Self {
+    pub const fn with_max_head_bytes(mut self, max_head_bytes: usize) -> Self {
         self.max_head_bytes = max_head_bytes;
         self
     }
 
     /// Replace [`Self::max_message_bytes`].
     #[must_use]
-    pub fn with_max_message_bytes(mut self, max_message_bytes: usize) -> Self {
+    pub const fn with_max_message_bytes(mut self, max_message_bytes: usize) -> Self {
         self.max_message_bytes = max_message_bytes;
         self
     }
 
     /// Replace [`Self::max_inbound_bytes`].
     #[must_use]
-    pub fn with_max_inbound_bytes(mut self, max_inbound_bytes: usize) -> Self {
+    pub const fn with_max_inbound_bytes(mut self, max_inbound_bytes: usize) -> Self {
         self.max_inbound_bytes = max_inbound_bytes;
         self
     }
 
     /// Replace [`Self::max_pending_requests`].
     #[must_use]
-    pub fn with_max_pending_requests(mut self, max_pending_requests: usize) -> Self {
+    pub const fn with_max_pending_requests(mut self, max_pending_requests: usize) -> Self {
         self.max_pending_requests = max_pending_requests;
         self
     }
 
     /// Replace [`Self::max_session_warnings`].
     #[must_use]
-    pub fn with_max_session_warnings(mut self, max_session_warnings: usize) -> Self {
+    pub const fn with_max_session_warnings(mut self, max_session_warnings: usize) -> Self {
         self.max_session_warnings = max_session_warnings;
         self
     }
 
     /// Replace [`Self::min_keepalive_interval`].
     #[must_use]
-    pub fn with_min_keepalive_interval(mut self, min_keepalive_interval: Duration) -> Self {
+    pub const fn with_min_keepalive_interval(mut self, min_keepalive_interval: Duration) -> Self {
         self.min_keepalive_interval = min_keepalive_interval;
         self
     }
 
     /// Replace [`Self::max_pending_media_frames`].
     #[must_use]
-    pub fn with_max_pending_media_frames(mut self, max_pending_media_frames: usize) -> Self {
+    pub const fn with_max_pending_media_frames(mut self, max_pending_media_frames: usize) -> Self {
         self.max_pending_media_frames = max_pending_media_frames;
         self
     }
 
     /// Replace [`Self::max_drain_items`].
     #[must_use]
-    pub fn with_max_drain_items(mut self, max_drain_items: usize) -> Self {
+    pub const fn with_max_drain_items(mut self, max_drain_items: usize) -> Self {
         self.max_drain_items = max_drain_items;
         self
     }
 
     /// Replace [`Self::max_auth_retries`].
     #[must_use]
-    pub fn with_max_auth_retries(mut self, max_auth_retries: u8) -> Self {
+    pub const fn with_max_auth_retries(mut self, max_auth_retries: u8) -> Self {
         self.max_auth_retries = max_auth_retries;
         self
     }
 
     /// Replace [`Self::max_auth_challenges`].
     #[must_use]
-    pub fn with_max_auth_challenges(mut self, max_auth_challenges: usize) -> Self {
+    pub const fn with_max_auth_challenges(mut self, max_auth_challenges: usize) -> Self {
         self.max_auth_challenges = max_auth_challenges;
         self
     }

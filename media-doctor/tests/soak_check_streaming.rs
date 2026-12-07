@@ -98,9 +98,10 @@ fn a_big_ts_checks_under_a_fixed_budget() {
         &CcAnomalyCheck,
         &PcrCheck,
         &PtsCheck,
-        &Scte35Check::new(scte35_splice::TrackerLimits {
-            max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
-        }),
+        &Scte35Check::new(
+            scte35_splice::TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_open_events(core::num::NonZeroUsize::new(1024).expect("non-zero")),
+        ),
         &CodecSignallingCheck,
         &FpsCadenceCheck::new(test_harness::collect::ts_limits()),
         &ParamSetsCheck,

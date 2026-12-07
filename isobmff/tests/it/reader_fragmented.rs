@@ -13,7 +13,7 @@ use isobmff::frag_offsets::{FragmentSampleRange, MdatRange, mdat_ranges, sample_
 use isobmff::movie_fragment::MovieFragmentBox;
 use isobmff::sample_table::SampleRef;
 use isobmff::timing::{MovieFragmentRandomAccessBox, SegmentIndexBox};
-use isobmff::{FragmentInfo, Limits, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo};
+use isobmff::{FragmentInfo, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo};
 
 /// Fragmented fixtures the walk must exercise: enough that a checkout with no
 /// usable files fails rather than passing vacuously.
@@ -273,10 +273,7 @@ fn sample_indices_are_contiguous_per_track() {
 #[test]
 fn a_moof_larger_than_the_limit_is_a_typed_error() {
     let bytes = test_fixtures::read("mp4/h264-aac-frag.mp4");
-    let limits = Limits {
-        max_fragment_bytes: 16,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits().with_max_fragment_bytes(16);
     let config = config(&bytes, SampleOrder::DecodeTime).with_limits(limits);
     let mut reader = Reader::new(config);
     let mut error = None;
@@ -1266,10 +1263,7 @@ fn cmf2_shape_keeps_every_queued_moof_on_both_drivers() {
 fn a_queued_moof_past_max_fragment_bytes_is_the_typed_limit() {
     let bytes = test_fixtures::read("mp4/h264-aac-frag.mp4");
     let (rewritten, first_len) = cmf2_shape(&bytes).expect("CMF2 rewrite");
-    let limits = Limits {
-        max_fragment_bytes: first_len,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits().with_max_fragment_bytes(first_len);
     let config = config(&rewritten, SampleOrder::File).with_limits(limits);
     let err = drive(&rewritten, config).expect_err("the second queued moof exceeds the budget");
     assert!(

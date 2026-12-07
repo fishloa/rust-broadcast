@@ -590,6 +590,7 @@ const MIN_WAKE: Duration = Duration::from_millis(1);
 /// The listener's own bounds, chosen by the caller of [`SrtListener::bind`] through
 /// [`IoConfig::listener`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ListenerLimits {
     /// Upper bound on concurrently in-progress handshakes, and on remembered CONCLUSION
     /// responses (one per recently accepted source address). Every new source address that sends

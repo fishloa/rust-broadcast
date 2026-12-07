@@ -739,6 +739,7 @@ pub struct TrunkConfig {
 /// let _ = media_plane::trunk::TrunkLimits::default();
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TrunkLimits {
     /// See [`TrunkConfig::timed_capacity`].
     pub timed_capacity: NonZeroUsize,
@@ -8782,7 +8783,7 @@ impl TrunkLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             timed_capacity: profile.select(
                 TRUNK_TIMED_CAPACITY_EMBEDDED,
@@ -8843,49 +8844,52 @@ impl TrunkLimits {
 
     /// Replace [`Self::timed_capacity`].
     #[must_use]
-    pub fn with_timed_capacity(mut self, timed_capacity: core::num::NonZeroUsize) -> Self {
+    pub const fn with_timed_capacity(mut self, timed_capacity: core::num::NonZeroUsize) -> Self {
         self.timed_capacity = timed_capacity;
         self
     }
 
     /// Replace [`Self::sparse_capacity`].
     #[must_use]
-    pub fn with_sparse_capacity(mut self, sparse_capacity: core::num::NonZeroUsize) -> Self {
+    pub const fn with_sparse_capacity(mut self, sparse_capacity: core::num::NonZeroUsize) -> Self {
         self.sparse_capacity = sparse_capacity;
         self
     }
 
     /// Replace [`Self::segment_capacity`].
     #[must_use]
-    pub fn with_segment_capacity(mut self, segment_capacity: core::num::NonZeroUsize) -> Self {
+    pub const fn with_segment_capacity(
+        mut self,
+        segment_capacity: core::num::NonZeroUsize,
+    ) -> Self {
         self.segment_capacity = segment_capacity;
         self
     }
 
     /// Replace [`Self::event_capacity`].
     #[must_use]
-    pub fn with_event_capacity(mut self, event_capacity: core::num::NonZeroUsize) -> Self {
+    pub const fn with_event_capacity(mut self, event_capacity: core::num::NonZeroUsize) -> Self {
         self.event_capacity = event_capacity;
         self
     }
 
     /// Replace [`Self::part_capacity`].
     #[must_use]
-    pub fn with_part_capacity(mut self, part_capacity: core::num::NonZeroUsize) -> Self {
+    pub const fn with_part_capacity(mut self, part_capacity: core::num::NonZeroUsize) -> Self {
         self.part_capacity = part_capacity;
         self
     }
 
     /// Replace [`Self::waiter_capacity`].
     #[must_use]
-    pub fn with_waiter_capacity(mut self, waiter_capacity: core::num::NonZeroUsize) -> Self {
+    pub const fn with_waiter_capacity(mut self, waiter_capacity: core::num::NonZeroUsize) -> Self {
         self.waiter_capacity = waiter_capacity;
         self
     }
 
     /// Replace [`Self::handover_log_capacity`].
     #[must_use]
-    pub fn with_handover_log_capacity(
+    pub const fn with_handover_log_capacity(
         mut self,
         handover_log_capacity: core::num::NonZeroUsize,
     ) -> Self {
@@ -8895,7 +8899,7 @@ impl TrunkLimits {
 
     /// Replace [`Self::track_change_log_capacity`].
     #[must_use]
-    pub fn with_track_change_log_capacity(
+    pub const fn with_track_change_log_capacity(
         mut self,
         track_change_log_capacity: core::num::NonZeroUsize,
     ) -> Self {
@@ -8905,7 +8909,7 @@ impl TrunkLimits {
 
     /// Replace [`Self::stall_ingest_max_wait`].
     #[must_use]
-    pub fn with_stall_ingest_max_wait(
+    pub const fn with_stall_ingest_max_wait(
         mut self,
         stall_ingest_max_wait: core::time::Duration,
     ) -> Self {

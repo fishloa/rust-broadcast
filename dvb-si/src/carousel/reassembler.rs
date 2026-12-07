@@ -64,6 +64,7 @@ struct Slot {
 /// right numbers depend on the carousel being followed and the memory the
 /// host can spare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ReassemblerLimits {
     /// Largest announced `moduleSize` accepted.
     pub max_module_size: u32,
@@ -81,7 +82,7 @@ impl ReassemblerLimits {
     /// The [`broadcast_core::Profile`] preset; replace any field with its
     /// `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_module_size: REASSEMBLER_MODULE,
             max_total_bytes: profile.select(
@@ -107,28 +108,28 @@ impl ReassemblerLimits {
 
     /// Replace the largest accepted module size.
     #[must_use]
-    pub fn with_max_module_size(mut self, value: u32) -> Self {
+    pub const fn with_max_module_size(mut self, value: u32) -> Self {
         self.max_module_size = value;
         self
     }
 
     /// Replace the total held byte budget.
     #[must_use]
-    pub fn with_max_total_bytes(mut self, value: usize) -> Self {
+    pub const fn with_max_total_bytes(mut self, value: usize) -> Self {
         self.max_total_bytes = value;
         self
     }
 
     /// Replace the in-progress slot cap.
     #[must_use]
-    pub fn with_max_slots(mut self, value: usize) -> Self {
+    pub const fn with_max_slots(mut self, value: usize) -> Self {
         self.max_slots = value;
         self
     }
 
     /// Replace the idle eviction threshold.
     #[must_use]
-    pub fn with_max_idle(mut self, value: u64) -> Self {
+    pub const fn with_max_idle(mut self, value: u64) -> Self {
         self.max_idle = value;
         self
     }

@@ -160,6 +160,7 @@ const INGEST_MAX_READ_BYTES_SERVER: usize = 16 << 20;
 const INGEST_MAX_READ_BYTES_HEADEND: usize = 64 << 20;
 /// The byte caps of a [`DashifIngestConfig`], all the caller's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DashifIngestLimits {
     /// See [`DashifIngestConfig::max_object_bytes`].
     pub max_object_bytes: usize,
@@ -177,7 +178,7 @@ impl DashifIngestLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_object_bytes: broadcast_core::units::UNIT_BYTES_4K,
             max_buffered_object_bytes: INGEST_MAX_BUFFERED_OBJECT_BYTES,
@@ -204,35 +205,38 @@ impl DashifIngestLimits {
 
     /// Replace [`Self::max_object_bytes`].
     #[must_use]
-    pub fn with_max_object_bytes(mut self, max_object_bytes: usize) -> Self {
+    pub const fn with_max_object_bytes(mut self, max_object_bytes: usize) -> Self {
         self.max_object_bytes = max_object_bytes;
         self
     }
 
     /// Replace [`Self::max_buffered_object_bytes`].
     #[must_use]
-    pub fn with_max_buffered_object_bytes(mut self, max_buffered_object_bytes: usize) -> Self {
+    pub const fn with_max_buffered_object_bytes(
+        mut self,
+        max_buffered_object_bytes: usize,
+    ) -> Self {
         self.max_buffered_object_bytes = max_buffered_object_bytes;
         self
     }
 
     /// Replace [`Self::buffered_budget_bytes`].
     #[must_use]
-    pub fn with_buffered_budget_bytes(mut self, buffered_budget_bytes: usize) -> Self {
+    pub const fn with_buffered_budget_bytes(mut self, buffered_budget_bytes: usize) -> Self {
         self.buffered_budget_bytes = buffered_budget_bytes;
         self
     }
 
     /// Replace [`Self::max_buffered_samples`].
     #[must_use]
-    pub fn with_max_buffered_samples(mut self, max_buffered_samples: usize) -> Self {
+    pub const fn with_max_buffered_samples(mut self, max_buffered_samples: usize) -> Self {
         self.max_buffered_samples = max_buffered_samples;
         self
     }
 
     /// Replace [`Self::max_read_bytes`].
     #[must_use]
-    pub fn with_max_read_bytes(mut self, max_read_bytes: usize) -> Self {
+    pub const fn with_max_read_bytes(mut self, max_read_bytes: usize) -> Self {
         self.max_read_bytes = max_read_bytes;
         self
     }

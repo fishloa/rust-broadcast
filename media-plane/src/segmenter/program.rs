@@ -113,6 +113,7 @@ use broadcast_hls::InstreamId;
 /// let _ = media_plane::segmenter::program::SegmenterLimits::default();
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SegmenterLimits {
     /// Most sample payload bytes the IDR-fallback hold keeps. Past it the hold
     /// is discarded and restarts at the next sync sample, so a stream with no
@@ -6877,70 +6878,79 @@ impl SegmenterLimits {
 
     /// Replace [`Self::idr_hold_max_bytes`].
     #[must_use]
-    pub fn with_idr_hold_max_bytes(mut self, idr_hold_max_bytes: usize) -> Self {
+    pub const fn with_idr_hold_max_bytes(mut self, idr_hold_max_bytes: usize) -> Self {
         self.idr_hold_max_bytes = idr_hold_max_bytes;
         self
     }
 
     /// Replace [`Self::start_gate_max_video_dropped`].
     #[must_use]
-    pub fn with_start_gate_max_video_dropped(mut self, start_gate_max_video_dropped: u64) -> Self {
+    pub const fn with_start_gate_max_video_dropped(
+        mut self,
+        start_gate_max_video_dropped: u64,
+    ) -> Self {
         self.start_gate_max_video_dropped = start_gate_max_video_dropped;
         self
     }
 
     /// Replace [`Self::caption_scan_window`].
     #[must_use]
-    pub fn with_caption_scan_window(mut self, caption_scan_window: core::time::Duration) -> Self {
+    pub const fn with_caption_scan_window(
+        mut self,
+        caption_scan_window: core::time::Duration,
+    ) -> Self {
         self.caption_scan_window = caption_scan_window;
         self
     }
 
     /// Replace [`Self::pump_batch_items`].
     #[must_use]
-    pub fn with_pump_batch_items(mut self, pump_batch_items: core::num::NonZeroUsize) -> Self {
+    pub const fn with_pump_batch_items(
+        mut self,
+        pump_batch_items: core::num::NonZeroUsize,
+    ) -> Self {
         self.pump_batch_items = pump_batch_items;
         self
     }
 
     /// Replace [`Self::publish`].
     #[must_use]
-    pub fn with_publish(mut self, publish: crate::publish_queue::PublishQueueLimits) -> Self {
+    pub const fn with_publish(mut self, publish: crate::publish_queue::PublishQueueLimits) -> Self {
         self.publish = publish;
         self
     }
 
     /// Replace [`Self::pending`].
     #[must_use]
-    pub fn with_pending(mut self, pending: transmux::segmenter::PendingLimits) -> Self {
+    pub const fn with_pending(mut self, pending: transmux::segmenter::PendingLimits) -> Self {
         self.pending = pending;
         self
     }
 
     /// Replace [`Self::ts_max_pcr_fill`].
     #[must_use]
-    pub fn with_ts_max_pcr_fill(mut self, ts_max_pcr_fill: core::time::Duration) -> Self {
+    pub const fn with_ts_max_pcr_fill(mut self, ts_max_pcr_fill: core::time::Duration) -> Self {
         self.ts_max_pcr_fill = ts_max_pcr_fill;
         self
     }
 
     /// Replace [`Self::ts_catch_up_hold`].
     #[must_use]
-    pub fn with_ts_catch_up_hold(mut self, ts_catch_up_hold: core::time::Duration) -> Self {
+    pub const fn with_ts_catch_up_hold(mut self, ts_catch_up_hold: core::time::Duration) -> Self {
         self.ts_catch_up_hold = ts_catch_up_hold;
         self
     }
 
     /// Replace [`Self::trunk`].
     #[must_use]
-    pub fn with_trunk(mut self, trunk: crate::trunk::TrunkLimits) -> Self {
+    pub const fn with_trunk(mut self, trunk: crate::trunk::TrunkLimits) -> Self {
         self.trunk = trunk;
         self
     }
 
     /// Replace [`Self::leader_duration_history`].
     #[must_use]
-    pub fn with_leader_duration_history(mut self, leader_duration_history: usize) -> Self {
+    pub const fn with_leader_duration_history(mut self, leader_duration_history: usize) -> Self {
         self.leader_duration_history = leader_duration_history;
         self
     }

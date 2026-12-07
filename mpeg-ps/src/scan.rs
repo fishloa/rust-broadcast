@@ -70,7 +70,7 @@ impl PsLimits {
     /// The [`broadcast_core::Profile`] preset; replace the field with
     /// [`with_max_pes_bytes`](Self::with_max_pes_bytes).
     #[must_use]
-    pub fn for_profile(_profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(_profile: broadcast_core::Profile) -> Self {
         Self {
             max_pes_bytes: PES_CAP,
         }
@@ -78,7 +78,7 @@ impl PsLimits {
 
     /// Replace the held-PES cap.
     #[must_use]
-    pub fn with_max_pes_bytes(mut self, value: usize) -> Self {
+    pub const fn with_max_pes_bytes(mut self, value: usize) -> Self {
         self.max_pes_bytes = value;
         self
     }
@@ -86,6 +86,7 @@ impl PsLimits {
 
 /// The caller's hostile-input bounds for [`PsScanner`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PsLimits {
     /// Largest PES packet the scanner will hold before reporting
     /// [`crate::Error::PesTooLarge`]. [`MAX_PES_BYTES`] is the largest a

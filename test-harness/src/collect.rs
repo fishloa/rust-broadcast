@@ -550,9 +550,10 @@ pub const fn ps_limits() -> transmux::PsDemuxLimits {
         .with_max_streams(256)
         .with_max_unit_bytes(64 << 20)
         .with_fallback_frame_duration(3600)
-        .with_scanner(mpeg_ps::PsLimits {
-            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        })
+        .with_scanner(
+            mpeg_ps::PsLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+        )
 }
 
 /// Drive [`StreamingPsDemux`](transmux::StreamingPsDemux) over a whole
@@ -1681,19 +1682,20 @@ pub fn pending_limits() -> transmux::segmenter::PendingLimits {
 
 /// Test-size pending bounds with an explicit sample ceiling.
 pub fn pending_limits_with_samples(samples: usize) -> transmux::segmenter::PendingLimits {
-    transmux::segmenter::PendingLimits {
-        max_samples: core::num::NonZeroUsize::new(samples).unwrap_or(core::num::NonZeroUsize::MIN),
-        max_bytes: core::num::NonZeroUsize::new(PENDING_BYTES)
-            .unwrap_or(core::num::NonZeroUsize::MIN),
-    }
+    transmux::segmenter::PendingLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_samples(
+            core::num::NonZeroUsize::new(samples).unwrap_or(core::num::NonZeroUsize::MIN),
+        )
+        .with_max_bytes(
+            core::num::NonZeroUsize::new(PENDING_BYTES).unwrap_or(core::num::NonZeroUsize::MIN),
+        )
 }
 
 /// Test-size AMF0 nesting and value bounds.
 pub const fn amf0_limits() -> rtmp_runtime::amf0::Amf0Limits {
-    rtmp_runtime::amf0::Amf0Limits {
-        max_depth: AMF0_MAX_DEPTH,
-        max_values: AMF0_MAX_VALUES,
-    }
+    rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(AMF0_MAX_DEPTH)
+        .with_max_values(AMF0_MAX_VALUES)
 }
 
 /// Test-size FLV demux bounds.
@@ -1705,23 +1707,21 @@ pub const fn flv_demux_limits() -> transmux::FlvDemuxLimits {
 
 /// Test-size RTMP chunk-stream bounds.
 pub const fn rtmp_chunk_limits() -> rtmp_runtime::chunk::ChunkLimits {
-    rtmp_runtime::chunk::ChunkLimits {
-        max_chunk_size: RTMP_MAX_CHUNK_SIZE,
-        max_message_len: RTMP_MAX_MESSAGE_LEN,
-        max_csids: RTMP_MAX_CSIDS,
-        max_in_progress_bytes: RTMP_MAX_IN_PROGRESS_BYTES,
-    }
+    rtmp_runtime::chunk::ChunkLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_chunk_size(RTMP_MAX_CHUNK_SIZE)
+        .with_max_message_len(RTMP_MAX_MESSAGE_LEN)
+        .with_max_csids(RTMP_MAX_CSIDS)
+        .with_max_in_progress_bytes(RTMP_MAX_IN_PROGRESS_BYTES)
 }
 
 /// Test-size RTMP publish-server configuration.
 pub fn rtmp_server_config() -> rtmp_runtime::server::RtmpServerConfig {
     rtmp_runtime::server::RtmpServerConfig::new(
-        rtmp_runtime::server::ServerLimits {
-            chunk: rtmp_chunk_limits(),
-            amf0: amf0_limits(),
-            max_command_len: RTMP_MAX_COMMAND_LEN,
-            max_failed_publish_attempts: RTMP_MAX_FAILED_PUBLISH_ATTEMPTS,
-        },
+        rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_chunk(rtmp_chunk_limits())
+            .with_amf0(amf0_limits())
+            .with_max_command_len(RTMP_MAX_COMMAND_LEN)
+            .with_max_failed_publish_attempts(RTMP_MAX_FAILED_PUBLISH_ATTEMPTS),
         RTMP_CHUNK_SIZE,
         RTMP_WINDOW_ACK_SIZE,
         RTMP_PEER_BANDWIDTH,
@@ -1731,10 +1731,9 @@ pub fn rtmp_server_config() -> rtmp_runtime::server::RtmpServerConfig {
 /// Test-size RTMP playback-client configuration.
 pub fn rtmp_client_config() -> rtmp_runtime::client::RtmpClientConfig {
     rtmp_runtime::client::RtmpClientConfig::new(
-        rtmp_runtime::client::ClientLimits {
-            chunk: rtmp_chunk_limits(),
-            amf0: amf0_limits(),
-        },
+        rtmp_runtime::client::ClientLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_chunk(rtmp_chunk_limits())
+            .with_amf0(amf0_limits()),
         RTMP_CHUNK_SIZE,
         RTMP_WINDOW_ACK_SIZE,
         RTMP_PLAY_BUFFER,
@@ -1757,25 +1756,24 @@ const RTMP_MAX_IN_PROGRESS_BYTES: usize = 16 * 1024 * 1024;
 
 /// Test-size ISOBMFF reader limits.
 pub fn isobmff_limits() -> isobmff::Limits {
-    isobmff::Limits {
-        max_depth: LIMITS_WALK_DEPTH,
-        max_moov_bytes: LIMITS_MOOV_BYTES,
-        max_samples_per_track: LIMITS_SAMPLES_PER_TRACK,
-        max_sample_bytes: LIMITS_SAMPLE_BYTES,
-        max_fragment_bytes: LIMITS_FRAGMENT_BYTES,
-        max_metadata_item_bytes: LIMITS_METADATA_ITEM_BYTES,
-        max_items: u32::MAX,
-        max_properties: u32::MAX,
-        max_references: u32::MAX,
-        max_fragment_samples: u64::MAX,
-        max_item_ranges: u64::MAX,
-        max_zero_width_trun_samples: LIMITS_ZERO_WIDTH_TRUN_SAMPLES,
-        max_remembered_indexes: LIMITS_REMEMBERED_INDEXES,
-        max_carried_box_bytes: 0,
-        max_resync_scan_bytes: u64::MAX,
-        max_mdat_ranges_per_fragment: LIMITS_MDAT_RANGES,
-        max_top_level_boxes: LIMITS_TOP_LEVEL_BOXES,
-    }
+    isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(LIMITS_WALK_DEPTH)
+        .with_max_moov_bytes(LIMITS_MOOV_BYTES)
+        .with_max_samples_per_track(LIMITS_SAMPLES_PER_TRACK)
+        .with_max_sample_bytes(LIMITS_SAMPLE_BYTES)
+        .with_max_fragment_bytes(LIMITS_FRAGMENT_BYTES)
+        .with_max_metadata_item_bytes(LIMITS_METADATA_ITEM_BYTES)
+        .with_max_items(u32::MAX)
+        .with_max_properties(u32::MAX)
+        .with_max_references(u32::MAX)
+        .with_max_fragment_samples(u64::MAX)
+        .with_max_item_ranges(u64::MAX)
+        .with_max_zero_width_trun_samples(LIMITS_ZERO_WIDTH_TRUN_SAMPLES)
+        .with_max_remembered_indexes(LIMITS_REMEMBERED_INDEXES)
+        .with_max_carried_box_bytes(0)
+        .with_max_resync_scan_bytes(u64::MAX)
+        .with_max_mdat_ranges_per_fragment(LIMITS_MDAT_RANGES)
+        .with_max_top_level_boxes(LIMITS_TOP_LEVEL_BOXES)
 }
 
 #[cfg(test)]

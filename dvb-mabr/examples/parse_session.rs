@@ -13,13 +13,12 @@ const MAX_CONFIG_BYTES: usize = 4 << 20;
 
 const CONFIG_LIMIT: Limit = Limit::new("MABR configuration", MAX_CONFIG_BYTES as u64);
 
-const XML_LIMITS: XmlLimits = XmlLimits {
-    max_bytes: MAX_CONFIG_BYTES,
-    max_depth: 32,
-    max_elements: 100_000,
-    max_attribute_bytes: 8 * 1024,
-    max_attributes: 256,
-};
+const XML_LIMITS: XmlLimits = XmlLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_bytes(MAX_CONFIG_BYTES)
+    .with_max_depth(32)
+    .with_max_elements(100_000)
+    .with_max_attribute_bytes(8 * 1024)
+    .with_max_attributes(256);
 
 fn main() {
     let path = match env::args().nth(1) {

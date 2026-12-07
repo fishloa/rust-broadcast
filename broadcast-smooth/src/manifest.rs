@@ -350,6 +350,7 @@ const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN: usize = 256 << 10;
 /// The caller's bounds on a Manifest's hostile input: the document bounds
 /// ([`XmlLimits`]) and the two this crate adds. The crate chooses no number.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SmoothLimits {
     /// The document bounds the XML is read under.
     pub xml: XmlLimits,
@@ -366,7 +367,7 @@ impl SmoothLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             xml: XmlLimits::for_profile(profile),
             max_chunk_run: profile.select(
@@ -381,21 +382,21 @@ impl SmoothLimits {
 
     /// Replace [`Self::xml`].
     #[must_use]
-    pub fn with_xml(mut self, xml: XmlLimits) -> Self {
+    pub const fn with_xml(mut self, xml: XmlLimits) -> Self {
         self.xml = xml;
         self
     }
 
     /// Replace [`Self::max_chunk_run`].
     #[must_use]
-    pub fn with_max_chunk_run(mut self, max_chunk_run: usize) -> Self {
+    pub const fn with_max_chunk_run(mut self, max_chunk_run: usize) -> Self {
         self.max_chunk_run = max_chunk_run;
         self
     }
 
     /// Replace [`Self::max_codec_private_data_hex_len`].
     #[must_use]
-    pub fn with_max_codec_private_data_hex_len(
+    pub const fn with_max_codec_private_data_hex_len(
         mut self,
         max_codec_private_data_hex_len: usize,
     ) -> Self {
@@ -1439,13 +1440,12 @@ mod tests {
 
     fn test_limits() -> SmoothLimits {
         SmoothLimits {
-            xml: XmlLimits {
-                max_bytes: 4 << 20,
-                max_depth: 32,
-                max_elements: 100_000,
-                max_attribute_bytes: 2 * TEST_MAX_HEX_LEN,
-                max_attributes: 256,
-            },
+            xml: XmlLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_bytes(4 << 20)
+                .with_max_depth(32)
+                .with_max_elements(100_000)
+                .with_max_attribute_bytes(2 * TEST_MAX_HEX_LEN)
+                .with_max_attributes(256),
             max_chunk_run: TEST_MAX_CHUNK_RUN,
             max_codec_private_data_hex_len: TEST_MAX_HEX_LEN,
         }

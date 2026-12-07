@@ -84,6 +84,7 @@ pub mod marker {
 /// returns [`RtmpError::Amf0TooManyValues`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct Amf0Limits {
     /// Deepest container nesting a decode descends into.
     pub max_depth: usize,

@@ -34,19 +34,18 @@ fn main() {
         .unwrap_or_else(|| test_fixtures::path("dash/manifest.mpd"));
     let xml = read_file_bounded_string(&path, MPD_LIMIT).expect("read the committed MPD fixture");
 
-    let limits = Limits {
-        max_bytes: MPD_BYTES as usize,
-        max_depth: 32,
-        max_elements: 100_000,
-        max_attribute_bytes: 8 * 1024,
-        max_attributes: 256,
-        max_periods: 1_000,
-        max_adaptation_sets: 1_000,
-        max_representations: 1_000,
-        max_timeline_entries: 100_000,
-        max_base_urls: 64,
-        max_segment_urls: 100_000,
-    };
+    let limits = Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(MPD_BYTES as usize)
+        .with_max_depth(32)
+        .with_max_elements(100_000)
+        .with_max_attribute_bytes(8 * 1024)
+        .with_max_attributes(256)
+        .with_max_periods(1_000)
+        .with_max_adaptation_sets(1_000)
+        .with_max_representations(1_000)
+        .with_max_timeline_entries(100_000)
+        .with_max_base_urls(64)
+        .with_max_segment_urls(100_000);
     let mpd = Mpd::parse_with(xml.as_bytes(), &limits).expect("valid MPD");
     println!(
         "MPD id={:?} type={:?} periods={}",

@@ -53,18 +53,20 @@ pub fn handshake_config() -> srt_runtime::handshake_sm::HandshakeConfig {
     )
 }
 
-pub const ARQ_BOUNDS: srt_runtime::arq::ArqBounds = srt_runtime::arq::ArqBounds {
-    receiver: srt_runtime::arq::ReceiverBounds {
-        max_tracked_window: 1 << 18,
-        max_pending_skips: 1024,
-        max_outstanding_acks: 1024,
-    },
-    sender: srt_runtime::arq::SenderBounds {
-        max_nak_seqs_per_packet: 1 << 16,
-        min_retransmit_interval: std::time::Duration::from_millis(20),
-        pacing_burst_packets: 16,
-    },
-};
+pub const ARQ_BOUNDS: srt_runtime::arq::ArqBounds =
+    srt_runtime::arq::ArqBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_receiver(
+            srt_runtime::arq::ReceiverBounds::for_profile(broadcast_core::Profile::Headend)
+                .with_max_tracked_window(1 << 18)
+                .with_max_pending_skips(1024)
+                .with_max_outstanding_acks(1024),
+        )
+        .with_sender(
+            srt_runtime::arq::SenderBounds::for_profile(broadcast_core::Profile::Headend)
+                .with_max_nak_seqs_per_packet(1 << 16)
+                .with_min_retransmit_interval(std::time::Duration::from_millis(20))
+                .with_pacing_burst_packets(16),
+        );
 
 /// A default handshake that does not advertise TLPKTDROP, for tests whose
 /// contract is that every loss is recovered by retransmission. Advertising it
@@ -107,12 +109,12 @@ mod io_support {
         kmreq_min_interval: Duration::from_millis(100),
     };
 
-    pub const LISTENER: ListenerLimits = ListenerLimits {
-        max_pending: 1024,
-        pending_tick: Duration::from_millis(100),
-        cookie_key_rotation: Duration::from_secs(60),
-        recent_accept_ttl: Duration::from_secs(10),
-    };
+    pub const LISTENER: ListenerLimits =
+        ListenerLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pending(1024)
+            .with_pending_tick(Duration::from_millis(100))
+            .with_cookie_key_rotation(Duration::from_secs(60))
+            .with_recent_accept_ttl(Duration::from_secs(10));
 
     pub fn io_config() -> IoConfig {
         IoConfig::new(

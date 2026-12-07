@@ -29,9 +29,10 @@ fn list_from_fixture() -> ServiceList {
     let registry = logical_channel_registry();
     let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
-    let mut list = ServiceList::new(ServiceListLimits {
-        max_services: MAX_SERVICES,
-    });
+    let mut list = ServiceList::new(
+        ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(MAX_SERVICES),
+    );
     for packet in bytes.chunks_exact(TS_PACKET_SIZE) {
         for event in demux.feed(packet) {
             let Some(complete) = collector
@@ -76,9 +77,10 @@ fn without_a_nit_the_services_sort_by_key_and_carry_no_lcn() {
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
     let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
-    let mut list = ServiceList::new(ServiceListLimits {
-        max_services: MAX_SERVICES,
-    });
+    let mut list = ServiceList::new(
+        ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(MAX_SERVICES),
+    );
     for packet in bytes.chunks_exact(TS_PACKET_SIZE) {
         for event in demux.feed(packet) {
             if !SDT_IDS.contains(&event.table_id()) {
@@ -103,9 +105,10 @@ fn without_a_nit_the_services_sort_by_key_and_carry_no_lcn() {
 fn section_by_section_absorption_agrees_with_the_complete_table() {
     let bytes = test_fixtures::read("ts/sdt-nit-two-ts-shared-service-id.ts");
     let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
-    let mut list = ServiceList::new(ServiceListLimits {
-        max_services: MAX_SERVICES,
-    });
+    let mut list = ServiceList::new(
+        ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(MAX_SERVICES),
+    );
     for packet in bytes.chunks_exact(TS_PACKET_SIZE) {
         for event in demux.feed(packet) {
             if let Ok(dvb_si::tables::AnyTableSection::SdtSection(sdt)) = event.table_section() {
@@ -125,9 +128,10 @@ fn feed_section_builds_the_same_list_as_the_explicit_absorb_calls() {
     let registry = logical_channel_registry();
     let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
     let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
-    let mut list = ServiceList::new(ServiceListLimits {
-        max_services: MAX_SERVICES,
-    });
+    let mut list = ServiceList::new(
+        ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(MAX_SERVICES),
+    );
     let (mut sdt, mut nit) = (0, 0);
     for packet in bytes.chunks_exact(TS_PACKET_SIZE) {
         for event in demux.feed(packet) {
@@ -160,9 +164,10 @@ fn sdt_other_section(tsid: u16, onid: u16, service_id: u16) -> Vec<u8> {
 fn two_networks_sharing_a_transport_stream_id_keep_their_own_services() {
     let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
     let registry = logical_channel_registry();
-    let mut list = ServiceList::new(ServiceListLimits {
-        max_services: MAX_SERVICES,
-    });
+    let mut list = ServiceList::new(
+        ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(MAX_SERVICES),
+    );
     let sdt_pid = mpeg_ts::pid::well_known::SDT_BAT;
     for (onid, service_id) in [(1u16, 0x0101u16), (2, 0x0202)] {
         let section = sdt_other_section(1000, onid, service_id);
@@ -183,9 +188,10 @@ fn a_withdrawn_service_leaves_the_list_and_the_bound_is_counted() {
     let sdt_pid = mpeg_ts::pid::well_known::SDT_BAT;
     let registry = logical_channel_registry();
     let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
-    let mut list = ServiceList::new(ServiceListLimits {
-        max_services: core::num::NonZeroUsize::MIN.saturating_add(1),
-    });
+    let mut list = ServiceList::new(
+        ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(core::num::NonZeroUsize::MIN.saturating_add(1)),
+    );
     for (version, service_id) in [(3u8, 0x0101u16), (4, 0x0102)] {
         let mut payload = 1u16.to_be_bytes().to_vec();
         payload.push(0xFF);

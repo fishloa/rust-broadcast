@@ -30,10 +30,9 @@ fn sample(dts: i64, duration: u32, bytes: usize) -> Sample {
 }
 
 fn limits(samples: usize, bytes: usize) -> InterleaveLimits {
-    InterleaveLimits {
-        max_held_samples: NonZeroUsize::new(samples).expect("non-zero"),
-        max_held_bytes: NonZeroUsize::new(bytes).expect("non-zero"),
-    }
+    InterleaveLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_held_samples(NonZeroUsize::new(samples).expect("non-zero"))
+        .with_max_held_bytes(NonZeroUsize::new(bytes).expect("non-zero"))
 }
 
 fn stage(

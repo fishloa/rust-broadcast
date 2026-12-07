@@ -22,19 +22,18 @@ pub const CHUNK_PACKETS: usize = 7;
 
 pub use test_harness::values::nz;
 pub fn limits() -> RemuxLimits {
-    RemuxLimits {
-        max_queued_packets_per_input: nz(4096),
-        max_displacement: Duration::from_millis(200),
-        startup_wait: Duration::from_millis(500),
-        pre_resolve_packets: 4096,
-        max_burst_packets: nz(512),
-        max_programmes: nz(32),
-        si_gate_capacity: nz(4096),
-        max_si_queue_packets: nz(4096),
-        pcr_max_interval: Duration::from_millis(100),
-        max_pending_reports: nz(65_536),
-        max_report_keys: 256,
-    }
+    RemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_queued_packets_per_input(nz(4096))
+        .with_max_displacement(Duration::from_millis(200))
+        .with_startup_wait(Duration::from_millis(500))
+        .with_pre_resolve_packets(4096)
+        .with_max_burst_packets(nz(512))
+        .with_max_programmes(nz(32))
+        .with_si_gate_capacity(nz(4096))
+        .with_max_si_queue_packets(nz(4096))
+        .with_pcr_max_interval(Duration::from_millis(100))
+        .with_max_pending_reports(nz(65_536))
+        .with_max_report_keys(256)
 }
 
 pub fn config(bitrate: u64) -> RemuxConfig {

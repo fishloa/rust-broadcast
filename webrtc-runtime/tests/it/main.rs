@@ -23,13 +23,14 @@ mod whip_round_trip;
 #[cfg(feature = "media")]
 mod whip_smoke_pcap_stun;
 
-pub const AUTH_BOUNDS: webrtc_runtime::AuthBounds = webrtc_runtime::AuthBounds {
-    max_replays: 1,
-    limits: broadcast_auth::AuthLimits {
-        max_cookie_bytes: 4096,
-        max_cookies: 8,
-        max_path_bytes: 1024,
-        max_header_bytes: 8192,
-        max_challenges: 8,
-    },
-};
+pub const AUTH_BOUNDS: webrtc_runtime::AuthBounds =
+    webrtc_runtime::AuthBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_replays(1)
+        .with_limits(
+            broadcast_auth::AuthLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_cookie_bytes(4096)
+                .with_max_cookies(8)
+                .with_max_path_bytes(1024)
+                .with_max_header_bytes(8192)
+                .with_max_challenges(8),
+        );

@@ -49,16 +49,17 @@ const MAX_DATAGRAM: usize = 2048;
 const H264_PAYLOAD_TYPE: u8 = 96;
 const RECEIVER_START_GRACE: Duration = Duration::from_millis(500);
 
-const AUTH_BOUNDS: webrtc_runtime::AuthBounds = webrtc_runtime::AuthBounds {
-    max_replays: 1,
-    limits: broadcast_auth::AuthLimits {
-        max_cookie_bytes: 4096,
-        max_cookies: 8,
-        max_path_bytes: 1024,
-        max_header_bytes: 8192,
-        max_challenges: 8,
-    },
-};
+const AUTH_BOUNDS: webrtc_runtime::AuthBounds =
+    webrtc_runtime::AuthBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_replays(1)
+        .with_limits(
+            broadcast_auth::AuthLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_cookie_bytes(4096)
+                .with_max_cookies(8)
+                .with_max_path_bytes(1024)
+                .with_max_header_bytes(8192)
+                .with_max_challenges(8),
+        );
 
 fn tools_present() -> bool {
     require_tool("mediamtx", "--version", REQUIRE_EXTERNAL_TOOLS)
@@ -172,13 +173,14 @@ impl Local {
             .with_is_controlling(true),
             self.certificate,
             broadcast_core::stage::Instant::from_micros(1),
-            MediaTransportBounds {
-                epoch: std::time::Instant::now(),
-                max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
-                timer_floor: Duration::from_millis(1),
-                replay_window: 1024,
-                max_consecutive_bad_dtls_records: 8,
-            },
+            MediaTransportBounds::for_profile(
+                broadcast_core::Profile::Headend,
+                std::time::Instant::now(),
+            )
+            .with_max_remote_candidates(webrtc_runtime::media::MAX_REMOTE_CANDIDATES)
+            .with_timer_floor(Duration::from_millis(1))
+            .with_replay_window(1024)
+            .with_max_consecutive_bad_dtls_records(8),
         )
         .expect("media transport");
         let mut remote = None;

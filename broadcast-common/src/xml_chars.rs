@@ -257,6 +257,7 @@ const XML_MAX_ATTRIBUTES_HEADEND: usize = 512;
 /// Hostile-input bounds for a document read from a server the caller does not
 /// control. The caller supplies every number.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct XmlLimits {
     /// Largest document, in bytes.
     pub max_bytes: usize,
@@ -274,7 +275,7 @@ impl XmlLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_bytes: XML_MAX_BYTES,
             max_depth: profile.select(
@@ -301,35 +302,35 @@ impl XmlLimits {
 
     /// Replace [`Self::max_bytes`].
     #[must_use]
-    pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+    pub const fn with_max_bytes(mut self, max_bytes: usize) -> Self {
         self.max_bytes = max_bytes;
         self
     }
 
     /// Replace [`Self::max_depth`].
     #[must_use]
-    pub fn with_max_depth(mut self, max_depth: usize) -> Self {
+    pub const fn with_max_depth(mut self, max_depth: usize) -> Self {
         self.max_depth = max_depth;
         self
     }
 
     /// Replace [`Self::max_elements`].
     #[must_use]
-    pub fn with_max_elements(mut self, max_elements: usize) -> Self {
+    pub const fn with_max_elements(mut self, max_elements: usize) -> Self {
         self.max_elements = max_elements;
         self
     }
 
     /// Replace [`Self::max_attribute_bytes`].
     #[must_use]
-    pub fn with_max_attribute_bytes(mut self, max_attribute_bytes: usize) -> Self {
+    pub const fn with_max_attribute_bytes(mut self, max_attribute_bytes: usize) -> Self {
         self.max_attribute_bytes = max_attribute_bytes;
         self
     }
 
     /// Replace [`Self::max_attributes`].
     #[must_use]
-    pub fn with_max_attributes(mut self, max_attributes: usize) -> Self {
+    pub const fn with_max_attributes(mut self, max_attributes: usize) -> Self {
         self.max_attributes = max_attributes;
         self
     }

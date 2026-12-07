@@ -334,6 +334,7 @@ fn packetiser_for(packetisers: &mut Vec<SectionPacketiser>, pid: Pid) -> &mut Se
 
 /// The caller's bound on what a [`SiMux`] keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SiMuxLimits {
     /// How many [`RejectedSection`]s [`SiMux::rejected`] holds; past it the
     /// oldest is dropped and counted in [`SiMux::rejected_dropped`].
@@ -344,7 +345,7 @@ impl SiMuxLimits {
     /// The [`broadcast_core::Profile`] preset; replace the field with
     /// [`with_max_rejected`](Self::with_max_rejected).
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_rejected: profile.select(
                 MUX_REJECTED_EMBEDDED,
@@ -357,7 +358,7 @@ impl SiMuxLimits {
 
     /// Replace the rejected-section queue cap.
     #[must_use]
-    pub fn with_max_rejected(mut self, value: NonZeroUsize) -> Self {
+    pub const fn with_max_rejected(mut self, value: NonZeroUsize) -> Self {
         self.max_rejected = value;
         self
     }

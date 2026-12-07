@@ -3730,25 +3730,24 @@ mod headend_preset_pins {
     fn the_binary_runs_under_these_headend_values() {
         assert_eq!(
             isobmff_limits(),
-            isobmff::Limits {
-                max_depth: 16,
-                max_moov_bytes: 256 * MIB_U64,
-                max_samples_per_track: 50_000_000,
-                max_sample_bytes: 64 << 20,
-                max_fragment_bytes: 64 * MIB_U64,
-                max_metadata_item_bytes: 16 * MIB_U64,
-                max_items: 1 << 24,
-                max_properties: 1 << 24,
-                max_references: 1 << 24,
-                max_fragment_samples: 1 << 30,
-                max_item_ranges: 1 << 24,
-                max_zero_width_trun_samples: 1 << 20,
-                max_remembered_indexes: 16,
-                max_carried_box_bytes: 16 * MIB_U64,
-                max_resync_scan_bytes: 1024 * MIB_U64,
-                max_mdat_ranges_per_fragment: 1 << 16,
-                max_top_level_boxes: 1 << 20,
-            }
+            isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_depth(16)
+                .with_max_moov_bytes(256 * MIB_U64)
+                .with_max_samples_per_track(50_000_000)
+                .with_max_sample_bytes(64 << 20)
+                .with_max_fragment_bytes(64 * MIB_U64)
+                .with_max_metadata_item_bytes(16 * MIB_U64)
+                .with_max_items(1 << 24)
+                .with_max_properties(1 << 24)
+                .with_max_references(1 << 24)
+                .with_max_fragment_samples(1 << 30)
+                .with_max_item_ranges(1 << 24)
+                .with_max_zero_width_trun_samples(1 << 20)
+                .with_max_remembered_indexes(16)
+                .with_max_carried_box_bytes(16 * MIB_U64)
+                .with_max_resync_scan_bytes(1024 * MIB_U64)
+                .with_max_mdat_ranges_per_fragment(1 << 16)
+                .with_max_top_level_boxes(1 << 20)
         );
         assert_eq!(
             pending_limits(),
@@ -3772,10 +3771,11 @@ mod headend_preset_pins {
         assert_eq!(
             flv_limits(),
             crate::FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-                .with_amf0(rtmp_runtime::amf0::Amf0Limits {
-                    max_depth: 32,
-                    max_values: 4096,
-                })
+                .with_amf0(
+                    rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_depth(32)
+                        .with_max_values(4096)
+                )
                 .with_max_resync_bytes(nz(MIB))
         );
         assert_eq!(
@@ -3802,9 +3802,10 @@ mod headend_preset_pins {
                 .with_max_streams(256)
                 .with_max_unit_bytes(64 * MIB)
                 .with_fallback_frame_duration(3600)
-                .with_scanner(mpeg_ps::PsLimits {
-                    max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-                })
+                .with_scanner(
+                    mpeg_ps::PsLimits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES)
+                )
         );
     }
 }

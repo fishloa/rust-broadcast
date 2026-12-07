@@ -34,9 +34,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let registry = logical_channel_registry();
     let mut demux = SiDemux::new(SiDemuxConfig::new(NonZeroUsize::MAX));
     let mut collector = SectionSetCollector::new(MAX_PARTIAL_TABLES);
-    let mut list = ServiceList::new(ServiceListLimits {
-        max_services: MAX_SERVICES,
-    });
+    let mut list = ServiceList::new(
+        ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(MAX_SERVICES),
+    );
 
     for packet in PacketReader::new(file, READ_CHUNK_LEN, RESYNC) {
         for event in demux.feed(&packet?) {

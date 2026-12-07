@@ -49,41 +49,43 @@ pub const HLS_MAX_OUTSTANDING_FETCHES: usize = 32;
 /// The `hls-runtime` bounds `config` carries (the values the engine fixed before they
 /// became the caller's).
 pub const DEFAULT_HLS_BOUNDS: hls_runtime::client::ClientBounds =
-    hls_runtime::client::ClientBounds {
-        max_pending_keyed_bytes: HLS_PENDING_BYTES,
-        max_pending_demux_bytes: HLS_PENDING_BYTES,
-        max_pending_errors: HLS_PENDING_ERRORS,
-        max_init_slots: HLS_INIT_SLOTS,
-        max_init_bytes: HLS_PENDING_BYTES,
-        max_reported_diagnostics: HLS_REPORTED_DIAGNOSTICS,
-        max_reload_wait: HLS_RELOAD_WAIT,
-        reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
-        demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(HLS_DEMUX_FEED_BYTES - 1),
-        max_outstanding_resource_fetches: core::num::NonZeroUsize::MIN
-            .saturating_add(HLS_MAX_OUTSTANDING_FETCHES - 1),
-        max_segment_failures: 8,
-        max_playlist_failures: broadcast_net::backoff::RetryLimit::Forever,
-    };
+    hls_runtime::client::ClientBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pending_keyed_bytes(HLS_PENDING_BYTES)
+        .with_max_pending_demux_bytes(HLS_PENDING_BYTES)
+        .with_max_pending_errors(HLS_PENDING_ERRORS)
+        .with_max_init_slots(HLS_INIT_SLOTS)
+        .with_max_init_bytes(HLS_PENDING_BYTES)
+        .with_max_reported_diagnostics(HLS_REPORTED_DIAGNOSTICS)
+        .with_max_reload_wait(HLS_RELOAD_WAIT)
+        .with_reload_divisor(core::num::NonZeroU32::MIN.saturating_add(1))
+        .with_demux_feed_bytes(
+            core::num::NonZeroUsize::MIN.saturating_add(HLS_DEMUX_FEED_BYTES - 1),
+        )
+        .with_max_outstanding_resource_fetches(
+            core::num::NonZeroUsize::MIN.saturating_add(HLS_MAX_OUTSTANDING_FETCHES - 1),
+        )
+        .with_max_segment_failures(8)
+        .with_max_playlist_failures(broadcast_net::backoff::RetryLimit::Forever);
 /// The ISO BMFF reader caps `config` carries for fMP4 init and segment bodies.
-pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
-    max_depth: 16,
-    max_moov_bytes: 256 << 20,
-    max_samples_per_track: 50_000_000,
-    max_sample_bytes: 64 << 20,
-    max_fragment_bytes: 64 << 20,
-    max_metadata_item_bytes: 16 << 20,
-    max_items: u32::MAX,
-    max_properties: u32::MAX,
-    max_references: u32::MAX,
-    max_fragment_samples: u64::MAX,
-    max_item_ranges: u64::MAX,
-    max_zero_width_trun_samples: 1 << 20,
-    max_remembered_indexes: 16,
-    max_carried_box_bytes: 0,
-    max_resync_scan_bytes: u64::MAX,
-    max_mdat_ranges_per_fragment: 1 << 16,
-    max_top_level_boxes: 1 << 20,
-};
+pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits =
+    isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(16)
+        .with_max_moov_bytes(256 << 20)
+        .with_max_samples_per_track(50_000_000)
+        .with_max_sample_bytes(64 << 20)
+        .with_max_fragment_bytes(64 << 20)
+        .with_max_metadata_item_bytes(16 << 20)
+        .with_max_items(u32::MAX)
+        .with_max_properties(u32::MAX)
+        .with_max_references(u32::MAX)
+        .with_max_fragment_samples(u64::MAX)
+        .with_max_item_ranges(u64::MAX)
+        .with_max_zero_width_trun_samples(1 << 20)
+        .with_max_remembered_indexes(16)
+        .with_max_carried_box_bytes(0)
+        .with_max_resync_scan_bytes(u64::MAX)
+        .with_max_mdat_ranges_per_fragment(1 << 16)
+        .with_max_top_level_boxes(1 << 20);
 /// The DASH engine settings `config` carries.
 pub fn dash_config() -> DashConfig {
     DashConfig::new(
@@ -102,30 +104,30 @@ pub fn dash_config() -> DashConfig {
             forced_resync_min_gap: Duration::from_secs(30),
             http_ntp_resolution: Duration::from_millis(1),
         },
-        dash_runtime::client::config::DashBounds {
-            rotate_after_failures: 2,
-            max_remembered_done: 4096,
-            address: dash_runtime::limits::AddressBounds {
-                max_timeline_segments: 1_000_000,
-                max_base_candidates: 64,
-            },
-            utc_max_body_bytes: 4096,
-        },
+        dash_runtime::client::config::DashBounds::for_profile(broadcast_core::Profile::Headend)
+            .with_rotate_after_failures(2)
+            .with_max_remembered_done(4096)
+            .with_address(
+                dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_timeline_segments(1_000_000)
+                    .with_max_base_candidates(64),
+            )
+            .with_utc_max_body_bytes(4096),
     )
 }
 /// The RTSP session bounds `config` carries.
-pub const DEFAULT_RTSP_LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimits {
-    max_head_bytes: 64 * 1024,
-    max_message_bytes: 2 * 1024 * 1024,
-    max_inbound_bytes: 1024 * 1024,
-    max_pending_requests: 64,
-    max_session_warnings: 16,
-    min_keepalive_interval: Duration::from_secs(1),
-    max_pending_media_frames: 1024,
-    max_drain_items: 64,
-    max_auth_retries: 2,
-    max_auth_challenges: 16,
-};
+pub const DEFAULT_RTSP_LIMITS: rtsp_runtime::RtspLimits =
+    rtsp_runtime::RtspLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_head_bytes(64 * 1024)
+        .with_max_message_bytes(2 * 1024 * 1024)
+        .with_max_inbound_bytes(1024 * 1024)
+        .with_max_pending_requests(64)
+        .with_max_session_warnings(16)
+        .with_min_keepalive_interval(Duration::from_secs(1))
+        .with_max_pending_media_frames(1024)
+        .with_max_drain_items(64)
+        .with_max_auth_retries(2)
+        .with_max_auth_challenges(16);
 /// The `config` `config` carries.
 pub const DEFAULT_KEEP_LANE_CEILING: usize = 1024;
 /// The `config` `config` carries.
@@ -196,13 +198,13 @@ pub const DEFAULT_MAX_RECORDED_BUFFER_INPUTS: usize = 1_000_000;
 /// Default cookie and challenge bounds, see `config`: the 4096-byte cookie and
 /// 50 cookies per origin RFC 6265 §6.1 asks a user agent to support, a 1024-byte path, a 16 KiB
 /// `Cookie` header and 16 challenges per response.
-pub const DEFAULT_AUTH_LIMITS: broadcast_auth::AuthLimits = broadcast_auth::AuthLimits {
-    max_cookie_bytes: 4096,
-    max_cookies: 50,
-    max_path_bytes: 1024,
-    max_header_bytes: 16 * 1024,
-    max_challenges: 16,
-};
+pub const DEFAULT_AUTH_LIMITS: broadcast_auth::AuthLimits =
+    broadcast_auth::AuthLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_cookie_bytes(4096)
+        .with_max_cookies(50)
+        .with_max_path_bytes(1024)
+        .with_max_header_bytes(16 * 1024)
+        .with_max_challenges(16);
 
 /// Default `config` (120 ms, libsrt's default), which suits a LAN or a
 /// well-provisioned WAN. The negotiated value is the larger of this and the peer's.
@@ -365,18 +367,19 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             handshake_max_retries: 12,
             max_flow_window_size: 8192,
             drift_window: core::num::NonZeroU32::new(1000).expect("non-zero"),
-            arq: srt_runtime::arq::ArqBounds {
-                receiver: srt_runtime::arq::ReceiverBounds {
-                    max_tracked_window: 1 << 18,
-                    max_pending_skips: 1024,
-                    max_outstanding_acks: 1024,
-                },
-                sender: srt_runtime::arq::SenderBounds {
-                    max_nak_seqs_per_packet: 1 << 16,
-                    min_retransmit_interval: Duration::from_millis(20),
-                    pacing_burst_packets: 16,
-                },
-            },
+            arq: srt_runtime::arq::ArqBounds::for_profile(broadcast_core::Profile::Headend)
+                .with_receiver(
+                    srt_runtime::arq::ReceiverBounds::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_tracked_window(1 << 18)
+                        .with_max_pending_skips(1024)
+                        .with_max_outstanding_acks(1024),
+                )
+                .with_sender(
+                    srt_runtime::arq::SenderBounds::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_nak_seqs_per_packet(1 << 16)
+                        .with_min_retransmit_interval(Duration::from_millis(20))
+                        .with_pacing_burst_packets(16),
+                ),
         },
         broadcast_net::net::UdpOptions::new(),
     )
@@ -456,10 +459,9 @@ pub fn config() -> Config {
 
 pub(crate) fn rtmp_play_bounds() -> crate::bounds::RtmpPlayBounds {
     crate::bounds::RtmpPlayBounds {
-        limits: rtmp_runtime::client::ClientLimits {
-            chunk: test_harness::rtmp_chunk_limits(),
-            amf0: test_harness::amf0_limits(),
-        },
+        limits: rtmp_runtime::client::ClientLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_chunk(test_harness::rtmp_chunk_limits())
+            .with_amf0(test_harness::amf0_limits()),
         chunk_size: 4096,
         window_ack_size: 2_500_000,
         play_buffer: Duration::from_secs(3),

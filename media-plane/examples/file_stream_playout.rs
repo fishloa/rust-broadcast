@@ -25,25 +25,25 @@ const MAX_AMF_DEPTH: usize = 32;
 const MAX_AMF_VALUES: usize = 1024;
 const PROGRAM: ProgramId = ProgramId::new(0);
 
-const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
-    max_depth: 32,
-    max_moov_bytes: 64 * MIB as u64,
-    max_samples_per_track: 1 << 20,
-    max_sample_bytes: 64 * MIB as u32,
-    max_fragment_bytes: 256 * MIB as u64,
-    max_metadata_item_bytes: 64 * MIB as u64,
-    max_items: 4096,
-    max_properties: 4096,
-    max_references: 4096,
-    max_fragment_samples: 1 << 20,
-    max_item_ranges: 1 << 20,
-    max_zero_width_trun_samples: 4096,
-    max_remembered_indexes: 4096,
-    max_carried_box_bytes: 64 * MIB as u64,
-    max_resync_scan_bytes: MIB as u64,
-    max_mdat_ranges_per_fragment: 4096,
-    max_top_level_boxes: 4096,
-};
+const ISOBMFF_LIMITS: isobmff::Limits =
+    isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(32)
+        .with_max_moov_bytes(64 * MIB as u64)
+        .with_max_samples_per_track(1 << 20)
+        .with_max_sample_bytes(64 * MIB as u32)
+        .with_max_fragment_bytes(256 * MIB as u64)
+        .with_max_metadata_item_bytes(64 * MIB as u64)
+        .with_max_items(4096)
+        .with_max_properties(4096)
+        .with_max_references(4096)
+        .with_max_fragment_samples(1 << 20)
+        .with_max_item_ranges(1 << 20)
+        .with_max_zero_width_trun_samples(4096)
+        .with_max_remembered_indexes(4096)
+        .with_max_carried_box_bytes(64 * MIB as u64)
+        .with_max_resync_scan_bytes(MIB as u64)
+        .with_max_mdat_ranges_per_fragment(4096)
+        .with_max_top_level_boxes(4096);
 
 const MATROSKA_VALUES: broadcast_matroska::LimitValues = broadcast_matroska::LimitValues {
     max_depth: 32,
@@ -60,21 +60,24 @@ const MATROSKA_VALUES: broadcast_matroska::LimitValues = broadcast_matroska::Lim
 };
 
 fn limits() -> FileStreamLimits {
-    FileStreamLimits {
-        max_queued_bytes: 8 * MIB,
-        read_ahead: std::time::Duration::from_secs(READ_AHEAD_SECS),
-        interleave_skew: std::time::Duration::from_secs(SKEW_SECS),
-        start_window: std::time::Duration::from_secs(START_WINDOW_SECS),
-        start_window_bytes: 16 * MIB,
-        pts_window: PTS_WINDOW,
-        max_samples_per_drain: NonZeroUsize::new(MAX_DRAIN_SAMPLES).expect("non-zero bound"),
-        mp4: transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS),
-        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(
+    FileStreamLimits::for_profile(
+        broadcast_core::Profile::Headend,
+        transmux::matroska_demux::MatroskaDemuxConfig::new(
             broadcast_matroska::Limits::new(MATROSKA_VALUES),
             64 * MIB,
             64 * MIB,
         ),
-        ts: transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+    )
+    .with_max_queued_bytes(8 * MIB)
+    .with_read_ahead(std::time::Duration::from_secs(READ_AHEAD_SECS))
+    .with_interleave_skew(std::time::Duration::from_secs(SKEW_SECS))
+    .with_start_window(std::time::Duration::from_secs(START_WINDOW_SECS))
+    .with_start_window_bytes(16 * MIB)
+    .with_pts_window(PTS_WINDOW)
+    .with_max_samples_per_drain(NonZeroUsize::new(MAX_DRAIN_SAMPLES).expect("non-zero bound"))
+    .with_mp4(transmux::mp4_demux::Mp4DemuxConfig::new(ISOBMFF_LIMITS))
+    .with_ts(
+        transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
             .with_max_pes_unit_bytes(NonZeroUsize::MAX)
             .with_max_probe_backlog_bytes(4 * MIB)
             .with_max_probe_backlog_total_bytes(64 * MIB)
@@ -84,7 +87,9 @@ fn limits() -> FileStreamLimits {
             .with_max_es_pids(2048)
             .with_max_pes_total_bytes(64 * MIB)
             .with_damaged_units(transmux::UnitLossPolicy::Drop),
-        ps: transmux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+    )
+    .with_ps(
+        transmux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
             .with_max_probe_bytes(MIB)
             .with_max_held_samples(4096)
             .with_max_held_bytes(256 * MIB)
@@ -92,16 +97,20 @@ fn limits() -> FileStreamLimits {
             .with_max_streams(256)
             .with_max_unit_bytes(64 * MIB)
             .with_fallback_frame_duration(PS_FALLBACK_TICKS)
-            .with_scanner(mpeg_ps::PsLimits {
-                max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-            }),
-        flv: transmux::FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_amf0(rtmp_runtime::amf0::Amf0Limits {
-                max_depth: MAX_AMF_DEPTH,
-                max_values: MAX_AMF_VALUES,
-            })
+            .with_scanner(
+                mpeg_ps::PsLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+            ),
+    )
+    .with_flv(
+        transmux::FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_amf0(
+                rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_depth(MAX_AMF_DEPTH)
+                    .with_max_values(MAX_AMF_VALUES),
+            )
             .with_max_resync_bytes(NonZeroUsize::new(MAX_RESYNC_BYTES).expect("non-zero bound")),
-    }
+    )
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

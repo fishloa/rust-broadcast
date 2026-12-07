@@ -48,11 +48,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut demux = SiDemux::new(SiDemuxConfig::new(NonZeroUsize::MAX));
     let mut sdt_collector = SectionSetCollector::new(MAX_PARTIAL_TABLES);
-    let mut store = EpgStore::new(EpgLimits {
-        max_services: MAX_SERVICES,
-        max_events_per_service: MAX_EVENTS_PER_SERVICE,
-        collector_max_logical_keys: MAX_SERVICES * EIT_LOGICAL_KEYS_PER_SERVICE,
-    });
+    let mut store = EpgStore::new(
+        EpgLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(MAX_SERVICES)
+            .with_max_events_per_service(MAX_EVENTS_PER_SERVICE)
+            .with_collector_max_logical_keys(MAX_SERVICES * EIT_LOGICAL_KEYS_PER_SERVICE),
+    );
 
     let mut now = None;
     for packet in PacketReader::new(file, READ_CHUNK_LEN, RESYNC) {

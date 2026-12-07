@@ -837,11 +837,12 @@ const BYTE_BOUND_SAMPLES: usize = 100;
 
 fn byte_bound() -> transmux::segmenter::PendingLimits {
     let sample_len = nal_payload(false).len();
-    transmux::segmenter::PendingLimits {
-        max_samples: core::num::NonZeroUsize::MAX,
-        max_bytes: core::num::NonZeroUsize::new(sample_len * BYTE_BOUND_SAMPLES)
-            .expect("non-zero byte bound"),
-    }
+    transmux::segmenter::PendingLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_samples(core::num::NonZeroUsize::MAX)
+        .with_max_bytes(
+            core::num::NonZeroUsize::new(sample_len * BYTE_BOUND_SAMPLES)
+                .expect("non-zero byte bound"),
+        )
 }
 
 #[test]

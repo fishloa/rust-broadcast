@@ -28,19 +28,18 @@ const STEPS: u64 = 20;
 const BOOT_MICROS: u64 = 1_000;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let limits = RemuxLimits {
-        max_queued_packets_per_input: test_harness::values::nz(8192),
-        max_displacement: Duration::from_millis(200),
-        startup_wait: Duration::from_millis(500),
-        pre_resolve_packets: 8192,
-        max_burst_packets: test_harness::values::nz(512),
-        max_programmes: test_harness::values::nz(16),
-        si_gate_capacity: test_harness::values::nz(1024),
-        max_si_queue_packets: test_harness::values::nz(1024),
-        pcr_max_interval: Duration::from_millis(100),
-        max_pending_reports: test_harness::values::nz(1024),
-        max_report_keys: 256,
-    };
+    let limits = RemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_queued_packets_per_input(test_harness::values::nz(8192))
+        .with_max_displacement(Duration::from_millis(200))
+        .with_startup_wait(Duration::from_millis(500))
+        .with_pre_resolve_packets(8192)
+        .with_max_burst_packets(test_harness::values::nz(512))
+        .with_max_programmes(test_harness::values::nz(16))
+        .with_si_gate_capacity(test_harness::values::nz(1024))
+        .with_max_si_queue_packets(test_harness::values::nz(1024))
+        .with_pcr_max_interval(Duration::from_millis(100))
+        .with_max_pending_reports(test_harness::values::nz(1024))
+        .with_max_report_keys(256);
     let range = PidAllocator::new(Pid::try_new(0x0100)?, Pid::try_new(0x1EFF)?)?;
     let config = RemuxConfig::new(
         0x0001,

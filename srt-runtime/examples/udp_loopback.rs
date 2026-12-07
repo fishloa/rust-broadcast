@@ -45,24 +45,24 @@ fn io_config() -> Result<IoConfig, srt_runtime::Error> {
         km_resend: Duration::from_millis(500),
         kmreq_min_interval: Duration::from_millis(100),
     };
-    let listener = ListenerLimits {
-        max_pending: 16,
-        pending_tick: Duration::from_millis(100),
-        cookie_key_rotation: Duration::from_secs(60),
-        recent_accept_ttl: Duration::from_secs(10),
-    };
-    let arq = ArqBounds {
-        receiver: ReceiverBounds {
-            max_tracked_window: 1 << 18,
-            max_pending_skips: 1024,
-            max_outstanding_acks: 1024,
-        },
-        sender: SenderBounds {
-            max_nak_seqs_per_packet: 1 << 16,
-            min_retransmit_interval: Duration::from_millis(20),
-            pacing_burst_packets: 16,
-        },
-    };
+    let listener = ListenerLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pending(16)
+        .with_pending_tick(Duration::from_millis(100))
+        .with_cookie_key_rotation(Duration::from_secs(60))
+        .with_recent_accept_ttl(Duration::from_secs(10));
+    let arq = ArqBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_receiver(
+            ReceiverBounds::for_profile(broadcast_core::Profile::Headend)
+                .with_max_tracked_window(1 << 18)
+                .with_max_pending_skips(1024)
+                .with_max_outstanding_acks(1024),
+        )
+        .with_sender(
+            SenderBounds::for_profile(broadcast_core::Profile::Headend)
+                .with_max_nak_seqs_per_packet(1 << 16)
+                .with_min_retransmit_interval(Duration::from_millis(20))
+                .with_pacing_burst_packets(16),
+        );
     let channels = ChannelCapacities {
         rx: NonZeroUsize::new(4096).expect("non-zero"),
         unrouted: NonZeroUsize::new(1024).expect("non-zero"),

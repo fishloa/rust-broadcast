@@ -108,6 +108,7 @@ fn reads_by_range(container: StreamContainer) -> bool {
 /// let _ = media_plane::file_stream::FileStreamLimits::default();
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct FileStreamLimits {
     /// Bytes of demuxed samples held ahead of the pacing clock.
     pub max_queued_bytes: usize,
@@ -1116,49 +1117,49 @@ impl FileStreamLimits {
 
     /// Replace [`Self::max_queued_bytes`].
     #[must_use]
-    pub fn with_max_queued_bytes(mut self, max_queued_bytes: usize) -> Self {
+    pub const fn with_max_queued_bytes(mut self, max_queued_bytes: usize) -> Self {
         self.max_queued_bytes = max_queued_bytes;
         self
     }
 
     /// Replace [`Self::read_ahead`].
     #[must_use]
-    pub fn with_read_ahead(mut self, read_ahead: core::time::Duration) -> Self {
+    pub const fn with_read_ahead(mut self, read_ahead: core::time::Duration) -> Self {
         self.read_ahead = read_ahead;
         self
     }
 
     /// Replace [`Self::interleave_skew`].
     #[must_use]
-    pub fn with_interleave_skew(mut self, interleave_skew: core::time::Duration) -> Self {
+    pub const fn with_interleave_skew(mut self, interleave_skew: core::time::Duration) -> Self {
         self.interleave_skew = interleave_skew;
         self
     }
 
     /// Replace [`Self::start_window`].
     #[must_use]
-    pub fn with_start_window(mut self, start_window: core::time::Duration) -> Self {
+    pub const fn with_start_window(mut self, start_window: core::time::Duration) -> Self {
         self.start_window = start_window;
         self
     }
 
     /// Replace [`Self::start_window_bytes`].
     #[must_use]
-    pub fn with_start_window_bytes(mut self, start_window_bytes: usize) -> Self {
+    pub const fn with_start_window_bytes(mut self, start_window_bytes: usize) -> Self {
         self.start_window_bytes = start_window_bytes;
         self
     }
 
     /// Replace [`Self::pts_window`].
     #[must_use]
-    pub fn with_pts_window(mut self, pts_window: usize) -> Self {
+    pub const fn with_pts_window(mut self, pts_window: usize) -> Self {
         self.pts_window = pts_window;
         self
     }
 
     /// Replace [`Self::max_samples_per_drain`].
     #[must_use]
-    pub fn with_max_samples_per_drain(
+    pub const fn with_max_samples_per_drain(
         mut self,
         max_samples_per_drain: core::num::NonZeroUsize,
     ) -> Self {
@@ -1168,35 +1169,35 @@ impl FileStreamLimits {
 
     /// Replace [`Self::mp4`].
     #[must_use]
-    pub fn with_mp4(mut self, mp4: Mp4DemuxConfig) -> Self {
+    pub const fn with_mp4(mut self, mp4: Mp4DemuxConfig) -> Self {
         self.mp4 = mp4;
         self
     }
 
     /// Replace [`Self::ts`].
     #[must_use]
-    pub fn with_ts(mut self, ts: TsDemuxLimits) -> Self {
+    pub const fn with_ts(mut self, ts: TsDemuxLimits) -> Self {
         self.ts = ts;
         self
     }
 
     /// Replace [`Self::ps`].
     #[must_use]
-    pub fn with_ps(mut self, ps: PsDemuxLimits) -> Self {
+    pub const fn with_ps(mut self, ps: PsDemuxLimits) -> Self {
         self.ps = ps;
         self
     }
 
     /// Replace [`Self::flv`].
     #[must_use]
-    pub fn with_flv(mut self, flv: transmux::FlvDemuxLimits) -> Self {
+    pub const fn with_flv(mut self, flv: transmux::FlvDemuxLimits) -> Self {
         self.flv = flv;
         self
     }
 
     /// Replace [`Self::matroska`].
     #[must_use]
-    pub fn with_matroska(mut self, matroska: MatroskaDemuxConfig) -> Self {
+    pub const fn with_matroska(mut self, matroska: MatroskaDemuxConfig) -> Self {
         self.matroska = matroska;
         self
     }

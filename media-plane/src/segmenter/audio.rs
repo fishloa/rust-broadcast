@@ -44,6 +44,7 @@ use broadcast_core::units::MILLIS_PER_SEC;
 /// let _ = media_plane::segmenter::audio::AudioFollowerLimits::default();
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AudioFollowerLimits {
     /// Leader part boundaries a follower may hold back waiting for its audio
     /// to catch up with the boundary before it applies them regardless (an
@@ -1001,7 +1002,7 @@ impl AudioFollowerLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_queued_cuts: profile.select(
                 AUDIO_FOLLOWER_MAX_QUEUED_CUTS_EMBEDDED,
@@ -1022,28 +1023,28 @@ impl AudioFollowerLimits {
 
     /// Replace [`Self::max_queued_cuts`].
     #[must_use]
-    pub fn with_max_queued_cuts(mut self, max_queued_cuts: usize) -> Self {
+    pub const fn with_max_queued_cuts(mut self, max_queued_cuts: usize) -> Self {
         self.max_queued_cuts = max_queued_cuts;
         self
     }
 
     /// Replace [`Self::max_held_samples`].
     #[must_use]
-    pub fn with_max_held_samples(mut self, max_held_samples: usize) -> Self {
+    pub const fn with_max_held_samples(mut self, max_held_samples: usize) -> Self {
         self.max_held_samples = max_held_samples;
         self
     }
 
     /// Replace [`Self::publish`].
     #[must_use]
-    pub fn with_publish(mut self, publish: crate::publish_queue::PublishQueueLimits) -> Self {
+    pub const fn with_publish(mut self, publish: crate::publish_queue::PublishQueueLimits) -> Self {
         self.publish = publish;
         self
     }
 
     /// Replace [`Self::pending`].
     #[must_use]
-    pub fn with_pending(mut self, pending: transmux::segmenter::PendingLimits) -> Self {
+    pub const fn with_pending(mut self, pending: transmux::segmenter::PendingLimits) -> Self {
         self.pending = pending;
         self
     }

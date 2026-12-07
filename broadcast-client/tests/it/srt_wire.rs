@@ -412,12 +412,11 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
             km_resend: Duration::from_millis(500),
             kmreq_min_interval: Duration::from_millis(100),
         },
-        srt_runtime::io::ListenerLimits {
-            max_pending: 1024,
-            pending_tick: Duration::from_millis(100),
-            cookie_key_rotation: Duration::from_secs(60),
-            recent_accept_ttl: Duration::from_secs(10),
-        },
+        srt_runtime::io::ListenerLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pending(1024)
+            .with_pending_tick(Duration::from_millis(100))
+            .with_cookie_key_rotation(Duration::from_secs(60))
+            .with_recent_accept_ttl(Duration::from_secs(10)),
         test_harness::client::srt_arq_bounds(),
         1000,
         srt_runtime::io::ChannelCapacities {

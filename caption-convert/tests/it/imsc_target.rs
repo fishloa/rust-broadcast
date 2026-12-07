@@ -10,20 +10,18 @@ use timed_metadata::MediaTime;
 use ttml_subtitle::{Document, ImscVersion, Profile, Validator};
 
 fn ttml_limits() -> caption_convert::TtmlLimits {
-    caption_convert::TtmlLimits {
-        xml: limits(),
-        max_style_depth: 64,
-    }
+    caption_convert::TtmlLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_xml(limits())
+        .with_max_style_depth(64)
 }
 
 fn limits() -> XmlLimits {
-    XmlLimits {
-        max_bytes: 1 << 24,
-        max_depth: 128,
-        max_elements: 1_000_000,
-        max_attribute_bytes: 1 << 16,
-        max_attributes: 256,
-    }
+    XmlLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(1 << 24)
+        .with_max_depth(128)
+        .with_max_elements(1_000_000)
+        .with_max_attribute_bytes(1 << 16)
+        .with_max_attributes(256)
 }
 
 fn assert_imsc_text(xml: &str) -> Document {

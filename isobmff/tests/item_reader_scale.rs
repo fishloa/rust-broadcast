@@ -156,13 +156,11 @@ fn load(bytes: &[u8], limits: Limits) -> Result<StillImage, isobmff::Error> {
 }
 
 fn limits() -> Limits {
-    Limits {
-        max_items: u32::MAX,
-        max_properties: u32::MAX,
-        max_references: u32::MAX,
-        max_item_ranges: u64::MAX,
-        ..test_harness::isobmff_limits()
-    }
+    test_harness::isobmff_limits()
+        .with_max_items(u32::MAX)
+        .with_max_properties(u32::MAX)
+        .with_max_references(u32::MAX)
+        .with_max_item_ranges(u64::MAX)
 }
 
 #[test]
@@ -206,14 +204,7 @@ fn allocations_grow_linearly_with_the_item_count() {
 #[test]
 fn max_items_holds_for_items_first_named_by_iloc() {
     let bytes = still(1_000, Shape::IlocOnly);
-    let error = load(
-        &bytes,
-        Limits {
-            max_items: 100,
-            ..limits()
-        },
-    )
-    .expect_err("refused");
+    let error = load(&bytes, limits().with_max_items(100)).expect_err("refused");
     assert!(
         matches!(error, isobmff::Error::LimitExceeded { .. }),
         "{error:?}"
@@ -223,14 +214,7 @@ fn max_items_holds_for_items_first_named_by_iloc() {
 #[test]
 fn max_items_holds_for_items_first_named_by_iref() {
     let bytes = still(1_000, Shape::IrefOnly);
-    let error = load(
-        &bytes,
-        Limits {
-            max_items: 100,
-            ..limits()
-        },
-    )
-    .expect_err("refused");
+    let error = load(&bytes, limits().with_max_items(100)).expect_err("refused");
     assert!(
         matches!(error, isobmff::Error::LimitExceeded { .. }),
         "{error:?}"
@@ -240,14 +224,7 @@ fn max_items_holds_for_items_first_named_by_iref() {
 #[test]
 fn max_references_counts_every_target_of_a_reference_box() {
     let bytes = still(1_000, Shape::IrefOnly);
-    let error = load(
-        &bytes,
-        Limits {
-            max_references: 100,
-            ..limits()
-        },
-    )
-    .expect_err("refused");
+    let error = load(&bytes, limits().with_max_references(100)).expect_err("refused");
     assert!(
         matches!(error, isobmff::Error::LimitExceeded { .. }),
         "{error:?}"
@@ -257,14 +234,7 @@ fn max_references_counts_every_target_of_a_reference_box() {
 #[test]
 fn max_items_holds_for_property_association_entries() {
     let bytes = still(1_000, Shape::IpmaOnly);
-    let error = load(
-        &bytes,
-        Limits {
-            max_items: 100,
-            ..limits()
-        },
-    )
-    .expect_err("refused");
+    let error = load(&bytes, limits().with_max_items(100)).expect_err("refused");
     assert!(
         matches!(error, isobmff::Error::LimitExceeded { .. }),
         "{error:?}"
@@ -274,14 +244,7 @@ fn max_items_holds_for_property_association_entries() {
 #[test]
 fn max_properties_holds_for_property_associations() {
     let bytes = still(1_000, Shape::IpmaOnly);
-    let error = load(
-        &bytes,
-        Limits {
-            max_properties: 100,
-            ..limits()
-        },
-    )
-    .expect_err("refused");
+    let error = load(&bytes, limits().with_max_properties(100)).expect_err("refused");
     assert!(
         matches!(error, isobmff::Error::LimitExceeded { .. }),
         "{error:?}"
@@ -385,10 +348,7 @@ fn the_ranges_all_items_resolve_to_stay_within_the_callers_bound() {
     const LINKS: u32 = 2_000;
     const BUDGET: u64 = 20_000;
     let bytes = chain(LINKS, true);
-    let bounded = Limits {
-        max_item_ranges: BUDGET,
-        ..limits()
-    };
+    let bounded = limits().with_max_item_ranges(BUDGET);
     let (image, snapshot) = test_alloc::ThreadCounting::measure(|| load(&bytes, bounded));
     let image = image.expect("read");
     let held: usize = image

@@ -34,16 +34,16 @@ a=candidate:1 1 udp 2130706431 198.51.100.7 50002 typ host\r\n";
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = WhipClient::new(WebRtcClientConfig::new(
         url::Url::parse("https://origin.example/whip/live")?,
-        AuthBounds {
-            max_replays: 1,
-            limits: broadcast_auth::AuthLimits {
-                max_cookie_bytes: 4096,
-                max_cookies: 8,
-                max_path_bytes: 1024,
-                max_header_bytes: 8192,
-                max_challenges: 8,
-            },
-        },
+        AuthBounds::for_profile(broadcast_core::Profile::Headend)
+            .with_max_replays(1)
+            .with_limits(
+                broadcast_auth::AuthLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_cookie_bytes(4096)
+                    .with_max_cookies(8)
+                    .with_max_path_bytes(1024)
+                    .with_max_header_bytes(8192)
+                    .with_max_challenges(8),
+            ),
     ));
     let mut session = WhipSession::new(url::Url::parse("https://origin.example/whip/s/7")?);
     let post = client.offer(OFFER.to_vec())?;

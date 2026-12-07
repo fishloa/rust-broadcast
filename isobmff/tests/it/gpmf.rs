@@ -17,11 +17,10 @@ const CAPTURES: [&str; 3] = [
     "camera/gopro-max-heromode.mp4",
 ];
 
-const LIMITS: GpmfLimits = GpmfLimits {
-    max_depth: 16,
-    max_entries: 1 << 20,
-    max_values: 1 << 24,
-};
+const LIMITS: GpmfLimits = GpmfLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_depth(16)
+    .with_max_entries(1 << 20)
+    .with_max_values(1 << 24);
 
 fn capture(name: &str) -> Option<Vec<u8>> {
     test_fixtures::require_bytes(&format!("mp4/{name}"), "gpmf")
@@ -430,29 +429,20 @@ fn the_callers_limits_bound_depth_entries_and_values() {
     for _ in 0..4 {
         wire = entry_bytes(b"STRM", 0, 1, wire.len() as u16, &wire);
     }
-    let shallow = GpmfLimits {
-        max_depth: 2,
-        ..LIMITS
-    };
+    let shallow = LIMITS.with_max_depth(2);
     let (gpmf, damage) = Gpmf::parse_report(&wire, &shallow);
     assert_eq!(damage.len(), 1);
     assert_eq!(damage[0].kind(), DamageKind::LimitReached);
     assert_eq!(gpmf.try_to_bytes().expect("writes"), wire);
 
     let two = [leaf.clone(), leaf.clone()].concat();
-    let one_entry = GpmfLimits {
-        max_entries: 1,
-        ..LIMITS
-    };
+    let one_entry = LIMITS.with_max_entries(1);
     let (gpmf, damage) = Gpmf::parse_report(&two, &one_entry);
     assert_eq!(gpmf.entries.len(), 1);
     assert_eq!(damage[0].kind(), DamageKind::LimitReached);
     assert_eq!(gpmf.try_to_bytes().expect("writes"), two);
 
-    let no_values = GpmfLimits {
-        max_values: 0,
-        ..LIMITS
-    };
+    let no_values = LIMITS.with_max_values(0);
     let (gpmf, damage) = Gpmf::parse_report(&leaf, &no_values);
     assert!(matches!(gpmf.entries[0].body, GpmfBody::Opaque(_)));
     assert_eq!(damage[0].kind(), DamageKind::LimitReached);

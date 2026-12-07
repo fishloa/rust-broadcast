@@ -40,27 +40,26 @@ pub fn dash_config() -> dash_runtime::client::DashConfig {
             forced_resync_min_gap: FORCED_RESYNC_MIN_GAP,
             http_ntp_resolution: Duration::from_millis(1),
         },
-        dash_runtime::client::DashBounds {
-            rotate_after_failures: ROTATE_AFTER_FAILURES,
-            max_remembered_done: MAX_REMEMBERED_DONE,
-            address: dash_runtime::limits::AddressBounds {
-                max_timeline_segments: 1_000_000,
-                max_base_candidates: 64,
-            },
-            utc_max_body_bytes: 4096,
-        },
+        dash_runtime::client::DashBounds::for_profile(broadcast_core::Profile::Headend)
+            .with_rotate_after_failures(ROTATE_AFTER_FAILURES)
+            .with_max_remembered_done(MAX_REMEMBERED_DONE)
+            .with_address(
+                dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_timeline_segments(1_000_000)
+                    .with_max_base_candidates(64),
+            )
+            .with_utc_max_body_bytes(4096),
     )
 }
 
 pub fn pull_limits() -> dash_runtime::client::PullLimits {
-    dash_runtime::client::PullLimits {
-        policy: broadcast_net::abr::Policy::default(),
-        preferred_audio_language: None,
-        limits: crate::limits::dash(),
-        isobmff_limits: crate::collect::isobmff_limits(),
-        max_segment_bytes: MAX_SEGMENT_BYTES,
-        max_inflight_segments: MAX_INFLIGHT_SEGMENTS,
-        max_segment_failures: MAX_SEGMENT_FAILURES,
-        max_init_failures: MAX_INIT_FAILURES,
-    }
+    dash_runtime::client::PullLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_policy(broadcast_net::abr::Policy::default())
+        .with_preferred_audio_language(None)
+        .with_limits(crate::limits::dash())
+        .with_isobmff_limits(crate::collect::isobmff_limits())
+        .with_max_segment_bytes(MAX_SEGMENT_BYTES)
+        .with_max_inflight_segments(MAX_INFLIGHT_SEGMENTS)
+        .with_max_segment_failures(MAX_SEGMENT_FAILURES)
+        .with_max_init_failures(MAX_INIT_FAILURES)
 }

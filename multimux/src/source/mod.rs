@@ -164,12 +164,11 @@ pub(crate) fn ts_session_limits(
     max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
     damaged_units: transmux::UnitLossPolicy,
 ) -> media_plane::ts_session::TsSessionLimits {
-    media_plane::ts_session::TsSessionLimits {
-        demux: ts_demux_limits(max_pes_unit_bytes, damaged_units),
-        held: held_limits(),
-        silent_pid_settle: TS_SILENT_PID_SETTLE,
-        read_bytes: const_nz(TS_READ_BYTES),
-    }
+    media_plane::ts_session::TsSessionLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_demux(ts_demux_limits(max_pes_unit_bytes, damaged_units))
+        .with_held(held_limits())
+        .with_silent_pid_settle(TS_SILENT_PID_SETTLE)
+        .with_read_bytes(const_nz(TS_READ_BYTES))
 }
 
 /// Sample bytes a live (continuous) pull input's session may hold queued for the host: the host
@@ -1174,17 +1173,16 @@ mod server_preset_pins {
         let trunk = media_plane::trunk::TrunkLimits::for_profile(Profile::Server);
         assert_eq!(
             trunk,
-            media_plane::trunk::TrunkLimits {
-                timed_capacity: nz(64),
-                sparse_capacity: nz(16),
-                segment_capacity: nz(8),
-                event_capacity: nz(64),
-                part_capacity: nz(64),
-                waiter_capacity: nz(65_536),
-                handover_log_capacity: nz(32),
-                track_change_log_capacity: nz(1024),
-                stall_ingest_max_wait: Duration::from_secs(30),
-            }
+            media_plane::trunk::TrunkLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_timed_capacity(nz(64))
+                .with_sparse_capacity(nz(16))
+                .with_segment_capacity(nz(8))
+                .with_event_capacity(nz(64))
+                .with_part_capacity(nz(64))
+                .with_waiter_capacity(nz(65_536))
+                .with_handover_log_capacity(nz(32))
+                .with_track_change_log_capacity(nz(1024))
+                .with_stall_ingest_max_wait(Duration::from_secs(30))
         );
         let handshake = media_plane::ingress::HandshakePolicy::establish_by(
             broadcast_core::stage::Instant::ZERO,

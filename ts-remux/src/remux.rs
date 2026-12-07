@@ -157,9 +157,10 @@ impl Remux {
     /// [`ConfigError`] for a NIT section the scheduler refuses, a `max_programmes` above what one
     /// PAT section carries, or a `pre_resolve_packets` above the queue bound.
     pub fn new(config: RemuxConfig) -> Result<Self, ConfigError> {
-        let mut simux = SiMux::new(SiMuxLimits {
-            max_rejected: SIMUX_REJECTIONS_KEPT,
-        });
+        let mut simux = SiMux::new(
+            SiMuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_rejected(SIMUX_REJECTIONS_KEPT),
+        );
         for (index, section) in config.nit.iter().enumerate() {
             simux
                 .upsert_nit(section.clone())

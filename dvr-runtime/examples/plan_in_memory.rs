@@ -119,11 +119,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let limits = broadcast_hls::limits::Limits {
-        max_playlist_bytes: PLAYLIST_BYTES,
-        max_segments: 1_000_000,
-        max_segment_bytes: 64 << 20,
-    };
+    let limits = broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_playlist_bytes(PLAYLIST_BYTES)
+        .with_max_segments(1_000_000)
+        .with_max_segment_bytes(64 << 20);
     let mut archived = Vec::new();
     for (&period, text) in &store.playlists {
         let playlist = parse_period_playlist(

@@ -178,19 +178,18 @@ pub fn damage_moof(segment: &[u8]) -> Vec<u8> {
 #[cfg(feature = "server")]
 pub fn ingest_config() -> dash_runtime::ingest::DashifIngestConfig {
     dash_runtime::ingest::DashifIngestConfig::new(
-        dash_runtime::ingest::DashifIngestLimits {
-            max_object_bytes: 64 << 20,
-            max_buffered_object_bytes: 8 << 20,
-            buffered_budget_bytes: 64 << 20,
-            max_buffered_samples: 64,
-            max_read_bytes: 65_536,
-        },
+        dash_runtime::ingest::DashifIngestLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_object_bytes(64 << 20)
+            .with_max_buffered_object_bytes(8 << 20)
+            .with_buffered_budget_bytes(64 << 20)
+            .with_max_buffered_samples(64)
+            .with_max_read_bytes(65_536),
         test_harness::isobmff_limits(),
         test_harness::limits::dash(),
     )
 }
 
-const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
-    max_timeline_segments: 1_000_000,
-    max_base_candidates: 64,
-};
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds =
+    dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_timeline_segments(1_000_000)
+        .with_max_base_candidates(64);

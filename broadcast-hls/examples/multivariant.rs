@@ -10,11 +10,10 @@ use broadcast_hls::{IFrameVariant, MasterPlaylist, MediaRendition, PlaylistSigna
 
 const PLAYLIST_LIMIT: Limit = Limit::new("HLS multivariant playlist", 1 << 20);
 
-const LIMITS: Limits = Limits {
-    max_playlist_bytes: 1 << 20,
-    max_segments: 10_000,
-    max_segment_bytes: 16 << 20,
-};
+const LIMITS: Limits = Limits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_playlist_bytes(1 << 20)
+    .with_max_segments(10_000)
+    .with_max_segment_bytes(16 << 20);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = test_fixtures::path("hls/real/bipbop-ts/master.m3u8");

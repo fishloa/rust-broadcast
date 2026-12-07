@@ -552,15 +552,16 @@ impl DvrConfig {
     }
 
     fn playlist_limits(&self) -> broadcast_hls::limits::Limits {
-        broadcast_hls::limits::Limits {
-            max_playlist_bytes: self.max_playlist_bytes,
-            max_segments: DEFAULT_MAX_PLAYLIST_SEGMENTS,
-            max_segment_bytes: broadcast_client::Config::for_profile(
-                broadcast_core::Profile::Server,
-                broadcast_client::SourceKind::Auto,
+        broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_playlist_bytes(self.max_playlist_bytes)
+            .with_max_segments(DEFAULT_MAX_PLAYLIST_SEGMENTS)
+            .with_max_segment_bytes(
+                broadcast_client::Config::for_profile(
+                    broadcast_core::Profile::Server,
+                    broadcast_client::SourceKind::Auto,
+                )
+                .max_segment_bytes,
             )
-            .max_segment_bytes,
-        }
     }
 
     fn retention(&self) -> RetentionLimits {

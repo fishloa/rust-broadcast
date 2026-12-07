@@ -139,17 +139,18 @@ fn main() {
         announced: false,
         pending: VecDeque::new(),
     };
-    let trunk_config = TrunkConfig::new(TrunkLimits {
-        timed_capacity: test_harness::values::nz(1024),
-        sparse_capacity: test_harness::values::nz(64),
-        segment_capacity: test_harness::values::nz(32),
-        event_capacity: test_harness::values::nz(32),
-        part_capacity: test_harness::values::nz(16),
-        waiter_capacity: test_harness::values::nz(1024),
-        handover_log_capacity: test_harness::values::nz(32),
-        track_change_log_capacity: test_harness::values::nz(1024),
-        stall_ingest_max_wait: std::time::Duration::from_secs(30),
-    });
+    let trunk_config = TrunkConfig::new(
+        TrunkLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_timed_capacity(test_harness::values::nz(1024))
+            .with_sparse_capacity(test_harness::values::nz(64))
+            .with_segment_capacity(test_harness::values::nz(32))
+            .with_event_capacity(test_harness::values::nz(32))
+            .with_part_capacity(test_harness::values::nz(16))
+            .with_waiter_capacity(test_harness::values::nz(1024))
+            .with_handover_log_capacity(test_harness::values::nz(32))
+            .with_track_change_log_capacity(test_harness::values::nz(1024))
+            .with_stall_ingest_max_wait(std::time::Duration::from_secs(30)),
+    );
     let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     // `max_programs` bounds how many `Trunk`s one session may mint (the fifth
     // unbounded-allocation vector this workspace has had). A single capture

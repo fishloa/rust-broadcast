@@ -115,17 +115,18 @@ fn sample() -> Sample {
 fn config() -> IngestConfig {
     IngestConfig::new(
         HandshakePolicy::establish_by(StageInstant::from_nanos(u64::MAX)),
-        TrunkConfig::new(TrunkLimits {
-            timed_capacity: test_harness::values::nz(CAPACITY),
-            sparse_capacity: test_harness::values::nz(CAPACITY),
-            segment_capacity: test_harness::values::nz(CAPACITY),
-            event_capacity: test_harness::values::nz(CAPACITY),
-            part_capacity: test_harness::values::nz(CAPACITY),
-            waiter_capacity: test_harness::values::nz(CAPACITY),
-            handover_log_capacity: test_harness::values::nz(CAPACITY),
-            track_change_log_capacity: test_harness::values::nz(CAPACITY),
-            stall_ingest_max_wait: std::time::Duration::from_secs(STALL_WAIT_SECS),
-        }),
+        TrunkConfig::new(
+            TrunkLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_timed_capacity(test_harness::values::nz(CAPACITY))
+                .with_sparse_capacity(test_harness::values::nz(CAPACITY))
+                .with_segment_capacity(test_harness::values::nz(CAPACITY))
+                .with_event_capacity(test_harness::values::nz(CAPACITY))
+                .with_part_capacity(test_harness::values::nz(CAPACITY))
+                .with_waiter_capacity(test_harness::values::nz(CAPACITY))
+                .with_handover_log_capacity(test_harness::values::nz(CAPACITY))
+                .with_track_change_log_capacity(test_harness::values::nz(CAPACITY))
+                .with_stall_ingest_max_wait(std::time::Duration::from_secs(STALL_WAIT_SECS)),
+        ),
         test_harness::values::nz(MAX_PROGRAMS),
     )
 }

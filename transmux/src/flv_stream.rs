@@ -362,6 +362,7 @@ pub struct StreamingFlvDemux {
 /// The caller's bounds on one [`StreamingFlvDemux`]. There is no default: the
 /// caller states each one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FlvDemuxLimits {
     /// The bounds an `onMetaData` body is decoded under.
     pub amf0: Amf0Limits,
@@ -1359,10 +1360,9 @@ mod tests {
 
     use super::*;
 
-    const TEST_AMF0_LIMITS: Amf0Limits = Amf0Limits {
-        max_depth: 32,
-        max_values: 4096,
-    };
+    const TEST_AMF0_LIMITS: Amf0Limits = Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(32)
+        .with_max_values(4096);
     const TEST_FLV_LIMITS: FlvDemuxLimits =
         FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
             .with_amf0(TEST_AMF0_LIMITS)
@@ -2596,25 +2596,23 @@ mod tests {
 }
 
 /// Embedded: 16 levels and 1024 values, a small encoder's onMetaData. Measured (#4834): exercised on a real fixture by the Embedded harness.
-const FLV_DEMUX_AMF0_EMBEDDED: Amf0Limits = Amf0Limits {
-    max_depth: 16,
-    max_values: 1024,
-};
+const FLV_DEMUX_AMF0_EMBEDDED: Amf0Limits =
+    Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(16)
+        .with_max_values(1024);
 /// Device: 32 levels and 4096 values, above any encoder's onMetaData.
-const FLV_DEMUX_AMF0_DEVICE: Amf0Limits = Amf0Limits {
-    max_depth: 32,
-    max_values: 4096,
-};
+const FLV_DEMUX_AMF0_DEVICE: Amf0Limits = Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_depth(32)
+    .with_max_values(4096);
 /// Server: 32 levels and 4096 values, the origin's RTMP values.
-const FLV_DEMUX_AMF0_SERVER: Amf0Limits = Amf0Limits {
-    max_depth: 32,
-    max_values: 4096,
-};
+const FLV_DEMUX_AMF0_SERVER: Amf0Limits = Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_depth(32)
+    .with_max_values(4096);
 /// Headend: 32 levels and 4096 values, the packager's values.
-const FLV_DEMUX_AMF0_HEADEND: Amf0Limits = Amf0Limits {
-    max_depth: 32,
-    max_values: 4096,
-};
+const FLV_DEMUX_AMF0_HEADEND: Amf0Limits =
+    Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(32)
+        .with_max_values(4096);
 /// Embedded: 256 KiB scanned per feed behind a damaged header. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const FLV_DEMUX_MAX_RESYNC_BYTES_EMBEDDED: core::num::NonZeroUsize =
     crate::units::non_zero(256 * 1024);
@@ -2725,10 +2723,9 @@ mod flv_demux_limits_presets {
     fn each_setter_changes_only_its_field() {
         {
             let base = FlvDemuxLimits::for_profile(Profile::Server);
-            let value = Amf0Limits {
-                max_depth: 1,
-                max_values: 1,
-            };
+            let value = Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_depth(1)
+                .with_max_values(1);
             let changed = base.with_amf0(value);
             assert_eq!(changed.amf0, value);
             assert_eq!(

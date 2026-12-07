@@ -126,6 +126,7 @@ const CAPABILITIES: f64 = 31.0;
 /// The bounds a [`ServerSession`] holds its peer to. The crate supplies none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct ServerLimits {
     /// The chunk reassembly bounds (message length, chunk streams, total in-progress bytes,
     /// announced chunk size; #1108/RTMP-W1).

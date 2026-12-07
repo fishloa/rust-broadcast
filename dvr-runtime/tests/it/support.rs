@@ -91,11 +91,10 @@ pub fn poll_fed(
 pub const CACHE: dvr_runtime::fs::CacheLimits = dvr_runtime::fs::CacheLimits::new(
     4096,
     65_536,
-    broadcast_hls::limits::Limits {
-        max_playlist_bytes: 4 << 20,
-        max_segments: 1_000_000,
-        max_segment_bytes: 64 << 20,
-    },
+    broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_playlist_bytes(4 << 20)
+        .with_max_segments(1_000_000)
+        .with_max_segment_bytes(64 << 20),
 );
 
 pub fn ts_at(secs: u64) -> jiff::Timestamp {

@@ -88,9 +88,9 @@ pub fn run_structural_checks(
 mod tests {
     use super::*;
 
-    const SCTE35_TEST_LIMITS: scte35_splice::TrackerLimits = scte35_splice::TrackerLimits {
-        max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
-    };
+    const SCTE35_TEST_LIMITS: scte35_splice::TrackerLimits =
+        scte35_splice::TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_open_events(core::num::NonZeroUsize::new(1024).expect("non-zero"));
 
     /// A whole 188-byte packet with a bad sync byte must be flagged — proves
     /// this module is actually wired to `media-doctor`'s checks, not a stub.

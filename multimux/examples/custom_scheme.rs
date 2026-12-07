@@ -223,17 +223,18 @@ async fn run_demo(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     // Ring capacities are this factory's own choice, not something multimux
     // hands you (unlike a built-in source's own tuned constants) — sized
     // generously for this trivial demo.
-    let trunk_config = TrunkConfig::new(TrunkLimits {
-        timed_capacity: test_harness::values::nz(64),
-        sparse_capacity: test_harness::values::nz(16),
-        segment_capacity: test_harness::values::nz(8),
-        event_capacity: test_harness::values::nz(64),
-        part_capacity: test_harness::values::nz(64),
-        waiter_capacity: test_harness::values::nz(1024),
-        handover_log_capacity: test_harness::values::nz(32),
-        track_change_log_capacity: test_harness::values::nz(1024),
-        stall_ingest_max_wait: std::time::Duration::from_secs(30),
-    });
+    let trunk_config = TrunkConfig::new(
+        TrunkLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_timed_capacity(test_harness::values::nz(64))
+            .with_sparse_capacity(test_harness::values::nz(16))
+            .with_segment_capacity(test_harness::values::nz(8))
+            .with_event_capacity(test_harness::values::nz(64))
+            .with_part_capacity(test_harness::values::nz(64))
+            .with_waiter_capacity(test_harness::values::nz(1024))
+            .with_handover_log_capacity(test_harness::values::nz(32))
+            .with_track_change_log_capacity(test_harness::values::nz(1024))
+            .with_stall_ingest_max_wait(std::time::Duration::from_secs(30)),
+    );
     // A generous handshake bound; a real scheme would derive this from its
     // own configured connect timeout.
     let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));

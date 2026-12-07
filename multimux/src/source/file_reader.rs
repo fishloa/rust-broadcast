@@ -579,39 +579,44 @@ const FILE_PS_FALLBACK_FRAME_DURATION: u32 = 3600;
 /// The memory and merge bounds of a file route's playout for a file of
 /// `total_len` bytes; the numbers are this server's, media-plane has none.
 fn file_stream_limits(total_len: u64) -> FileStreamLimits {
-    FileStreamLimits {
-        max_queued_bytes: FILE_MAX_QUEUED_BYTES,
-        read_ahead: FILE_READ_AHEAD,
-        interleave_skew: FILE_INTERLEAVE_SKEW,
-        start_window: FILE_START_WINDOW,
-        start_window_bytes: FILE_START_WINDOW_BYTES,
-        pts_window: FILE_PTS_WINDOW,
-        max_samples_per_drain: crate::source::const_nz(FILE_MAX_SAMPLES_PER_DRAIN),
-        mp4: mp4_config(total_len),
-        matroska: matroska_config(total_len),
-        flv: transmux::FlvDemuxLimits::for_profile(broadcast_core::Profile::Server),
-        ts: transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_max_pes_unit_bytes(FILE_TS_MAX_PES_UNIT_BYTES)
-            .with_max_probe_backlog_bytes(FILE_TS_PROBE_BYTES)
-            .with_max_probe_backlog_total_bytes(FILE_TS_PROBE_TOTAL_BYTES)
-            .with_max_unattributed_bytes(FILE_TS_PROBE_BYTES)
-            .with_max_degraded_events(FILE_TS_DEGRADED_EVENTS_MAX)
-            .with_max_programs(FILE_TS_PROGRAMMES_MAX)
-            .with_max_es_pids(FILE_TS_ES_PIDS_MAX)
-            .with_max_pes_total_bytes(FILE_TS_PES_TOTAL_BYTES)
-            .with_damaged_units(transmux::UnitLossPolicy::Drop),
-        ps: transmux::ps_demux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_max_probe_bytes(FILE_PS_PROBE_BYTES)
-            .with_max_held_samples(FILE_PS_HELD_SAMPLES)
-            .with_max_held_bytes(FILE_PS_HELD_BYTES)
-            .with_max_total_held_bytes(FILE_PS_TOTAL_HELD_BYTES)
-            .with_max_streams(FILE_PS_MAX_STREAMS)
-            .with_max_unit_bytes(FILE_PS_MAX_ACCESS_UNIT_BYTES)
-            .with_fallback_frame_duration(FILE_PS_FALLBACK_FRAME_DURATION)
-            .with_scanner(mpeg_ps::PsLimits {
-                max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-            }),
-    }
+    FileStreamLimits::for_profile(broadcast_core::Profile::Headend, matroska_config(total_len))
+        .with_max_queued_bytes(FILE_MAX_QUEUED_BYTES)
+        .with_read_ahead(FILE_READ_AHEAD)
+        .with_interleave_skew(FILE_INTERLEAVE_SKEW)
+        .with_start_window(FILE_START_WINDOW)
+        .with_start_window_bytes(FILE_START_WINDOW_BYTES)
+        .with_pts_window(FILE_PTS_WINDOW)
+        .with_max_samples_per_drain(crate::source::const_nz(FILE_MAX_SAMPLES_PER_DRAIN))
+        .with_mp4(mp4_config(total_len))
+        .with_flv(transmux::FlvDemuxLimits::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .with_ts(
+            transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_unit_bytes(FILE_TS_MAX_PES_UNIT_BYTES)
+                .with_max_probe_backlog_bytes(FILE_TS_PROBE_BYTES)
+                .with_max_probe_backlog_total_bytes(FILE_TS_PROBE_TOTAL_BYTES)
+                .with_max_unattributed_bytes(FILE_TS_PROBE_BYTES)
+                .with_max_degraded_events(FILE_TS_DEGRADED_EVENTS_MAX)
+                .with_max_programs(FILE_TS_PROGRAMMES_MAX)
+                .with_max_es_pids(FILE_TS_ES_PIDS_MAX)
+                .with_max_pes_total_bytes(FILE_TS_PES_TOTAL_BYTES)
+                .with_damaged_units(transmux::UnitLossPolicy::Drop),
+        )
+        .with_ps(
+            transmux::ps_demux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_probe_bytes(FILE_PS_PROBE_BYTES)
+                .with_max_held_samples(FILE_PS_HELD_SAMPLES)
+                .with_max_held_bytes(FILE_PS_HELD_BYTES)
+                .with_max_total_held_bytes(FILE_PS_TOTAL_HELD_BYTES)
+                .with_max_streams(FILE_PS_MAX_STREAMS)
+                .with_max_unit_bytes(FILE_PS_MAX_ACCESS_UNIT_BYTES)
+                .with_fallback_frame_duration(FILE_PS_FALLBACK_FRAME_DURATION)
+                .with_scanner(
+                    mpeg_ps::PsLimits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+                ),
+        )
 }
 
 /// The MP4 stage policy for a file of `total_len` bytes: a caller-chosen
@@ -1220,10 +1225,7 @@ mod playout_tests {
             STANDALONE_PROGRAM,
             Looping::Forever,
             false,
-            FileStreamLimits {
-                matroska: matroska_config(total),
-                ..file_stream_limits(total)
-            },
+            file_stream_limits(total).with_matroska(matroska_config(total)),
         );
         let outcome = drive_matroska(
             &mut session,
@@ -1337,10 +1339,7 @@ mod playout_tests {
             STANDALONE_PROGRAM,
             Looping::Once,
             true,
-            FileStreamLimits {
-                matroska: matroska_config(total),
-                ..file_stream_limits(total)
-            },
+            file_stream_limits(total).with_matroska(matroska_config(total)),
         );
         let released = drive_matroska(&mut session, &bytes, |_| false, stage::Instant::ZERO)
             .await

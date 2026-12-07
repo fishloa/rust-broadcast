@@ -40,9 +40,10 @@ fn limits() -> PsDemuxLimits {
         .with_max_streams(256)
         .with_max_unit_bytes(UNIT)
         .with_fallback_frame_duration(FALLBACK_FRAME_DURATION)
-        .with_scanner(PsLimits {
-            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        })
+        .with_scanner(
+            PsLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+        )
 }
 
 /// A pack header, verbatim from a real ffmpeg Program Stream.
@@ -274,9 +275,10 @@ fn junk_before_the_first_h264_start_code_is_held_once() {
         .with_max_streams(256)
         .with_max_unit_bytes(WIDE_UNIT)
         .with_fallback_frame_duration(FALLBACK_FRAME_DURATION)
-        .with_scanner(PsLimits {
-            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        });
+        .with_scanner(
+            PsLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+        );
     let mut fed = 0usize;
     let mut pts = 0u64;
     let (_, peak) = run_with(wide, || {
@@ -312,9 +314,10 @@ fn many_streams_are_bounded_together_by_the_aggregate_hold() {
         .with_max_streams(256)
         .with_max_unit_bytes(UNIT)
         .with_fallback_frame_duration(FALLBACK_FRAME_DURATION)
-        .with_scanner(PsLimits {
-            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        });
+        .with_scanner(
+            PsLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+        );
     let mut fed = 0usize;
     let mut pts = 0u64;
     let (seen, peak) = run_with(bounded, || {
@@ -348,9 +351,10 @@ fn streams_past_the_stream_limit_are_dropped_and_reported() {
         .with_max_streams(2)
         .with_max_unit_bytes(UNIT)
         .with_fallback_frame_duration(FALLBACK_FRAME_DURATION)
-        .with_scanner(PsLimits {
-            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        });
+        .with_scanner(
+            PsLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+        );
     let mut id = 0xE0u8;
     let (seen, _) = run_with(limited, || {
         (id < 0xE8).then(|| {

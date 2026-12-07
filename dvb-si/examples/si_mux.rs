@@ -56,9 +56,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ],
     );
 
-    let mut mux = SiMux::new(SiMuxLimits {
-        max_rejected: MAX_REJECTED,
-    });
+    let mut mux = SiMux::new(
+        SiMuxLimits::for_profile(broadcast_core::Profile::Headend).with_max_rejected(MAX_REJECTED),
+    );
     mux.upsert_pat(to_bytes(&pat)?)
         .map_err(|rejection| format!("PAT refused: {rejection}"))?;
     mux.upsert_pmt(PMT_PID, to_bytes(&pmt)?)

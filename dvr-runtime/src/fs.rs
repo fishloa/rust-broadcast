@@ -69,6 +69,7 @@ const CACHE_PLAYLIST_SEGMENTS_HEADEND: usize = 4 << 20;
 /// The caller's bounds on one [`FsArchive`]'s parsed-playlist cache: the
 /// least recently used playlist is dropped while either is exceeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CacheLimits {
     /// Most parsed period playlists cached, and most damaged periods whose
     /// rebuilt floor [`FsArchive::find`] remembers.
@@ -83,7 +84,7 @@ impl CacheLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             entries: profile.select(
                 CACHE_ENTRIES_EMBEDDED,
@@ -97,36 +98,35 @@ impl CacheLimits {
                 CACHE_SEGMENTS_SERVER,
                 CACHE_SEGMENTS_HEADEND,
             ),
-            playlist: broadcast_hls::limits::Limits {
-                max_playlist_bytes: CACHE_PLAYLIST_BYTES,
-                max_segments: profile.select(
+            playlist: broadcast_hls::limits::Limits::for_profile(profile)
+                .with_max_playlist_bytes(CACHE_PLAYLIST_BYTES)
+                .with_max_segments(profile.select(
                     CACHE_PLAYLIST_SEGMENTS_EMBEDDED,
                     CACHE_PLAYLIST_SEGMENTS_DEVICE,
                     CACHE_PLAYLIST_SEGMENTS_SERVER,
                     CACHE_PLAYLIST_SEGMENTS_HEADEND,
-                ),
-                max_segment_bytes: broadcast_core::units::UNIT_BYTES_4K,
-            },
+                ))
+                .with_max_segment_bytes(broadcast_core::units::UNIT_BYTES_4K),
         }
     }
 
     /// Replace [`Self::entries`].
     #[must_use]
-    pub fn with_entries(mut self, entries: usize) -> Self {
+    pub const fn with_entries(mut self, entries: usize) -> Self {
         self.entries = entries;
         self
     }
 
     /// Replace [`Self::segments`].
     #[must_use]
-    pub fn with_segments(mut self, segments: usize) -> Self {
+    pub const fn with_segments(mut self, segments: usize) -> Self {
         self.segments = segments;
         self
     }
 
     /// Replace [`Self::playlist`].
     #[must_use]
-    pub fn with_playlist(mut self, playlist: broadcast_hls::limits::Limits) -> Self {
+    pub const fn with_playlist(mut self, playlist: broadcast_hls::limits::Limits) -> Self {
         self.playlist = playlist;
         self
     }

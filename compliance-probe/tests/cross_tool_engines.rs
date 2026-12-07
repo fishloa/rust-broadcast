@@ -62,13 +62,15 @@ fn clock_of(index: usize) -> Duration {
 }
 
 fn watchdog(bytes: &[u8]) -> WatchState {
-    let mut state = WatchState::new(media_doctor::WatchLimits {
-        si_gate_capacity: core::num::NonZeroUsize::new(65_536).unwrap(),
-        conformance_keys: core::num::NonZeroUsize::new(1024).unwrap(),
-        scte35: scte35_splice::TrackerLimits {
-            max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
-        },
-    });
+    let mut state = WatchState::new(
+        media_doctor::WatchLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_si_gate_capacity(core::num::NonZeroUsize::new(65_536).unwrap())
+            .with_conformance_keys(core::num::NonZeroUsize::new(1024).unwrap())
+            .with_scte35(
+                scte35_splice::TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_open_events(core::num::NonZeroUsize::new(1024).expect("non-zero")),
+            ),
+    );
     for (i, chunk) in bytes.chunks(TS_PACKET_SIZE).enumerate() {
         state.feed_datagram(chunk, clock_of(i));
     }
@@ -215,9 +217,10 @@ fn both_tools_agree_on_the_canonical_cues_splice_state() {
     /// 13818-1 §2.4.4.2).
     const POINTER_FIELD_LEN: usize = 1;
 
-    let mut tracker = scte35_splice::SpliceTracker::new(scte35_splice::TrackerLimits {
-        max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
-    });
+    let mut tracker = scte35_splice::SpliceTracker::new(
+        scte35_splice::TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_open_events(core::num::NonZeroUsize::new(1024).expect("non-zero")),
+    );
     let mut observations = Vec::new();
     let mut payload = vec![0u8; POINTER_FIELD_LEN];
     payload.extend_from_slice(&section);
@@ -243,9 +246,10 @@ fn both_tools_agree_on_the_canonical_cues_splice_state() {
 
     let mut report = media_doctor::Report::with_cap(10_000);
     media_doctor::Diagnostic::run(
-        &Scte35Check::new(scte35_splice::TrackerLimits {
-            max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
-        }),
+        &Scte35Check::new(
+            scte35_splice::TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_open_events(core::num::NonZeroUsize::new(1024).expect("non-zero")),
+        ),
         &bytes,
         &mut report,
     );

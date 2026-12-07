@@ -28,18 +28,17 @@ use rtsp_runtime::{
 
 const URL: &str = "rtsp://127.0.0.1/stream";
 const TIMEOUT: Duration = Duration::from_secs(10);
-const LIMITS: RtspLimits = RtspLimits {
-    max_head_bytes: 64 * 1024,
-    max_message_bytes: 2 * 1024 * 1024,
-    max_inbound_bytes: 1024 * 1024,
-    max_pending_requests: 64,
-    max_session_warnings: 16,
-    min_keepalive_interval: Duration::from_secs(1),
-    max_pending_media_frames: 1024,
-    max_drain_items: 64,
-    max_auth_retries: 3,
-    max_auth_challenges: 16,
-};
+const LIMITS: RtspLimits = RtspLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_head_bytes(64 * 1024)
+    .with_max_message_bytes(2 * 1024 * 1024)
+    .with_max_inbound_bytes(1024 * 1024)
+    .with_max_pending_requests(64)
+    .with_max_session_warnings(16)
+    .with_min_keepalive_interval(Duration::from_secs(1))
+    .with_max_pending_media_frames(1024)
+    .with_max_drain_items(64)
+    .with_max_auth_retries(3)
+    .with_max_auth_challenges(16);
 
 fn describe_body() -> Result<String, rtsp_runtime::Error> {
     let mut video = SdpMedia::rtp_avp(SdpMediaType::Video, "96");

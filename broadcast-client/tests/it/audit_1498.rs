@@ -55,10 +55,9 @@ fn digest_uri_is_the_origin_form_request_target_for_http() {
         "user",
         "pass",
         REALM,
-        broadcast_auth::DigestLimits {
-            nonce_lifetime: std::time::Duration::from_secs(3600),
-            nc_capacity: 65_536,
-        },
+        broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_nonce_lifetime(std::time::Duration::from_secs(3600))
+            .with_nc_capacity(65_536),
         jiff::Timestamp::now,
     )
     .expect("OS random source");

@@ -10,6 +10,7 @@ use transmux::{RtpStreamLimits, TsDemuxLimits};
 
 /// Size, count and queue bounds of a session ([`crate::Config`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SessionLimits {
     /// See [`crate::Config::max_redirects`].
     pub max_redirects: u32,
@@ -74,6 +75,7 @@ pub struct SessionTimings {
 
 /// Retry and give-up bounds of a session ([`crate::Config`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RetryBounds {
     /// See [`crate::Config::backoff`].
     pub backoff: BackoffSteps,
@@ -91,6 +93,7 @@ pub struct RetryBounds {
 
 /// The bounds of the protocol engines a session drives ([`crate::Config`]).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct EngineBounds {
     /// See [`crate::Config::auth_limits`].
     pub auth_limits: broadcast_auth::AuthLimits,
@@ -112,6 +115,7 @@ pub struct EngineBounds {
 
 /// The numbers an RTMP play pull is built from ([`crate::Config::rtmp_play`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RtmpPlayBounds {
     /// The chunk and AMF0 bounds the session holds the server to.
     pub limits: rtmp_runtime::client::ClientLimits,
@@ -166,6 +170,7 @@ pub struct TsHttpTimings {
 
 /// Counts and bounds of [`crate::TsHttpConfig`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TsHttpBounds {
     /// See [`crate::TsHttpConfig::backoff`].
     pub backoff: BackoffSteps,
@@ -202,6 +207,7 @@ pub struct PlayoutLeads {
 
 /// Reorder bounds of [`crate::udp::UdpConfig`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct UdpReorderLimits {
     /// See [`crate::udp::UdpConfig::reorder_packets`].
     pub reorder_packets: usize,

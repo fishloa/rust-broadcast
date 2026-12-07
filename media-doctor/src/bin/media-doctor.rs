@@ -45,12 +45,12 @@ const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits =
         .with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged);
 
 /// Open splice events each SCTE-35 PID tracker holds.
-const SCTE35_LIMITS: scte35_splice::TrackerLimits = scte35_splice::TrackerLimits {
-    max_open_events: match core::num::NonZeroUsize::new(1024) {
-        Some(n) => n,
-        None => core::num::NonZeroUsize::MIN,
-    },
-};
+const SCTE35_LIMITS: scte35_splice::TrackerLimits =
+    scte35_splice::TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_open_events(match core::num::NonZeroUsize::new(1024) {
+            Some(n) => n,
+            None => core::num::NonZeroUsize::MIN,
+        });
 
 /// Bytes of one HLS playlist this binary reads.
 const PLAYLIST_BYTES: u64 = 4 << 20;
@@ -66,27 +66,27 @@ const MPD_LIMIT: Limit = Limit::new("MPD", MPD_BYTES);
 /// these can report a readable playlist as unparseable. `check-hls` never
 /// fetches a segment body, so its `max_segment_bytes` field is only a required
 /// value, not a cap this command applies.
-const HLS_PARSE_LIMITS: broadcast_hls::limits::Limits = broadcast_hls::limits::Limits {
-    max_playlist_bytes: PLAYLIST_BYTES as usize,
-    max_segments: PLAYLIST_BYTES as usize,
-    max_segment_bytes: PLAYLIST_BYTES as usize,
-};
+const HLS_PARSE_LIMITS: broadcast_hls::limits::Limits =
+    broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_playlist_bytes(PLAYLIST_BYTES as usize)
+        .with_max_segments(PLAYLIST_BYTES as usize)
+        .with_max_segment_bytes(PLAYLIST_BYTES as usize);
 
 /// The parse bounds `check-dash` validates under: every count in an MPD read
 /// up to [`MPD_BYTES`] is bounded by its length.
-const DASH_PARSE_LIMITS: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: MPD_BYTES as usize,
-    max_depth: MPD_BYTES as usize,
-    max_elements: MPD_BYTES as usize,
-    max_attribute_bytes: MPD_BYTES as usize,
-    max_attributes: MPD_BYTES as usize,
-    max_periods: MPD_BYTES as usize,
-    max_adaptation_sets: MPD_BYTES as usize,
-    max_representations: MPD_BYTES as usize,
-    max_timeline_entries: MPD_BYTES as usize,
-    max_base_urls: MPD_BYTES as usize,
-    max_segment_urls: MPD_BYTES as usize,
-};
+const DASH_PARSE_LIMITS: broadcast_dash::limits::Limits =
+    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(MPD_BYTES as usize)
+        .with_max_depth(MPD_BYTES as usize)
+        .with_max_elements(MPD_BYTES as usize)
+        .with_max_attribute_bytes(MPD_BYTES as usize)
+        .with_max_attributes(MPD_BYTES as usize)
+        .with_max_periods(MPD_BYTES as usize)
+        .with_max_adaptation_sets(MPD_BYTES as usize)
+        .with_max_representations(MPD_BYTES as usize)
+        .with_max_timeline_entries(MPD_BYTES as usize)
+        .with_max_base_urls(MPD_BYTES as usize)
+        .with_max_segment_urls(MPD_BYTES as usize);
 
 fn main() {
     let cli = Cli::parse();

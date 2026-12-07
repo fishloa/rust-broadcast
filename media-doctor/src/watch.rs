@@ -167,6 +167,7 @@ const WATCH_SCTE35_OPEN_EVENTS_HEADEND: core::num::NonZeroUsize =
 
 /// Caller-supplied bounds for a [`WatchState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WatchLimits {
     /// Version gates the SI demultiplexer retains.
     pub si_gate_capacity: core::num::NonZeroUsize,
@@ -181,7 +182,7 @@ impl WatchLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             si_gate_capacity: profile.select(
                 WATCH_SI_GATE_CAPACITY_EMBEDDED,
@@ -195,33 +196,39 @@ impl WatchLimits {
                 WATCH_CONFORMANCE_KEYS_SERVER,
                 WATCH_CONFORMANCE_KEYS_HEADEND,
             ),
-            scte35: scte35_splice::TrackerLimits {
-                max_open_events: profile.select(
+            scte35: scte35_splice::TrackerLimits::for_profile(profile).with_max_open_events(
+                profile.select(
                     WATCH_SCTE35_OPEN_EVENTS_EMBEDDED,
                     WATCH_SCTE35_OPEN_EVENTS_DEVICE,
                     WATCH_SCTE35_OPEN_EVENTS_SERVER,
                     WATCH_SCTE35_OPEN_EVENTS_HEADEND,
                 ),
-            },
+            ),
         }
     }
     /// Replace [`Self::si_gate_capacity`].
     #[must_use]
-    pub fn with_si_gate_capacity(mut self, si_gate_capacity: core::num::NonZeroUsize) -> Self {
+    pub const fn with_si_gate_capacity(
+        mut self,
+        si_gate_capacity: core::num::NonZeroUsize,
+    ) -> Self {
         self.si_gate_capacity = si_gate_capacity;
         self
     }
 
     /// Replace [`Self::conformance_keys`].
     #[must_use]
-    pub fn with_conformance_keys(mut self, conformance_keys: core::num::NonZeroUsize) -> Self {
+    pub const fn with_conformance_keys(
+        mut self,
+        conformance_keys: core::num::NonZeroUsize,
+    ) -> Self {
         self.conformance_keys = conformance_keys;
         self
     }
 
     /// Replace [`Self::scte35`].
     #[must_use]
-    pub fn with_scte35(mut self, scte35: scte35_splice::TrackerLimits) -> Self {
+    pub const fn with_scte35(mut self, scte35: scte35_splice::TrackerLimits) -> Self {
         self.scte35 = scte35;
         self
     }
@@ -833,12 +840,11 @@ pub(crate) mod tests {
         WatchLimits {
             si_gate_capacity: KEYS,
             conformance_keys: KEYS,
-            scte35: scte35_splice::TrackerLimits {
-                max_open_events: match core::num::NonZeroUsize::new(1024) {
+            scte35: scte35_splice::TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_open_events(match core::num::NonZeroUsize::new(1024) {
                     Some(n) => n,
                     None => core::num::NonZeroUsize::MIN,
-                },
-            },
+                }),
         }
     };
     use super::*;

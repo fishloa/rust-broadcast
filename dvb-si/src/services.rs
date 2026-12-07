@@ -125,6 +125,7 @@ pub struct ServiceInfo {
 
 /// The caller's bound on a [`ServiceList`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ServiceListLimits {
     /// How many distinct [`ServiceKey`]s the list holds services for, and how
     /// many it holds logical channel numbers for. A key beyond it is not
@@ -136,7 +137,7 @@ impl ServiceListLimits {
     /// The [`broadcast_core::Profile`] preset; replace the field with
     /// [`with_max_services`](Self::with_max_services).
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_services: profile.select(
                 SERVICES_MAX_EMBEDDED,
@@ -149,7 +150,7 @@ impl ServiceListLimits {
 
     /// Replace the service cap.
     #[must_use]
-    pub fn with_max_services(mut self, value: NonZeroUsize) -> Self {
+    pub const fn with_max_services(mut self, value: NonZeroUsize) -> Self {
         self.max_services = value;
         self
     }

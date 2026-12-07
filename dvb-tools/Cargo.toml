@@ -16,6 +16,7 @@ name = "dvb-tools"
 path = "src/main.rs"
 
 [dependencies]
+broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 dvb-si    = { path = "../dvb-si",    version = "17.1.0", features = ["ts", "serde", "jiff"] }
 dvb-t2mi  = { path = "../dvb-t2mi",  version = "17.1.0", features = ["ts"] }
 mpeg-ts   = { path = "../mpeg-ts",   version = "0.11.1", default-features = false, features = ["std"] }

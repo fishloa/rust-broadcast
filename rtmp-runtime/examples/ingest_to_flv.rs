@@ -26,20 +26,21 @@ const READ_CHUNK_LEN: usize = 64 * 1024;
 
 fn session_config() -> RtmpServerConfig {
     RtmpServerConfig::new(
-        ServerLimits {
-            chunk: ChunkLimits {
-                max_chunk_size: 1 << 20,
-                max_message_len: 1 << 20,
-                max_csids: 64,
-                max_in_progress_bytes: 1 << 22,
-            },
-            amf0: Amf0Limits {
-                max_depth: 16,
-                max_values: 1024,
-            },
-            max_command_len: 16 * 1024,
-            max_failed_publish_attempts: 3,
-        },
+        ServerLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_chunk(
+                ChunkLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_chunk_size(1 << 20)
+                    .with_max_message_len(1 << 20)
+                    .with_max_csids(64)
+                    .with_max_in_progress_bytes(1 << 22),
+            )
+            .with_amf0(
+                Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_depth(16)
+                    .with_max_values(1024),
+            )
+            .with_max_command_len(16 * 1024)
+            .with_max_failed_publish_attempts(3),
         4096,
         2_500_000,
         2_500_000,

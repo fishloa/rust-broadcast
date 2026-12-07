@@ -1,49 +1,42 @@
 pub fn hls() -> broadcast_hls::limits::Limits {
-    broadcast_hls::limits::Limits {
-        max_playlist_bytes: 4 << 20,
-        max_segments: 1_000_000,
-        max_segment_bytes: 64 << 20,
-    }
+    broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_playlist_bytes(4 << 20)
+        .with_max_segments(1_000_000)
+        .with_max_segment_bytes(64 << 20)
 }
 
 pub fn dash() -> broadcast_dash::limits::Limits {
-    broadcast_dash::limits::Limits {
-        max_bytes: 4 << 20,
-        max_depth: 32,
-        max_elements: 100_000,
-        max_attribute_bytes: 8 * 1024,
-        max_attributes: 256,
-        max_periods: 1_000,
-        max_adaptation_sets: 1_000,
-        max_representations: 1_000,
-        max_timeline_entries: 100_000,
-        max_base_urls: 64,
-        max_segment_urls: 100_000,
-    }
+    broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(4 << 20)
+        .with_max_depth(32)
+        .with_max_elements(100_000)
+        .with_max_attribute_bytes(8 * 1024)
+        .with_max_attributes(256)
+        .with_max_periods(1_000)
+        .with_max_adaptation_sets(1_000)
+        .with_max_representations(1_000)
+        .with_max_timeline_entries(100_000)
+        .with_max_base_urls(64)
+        .with_max_segment_urls(100_000)
 }
 
 pub fn xml() -> broadcast_common::xml_chars::XmlLimits {
-    broadcast_common::xml_chars::XmlLimits {
-        max_bytes: 4 << 20,
-        max_depth: 32,
-        max_elements: 100_000,
-        max_attribute_bytes: 8 * 1024,
-        max_attributes: 256,
-    }
+    broadcast_common::xml_chars::XmlLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(4 << 20)
+        .with_max_depth(32)
+        .with_max_elements(100_000)
+        .with_max_attribute_bytes(8 * 1024)
+        .with_max_attributes(256)
 }
 
 pub const SMOOTH_MAX_CHUNK_RUN: usize = 100_000;
 pub const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN: usize = 65_536;
 
 pub fn smooth_limits() -> broadcast_smooth::SmoothLimits {
-    broadcast_smooth::SmoothLimits {
-        xml: broadcast_common::xml_chars::XmlLimits {
-            max_attribute_bytes: 2 * SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN,
-            ..xml()
-        },
-        max_chunk_run: SMOOTH_MAX_CHUNK_RUN,
-        max_codec_private_data_hex_len: SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN,
-    }
+    broadcast_smooth::SmoothLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_xml(xml().with_max_attribute_bytes(2 * SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN))
+        .with_max_chunk_run(SMOOTH_MAX_CHUNK_RUN)
+        .with_max_codec_private_data_hex_len(SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN)
 }
 
 pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {

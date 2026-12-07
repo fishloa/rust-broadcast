@@ -123,13 +123,14 @@ const MAX_CONSECUTIVE_BAD_DTLS_RECORDS: usize = 16;
 /// The clock origin, remote-candidate cap and replay window every multimux WebRTC transport is
 /// built with: the real clock read once, RFC 8445 §6.1.2.5's recommended 100 remote candidates.
 pub(crate) fn transport_bounds() -> webrtc_runtime::media::MediaTransportBounds {
-    webrtc_runtime::media::MediaTransportBounds {
-        epoch: std::time::Instant::now(),
-        max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
-        timer_floor: core::time::Duration::from_millis(1),
-        replay_window: SRTP_REPLAY_WINDOW,
-        max_consecutive_bad_dtls_records: MAX_CONSECUTIVE_BAD_DTLS_RECORDS,
-    }
+    webrtc_runtime::media::MediaTransportBounds::for_profile(
+        broadcast_core::Profile::Headend,
+        std::time::Instant::now(),
+    )
+    .with_max_remote_candidates(webrtc_runtime::media::MAX_REMOTE_CANDIDATES)
+    .with_timer_floor(core::time::Duration::from_millis(1))
+    .with_replay_window(SRTP_REPLAY_WINDOW)
+    .with_max_consecutive_bad_dtls_records(MAX_CONSECUTIVE_BAD_DTLS_RECORDS)
 }
 
 /// Inject a default `ConnectInfo`/`LocalAddr` when absent (a `oneshot`-driven

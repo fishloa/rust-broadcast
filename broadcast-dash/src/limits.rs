@@ -9,6 +9,7 @@
 /// The bounds applied by [`Mpd::parse_with`](broadcast_core::ParseWith::parse_with). A caller builds one with every
 /// field stated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Limits {
     /// Largest MPD document accepted, in bytes.
     pub max_bytes: usize,
@@ -40,13 +41,12 @@ impl Limits {
     /// enforces through an [`XmlBudget`](broadcast_common::xml_chars::XmlBudget).
     #[must_use]
     pub fn xml_limits(&self) -> broadcast_common::xml_chars::XmlLimits {
-        broadcast_common::xml_chars::XmlLimits {
-            max_bytes: self.max_bytes,
-            max_depth: self.max_depth,
-            max_elements: self.max_elements,
-            max_attribute_bytes: self.max_attribute_bytes,
-            max_attributes: self.max_attributes,
-        }
+        broadcast_common::xml_chars::XmlLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_bytes(self.max_bytes)
+            .with_max_depth(self.max_depth)
+            .with_max_elements(self.max_elements)
+            .with_max_attribute_bytes(self.max_attribute_bytes)
+            .with_max_attributes(self.max_attributes)
     }
 }
 
@@ -131,7 +131,7 @@ impl Limits {
     /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`
     /// setters.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_bytes: DASH_MAX_BYTES,
             max_depth: profile.select(
@@ -194,77 +194,77 @@ impl Limits {
 
     /// Replace [`Self::max_bytes`].
     #[must_use]
-    pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+    pub const fn with_max_bytes(mut self, max_bytes: usize) -> Self {
         self.max_bytes = max_bytes;
         self
     }
 
     /// Replace [`Self::max_depth`].
     #[must_use]
-    pub fn with_max_depth(mut self, max_depth: usize) -> Self {
+    pub const fn with_max_depth(mut self, max_depth: usize) -> Self {
         self.max_depth = max_depth;
         self
     }
 
     /// Replace [`Self::max_elements`].
     #[must_use]
-    pub fn with_max_elements(mut self, max_elements: usize) -> Self {
+    pub const fn with_max_elements(mut self, max_elements: usize) -> Self {
         self.max_elements = max_elements;
         self
     }
 
     /// Replace [`Self::max_attribute_bytes`].
     #[must_use]
-    pub fn with_max_attribute_bytes(mut self, max_attribute_bytes: usize) -> Self {
+    pub const fn with_max_attribute_bytes(mut self, max_attribute_bytes: usize) -> Self {
         self.max_attribute_bytes = max_attribute_bytes;
         self
     }
 
     /// Replace [`Self::max_attributes`].
     #[must_use]
-    pub fn with_max_attributes(mut self, max_attributes: usize) -> Self {
+    pub const fn with_max_attributes(mut self, max_attributes: usize) -> Self {
         self.max_attributes = max_attributes;
         self
     }
 
     /// Replace [`Self::max_periods`].
     #[must_use]
-    pub fn with_max_periods(mut self, max_periods: usize) -> Self {
+    pub const fn with_max_periods(mut self, max_periods: usize) -> Self {
         self.max_periods = max_periods;
         self
     }
 
     /// Replace [`Self::max_adaptation_sets`].
     #[must_use]
-    pub fn with_max_adaptation_sets(mut self, max_adaptation_sets: usize) -> Self {
+    pub const fn with_max_adaptation_sets(mut self, max_adaptation_sets: usize) -> Self {
         self.max_adaptation_sets = max_adaptation_sets;
         self
     }
 
     /// Replace [`Self::max_representations`].
     #[must_use]
-    pub fn with_max_representations(mut self, max_representations: usize) -> Self {
+    pub const fn with_max_representations(mut self, max_representations: usize) -> Self {
         self.max_representations = max_representations;
         self
     }
 
     /// Replace [`Self::max_timeline_entries`].
     #[must_use]
-    pub fn with_max_timeline_entries(mut self, max_timeline_entries: usize) -> Self {
+    pub const fn with_max_timeline_entries(mut self, max_timeline_entries: usize) -> Self {
         self.max_timeline_entries = max_timeline_entries;
         self
     }
 
     /// Replace [`Self::max_base_urls`].
     #[must_use]
-    pub fn with_max_base_urls(mut self, max_base_urls: usize) -> Self {
+    pub const fn with_max_base_urls(mut self, max_base_urls: usize) -> Self {
         self.max_base_urls = max_base_urls;
         self
     }
 
     /// Replace [`Self::max_segment_urls`].
     #[must_use]
-    pub fn with_max_segment_urls(mut self, max_segment_urls: usize) -> Self {
+    pub const fn with_max_segment_urls(mut self, max_segment_urls: usize) -> Self {
         self.max_segment_urls = max_segment_urls;
         self
     }

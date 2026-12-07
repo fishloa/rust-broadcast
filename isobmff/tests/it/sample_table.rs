@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 
 use broadcast_core::ids::TrackId;
-use isobmff::Limits;
 use isobmff::init_segment::{MOOV, MovieBox, SampleTableBox, StblChild, TrackBox};
 use isobmff::sample_table::TrackCursor;
 
@@ -767,10 +766,7 @@ fn a_sample_count_above_the_limit_is_rejected_without_allocating() {
         other => panic!("expected a samples-per-track limit error, got {other:?}"),
     }
     // A lower cap rejects a count that is legal under the default.
-    let limits = Limits {
-        max_samples_per_track: 3,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits().with_max_samples_per_track(3);
     let stbl = table(vec![
         stts(&[(4, 1)]),
         stsc(&[(1, 4, 1)]),

@@ -16,16 +16,16 @@ use core::time::Duration;
 use srt_runtime::arq::{FULL_ACK_PERIOD, Receiver, Sender};
 use srt_runtime::packet::{ControlPacket, DataPacket};
 
-const RECEIVER_BOUNDS: srt_runtime::arq::ReceiverBounds = srt_runtime::arq::ReceiverBounds {
-    max_tracked_window: 1 << 18,
-    max_pending_skips: 1024,
-    max_outstanding_acks: 1024,
-};
-const SENDER_BOUNDS: srt_runtime::arq::SenderBounds = srt_runtime::arq::SenderBounds {
-    max_nak_seqs_per_packet: 1 << 16,
-    min_retransmit_interval: core::time::Duration::from_millis(20),
-    pacing_burst_packets: 16,
-};
+const RECEIVER_BOUNDS: srt_runtime::arq::ReceiverBounds =
+    srt_runtime::arq::ReceiverBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_tracked_window(1 << 18)
+        .with_max_pending_skips(1024)
+        .with_max_outstanding_acks(1024);
+const SENDER_BOUNDS: srt_runtime::arq::SenderBounds =
+    srt_runtime::arq::SenderBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_nak_seqs_per_packet(1 << 16)
+        .with_min_retransmit_interval(core::time::Duration::from_millis(20))
+        .with_pacing_burst_packets(16);
 const MTU: u32 = 1500;
 
 const SENDER_ID: u32 = 0x1111_1111;

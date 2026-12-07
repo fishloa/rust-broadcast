@@ -77,10 +77,8 @@ fn the_zero_width_trun_allowance_is_the_callers() {
     let bytes = test_fixtures::read("mp4/h264-aac-frag.mp4");
     let (patched, count) = first_trun_flags_zeroed(&bytes);
     assert!(count > 1, "the run carries several samples");
-    let enough = Limits {
-        max_zero_width_trun_samples: usize::try_from(count).expect("count"),
-        ..test_harness::isobmff_limits()
-    };
+    let enough = test_harness::isobmff_limits()
+        .with_max_zero_width_trun_samples(usize::try_from(count).expect("count"));
     assert!(
         !matches!(
             run(&patched, enough),
@@ -88,10 +86,7 @@ fn the_zero_width_trun_allowance_is_the_callers() {
         ),
         "an allowance covering the run is not what refuses it"
     );
-    let small = Limits {
-        max_zero_width_trun_samples: 1,
-        ..test_harness::isobmff_limits()
-    };
+    let small = test_harness::isobmff_limits().with_max_zero_width_trun_samples(1);
     let err = run(&patched, small).expect_err("a one-sample allowance refuses the run");
     assert_eq!(err, Error::zero_width_trun_budget_exceeded(1));
 }
@@ -125,10 +120,7 @@ fn seek_after_tracks(bytes: &[u8], limits: Limits) -> Result<(), Error> {
 fn the_number_of_remembered_indexes_is_the_callers() {
     let bytes = test_fixtures::read("dash/ondemand-sidx/v_dashinit.mp4");
     seek_after_tracks(&bytes, test_harness::isobmff_limits()).expect("a remembered sidx seeks");
-    let none = Limits {
-        max_remembered_indexes: 0,
-        ..test_harness::isobmff_limits()
-    };
+    let none = test_harness::isobmff_limits().with_max_remembered_indexes(0);
     assert_eq!(
         seek_after_tracks(&bytes, none),
         Err(Error::no_index(TrackId::new(1))),
