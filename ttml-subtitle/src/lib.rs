@@ -26,13 +26,12 @@
 //! use broadcast_common::xml_chars::XmlLimits;
 //! use ttml_subtitle::Document;
 //!
-//! let limits = XmlLimits {
-//!     max_bytes: 64 << 20,
-//!     max_depth: 128,
-//!     max_elements: 2_000_000,
-//!     max_attribute_bytes: 64 * 1024,
-//!     max_attributes: 256,
-//! };
+//! let limits = XmlLimits::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_bytes(64 << 20)
+//!     .with_max_depth(128)
+//!     .with_max_elements(2_000_000)
+//!     .with_max_attribute_bytes(64 * 1024)
+//!     .with_max_attributes(256);
 //! let xml = r#"<tt xml:lang="en" xmlns="http://www.w3.org/ns/ttml"
 //!     xmlns:ttp="http://www.w3.org/ns/ttml#parameter"
 //!     ttp:contentProfiles="http://www.w3.org/ns/ttml/profile/imsc1.1/text">

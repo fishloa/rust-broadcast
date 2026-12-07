@@ -31,11 +31,10 @@ so their configuration files behave as before.
 let playlist = MediaPlaylist::parse(&text)?;
 // after
 use broadcast_hls::limits::Limits;
-let limits = Limits {
-    max_playlist_bytes: 1 << 20,
-    max_segments: 10_000,
-    max_segment_bytes: 1 << 20,
-};
+let limits = Limits::for_profile(broadcast_core::Profile::Server)
+    .with_max_playlist_bytes(1 << 20)
+    .with_max_segments(10_000)
+    .with_max_segment_bytes(1 << 20);
 let playlist = MediaPlaylist::parse(&text, &limits)?;
 ```
 
@@ -56,7 +55,8 @@ let mut asm = PesAssembler::new(max_unit_size);
 // before
 let limits = PsLimits::default().with_max_pes_bytes(1 << 20);
 // after
-let limits = PsLimits { max_pes_bytes: mpeg_ps::MAX_PES_BYTES };
+let limits = PsLimits::for_profile(broadcast_core::Profile::Server)
+    .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES);
 ```
 
 `mpeg-ts`: `reader::PacketReader::new(reader, chunk_len, resync)` takes the
@@ -73,7 +73,9 @@ let v = Verifier::digest("admin", "pw", "cameras")?;   // 5-minute nonces, fixed
 use broadcast_auth::DigestLimits;
 let v = Verifier::digest(
     "admin", "pw", "cameras",
-    DigestLimits { nonce_lifetime: Duration::from_secs(300), nc_capacity: 4096 },
+    DigestLimits::for_profile(broadcast_core::Profile::Server)
+        .with_nonce_lifetime(Duration::from_secs(300))
+        .with_nc_capacity(4096),
     jiff::Timestamp::now,
 )?;
 ```
@@ -90,9 +92,11 @@ let demux = SiDemux::new(SiDemuxConfig::default());          // gate capacity fi
 let reasm = ModuleReassembler::new();
 // after
 let config = SiDemuxConfig::new(NonZeroUsize::new(65_536).unwrap());
-let reasm = ModuleReassembler::new(ReassemblerLimits {
-    max_module_size, max_total_bytes, max_slots, max_idle,
-});
+let reasm = ModuleReassembler::new(ReassemblerLimits::for_profile(broadcast_core::Profile::Server)
+    .with_max_module_size(max_module_size)
+    .with_max_total_bytes(max_total_bytes)
+    .with_max_slots(max_slots)
+    .with_max_idle(max_idle));
 ```
 
 `EitCollector::new(max_logical_keys)`, `SectionSetCollector::new(max_partial_keys)`,
@@ -109,16 +113,19 @@ let mp4 = Mp4DemuxConfig::default();
 let pkt = RtpPacketiserStage::with_mtu(1400);
 let dash = DashPackager::default();                         // wrote minBufferTime 2 s
 // after
-let demux = StreamingTsDemux::new(TsDemuxLimits {
-    max_pes_unit_bytes,                                      // NonZeroUsize
-    max_probe_backlog_bytes, max_probe_backlog_total_bytes, max_unattributed_bytes,
-});
+let demux = StreamingTsDemux::new(TsDemuxLimits::for_profile(broadcast_core::Profile::Server)
+    .with_max_pes_unit_bytes(max_pes_unit_bytes)
+    .with_max_probe_backlog_bytes(max_probe_backlog_bytes)
+    .with_max_probe_backlog_total_bytes(max_probe_backlog_total_bytes)
+    .with_max_unattributed_bytes(max_unattributed_bytes));
 let mp4 = Mp4DemuxConfig::new(isobmff_limits);
 let pkt = RtpPacketiserStage::new(mtu);
 let dash = DashPackager::new(Duration::from_secs(2));       // MPD@minBufferTime
 ```
 
-Also required now: `PendingLimits { max_samples, max_bytes }` as the last
+Also required now: `PendingLimits::for_profile(broadcast_core::Profile::Server)
+    .with_max_samples(max_samples)
+    .with_max_bytes(max_bytes)` as the last
 argument of every segmenter constructor, `MatroskaDemuxConfig::new(max_held_bytes)`,
 `StreamingPsDemux::new(PsDemuxLimits)` (whose `new` takes
 `fallback_frame_duration`), `RtpStreamLimits::for_profile(..)` with `.with_max_track_wall_skew(..)`
@@ -137,7 +144,7 @@ fields. For example `HlsClientConfig::new(url, max_queued_output_bytes, limits,
 bounds)` takes the parser `Limits` and a `ClientBounds`;
 `DashClientConfig::new(mpd_url, max_queued_output_bytes, dash, limits)` takes a
 `DashConfig` and `PullLimits` built as literals; `media-plane`'s
-`TrunkConfig::new(TrunkLimits { .. })` takes six named ring capacities. Each
+`TrunkConfig::new(TrunkLimits::for_profile(broadcast_core::Profile::Server))` takes six named ring capacities. Each
 crate's changelog names the new fields and the number the old constant held,
 which is what each crate's `for_profile(Profile::Server)` preset now carries.
 
@@ -188,8 +195,10 @@ let cmd = Command::parse_with(payload, &limits)?;     // limits by reference
 ```
 
 The same applies to `Amf0Value` (`rtmp-runtime`) and, in `broadcast-smooth`,
-`SmoothManifest::parse(bytes, SmoothLimits { xml, max_chunk_run,
-max_codec_private_data_hex_len })`. XML readers take the caller's `XmlLimits`
+`SmoothManifest::parse(bytes, SmoothLimits::for_profile(broadcast_core::Profile::Server)
+    .with_xml(xml)
+    .with_max_chunk_run(max_chunk_run)
+    .with_max_codec_private_data_hex_len(max_codec_private_data_hex_len))`. XML readers take the caller's `XmlLimits`
 (a literal); `parse_with_limits`, `parse_str_with_limits` and `default_limits`
 are deleted in `broadcast-smooth`, `dvb-mabr` and `ttml-subtitle`.
 
@@ -482,7 +491,9 @@ let url = stream.resolve_fragment_url(quality, start);
 and the untyped `InvalidInput` strings for an unannounced track;
 `set_start_decode_time` is once per track and returns
 `Error::TrackAlreadyStarted { track }` afterwards; `StreamingTsHlsSegmenter::new`
-and `with_start_sequence` take `TsHlsTimings { max_pcr_fill, catch_up_hold }`
+and `with_start_sequence` take `TsHlsTimings::for_profile(broadcast_core::Profile::Server)
+    .with_max_pcr_fill(max_pcr_fill)
+    .with_catch_up_hold(catch_up_hold)`
 where they took the `max_pcr_fill` `Duration`.
 
 ```rust
@@ -491,7 +502,9 @@ StreamingTsHlsSegmenter::new(tracks, secs, window, pending, max_pcr_fill)
 // after
 StreamingTsHlsSegmenter::new(
     tracks, secs, window, pending,
-    TsHlsTimings { max_pcr_fill, catch_up_hold },
+    TsHlsTimings::for_profile(broadcast_core::Profile::Server)
+        .with_max_pcr_fill(max_pcr_fill)
+        .with_catch_up_hold(catch_up_hold),
 )
 ```
 
@@ -575,13 +588,12 @@ let creds = Credentials::new(username, password);
 `webrtc-runtime`: `MediaTransportBounds` gains the SRTP/SRTCP replay window
 (at least `MIN_REPLAY_WINDOW`, 64) and the number of undecodable DTLS records
 in a row tolerated.
-MediaTransportBounds {
-    epoch,
-    max_remote_candidates,
-    timer_floor,
-    replay_window: 1024,
-    max_consecutive_bad_dtls_records: 16,
-}
+MediaTransportBounds::for_profile(broadcast_core::Profile::Server)
+    .with_epoch(epoch)
+    .with_max_remote_candidates(max_remote_candidates)
+    .with_timer_floor(timer_floor)
+    .with_replay_window(1024)
+    .with_max_consecutive_bad_dtls_records(16)
 `rtmp-runtime`: `Timestamp::checked_add` is `wrapping_add` (a sum past 2^32 ms
 wraps); `amf0_parse_values_with` returns `(values, diagnostics)`;
 `RtmpError::Amf0DateTimeZone` is gone (`Amf0Value::ZonedDate` keeps the value).
@@ -598,7 +610,9 @@ bounds and a zero ARQ bound). `broadcast-client`: `TsHttpConfig::new` returns
 `Config::validate` (run by `Session::open`) refuses a zero `min_span`, a timer
 below it, zero `max_inflight_segments` and zero `max_key_failures`.
 `caption-convert`: `parse_ttml`, `ttml_to_webvtt` and `ttml_to_srt` take
-`TtmlLimits { xml, max_style_depth }` where they took `XmlLimits`.
+`TtmlLimits::for_profile(broadcast_core::Profile::Server)
+    .with_xml(xml)
+    .with_max_style_depth(max_style_depth)` where they took `XmlLimits`.
 `scte35-splice`: `TrackerLimits::max_open_events` is a `NonZeroUsize`.
 `rtsp-runtime`: `Method::from(&str)` is `Method::try_from`, `StatusCode::from`
 and `from_code` are fallible, and `Method::Extension` / `StatusCode::Extension`

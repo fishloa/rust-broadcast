@@ -47,17 +47,17 @@ use rtmp_runtime::amf0::Amf0Limits;
 use rtmp_runtime::chunk::ChunkLimits;
 use rtmp_runtime::server::{RtmpServerConfig, ServerEvent, ServerLimits, ServerSession};
 
-let limits = ServerLimits {
-    chunk: ChunkLimits {
-        max_chunk_size: 1 << 20,
-        max_message_len: 1 << 20,
-        max_csids: 64,
-        max_in_progress_bytes: 1 << 22,
-    },
-    amf0: Amf0Limits { max_depth: 16, max_values: 1024 },
-    max_command_len: 16 * 1024,
-    max_failed_publish_attempts: 3,
-};
+let limits = ServerLimits::for_profile(broadcast_core::Profile::Server)
+    .with_chunk(ChunkLimits::for_profile(broadcast_core::Profile::Server)
+        .with_max_chunk_size(1 << 20)
+        .with_max_message_len(1 << 20)
+        .with_max_csids(64)
+        .with_max_in_progress_bytes(1 << 22))
+    .with_amf0(Amf0Limits::for_profile(broadcast_core::Profile::Server)
+        .with_max_depth(16)
+        .with_max_values(1024))
+    .with_max_command_len(16 * 1024)
+    .with_max_failed_publish_attempts(3);
 let capture = std::fs::read("../fixtures/rtmp/obs-publish.bin").unwrap();
 let mut session = ServerSession::new(RtmpServerConfig::new(limits, 4096, 2_500_000, 2_500_000));
 let mut flv = Vec::new();
@@ -89,15 +89,18 @@ use rtmp_runtime::chunk::ChunkLimits;
 use rtmp_runtime::client::{ClientEvent, ClientLimits, ClientSession, RtmpClientConfig};
 use rtmp_runtime::server::{RtmpServerConfig, ServerEvent, ServerLimits, ServerSession};
 
-let chunk = ChunkLimits {
-    max_chunk_size: 1 << 20,
-    max_message_len: 1 << 20,
-    max_csids: 64,
-    max_in_progress_bytes: 1 << 22,
-};
-let amf0 = Amf0Limits { max_depth: 16, max_values: 1024 };
+let chunk = ChunkLimits::for_profile(broadcast_core::Profile::Server)
+    .with_max_chunk_size(1 << 20)
+    .with_max_message_len(1 << 20)
+    .with_max_csids(64)
+    .with_max_in_progress_bytes(1 << 22);
+let amf0 = Amf0Limits::for_profile(broadcast_core::Profile::Server)
+    .with_max_depth(16)
+    .with_max_values(1024);
 let mut config = RtmpClientConfig::new(
-    ClientLimits { chunk, amf0 },
+    ClientLimits::for_profile(broadcast_core::Profile::Server)
+        .with_chunk(chunk)
+        .with_amf0(amf0),
     4096,
     2_500_000,
     Duration::from_secs(3),
@@ -105,12 +108,11 @@ let mut config = RtmpClientConfig::new(
 config.app = "live".into();
 config.stream_key = "key".into();
 let mut client = ClientSession::new(config);
-let server_limits = ServerLimits {
-    chunk,
-    amf0,
-    max_command_len: 16 * 1024,
-    max_failed_publish_attempts: 3,
-};
+let server_limits = ServerLimits::for_profile(broadcast_core::Profile::Server)
+    .with_chunk(chunk)
+    .with_amf0(amf0)
+    .with_max_command_len(16 * 1024)
+    .with_max_failed_publish_attempts(3);
 let mut server = ServerSession::new(RtmpServerConfig::new(server_limits, 4096, 2_500_000, 2_500_000));
 
 let mut to_server = client.start();

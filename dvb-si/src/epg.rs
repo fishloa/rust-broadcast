@@ -43,11 +43,10 @@
 //! use dvb_si::collect::SectionSetCollector;
 //! use jiff::{civil::date, tz::TimeZone};
 //!
-//! let mut store = EpgStore::new(EpgLimits {
-//!     max_services: 64,
-//!     max_events_per_service: 512,
-//!     collector_max_logical_keys: 64 * 17,
-//! });
+//! let mut store = EpgStore::new(EpgLimits::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_services(64)
+//!     .with_max_events_per_service(512)
+//!     .with_collector_max_logical_keys(64 * 17));
 //!
 //! // Feed EIT sections (from a TS demux, file, etc.)
 //! // store.feed(&eit_section_bytes)?;
@@ -448,11 +447,10 @@ const EPG_EVENTS_HEADEND: usize = 8192;
 /// use dvb_si::epg::{EpgLimits, EpgStore};
 /// use dvb_si::services::ServiceKey;
 ///
-/// let mut store = EpgStore::new(EpgLimits {
-///     max_services: 64,
-///     max_events_per_service: 512,
-///     collector_max_logical_keys: 64 * 17,
-/// });
+/// let mut store = EpgStore::new(EpgLimits::for_profile(broadcast_core::Profile::Server)
+///     .with_max_services(64)
+///     .with_max_events_per_service(512)
+///     .with_collector_max_logical_keys(64 * 17));
 /// // store.feed(&eit_section_bytes).unwrap();
 ///
 /// let key = ServiceKey {

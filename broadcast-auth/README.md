@@ -39,7 +39,9 @@ use std::time::Duration;
 
 let creds = Credentials::new("admin", "12345");
 // The origin states how long a nonce lives and how many it tracks.
-let limits = DigestLimits { nonce_lifetime: Duration::from_secs(60), nc_capacity: 1024 };
+let limits = DigestLimits::for_profile(broadcast_core::Profile::Server)
+    .with_nonce_lifetime(Duration::from_secs(60))
+    .with_nc_capacity(1024);
 let verifier = Verifier::digest("admin", "12345", "cameras", limits, jiff::Timestamp::now).unwrap();
 
 // 401 response: the server renders the challenge.

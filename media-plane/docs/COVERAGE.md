@@ -58,17 +58,16 @@ use media_plane::{RetentionClass, SampleCursorItem, Trunk, TrunkConfig, TrunkLim
 use transmux::{DemuxEvent, StreamingTsDemux};
 
 let nz = |n| NonZeroUsize::new(n).unwrap();
-let trunk = Trunk::new(TrunkConfig::new(TrunkLimits {
-    timed_capacity: nz(4096),
-    sparse_capacity: nz(64),
-    segment_capacity: nz(32),
-    event_capacity: nz(32),
-    part_capacity: nz(16),
-    waiter_capacity: nz(1024),
-    handover_log_capacity: nz(32),
-    track_change_log_capacity: nz(1024),
-    stall_ingest_max_wait: std::time::Duration::from_secs(30),
-}));
+let trunk = Trunk::new(TrunkConfig::new(TrunkLimits::for_profile(broadcast_core::Profile::Server)
+    .with_timed_capacity(nz(4096))
+    .with_sparse_capacity(nz(64))
+    .with_segment_capacity(nz(32))
+    .with_event_capacity(nz(32))
+    .with_part_capacity(nz(16))
+    .with_waiter_capacity(nz(1024))
+    .with_handover_log_capacity(nz(32))
+    .with_track_change_log_capacity(nz(1024))
+    .with_stall_ingest_max_wait(std::time::Duration::from_secs(30))));
 let writer = trunk.writer().expect("the first writer is always granted");
 let mut cursor = trunk.subscribe(); // live tail: reads what is published from now on
 
@@ -129,7 +128,7 @@ The full ingress to `Trunk` to cursor pipeline, driven by `IngestDriver` against
 - **`Trunk`:** dual-retention sample ring (`Timed`, `Sparse`), segment log with pinning cursors for lossless DVR (`pin_segments`, `ArchiveOverrun` policy instead of writer back-pressure), live part log, 90 kHz event log (`EventCursor`, `EventAnchor`, `events_between`, `events_in_segment`), reader wake through `listen()`, single-writer enforcement with handover across reconnects, `time_anchor()`, `open_segment` (the lowest segment above the last closed one that has resident parts).
 - **Typed ids (`ids`):** `SegmentSeq` (and `Generation`) newtypes with checked arithmetic (`checked_next`, `checked_add`, `checked_sub`, `checked_distance_from`), explicit `wrapping_next` and `saturating_next`, and no overflowing operators. Tracks are `broadcast_core::ids::TrackId`. A part's index is `broadcast_hls::PartIndex`. A swapped segment/part argument is a compile error.
 - **`ingress`:** `Dialer`, `Listener`, `IngestSession`, `IngestDriver`, `ListenDriver`, `DialSupervisor`, `HandshakePolicy`, `HealthState`, with a `max_programs` bound on how many trunks one session may mint. The reconnect policy is `broadcast_net::backoff::ReconnectPolicy`.
-- **`ingress` drivers:** `IngestDriver::new(session, IngestConfig)` / `ListenDriver::new(listener, IngestConfig)`, and `AdmittedDriver` for concurrently admitting push ingest (one plain session per admitted peer, per-session clocks, a live admitted-session counter). `IngestConfig::new(handshake, trunk, max_programs)` takes every bound from the caller; `TrunkConfig::new(TrunkLimits { .. })` sizes every ring.
+- **`ingress` drivers:** `IngestDriver::new(session, IngestConfig)` / `ListenDriver::new(listener, IngestConfig)`, and `AdmittedDriver` for concurrently admitting push ingest (one plain session per admitted peer, per-session clocks, a live admitted-session counter). `IngestConfig::new(handshake, trunk, max_programs)` takes every bound from the caller; `TrunkConfig::new(TrunkLimits::for_profile(broadcast_core::Profile::Server))` sizes every ring.
 - **`egress`:** `ServedEgress` (request/response with bounded `Await`; production implementors in `hls-runtime` and `multimux`), `SegmentEgress` (production implementors in `multimux`), `PushEgress` (connection-oriented push of samples; `multimux` implements it over its SRT/RTMP/RTSP push transports with a `PushTransportEgress` and drives it through `push_session`).
 - **`push_session`:** `PushSession`, the sans-IO decision core for a push output. It owns the connected `PushEgress` and answers one `PushDecision` per host input (track renegotiation by generation, lag and degrade accounting, drop-or-reconnect via `PushErrorKind`/`PushErrorClass`, `ReconnectCause`, `FlushResult`, `PushCounters`). It has no clock, no async and no I/O; the host keeps every await, backoff and metric.
 - **`retention`:** `Retention::HotOnly` and `Tiered`, `RetentionDriver` draining a pinning segment cursor into a caller-supplied sans-IO `SegmentSink`, and `locate` for catch-up against an evicted segment.

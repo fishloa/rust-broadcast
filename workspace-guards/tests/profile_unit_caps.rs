@@ -209,6 +209,18 @@ fn check_wire_and_manifest_crates(run: &mut Run) {
         l.max_metadata_item_bytes
     });
     run.all(isobmff::gpmf::GpmfLimits::for_profile);
+
+    let matroska = run.all(broadcast_matroska::Limits::for_profile);
+    run.media(
+        "broadcast-matroska Limits::max_element_bytes",
+        &matroska,
+        |l| l.max_element_bytes(),
+    );
+    run.non_media(
+        "broadcast-matroska Limits::max_master_bytes",
+        &matroska,
+        |l| l.max_master_bytes(),
+    );
 }
 
 fn check_transmux(run: &mut Run) {

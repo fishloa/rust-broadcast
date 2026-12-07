@@ -927,12 +927,11 @@ impl ChunkAssembler {
     /// };
     /// wire.extend_from_slice(&writer.write(&media)?);
     ///
-    /// let mut assembler = ChunkAssembler::new(ChunkLimits {
-    ///     max_chunk_size: 1 << 20,
-    ///     max_message_len: 1 << 20,
-    ///     max_csids: 64,
-    ///     max_in_progress_bytes: 1 << 22,
-    /// });
+    /// let mut assembler = ChunkAssembler::new(ChunkLimits::for_profile(broadcast_core::Profile::Server)
+    ///     .with_max_chunk_size(1 << 20)
+    ///     .with_max_message_len(1 << 20)
+    ///     .with_max_csids(64)
+    ///     .with_max_in_progress_bytes(1 << 22));
     /// let mut rest: &[u8] = &wire;
     /// let mut sizes = Vec::new();
     /// assembler.feed(&wire);

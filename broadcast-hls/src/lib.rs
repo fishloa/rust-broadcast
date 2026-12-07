@@ -62,11 +62,10 @@
 //! let m3u8 = playlist.to_m3u8()?;
 //! assert!(m3u8.starts_with("#EXTM3U"));
 //!
-//! let limits = Limits {
-//!     max_playlist_bytes: 1 << 20,
-//!     max_segments: 10_000,
-//!     max_segment_bytes: 16 << 20,
-//! };
+//! let limits = Limits::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_playlist_bytes(1 << 20)
+//!     .with_max_segments(10_000)
+//!     .with_max_segment_bytes(16 << 20);
 //! let parsed = MediaPlaylist::parse(&m3u8, &limits)?;
 //! assert_eq!(parsed.segments, playlist.segments);
 //! assert!(parsed.endlist);

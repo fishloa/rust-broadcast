@@ -48,17 +48,15 @@ Parse the committed fixture ffmpeg's `smoothstreaming` muxer wrote (`fixtures/sm
 use broadcast_common::xml_chars::XmlLimits;
 use broadcast_smooth::{SmoothLimits, SmoothManifest};
 
-let limits = || SmoothLimits {
-    xml: XmlLimits {
-        max_bytes: 4 << 20,
-        max_depth: 32,
-        max_elements: 100_000,
-        max_attribute_bytes: 2 * 65_536,
-        max_attributes: 256,
-    },
-    max_chunk_run: 100_000,
-    max_codec_private_data_hex_len: 65_536,
-};
+let limits = || SmoothLimits::for_profile(broadcast_core::Profile::Server)
+    .with_xml(XmlLimits::for_profile(broadcast_core::Profile::Server)
+        .with_max_bytes(4 << 20)
+        .with_max_depth(32)
+        .with_max_elements(100_000)
+        .with_max_attribute_bytes(2 * 65_536)
+        .with_max_attributes(256))
+    .with_max_chunk_run(100_000)
+    .with_max_codec_private_data_hex_len(65_536);
 
 // A committed fixture, resolved at run time (here: the workspace path).
 let xml = std::fs::read_to_string(concat!(

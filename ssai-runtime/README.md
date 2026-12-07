@@ -75,11 +75,10 @@ assert_eq!(point.delta_ticks, 3_000);
 let decision = AdBreakDecision::single_asset("ad-1", "https://ads.example/ad-1.m3u8");
 
 // Track the break for one viewer session ...
-let mut store = SessionStore::new(SessionLimits {
-    max_sessions: 1024,
-    max_decision_items: 16,
-    max_decision_text_bytes: 4096,
-});
+let mut store = SessionStore::new(SessionLimits::for_profile(broadcast_core::Profile::Server)
+    .with_max_sessions(1024)
+    .with_max_decision_items(16)
+    .with_max_decision_text_bytes(4096));
 store
     .begin_break("viewer-42", BreakState::new(decision.clone(), point))
     .unwrap();

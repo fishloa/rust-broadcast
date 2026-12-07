@@ -33,25 +33,24 @@
 //! .with_max_es_pids(2048)
 //! .with_max_pes_total_bytes(64 << 20)
 //! .with_damaged_units(transmux::UnitLossPolicy::Drop);
-//! let isobmff_limits = isobmff::Limits {
-//!     max_depth: 16,
-//!     max_moov_bytes: 1 << 20,
-//!     max_samples_per_track: 1 << 20,
-//!     max_sample_bytes: 1 << 20,
-//!     max_fragment_bytes: 1 << 20,
-//!     max_metadata_item_bytes: 1 << 20,
-//!     max_items: 1 << 12,
-//!     max_properties: 1 << 12,
-//!     max_references: 1 << 12,
-//!     max_fragment_samples: 1 << 20,
-//!     max_item_ranges: 1 << 16,
-//!     max_zero_width_trun_samples: 1 << 20,
-//!     max_remembered_indexes: 64,
-//!     max_carried_box_bytes: 1 << 20,
-//!     max_resync_scan_bytes: 1 << 20,
-//!     max_mdat_ranges_per_fragment: 64,
-//!     max_top_level_boxes: 1 << 12,
-//! };
+//! let isobmff_limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_depth(16)
+//!     .with_max_moov_bytes(1 << 20)
+//!     .with_max_samples_per_track(1 << 20)
+//!     .with_max_sample_bytes(1 << 20)
+//!     .with_max_fragment_bytes(1 << 20)
+//!     .with_max_metadata_item_bytes(1 << 20)
+//!     .with_max_items(1 << 12)
+//!     .with_max_properties(1 << 12)
+//!     .with_max_references(1 << 12)
+//!     .with_max_fragment_samples(1 << 20)
+//!     .with_max_item_ranges(1 << 16)
+//!     .with_max_zero_width_trun_samples(1 << 20)
+//!     .with_max_remembered_indexes(64)
+//!     .with_max_carried_box_bytes(1 << 20)
+//!     .with_max_resync_scan_bytes(1 << 20)
+//!     .with_max_mdat_ranges_per_fragment(64)
+//!     .with_max_top_level_boxes(1 << 12);
 //! let mut demux = StreamingTsDemux::new(limits);
 //! let mut mux = CmafMuxStage::new(
 //!     VIDEO_CLOCK_TIMESCALE, FragmentCut::OnFlush, 1, isobmff_limits,

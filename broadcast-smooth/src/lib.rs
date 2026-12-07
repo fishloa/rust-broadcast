@@ -26,17 +26,15 @@
 //! use broadcast_common::xml_chars::XmlLimits;
 //! use broadcast_smooth::{C, QualityLevel, SmoothLimits, SmoothManifest, StreamIndex, StreamType};
 //!
-//! let limits = SmoothLimits {
-//!     xml: XmlLimits {
-//!         max_bytes: 4 << 20,
-//!         max_depth: 32,
-//!         max_elements: 100_000,
-//!         max_attribute_bytes: 2 * 65_536,
-//!         max_attributes: 256,
-//!     },
-//!     max_chunk_run: 100_000,
-//!     max_codec_private_data_hex_len: 65_536,
-//! };
+//! let limits = SmoothLimits::for_profile(broadcast_core::Profile::Server)
+//!     .with_xml(XmlLimits::for_profile(broadcast_core::Profile::Server)
+//!         .with_max_bytes(4 << 20)
+//!         .with_max_depth(32)
+//!         .with_max_elements(100_000)
+//!         .with_max_attribute_bytes(2 * 65_536)
+//!         .with_max_attributes(256))
+//!     .with_max_chunk_run(100_000)
+//!     .with_max_codec_private_data_hex_len(65_536);
 //!
 //! let quality = QualityLevel::new("H264", 1_500_000, vec![0x00, 0x00, 0x00, 0x01, 0x67])
 //!     .with_size(1280, 720);

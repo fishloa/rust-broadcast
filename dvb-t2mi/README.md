@@ -85,7 +85,8 @@ assert_eq!(pump.stats().crc_failures, 0);
 # }
 ```
 
-For an un-encapsulated `.t2mi` byte stream use `T2miPump::raw(RawLimits { hunt_bytes: 32_808 })` and
+For an un-encapsulated `.t2mi` byte stream use `T2miPump::raw(RawLimits::for_profile(broadcast_core::Profile::Server)
+    .with_hunt_bytes(32_808))` and
 `feed_raw`. Recover the inner TS in one call (BBFrame extraction, NM/HEM,
 carry-over) with `inner_ts::InnerTsRecovery`:
 

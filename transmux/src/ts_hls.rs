@@ -317,11 +317,12 @@ struct StreamTrackState {
 /// // 2 s target segments, keep the last 3 in the rolling playlist.
 /// use broadcast_core::stage::{Stage, Instant};
 /// use transmux::mux_stage::{MuxInput, MuxOutput};
-/// # let pending = transmux::segmenter::PendingLimits {
-/// #     max_samples: core::num::NonZeroUsize::MIN.saturating_add(7199),
-/// #     max_bytes: core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1),
-/// # };
-/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3, pending, transmux::TsHlsTimings { max_pcr_fill: core::time::Duration::from_secs(10), catch_up_hold: core::time::Duration::from_secs(1) }).unwrap();
+/// # let pending = transmux::segmenter::PendingLimits::for_profile(broadcast_core::Profile::Server)
+/// #     .with_max_samples(core::num::NonZeroUsize::MIN.saturating_add(7199))
+/// #     .with_max_bytes(core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1));
+/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3, pending, transmux::TsHlsTimings::for_profile(broadcast_core::Profile::Server)
+///     .with_max_pcr_fill(core::time::Duration::from_secs(10))
+///     .with_catch_up_hold(core::time::Duration::from_secs(1))).unwrap();
 /// Stage::feed(
 ///     &mut seg,
 ///     MuxInput::Sample { track: broadcast_core::ids::TrackId::new(1), sample: au(true) },

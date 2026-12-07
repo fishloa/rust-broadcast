@@ -952,11 +952,6 @@ pub const TABLE: &[Crate] = &[
 /// reason)`. Later phases of #4766 shrink the list; it never grows.
 pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
     (
-        "broadcast-matroska",
-        "Limits",
-        "#4766 phase 2: Matroska limits get a preset; FileStreamLimits takes the stage config until then",
-    ),
-    (
         "dvb-ci-runtime",
         "DriverBounds",
         "device facts, not deployment sizes: named per-device constructors exempt it from Profile presets (#4766, #4560)",

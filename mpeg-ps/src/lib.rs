@@ -30,7 +30,8 @@
 //!     0x00, 0x00, 0x01, 0xB9,
 //! ];
 //!
-//! let mut scanner = PsScanner::new(PsLimits { max_pes_bytes: MAX_PES_BYTES });
+//! let mut scanner = PsScanner::new(PsLimits::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_pes_bytes(MAX_PES_BYTES));
 //! let mut seen = Vec::new();
 //! for piece in stream.chunks(7) {
 //!     scanner.feed(piece);
