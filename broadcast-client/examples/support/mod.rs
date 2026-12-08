@@ -281,7 +281,6 @@ pub const MIB: usize = 1 << 20;
 /// became the caller's.
 pub const DEFAULT_TS_DEMUX: TsDemuxLimits =
     TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
         .with_max_probe_backlog_bytes(4 * MIB)
         .with_max_probe_backlog_total_bytes(usize::MAX)
         .with_max_unattributed_bytes(4 * MIB)
@@ -299,7 +298,6 @@ pub const DEFAULT_RTP: RtpStreamLimits =
         .with_max_au_bytes(4 * MIB)
         .with_max_reorder_window(256)
         .with_reorder_depth(16)
-        .with_max_loss_events(core::num::NonZeroUsize::MAX)
         .with_max_track_wall_skew(core::time::Duration::from_secs(3600));
 
 /// Default `config`.

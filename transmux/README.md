@@ -94,13 +94,13 @@ use transmux::{
     CmafMuxStage, DashPackager, DemuxEvent, FragmentCut, StreamingTsDemux, TrackSpec, TsMuxStage,
 };
 
-/// Drain the one streaming demuxer into its event vocabulary.
-fn demux(bytes: &[u8]) -> Vec<DemuxEvent> {
-    // The caller's bounds: no PES ceiling, 4 MiB of probe backlog per PID,
+/// Stream `input` through the one demuxer in 64 KiB reads and collect its events
+/// (collected here only so this example can replay them into several muxers).
+fn demux(mut input: impl std::io::Read) -> Vec<DemuxEvent> {
+    // The caller's bounds: 4 MiB of probe backlog per PID,
     // 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed, 1 MiB of degraded
     // events, 512 programmes, 2048 elementary PIDs and 64 MiB of PES bytes held.
     let limits = transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
         .with_max_probe_backlog_bytes(4 << 20)
         .with_max_probe_backlog_total_bytes(64 << 20)
         .with_max_unattributed_bytes(4 << 20)
@@ -110,9 +110,19 @@ fn demux(bytes: &[u8]) -> Vec<DemuxEvent> {
         .with_max_pes_total_bytes(64 << 20)
         .with_damaged_units(transmux::UnitLossPolicy::Drop);
     let mut demux = StreamingTsDemux::new(limits).with_strict_pmt_order();
-    demux.feed(bytes).unwrap();
-    demux.finish().unwrap();
     let mut events = Vec::new();
+    let mut chunk = vec![0u8; 64 << 10];
+    loop {
+        let read = input.read(&mut chunk).unwrap();
+        if read == 0 {
+            break;
+        }
+        demux.feed(&chunk[..read]).unwrap();
+        while let Some(event) = demux.poll_event() {
+            events.push(event);
+        }
+    }
+    demux.finish().unwrap();
     while let Some(event) = demux.poll_event() {
         events.push(event);
     }
@@ -162,8 +172,7 @@ where
     out
 }
 
-let ts = std::fs::read("../fixtures/ts/h264-aac.ts").unwrap();
-let events = demux(&ts);
+let events = demux(std::fs::File::open("../fixtures/ts/h264-aac.ts").unwrap());
 
 let mut specs = Vec::new();
 // The application states what it will hold for one fragment; the library has no default.
@@ -222,7 +231,7 @@ for item in out {
         ts_again.extend_from_slice(&chunk);
     }
 }
-let added = demux(&ts_again)
+let added = demux(&ts_again[..])
     .iter()
     .filter(|event| matches!(event, DemuxEvent::TrackAdded(_)))
     .count();

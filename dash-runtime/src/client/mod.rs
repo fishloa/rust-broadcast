@@ -109,7 +109,7 @@
 //!
 //!
 //! let at = |us: u64| Instant::from_micros(us);
-//! let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), dash, (limits).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX)));
+//! let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), dash, limits));
 //! let Some(Action::FetchMpd { url, .. }) = client.poll(at(0)) else { unreachable!() };
 //! assert_eq!(url.as_str(), "https://origin.example/vod/manifest.mpd");
 //! // The MPD is requested once until the caller reports a failure and retries.

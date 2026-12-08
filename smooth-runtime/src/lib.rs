@@ -61,7 +61,7 @@
 //!     .with_max_resync_scan_bytes(1 << 20)
 //!     .with_max_mdat_ranges_per_fragment(1 << 10)
 //!     .with_max_top_level_boxes(1 << 16);
-//! let config = SmoothClientConfig::new("http://origin.example/Manifest", isobmff_limits, (tuning).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX));
+//! let config = SmoothClientConfig::new("http://origin.example/Manifest", isobmff_limits, tuning);
 //! let mut client = SmoothClient::new(config);
 //!
 //! let now = Instant::from_micros(0);

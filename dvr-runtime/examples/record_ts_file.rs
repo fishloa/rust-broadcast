@@ -59,7 +59,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         RetentionLimits::unlimited().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
     )
     .with_store_retries(3)
-    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
     .with_max_playlist_bytes(PLAYLIST_BYTES)
     .with_period_duration(Some(Duration::from_secs(4)));
     let name = ArchiveName::new("capture")?;

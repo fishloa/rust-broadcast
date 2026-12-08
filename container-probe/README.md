@@ -64,7 +64,8 @@ container-probe = "0.8"
 ## Quick start
 
 ```rust
-use container_probe::{probe, Format, Probe};
+use container_probe::{probe, Format, Probe, DEFAULT_BUDGET};
+use std::io::Read;
 
 // Eight bytes of a TS packet are too few to conclude from: read more.
 let bytes = [0x47, 0x40, 0x11, 0x10, 0x00, 0x42, 0xf0, 0x25];
@@ -77,7 +78,13 @@ match probe(&bytes) {
 }
 
 // A real capture (committed fixture; path is relative to the crate root).
-let data = std::fs::read("../fixtures/ts/h264-aac.ts").unwrap();
+// A probe needs only a prefix: read at most the probe budget, never the file.
+let mut data = Vec::new();
+std::fs::File::open("../fixtures/ts/h264-aac.ts")
+    .unwrap()
+    .take(DEFAULT_BUDGET as u64)
+    .read_to_end(&mut data)
+    .unwrap();
 match probe(&data) {
     Probe::Identified { format, .. } => assert_eq!(format, Format::MpegTs),
     other => panic!("expected an identified TS, got {other:?}"),

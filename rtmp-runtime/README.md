@@ -46,6 +46,7 @@ pass.
 use rtmp_runtime::amf0::Amf0Limits;
 use rtmp_runtime::chunk::ChunkLimits;
 use rtmp_runtime::server::{RtmpServerConfig, ServerEvent, ServerLimits, ServerSession};
+use std::io::Read;
 
 let limits = ServerLimits::for_profile(broadcast_core::Profile::Server)
     .with_chunk(ChunkLimits::for_profile(broadcast_core::Profile::Server)
@@ -58,12 +59,18 @@ let limits = ServerLimits::for_profile(broadcast_core::Profile::Server)
         .with_max_values(1024))
     .with_max_command_len(16 * 1024)
     .with_max_failed_publish_attempts(3);
-let capture = std::fs::read("../fixtures/rtmp/obs-publish.bin").unwrap();
+let mut capture = std::fs::File::open("../fixtures/rtmp/obs-publish.bin").unwrap();
 let mut session = ServerSession::new(RtmpServerConfig::for_profile(broadcast_core::Profile::Server).with_limits(limits).with_chunk_size(4096).with_window_ack_size(2_500_000).with_peer_bandwidth(2_500_000));
 let mut flv = Vec::new();
 let mut published = false;
-for chunk in capture.chunks(1400) {
-    let (_reply, events) = session.handle_data(chunk).unwrap();
+// Replayed in 1400-byte reads, as a socket would deliver it.
+let mut chunk = [0u8; 1400];
+loop {
+    let read = capture.read(&mut chunk).unwrap();
+    if read == 0 {
+        break;
+    }
+    let (_reply, events) = session.handle_data(&chunk[..read]).unwrap();
     for ev in events {
         match ev {
             ServerEvent::Connected { app } => assert_eq!(app, "live"),

@@ -315,6 +315,161 @@ fn scan_plain_root(root: &str, out: &mut Vec<String>) {
     }
 }
 
+/// What a documentation snippet must use to read a small document: the same
+/// bounded read the guard's header names, or a `Read::take` ceiling.
+const BOUNDED_READ_MARKERS: &[&str] = &["read_bounded", "read_file_bounded", ".take("];
+
+const RUST_FENCE_WORDS: &[&str] = &[
+    "rust",
+    "no_run",
+    "ignore",
+    "should_panic",
+    "compile_fail",
+    "edition2018",
+    "edition2021",
+    "edition2024",
+];
+
+/// Fenced Rust code blocks in `lines` (`(line number, text)` pairs): the
+/// 1-based line of each block's opening fence and its body.
+fn rust_fences(lines: &[(usize, String)]) -> Vec<(usize, String)> {
+    let mut blocks = Vec::new();
+    let mut open: Option<(usize, bool, String)> = None;
+    for (n, line) in lines {
+        let trimmed = line.trim_start();
+        if let Some(info) = trimmed.strip_prefix("```") {
+            match open.take() {
+                Some((start, true, body)) => blocks.push((start, body)),
+                Some(_) => {}
+                None => {
+                    let words: Vec<&str> = info
+                        .split(|c: char| c == ',' || c.is_whitespace())
+                        .filter(|w| !w.is_empty())
+                        .collect();
+                    let is_rust =
+                        words.is_empty() || words.iter().any(|w| RUST_FENCE_WORDS.contains(w));
+                    open = Some((*n, is_rust, String::new()));
+                }
+            }
+        } else if let Some((_, _, body)) = open.as_mut() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    blocks
+}
+
+fn readme_lines(text: &str) -> Vec<(usize, String)> {
+    text.lines()
+        .enumerate()
+        .map(|(i, l)| (i + 1, l.to_string()))
+        .collect()
+}
+
+fn doc_comment_lines(text: &str) -> Vec<(usize, String)> {
+    text.lines()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            let t = l.trim_start();
+            let body = t.strip_prefix("//!").or_else(|| t.strip_prefix("///"))?;
+            Some((i + 1, body.to_string()))
+        })
+        .collect()
+}
+
+/// Whether `text` names a `NonZero…::MAX` value, the "no bound" override of a
+/// preset.
+fn has_nonzero_max(text: &str) -> bool {
+    text.match_indices("NonZero").any(|(at, _)| {
+        let rest = &text[at + "NonZero".len()..];
+        let ident = rest.bytes().take_while(|c| is_ident(*c)).count();
+        rest[ident..].starts_with("::MAX")
+    })
+}
+
+/// Hits in one documentation snippet: a whole-input read with no bounded
+/// marker beside it, or a `NonZero…::MAX` override.
+fn scan_doc_snippet(body: &str) -> Vec<String> {
+    let mut hits = Vec::new();
+    let bounded = BOUNDED_READ_MARKERS.iter().any(|m| body.contains(m));
+    if !bounded {
+        if let Some(needle) = READ_NEEDLES.iter().find(|n| body.contains(**n)) {
+            hits.push(format!("`{needle}` in a doc snippet"));
+        }
+    }
+    if has_nonzero_max(body) {
+        hits.push("`NonZero…::MAX` in a doc snippet".to_string());
+    }
+    hits
+}
+
+fn scan_doc_lines(label: &str, lines: &[(usize, String)], out: &mut Vec<String>) {
+    for (start, body) in rust_fences(lines) {
+        for hit in scan_doc_snippet(&body) {
+            out.push(format!("{label}:{start}: {hit}"));
+        }
+    }
+}
+
+fn scan_docs(c: &Crate, out: &mut Vec<String>) {
+    let root = crate_dir(c.name);
+    if let Ok(text) = std::fs::read_to_string(root.join("README.md")) {
+        scan_doc_lines(
+            &format!("{}: {}/README.md", c.name, c.name),
+            &readme_lines(&text),
+            out,
+        );
+    }
+    for (path, text) in src_files(c.name) {
+        scan_doc_lines(
+            &format!("{}: {path}", c.name),
+            &doc_comment_lines(&text),
+            out,
+        );
+    }
+    for (path, text) in example_files(c.name) {
+        if has_nonzero_max(&text) {
+            out.push(format!("{}: {path}: `NonZero…::MAX` in an example", c.name));
+        }
+    }
+}
+
+#[test]
+fn no_unbounded_input_or_unbounded_override_in_docs_and_examples() {
+    let mut problems = Vec::new();
+    for c in crate::bounded_input_data::TABLE {
+        scan_docs(c, &mut problems);
+    }
+    assert!(
+        problems.is_empty(),
+        "a README or rustdoc snippet reads a whole input without `read_file_bounded`/`.take(`,          or a snippet/example overrides a preset bound with `NonZero…::MAX` (stream the          capture in fixed chunks; use `for_profile(Profile::Server)` as it is):\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn the_doc_scanner_bites() {
+    let readme = readme_lines("```rust\nlet d = std::fs::read(\"x\").unwrap();\n```\n");
+    let mut out = Vec::new();
+    scan_doc_lines("r", &readme, &mut out);
+    assert_eq!(out.len(), 1, "{out:?}");
+    let doc = doc_comment_lines("//! ```no_run\n//! # let n = NonZeroUsize::MAX;\n//! ```\n");
+    let mut out = Vec::new();
+    scan_doc_lines("d", &doc, &mut out);
+    assert_eq!(out.len(), 1, "{out:?}");
+    let bounded =
+        readme_lines("```rust\nlet d = fs::read_to_string(p); // read_file_bounded\n```\n");
+    let mut out = Vec::new();
+    scan_doc_lines("b", &bounded, &mut out);
+    assert!(out.is_empty(), "{out:?}");
+    let prose = readme_lines("```toml\nfs::read(x)\n```\n");
+    let mut out = Vec::new();
+    scan_doc_lines("t", &prose, &mut out);
+    assert!(out.is_empty(), "{out:?}");
+    assert!(has_nonzero_max("core::num::NonZeroU32::MAX"));
+    assert!(!has_nonzero_max("NonZeroUsize::new(4)"));
+}
+
 #[test]
 fn no_unbounded_input_in_non_test_source() {
     let mut problems = Vec::new();

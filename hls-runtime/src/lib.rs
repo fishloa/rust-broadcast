@@ -32,10 +32,9 @@
 //!     #EXTINF:1.000000,\nindex0.m4s\n#EXTINF:1.000000,\nindex1.m4s\n#EXTINF:1.000000,\nindex2.m4s\n\
 //!     #EXT-X-ENDLIST\n";
 //!
-//! // The caller's bounds for classic-TS segments: no PES ceiling, 4 MiB of probe
+//! // The caller's bounds for classic-TS segments: 4 MiB of probe
 //! // backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
 //! let ts_limits = transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-//! .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
 //! .with_max_probe_backlog_bytes(4 << 20)
 //! .with_max_probe_backlog_total_bytes(64 << 20)
 //! .with_max_unattributed_bytes(4 << 20)

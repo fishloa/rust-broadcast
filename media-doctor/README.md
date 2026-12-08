@@ -75,20 +75,26 @@ media-doctor = { version = "0.20", default-features = false } # library only
 
 ## Library quick start
 
-The whole-buffer convenience below needs the `test-support` feature:
-
-```toml
-media-doctor = { version = "0.20", features = ["test-support"] }
-```
-
 ```rust
-use media_doctor::{check_hls_playlist, Diagnostic, PtsCheck, Report, SyncByteCheck};
+use media_doctor::{
+    check_hls_playlist, Diagnostic, DiagnosticRunner, PmtStreamIndex, PtsCheck, Report,
+    SyncByteCheck,
+};
+use mpeg_ts::reader::PacketReader;
+use mpeg_ts::resync::ResyncConfig;
+use std::fs::File;
+use std::num::NonZeroUsize;
 
-// A real capture: the harness runs each diagnostic over the whole buffer.
-let ts = std::fs::read("../fixtures/ts/h264-aac.ts").unwrap();
+// A real capture, fed one packet at a time from 1 MiB reads; never held whole.
+let file = File::open("../fixtures/ts/h264-aac.ts").unwrap();
+let read_chunk = NonZeroUsize::new(1 << 20).unwrap();
+let checks: [&dyn Diagnostic; 2] = [&SyncByteCheck, &PtsCheck];
+let mut runner = DiagnosticRunner::new(&checks, &PmtStreamIndex::empty(), 10_000);
+for packet in PacketReader::new(file, read_chunk, ResyncConfig::standard()) {
+    runner.feed(&packet.unwrap());
+}
 let mut report = Report::with_cap(10_000);
-SyncByteCheck.run(&ts, &mut report);
-PtsCheck.run(&ts, &mut report);
+runner.finish(&mut report);
 assert!(report.findings().is_empty(), "a clean stream has no findings");
 
 // HLS: EXTINF longer than TARGETDURATION is an error (RFC 8216bis §4.4.3.1).

@@ -47,9 +47,15 @@ ts-fix = { version = "0.13", default-features = false } # library only
 ## Library quick start
 
 ```rust
+use mpeg_ts::reader::PacketReader;
+use mpeg_ts::resync::ResyncConfig;
+use std::fs::File;
+use std::num::NonZeroUsize;
 use ts_fix::{PidFilter, Stuffing, TsFix};
 
-let input = std::fs::read("../fixtures/ts/m6-single.ts").unwrap(); // committed capture
+// A committed capture, streamed in 1 MiB reads.
+let file = File::open("../fixtures/ts/m6-single.ts").unwrap();
+let read_chunk = NonZeroUsize::new(1 << 20).unwrap();
 let mut engine = TsFix::builder()
     .repair_continuity()
     .filter_pids(PidFilter::service(1025)) // program_number 0x0401: PAT + PMT + PCR + ES PIDs
@@ -58,11 +64,13 @@ let mut engine = TsFix::builder()
     .unwrap();
 
 let mut output = Vec::new();
-for packet in input.chunks_exact(188) {
-    engine.push(packet, |pkt| output.extend_from_slice(pkt)).unwrap();
+let mut packets_in = 0usize;
+for packet in PacketReader::new(file, read_chunk, ResyncConfig::standard()) {
+    engine.push(&packet.unwrap(), |pkt| output.extend_from_slice(pkt)).unwrap();
+    packets_in += 1;
 }
 engine.finish(|pkt| output.extend_from_slice(pkt)); // flush buffered state
-assert!(!output.is_empty() && output.len() < input.len());
+assert!(!output.is_empty() && output.len() < packets_in * 188);
 assert!(output.chunks_exact(188).all(|p| p[0] == 0x47));
 ```
 

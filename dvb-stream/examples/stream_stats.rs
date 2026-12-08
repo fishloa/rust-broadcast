@@ -22,8 +22,7 @@ async fn main() {
     let reader = tokio::io::BufReader::new(file);
     let mut stream = SectionStream::new(
         reader,
-        dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
-            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server),
     );
 
     let mut tables: BTreeMap<&'static str, u32> = BTreeMap::new();
