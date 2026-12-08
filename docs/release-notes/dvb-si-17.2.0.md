@@ -13,4 +13,4 @@ _Released 2026-12-08._
 
 ---
 
-Published from tag `dvb-si-v17.2.0`.
+Published from tag `v17.2.0`.

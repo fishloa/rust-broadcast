@@ -8,4 +8,4 @@ _Released 2026-12-08._
 
 ---
 
-Published from tag `dvb-t2mi-v17.2.0`.
+Published from tag `v17.2.0`.
