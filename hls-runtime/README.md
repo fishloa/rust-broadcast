@@ -107,7 +107,13 @@ loop {
     while let Some(action) = client.poll() {
         if let Action::FetchResource { id, url, .. } = action {
             let file = url.path_segments().and_then(|s| s.last()).unwrap();
-            let bytes = test_fixtures::read(&format!("hls/cmaf-fmp4/{file}"));
+            // One response body: a small CMAF segment, read under an explicit ceiling.
+            let path = format!("../fixtures/hls/cmaf-fmp4/{file}");
+            let bytes = broadcast_common::bounded::read_file_bounded(
+                std::path::Path::new(&path),
+                broadcast_common::bounded::Limit::new("CMAF segment file", 4 << 20),
+            )
+            .unwrap();
             client.on_resource(id, &bytes).unwrap();
         }
     }

@@ -398,6 +398,9 @@ fn scan_doc_snippet(body: &str) -> Vec<String> {
     if has_nonzero_max(body) {
         hits.push("`NonZero…::MAX` in a doc snippet".to_string());
     }
+    if body.contains("test_fixtures::") {
+        hits.push("`test_fixtures::` (a publish = false dev crate) in a doc snippet".to_string());
+    }
     hits
 }
 
@@ -464,6 +467,10 @@ fn the_doc_scanner_bites() {
     let mut out = Vec::new();
     scan_doc_lines("t", &prose, &mut out);
     assert!(out.is_empty(), "{out:?}");
+    let fixture = doc_comment_lines("//! ```\n//! let b = test_fixtures::read(\"x\");\n//! ```\n");
+    let mut out = Vec::new();
+    scan_doc_lines("f", &fixture, &mut out);
+    assert_eq!(out.len(), 1, "{out:?}");
     assert!(has_nonzero_max("core::num::NonZeroU32::MAX"));
     assert!(!has_nonzero_max("NonZeroUsize::new(4)"));
 }
