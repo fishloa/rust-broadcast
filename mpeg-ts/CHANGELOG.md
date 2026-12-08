@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-08
 ### Changed
 
 - Technically breaking: `resync::ResyncConfig::new` is removed. Build a `ResyncConfig` with `ResyncConfig::standard()` and `with_confirmations`, `with_strides` and `with_unlocked`.

@@ -1,6 +1,6 @@
 [package]
 name         = "dvr-runtime"
-version      = "0.2.1"
+version      = "0.3.0"
 edition      = "2024"
 description  = "Sans-IO DVR archive: the on-disk period format (an append-only HLS media playlist per period plus one media file), the writer's roll and retention state machine that returns a plan of storage operations, catch-up read planning, and typeless recovery. No I/O unless the `fs` feature is on, no clock reads."
 license      = "MIT OR Apache-2.0"
@@ -17,14 +17,14 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.1.0", default-features = false, features = ["std"] }
-broadcast-net = { path = "../broadcast-net", version = "0.1.1", default-features = false, features = ["std"] }
+broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false, features = ["std"] }
+broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false, features = ["std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
-broadcast-hls    = { path = "../broadcast-hls",    version = "0.10.1",  default-features = false, features = ["std"] }
-media-plane      = { path = "../media-plane",      version = "0.15.1", default-features = false, features = ["std"] }
-mpeg-ts          = { path = "../mpeg-ts", version = "0.11.1" }
-dvb-si           = { path = "../dvb-si",           version = "17.1.0", default-features = false, features = ["std", "jiff", "ts"] }
-isobmff          = { path = "../isobmff",          version = "0.1.1", default-features = false }
+broadcast-hls    = { path = "../broadcast-hls",    version = "0.11.0",  default-features = false, features = ["std"] }
+media-plane      = { path = "../media-plane",      version = "0.16.0", default-features = false, features = ["std"] }
+mpeg-ts          = { path = "../mpeg-ts", version = "0.12.0" }
+dvb-si           = { path = "../dvb-si",           version = "17.2.0", default-features = false, features = ["std", "jiff", "ts"] }
+isobmff          = { path = "../isobmff",          version = "0.2.0", default-features = false }
 bytes            = "1"
 jiff             = "1"
 thiserror        = "2"
@@ -38,7 +38,7 @@ name = "list_programmes"
 required-features = ["fs"]
 
 [dev-dependencies]
-transmux         = { path = "../transmux",         version = "0.34.1", default-features = false, features = ["std"] }
+transmux         = { path = "../transmux",         version = "0.35.0", default-features = false, features = ["std"] }
 test-fixtures    = { path = "../test-fixtures" }
 test-harness     = { path = "../test-harness" }
 test-alloc       = { path = "../test-alloc" }

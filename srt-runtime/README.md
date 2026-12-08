@@ -9,7 +9,7 @@ The [crate-root guide](https://docs.rs/srt-runtime) has the quickstart, the `How
 
 ```toml
 [dependencies]
-srt-runtime = "0.13"
+srt-runtime = "0.14"
 # srt-runtime = { version = "0.13", features = ["tokio", "crypto"] }
 ```
 

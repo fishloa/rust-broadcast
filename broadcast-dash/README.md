@@ -4,7 +4,7 @@ MPEG-DASH (ISO/IEC 23009-1:2026, sixth edition) manifest syntax: the MPD model, 
 
 ```toml
 [dependencies]
-broadcast-dash = "0.4"
+broadcast-dash = "0.5"
 ```
 
 ## What it does / what it does not

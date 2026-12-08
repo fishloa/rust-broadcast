@@ -25,7 +25,7 @@ serde      = { version = "1", default-features = false, features = ["derive", "a
 # The ISOBMFF decoder-configuration-record wrappers (`avcC` parameter sets) live
 # behind this optional feature, so a consumer that only splits Annex B never
 # pulls the box layer in.
-isobmff    = { path = "../isobmff", version = "0.1.1", default-features = false, optional = true }
+isobmff    = { path = "../isobmff", version = "0.2.0", default-features = false, optional = true }
 
 [features]
 default = ["std", "h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio"]

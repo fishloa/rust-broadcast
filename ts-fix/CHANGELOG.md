@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-08
+
+### Changed
+- Dependency/epoch bump only (follows broadcast-common, dvb-conformance, dvb-si, mpeg-ts, scte35-splice); no functional change.
+
 ## [0.12.0] - 2026-12-04
 ### Breaking
 

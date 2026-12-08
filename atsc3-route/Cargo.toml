@@ -23,7 +23,7 @@ thiserror         = { version = "2", default-features = false }
 serde             = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
 
 [dev-dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.1.0",   default-features = false, features = ["std"] }
+broadcast-common = { path = "../broadcast-common", version = "15.2.0",   default-features = false, features = ["std"] }
 test-fixtures = { path = "../test-fixtures" }
 
 [features]

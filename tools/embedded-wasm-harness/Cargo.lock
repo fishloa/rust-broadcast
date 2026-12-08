@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-common"
-version = "15.1.0"
+version = "15.2.0"
 dependencies = [
  "base64",
  "broadcast-core",
@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-dash"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-hls"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-matroska"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "broadcast-core",
  "bytes",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-net"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "broadcast-core",
  "jiff",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-smooth"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-si"
-version = "17.1.0"
+version = "17.2.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -263,7 +263,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hls-runtime"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -412,7 +412,7 @@ checksum = "ad7d3f647f560b2e5c7d7da6d9326223893247feb3e086a388a14654683aa2f2"
 
 [[package]]
 name = "isobmff"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "broadcast-core",
  "serde",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ps"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ts"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "scte35-splice"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -708,7 +708,7 @@ dependencies = [
 
 [[package]]
 name = "transmux"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "aes",
  "broadcast-bitstream",

@@ -9,9 +9,9 @@ The [crate-root guide](https://docs.rs/rtsp-runtime) has the quickstart, the `Ho
 
 ```toml
 [dependencies]
-rtsp-runtime = "0.15"                                       # sans-IO core
-rtsp-runtime = { version = "0.15", features = ["tokio"] }   # + real sockets
-rtsp-runtime = { version = "0.15", features = ["tls"] }     # + rtsps:// (TLS)
+rtsp-runtime = "0.16"                                       # sans-IO core
+rtsp-runtime = { version = "0.16", features = ["tokio"] }   # + real sockets
+rtsp-runtime = { version = "0.16", features = ["tls"] }     # + rtsps:// (TLS)
 ```
 
 ## What it does / what it does not

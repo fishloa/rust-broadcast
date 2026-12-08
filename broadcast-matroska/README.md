@@ -56,7 +56,7 @@ RFC 9559 transcription loaded from the private repo at test time.
 
 ```toml
 [dependencies]
-broadcast-matroska = "0.1.0"
+broadcast-matroska = "0.2.0"
 ```
 
 The default `std` feature links `std` and enables the blocking drivers (it

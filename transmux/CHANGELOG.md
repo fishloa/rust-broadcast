@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-08
 ### Added
 
 - `MatroskaDemuxConfig::for_profile` (the profile's Matroska `Limits` and a 64 MiB hold on every profile), `with_max_held_bytes` and `with_max_unspaced_hold_bytes`.

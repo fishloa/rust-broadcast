@@ -16,38 +16,38 @@ syn         = { version = "3.0.10", default-features = false, features = ["full"
 test-fixtures = { path = "../test-fixtures" }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1" }
 test-harness = { path = "../test-harness" }
-broadcast-common = { path = "../broadcast-common", version = "15.1.0", features = ["xml"] }
-broadcast-auth = { path = "../broadcast-auth", version = "0.10.1" }
-broadcast-net = { path = "../broadcast-net", version = "0.1.1" }
-broadcast-dash = { path = "../broadcast-dash", version = "0.4.1" }
-broadcast-hls = { path = "../broadcast-hls", version = "0.10.1" }
-broadcast-smooth = { path = "../broadcast-smooth", version = "0.4.1" }
-broadcast-client = { path = "../broadcast-client", version = "0.9.1" }
-buffering-runtime = { path = "../buffering-runtime", version = "0.6.1" }
-caption-convert = { path = "../caption-convert", version = "0.9.1" }
-compliance-probe = { path = "../compliance-probe", version = "0.12.1" }
-dash-runtime = { path = "../dash-runtime", version = "0.8.1", features = ["server"] }
-broadcast-matroska = { path = "../broadcast-matroska", version = "0.1.0" }
-dvb-conformance = { path = "../dvb-conformance", version = "17.1.0" }
-dvb-si = { path = "../dvb-si", version = "17.1.0" }
-dvb-t2mi = { path = "../dvb-t2mi", version = "17.1.0" }
-dvr-runtime = { path = "../dvr-runtime", version = "0.2.1", features = ["fs"] }
-hls-runtime = { path = "../hls-runtime", version = "0.17.1", features = ["server"] }
-isobmff = { path = "../isobmff", version = "0.1.1" }
-media-doctor = { path = "../media-doctor", version = "0.19.1", features = ["net"] }
-media-plane = { path = "../media-plane", version = "0.15.1", features = ["std"] }
-mpeg-ps = { path = "../mpeg-ps", version = "0.11.1" }
-multimux = { path = "../multimux", version = "0.22.1" }
-smooth-runtime = { path = "../smooth-runtime", version = "0.5.0" }
-rtmp-runtime = { path = "../rtmp-runtime", version = "0.13.1" }
-rtsp-runtime = { path = "../rtsp-runtime", version = "0.15.1" }
-scte35-splice = { path = "../scte35-splice", version = "9.1.0" }
-srt-runtime = { path = "../srt-runtime", version = "0.13.1", features = ["tokio"] }
-ssai-runtime = { path = "../ssai-runtime", version = "0.9.1" }
-transmux = { path = "../transmux", version = "0.34.1" }
-ts-remux = { path = "../ts-remux", version = "0.1.1" }
-ttml-subtitle = { path = "../ttml-subtitle", version = "0.10.1" }
-webrtc-runtime = { path = "../webrtc-runtime", version = "0.11.1", features = ["media"] }
+broadcast-common = { path = "../broadcast-common", version = "15.2.0", features = ["xml"] }
+broadcast-auth = { path = "../broadcast-auth", version = "0.11.0" }
+broadcast-net = { path = "../broadcast-net", version = "0.2.0" }
+broadcast-dash = { path = "../broadcast-dash", version = "0.5.0" }
+broadcast-hls = { path = "../broadcast-hls", version = "0.11.0" }
+broadcast-smooth = { path = "../broadcast-smooth", version = "0.5.0" }
+broadcast-client = { path = "../broadcast-client", version = "0.10.0" }
+buffering-runtime = { path = "../buffering-runtime", version = "0.7.0" }
+caption-convert = { path = "../caption-convert", version = "0.10.0" }
+compliance-probe = { path = "../compliance-probe", version = "0.13.0" }
+dash-runtime = { path = "../dash-runtime", version = "0.9.0", features = ["server"] }
+broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.0" }
+dvb-conformance = { path = "../dvb-conformance", version = "17.2.0" }
+dvb-si = { path = "../dvb-si", version = "17.2.0" }
+dvb-t2mi = { path = "../dvb-t2mi", version = "17.2.0" }
+dvr-runtime = { path = "../dvr-runtime", version = "0.3.0", features = ["fs"] }
+hls-runtime = { path = "../hls-runtime", version = "0.18.0", features = ["server"] }
+isobmff = { path = "../isobmff", version = "0.2.0" }
+media-doctor = { path = "../media-doctor", version = "0.20.0", features = ["net"] }
+media-plane = { path = "../media-plane", version = "0.16.0", features = ["std"] }
+mpeg-ps = { path = "../mpeg-ps", version = "0.12.0" }
+multimux = { path = "../multimux", version = "0.23.0" }
+smooth-runtime = { path = "../smooth-runtime", version = "0.6.0" }
+rtmp-runtime = { path = "../rtmp-runtime", version = "0.14.0" }
+rtsp-runtime = { path = "../rtsp-runtime", version = "0.16.0" }
+scte35-splice = { path = "../scte35-splice", version = "9.2.0" }
+srt-runtime = { path = "../srt-runtime", version = "0.14.0", features = ["tokio"] }
+ssai-runtime = { path = "../ssai-runtime", version = "0.10.0" }
+transmux = { path = "../transmux", version = "0.35.0" }
+ts-remux = { path = "../ts-remux", version = "0.2.0" }
+ttml-subtitle = { path = "../ttml-subtitle", version = "0.11.0" }
+webrtc-runtime = { path = "../webrtc-runtime", version = "0.12.0", features = ["media"] }
 serde_json = { workspace = true }
 
 [lints]

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-08
 ### Changed
 
 - Technically breaking: `SectionStream::new`, `UdpSectionStream::from_socket`, `UdpSectionStream::bind` and `UdpSectionStream::bind_multicast` take a `dvb_si::demux::SiDemuxConfig` instead of a gate capacity.

@@ -84,7 +84,7 @@ is clock-independent: the test asserts 876 at every rate from frozen to
 
 ```toml
 [dependencies]
-compliance-probe = "0.12"
+compliance-probe = "0.13"
 ```
 
 ## Quick start

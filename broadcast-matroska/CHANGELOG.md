@@ -6,6 +6,7 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
 ### Changed
 
 - Technically breaking: `LimitValues` and `Limits::new` are removed. Build `Limits` with `Limits::for_profile(profile)` and its `with_*` setters.

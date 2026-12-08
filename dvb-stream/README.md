@@ -56,7 +56,7 @@ lockstep (0.x), because tokio's MSRV moves faster than the workspace pin.
 
 ```toml
 [dependencies]
-dvb-stream = "0.12"
+dvb-stream = "0.13"
 ```
 
 ## Quick start

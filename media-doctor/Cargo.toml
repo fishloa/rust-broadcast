@@ -1,6 +1,6 @@
 [package]
 name         = "media-doctor"
-version      = "0.19.1"
+version      = "0.20.0"
 edition      = "2024"
 description  = "Streaming DVB/MPEG-TS, fMP4/CMAF, HLS and DASH diagnostics harness with pluggable checks, a CLI and a live UDP watch mode exporting Prometheus metrics."
 license      = "MIT OR Apache-2.0"
@@ -34,16 +34,16 @@ required-features = ["cli"]
 # all-features build in the same CI job sharing one target dir).
 [dependencies]
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.1", default-features = false, features = ["h264", "hevc", "aac", "isobmff"] }
-broadcast-common = { path = "../broadcast-common", version = "15.1.0", default-features = false }
-broadcast-net = { path = "../broadcast-net", version = "0.1.1", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false }
+broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 mpeg-pes         = { path = "../mpeg-pes", version = "0.11.0", default-features = false }
-mpeg-ts          = { path = "../mpeg-ts", version = "0.11.1", default-features = false }
-dvb-si           = { path = "../dvb-si", version = "17.1.0", default-features = false, features = ["ts"] }
-dvb-conformance  = { path = "../dvb-conformance", version = "17.1.0", default-features = false }
-scte35-splice    = { path = "../scte35-splice", version = "9.1.0", default-features = false }
-transmux         = { path = "../transmux", version = "0.34.1", default-features = false }
-isobmff          = { path = "../isobmff", version = "0.1.1", default-features = false }
+mpeg-ts          = { path = "../mpeg-ts", version = "0.12.0", default-features = false }
+dvb-si           = { path = "../dvb-si", version = "17.2.0", default-features = false, features = ["ts"] }
+dvb-conformance  = { path = "../dvb-conformance", version = "17.2.0", default-features = false }
+scte35-splice    = { path = "../scte35-splice", version = "9.2.0", default-features = false }
+transmux         = { path = "../transmux", version = "0.35.0", default-features = false }
+isobmff          = { path = "../isobmff", version = "0.2.0", default-features = false }
 # The typed ST 0601 packet and item values the plug-in maps onto its own
 # read-out (`src/st0601.rs`); reached through transmux's `Sample::misb`.
 motion-imagery-metadata = { version = "0.4", default-features = false, optional = true }
@@ -52,8 +52,8 @@ motion-imagery-metadata = { version = "0.4", default-features = false, optional 
 bytes            = { version = "1", default-features = false }
 # HLS (M3U8) playlist syntax (issue #878): the validator parses playlists
 # via this crate directly rather than reaching through `transmux` for it.
-broadcast-dash   = { path = "../broadcast-dash", version = "0.4.1", optional = true }
-broadcast-hls    = { path = "../broadcast-hls", version = "0.10.1", default-features = false }
+broadcast-dash   = { path = "../broadcast-dash", version = "0.5.0", optional = true }
+broadcast-hls    = { path = "../broadcast-hls", version = "0.11.0", default-features = false }
 # Container-format detection for the `check` CLI's input routing (issue #1112
 # / audit MD-W7): a file that is a TS but does not start on a packet boundary,
 # or uses the 192-byte M2TS / 204-byte RS framing, must still be routed to the
@@ -116,7 +116,7 @@ test-alloc = { path = "../test-alloc" }
 # the library dependency above stays `default-features = false` (no `cli`,
 # no `clap`); Cargo unifies the two requirements for test builds only, same
 # pattern as `rtmp-runtime`'s dev-dependency on `transmux`.
-transmux = { path = "../transmux", version = "0.34.1", default-features = false, features = ["cli"] }
+transmux = { path = "../transmux", version = "0.35.0", default-features = false, features = ["cli"] }
 # Real SSAI Interstitial `EXT-X-DATERANGE` rendering (issue #1140): the
 # oracle test renders through `ssai-runtime`'s own
 # `InterstitialDateRange::to_tag_line`, not a hand-typed approximation of
@@ -127,9 +127,9 @@ ssai-runtime = { path = "../ssai-runtime", default-features = false }
 # tests follow (issue #1112). `dvb-si` is already a normal dependency, so this
 # adds no crate to the graph; the feature set is raised for the section
 # builders only in test builds.
-dvb-si = { path = "../dvb-si", version = "17.1.0", default-features = false, features = ["ts"] }
+dvb-si = { path = "../dvb-si", version = "17.2.0", default-features = false, features = ["ts"] }
 # `mpeg-ts`'s `SectionPacketiser` wraps those sections into real TS packets.
-mpeg-ts = { path = "../mpeg-ts", version = "0.11.1", default-features = false }
+mpeg-ts = { path = "../mpeg-ts", version = "0.12.0", default-features = false }
 
 [package.metadata.docs.rs]
 all-features = true

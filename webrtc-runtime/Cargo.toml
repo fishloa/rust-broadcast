@@ -1,6 +1,6 @@
 [package]
 name    = "webrtc-runtime"
-version = "0.11.1"
+version = "0.12.0"
 edition = "2024"
 description = "Sans-IO WHIP (RFC 9725) + WHEP (draft-ietf-wish-whep) HTTP signalling engine — SDP offer/answer, Trickle ICE, ICE restart, session lifecycle. No IO adapter; caller drives HTTP."
 license      = "MIT OR Apache-2.0"
@@ -20,12 +20,12 @@ rustdoc-args = ["--cfg", "docsrs"]
 # The WHIP/WHEP core is `std` (SP2.2: it speaks `http`/`headers` types), so both
 # take their default (std) features in every configuration; the `std` feature
 # below is kept as a name so `default-features = false` consumers still resolve.
-broadcast-net = { path = "../broadcast-net", version = "0.1.1", features = ["url"] }
+broadcast-net = { path = "../broadcast-net", version = "0.2.0", features = ["url"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1" }
-broadcast-common = { path = "../broadcast-common", version = "15.1.0", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false }
 # The client's credentials are `broadcast_auth::Credentials` (one auth
 # vocabulary across the runtimes, issue #2661 2.2); the core is `std`.
-broadcast-auth = { path = "../broadcast-auth", version = "0.10.1" }
+broadcast-auth = { path = "../broadcast-auth", version = "0.11.0" }
 thiserror = { version = "2" }
 # `log` was once declared here and referenced by not one line of this crate; it
 # is gone. (`broadcast-auth` is now a real dependency for the client's

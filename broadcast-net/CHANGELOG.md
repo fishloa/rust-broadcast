@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
 ### Changed
 
 - Technically breaking: `timeouts::Timeouts::new` is crate-private. Build `Timeouts` with `Timeouts::for_profile(profile)` (now `const fn`) and its `with_*` setters.

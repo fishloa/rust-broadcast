@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [17.2.0] - 2026-12-08
+
+### Changed
+- Dependency/epoch bump only (follows dvb-si, dvb-t2mi, mpeg-ts); no functional change.
+
 ## [17.1.0] - 2026-12-05
 
 ### Changed
