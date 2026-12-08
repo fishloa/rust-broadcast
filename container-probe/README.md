@@ -58,7 +58,7 @@ allocates the internal candidate `Vec` once (pinned by `tests/alloc_bound.rs`).
 
 ```toml
 [dependencies]
-container-probe = "0.7"
+container-probe = "0.8"
 ```
 
 ## Quick start

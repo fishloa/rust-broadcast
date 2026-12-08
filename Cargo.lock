@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-bitstream"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "broadcast-core",
  "isobmff",
@@ -624,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "caption-convert"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -868,7 +868,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "container-probe"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-core",
@@ -1223,7 +1223,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-ci"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1267,7 +1267,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-csa"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "criterion",
  "mpeg-ts",
@@ -2676,7 +2676,7 @@ dependencies = [
 
 [[package]]
 name = "multimux-cli"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "clap",
  "multimux",
@@ -2900,7 +2900,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "playout-runtime"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -3315,7 +3315,7 @@ dependencies = [
 
 [[package]]
 name = "rist-runtime"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -3534,7 +3534,7 @@ dependencies = [
 
 [[package]]
 name = "rtp-packet"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -4076,7 +4076,7 @@ dependencies = [
 
 [[package]]
 name = "st291"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -4324,7 +4324,7 @@ dependencies = [
 
 [[package]]
 name = "timed-metadata"
-version = "0.13.1"
+version = "0.14.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -4663,7 +4663,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "ule"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",

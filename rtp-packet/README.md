@@ -9,7 +9,7 @@ The [crate-root guide](https://docs.rs/rtp-packet) has the quickstart, the `How 
 
 ```toml
 [dependencies]
-rtp-packet = "0.10"
+rtp-packet = "0.11"
 ```
 
 ## What it does / what it does not

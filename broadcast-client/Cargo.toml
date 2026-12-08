@@ -17,7 +17,7 @@ features = ["serde"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.1", default-features = false, features = ["h264", "hevc", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["h264", "hevc", "isobmff"] }
 broadcast-common  = { path = "../broadcast-common", version = "15.2.0", default-features = false, features = ["std", "jiff", "lang"] }
 broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false, features = ["jiff", "http-date", "url", "std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
@@ -34,7 +34,7 @@ dash-runtime       = { path = "../dash-runtime", version = "0.9.0" }
 broadcast-hls      = { path = "../broadcast-hls", version = "0.11.0" }
 smooth-runtime     = { path = "../smooth-runtime", version = "0.6.0" }
 rtsp-runtime       = { path = "../rtsp-runtime", version = "0.16.0", default-features = false }
-rtp-packet         = { path = "../rtp-packet", version = "0.10.0", default-features = false, features = ["std"] }
+rtp-packet         = { path = "../rtp-packet", version = "0.11.0", default-features = false, features = ["std"] }
 srt-runtime        = { path = "../srt-runtime", version = "0.14.0", default-features = false, features = ["std", "crypto", "link"] }
 rtmp-runtime       = { path = "../rtmp-runtime", version = "0.14.0", default-features = false, features = ["target"] }
 rustls-pki-types  = { version = "1", default-features = false, features = ["alloc"] }

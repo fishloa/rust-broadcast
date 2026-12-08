@@ -25,7 +25,7 @@ isobmff           = { path = "../isobmff",       version = "0.2.0", default-feat
 isobmff-tokio     = { path = "../isobmff-tokio", version = "0.2.0" }
 # Smooth manifest rendering (`output::smooth`) and the Smooth-pull encryption
 # probe: the single XML dependency of the crates that read or write XML.
-container-probe   = { path = "../container-probe", version = "0.7.0" }
+container-probe   = { path = "../container-probe", version = "0.8.0" }
 # HLS (M3U8) playlist syntax (issue #878): `source::hls_pull` builds/parses
 # playlists via this crate directly rather than through `transmux`.
 broadcast-hls     = { path = "../broadcast-hls", version = "0.11.0" }
@@ -180,7 +180,7 @@ webrtc-runtime    = { path = "../webrtc-runtime", version = "0.12.0", optional =
 # `RtpPacket` rather than masking header byte 1. The source one is not
 # feature-gated, so this dependency is unconditional; it is a small,
 # `no_std`-capable crate with no `rtc-dtls` tree behind it.
-rtp-packet        = { path = "../rtp-packet", version = "0.10.0", default-features = false }
+rtp-packet        = { path = "../rtp-packet", version = "0.11.0", default-features = false }
 # The DVR archive (format, writer roll/retention state machine, catch-up read
 # planning) and its blocking `fs` adapter: `route` records through
 # `FsRecorder`, `output::catchup` reads through `FsArchive`.
@@ -202,7 +202,7 @@ mpeg-ps           = { path = "../mpeg-ps", version = "0.12.0" }
 # `timed_metadata::event::SourcePayload::Scte35`. A transitive dep through
 # `media-plane` alone cannot be named inside a pattern match (edition 2024
 # requires it be declared), hence the direct dependency.
-timed-metadata    = { path = "../timed-metadata", version = "0.13.1", default-features = false }
+timed-metadata    = { path = "../timed-metadata", version = "0.14.0", default-features = false }
 # Teletext subtitle pages -> WebVTT cues (`source::split_subtitle`, issue
 # #1428): the PES data-field decoder and cue extractor behind the SUBTITLES
 # renditions, not re-implemented here.
@@ -245,7 +245,7 @@ name = "serve_rtsp"
 name = "custom_scheme"
 
 [dev-dependencies]
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.1", default-features = false, features = ["h264", "hevc", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["h264", "hevc", "isobmff"] }
 quick-xml         = { workspace = true }
 test-fixtures = { path = "../test-fixtures" }
 workspace-guards = { path = "../workspace-guards" }
@@ -280,7 +280,7 @@ scte35-splice    = { path = "../scte35-splice", version = "9.2.0" }
 # `multimux/src/seam_tests/whip_whep_timers.rs` can build the RTP packet a loopback WebRTC
 # peer encrypts and sends — the only honest way to drive a WHIP session to a
 # decrypted `Events` feed (the reap path the idle-clock-leak test pins).
-rtp-packet       = { path = "../rtp-packet", version = "0.10.0", default-features = false }
+rtp-packet       = { path = "../rtp-packet", version = "0.11.0", default-features = false }
 # `rtc-dtls` so the same loopback test can pre-generate its client DTLS
 # certificate (and so signal its genuine fingerprint in the offer before
 # construction). Already a transitive dep via `webrtc-runtime/media` at the

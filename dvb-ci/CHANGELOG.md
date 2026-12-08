@@ -6,6 +6,11 @@ versioning.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-08
+
+### Changed
+- Now depends on `mpeg-ts` 0.12 (was 0.11), matching the rest of the 2026-12-08 release. Older releases of this crate stay on the previous lines and clash with that release's crates. No API change of its own.
+
 ## [0.15.1] - 2026-12-05
 
 ### Changed

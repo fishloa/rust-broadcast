@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-bitstream"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "broadcast-core",
  "isobmff",
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "container-probe"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-core",
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "rtp-packet"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "timed-metadata"
-version = "0.13.1"
+version = "0.14.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",

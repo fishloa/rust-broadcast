@@ -1,6 +1,6 @@
 [package]
 name    = "container-probe"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 description = "Robust media container-format detection — MPEG-2 TS (188/192/204/208 stride + phase), ISOBMFF, Matroska/WebM, MPEG-PS, FLV, MXF, WAV, Ogg, ASF, and elementary streams."
 license      = "MIT OR Apache-2.0"
@@ -22,7 +22,7 @@ broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-featur
 # and `mpeg-audio`). The probers keep their own chain walk, scoring and fixture
 # builders; only the header parse is shared, so a probe can never disagree with
 # the demuxers about what a frame header is.
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.1", default-features = false, features = ["aac", "mpeg-audio"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["aac", "mpeg-audio"] }
 
 # Dev-only: the drift guard pins this crate's constants against the crates that
 # already validate them against real fixtures.

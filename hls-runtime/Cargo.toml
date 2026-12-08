@@ -26,10 +26,10 @@ broadcast-hls     = { path = "../broadcast-hls", version = "0.11.0", default-fea
 # `server::engine::HlsOrigin` renders SCTE-35 cues from the trunk's event
 # ring as `#EXT-X-DATERANGE` tag lines via `Timeline::with_anchor`/`to_daterange`
 # (issue #965). timed-metadata is `no_std`+`alloc`, so it does not force `std`.
-timed-metadata    = { path = "../timed-metadata", version = "0.13.1", default-features = false }
+timed-metadata    = { path = "../timed-metadata", version = "0.14.0", default-features = false }
 # `client::engine` decides whether a fetched segment body is media with the
 # shared `segment` checks (the DASH client uses the same ones).
-container-probe   = { path = "../container-probe", version = "0.7.0", default-features = false }
+container-probe   = { path = "../container-probe", version = "0.8.0", default-features = false }
 # The TS sync byte and packet size the classic TS-segment detection reads are
 # `mpeg_ts::ts`'s own constants, so HLS cannot drift from the demuxer's framing.
 mpeg-ts           = { path = "../mpeg-ts", version = "0.12.0", default-features = false }

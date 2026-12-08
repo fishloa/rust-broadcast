@@ -16,7 +16,7 @@ readme       = "README.md"
 broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false, features = ["base64"] }
 # The bitstream parsers that used to be private modules here (the bit reader,
 # NAL classification, Annex B conversion, access-unit splitting).
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.1", default-features = false, features = ["h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio", "isobmff"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 thiserror  = { version = "2", default-features = false }
 # Calendar and duration handling (SP5): CLI availabilityStartTime, xs:duration parse/build. `std`-only, so the no_std core is unaffected.
@@ -38,7 +38,7 @@ isobmff    = { path = "../isobmff", version = "0.2.0", default-features = false 
 mpeg-ts    = { path = "../mpeg-ts",  version = "0.12.0", default-features = false }
 mpeg-pes   = { path = "../mpeg-pes", version = "0.11.0", default-features = false }
 mpeg-ps    = { path = "../mpeg-ps",  version = "0.12.0", default-features = false, optional = true }
-rtp-packet = { path = "../rtp-packet", version = "0.10.0", default-features = false, optional = true }
+rtp-packet = { path = "../rtp-packet", version = "0.11.0", default-features = false, optional = true }
 bytes      = { version = "1", default-features = false }
 # Caption presence detection (`caption_detect`): `cc_data()` triplets and the 708 service decoder.
 cc-data    = { path = "../cc-data", version = "0.12.1", default-features = false, features = ["decode"], optional = true }
@@ -73,7 +73,7 @@ rtmp-runtime = { path = "../rtmp-runtime", version = "0.14.0", default-features 
 # `detect_container` used a fixed-offset TS check that missed M2TS (192-byte
 # stride) and mid-packet captures; `container-probe` is the crate built to
 # replace exactly that. Optional so the `no_std` library build stays free of it.
-container-probe = { path = "../container-probe", version = "0.7.0", default-features = false, optional = true }
+container-probe = { path = "../container-probe", version = "0.8.0", default-features = false, optional = true }
 # Typed MISB ST 0601 packets (`Sample::misb`): the framing, the checksum
 # verdict, the items in wire order and the telemetry getters live in that
 # crate; this one only hands it the bytes. `no_std` + alloc.
@@ -156,7 +156,7 @@ motion-imagery-metadata = ["dep:motion-imagery-metadata", "broadcast-common/std"
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
 test-harness = { path = "../test-harness" }
-container-probe = { path = "../container-probe", version = "0.7.0" }
+container-probe = { path = "../container-probe", version = "0.8.0" }
 # `tests/it/rtp.rs` / `golden_wire.rs` render the session description over
 # `rtp_run::RtpOutput::medias` with the one workspace builder (`rtsp-runtime::sdp`).
 # Dev-only: transmux itself never depends on the RTSP crate.

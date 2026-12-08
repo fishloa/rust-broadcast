@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+### Changed
+- Now depends on `isobmff` 0.2 (was 0.1), matching the rest of the 2026-12-08 release. Older releases of this crate stay on the previous lines and clash with that release's crates. No API change of its own.
+
 ## [0.1.1] - 2026-12-05
 
 ### Added

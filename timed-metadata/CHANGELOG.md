@@ -4,6 +4,11 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-08
+
+### Changed
+- Now depends on `isobmff` 0.2 (was 0.1) and `broadcast-hls` 0.11 (was 0.10), matching the rest of the 2026-12-08 release. Older releases of this crate stay on the previous lines and clash with that release's crates. No API change of its own.
+
 ## [0.13.1] - 2026-12-05
 
 ### Changed
