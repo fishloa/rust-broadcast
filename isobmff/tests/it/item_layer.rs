@@ -792,10 +792,7 @@ fn iloc_extents_that_occupy_no_bytes_are_a_typed_error() {
 #[test]
 fn a_huge_item_count_under_a_small_limit_is_a_typed_error() {
     let bytes = test_fixtures::read("heif/plain.heic");
-    let limits = isobmff::Limits {
-        max_items: 0,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits().with_max_items(0);
     let config = ItemReaderConfig::new(test_harness::isobmff_limits()).with_limits(limits);
     let err = expect_load_error(&bytes, config);
     assert!(

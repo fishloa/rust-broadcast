@@ -53,21 +53,20 @@ impl SrtPeer {
     }
 
     pub fn with_isn(cipher: Cipher, passphrase: Option<&str>, latency_ms: u16, isn: u32) -> Self {
-        let mut config = HandshakeConfig::new(
-            core::time::Duration::from_millis(120),
-            1500,
-            8192,
-            core::time::Duration::from_micros(83_333),
-            12,
-        )
-        .with_latency(std::time::Duration::from_millis(u64::from(latency_ms)))
-        .with_initial_seq_number(isn)
-        .with_encryption_field(match cipher {
-            Cipher::Clear => EncryptionField::NoEncryption,
-            Cipher::Aes128 => EncryptionField::Aes128,
-            Cipher::Aes192 => EncryptionField::Aes192,
-            Cipher::Aes256 => EncryptionField::Aes256,
-        });
+        let mut config = HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_latency(core::time::Duration::from_millis(120))
+            .with_mtu(1500)
+            .with_max_flow_window_size(8192)
+            .with_retransmit_after(core::time::Duration::from_micros(83_333))
+            .with_max_retries(12)
+            .with_latency(std::time::Duration::from_millis(u64::from(latency_ms)))
+            .with_initial_seq_number(isn)
+            .with_encryption_field(match cipher {
+                Cipher::Clear => EncryptionField::NoEncryption,
+                Cipher::Aes128 => EncryptionField::Aes128,
+                Cipher::Aes192 => EncryptionField::Aes192,
+                Cipher::Aes256 => EncryptionField::Aes256,
+            });
         if let Some(p) = passphrase {
             config.crypto = Some(CryptoConfig::new(
                 p.as_bytes().to_vec(),

@@ -16,7 +16,9 @@ fn ca_pids_of_pmts(bytes: &[u8]) -> BTreeSet<u16> {
     use dvb_si::descriptors::any::DescriptorLoop;
     use dvb_si::descriptors::ca::{self, CaDescriptor};
     use dvb_si::tables::pmt::PmtSection;
-    let mut demux = SiDemux::new(SiDemuxConfig::new(nz(4096)));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend).with_gate_capacity(nz(4096)),
+    );
     let mut found = BTreeSet::new();
     for pkt in packets(bytes) {
         for ev in demux.feed(pkt) {

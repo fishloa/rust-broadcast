@@ -139,19 +139,25 @@ pub struct FileReaderConfig {
 }
 
 impl FileReaderConfig {
-    /// Construct with sensible runtime defaults: pacing on, 3 read retries at
-    /// 500 ms and no loop cap. Use the `with_*` builders to tune the remaining
-    /// knobs.
-    pub fn new(path: PathBuf, loop_file: bool, trunk: Arc<Trunk>) -> Self {
+    /// Construct for `path` feeding `trunk`, with sensible runtime defaults:
+    /// played once, pacing on, 3 read retries at 500 ms and no loop cap. Use
+    /// the `with_*` builders to tune the remaining knobs.
+    pub fn new(path: PathBuf, trunk: Arc<Trunk>) -> Self {
         FileReaderConfig {
             path,
-            loop_file,
+            loop_file: false,
             trunk,
             pace: true,
             max_retries: DEFAULT_MAX_RETRIES,
             retry_interval: DEFAULT_RETRY_INTERVAL,
             max_loops: None,
         }
+    }
+
+    /// Set [`Self::loop_file`]: restart from the beginning at end of file.
+    pub fn with_loop_file(mut self, loop_file: bool) -> Self {
+        self.loop_file = loop_file;
+        self
     }
 
     /// Set [`Self::pace`].
@@ -579,40 +585,45 @@ const FILE_PS_FALLBACK_FRAME_DURATION: u32 = 3600;
 /// The memory and merge bounds of a file route's playout for a file of
 /// `total_len` bytes; the numbers are this server's, media-plane has none.
 fn file_stream_limits(total_len: u64) -> FileStreamLimits {
-    FileStreamLimits {
-        max_queued_bytes: FILE_MAX_QUEUED_BYTES,
-        read_ahead: FILE_READ_AHEAD,
-        interleave_skew: FILE_INTERLEAVE_SKEW,
-        start_window: FILE_START_WINDOW,
-        start_window_bytes: FILE_START_WINDOW_BYTES,
-        pts_window: FILE_PTS_WINDOW,
-        max_samples_per_drain: crate::source::const_nz(FILE_MAX_SAMPLES_PER_DRAIN),
-        mp4: mp4_config(total_len),
-        matroska: matroska_config(total_len),
-        flv: transmux::FlvDemuxLimits::for_profile(broadcast_core::Profile::Server),
-        ts: transmux::TsDemuxLimits::new(
-            FILE_TS_MAX_PES_UNIT_BYTES,
-            FILE_TS_PROBE_BYTES,
-            FILE_TS_PROBE_TOTAL_BYTES,
-            FILE_TS_PROBE_BYTES,
-            FILE_TS_DEGRADED_EVENTS_MAX,
-            FILE_TS_PROGRAMMES_MAX,
-            FILE_TS_ES_PIDS_MAX,
-            FILE_TS_PES_TOTAL_BYTES,
-        ),
-        ps: transmux::ps_demux::PsDemuxLimits::new(
-            FILE_PS_PROBE_BYTES,
-            FILE_PS_HELD_SAMPLES,
-            FILE_PS_HELD_BYTES,
-            FILE_PS_TOTAL_HELD_BYTES,
-            FILE_PS_MAX_STREAMS,
-            FILE_PS_MAX_ACCESS_UNIT_BYTES,
-            FILE_PS_FALLBACK_FRAME_DURATION,
-            mpeg_ps::PsLimits {
-                max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-            },
-        ),
-    }
+    FileStreamLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_matroska(matroska_config(total_len))
+        .with_max_queued_bytes(FILE_MAX_QUEUED_BYTES)
+        .with_read_ahead(FILE_READ_AHEAD)
+        .with_interleave_skew(FILE_INTERLEAVE_SKEW)
+        .with_start_window(FILE_START_WINDOW)
+        .with_start_window_bytes(FILE_START_WINDOW_BYTES)
+        .with_pts_window(FILE_PTS_WINDOW)
+        .with_max_samples_per_drain(crate::source::const_nz(FILE_MAX_SAMPLES_PER_DRAIN))
+        .with_mp4(mp4_config(total_len))
+        .with_flv(transmux::FlvDemuxLimits::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .with_ts(
+            transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_unit_bytes(FILE_TS_MAX_PES_UNIT_BYTES)
+                .with_max_probe_backlog_bytes(FILE_TS_PROBE_BYTES)
+                .with_max_probe_backlog_total_bytes(FILE_TS_PROBE_TOTAL_BYTES)
+                .with_max_unattributed_bytes(FILE_TS_PROBE_BYTES)
+                .with_max_degraded_events(FILE_TS_DEGRADED_EVENTS_MAX)
+                .with_max_programs(FILE_TS_PROGRAMMES_MAX)
+                .with_max_es_pids(FILE_TS_ES_PIDS_MAX)
+                .with_max_pes_total_bytes(FILE_TS_PES_TOTAL_BYTES)
+                .with_damaged_units(transmux::UnitLossPolicy::Drop),
+        )
+        .with_ps(
+            transmux::ps_demux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_probe_bytes(FILE_PS_PROBE_BYTES)
+                .with_max_held_samples(FILE_PS_HELD_SAMPLES)
+                .with_max_held_bytes(FILE_PS_HELD_BYTES)
+                .with_max_total_held_bytes(FILE_PS_TOTAL_HELD_BYTES)
+                .with_max_streams(FILE_PS_MAX_STREAMS)
+                .with_max_unit_bytes(FILE_PS_MAX_ACCESS_UNIT_BYTES)
+                .with_fallback_frame_duration(FILE_PS_FALLBACK_FRAME_DURATION)
+                .with_scanner(
+                    mpeg_ps::PsLimits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+                ),
+        )
 }
 
 /// The MP4 stage policy for a file of `total_len` bytes: a caller-chosen
@@ -650,29 +661,27 @@ const MKV_MAX_READ_BYTES: u64 = 1024 * 1024;
 const MKV_MAX_RESYNC_BYTES: u64 = 1024 * 1024;
 
 fn matroska_limits() -> broadcast_matroska::Limits {
-    broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
-        max_depth: MKV_MAX_DEPTH,
-        max_element_bytes: MKV_MAX_ELEMENT_BYTES,
-        max_children: MKV_MAX_CHILDREN,
-        max_master_bytes: MKV_MAX_MASTER_BYTES,
-        max_tracks: MKV_MAX_TRACKS,
-        max_lace_frames: MKV_MAX_LACE_FRAMES,
-        max_cues: MKV_MAX_CUES,
-        max_clusters: MKV_MAX_CLUSTERS,
-        max_block_header_bytes: MKV_MAX_BLOCK_HEADER_BYTES,
-        max_read_bytes: MKV_MAX_READ_BYTES,
-        max_resync_bytes: MKV_MAX_RESYNC_BYTES,
-    })
+    broadcast_matroska::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(MKV_MAX_DEPTH)
+        .with_max_element_bytes(MKV_MAX_ELEMENT_BYTES)
+        .with_max_children(MKV_MAX_CHILDREN)
+        .with_max_master_bytes(MKV_MAX_MASTER_BYTES)
+        .with_max_tracks(MKV_MAX_TRACKS)
+        .with_max_lace_frames(MKV_MAX_LACE_FRAMES)
+        .with_max_cues(MKV_MAX_CUES)
+        .with_max_clusters(MKV_MAX_CLUSTERS)
+        .with_max_block_header_bytes(MKV_MAX_BLOCK_HEADER_BYTES)
+        .with_max_read_bytes(MKV_MAX_READ_BYTES)
+        .with_max_resync_bytes(MKV_MAX_RESYNC_BYTES)
 }
 
 /// The Matroska stage policy for a file of `total_len` bytes.
 fn matroska_config(total_len: u64) -> transmux::matroska_demux::MatroskaDemuxConfig {
-    transmux::matroska_demux::MatroskaDemuxConfig::new(
-        matroska_limits(),
-        MATROSKA_MAX_HELD_BYTES,
-        MATROSKA_MAX_HELD_BYTES,
-    )
-    .with_total_len(Some(total_len))
+    transmux::matroska_demux::MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(matroska_limits())
+        .with_max_held_bytes(MATROSKA_MAX_HELD_BYTES)
+        .with_max_unspaced_hold_bytes(MATROSKA_MAX_HELD_BYTES)
+        .with_total_len(Some(total_len))
 }
 
 /// Read exactly `len` bytes at absolute `offset`, or fewer only at end of
@@ -765,7 +774,7 @@ impl FileReader {
     /// Convenience constructor with pacing and retries on, `loop_file` as
     /// given, and no loop cap.
     pub fn standard(path: PathBuf, loop_file: bool, trunk: Arc<Trunk>) -> Self {
-        FileReader::new(FileReaderConfig::new(path, loop_file, trunk))
+        FileReader::new(FileReaderConfig::new(path, trunk).with_loop_file(loop_file))
     }
 }
 
@@ -1045,7 +1054,8 @@ mod playout_tests {
         let fixture = test_fixtures::path("ts/h264-aac.ts");
         let trunk = media_plane::trunk::Trunk::new(crate::source::driver_trunk_config(8));
         let reader = FileReader::new(
-            FileReaderConfig::new(fixture, true, trunk)
+            FileReaderConfig::new(fixture, trunk)
+                .with_loop_file(true)
                 .with_pace(true)
                 .with_max_retries(0),
         );
@@ -1077,7 +1087,8 @@ mod playout_tests {
         let trunk = media_plane::trunk::Trunk::new(crate::source::driver_trunk_config(8));
         let reader = FileReader::new(
             // `loop_file = true`: a detached task would never end on its own.
-            FileReaderConfig::new(fixture, true, trunk)
+            FileReaderConfig::new(fixture, trunk)
+                .with_loop_file(true)
                 .with_pace(true)
                 .with_max_retries(0),
         );
@@ -1221,10 +1232,7 @@ mod playout_tests {
             STANDALONE_PROGRAM,
             Looping::Forever,
             false,
-            FileStreamLimits {
-                matroska: matroska_config(total),
-                ..file_stream_limits(total)
-            },
+            file_stream_limits(total).with_matroska(matroska_config(total)),
         );
         let outcome = drive_matroska(
             &mut session,
@@ -1338,10 +1346,7 @@ mod playout_tests {
             STANDALONE_PROGRAM,
             Looping::Once,
             true,
-            FileStreamLimits {
-                matroska: matroska_config(total),
-                ..file_stream_limits(total)
-            },
+            file_stream_limits(total).with_matroska(matroska_config(total)),
         );
         let released = drive_matroska(&mut session, &bytes, |_| false, stage::Instant::ZERO)
             .await

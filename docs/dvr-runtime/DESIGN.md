@@ -600,8 +600,8 @@ number that was never in it unreachable: a caller serves `Ok(None)` from its liv
 highest archived sequence, and `recover_spans(period)` lists a period's boxes for recovery. `cached_periods()` reports the
 cache's size.
 
-**`CacheLimits`** is the caller's bound on the parsed-playlist cache: `CacheLimits::new(entries: usize, segments:
-usize)`. The least recently used playlist is dropped while either bound is exceeded.
+**`CacheLimits`** is the caller's bound on the parsed-playlist cache: `CacheLimits::for_profile(profile)` with
+`with_entries`/`with_segments`/`with_playlist`. The least recently used playlist is dropped while either bound is exceeded.
 
 **`family`** lists the non-default program archives of one route under an archive root:
 

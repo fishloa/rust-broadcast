@@ -19,44 +19,52 @@ use media_plane::ingress::{ProgramId, SessionEvent};
 const MIB: usize = 1 << 20;
 
 fn limits() -> FileStreamLimits {
-    FileStreamLimits {
-        max_queued_bytes: 8 * MIB,
-        read_ahead: std::time::Duration::from_secs(2),
-        interleave_skew: std::time::Duration::from_secs(1),
-        start_window: std::time::Duration::from_secs(10),
-        start_window_bytes: 16 * MIB,
-        pts_window: 64,
-        max_samples_per_drain: std::num::NonZeroUsize::MIN.saturating_add(255),
-        mp4: transmux::mp4_demux::Mp4DemuxConfig::new(test_harness::isobmff_limits()),
-        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(
-            test_harness::collect::matroska_limits(),
-            64 * MIB,
-            64 * MIB,
-        ),
-        ts: transmux::TsDemuxLimits::new(
-            core::num::NonZeroUsize::MAX,
-            4 * MIB,
-            64 * MIB,
-            4 * MIB,
-            1 << 20,
-            512,
-            2048,
-            64 << 20,
-        ),
-        ps: transmux::ps_demux::PsDemuxLimits::new(
-            MIB,
-            4096,
-            256 * MIB,
-            512 << 20,
-            256,
-            64 * MIB,
-            3600,
-            mpeg_ps::PsLimits {
-                max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-            },
-        ),
-        flv: test_harness::flv_demux_limits(),
-    }
+    FileStreamLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_matroska(
+            transmux::matroska_demux::MatroskaDemuxConfig::for_profile(
+                broadcast_core::Profile::Headend,
+            )
+            .with_limits(test_harness::collect::matroska_limits())
+            .with_max_held_bytes(64 * MIB)
+            .with_max_unspaced_hold_bytes(64 * MIB),
+        )
+        .with_max_queued_bytes(8 * MIB)
+        .with_read_ahead(std::time::Duration::from_secs(2))
+        .with_interleave_skew(std::time::Duration::from_secs(1))
+        .with_start_window(std::time::Duration::from_secs(10))
+        .with_start_window_bytes(16 * MIB)
+        .with_pts_window(64)
+        .with_max_samples_per_drain(std::num::NonZeroUsize::MIN.saturating_add(255))
+        .with_mp4(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        ))
+        .with_ts(
+            transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
+                .with_max_probe_backlog_bytes(4 * MIB)
+                .with_max_probe_backlog_total_bytes(64 * MIB)
+                .with_max_unattributed_bytes(4 * MIB)
+                .with_max_degraded_events(1 << 20)
+                .with_max_programs(512)
+                .with_max_es_pids(2048)
+                .with_max_pes_total_bytes(64 << 20)
+                .with_damaged_units(transmux::UnitLossPolicy::Drop),
+        )
+        .with_ps(
+            transmux::ps_demux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_probe_bytes(MIB)
+                .with_max_held_samples(4096)
+                .with_max_held_bytes(256 * MIB)
+                .with_max_total_held_bytes(512 << 20)
+                .with_max_streams(256)
+                .with_max_unit_bytes(64 * MIB)
+                .with_fallback_frame_duration(3600)
+                .with_scanner(
+                    mpeg_ps::PsLimits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+                ),
+        )
+        .with_flv(test_harness::flv_demux_limits())
 }
 
 #[global_allocator]

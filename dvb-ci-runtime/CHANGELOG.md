@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Technically breaking: `DriverBounds`, `CiDataTimings`, `StackBounds`, `TransportBounds` are `#[non_exhaustive]`. Build each with `for_profile(profile)` and the `with_*` setters (now `const fn` where the body allows) instead of a struct literal, so a field added later takes its preset value instead of breaking the caller.
+
+### Added
+
+- `TransportBounds`, `StackBounds`, `DriverBounds` and `CiDataTimings` have a `const` `with_*` setter for every field; `en50221_host()` and `linux_dvb_ci()` stay their presets.
+
 ## [0.23.1] - 2026-12-05
 
 ### Added

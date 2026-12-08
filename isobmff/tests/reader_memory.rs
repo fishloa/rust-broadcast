@@ -112,10 +112,7 @@ fn queued_moofs_are_charged_by_their_decoded_samples() {
     }
     let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
-        .with_limits(Limits {
-            max_fragment_samples: SAMPLE_LIMIT,
-            ..test_harness::isobmff_limits()
-        });
+        .with_limits(test_harness::isobmff_limits().with_max_fragment_samples(SAMPLE_LIMIT));
     test_alloc::ThreadCapped::<CAP>::reset_peak();
     let before = test_alloc::ThreadCapped::<CAP>::live();
     let error = drive(&bytes, config);
@@ -199,11 +196,9 @@ fn a_plain_read_keeps_no_top_level_box() {
 #[test]
 fn carried_boxes_stop_at_the_callers_budget() {
     let bytes = progressive_with_free_tail();
-    let config = ReaderConfig::new(isobmff::Limits {
-        max_carried_box_bytes: CARRY_BUDGET,
-        ..test_harness::isobmff_limits()
-    })
-    .with_total_len(Some(bytes.len() as u64));
+    let config =
+        ReaderConfig::new(test_harness::isobmff_limits().with_max_carried_box_bytes(CARRY_BUDGET))
+            .with_total_len(Some(bytes.len() as u64));
     let (damages, peak) = drive_counting(&bytes, config);
     let over = damages
         .iter()
@@ -222,12 +217,10 @@ fn carried_boxes_stop_at_the_callers_budget() {
 #[test]
 fn carried_boxes_past_the_budget_are_an_error_when_strict() {
     let bytes = progressive_with_free_tail();
-    let config = ReaderConfig::new(isobmff::Limits {
-        max_carried_box_bytes: CARRY_BUDGET,
-        ..test_harness::isobmff_limits()
-    })
-    .with_total_len(Some(bytes.len() as u64))
-    .with_mode(isobmff::Mode::Strict);
+    let config =
+        ReaderConfig::new(test_harness::isobmff_limits().with_max_carried_box_bytes(CARRY_BUDGET))
+            .with_total_len(Some(bytes.len() as u64))
+            .with_mode(isobmff::Mode::Strict);
     let error = drive(&bytes, config);
     assert!(
         matches!(
@@ -380,10 +373,7 @@ fn overlapping_extents_stop_at_the_item_byte_bound() {
     let before = test_alloc::ThreadCapped::<CAP>::live();
     let (image, damages) = load_image(
         &bytes,
-        Limits {
-            max_metadata_item_bytes: limit,
-            ..test_harness::isobmff_limits()
-        },
+        test_harness::isobmff_limits().with_max_metadata_item_bytes(limit),
     );
     let peak = test_alloc::ThreadCapped::<CAP>::peak().saturating_sub(before);
     let item = image.item(ItemId::new(1)).expect("item 1");
@@ -423,10 +413,7 @@ fn an_item_construction_chain_resolves_once_within_the_range_bound() {
     let before = test_alloc::ThreadCapped::<CAP>::live();
     let (image, damages) = load_image(
         &bytes,
-        Limits {
-            max_item_ranges: ITEM_RANGES,
-            ..test_harness::isobmff_limits()
-        },
+        test_harness::isobmff_limits().with_max_item_ranges(ITEM_RANGES),
     );
     let peak = test_alloc::ThreadCapped::<CAP>::peak().saturating_sub(before);
     let head = image.item(ItemId::new(1)).expect("head item");
@@ -472,10 +459,7 @@ fn empty_mdats_after_an_uncovered_moof() -> Vec<u8> {
 #[test]
 fn an_uncovered_moof_is_resolved_once_per_new_mdat_up_to_the_callers_cap() {
     let bytes = empty_mdats_after_an_uncovered_moof();
-    let limits = Limits {
-        max_mdat_ranges_per_fragment: MDAT_RANGE_CAP,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits().with_max_mdat_ranges_per_fragment(MDAT_RANGE_CAP);
     let mut reader =
         Reader::new(ReaderConfig::new(limits).with_total_len(Some(bytes.len() as u64)));
     loop {
@@ -543,10 +527,7 @@ fn top_level_boxes_stop_at_the_callers_count() {
     for _ in 0..HOSTILE_TOP_LEVEL_BOXES {
         bytes.extend_from_slice(&boxed(b"free", &[]));
     }
-    let limits = Limits {
-        max_top_level_boxes: TOP_LEVEL_CAP,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits().with_max_top_level_boxes(TOP_LEVEL_CAP);
     let config = ItemReaderConfig::new(limits).with_total_len(Some(bytes.len() as u64));
     let mut reader = ItemReader::new(config);
     let error = loop {

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Technically breaking: `Limits` is `#[non_exhaustive]`. Build it with `for_profile(profile)` and the `with_*` setters (now `const fn` where the body allows) instead of a struct literal, so a field added later takes its preset value instead of breaking the caller.
+- Technically breaking: `limits::Limits::xml` (a `broadcast_common::xml_chars::XmlLimits`) replaces the five XML fields `max_bytes`, `max_depth`, `max_elements`, `max_attribute_bytes` and `max_attributes`, and `Limits::xml_limits()` is removed. The five `with_*` setters still set them.
+
 ## [0.4.1] - 2026-12-05
 
 ### Added

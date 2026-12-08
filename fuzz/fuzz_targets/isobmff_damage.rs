@@ -21,15 +21,13 @@ const MAX_RUN: usize = 64;
 /// Caps small enough that a hostile table cannot allocate its way out of the
 /// fuzzer's budget.
 fn fuzz_limits() -> Limits {
-    Limits {
-        max_depth: 16,
-        max_moov_bytes: 1 << 20,
-        max_samples_per_track: 1 << 16,
-        max_sample_bytes: 1 << 22,
-        max_fragment_bytes: 1 << 20,
-        max_metadata_item_bytes: 1 << 20,
-        ..isobmff_limits::base()
-    }
+    isobmff_limits::base()
+        .with_max_depth(16)
+        .with_max_moov_bytes(1 << 20)
+        .with_max_samples_per_track(1 << 16)
+        .with_max_sample_bytes(1 << 22)
+        .with_max_fragment_bytes(1 << 20)
+        .with_max_metadata_item_bytes(1 << 20)
 }
 
 /// A hostile file cannot describe more steps than this.

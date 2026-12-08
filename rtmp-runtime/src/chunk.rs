@@ -40,7 +40,8 @@ pub const DEFAULT_CHUNK_SIZE: ChunkSize = ChunkSize::new_unchecked(DEFAULT_CHUNK
 /// The four bounds [`ChunkAssembler`] holds a peer to, all chosen by the caller: the crate
 /// supplies none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
 pub struct ChunkLimits {
     /// Largest chunk size the peer may announce with Set Chunk Size (§5.4.1). The wire field is
     /// a 31-bit value, so a caller's ceiling is a policy about how much one chunk may hold;
@@ -926,12 +927,11 @@ impl ChunkAssembler {
     /// };
     /// wire.extend_from_slice(&writer.write(&media)?);
     ///
-    /// let mut assembler = ChunkAssembler::new(ChunkLimits {
-    ///     max_chunk_size: 1 << 20,
-    ///     max_message_len: 1 << 20,
-    ///     max_csids: 64,
-    ///     max_in_progress_bytes: 1 << 22,
-    /// });
+    /// let mut assembler = ChunkAssembler::new(ChunkLimits::for_profile(broadcast_core::Profile::Server)
+    ///     .with_max_chunk_size(1 << 20)
+    ///     .with_max_message_len(1 << 20)
+    ///     .with_max_csids(64)
+    ///     .with_max_in_progress_bytes(1 << 22));
     /// let mut rest: &[u8] = &wire;
     /// let mut sizes = Vec::new();
     /// assembler.feed(&wire);

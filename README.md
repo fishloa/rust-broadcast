@@ -196,7 +196,7 @@ use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::descriptors::AnyDescriptor;
 use dvb_si::tables::AnyTableSection;
 
-let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+let mut demux = SiDemux::new(SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(core::num::NonZeroUsize::MAX));
 for packet in ts_packets {                       // each aligned 188-byte packet
     for event in demux.feed(&packet) {           // only sections that changed
         if let Ok(AnyTableSection::SdtSection(sdt)) = event.table_section() {

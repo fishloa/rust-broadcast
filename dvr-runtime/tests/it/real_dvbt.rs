@@ -35,19 +35,23 @@ fn trunk_config() -> TrunkConfig {
 
 fn dvr_config() -> ArchiveConfig {
     let retention = RetentionLimits::unlimited().with_periods(nz(8));
-    ArchiveConfig::new(
+    ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        retention,
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_retention(retention)
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(4)))
 }
 
 fn services_in(ts: &[u8]) -> BTreeSet<u16> {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let mut services = BTreeSet::new();
     let mut offset = 0usize;
     while offset + TS_PACKET <= ts.len() {
@@ -80,15 +84,19 @@ pub struct Recording {
 pub fn record_into(root: test_fixtures::process::Scratch) -> Recording {
     let bytes = test_fixtures::read(FIXTURE);
     let mut driver = IngestDriver::new(
-        TsIngestSession::new(media_plane::ts_session::TsSessionLimits {
-            demux: test_harness::collect::ts_limits(),
-            held: media_plane::ts_session::HeldLimits {
-                samples: std::num::NonZeroUsize::MAX,
-                bytes: usize::MAX,
-            },
-            silent_pid_settle: Duration::from_secs(1),
-            read_bytes: std::num::NonZeroUsize::MIN.saturating_add(65_535),
-        }),
+        TsIngestSession::new(
+            media_plane::ts_session::TsSessionLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_demux(test_harness::collect::ts_limits())
+                .with_held(
+                    media_plane::ts_session::HeldLimits::for_profile(
+                        broadcast_core::Profile::Headend,
+                    )
+                    .with_samples(std::num::NonZeroUsize::MAX)
+                    .with_bytes(usize::MAX),
+                )
+                .with_silent_pid_settle(Duration::from_secs(1))
+                .with_read_bytes(std::num::NonZeroUsize::MIN.saturating_add(65_535)),
+        ),
         test_harness::plane::ingest_config(HandshakePolicy::establish_by(Instant::from_nanos(
             u64::MAX,
         )))
@@ -238,7 +246,8 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
     const TF1: u16 = 0x0601;
     let ts_bytes = test_fixtures::read(FIXTURE);
     let mut discover = SiDemux::new(
-        SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX)
             .with_dvb_si_pids(false)
             .with_pid(dvb_si::tables::eit::PID),
     );
@@ -300,14 +309,15 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
     let root = scratch("real-eit");
     let trunk = Arc::new(Trunk::new(trunk_config()));
     let writer = trunk.segment_writer().expect("writer");
-    let config = ArchiveConfig::new(
+    let config = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        RetentionLimits::unlimited().with_periods(nz(8)),
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_retention(RetentionLimits::unlimited().with_periods(nz(8)))
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(support::programme(TF1));
     let mut recorder = FsRecorder::new(

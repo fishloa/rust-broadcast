@@ -23,6 +23,7 @@ use broadcast_hls::PartIndex;
 /// let _ = media_plane::publish_queue::PublishQueueLimits::default();
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PublishQueueLimits {
     /// Hard cap on the number of **segments** (not parts: a part always rides
     /// behind its own segment, and a stuck segment cannot itself unstick a
@@ -307,7 +308,7 @@ impl PublishQueueLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_queued_segments: profile.select(
                 PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_EMBEDDED,
@@ -326,14 +327,14 @@ impl PublishQueueLimits {
 
     /// Replace [`Self::max_queued_segments`].
     #[must_use]
-    pub fn with_max_queued_segments(mut self, max_queued_segments: usize) -> Self {
+    pub const fn with_max_queued_segments(mut self, max_queued_segments: usize) -> Self {
         self.max_queued_segments = max_queued_segments;
         self
     }
 
     /// Replace [`Self::max_wait`].
     #[must_use]
-    pub fn with_max_wait(mut self, max_wait: core::time::Duration) -> Self {
+    pub const fn with_max_wait(mut self, max_wait: core::time::Duration) -> Self {
         self.max_wait = max_wait;
         self
     }

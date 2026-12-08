@@ -99,7 +99,9 @@ fn drain_records_resolved_and_unresolved_cue_counters() {
     let before = handle.render();
     let mut probe = Probe::new(
         core::num::NonZeroUsize::MAX,
-        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        compliance_probe::PcrLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_discontinuity_guard(core::time::Duration::from_secs(10))
+            .with_ewma_alpha(0.1),
     );
     let mut bridge = TrunkBridge::default();
     probe.note_media_time(&mut bridge, MediaTime::from_90khz_ticks(5_000));
@@ -144,7 +146,9 @@ fn drain_without_a_media_time_counts_no_reference() {
     let before = handle.render();
     let mut probe = Probe::new(
         core::num::NonZeroUsize::MAX,
-        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        compliance_probe::PcrLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_discontinuity_guard(core::time::Duration::from_secs(10))
+            .with_ewma_alpha(0.1),
     );
     let mut bridge = TrunkBridge::default();
     probe.drain_event_cursor(&mut bridge, &mut cursor);
@@ -188,7 +192,9 @@ fn an_overrun_event_ring_records_the_lagged_count() {
     let before = handle.render();
     let mut probe = Probe::new(
         core::num::NonZeroUsize::MAX,
-        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        compliance_probe::PcrLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_discontinuity_guard(core::time::Duration::from_secs(10))
+            .with_ewma_alpha(0.1),
     );
     let mut bridge = TrunkBridge::default();
     probe.drain_event_cursor(&mut bridge, &mut cursor);

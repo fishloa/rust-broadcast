@@ -15,14 +15,15 @@ use mpeg_ts::ts::TsHeader;
 
 /// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
 /// (the values `TsResync` always used).
-const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
-    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
-        Some(n) => n,
-        None => core::num::NonZeroUsize::MIN,
-    },
-    &mpeg_ts::resync::PacketStride::ALL,
-    mpeg_ts::resync::Unlocked::KeepWindow,
-);
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
+    .with_confirmations(
+        match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+            Some(n) => n,
+            None => core::num::NonZeroUsize::MIN,
+        },
+    )
+    .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+    .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
 
 /// Limits on the initial-track hold, counted from the first media of a connection. Measured on
 /// the committed captures, every declared stream had resolved within 0.76 s of media and 0.9 MB
@@ -42,6 +43,7 @@ pub(crate) struct HoldLimits {
     pub(crate) hold: crate::events::TracksHold,
     pub(crate) settle: Duration,
     pub(crate) si_gate_capacity: core::num::NonZeroUsize,
+    pub(crate) profile: broadcast_core::Profile,
 }
 
 impl HoldLimits {
@@ -52,6 +54,7 @@ impl HoldLimits {
             hold: config.tracks_hold,
             settle: config.tracks_hold_settle,
             si_gate_capacity: config.si_gate_capacity,
+            profile: config.profile,
         }
     }
 
@@ -124,11 +127,15 @@ pub(crate) struct DeclaredStreams {
 }
 
 impl DeclaredStreams {
-    pub(crate) fn new(si_gate_capacity: core::num::NonZeroUsize) -> Self {
+    pub(crate) fn new(
+        si_gate_capacity: core::num::NonZeroUsize,
+        profile: broadcast_core::Profile,
+    ) -> Self {
         Self {
             resync: TsResync::new(RESYNC),
             si: SiDemux::new(
-                SiDemuxConfig::new(si_gate_capacity)
+                SiDemuxConfig::for_profile(profile)
+                    .with_gate_capacity(si_gate_capacity)
                     .with_dvb_si_pids(false)
                     .with_pid(well_known::PAT),
             ),
@@ -222,6 +229,7 @@ mod tests {
         },
         settle: Duration::from_micros(500_000),
         si_gate_capacity: core::num::NonZeroUsize::MIN,
+        profile: broadcast_core::Profile::Headend,
     };
     const NO_TIME: Duration = Duration::ZERO;
 
@@ -252,7 +260,7 @@ mod tests {
 
     #[test]
     fn every_pat_program_needs_its_pmt_before_the_hold_can_end() {
-        let mut declared = DeclaredStreams::new(LIMITS.si_gate_capacity);
+        let mut declared = DeclaredStreams::new(LIMITS.si_gate_capacity, LIMITS.profile);
         declared.programs = [1u16, 2].into_iter().collect();
         declared.seen_pmts = [1u16].into_iter().collect();
         assert!(!declared.pmts_complete());
@@ -263,7 +271,7 @@ mod tests {
         assert!(declared.all_resolved(&BTreeSet::new()));
         assert!(declared.active_resolved(&BTreeSet::new()));
 
-        let none = DeclaredStreams::new(LIMITS.si_gate_capacity);
+        let none = DeclaredStreams::new(LIMITS.si_gate_capacity, LIMITS.profile);
         assert!(!none.pmts_complete());
         assert!(!none.all_resolved(&BTreeSet::new()));
         assert!(!none.active_resolved(&BTreeSet::new()));

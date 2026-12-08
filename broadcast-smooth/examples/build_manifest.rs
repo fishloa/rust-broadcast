@@ -14,17 +14,17 @@ const MANIFEST_LIMIT: Limit = Limit::new("Smooth manifest", MAX_MANIFEST_BYTES a
 
 const MAX_CODEC_PRIVATE_DATA_HEX_LEN: usize = 65_536;
 
-const LIMITS: SmoothLimits = SmoothLimits {
-    xml: XmlLimits {
-        max_bytes: MAX_MANIFEST_BYTES,
-        max_depth: 32,
-        max_elements: 100_000,
-        max_attribute_bytes: 2 * MAX_CODEC_PRIVATE_DATA_HEX_LEN,
-        max_attributes: 256,
-    },
-    max_chunk_run: 100_000,
-    max_codec_private_data_hex_len: MAX_CODEC_PRIVATE_DATA_HEX_LEN,
-};
+const LIMITS: SmoothLimits = SmoothLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_xml(
+        XmlLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_bytes(MAX_MANIFEST_BYTES)
+            .with_max_depth(32)
+            .with_max_elements(100_000)
+            .with_max_attribute_bytes(2 * MAX_CODEC_PRIVATE_DATA_HEX_LEN)
+            .with_max_attributes(256),
+    )
+    .with_max_chunk_run(100_000)
+    .with_max_codec_private_data_hex_len(MAX_CODEC_PRIVATE_DATA_HEX_LEN);
 
 /// One 2 s fragment at the 10 MHz manifest time scale.
 const LIVE_FRAGMENT_TICKS: u64 = 2 * 10_000_000;

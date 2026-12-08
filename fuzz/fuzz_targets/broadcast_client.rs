@@ -360,16 +360,18 @@ fn packetise(tracks: &[SeedTrack]) -> (Vec<broadcast_common::sdp::SdpMedia>, Vec
 /// Fold a whole TS fixture through the streaming demux into the tracks
 /// `packetise` needs (this fuzz crate is outside the workspace test harness).
 fn seed_tracks(bytes: &[u8]) -> Vec<SeedTrack> {
-    let mut demux = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
-        core::num::NonZeroUsize::new(1 << 20).unwrap(),
-        256 << 10,
-        1 << 20,
-        256 << 10,
-        1 << 20,
-        512,
-        2048,
-        64 << 20,
-    ))
+    let mut demux = transmux::StreamingTsDemux::new(
+        transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pes_unit_bytes(core::num::NonZeroUsize::new(1 << 20).unwrap())
+            .with_max_probe_backlog_bytes(256 << 10)
+            .with_max_probe_backlog_total_bytes(1 << 20)
+            .with_max_unattributed_bytes(256 << 10)
+            .with_max_degraded_events(1 << 20)
+            .with_max_programs(512)
+            .with_max_es_pids(2048)
+            .with_max_pes_total_bytes(64 << 20)
+            .with_damaged_units(transmux::UnitLossPolicy::Drop),
+    )
     .with_strict_pmt_order();
     demux.feed(bytes).expect("feed the TS seed");
     demux.finish().expect("finish the TS seed");
@@ -717,10 +719,11 @@ fn config_from(header: &[u8]) -> Config {
     config.tracks_hold_max_input_bytes = knob(header, 11, &HOLD_MAX_BYTES).max(quiet);
     config.timeline_jump = match knob(header, 12, &[0u8, 1, 2, 3]) {
         0 => None,
-        _ => Some(transmux::TimelineJumpConfig::new(
-            span_us(knob(header, 13, &JUMP_US)),
-            span_us(knob(header, 14, &JUMP_US)),
-        )),
+        _ => Some(
+            transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_backward(span_us(knob(header, 13, &JUMP_US)))
+                .with_forward_slack(span_us(knob(header, 14, &JUMP_US))),
+        ),
     };
     config.playout.vod_start_lead = span_us(knob(header, 15, &LEAD_US));
     config.playout.live_start_lead = span_us(knob(header, 16, &LEAD_US));

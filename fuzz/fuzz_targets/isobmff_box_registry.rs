@@ -84,10 +84,7 @@ fuzz_target!(|data: &[u8]| {
     let Some((&cap, bytes)) = data.split_first() else {
         return;
     };
-    let limits = Limits {
-        max_items: u32::from(cap),
-        ..isobmff_limits::base()
-    };
+    let limits = isobmff_limits::base().with_max_items(u32::from(cap));
     let mut registry = BoxRegistry::new();
     registry.register::<Plain>().expect("a private four-CC");
     registry

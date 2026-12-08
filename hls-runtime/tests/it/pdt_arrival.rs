@@ -30,16 +30,17 @@ fn trunk_with() -> (Arc<Trunk>, SegmentWriter) {
 
 fn origin_arrival(trunk: &Arc<Trunk>, clock: Arc<dyn Fn() -> i64 + Send + Sync>) -> HlsOrigin {
     HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(trunk),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500))
         .with_program_date_time_arrival(clock),
     )
@@ -48,16 +49,17 @@ fn origin_arrival(trunk: &Arc<Trunk>, clock: Arc<dyn Fn() -> i64 + Send + Sync>)
 
 fn origin_plain(trunk: &Arc<Trunk>) -> HlsOrigin {
     HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(trunk),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500)),
     )
     .expect("origin")
@@ -291,16 +293,17 @@ fn iframe_pdt_equals_media_pdt() {
     let writer = trunk.segment_writer().expect("writer");
     let clock = Arc::new(|| NOW_MS) as Arc<dyn Fn() -> i64 + Send + Sync>;
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500))
         .with_program_date_time_arrival(clock),
     )

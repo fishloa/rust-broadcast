@@ -13,11 +13,10 @@ use broadcast_hls::{LowLatencyConfig, MediaPlaylist, OpenSegment, PartSpec, Rend
 
 const PLAYLIST_LIMIT: Limit = Limit::new("HLS media playlist", 1 << 20);
 
-const LIMITS: Limits = Limits {
-    max_playlist_bytes: 1 << 20,
-    max_segments: 10_000,
-    max_segment_bytes: 16 << 20,
-};
+const LIMITS: Limits = Limits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_playlist_bytes(1 << 20)
+    .with_max_segments(10_000)
+    .with_max_segment_bytes(16 << 20);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = test_fixtures::path("hls/handbuilt/low-latency-parts-preload-report.m3u8");

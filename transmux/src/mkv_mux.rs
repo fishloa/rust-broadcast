@@ -629,11 +629,12 @@ mod tests {
         let bytes = test_fixtures::read("mkv/vp9-opus.mkv");
         let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let mut demux = crate::matroska_demux::MatroskaDemux::seekable(
-            crate::matroska_demux::MatroskaDemuxConfig::new(
-                crate::matroska_demux::test_limits(),
-                64 << 20,
-                64 << 20,
+            crate::matroska_demux::MatroskaDemuxConfig::for_profile(
+                broadcast_core::Profile::Headend,
             )
+            .with_limits(crate::matroska_demux::test_limits())
+            .with_max_held_bytes(64 << 20)
+            .with_max_unspaced_hold_bytes(64 << 20)
             .with_total_len(Some(total)),
         );
         loop {

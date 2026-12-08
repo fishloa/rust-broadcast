@@ -1,8 +1,6 @@
 //! A skipped fMP4 segment of an on-demand playlist must not keep the stream open.
 
-use hls_runtime::client::{
-    ClientBounds, HlsClient, HlsClientConfig, Output, ResourceId, SkipReason,
-};
+use hls_runtime::client::{HlsClient, HlsClientConfig, Output, ResourceId, SkipReason};
 use url::Url;
 
 const URL: &str = "http://origin.example/vod/index.m3u8";
@@ -22,17 +20,16 @@ fn fixture(name: &str) -> Vec<u8> {
 }
 
 fn client() -> HlsClient {
-    HlsClient::new(HlsClientConfig::new(
-        Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        test_harness::limits::hls(),
-        ClientBounds {
-            max_segment_failures: 1,
-            ..crate::client_bounds::bounds()
-        },
-        test_harness::isobmff_limits(),
-    ))
+    HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            test_harness::limits::hls(),
+            crate::client_bounds::bounds().with_max_segment_failures(1),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    )
 }
 
 fn outputs(client: &mut HlsClient) -> Vec<Output> {

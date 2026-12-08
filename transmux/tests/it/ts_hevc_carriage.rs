@@ -434,7 +434,7 @@ fn add_track_promotes_hevc_anchor_over_audio_like_construction_time_does() {
     );
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![audio_spec],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

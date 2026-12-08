@@ -14,9 +14,10 @@ fuzz_target!(|data: &[u8]| {
     };
     // Arbitrary chunking: 1..=64 bytes per feed.
     let chunk = usize::from(chunk_byte) % 64 + 1;
-    let mut scanner = PsScanner::new(PsLimits {
-        max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-    });
+    let mut scanner = PsScanner::new(
+        PsLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+    );
     let mut steps = 0u32;
     for piece in stream.chunks(chunk) {
         scanner.feed(piece);

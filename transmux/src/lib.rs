@@ -23,29 +23,34 @@
 //!     VIDEO_CLOCK_TIMESCALE,
 //! };
 //!
-//! let limits = TsDemuxLimits::new(
-//!     std::num::NonZeroUsize::new(1 << 20).unwrap(),
-//!     4 << 20, 64 << 20, 4 << 20, 1 << 20, 512, 2048, 64 << 20,
-//! );
-//! let isobmff_limits = isobmff::Limits {
-//!     max_depth: 16,
-//!     max_moov_bytes: 1 << 20,
-//!     max_samples_per_track: 1 << 20,
-//!     max_sample_bytes: 1 << 20,
-//!     max_fragment_bytes: 1 << 20,
-//!     max_metadata_item_bytes: 1 << 20,
-//!     max_items: 1 << 12,
-//!     max_properties: 1 << 12,
-//!     max_references: 1 << 12,
-//!     max_fragment_samples: 1 << 20,
-//!     max_item_ranges: 1 << 16,
-//!     max_zero_width_trun_samples: 1 << 20,
-//!     max_remembered_indexes: 64,
-//!     max_carried_box_bytes: 1 << 20,
-//!     max_resync_scan_bytes: 1 << 20,
-//!     max_mdat_ranges_per_fragment: 64,
-//!     max_top_level_boxes: 1 << 12,
-//! };
+//! let limits = TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+//! .with_max_pes_unit_bytes(std::num::NonZeroUsize::new(1 << 20).unwrap())
+//! .with_max_probe_backlog_bytes(4 << 20)
+//! .with_max_probe_backlog_total_bytes(64 << 20)
+//! .with_max_unattributed_bytes(4 << 20)
+//! .with_max_degraded_events(1 << 20)
+//! .with_max_programs(512)
+//! .with_max_es_pids(2048)
+//! .with_max_pes_total_bytes(64 << 20)
+//! .with_damaged_units(transmux::UnitLossPolicy::Drop);
+//! let isobmff_limits = isobmff::Limits::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_depth(16)
+//!     .with_max_moov_bytes(1 << 20)
+//!     .with_max_samples_per_track(1 << 20)
+//!     .with_max_sample_bytes(1 << 20)
+//!     .with_max_fragment_bytes(1 << 20)
+//!     .with_max_metadata_item_bytes(1 << 20)
+//!     .with_max_items(1 << 12)
+//!     .with_max_properties(1 << 12)
+//!     .with_max_references(1 << 12)
+//!     .with_max_fragment_samples(1 << 20)
+//!     .with_max_item_ranges(1 << 16)
+//!     .with_max_zero_width_trun_samples(1 << 20)
+//!     .with_max_remembered_indexes(64)
+//!     .with_max_carried_box_bytes(1 << 20)
+//!     .with_max_resync_scan_bytes(1 << 20)
+//!     .with_max_mdat_ranges_per_fragment(64)
+//!     .with_max_top_level_boxes(1 << 12);
 //! let mut demux = StreamingTsDemux::new(limits);
 //! let mut mux = CmafMuxStage::new(
 //!     VIDEO_CLOCK_TIMESCALE, FragmentCut::OnFlush, 1, isobmff_limits,

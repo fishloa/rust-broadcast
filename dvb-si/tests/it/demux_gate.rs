@@ -91,7 +91,8 @@ fn pmt_payload(pcr_pid: u16) -> Vec<u8> {
 /// what the test builds.
 fn demux_for(pid: u16) -> SiDemux {
     SiDemux::new(
-        SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX)
             .with_dvb_si_pids(false)
             .with_pid(Pid::from_const(pid)),
     )
@@ -227,7 +228,8 @@ fn gate_keys_are_distinct_across_pids() {
     const FIRST: u16 = 0x0100;
     const SECOND: u16 = 0x0200;
     let mut demux = SiDemux::new(
-        SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX)
             .with_dvb_si_pids(false)
             .with_pid(Pid::from_const(FIRST))
             .with_pid(Pid::from_const(SECOND)),
@@ -244,7 +246,10 @@ fn gate_keys_are_distinct_across_pids() {
 /// the followed set.
 #[test]
 fn a_next_pat_keeps_its_own_entry_and_does_not_move_the_pmt_pids() {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let current = pat_section_full(0x0001, 3, true, 0, 0, &[(1, 0x0100)]);
     let next = pat_section_full(0x0001, 4, false, 0, 0, &[(1, 0x0300)]);
 
@@ -283,7 +288,8 @@ fn an_equal_share_insert_evicts_the_other_pids_oldest_key() {
     const FIRST: u16 = 0x0100;
     const SECOND: u16 = 0x0200;
     let mut demux = SiDemux::new(
-        SiDemuxConfig::new(NonZeroUsize::new(CAPACITY).expect("a non-zero capacity"))
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(NonZeroUsize::new(CAPACITY).expect("a non-zero capacity"))
             .with_dvb_si_pids(false)
             .with_pid(Pid::from_const(FIRST))
             .with_pid(Pid::from_const(SECOND)),
@@ -328,7 +334,8 @@ fn an_over_share_pid_evicts_its_own_oldest_key_on_a_tie() {
     const B: u16 = 0x0200;
     const C: u16 = 0x0300;
     let mut demux = SiDemux::new(
-        SiDemuxConfig::new(NonZeroUsize::new(CAPACITY).expect("a non-zero capacity"))
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(NonZeroUsize::new(CAPACITY).expect("a non-zero capacity"))
             .with_dvb_si_pids(false)
             .with_pid(Pid::from_const(A))
             .with_pid(Pid::from_const(B))
@@ -373,7 +380,8 @@ fn a_flooding_pid_cannot_evict_a_legitimate_pids_keys() {
     const LEGIT: u16 = 0x0100;
     const FLOOD: u16 = 0x0200;
     let mut demux = SiDemux::new(
-        SiDemuxConfig::new(NonZeroUsize::new(CAPACITY).expect("a non-zero capacity"))
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(NonZeroUsize::new(CAPACITY).expect("a non-zero capacity"))
             .with_dvb_si_pids(false)
             .with_pid(Pid::from_const(LEGIT))
             .with_pid(Pid::from_const(FLOOD)),
@@ -410,8 +418,11 @@ fn a_flooding_pid_cannot_evict_a_legitimate_pids_keys() {
 /// the watch set.
 #[test]
 fn follow_pat_can_be_disabled() {
-    let mut demux =
-        SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_follow_pat(false));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX)
+            .with_follow_pat(false),
+    );
     let pat = pat_section_full(0x0001, 0, true, 0, 0, &[(1, 0x0100)]);
     assert_eq!(demux.feed(&ts_packet(0, &pat)).count(), 1);
     let pmt = long_section_full(0x02, 1, 0, true, 0, 0, &pmt_payload(0x0100));
@@ -426,7 +437,10 @@ fn follow_pat_can_be_disabled() {
 /// set: a shorter-than-minimum guard must not swallow it.
 #[test]
 fn a_minimum_length_empty_pat_drops_the_followed_pmt_pid() {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let with_programme = pat_section_full(0x0001, 0, true, 0, 0, &[(1, 0x0100)]);
     assert_eq!(demux.feed(&ts_packet(0, &with_programme)).count(), 1);
 
@@ -446,7 +460,10 @@ fn a_minimum_length_empty_pat_drops_the_followed_pmt_pid() {
 /// generation's sections must not be unioned into the new one.
 #[test]
 fn a_two_section_pat_version_change_drops_the_old_pmt_pid() {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let v0_s0 = pat_section_full(0x0001, 0, true, 0, 1, &[(1, 0x0100)]);
     let v0_s1 = pat_section_full(0x0001, 0, true, 1, 1, &[(2, 0x0101)]);
     let v1_s0 = pat_section_full(0x0001, 1, true, 0, 1, &[(1, 0x0100)]);
@@ -470,7 +487,10 @@ fn a_two_section_pat_version_change_drops_the_old_pmt_pid() {
 /// unioned into the new (shorter) sub-table and an old PMT PID stays watched.
 #[test]
 fn a_shorter_pat_version_change_drops_the_old_pmt_pid() {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let v0_s0 = pat_section_full(0x0001, 0, true, 0, 1, &[(1, 0x0100)]);
     let v0_s1 = pat_section_full(0x0001, 0, true, 1, 1, &[(2, 0x0101)]);
     for section in [&v0_s0, &v0_s1] {

@@ -33,36 +33,35 @@ const PAYLOADS: usize = 10;
 const PASSPHRASE: &str = "correct-horse-battery";
 
 fn io_config() -> Result<IoConfig, srt_runtime::Error> {
-    let timeouts = Timeouts::new(
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-    );
+    let timeouts = Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(Duration::from_secs(5))
+        .with_handshake(Duration::from_secs(5))
+        .with_read_idle(Duration::from_secs(5))
+        .with_write(Duration::from_secs(5));
     let cadence = LinkCadence {
         handshake_retransmit: Duration::from_millis(250),
         keepalive: Duration::from_secs(1),
         km_resend: Duration::from_millis(500),
         kmreq_min_interval: Duration::from_millis(100),
     };
-    let listener = ListenerLimits {
-        max_pending: 16,
-        pending_tick: Duration::from_millis(100),
-        cookie_key_rotation: Duration::from_secs(60),
-        recent_accept_ttl: Duration::from_secs(10),
-    };
-    let arq = ArqBounds {
-        receiver: ReceiverBounds {
-            max_tracked_window: 1 << 18,
-            max_pending_skips: 1024,
-            max_outstanding_acks: 1024,
-        },
-        sender: SenderBounds {
-            max_nak_seqs_per_packet: 1 << 16,
-            min_retransmit_interval: Duration::from_millis(20),
-            pacing_burst_packets: 16,
-        },
-    };
+    let listener = ListenerLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pending(16)
+        .with_pending_tick(Duration::from_millis(100))
+        .with_cookie_key_rotation(Duration::from_secs(60))
+        .with_recent_accept_ttl(Duration::from_secs(10));
+    let arq = ArqBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_receiver(
+            ReceiverBounds::for_profile(broadcast_core::Profile::Headend)
+                .with_max_tracked_window(1 << 18)
+                .with_max_pending_skips(1024)
+                .with_max_outstanding_acks(1024),
+        )
+        .with_sender(
+            SenderBounds::for_profile(broadcast_core::Profile::Headend)
+                .with_max_nak_seqs_per_packet(1 << 16)
+                .with_min_retransmit_interval(Duration::from_millis(20))
+                .with_pacing_burst_packets(16),
+        );
     let channels = ChannelCapacities {
         rx: NonZeroUsize::new(4096).expect("non-zero"),
         unrouted: NonZeroUsize::new(1024).expect("non-zero"),
@@ -70,33 +69,35 @@ fn io_config() -> Result<IoConfig, srt_runtime::Error> {
         deliver: NonZeroUsize::new(4096).expect("non-zero"),
         accept: NonZeroUsize::new(16).expect("non-zero"),
     };
-    IoConfig::new(
-        MTU as usize,
-        timeouts,
-        cadence,
-        listener,
-        arq,
-        1000,
-        channels,
-        MaxBwConfig::Set(125_000_000),
-        srt_runtime::io::CloseTimings::for_profile(broadcast_core::Profile::Server),
-    )
+    let config = IoConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_max_datagram(MTU as usize)
+        .with_timeouts(timeouts)
+        .with_cadence(cadence)
+        .with_listener(listener)
+        .with_arq(arq)
+        .with_drift_sample_count(1000)
+        .with_channels(channels)
+        .with_max_bw(MaxBwConfig::Set(125_000_000))
+        .with_close(srt_runtime::io::CloseTimings::for_profile(
+            broadcast_core::Profile::Server,
+        ));
+    config.validate()?;
+    Ok(config)
 }
 
 fn handshake(sek: Vec<u8>) -> HandshakeConfig {
-    HandshakeConfig::new(
-        Duration::from_millis(120),
-        MTU,
-        8192,
-        Duration::from_millis(250),
-        12,
-    )
-    .with_encryption_field(EncryptionField::Aes128)
-    .with_crypto(Some(CryptoConfig::new(
-        PASSPHRASE.as_bytes().to_vec(),
-        [0x5A; 16],
-        sek,
-    )))
+    HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_latency(Duration::from_millis(120))
+        .with_mtu(MTU)
+        .with_max_flow_window_size(8192)
+        .with_retransmit_after(Duration::from_millis(250))
+        .with_max_retries(12)
+        .with_encryption_field(EncryptionField::Aes128)
+        .with_crypto(Some(CryptoConfig::new(
+            PASSPHRASE.as_bytes().to_vec(),
+            [0x5A; 16],
+            sek,
+        )))
 }
 
 #[tokio::main(flavor = "current_thread")]

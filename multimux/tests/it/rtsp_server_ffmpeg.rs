@@ -481,24 +481,22 @@ async fn connection_loop(mut stream: TcpStream, peer: SocketAddr, shared: Shared
         log,
     } = shared;
     let config = RtspServerConfig::new(
-        rtsp_runtime::RtspLimits {
-            max_head_bytes: 64 * 1024,
-            max_message_bytes: 2 * 1024 * 1024,
-            max_inbound_bytes: 1024 * 1024,
-            max_pending_requests: 64,
-            max_session_warnings: 16,
-            min_keepalive_interval: core::time::Duration::from_secs(1),
-            max_pending_media_frames: 1024,
-            max_drain_items: 64,
-            max_auth_retries: 2,
-            max_auth_challenges: 16,
-        },
-        broadcast_net::timeouts::Timeouts::new(
-            Duration::from_secs(10),
-            Duration::from_secs(10),
-            Duration::from_secs(30),
-            Duration::from_secs(10),
-        ),
+        rtsp_runtime::RtspLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_head_bytes(64 * 1024)
+            .with_max_message_bytes(2 * 1024 * 1024)
+            .with_max_inbound_bytes(1024 * 1024)
+            .with_max_pending_requests(64)
+            .with_max_session_warnings(16)
+            .with_min_keepalive_interval(core::time::Duration::from_secs(1))
+            .with_max_pending_media_frames(1024)
+            .with_max_drain_items(64)
+            .with_max_auth_retries(2)
+            .with_max_auth_challenges(16),
+        broadcast_net::timeouts::Timeouts::for_profile(broadcast_core::Profile::Headend)
+            .with_connect(Duration::from_secs(10))
+            .with_handshake(Duration::from_secs(10))
+            .with_read_idle(Duration::from_secs(30))
+            .with_write(Duration::from_secs(10)),
     )
     .with_session_ids(SessionIdSource::counter(1))
     .with_describe_sdp(sdp)
@@ -766,10 +764,9 @@ async fn run_with(case: &Case, drop_one_in: Option<usize>) -> Outcome {
                 USER,
                 PASSWORD,
                 REALM,
-                DigestLimits {
-                    nonce_lifetime: NONCE_LIFETIME,
-                    nc_capacity: NONCE_CAPACITY,
-                },
+                DigestLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_nonce_lifetime(NONCE_LIFETIME)
+                    .with_nc_capacity(NONCE_CAPACITY),
                 jiff::Timestamp::now,
             )
             .expect("digest verifier"),

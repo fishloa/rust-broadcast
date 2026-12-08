@@ -156,11 +156,10 @@ fn a_video_entry_and_a_gpmf_entry_are_built_and_read_back() {
     .expect("dvid");
     let gpmf = Gpmf::new(vec![gpmf_entry.clone()]);
     let bytes = bytes_of(&gpmf);
-    let limits = GpmfLimits {
-        max_depth: 8,
-        max_entries: 64,
-        max_values: 64,
-    };
+    let limits = GpmfLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(8)
+        .with_max_entries(64)
+        .with_max_values(64);
     let (back, damage) = Gpmf::parse_report(&bytes, &limits);
     assert!(damage.is_empty());
     assert_eq!(back.entries, vec![gpmf_entry]);

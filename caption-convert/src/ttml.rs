@@ -102,41 +102,50 @@ const TTML_MAX_STYLE_DEPTH_HEADEND: usize = 64;
 /// The caller's bounds for reading TTML: the XML read and, separately, how
 /// deep a chain of `style` references is followed.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TtmlLimits {
     /// Bounds on the XML read, as for [`ttml_subtitle::Document::parse_str`].
     pub xml: XmlLimits,
-    /// Deepest chain of `style` references followed; a deeper one is cut and
-    /// reported (see [`ttml_subtitle::flatten::FlattenLimits`]).
-    pub max_style_depth: usize,
+    /// Bounds on flattening the document to cues: the deepest chain of
+    /// `style` references followed (a deeper one is cut and reported).
+    pub flatten: FlattenLimits,
 }
 
 impl TtmlLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             xml: XmlLimits::for_profile(profile),
-            max_style_depth: profile.select(
+            flatten: FlattenLimits::for_profile(profile).with_max_style_depth(profile.select(
                 TTML_MAX_STYLE_DEPTH_EMBEDDED,
                 TTML_MAX_STYLE_DEPTH_DEVICE,
                 TTML_MAX_STYLE_DEPTH_SERVER,
                 TTML_MAX_STYLE_DEPTH_HEADEND,
-            ),
+            )),
         }
     }
 
     /// Replace [`Self::xml`].
     #[must_use]
-    pub fn with_xml(mut self, xml: XmlLimits) -> Self {
+    pub const fn with_xml(mut self, xml: XmlLimits) -> Self {
         self.xml = xml;
         self
     }
 
-    /// Replace [`Self::max_style_depth`].
+    /// Replace [`Self::flatten`].
     #[must_use]
-    pub fn with_max_style_depth(mut self, max_style_depth: usize) -> Self {
-        self.max_style_depth = max_style_depth;
+    pub const fn with_flatten(mut self, flatten: FlattenLimits) -> Self {
+        self.flatten = flatten;
+        self
+    }
+
+    /// Replace `flatten.max_style_depth`, the deepest chain of `style`
+    /// references followed.
+    #[must_use]
+    pub const fn with_max_style_depth(mut self, max_style_depth: usize) -> Self {
+        self.flatten.max_style_depth = max_style_depth;
         self
     }
 }
@@ -152,12 +161,7 @@ impl TtmlLimits {
 /// time base or SMPTE drop-frame timecode (no media timeline to read it on).
 pub fn parse_ttml(xml: &str, limits: TtmlLimits) -> Result<TtmlCues, Error> {
     let doc = Document::parse_str(xml, limits.xml)?;
-    let flat = flatten(
-        &doc,
-        FlattenLimits {
-            max_style_depth: limits.max_style_depth,
-        },
-    )?;
+    let flat = flatten(&doc, limits.flatten)?;
     let mut report = ConversionReport::default();
     for f in &flat.findings {
         report.record_many(
@@ -362,16 +366,16 @@ mod tests {
     fn ttml_presets_pin_the_server_and_headend_values() {
         use broadcast_core::Profile;
         let server = TtmlLimits::for_profile(Profile::Server);
-        assert_eq!(server.max_style_depth, 32);
+        assert_eq!(server.flatten.max_style_depth, 32);
         assert_eq!(server.xml, XmlLimits::for_profile(Profile::Server));
         let headend = TtmlLimits::for_profile(Profile::Headend);
-        assert_eq!(headend.max_style_depth, 64);
+        assert_eq!(headend.flatten.max_style_depth, 64);
     }
 
     #[test]
     fn ttml_caps_grow_with_the_profile() {
         use broadcast_core::Profile;
-        let depths = Profile::ALL.map(|p| TtmlLimits::for_profile(p).max_style_depth);
+        let depths = Profile::ALL.map(|p| TtmlLimits::for_profile(p).flatten.max_style_depth);
         assert!(depths.windows(2).all(|w| w[0] <= w[1]));
     }
 }

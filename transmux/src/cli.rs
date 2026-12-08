@@ -1204,7 +1204,7 @@ impl CliStream {
             OutputFormat::TsHls => {
                 let mut segmenter = StreamingTsHlsSegmenter::new(
                     specs.clone(),
-                    opts.segment_duration,
+                    core::time::Duration::from_secs(u64::from(opts.segment_duration)),
                     usize::MAX,
                     pending_limits(),
                     ts_hls_timings(),
@@ -2301,12 +2301,11 @@ fn drive_seekable<R: Read + Seek>(
         }
         Container::WebM => {
             let mut demux = MatroskaDemux::seekable(
-                MatroskaDemuxConfig::new(
-                    matroska_limits(),
-                    CLI_MATROSKA_MAX_HELD_BYTES,
-                    CLI_MATROSKA_MAX_HELD_BYTES,
-                )
-                .with_total_len(total_len),
+                MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+                    .with_limits(matroska_limits())
+                    .with_max_held_bytes(CLI_MATROSKA_MAX_HELD_BYTES)
+                    .with_max_unspaced_hold_bytes(CLI_MATROSKA_MAX_HELD_BYTES)
+                    .with_total_len(total_len),
             );
             loop {
                 while let Some(event) = demux.poll() {
@@ -2432,11 +2431,12 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::WebM => {
-            let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
-                matroska_limits(),
-                CLI_MATROSKA_MAX_HELD_BYTES,
-                CLI_MATROSKA_MAX_HELD_BYTES,
-            ));
+            let mut demux = MatroskaDemux::sequential(
+                MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+                    .with_limits(matroska_limits())
+                    .with_max_held_bytes(CLI_MATROSKA_MAX_HELD_BYTES)
+                    .with_max_unspaced_hold_bytes(CLI_MATROSKA_MAX_HELD_BYTES),
+            );
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -3524,19 +3524,18 @@ const MKV_MAX_READ_BYTES: u64 = 1024 * 1024;
 const MKV_MAX_RESYNC_BYTES: u64 = 1024 * 1024;
 
 fn matroska_limits() -> broadcast_matroska::Limits {
-    broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
-        max_depth: MKV_MAX_DEPTH,
-        max_element_bytes: MKV_MAX_ELEMENT_BYTES,
-        max_children: MKV_MAX_CHILDREN,
-        max_master_bytes: MKV_MAX_MASTER_BYTES,
-        max_tracks: MKV_MAX_TRACKS,
-        max_lace_frames: MKV_MAX_LACE_FRAMES,
-        max_cues: MKV_MAX_CUES,
-        max_clusters: MKV_MAX_CLUSTERS,
-        max_block_header_bytes: MKV_MAX_BLOCK_HEADER_BYTES,
-        max_read_bytes: MKV_MAX_READ_BYTES,
-        max_resync_bytes: MKV_MAX_RESYNC_BYTES,
-    })
+    broadcast_matroska::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(MKV_MAX_DEPTH)
+        .with_max_element_bytes(MKV_MAX_ELEMENT_BYTES)
+        .with_max_children(MKV_MAX_CHILDREN)
+        .with_max_master_bytes(MKV_MAX_MASTER_BYTES)
+        .with_max_tracks(MKV_MAX_TRACKS)
+        .with_max_lace_frames(MKV_MAX_LACE_FRAMES)
+        .with_max_cues(MKV_MAX_CUES)
+        .with_max_clusters(MKV_MAX_CLUSTERS)
+        .with_max_block_header_bytes(MKV_MAX_BLOCK_HEADER_BYTES)
+        .with_max_read_bytes(MKV_MAX_READ_BYTES)
+        .with_max_resync_bytes(MKV_MAX_RESYNC_BYTES)
 }
 
 #[cfg(test)]
@@ -3730,25 +3729,24 @@ mod headend_preset_pins {
     fn the_binary_runs_under_these_headend_values() {
         assert_eq!(
             isobmff_limits(),
-            isobmff::Limits {
-                max_depth: 16,
-                max_moov_bytes: 256 * MIB_U64,
-                max_samples_per_track: 50_000_000,
-                max_sample_bytes: 64 << 20,
-                max_fragment_bytes: 64 * MIB_U64,
-                max_metadata_item_bytes: 16 * MIB_U64,
-                max_items: 1 << 24,
-                max_properties: 1 << 24,
-                max_references: 1 << 24,
-                max_fragment_samples: 1 << 30,
-                max_item_ranges: 1 << 24,
-                max_zero_width_trun_samples: 1 << 20,
-                max_remembered_indexes: 16,
-                max_carried_box_bytes: 16 * MIB_U64,
-                max_resync_scan_bytes: 1024 * MIB_U64,
-                max_mdat_ranges_per_fragment: 1 << 16,
-                max_top_level_boxes: 1 << 20,
-            }
+            isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_depth(16)
+                .with_max_moov_bytes(256 * MIB_U64)
+                .with_max_samples_per_track(50_000_000)
+                .with_max_sample_bytes(64 << 20)
+                .with_max_fragment_bytes(64 * MIB_U64)
+                .with_max_metadata_item_bytes(16 * MIB_U64)
+                .with_max_items(1 << 24)
+                .with_max_properties(1 << 24)
+                .with_max_references(1 << 24)
+                .with_max_fragment_samples(1 << 30)
+                .with_max_item_ranges(1 << 24)
+                .with_max_zero_width_trun_samples(1 << 20)
+                .with_max_remembered_indexes(16)
+                .with_max_carried_box_bytes(16 * MIB_U64)
+                .with_max_resync_scan_bytes(1024 * MIB_U64)
+                .with_max_mdat_ranges_per_fragment(1 << 16)
+                .with_max_top_level_boxes(1 << 20)
         );
         assert_eq!(
             pending_limits(),
@@ -3771,42 +3769,42 @@ mod headend_preset_pins {
         );
         assert_eq!(
             flv_limits(),
-            crate::FlvDemuxLimits::new(
-                rtmp_runtime::amf0::Amf0Limits {
-                    max_depth: 32,
-                    max_values: 4096,
-                },
-                nz(MIB),
-            )
+            crate::FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_amf0(
+                    rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_depth(32)
+                        .with_max_values(4096)
+                )
+                .with_max_resync_bytes(nz(MIB))
         );
         assert_eq!(
             ts_demux_limits(),
-            TsDemuxLimits::new(
-                nz(64 * MIB),
-                64 * MIB,
-                64 * MIB,
-                64 * MIB,
-                1 << 20,
-                512,
-                2048,
-                64 * MIB,
-            )
-            .with_damaged_units(UnitLossPolicy::DeliverFlagged)
+            TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_unit_bytes(nz(64 * MIB))
+                .with_max_probe_backlog_bytes(64 * MIB)
+                .with_max_probe_backlog_total_bytes(64 * MIB)
+                .with_max_unattributed_bytes(64 * MIB)
+                .with_max_degraded_events(1 << 20)
+                .with_max_programs(512)
+                .with_max_es_pids(2048)
+                .with_max_pes_total_bytes(64 * MIB)
+                .with_damaged_units(crate::UnitLossPolicy::Drop)
+                .with_damaged_units(UnitLossPolicy::DeliverFlagged)
         );
         assert_eq!(
             ps_demux_limits(),
-            PsDemuxLimits::new(
-                MIB,
-                4096,
-                256 * MIB,
-                512 * MIB,
-                256,
-                64 * MIB,
-                3600,
-                mpeg_ps::PsLimits {
-                    max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-                },
-            )
+            PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_probe_bytes(MIB)
+                .with_max_held_samples(4096)
+                .with_max_held_bytes(256 * MIB)
+                .with_max_total_held_bytes(512 * MIB)
+                .with_max_streams(256)
+                .with_max_unit_bytes(64 * MIB)
+                .with_fallback_frame_duration(3600)
+                .with_scanner(
+                    mpeg_ps::PsLimits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES)
+                )
         );
     }
 }

@@ -27,16 +27,17 @@ use url::Url;
 
 /// This client's bounds for classic-TS segments: no PES ceiling, 4 MiB of
 /// probe backlog per PID, 64 MiB across PIDs, 4 MiB for unclaimed PIDs.
-const TS_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
-    core::num::NonZeroUsize::MAX,
-    4 << 20,
-    64 << 20,
-    4 << 20,
-    1 << 20,
-    512,
-    2048,
-    64 << 20,
-);
+const TS_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
+        .with_max_probe_backlog_bytes(4 << 20)
+        .with_max_probe_backlog_total_bytes(64 << 20)
+        .with_max_unattributed_bytes(4 << 20)
+        .with_max_degraded_events(1 << 20)
+        .with_max_programs(512)
+        .with_max_es_pids(2048)
+        .with_max_pes_total_bytes(64 << 20)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop);
 
 const PLAYLIST_URL: &str = "http://origin/live/media.m3u8";
 
@@ -46,31 +47,33 @@ const PLAYLIST_URL: &str = "http://origin/live/media.m3u8";
 /// renderer defaults `CAN-BLOCK-RELOAD=YES`) a Blocking Playlist Reload for
 /// the next request.
 fn canned_playlist() -> String {
-    let trunk = Trunk::new(TrunkConfig::new(TrunkLimits {
-        timed_capacity: test_harness::values::nz(16),
-        sparse_capacity: test_harness::values::nz(4),
-        segment_capacity: test_harness::values::nz(8),
-        event_capacity: test_harness::values::nz(4),
-        part_capacity: test_harness::values::nz(16),
-        waiter_capacity: test_harness::values::nz(1024),
-        handover_log_capacity: test_harness::values::nz(32),
-        track_change_log_capacity: test_harness::values::nz(1024),
-        stall_ingest_max_wait: std::time::Duration::from_secs(30),
-    }));
+    let trunk = Trunk::new(TrunkConfig::new(
+        TrunkLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_timed_capacity(test_harness::values::nz(16))
+            .with_sparse_capacity(test_harness::values::nz(4))
+            .with_segment_capacity(test_harness::values::nz(8))
+            .with_event_capacity(test_harness::values::nz(4))
+            .with_part_capacity(test_harness::values::nz(16))
+            .with_waiter_capacity(test_harness::values::nz(1024))
+            .with_handover_log_capacity(test_harness::values::nz(32))
+            .with_track_change_log_capacity(test_harness::values::nz(1024))
+            .with_stall_ingest_max_wait(std::time::Duration::from_secs(30)),
+    ));
     let writer = trunk
         .segment_writer()
         .expect("first (and only) segment writer");
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             std::sync::Arc::clone(&trunk),
             Duration::from_secs(1),
             test_harness::values::nz(4),
             7,
-            16,
             isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500)),
     )
     .expect("valid configuration");
@@ -120,18 +123,19 @@ fn main() {
     let playlist = canned_playlist();
     println!("--- canned media.m3u8 ---\n{playlist}");
 
-    let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
-        Url::parse(PLAYLIST_URL).expect("playlist URL"),
-        core::num::NonZeroUsize::MAX,
-        TS_LIMITS,
-        broadcast_hls::limits::Limits {
-            max_playlist_bytes: 4 << 20,
-            max_segments: 1_000_000,
-            max_segment_bytes: 64 << 20,
-        },
-        bounds(),
-        isobmff_limits(),
-    ));
+    let mut client = HlsClient::new(
+        hls_runtime::client::HlsClientConfig::new(
+            Url::parse(PLAYLIST_URL).expect("playlist URL"),
+            TS_LIMITS,
+            broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_playlist_bytes(4 << 20)
+                .with_max_segments(1_000_000)
+                .with_max_segment_bytes(64 << 20),
+            bounds(),
+            isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
 
     // The client always seeds a plain (non-blocking) GET first — it hasn't
     // seen a playlist yet, so it doesn't know the origin supports blocking
@@ -196,42 +200,40 @@ fn main() {
 fn bounds() -> hls_runtime::client::ClientBounds {
     use core::num::{NonZeroU32, NonZeroUsize};
     const BYTES_64_MIB: usize = 64 * 1024 * 1024;
-    hls_runtime::client::ClientBounds {
-        max_pending_keyed_bytes: BYTES_64_MIB,
-        max_pending_demux_bytes: BYTES_64_MIB,
-        max_pending_errors: 256,
-        max_init_slots: 64,
-        max_init_bytes: BYTES_64_MIB,
-        max_reported_diagnostics: 4096,
-        max_reload_wait: core::time::Duration::from_secs(60),
-        reload_divisor: NonZeroU32::new(2).expect("non-zero"),
-        demux_feed_bytes: NonZeroUsize::new(64 * 1024).expect("non-zero"),
-        max_outstanding_resource_fetches: NonZeroUsize::new(32).expect("non-zero"),
-        max_segment_failures: 8,
-        max_playlist_failures: broadcast_net::backoff::RetryLimit::AtMost(
+    hls_runtime::client::ClientBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pending_keyed_bytes(BYTES_64_MIB)
+        .with_max_pending_demux_bytes(BYTES_64_MIB)
+        .with_max_pending_errors(256)
+        .with_max_init_slots(64)
+        .with_max_init_bytes(BYTES_64_MIB)
+        .with_max_reported_diagnostics(4096)
+        .with_max_reload_wait(core::time::Duration::from_secs(60))
+        .with_reload_divisor(NonZeroU32::new(2).expect("non-zero"))
+        .with_demux_feed_bytes(NonZeroUsize::new(64 * 1024).expect("non-zero"))
+        .with_max_outstanding_resource_fetches(NonZeroUsize::new(32).expect("non-zero"))
+        .with_max_segment_failures(8)
+        .with_max_playlist_failures(broadcast_net::backoff::RetryLimit::AtMost(
             core::num::NonZeroU32::new(8).unwrap(),
-        ),
-    }
+        ))
 }
 
 fn isobmff_limits() -> isobmff::Limits {
-    isobmff::Limits {
-        max_depth: 16,
-        max_moov_bytes: 1 << 20,
-        max_samples_per_track: 1 << 20,
-        max_sample_bytes: 1 << 20,
-        max_fragment_bytes: 1 << 20,
-        max_metadata_item_bytes: 1 << 20,
-        max_items: 1 << 12,
-        max_properties: 1 << 12,
-        max_references: 1 << 12,
-        max_fragment_samples: 1 << 20,
-        max_item_ranges: 1 << 12,
-        max_zero_width_trun_samples: 1 << 16,
-        max_remembered_indexes: 16,
-        max_carried_box_bytes: 0,
-        max_resync_scan_bytes: 1 << 20,
-        max_mdat_ranges_per_fragment: 1 << 10,
-        max_top_level_boxes: 1 << 16,
-    }
+    isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(16)
+        .with_max_moov_bytes(1 << 20)
+        .with_max_samples_per_track(1 << 20)
+        .with_max_sample_bytes(1 << 20)
+        .with_max_fragment_bytes(1 << 20)
+        .with_max_metadata_item_bytes(1 << 20)
+        .with_max_items(1 << 12)
+        .with_max_properties(1 << 12)
+        .with_max_references(1 << 12)
+        .with_max_fragment_samples(1 << 20)
+        .with_max_item_ranges(1 << 12)
+        .with_max_zero_width_trun_samples(1 << 16)
+        .with_max_remembered_indexes(16)
+        .with_max_carried_box_bytes(0)
+        .with_max_resync_scan_bytes(1 << 20)
+        .with_max_mdat_ranges_per_fragment(1 << 10)
+        .with_max_top_level_boxes(1 << 16)
 }

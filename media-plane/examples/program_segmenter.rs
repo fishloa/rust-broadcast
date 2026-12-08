@@ -89,38 +89,40 @@ impl CaptureSession {
 }
 
 fn trunk_limits() -> TrunkLimits {
-    TrunkLimits {
-        timed_capacity: test_harness::values::nz(CAPACITY),
-        sparse_capacity: test_harness::values::nz(CAPACITY),
-        segment_capacity: test_harness::values::nz(CAPACITY),
-        event_capacity: test_harness::values::nz(CAPACITY),
-        part_capacity: test_harness::values::nz(CAPACITY),
-        waiter_capacity: test_harness::values::nz(CAPACITY),
-        handover_log_capacity: test_harness::values::nz(CAPACITY),
-        track_change_log_capacity: test_harness::values::nz(CAPACITY),
-        stall_ingest_max_wait: Duration::from_secs(STALL_WAIT_SECS),
-    }
+    TrunkLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_timed_capacity(test_harness::values::nz(CAPACITY))
+        .with_sparse_capacity(test_harness::values::nz(CAPACITY))
+        .with_segment_capacity(test_harness::values::nz(CAPACITY))
+        .with_event_capacity(test_harness::values::nz(CAPACITY))
+        .with_part_capacity(test_harness::values::nz(CAPACITY))
+        .with_waiter_capacity(test_harness::values::nz(CAPACITY))
+        .with_handover_log_capacity(test_harness::values::nz(CAPACITY))
+        .with_track_change_log_capacity(test_harness::values::nz(CAPACITY))
+        .with_stall_ingest_max_wait(Duration::from_secs(STALL_WAIT_SECS))
 }
 
 fn config() -> SegmenterConfig {
-    let limits = SegmenterLimits {
-        idr_hold_max_bytes: MIB,
-        start_gate_max_video_dropped: CAPACITY as u64,
-        caption_scan_window: Duration::from_secs(CAPTION_SCAN_SECS),
-        pump_batch_items: test_harness::values::nz(PUMP_BATCH_ITEMS),
-        publish: media_plane::publish_queue::PublishQueueLimits {
-            max_queued_segments: PUBLISH_QUEUE_SEGMENTS,
-            max_wait: Duration::from_secs(PUBLISH_WAIT_SECS),
-        },
-        pending: transmux::segmenter::PendingLimits {
-            max_samples: test_harness::values::nz(PENDING_SAMPLES),
-            max_bytes: test_harness::values::nz(PENDING_BYTES),
-        },
-        ts_max_pcr_fill: Duration::from_secs(PCR_FILL_SECS),
-        ts_catch_up_hold: Duration::from_secs(CATCH_UP_SECS),
-        trunk: trunk_limits(),
-        leader_duration_history: HISTORY,
-    };
+    let limits = SegmenterLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_idr_hold_max_bytes(MIB)
+        .with_start_gate_max_video_dropped(CAPACITY as u64)
+        .with_caption_scan_window(Duration::from_secs(CAPTION_SCAN_SECS))
+        .with_pump_batch_items(test_harness::values::nz(PUMP_BATCH_ITEMS))
+        .with_publish(
+            media_plane::publish_queue::PublishQueueLimits::for_profile(
+                broadcast_core::Profile::Headend,
+            )
+            .with_max_queued_segments(PUBLISH_QUEUE_SEGMENTS)
+            .with_max_wait(Duration::from_secs(PUBLISH_WAIT_SECS)),
+        )
+        .with_pending(
+            transmux::segmenter::PendingLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_samples(test_harness::values::nz(PENDING_SAMPLES))
+                .with_max_bytes(test_harness::values::nz(PENDING_BYTES)),
+        )
+        .with_ts_max_pcr_fill(Duration::from_secs(PCR_FILL_SECS))
+        .with_ts_catch_up_hold(Duration::from_secs(CATCH_UP_SECS))
+        .with_trunk(trunk_limits())
+        .with_leader_duration_history(HISTORY);
     let targets = SegmenterTargets {
         target_duration: Duration::from_secs(TARGET_DURATION_SECS),
         part_target: Duration::from_millis(PART_TARGET_MILLIS),
@@ -129,10 +131,11 @@ fn config() -> SegmenterConfig {
             targets: IDR_TARGETS,
             floor: Duration::from_secs(IDR_FLOOR_SECS),
         }),
-        timeline_jump: Some(transmux::TimelineJumpConfig::new(
-            Duration::from_secs(JUMP_BACK_SECS),
-            Duration::from_secs(JUMP_FORWARD_SECS),
-        )),
+        timeline_jump: Some(
+            transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_backward(Duration::from_secs(JUMP_BACK_SECS))
+                .with_forward_slack(Duration::from_secs(JUMP_FORWARD_SECS)),
+        ),
     };
     SegmenterConfig::new(limits, targets).with_container(transmux::Container::MpegTs)
 }
@@ -142,16 +145,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut capture =
         std::io::BufReader::new(std::fs::File::open(&path).map_err(|e| format!("capture: {e}"))?);
     let mut session = CaptureSession {
-        demux: StreamingTsDemux::new(transmux::TsDemuxLimits::new(
-            NonZeroUsize::MAX,
-            4 * MIB,
-            64 * MIB,
-            4 * MIB,
-            MIB,
-            512,
-            2048,
-            64 * MIB,
-        )),
+        demux: StreamingTsDemux::new(
+            transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_unit_bytes(NonZeroUsize::MAX)
+                .with_max_probe_backlog_bytes(4 * MIB)
+                .with_max_probe_backlog_total_bytes(64 * MIB)
+                .with_max_unattributed_bytes(4 * MIB)
+                .with_max_degraded_events(MIB)
+                .with_max_programs(512)
+                .with_max_es_pids(2048)
+                .with_max_pes_total_bytes(64 * MIB)
+                .with_damaged_units(transmux::UnitLossPolicy::Drop),
+        ),
         tracks: Vec::new(),
         samples: Vec::new(),
     };

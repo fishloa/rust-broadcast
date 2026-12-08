@@ -334,10 +334,7 @@ fn raw_video_setup() -> TrackSetup {
 
 #[test]
 fn a_fragment_over_the_cap_is_rejected_before_it_grows() {
-    let limits = Limits {
-        max_fragment_bytes: 64,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits().with_max_fragment_bytes(64);
     let mut writer = Writer::fragmented(
         vec![raw_video_setup()],
         broadcast_core::timescale::Timescale::try_new(1000).expect("timescale"),
@@ -1241,10 +1238,10 @@ fn the_reader_records_a_box_between_two_fragments() {
     with_free.extend_from_slice(&plain[second..]);
 
     let mut reader = Reader::new(
-        ReaderConfig::new(isobmff::Limits {
-            max_carried_box_bytes: u64::try_from(with_free.len()).expect("length"),
-            ..test_harness::isobmff_limits()
-        })
+        ReaderConfig::new(
+            test_harness::isobmff_limits()
+                .with_max_carried_box_bytes(u64::try_from(with_free.len()).expect("length")),
+        )
         .with_total_len(Some(u64::try_from(with_free.len()).expect("length")))
         .with_order(SampleOrder::File),
     );

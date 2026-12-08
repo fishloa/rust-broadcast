@@ -235,9 +235,8 @@ impl Sim {
         Self {
             client: DashClient::new(dash_runtime::client::DashClientConfig::new(
                 Url::parse(url).expect("URL"),
-                core::num::NonZeroUsize::MAX,
                 dash,
-                limits,
+                (limits).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
             )),
             world,
             origin,

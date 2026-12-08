@@ -138,6 +138,7 @@ const HARNESS_INIT_BYTE: u8 = 0xAA;
 /// (tests, examples) are unaffected, and [`AppState::with_limits`] overrides
 /// it with `Config`'s configured values (wired by [`crate::Server`]).
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct HttpLimits {
     /// Per-request timeout — see the struct docs.
     pub request_timeout: Duration,
@@ -153,6 +154,46 @@ pub struct HttpLimits {
     /// with `503` (issue #1083, B) — see `limit::BudgetLimitLayer::new`.
     /// Config-surfaced so an operator can tighten or loosen it.
     pub queue_timeout: Duration,
+}
+
+impl HttpLimits {
+    /// Replace [`Self::request_timeout`].
+    #[must_use]
+    pub const fn with_request_timeout(mut self, request_timeout: Duration) -> Self {
+        self.request_timeout = request_timeout;
+        self
+    }
+
+    /// Replace [`Self::max_concurrent_requests`].
+    #[must_use]
+    pub const fn with_max_concurrent_requests(mut self, max_concurrent_requests: usize) -> Self {
+        self.max_concurrent_requests = max_concurrent_requests;
+        self
+    }
+
+    /// Replace [`Self::max_blocking_reloads_per_route`].
+    #[must_use]
+    pub const fn with_max_blocking_reloads_per_route(
+        mut self,
+        max_blocking_reloads_per_route: usize,
+    ) -> Self {
+        self.max_blocking_reloads_per_route = max_blocking_reloads_per_route;
+        self
+    }
+
+    /// Replace [`Self::max_request_body_bytes`].
+    #[must_use]
+    pub const fn with_max_request_body_bytes(mut self, max_request_body_bytes: usize) -> Self {
+        self.max_request_body_bytes = max_request_body_bytes;
+        self
+    }
+
+    /// Replace [`Self::queue_timeout`].
+    #[must_use]
+    pub const fn with_queue_timeout(mut self, queue_timeout: Duration) -> Self {
+        self.queue_timeout = queue_timeout;
+        self
+    }
 }
 
 /// Default per-request timeout: comfortably above the 5 s LL-HLS

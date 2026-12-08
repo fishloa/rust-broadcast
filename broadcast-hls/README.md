@@ -40,11 +40,10 @@ Parse a real Apple BipBop media playlist (a committed fixture) and render it bac
 use broadcast_hls::MediaPlaylist;
 use broadcast_hls::limits::Limits;
 
-let limits = Limits {
-    max_playlist_bytes: 1 << 20,
-    max_segments: 10_000,
-    max_segment_bytes: 16 << 20,
-};
+let limits = Limits::for_profile(broadcast_core::Profile::Server)
+    .with_max_playlist_bytes(1 << 20)
+    .with_max_segments(10_000)
+    .with_max_segment_bytes(16 << 20);
 let text = std::fs::read_to_string("../fixtures/hls/real/bipbop-ts/gear1-video.m3u8").unwrap();
 let playlist = MediaPlaylist::parse(&text, &limits).unwrap();
 assert!(!playlist.segments.is_empty());
@@ -70,11 +69,10 @@ let playlist = MediaPlaylist {
     endlist: true,
     ..Default::default()
 };
-let limits = Limits {
-    max_playlist_bytes: 1 << 20,
-    max_segments: 10_000,
-    max_segment_bytes: 16 << 20,
-};
+let limits = Limits::for_profile(broadcast_core::Profile::Server)
+    .with_max_playlist_bytes(1 << 20)
+    .with_max_segments(10_000)
+    .with_max_segment_bytes(16 << 20);
 let m3u8 = playlist.to_m3u8().unwrap();
 assert!(m3u8.starts_with("#EXTM3U"));
 // The renderer computed `#EXT-X-VERSION` from the content; parsing reads it back.

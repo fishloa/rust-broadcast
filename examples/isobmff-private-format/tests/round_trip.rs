@@ -22,25 +22,24 @@ use isobmff_private_format::{
 const MIB: u64 = 1 << 20;
 
 fn limits() -> Limits {
-    Limits {
-        max_depth: 16,
-        max_moov_bytes: 256 * MIB,
-        max_samples_per_track: 1 << 20,
-        max_sample_bytes: 1 << 20,
-        max_fragment_bytes: 64 * MIB,
-        max_metadata_item_bytes: 16 * MIB,
-        max_items: 1 << 16,
-        max_properties: 1 << 16,
-        max_references: 1 << 16,
-        max_fragment_samples: 1 << 20,
-        max_item_ranges: 1 << 16,
-        max_zero_width_trun_samples: 1 << 20,
-        max_remembered_indexes: 16,
-        max_carried_box_bytes: 0,
-        max_resync_scan_bytes: 64 * MIB,
-        max_mdat_ranges_per_fragment: 1 << 16,
-        max_top_level_boxes: 1 << 16,
-    }
+    Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(16)
+        .with_max_moov_bytes(256 * MIB)
+        .with_max_samples_per_track(1 << 20)
+        .with_max_sample_bytes(1 << 20)
+        .with_max_fragment_bytes(64 * MIB)
+        .with_max_metadata_item_bytes(16 * MIB)
+        .with_max_items(1 << 16)
+        .with_max_properties(1 << 16)
+        .with_max_references(1 << 16)
+        .with_max_fragment_samples(1 << 20)
+        .with_max_item_ranges(1 << 16)
+        .with_max_zero_width_trun_samples(1 << 20)
+        .with_max_remembered_indexes(16)
+        .with_max_carried_box_bytes(0)
+        .with_max_resync_scan_bytes(64 * MIB)
+        .with_max_mdat_ranges_per_fragment(1 << 16)
+        .with_max_top_level_boxes(1 << 16)
 }
 
 const TIMESCALE: u32 = 1_000;
@@ -567,10 +566,7 @@ fn a_limit_bounded_box_registers_round_trips_and_is_bounded_by_the_readers_limit
     );
     assert_eq!(tag_table_bytes(&parsed.expect("typed").tags), bytes);
 
-    let tight = Limits {
-        max_items: 3,
-        ..roomy
-    };
+    let tight = roomy.with_max_items(3);
     assert!(
         parse_tag_table(&bytes, &tight).is_err(),
         "four tags must exceed max_items = 3"

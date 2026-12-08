@@ -47,31 +47,33 @@ fn resolve(origin: &HlsOrigin, request: HlsRequest) -> EgressResponse<HlsBody> {
 }
 
 fn main() {
-    let trunk = Trunk::new(TrunkConfig::new(TrunkLimits {
-        timed_capacity: test_harness::values::nz(16),
-        sparse_capacity: test_harness::values::nz(4),
-        segment_capacity: test_harness::values::nz(8),
-        event_capacity: test_harness::values::nz(4),
-        part_capacity: test_harness::values::nz(16),
-        waiter_capacity: test_harness::values::nz(1024),
-        handover_log_capacity: test_harness::values::nz(32),
-        track_change_log_capacity: test_harness::values::nz(1024),
-        stall_ingest_max_wait: std::time::Duration::from_secs(30),
-    }));
+    let trunk = Trunk::new(TrunkConfig::new(
+        TrunkLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_timed_capacity(test_harness::values::nz(16))
+            .with_sparse_capacity(test_harness::values::nz(4))
+            .with_segment_capacity(test_harness::values::nz(8))
+            .with_event_capacity(test_harness::values::nz(4))
+            .with_part_capacity(test_harness::values::nz(16))
+            .with_waiter_capacity(test_harness::values::nz(1024))
+            .with_handover_log_capacity(test_harness::values::nz(32))
+            .with_track_change_log_capacity(test_harness::values::nz(1024))
+            .with_stall_ingest_max_wait(std::time::Duration::from_secs(30)),
+    ));
     let writer = trunk
         .segment_writer()
         .expect("first (and only) segment writer");
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             std::sync::Arc::clone(&trunk),
             TARGET_DURATION,
             test_harness::values::nz(WINDOW_SEGMENTS),
             7,
-            16,
             isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(PART_TARGET),
     )
     .expect("valid configuration");
@@ -248,23 +250,22 @@ fn main() {
 }
 
 fn isobmff_limits() -> isobmff::Limits {
-    isobmff::Limits {
-        max_depth: 16,
-        max_moov_bytes: 1 << 20,
-        max_samples_per_track: 1 << 20,
-        max_sample_bytes: 1 << 20,
-        max_fragment_bytes: 1 << 20,
-        max_metadata_item_bytes: 1 << 20,
-        max_items: 1 << 12,
-        max_properties: 1 << 12,
-        max_references: 1 << 12,
-        max_fragment_samples: 1 << 20,
-        max_item_ranges: 1 << 12,
-        max_zero_width_trun_samples: 1 << 16,
-        max_remembered_indexes: 16,
-        max_carried_box_bytes: 0,
-        max_resync_scan_bytes: 1 << 20,
-        max_mdat_ranges_per_fragment: 1 << 10,
-        max_top_level_boxes: 1 << 16,
-    }
+    isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(16)
+        .with_max_moov_bytes(1 << 20)
+        .with_max_samples_per_track(1 << 20)
+        .with_max_sample_bytes(1 << 20)
+        .with_max_fragment_bytes(1 << 20)
+        .with_max_metadata_item_bytes(1 << 20)
+        .with_max_items(1 << 12)
+        .with_max_properties(1 << 12)
+        .with_max_references(1 << 12)
+        .with_max_fragment_samples(1 << 20)
+        .with_max_item_ranges(1 << 12)
+        .with_max_zero_width_trun_samples(1 << 16)
+        .with_max_remembered_indexes(16)
+        .with_max_carried_box_bytes(0)
+        .with_max_resync_scan_bytes(1 << 20)
+        .with_max_mdat_ranges_per_fragment(1 << 10)
+        .with_max_top_level_boxes(1 << 16)
 }

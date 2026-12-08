@@ -99,7 +99,9 @@ fn pcr_gauges_are_exported_only_for_pmt_declared_pcr_pids() {
     let handle = install();
     let mut probe = Probe::new(
         core::num::NonZeroUsize::MAX,
-        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        compliance_probe::PcrLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_discontinuity_guard(core::time::Duration::from_secs(10))
+            .with_ewma_alpha(0.1),
     );
 
     for cc in 0..6u8 {

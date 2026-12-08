@@ -128,7 +128,8 @@ fn hotbird_mhp_dvb_j_descriptors_typed() {
 
     // The demux follows PAT → PMT well-known PIDs but not AIT PIDs (signalled
     // via application_signalling_descriptor), so add the observed AIT PIDs.
-    let mut builder = SiDemuxConfig::new(core::num::NonZeroUsize::MAX);
+    let mut builder = SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_gate_capacity(core::num::NonZeroUsize::MAX);
     for pid in AIT_PIDS {
         builder = builder.with_pid(Pid::from_wire_masked(pid));
     }

@@ -64,14 +64,13 @@ fn the_caller_plays_a_srt_runtime_listener_stream_exactly() {
             let mut listener = SrtListener::bind(
                 "127.0.0.1:0",
                 SrtSocketConfig::new(
-                    HandshakeConfig::new(
-                        core::time::Duration::from_millis(120),
-                        1500,
-                        8192,
-                        core::time::Duration::from_micros(83_333),
-                        12,
-                    )
-                    .with_latency(Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS))),
+                    HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
+                        .with_latency(core::time::Duration::from_millis(120))
+                        .with_mtu(1500)
+                        .with_max_flow_window_size(8192)
+                        .with_retransmit_after(core::time::Duration::from_micros(83_333))
+                        .with_max_retries(12)
+                        .with_latency(Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS))),
                     srt_io_config(),
                     broadcast_net::net::UdpOptions::new(),
                 ),
@@ -398,37 +397,39 @@ fn libsrt_retransmissions_repair_a_lossy_link() {
 
 fn srt_io_config() -> srt_runtime::io::IoConfig {
     use core::time::Duration;
-    srt_runtime::io::IoConfig::new(
-        1500,
-        broadcast_net::timeouts::Timeouts::new(
-            Duration::from_secs(10),
-            Duration::from_secs(5),
-            Duration::from_secs(5),
-            Duration::from_secs(5),
-        ),
-        srt_runtime::link::LinkCadence {
+    srt_runtime::io::IoConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_max_datagram(1500)
+        .with_timeouts(
+            broadcast_net::timeouts::Timeouts::for_profile(broadcast_core::Profile::Headend)
+                .with_connect(Duration::from_secs(10))
+                .with_handshake(Duration::from_secs(5))
+                .with_read_idle(Duration::from_secs(5))
+                .with_write(Duration::from_secs(5)),
+        )
+        .with_cadence(srt_runtime::link::LinkCadence {
             handshake_retransmit: Duration::from_millis(250),
             keepalive: Duration::from_secs(1),
             km_resend: Duration::from_millis(500),
             kmreq_min_interval: Duration::from_millis(100),
-        },
-        srt_runtime::io::ListenerLimits {
-            max_pending: 1024,
-            pending_tick: Duration::from_millis(100),
-            cookie_key_rotation: Duration::from_secs(60),
-            recent_accept_ttl: Duration::from_secs(10),
-        },
-        test_harness::client::srt_arq_bounds(),
-        1000,
-        srt_runtime::io::ChannelCapacities {
+        })
+        .with_listener(
+            srt_runtime::io::ListenerLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pending(1024)
+                .with_pending_tick(Duration::from_millis(100))
+                .with_cookie_key_rotation(Duration::from_secs(60))
+                .with_recent_accept_ttl(Duration::from_secs(10)),
+        )
+        .with_arq(test_harness::client::srt_arq_bounds())
+        .with_drift_sample_count(1000)
+        .with_channels(srt_runtime::io::ChannelCapacities {
             rx: core::num::NonZeroUsize::new(4096).expect("non-zero"),
             unrouted: core::num::NonZeroUsize::new(1024).expect("non-zero"),
             send: core::num::NonZeroUsize::new(1024).expect("non-zero"),
             deliver: core::num::NonZeroUsize::new(4096).expect("non-zero"),
             accept: core::num::NonZeroUsize::new(64).expect("non-zero"),
-        },
-        srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
-        srt_runtime::io::CloseTimings::for_profile(broadcast_core::Profile::Server),
-    )
-    .expect("valid config")
+        })
+        .with_max_bw(srt_runtime::livecc::MaxBwConfig::Set(125_000_000))
+        .with_close(srt_runtime::io::CloseTimings::for_profile(
+            broadcast_core::Profile::Server,
+        ))
 }

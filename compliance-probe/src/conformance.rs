@@ -21,6 +21,7 @@ use mpeg_ts::pid::Pid;
 
 /// The two numbers PCR drift measurement needs, both chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct PcrLimits {
     /// A discontinuity guard, not a spec value: an inter-PCR gap this large (wall-clock or
     /// PCR-derived) is treated as a legitimate discontinuity (stream cut, encoder restart, or a
@@ -35,7 +36,7 @@ pub struct PcrLimits {
 impl PcrLimits {
     /// Limits with the given guard and smoothing factor.
     #[must_use]
-    pub const fn new(discontinuity_guard: Duration, ewma_alpha: f64) -> Self {
+    pub(crate) const fn new(discontinuity_guard: Duration, ewma_alpha: f64) -> Self {
         Self {
             discontinuity_guard,
             ewma_alpha,
@@ -46,7 +47,7 @@ impl PcrLimits {
     /// `with_*` setter. The smoothing factor is the same engineering choice
     /// in every profile; only the discontinuity guard is sized.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self::new(
             profile.select(
                 PCR_GUARD_EMBEDDED,
@@ -60,14 +61,14 @@ impl PcrLimits {
 
     /// Replace the discontinuity guard.
     #[must_use]
-    pub fn with_discontinuity_guard(mut self, value: Duration) -> Self {
+    pub const fn with_discontinuity_guard(mut self, value: Duration) -> Self {
         self.discontinuity_guard = value;
         self
     }
 
     /// Replace the smoothing factor.
     #[must_use]
-    pub fn with_ewma_alpha(mut self, value: f64) -> Self {
+    pub const fn with_ewma_alpha(mut self, value: f64) -> Self {
         self.ewma_alpha = value;
         self
     }

@@ -29,9 +29,10 @@ struct StreamSummary {
 
 /// Scan the whole stream once, collecting what the header reports.
 fn summarise(path: &std::path::Path) -> io::Result<StreamSummary> {
-    let mut scanner = PsScanner::new(PsLimits {
-        max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-    });
+    let mut scanner = PsScanner::new(
+        PsLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+    );
     let mut summary = StreamSummary::default();
     let mut reader = io::BufReader::with_capacity(READ_CHUNK_LEN, File::open(path)?);
     let mut chunk = vec![0u8; READ_CHUNK_LEN];
@@ -109,9 +110,10 @@ fn main() {
     );
     println!("{:-<6} {:-<20} {:-<15} {:-<10}", "", "", "", "");
 
-    let mut scanner = PsScanner::new(PsLimits {
-        max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-    });
+    let mut scanner = PsScanner::new(
+        PsLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+    );
     let mut reader = io::BufReader::with_capacity(
         READ_CHUNK_LEN,
         File::open(&path).unwrap_or_else(|e| {

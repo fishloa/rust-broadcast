@@ -189,10 +189,9 @@ impl Script {
                 specs.push(video_spec(id, timescale));
             }
         }
-        let limits = PendingLimits {
-            max_samples: NonZeroUsize::new(usize::from(limit & 0x3f) + 1)?,
-            max_bytes: NonZeroUsize::new(1 << 20)?,
-        };
+        let limits = PendingLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_samples(NonZeroUsize::new(usize::from(limit & 0x3f) + 1)?)
+            .with_max_bytes(NonZeroUsize::new(1 << 20)?);
         let mut clocks: Vec<TrackClock> = specs
             .iter()
             .enumerate()

@@ -199,7 +199,7 @@ pub struct IoConfig {
     /// connection is torn down) and `write` (longest a single `send_to` may
     /// take).
     pub timeouts: Timeouts,
-    /// KM Refresh thresholds (key rotation); [`IoConfig::new`] starts from the
+    /// KM Refresh thresholds (key rotation); [`IoConfig::for_profile`] starts from the
     /// spec-recommended `2^25` / `4000` values. The type carries no crypto
     /// dependency; the value is held in every feature configuration.
     pub km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds,
@@ -223,6 +223,7 @@ pub struct IoConfig {
 
 /// The bound on a closing sender's wait for ACKs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CloseTimings {
     /// Longest wait from the close request to SHUTDOWN.
     pub linger: Duration,
@@ -235,21 +236,17 @@ const CLOSE_LINGER_SERVER: Duration = Duration::from_secs(3);
 const CLOSE_LINGER_HEADEND: Duration = Duration::from_secs(3);
 
 impl CloseTimings {
-    /// A caller-supplied linger bound.
-    #[must_use]
-    pub const fn new(linger: Duration) -> Self {
-        Self { linger }
-    }
-
     /// A complete preset, equal on all four profiles.
     #[must_use]
     pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
-        Self::new(profile.select(
-            CLOSE_LINGER_EMBEDDED,
-            CLOSE_LINGER_DEVICE,
-            CLOSE_LINGER_SERVER,
-            CLOSE_LINGER_HEADEND,
-        ))
+        Self {
+            linger: profile.select(
+                CLOSE_LINGER_EMBEDDED,
+                CLOSE_LINGER_DEVICE,
+                CLOSE_LINGER_SERVER,
+                CLOSE_LINGER_HEADEND,
+            ),
+        }
     }
 
     /// Replace the linger bound.
@@ -261,45 +258,11 @@ impl CloseTimings {
 }
 
 impl IoConfig {
-    /// A config with the caller's datagram size, `timeouts`, link `cadence`
-    /// and `listener` bounds, `arq` bounds and channel capacities, and the spec-recommended KM
-    /// refresh thresholds.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::InvalidConfig`] naming the field, for a value [`IoConfig::validate`] refuses.
-    pub fn new(
-        max_datagram: usize,
-        timeouts: Timeouts,
-        cadence: LinkCadence,
-        listener: ListenerLimits,
-        arq: crate::arq::ArqBounds,
-        drift_sample_count: u32,
-        channels: ChannelCapacities,
-        max_bw: MaxBwConfig,
-        close: CloseTimings,
-    ) -> Result<Self> {
-        let config = IoConfig {
-            max_datagram,
-            timeouts,
-            km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
-            cadence,
-            listener,
-            arq,
-            drift_sample_count,
-            channels,
-            max_bw,
-            close,
-        };
-        config.validate()?;
-        Ok(config)
-    }
-
     /// Refuse a value that cannot work: a datagram size outside
     /// [`MIN_MAX_DATAGRAM`]..=[`MAX_MAX_DATAGRAM`], a zero listener bound or tick, or an
     /// ARQ bound [`crate::arq::ArqBounds::validate`] refuses. Channel capacities cannot be zero
-    /// by type. Run by [`IoConfig::new`] and again by every connect and bind, so a field set
-    /// afterwards is refused too.
+    /// by type. Run by every connect and bind, so a value set through a `with_*`
+    /// setter or a public field is refused there.
     ///
     /// # Errors
     ///
@@ -355,6 +318,55 @@ impl IoConfig {
     #[must_use]
     pub fn with_km_refresh_thresholds(mut self, t: crate::km_refresh::KmRefreshThresholds) -> Self {
         self.km_refresh_thresholds = t;
+        self
+    }
+
+    /// Replace [`Self::cadence`].
+    #[must_use]
+    pub fn with_cadence(mut self, cadence: LinkCadence) -> Self {
+        self.cadence = cadence;
+        self
+    }
+
+    /// Replace [`Self::listener`].
+    #[must_use]
+    pub fn with_listener(mut self, listener: ListenerLimits) -> Self {
+        self.listener = listener;
+        self
+    }
+
+    /// Replace [`Self::arq`].
+    #[must_use]
+    pub fn with_arq(mut self, arq: crate::arq::ArqBounds) -> Self {
+        self.arq = arq;
+        self
+    }
+
+    /// Replace [`Self::drift_sample_count`].
+    #[must_use]
+    pub fn with_drift_sample_count(mut self, drift_sample_count: u32) -> Self {
+        self.drift_sample_count = drift_sample_count;
+        self
+    }
+
+    /// Replace [`Self::channels`].
+    #[must_use]
+    pub fn with_channels(mut self, channels: ChannelCapacities) -> Self {
+        self.channels = channels;
+        self
+    }
+
+    /// Replace [`Self::close`].
+    #[must_use]
+    pub fn with_close(mut self, close: CloseTimings) -> Self {
+        self.close = close;
+        self
+    }
+
+    /// Replace [`Self::max_bw`].
+    #[must_use]
+    pub fn with_max_bw(mut self, max_bw: MaxBwConfig) -> Self {
+        self.max_bw = max_bw;
         self
     }
 }
@@ -590,6 +602,7 @@ const MIN_WAKE: Duration = Duration::from_millis(1);
 /// The listener's own bounds, chosen by the caller of [`SrtListener::bind`] through
 /// [`IoConfig::listener`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ListenerLimits {
     /// Upper bound on concurrently in-progress handshakes, and on remembered CONCLUSION
     /// responses (one per recently accepted source address). Every new source address that sends
@@ -3508,20 +3521,20 @@ mod adapter_tests {
     }
 
     #[test]
-    fn io_config_new_refuses_every_zero_bound() {
+    fn io_config_validate_refuses_every_zero_bound() {
         use crate::test_support as t;
         let make = |listener: ListenerLimits, arq: crate::arq::ArqBounds, drift: u32| {
-            IoConfig::new(
-                1500,
-                t::SRT_TIMEOUTS,
-                t::DEFAULT_CADENCE,
-                listener,
-                arq,
-                drift,
-                t::CHANNELS,
-                crate::livecc::MaxBwConfig::Set(125_000_000),
-                CloseTimings::for_profile(broadcast_core::Profile::Server),
-            )
+            IoConfig::for_profile(broadcast_core::Profile::Server)
+                .with_max_datagram(1500)
+                .with_timeouts(t::SRT_TIMEOUTS)
+                .with_cadence(t::DEFAULT_CADENCE)
+                .with_listener(listener)
+                .with_arq(arq)
+                .with_drift_sample_count(drift)
+                .with_channels(t::CHANNELS)
+                .with_max_bw(crate::livecc::MaxBwConfig::Set(125_000_000))
+                .with_close(CloseTimings::for_profile(broadcast_core::Profile::Server))
+                .validate()
         };
         let listener = t::DEFAULT_LISTENER_LIMITS;
         let arq = t::ARQ_BOUNDS;
@@ -5660,7 +5673,8 @@ mod adapter_tests {
         let (mut driver, _rx, datagrams) = test_driver_with_ingress(8192).await;
         let sink = UdpSocket::bind("127.0.0.1:0").await.expect("sink bind");
         driver.peer_addr = sink.local_addr().expect("sink addr");
-        driver.close_linger = CloseTimings::new(Duration::from_secs(5));
+        driver.close_linger = CloseTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_linger(Duration::from_secs(5));
         let (close_tx, close_rx) = mpsc::channel(1);
         driver.close_rx = close_rx;
         let (app_tx, app_rx) =
@@ -5758,7 +5772,8 @@ mod adapter_tests {
     async fn a_close_that_loses_ingress_reports_the_unacknowledged_tail() {
         let (mut driver, _rx, datagrams) = test_driver_with_ingress(8192).await;
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
-        driver.close_linger = CloseTimings::new(Duration::from_secs(5));
+        driver.close_linger = CloseTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_linger(Duration::from_secs(5));
         let damage = Arc::clone(&driver.close_damage);
         let (close_tx, close_rx) = mpsc::channel(1);
         driver.close_rx = close_rx;
@@ -5796,7 +5811,8 @@ mod adapter_tests {
         let (mut driver, _rx, _datagrams) = test_driver_with_ingress(8192).await;
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
         let linger = Duration::from_millis(100);
-        driver.close_linger = CloseTimings::new(linger);
+        driver.close_linger =
+            CloseTimings::for_profile(broadcast_core::Profile::Headend).with_linger(linger);
         let damage = Arc::clone(&driver.close_damage);
         let (close_tx, close_rx) = mpsc::channel(1);
         driver.close_rx = close_rx;
@@ -5847,7 +5863,8 @@ mod adapter_tests {
             let (mut driver, _rx, _datagrams) = test_driver_with_flags(8192, true, 0, IDLE).await;
             let sink = UdpSocket::bind("127.0.0.1:0").await.expect("sink bind");
             driver.peer_addr = sink.local_addr().expect("sink addr");
-            driver.close_linger = CloseTimings::new(Duration::from_secs(5));
+            driver.close_linger = CloseTimings::for_profile(broadcast_core::Profile::Headend)
+                .with_linger(Duration::from_secs(5));
             let report_slot = Arc::clone(&driver.close_damage);
             let (close_tx, close_rx) = mpsc::channel(1);
             driver.close_rx = close_rx;

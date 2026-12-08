@@ -630,7 +630,7 @@ fn preselection_children_are_written_in_the_schema_sequence() {
     let root = broadcast_common::xml::read_tree::<()>(
         xml.as_bytes(),
         "MPD",
-        &crate::support::limits().xml_limits(),
+        &crate::support::limits().xml,
     )
     .unwrap();
     let pre = &root.child("Period").unwrap().child("Preselection").unwrap();

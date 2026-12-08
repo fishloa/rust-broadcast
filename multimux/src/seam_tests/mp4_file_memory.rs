@@ -81,7 +81,8 @@ fn scratch() -> test_fixtures::process::Scratch {
 async fn play(path: &Path, max_loops: Option<u32>) -> Playout {
     let trunk = trunk();
     let mut cursor = trunk.subscribe_from_backlog();
-    let config = FileReaderConfig::new(path.to_path_buf(), max_loops.is_some(), trunk.clone())
+    let config = FileReaderConfig::new(path.to_path_buf(), trunk.clone())
+        .with_loop_file(max_loops.is_some())
         .with_pace(false)
         .with_max_retries(0)
         .with_max_loops(max_loops);
@@ -123,7 +124,8 @@ async fn play_counting(path: &Path, max_loops: Option<u32>, expected: u64, what:
 async fn collect(path: &Path, max_loops: Option<u32>) -> Vec<Digest> {
     let trunk = trunk_with(COLLECT_RING);
     let mut cursor = trunk.subscribe_from_backlog();
-    let config = FileReaderConfig::new(path.to_path_buf(), max_loops.is_some(), trunk.clone())
+    let config = FileReaderConfig::new(path.to_path_buf(), trunk.clone())
+        .with_loop_file(max_loops.is_some())
         .with_pace(false)
         .with_max_retries(0)
         .with_max_loops(max_loops);

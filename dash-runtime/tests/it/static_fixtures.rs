@@ -340,7 +340,7 @@ fn hierarchical_sidx_is_a_typed_unsupported_error() {
     ));
 }
 
-const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
-    max_timeline_segments: 1_000_000,
-    max_base_candidates: 64,
-};
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds =
+    dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_timeline_segments(1_000_000)
+        .with_max_base_candidates(64);

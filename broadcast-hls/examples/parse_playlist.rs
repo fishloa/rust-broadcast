@@ -20,11 +20,10 @@ seg2.m4s\n\
 #EXT-X-ENDLIST\n";
 
 fn main() {
-    let limits = Limits {
-        max_playlist_bytes: 1 << 20,
-        max_segments: 10_000,
-        max_segment_bytes: 16 << 20,
-    };
+    let limits = Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_playlist_bytes(1 << 20)
+        .with_max_segments(10_000)
+        .with_max_segment_bytes(16 << 20);
     let playlist = MediaPlaylist::parse(PLAYLIST, &limits).expect("valid playlist");
 
     println!("version: {}", playlist.version);

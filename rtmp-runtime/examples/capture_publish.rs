@@ -27,25 +27,27 @@ use rtmp_runtime::server::{RtmpServerConfig as SessionConfig, ServerEvent, Serve
 const LISTEN_ADDR: &str = "127.0.0.1:1935";
 
 fn session_config() -> SessionConfig {
-    SessionConfig::new(
-        ServerLimits {
-            chunk: ChunkLimits {
-                max_chunk_size: 1 << 20,
-                max_message_len: 1 << 20,
-                max_csids: 64,
-                max_in_progress_bytes: 1 << 22,
-            },
-            amf0: Amf0Limits {
-                max_depth: 16,
-                max_values: 1024,
-            },
-            max_command_len: 16 * 1024,
-            max_failed_publish_attempts: 3,
-        },
-        4096,
-        2_500_000,
-        2_500_000,
-    )
+    SessionConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(
+            ServerLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_chunk(
+                    ChunkLimits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_chunk_size(1 << 20)
+                        .with_max_message_len(1 << 20)
+                        .with_max_csids(64)
+                        .with_max_in_progress_bytes(1 << 22),
+                )
+                .with_amf0(
+                    Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_depth(16)
+                        .with_max_values(1024),
+                )
+                .with_max_command_len(16 * 1024)
+                .with_max_failed_publish_attempts(3),
+        )
+        .with_chunk_size(4096)
+        .with_window_ack_size(2_500_000)
+        .with_peer_bandwidth(2_500_000)
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -54,12 +56,11 @@ async fn main() -> std::io::Result<()> {
         LISTEN_ADDR,
         RtmpServerConfig::new(
             session_config(),
-            Timeouts::new(
-                Duration::from_secs(10),
-                Duration::from_secs(10),
-                Duration::from_secs(30),
-                Duration::from_secs(10),
-            ),
+            Timeouts::for_profile(broadcast_core::Profile::Headend)
+                .with_connect(Duration::from_secs(10))
+                .with_handshake(Duration::from_secs(10))
+                .with_read_idle(Duration::from_secs(30))
+                .with_write(Duration::from_secs(10)),
         ),
     )
     .await?;

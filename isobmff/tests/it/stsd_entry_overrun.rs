@@ -7,7 +7,7 @@
 //! header describes.
 
 use isobmff::writer::{FileType, Interleave, Layout, MovieHeader, ProgressiveWriter, Sink, Writer};
-use isobmff::{Limits, Mode, Reader, ReaderConfig, SampleOrder, Step};
+use isobmff::{Mode, Reader, ReaderConfig, SampleOrder, Step};
 
 /// The libFuzzer-minimised crash input, verbatim.
 const CRASH: [u8; 2068] = [
@@ -149,10 +149,7 @@ const ENTRY_SIZE_OFFSET: usize = 458;
 type Outcome = Option<isobmff::plan::OwnedPlan>;
 
 fn read(data: &[u8], mode: Mode) -> Outcome {
-    let limits = Limits {
-        max_carried_box_bytes: data.len() as u64,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits().with_max_carried_box_bytes(data.len() as u64);
     let mut reader = Reader::new(
         ReaderConfig::new(limits)
             .with_total_len(Some(data.len() as u64))
@@ -328,10 +325,7 @@ const ENTRY_TYPE_OFFSET: usize = ENTRY_SIZE_OFFSET + 4;
 const UUID_LEN: usize = 16;
 
 fn carried_entry_bytes(data: &[u8]) -> Vec<u8> {
-    let limits = Limits {
-        max_carried_box_bytes: data.len() as u64,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits().with_max_carried_box_bytes(data.len() as u64);
     let mut reader = Reader::new(
         ReaderConfig::new(limits)
             .with_total_len(Some(data.len() as u64))

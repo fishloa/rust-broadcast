@@ -10,14 +10,16 @@ use url::Url;
 const PLAYLIST_URL: &str = "http://origin/live/index.m3u8";
 
 fn client(bounds: ClientBounds) -> HlsClient {
-    HlsClient::new(HlsClientConfig::new(
-        Url::parse(PLAYLIST_URL).expect("URL"),
-        NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        bounds,
-        test_harness::isobmff_limits(),
-    ))
+    HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(PLAYLIST_URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            bounds,
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(NonZeroUsize::MAX),
+    )
 }
 
 fn drive_ts(bytes: &[u8], bounds: ClientBounds) -> Vec<Output> {
@@ -67,16 +69,12 @@ fn a_ts_segment_is_demuxed_in_pieces_of_the_callers_size() {
     ) else {
         return;
     };
-    let whole = ClientBounds {
-        demux_feed_bytes: NonZeroUsize::new(bytes.len()).expect("a fixture"),
-        max_outstanding_resource_fetches: NonZeroUsize::new(32).expect("non-zero"),
-        ..crate::client_bounds::bounds()
-    };
-    let pieces = ClientBounds {
-        demux_feed_bytes: NonZeroUsize::new(188 * 16).expect("non-zero"),
-        max_outstanding_resource_fetches: NonZeroUsize::new(32).expect("non-zero"),
-        ..crate::client_bounds::bounds()
-    };
+    let whole = crate::client_bounds::bounds()
+        .with_demux_feed_bytes(NonZeroUsize::new(bytes.len()).expect("a fixture"))
+        .with_max_outstanding_resource_fetches(NonZeroUsize::new(32).expect("non-zero"));
+    let pieces = crate::client_bounds::bounds()
+        .with_demux_feed_bytes(NonZeroUsize::new(188 * 16).expect("non-zero"))
+        .with_max_outstanding_resource_fetches(NonZeroUsize::new(32).expect("non-zero"));
     let (whole_batches, whole_samples) = sample_counts(&drive_ts(&bytes, whole));
     let (piece_batches, piece_samples) = sample_counts(&drive_ts(&bytes, pieces));
     assert_eq!(piece_samples, whole_samples, "the same samples either way");
@@ -91,10 +89,7 @@ fn an_init_over_the_callers_size_is_refused() {
     let playlist = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n\
                     #EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"init.mp4\"\n\
                     #EXTINF:2.0,\nseg.m4s\n#EXT-X-ENDLIST\n";
-    let mut client = client(ClientBounds {
-        max_init_bytes: 16,
-        ..crate::client_bounds::bounds()
-    });
+    let mut client = client(crate::client_bounds::bounds().with_max_init_bytes(16));
     assert!(matches!(client.poll(), Some(Action::FetchPlaylist(_))));
     client.on_playlist(playlist.as_bytes()).expect("parses");
     let mut refused = None;
@@ -140,10 +135,7 @@ fn damage_reports(client: &mut HlsClient) -> usize {
 
 #[test]
 fn the_memory_of_reported_diagnostics_is_the_callers_size() {
-    let mut client = client(ClientBounds {
-        max_reported_diagnostics: 2,
-        ..crate::client_bounds::bounds()
-    });
+    let mut client = client(crate::client_bounds::bounds().with_max_reported_diagnostics(2));
     let mut reports = 0;
     for id in [1, 2, 1, 1, 3, 1] {
         client

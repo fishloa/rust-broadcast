@@ -125,14 +125,14 @@ async fn soak_blocking_reload_viewers_and_sample_consumers() {
             vec![Arc::new(HlsOutput::default()) as Arc<dyn Output>],
         ),
     );
-    let app = router(Arc::new(AppState::new(streams).with_limits(
-        multimux::origin::HttpLimits {
-            request_timeout: Duration::from_secs(30),
-            max_concurrent_requests: VIEWERS * 2,
-            max_blocking_reloads_per_route: VIEWERS * 2,
-            ..multimux::origin::HttpLimits::default()
-        },
-    )));
+    let app = router(Arc::new(
+        AppState::new(streams).with_limits(
+            multimux::origin::HttpLimits::default()
+                .with_request_timeout(Duration::from_secs(30))
+                .with_max_concurrent_requests(VIEWERS * 2)
+                .with_max_blocking_reloads_per_route(VIEWERS * 2),
+        ),
+    ));
 
     let base = Instant::now();
     let last_event = Arc::new(AtomicU64::new(0));

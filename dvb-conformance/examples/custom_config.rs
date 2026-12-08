@@ -23,14 +23,15 @@ const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new
 
 /// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride:
 /// this program's choice of how a capture is framed.
-const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
-    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
-        Some(n) => n,
-        None => core::num::NonZeroUsize::MIN,
-    },
-    &mpeg_ts::resync::PacketStride::ALL,
-    mpeg_ts::resync::Unlocked::KeepWindow,
-);
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
+    .with_confirmations(
+        match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+            Some(n) => n,
+            None => core::num::NonZeroUsize::MIN,
+        },
+    )
+    .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+    .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
 
 /// Nominal packet spacing for the arrival clock this program synthesises.
 const INTER_PACKET_US: u64 = 40;
@@ -44,7 +45,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         RepetitionTable::STANDARD.minimum
     );
 
-    let mut config = Config::new(MAX_TRACKED_SI_KEYS);
+    let mut config = Config::for_profile(broadcast_core::Profile::Headend)
+        .with_max_tracked_si_keys(MAX_TRACKED_SI_KEYS);
     config.pat_max_interval = PAT_LIMIT;
     let mut monitor = ConformanceMonitor::with_config(config);
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Technically breaking: `PcrLimits` is `#[non_exhaustive]`. Build it with `for_profile(profile)` and the `with_*` setters (now `const fn` where the body allows) instead of a struct literal, so a field added later takes its preset value instead of breaking the caller.
+- Technically breaking: `PcrLimits::new` is crate-private; build `PcrLimits` with `for_profile(profile)` and `with_discontinuity_guard`/`with_ewma_alpha`.
+
 ## [0.12.1] - 2026-12-05
 
 ### Added

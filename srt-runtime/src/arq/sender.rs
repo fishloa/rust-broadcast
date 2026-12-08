@@ -40,6 +40,7 @@ use super::{seq, timestamp_to_wire_us};
 /// The bounds an ARQ [`Sender`] holds a peer to, all chosen by the caller: the crate supplies none
 /// of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SenderBounds {
     /// A NAK loss-list range is a compact wire encoding (Appendix A), but nothing stops a
     /// malformed or adversarial range from declaring billions of entries. [`Sender::on_nak`]

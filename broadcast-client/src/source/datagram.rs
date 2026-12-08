@@ -407,7 +407,11 @@ impl Datagram {
         })
     }
 
-    pub(crate) fn srt(url: &Url, config: &SrtCallerConfig) -> Result<Self, Error> {
+    pub(crate) fn srt(
+        url: &Url,
+        config: &SrtCallerConfig,
+        profile: broadcast_core::Profile,
+    ) -> Result<Self, Error> {
         let Some(host) = url.host() else {
             return Err(Error::InvalidUrl("missing host".to_string()));
         };
@@ -419,7 +423,7 @@ impl Datagram {
         Ok(Self {
             address: Address::Connect { host, port },
             options: config.udp.clone(),
-            kind: Kind::Srt(Box::new(SrtCaller::new(config)?)),
+            kind: Kind::Srt(Box::new(SrtCaller::new(config, profile)?)),
             sends: Vec::new(),
             notices: Vec::new(),
         })
@@ -666,7 +670,11 @@ mod tests {
     fn an_srt_url_with_port_zero_is_refused() {
         let url = Url::parse("srt://example.test:0/").expect("url");
         assert!(matches!(
-            Datagram::srt(&url, &crate::test_support::srt_caller_config()),
+            Datagram::srt(
+                &url,
+                &crate::test_support::srt_caller_config(),
+                broadcast_core::Profile::Headend,
+            ),
             Err(Error::InvalidUrl(_))
         ));
     }

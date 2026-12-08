@@ -66,7 +66,7 @@ struct Outcome {
 fn run(v: &Video, stream: &[Sample], bound: Option<Duration>) -> Outcome {
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![v.spec.clone()],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

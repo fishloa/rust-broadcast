@@ -44,19 +44,19 @@
 //! use rtmp_runtime::chunk::ChunkLimits;
 //! use rtmp_runtime::server::{RtmpServerConfig, ServerEvent, ServerLimits, ServerSession};
 //!
-//! let limits = ServerLimits {
-//!     chunk: ChunkLimits {
-//!         max_chunk_size: 1 << 20,
-//!         max_message_len: 1 << 20,
-//!         max_csids: 64,
-//!         max_in_progress_bytes: 1 << 22,
-//!     },
-//!     amf0: Amf0Limits { max_depth: 16, max_values: 1024 },
-//!     max_command_len: 16 * 1024,
-//!     max_failed_publish_attempts: 3,
-//! };
+//! let limits = ServerLimits::for_profile(broadcast_core::Profile::Server)
+//!     .with_chunk(ChunkLimits::for_profile(broadcast_core::Profile::Server)
+//!         .with_max_chunk_size(1 << 20)
+//!         .with_max_message_len(1 << 20)
+//!         .with_max_csids(64)
+//!         .with_max_in_progress_bytes(1 << 22))
+//!     .with_amf0(Amf0Limits::for_profile(broadcast_core::Profile::Server)
+//!         .with_max_depth(16)
+//!         .with_max_values(1024))
+//!     .with_max_command_len(16 * 1024)
+//!     .with_max_failed_publish_attempts(3);
 //! let capture = test_fixtures::read("rtmp/obs-publish.bin");
-//! let mut session = ServerSession::new(RtmpServerConfig::new(limits, 4096, 2_500_000, 2_500_000));
+//! let mut session = ServerSession::new(RtmpServerConfig::for_profile(broadcast_core::Profile::Server).with_limits(limits).with_chunk_size(4096).with_window_ack_size(2_500_000).with_peer_bandwidth(2_500_000));
 //! let mut flv = Vec::new();
 //! let mut published = false;
 //! for chunk in capture.chunks(1400) {

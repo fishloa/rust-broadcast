@@ -28,7 +28,9 @@
 //!
 //! let creds = Credentials::new("admin", "12345");
 //! // The origin states how long a nonce lives and how many it tracks.
-//! let limits = DigestLimits { nonce_lifetime: Duration::from_secs(60), nc_capacity: 1024 };
+//! let limits = DigestLimits::for_profile(broadcast_core::Profile::Server)
+//!     .with_nonce_lifetime(Duration::from_secs(60))
+//!     .with_nc_capacity(1024);
 //! // The verifier's clock is the caller's; a fixed instant keeps this example deterministic.
 //! let clock = || jiff::Timestamp::from_second(1_765_000_000).unwrap();
 //! let verifier = Verifier::digest("admin", "12345", "cameras", limits, clock).unwrap();

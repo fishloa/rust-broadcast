@@ -146,13 +146,12 @@ fn a_ts_hls_segment_with_one_huge_sample_duration_stays_bounded_and_reports() {
     );
     let mut seg = transmux::StreamingTsHlsSegmenter::new(
         vec![spec],
-        SEGMENT_TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(SEGMENT_TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
-        transmux::TsHlsTimings {
-            max_pcr_fill: SEGMENT_FILL_LIMIT,
-            catch_up_hold: test_harness::limits::ts_hls_timings().catch_up_hold,
-        },
+        transmux::TsHlsTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pcr_fill(SEGMENT_FILL_LIMIT)
+            .with_catch_up_hold(test_harness::limits::ts_hls_timings().catch_up_hold),
     )
     .expect("segmenter");
     let long = Sample::new(

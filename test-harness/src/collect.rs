@@ -508,13 +508,12 @@ fn media_from_stage(
 /// depacketiser used before they became the caller's.
 #[must_use]
 pub const fn rtp_limits() -> transmux::RtpStreamLimits {
-    transmux::RtpStreamLimits::new(
-        4 << 20,
-        256,
-        16,
-        core::num::NonZeroUsize::MAX,
-        core::time::Duration::from_secs(3600),
-    )
+    transmux::RtpStreamLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_au_bytes(4 << 20)
+        .with_max_reorder_window(256)
+        .with_reorder_depth(16)
+        .with_max_loss_events(core::num::NonZeroUsize::MAX)
+        .with_max_track_wall_skew(core::time::Duration::from_secs(3600))
 }
 
 /// The RTP aligner's hold bound the test suites run with: the 256 samples it
@@ -526,16 +525,16 @@ pub const ALIGN_HELD_SAMPLES: usize = 256;
 /// before they became the caller's, and no total across PIDs.
 #[must_use]
 pub const fn ts_limits() -> transmux::TsDemuxLimits {
-    transmux::TsDemuxLimits::new(
-        core::num::NonZeroUsize::MAX,
-        4 << 20,
-        usize::MAX,
-        4 << 20,
-        1 << 20,
-        usize::MAX,
-        usize::MAX,
-        usize::MAX,
-    )
+    transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
+        .with_max_probe_backlog_bytes(4 << 20)
+        .with_max_probe_backlog_total_bytes(usize::MAX)
+        .with_max_unattributed_bytes(4 << 20)
+        .with_max_degraded_events(1 << 20)
+        .with_max_programs(usize::MAX)
+        .with_max_es_pids(usize::MAX)
+        .with_max_pes_total_bytes(usize::MAX)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop)
 }
 
 /// The Program Stream bounds the test suites run with: the `transmux` CLI's
@@ -543,18 +542,18 @@ pub const fn ts_limits() -> transmux::TsDemuxLimits {
 /// largest access unit, the conformant PES maximum).
 #[must_use]
 pub const fn ps_limits() -> transmux::PsDemuxLimits {
-    transmux::PsDemuxLimits::new(
-        1 << 20,
-        4096,
-        256 << 20,
-        512 << 20,
-        256,
-        64 << 20,
-        3600,
-        mpeg_ps::PsLimits {
-            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        },
-    )
+    transmux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_probe_bytes(1 << 20)
+        .with_max_held_samples(4096)
+        .with_max_held_bytes(256 << 20)
+        .with_max_total_held_bytes(512 << 20)
+        .with_max_streams(256)
+        .with_max_unit_bytes(64 << 20)
+        .with_fallback_frame_duration(3600)
+        .with_scanner(
+            mpeg_ps::PsLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+        )
 }
 
 /// Drive [`StreamingPsDemux`](transmux::StreamingPsDemux) over a whole
@@ -1356,7 +1355,10 @@ pub fn media_from_matroska_with_policy(
 ) -> Result<Collected, transmux::Error> {
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
     let total_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let config = MatroskaDemuxConfig::new(matroska_limits(), 64 << 20, 64 << 20)
+    let config = MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(matroska_limits())
+        .with_max_held_bytes(64 << 20)
+        .with_max_unspaced_hold_bytes(64 << 20)
         .with_total_len(Some(total_len));
     let mut demux = match mode {
         CollectMode::Seekable => MatroskaDemux::seekable(config),
@@ -1683,62 +1685,64 @@ pub fn pending_limits() -> transmux::segmenter::PendingLimits {
 
 /// Test-size pending bounds with an explicit sample ceiling.
 pub fn pending_limits_with_samples(samples: usize) -> transmux::segmenter::PendingLimits {
-    transmux::segmenter::PendingLimits {
-        max_samples: core::num::NonZeroUsize::new(samples).unwrap_or(core::num::NonZeroUsize::MIN),
-        max_bytes: core::num::NonZeroUsize::new(PENDING_BYTES)
-            .unwrap_or(core::num::NonZeroUsize::MIN),
-    }
+    transmux::segmenter::PendingLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_samples(
+            core::num::NonZeroUsize::new(samples).unwrap_or(core::num::NonZeroUsize::MIN),
+        )
+        .with_max_bytes(
+            core::num::NonZeroUsize::new(PENDING_BYTES).unwrap_or(core::num::NonZeroUsize::MIN),
+        )
 }
 
 /// Test-size AMF0 nesting and value bounds.
 pub const fn amf0_limits() -> rtmp_runtime::amf0::Amf0Limits {
-    rtmp_runtime::amf0::Amf0Limits {
-        max_depth: AMF0_MAX_DEPTH,
-        max_values: AMF0_MAX_VALUES,
-    }
+    rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(AMF0_MAX_DEPTH)
+        .with_max_values(AMF0_MAX_VALUES)
 }
 
 /// Test-size FLV demux bounds.
 pub const fn flv_demux_limits() -> transmux::FlvDemuxLimits {
-    transmux::FlvDemuxLimits::new(amf0_limits(), FLV_MAX_RESYNC_BYTES)
+    transmux::FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_amf0(amf0_limits())
+        .with_max_resync_bytes(FLV_MAX_RESYNC_BYTES)
 }
 
 /// Test-size RTMP chunk-stream bounds.
 pub const fn rtmp_chunk_limits() -> rtmp_runtime::chunk::ChunkLimits {
-    rtmp_runtime::chunk::ChunkLimits {
-        max_chunk_size: RTMP_MAX_CHUNK_SIZE,
-        max_message_len: RTMP_MAX_MESSAGE_LEN,
-        max_csids: RTMP_MAX_CSIDS,
-        max_in_progress_bytes: RTMP_MAX_IN_PROGRESS_BYTES,
-    }
+    rtmp_runtime::chunk::ChunkLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_chunk_size(RTMP_MAX_CHUNK_SIZE)
+        .with_max_message_len(RTMP_MAX_MESSAGE_LEN)
+        .with_max_csids(RTMP_MAX_CSIDS)
+        .with_max_in_progress_bytes(RTMP_MAX_IN_PROGRESS_BYTES)
 }
 
 /// Test-size RTMP publish-server configuration.
 pub fn rtmp_server_config() -> rtmp_runtime::server::RtmpServerConfig {
-    rtmp_runtime::server::RtmpServerConfig::new(
-        rtmp_runtime::server::ServerLimits {
-            chunk: rtmp_chunk_limits(),
-            amf0: amf0_limits(),
-            max_command_len: RTMP_MAX_COMMAND_LEN,
-            max_failed_publish_attempts: RTMP_MAX_FAILED_PUBLISH_ATTEMPTS,
-        },
-        RTMP_CHUNK_SIZE,
-        RTMP_WINDOW_ACK_SIZE,
-        RTMP_PEER_BANDWIDTH,
-    )
+    rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(
+            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_chunk(rtmp_chunk_limits())
+                .with_amf0(amf0_limits())
+                .with_max_command_len(RTMP_MAX_COMMAND_LEN)
+                .with_max_failed_publish_attempts(RTMP_MAX_FAILED_PUBLISH_ATTEMPTS),
+        )
+        .with_chunk_size(RTMP_CHUNK_SIZE)
+        .with_window_ack_size(RTMP_WINDOW_ACK_SIZE)
+        .with_peer_bandwidth(RTMP_PEER_BANDWIDTH)
 }
 
 /// Test-size RTMP playback-client configuration.
 pub fn rtmp_client_config() -> rtmp_runtime::client::RtmpClientConfig {
-    rtmp_runtime::client::RtmpClientConfig::new(
-        rtmp_runtime::client::ClientLimits {
-            chunk: rtmp_chunk_limits(),
-            amf0: amf0_limits(),
-        },
-        RTMP_CHUNK_SIZE,
-        RTMP_WINDOW_ACK_SIZE,
-        RTMP_PLAY_BUFFER,
-    )
+    rtmp_runtime::client::RtmpClientConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(
+            rtmp_runtime::client::ClientLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_chunk(rtmp_chunk_limits())
+                .with_amf0(amf0_limits()),
+        )
+        .with_chunk_size(RTMP_CHUNK_SIZE)
+        .with_window_ack_size(RTMP_WINDOW_ACK_SIZE)
+        .with_play_buffer(RTMP_PLAY_BUFFER)
 }
 
 const RTMP_MAX_COMMAND_LEN: usize = 64 * 1024;
@@ -1757,25 +1761,24 @@ const RTMP_MAX_IN_PROGRESS_BYTES: usize = 16 * 1024 * 1024;
 
 /// Test-size ISOBMFF reader limits.
 pub fn isobmff_limits() -> isobmff::Limits {
-    isobmff::Limits {
-        max_depth: LIMITS_WALK_DEPTH,
-        max_moov_bytes: LIMITS_MOOV_BYTES,
-        max_samples_per_track: LIMITS_SAMPLES_PER_TRACK,
-        max_sample_bytes: LIMITS_SAMPLE_BYTES,
-        max_fragment_bytes: LIMITS_FRAGMENT_BYTES,
-        max_metadata_item_bytes: LIMITS_METADATA_ITEM_BYTES,
-        max_items: u32::MAX,
-        max_properties: u32::MAX,
-        max_references: u32::MAX,
-        max_fragment_samples: u64::MAX,
-        max_item_ranges: u64::MAX,
-        max_zero_width_trun_samples: LIMITS_ZERO_WIDTH_TRUN_SAMPLES,
-        max_remembered_indexes: LIMITS_REMEMBERED_INDEXES,
-        max_carried_box_bytes: 0,
-        max_resync_scan_bytes: u64::MAX,
-        max_mdat_ranges_per_fragment: LIMITS_MDAT_RANGES,
-        max_top_level_boxes: LIMITS_TOP_LEVEL_BOXES,
-    }
+    isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(LIMITS_WALK_DEPTH)
+        .with_max_moov_bytes(LIMITS_MOOV_BYTES)
+        .with_max_samples_per_track(LIMITS_SAMPLES_PER_TRACK)
+        .with_max_sample_bytes(LIMITS_SAMPLE_BYTES)
+        .with_max_fragment_bytes(LIMITS_FRAGMENT_BYTES)
+        .with_max_metadata_item_bytes(LIMITS_METADATA_ITEM_BYTES)
+        .with_max_items(u32::MAX)
+        .with_max_properties(u32::MAX)
+        .with_max_references(u32::MAX)
+        .with_max_fragment_samples(u64::MAX)
+        .with_max_item_ranges(u64::MAX)
+        .with_max_zero_width_trun_samples(LIMITS_ZERO_WIDTH_TRUN_SAMPLES)
+        .with_max_remembered_indexes(LIMITS_REMEMBERED_INDEXES)
+        .with_max_carried_box_bytes(0)
+        .with_max_resync_scan_bytes(u64::MAX)
+        .with_max_mdat_ranges_per_fragment(LIMITS_MDAT_RANGES)
+        .with_max_top_level_boxes(LIMITS_TOP_LEVEL_BOXES)
 }
 
 #[cfg(test)]
@@ -2145,19 +2148,18 @@ mod equality_tests {
 
 /// The Matroska caps the test rig reads under: generous, stated here.
 pub fn matroska_limits() -> broadcast_matroska::Limits {
-    broadcast_matroska::Limits::new(broadcast_matroska::LimitValues {
-        max_depth: 32,
-        max_element_bytes: 256 << 20,
-        max_children: 1_000_000,
-        max_master_bytes: 16 << 20,
-        max_tracks: 256,
-        max_lace_frames: 256,
-        max_cues: 1_000_000,
-        max_clusters: 1_000_000,
-        max_block_header_bytes: 64 << 10,
-        max_read_bytes: 1 << 20,
-        max_resync_bytes: 1 << 20,
-    })
+    broadcast_matroska::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(32)
+        .with_max_element_bytes(256 << 20)
+        .with_max_children(1_000_000)
+        .with_max_master_bytes(16 << 20)
+        .with_max_tracks(256)
+        .with_max_lace_frames(256)
+        .with_max_cues(1_000_000)
+        .with_max_clusters(1_000_000)
+        .with_max_block_header_bytes(64 << 10)
+        .with_max_read_bytes(1 << 20)
+        .with_max_resync_bytes(1 << 20)
 }
 
 /// The result of a `Repackage` run: the CMAF initialization segment and the

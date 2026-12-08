@@ -245,28 +245,41 @@ pub struct MatroskaDemuxConfig {
     max_unspaced_hold_bytes: usize,
 }
 
+/// Every profile: 64 MiB of Blocks held behind an earlier track that has not
+/// announced, the shared 4K unit ceiling (#4809): a hold smaller than one
+/// unit could not keep a single keyframe.
+const MKV_DEMUX_MAX_HELD_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
+/// Every profile: 64 MiB of Blocks held while a track's spacing is unknown,
+/// the same unit ceiling.
+const MKV_DEMUX_MAX_UNSPACED_HOLD_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
+
 impl MatroskaDemuxConfig {
-    /// A configuration under the caller's hostile-input `limits` (the library
-    /// holds no default for any of them) and `max_held_bytes`: the most bytes
-    /// of Blocks the tracks may hold while an earlier-declared track has not
-    /// been announced (announcements follow declaration order). Past it the
-    /// silent tracks are announced from their declared config, or dropped
-    /// and reported when their config needs a frame they have not sent, and
-    /// the held Blocks flow.
-    ///
-    /// `max_unspaced_hold_bytes` is the most bytes of Blocks all announced
-    /// tracks together may hold while their spacing is still unknown (the
-    /// first positive gap between Blocks, RFC 9559 §11, has not arrived and
-    /// the track declares no `DefaultDuration`); past it those tracks flow
-    /// with a zero nominal duration.
+    /// The [`broadcast_core::Profile`] preset: the profile's
+    /// [`Limits::for_profile`] and the documented hold constants of this
+    /// module, no total length; each is replaceable through its `with_*`
+    /// setter.
     #[must_use]
-    pub fn new(limits: Limits, max_held_bytes: usize, max_unspaced_hold_bytes: usize) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            limits,
+            limits: Limits::for_profile(profile),
             total_len: None,
-            max_held_bytes,
-            max_unspaced_hold_bytes,
+            max_held_bytes: MKV_DEMUX_MAX_HELD_BYTES,
+            max_unspaced_hold_bytes: MKV_DEMUX_MAX_UNSPACED_HOLD_BYTES,
         }
+    }
+
+    /// Replace the bound on Blocks held before an earlier track announces.
+    #[must_use]
+    pub const fn with_max_held_bytes(mut self, max_held_bytes: usize) -> Self {
+        self.max_held_bytes = max_held_bytes;
+        self
+    }
+
+    /// Replace the bound on Blocks held while a track's spacing is unknown.
+    #[must_use]
+    pub const fn with_max_unspaced_hold_bytes(mut self, max_unspaced_hold_bytes: usize) -> Self {
+        self.max_unspaced_hold_bytes = max_unspaced_hold_bytes;
+        self
     }
 
     /// The caller's bound on Blocks held while a track's spacing is unknown.
@@ -1812,19 +1825,18 @@ fn gapless_padding(info: &TrackInfo, config: &CodecConfig) -> GaplessTrim {
 
 #[cfg(test)]
 pub(crate) fn test_limits() -> Limits {
-    Limits::new(broadcast_matroska::LimitValues {
-        max_depth: 32,
-        max_element_bytes: 256 << 20,
-        max_children: 1_000_000,
-        max_master_bytes: 16 << 20,
-        max_tracks: 256,
-        max_lace_frames: 256,
-        max_cues: 1_000_000,
-        max_clusters: 1_000_000,
-        max_block_header_bytes: 64 << 10,
-        max_read_bytes: 1 << 20,
-        max_resync_bytes: 1 << 20,
-    })
+    Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(32)
+        .with_max_element_bytes(256 << 20)
+        .with_max_children(1_000_000)
+        .with_max_master_bytes(16 << 20)
+        .with_max_tracks(256)
+        .with_max_lace_frames(256)
+        .with_max_cues(1_000_000)
+        .with_max_clusters(1_000_000)
+        .with_max_block_header_bytes(64 << 10)
+        .with_max_read_bytes(1 << 20)
+        .with_max_resync_bytes(1 << 20)
 }
 
 #[cfg(test)]
@@ -1910,7 +1922,10 @@ mod tests {
     }
 
     fn test_config() -> MatroskaDemuxConfig {
-        MatroskaDemuxConfig::new(super::test_limits(), 64 << 20, 64 << 20)
+        MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_limits(super::test_limits())
+            .with_max_held_bytes(64 << 20)
+            .with_max_unspaced_hold_bytes(64 << 20)
     }
 
     /// Drive the stage over a whole in-memory file and fold its events.

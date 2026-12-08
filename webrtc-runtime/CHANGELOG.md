@@ -4,6 +4,10 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Technically breaking: `MediaTransportBounds`, `AuthBounds` are `#[non_exhaustive]`. Build each with `for_profile(profile)` and the `with_*` setters (now `const fn` where the body allows) instead of a struct literal, so a field added later takes its preset value instead of breaking the caller.
+
 ## [0.11.1] - 2026-12-05
 
 ### Added

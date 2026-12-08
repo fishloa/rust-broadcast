@@ -16,25 +16,24 @@ use isobmff::writer::{SampleEntry, SampleMeta, TrackSetup, Writer};
 use isobmff::{Reader, ReaderConfig, SampleOrder, Step};
 
 fn limits() -> Limits {
-    Limits {
-        max_depth: 16,
-        max_moov_bytes: 1 << 20,
-        max_samples_per_track: 64,
-        max_sample_bytes: 1 << 16,
-        max_fragment_bytes: 1 << 20,
-        max_metadata_item_bytes: 1 << 16,
-        max_items: 64,
-        max_properties: 64,
-        max_references: 64,
-        max_fragment_samples: 64,
-        max_item_ranges: 64,
-        max_zero_width_trun_samples: 64,
-        max_remembered_indexes: 16,
-        max_carried_box_bytes: 1 << 16,
-        max_resync_scan_bytes: 1 << 16,
-        max_mdat_ranges_per_fragment: 64,
-        max_top_level_boxes: 64,
-    }
+    Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(16)
+        .with_max_moov_bytes(1 << 20)
+        .with_max_samples_per_track(64)
+        .with_max_sample_bytes(1 << 16)
+        .with_max_fragment_bytes(1 << 20)
+        .with_max_metadata_item_bytes(1 << 16)
+        .with_max_items(64)
+        .with_max_properties(64)
+        .with_max_references(64)
+        .with_max_fragment_samples(64)
+        .with_max_item_ranges(64)
+        .with_max_zero_width_trun_samples(64)
+        .with_max_remembered_indexes(16)
+        .with_max_carried_box_bytes(1 << 16)
+        .with_max_resync_scan_bytes(1 << 16)
+        .with_max_mdat_ranges_per_fragment(64)
+        .with_max_top_level_boxes(64)
 }
 
 fn read_back(bytes: &[u8]) -> Result<(usize, u64), Box<dyn Error>> {

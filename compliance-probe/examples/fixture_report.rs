@@ -29,14 +29,15 @@ const READ_CHUNK_LEN: std::num::NonZeroUsize = match std::num::NonZeroUsize::new
 
 /// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride:
 /// this program's choice of how a capture is framed.
-const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
-    match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
-        Some(n) => n,
-        None => core::num::NonZeroUsize::MIN,
-    },
-    &mpeg_ts::resync::PacketStride::ALL,
-    mpeg_ts::resync::Unlocked::KeepWindow,
-);
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
+    .with_confirmations(
+        match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+            Some(n) => n,
+            None => core::num::NonZeroUsize::MIN,
+        },
+    )
+    .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+    .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
 
 /// Assumed inter-packet arrival interval. See this example's module docs for
 /// why this specific value, and why the choice matters at all.
@@ -62,7 +63,9 @@ fn main() {
 
     let mut probe = Probe::new(
         PROBE_SI_KEYS,
-        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        compliance_probe::PcrLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_discontinuity_guard(core::time::Duration::from_secs(10))
+            .with_ewma_alpha(0.1),
     );
     for (i, packet) in PacketReader::new(file, READ_CHUNK_LEN, RESYNC).enumerate() {
         let packet = packet.unwrap_or_else(|e| panic!("fixture read failed: {e}"));

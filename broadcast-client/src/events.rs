@@ -1563,15 +1563,21 @@ pub struct Config {
     /// names that server, so a remote manifest could otherwise direct the credentials at any
     /// address on the origin.
     pub utc_timing_credentials: bool,
+    /// The deployment class this configuration was built for. A bound the session assembles
+    /// from the fields above (the DASH pull limits) starts from this profile's preset, so a
+    /// bound that type gains later takes this profile's value.
+    pub profile: broadcast_core::Profile,
 }
 
 impl Config {
-    /// A session configuration from the caller's groups: no number is the library's. Everything
+    /// A session configuration from the caller's groups and the profile they were built for
+    /// ([`Self::profile`]): no number is the library's. Everything
     /// not named here starts neutral (auto-detected source, no extra headers or cookies, no
     /// preferred language, audio auto-selected, no input recording, no client certificate) and is
     /// set through the public fields or the `with_*` methods.
     #[must_use]
     pub fn new(
+        profile: broadcast_core::Profile,
         limits: crate::bounds::SessionLimits,
         timings: crate::bounds::SessionTimings,
         retry: crate::bounds::RetryBounds,
@@ -1580,6 +1586,7 @@ impl Config {
         buffer: buffering_runtime::ControllerConfig,
     ) -> Self {
         Self {
+            profile,
             kind: SourceKind::Auto,
             damage_policy: broadcast_core::damage::DamagePolicy::default(),
             ts_http: sources.ts_http,

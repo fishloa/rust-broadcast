@@ -56,6 +56,10 @@ pub const EXEMPT: &[Exemption] = &[
 
 const WIRE_FIELD: &str =
     "wire-format field maximum or counted range fixed by the format's syntax, not a policy limit";
+const SPEC_MODEL_NEW: &str = "spec model: every argument is a field the format codes, so the constructor changes only with the specification";
+const PER_CALL_ARGUMENT: &str = "per-call argument struct the engine builds from its own configuration for one operation, not a configuration a caller stores";
+const FORMAT_OPTIONS: &str = "per-format settings: every argument is a property of the carried format (its largest unit, continuity and duplicate rules), not deployment policy";
+const STREAM_IDENTITY: &str = "the transport_stream_id is the output's identity, not a policy number; every policy number is in RemuxLimits";
 const ALLOCATION_HINT: &str = "allocation hint only: the collection still grows to the parsed count, which the input length bounds";
 const ALGORITHMIC_BOUND: &str = "algorithmic or arithmetic bound (overflow guard, loop termination, saturation or buffer sizing), not input-driven growth or a timeout";
 const SENTINEL: &str =
@@ -458,11 +462,16 @@ pub const TABLE: &[Crate] = &[
             ),
         ],
     },
-    library("timed-metadata"),
+    Crate {
+        name: "timed-metadata",
+        app_paths: &[],
+        allow: &[("src/convert/emsg.rs", "pub fn new(", SPEC_MODEL_NEW)],
+    },
     Crate {
         name: "mpeg-ts",
         app_paths: &[],
         allow: &[
+            ("src/unit.rs", "pub const fn new(", FORMAT_OPTIONS),
             (
                 "src/owned.rs",
                 "pub const MAX_PAYLOAD_LEN: usize = TS_PACKET_SIZE - 4;",
@@ -478,7 +487,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "ts-remux",
         app_paths: &[],
-        allow: &[],
+        allow: &[("src/config.rs", "pub fn new(", STREAM_IDENTITY)],
     },
     Crate {
         name: "transmux",
@@ -589,6 +598,11 @@ pub const TABLE: &[Crate] = &[
         name: "dash-runtime",
         app_paths: &[],
         allow: &[
+            (
+                "src/timing/clock.rs",
+                "pub fn new(resync: Duration, allow_downgrade: bool) -> Self {",
+                PER_CALL_ARGUMENT,
+            ),
             (
                 "src/address/plan.rs",
                 "const UNBOUNDED_COUNT: u64 = u64::MAX / 2;",
@@ -872,6 +886,12 @@ pub const TABLE: &[Crate] = &[
         allow: &[
             (
                 "src/alac.rs",
+                "pub const fn new(bit_depth: u8, num_channels: u8, sample_rate: u32) -> Self {",
+                SPEC_MODEL_NEW,
+            ),
+            ("src/avs3_audio.rs", "pub fn new(", SPEC_MODEL_NEW),
+            (
+                "src/alac.rs",
                 "const DEFAULT_FRAME_LENGTH: u32 = 4096;",
                 PROTOCOL_VALUE,
             ),
@@ -951,11 +971,6 @@ pub const TABLE: &[Crate] = &[
 /// Limit structs that have no `for_profile` preset yet: `(crate, struct,
 /// reason)`. Later phases of #4766 shrink the list; it never grows.
 pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
-    (
-        "broadcast-matroska",
-        "Limits",
-        "#4766 phase 2: Matroska limits get a preset; FileStreamLimits takes the stage config until then",
-    ),
     (
         "dvb-ci-runtime",
         "DriverBounds",

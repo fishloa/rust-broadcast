@@ -33,16 +33,17 @@ fn trunk_with(cap: usize) -> (Arc<Trunk>, SegmentWriter) {
 fn origin_fmp4(cap: usize) -> (Arc<Trunk>, HlsOrigin, SegmentWriter) {
     let (trunk, writer) = trunk_with(cap);
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(3),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_low_latency(Duration::from_millis(500))
         .with_declared_bandwidth_bps(5_000_000),
     )
@@ -175,16 +176,17 @@ fn iframe_master_omitted_before_first_segment() {
 fn iframe_master_audio_only_omitted() {
     let (trunk, writer) = trunk_with(64);
     let origin = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             core::time::Duration::from_secs(4),
             nz(3),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(5_000_000),
     )
     .expect("origin");

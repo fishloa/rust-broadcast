@@ -634,33 +634,18 @@ fn every_hostile_cap_bites_one_over() {
         .map(|moov| moov.len() as u64)
         .expect("moov");
     let cases: &[(&str, Limits)] = &[
-        (
-            "depth",
-            Limits {
-                max_depth: 2,
-                ..test_harness::isobmff_limits()
-            },
-        ),
+        ("depth", test_harness::isobmff_limits().with_max_depth(2)),
         (
             "moov size",
-            Limits {
-                max_moov_bytes: moov_len - 1,
-                ..test_harness::isobmff_limits()
-            },
+            test_harness::isobmff_limits().with_max_moov_bytes(moov_len - 1),
         ),
         (
             "samples per track",
-            Limits {
-                max_samples_per_track: 2,
-                ..test_harness::isobmff_limits()
-            },
+            test_harness::isobmff_limits().with_max_samples_per_track(2),
         ),
         (
             "sample size",
-            Limits {
-                max_sample_bytes: 3,
-                ..test_harness::isobmff_limits()
-            },
+            test_harness::isobmff_limits().with_max_sample_bytes(3),
         ),
     ];
     for (what, limits) in cases {
@@ -688,11 +673,9 @@ fn every_hostile_cap_bites_one_over() {
 #[test]
 fn fragment_and_metadata_caps_do_not_constrain_a_progressive_file() {
     let bytes = tiny_mp4();
-    let limits = Limits {
-        max_fragment_bytes: 0,
-        max_metadata_item_bytes: 0,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits()
+        .with_max_fragment_bytes(0)
+        .with_max_metadata_item_bytes(0);
     let config = base_config(&bytes, SampleOrder::File).with_limits(limits);
     let outcome = drive(&bytes, config).expect("progressive read");
     assert_eq!(outcome.samples.len(), 3);

@@ -12,11 +12,10 @@ mod xml_escaping;
 
 #[cfg(feature = "std")]
 pub fn test_limits() -> broadcast_common::xml_chars::XmlLimits {
-    broadcast_common::xml_chars::XmlLimits {
-        max_bytes: 4 << 20,
-        max_depth: 32,
-        max_elements: 100_000,
-        max_attribute_bytes: 8 * 1024,
-        max_attributes: 256,
-    }
+    broadcast_common::xml_chars::XmlLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(4 << 20)
+        .with_max_depth(32)
+        .with_max_elements(100_000)
+        .with_max_attribute_bytes(8 * 1024)
+        .with_max_attributes(256)
 }

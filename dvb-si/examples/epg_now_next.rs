@@ -25,11 +25,10 @@ const READ_CHUNK_LEN: NonZeroUsize = NonZeroUsize::MIN.saturating_add((1 << 20) 
 const MAX_SERVICES: usize = 256;
 const MAX_EVENTS_PER_SERVICE: usize = 1024;
 const MAX_PARTIAL_TABLES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(255);
-const RESYNC: ResyncConfig = ResyncConfig::new(
-    NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1),
-    &PacketStride::ALL,
-    Unlocked::KeepWindow,
-);
+const RESYNC: ResyncConfig = ResyncConfig::standard()
+    .with_confirmations(NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1))
+    .with_strides(&PacketStride::ALL)
+    .with_unlocked(Unlocked::KeepWindow);
 
 fn describe(event: Option<&EpgEvent>) -> String {
     let Some(event) = event else {
@@ -46,13 +45,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = test_fixtures::path("ts/tnt-5w-12732v-isi6-10s.ts");
     let file = std::fs::File::open(&path)?;
 
-    let mut demux = SiDemux::new(SiDemuxConfig::new(NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(NonZeroUsize::MAX),
+    );
     let mut sdt_collector = SectionSetCollector::new(MAX_PARTIAL_TABLES);
-    let mut store = EpgStore::new(EpgLimits {
-        max_services: MAX_SERVICES,
-        max_events_per_service: MAX_EVENTS_PER_SERVICE,
-        collector_max_logical_keys: MAX_SERVICES * EIT_LOGICAL_KEYS_PER_SERVICE,
-    });
+    let mut store = EpgStore::new(
+        EpgLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(MAX_SERVICES)
+            .with_max_events_per_service(MAX_EVENTS_PER_SERVICE)
+            .with_collector_max_logical_keys(MAX_SERVICES * EIT_LOGICAL_KEYS_PER_SERVICE),
+    );
 
     let mut now = None;
     for packet in PacketReader::new(file, READ_CHUNK_LEN, RESYNC) {

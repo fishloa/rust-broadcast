@@ -236,19 +236,18 @@ fn positive(n: usize, what: &str) -> Result<NonZeroUsize, String> {
 }
 
 fn limits(queue: usize) -> Result<RemuxLimits, String> {
-    Ok(RemuxLimits {
-        max_queued_packets_per_input: positive(queue, "--queue-packets")?,
-        max_displacement: Duration::from_millis(MAX_DISPLACEMENT_MS),
-        startup_wait: Duration::ZERO,
-        pre_resolve_packets: DEFAULT_PRE_RESOLVE_PACKETS.min(queue),
-        max_burst_packets: positive(OUTPUT_BURST_PACKETS, "burst")?,
-        max_programmes: positive(MAX_PROGRAMMES, "programmes")?,
-        si_gate_capacity: positive(SECTION_GATE_KEYS, "section gate")?,
-        max_si_queue_packets: positive(SI_QUEUE_PACKETS, "SI queue")?,
-        pcr_max_interval: Duration::from_millis(PCR_MAX_INTERVAL_MS),
-        max_pending_reports: positive(PENDING_REPORTS, "reports")?,
-        max_report_keys: MAX_REPORT_KEYS,
-    })
+    Ok(RemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_queued_packets_per_input(positive(queue, "--queue-packets")?)
+        .with_max_displacement(Duration::from_millis(MAX_DISPLACEMENT_MS))
+        .with_startup_wait(Duration::ZERO)
+        .with_pre_resolve_packets(DEFAULT_PRE_RESOLVE_PACKETS.min(queue))
+        .with_max_burst_packets(positive(OUTPUT_BURST_PACKETS, "burst")?)
+        .with_max_programmes(positive(MAX_PROGRAMMES, "programmes")?)
+        .with_si_gate_capacity(positive(SECTION_GATE_KEYS, "section gate")?)
+        .with_max_si_queue_packets(positive(SI_QUEUE_PACKETS, "SI queue")?)
+        .with_pcr_max_interval(Duration::from_millis(PCR_MAX_INTERVAL_MS))
+        .with_max_pending_reports(positive(PENDING_REPORTS, "reports")?)
+        .with_max_report_keys(MAX_REPORT_KEYS))
 }
 
 struct Source {
@@ -284,11 +283,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     config.original_network_id = cli.original_network_id;
     let mut remux = Remux::new(config)?;
 
-    let resync = ResyncConfig::new(
-        positive(LOCK_CONFIRMATIONS, "lock confirmations")?,
-        &PacketStride::ALL,
-        Unlocked::KeepWindow,
-    );
+    let resync = ResyncConfig::standard()
+        .with_confirmations(positive(LOCK_CONFIRMATIONS, "lock confirmations")?)
+        .with_strides(&PacketStride::ALL)
+        .with_unlocked(Unlocked::KeepWindow);
     let chunk = positive(READ_CHUNK_BYTES, "read chunk")?;
     let mut sources: BTreeMap<InputId, Source> = BTreeMap::new();
     for file in &cli.inputs {

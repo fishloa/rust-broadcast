@@ -7,11 +7,10 @@ use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
 use test_alloc::ThreadCounting;
 
 fn cfg() -> ResyncConfig {
-    ResyncConfig::new(
-        core::num::NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1),
-        &PacketStride::ALL,
-        Unlocked::KeepWindow,
-    )
+    ResyncConfig::standard()
+        .with_confirmations(core::num::NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1))
+        .with_strides(&PacketStride::ALL)
+        .with_unlocked(Unlocked::KeepWindow)
 }
 
 #[global_allocator]

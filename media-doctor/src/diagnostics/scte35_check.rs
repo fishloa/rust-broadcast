@@ -177,9 +177,10 @@ mod tests {
     use alloc::{vec, vec::Vec};
 
     fn check() -> Scte35Check {
-        Scte35Check::new(TrackerLimits {
-            max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
-        })
+        Scte35Check::new(
+            TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_open_events(core::num::NonZeroUsize::new(1024).expect("non-zero")),
+        )
     }
 
     /// Build a TS packet with SCTE-35 sections on the given PID.

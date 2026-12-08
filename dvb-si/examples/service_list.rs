@@ -21,22 +21,25 @@ use mpeg_ts::resync::{LOCK_CONFIRMATIONS, PacketStride, ResyncConfig, Unlocked};
 const READ_CHUNK_LEN: NonZeroUsize = NonZeroUsize::MIN.saturating_add((1 << 20) - 1);
 const MAX_SERVICES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1023);
 const MAX_PARTIAL_TABLES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(255);
-const RESYNC: ResyncConfig = ResyncConfig::new(
-    NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1),
-    &PacketStride::ALL,
-    Unlocked::KeepWindow,
-);
+const RESYNC: ResyncConfig = ResyncConfig::standard()
+    .with_confirmations(NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1))
+    .with_strides(&PacketStride::ALL)
+    .with_unlocked(Unlocked::KeepWindow);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = test_fixtures::path("ts/sdt-nit-two-ts-shared-service-id.ts");
     let file = std::fs::File::open(&path)?;
 
     let registry = logical_channel_registry();
-    let mut demux = SiDemux::new(SiDemuxConfig::new(NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(NonZeroUsize::MAX),
+    );
     let mut collector = SectionSetCollector::new(MAX_PARTIAL_TABLES);
-    let mut list = ServiceList::new(ServiceListLimits {
-        max_services: MAX_SERVICES,
-    });
+    let mut list = ServiceList::new(
+        ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(MAX_SERVICES),
+    );
 
     for packet in PacketReader::new(file, READ_CHUNK_LEN, RESYNC) {
         for event in demux.feed(&packet?) {

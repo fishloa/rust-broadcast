@@ -28,24 +28,22 @@
 //!     <Representation id="v1" bandwidth="500000"/>
 //!   </AdaptationSet></Period>
 //! </MPD>"#;
-//! let limits = Limits {
-//!     max_bytes: 4 << 20,
-//!     max_depth: 32,
-//!     max_elements: 100_000,
-//!     max_attribute_bytes: 8 * 1024,
-//!     max_attributes: 256,
-//!     max_periods: 1_000,
-//!     max_adaptation_sets: 1_000,
-//!     max_representations: 1_000,
-//!     max_timeline_entries: 100_000,
-//!     max_base_urls: 64,
-//!     max_segment_urls: 100_000,
-//! };
+//! let limits = Limits::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_bytes(4 << 20)
+//!     .with_max_depth(32)
+//!     .with_max_elements(100_000)
+//!     .with_max_attribute_bytes(8 * 1024)
+//!     .with_max_attributes(256)
+//!     .with_max_periods(1_000)
+//!     .with_max_adaptation_sets(1_000)
+//!     .with_max_representations(1_000)
+//!     .with_max_timeline_entries(100_000)
+//!     .with_max_base_urls(64)
+//!     .with_max_segment_urls(100_000);
 //! let mpd = Mpd::parse_with(xml.as_bytes(), &limits).unwrap();
-//! let options = PlanOptions::new(AddressBounds {
-//!     max_timeline_segments: 1_000_000,
-//!     max_base_candidates: 64,
-//! });
+//! let options = PlanOptions::new(AddressBounds::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_timeline_segments(1_000_000)
+//!     .with_max_base_candidates(64));
 //! let planned = plan_representation(&mpd, RepRef::at(0, 0, 0), &options).unwrap();
 //! assert_eq!(planned.plan.len(), Some(3));
 //! ```

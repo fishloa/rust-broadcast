@@ -20,9 +20,9 @@ fn a_transient_fragment_failure_is_retried_and_playback_completes() {
     let good = fixture(&format!("av/{FIRST_VIDEO}"));
     let mut host = av_host(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.route(
         FIRST_VIDEO,
@@ -39,9 +39,9 @@ fn retries_wait_out_the_configured_backoff() {
     let mut host = paced_av_host(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         ),
         &steps(&[1_000], 1_000),
         0,
@@ -73,9 +73,9 @@ fn retry_waits_us(seed: u64, failures: usize) -> Vec<u64> {
     let mut host = paced_av_host(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         ),
         &steps(&STEPS_MS, CAP_MS),
         seed,
@@ -136,9 +136,9 @@ fn a_static_fragment_that_never_succeeds_is_fatal_after_the_configured_count() {
     let mut host = av_host(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_fragment_failures(3),
     );
@@ -158,9 +158,9 @@ fn a_static_fragment_that_never_succeeds_is_fatal_after_the_configured_count() {
 fn a_first_manifest_404_reports_not_found_and_retries() {
     let mut host = av_host(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.route(
         "Manifest",
@@ -177,9 +177,9 @@ fn a_manifest_that_never_parses_is_fatal_after_the_configured_count() {
     let mut host = Host::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_manifest_failures(2),
     );
@@ -197,9 +197,9 @@ fn a_manifest_that_is_not_utf8_is_a_typed_fault() {
     let mut host = Host::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_manifest_failures(1),
     );
@@ -212,9 +212,9 @@ fn a_manifest_that_is_not_utf8_is_a_typed_fault() {
 fn a_manifest_without_a_video_or_audio_stream_is_fatal() {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.route(
         "Manifest",
@@ -232,9 +232,9 @@ fn a_truncated_fragment_is_a_retried_failure_not_silent_loss() {
     let good = fixture(&format!("av/{FIRST_VIDEO}"));
     let mut host = av_host(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.route(
         FIRST_VIDEO,
@@ -255,9 +255,9 @@ fn a_selector_picks_the_requested_video_quality() {
     let mut host = Host::new(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_video_quality(QualitySelector::new(|q| {
             q.iter()
@@ -284,9 +284,9 @@ fn a_tfxd_time_beyond_i64_drops_the_fragment_without_panicking() {
     hostile[TFXD_TIME_RANGE].fill(0xFF);
     let mut host = av_host(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.route(FIRST_VIDEO, vec![Reply::Body(hostile)]);
     host.run_until(|o| o.iter().any(is_ended));
@@ -319,9 +319,9 @@ fn video_dts(host: &Host) -> Vec<i64> {
 fn a_damaged_fragment_is_dropped_and_the_next_one_still_demuxes() {
     let mut clean = av_host(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     clean.run_until(|o| o.iter().any(is_ended));
     let expected: Vec<i64> = video_dts(&clean)
@@ -334,9 +334,9 @@ fn a_damaged_fragment_is_dropped_and_the_next_one_still_demuxes() {
     damaged[SAMPLE_COUNT].copy_from_slice(&0x00ff_ffffu32.to_be_bytes());
     let mut host = av_host(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.route(SECOND_VIDEO, vec![Reply::Body(damaged)]);
     host.run_until(|o| o.iter().any(is_ended));
@@ -406,9 +406,9 @@ fn the_fail_policy_ends_the_damaged_fragment_session_with_the_same_report() {
     damaged[SAMPLE_COUNT].copy_from_slice(&0x00ff_ffffu32.to_be_bytes());
     let config = SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     )
     .with_damage_policy(
         broadcast_core::damage::DamagePolicy::default()
@@ -449,9 +449,9 @@ fn av_manifest_with_audio_chunks(chunks: &str) -> Vec<u8> {
 fn a_stream_whose_timeline_cannot_be_enumerated_ends_the_session_with_a_typed_cause() {
     let mut host = av_host(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.route(
         "Manifest",
@@ -471,9 +471,9 @@ fn a_zero_timescale_is_never_delivered() {
         );
     let mut host = av_host(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.route("Manifest", vec![Reply::Body(zero.into_bytes())]);
     host.run_until(|o| o.iter().any(|o| is_fatal(o) || is_ended(o)));
@@ -490,17 +490,17 @@ fn a_manifest_body_one_byte_past_the_cap_is_a_too_large_fault() {
     let mut refused = av_host(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
-        .with_manifest(broadcast_smooth::SmoothLimits {
-            xml: broadcast_common::xml_chars::XmlLimits {
-                max_bytes: body.len() - 1,
-                ..test_harness::limits::smooth_limits().xml
-            },
-            ..test_harness::limits::smooth_limits()
-        })
+        .with_manifest(
+            test_harness::limits::smooth_limits().with_xml(
+                test_harness::limits::smooth_limits()
+                    .xml
+                    .with_max_bytes(body.len() - 1),
+            ),
+        )
         .with_max_manifest_failures(1),
     );
     refused.route("Manifest", vec![Reply::Body(body.clone())]);
@@ -514,17 +514,17 @@ fn a_manifest_body_one_byte_past_the_cap_is_a_too_large_fault() {
     let mut accepted = av_host(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
-        .with_manifest(broadcast_smooth::SmoothLimits {
-            xml: broadcast_common::xml_chars::XmlLimits {
-                max_bytes: body.len(),
-                ..test_harness::limits::smooth_limits().xml
-            },
-            ..test_harness::limits::smooth_limits()
-        }),
+        .with_manifest(
+            test_harness::limits::smooth_limits().with_xml(
+                test_harness::limits::smooth_limits()
+                    .xml
+                    .with_max_bytes(body.len()),
+            ),
+        ),
     );
     accepted.route("Manifest", vec![Reply::Body(body)]);
     accepted.run_until(|o| o.iter().any(is_ended));
@@ -537,9 +537,9 @@ fn a_fragment_body_at_the_cap_is_accepted() {
     let mut host = av_host(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_fragment_bytes(cap),
     );
@@ -553,9 +553,9 @@ fn a_fragment_body_one_byte_past_the_cap_ends_the_session() {
     let mut host = av_host(
         SmoothClientConfig::new(
             "http://localhost/Manifest",
-            core::num::NonZeroUsize::MAX,
             test_harness::isobmff_limits(),
-            test_harness::limits::smooth_tuning(),
+            (test_harness::limits::smooth_tuning())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         )
         .with_max_fragment_bytes(cap),
     );
@@ -586,9 +586,9 @@ fn reports(host: &Host) -> Vec<broadcast_core::damage::Damage> {
 fn a_manifest_that_fails_to_fetch_is_reported_and_retried() {
     let mut host = av_host(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.route(
         "Manifest",
@@ -615,9 +615,9 @@ fn a_stream_with_no_quality_level_is_reported_as_a_lost_track() {
         .replace("</QualityLevel>", "</Unknown>");
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.route("Manifest", vec![Reply::Body(broken.into_bytes())]);
     host.run();

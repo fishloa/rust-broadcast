@@ -24,6 +24,7 @@ const ADDRESS_MAX_BASE_CANDIDATES_HEADEND: usize = 256;
 
 /// The segment-addressing bounds, all the caller's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AddressBounds {
     /// Most Media Segments one `SegmentTimeline` may describe once `@r` and
     /// `Pattern` repeats are expanded. The expansion is lazy: one run per `S`
@@ -41,7 +42,7 @@ impl AddressBounds {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_timeline_segments: profile.select(
                 ADDRESS_MAX_TIMELINE_SEGMENTS_EMBEDDED,
@@ -60,14 +61,14 @@ impl AddressBounds {
 
     /// Replace [`Self::max_timeline_segments`].
     #[must_use]
-    pub fn with_max_timeline_segments(mut self, max_timeline_segments: u64) -> Self {
+    pub const fn with_max_timeline_segments(mut self, max_timeline_segments: u64) -> Self {
         self.max_timeline_segments = max_timeline_segments;
         self
     }
 
     /// Replace [`Self::max_base_candidates`].
     #[must_use]
-    pub fn with_max_base_candidates(mut self, max_base_candidates: usize) -> Self {
+    pub const fn with_max_base_candidates(mut self, max_base_candidates: usize) -> Self {
         self.max_base_candidates = max_base_candidates;
         self
     }

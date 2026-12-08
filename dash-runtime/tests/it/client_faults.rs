@@ -329,9 +329,8 @@ fn a_caller_reported_oversize_is_counted_like_any_other_failure() {
     use dash_runtime::client::{Action, DashClient};
     let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(FFMPEG).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        cfg(),
+        (cfg()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let Some(Action::FetchMpd { .. }) = c.poll(now(0)) else {
         panic!("mpd first")

@@ -116,14 +116,6 @@ fn strip_generics(name: &str) -> String {
     name.split('<').next().unwrap_or(name).to_string()
 }
 
-fn matroska_config() -> transmux::matroska_demux::MatroskaDemuxConfig {
-    transmux::matroska_demux::MatroskaDemuxConfig::new(
-        test_harness::collect::matroska_limits(),
-        0,
-        0,
-    )
-}
-
 fn trunk(profile: Profile) -> Arc<media_plane::Trunk> {
     media_plane::Trunk::new(media_plane::trunk::TrunkConfig::new(
         media_plane::trunk::TrunkLimits::for_profile(profile),
@@ -148,9 +140,9 @@ fn check_wire_and_manifest_crates(run: &mut Run) {
     });
 
     let dash = run.all(broadcast_dash::limits::Limits::for_profile);
-    run.non_media("dash Limits::max_bytes", &dash, |l| l.max_bytes);
+    run.non_media("dash Limits::max_bytes", &dash, |l| l.xml.max_bytes);
     run.non_media("dash Limits::max_attribute_bytes", &dash, |l| {
-        l.max_attribute_bytes
+        l.xml.max_attribute_bytes
     });
 
     let hls = run.all(broadcast_hls::limits::Limits::for_profile);
@@ -209,9 +201,28 @@ fn check_wire_and_manifest_crates(run: &mut Run) {
         l.max_metadata_item_bytes
     });
     run.all(isobmff::gpmf::GpmfLimits::for_profile);
+
+    let matroska = run.all(broadcast_matroska::Limits::for_profile);
+    run.media(
+        "broadcast-matroska Limits::max_element_bytes",
+        &matroska,
+        |l| l.max_element_bytes(),
+    );
+    run.non_media(
+        "broadcast-matroska Limits::max_master_bytes",
+        &matroska,
+        |l| l.max_master_bytes(),
+    );
 }
 
 fn check_transmux(run: &mut Run) {
+    let mkv = run.all(transmux::matroska_demux::MatroskaDemuxConfig::for_profile);
+    run.media("MatroskaDemuxConfig::max_held_bytes", &mkv, |l| {
+        l.max_held_bytes()
+    });
+    run.media("MatroskaDemuxConfig::max_unspaced_hold_bytes", &mkv, |l| {
+        l.max_unspaced_hold_bytes()
+    });
     let ts = run.all(transmux::TsDemuxLimits::for_profile);
     run.media("TsDemuxLimits::max_pes_unit_bytes", &ts, |l| {
         l.max_pes_unit_bytes
@@ -253,6 +264,10 @@ fn check_transmux(run: &mut Run) {
 }
 
 fn check_runtimes(run: &mut Run) {
+    let smooth = run.all(smooth_runtime::SmoothTuning::for_profile);
+    run.non_media("SmoothTuning::max_fragment_bytes", &smooth, |l| {
+        l.max_fragment_bytes
+    });
     run.all(dash_runtime::client::DashTimings::for_profile);
     let bounds = run.all(dash_runtime::client::DashBounds::for_profile);
     run.non_media("DashBounds::utc_max_body_bytes", &bounds, |l| {
@@ -263,10 +278,10 @@ fn check_runtimes(run: &mut Run) {
         l.max_segment_bytes
     });
     run.non_media("PullLimits::limits.max_bytes", &pull, |l| {
-        l.limits.max_bytes
+        l.limits.xml.max_bytes
     });
     run.non_media("PullLimits::limits.max_attribute_bytes", &pull, |l| {
-        l.limits.max_attribute_bytes
+        l.limits.xml.max_attribute_bytes
     });
     let ingest = run.all(dash_runtime::ingest::DashifIngestLimits::for_profile);
     run.media("DashifIngestLimits::max_object_bytes", &ingest, |l| {
@@ -287,6 +302,16 @@ fn check_runtimes(run: &mut Run) {
         l.playlist.max_segment_bytes
     });
     run.all(dvr_runtime::RetentionLimits::for_profile);
+    let archive = run.all(|p| {
+        dvr_runtime::ArchiveConfig::for_profile(
+            p,
+            dvr_runtime::ArchiveContainer::Fmp4,
+            std::time::Duration::from_secs(6),
+        )
+    });
+    run.non_media("ArchiveConfig::max_playlist_bytes", &archive, |l| {
+        l.max_playlist_bytes
+    });
 
     let client = run.all(hls_runtime::client::ClientBounds::for_profile);
     run.media("ClientBounds::max_pending_keyed_bytes", &client, |l| {
@@ -335,8 +360,7 @@ fn check_runtimes(run: &mut Run) {
 }
 
 fn check_media_plane(run: &mut Run) {
-    let file =
-        run.all(|p| media_plane::file_stream::FileStreamLimits::for_profile(p, matroska_config()));
+    let file = run.all(media_plane::file_stream::FileStreamLimits::for_profile);
     run.media("FileStreamLimits::start_window_bytes", &file, |l| {
         l.start_window_bytes
     });

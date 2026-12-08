@@ -21,44 +21,44 @@ use rtmp_runtime::client::{ClientEvent, ClientLimits, ClientSession, RtmpClientC
 use rtmp_runtime::ids::Timestamp;
 use rtmp_runtime::server::{RtmpServerConfig, ServerEvent, ServerLimits, ServerSession};
 
-const CHUNK: ChunkLimits = ChunkLimits {
-    max_chunk_size: 1 << 20,
-    max_message_len: 1 << 20,
-    max_csids: 64,
-    max_in_progress_bytes: 1 << 22,
-};
-const AMF0: Amf0Limits = Amf0Limits {
-    max_depth: 16,
-    max_values: 1024,
-};
+const CHUNK: ChunkLimits = ChunkLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_chunk_size(1 << 20)
+    .with_max_message_len(1 << 20)
+    .with_max_csids(64)
+    .with_max_in_progress_bytes(1 << 22);
+const AMF0: Amf0Limits = Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_depth(16)
+    .with_max_values(1024);
 /// An FLV video tag body: key frame, AVC, NAL unit packet, composition time 0,
 /// then one length-prefixed NAL unit.
 const VIDEO_TAG_BODY: [u8; 10] = [0x17, 0x01, 0, 0, 0, 0, 0, 0, 1, 0x65];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut config = RtmpClientConfig::new(
-        ClientLimits {
-            chunk: CHUNK,
-            amf0: AMF0,
-        },
-        4096,
-        2_500_000,
-        Duration::from_secs(3),
-    );
+    let mut config = RtmpClientConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(
+            ClientLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_chunk(CHUNK)
+                .with_amf0(AMF0),
+        )
+        .with_chunk_size(4096)
+        .with_window_ack_size(2_500_000)
+        .with_play_buffer(Duration::from_secs(3));
     config.app = "live".into();
     config.stream_key = "camera-1".into();
     let mut client = ClientSession::new(config);
-    let mut server = ServerSession::new(RtmpServerConfig::new(
-        ServerLimits {
-            chunk: CHUNK,
-            amf0: AMF0,
-            max_command_len: 16 * 1024,
-            max_failed_publish_attempts: 3,
-        },
-        4096,
-        2_500_000,
-        2_500_000,
-    ));
+    let mut server = ServerSession::new(
+        RtmpServerConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_limits(
+                ServerLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_chunk(CHUNK)
+                    .with_amf0(AMF0)
+                    .with_max_command_len(16 * 1024)
+                    .with_max_failed_publish_attempts(3),
+            )
+            .with_chunk_size(4096)
+            .with_window_ack_size(2_500_000)
+            .with_peer_bandwidth(2_500_000),
+    );
 
     let mut to_server = client.start();
     let mut media = Vec::new();

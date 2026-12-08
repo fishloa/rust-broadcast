@@ -56,15 +56,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ],
     );
 
-    let mut mux = SiMux::new(SiMuxLimits {
-        max_rejected: MAX_REJECTED,
-    });
+    let mut mux = SiMux::new(
+        SiMuxLimits::for_profile(broadcast_core::Profile::Headend).with_max_rejected(MAX_REJECTED),
+    );
     mux.upsert_pat(to_bytes(&pat)?)
         .map_err(|rejection| format!("PAT refused: {rejection}"))?;
     mux.upsert_pmt(PMT_PID, to_bytes(&pmt)?)
         .map_err(|rejection| format!("PMT refused: {rejection}"))?;
 
-    let mut demux = SiDemux::new(SiDemuxConfig::new(NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(NonZeroUsize::MAX),
+    );
     let mut elapsed = Duration::ZERO;
     let mut packets = 0usize;
     while elapsed <= RUN_FOR {

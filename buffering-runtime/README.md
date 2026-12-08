@@ -44,7 +44,7 @@ Nothing here is a wire format, so `Parse`/`Serialize` do not apply. The columns 
 
 ## Defaults
 
-All in `JitterConfig::for_profile(Profile::Server)` and `PolicyConfig::for_profile(Profile::Server)` (the owner-approved policy values; `ControllerConfig::new` takes them with your starvation and no-data thresholds and your two caps (`event_queue_cap` and `max_tracks`, both 16 in examples but supplied by you; no library constants): initial target **1.8 s** (owner-approved 2026-10-17), floor 300 ms, cap 3 s, 2 s sliding minimum, 500 ms interval maxima, 10 ms x 400 histogram, q99, forgetting 0.98, 500 ms outlier split, 60 s hold + 60 s decay, resume at 1.25 x the stall depth, target fall limited to 100 ms/s, starvation at 20 ms.
+All in `JitterConfig::for_profile(Profile::Server)` and `PolicyConfig::for_profile(Profile::Server)` (the owner-approved policy values; `ControllerConfig::for_profile` takes them with the profile's starvation and no-data thresholds and caps (`event_queue_cap`, `max_tracks`), each replaceable with its `with_*` setter: initial target **1.8 s** (owner-approved 2026-10-17), floor 300 ms, cap 3 s, 2 s sliding minimum, 500 ms interval maxima, 10 ms x 400 histogram, q99, forgetting 0.98, 500 ms outlier split, 60 s hold + 60 s decay, resume at 1.25 x the stall depth, target fall limited to 100 ms/s, starvation at 20 ms.
 
 ## Feature flags
 
@@ -68,15 +68,7 @@ use broadcast_common::clock33::Clock27;
 use buffering_runtime::{BufferController, ControllerConfig, Event, JitterConfig, PolicyConfig, pts90k_to_clock27};
 
 // The queue and track caps (the last two numbers) are yours; the library supplies none.
-let config = ControllerConfig::new(
-    JitterConfig::for_profile(broadcast_core::Profile::Server),
-    PolicyConfig::for_profile(broadcast_core::Profile::Server),
-    Duration::from_millis(20),
-    Duration::from_millis(200),
-    16,
-    16,
-)
-.unwrap();
+let config = ControllerConfig::for_profile(broadcast_core::Profile::Headend).with_jitter(JitterConfig::for_profile(broadcast_core::Profile::Server)).with_policy(PolicyConfig::for_profile(broadcast_core::Profile::Server)).with_starve_threshold(Duration::from_millis(20)).with_nodata_after(Duration::from_millis(200)).with_event_queue_cap(16).with_max_tracks(16);
 let mut c = BufferController::new(config, None).unwrap();
 let mut now = Duration::ZERO; // your monotonic clock, as a span since its origin
 let mut pcr = Clock27::from_27mhz(1_000_000).unwrap(); // 27 MHz tick count, from the TS
@@ -112,7 +104,7 @@ assert!(c.target() <= config.policy.max);
 - Persist the stall memory as its `peak`/`age` spans: the JSON from `serde` keeps the field names and writes each span as seconds and nanoseconds. A position serializes as its 27 MHz tick count.
 - Send `Hint::SourceEnded`/`SourceError` when a connection drops and `Hint::Reconnected` **before** feeding the first chunk of the new one (re-baselines, keeps the stall memory, resumes at the target, not the post-stall threshold).
 - Persist `snapshot_memory()` for the app session; on the next zap call `StallMemorySnapshot::aged(elapsed)` and pass it as the seed.
-- C ABI: `ABI_VERSION`, `Hint::code`/`from_code`, `State::code`, `Reason::code`, `Event::to_record` (a `#[repr(C)]` `EventRecord`, 40 bytes since ABI version 2, field table in the rustdoc), `ControllerConfig::new`; see section 7 of the design.
+- C ABI: `ABI_VERSION`, `Hint::code`/`from_code`, `State::code`, `Reason::code`, `Event::to_record` (a `#[repr(C)]` `EventRecord`, 40 bytes since ABI version 2, field table in the rustdoc), `ControllerConfig::for_profile`; see section 7 of the design.
 
 ## Design notes
 

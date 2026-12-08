@@ -8,10 +8,10 @@
 use std::io::Cursor;
 
 use broadcast_core::damage::{Damage, DamageKind};
+use isobmff::Error;
 use isobmff::driver::{DriverStep, FileReader, ForwardReader};
 use isobmff::reader::{Mode, Reader, ReaderConfig, SampleOrder, Step};
 use isobmff::sample_table::SampleRef;
-use isobmff::{Error, Limits};
 
 struct Drive {
     samples: Vec<SampleRef>,
@@ -561,10 +561,7 @@ fn a_malformed_middle_moof_is_skipped_with_a_warning() {
 #[test]
 fn a_limits_violation_fails_identically_in_both_modes() {
     let data = fixture("quicktime/lavf-aac-tmcd.mov");
-    let limits = Limits {
-        max_moov_bytes: 64,
-        ..test_harness::isobmff_limits()
-    };
+    let limits = test_harness::isobmff_limits().with_max_moov_bytes(64);
     for mode in [Mode::Strict, Mode::Permissive] {
         let drive = drive(
             &data,

@@ -45,6 +45,7 @@ pub use sender::{Sender, SenderBounds};
 
 /// Both ARQ halves' bounds, as a link takes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ArqBounds {
     /// The receiving half's bounds.
     pub receiver: ReceiverBounds,

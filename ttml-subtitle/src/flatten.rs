@@ -1216,6 +1216,7 @@ const FLATTEN_MAX_STYLE_DEPTH_HEADEND: usize = 64;
 
 /// The caller's bound for [`flatten`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FlattenLimits {
     /// Deepest chain of `style` references followed (a style that names
     /// another, and so on); a chain past it resolves to no style and is
@@ -1229,7 +1230,7 @@ impl FlattenLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_style_depth: profile.select(
                 FLATTEN_MAX_STYLE_DEPTH_EMBEDDED,
@@ -1242,7 +1243,7 @@ impl FlattenLimits {
 
     /// Replace [`Self::max_style_depth`].
     #[must_use]
-    pub fn with_max_style_depth(mut self, max_style_depth: usize) -> Self {
+    pub const fn with_max_style_depth(mut self, max_style_depth: usize) -> Self {
         self.max_style_depth = max_style_depth;
         self
     }

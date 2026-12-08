@@ -103,10 +103,9 @@ fn the_digest_nonce_lifetime_is_the_callers() {
         "u",
         "p",
         "r",
-        DigestLimits {
-            nonce_lifetime: Duration::from_secs(10),
-            nc_capacity: 16,
-        },
+        DigestLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_nonce_lifetime(Duration::from_secs(10))
+            .with_nc_capacity(16),
         move || jiff::Timestamp::from_second(clock.load(Ordering::SeqCst)).unwrap(),
     )
     .unwrap();

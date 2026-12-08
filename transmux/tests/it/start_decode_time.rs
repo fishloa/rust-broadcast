@@ -57,7 +57,7 @@ fn a_started_track_refuses_a_new_start_decode_time_on_every_segmenter() {
 
     let mut ts_hls = StreamingTsHlsSegmenter::new(
         vec![spec.clone()],
-        2,
+        core::time::Duration::from_secs(2),
         usize::MAX,
         limits(),
         test_harness::limits::ts_hls_timings(),

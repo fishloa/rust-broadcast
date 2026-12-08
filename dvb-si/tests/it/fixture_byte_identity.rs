@@ -93,7 +93,8 @@ fn feed_and_assert_byte_identity(demux: &mut SiDemux, data: &[u8], fixture_name:
 fn m6_demux() -> SiDemux {
     use mpeg_ts::pid::Pid;
     SiDemux::new(
-        SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX)
             .with_pid(Pid::from_const(0x00AA)) // AIT
             .with_pid(Pid::from_const(0x00AB)), // DSM-CC HbbTV carousel
     )
@@ -111,6 +112,9 @@ fn m6_byte_identity() {
 #[test]
 fn tnt_byte_identity() {
     let data = read_fixture("tnt-5w-12732v-isi6-10s.ts");
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     feed_and_assert_byte_identity(&mut demux, &data, "tnt-5w-12732v-isi6-10s.ts");
 }

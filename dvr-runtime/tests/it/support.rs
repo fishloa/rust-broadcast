@@ -88,15 +88,16 @@ pub fn poll_fed(
 
 /// The parsed-playlist cache bounds the tests read archives under.
 #[cfg(feature = "fs")]
-pub const CACHE: dvr_runtime::fs::CacheLimits = dvr_runtime::fs::CacheLimits::new(
-    4096,
-    65_536,
-    broadcast_hls::limits::Limits {
-        max_playlist_bytes: 4 << 20,
-        max_segments: 1_000_000,
-        max_segment_bytes: 64 << 20,
-    },
-);
+pub const CACHE: dvr_runtime::fs::CacheLimits =
+    dvr_runtime::fs::CacheLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_entries(4096)
+        .with_segments(65_536)
+        .with_playlist(
+            broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_playlist_bytes(4 << 20)
+                .with_max_segments(1_000_000)
+                .with_max_segment_bytes(64 << 20),
+        );
 
 pub fn ts_at(secs: u64) -> jiff::Timestamp {
     jiff::Timestamp::from_second(1_716_055_200 + i64::try_from(secs).expect("secs fit"))
@@ -111,14 +112,15 @@ pub fn config(
     target_secs: u64,
     retention: RetentionLimits,
 ) -> ArchiveConfig {
-    ArchiveConfig::new(
+    ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         container,
         Duration::from_secs(target_secs),
-        retention,
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_retention(retention)
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(86400)))
 }
 
@@ -296,10 +298,11 @@ pub fn programme(service_id: u16) -> dvr_runtime::ProgrammeService {
         service_id,
         std::num::NonZeroUsize::MAX,
         std::num::NonZeroUsize::MAX,
-        mpeg_ts::resync::ResyncConfig::new(
-            std::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
-            &mpeg_ts::resync::PacketStride::ALL,
-            mpeg_ts::resync::Unlocked::KeepWindow,
-        ),
+        mpeg_ts::resync::ResyncConfig::standard()
+            .with_confirmations(
+                std::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
+            )
+            .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+            .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow),
     )
 }

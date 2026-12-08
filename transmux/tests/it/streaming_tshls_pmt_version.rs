@@ -81,7 +81,7 @@ fn run() -> Run {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![video_spec],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

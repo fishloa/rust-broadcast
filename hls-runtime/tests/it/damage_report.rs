@@ -36,12 +36,12 @@ fn start(policy: broadcast_core::damage::DamagePolicy) -> HlsClient {
     let mut client = HlsClient::new(
         HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
             crate::client_bounds::limits(),
             crate::client_bounds::bounds(),
             test_harness::isobmff_limits(),
         )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX)
         .with_damage_policy(policy),
     );
     drain(&mut client);
@@ -231,14 +231,16 @@ fn reports(client: &mut HlsClient) -> Vec<broadcast_core::damage::Damage> {
 
 #[test]
 fn a_dangling_segment_tag_is_reported_once_across_reloads() {
-    let mut client = HlsClient::new(HlsClientConfig::new(
-        Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        crate::client_bounds::bounds(),
-        test_harness::isobmff_limits(),
-    ));
+    let mut client = HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
     drain(&mut client);
     // `EXTINF` with no URI line: the segment it would have described is lost.
     let text = format!("{}\n#EXTINF:2.0,\n", simple_playlist(0, 1, ""));
@@ -266,14 +268,16 @@ fn a_dangling_segment_tag_is_reported_once_across_reloads() {
 
 #[test]
 fn a_bad_program_date_time_is_reported_as_information() {
-    let mut client = HlsClient::new(HlsClientConfig::new(
-        Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        crate::client_bounds::bounds(),
-        test_harness::isobmff_limits(),
-    ));
+    let mut client = HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
     drain(&mut client);
     let text = simple_playlist(0, 1, "#EXT-X-PROGRAM-DATE-TIME:not-a-timestamp\n");
     client.on_playlist(text.as_bytes()).expect("playlist");
@@ -288,14 +292,16 @@ fn a_bad_program_date_time_is_reported_as_information() {
 
 #[test]
 fn an_unmergeable_delta_is_reported_before_the_full_reload() {
-    let mut client = HlsClient::new(HlsClientConfig::new(
-        Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        crate::client_bounds::bounds(),
-        test_harness::isobmff_limits(),
-    ));
+    let mut client = HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
     drain(&mut client);
     // A delta with no baseline to splice it into: the reload it stands for is
     // lost and a full playlist is requested instead.
@@ -328,14 +334,16 @@ fn an_unmergeable_delta_is_reported_before_the_full_reload() {
 
 #[test]
 fn a_media_sequence_gap_is_reported_with_the_first_lost_number() {
-    let mut client = HlsClient::new(HlsClientConfig::new(
-        Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        crate::client_bounds::bounds(),
-        test_harness::isobmff_limits(),
-    ));
+    let mut client = HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
     drain(&mut client);
     client
         .on_playlist(simple_playlist(0, 1, "").as_bytes())
@@ -375,14 +383,16 @@ fn an_extinf_that_disagrees_with_the_media_is_reported_only_with_a_tolerance() {
         .on_resource(segment(0), &test_fixtures::read(FIRST))
         .expect("first segment");
     absorb(&mut client, &mut damage);
-    let mut rewritten_client = HlsClient::new(HlsClientConfig::new(
-        Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        crate::client_bounds::bounds(),
-        test_harness::isobmff_limits(),
-    ));
+    let mut rewritten_client = HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
     drain(&mut rewritten_client);
     rewritten_client
         .on_playlist(rewritten("#EXTINF:40.000000,").as_bytes())
@@ -397,12 +407,12 @@ fn an_extinf_that_disagrees_with_the_media_is_reported_only_with_a_tolerance() {
     let mut tolerant = HlsClient::new(
         HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
             crate::client_bounds::limits(),
             crate::client_bounds::bounds(),
             test_harness::isobmff_limits(),
         )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX)
         .with_segment_duration_tolerance(Some(core::time::Duration::from_millis(100))),
     );
     drain(&mut tolerant);

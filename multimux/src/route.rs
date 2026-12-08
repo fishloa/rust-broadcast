@@ -613,16 +613,17 @@ impl ProgramServing {
         let split_audio = !route.audio_rendition_sources.is_empty();
         let hold_cold_playlist = route.hold_cold_playlist;
         let warms = Arc::clone(&route.warms);
-        let mut builder = HlsOriginConfig::new(
+        let mut builder = HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             target_duration,
             window_segments,
             next_instance_token(),
-            HLS_CACHED_RENDERS,
             isobmff::Limits::for_profile(broadcast_core::Profile::Server),
-            HLS_INIT_HISTORY,
-            HLS_MAX_FRAME_RATE_MILLIHERTZ,
         )
+        .with_max_cached_renders(HLS_CACHED_RENDERS)
+        .with_init_history(HLS_INIT_HISTORY)
+        .with_max_frame_rate_millihertz(HLS_MAX_FRAME_RATE_MILLIHERTZ)
         .with_container(container)
         .with_continuation(hls_continuation)
         .with_hold_cold_playlist(hold_cold_playlist);
@@ -658,16 +659,17 @@ impl ProgramServing {
             let track_id = broadcast_core::ids::TrackId::new(
                 u32::try_from(idx + SIBLING_TRACK_ID_BASE).unwrap_or(u32::MAX),
             );
-            let mut ab = HlsOriginConfig::new(
+            let mut ab = HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
                 Arc::clone(&sibling_trunk),
                 target_duration,
                 window_segments,
                 next_instance_token(),
-                HLS_CACHED_RENDERS,
                 isobmff::Limits::for_profile(broadcast_core::Profile::Server),
-                HLS_INIT_HISTORY,
-                HLS_MAX_FRAME_RATE_MILLIHERTZ,
             )
+            .with_max_cached_renders(HLS_CACHED_RENDERS)
+            .with_init_history(HLS_INIT_HISTORY)
+            .with_max_frame_rate_millihertz(HLS_MAX_FRAME_RATE_MILLIHERTZ)
             .with_container(Container::Fmp4)
             .with_continuation(hls_continuation)
             .with_hold_cold_playlist(hold_cold_playlist);
@@ -1053,16 +1055,17 @@ impl ProgramServing {
         let mut built = Vec::with_capacity(decls.len());
         for (slot, (decl, identity)) in decls.iter().zip(identities).enumerate() {
             let trunk = Trunk::new(crate::source::live_trunk_config(params.window_segments));
-            let mut builder = HlsOriginConfig::new(
+            let mut builder = HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
                 Arc::clone(&trunk),
                 params.target_duration,
                 params.window_segments,
                 next_instance_token(),
-                HLS_CACHED_RENDERS,
                 isobmff::Limits::for_profile(broadcast_core::Profile::Server),
-                HLS_INIT_HISTORY,
-                HLS_MAX_FRAME_RATE_MILLIHERTZ,
             )
+            .with_max_cached_renders(HLS_CACHED_RENDERS)
+            .with_init_history(HLS_INIT_HISTORY)
+            .with_max_frame_rate_millihertz(HLS_MAX_FRAME_RATE_MILLIHERTZ)
             .with_container(Container::WebVtt)
             .with_continuation(params.continuation)
             .with_hold_cold_playlist(params.hold_cold_playlist)
@@ -4881,7 +4884,8 @@ mod program_registry_tests {
         use dvb_si::tables::{AnyTableSection, RunningStatus, SectionVersion};
 
         let mut demux = SiDemux::new(
-            SiDemuxConfig::new(core::num::NonZeroUsize::MAX)
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX)
                 .with_dvb_si_pids(false)
                 .with_pid(EIT_PID),
         );

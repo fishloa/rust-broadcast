@@ -23,9 +23,9 @@ fn two_quality_manifest() -> Vec<u8> {
 fn host_after_manifest() -> Host {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.serve_dir("av");
     let Some(Action::FetchManifest { id, .. }) = host.client.poll(now(0)) else {
@@ -80,9 +80,9 @@ fn real_low_level() -> String {
 fn announced_host(manifest: &[u8]) -> Host {
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.serve_dir("av");
     host.serve_dir("av-low");
@@ -179,9 +179,9 @@ fn the_offered_levels_index_the_stream_that_select_video_quality_switches() {
         );
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.serve_dir("av");
     let Some(Action::FetchManifest { id, .. }) = host.client.poll(now(0)) else {
@@ -213,9 +213,9 @@ fn a_custom_attribute_level_is_fetched_by_the_expanded_url_never_the_placeholder
         .into_bytes();
     let mut host = Host::new(SmoothClientConfig::new(
         "http://localhost/Manifest",
-        core::num::NonZeroUsize::MAX,
         test_harness::isobmff_limits(),
-        test_harness::limits::smooth_tuning(),
+        (test_harness::limits::smooth_tuning())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     host.serve_dir("av");
     for start in [0_u64, 10_000_000, 20_000_000] {

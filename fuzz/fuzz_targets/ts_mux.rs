@@ -29,18 +29,20 @@ fn wrapped(data: &[u8]) -> Vec<u8> {
 
 fuzz_target!(|data: &[u8]| {
     let stream = wrapped(data);
-    let mut demux = StreamingPsDemux::new(transmux::PsDemuxLimits::new(
-        64 << 10,
-        256,
-        16 << 20,
-        512 << 20,
-        256,
-        1 << 20,
-        3600,
-        mpeg_ps::PsLimits {
-            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-        },
-    ));
+    let mut demux = StreamingPsDemux::new(
+        transmux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_probe_bytes(64 << 10)
+            .with_max_held_samples(256)
+            .with_max_held_bytes(16 << 20)
+            .with_max_total_held_bytes(512 << 20)
+            .with_max_streams(256)
+            .with_max_unit_bytes(1 << 20)
+            .with_fallback_frame_duration(3600)
+            .with_scanner(
+                mpeg_ps::PsLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+            ),
+    );
     let mut mux = TsMuxStage::new(
         Some(DEFAULT_PSI_INTERVAL),
         u64::MAX,
@@ -88,7 +90,11 @@ fuzz_target!(|data: &[u8]| {
             _ => continue,
         };
         seen += 1;
-        let pick = usize::from(data.get(seen % data.len().max(1)).copied().unwrap_or_default());
+        let pick = usize::from(
+            data.get(seen % data.len().max(1))
+                .copied()
+                .unwrap_or_default(),
+        );
         if announced.len() > 1 && pick % REMOVE_ONE_IN == 0 {
             let gone = announced.remove(pick % announced.len());
             let _ = mux.feed(MuxInput::TrackRemoved { track: gone }, Instant::ZERO);

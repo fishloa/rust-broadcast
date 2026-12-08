@@ -19,7 +19,7 @@
 //! use mpeg_ts::resync::{LOCK_CONFIRMATIONS, PacketStride, ResyncConfig, TsResync, Unlocked};
 //!
 //! let confirmations = NonZeroUsize::new(LOCK_CONFIRMATIONS).expect("non-zero");
-//! let mut r = TsResync::new(ResyncConfig::new(confirmations, &PacketStride::ALL, Unlocked::KeepWindow));
+//! let mut r = TsResync::new(ResyncConfig::standard().with_confirmations(confirmations).with_strides(&PacketStride::ALL).with_unlocked(Unlocked::KeepWindow));
 //! // Feed arbitrary bytes (file chunks, UDP datagrams, etc.).
 //! let packets: Vec<[u8; 188]> = r.feed(b"some raw bytes");
 //! let stats = r.stats();
@@ -46,8 +46,8 @@ pub const M2TS_PACKET_SIZE: usize = 192;
 pub const M2TS_EXTRA_HEADER_LEN: usize = M2TS_PACKET_SIZE - TS_PACKET_SIZE;
 
 /// Consecutive sync bytes at the candidate stride that the broadcast capture
-/// readers (files, TCP) require to declare lock; a caller states its own
-/// number in [`ResyncConfig`].
+/// readers (files, TCP) require to declare lock: [`ResyncConfig::standard`]'s
+/// value, which a caller replaces with `with_confirmations`.
 pub const LOCK_CONFIRMATIONS: usize = 5;
 
 /// What a [`TsResync`] does with bytes received before it has locked.
@@ -87,19 +87,42 @@ pub struct ResyncConfig {
 }
 
 impl ResyncConfig {
-    /// A configuration locking after `confirmations` sync bytes at one of
-    /// `strides`, tried in the given order. `strides` must not be empty.
+    /// The broadcast capture readers' configuration: lock after
+    /// [`LOCK_CONFIRMATIONS`] consecutive sync bytes at any of
+    /// [`PacketStride::ALL`], keeping the not-yet-locked window
+    /// ([`Unlocked::KeepWindow`]). Change any part with its `with_*` setter.
     #[must_use]
-    pub const fn new(
-        confirmations: NonZeroUsize,
-        strides: &'static [PacketStride],
-        unlocked: Unlocked,
-    ) -> Self {
+    pub const fn standard() -> Self {
         Self {
-            confirmations,
-            strides,
-            unlocked,
+            confirmations: match NonZeroUsize::new(LOCK_CONFIRMATIONS) {
+                Some(n) => n,
+                None => NonZeroUsize::MIN,
+            },
+            strides: &PacketStride::ALL,
+            unlocked: Unlocked::KeepWindow,
         }
+    }
+
+    /// Replace the sync bytes required to declare lock.
+    #[must_use]
+    pub const fn with_confirmations(mut self, confirmations: NonZeroUsize) -> Self {
+        self.confirmations = confirmations;
+        self
+    }
+
+    /// Replace the strides that may be locked onto, in preference order.
+    /// `strides` must not be empty.
+    #[must_use]
+    pub const fn with_strides(mut self, strides: &'static [PacketStride]) -> Self {
+        self.strides = strides;
+        self
+    }
+
+    /// Replace what happens to bytes before the lock.
+    #[must_use]
+    pub const fn with_unlocked(mut self, unlocked: Unlocked) -> Self {
+        self.unlocked = unlocked;
+        self
     }
 
     /// What happens to bytes before the lock.
@@ -686,19 +709,17 @@ mod tests {
     use super::*;
 
     fn cfg() -> ResyncConfig {
-        ResyncConfig::new(
-            NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1),
-            &PacketStride::ALL,
-            Unlocked::KeepWindow,
-        )
+        ResyncConfig::standard()
+            .with_confirmations(NonZeroUsize::MIN.saturating_add(LOCK_CONFIRMATIONS - 1))
+            .with_strides(&PacketStride::ALL)
+            .with_unlocked(Unlocked::KeepWindow)
     }
 
     fn two_ts_only() -> ResyncConfig {
-        ResyncConfig::new(
-            NonZeroUsize::MIN.saturating_add(1),
-            &PacketStride::TS_ONLY,
-            Unlocked::DropUnalignable,
-        )
+        ResyncConfig::standard()
+            .with_confirmations(NonZeroUsize::MIN.saturating_add(1))
+            .with_strides(&PacketStride::TS_ONLY)
+            .with_unlocked(Unlocked::DropUnalignable)
     }
     use alloc::vec;
     use alloc::vec::Vec;

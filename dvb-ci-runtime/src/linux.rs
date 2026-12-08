@@ -69,6 +69,7 @@ fn poll_writable(fd: &impl AsFd, timeout: Duration) -> io::Result<bool> {
 const WRITE_CHUNK_PACKETS: usize = 21;
 /// The waits of a [`LinuxCiDataDevice`], both the caller's: the kernel fixes neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CiDataTimings {
     /// How long [`CiDataDevice::write`] waits for a full device buffer to drain before giving up
     /// with a [`PartialWrite`] (whole packets already accepted).
@@ -96,6 +97,20 @@ impl CiDataTimings {
             write_stall_timeout: LINUX_WRITE_STALL_TIMEOUT,
             torn_packet_timeout: LINUX_TORN_PACKET_TIMEOUT,
         }
+    }
+
+    /// Replace [`Self::write_stall_timeout`].
+    #[must_use]
+    pub const fn with_write_stall_timeout(mut self, write_stall_timeout: Duration) -> Self {
+        self.write_stall_timeout = write_stall_timeout;
+        self
+    }
+
+    /// Replace [`Self::torn_packet_timeout`].
+    #[must_use]
+    pub const fn with_torn_packet_timeout(mut self, torn_packet_timeout: Duration) -> Self {
+        self.torn_packet_timeout = torn_packet_timeout;
+        self
     }
 }
 

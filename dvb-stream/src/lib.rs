@@ -24,7 +24,7 @@
 //! let data = std::fs::read("../fixtures/ts/m6-single.ts")?;
 //! let rt = tokio::runtime::Builder::new_current_thread().build()?;
 //! let pats = rt.block_on(async {
-//!     let mut stream = SectionStream::new(&data[..], core::num::NonZeroUsize::MAX);
+//!     let mut stream = SectionStream::new(&data[..], dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(core::num::NonZeroUsize::MAX));
 //!     let mut pats = 0u32;
 //!     while let Some(event) = stream.next().await {
 //!         if let Ok(AnyTableSection::PatSection(_)) = event.table_section() {

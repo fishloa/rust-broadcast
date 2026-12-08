@@ -97,21 +97,21 @@ fn caller_limits_override_each_xml_bound() {
     let deep = nest(100);
     assert_eq!(too_large(parse(&deep)), Limit::Depth);
     let mut limits = test_harness::limits::dash();
-    limits.max_depth = 200;
+    limits.xml.max_depth = 200;
     assert!(Mpd::parse_with(deep.as_bytes(), &limits).is_ok());
-    limits.max_depth = 5;
+    limits.xml.max_depth = 5;
     assert_eq!(
         too_large(Mpd::parse_with(nest(5).as_bytes(), &limits)),
         Limit::Depth
     );
     let mut tight = test_harness::limits::dash();
-    tight.max_elements = 2;
+    tight.xml.max_elements = 2;
     assert_eq!(
         too_large(Mpd::parse_with(wrap("<A/><B/>").as_bytes(), &tight)),
         Limit::Elements
     );
     let mut tight = test_harness::limits::dash();
-    tight.max_attributes = 1;
+    tight.xml.max_attributes = 1;
     assert_eq!(
         too_large(Mpd::parse_with(
             format!(r#"<MPD xmlns="{NS}" type="static" x="1"/>"#).as_bytes(),
@@ -120,7 +120,7 @@ fn caller_limits_override_each_xml_bound() {
         Limit::Attributes
     );
     let mut tight = test_harness::limits::dash();
-    tight.max_attribute_bytes = 3;
+    tight.xml.max_attribute_bytes = 3;
     assert_eq!(
         too_large(Mpd::parse_with(
             format!(r#"<MPD xmlns="{NS}" type="static" x="1234"/>"#).as_bytes(),
@@ -181,7 +181,7 @@ fn structure_bounds() {
         })
     ));
     let mut loose_elements = test_harness::limits::dash();
-    loose_elements.max_elements = 200_000;
+    loose_elements.xml.max_elements = 200_000;
     loose_elements.max_timeline_entries = 100_000;
     assert_eq!(
         too_large(Mpd::parse_with(wrap(&tl).as_bytes(), &loose_elements)),
@@ -199,7 +199,7 @@ fn structure_bounds() {
         })
     ));
     let mut loose_elements = test_harness::limits::dash();
-    loose_elements.max_elements = 200_000;
+    loose_elements.xml.max_elements = 200_000;
     loose_elements.max_segment_urls = 100_000;
     assert_eq!(
         too_large(Mpd::parse_with(wrap(&urls).as_bytes(), &loose_elements)),
@@ -490,7 +490,7 @@ fn walkdir(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
-const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
-    max_timeline_segments: 1_000_000,
-    max_base_candidates: 64,
-};
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds =
+    dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_timeline_segments(1_000_000)
+        .with_max_base_candidates(64);

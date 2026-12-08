@@ -121,10 +121,9 @@ mod sequences {
     use dash_runtime::limits::AddressBounds;
     use dash_runtime::selection::RepRef;
 
-    const BOUNDS: AddressBounds = AddressBounds {
-        max_timeline_segments: 1_000_000,
-        max_base_candidates: 64,
-    };
+    const BOUNDS: AddressBounds = AddressBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_timeline_segments(1_000_000)
+        .with_max_base_candidates(64);
 
     fn planned(template: &str) -> Result<usize, PlanError> {
         let xml = format!(

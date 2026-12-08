@@ -88,10 +88,11 @@ fuzz_target!(|data: &[u8]| {
     else {
         return;
     };
-    let limits = InterleaveLimits {
-        max_held_samples: NonZeroUsize::new(usize::from(samples_cap % 8) + 1).expect("non-zero"),
-        max_held_bytes: NonZeroUsize::new(usize::from(bytes_cap) + 1).expect("non-zero"),
-    };
+    let limits = InterleaveLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_held_samples(
+            NonZeroUsize::new(usize::from(samples_cap % 8) + 1).expect("non-zero"),
+        )
+        .with_max_held_bytes(NonZeroUsize::new(usize::from(bytes_cap) + 1).expect("non-zero"));
     let arrival = order & 1 == 0;
     let mut run = Run {
         stage: InterleaveStage::new(

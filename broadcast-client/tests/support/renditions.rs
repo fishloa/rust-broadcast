@@ -40,7 +40,7 @@ fn is_video(spec: &TrackSpec) -> bool {
 fn restream(spec: &TrackSpec, samples: &[Sample]) -> TrackStream {
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![spec.clone()],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         WINDOW,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

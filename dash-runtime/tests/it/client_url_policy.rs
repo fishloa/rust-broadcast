@@ -69,9 +69,9 @@ impl Live {
     fn start(dash: DashConfig, mpd: &str, meta: &ResponseMeta<'_>) -> Self {
         let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
             Url::parse(DOC).expect("URL"),
-            core::num::NonZeroUsize::MAX,
             dash,
-            test_harness::dash::pull_limits(),
+            (test_harness::dash::pull_limits())
+                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
         ));
         let now_us = 0;
         client.set_wall_clock(wall_unix((AST_UNIX_S + 60) * SECOND), now(now_us));
@@ -257,9 +257,9 @@ fn a_foreign_final_url_of_a_static_mpd_is_not_adopted_when_pinned() {
     let mpd = static_mpd("", "seg$Number$.m4s");
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(DOC).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         pinned(),
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let Some(Action::FetchMpd { .. }) = client.poll(now(0)) else {
         panic!("mpd")
@@ -280,9 +280,9 @@ fn static_urls_and_outcome(base: &str, media: &str) -> (Vec<String>, Vec<DropCau
     let mpd = static_mpd(base, media);
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(DOC).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let Some(Action::FetchMpd { .. }) = client.poll(now(0)) else {
         panic!("mpd")
@@ -332,9 +332,9 @@ fn a_data_url_init_is_never_requested() {
     let mpd = static_mpd("", "seg$Number$.m4s").replace("init.mp4", "data:video/mp4;base64,AAAA");
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(DOC).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let Some(Action::FetchMpd { .. }) = client.poll(now(0)) else {
         panic!("mpd")

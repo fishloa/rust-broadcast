@@ -1,7 +1,7 @@
 #![no_main]
 
-use test_harness::values::nz;
 use std::time::Duration;
+use test_harness::values::nz;
 
 use broadcast_core::stage::{Instant, Stage};
 use libfuzzer_sys::fuzz_target;
@@ -19,19 +19,18 @@ const BITRATES: [u64; 4] = [1_000_000, 9_999_999, 38_000_000, 200_000_000];
 const STEP_MICROS: u64 = 5_000;
 
 fn limits() -> RemuxLimits {
-    RemuxLimits {
-        max_queued_packets_per_input: nz(QUEUE),
-        max_displacement: Duration::from_millis(100),
-        startup_wait: Duration::from_millis(20),
-        pre_resolve_packets: QUEUE,
-        max_burst_packets: nz(32),
-        max_programmes: nz(8),
-        si_gate_capacity: nz(64),
-        max_si_queue_packets: nz(64),
-        pcr_max_interval: Duration::from_millis(100),
-        max_pending_reports: nz(64),
-        max_report_keys: 256,
-    }
+    RemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_queued_packets_per_input(nz(QUEUE))
+        .with_max_displacement(Duration::from_millis(100))
+        .with_startup_wait(Duration::from_millis(20))
+        .with_pre_resolve_packets(QUEUE)
+        .with_max_burst_packets(nz(32))
+        .with_max_programmes(nz(8))
+        .with_si_gate_capacity(nz(64))
+        .with_max_si_queue_packets(nz(64))
+        .with_pcr_max_interval(Duration::from_millis(100))
+        .with_max_pending_reports(nz(64))
+        .with_max_report_keys(256)
 }
 
 fuzz_target!(|data: &[u8]| {

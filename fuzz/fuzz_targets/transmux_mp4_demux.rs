@@ -11,15 +11,13 @@ use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 /// Caps small enough that a hostile table cannot allocate its way out of the
 /// fuzzer's own budget.
 fn fuzz_limits() -> Limits {
-    Limits {
-        max_depth: 8,
-        max_moov_bytes: 1 << 20,
-        max_samples_per_track: 1 << 14,
-        max_sample_bytes: 1 << 20,
-        max_fragment_bytes: 1 << 20,
-        max_metadata_item_bytes: 1 << 18,
-        ..isobmff_limits::base()
-    }
+    isobmff_limits::base()
+        .with_max_depth(8)
+        .with_max_moov_bytes(1 << 20)
+        .with_max_samples_per_track(1 << 14)
+        .with_max_sample_bytes(1 << 20)
+        .with_max_fragment_bytes(1 << 20)
+        .with_max_metadata_item_bytes(1 << 18)
 }
 
 /// A hostile file cannot describe more demands or events than this.

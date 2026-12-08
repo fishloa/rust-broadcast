@@ -125,13 +125,10 @@ fn chunk_declaring(len: u32) -> Vec<u8> {
 
 #[test]
 fn the_configured_receive_budget_is_honoured() {
-    let config = crate::support::server_config().with_limits(rtmp_runtime::server::ServerLimits {
-        chunk: rtmp_runtime::chunk::ChunkLimits {
-            max_in_progress_bytes: 1234,
-            ..crate::support::CHUNK_LIMITS
-        },
-        ..crate::support::SERVER_LIMITS
-    });
+    let config = crate::support::server_config().with_limits(
+        crate::support::SERVER_LIMITS
+            .with_chunk(crate::support::CHUNK_LIMITS.with_max_in_progress_bytes(1234)),
+    );
     let mut session = ServerSession::new(config);
     session.handle_data(&c0_c1()).expect("C0+C1");
     session

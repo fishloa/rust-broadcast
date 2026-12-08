@@ -27,7 +27,10 @@ const TS_PACKET_SIZE: usize = 188;
 
 /// Run a SiDemux over an entire fixture consuming all events; return (packets, events).
 fn demux_fixture(data: &[u8]) -> (u64, u64) {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let mut events = 0u64;
     for pkt in data.chunks(TS_PACKET_SIZE) {
         if pkt.len() < TS_PACKET_SIZE {
@@ -43,8 +46,11 @@ fn demux_fixture(data: &[u8]) -> (u64, u64) {
 
 /// Collect section bytes emitted by a full demux pass (emit_repeats=true).
 fn collect_sections(data: &[u8]) -> Vec<Vec<u8>> {
-    let mut demux =
-        SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_emit_repeats(true));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX)
+            .with_emit_repeats(true),
+    );
     let mut sections = Vec::new();
     for pkt in data.chunks(TS_PACKET_SIZE) {
         if pkt.len() < TS_PACKET_SIZE {

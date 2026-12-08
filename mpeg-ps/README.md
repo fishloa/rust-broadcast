@@ -48,7 +48,8 @@ reporting the skipped byte count.
 use mpeg_ps::{PsEvent, PsLimits, PsScanner};
 
 let bytes = [0x00, 0x00, 0x01, 0xB9];
-let mut scanner = PsScanner::new(PsLimits { max_pes_bytes: mpeg_ps::MAX_PES_BYTES });
+let mut scanner = PsScanner::new(PsLimits::for_profile(broadcast_core::Profile::Server)
+    .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES));
 scanner.feed(&bytes);
 while let Ok(Some(event)) = scanner.poll() {
     if let PsEvent::Pes { stream_id, packet } = event {

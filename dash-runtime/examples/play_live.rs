@@ -172,9 +172,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
         url.clone(),
-        core::num::NonZeroUsize::MAX,
         support::dash_config(),
-        support::pull_limits(),
+        (support::pull_limits()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let host_unix = |elapsed: u64| {
         let unix = true_start + i64::try_from(elapsed).unwrap_or(0) + args.skew_ms * 1_000;
@@ -279,7 +278,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {
-    max_timeline_segments: 1_000_000,
-    max_base_candidates: 64,
-};
+const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds =
+    dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_timeline_segments(1_000_000)
+        .with_max_base_candidates(64);

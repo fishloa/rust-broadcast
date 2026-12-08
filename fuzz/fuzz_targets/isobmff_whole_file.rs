@@ -32,15 +32,13 @@ const MAX_STEPS: usize = 1 << 16;
 const MAX_FILE_BYTES: u64 = 8 << 20;
 
 fn fuzz_limits() -> Limits {
-    Limits {
-        max_depth: 8,
-        max_moov_bytes: 1 << 20,
-        max_samples_per_track: 1 << 12,
-        max_sample_bytes: 1 << 16,
-        max_fragment_bytes: 1 << 20,
-        max_metadata_item_bytes: 1 << 16,
-        ..isobmff_limits::base()
-    }
+    isobmff_limits::base()
+        .with_max_depth(8)
+        .with_max_moov_bytes(1 << 20)
+        .with_max_samples_per_track(1 << 12)
+        .with_max_sample_bytes(1 << 16)
+        .with_max_fragment_bytes(1 << 20)
+        .with_max_metadata_item_bytes(1 << 16)
 }
 
 struct Run {
@@ -68,10 +66,7 @@ fn drive(data: &[u8]) -> Option<Run> {
             .with_total_len(Some(data.len() as u64))
             .with_order(SampleOrder::File)
             .with_mode(isobmff::Mode::Strict)
-            .with_limits(Limits {
-                max_carried_box_bytes: data.len() as u64,
-                ..fuzz_limits()
-            }),
+            .with_limits(fuzz_limits().with_max_carried_box_bytes(data.len() as u64)),
     );
     let mut tracks = Vec::new();
     let mut samples: Vec<SampleRef> = Vec::new();
@@ -392,7 +387,10 @@ fn write_fragments(
         for track in &fragment.layout.tracks {
             if let Some(base) = track.base_decode_time
                 && !based.contains(&track.track_id)
-                && run.tracks.iter().any(|info| info.track_id == track.track_id)
+                && run
+                    .tracks
+                    .iter()
+                    .any(|info| info.track_id == track.track_id)
             {
                 based.push(track.track_id);
                 judged(

@@ -27,6 +27,7 @@ buffering-runtime = { path = "../buffering-runtime", version = "0.6.1" }
 caption-convert = { path = "../caption-convert", version = "0.9.1" }
 compliance-probe = { path = "../compliance-probe", version = "0.12.1" }
 dash-runtime = { path = "../dash-runtime", version = "0.8.1", features = ["server"] }
+broadcast-matroska = { path = "../broadcast-matroska", version = "0.1.0" }
 dvb-conformance = { path = "../dvb-conformance", version = "17.1.0" }
 dvb-si = { path = "../dvb-si", version = "17.1.0" }
 dvb-t2mi = { path = "../dvb-t2mi", version = "17.1.0" }
@@ -37,6 +38,7 @@ media-doctor = { path = "../media-doctor", version = "0.19.1", features = ["net"
 media-plane = { path = "../media-plane", version = "0.15.1", features = ["std"] }
 mpeg-ps = { path = "../mpeg-ps", version = "0.11.1" }
 multimux = { path = "../multimux", version = "0.22.1" }
+smooth-runtime = { path = "../smooth-runtime", version = "0.5.0" }
 rtmp-runtime = { path = "../rtmp-runtime", version = "0.13.1" }
 rtsp-runtime = { path = "../rtsp-runtime", version = "0.15.1" }
 scte35-splice = { path = "../scte35-splice", version = "9.1.0" }

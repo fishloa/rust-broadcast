@@ -101,10 +101,7 @@ fn app(store: &Arc<RouteHandle>) -> axum::Router {
         ),
     );
     router(Arc::new(AppState::new(streams).with_limits(
-        multimux::origin::HttpLimits {
-            request_timeout: Duration::from_secs(30),
-            ..multimux::origin::HttpLimits::default()
-        },
+        multimux::origin::HttpLimits::default().with_request_timeout(Duration::from_secs(30)),
     )))
 }
 

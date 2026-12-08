@@ -42,6 +42,7 @@ fn parse_sb(bytes: &[u8]) -> Option<(u8, SbValue)> {
 /// The numbers a [`Transport`] runs on, all chosen by the caller: EN 50221 §A.4 mandates only
 /// that the host "poll regularly" and fixes no timeout, retry count or queue depth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TransportBounds {
     /// Interval between host polls of the module.
     pub poll_interval: Duration,
@@ -83,6 +84,41 @@ impl TransportBounds {
             max_reassembly_len: HOST_REASSEMBLY_LEN,
             max_outbound_queue: HOST_OUTBOUND_QUEUE,
         }
+    }
+
+    /// Replace [`Self::poll_interval`].
+    #[must_use]
+    pub const fn with_poll_interval(mut self, poll_interval: Duration) -> Self {
+        self.poll_interval = poll_interval;
+        self
+    }
+
+    /// Replace [`Self::reply_timeout`].
+    #[must_use]
+    pub const fn with_reply_timeout(mut self, reply_timeout: Duration) -> Self {
+        self.reply_timeout = reply_timeout;
+        self
+    }
+
+    /// Replace [`Self::max_setup_attempts`].
+    #[must_use]
+    pub const fn with_max_setup_attempts(mut self, max_setup_attempts: u8) -> Self {
+        self.max_setup_attempts = max_setup_attempts;
+        self
+    }
+
+    /// Replace [`Self::max_reassembly_len`].
+    #[must_use]
+    pub const fn with_max_reassembly_len(mut self, max_reassembly_len: usize) -> Self {
+        self.max_reassembly_len = max_reassembly_len;
+        self
+    }
+
+    /// Replace [`Self::max_outbound_queue`].
+    #[must_use]
+    pub const fn with_max_outbound_queue(mut self, max_outbound_queue: usize) -> Self {
+        self.max_outbound_queue = max_outbound_queue;
+        self
     }
 }
 

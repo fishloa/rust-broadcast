@@ -26,11 +26,10 @@ const CONFIRMATIONS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
 
 /// This framer locks on two sync bytes at the 188-byte stride only, and drops
 /// at once the bytes that can no longer start a lock.
-const CONFIG: ResyncConfig = ResyncConfig::new(
-    CONFIRMATIONS,
-    &PacketStride::TS_ONLY,
-    Unlocked::DropUnalignable,
-);
+const CONFIG: ResyncConfig = ResyncConfig::standard()
+    .with_confirmations(CONFIRMATIONS)
+    .with_strides(&PacketStride::TS_ONLY)
+    .with_unlocked(Unlocked::DropUnalignable);
 
 /// Frames a byte stream (or a stream of datagrams) into aligned 188-byte TS
 /// packets. `Item` is exactly one packet.

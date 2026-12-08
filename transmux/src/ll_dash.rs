@@ -152,10 +152,9 @@ struct TrackState {
 /// #         .expect("valid timing")
 /// # }
 /// // 2 s target segments, one video frame per chunk (per-frame LL).
-/// # let pending = transmux::segmenter::PendingLimits {
-/// #     max_samples: core::num::NonZeroUsize::MIN.saturating_add(7199),
-/// #     max_bytes: core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1),
-/// # };
+/// # let pending = transmux::segmenter::PendingLimits::for_profile(broadcast_core::Profile::Server)
+/// #     .with_max_samples(core::num::NonZeroUsize::MIN.saturating_add(7199))
+/// #     .with_max_bytes(core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1));
 /// let mut seg = LlSegmenter::new(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(2), 1, transmux::segment_log::LogCapacity::Unbounded, pending).unwrap();
 /// let init = seg.init_segment().unwrap();       // ftyp + moov
 /// assert_eq!(&init[4..8], b"ftyp");

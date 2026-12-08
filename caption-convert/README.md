@@ -116,7 +116,9 @@ characters, 708 delays, timeline breaks). See `examples/cc_to_webvtt.rs`.
   `webvtt_to_srt`, `srt_to_webvtt`.
 - `ttml_to_webvtt` / `ttml_to_srt` / `parse_ttml` (feature `ttml`): TTML / IMSC 1.1
   Text to cues (`StyledCue`) and to WebVTT / SRT, returning `Converted { text,
-  report }`; the caller supplies `TtmlLimits { xml, max_style_depth }`. `write_imsc_text`,
+  report }`; the caller supplies `TtmlLimits::for_profile(broadcast_core::Profile::Server)
+      .with_xml(xml)
+      .with_max_style_depth(max_style_depth)`. `write_imsc_text`,
   `imsc_text_from_cues` / `_webvtt` / `_srt` and `into_imsc_text` write IMSC 1.1
   Text with `ttp:tickRate="90000"` times (exact), a region per CEA-608
   placement (`PlacedCue`, `Placement`), and a report.

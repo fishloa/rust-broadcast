@@ -62,6 +62,7 @@ pub(crate) struct Input {
     pub(crate) cfg: InputConfig,
     pub(crate) demux: SiDemux,
     pub(crate) gate: NonZeroUsize,
+    profile: broadcast_core::Profile,
     pub(crate) max_report_keys: usize,
     pub(crate) pat: BTreeMap<u8, PatSection>,
     pub(crate) programmes: BTreeMap<u16, Pid>,
@@ -85,9 +86,10 @@ pub(crate) struct Input {
     pub(crate) disconnect: bool,
 }
 
-fn demux_for(gate: NonZeroUsize) -> SiDemux {
+fn demux_for(gate: NonZeroUsize, profile: broadcast_core::Profile) -> SiDemux {
     SiDemux::new(
-        SiDemuxConfig::new(gate)
+        SiDemuxConfig::for_profile(profile)
+            .with_gate_capacity(gate)
             .with_follow_pat(true)
             .with_dvb_si_pids(true)
             .with_emit_repeats(true),
@@ -99,14 +101,16 @@ impl Input {
         id: InputId,
         cfg: InputConfig,
         gate: NonZeroUsize,
+        profile: broadcast_core::Profile,
         pcr_limit: core::time::Duration,
         max_report_keys: usize,
     ) -> Self {
         Self {
             id,
             cfg,
-            demux: demux_for(gate),
+            demux: demux_for(gate, profile),
             gate,
+            profile,
             pat: BTreeMap::new(),
             programmes: BTreeMap::new(),
             network_pid: None,
@@ -132,7 +136,7 @@ impl Input {
     }
 
     pub(crate) fn restart(&mut self) {
-        self.demux = demux_for(self.gate);
+        self.demux = demux_for(self.gate, self.profile);
         self.pending.clear();
         self.timeline.restart(&self.pcr_pids);
         for state in self.cc.values_mut() {
@@ -192,6 +196,7 @@ mod tests {
             InputId::new(0),
             InputConfig::new(Selection::All, Overflow::Backpressure),
             gate,
+            broadcast_core::Profile::Headend,
             core::time::Duration::from_secs(1),
             2,
         );

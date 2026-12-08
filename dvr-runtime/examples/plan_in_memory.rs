@@ -91,14 +91,15 @@ fn segment(seq: u32) -> SegmentCursorItem {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let retention =
         RetentionLimits::unlimited().with_periods(NonZeroUsize::new(8).ok_or("non-zero")?);
-    let config = ArchiveConfig::new(
+    let config = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         SEGMENT,
-        retention,
-        3,
-        NonZeroUsize::new(4).ok_or("non-zero")?,
-        PLAYLIST_BYTES,
     )
+    .with_retention(retention)
+    .with_store_retries(3)
+    .with_max_queued_inits(NonZeroUsize::new(4).ok_or("non-zero")?)
+    .with_max_playlist_bytes(PLAYLIST_BYTES)
     .with_period_duration(Some(Duration::from_secs(3600)));
     let mut writer = ArchiveWriter::new(config)?;
     let mut store = Store::default();
@@ -119,11 +120,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let limits = broadcast_hls::limits::Limits {
-        max_playlist_bytes: PLAYLIST_BYTES,
-        max_segments: 1_000_000,
-        max_segment_bytes: 64 << 20,
-    };
+    let limits = broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_playlist_bytes(PLAYLIST_BYTES)
+        .with_max_segments(1_000_000)
+        .with_max_segment_bytes(64 << 20);
     let mut archived = Vec::new();
     for (&period, text) in &store.playlists {
         let playlist = parse_period_playlist(

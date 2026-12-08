@@ -16,11 +16,10 @@ use broadcast_hls::{
 
 const PLAYLIST_LIMIT: Limit = Limit::new("HLS media playlist", 1 << 20);
 
-const LIMITS: Limits = Limits {
-    max_playlist_bytes: 1 << 20,
-    max_segments: 10_000,
-    max_segment_bytes: 16 << 20,
-};
+const LIMITS: Limits = Limits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_playlist_bytes(1 << 20)
+    .with_max_segments(10_000)
+    .with_max_segment_bytes(16 << 20);
 
 const DATERANGE_PREFIX: &str = "#EXT-X-DATERANGE:";
 

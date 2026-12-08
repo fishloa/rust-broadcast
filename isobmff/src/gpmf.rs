@@ -983,6 +983,7 @@ impl GpmfEntry {
 
 /// The hostile-input caps of a GPMF parse. The caller names every number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GpmfLimits {
     /// Deepest nesting of entry lists.
     pub max_depth: u32,
@@ -1434,7 +1435,7 @@ impl GpmfLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_depth: profile.select(
                 GPMF_MAX_DEPTH_EMBEDDED,
@@ -1459,21 +1460,21 @@ impl GpmfLimits {
 
     /// Replace [`Self::max_depth`].
     #[must_use]
-    pub fn with_max_depth(mut self, max_depth: u32) -> Self {
+    pub const fn with_max_depth(mut self, max_depth: u32) -> Self {
         self.max_depth = max_depth;
         self
     }
 
     /// Replace [`Self::max_entries`].
     #[must_use]
-    pub fn with_max_entries(mut self, max_entries: usize) -> Self {
+    pub const fn with_max_entries(mut self, max_entries: usize) -> Self {
         self.max_entries = max_entries;
         self
     }
 
     /// Replace [`Self::max_values`].
     #[must_use]
-    pub fn with_max_values(mut self, max_values: usize) -> Self {
+    pub const fn with_max_values(mut self, max_values: usize) -> Self {
         self.max_values = max_values;
         self
     }

@@ -9,8 +9,8 @@ use core::time::Duration;
 
 /// Bounds on every awaited I/O of a protocol adapter: no wait is unbounded.
 ///
-/// There is no `Default`: every bound is a number the caller chooses and
-/// passes to [`Timeouts::new`].
+/// There is no `Default`: start from [`Timeouts::for_profile`] and change a
+/// bound with its `with_*` setter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Timeouts {
@@ -30,7 +30,7 @@ pub struct Timeouts {
 impl Timeouts {
     /// Timeouts with every bound given.
     #[must_use]
-    pub const fn new(
+    pub(crate) const fn new(
         connect: Duration,
         handshake: Duration,
         read_idle: Duration,

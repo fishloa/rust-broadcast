@@ -46,16 +46,17 @@ use broadcast_core::stage::Stage;
 /// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed,
 /// 1 MiB of degraded-event reports, 512 programmes, 2048 elementary PIDs and
 /// 64 MiB of PES bytes held across PIDs.
-const TS_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
-    core::num::NonZeroUsize::MAX,
-    4 << 20,
-    64 << 20,
-    4 << 20,
-    1 << 20,
-    512,
-    2048,
-    64 << 20,
-);
+const TS_LIMITS: transmux::TsDemuxLimits =
+    transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
+        .with_max_probe_backlog_bytes(4 << 20)
+        .with_max_probe_backlog_total_bytes(64 << 20)
+        .with_max_unattributed_bytes(4 << 20)
+        .with_max_degraded_events(1 << 20)
+        .with_max_programs(512)
+        .with_max_es_pids(2048)
+        .with_max_pes_total_bytes(64 << 20)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "cenc")]
@@ -302,23 +303,22 @@ impl Pipeline {
 }
 
 fn limits() -> isobmff::Limits {
-    isobmff::Limits {
-        max_depth: 16,
-        max_moov_bytes: 256 << 20,
-        max_samples_per_track: 50_000_000,
-        max_sample_bytes: 64 << 20,
-        max_fragment_bytes: 64 << 20,
-        max_metadata_item_bytes: 16 << 20,
-        max_items: 1 << 20,
-        max_properties: 1 << 20,
-        max_references: 1 << 20,
-        max_fragment_samples: 1 << 26,
-        max_item_ranges: 1 << 20,
-        max_zero_width_trun_samples: 1 << 20,
-        max_remembered_indexes: 16,
-        max_carried_box_bytes: 0,
-        max_resync_scan_bytes: 64 << 20,
-        max_mdat_ranges_per_fragment: 1 << 16,
-        max_top_level_boxes: 1 << 20,
-    }
+    isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(16)
+        .with_max_moov_bytes(256 << 20)
+        .with_max_samples_per_track(50_000_000)
+        .with_max_sample_bytes(64 << 20)
+        .with_max_fragment_bytes(64 << 20)
+        .with_max_metadata_item_bytes(16 << 20)
+        .with_max_items(1 << 20)
+        .with_max_properties(1 << 20)
+        .with_max_references(1 << 20)
+        .with_max_fragment_samples(1 << 26)
+        .with_max_item_ranges(1 << 20)
+        .with_max_zero_width_trun_samples(1 << 20)
+        .with_max_remembered_indexes(16)
+        .with_max_carried_box_bytes(0)
+        .with_max_resync_scan_bytes(64 << 20)
+        .with_max_mdat_ranges_per_fragment(1 << 16)
+        .with_max_top_level_boxes(1 << 20)
 }

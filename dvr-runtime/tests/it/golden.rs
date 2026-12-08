@@ -22,14 +22,15 @@ const SEQ_OFFSET: u64 = 116;
 fn input() -> (ArchiveWriter, PresentEventTracker) {
     let retention =
         RetentionLimits::unlimited().with_periods(std::num::NonZeroUsize::new(5).expect("nonzero"));
-    let config = ArchiveConfig::new(
+    let config = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Fmp4,
         Duration::from_secs(3),
-        retention,
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_retention(retention)
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(1)))
     .with_seq_offset(SEQ_OFFSET)
     .with_programme_service(support::programme(1537));

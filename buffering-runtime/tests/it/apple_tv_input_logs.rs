@@ -83,7 +83,15 @@ fn config_with(f: impl FnOnce(ControllerConfig) -> ControllerConfig) -> Controll
     let d = crate::support::controller_config();
     let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = INITIAL_US;
-    f(ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap())
+    f(
+        ControllerConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_jitter(d.jitter)
+            .with_policy(p)
+            .with_starve_threshold(d.starve_threshold)
+            .with_nodata_after(d.nodata_after)
+            .with_event_queue_cap(16)
+            .with_max_tracks(16),
+    )
 }
 
 fn replay(name: &str, cfg: ControllerConfig) -> Option<Replay> {
@@ -289,8 +297,13 @@ fn rai3_target_lift_comes_from_pdv_and_the_granularity_floor() {
         config_with(|c| {
             let mut p = c.policy;
             p.k1_q8 = 1;
-            ControllerConfig::new(c.jitter, p, c.starve_threshold, c.nodata_after, 16, 16)
-                .unwrap()
+            ControllerConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_jitter(c.jitter)
+                .with_policy(p)
+                .with_starve_threshold(c.starve_threshold)
+                .with_nodata_after(c.nodata_after)
+                .with_event_queue_cap(16)
+                .with_max_tracks(16)
                 .with_track_granularity(gran)
         })
     };
@@ -431,8 +444,13 @@ fn rai3_perchunk_golden() {
         config_with(|c| {
             let mut p = c.policy;
             p.k1_q8 = 1;
-            ControllerConfig::new(c.jitter, p, c.starve_threshold, c.nodata_after, 16, 16)
-                .unwrap()
+            ControllerConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_jitter(c.jitter)
+                .with_policy(p)
+                .with_starve_threshold(c.starve_threshold)
+                .with_nodata_after(c.nodata_after)
+                .with_event_queue_cap(16)
+                .with_max_tracks(16)
                 .with_track_granularity(gran)
         })
     };

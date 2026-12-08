@@ -49,6 +49,7 @@ use mpeg_ts::ts::{ContinuityCounter, SectionReassembler};
 
 /// Caller-supplied bound for a [`SpliceTracker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TrackerLimits {
     /// Most simultaneously tracked open events (at least one, by type); past it the oldest is
     /// evicted and reported as [`SpliceObservation::evicted_event`].
@@ -59,7 +60,7 @@ impl TrackerLimits {
     /// The [`broadcast_core::Profile`] preset; replace the field with
     /// [`with_max_open_events`](Self::with_max_open_events).
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_open_events: profile.select(
                 TRACKER_EVENTS_EMBEDDED,
@@ -72,7 +73,7 @@ impl TrackerLimits {
 
     /// Replace the open-event cap.
     #[must_use]
-    pub fn with_max_open_events(mut self, value: core::num::NonZeroUsize) -> Self {
+    pub const fn with_max_open_events(mut self, value: core::num::NonZeroUsize) -> Self {
         self.max_open_events = value;
         self
     }

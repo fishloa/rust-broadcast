@@ -237,23 +237,22 @@ segments:
 async fn run_demo(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     // SNIPPET-BEGIN
     /* dial, wrap the session in an IngestDriver, feed it … */
-    let trunk_config = TrunkConfig::new(TrunkLimits {
-        timed_capacity: nz(64),
-        sparse_capacity: nz(16),
-        segment_capacity: nz(8),
-        event_capacity: nz(64),
-        part_capacity: nz(64),
-        waiter_capacity: nz(1024),
-        handover_log_capacity: nz(32),
-        track_change_log_capacity: nz(1024),
-        stall_ingest_max_wait: std::time::Duration::from_secs(30),
-    });
+    let trunk_config = TrunkConfig::new(TrunkLimits::for_profile(broadcast_core::Profile::Server)
+        .with_timed_capacity(nz(64))
+        .with_sparse_capacity(nz(16))
+        .with_segment_capacity(nz(8))
+        .with_event_capacity(nz(64))
+        .with_part_capacity(nz(64))
+        .with_waiter_capacity(nz(1024))
+        .with_handover_log_capacity(nz(32))
+        .with_track_change_log_capacity(nz(1024))
+        .with_stall_ingest_max_wait(std::time::Duration::from_secs(30)));
     // A generous handshake bound; a real scheme would derive this from its
     // own configured connect timeout.
     let handshake = HandshakePolicy::establish_by(Timestamp::from_nanos(u64::MAX));
     let mut driver: IngestDriver<DemoSession> = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake, trunk_config, nz(4)),
+        media_plane::IngestConfig::for_profile(broadcast_core::Profile::Server).with_handshake(handshake).with_trunk(trunk_config).with_max_programs(nz(4)),
     );
 
     let mut progress = DriverProgress::new();

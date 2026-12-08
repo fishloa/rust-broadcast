@@ -28,11 +28,11 @@ const MAX_PARTIAL_KEYS: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.s
 
 /// Limits of the EPG store: this tool's chosen bounds, kept at the values the
 /// library used to impose.
-const EPG_LIMITS: dvb_si::epg::EpgLimits = dvb_si::epg::EpgLimits {
-    max_services: 1024,
-    max_events_per_service: 8192,
-    collector_max_logical_keys: 1024 * dvb_si::epg::EIT_LOGICAL_KEYS_PER_SERVICE,
-};
+const EPG_LIMITS: dvb_si::epg::EpgLimits =
+    dvb_si::epg::EpgLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_services(1024)
+        .with_max_events_per_service(8192)
+        .with_collector_max_logical_keys(1024 * dvb_si::epg::EIT_LOGICAL_KEYS_PER_SERVICE);
 
 pub fn run(path: &str, json: bool) -> ExitCode {
     let mut packets = match PacketReader::open(path, "dvb-tools epg") {
@@ -40,7 +40,10 @@ pub fn run(path: &str, json: bool) -> ExitCode {
         Err(code) => return code,
     };
 
-    let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(crate::util::SI_GATE_CAPACITY),
+    );
     let mut store = EpgStore::new(EPG_LIMITS);
     // `EpgStore::feed_with_pid` ingests EIT only; SDT must be reassembled
     // separately and handed to `feed_sdt` to attach service names.

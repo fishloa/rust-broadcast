@@ -38,16 +38,17 @@ fn new_trunk(capacity: usize) -> (Arc<Trunk>, SegmentWriter) {
 }
 
 fn origin(trunk: &Arc<Trunk>, capacity: usize, low_latency: bool) -> HlsOrigin {
-    let mut config = HlsOriginConfig::new(
+    let mut config = HlsOriginConfig::for_profile(
+        broadcast_core::Profile::Headend,
         Arc::clone(trunk),
         Duration::from_secs(4),
         nz(capacity),
         7,
-        16,
         test_harness::isobmff_limits(),
-        8,
-        300_000,
-    );
+    )
+    .with_max_cached_renders(16)
+    .with_init_history(8)
+    .with_max_frame_rate_millihertz(300_000);
     if low_latency {
         config = config.with_low_latency(Duration::from_millis(500));
     }
@@ -134,16 +135,17 @@ fn init_generations_switch_at_the_boundary_segment() {
 fn the_sequence_offsets_are_reported_by_their_accessors() {
     let (trunk, writer) = new_trunk(8);
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             Duration::from_secs(4),
             nz(8),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_media_sequence_offset(1000)
         .with_discontinuity_sequence(7),
     )
@@ -169,16 +171,17 @@ fn successive_origins_continue_through_with_continuation() {
     for segments in [2_u32, 3] {
         let (trunk, writer) = new_trunk(8);
         let o = HlsOrigin::new(
-            HlsOriginConfig::new(
+            HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
                 Arc::clone(&trunk),
                 Duration::from_secs(4),
                 nz(8),
                 7,
-                16,
                 test_harness::isobmff_limits(),
-                8,
-                300_000,
             )
+            .with_max_cached_renders(16)
+            .with_init_history(8)
+            .with_max_frame_rate_millihertz(300_000)
             .with_continuation(continuation),
         )
         .expect("origin builds");
@@ -219,16 +222,17 @@ fn the_hold_back_is_three_times_the_largest_sibling_part_target() {
     let (sibling_trunk, _sibling_writer) = new_trunk(8);
     let sibling = Arc::new(
         HlsOrigin::new(
-            HlsOriginConfig::new(
+            HlsOriginConfig::for_profile(
+                broadcast_core::Profile::Headend,
                 Arc::clone(&sibling_trunk),
                 Duration::from_secs(4),
                 nz(8),
                 8,
-                16,
                 test_harness::isobmff_limits(),
-                8,
-                300_000,
             )
+            .with_max_cached_renders(16)
+            .with_init_history(8)
+            .with_max_frame_rate_millihertz(300_000)
             .with_low_latency(Duration::from_secs(1)),
         )
         .expect("sibling builds"),
@@ -383,16 +387,17 @@ fn an_audio_siblings_window_and_codecs_feed_the_variant() {
         let _ = i;
     }
     let primary = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&primary_trunk),
             Duration::from_secs(4),
             nz(8),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![
             audio_decl("aac", "Main", "en", true, "audio/a0.m3u8"),
@@ -430,16 +435,17 @@ fn each_audio_group_reads_its_own_sibling_bandwidth() {
     let small = sibling_with_specs(&t1, core::slice::from_ref(&audio));
     let large = sibling_with_specs(&t2, core::slice::from_ref(&audio));
     let primary = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&primary_trunk),
             Duration::from_secs(4),
             nz(8),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![
             audio_decl("g1", "Main", "en", true, "audio/g1.m3u8"),
@@ -477,16 +483,17 @@ fn an_audio_description_rendition_gets_its_role_name_and_characteristics() {
     let (sibling_trunk, _sibling_writer) = new_trunk(8);
     let sibling = sibling_with_specs(&sibling_trunk, &[audio]);
     let primary = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&primary_trunk),
             Duration::from_secs(4),
             nz(8),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![audio_decl("ad", "", "en", true, "audio/ad.m3u8")])
         .with_audio_sibling_origins(vec![sibling]),
@@ -514,16 +521,17 @@ fn the_iframe_playlist_name_is_track_scoped() {
 fn a_playlist_in_an_absolute_directory_climbs_exactly_that_many_levels() {
     let (trunk, writer) = new_trunk(8);
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             Duration::from_secs(4),
             nz(8),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_playlist_uri("/a/b/media.m3u8"),
     )
     .expect("origin builds");
@@ -560,16 +568,17 @@ fn arrival_pdt_uses_the_segment_timeline_position() {
     let (trunk, writer) = new_trunk(8);
     let clock = Arc::new(|| NOW_MS) as Arc<dyn Fn() -> i64 + Send + Sync>;
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             Duration::from_secs(4),
             nz(8),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_program_date_time_arrival(clock),
     )
     .expect("origin builds");
@@ -615,16 +624,17 @@ fn known_es_info_survives_an_init_that_cannot_carry_it() {
 
     let (primary_trunk, _primary_writer) = new_trunk(8);
     let primary = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&primary_trunk),
             Duration::from_secs(4),
             nz(8),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(1_000_000)
         .with_audio_renditions(vec![audio_decl("aac", "", "", true, "audio/a0.m3u8")])
         .with_audio_sibling_origins(vec![sibling]),
@@ -659,16 +669,17 @@ fn an_hdr10plus_flag_survives_the_init_re_derivation() {
 
     let (trunk, _writer) = new_trunk(8);
     let o = HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             Arc::clone(&trunk),
             Duration::from_secs(4),
             nz(8),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(1_000_000),
     )
     .expect("origin builds");

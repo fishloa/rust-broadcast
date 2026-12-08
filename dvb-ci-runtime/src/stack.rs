@@ -38,6 +38,7 @@ const TRANSPORT_CONNECTION_ID: u8 = 1;
 
 /// The numbers a [`CiStack`] runs on. The crate supplies none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StackBounds {
     /// The transport connection's timings and caps.
     pub transport: TransportBounds,
@@ -57,6 +58,20 @@ impl StackBounds {
             transport: TransportBounds::en50221_host(),
             max_sessions: HOST_MAX_SESSIONS,
         }
+    }
+
+    /// Replace [`Self::transport`].
+    #[must_use]
+    pub const fn with_transport(mut self, transport: TransportBounds) -> Self {
+        self.transport = transport;
+        self
+    }
+
+    /// Replace [`Self::max_sessions`].
+    #[must_use]
+    pub const fn with_max_sessions(mut self, max_sessions: usize) -> Self {
+        self.max_sessions = max_sessions;
+        self
     }
 }
 

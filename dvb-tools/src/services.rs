@@ -58,11 +58,15 @@ pub fn run(path: &str) -> ExitCode {
         Err(code) => return code,
     };
 
-    let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(crate::util::SI_GATE_CAPACITY),
+    );
     let mut collector = SectionSetCollector::new(MAX_PARTIAL_KEYS);
-    let mut services = ServiceList::new(ServiceListLimits {
-        max_services: MAX_SERVICES,
-    });
+    let mut services = ServiceList::new(
+        ServiceListLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_services(MAX_SERVICES),
+    );
     let lcn_registry = logical_channel_registry();
     let mut sdt_seen = 0u32;
     let mut nit_seen = 0u32;

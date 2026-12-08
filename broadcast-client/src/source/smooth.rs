@@ -81,9 +81,8 @@ fn engine_config(url: &Url, config: &Config) -> Result<SmoothClientConfig, Error
     let policy = config.variant_policy.clone();
     Ok(SmoothClientConfig::new(
         url.as_str(),
-        config.output_bound()?,
         config.isobmff_limits,
-        config.smooth.clone(),
+        (config.smooth.clone()).with_max_queued_output_bytes(config.output_bound()?),
     )
     .with_damage_policy(config.damage_policy.clone())
     .with_max_fragment_failures(config.max_segment_failures)

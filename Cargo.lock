@@ -1326,6 +1326,7 @@ name = "dvb-stream"
 version = "0.12.0"
 dependencies = [
  "broadcast-common",
+ "broadcast-core",
  "broadcast-net",
  "bytes",
  "dvb-si",
@@ -1374,6 +1375,7 @@ dependencies = [
 name = "dvb-tools"
 version = "17.1.0"
 dependencies = [
+ "broadcast-core",
  "clap",
  "dvb-si",
  "dvb-t2mi",
@@ -5110,6 +5112,7 @@ dependencies = [
  "broadcast-core",
  "broadcast-dash",
  "broadcast-hls",
+ "broadcast-matroska",
  "broadcast-net",
  "broadcast-smooth",
  "buffering-runtime",
@@ -5131,6 +5134,7 @@ dependencies = [
  "rtsp-runtime",
  "scte35-splice",
  "serde_json",
+ "smooth-runtime",
  "srt-runtime",
  "ssai-runtime",
  "syn 3.0.10",

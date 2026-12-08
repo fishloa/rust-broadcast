@@ -75,7 +75,7 @@ fn audio_config_change_arms_discontinuity() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![video_spec.clone(), audio_spec.clone()],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -170,7 +170,7 @@ fn audio_config_unchanged_is_noop() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![video_spec.clone(), audio_spec.clone()],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -211,7 +211,7 @@ fn audio_config_unchanged_is_noop() {
     // Control: no config change over the same samples also has zero.
     let mut seg2 = StreamingTsHlsSegmenter::new(
         vec![video_spec.clone(), audio_spec.clone()],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -257,7 +257,7 @@ fn video_frame_rate_change_arms_discontinuity() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![video_spec.clone(), audio_spec.clone()],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -324,7 +324,7 @@ fn audio_non_trigger_change_is_noop() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![audio_spec.clone()],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -386,7 +386,7 @@ fn aac_asc_change_at_the_same_rate_and_channels_arms_discontinuity() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![audio_spec.clone()],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -422,7 +422,7 @@ fn aac_asc_change_at_the_same_rate_and_channels_arms_discontinuity() {
     // Control: the identical ASC is Unchanged.
     let mut control = StreamingTsHlsSegmenter::new(
         vec![audio_spec.clone()],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -462,7 +462,7 @@ fn anchor_timescale_change_recomputes_the_target_ticks() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![spec],
-        2,
+        core::time::Duration::from_secs(2),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -496,7 +496,7 @@ fn a_display_only_change_keeps_the_cut_cadence() {
 
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![spec],
-        2,
+        core::time::Duration::from_secs(2),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

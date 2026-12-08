@@ -126,9 +126,9 @@ fn feed_raw_packet_split_yields_one_event() {
     // Split after the 6-byte header.
     let (first, second) = t2mi.split_at(6);
 
-    let mut pump = T2miPump::raw(RawLimits {
-        hunt_bytes: HUNT_BYTES,
-    });
+    let mut pump = T2miPump::raw(
+        RawLimits::for_profile(broadcast_core::Profile::Headend).with_hunt_bytes(HUNT_BYTES),
+    );
 
     let ev1: Vec<_> = pump.feed_raw(first).collect();
     assert_eq!(ev1.len(), 0, "first half: no complete packet yet");

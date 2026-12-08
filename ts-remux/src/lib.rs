@@ -32,19 +32,18 @@
 //! };
 //!
 //! let nz = |n: usize| NonZeroUsize::new(n).expect("non-zero");
-//! let limits = RemuxLimits {
-//!     max_queued_packets_per_input: nz(8192),
-//!     max_displacement: Duration::from_millis(200),
-//!     startup_wait: Duration::ZERO,
-//!     pre_resolve_packets: 8192,
-//!     max_burst_packets: nz(256),
-//!     max_programmes: nz(16),
-//!     si_gate_capacity: nz(1024),
-//!     max_si_queue_packets: nz(1024),
-//!     pcr_max_interval: Duration::from_millis(100),
-//!     max_pending_reports: nz(1024),
-//!     max_report_keys: 256,
-//! };
+//! let limits = RemuxLimits::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_queued_packets_per_input(nz(8192))
+//!     .with_max_displacement(Duration::from_millis(200))
+//!     .with_startup_wait(Duration::ZERO)
+//!     .with_pre_resolve_packets(8192)
+//!     .with_max_burst_packets(nz(256))
+//!     .with_max_programmes(nz(16))
+//!     .with_si_gate_capacity(nz(1024))
+//!     .with_max_si_queue_packets(nz(1024))
+//!     .with_pcr_max_interval(Duration::from_millis(100))
+//!     .with_max_pending_reports(nz(1024))
+//!     .with_max_report_keys(256);
 //! let range = PidAllocator::new(Pid::try_new(0x0100)?, Pid::try_new(0x1EFF)?)?;
 //! let bitrate = Bitrate::bps(38_000_000).expect("within the slot clock");
 //! let config = RemuxConfig::new(0x0001, bitrate, Pacing::Free, range, limits);

@@ -94,7 +94,7 @@ use std::time::Duration;
 use compliance_probe::{PcrLimits, Probe};
 
 let data = std::fs::read("../fixtures/ts/m6-single.ts").unwrap(); // committed capture
-let mut probe = Probe::new(std::num::NonZeroUsize::new(1024).unwrap(), PcrLimits::new(Duration::from_secs(10), 0.1));
+let mut probe = Probe::new(std::num::NonZeroUsize::new(1024).unwrap(), PcrLimits::for_profile(broadcast_core::Profile::Server).with_discontinuity_guard(Duration::from_secs(10)).with_ewma_alpha(0.1));
 for (i, chunk) in data.chunks_exact(188).enumerate() {
     let packet: &[u8; 188] = chunk.try_into().unwrap();
     // A file has no arrival time: assume 40 us/packet (~37.6 Mbit/s). See above.
@@ -115,7 +115,7 @@ Runnable examples: `cargo run -p compliance-probe --example fixture_report`
 | Item | Purpose |
 |---|---|
 | `Probe` (`new(max_tracked_si_keys, pcr_limits)`, `with_config(dvb_conformance::Config, pcr_limits)`, `feed_ts_packet(&[u8;188], t)`, `conformance_stats`, `indicator_counts`) | Per-packet and per-section checks; `indicator_counts` is the per-indicator accounting `media-doctor watch` also publishes |
-| `PcrLimits::new(discontinuity_guard, ewma_alpha)` | Caller's PCR discontinuity guard and EWMA smoothing factor; required by `Probe::new` / `with_config` |
+| `PcrLimits::for_profile(broadcast_core::Profile::Server).with_discontinuity_guard(discontinuity_guard).with_ewma_alpha(ewma_alpha)` | Caller's PCR discontinuity guard and EWMA smoothing factor; required by `Probe::new` / `with_config` |
 | `Probe::drain_byte_tap`, `drain_event_cursor`, `note_media_time`; `trunk_bridge::TrunkBridge` (`std`) | One bounded, non-blocking cursor on a `media_plane::ByteTap` (TR 101 290 needs raw wire bytes: a demuxed sample has already dropped the continuity counter) and on a `Trunk`'s `EventCursor` (SCTE-35), never a second copy of the stream |
 | `conformance::PcrSample { pid, drift_ppm, jitter_ppm }` | Per-PID PCR estimate; baseline resets on `discontinuity_indicator` |
 | `scte35::{Scte35Sanity, check_section}` | `Malformed`, `NotSpliceInsert`, `Immediate`, `InFuture`, `InPast`, `Cancelled`, `Encrypted` (a well-formed encrypted section counts `metric_names::SCTE35_ENCRYPTED_TOTAL` = `compliance_probe_scte35_encrypted_total`); the cue semantics behind the verdict are `scte35_splice::{splice_event, judge_splice_time}` |

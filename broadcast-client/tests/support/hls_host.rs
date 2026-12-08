@@ -374,14 +374,16 @@ pub fn http_requests(actions: &[Action]) -> Vec<(ConnId, String)> {
 
 pub fn oracle_events(playlist_url: &str, bodies: &HashMap<String, Vec<u8>>) -> Vec<Event> {
     use hls_runtime::client::{Action as HlsAction, HlsClient, Output};
-    let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
-        url::Url::parse(playlist_url).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        test_harness::limits::hls(),
-        test_harness::client::DEFAULT_HLS_BOUNDS,
-        test_harness::isobmff_limits(),
-    ));
+    let mut client = HlsClient::new(
+        hls_runtime::client::HlsClientConfig::new(
+            url::Url::parse(playlist_url).expect("URL"),
+            test_harness::collect::ts_limits(),
+            test_harness::limits::hls(),
+            test_harness::client::DEFAULT_HLS_BOUNDS,
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
     let mut out = Vec::new();
     let mut joins: HashMap<broadcast_core::ids::TrackId, transmux::LiveJoin> = HashMap::new();
     for _ in 0..10_000 {

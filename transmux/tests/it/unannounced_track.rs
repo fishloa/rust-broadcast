@@ -59,7 +59,7 @@ fn the_segmenters_name_the_unannounced_track() {
 
     let mut ts_hls = StreamingTsHlsSegmenter::new(
         vec![spec.clone()],
-        2,
+        core::time::Duration::from_secs(2),
         usize::MAX,
         limits(),
         test_harness::limits::ts_hls_timings(),

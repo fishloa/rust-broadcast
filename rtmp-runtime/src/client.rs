@@ -99,7 +99,8 @@ broadcast_core::impl_spec_display!(ClientMode);
 
 /// The bounds a [`ClientSession`] holds its peer to. The crate supplies none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
 pub struct ClientLimits {
     /// The chunk reassembly bounds (message length, chunk streams, total in-progress bytes,
     /// announced chunk size; #1108/RTMP-W1).
@@ -159,7 +160,7 @@ impl RtmpClientConfig {
     /// `play_buffer` before `play` in play mode, and holding its peer to `limits`. `app`,
     /// `stream_key` and `tc_url` start empty.
     #[must_use]
-    pub fn new(
+    pub(crate) fn new(
         limits: ClientLimits,
         chunk_size: u32,
         window_ack_size: u32,
@@ -176,6 +177,34 @@ impl RtmpClientConfig {
             limits,
             damage_policy: broadcast_core::damage::DamagePolicy::default(),
         }
+    }
+
+    /// Replace [`Self::limits`].
+    #[must_use]
+    pub const fn with_limits(mut self, limits: ClientLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Replace [`Self::chunk_size`].
+    #[must_use]
+    pub const fn with_chunk_size(mut self, chunk_size: u32) -> Self {
+        self.chunk_size = chunk_size;
+        self
+    }
+
+    /// Replace [`Self::window_ack_size`].
+    #[must_use]
+    pub const fn with_window_ack_size(mut self, window_ack_size: u32) -> Self {
+        self.window_ack_size = window_ack_size;
+        self
+    }
+
+    /// Replace [`Self::play_buffer`].
+    #[must_use]
+    pub const fn with_play_buffer(mut self, play_buffer: core::time::Duration) -> Self {
+        self.play_buffer = play_buffer;
+        self
     }
 }
 

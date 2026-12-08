@@ -28,6 +28,7 @@ const BYTES_PER_MIB: u64 = 1 << 20;
 /// large enough to be unreachable is the caller's decision, made where the
 /// input's source is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Limits {
     /// Maximum box-tree walk depth.
     pub max_depth: u32,
@@ -238,7 +239,7 @@ impl Limits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_depth: PRESET_MAX_DEPTH,
             max_moov_bytes: PRESET_MAX_MOOV_BYTES,
@@ -322,119 +323,125 @@ impl Limits {
 
     /// Replace [`Self::max_depth`].
     #[must_use]
-    pub fn with_max_depth(mut self, max_depth: u32) -> Self {
+    pub const fn with_max_depth(mut self, max_depth: u32) -> Self {
         self.max_depth = max_depth;
         self
     }
 
     /// Replace [`Self::max_moov_bytes`].
     #[must_use]
-    pub fn with_max_moov_bytes(mut self, max_moov_bytes: u64) -> Self {
+    pub const fn with_max_moov_bytes(mut self, max_moov_bytes: u64) -> Self {
         self.max_moov_bytes = max_moov_bytes;
         self
     }
 
     /// Replace [`Self::max_samples_per_track`].
     #[must_use]
-    pub fn with_max_samples_per_track(mut self, max_samples_per_track: u32) -> Self {
+    pub const fn with_max_samples_per_track(mut self, max_samples_per_track: u32) -> Self {
         self.max_samples_per_track = max_samples_per_track;
         self
     }
 
     /// Replace [`Self::max_sample_bytes`].
     #[must_use]
-    pub fn with_max_sample_bytes(mut self, max_sample_bytes: u32) -> Self {
+    pub const fn with_max_sample_bytes(mut self, max_sample_bytes: u32) -> Self {
         self.max_sample_bytes = max_sample_bytes;
         self
     }
 
     /// Replace [`Self::max_fragment_bytes`].
     #[must_use]
-    pub fn with_max_fragment_bytes(mut self, max_fragment_bytes: u64) -> Self {
+    pub const fn with_max_fragment_bytes(mut self, max_fragment_bytes: u64) -> Self {
         self.max_fragment_bytes = max_fragment_bytes;
         self
     }
 
     /// Replace [`Self::max_metadata_item_bytes`].
     #[must_use]
-    pub fn with_max_metadata_item_bytes(mut self, max_metadata_item_bytes: u64) -> Self {
+    pub const fn with_max_metadata_item_bytes(mut self, max_metadata_item_bytes: u64) -> Self {
         self.max_metadata_item_bytes = max_metadata_item_bytes;
         self
     }
 
     /// Replace [`Self::max_items`].
     #[must_use]
-    pub fn with_max_items(mut self, max_items: u32) -> Self {
+    pub const fn with_max_items(mut self, max_items: u32) -> Self {
         self.max_items = max_items;
         self
     }
 
     /// Replace [`Self::max_properties`].
     #[must_use]
-    pub fn with_max_properties(mut self, max_properties: u32) -> Self {
+    pub const fn with_max_properties(mut self, max_properties: u32) -> Self {
         self.max_properties = max_properties;
         self
     }
 
     /// Replace [`Self::max_references`].
     #[must_use]
-    pub fn with_max_references(mut self, max_references: u32) -> Self {
+    pub const fn with_max_references(mut self, max_references: u32) -> Self {
         self.max_references = max_references;
         self
     }
 
     /// Replace [`Self::max_fragment_samples`].
     #[must_use]
-    pub fn with_max_fragment_samples(mut self, max_fragment_samples: u64) -> Self {
+    pub const fn with_max_fragment_samples(mut self, max_fragment_samples: u64) -> Self {
         self.max_fragment_samples = max_fragment_samples;
         self
     }
 
     /// Replace [`Self::max_item_ranges`].
     #[must_use]
-    pub fn with_max_item_ranges(mut self, max_item_ranges: u64) -> Self {
+    pub const fn with_max_item_ranges(mut self, max_item_ranges: u64) -> Self {
         self.max_item_ranges = max_item_ranges;
         self
     }
 
     /// Replace [`Self::max_zero_width_trun_samples`].
     #[must_use]
-    pub fn with_max_zero_width_trun_samples(mut self, max_zero_width_trun_samples: usize) -> Self {
+    pub const fn with_max_zero_width_trun_samples(
+        mut self,
+        max_zero_width_trun_samples: usize,
+    ) -> Self {
         self.max_zero_width_trun_samples = max_zero_width_trun_samples;
         self
     }
 
     /// Replace [`Self::max_remembered_indexes`].
     #[must_use]
-    pub fn with_max_remembered_indexes(mut self, max_remembered_indexes: usize) -> Self {
+    pub const fn with_max_remembered_indexes(mut self, max_remembered_indexes: usize) -> Self {
         self.max_remembered_indexes = max_remembered_indexes;
         self
     }
 
     /// Replace [`Self::max_carried_box_bytes`].
     #[must_use]
-    pub fn with_max_carried_box_bytes(mut self, max_carried_box_bytes: u64) -> Self {
+    pub const fn with_max_carried_box_bytes(mut self, max_carried_box_bytes: u64) -> Self {
         self.max_carried_box_bytes = max_carried_box_bytes;
         self
     }
 
     /// Replace [`Self::max_resync_scan_bytes`].
     #[must_use]
-    pub fn with_max_resync_scan_bytes(mut self, max_resync_scan_bytes: u64) -> Self {
+    pub const fn with_max_resync_scan_bytes(mut self, max_resync_scan_bytes: u64) -> Self {
         self.max_resync_scan_bytes = max_resync_scan_bytes;
         self
     }
 
     /// Replace [`Self::max_mdat_ranges_per_fragment`].
     #[must_use]
-    pub fn with_max_mdat_ranges_per_fragment(mut self, max_mdat_ranges_per_fragment: u32) -> Self {
+    pub const fn with_max_mdat_ranges_per_fragment(
+        mut self,
+        max_mdat_ranges_per_fragment: u32,
+    ) -> Self {
         self.max_mdat_ranges_per_fragment = max_mdat_ranges_per_fragment;
         self
     }
 
     /// Replace [`Self::max_top_level_boxes`].
     #[must_use]
-    pub fn with_max_top_level_boxes(mut self, max_top_level_boxes: u64) -> Self {
+    pub const fn with_max_top_level_boxes(mut self, max_top_level_boxes: u64) -> Self {
         self.max_top_level_boxes = max_top_level_boxes;
         self
     }

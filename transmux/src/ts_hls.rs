@@ -176,10 +176,12 @@ fn timeline_origin_secs(anchor_first_dts: Option<i64>, anchor_scale: Timescale) 
     anchor_first_dts.map_or(0.0, |d| d.max(0) as f64 / f64::from(anchor_scale.get()))
 }
 
-/// Convert a whole-seconds target duration into anchor-track timescale ticks
-/// (never zero, so a segment can always close).
-fn target_ticks_for(target_secs: u32, ts_scale: u32) -> u64 {
-    (target_secs.max(1) as u64) * (ts_scale.max(1) as u64)
+/// Convert the target duration into anchor-track timescale ticks (never
+/// zero, so a segment can always close).
+fn target_ticks_for(target: core::time::Duration, ts_scale: u32) -> u64 {
+    let ticks = target.as_nanos() * u128::from(ts_scale.max(1))
+        / u128::from(broadcast_core::units::NANOS_PER_SEC);
+    u64::try_from(ticks).unwrap_or(u64::MAX).max(1)
 }
 
 /// Segment duration, plus the RFC 8216 `#EXT-X-TARGETDURATION` ceiling
@@ -241,6 +243,7 @@ struct DeferredCut {
 /// The two times a [`StreamingTsHlsSegmenter`] is given: the caller owns both
 /// numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TsHlsTimings {
     /// The largest gap between two PCR stamps a segment fills with PCR-only
     /// packets; a larger gap is left unfilled, marked discontinuous and
@@ -316,11 +319,12 @@ struct StreamTrackState {
 /// // 2 s target segments, keep the last 3 in the rolling playlist.
 /// use broadcast_core::stage::{Stage, Instant};
 /// use transmux::mux_stage::{MuxInput, MuxOutput};
-/// # let pending = transmux::segmenter::PendingLimits {
-/// #     max_samples: core::num::NonZeroUsize::MIN.saturating_add(7199),
-/// #     max_bytes: core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1),
-/// # };
-/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3, pending, transmux::TsHlsTimings { max_pcr_fill: core::time::Duration::from_secs(10), catch_up_hold: core::time::Duration::from_secs(1) }).unwrap();
+/// # let pending = transmux::segmenter::PendingLimits::for_profile(broadcast_core::Profile::Server)
+/// #     .with_max_samples(core::num::NonZeroUsize::MIN.saturating_add(7199))
+/// #     .with_max_bytes(core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1));
+/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], core::time::Duration::from_secs(2), 3, pending, transmux::TsHlsTimings::for_profile(broadcast_core::Profile::Server)
+///     .with_max_pcr_fill(core::time::Duration::from_secs(10))
+///     .with_catch_up_hold(core::time::Duration::from_secs(1))).unwrap();
 /// Stage::feed(
 ///     &mut seg,
 ///     MuxInput::Sample { track: broadcast_core::ids::TrackId::new(1), sample: au(true) },
@@ -347,11 +351,11 @@ pub struct StreamingTsHlsSegmenter {
     tracks: Vec<StreamTrackState>,
     /// Index into `tracks` of the segmentation anchor (keyframe cut boundary).
     anchor: usize,
-    /// Target segment duration in whole seconds, as given to [`Self::new`] —
+    /// Target segment duration, as given to [`Self::new`] —
     /// retained (alongside the derived `target_ticks`) so
     /// [`Self::add_track`] can recompute `target_ticks` in the anchor-track's
     /// timescale if a late-added track becomes the new anchor (issue #624).
-    target_secs: u32,
+    target: core::time::Duration,
     /// Target segment duration in the *anchor track's* media timescale.
     target_ticks: u64,
     /// Buffered duration of the anchor's `pending` samples (media-timescale ticks).
@@ -491,7 +495,7 @@ impl StreamingTsHlsSegmenter {
     }
 
     /// Create a streaming segmenter for `tracks`, cutting segments roughly
-    /// every `target_secs` seconds (clamped to at least 1) on the anchor
+    /// every `target_duration` on the anchor
     /// track's keyframes, and keeping at most `window` segments in the
     /// rolling media playlist returned by [`Self::playlist`].
     ///
@@ -505,18 +509,21 @@ impl StreamingTsHlsSegmenter {
     ///
     /// # Errors
     /// [`Error::NoTracks`] if `tracks` is empty, [`Error::DuplicateTrack`] if it has duplicate
-    /// `track_id`s, `window` is `0`, or no track is anchor-capable (e.g.
+    /// `track_id`s, `target_duration` is zero, `window` is `0`, or no track is anchor-capable (e.g.
     /// every track is a section-carried `CodecConfig::Data` track, whose
     /// samples are always `duration: None`).
     pub fn new(
         tracks: Vec<TrackSpec>,
-        target_secs: u32,
+        target_duration: core::time::Duration,
         window: usize,
         pending_limits: PendingLimits,
         timings: TsHlsTimings,
     ) -> Result<Self> {
         if tracks.is_empty() {
             return Err(Error::NoTracks);
+        }
+        if target_duration.is_zero() {
+            return Err(Error::invalid_config("target_duration", "must be non-zero"));
         }
         if window == 0 {
             return Err(Error::invalid_config("window", "must be at least one"));
@@ -528,8 +535,7 @@ impl StreamingTsHlsSegmenter {
         }
 
         let anchor = choose_anchor(tracks.iter().map(|t| &t.config))?;
-        let target_secs = target_secs.max(1);
-        let target_ticks = target_ticks_for(target_secs, tracks[anchor].timescale.get());
+        let target_ticks = target_ticks_for(target_duration, tracks[anchor].timescale.get());
 
         let tracks = tracks
             .into_iter()
@@ -549,7 +555,7 @@ impl StreamingTsHlsSegmenter {
             damage: None,
             tracks,
             anchor,
-            target_secs,
+            target: target_duration,
             target_ticks,
             anchor_pending_dur: 0,
             deferred_cut: None,
@@ -591,13 +597,13 @@ impl StreamingTsHlsSegmenter {
     #[doc(hidden)]
     pub fn with_start_sequence(
         tracks: Vec<TrackSpec>,
-        target_secs: u32,
+        target_duration: core::time::Duration,
         window: usize,
         next_sequence: u64,
         pending_limits: PendingLimits,
         timings: TsHlsTimings,
     ) -> Result<Self> {
-        let mut seg = Self::new(tracks, target_secs, window, pending_limits, timings)?;
+        let mut seg = Self::new(tracks, target_duration, window, pending_limits, timings)?;
         seg.total_segments = next_sequence;
         Ok(seg)
     }
@@ -959,10 +965,8 @@ impl StreamingTsHlsSegmenter {
 
         if nothing_cut_or_buffered && new_is_video && !current_anchor_is_video {
             self.anchor = new_index;
-            self.target_ticks = target_ticks_for(
-                self.target_secs,
-                self.tracks[self.anchor].spec.timescale.get(),
-            );
+            self.target_ticks =
+                target_ticks_for(self.target, self.tracks[self.anchor].spec.timescale.get());
         }
 
         Ok(())
@@ -997,10 +1001,8 @@ impl StreamingTsHlsSegmenter {
         self.tracks[idx].spec = spec;
         if discontinuity {
             if idx == self.anchor && self.tracks[idx].spec.timescale != old_timescale {
-                self.target_ticks = target_ticks_for(
-                    self.target_secs,
-                    self.tracks[self.anchor].spec.timescale.get(),
-                );
+                self.target_ticks =
+                    target_ticks_for(self.target, self.tracks[self.anchor].spec.timescale.get());
             }
             self.mark_discontinuity();
             Ok(UpdateTrackOutcome::Changed)
@@ -1322,6 +1324,27 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_target_duration_is_refused_and_a_fraction_of_a_second_is_kept() {
+        const AUDIO_ID: u32 = 1;
+        const TIMESCALE: u32 = 1000;
+        let make = |target| {
+            StreamingTsHlsSegmenter::new(
+                vec![aac_track(TrackId::new(AUDIO_ID), TIMESCALE)],
+                target,
+                1,
+                crate::segmenter::test_pending_limits(),
+                test_timings(),
+            )
+        };
+        assert!(matches!(
+            make(core::time::Duration::ZERO),
+            Err(Error::InvalidConfig { .. })
+        ));
+        let seg = make(core::time::Duration::from_millis(1500)).expect("a 1.5 s target");
+        assert_eq!(seg.target_ticks, u64::from(TIMESCALE) * 3 / 2);
+    }
+
+    #[test]
     fn cut_point_needs_pending_media_a_sync_sample_and_the_target() {
         // The cut rule every segmenter shares: a sync sample past the target,
         // with media already buffered for the segment it closes.
@@ -1439,7 +1462,7 @@ mod tests {
                 scte35_track(TrackId::new(SCTE_ID)),
                 aac_track(TrackId::new(AUDIO_ID), TIMESCALE),
             ],
-            TARGET_SECS,
+            core::time::Duration::from_secs(u64::from(TARGET_SECS)),
             usize::MAX,
             crate::segmenter::test_pending_limits(),
             test_timings(),
@@ -1512,7 +1535,7 @@ mod tests {
                 scte35_track(TrackId::new(10)),
                 scte35_track(TrackId::new(11)),
             ],
-            1,
+            core::time::Duration::from_secs(1),
             usize::MAX,
             crate::segmenter::test_pending_limits(),
             test_timings(),
@@ -1533,7 +1556,7 @@ mod tests {
 
         let mut seg = StreamingTsHlsSegmenter::new(
             vec![aac_track(TrackId::new(AUDIO_ID), TIMESCALE)],
-            1000,
+            core::time::Duration::from_secs(1000),
             usize::MAX,
             crate::segmenter::test_pending_limits(),
             test_timings(),
@@ -1573,7 +1596,7 @@ mod tests {
 
         let mut seg = StreamingTsHlsSegmenter::with_start_sequence(
             vec![aac_track(TrackId::new(AUDIO_ID), TIMESCALE)],
-            1,
+            core::time::Duration::from_secs(1),
             usize::MAX,
             SEED,
             crate::segmenter::test_pending_limits(),
@@ -1644,7 +1667,7 @@ mod tests {
         let data = scte35_track(TrackId::new(2));
         let mut seg = StreamingTsHlsSegmenter::new(
             vec![video, data],
-            1,
+            core::time::Duration::from_secs(1),
             usize::MAX,
             crate::segmenter::test_pending_limits(),
             test_timings(),
@@ -1705,7 +1728,7 @@ impl TsHlsTimings {
     /// this module, replaceable through its `with_*` setter. Neither time sizes
     /// memory, so every profile gets the same two.
     #[must_use]
-    pub fn for_profile(_profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(_profile: broadcast_core::Profile) -> Self {
         Self {
             max_pcr_fill: TS_HLS_MAX_PCR_FILL,
             catch_up_hold: TS_HLS_CATCH_UP_HOLD,
@@ -1714,14 +1737,14 @@ impl TsHlsTimings {
 
     /// Replace [`Self::max_pcr_fill`].
     #[must_use]
-    pub fn with_max_pcr_fill(mut self, max_pcr_fill: core::time::Duration) -> Self {
+    pub const fn with_max_pcr_fill(mut self, max_pcr_fill: core::time::Duration) -> Self {
         self.max_pcr_fill = max_pcr_fill;
         self
     }
 
     /// Replace [`Self::catch_up_hold`].
     #[must_use]
-    pub fn with_catch_up_hold(mut self, catch_up_hold: core::time::Duration) -> Self {
+    pub const fn with_catch_up_hold(mut self, catch_up_hold: core::time::Duration) -> Self {
         self.catch_up_hold = catch_up_hold;
         self
     }

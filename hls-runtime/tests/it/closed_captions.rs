@@ -17,16 +17,17 @@ fn origin(overrides: Vec<ClosedCaptionDecl>, none: bool) -> HlsOrigin {
             .with_part_capacity(nz(64)),
     );
     HlsOrigin::new(
-        HlsOriginConfig::new(
+        HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
             trunk,
             core::time::Duration::from_secs(4),
             nz(4),
             7,
-            16,
             test_harness::isobmff_limits(),
-            8,
-            300_000,
         )
+        .with_max_cached_renders(16)
+        .with_init_history(8)
+        .with_max_frame_rate_millihertz(300_000)
         .with_declared_bandwidth_bps(5_000_000)
         .with_closed_caption_overrides(overrides)
         .with_closed_captions_none(none),

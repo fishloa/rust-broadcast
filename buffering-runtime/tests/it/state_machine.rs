@@ -939,9 +939,26 @@ fn config_validation_names_every_bad_field() {
     c.jitter.interval = us(0);
     let e = BufferController::new(c, None).unwrap_err();
     assert_eq!(e.to_string(), "invalid configuration: interval");
-    assert!(ControllerConfig::new(ok.jitter, ok.policy, us(20_000), us(200_000), 16, 16).is_ok());
+    assert!(
+        ControllerConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_jitter(ok.jitter)
+            .with_policy(ok.policy)
+            .with_starve_threshold(us(20_000))
+            .with_nodata_after(us(200_000))
+            .with_event_queue_cap(16)
+            .with_max_tracks(16)
+            .validate()
+            .is_ok()
+    );
     assert!(matches!(
-        ControllerConfig::new(ok.jitter, ok.policy, us(20_000), us(0), 16, 16),
+        ControllerConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_jitter(ok.jitter)
+            .with_policy(ok.policy)
+            .with_starve_threshold(us(20_000))
+            .with_nodata_after(us(0))
+            .with_event_queue_cap(16)
+            .with_max_tracks(16)
+            .validate(),
         Err(Error::InvalidConfig(..))
     ));
 }

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Technically breaking: `ControllerConfig::new` is removed. Build a `ControllerConfig` with `ControllerConfig::for_profile(profile)` and its `with_*` setters; `BufferController::new` and `ControllerConfig::validate` still refuse an unworkable configuration.
+
 ## [0.6.1] - 2026-12-05
 
 ### Added

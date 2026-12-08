@@ -37,9 +37,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let capture = test_fixtures::read("ts/m6-single.ts");
-    let limits = TrackerLimits {
-        max_open_events: NonZeroUsize::new(64).ok_or("non-zero")?,
-    };
+    let limits = TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_open_events(NonZeroUsize::new(64).ok_or("non-zero")?);
     let report = run_structural_checks(&capture, MAX_FINDINGS, limits);
     println!(
         "{} structural finding(s) over {} packets, counted as {}",

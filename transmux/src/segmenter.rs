@@ -315,6 +315,7 @@ impl MediaClock {
 /// the whole pending buffer (a trailing partial segment is allowed not to
 /// start on a keyframe) and the segmenter accepts input again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PendingLimits {
     /// Most samples one track may hold un-cut.
     pub max_samples: NonZeroUsize,
@@ -452,10 +453,9 @@ struct TrackState {
 /// #     Sample::new(vec![0u8; 4], Some(dts), Some(dts), Some(1000), sync)
 /// #         .expect("valid timing")
 /// # }
-/// # let pending = transmux::segmenter::PendingLimits {
-/// #     max_samples: core::num::NonZeroUsize::MIN.saturating_add(7199),
-/// #     max_bytes: core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1),
-/// # };
+/// # let pending = transmux::segmenter::PendingLimits::for_profile(broadcast_core::Profile::Server)
+/// #     .with_max_samples(core::num::NonZeroUsize::MIN.saturating_add(7199))
+/// #     .with_max_bytes(core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1));
 /// let mut seg = Segmenter::new(vec![spec()], broadcast_core::timescale::Timescale::try_new(1000).expect("non-zero timescale"), core::time::Duration::from_secs(2), pending).unwrap();
 /// let init = seg.init_segment().unwrap();      // ftyp + moov
 /// assert_eq!(&init[4..8], b"ftyp");
@@ -855,7 +855,7 @@ impl PendingLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_samples: profile.select(
                 PENDING_MAX_SAMPLES_EMBEDDED,
@@ -869,14 +869,14 @@ impl PendingLimits {
 
     /// Replace [`Self::max_samples`].
     #[must_use]
-    pub fn with_max_samples(mut self, max_samples: core::num::NonZeroUsize) -> Self {
+    pub const fn with_max_samples(mut self, max_samples: core::num::NonZeroUsize) -> Self {
         self.max_samples = max_samples;
         self
     }
 
     /// Replace [`Self::max_bytes`].
     #[must_use]
-    pub fn with_max_bytes(mut self, max_bytes: core::num::NonZeroUsize) -> Self {
+    pub const fn with_max_bytes(mut self, max_bytes: core::num::NonZeroUsize) -> Self {
         self.max_bytes = max_bytes;
         self
     }

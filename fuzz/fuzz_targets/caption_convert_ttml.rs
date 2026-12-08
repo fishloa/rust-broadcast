@@ -5,16 +5,17 @@ use caption_convert::{
 };
 use libfuzzer_sys::fuzz_target;
 
-const XML_LIMITS: caption_convert::TtmlLimits = caption_convert::TtmlLimits {
-    xml: broadcast_common::xml_chars::XmlLimits {
-        max_bytes: 64 << 20,
-        max_depth: 128,
-        max_elements: 2_000_000,
-        max_attribute_bytes: 64 * 1024,
-        max_attributes: 256,
-    },
-    max_style_depth: 64,
-};
+const XML_LIMITS: caption_convert::TtmlLimits =
+    caption_convert::TtmlLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_xml(
+            broadcast_common::xml_chars::XmlLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_bytes(64 << 20)
+                .with_max_depth(128)
+                .with_max_elements(2_000_000)
+                .with_max_attribute_bytes(64 * 1024)
+                .with_max_attributes(256),
+        )
+        .with_max_style_depth(64);
 
 // TTML / IMSC source path: any input must not panic, and what the converters
 // write must read back through this crate's own WebVTT, SRT and TTML readers

@@ -223,9 +223,10 @@ pub fn run(path: &str, pid_arg: Option<&str>, inner: bool, plp: Option<u8>) -> E
     // Default behaviour (no --inner): byte-identical to the old t2mi_dump.
     let mut pump = match pid {
         PidArg::Ts(p) => T2miPump::new(p),
-        PidArg::Raw => T2miPump::raw(RawLimits {
-            hunt_bytes: RAW_HUNT_BYTES,
-        }),
+        PidArg::Raw => T2miPump::raw(
+            RawLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_hunt_bytes(RAW_HUNT_BYTES),
+        ),
     };
 
     let stdout = std::io::stdout();

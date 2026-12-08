@@ -68,6 +68,7 @@ const SSAI_MAX_DECISION_TEXT_BYTES: usize = 256 << 10;
 
 /// The bounds a [`SessionStore`] holds, all chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SessionLimits {
     /// Sessions tracked at once (at least 1 is enforced).
     pub max_sessions: usize,
@@ -81,7 +82,7 @@ impl SessionLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_sessions: profile.select(
                 SSAI_MAX_SESSIONS_EMBEDDED,
@@ -101,21 +102,21 @@ impl SessionLimits {
 
     /// Replace [`Self::max_sessions`].
     #[must_use]
-    pub fn with_max_sessions(mut self, max_sessions: usize) -> Self {
+    pub const fn with_max_sessions(mut self, max_sessions: usize) -> Self {
         self.max_sessions = max_sessions;
         self
     }
 
     /// Replace [`Self::max_decision_items`].
     #[must_use]
-    pub fn with_max_decision_items(mut self, max_decision_items: usize) -> Self {
+    pub const fn with_max_decision_items(mut self, max_decision_items: usize) -> Self {
         self.max_decision_items = max_decision_items;
         self
     }
 
     /// Replace [`Self::max_decision_text_bytes`].
     #[must_use]
-    pub fn with_max_decision_text_bytes(mut self, max_decision_text_bytes: usize) -> Self {
+    pub const fn with_max_decision_text_bytes(mut self, max_decision_text_bytes: usize) -> Self {
         self.max_decision_text_bytes = max_decision_text_bytes;
         self
     }

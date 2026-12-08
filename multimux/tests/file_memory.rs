@@ -54,7 +54,7 @@ async fn ts_file_playout_holds_less_than_the_budget() {
 
     let trunk = trunk();
     let mut cursor = trunk.subscribe_from_backlog();
-    let config = FileReaderConfig::new(path, false, trunk.clone())
+    let config = FileReaderConfig::new(path, trunk.clone())
         .with_pace(false)
         .with_max_retries(0);
     A.reset();
@@ -104,7 +104,7 @@ async fn a_known_size_matroska_segment_over_the_element_cap_plays_every_sample()
 
     let trunk = trunk();
     let mut cursor = trunk.subscribe_from_backlog();
-    let config = FileReaderConfig::new(path, false, trunk.clone())
+    let config = FileReaderConfig::new(path, trunk.clone())
         .with_pace(false)
         .with_max_retries(0);
     let handle = tokio::spawn(FileReader::new(config).run());

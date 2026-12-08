@@ -53,32 +53,30 @@ fn au(sync: bool) -> Sample {
 }
 
 fn pending() -> transmux::segmenter::PendingLimits {
-    transmux::segmenter::PendingLimits {
-        max_samples: std::num::NonZeroUsize::new(7200).expect("non-zero"),
-        max_bytes: std::num::NonZeroUsize::new(1 << 20).expect("non-zero"),
-    }
+    transmux::segmenter::PendingLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_samples(std::num::NonZeroUsize::new(7200).expect("non-zero"))
+        .with_max_bytes(std::num::NonZeroUsize::new(1 << 20).expect("non-zero"))
 }
 
 fn limits() -> isobmff::Limits {
-    isobmff::Limits {
-        max_depth: 16,
-        max_moov_bytes: 1 << 20,
-        max_samples_per_track: 1 << 20,
-        max_sample_bytes: 1 << 20,
-        max_fragment_bytes: 1 << 20,
-        max_metadata_item_bytes: 1 << 20,
-        max_items: 1 << 12,
-        max_properties: 1 << 12,
-        max_references: 1 << 12,
-        max_fragment_samples: 1 << 20,
-        max_item_ranges: 1 << 16,
-        max_zero_width_trun_samples: 1 << 16,
-        max_remembered_indexes: 16,
-        max_carried_box_bytes: 0,
-        max_resync_scan_bytes: 1 << 20,
-        max_mdat_ranges_per_fragment: 64,
-        max_top_level_boxes: 1 << 12,
-    }
+    isobmff::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(16)
+        .with_max_moov_bytes(1 << 20)
+        .with_max_samples_per_track(1 << 20)
+        .with_max_sample_bytes(1 << 20)
+        .with_max_fragment_bytes(1 << 20)
+        .with_max_metadata_item_bytes(1 << 20)
+        .with_max_items(1 << 12)
+        .with_max_properties(1 << 12)
+        .with_max_references(1 << 12)
+        .with_max_fragment_samples(1 << 20)
+        .with_max_item_ranges(1 << 16)
+        .with_max_zero_width_trun_samples(1 << 16)
+        .with_max_remembered_indexes(16)
+        .with_max_carried_box_bytes(0)
+        .with_max_resync_scan_bytes(1 << 20)
+        .with_max_mdat_ranges_per_fragment(64)
+        .with_max_top_level_boxes(1 << 12)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -130,13 +128,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut ts_hls = StreamingTsHlsSegmenter::new(
         vec![track],
-        2,
+        core::time::Duration::from_secs(2),
         3,
         pending(),
-        TsHlsTimings {
-            max_pcr_fill: std::time::Duration::from_secs(10),
-            catch_up_hold: std::time::Duration::from_secs(1),
-        },
+        TsHlsTimings::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pcr_fill(std::time::Duration::from_secs(10))
+            .with_catch_up_hold(std::time::Duration::from_secs(1)),
     )?;
     ts_hls.feed(
         MuxInput::Sample {

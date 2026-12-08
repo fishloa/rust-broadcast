@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Technically breaking: `SmoothTuning` is `#[non_exhaustive]`. Build it with `for_profile(profile)` and the `with_*` setters (now `const fn` where the body allows) instead of a struct literal, so a field added later takes its preset value instead of breaking the caller.
+- Technically breaking: `SmoothClientConfig::new(manifest_url, isobmff_limits, tuning)` no longer takes the output bound: `SmoothTuning::max_queued_output_bytes` holds it.
+
+### Added
+
+- `SmoothTuning::for_profile` (the preset broadcast-client used to spell, unchanged, plus a 64/64/256/512 MiB output bound) and a `with_*` setter per field.
+
 ## [0.5.0] - 2026-12-04
 ### Breaking
 

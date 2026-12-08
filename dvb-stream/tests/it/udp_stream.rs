@@ -50,7 +50,11 @@ async fn an_oversized_datagram_is_fully_seen_and_its_stray_tail_is_dropped() {
         .await
         .unwrap();
     let addr = rx.local_addr().unwrap();
-    let mut stream = UdpSectionStream::from_socket(rx, core::num::NonZeroUsize::MAX);
+    let mut stream = UdpSectionStream::from_socket(
+        rx,
+        dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let tx = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
@@ -75,7 +79,11 @@ async fn a_junk_datagram_between_good_ones_is_isolated() {
         .await
         .unwrap();
     let addr = rx.local_addr().unwrap();
-    let mut stream = UdpSectionStream::from_socket(rx, core::num::NonZeroUsize::MAX);
+    let mut stream = UdpSectionStream::from_socket(
+        rx,
+        dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let tx = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();

@@ -292,6 +292,7 @@ pub struct T2miPump {
 /// are discarded and counted in `raw_hunt_bytes_discarded`. A packet whose
 /// front has been found is held until it completes, whatever the value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RawLimits {
     /// Most bytes the hunt buffer keeps; older bytes are discarded and
     /// counted in [`Stats::raw_hunt_bytes_discarded`].
@@ -302,7 +303,7 @@ impl RawLimits {
     /// The [`broadcast_core::Profile`] preset; replace the field with
     /// [`with_hunt_bytes`](Self::with_hunt_bytes).
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             hunt_bytes: profile.select(
                 RAW_HUNT_EMBEDDED,
@@ -315,7 +316,7 @@ impl RawLimits {
 
     /// Replace the hunt-buffer cap.
     #[must_use]
-    pub fn with_hunt_bytes(mut self, value: usize) -> Self {
+    pub const fn with_hunt_bytes(mut self, value: usize) -> Self {
         self.hunt_bytes = value;
         self
     }

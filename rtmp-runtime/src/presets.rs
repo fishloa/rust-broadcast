@@ -84,7 +84,7 @@ const SESSION_PLAY_BUFFER_HEADEND: Duration = Duration::from_secs(3);
 impl ChunkLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             max_chunk_size: CHUNK_MAX_CHUNK_SIZE,
             max_message_len: CHUNK_MAX_MESSAGE_LEN,
@@ -105,28 +105,28 @@ impl ChunkLimits {
 
     /// Replace [`Self::max_chunk_size`].
     #[must_use]
-    pub fn with_max_chunk_size(mut self, value: u32) -> Self {
+    pub const fn with_max_chunk_size(mut self, value: u32) -> Self {
         self.max_chunk_size = value;
         self
     }
 
     /// Replace [`Self::max_message_len`].
     #[must_use]
-    pub fn with_max_message_len(mut self, value: u32) -> Self {
+    pub const fn with_max_message_len(mut self, value: u32) -> Self {
         self.max_message_len = value;
         self
     }
 
     /// Replace [`Self::max_csids`].
     #[must_use]
-    pub fn with_max_csids(mut self, value: usize) -> Self {
+    pub const fn with_max_csids(mut self, value: usize) -> Self {
         self.max_csids = value;
         self
     }
 
     /// Replace [`Self::max_in_progress_bytes`].
     #[must_use]
-    pub fn with_max_in_progress_bytes(mut self, value: usize) -> Self {
+    pub const fn with_max_in_progress_bytes(mut self, value: usize) -> Self {
         self.max_in_progress_bytes = value;
         self
     }
@@ -135,7 +135,7 @@ impl ChunkLimits {
 impl Amf0Limits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             max_depth: profile.select(
                 AMF0_MAX_DEPTH_EMBEDDED,
@@ -154,14 +154,14 @@ impl Amf0Limits {
 
     /// Replace [`Self::max_depth`].
     #[must_use]
-    pub fn with_max_depth(mut self, value: usize) -> Self {
+    pub const fn with_max_depth(mut self, value: usize) -> Self {
         self.max_depth = value;
         self
     }
 
     /// Replace [`Self::max_values`].
     #[must_use]
-    pub fn with_max_values(mut self, value: usize) -> Self {
+    pub const fn with_max_values(mut self, value: usize) -> Self {
         self.max_values = value;
         self
     }
@@ -170,7 +170,7 @@ impl Amf0Limits {
 impl ClientLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             chunk: ChunkLimits::for_profile(profile),
             amf0: Amf0Limits::for_profile(profile),
@@ -179,14 +179,14 @@ impl ClientLimits {
 
     /// Replace [`Self::chunk`].
     #[must_use]
-    pub fn with_chunk(mut self, value: crate::chunk::ChunkLimits) -> Self {
+    pub const fn with_chunk(mut self, value: crate::chunk::ChunkLimits) -> Self {
         self.chunk = value;
         self
     }
 
     /// Replace [`Self::amf0`].
     #[must_use]
-    pub fn with_amf0(mut self, value: crate::amf0::Amf0Limits) -> Self {
+    pub const fn with_amf0(mut self, value: crate::amf0::Amf0Limits) -> Self {
         self.amf0 = value;
         self
     }
@@ -195,7 +195,7 @@ impl ClientLimits {
 impl ServerLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
-    pub fn for_profile(profile: Profile) -> Self {
+    pub const fn for_profile(profile: Profile) -> Self {
         Self {
             chunk: ChunkLimits::for_profile(profile),
             amf0: Amf0Limits::for_profile(profile),
@@ -211,28 +211,28 @@ impl ServerLimits {
 
     /// Replace [`Self::chunk`].
     #[must_use]
-    pub fn with_chunk(mut self, value: crate::chunk::ChunkLimits) -> Self {
+    pub const fn with_chunk(mut self, value: crate::chunk::ChunkLimits) -> Self {
         self.chunk = value;
         self
     }
 
     /// Replace [`Self::amf0`].
     #[must_use]
-    pub fn with_amf0(mut self, value: crate::amf0::Amf0Limits) -> Self {
+    pub const fn with_amf0(mut self, value: crate::amf0::Amf0Limits) -> Self {
         self.amf0 = value;
         self
     }
 
     /// Replace [`Self::max_command_len`].
     #[must_use]
-    pub fn with_max_command_len(mut self, value: usize) -> Self {
+    pub const fn with_max_command_len(mut self, value: usize) -> Self {
         self.max_command_len = value;
         self
     }
 
     /// Replace [`Self::max_failed_publish_attempts`].
     #[must_use]
-    pub fn with_max_failed_publish_attempts(mut self, value: u32) -> Self {
+    pub const fn with_max_failed_publish_attempts(mut self, value: u32) -> Self {
         self.max_failed_publish_attempts = value;
         self
     }
@@ -256,7 +256,7 @@ impl RtmpServerConfig {
 impl RtmpClientConfig {
     /// The [`Profile`] preset: a publishing client under
     /// [`ClientLimits::for_profile`]; `app`, `stream_key` and `tc_url` start
-    /// empty, as with [`Self::new`].
+    /// empty.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
         Self::new(

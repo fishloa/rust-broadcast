@@ -43,11 +43,10 @@
 //! use dvb_si::collect::SectionSetCollector;
 //! use jiff::{civil::date, tz::TimeZone};
 //!
-//! let mut store = EpgStore::new(EpgLimits {
-//!     max_services: 64,
-//!     max_events_per_service: 512,
-//!     collector_max_logical_keys: 64 * 17,
-//! });
+//! let mut store = EpgStore::new(EpgLimits::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_services(64)
+//!     .with_max_events_per_service(512)
+//!     .with_collector_max_logical_keys(64 * 17));
 //!
 //! // Feed EIT sections (from a TS demux, file, etc.)
 //! // store.feed(&eit_section_bytes)?;
@@ -345,6 +344,7 @@ pub use crate::collect::EIT_LOGICAL_KEYS_PER_SERVICE;
 
 /// The caps an [`EpgStore`] works within, all chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EpgLimits {
     /// Distinct [`ServiceKey`] entries cached. At the cap a new service evicts
     /// the least-recently-touched one.
@@ -361,7 +361,7 @@ impl EpgLimits {
     /// The [`broadcast_core::Profile`] preset; replace any field with its
     /// `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_services: profile.select(
                 EPG_SERVICES_EMBEDDED,
@@ -386,21 +386,21 @@ impl EpgLimits {
 
     /// Replace the service cap.
     #[must_use]
-    pub fn with_max_services(mut self, value: usize) -> Self {
+    pub const fn with_max_services(mut self, value: usize) -> Self {
         self.max_services = value;
         self
     }
 
     /// Replace the per-service event cap.
     #[must_use]
-    pub fn with_max_events_per_service(mut self, value: usize) -> Self {
+    pub const fn with_max_events_per_service(mut self, value: usize) -> Self {
         self.max_events_per_service = value;
         self
     }
 
     /// Replace the EIT collector key cap.
     #[must_use]
-    pub fn with_collector_max_logical_keys(mut self, value: usize) -> Self {
+    pub const fn with_collector_max_logical_keys(mut self, value: usize) -> Self {
         self.collector_max_logical_keys = value;
         self
     }
@@ -447,11 +447,10 @@ const EPG_EVENTS_HEADEND: usize = 8192;
 /// use dvb_si::epg::{EpgLimits, EpgStore};
 /// use dvb_si::services::ServiceKey;
 ///
-/// let mut store = EpgStore::new(EpgLimits {
-///     max_services: 64,
-///     max_events_per_service: 512,
-///     collector_max_logical_keys: 64 * 17,
-/// });
+/// let mut store = EpgStore::new(EpgLimits::for_profile(broadcast_core::Profile::Server)
+///     .with_max_services(64)
+///     .with_max_events_per_service(512)
+///     .with_collector_max_logical_keys(64 * 17));
 /// // store.feed(&eit_section_bytes).unwrap();
 ///
 /// let key = ServiceKey {
@@ -1243,11 +1242,13 @@ mod tests {
 
     #[cfg(feature = "ts")]
     fn test_resync() -> mpeg_ts::resync::ResyncConfig {
-        mpeg_ts::resync::ResyncConfig::new(
-            core::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
-            &mpeg_ts::resync::PacketStride::ALL,
-            mpeg_ts::resync::Unlocked::KeepWindow,
-        )
+        mpeg_ts::resync::ResyncConfig::standard()
+            .with_confirmations(
+                core::num::NonZeroUsize::MIN
+                    .saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
+            )
+            .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+            .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow)
     }
 
     use super::*;

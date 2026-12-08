@@ -89,11 +89,12 @@ fn main() {
     .expect("real cue is within a 111ms tolerance");
     println!("conditioned splice point: {conditioned:?}");
 
-    let mut sessions = SessionStore::new(SessionLimits {
-        max_sessions: 1024,
-        max_decision_items: 16,
-        max_decision_text_bytes: 4096,
-    });
+    let mut sessions = SessionStore::new(
+        SessionLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_sessions(1024)
+            .with_max_decision_items(16)
+            .with_max_decision_text_bytes(4096),
+    );
     sessions
         .begin_break(
             ctx.session_id.clone(),

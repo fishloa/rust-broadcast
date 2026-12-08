@@ -15,9 +15,11 @@ moved into them from published crates is listed under "Types moved" below.
 ## 1. Every limit is supplied by the caller
 
 No library type holds a limit, cap, window, queue depth or timeout of its own
-any more. A `*Limits`, `*Bounds` or `*Timings` value is a plain struct built
-as a literal (no `Default`, not `#[non_exhaustive]`), and it is a required
-argument of the constructor or parse function that uses it. Where a bound has
+any more. A `*Limits`, `*Bounds`, `*Timings` or `*Tuning` value is a
+`#[non_exhaustive]` struct with no `Default`, built from the deployment
+class's preset (`for_profile(broadcast_core::Profile::…)`) and its `with_*`
+setters, and it is a required argument of the constructor or parse function
+that uses it (see section 18 for why a struct literal no longer compiles). Where a bound has
 no sensible "none", there is no `Option`/`None` meaning unlimited; a caller
 that really wants an unreachable bound states one. The application crates
 (`multimux`, `multimux-cli`, `transmux`'s CLI, `media-doctor`'s CLI,
@@ -31,11 +33,10 @@ so their configuration files behave as before.
 let playlist = MediaPlaylist::parse(&text)?;
 // after
 use broadcast_hls::limits::Limits;
-let limits = Limits {
-    max_playlist_bytes: 1 << 20,
-    max_segments: 10_000,
-    max_segment_bytes: 1 << 20,
-};
+let limits = Limits::for_profile(broadcast_core::Profile::Server)
+    .with_max_playlist_bytes(1 << 20)
+    .with_max_segments(10_000)
+    .with_max_segment_bytes(1 << 20);
 let playlist = MediaPlaylist::parse(&text, &limits)?;
 ```
 
@@ -56,7 +57,8 @@ let mut asm = PesAssembler::new(max_unit_size);
 // before
 let limits = PsLimits::default().with_max_pes_bytes(1 << 20);
 // after
-let limits = PsLimits { max_pes_bytes: mpeg_ps::MAX_PES_BYTES };
+let limits = PsLimits::for_profile(broadcast_core::Profile::Server)
+    .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES);
 ```
 
 `mpeg-ts`: `reader::PacketReader::new(reader, chunk_len, resync)` takes the
@@ -73,7 +75,9 @@ let v = Verifier::digest("admin", "pw", "cameras")?;   // 5-minute nonces, fixed
 use broadcast_auth::DigestLimits;
 let v = Verifier::digest(
     "admin", "pw", "cameras",
-    DigestLimits { nonce_lifetime: Duration::from_secs(300), nc_capacity: 4096 },
+    DigestLimits::for_profile(broadcast_core::Profile::Server)
+        .with_nonce_lifetime(Duration::from_secs(300))
+        .with_nc_capacity(4096),
     jiff::Timestamp::now,
 )?;
 ```
@@ -89,10 +93,12 @@ let v = Verifier::digest(
 let demux = SiDemux::new(SiDemuxConfig::default());          // gate capacity fixed
 let reasm = ModuleReassembler::new();
 // after
-let config = SiDemuxConfig::new(NonZeroUsize::new(65_536).unwrap());
-let reasm = ModuleReassembler::new(ReassemblerLimits {
-    max_module_size, max_total_bytes, max_slots, max_idle,
-});
+let config = SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(NonZeroUsize::new(65_536).unwrap());
+let reasm = ModuleReassembler::new(ReassemblerLimits::for_profile(broadcast_core::Profile::Server)
+    .with_max_module_size(max_module_size)
+    .with_max_total_bytes(max_total_bytes)
+    .with_max_slots(max_slots)
+    .with_max_idle(max_idle));
 ```
 
 `EitCollector::new(max_logical_keys)`, `SectionSetCollector::new(max_partial_keys)`,
@@ -109,24 +115,27 @@ let mp4 = Mp4DemuxConfig::default();
 let pkt = RtpPacketiserStage::with_mtu(1400);
 let dash = DashPackager::default();                         // wrote minBufferTime 2 s
 // after
-let demux = StreamingTsDemux::new(TsDemuxLimits {
-    max_pes_unit_bytes,                                      // NonZeroUsize
-    max_probe_backlog_bytes, max_probe_backlog_total_bytes, max_unattributed_bytes,
-});
+let demux = StreamingTsDemux::new(TsDemuxLimits::for_profile(broadcast_core::Profile::Server)
+    .with_max_pes_unit_bytes(max_pes_unit_bytes)
+    .with_max_probe_backlog_bytes(max_probe_backlog_bytes)
+    .with_max_probe_backlog_total_bytes(max_probe_backlog_total_bytes)
+    .with_max_unattributed_bytes(max_unattributed_bytes));
 let mp4 = Mp4DemuxConfig::new(isobmff_limits);
 let pkt = RtpPacketiserStage::new(mtu);
 let dash = DashPackager::new(Duration::from_secs(2));       // MPD@minBufferTime
 ```
 
-Also required now: `PendingLimits { max_samples, max_bytes }` as the last
-argument of every segmenter constructor, `MatroskaDemuxConfig::new(max_held_bytes)`,
+Also required now: `PendingLimits::for_profile(broadcast_core::Profile::Server)
+    .with_max_samples(max_samples)
+    .with_max_bytes(max_bytes)` as the last
+argument of every segmenter constructor, `MatroskaDemuxConfig::for_profile(profile)` (with `with_max_held_bytes`),
 `StreamingPsDemux::new(PsDemuxLimits)` (whose `new` takes
-`fallback_frame_duration`), `RtpStreamLimits::new` (with `max_track_wall_skew`
-and `max_loss_events`), and a capacity for `SegmentSummaryLog`.
+`fallback_frame_duration`), `RtpStreamLimits::for_profile(..)` with `.with_max_track_wall_skew(..)`
+and `.with_max_loss_events(..)`, and a capacity for `SegmentSummaryLog`.
 
 `rtmp-runtime`: `ChunkAssembler::new(ChunkLimits)`, and
-`RtmpServerConfig::new(ServerLimits, chunk_size, window_ack_size, peer_bandwidth)`
-/ `RtmpClientConfig::new(ClientLimits, chunk_size, window_ack_size, play_buffer)`
+`RtmpServerConfig::for_profile(broadcast_core::Profile::Server).with_limits(ServerLimits).with_chunk_size(chunk_size).with_window_ack_size(window_ack_size).with_peer_bandwidth(peer_bandwidth)`
+/ `RtmpClientConfig::for_profile(broadcast_core::Profile::Server).with_limits(ClientLimits).with_chunk_size(chunk_size).with_window_ack_size(window_ack_size).with_play_buffer(play_buffer)`
 replace the `Default`s. Every `DEFAULT_*` and `MAX_*` constant of the crate is
 gone.
 
@@ -135,9 +144,9 @@ gone.
 types lose `Default`, and the engine numbers they used to fix become named
 fields. For example `HlsClientConfig::new(url, max_queued_output_bytes, limits,
 bounds)` takes the parser `Limits` and a `ClientBounds`;
-`DashClientConfig::new(mpd_url, max_queued_output_bytes, dash, limits)` takes a
+`DashClientConfig::new(mpd_url, dash, (limits).with_max_queued_output_bytes(max_queued_output_bytes))` takes a
 `DashConfig` and `PullLimits` built as literals; `media-plane`'s
-`TrunkConfig::new(TrunkLimits { .. })` takes six named ring capacities. Each
+`TrunkConfig::new(TrunkLimits::for_profile(broadcast_core::Profile::Server))` takes six named ring capacities. Each
 crate's changelog names the new fields and the number the old constant held,
 which is what each crate's `for_profile(Profile::Server)` preset now carries.
 
@@ -188,12 +197,16 @@ let cmd = Command::parse_with(payload, &limits)?;     // limits by reference
 ```
 
 The same applies to `Amf0Value` (`rtmp-runtime`) and, in `broadcast-smooth`,
-`SmoothManifest::parse(bytes, SmoothLimits { xml, max_chunk_run,
-max_codec_private_data_hex_len })`. XML readers take the caller's `XmlLimits`
+`SmoothManifest::parse(bytes, SmoothLimits::for_profile(broadcast_core::Profile::Server)
+    .with_xml(xml)
+    .with_max_chunk_run(max_chunk_run)
+    .with_max_codec_private_data_hex_len(max_codec_private_data_hex_len))`. XML readers take the caller's `XmlLimits`
 (a literal); `parse_with_limits`, `parse_str_with_limits` and `default_limits`
 are deleted in `broadcast-smooth`, `dvb-mabr` and `ttml-subtitle`.
 
-`StreamingFlvDemux::new(FlvDemuxLimits::new(amf0, max_resync_bytes))` and
+`StreamingFlvDemux::new(FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_amf0(amf0)
+    .with_max_resync_bytes(max_resync_bytes))` and
 `RtmpMuxStage::new(ChunkLimits)` carry their limits the same way;
 `StreamingFlvDemux::with_max_resync_bytes(Option<..>)` is deleted, and
 `FileStreamLimits::flv` and `RtmpPlayBounds::flv_max_resync_bytes` carry the
@@ -225,8 +238,7 @@ client.on_mpd(bytes, now)?; client.set_wall_clock(unix, now);
 ```
 
 Where a number of microseconds or milliseconds was passed as a bare integer,
-the field or argument is a `Duration`: `RtpStreamLimits::new(.., max_track_wall_skew:
-Duration)`, `TimelineJump` thresholds, `DashTimings::http_ntp_resolution`.
+the field or argument is a `Duration`: `RtpStreamLimits::for_profile(..).with_max_track_wall_skew(Duration)`, `TimelineJump` thresholds, `DashTimings::http_ntp_resolution`.
 `timed_metadata::MediaTime` and `MediaDuration` keep their tick count private:
 `MediaTime::from_90khz_ticks(ticks)` and `.ticks_90khz()` replace the tuple
 constructor and `.0`. `buffering-runtime`'s `US_PER_S` is removed; use
@@ -481,7 +493,9 @@ let url = stream.resolve_fragment_url(quality, start);
 and the untyped `InvalidInput` strings for an unannounced track;
 `set_start_decode_time` is once per track and returns
 `Error::TrackAlreadyStarted { track }` afterwards; `StreamingTsHlsSegmenter::new`
-and `with_start_sequence` take `TsHlsTimings { max_pcr_fill, catch_up_hold }`
+and `with_start_sequence` take `TsHlsTimings::for_profile(broadcast_core::Profile::Server)
+    .with_max_pcr_fill(max_pcr_fill)
+    .with_catch_up_hold(catch_up_hold)`
 where they took the `max_pcr_fill` `Duration`.
 
 ```rust
@@ -490,7 +504,9 @@ StreamingTsHlsSegmenter::new(tracks, secs, window, pending, max_pcr_fill)
 // after
 StreamingTsHlsSegmenter::new(
     tracks, secs, window, pending,
-    TsHlsTimings { max_pcr_fill, catch_up_hold },
+    TsHlsTimings::for_profile(broadcast_core::Profile::Server)
+        .with_max_pcr_fill(max_pcr_fill)
+        .with_catch_up_hold(catch_up_hold),
 )
 ```
 
@@ -519,8 +535,16 @@ and `Cancelled`, which are `multimux::MultimuxError::{FileRead,
 FileWriterUnavailable, FileNotRegular, FileChangedContainer,
 FileReaderCancelled}`. `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits`,
 `TsDemuxLimits` (which also takes `max_programs`, `max_es_pids` and
-`max_pes_total_bytes`: `TsDemuxLimits::new(pes_unit, probe, probe_total,
-unattributed, degraded, 512, 2048, 64 << 20)` keeps the application values;
+`max_pes_total_bytes`: `TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_pes_unit_bytes(pes_unit)
+    .with_max_probe_backlog_bytes(probe)
+    .with_max_probe_backlog_total_bytes(probe_total)
+    .with_max_unattributed_bytes(unattributed)
+    .with_max_degraded_events(degraded)
+    .with_max_programs(512)
+    .with_max_es_pids(2048)
+    .with_max_pes_total_bytes(64 << 20)
+    .with_damaged_units(transmux::UnitLossPolicy::Drop)` keeps the application values;
 a struct literal names the three fields), dvr-runtime's `RetentionLimits` and `CacheLimits` and
 broadcast-matroska's `Limits` are no longer `#[non_exhaustive]`.
 
@@ -540,7 +564,15 @@ caller holds whole (a `SimpleBlock` or `Block`). The `Segment`, `Cluster` and
 a file with a known-size `Segment` over the cap now reads instead of yielding
 nothing. Callers need change nothing; a cap sized for the largest Block you
 accept is now enough.
-`transmux`: `PsDemuxLimits::new(max_probe_bytes, max_held_samples, max_held_bytes, max_total_held_bytes, max_streams, max_unit_bytes, fallback_frame_duration, scanner)` gains the two aggregate bounds; pass the sum you can afford across all streams and the number of distinct streams you will track.
+`transmux`: `PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_probe_bytes(max_probe_bytes)
+    .with_max_held_samples(max_held_samples)
+    .with_max_held_bytes(max_held_bytes)
+    .with_max_total_held_bytes(max_total_held_bytes)
+    .with_max_streams(max_streams)
+    .with_max_unit_bytes(max_unit_bytes)
+    .with_fallback_frame_duration(fallback_frame_duration)
+    .with_scanner(scanner)` gains the two aggregate bounds; pass the sum you can afford across all streams and the number of distinct streams you will track.
 
 ## 13. Review R8 network-runtime follow-ups (#4707)
 `broadcast-auth`: the `Credentials` variant is the caller's choice of scheme
@@ -558,13 +590,12 @@ let creds = Credentials::new(username, password);
 `webrtc-runtime`: `MediaTransportBounds` gains the SRTP/SRTCP replay window
 (at least `MIN_REPLAY_WINDOW`, 64) and the number of undecodable DTLS records
 in a row tolerated.
-MediaTransportBounds {
-    epoch,
-    max_remote_candidates,
-    timer_floor,
-    replay_window: 1024,
-    max_consecutive_bad_dtls_records: 16,
-}
+MediaTransportBounds::for_profile(broadcast_core::Profile::Server)
+    .with_epoch(epoch)
+    .with_max_remote_candidates(max_remote_candidates)
+    .with_timer_floor(timer_floor)
+    .with_replay_window(1024)
+    .with_max_consecutive_bad_dtls_records(16)
 `rtmp-runtime`: `Timestamp::checked_add` is `wrapping_add` (a sum past 2^32 ms
 wraps); `amf0_parse_values_with` returns `(values, diagnostics)`;
 `RtmpError::Amf0DateTimeZone` is gone (`Amf0Value::ZonedDate` keeps the value).
@@ -581,7 +612,9 @@ bounds and a zero ARQ bound). `broadcast-client`: `TsHttpConfig::new` returns
 `Config::validate` (run by `Session::open`) refuses a zero `min_span`, a timer
 below it, zero `max_inflight_segments` and zero `max_key_failures`.
 `caption-convert`: `parse_ttml`, `ttml_to_webvtt` and `ttml_to_srt` take
-`TtmlLimits { xml, max_style_depth }` where they took `XmlLimits`.
+`TtmlLimits::for_profile(broadcast_core::Profile::Server)
+    .with_xml(xml)
+    .with_max_style_depth(max_style_depth)` where they took `XmlLimits`.
 `scte35-splice`: `TrackerLimits::max_open_events` is a `NonZeroUsize`.
 `rtsp-runtime`: `Method::from(&str)` is `Method::try_from`, `StatusCode::from`
 and `from_code` are fallible, and `Method::Extension` / `StatusCode::Extension`
@@ -606,8 +639,16 @@ names the unit. A scrambled packet is dropped under both.
 ```rust
 // before: TsDemuxLimits had no policy; a packet held from before the PMT was
 // delivered even when damaged, a live one dropped
-let limits = TsDemuxLimits::new(max_pes, backlog, backlog_total, unattributed,
-    degraded, programs, es_pids, pes_total);
+let limits = TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_pes_unit_bytes(max_pes)
+    .with_max_probe_backlog_bytes(backlog)
+    .with_max_probe_backlog_total_bytes(backlog_total)
+    .with_max_unattributed_bytes(unattributed)
+    .with_max_degraded_events(degraded)
+    .with_max_programs(programs)
+    .with_max_es_pids(es_pids)
+    .with_max_pes_total_bytes(pes_total)
+    .with_damaged_units(transmux::UnitLossPolicy::Drop);
 // after: Drop is the default of `new`; ask for the damaged units explicitly
 let limits = limits.with_damaged_units(UnitLossPolicy::DeliverFlagged);
 ```
@@ -659,3 +700,46 @@ let io = IoConfig::new(
 
 `multimux`: `PushTransport::close_gracefully().await` is the new drain path;
 the synchronous `close()` stays as the immediate teardown.
+
+## 18. Adding a field never breaks a caller
+
+From this release on, a new field on a limits or configuration type takes
+its value from the type's preset, so a caller that builds the type keeps
+compiling.
+
+- Every `*Limits`, `*Bounds`, `*Timings` and `*Tuning` struct is
+  `#[non_exhaustive]`: build it with `for_profile(profile)` and `with_*`
+  (`const fn` where the body allows, so a `const` item still works). A struct
+  literal no longer compiles outside the defining crate.
+- A public `new` takes only identity values (a URL, an address, a trunk, a
+  key, a path) and whole value structs, never a bare number, `Duration` or
+  `bool`. The positional constructors that did are gone or crate-private:
+  `Timeouts`, `SiDemuxConfig`, `PcrLimits`, `CacheLimits`, `IngestConfig`,
+  rtmp-runtime's `RtmpClientConfig`/`RtmpServerConfig`, `HandshakeConfig`,
+  `IoConfig`, `CloseTimings`, `TimelineJumpConfig`, `dvb_conformance::Config`,
+  `MatroskaDemuxConfig`, `MetricsServerConfig`, `ControllerConfig`,
+  `ArchiveConfig`, `HlsOriginConfig`, `ResyncConfig` (now `standard()`), and
+  `broadcast_matroska::Limits` (with `LimitValues` removed).
+- The HLS, DASH and Smooth clients take their output bound from their bounds
+  group (`ClientBounds`, `PullLimits`, `SmoothTuning`), not a constructor
+  argument.
+- `transmux::StreamingTsHlsSegmenter::new` and `with_start_sequence` take the
+  segment target as a `Duration` (`target_duration`), like
+  `segmenter::Segmenter::new`, instead of whole seconds; a zero target is
+  refused.
+- A type that applies another type's bounds holds it as one field:
+  `broadcast_dash::limits::Limits::xml`, `TtmlLimits::flatten`,
+  `RemuxLimits::si_mux`, `RtmpPlayBounds::flv`, `SegmenterLimits::ts`,
+  `WatchLimits::si`/`conformance`.
+
+```rust
+// before
+let limits = PsLimits { max_pes_bytes: mpeg_ps::MAX_PES_BYTES };
+let resync = ResyncConfig::new(confirmations, &PacketStride::ALL, Unlocked::KeepWindow);
+let timeouts = Timeouts::new(connect, handshake, read_idle, write);
+// after
+let limits = PsLimits::for_profile(Profile::Server).with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES);
+let resync = ResyncConfig::standard().with_confirmations(confirmations);
+let timeouts = Timeouts::for_profile(Profile::Server).with_connect(connect);
+```
+

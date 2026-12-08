@@ -26,16 +26,16 @@ fn lossy_input() -> Vec<u8> {
 }
 
 fn limits(max_degraded_events: usize) -> transmux::ts_demux::TsDemuxLimits {
-    transmux::ts_demux::TsDemuxLimits::new(
-        core::num::NonZeroUsize::MAX,
-        PROBE_BYTES,
-        usize::MAX,
-        PROBE_BYTES,
-        max_degraded_events,
-        512,
-        2048,
-        64 << 20,
-    )
+    transmux::ts_demux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
+        .with_max_probe_backlog_bytes(PROBE_BYTES)
+        .with_max_probe_backlog_total_bytes(usize::MAX)
+        .with_max_unattributed_bytes(PROBE_BYTES)
+        .with_max_degraded_events(max_degraded_events)
+        .with_max_programs(512)
+        .with_max_es_pids(2048)
+        .with_max_pes_total_bytes(64 << 20)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop)
 }
 
 fn is_degraded(e: &DemuxEvent) -> bool {

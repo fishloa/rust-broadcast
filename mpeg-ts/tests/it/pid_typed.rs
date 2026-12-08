@@ -204,7 +204,8 @@ fn si_mux_upsert_takes_typed_pids() {
 }
 
 fn new_mux() -> dvb_si::mux::SiMux {
-    dvb_si::mux::SiMux::new(dvb_si::mux::SiMuxLimits {
-        max_rejected: core::num::NonZeroUsize::new(8).expect("non-zero"),
-    })
+    dvb_si::mux::SiMux::new(
+        dvb_si::mux::SiMuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_rejected(core::num::NonZeroUsize::new(8).expect("non-zero")),
+    )
 }

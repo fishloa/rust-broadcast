@@ -283,7 +283,10 @@ fn chain_t2mi_bbframe_si_pat() {
     assert_eq!(inner_pkts[0][0], TS_SYNC, "inner TS sync byte restored");
 
     // ── Step E: SiDemux → AnyTableSection::PatSection ─────────────────────────────────────
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let events: Vec<_> = demux.feed(&inner_pkts[0]).collect();
     assert_eq!(events.len(), 1, "SiDemux must emit one section event");
 
@@ -344,9 +347,9 @@ fn hostility_t2mi_garbage_feed_ts() {
 /// Feed 10 000 × random-length seeded-LCG garbage into T2miPump::feed_raw — no panic.
 #[test]
 fn hostility_t2mi_garbage_feed_raw() {
-    let mut pump = T2miPump::raw(RawLimits {
-        hunt_bytes: HUNT_BYTES,
-    });
+    let mut pump = T2miPump::raw(
+        RawLimits::for_profile(broadcast_core::Profile::Headend).with_hunt_bytes(HUNT_BYTES),
+    );
     let mut lcg = Lcg::new(0xCAFE_F00D_1234_5678u64);
 
     for _ in 0..10_000u32 {
@@ -375,9 +378,9 @@ fn hostility_t2mi_truncation_feed_raw() {
 
     // Every prefix 0..len must not panic (feed_raw has no TS framing).
     for len in 0..=t2mi_pkt.len() {
-        let mut pump = T2miPump::raw(RawLimits {
-            hunt_bytes: HUNT_BYTES,
-        });
+        let mut pump = T2miPump::raw(
+            RawLimits::for_profile(broadcast_core::Profile::Headend).with_hunt_bytes(HUNT_BYTES),
+        );
         let _: Vec<_> = pump.feed_raw(&t2mi_pkt[..len]).collect();
     }
 }

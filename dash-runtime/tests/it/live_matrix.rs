@@ -128,7 +128,7 @@ fn build(target: Kind, f: F, permanent: bool) -> (Sim, common::synth::Geo, Rc<Ce
     let geo = synth.geo();
     let mut limits = test_harness::dash::pull_limits();
     limits.max_segment_bytes = 2 * 1024 * 1024;
-    limits.limits.max_bytes = 2 * 1024 * 1024;
+    limits.limits.xml.max_bytes = 2 * 1024 * 1024;
     let world = World::new(AST_US + 41 * MICROS + 120_000);
     let mut sim = Sim::new(
         MPD_URL,

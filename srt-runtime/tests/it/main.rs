@@ -44,27 +44,28 @@ pub const DRIFT_WINDOW: core::num::NonZeroU32 =
     core::num::NonZeroU32::new(1000).expect("non-zero test drift window");
 
 pub fn handshake_config() -> srt_runtime::handshake_sm::HandshakeConfig {
-    srt_runtime::handshake_sm::HandshakeConfig::new(
-        std::time::Duration::from_millis(120),
-        1500,
-        8192,
-        std::time::Duration::from_micros(83_333),
-        12,
-    )
+    srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_latency(std::time::Duration::from_millis(120))
+        .with_mtu(1500)
+        .with_max_flow_window_size(8192)
+        .with_retransmit_after(std::time::Duration::from_micros(83_333))
+        .with_max_retries(12)
 }
 
-pub const ARQ_BOUNDS: srt_runtime::arq::ArqBounds = srt_runtime::arq::ArqBounds {
-    receiver: srt_runtime::arq::ReceiverBounds {
-        max_tracked_window: 1 << 18,
-        max_pending_skips: 1024,
-        max_outstanding_acks: 1024,
-    },
-    sender: srt_runtime::arq::SenderBounds {
-        max_nak_seqs_per_packet: 1 << 16,
-        min_retransmit_interval: std::time::Duration::from_millis(20),
-        pacing_burst_packets: 16,
-    },
-};
+pub const ARQ_BOUNDS: srt_runtime::arq::ArqBounds =
+    srt_runtime::arq::ArqBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_receiver(
+            srt_runtime::arq::ReceiverBounds::for_profile(broadcast_core::Profile::Headend)
+                .with_max_tracked_window(1 << 18)
+                .with_max_pending_skips(1024)
+                .with_max_outstanding_acks(1024),
+        )
+        .with_sender(
+            srt_runtime::arq::SenderBounds::for_profile(broadcast_core::Profile::Headend)
+                .with_max_nak_seqs_per_packet(1 << 16)
+                .with_min_retransmit_interval(std::time::Duration::from_millis(20))
+                .with_pacing_burst_packets(16),
+        );
 
 /// A default handshake that does not advertise TLPKTDROP, for tests whose
 /// contract is that every loss is recovered by retransmission. Advertising it
@@ -93,12 +94,11 @@ mod io_support {
     /// Every bound is far above what a healthy exchange needs, so a host
     /// stalled by other work cannot turn a slow handshake or a slow read into
     /// a failure; a test whose subject is a timeout sets its own.
-    pub const SRT_TIMEOUTS: Timeouts = Timeouts::new(
-        Duration::from_secs(120),
-        Duration::from_secs(120),
-        Duration::from_secs(120),
-        Duration::from_secs(120),
-    );
+    pub const SRT_TIMEOUTS: Timeouts = Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(Duration::from_secs(120))
+        .with_handshake(Duration::from_secs(120))
+        .with_read_idle(Duration::from_secs(120))
+        .with_write(Duration::from_secs(120));
 
     pub const CADENCE: LinkCadence = LinkCadence {
         handshake_retransmit: Duration::from_millis(250),
@@ -107,32 +107,32 @@ mod io_support {
         kmreq_min_interval: Duration::from_millis(100),
     };
 
-    pub const LISTENER: ListenerLimits = ListenerLimits {
-        max_pending: 1024,
-        pending_tick: Duration::from_millis(100),
-        cookie_key_rotation: Duration::from_secs(60),
-        recent_accept_ttl: Duration::from_secs(10),
-    };
+    pub const LISTENER: ListenerLimits =
+        ListenerLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pending(1024)
+            .with_pending_tick(Duration::from_millis(100))
+            .with_cookie_key_rotation(Duration::from_secs(60))
+            .with_recent_accept_ttl(Duration::from_secs(10));
 
     pub fn io_config() -> IoConfig {
-        IoConfig::new(
-            1500,
-            SRT_TIMEOUTS,
-            CADENCE,
-            LISTENER,
-            crate::ARQ_BOUNDS,
-            1000,
-            srt_runtime::io::ChannelCapacities {
+        IoConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_max_datagram(1500)
+            .with_timeouts(SRT_TIMEOUTS)
+            .with_cadence(CADENCE)
+            .with_listener(LISTENER)
+            .with_arq(crate::ARQ_BOUNDS)
+            .with_drift_sample_count(1000)
+            .with_channels(srt_runtime::io::ChannelCapacities {
                 rx: std::num::NonZeroUsize::new(4096).expect("non-zero"),
                 unrouted: std::num::NonZeroUsize::new(1024).expect("non-zero"),
                 send: std::num::NonZeroUsize::new(1024).expect("non-zero"),
                 deliver: std::num::NonZeroUsize::new(4096).expect("non-zero"),
                 accept: std::num::NonZeroUsize::new(64).expect("non-zero"),
-            },
-            srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
-            srt_runtime::io::CloseTimings::for_profile(broadcast_core::Profile::Server),
-        )
-        .expect("valid config")
+            })
+            .with_max_bw(srt_runtime::livecc::MaxBwConfig::Set(125_000_000))
+            .with_close(srt_runtime::io::CloseTimings::for_profile(
+                broadcast_core::Profile::Server,
+            ))
     }
 
     /// Handshake retries span the whole I/O timeout: a loaded host cannot make

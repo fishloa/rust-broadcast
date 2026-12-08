@@ -42,6 +42,7 @@ const AUTH_MAX_CHALLENGES_HEADEND: usize = 32;
 /// cookies per domain; a user agent may hold more) and how many
 /// `WWW-Authenticate` challenges one response may carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AuthLimits {
     /// Largest accepted cookie, name plus value, in bytes.
     pub max_cookie_bytes: usize,
@@ -59,7 +60,7 @@ impl AuthLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
     /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_cookie_bytes: AUTH_MAX_COOKIE_BYTES,
             max_cookies: profile.select(
@@ -81,35 +82,35 @@ impl AuthLimits {
 
     /// Replace [`Self::max_cookie_bytes`].
     #[must_use]
-    pub fn with_max_cookie_bytes(mut self, max_cookie_bytes: usize) -> Self {
+    pub const fn with_max_cookie_bytes(mut self, max_cookie_bytes: usize) -> Self {
         self.max_cookie_bytes = max_cookie_bytes;
         self
     }
 
     /// Replace [`Self::max_cookies`].
     #[must_use]
-    pub fn with_max_cookies(mut self, max_cookies: usize) -> Self {
+    pub const fn with_max_cookies(mut self, max_cookies: usize) -> Self {
         self.max_cookies = max_cookies;
         self
     }
 
     /// Replace [`Self::max_path_bytes`].
     #[must_use]
-    pub fn with_max_path_bytes(mut self, max_path_bytes: usize) -> Self {
+    pub const fn with_max_path_bytes(mut self, max_path_bytes: usize) -> Self {
         self.max_path_bytes = max_path_bytes;
         self
     }
 
     /// Replace [`Self::max_header_bytes`].
     #[must_use]
-    pub fn with_max_header_bytes(mut self, max_header_bytes: usize) -> Self {
+    pub const fn with_max_header_bytes(mut self, max_header_bytes: usize) -> Self {
         self.max_header_bytes = max_header_bytes;
         self
     }
 
     /// Replace [`Self::max_challenges`].
     #[must_use]
-    pub fn with_max_challenges(mut self, max_challenges: usize) -> Self {
+    pub const fn with_max_challenges(mut self, max_challenges: usize) -> Self {
         self.max_challenges = max_challenges;
         self
     }

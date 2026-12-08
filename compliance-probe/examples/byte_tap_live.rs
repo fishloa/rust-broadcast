@@ -43,7 +43,9 @@ fn main() {
         .unwrap_or_else(|e| panic!("a non-zero tap capacity is built: {e}"));
     let mut probe = Probe::new(
         PROBE_SI_KEYS,
-        compliance_probe::PcrLimits::new(core::time::Duration::from_secs(10), 0.1),
+        compliance_probe::PcrLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_discontinuity_guard(core::time::Duration::from_secs(10))
+            .with_ewma_alpha(0.1),
     );
     let mut bridge = TrunkBridge::default();
     let chunk_size = 7 * TS_PACKET_SIZE;

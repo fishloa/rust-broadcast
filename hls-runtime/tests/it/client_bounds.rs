@@ -19,20 +19,19 @@ pub fn limits() -> Limits {
 }
 
 pub fn bounds() -> ClientBounds {
-    ClientBounds {
-        max_pending_keyed_bytes: BYTES_64_MIB,
-        max_pending_demux_bytes: BYTES_64_MIB,
-        max_pending_errors: PENDING_ERRORS,
-        max_init_slots: INIT_SLOTS,
-        max_init_bytes: BYTES_64_MIB,
-        max_reported_diagnostics: REPORTED_DIAGNOSTICS,
-        max_reload_wait: RELOAD_WAIT,
-        reload_divisor: NonZeroU32::new(RELOAD_DIVISOR).expect("non-zero"),
-        demux_feed_bytes: NonZeroUsize::new(FEED_BYTES).expect("non-zero"),
-        max_outstanding_resource_fetches: NonZeroUsize::new(32).expect("non-zero"),
-        max_segment_failures: 8,
-        max_playlist_failures: broadcast_net::backoff::RetryLimit::AtMost(
+    ClientBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pending_keyed_bytes(BYTES_64_MIB)
+        .with_max_pending_demux_bytes(BYTES_64_MIB)
+        .with_max_pending_errors(PENDING_ERRORS)
+        .with_max_init_slots(INIT_SLOTS)
+        .with_max_init_bytes(BYTES_64_MIB)
+        .with_max_reported_diagnostics(REPORTED_DIAGNOSTICS)
+        .with_max_reload_wait(RELOAD_WAIT)
+        .with_reload_divisor(NonZeroU32::new(RELOAD_DIVISOR).expect("non-zero"))
+        .with_demux_feed_bytes(NonZeroUsize::new(FEED_BYTES).expect("non-zero"))
+        .with_max_outstanding_resource_fetches(NonZeroUsize::new(32).expect("non-zero"))
+        .with_max_segment_failures(8)
+        .with_max_playlist_failures(broadcast_net::backoff::RetryLimit::AtMost(
             core::num::NonZeroU32::new(8).unwrap(),
-        ),
-    }
+        ))
 }

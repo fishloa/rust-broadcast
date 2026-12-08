@@ -28,7 +28,14 @@
 //!
 //! let endpoint = url::Url::parse("https://whip.example.com/pub").unwrap();
 //! let session_url = url::Url::parse("https://whip.example.com/session/abc123").unwrap();
-//! let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(endpoint, webrtc_runtime::AuthBounds { max_replays: 1, limits: broadcast_auth::AuthLimits { max_cookie_bytes: 4096, max_cookies: 8, max_path_bytes: 1024, max_header_bytes: 8192, max_challenges: 8 } }).with_credentials(broadcast_auth::Credentials::Bearer { token: "token".into() }));
+//! let mut client = WhipClient::new(webrtc_runtime::session::client::WebRtcClientConfig::new(endpoint, webrtc_runtime::AuthBounds::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_replays(1)
+//!     .with_limits(broadcast_auth::AuthLimits::for_profile(broadcast_core::Profile::Server)
+//!         .with_max_cookie_bytes(4096)
+//!         .with_max_cookies(8)
+//!         .with_max_path_bytes(1024)
+//!         .with_max_header_bytes(8192)
+//!         .with_max_challenges(8))).with_credentials(broadcast_auth::Credentials::Bearer { token: "token".into() }));
 //! let mut session = WhipSession::new(session_url);
 //!
 //! // 1. The client builds the POST; the server resource reads the offer.

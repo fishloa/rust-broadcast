@@ -544,7 +544,7 @@ fn long_stream() -> HashMap<String, Vec<u8>> {
     });
     let mut seg = StreamingTsHlsSegmenter::new(
         specs,
-        LONG_TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(LONG_TARGET_SECS)),
         LONG_WINDOW,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

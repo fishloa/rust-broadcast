@@ -207,7 +207,7 @@ pub struct TsbpdScheduler {
     drift_sample_count: u32,
     /// Fresh in-sequence packets that close one drift-sampling window
     /// (`private/specs-verified/rules/srt-tsbpd.md` rules 26-27). The draft gives no number, so
-    /// the caller supplies one; zero is rejected by [`crate::io::IoConfig::new`].
+    /// the caller supplies one; zero is rejected by [`crate::io::IoConfig::for_profile`].
     drift_window: NonZeroU32,
     /// `TLPKTDROP_THRESHOLD` — threshold for too-late packet drop, in
     /// microseconds (rule 19, §4.6 L2664-2670). Computed as

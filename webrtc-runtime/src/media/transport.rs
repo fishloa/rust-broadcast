@@ -395,6 +395,7 @@ const TRANSPORT_MAX_BAD_DTLS_RECORDS_HEADEND: usize = 32;
 /// §6.1.2.5 requires a configurable, enforced limit; see [`MAX_REMOTE_CANDIDATES`] for the
 /// recommended value and the amplification concern it bounds).
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct MediaTransportBounds {
     /// The `Instant` a caller's [`stage::Instant`] counts from. `rtc-ice` needs `std::time::Instant`,
     /// so the transport bridges the caller's `now` against this origin; it reads no clock itself.
@@ -420,7 +421,7 @@ impl MediaTransportBounds {
     /// this module, replaceable through its `with_*` setter. The clock origin is not a
     /// limit and is the caller's: it is the one argument beyond the profile.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile, epoch: Instant) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile, epoch: Instant) -> Self {
         Self {
             epoch,
             max_remote_candidates: profile.select(
@@ -452,35 +453,35 @@ impl MediaTransportBounds {
 
     /// Replace [`Self::epoch`].
     #[must_use]
-    pub fn with_epoch(mut self, epoch: Instant) -> Self {
+    pub const fn with_epoch(mut self, epoch: Instant) -> Self {
         self.epoch = epoch;
         self
     }
 
     /// Replace [`Self::max_remote_candidates`].
     #[must_use]
-    pub fn with_max_remote_candidates(mut self, max_remote_candidates: usize) -> Self {
+    pub const fn with_max_remote_candidates(mut self, max_remote_candidates: usize) -> Self {
         self.max_remote_candidates = max_remote_candidates;
         self
     }
 
     /// Replace [`Self::timer_floor`].
     #[must_use]
-    pub fn with_timer_floor(mut self, timer_floor: Duration) -> Self {
+    pub const fn with_timer_floor(mut self, timer_floor: Duration) -> Self {
         self.timer_floor = timer_floor;
         self
     }
 
     /// Replace [`Self::replay_window`].
     #[must_use]
-    pub fn with_replay_window(mut self, replay_window: usize) -> Self {
+    pub const fn with_replay_window(mut self, replay_window: usize) -> Self {
         self.replay_window = replay_window;
         self
     }
 
     /// Replace [`Self::max_consecutive_bad_dtls_records`].
     #[must_use]
-    pub fn with_max_consecutive_bad_dtls_records(
+    pub const fn with_max_consecutive_bad_dtls_records(
         mut self,
         max_consecutive_bad_dtls_records: usize,
     ) -> Self {

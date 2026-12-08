@@ -11,6 +11,7 @@
 /// [`crate::MasterPlaylist::parse`]. A caller builds one with every field
 /// stated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Limits {
     /// Largest playlist document accepted, in bytes.
     pub max_playlist_bytes: usize,
@@ -40,7 +41,7 @@ impl Limits {
     /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`
     /// setters.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_playlist_bytes: HLS_MAX_PLAYLIST_BYTES,
             max_segments: profile.select(
@@ -55,21 +56,21 @@ impl Limits {
 
     /// Replace [`Self::max_playlist_bytes`].
     #[must_use]
-    pub fn with_max_playlist_bytes(mut self, max_playlist_bytes: usize) -> Self {
+    pub const fn with_max_playlist_bytes(mut self, max_playlist_bytes: usize) -> Self {
         self.max_playlist_bytes = max_playlist_bytes;
         self
     }
 
     /// Replace [`Self::max_segments`].
     #[must_use]
-    pub fn with_max_segments(mut self, max_segments: usize) -> Self {
+    pub const fn with_max_segments(mut self, max_segments: usize) -> Self {
         self.max_segments = max_segments;
         self
     }
 
     /// Replace [`Self::max_segment_bytes`].
     #[must_use]
-    pub fn with_max_segment_bytes(mut self, max_segment_bytes: usize) -> Self {
+    pub const fn with_max_segment_bytes(mut self, max_segment_bytes: usize) -> Self {
         self.max_segment_bytes = max_segment_bytes;
         self
     }

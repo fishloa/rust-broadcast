@@ -28,12 +28,12 @@ fn client_with(policy: DamagePolicy) -> HlsClient {
     let mut client = HlsClient::new(
         HlsClientConfig::new(
             Url::parse(URL).expect("URL"),
-            core::num::NonZeroUsize::MAX,
             test_harness::collect::ts_limits(),
             crate::client_bounds::limits(),
             crate::client_bounds::bounds(),
             test_harness::isobmff_limits(),
         )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX)
         .with_damage_policy(policy),
     );
     while client.poll().is_some() {}

@@ -60,6 +60,7 @@ pub(crate) struct Out {
 /// The caller link of one `srt://` connection, driven by the host's datagrams and clock.
 pub(crate) struct SrtCaller {
     config: SrtCallerConfig,
+    profile: broadcast_core::Profile,
     attempt: u64,
     link: Option<Box<CallerLink>>,
     stats: DatagramStats,
@@ -67,7 +68,10 @@ pub(crate) struct SrtCaller {
 }
 
 impl SrtCaller {
-    pub(crate) fn new(config: &SrtCallerConfig) -> Result<Self, crate::Error> {
+    pub(crate) fn new(
+        config: &SrtCallerConfig,
+        profile: broadcast_core::Profile,
+    ) -> Result<Self, crate::Error> {
         if config.entropy_seed.is_none() {
             return Err(crate::Error::InvalidConfig(
                 crate::error::ConfigField::SrtEntropySeed,
@@ -75,6 +79,7 @@ impl SrtCaller {
         }
         Ok(Self {
             config: config.clone(),
+            profile,
             attempt: 0,
             link: None,
             stats: DatagramStats::default(),
@@ -114,17 +119,16 @@ impl SrtCaller {
     /// and §6 cipher), the caller's time bounds, and the payload check that keeps a datagram which
     /// is not whole transport packets out of the demuxer.
     fn params(&self) -> CallerParams {
-        let mut config = HandshakeConfig::new(
-            self.config.latency,
-            self.config.mtu,
-            self.config.max_flow_window_size,
-            self.config.handshake_retransmit_after,
-            self.config.handshake_max_retries,
-        )
-        .with_stream_id(self.config.stream_id.clone())
-        .with_flags(HandshakeExtensionMessageFlags::new(
-            srt_runtime::packet::handshake::HS_MSG_FLAG_TLPKTDROP,
-        ));
+        let mut config = HandshakeConfig::for_profile(self.profile)
+            .with_latency(self.config.latency)
+            .with_mtu(self.config.mtu)
+            .with_max_flow_window_size(self.config.max_flow_window_size)
+            .with_retransmit_after(self.config.handshake_retransmit_after)
+            .with_max_retries(self.config.handshake_max_retries)
+            .with_stream_id(self.config.stream_id.clone())
+            .with_flags(HandshakeExtensionMessageFlags::new(
+                srt_runtime::packet::handshake::HS_MSG_FLAG_TLPKTDROP,
+            ));
         if let Some(enc) = &self.config.encryption {
             config = config.with_encryption_field(match enc.key_length {
                 SrtKeyLength::Aes128 => EncryptionField::Aes128,

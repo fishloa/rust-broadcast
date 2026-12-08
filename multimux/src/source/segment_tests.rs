@@ -575,7 +575,10 @@ const PMT_SECTION_SCAN_PASSES: usize = 2;
 /// MPEG-2 TS byte buffer through `dvb_si::demux::SiDemux` — a genuine parse
 /// of the wire bytes, not an assumption about which PID the PMT uses.
 fn count_pmt_sections(ts_bytes: &[u8]) -> usize {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     let mut pmt_count = 0usize;
     for _ in 0..PMT_SECTION_SCAN_PASSES {
         for packet in ts_bytes.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {

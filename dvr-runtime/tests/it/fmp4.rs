@@ -109,21 +109,23 @@ pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
     let writer = trunk.writer().expect("writer");
     writer.set_tracks(vec![video.spec.clone(), audio.spec.clone()]);
     let config = SegmenterConfig::new(
-        SegmenterLimits {
-            idr_hold_max_bytes: IDR_HOLD_MAX_BYTES,
-            start_gate_max_video_dropped: START_GATE_MAX_VIDEO_DROPPED,
-            caption_scan_window: CAPTION_SCAN_WINDOW,
-            pump_batch_items: std::num::NonZeroUsize::MIN.saturating_add(PUMP_BATCH_ITEMS - 1),
-            publish: media_plane::publish_queue::PublishQueueLimits {
-                max_queued_segments: PUBLISH_QUEUE_MAX_SEGMENTS,
-                max_wait: Duration::from_secs(PUBLISH_QUEUE_MAX_WAIT_SECS),
-            },
-            pending: test_harness::pending_limits(),
-            ts_max_pcr_fill: test_harness::limits::ts_max_pcr_fill(),
-            ts_catch_up_hold: test_harness::limits::ts_hls_timings().catch_up_hold,
-            trunk: test_harness::plane::trunk_limits(),
-            leader_duration_history: 512,
-        },
+        SegmenterLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_idr_hold_max_bytes(IDR_HOLD_MAX_BYTES)
+            .with_start_gate_max_video_dropped(START_GATE_MAX_VIDEO_DROPPED)
+            .with_caption_scan_window(CAPTION_SCAN_WINDOW)
+            .with_pump_batch_items(std::num::NonZeroUsize::MIN.saturating_add(PUMP_BATCH_ITEMS - 1))
+            .with_publish(
+                media_plane::publish_queue::PublishQueueLimits::for_profile(
+                    broadcast_core::Profile::Headend,
+                )
+                .with_max_queued_segments(PUBLISH_QUEUE_MAX_SEGMENTS)
+                .with_max_wait(Duration::from_secs(PUBLISH_QUEUE_MAX_WAIT_SECS)),
+            )
+            .with_pending(test_harness::pending_limits())
+            .with_ts_max_pcr_fill(test_harness::limits::ts_max_pcr_fill())
+            .with_ts_catch_up_hold(test_harness::limits::ts_hls_timings().catch_up_hold)
+            .with_trunk(test_harness::plane::trunk_limits())
+            .with_leader_duration_history(512),
         SegmenterTargets {
             target_duration: Duration::from_secs(2),
             part_target: Duration::from_millis(500),
@@ -134,10 +136,11 @@ pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
                     floor: Duration::from_secs(6),
                 },
             ),
-            timeline_jump: Some(transmux::TimelineJumpConfig::new(
-                Duration::from_secs(1),
-                Duration::from_secs(5),
-            )),
+            timeline_jump: Some(
+                transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+                    .with_backward(Duration::from_secs(1))
+                    .with_forward_slack(Duration::from_secs(5)),
+            ),
         },
     )
     .with_container(Container::Fmp4)
@@ -145,14 +148,15 @@ pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
     .with_trunk_config(trunk_config());
     let (segmenter, _) = ProgramSegmenter::try_new(&trunk, config, Instant::ZERO);
     let mut segmenter = segmenter.expect("a segmenter");
-    let archive_config = ArchiveConfig::new(
+    let archive_config = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Fmp4,
         Duration::from_secs(2),
-        RetentionLimits::unlimited().with_periods(nz(10)),
-        3,
-        std::num::NonZeroUsize::MAX,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_retention(RetentionLimits::unlimited().with_periods(nz(10)))
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(3600)));
     let mut recorder = FsRecorder::new(
         &root,

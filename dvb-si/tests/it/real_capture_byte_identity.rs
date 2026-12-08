@@ -330,7 +330,10 @@ fn survey_file(s: &mut Survey, path: &Path) {
     // set (private sections, DSM-CC, MPE) from the PMTs.
     let mut extra: BTreeSet<mpeg_ts::pid::Pid> = BTreeSet::new();
     {
-        let mut d = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let mut d = SiDemux::new(
+            SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_gate_capacity(core::num::NonZeroUsize::MAX),
+        );
         let mut p = start;
         while p + pre + TS_LEN <= data.len() {
             let pkt = &data[p + pre..p + pre + TS_LEN];
@@ -349,7 +352,9 @@ fn survey_file(s: &mut Survey, path: &Path) {
             }
         }
     }
-    let mut b = SiDemuxConfig::new(core::num::NonZeroUsize::MAX).with_emit_repeats(true);
+    let mut b = SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_gate_capacity(core::num::NonZeroUsize::MAX)
+        .with_emit_repeats(true);
     for pid in &extra {
         b = b.with_pid(*pid);
     }

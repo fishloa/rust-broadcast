@@ -14,30 +14,29 @@ use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::process::ExitCode;
 
 use broadcast_core::ParseWith;
+use broadcast_matroska::Limits;
 use broadcast_matroska::ebml::ElementHeader;
 use broadcast_matroska::ebml::document::EbmlHeader;
 use broadcast_matroska::matroska::ids;
 use broadcast_matroska::reader::MAX_ELEMENT_HEADER_BYTES;
-use broadcast_matroska::{LimitValues, Limits};
 
 /// Room for one EBML element header (RFC 8794 §5, §6.1).
 const HEADER_BYTES: usize = MAX_ELEMENT_HEADER_BYTES as usize;
 
 /// The caps this example reads under: its own choice, not a library default.
 fn limits() -> Limits {
-    Limits::new(LimitValues {
-        max_depth: 32,
-        max_element_bytes: 256 << 20,
-        max_children: 1_000_000,
-        max_master_bytes: 16 << 20,
-        max_tracks: 256,
-        max_lace_frames: 256,
-        max_cues: 1_000_000,
-        max_clusters: 1_000_000,
-        max_block_header_bytes: 64 << 10,
-        max_read_bytes: 1 << 20,
-        max_resync_bytes: 1 << 20,
-    })
+    Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(32)
+        .with_max_element_bytes(256 << 20)
+        .with_max_children(1_000_000)
+        .with_max_master_bytes(16 << 20)
+        .with_max_tracks(256)
+        .with_max_lace_frames(256)
+        .with_max_cues(1_000_000)
+        .with_max_clusters(1_000_000)
+        .with_max_block_header_bytes(64 << 10)
+        .with_max_read_bytes(1 << 20)
+        .with_max_resync_bytes(1 << 20)
 }
 
 fn main() -> ExitCode {

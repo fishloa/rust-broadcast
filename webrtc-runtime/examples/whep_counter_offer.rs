@@ -25,16 +25,16 @@ const VIEWER_ANSWER: &[u8] = b"v=0\r\no=- 1 2 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n
 fn player() -> Result<WhepPlayer, Box<dyn std::error::Error>> {
     let config = WebRtcClientConfig::new(
         url::Url::parse("https://origin.example/whep/live")?,
-        AuthBounds {
-            max_replays: 1,
-            limits: broadcast_auth::AuthLimits {
-                max_cookie_bytes: 4096,
-                max_cookies: 8,
-                max_path_bytes: 1024,
-                max_header_bytes: 8192,
-                max_challenges: 8,
-            },
-        },
+        AuthBounds::for_profile(broadcast_core::Profile::Headend)
+            .with_max_replays(1)
+            .with_limits(
+                broadcast_auth::AuthLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_cookie_bytes(4096)
+                    .with_max_cookies(8)
+                    .with_max_path_bytes(1024)
+                    .with_max_header_bytes(8192)
+                    .with_max_challenges(8),
+            ),
     );
     Ok(WhepPlayer::new(config))
 }

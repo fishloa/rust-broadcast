@@ -7,14 +7,16 @@ use url::Url;
 const URL: &str = "http://origin/live/media.m3u8";
 
 fn client() -> HlsClient {
-    let mut client = HlsClient::new(HlsClientConfig::new(
-        Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
-        test_harness::collect::ts_limits(),
-        crate::client_bounds::limits(),
-        crate::client_bounds::bounds(),
-        test_harness::isobmff_limits(),
-    ));
+    let mut client = HlsClient::new(
+        HlsClientConfig::new(
+            Url::parse(URL).expect("URL"),
+            test_harness::collect::ts_limits(),
+            crate::client_bounds::limits(),
+            crate::client_bounds::bounds(),
+            test_harness::isobmff_limits(),
+        )
+        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+    );
     while client.poll().is_some() {}
     client
 }

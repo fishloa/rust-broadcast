@@ -35,13 +35,12 @@ fn first_send(outputs: Vec<HandshakeOutput>) -> Option<Vec<u8>> {
 }
 
 fn example_config() -> HandshakeConfig {
-    HandshakeConfig::new(
-        Duration::from_millis(120),
-        1500,
-        8192,
-        Duration::from_millis(250),
-        12,
-    )
+    HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_latency(Duration::from_millis(120))
+        .with_mtu(1500)
+        .with_max_flow_window_size(8192)
+        .with_retransmit_after(Duration::from_millis(250))
+        .with_max_retries(12)
 }
 
 fn main() {

@@ -9,12 +9,11 @@ use rtmp_runtime::chunk::{ChunkAssembler, ChunkLimits, ChunkWriter, Message};
 use rtmp_runtime::ids::{ChunkStreamId, MessageStreamId, Timestamp};
 use rtmp_runtime::message::MessageTypeId;
 
-const ROOMY: ChunkLimits = ChunkLimits {
-    max_chunk_size: 1 << 20,
-    max_message_len: 1 << 20,
-    max_csids: 64,
-    max_in_progress_bytes: 1 << 24,
-};
+const ROOMY: ChunkLimits = ChunkLimits::for_profile(broadcast_core::Profile::Headend)
+    .with_max_chunk_size(1 << 20)
+    .with_max_message_len(1 << 20)
+    .with_max_csids(64)
+    .with_max_in_progress_bytes(1 << 24);
 
 fn message(csid: u32, len: usize) -> Message {
     Message {
@@ -32,10 +31,7 @@ fn wire(msg: &Message) -> Vec<u8> {
 
 #[test]
 fn the_message_length_limit_is_the_callers() {
-    let limits = ChunkLimits {
-        max_message_len: 100,
-        ..ROOMY
-    };
+    let limits = ROOMY.with_max_message_len(100);
     let mut at = ChunkAssembler::new(limits);
     assert_eq!(
         at.push(&wire(&message(4, 100))).expect("at the cap").len(),
@@ -52,10 +48,7 @@ fn the_message_length_limit_is_the_callers() {
 
 #[test]
 fn the_chunk_stream_limit_is_the_callers() {
-    let mut a = ChunkAssembler::new(ChunkLimits {
-        max_csids: 2,
-        ..ROOMY
-    });
+    let mut a = ChunkAssembler::new(ROOMY.with_max_csids(2));
     a.push(&wire(&message(4, 1))).expect("first");
     a.push(&wire(&message(5, 1))).expect("second");
     let err = a.push(&wire(&message(6, 1))).expect_err("third");
@@ -67,10 +60,7 @@ fn the_chunk_stream_limit_is_the_callers() {
 
 #[test]
 fn the_in_progress_byte_limit_is_the_callers() {
-    let mut a = ChunkAssembler::new(ChunkLimits {
-        max_in_progress_bytes: 64,
-        ..ROOMY
-    });
+    let mut a = ChunkAssembler::new(ROOMY.with_max_in_progress_bytes(64));
     assert!(a.push(&wire(&message(4, 70))).expect("skipped").is_empty());
     assert_eq!(a.take_damage().len(), 1);
 }
@@ -87,10 +77,9 @@ fn nested(depth: usize) -> Vec<u8> {
 
 #[test]
 fn the_amf0_depth_limit_is_the_callers() {
-    let limits = Amf0Limits {
-        max_depth: 3,
-        max_values: 1000,
-    };
+    let limits = Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(3)
+        .with_max_values(1000);
     assert!(Amf0Value::parse_with(&nested(3), &limits).is_ok());
     let err = Amf0Value::parse_with(&nested(4), &limits).expect_err("too deep");
     assert!(
@@ -101,10 +90,9 @@ fn the_amf0_depth_limit_is_the_callers() {
 
 #[test]
 fn the_amf0_value_limit_is_the_callers() {
-    let limits = Amf0Limits {
-        max_depth: 8,
-        max_values: 5,
-    };
+    let limits = Amf0Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_depth(8)
+        .with_max_values(5);
     let array = |n: usize| {
         let mut b = vec![marker::STRICT_ARRAY];
         b.extend(u32::try_from(n).expect("fits").to_be_bytes());

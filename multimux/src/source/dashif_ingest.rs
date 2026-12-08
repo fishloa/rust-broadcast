@@ -40,13 +40,12 @@ const DEFAULT_MAX_READ_BYTES: usize = 65_536;
 
 fn default_ingest() -> DashifIngestConfig {
     DashifIngestConfig::new(
-        dash_runtime::ingest::DashifIngestLimits {
-            max_object_bytes: DEFAULT_MAX_OBJECT_BYTES,
-            max_buffered_object_bytes: DEFAULT_MAX_BUFFERED_OBJECT_BYTES,
-            buffered_budget_bytes: DEFAULT_BUFFERED_BUDGET_BYTES,
-            max_buffered_samples: DEFAULT_MAX_BUFFERED_SAMPLES,
-            max_read_bytes: DEFAULT_MAX_READ_BYTES,
-        },
+        dash_runtime::ingest::DashifIngestLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_object_bytes(DEFAULT_MAX_OBJECT_BYTES)
+            .with_max_buffered_object_bytes(DEFAULT_MAX_BUFFERED_OBJECT_BYTES)
+            .with_buffered_budget_bytes(DEFAULT_BUFFERED_BUDGET_BYTES)
+            .with_max_buffered_samples(DEFAULT_MAX_BUFFERED_SAMPLES)
+            .with_max_read_bytes(DEFAULT_MAX_READ_BYTES),
         isobmff::Limits::for_profile(broadcast_core::Profile::Server),
         broadcast_client::Config::for_profile(
             broadcast_core::Profile::Server,

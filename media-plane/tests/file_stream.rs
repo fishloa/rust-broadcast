@@ -25,44 +25,52 @@ use transmux::pipeline::{CodecConfig, DataCarriage, DataIdentity};
 const MIB: usize = 1 << 20;
 
 fn limits() -> FileStreamLimits {
-    FileStreamLimits {
-        max_queued_bytes: 8 * MIB,
-        read_ahead: std::time::Duration::from_secs(2),
-        interleave_skew: std::time::Duration::from_secs(1),
-        start_window: std::time::Duration::from_secs(10),
-        start_window_bytes: 16 * MIB,
-        pts_window: 64,
-        max_samples_per_drain: std::num::NonZeroUsize::MIN.saturating_add(255),
-        mp4: transmux::mp4_demux::Mp4DemuxConfig::new(test_harness::isobmff_limits()),
-        matroska: transmux::matroska_demux::MatroskaDemuxConfig::new(
-            test_harness::collect::matroska_limits(),
-            64 * MIB,
-            64 * MIB,
-        ),
-        ts: transmux::TsDemuxLimits::new(
-            core::num::NonZeroUsize::MAX,
-            4 * MIB,
-            64 * MIB,
-            4 * MIB,
-            1 << 20,
-            512,
-            2048,
-            64 << 20,
-        ),
-        ps: transmux::ps_demux::PsDemuxLimits::new(
-            MIB,
-            4096,
-            256 * MIB,
-            512 << 20,
-            256,
-            64 * MIB,
-            3600,
-            mpeg_ps::PsLimits {
-                max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-            },
-        ),
-        flv: test_harness::flv_demux_limits(),
-    }
+    FileStreamLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_matroska(
+            transmux::matroska_demux::MatroskaDemuxConfig::for_profile(
+                broadcast_core::Profile::Headend,
+            )
+            .with_limits(test_harness::collect::matroska_limits())
+            .with_max_held_bytes(64 * MIB)
+            .with_max_unspaced_hold_bytes(64 * MIB),
+        )
+        .with_max_queued_bytes(8 * MIB)
+        .with_read_ahead(std::time::Duration::from_secs(2))
+        .with_interleave_skew(std::time::Duration::from_secs(1))
+        .with_start_window(std::time::Duration::from_secs(10))
+        .with_start_window_bytes(16 * MIB)
+        .with_pts_window(64)
+        .with_max_samples_per_drain(std::num::NonZeroUsize::MIN.saturating_add(255))
+        .with_mp4(transmux::mp4_demux::Mp4DemuxConfig::new(
+            test_harness::isobmff_limits(),
+        ))
+        .with_ts(
+            transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
+                .with_max_probe_backlog_bytes(4 * MIB)
+                .with_max_probe_backlog_total_bytes(64 * MIB)
+                .with_max_unattributed_bytes(4 * MIB)
+                .with_max_degraded_events(1 << 20)
+                .with_max_programs(512)
+                .with_max_es_pids(2048)
+                .with_max_pes_total_bytes(64 << 20)
+                .with_damaged_units(transmux::UnitLossPolicy::Drop),
+        )
+        .with_ps(
+            transmux::ps_demux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_probe_bytes(MIB)
+                .with_max_held_samples(4096)
+                .with_max_held_bytes(256 * MIB)
+                .with_max_total_held_bytes(512 << 20)
+                .with_max_streams(256)
+                .with_max_unit_bytes(64 * MIB)
+                .with_fallback_frame_duration(3600)
+                .with_scanner(
+                    mpeg_ps::PsLimits::for_profile(broadcast_core::Profile::Headend)
+                        .with_max_pes_bytes(mpeg_ps::MAX_PES_BYTES),
+                ),
+        )
+        .with_flv(test_harness::flv_demux_limits())
 }
 
 const CHUNK: usize = 64 << 10;
@@ -410,10 +418,7 @@ fn flv_streaming_session_matches_the_whole_file_session() {
 fn a_matroska_file_streams_from_disk_ranges() {
     let bytes = test_fixtures::read("mkv/h264-aac.mkv");
     let total = u64::try_from(bytes.len()).expect("length fits u64");
-    let limits = FileStreamLimits {
-        matroska: limits().matroska.with_total_len(Some(total)),
-        ..limits()
-    };
+    let limits = limits().with_matroska(limits().matroska.with_total_len(Some(total)));
     let mut session = StreamingFileSession::new(
         StreamContainer::Matroska,
         ProgramId::new(0),
@@ -705,13 +710,11 @@ fn sparse_track_does_not_stall_the_merge_and_stays_in_order() {
 #[test]
 fn an_untimed_data_track_is_released_in_arrival_order_and_does_not_stall() {
     let bytes = out_of_range_pts_ts();
-    let limits = FileStreamLimits {
-        max_queued_bytes: 4 << 10,
-        read_ahead: Duration::from_secs(600),
-        start_window: Duration::from_secs(600),
-        start_window_bytes: 4 << 10,
-        ..limits()
-    };
+    let limits = limits()
+        .with_max_queued_bytes(4 << 10)
+        .with_read_ahead(Duration::from_secs(600))
+        .with_start_window(Duration::from_secs(600))
+        .with_start_window_bytes(4 << 10);
     let chunk = 1 << 10;
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
@@ -1276,12 +1279,10 @@ fn mp4_streaming_session_matches_the_stage() {
         let total = u64::try_from(bytes.len()).expect("fixture fits u64");
         let mp4 = transmux::mp4_demux::Mp4DemuxConfig::new(test_harness::isobmff_limits())
             .with_total_len(Some(total));
-        let limits = FileStreamLimits {
-            start_window: Duration::ZERO,
-            start_window_bytes: 0,
-            mp4,
-            ..limits()
-        };
+        let limits = limits()
+            .with_start_window(Duration::ZERO)
+            .with_start_window_bytes(0)
+            .with_mp4(mp4);
         let got = drive_mp4(&bytes, limits);
         let media = test_harness::collect::media_from_mp4(
             &bytes,

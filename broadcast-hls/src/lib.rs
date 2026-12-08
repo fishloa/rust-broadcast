@@ -62,11 +62,10 @@
 //! let m3u8 = playlist.to_m3u8()?;
 //! assert!(m3u8.starts_with("#EXTM3U"));
 //!
-//! let limits = Limits {
-//!     max_playlist_bytes: 1 << 20,
-//!     max_segments: 10_000,
-//!     max_segment_bytes: 16 << 20,
-//! };
+//! let limits = Limits::for_profile(broadcast_core::Profile::Server)
+//!     .with_max_playlist_bytes(1 << 20)
+//!     .with_max_segments(10_000)
+//!     .with_max_segment_bytes(16 << 20);
 //! let parsed = MediaPlaylist::parse(&m3u8, &limits)?;
 //! assert_eq!(parsed.segments, playlist.segments);
 //! assert!(parsed.endlist);
@@ -1298,6 +1297,42 @@ impl LowLatencyConfig {
     #[must_use]
     pub fn with_hold_back(mut self, hold_back: Option<DecimalSeconds>) -> Self {
         self.hold_back = hold_back;
+        self
+    }
+
+    /// Set `BYTERANGE-START` of `#EXT-X-PRELOAD-HINT` (`None` implies 0).
+    #[must_use]
+    pub fn with_preload_hint_byte_range_start(mut self, start: Option<u64>) -> Self {
+        self.preload_hint_byte_range_start = start;
+        self
+    }
+
+    /// Set `BYTERANGE-LENGTH` of `#EXT-X-PRELOAD-HINT` (`None` means to the
+    /// end of the resource).
+    #[must_use]
+    pub fn with_preload_hint_byte_range_length(mut self, length: Option<u64>) -> Self {
+        self.preload_hint_byte_range_length = length;
+        self
+    }
+
+    /// Set the unmodeled attributes rendered on `#EXT-X-SERVER-CONTROL`.
+    #[must_use]
+    pub fn with_sc_extra_attrs(mut self, attrs: Vec<(String, AttrValue)>) -> Self {
+        self.sc_extra_attrs = attrs;
+        self
+    }
+
+    /// Set the unmodeled attributes rendered on `#EXT-X-PART-INF`.
+    #[must_use]
+    pub fn with_pi_extra_attrs(mut self, attrs: Vec<(String, AttrValue)>) -> Self {
+        self.pi_extra_attrs = attrs;
+        self
+    }
+
+    /// Set the unmodeled attributes rendered on `#EXT-X-PRELOAD-HINT`.
+    #[must_use]
+    pub fn with_ph_extra_attrs(mut self, attrs: Vec<(String, AttrValue)>) -> Self {
+        self.ph_extra_attrs = attrs;
         self
     }
 }

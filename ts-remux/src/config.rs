@@ -166,8 +166,10 @@ impl PidAllocator {
     }
 }
 
-/// Every bound the caller states, built as a literal; there is no default for any of them.
+/// Every bound the remux works within, built from a [`broadcast_core::Profile`] preset
+/// ([`RemuxLimits::for_profile`]) and its `with_*` setters.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[non_exhaustive]
 pub struct RemuxLimits {
     /// Packets one input may have queued.
     pub max_queued_packets_per_input: NonZeroUsize,
@@ -194,13 +196,20 @@ pub struct RemuxLimits {
     /// Distinct "reported once" keys (and unrouted PIDs) each input remembers, so a hostile
     /// stream cannot grow the set.
     pub max_report_keys: usize,
+    /// The output section scheduler's bounds (the PAT, PMT, CAT, SDT and
+    /// forwarded SI it repeats).
+    pub si_mux: dvb_si::mux::SiMuxLimits,
+    /// The deployment class these bounds were built for. The input SI
+    /// demultiplexers start from this profile's preset, so a bound that type
+    /// gains later takes this profile's value.
+    pub profile: broadcast_core::Profile,
 }
 
 impl RemuxLimits {
     /// The [`broadcast_core::Profile`] preset; replace any field with its
     /// `with_*` setter.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_queued_packets_per_input: profile.select(
                 REMUX_MAX_QUEUED_PACKETS_PER_INPUT_EMBEDDED,
@@ -268,85 +277,104 @@ impl RemuxLimits {
                 REMUX_MAX_REPORT_KEYS_SERVER,
                 REMUX_MAX_REPORT_KEYS_HEADEND,
             ),
+            si_mux: dvb_si::mux::SiMuxLimits::for_profile(profile)
+                .with_max_rejected(REMUX_SIMUX_REJECTIONS_KEPT),
+            profile,
         }
     }
     /// Replace `max_queued_packets_per_input`.
     #[must_use]
-    pub fn with_max_queued_packets_per_input(mut self, value: NonZeroUsize) -> Self {
+    pub const fn with_max_queued_packets_per_input(mut self, value: NonZeroUsize) -> Self {
         self.max_queued_packets_per_input = value;
         self
     }
 
     /// Replace `max_displacement`.
     #[must_use]
-    pub fn with_max_displacement(mut self, value: Duration) -> Self {
+    pub const fn with_max_displacement(mut self, value: Duration) -> Self {
         self.max_displacement = value;
         self
     }
 
     /// Replace `startup_wait`.
     #[must_use]
-    pub fn with_startup_wait(mut self, value: Duration) -> Self {
+    pub const fn with_startup_wait(mut self, value: Duration) -> Self {
         self.startup_wait = value;
         self
     }
 
     /// Replace `pre_resolve_packets`.
     #[must_use]
-    pub fn with_pre_resolve_packets(mut self, value: usize) -> Self {
+    pub const fn with_pre_resolve_packets(mut self, value: usize) -> Self {
         self.pre_resolve_packets = value;
         self
     }
 
     /// Replace `max_burst_packets`.
     #[must_use]
-    pub fn with_max_burst_packets(mut self, value: NonZeroUsize) -> Self {
+    pub const fn with_max_burst_packets(mut self, value: NonZeroUsize) -> Self {
         self.max_burst_packets = value;
         self
     }
 
     /// Replace `max_programmes`.
     #[must_use]
-    pub fn with_max_programmes(mut self, value: NonZeroUsize) -> Self {
+    pub const fn with_max_programmes(mut self, value: NonZeroUsize) -> Self {
         self.max_programmes = value;
         self
     }
 
     /// Replace `si_gate_capacity`.
     #[must_use]
-    pub fn with_si_gate_capacity(mut self, value: NonZeroUsize) -> Self {
+    pub const fn with_si_gate_capacity(mut self, value: NonZeroUsize) -> Self {
         self.si_gate_capacity = value;
         self
     }
 
     /// Replace `max_si_queue_packets`.
     #[must_use]
-    pub fn with_max_si_queue_packets(mut self, value: NonZeroUsize) -> Self {
+    pub const fn with_max_si_queue_packets(mut self, value: NonZeroUsize) -> Self {
         self.max_si_queue_packets = value;
         self
     }
 
     /// Replace `pcr_max_interval`.
     #[must_use]
-    pub fn with_pcr_max_interval(mut self, value: Duration) -> Self {
+    pub const fn with_pcr_max_interval(mut self, value: Duration) -> Self {
         self.pcr_max_interval = value;
         self
     }
 
     /// Replace `max_pending_reports`.
     #[must_use]
-    pub fn with_max_pending_reports(mut self, value: NonZeroUsize) -> Self {
+    pub const fn with_max_pending_reports(mut self, value: NonZeroUsize) -> Self {
         self.max_pending_reports = value;
         self
     }
 
     /// Replace `max_report_keys`.
     #[must_use]
-    pub fn with_max_report_keys(mut self, value: usize) -> Self {
+    pub const fn with_max_report_keys(mut self, value: usize) -> Self {
         self.max_report_keys = value;
         self
     }
+    /// Replace `profile`.
+    #[must_use]
+    pub const fn with_profile(mut self, value: broadcast_core::Profile) -> Self {
+        self.profile = value;
+        self
+    }
+    /// Replace `si_mux`.
+    #[must_use]
+    pub const fn with_si_mux(mut self, value: dvb_si::mux::SiMuxLimits) -> Self {
+        self.si_mux = value;
+        self
+    }
 }
+
+/// Every profile: one refused section remembered; the remux only ever registers its own
+/// handful of tables, so the scheduler never refuses one in practice.
+const REMUX_SIMUX_REJECTIONS_KEPT: NonZeroUsize = NonZeroUsize::MIN;
 
 /// Embedded: 512 packets cover one 32 Mbit/s program for about 24 ms (512 x 188 x 8 bits / 32 Mbit/s) on a small device; Provisional until measured (#4834): a TS remux run would exercise it.
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_EMBEDDED: NonZeroUsize =
@@ -546,6 +574,9 @@ mod preset_tests {
                 pcr_max_interval: core::time::Duration::from_millis(100),
                 max_pending_reports: crate::preset_units::non_zero(65_536),
                 max_report_keys: 2048,
+                si_mux: dvb_si::mux::SiMuxLimits::for_profile(broadcast_core::Profile::Headend)
+                    .with_max_rejected(core::num::NonZeroUsize::MIN),
+                profile: broadcast_core::Profile::Headend,
             }
         );
 

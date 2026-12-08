@@ -33,16 +33,16 @@ const TINY_AUS: usize = 400_000;
 const BYTE_CAP_RUNAWAY: usize = 100 * MIB;
 
 fn limits() -> TsDemuxLimits {
-    TsDemuxLimits::new(
-        NonZeroUsize::new(4 * MIB).expect("non-zero"),
-        BACKLOG_PID_LIMIT,
-        4 * MIB,
-        MIB,
-        1024,
-        512,
-        8192,
-        PES_TOTAL_LIMIT,
-    )
+    TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(NonZeroUsize::new(4 * MIB).expect("non-zero"))
+        .with_max_probe_backlog_bytes(BACKLOG_PID_LIMIT)
+        .with_max_probe_backlog_total_bytes(4 * MIB)
+        .with_max_unattributed_bytes(MIB)
+        .with_max_degraded_events(1024)
+        .with_max_programs(512)
+        .with_max_es_pids(8192)
+        .with_max_pes_total_bytes(PES_TOTAL_LIMIT)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop)
 }
 
 fn packet(pid: u16, pusi: bool, cc: u8, payload: &[u8]) -> [u8; PACKET] {

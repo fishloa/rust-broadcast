@@ -324,9 +324,9 @@ fn the_pin_follows_the_base_set_after_a_redirect() {
     let dash = pinned();
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         dash,
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     client.set_mpd_base(
         Url::parse("http://cdn.test/timeline-ffmpeg-quirk/manifest.mpd").expect("URL"),
@@ -557,9 +557,9 @@ fn a_representation_switch_continues_on_the_new_representation_and_reannounces()
 fn switching_to_an_unknown_variant_or_before_the_start_is_an_error() {
     let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     assert_eq!(c.select_representation(0), Err(Error::NotSwitchable));
     let Some(Action::FetchMpd { .. }) = c.poll(now(0)) else {
@@ -573,9 +573,9 @@ fn switching_to_an_unknown_variant_or_before_the_start_is_an_error() {
 fn protocol_misuse_is_a_typed_error_and_changes_nothing() {
     let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let mpd = base_text();
     assert_eq!(c.on_mpd(mpd.as_bytes(), now(0)), Err(Error::MpdNotAwaited));
@@ -620,9 +620,8 @@ fn after_a_fatal_everything_is_ignored() {
     cfg.max_init_failures = 0;
     let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        cfg,
+        (cfg).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let _ = c.poll(now(0));
     c.on_mpd(base_text().as_bytes(), now(0)).unwrap();
@@ -646,9 +645,9 @@ fn after_a_fatal_everything_is_ignored() {
 fn accessors_report_the_presentation() {
     let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     assert_eq!(c.mpd_url().as_str(), URL);
     assert_eq!(c.is_static(), None);
@@ -667,8 +666,8 @@ fn config_validation_names_the_first_bad_field() {
     c.max_segment_bytes = 0;
     assert_eq!(c.validate().unwrap_err().field, "max_segment_bytes");
     let mut c = test_harness::dash::pull_limits();
-    c.limits.max_bytes = 0;
-    assert_eq!(c.validate().unwrap_err().field, "limits.max_bytes");
+    c.limits.xml.max_bytes = 0;
+    assert_eq!(c.validate().unwrap_err().field, "limits.xml.max_bytes");
 }
 
 #[test]
@@ -769,9 +768,9 @@ fn a_retried_resource_is_requested_before_anything_queued_behind_it() {
     use broadcast_net::failures::Failure;
     let mut c = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(URL).expect("URL"),
-        core::num::NonZeroUsize::MAX,
         test_harness::dash::dash_config(),
-        test_harness::dash::pull_limits(),
+        (test_harness::dash::pull_limits())
+            .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
     ));
     let _ = c.poll(now(0));
     c.on_mpd(base_text().as_bytes(), now(0)).unwrap();

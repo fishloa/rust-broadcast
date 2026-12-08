@@ -79,7 +79,7 @@ fn add_track_registers_audio_after_video_only_segments_were_already_cut() {
     // ── Phase 1: build video-only (as if audio hadn't resolved yet) ─────────
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![video_spec],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -241,7 +241,7 @@ fn add_track_before_output_reanchors_to_video_without_a_discontinuity() {
     let vid = video.track_id;
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![audio],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -269,7 +269,7 @@ fn adding_a_non_video_track_before_output_keeps_the_anchor() {
     let id = audio.track_id;
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![audio],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -292,7 +292,7 @@ fn adding_video_after_buffered_audio_keeps_the_anchor() {
     let id = audio.track_id;
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![audio],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -317,7 +317,7 @@ fn adding_video_after_a_cut_keeps_the_existing_anchor() {
     let vid = video.track_id;
     let mut seg = StreamingTsHlsSegmenter::new(
         vec![video],
-        1,
+        core::time::Duration::from_secs(1),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

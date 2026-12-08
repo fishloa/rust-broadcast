@@ -42,7 +42,7 @@ impl TimelineJumpConfig {
     /// forward step larger than the elapsed delivery time plus `forward_slack`,
     /// marks a new timeline.
     #[must_use]
-    pub const fn new(backward: Duration, forward_slack: Duration) -> Self {
+    pub(crate) const fn new(backward: Duration, forward_slack: Duration) -> Self {
         Self {
             backward,
             forward_slack,

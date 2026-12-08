@@ -216,8 +216,10 @@ fn a_live_stream_reports_the_first_dropped_block_before_it_ends() {
     use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 
     let bytes = with_every_syncword_damaged("mkv/ac3.mkv");
-    let config =
-        MatroskaDemuxConfig::new(test_harness::collect::matroska_limits(), 64 << 20, 64 << 20);
+    let config = MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(test_harness::collect::matroska_limits())
+        .with_max_held_bytes(64 << 20)
+        .with_max_unspaced_hold_bytes(64 << 20);
     let mut demux = MatroskaDemux::sequential(config);
     let mut damages = Vec::new();
     for piece in bytes.chunks(512) {

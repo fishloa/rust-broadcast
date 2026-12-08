@@ -24,11 +24,11 @@ const PLAYLIST_LIMIT: Limit = Limit::new("HLS playlist", PLAYLIST_BYTES);
 
 /// Parse bounds this example validates under: a playlist is read whole up to
 /// [`PLAYLIST_BYTES`], and no count in it can exceed its length.
-const PARSE_LIMITS: broadcast_hls::limits::Limits = broadcast_hls::limits::Limits {
-    max_playlist_bytes: PLAYLIST_BYTES as usize,
-    max_segments: PLAYLIST_BYTES as usize,
-    max_segment_bytes: 64 << 20,
-};
+const PARSE_LIMITS: broadcast_hls::limits::Limits =
+    broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_playlist_bytes(PLAYLIST_BYTES as usize)
+        .with_max_segments(PLAYLIST_BYTES as usize)
+        .with_max_segment_bytes(64 << 20);
 
 const DEFAULT_SET: [&str; 5] = [
     "valid.m3u8",

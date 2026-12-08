@@ -480,9 +480,6 @@ fn a_limits_bounded_registration_parses_downcasts_and_is_refused_over_the_limit(
         Some(&LimitedBox(vec![1, 2, 3]))
     );
     assert_eq!(parsed.try_to_bytes().expect("write"), bytes);
-    let tight = isobmff::Limits {
-        max_items: 2,
-        ..limits
-    };
+    let tight = limits.with_max_items(2);
     assert!(registry.parse(None, &bytes, &tight).is_err());
 }

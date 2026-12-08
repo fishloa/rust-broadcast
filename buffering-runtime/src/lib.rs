@@ -43,18 +43,12 @@
 //! use core::time::Duration;
 //!
 //! use broadcast_common::clock33::Clock27;
-//! use buffering_runtime::{BufferController, ControllerConfig, Event, JitterConfig, PolicyConfig, pts90k_to_clock27};
+//! use buffering_runtime::{BufferController, ControllerConfig, Event, pts90k_to_clock27};
 //!
-//! // The queue and track caps (the last two numbers) are yours; the library supplies none.
-//! let config = ControllerConfig::new(
-//!     JitterConfig::for_profile(broadcast_core::Profile::Server),
-//!     PolicyConfig::for_profile(broadcast_core::Profile::Server),
-//!     Duration::from_millis(20),
-//!     Duration::from_millis(200),
-//!     16,
-//!     16,
-//! )
-//! .unwrap();
+//! // Every number comes from the profile's preset; replace any with its setter.
+//! let config = ControllerConfig::for_profile(broadcast_core::Profile::Server)
+//!     .with_event_queue_cap(16)
+//!     .with_max_tracks(16);
 //! let mut c = BufferController::new(config, None).unwrap();
 //! let mut now = Duration::ZERO; // your monotonic clock, as a span since its origin
 //! let mut pcr = Clock27::from_27mhz(1_000_000).unwrap(); // 27 MHz tick count, from the TS

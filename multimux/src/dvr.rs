@@ -111,14 +111,15 @@ const PROGRAMME_GATE_CAPACITY: NonZeroUsize = match NonZeroUsize::new(65_536) {
 
 /// How the programme-tracking feed locks onto a raw TS stream: five sync
 /// bytes at a 188-, 192- or 204-byte stride.
-const PROGRAMME_RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
-    match NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
-        Some(n) => n,
-        None => NonZeroUsize::MIN,
-    },
-    &mpeg_ts::resync::PacketStride::ALL,
-    mpeg_ts::resync::Unlocked::KeepWindow,
-);
+const PROGRAMME_RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
+    .with_confirmations(
+        match NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+            Some(n) => n,
+            None => NonZeroUsize::MIN,
+        },
+    )
+    .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+    .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
 
 /// The archive name of a route, or of one of its programs (see
 /// [the module docs](self#on-disk-layout)): `dvr_runtime::layout`'s
@@ -544,23 +545,23 @@ impl DvrConfig {
 
     /// The bounds of one catch-up archive reader's parsed-playlist cache.
     pub(crate) fn cache_limits(&self) -> dvr_runtime::fs::CacheLimits {
-        dvr_runtime::fs::CacheLimits::new(
-            self.index_cache_entries,
-            self.index_cache_segments,
-            self.playlist_limits(),
-        )
+        dvr_runtime::fs::CacheLimits::for_profile(broadcast_core::Profile::Server)
+            .with_entries(self.index_cache_entries)
+            .with_segments(self.index_cache_segments)
+            .with_playlist(self.playlist_limits())
     }
 
     fn playlist_limits(&self) -> broadcast_hls::limits::Limits {
-        broadcast_hls::limits::Limits {
-            max_playlist_bytes: self.max_playlist_bytes,
-            max_segments: DEFAULT_MAX_PLAYLIST_SEGMENTS,
-            max_segment_bytes: broadcast_client::Config::for_profile(
-                broadcast_core::Profile::Server,
-                broadcast_client::SourceKind::Auto,
+        broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_playlist_bytes(self.max_playlist_bytes)
+            .with_max_segments(DEFAULT_MAX_PLAYLIST_SEGMENTS)
+            .with_max_segment_bytes(
+                broadcast_client::Config::for_profile(
+                    broadcast_core::Profile::Server,
+                    broadcast_client::SourceKind::Auto,
+                )
+                .max_segment_bytes,
             )
-            .max_segment_bytes,
-        }
     }
 
     fn retention(&self) -> RetentionLimits {
@@ -582,14 +583,15 @@ impl DvrConfig {
     ) -> ArchiveConfig {
         let period =
             (self.period_duration_secs > 0).then(|| Duration::from_secs(self.period_duration_secs));
-        let config = ArchiveConfig::new(
+        let config = ArchiveConfig::for_profile(
+            broadcast_core::Profile::Headend,
             container,
             target_duration,
-            self.retention(),
-            self.store_retries,
-            self.max_queued_inits,
-            self.max_playlist_bytes,
         )
+        .with_retention(self.retention())
+        .with_store_retries(self.store_retries)
+        .with_max_queued_inits(self.max_queued_inits)
+        .with_max_playlist_bytes(self.max_playlist_bytes)
         .with_period_duration(period)
         .with_overrun(self.overrun.into())
         .with_seq_offset(seq_offset);
@@ -865,7 +867,10 @@ mod tests {
         assert_eq!(set.store_retries, 0);
         assert_eq!(
             set.cache_limits(),
-            dvr_runtime::fs::CacheLimits::new(8, 64, set.playlist_limits())
+            dvr_runtime::fs::CacheLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_entries(8)
+                .with_segments(64)
+                .with_playlist(set.playlist_limits())
         );
         assert_eq!(
             set.lock_retry(),

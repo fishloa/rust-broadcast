@@ -43,14 +43,15 @@ fn step(writer: &mut ArchiveWriter, seq: u32) {
 
 fn bytes_to_plan_one_segment(closed_periods: u32) -> usize {
     let retention = RetentionLimits::unlimited().with_periods(NonZeroUsize::MAX);
-    let config = ArchiveConfig::new(
+    let config = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::from_secs(SEGMENT_SECS),
-        retention,
-        STORE_RETRIES,
-        NonZeroUsize::MIN,
-        test_harness::limits::hls().max_playlist_bytes,
     )
+    .with_retention(retention)
+    .with_store_retries(STORE_RETRIES)
+    .with_max_queued_inits(NonZeroUsize::MIN)
+    .with_max_playlist_bytes(test_harness::limits::hls().max_playlist_bytes)
     .with_period_duration(Some(Duration::from_secs(u64::MAX / 2)));
     let mut writer = ArchiveWriter::new(config).expect("writer");
     let mut seq = 0u32;

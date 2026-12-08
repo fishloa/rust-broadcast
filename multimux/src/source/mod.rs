@@ -129,17 +129,17 @@ pub(crate) fn ts_demux_limits(
     max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
     damaged_units: transmux::UnitLossPolicy,
 ) -> transmux::TsDemuxLimits {
-    transmux::TsDemuxLimits::new(
-        max_pes_unit_bytes.unwrap_or(core::num::NonZeroUsize::MAX),
-        TS_PROBE_BACKLOG_BYTES,
-        TS_PROBE_BACKLOG_TOTAL_BYTES,
-        TS_UNATTRIBUTED_BYTES,
-        TS_DEGRADED_EVENTS_MAX,
-        TS_PROGRAMMES_MAX,
-        TS_ES_PIDS_MAX,
-        TS_PES_TOTAL_BYTES,
-    )
-    .with_damaged_units(damaged_units)
+    transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_pes_unit_bytes(max_pes_unit_bytes.unwrap_or(core::num::NonZeroUsize::MAX))
+        .with_max_probe_backlog_bytes(TS_PROBE_BACKLOG_BYTES)
+        .with_max_probe_backlog_total_bytes(TS_PROBE_BACKLOG_TOTAL_BYTES)
+        .with_max_unattributed_bytes(TS_UNATTRIBUTED_BYTES)
+        .with_max_degraded_events(TS_DEGRADED_EVENTS_MAX)
+        .with_max_programs(TS_PROGRAMMES_MAX)
+        .with_max_es_pids(TS_ES_PIDS_MAX)
+        .with_max_pes_total_bytes(TS_PES_TOTAL_BYTES)
+        .with_damaged_units(transmux::UnitLossPolicy::Drop)
+        .with_damaged_units(damaged_units)
 }
 
 /// How long a TS-carrying input waits for a PID the PMT declares but that has
@@ -164,12 +164,11 @@ pub(crate) fn ts_session_limits(
     max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
     damaged_units: transmux::UnitLossPolicy,
 ) -> media_plane::ts_session::TsSessionLimits {
-    media_plane::ts_session::TsSessionLimits {
-        demux: ts_demux_limits(max_pes_unit_bytes, damaged_units),
-        held: held_limits(),
-        silent_pid_settle: TS_SILENT_PID_SETTLE,
-        read_bytes: const_nz(TS_READ_BYTES),
-    }
+    media_plane::ts_session::TsSessionLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_demux(ts_demux_limits(max_pes_unit_bytes, damaged_units))
+        .with_held(held_limits())
+        .with_silent_pid_settle(TS_SILENT_PID_SETTLE)
+        .with_read_bytes(const_nz(TS_READ_BYTES))
 }
 
 /// Sample bytes a live (continuous) pull input's session may hold queued for the host: the host
@@ -181,6 +180,7 @@ pub const DEFAULT_LIVE_EVENT_QUEUE_BYTES: usize = 32 * 1024 * 1024;
 /// [`crate::config::Config::max_inflight_fetches`] and
 /// [`crate::config::Config::live_event_queue_bytes`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PullLimits {
     /// Largest resource or manifest response body one pull input reads into
     /// memory.
@@ -190,6 +190,29 @@ pub struct PullLimits {
     /// Sample bytes a live (continuous) pull input's session may hold queued
     /// for the host.
     pub live_event_queue_bytes: usize,
+}
+
+impl PullLimits {
+    /// Replace [`Self::max_http_body_bytes`].
+    #[must_use]
+    pub const fn with_max_http_body_bytes(mut self, max_http_body_bytes: usize) -> Self {
+        self.max_http_body_bytes = max_http_body_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_inflight_fetches`].
+    #[must_use]
+    pub const fn with_max_inflight_fetches(mut self, max_inflight_fetches: usize) -> Self {
+        self.max_inflight_fetches = max_inflight_fetches;
+        self
+    }
+
+    /// Replace [`Self::live_event_queue_bytes`].
+    #[must_use]
+    pub const fn with_live_event_queue_bytes(mut self, live_event_queue_bytes: usize) -> Self {
+        self.live_event_queue_bytes = live_event_queue_bytes;
+        self
+    }
 }
 
 /// Whole bodies a segmented input's queue holds: the one being delivered and the
@@ -291,12 +314,11 @@ impl ReconnectPacing {
 /// connect, handshake, read-idle and write timeouts this application chose.
 #[must_use]
 pub fn default_timeouts() -> Timeouts {
-    Timeouts::new(
-        DEFAULT_CONNECT_TIMEOUT,
-        DEFAULT_TRANSPORT_HANDSHAKE_TIMEOUT,
-        DEFAULT_READ_TIMEOUT,
-        driver::DEFAULT_WRITE_TIMEOUT,
-    )
+    Timeouts::for_profile(broadcast_core::Profile::Headend)
+        .with_connect(DEFAULT_CONNECT_TIMEOUT)
+        .with_handshake(DEFAULT_TRANSPORT_HANDSHAKE_TIMEOUT)
+        .with_read_idle(DEFAULT_READ_TIMEOUT)
+        .with_write(driver::DEFAULT_WRITE_TIMEOUT)
 }
 
 /// The ingest [`Timeouts`] a [`crate::config::Config`] selects (issue #663 P5,
@@ -1174,17 +1196,16 @@ mod server_preset_pins {
         let trunk = media_plane::trunk::TrunkLimits::for_profile(Profile::Server);
         assert_eq!(
             trunk,
-            media_plane::trunk::TrunkLimits {
-                timed_capacity: nz(64),
-                sparse_capacity: nz(16),
-                segment_capacity: nz(8),
-                event_capacity: nz(64),
-                part_capacity: nz(64),
-                waiter_capacity: nz(65_536),
-                handover_log_capacity: nz(32),
-                track_change_log_capacity: nz(1024),
-                stall_ingest_max_wait: Duration::from_secs(30),
-            }
+            media_plane::trunk::TrunkLimits::for_profile(broadcast_core::Profile::Headend)
+                .with_timed_capacity(nz(64))
+                .with_sparse_capacity(nz(16))
+                .with_segment_capacity(nz(8))
+                .with_event_capacity(nz(64))
+                .with_part_capacity(nz(64))
+                .with_waiter_capacity(nz(65_536))
+                .with_handover_log_capacity(nz(32))
+                .with_track_change_log_capacity(nz(1024))
+                .with_stall_ingest_max_wait(Duration::from_secs(30))
         );
         let handshake = media_plane::ingress::HandshakePolicy::establish_by(
             broadcast_core::stage::Instant::ZERO,
@@ -1215,8 +1236,8 @@ mod server_preset_pins {
         assert_eq!(segmenter.caption_scan_window, Duration::from_secs(10));
         assert_eq!(segmenter.pump_batch_items, nz(512));
         assert_eq!(segmenter.leader_duration_history, 512);
-        assert_eq!(segmenter.ts_max_pcr_fill, Duration::from_secs(10));
-        assert_eq!(segmenter.ts_catch_up_hold, Duration::from_secs(1));
+        assert_eq!(segmenter.ts.max_pcr_fill, Duration::from_secs(10));
+        assert_eq!(segmenter.ts.catch_up_hold, Duration::from_secs(1));
         assert_eq!(segmenter.publish, publish);
         assert_eq!(segmenter.pending, pending);
         assert_eq!(segmenter.trunk, trunk);

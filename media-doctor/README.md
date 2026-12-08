@@ -96,11 +96,10 @@ let mut report = Report::with_cap(10_000);
 check_hls_playlist(
     "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:15.0,\nseg0.ts\n#EXT-X-ENDLIST\n",
     &mut report,
-    &broadcast_hls::limits::Limits {
-        max_playlist_bytes: 1 << 20,
-        max_segments: 10_000,
-        max_segment_bytes: 1 << 30,
-    },
+    &broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Server)
+        .with_max_playlist_bytes(1 << 20)
+        .with_max_segments(10_000)
+        .with_max_segment_bytes(1 << 30),
 );
 for f in report.findings() {
     println!("[{}] {} @ {:?}: {}", f.severity.name(), f.rule_id, f.location, f.message);

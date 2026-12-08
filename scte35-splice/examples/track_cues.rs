@@ -33,9 +33,10 @@ fn at(event_id: u32, out: bool, pts: u64) -> Result<SpliceInsert, Box<dyn std::e
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut tracker = SpliceTracker::new(TrackerLimits {
-        max_open_events: NonZeroUsize::new(16).ok_or("zero")?,
-    });
+    let mut tracker = SpliceTracker::new(
+        TrackerLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_open_events(NonZeroUsize::new(16).ok_or("zero")?),
+    );
     let now_pts = 1_000_000;
 
     let cues = [

@@ -38,10 +38,9 @@ fn digest_verifier() -> Verifier {
         USER,
         PASSWORD,
         REALM,
-        broadcast_auth::DigestLimits {
-            nonce_lifetime: std::time::Duration::from_secs(3600),
-            nc_capacity: 65_536,
-        },
+        broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_nonce_lifetime(std::time::Duration::from_secs(3600))
+            .with_nc_capacity(65_536),
         jiff::Timestamp::now,
     )
     .expect("OS random source")
@@ -362,10 +361,7 @@ fn replay_policy_is_the_shared_auth_state_policy() {
         }
     }
 
-    let bounds = webrtc_runtime::AuthBounds {
-        max_replays: 0,
-        ..crate::AUTH_BOUNDS
-    };
+    let bounds = crate::AUTH_BOUNDS.with_max_replays(0);
     let mut client =
         WhipClient::new(WebRtcClientConfig::new(endpoint(), bounds).with_credentials(digest()));
     client.offer(SDP_OFFER.to_vec()).expect("offer");

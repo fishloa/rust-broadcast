@@ -99,13 +99,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         track.config.clone(),
         track.timescale,
     );
-    let limits = RtpStreamLimits::new(
-        1 << 20,
-        64,
-        64,
-        std::num::NonZeroUsize::new(64).expect("non-zero"),
-        std::time::Duration::from_secs(5),
-    );
+    let limits = RtpStreamLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_au_bytes(1 << 20)
+        .with_max_reorder_window(64)
+        .with_reorder_depth(64)
+        .with_max_loss_events(std::num::NonZeroUsize::new(64).expect("non-zero"))
+        .with_max_track_wall_skew(std::time::Duration::from_secs(5));
     let mut depacketiser = RtpStreamDepacketiser::new(vec![rtp_track], limits);
     let _ = depacketiser.push(TRACK, &[0u8; 12]);
     println!("RTP depacketiser ready");

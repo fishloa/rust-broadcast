@@ -31,13 +31,12 @@ impl Namespace for Ns {
 }
 
 fn test_limits() -> XmlLimits {
-    XmlLimits {
-        max_bytes: 4 << 20,
-        max_depth: 32,
-        max_elements: 100_000,
-        max_attribute_bytes: 8 * 1024,
-        max_attributes: 256,
-    }
+    XmlLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_bytes(4 << 20)
+        .with_max_depth(32)
+        .with_max_elements(100_000)
+        .with_max_attribute_bytes(8 * 1024)
+        .with_max_attributes(256)
 }
 
 fn read(xml: &str) -> Result<Elem<Ns>, XmlError> {

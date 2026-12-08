@@ -106,7 +106,7 @@ where
 fn ts_hls() -> StreamingTsHlsSegmenter {
     StreamingTsHlsSegmenter::new(
         vec![video_track(), audio_track()],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),
@@ -227,7 +227,7 @@ fn cmaf_states_an_audio_only_segment_from_its_audio() {
 fn ts_hls_states_the_video_span_when_audio_joins_late() {
     let mut stage = StreamingTsHlsSegmenter::new(
         vec![video_track()],
-        TARGET_SECS,
+        core::time::Duration::from_secs(u64::from(TARGET_SECS)),
         usize::MAX,
         test_harness::pending_limits(),
         test_harness::limits::ts_hls_timings(),

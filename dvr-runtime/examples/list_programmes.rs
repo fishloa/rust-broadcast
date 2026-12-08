@@ -42,14 +42,15 @@ const GATE_CAPACITY: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(
 };
 
 /// Five sync bytes at a 188-, 192- or 204-byte stride.
-const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new(
-    match std::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
-        Some(n) => n,
-        None => std::num::NonZeroUsize::MIN,
-    },
-    &mpeg_ts::resync::PacketStride::ALL,
-    mpeg_ts::resync::Unlocked::KeepWindow,
-);
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
+    .with_confirmations(
+        match std::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+            Some(n) => n,
+            None => std::num::NonZeroUsize::MIN,
+        },
+    )
+    .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+    .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let scratch;
@@ -64,25 +65,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .ok_or("usage: list_programmes <input.ts>")?;
     let len = std::fs::metadata(&input)?.len();
-    let trunk = Trunk::new(TrunkConfig::new(TrunkLimits {
-        timed_capacity: std::num::NonZeroUsize::MIN.saturating_add(63),
-        sparse_capacity: std::num::NonZeroUsize::MIN.saturating_add(15),
-        segment_capacity: std::num::NonZeroUsize::MIN.saturating_add(15),
-        event_capacity: std::num::NonZeroUsize::MIN.saturating_add(63),
-        part_capacity: std::num::NonZeroUsize::MIN.saturating_add(63),
-        waiter_capacity: std::num::NonZeroUsize::MIN.saturating_add(1023),
-        handover_log_capacity: std::num::NonZeroUsize::MIN.saturating_add(31),
-        track_change_log_capacity: std::num::NonZeroUsize::MIN.saturating_add(1023),
-        stall_ingest_max_wait: std::time::Duration::from_secs(30),
-    }));
-    let config = ArchiveConfig::new(
+    let trunk = Trunk::new(TrunkConfig::new(
+        TrunkLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_timed_capacity(std::num::NonZeroUsize::MIN.saturating_add(63))
+            .with_sparse_capacity(std::num::NonZeroUsize::MIN.saturating_add(15))
+            .with_segment_capacity(std::num::NonZeroUsize::MIN.saturating_add(15))
+            .with_event_capacity(std::num::NonZeroUsize::MIN.saturating_add(63))
+            .with_part_capacity(std::num::NonZeroUsize::MIN.saturating_add(63))
+            .with_waiter_capacity(std::num::NonZeroUsize::MIN.saturating_add(1023))
+            .with_handover_log_capacity(std::num::NonZeroUsize::MIN.saturating_add(31))
+            .with_track_change_log_capacity(std::num::NonZeroUsize::MIN.saturating_add(1023))
+            .with_stall_ingest_max_wait(std::time::Duration::from_secs(30)),
+    ));
+    let config = ArchiveConfig::for_profile(
+        broadcast_core::Profile::Headend,
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        RetentionLimits::unlimited().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
-        3,
-        std::num::NonZeroUsize::MAX,
-        PLAYLIST_BYTES,
     )
+    .with_retention(
+        RetentionLimits::unlimited().with_periods(std::num::NonZeroUsize::new(4).unwrap()),
+    )
+    .with_store_retries(3)
+    .with_max_queued_inits(std::num::NonZeroUsize::MAX)
+    .with_max_playlist_bytes(PLAYLIST_BYTES)
     .with_period_duration(Some(Duration::from_secs(3600)))
     .with_programme_service(dvr_runtime::ProgrammeService::new(
         0x0601,
@@ -138,11 +143,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             PeriodNum::new(period),
             ArchiveContainer::Ts,
             text.as_bytes(),
-            &broadcast_hls::limits::Limits {
-                max_playlist_bytes: PLAYLIST_BYTES,
-                max_segments: 1_000_000,
-                max_segment_bytes: 64 << 20,
-            },
+            &broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+                .with_max_playlist_bytes(PLAYLIST_BYTES)
+                .with_max_segments(1_000_000)
+                .with_max_segment_bytes(64 << 20),
         )?;
         for programme in playlist.programmes {
             println!(

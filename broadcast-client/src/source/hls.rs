@@ -10,7 +10,7 @@ use http::{HeaderMap, StatusCode};
 
 use broadcast_core::ids::TrackId;
 use hls_runtime::client::{
-    Action as HlsAction, ClientBounds, Error as CoreError, FailedFetch, FailureVerdict, HlsClient,
+    Action as HlsAction, Error as CoreError, FailedFetch, FailureVerdict, HlsClient,
     HlsClientConfig, KeyId, Output, ResourceId,
 };
 use url::Url;
@@ -142,15 +142,14 @@ impl HlsSource {
         let client = HlsClient::new(
             HlsClientConfig::new(
                 url.clone(),
-                config.output_bound()?,
                 config.ts_http.ts_demux,
                 config.hls_limits,
-                ClientBounds {
-                    max_segment_failures: config.max_segment_failures,
-                    ..config.hls_bounds
-                },
+                config
+                    .hls_bounds
+                    .with_max_segment_failures(config.max_segment_failures),
                 config.isobmff_limits,
             )
+            .with_max_queued_output_bytes(config.output_bound()?)
             .with_variant_policy(config.variant_policy.clone())
             .with_damage_policy(config.damage_policy.clone()),
         );

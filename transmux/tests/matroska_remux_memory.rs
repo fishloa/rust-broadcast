@@ -72,11 +72,12 @@ fn a_four_gib_matroska_remux_holds_one_block_not_the_stream() {
     );
 
     let mut file = std::fs::File::open(&path).expect("open generated Matroska");
-    let mut demux = MatroskaDemux::sequential(MatroskaDemuxConfig::new(
-        test_harness::collect::matroska_limits(),
-        64 << 20,
-        64 << 20,
-    ));
+    let mut demux = MatroskaDemux::sequential(
+        MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_limits(test_harness::collect::matroska_limits())
+            .with_max_held_bytes(64 << 20)
+            .with_max_unspaced_hold_bytes(64 << 20),
+    );
     let mut mux = TsMuxStage::new(
         Some(DEFAULT_PSI_INTERVAL),
         u64::MAX,

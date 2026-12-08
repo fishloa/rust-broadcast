@@ -32,11 +32,12 @@ const TF1_FOLLOWING_EVENT_ID: u16 = 0x7858;
 const EIT_PID: u16 = 0x12;
 
 fn test_resync() -> mpeg_ts::resync::ResyncConfig {
-    mpeg_ts::resync::ResyncConfig::new(
-        core::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
-        &mpeg_ts::resync::PacketStride::ALL,
-        mpeg_ts::resync::Unlocked::KeepWindow,
-    )
+    mpeg_ts::resync::ResyncConfig::standard()
+        .with_confirmations(
+            core::num::NonZeroUsize::MIN.saturating_add(mpeg_ts::resync::LOCK_CONFIRMATIONS - 1),
+        )
+        .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+        .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow)
 }
 
 #[test]
@@ -101,7 +102,10 @@ fn feed_in_chunks(tracker: &mut PresentEventTracker, bytes: &[u8]) {
 /// following event, wire bytes (the capture splits present and following
 /// across two sections).
 fn tf1_following_section(ts_bytes: &[u8]) -> Vec<u8> {
-    let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+    let mut demux = SiDemux::new(
+        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_gate_capacity(core::num::NonZeroUsize::MAX),
+    );
     for packet in ts_bytes.chunks_exact(TS_PACKET_SIZE) {
         for event in demux.feed(packet) {
             let section = event.bytes();

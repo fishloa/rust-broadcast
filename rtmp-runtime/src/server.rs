@@ -125,7 +125,8 @@ const CAPABILITIES: f64 = 31.0;
 
 /// The bounds a [`ServerSession`] holds its peer to. The crate supplies none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
 pub struct ServerLimits {
     /// The chunk reassembly bounds (message length, chunk streams, total in-progress bytes,
     /// announced chunk size; #1108/RTMP-W1).
@@ -147,8 +148,8 @@ pub struct ServerLimits {
 /// Configuration for a [`ServerSession`].
 ///
 /// `#[non_exhaustive]`: fields may grow (e.g. a future `app` gate alongside
-/// `expected_stream_key`). Construct via [`RtmpServerConfig::new`] plus the
-/// `with_*` builder methods rather than a struct literal.
+/// `expected_stream_key`). Construct via [`RtmpServerConfig::for_profile`]
+/// plus the `with_*` builder methods rather than a struct literal.
 #[non_exhaustive]
 #[derive(Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -200,7 +201,7 @@ impl RtmpServerConfig {
     /// A configuration advertising `chunk_size`, `window_ack_size` and `peer_bandwidth` on
     /// `connect`, admitting any publisher and holding its peer to `limits`.
     #[must_use]
-    pub fn new(
+    pub(crate) fn new(
         limits: ServerLimits,
         chunk_size: u32,
         window_ack_size: u32,
@@ -219,7 +220,7 @@ impl RtmpServerConfig {
     /// Set [`RtmpServerConfig::expected_stream_key`]. `#[non_exhaustive]` forbids
     /// struct-literal construction of this type from outside the crate, so
     /// this (plus the other `with_*` builders below) is how a caller
-    /// customises a field starting from [`RtmpServerConfig::new`].
+    /// customises a field starting from [`RtmpServerConfig::for_profile`].
     #[must_use]
     pub fn with_expected_stream_key(mut self, expected_stream_key: Option<String>) -> Self {
         self.expected_stream_key = expected_stream_key;
@@ -247,6 +248,20 @@ impl RtmpServerConfig {
         damage_policy: broadcast_core::damage::DamagePolicy,
     ) -> Self {
         self.damage_policy = damage_policy;
+        self
+    }
+
+    /// Replace [`Self::window_ack_size`].
+    #[must_use]
+    pub const fn with_window_ack_size(mut self, window_ack_size: u32) -> Self {
+        self.window_ack_size = window_ack_size;
+        self
+    }
+
+    /// Replace [`Self::peer_bandwidth`].
+    #[must_use]
+    pub const fn with_peer_bandwidth(mut self, peer_bandwidth: u32) -> Self {
+        self.peer_bandwidth = peer_bandwidth;
         self
     }
 }

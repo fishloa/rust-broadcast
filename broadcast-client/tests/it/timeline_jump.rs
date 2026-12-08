@@ -565,10 +565,11 @@ fn config_none_disables_detector() {
     )));
     assert_eq!(
         test_harness::client::config().timeline_jump,
-        Some(TimelineJumpConfig::new(
-            Duration::from_millis(1_000),
-            Duration::from_millis(5_000)
-        ))
+        Some(
+            TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_backward(Duration::from_millis(1_000))
+                .with_forward_slack(Duration::from_millis(5_000))
+        )
     );
 }
 
@@ -577,18 +578,20 @@ fn config_custom_thresholds_applied() {
     let bytes = test_fixtures::read(SMALL);
     let tight = {
         let mut new_config = test_harness::client::config();
-        new_config.timeline_jump = Some(TimelineJumpConfig::new(
-            Duration::from_millis(500),
-            Duration::from_millis(1_000),
-        ));
+        new_config.timeline_jump = Some(
+            TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_backward(Duration::from_millis(500))
+                .with_forward_slack(Duration::from_millis(1_000)),
+        );
         new_config
     };
     let loose = {
         let mut new_config = test_harness::client::config();
-        new_config.timeline_jump = Some(TimelineJumpConfig::new(
-            Duration::from_millis(2_000),
-            Duration::from_millis(20_000),
-        ));
+        new_config.timeline_jump = Some(
+            TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+                .with_backward(Duration::from_millis(2_000))
+                .with_forward_slack(Duration::from_millis(20_000)),
+        );
         new_config
     };
     let back = |_: &Boundary| -(SEC_US - BACKWARD_MARGIN_US);
@@ -1762,5 +1765,7 @@ fn only_the_first_rendered_audio_track_is_watched() {
 }
 
 fn default_jump() -> TimelineJumpConfig {
-    TimelineJumpConfig::new(Duration::from_millis(1_000), Duration::from_millis(5_000))
+    TimelineJumpConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_backward(Duration::from_millis(1_000))
+        .with_forward_slack(Duration::from_millis(5_000))
 }

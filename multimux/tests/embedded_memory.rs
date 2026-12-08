@@ -120,12 +120,12 @@ fn hls_client(config: HlsClientConfig, playlist: &[u8], init: &[u8], segment: &[
 fn hls_config() -> HlsClientConfig {
     HlsClientConfig::new(
         Url::parse(PLAYLIST_URL).expect("a test names a URL"),
-        std::num::NonZeroUsize::new(1 << 20).expect("non-zero"),
         transmux::TsDemuxLimits::for_profile(Profile::Embedded),
         broadcast_hls::limits::Limits::for_profile(Profile::Embedded),
         hls_runtime::client::ClientBounds::for_profile(Profile::Embedded),
         isobmff::Limits::for_profile(Profile::Embedded),
     )
+    .with_max_queued_output_bytes(std::num::NonZeroUsize::new(1 << 20).expect("non-zero"))
 }
 
 fn playlist(init: bool) -> Vec<u8> {
