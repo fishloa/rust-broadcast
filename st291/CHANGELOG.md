@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-08
+
+### Changed
+- Now depends on `rtp-packet` 0.11 (was 0.10), matching the rest of the 2026-12-08 release. Older releases of this crate stay on the previous lines and clash with that release's crates. No API change of its own.
+
 ## [0.10.1] - 2026-12-05
 
 ### Changed

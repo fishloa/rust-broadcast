@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-bitstream"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "broadcast-core",
  "isobmff",
@@ -193,7 +193,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "caption-convert"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -294,7 +294,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "container-probe"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-core",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "rtp-packet"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1140,7 +1140,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "st291"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1223,7 +1223,7 @@ dependencies = [
 
 [[package]]
 name = "timed-metadata"
-version = "0.13.1"
+version = "0.14.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",

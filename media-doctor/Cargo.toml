@@ -33,7 +33,7 @@ required-features = ["cli"]
 # nothing else had built the binary (it used to be masked by an earlier
 # all-features build in the same CI job sharing one target dir).
 [dependencies]
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.1", default-features = false, features = ["h264", "hevc", "aac", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["h264", "hevc", "aac", "isobmff"] }
 broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false }
 broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
@@ -58,7 +58,7 @@ broadcast-hls    = { path = "../broadcast-hls", version = "0.11.0", default-feat
 # / audit MD-W7): a file that is a TS but does not start on a packet boundary,
 # or uses the 192-byte M2TS / 204-byte RS framing, must still be routed to the
 # TS diagnostics. Only the binary needs it, so it is behind `cli`.
-container-probe  = { path = "../container-probe", version = "0.7.0", optional = true, default-features = false }
+container-probe  = { path = "../container-probe", version = "0.8.0", optional = true, default-features = false }
 clap             = { workspace = true, optional = true, features = ["derive"] }
 serde            = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
 serde_json       = { version = "1.0", default-features = false, features = ["alloc"], optional = true }

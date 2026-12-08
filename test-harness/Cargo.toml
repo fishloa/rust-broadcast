@@ -9,7 +9,7 @@ publish = false
 description = "Shared test harnesses for workspace integration tests (unpublished)."
 
 [dependencies]
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.1", default-features = false, features = ["h264", "hevc", "ac3"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["h264", "hevc", "ac3"] }
 broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false, features = ["std"] }
 broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false, features = ["std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
@@ -20,7 +20,7 @@ srt-runtime = { path = "../srt-runtime", version = "0.14.0", features = ["link"]
 rtsp-runtime = { path = "../rtsp-runtime", version = "0.16.0" }
 broadcast-auth = { path = "../broadcast-auth", version = "0.11.0" }
 broadcast-hls = { path = "../broadcast-hls", version = "0.11.0" }
-container-probe = { path = "../container-probe", version = "0.7.0" }
+container-probe = { path = "../container-probe", version = "0.8.0" }
 dash-runtime = { path = "../dash-runtime", version = "0.9.0" }
 smooth-runtime = { path = "../smooth-runtime", version = "0.6.0" }
 broadcast-dash = { path = "../broadcast-dash", version = "0.5.0" }

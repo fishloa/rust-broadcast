@@ -21,7 +21,7 @@ broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-featur
 dvb-conformance  = { path = "../dvb-conformance",  version = "17.2.0",     default-features = false }
 mpeg-ts          = { path = "../mpeg-ts",          version = "0.12.0", default-features = false }
 scte35-splice    = { path = "../scte35-splice",    version = "9.2.0",     default-features = false }
-timed-metadata   = { path = "../timed-metadata",   version = "0.13.1", default-features = false }
+timed-metadata   = { path = "../timed-metadata",   version = "0.14.0", default-features = false }
 media-doctor     = { path = "../media-doctor",     version = "0.20.0",   default-features = false }
 media-plane      = { path = "../media-plane",      version = "0.16.0",   default-features = false }
 # Optional, enabled only by this crate's own `std` feature: the `metrics`

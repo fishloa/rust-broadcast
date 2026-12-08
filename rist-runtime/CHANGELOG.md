@@ -4,6 +4,11 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-08
+
+### Changed
+- Now depends on `rtp-packet` 0.11 (was 0.10), matching the rest of the 2026-12-08 release. Older releases of this crate stay on the previous lines and clash with that release's crates. No API change of its own.
+
 ## [0.10.0] - 2026-12-04
 ### Breaking
 

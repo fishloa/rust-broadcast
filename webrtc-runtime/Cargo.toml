@@ -41,7 +41,7 @@ headers     = { workspace = true }
 # that only needs WHIP/WHEP signalling does not build the ICE/DTLS-SRTP
 # transport and its dependency tree.
 # ---------------------------------------------------------------------------
-rtp-packet  = { path = "../rtp-packet",  version = "0.10.0", optional = true }
+rtp-packet  = { path = "../rtp-packet",  version = "0.11.0", optional = true }
 rtc-ice     = { version = "0.21", optional = true }
 rtc-dtls    = { version = "0.21.1", optional = true }
 rtc-srtp    = { version = "0.21", optional = true }

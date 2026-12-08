@@ -19,7 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false, features = ["url", "std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.1", default-features = false, features = ["aac"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["aac"] }
 broadcast-smooth   = { path = "../broadcast-smooth", version = "0.5.0" }
 transmux          = { path = "../transmux", version = "0.35.0", default-features = false, features = ["std"] }
 isobmff           = { path = "../isobmff", version = "0.2.0", default-features = false }

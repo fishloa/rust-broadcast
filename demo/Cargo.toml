@@ -16,7 +16,7 @@ publish     = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.1", default-features = false, features = ["h264", "hevc", "aac", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["h264", "hevc", "aac", "isobmff"] }
 broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false, features = ["base64"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 dvb-si           = { path = "../dvb-si",           features = ["ts", "serde", "jiff"] }
@@ -26,7 +26,7 @@ scte35-splice    = { path = "../scte35-splice",    version = "9.2.0", features =
 mpeg-pes         = { path = "../mpeg-pes",         version = "0.11.0" }
 dvb-subtitle     = { path = "../dvb-subtitle",     version = "0.11.0" }
 transmux         = { path = "../transmux",         version = "0.35.0", features = ["serde"] }
-container-probe  = { path = "../container-probe",  version = "0.7.0" }
+container-probe  = { path = "../container-probe",  version = "0.8.0" }
 isobmff          = { path = "../isobmff",          version = "0.2.0", default-features = false }
 wasm-bindgen     = "0.2"
 serde_json       = "1.0"
