@@ -4,6 +4,11 @@ All notable changes to dvb-mabr will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-08
+
+### Changed
+- Dependency/epoch bump only (follows broadcast-common); no functional change.
+
 ## [0.8.0] - 2026-12-04
 ### Breaking
 

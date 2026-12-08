@@ -1,6 +1,6 @@
 [package]
 name         = "transmux"
-version      = "0.34.1"
+version      = "0.35.0"
 edition      = "2024"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/fishloa/rust-broadcast"
@@ -13,7 +13,7 @@ readme       = "README.md"
 [dependencies]
 # Floored at 9.2: `cenc::CencScheme` and `hex::hex_encode` (the definitions this
 # crate re-exports, shared with `broadcast-hls` — issue #878) landed there.
-broadcast-common = { path = "../broadcast-common", version = "15.1.0", default-features = false, features = ["base64"] }
+broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false, features = ["base64"] }
 # The bitstream parsers that used to be private modules here (the bit reader,
 # NAL classification, Annex B conversion, access-unit splitting).
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.1", default-features = false, features = ["h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio", "isobmff"] }
@@ -25,19 +25,19 @@ serde      = { version = "1", default-features = false, features = ["derive", "a
 # HLS (M3U8) playlist syntax (issue #878): the `ts_hls`/`ll_hls` segmenters
 # produce `broadcast_hls::MediaPlaylist`/`MediaSegment` values; the playlist
 # syntax itself no longer lives in this crate.
-broadcast-hls = { path = "../broadcast-hls", version = "0.10.1", default-features = false, optional = true }
-broadcast-dash = { path = "../broadcast-dash", version = "0.4.1", optional = true, default-features = false }
+broadcast-hls = { path = "../broadcast-hls", version = "0.11.0", default-features = false, optional = true }
+broadcast-dash = { path = "../broadcast-dash", version = "0.5.0", optional = true, default-features = false }
 # EBML (RFC 8794) / Matroska (RFC 9559) element syntax plus the sans-IO reader and
 # writer below transmux: `MatroskaDemux` drives the reader, `MkvMuxStage` writes
 # through the writer, so no EBML element ID is spelled in this crate.
-broadcast-matroska = { path = "../broadcast-matroska", version = "0.1.0", default-features = false, optional = true }
+broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.0", default-features = false, optional = true }
 # ISO/IEC 14496-12:2026 box syntax (box headers, the top-level/movie-fragment box
 # set, sample tables, CENC boxes). It sits below transmux (broadcast-common +
 # thiserror only), so a box-only consumer need not pull in the muxing hub.
-isobmff    = { path = "../isobmff", version = "0.1.1", default-features = false }
-mpeg-ts    = { path = "../mpeg-ts",  version = "0.11.1", default-features = false }
+isobmff    = { path = "../isobmff", version = "0.2.0", default-features = false }
+mpeg-ts    = { path = "../mpeg-ts",  version = "0.12.0", default-features = false }
 mpeg-pes   = { path = "../mpeg-pes", version = "0.11.0", default-features = false }
-mpeg-ps    = { path = "../mpeg-ps",  version = "0.11.1", default-features = false, optional = true }
+mpeg-ps    = { path = "../mpeg-ps",  version = "0.12.0", default-features = false, optional = true }
 rtp-packet = { path = "../rtp-packet", version = "0.10.0", default-features = false, optional = true }
 bytes      = { version = "1", default-features = false }
 # Caption presence detection (`caption_detect`): `cc_data()` triplets and the 708 service decoder.
@@ -46,7 +46,7 @@ cc-data    = { path = "../cc-data", version = "0.12.1", default-features = false
 # reuses dvb-si's `iso_639_language_descriptor` + `supplementary_audio_descriptor`
 # parsers instead of re-parsing. dvb-si does not depend on transmux (no cycle);
 # `no_std`+`alloc` with default features off.
-dvb-si     = { path = "../dvb-si", version = "17.1.0", default-features = false }
+dvb-si     = { path = "../dvb-si", version = "17.2.0", default-features = false }
 # XML codec for the DASH MPD / Smooth Streaming / PlayReady WRMHEADER paths: the
 # only XML dependency of the crates that read or write XML (transmux,
 # dvb-mabr, ttml-subtitle, multimux). std-only (quick-xml needs std).
@@ -55,7 +55,7 @@ quick-xml  = { workspace = true, optional = true }
 # manifest syntax sits below the container hub, as broadcast-hls does. It does
 # not depend on transmux (no cycle). Optional because the manifest path is an
 # XML path: this crate stays `no_std` without `std`, and `std` turns it on.
-broadcast-smooth = { path = "../broadcast-smooth", version = "0.4.1", optional = true, default-features = false }
+broadcast-smooth = { path = "../broadcast-smooth", version = "0.5.0", optional = true, default-features = false }
 aes        = { version = "0.9", default-features = false, optional = true }
 ctr        = { version = "0.10", default-features = false, optional = true }
 cbc        = { version = "0.2", default-features = false, optional = true }
@@ -68,7 +68,7 @@ clap       = { workspace = true, optional = true, features = ["derive"] }
 # handshake, chunk stream, protocol control messages and AMF0 commands live in
 # rtmp-runtime, whose core is no_std + alloc. rtmp-runtime does not depend on
 # transmux, so there is no cycle.
-rtmp-runtime = { path = "../rtmp-runtime", version = "0.13.1", default-features = false, optional = true }
+rtmp-runtime = { path = "../rtmp-runtime", version = "0.14.0", default-features = false, optional = true }
 # `cli` container detection (issue #960 / audit r05-W29): the CLI's
 # `detect_container` used a fixed-offset TS check that missed M2TS (192-byte
 # stride) and mid-packet captures; `container-probe` is the crate built to
@@ -174,14 +174,14 @@ serde_json   = { workspace = true }
 # Test instrumentation only: `tests/it/isobmff_bridge.rs` asserts the fMP4 demux
 # scans a file's `mdat`s once, which needs isobmff's `scan-counters` feature.
 # Enabled on the dev edge only, never in a normal build.
-isobmff      = { path = "../isobmff", version = "0.1.1", features = ["scan-counters"] }
+isobmff      = { path = "../isobmff", version = "0.2.0", features = ["scan-counters"] }
 # ssai_ad_stitch.rs (issue #664) wires transmux's splice/HLS/DASH machinery to
 # the SCTE-35 cue parser and the SCTE-35<->HLS-DATERANGE/DASH-emsg conversion
 # crate. Dev-dependency only: transmux itself stays free of a SCTE-35
 # dependency (see `splice.rs`'s module docs, "Follow-up") — selecting splice
 # *points* from SCTE-35 cues is left to callers, and this example is exactly
 # that follow-up wiring, not a library dependency.
-scte35-splice  = { path = "../scte35-splice", version = "9.1.0", default-features = false, features = ["std"] }
+scte35-splice  = { path = "../scte35-splice", version = "9.2.0", default-features = false, features = ["std"] }
 timed-metadata = { path = "../timed-metadata", default-features = false, features = ["std"] }
 # timed_metadata_sei_caption_fixture.rs / timed_metadata_teletext_tsduck_oracle.rs
 # feed caption-convert's cue extractors from transmux's own SEI unwrap and TS

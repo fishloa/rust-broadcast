@@ -5,7 +5,7 @@
 **An MPEG-2 transport stream remultiplexer: several SPTS or MPTS inputs in, one constant-bitrate MPTS out, with PID remap, regenerated PSI/SI and every PCR recomputed from the output slot.**
 
 ```toml
-ts-remux = { version = "0.1", default-features = false }
+ts-remux = { version = "0.2", default-features = false }
 ```
 
 ## What it does

@@ -65,7 +65,7 @@ its own tests.
 
 ```toml
 [dependencies]
-broadcast-net = "0.1"
+broadcast-net = "0.2"
 ```
 
 ## Licence

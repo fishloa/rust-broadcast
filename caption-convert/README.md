@@ -12,7 +12,7 @@ has the quickstart, the `How do I...` task index, the module map and feature fla
 
 ```toml
 [dependencies]
-caption-convert = "0.9"
+caption-convert = "0.10"
 ```
 
 ## What it does / what it does not

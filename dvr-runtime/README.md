@@ -101,7 +101,7 @@ JSON, and no clock reads: every instant is an argument.
 
 ```toml
 [dependencies]
-dvr-runtime = { version = "0.2", features = ["fs"] }
+dvr-runtime = { version = "0.3", features = ["fs"] }
 ```
 
 The core has no I/O and no clock: the host supplies the instant, the wall

@@ -1,6 +1,6 @@
 [package]
 name    = "dvb-ci-runtime"
-version = "0.23.1"
+version = "0.24.0"
 edition = "2024"
 description = "Pure-Rust EN 50221 DVB Common Interface driver runtime — device I/O, TPDU/SPDU poll loop, resource state machines, and CAM/card hot-plug notifications over the dvb-ci codecs."
 license      = "MIT OR Apache-2.0"
@@ -22,9 +22,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 dvb-ci     = { path = "../dvb-ci", version = "0.15.1" }
-dvb-si     = { path = "../dvb-si", version = "17.1.0", default-features = false }
-mpeg-ts    = { path = "../mpeg-ts", version = "0.11.1", default-features = false, features = ["std"] }
-broadcast-common = { path = "../broadcast-common", version = "15.1.0", default-features = false, features = ["jiff"] }
+dvb-si     = { path = "../dvb-si", version = "17.2.0", default-features = false }
+mpeg-ts    = { path = "../mpeg-ts", version = "0.12.0", default-features = false, features = ["std"] }
+broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false, features = ["jiff"] }
 jiff       = { version = "1", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 thiserror  = { version = "2" }

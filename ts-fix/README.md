@@ -41,7 +41,7 @@ them).
 
 ```toml
 [dependencies]
-ts-fix = { version = "0.12", default-features = false } # library only
+ts-fix = { version = "0.13", default-features = false } # library only
 ```
 
 ## Library quick start

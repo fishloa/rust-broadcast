@@ -1,6 +1,6 @@
 [package]
 name    = "broadcast-matroska"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "EBML (RFC 8794) and Matroska/WebM (RFC 9559) element syntax with a sans-IO reader and writer, no_std."
 license      = "MIT OR Apache-2.0"
@@ -23,7 +23,7 @@ bytes = { version = "1", default-features = false }
 serde     = { version = "1", optional = true, default-features = false, features = ["derive", "alloc"] }
 
 [dev-dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.1.0", default-features = false, features = ["std"] }
+broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false, features = ["std"] }
 test-fixtures = { path = "../test-fixtures" }
 test-alloc    = { path = "../test-alloc" }
 

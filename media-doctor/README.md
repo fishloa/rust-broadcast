@@ -63,14 +63,14 @@ itself is not vendored, so the edition is marked unverified); ISO/IEC
 library dependency therefore costs no `clap`/`hyper`/`tokio` unless asked for:
 
 ```toml
-media-doctor = { version = "0.19", features = ["serde"] }
+media-doctor = { version = "0.20", features = ["serde"] }
 ```
 
 Without `std` the library is `no_std` + `alloc`.
 
 ```toml
 [dependencies]
-media-doctor = { version = "0.19", default-features = false } # library only
+media-doctor = { version = "0.20", default-features = false } # library only
 ```
 
 ## Library quick start
@@ -78,7 +78,7 @@ media-doctor = { version = "0.19", default-features = false } # library only
 The whole-buffer convenience below needs the `test-support` feature:
 
 ```toml
-media-doctor = { version = "0.19", features = ["test-support"] }
+media-doctor = { version = "0.20", features = ["test-support"] }
 ```
 
 ```rust
