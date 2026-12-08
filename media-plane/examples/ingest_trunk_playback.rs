@@ -32,7 +32,6 @@ use transmux::{DemuxEvent, StreamingTsDemux};
 /// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
 const TS_LIMITS: transmux::TsDemuxLimits =
     transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
         .with_max_probe_backlog_bytes(4 << 20)
         .with_max_probe_backlog_total_bytes(64 << 20)
         .with_max_unattributed_bytes(4 << 20)

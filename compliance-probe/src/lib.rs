@@ -24,12 +24,19 @@
 //! ```rust
 //! use std::time::Duration;
 //! use compliance_probe::{PcrLimits, Probe};
+//! use mpeg_ts::reader::PacketReader;
+//! use mpeg_ts::resync::ResyncConfig;
+//! use std::fs::File;
+//! use std::num::NonZeroUsize;
 //!
-//! let data = test_fixtures::read("ts/m6-single.ts");
-//! let mut probe = Probe::new(std::num::NonZeroUsize::new(1024).unwrap(), PcrLimits::for_profile(broadcast_core::Profile::Server).with_discontinuity_guard(Duration::from_secs(10)).with_ewma_alpha(0.1));
-//! for (i, chunk) in data.chunks_exact(188).enumerate() {
-//!     let packet: &[u8; 188] = chunk.try_into().unwrap();
-//!     probe.feed_ts_packet(packet, Duration::from_micros(i as u64 * 40));
+//! let file = File::open("../fixtures/ts/m6-single.ts").unwrap();
+//! let read_chunk = NonZeroUsize::new(1 << 20).unwrap();
+//! let pcr_limits = PcrLimits::for_profile(broadcast_core::Profile::Server)
+//!     .with_discontinuity_guard(Duration::from_secs(10))
+//!     .with_ewma_alpha(0.1);
+//! let mut probe = Probe::new(NonZeroUsize::new(1024).unwrap(), pcr_limits);
+//! for (i, packet) in PacketReader::new(file, read_chunk, ResyncConfig::standard()).enumerate() {
+//!     probe.feed_ts_packet(&packet.unwrap(), Duration::from_micros(i as u64 * 40));
 //! }
 //! let stats = probe.conformance_stats();
 //! assert_eq!(stats.packets, 1264);

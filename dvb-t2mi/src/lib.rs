@@ -18,16 +18,22 @@
 //! relative to the crate root) and get typed payloads:
 //!
 //! ```rust
-//! # #[cfg(feature = "ts")] {
+//! # #[cfg(all(feature = "ts", feature = "std"))] {
 //! use dvb_t2mi::payload::AnyPayload;
 //! use dvb_t2mi::pump::T2miPump;
 //! use mpeg_ts::pid::Pid;
+//! use mpeg_ts::reader::PacketReader;
+//! use mpeg_ts::resync::ResyncConfig;
+//! use std::fs::File;
+//! use std::num::NonZeroUsize;
 //!
-//! let data = std::fs::read("../fixtures/t2mi/colombia-capital-t2mi.ts").unwrap();
+//! let file = File::open("../fixtures/t2mi/colombia-capital-t2mi.ts").unwrap();
+//! let read_chunk = NonZeroUsize::new(1 << 20).unwrap();
 //! let mut pump = T2miPump::new(Pid::try_new(0x0040).unwrap());
 //! let (mut bbframes, mut l1) = (0u32, 0u32);
-//! for packet in data.chunks_exact(188) {
-//!     for event in pump.feed_ts(packet) {
+//! for packet in PacketReader::new(file, read_chunk, ResyncConfig::standard()) {
+//!     let packet = packet.unwrap();
+//!     for event in pump.feed_ts(&packet) {
 //!         match event.payload() {
 //!             Ok(AnyPayload::Bbframe(_)) => bbframes += 1,
 //!             Ok(AnyPayload::L1Current(_)) => l1 += 1,

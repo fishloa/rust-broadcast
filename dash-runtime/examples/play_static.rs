@@ -129,7 +129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
         Url::parse(&url).expect("URL"),
         support::dash_config(),
-        (config).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+        config,
     ));
 
     let mut pending: VecDeque<Action> = VecDeque::new();

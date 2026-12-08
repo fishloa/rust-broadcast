@@ -38,11 +38,17 @@ The crate is `#![no_std]` (it uses `alloc`) when default features are off.
 Parse the 12-byte payload header from the committed real-capture fixture and write it back:
 
 ```rust
+use broadcast_common::bounded::{Limit, read_file_bounded};
 use broadcast_core::{Parse, Serialize};
 use st2022::PayloadHeader;
+use std::path::Path;
+
+// One payload header; its fixed part and every extension fit well inside this.
+const ONE_HEADER: Limit = Limit::new("HBRMT payload header file", 1500);
 
 // First HBRMT payload header of the 1080i59.94 loopback capture.
-let bytes = std::fs::read("../fixtures/rtp/st2022-6-hbrmt-payload-header.bin").unwrap();
+let path = Path::new("../fixtures/rtp/st2022-6-hbrmt-payload-header.bin");
+let bytes = read_file_bounded(path, ONE_HEADER).unwrap();
 let header = PayloadHeader::parse(&bytes).unwrap();
 
 assert_eq!(header.fr_count, 0);

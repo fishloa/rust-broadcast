@@ -41,10 +41,7 @@ fn main() {
         )
     });
 
-    let mut demux = SiDemux::new(
-        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
-            .with_gate_capacity(core::num::NonZeroUsize::MAX),
-    );
+    let mut demux = SiDemux::new(SiDemuxConfig::for_profile(broadcast_core::Profile::Headend));
     let mut tables: BTreeMap<&'static str, u32> = BTreeMap::new();
     let mut services = Vec::new();
 

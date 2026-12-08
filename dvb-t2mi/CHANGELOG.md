@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Documentation
+
+- README and crate-root examples stream a capture in bounded chunks instead of reading it whole into memory.
+
 ## [17.2.0] - 2026-12-08
 ### Changed
 

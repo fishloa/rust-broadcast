@@ -68,7 +68,8 @@ mpeg-ps = "0.12"
 
 ```rust
 use broadcast_core::Parse;
-use mpeg_ps::{PackHeader, program_stream};
+use mpeg_ps::{PackHeader, PsEvent, PsLimits, PsScanner};
+use std::io::Read;
 
 // A minimal pack header: start_code 0x000001BA, SCR = 0, mux_rate = 3, no stuffing.
 let bytes = [
@@ -80,18 +81,41 @@ let h = PackHeader::parse(&bytes)?;
 assert_eq!(h.program_mux_rate, 3);
 assert_eq!(h.scr.ticks(), 0);
 
-// Walk a real capture (committed fixture; path is relative to the crate root).
-let data = std::fs::read("../fixtures/ps/ffmpeg-mpeg2-ps.mpg").unwrap();
-let scan = program_stream::scan_packs(&data);
-assert!(!scan.packs.is_empty());
-assert!(scan.skipped.is_empty());
-for pack in &scan.packs {
-    let _ = (pack.pack_header.scr.ticks(), pack.pes_packets.len());
+// Walk a real capture (committed fixture; path is relative to the crate root),
+// streamed in 64 KiB reads: the scanner holds at most one PES packet.
+let mut file = std::fs::File::open("../fixtures/ps/ffmpeg-mpeg2-ps.mpg").unwrap();
+let mut scanner = PsScanner::new(PsLimits::for_profile(broadcast_core::Profile::Server));
+let mut chunk = vec![0u8; 64 << 10];
+let (mut packs, mut pes_packets, mut resyncs) = (0, 0, 0);
+loop {
+    let read = file.read(&mut chunk).unwrap();
+    if read == 0 {
+        scanner.finish();
+    } else {
+        scanner.feed(&chunk[..read]);
+    }
+    while let Some(event) = scanner.poll()? {
+        match event {
+            PsEvent::Pack(pack) => {
+                let _ = pack.scr.ticks();
+                packs += 1;
+            }
+            PsEvent::Pes { .. } => pes_packets += 1,
+            PsEvent::Resync { .. } => resyncs += 1,
+            _ => {}
+        }
+    }
+    if read == 0 {
+        break;
+    }
 }
+assert!(packs > 0 && pes_packets > 0);
+assert_eq!(resyncs, 0);
 # Ok::<(), mpeg_ps::Error>(())
 ```
 
-`program_stream::scan_packs` is the one walker. It returns a `PackScan`:
+`PsScanner` is the streaming walker. `program_stream::scan_packs` is its whole-buffer sibling for a
+slice already in memory (one pack, a test vector). It returns a `PackScan`:
 every pack that parsed (`packs`), every span it had to skip together with the
 error (`skipped`, resynchronising on the next `pack_start_code`), and the
 `remaining` tail; a damaged pack never discards the packs parsed before it.

@@ -157,18 +157,26 @@ use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::descriptors::AnyDescriptor;
 use dvb_si::tables::AnyTableSection;
 
+use mpeg_ts::reader::PacketReader;
+use mpeg_ts::resync::ResyncConfig;
+use std::fs::File;
+use std::num::NonZeroUsize;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Any aligned 188-byte TS works; this is the capture committed in this repository.
-    let ts = std::fs::read(concat!(
+    // The capture is streamed in 1 MiB reads, never held whole; `PacketReader`
+    // frames it into aligned 188-byte packets.
+    let file = File::open(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../fixtures/ts/tnt-5w-12732v-isi6-10s.ts"
     ))?;
+    let read_chunk = NonZeroUsize::new(1 << 20).unwrap();
 
     // Follows the PAT to every PMT PID; emits each *changed* CRC-valid section once.
-    let mut demux = SiDemux::new(SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(core::num::NonZeroUsize::MAX));
+    let config = SiDemuxConfig::for_profile(broadcast_core::Profile::Server);
+    let mut demux = SiDemux::new(config);
     let mut services = Vec::new();
-    for packet in ts.chunks_exact(188) {
-        for event in demux.feed(packet) {
+    for packet in PacketReader::new(file, read_chunk, ResyncConfig::standard()) {
+        for event in demux.feed(&packet?) {
             match event.table_section()? {
                 AnyTableSection::SdtSection(sdt) => {
                     for service in &sdt.services {

@@ -85,22 +85,21 @@ transmux = { version = "0.35", features = ["serde"] }
 
 ## Quick start
 
-Demux a real H.264 plus AAC broadcast capture once, then mux the same IR to CMAF, a DASH manifest and back to TS:
+Stream a real H.264 plus AAC broadcast capture through the demuxer into a CMAF muxer, render a DASH manifest, and mux it back to TS (the file is re-read per pass, never held):
 
 ```rust
-use broadcast_core::stage::{Stage, Instant};
+use broadcast_core::stage::{Instant, Stage};
+use std::io::Read;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{
     CmafMuxStage, DashPackager, DemuxEvent, FragmentCut, StreamingTsDemux, TrackSpec, TsMuxStage,
 };
 
-/// Drain the one streaming demuxer into its event vocabulary.
-fn demux(bytes: &[u8]) -> Vec<DemuxEvent> {
-    // The caller's bounds: no PES ceiling, 4 MiB of probe backlog per PID,
-    // 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed, 1 MiB of degraded
-    // events, 512 programmes, 2048 elementary PIDs and 64 MiB of PES bytes held.
+/// The caller's bounds for one TS demuxer: 4 MiB of probe backlog per PID,
+/// 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed, 1 MiB of degraded
+/// events, 512 programmes, 2048 elementary PIDs and 64 MiB of PES bytes held.
+fn demuxer() -> StreamingTsDemux {
     let limits = transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
         .with_max_probe_backlog_bytes(4 << 20)
         .with_max_probe_backlog_total_bytes(64 << 20)
         .with_max_unattributed_bytes(4 << 20)
@@ -109,61 +108,66 @@ fn demux(bytes: &[u8]) -> Vec<DemuxEvent> {
         .with_max_es_pids(2048)
         .with_max_pes_total_bytes(64 << 20)
         .with_damaged_units(transmux::UnitLossPolicy::Drop);
-    let mut demux = StreamingTsDemux::new(limits).with_strict_pmt_order();
-    demux.feed(bytes).unwrap();
-    demux.finish().unwrap();
-    let mut events = Vec::new();
-    while let Some(event) = demux.poll_event() {
-        events.push(event);
-    }
-    events
+    StreamingTsDemux::new(limits).with_strict_pmt_order()
 }
 
-/// Feed an event stream to one muxer stage: every track first, then samples.
-fn mux<S>(stage: &mut S, events: &[DemuxEvent], specs: &mut Vec<TrackSpec>) -> Vec<MuxOutput>
+/// Stream a TS file through the demuxer in 64 KiB reads, handing each event to `on_event`.
+fn stream(path: &str, mut on_event: impl FnMut(DemuxEvent)) {
+    let mut file = std::fs::File::open(path).unwrap();
+    let mut demux = demuxer();
+    let mut chunk = vec![0u8; 64 << 10];
+    loop {
+        let read = file.read(&mut chunk).unwrap();
+        if read == 0 {
+            demux.finish().unwrap();
+        } else {
+            demux.feed(&chunk[..read]).unwrap();
+        }
+        while let Some(event) = demux.poll_event() {
+            on_event(event);
+        }
+        if read == 0 {
+            break;
+        }
+    }
+}
+
+/// A muxer wants its whole track set before the first sample, so one pass over the
+/// file learns the tracks (dropping every sample) and a second feeds the muxer:
+/// the file is re-read, never held.
+fn run<S>(path: &str, stage: &mut S, specs: &mut Vec<TrackSpec>, mut sink: impl FnMut(MuxOutput))
 where
     S: for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput, Error = transmux::Error>,
 {
-    for event in events {
-        if let DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) = event {
-            if let Some(existing) = specs.iter_mut().find(|s| s.track_id == spec.track_id) {
-                *existing = spec.clone();
-            } else {
-                specs.push(spec.clone());
+    stream(path, |event| match event {
+        DemuxEvent::TrackAdded(spec) => specs.push(spec),
+        DemuxEvent::TrackUpdated(spec) => {
+            if let Some(known) = specs.iter_mut().find(|s| s.track_id == spec.track_id) {
+                *known = spec;
             }
         }
-    }
-    let mut out = Vec::new();
+        _ => {}
+    });
     for spec in specs.iter() {
         stage
             .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
             .unwrap();
     }
-    while let Some(output) = stage.poll() {
-        out.push(output);
-    }
-    for event in events {
+    stream(path, |event| {
         if let DemuxEvent::Sample { track_id, sample, .. } = event {
             stage
-                .feed(
-                    MuxInput::Sample { track: *track_id, sample: sample.clone() },
-                    Instant::ZERO,
-                )
+                .feed(MuxInput::Sample { track: track_id, sample }, Instant::ZERO)
                 .unwrap();
             while let Some(output) = stage.poll() {
-                out.push(output);
+                sink(output);
             }
         }
-    }
+    });
     stage.finish().unwrap();
     while let Some(output) = stage.poll() {
-        out.push(output);
+        sink(output);
     }
-    out
 }
-
-let ts = std::fs::read("../fixtures/ts/h264-aac.ts").unwrap();
-let events = demux(&ts);
 
 let mut specs = Vec::new();
 // The application states what it will hold for one fragment; the library has no default.
@@ -191,41 +195,39 @@ let mut stage = CmafMuxStage::new(
     1,
     limits,
 );
-let cmaf = mux(&mut stage, &events, &mut specs);
+let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(transmux::segment_log::LogCapacity::Unbounded);
+let mut bytes = 0;
+run("../fixtures/ts/h264-aac.ts", &mut stage, &mut specs, |output| match output {
+    MuxOutput::Init(b) | MuxOutput::Bytes(b) => bytes += b.len(),
+    MuxOutput::Segment(segment) => {
+        bytes += segment.bytes.len();
+        log.push(&segment).unwrap();
+    }
+    _ => {}
+});
 assert!(specs.len() >= 2, "an H.264 video and an AAC audio track");
-let bytes: usize = cmaf
-    .iter()
-    .map(|output| match output {
-        MuxOutput::Init(b) | MuxOutput::Bytes(b) => b.len(),
-        MuxOutput::Segment(s) => s.bytes.len(),
-        _ => 0,
-    })
-    .sum();
 assert!(bytes > 1000);
 
-let mut log = transmux::segment_log::SegmentSummaryLog::with_capacity(transmux::segment_log::LogCapacity::Unbounded);
-for output in &cmaf {
-    if let MuxOutput::Segment(segment) = output {
-        log.push(segment).unwrap();
-    }
-}
 let mpd = DashPackager::new(core::time::Duration::from_secs(2)).render(&specs, &log).unwrap();
 assert!(mpd.contains("<MPD"));
 
-// And back: the TS muxer stage is the byte-level inverse of the demuxer.
-let mut ts_specs = Vec::new();
+// And back: the TS muxer stage is the byte-level inverse of the demuxer. Its output
+// is fed to a second demuxer as it is produced, never gathered.
 let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX, std::time::Duration::from_secs(10));
-let out = mux(&mut stage, &events, &mut ts_specs);
-let mut ts_again = Vec::new();
-for item in out {
-    if let MuxOutput::Bytes(chunk) = item {
-        ts_again.extend_from_slice(&chunk);
+let mut again = demuxer();
+let mut added = 0;
+run("../fixtures/ts/h264-aac.ts", &mut stage, &mut Vec::new(), |output| {
+    if let MuxOutput::Bytes(chunk) = output {
+        again.feed(&chunk).unwrap();
+        while let Some(event) = again.poll_event() {
+            added += usize::from(matches!(event, DemuxEvent::TrackAdded(_)));
+        }
     }
+});
+again.finish().unwrap();
+while let Some(event) = again.poll_event() {
+    added += usize::from(matches!(event, DemuxEvent::TrackAdded(_)));
 }
-let added = demux(&ts_again)
-    .iter()
-    .filter(|event| matches!(event, DemuxEvent::TrackAdded(_)))
-    .count();
 assert_eq!(added, specs.len());
 ```
 

@@ -37,14 +37,19 @@ broadcast-hls = "0.11"
 Parse a real Apple BipBop media playlist (a committed fixture) and render it back:
 
 ```rust
+use broadcast_common::bounded::{Limit, read_file_bounded_string};
 use broadcast_hls::MediaPlaylist;
 use broadcast_hls::limits::Limits;
+use std::path::Path;
+
+const PLAYLIST_FILE: Limit = Limit::new("media playlist file", 1 << 20);
 
 let limits = Limits::for_profile(broadcast_core::Profile::Server)
     .with_max_playlist_bytes(1 << 20)
     .with_max_segments(10_000)
     .with_max_segment_bytes(16 << 20);
-let text = std::fs::read_to_string("../fixtures/hls/real/bipbop-ts/gear1-video.m3u8").unwrap();
+let path = Path::new("../fixtures/hls/real/bipbop-ts/gear1-video.m3u8");
+let text = read_file_bounded_string(path, PLAYLIST_FILE).unwrap();
 let playlist = MediaPlaylist::parse(&text, &limits).unwrap();
 assert!(!playlist.segments.is_empty());
 
