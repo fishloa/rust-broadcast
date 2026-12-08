@@ -11,10 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Apple Stereo Video ISOBMFF Extensions 1.0 (2025-06-09) boxes in `quicktime`: `StereoCameraSystemBox` (`cams`) with `StereoCameraSystemBaselineBox` (`blin`, micrometres), `StereoComfortBox` (`cmfy`) with `StereoComfortDisparityAdjustmentBox` (`dadj`, signed, `DISPARITY_ADJUSTMENT_LIMIT`), `ProjectionBox` (`proj` inside `vexu`) with `ProjectionInformationBox` (`prji`, `ProjectionKind`) and `RectilinearProjectionBox` (`rect`), and `HorizontalFieldOfViewBox` (`hfov`, reached through `SampleEntryVariant::horizontal_field_of_view`). `StereoViewBox` gains `camera_system`, `comfort` and `baseline`, `VideoExtendedUsageBox` gains `projection`; the new children are `StereoViewChild`/`VideoExtendedUsageChild` variants and a child that does not parse stays verbatim.
 - MP4RA coverage rows (typed, not registered) for the Apple `must`, `eyes`, `hero`, `cams`, `blin`, `cmfy`, `dadj`, `prji`, `rect` and `hfov`, each proved by a byte-exact round trip.
+- 21 MP4RA identifier codes whose defining documents are held: 19 brands (`3gvr`, `3vra`, `3vrb`, `3vrm`, `3gmA`, `3gtv`, `opf2`, `slh1`, `slh2`, `slh3`, `dts1`, `dts2`, `dts3`, `cafr`, `aid3`, `cdm1`, `cdm4`, `ca3a`, `iamf`) in `Brand` and two track-reference types (`cdtg`, `shsc`) in `TrackReferenceType`. Each doc cites the clause in the private transcription. The `iamf` and `opf2` brands are read from real files and round-trip byte for byte.
 
 ### Changed
 
 - MP4RA coverage: 52 untyped codes move from held to not held, because no held document defines them. The 14 Apple `udta` atoms (`ades`, `angl`, `clfn`, `clid`, `cmid`, `cmnm`, `date`, `manu`, `modl`, `reel`, `scen`, `shot`, `slno`, `swre`) and the `ilce`/`seam` sample groups appear in neither the QuickTime book nor the Apple Stereo Video text; the V3C (23090-10) and UNCV (23001-17) codes rest only on drafts (finals held as previews). Held-untyped is now 0, not-held 428.
+
+- MP4RA coverage: 12 codes with newly held syntax (`ID32`, `ccid`, `cvru`, `lrcu`, `suep`, `cstb`, `evti`, `wmpi`, `g719`, `av3a`, `avst`, `cuvv`) move from not held to held, untyped; they stay untyped because their layouts are not implemented. Held-untyped is 13, not-held 394.
 
 - The Apple stereo video boxes (`vexu`, `must`, `eyes`, `stri`, `hero`) now cite the final 1.0 specification instead of the 1.9.8 beta; their layouts are unchanged. The 1.0 specification drops the beta's view packing and lens collection boxes, which stay verbatim children.
 
