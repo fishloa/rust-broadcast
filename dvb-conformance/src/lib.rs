@@ -18,12 +18,18 @@
 //! ```rust
 //! use core::time::Duration;
 //! use dvb_conformance::ConformanceMonitor;
+//! use mpeg_ts::reader::PacketReader;
+//! use mpeg_ts::resync::ResyncConfig;
+//! use std::fs::File;
+//! use std::num::NonZeroUsize;
 //!
-//! let data = std::fs::read("../fixtures/ts/m6-single.ts").unwrap();
-//! let mut monitor = ConformanceMonitor::new(std::num::NonZeroUsize::new(1024).unwrap());
-//! for (i, pkt) in data.chunks_exact(188).enumerate() {
+//! let file = File::open("../fixtures/ts/m6-single.ts").unwrap();
+//! let read_chunk = NonZeroUsize::new(1 << 20).unwrap();
+//! let mut monitor = ConformanceMonitor::new(NonZeroUsize::new(1024).unwrap());
+//! for (i, pkt) in PacketReader::new(file, read_chunk, ResyncConfig::standard()).enumerate() {
+//!     let pkt = pkt.unwrap();
 //!     let t = Duration::from_micros(i as u64 * 40);
-//!     for event in monitor.feed(pkt, t) {
+//!     for event in monitor.feed(&pkt, t) {
 //!         eprintln!("[{}] {} (clause {}): {}", event.priority.name(),
 //!                   event.indicator.name(), event.indicator.clause(), event.detail);
 //!     }

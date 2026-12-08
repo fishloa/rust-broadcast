@@ -25,8 +25,13 @@
 //! ```rust
 //! use broadcast_core::{Parse, Serialize};
 //! use rtp_packet::{RtpPacket, SeqNo, Ssrc};
+//! use broadcast_common::bounded::{Limit, read_file_bounded};
+//! use std::path::Path;
 //!
-//! let wire = test_fixtures::read("rtp/rtp-simple.bin");
+//! // One datagram: a file larger than an Ethernet MTU is not a packet.
+//! const ONE_PACKET: Limit = Limit::new("RTP packet file", 1500);
+//!
+//! let wire = read_file_bounded(Path::new("../fixtures/rtp/rtp-simple.bin"), ONE_PACKET).unwrap();
 //! let pkt = RtpPacket::parse(&wire).unwrap();
 //! assert!(pkt.extension.is_none() && pkt.csrc.is_empty());
 //! println!("pt={} seq={} ts={} ssrc={}",

@@ -63,16 +63,23 @@ Pump a real T2-MI capture (committed fixture, T2-MI on PID `0x0040`; the path is
 relative to the crate root) and get typed payloads:
 
 ```rust
-# #[cfg(feature = "ts")] {
+# #[cfg(all(feature = "ts", feature = "std"))] {
 use dvb_t2mi::payload::AnyPayload;
 use dvb_t2mi::pump::T2miPump;
 use mpeg_ts::pid::Pid;
+use mpeg_ts::reader::PacketReader;
+use mpeg_ts::resync::ResyncConfig;
+use std::fs::File;
+use std::num::NonZeroUsize;
 
-let data = std::fs::read("../fixtures/t2mi/colombia-capital-t2mi.ts").unwrap();
+// Streamed in 1 MiB reads; the capture is never held whole.
+let file = File::open("../fixtures/t2mi/colombia-capital-t2mi.ts").unwrap();
+let read_chunk = NonZeroUsize::new(1 << 20).unwrap();
 let mut pump = T2miPump::new(Pid::try_new(0x0040).unwrap()); // T2-MI PID from the PMT
 let (mut bbframes, mut l1) = (0u32, 0u32);
-for packet in data.chunks_exact(188) {
-    for event in pump.feed_ts(packet) {            // CRC-valid packets only
+for packet in PacketReader::new(file, read_chunk, ResyncConfig::standard()) {
+    let packet = packet.unwrap();
+    for event in pump.feed_ts(&packet) {           // CRC-valid packets only
         match event.payload() {
             Ok(AnyPayload::Bbframe(bb)) => { let _ = bb.plp_id; bbframes += 1 }
             Ok(AnyPayload::L1Current(_)) => l1 += 1,  // l1.l1_pre(), l1.l1_post()
@@ -91,15 +98,21 @@ For an un-encapsulated `.t2mi` byte stream use `T2miPump::raw(RawLimits::for_pro
 carry-over) with `inner_ts::InnerTsRecovery`:
 
 ```rust
-# #[cfg(feature = "ts")] {
+# #[cfg(all(feature = "ts", feature = "std"))] {
 use dvb_t2mi::inner_ts::InnerTsRecovery;
 use mpeg_ts::pid::Pid;
+use mpeg_ts::reader::PacketReader;
+use mpeg_ts::resync::ResyncConfig;
+use std::fs::File;
+use std::num::NonZeroUsize;
 
-let data = std::fs::read("../fixtures/t2mi/colombia-capital-t2mi.ts").unwrap();
+let file = File::open("../fixtures/t2mi/colombia-capital-t2mi.ts").unwrap();
+let read_chunk = NonZeroUsize::new(1 << 20).unwrap();
 let mut rec = InnerTsRecovery::new(Pid::try_new(0x0040).unwrap());
 let mut inner = 0usize;
-for outer in data.chunks_exact(188) {
-    for pkt in rec.feed(outer) {      // recovered 188-byte inner TS packets
+for outer in PacketReader::new(file, read_chunk, ResyncConfig::standard()) {
+    let outer = outer.unwrap();
+    for pkt in rec.feed(&outer) {     // recovered 188-byte inner TS packets
         assert_eq!(pkt[0], 0x47);
         inner += 1;
     }

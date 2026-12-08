@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documentation
+
+- README and crate-root examples stream a capture in bounded chunks instead of reading it whole into memory.
+
 ## [0.14.0] - 2026-12-08
 ### Changed
 

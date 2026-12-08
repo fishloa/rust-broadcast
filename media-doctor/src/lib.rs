@@ -27,6 +27,8 @@
 //!     CcAnomalyCheck, Diagnostic, DiagnosticRunner, PatPmtVersionCheck, PcrCheck,
 //!     PmtStreamIndex, PtsCheck, Report, SyncByteCheck,
 //! };
+//! use mpeg_ts::reader::PacketReader;
+//! use mpeg_ts::resync::ResyncConfig;
 //!
 //! let checks: [&dyn Diagnostic; 5] = [
 //!     &SyncByteCheck,
@@ -36,8 +38,10 @@
 //!     &PtsCheck,
 //! ];
 //! let mut runner = DiagnosticRunner::new(&checks, &PmtStreamIndex::empty(), 1_000);
-//! for packet in test_fixtures::read("ts/h264-aac.ts").chunks_exact(188) {
-//!     runner.feed(packet);
+//! let file = std::fs::File::open("../fixtures/ts/h264-aac.ts").unwrap();
+//! let read_chunk = std::num::NonZeroUsize::new(1 << 20).unwrap();
+//! for packet in PacketReader::new(file, read_chunk, ResyncConfig::standard()) {
+//!     runner.feed(&packet.unwrap());
 //! }
 //! let mut report = Report::with_cap(1_000);
 //! runner.finish(&mut report);

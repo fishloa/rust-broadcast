@@ -29,7 +29,6 @@ use url::Url;
 /// probe backlog per PID, 64 MiB across PIDs, 4 MiB for unclaimed PIDs.
 const TS_LIMITS: transmux::TsDemuxLimits =
     transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
         .with_max_probe_backlog_bytes(4 << 20)
         .with_max_probe_backlog_total_bytes(64 << 20)
         .with_max_unattributed_bytes(4 << 20)
@@ -123,19 +122,16 @@ fn main() {
     let playlist = canned_playlist();
     println!("--- canned media.m3u8 ---\n{playlist}");
 
-    let mut client = HlsClient::new(
-        hls_runtime::client::HlsClientConfig::new(
-            Url::parse(PLAYLIST_URL).expect("playlist URL"),
-            TS_LIMITS,
-            broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
-                .with_max_playlist_bytes(4 << 20)
-                .with_max_segments(1_000_000)
-                .with_max_segment_bytes(64 << 20),
-            bounds(),
-            isobmff_limits(),
-        )
-        .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
-    );
+    let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
+        Url::parse(PLAYLIST_URL).expect("playlist URL"),
+        TS_LIMITS,
+        broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_playlist_bytes(4 << 20)
+            .with_max_segments(1_000_000)
+            .with_max_segment_bytes(64 << 20),
+        bounds(),
+        isobmff_limits(),
+    ));
 
     // The client always seeds a plain (non-blocking) GET first — it hasn't
     // seen a playlist yet, so it doesn't know the origin supports blocking

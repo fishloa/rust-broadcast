@@ -38,7 +38,6 @@
 //!
 //! // The caller's bounds for classic-TS segments.
 //! let ts_limits = transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-//! .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
 //! .with_max_probe_backlog_bytes(4 << 20)
 //! .with_max_probe_backlog_total_bytes(64 << 20)
 //! .with_max_unattributed_bytes(4 << 20)

@@ -28,7 +28,9 @@
 //! files:
 //!
 //! ```
+//! use broadcast_common::bounded::{Limit, read_file_bounded};
 //! use broadcast_common::xml_chars::XmlLimits;
+//! use std::path::Path;
 //! use broadcast_core::stage::Instant;
 //! use smooth_runtime::{Action, Output, SmoothClient, SmoothClientConfig, SmoothTuning};
 //!
@@ -61,8 +63,11 @@
 //!     .with_max_resync_scan_bytes(1 << 20)
 //!     .with_max_mdat_ranges_per_fragment(1 << 10)
 //!     .with_max_top_level_boxes(1 << 16);
-//! let config = SmoothClientConfig::new("http://origin.example/Manifest", isobmff_limits, (tuning).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX));
+//! let config = SmoothClientConfig::new("http://origin.example/Manifest", isobmff_limits, tuning);
 //! let mut client = SmoothClient::new(config);
+//!
+//! // One response body each: a manifest or a single fragment, read under a ceiling.
+//! const RESPONSE: Limit = Limit::new("Smooth response file", 4 << 20);
 //!
 //! let now = Instant::from_micros(0);
 //! let (mut tracks, mut samples) = (0, 0);
@@ -70,11 +75,14 @@
 //!     while let Some(action) = client.poll(now) {
 //!         match action {
 //!             Action::FetchManifest { id, .. } => {
-//!                 client.on_manifest(id, &test_fixtures::read("smooth/av/Manifest"), now);
+//!                 let manifest = read_file_bounded(Path::new("../fixtures/smooth/av/Manifest"), RESPONSE)
+//!                     .unwrap();
+//!                 client.on_manifest(id, &manifest, now);
 //!             }
 //!             Action::FetchFragment { id, url, .. } => {
 //!                 let path = url.path().replace("%28", "(").replace("%29", ")");
-//!                 let body = test_fixtures::read(&format!("smooth/av{path}"));
+//!                 let path = format!("../fixtures/smooth/av{path}");
+//!                 let body = read_file_bounded(Path::new(&path), RESPONSE).unwrap();
 //!                 client.on_fragment(id, &body, now);
 //!             }
 //!             _ => {}

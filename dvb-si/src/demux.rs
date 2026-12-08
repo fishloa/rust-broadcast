@@ -39,7 +39,8 @@
 //! packet[4] = POINTER_FIELD_START;
 //! packet[5..5 + section.len()].copy_from_slice(&section);
 //!
-//! let mut demux = SiDemux::new(SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(core::num::NonZeroUsize::MAX));
+//! let config = SiDemuxConfig::for_profile(broadcast_core::Profile::Server);
+//! let mut demux = SiDemux::new(config);
 //! let events: Vec<_> = demux.feed(&packet).collect();
 //! assert_eq!(events.len(), 1);
 //! match events[0].table_section() {

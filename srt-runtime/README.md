@@ -45,9 +45,15 @@ Typical users: an SRT ingest or contribution endpoint (`multimux` builds its SRT
 Parse a real `libsrt` KEEPALIVE (captured from `srt-live-transmit` 1.5.5) and write it back byte-for-byte:
 
 ```rust
+use broadcast_common::bounded::{Limit, read_file_bounded};
 use srt_runtime::packet::{ControlPacket, SrtPacket};
+use std::path::Path;
 
-let bytes = std::fs::read("../fixtures/srt/libsrt-keepalive.bin").unwrap();
+// One UDP datagram: a file larger than an Ethernet MTU is not a packet.
+const ONE_PACKET: Limit = Limit::new("SRT packet file", 1500);
+
+let path = Path::new("../fixtures/srt/libsrt-keepalive.bin");
+let bytes = read_file_bounded(path, ONE_PACKET).unwrap();
 let packet = SrtPacket::parse(&bytes).unwrap();
 assert!(matches!(packet, SrtPacket::Control(ControlPacket::KeepAlive(_))));
 

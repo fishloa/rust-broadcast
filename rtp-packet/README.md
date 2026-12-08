@@ -47,10 +47,15 @@ rtp-packet = "0.11"
 Parse a real 324-byte packet (produced by `transmux`'s RTP packetiser over the committed `h264-aac.ts` capture) and write it back byte-for-byte:
 
 ```rust
+use broadcast_common::bounded::{Limit, read_file_bounded};
 use broadcast_core::{Parse, Serialize};
 use rtp_packet::{RtpPacket, SeqNo, Ssrc};
+use std::path::Path;
 
-let wire = std::fs::read("../fixtures/rtp/rtp-simple.bin").unwrap();
+// One datagram: a file larger than an Ethernet MTU is not a packet.
+const ONE_PACKET: Limit = Limit::new("RTP packet file", 1500);
+
+let wire = read_file_bounded(Path::new("../fixtures/rtp/rtp-simple.bin"), ONE_PACKET).unwrap();
 let pkt = RtpPacket::parse(&wire).unwrap();
 assert!(pkt.extension.is_none() && pkt.csrc.is_empty());
 println!("pt={} seq={} ts={} ssrc={}",
@@ -78,10 +83,15 @@ assert_eq!(RtpPacket::parse(&bytes).unwrap(), out);
 Parse the real Chromium compound (RR + PLI + REMB, 68 bytes), inspect each packet, and write it back unchanged:
 
 ```rust
+use broadcast_common::bounded::{Limit, read_file_bounded};
 use broadcast_core::{Parse, Serialize};
 use rtp_packet::rtcp::{CompoundPacket, RtcpPacket};
+use std::path::Path;
 
-let wire = std::fs::read("../fixtures/rtp/chrome-rr-pli-remb.bin").unwrap();
+const ONE_PACKET: Limit = Limit::new("RTCP compound packet file", 1500);
+
+let path = Path::new("../fixtures/rtp/chrome-rr-pli-remb.bin");
+let wire = read_file_bounded(path, ONE_PACKET).unwrap();
 let compound = CompoundPacket::parse(&wire).unwrap();
 assert_eq!(compound.packets.len(), 3);
 

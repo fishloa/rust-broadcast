@@ -6,6 +6,10 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+
+- examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.
+
 ## [0.3.0] - 2026-12-08
 ### Changed
 

@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = SmoothClientConfig::new(
         format!("{ORIGIN}{MANIFEST_FILE}"),
         isobmff_limits(),
-        (tuning()).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
+        tuning(),
     );
     assert_eq!(
         config.manifest_url,

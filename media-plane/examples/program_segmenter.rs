@@ -2,7 +2,6 @@
 
 use std::convert::Infallible;
 use std::io::Read;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -147,7 +146,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut session = CaptureSession {
         demux: StreamingTsDemux::new(
             transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-                .with_max_pes_unit_bytes(NonZeroUsize::MAX)
                 .with_max_probe_backlog_bytes(4 * MIB)
                 .with_max_probe_backlog_total_bytes(64 * MIB)
                 .with_max_unattributed_bytes(4 * MIB)

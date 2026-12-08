@@ -45,10 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = test_fixtures::path("ts/tnt-5w-12732v-isi6-10s.ts");
     let file = std::fs::File::open(&path)?;
 
-    let mut demux = SiDemux::new(
-        SiDemuxConfig::for_profile(broadcast_core::Profile::Headend)
-            .with_gate_capacity(NonZeroUsize::MAX),
-    );
+    let mut demux = SiDemux::new(SiDemuxConfig::for_profile(broadcast_core::Profile::Headend));
     let mut sdt_collector = SectionSetCollector::new(MAX_PARTIAL_TABLES);
     let mut store = EpgStore::new(
         EpgLimits::for_profile(broadcast_core::Profile::Headend)

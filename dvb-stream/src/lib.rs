@@ -21,18 +21,19 @@
 //! use futures_util::StreamExt;
 //!
 //! # fn main() -> std::io::Result<()> {
-//! let data = std::fs::read("../fixtures/ts/m6-single.ts")?;
 //! let rt = tokio::runtime::Builder::new_current_thread().build()?;
 //! let pats = rt.block_on(async {
-//!     let mut stream = SectionStream::new(&data[..], dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(core::num::NonZeroUsize::MAX));
+//!     let file = tokio::fs::File::open("../fixtures/ts/m6-single.ts").await?;
+//!     let config = dvb_si::demux::SiDemuxConfig::for_profile(broadcast_core::Profile::Server);
+//!     let mut stream = SectionStream::new(file, config);
 //!     let mut pats = 0u32;
 //!     while let Some(event) = stream.next().await {
 //!         if let Ok(AnyTableSection::PatSection(_)) = event.table_section() {
 //!             pats += 1;
 //!         }
 //!     }
-//!     pats
-//! });
+//!     Ok::<_, std::io::Error>(pats)
+//! })?;
 //! assert!(pats >= 1);
 //! # Ok(())
 //! # }

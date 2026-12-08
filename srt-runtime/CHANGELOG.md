@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documentation
+
+- README example reads its one small document through `broadcast_common::bounded` with an explicit limit instead of `std::fs::read`.
+
 ## [0.14.0] - 2026-12-08
 
 ### Fixed

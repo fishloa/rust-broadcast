@@ -65,7 +65,8 @@
 //! use dvb_si::descriptors::AnyDescriptor;
 //! use dvb_si::tables::AnyTableSection;
 //!
-//! let mut demux = SiDemux::new(SiDemuxConfig::for_profile(broadcast_core::Profile::Server).with_gate_capacity(core::num::NonZeroUsize::MAX));
+//! let config = SiDemuxConfig::for_profile(broadcast_core::Profile::Server);
+//! let mut demux = SiDemux::new(config);
 //!
 //! // In real code, `packet` is each aligned 188-byte packet from your TS source
 //! // (file, UDP, tuner). Here we hand-build one PAT packet to keep the doctest

@@ -40,7 +40,6 @@ use transmux::{
 /// 64 MiB of PES bytes held across PIDs.
 const TS_LIMITS: transmux::TsDemuxLimits =
     transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
-        .with_max_pes_unit_bytes(core::num::NonZeroUsize::MAX)
         .with_max_probe_backlog_bytes(4 << 20)
         .with_max_probe_backlog_total_bytes(64 << 20)
         .with_max_unattributed_bytes(4 << 20)

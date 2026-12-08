@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- README example reads only the probe-budget prefix of the capture instead of the whole file.
+
 ## [0.8.0] - 2026-12-08
 
 ### Changed

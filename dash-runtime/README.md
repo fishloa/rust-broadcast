@@ -140,7 +140,7 @@ let limits = dash_runtime::client::PullLimits::for_profile(broadcast_core::Profi
 
 // Every instant is the host's own monotonic clock (`Instant` is nanosecond-based; this example builds one from microseconds).
 let at = |us: u64| Instant::from_micros(us);
-let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), dash, (limits).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX)));
+let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), dash, limits));
 let Some(Action::FetchMpd { url, .. }) = client.poll(at(0)) else { unreachable!() };
 assert_eq!(url.as_str(), "https://origin.example/vod/manifest.mpd");
 // GET it, then client.on_mpd(&body, now); poll() now yields FetchInit / FetchIndex /
@@ -216,7 +216,7 @@ let limits = dash_runtime::client::PullLimits::for_profile(broadcast_core::Profi
 
 
 let at = |us: u64| Instant::from_micros(us);
-let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/live/manifest.mpd").unwrap(), dash, (limits).with_max_queued_output_bytes(core::num::NonZeroUsize::MAX)));
+let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/live/manifest.mpd").unwrap(), dash, limits));
 // Optional: the host's UTC clock, read back to back with the monotonic clock. Without it
 // (and without a UTCTiming element) the client falls back to the MPD response's Date.
 client.set_wall_clock(jiff::Timestamp::from_microsecond(1_788_000_000_000_000).unwrap(), at(0));
