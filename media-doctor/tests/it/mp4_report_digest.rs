@@ -393,6 +393,12 @@ const TABLE: &[(&str, &[&str])] = &[
         "private/fixtures/mp4/quicktime/iphone-x-live-photo.mov",
         &[],
     ),
+    (
+        "private/fixtures/mp4/quicktime/iphone-spatial-video.mov",
+        &[
+            "[warning] [hvc1-array-completeness] packet=0 pid=0x0001 hvc1 hvcC on track 1 has array_completeness 1 on the NAL_unit_type 39 array; hvc1 requires 0 — ISO/IEC 14496-15:2017 §8.4.1.1.1",
+        ],
+    ),
     ("private/fixtures/mp4/quicktime/lavf-aac-tmcd.mov", &[]),
     ("private/fixtures/mp4/quicktime/lavf-pcm24.mov", &[]),
     (
