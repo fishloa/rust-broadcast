@@ -17,10 +17,17 @@
 //! transmission" priority by calling [`Sender::tick`] (which drains only the
 //! retransmit queue) before submitting new application data each round.
 //!
+//! # Retransmission timeout
+//! A packet no later packet follows can never be reported lost by a NAK: the
+//! receiver has no gap to see. §5.1 (`private/specs-verified/rules/srt-livecc.md`,
+//! RTO definition, L3253-3270) expects an ACK within
+//! `RTO = RexmitCount * (RTT + 4 * RTTVar + 2 * SYN) + SYN` of a send; when the
+//! acknowledged point has not moved for that long, [`Sender::tick`] offers every
+//! still-unacknowledged packet for retransmission and counts the timeout.
+//!
 //! # Non-goals
-//! Send-queue overflow / unsent-packet drop (rules 19-20) and RTO-based
-//! periodic retransmission without a NAK (§5, FileCC) are out of scope — see
-//! the `arq` module doc.
+//! Send-queue overflow / unsent-packet drop (rules 19-20) is out of scope —
+//! see the `arq` module doc.
 
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::vec::Vec;
@@ -35,7 +42,7 @@ use crate::packet::{
 };
 
 use super::rtt::RttEstimator;
-use super::{seq, timestamp_to_wire_us};
+use super::{FULL_ACK_PERIOD, seq, timestamp_to_wire_us};
 
 /// The bounds an ARQ [`Sender`] holds a peer to, all chosen by the caller: the crate supplies none
 /// of them.
@@ -63,6 +70,12 @@ const BISECTION_DIVISOR: usize = 2;
 /// Bit width of the Packet Sequence Number the NAK/Drop Request CIFs carry
 /// (§3.2.5, §3.2.7).
 const SEQ_NUMBER_BITS: u32 = 31;
+
+/// The `RTTVar` weight of the RTO formula (`srt-livecc.md` L3259).
+const RTO_RTT_VAR_WEIGHT: u32 = 4;
+
+/// The `SYN` weight of the RTO formula (`srt-livecc.md` L3259).
+const RTO_SYN_WEIGHT: u32 = 2;
 
 /// One buffered, sent-but-not-yet-acknowledged data packet (rules 1, 16,
 /// 18).
@@ -106,6 +119,14 @@ pub struct Sender {
     /// the buffered packets it really names, never `O(buffer × range)`.
     lookup_steps: u64,
     bounds: SenderBounds,
+    /// When the acknowledged point last moved, or the first [`Self::tick`] after
+    /// an empty buffer took a packet: the instant the retransmission timeout runs
+    /// from. A submitted packet carries its origin time, not the current one, so
+    /// the timer is never started from it.
+    ack_progress_at: Option<Instant>,
+    /// `RexmitCount` (`srt-livecc.md` L3267-3270): consecutive timeouts since
+    /// the acknowledged point last moved, starting at one.
+    rexmit_count: u32,
 }
 
 impl Sender {
@@ -119,7 +140,34 @@ impl Sender {
             rtt: RttEstimator::new(),
             lookup_steps: 0,
             bounds,
+            ack_progress_at: None,
+            rexmit_count: 1,
         }
+    }
+
+    /// The current retransmission timeout (`srt-livecc.md` L3259, L3270).
+    fn rto(&self) -> Duration {
+        let base = self
+            .rtt
+            .rtt()
+            .saturating_add(self.rtt.rtt_var().saturating_mul(RTO_RTT_VAR_WEIGHT))
+            .saturating_add(FULL_ACK_PERIOD.saturating_mul(RTO_SYN_WEIGHT));
+        base.saturating_mul(self.rexmit_count)
+            .saturating_add(FULL_ACK_PERIOD)
+    }
+
+    /// When the retransmission timeout fires while packets are unacknowledged:
+    /// `None` with an empty send buffer, or past the end of the clock.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        if self.buffer.is_empty() {
+            return None;
+        }
+        self.ack_progress_at?.checked_add(self.rto())
+    }
+
+    fn restart_retransmit_timer(&mut self, at: Option<Instant>) {
+        self.ack_progress_at = at;
+        self.rexmit_count = 1;
     }
 
     /// Index of the buffered packet with sequence number `seq`, by binary
@@ -227,6 +275,9 @@ impl Sender {
             "Sender::on_data requires circularly increasing sequence numbers"
         );
         let timestamp = timestamp_to_wire_us(now);
+        if self.buffer.is_empty() {
+            self.restart_retransmit_timer(None);
+        }
         let pkt = DataPacket {
             seq_number: seq,
             position: PacketPosition::Solo,
@@ -307,7 +358,18 @@ impl Sender {
     /// ([`Self::on_retransmit_sent`] clears it once the datagram leaves) or
     /// retransmitted less than `SenderBounds::min_retransmit_interval` ago stays pending:
     /// a peer re-sending the same NAK cannot queue a second copy (#2819).
+    ///
+    /// Once the retransmission timeout has expired (see the module doc), every
+    /// still-unacknowledged packet joins the pending set first.
     pub fn tick(&mut self, now: Instant) -> Vec<(u32, Vec<u8>)> {
+        if self.ack_progress_at.is_none() && !self.buffer.is_empty() {
+            self.restart_retransmit_timer(Some(now));
+        }
+        if self.next_deadline().is_some_and(|at| now >= at) {
+            self.pending_retransmit
+                .extend(self.buffer.iter().map(|sent| sent.seq));
+            self.rexmit_count = self.rexmit_count.saturating_add(1);
+        }
         let mut seqs: Vec<u32> = core::mem::take(&mut self.pending_retransmit)
             .into_iter()
             .collect();
@@ -390,6 +452,7 @@ impl Sender {
             return None;
         }
         // rule 8: every seq strictly before `last_ack_seq` is acknowledged.
+        let mut freed_any = false;
         while self
             .buffer
             .front()
@@ -397,7 +460,11 @@ impl Sender {
         {
             if let Some(freed) = self.buffer.pop_front() {
                 self.pending_retransmit.remove(&freed.seq); // rule 17
+                freed_any = true;
             }
+        }
+        if freed_any {
+            self.restart_retransmit_timer(Some(now));
         }
         // rule 17: nothing more to purge — `on_nak` only ever queues a seq
         // that is in the buffer, and the loop above removed each freed seq
@@ -576,6 +643,59 @@ mod tests {
             panic!("expected ACKACK");
         };
         assert_eq!(ackack.ack_number.value(), 1);
+    }
+
+    #[test]
+    fn unacknowledged_packets_are_retransmitted_after_the_rto_with_backoff() {
+        const ARMED_MS: u64 = 1_000;
+        const RTO_MS: u64 = 330;
+        const ACKED_MS: u64 = 1_400;
+        const BACKED_OFF_RTO_MS: u64 = 650;
+        let sent_seqs = |out: Vec<(u32, Vec<u8>)>, s: &mut Sender| {
+            let seqs: Vec<u32> = out.iter().map(|(seq, _)| *seq).collect();
+            for &seq in &seqs {
+                s.on_retransmit_sent(seq);
+            }
+            seqs
+        };
+        let mut s = Sender::new(PEER, TEST_BOUNDS);
+        s.on_data(0, 0, b"a", Instant::ZERO).unwrap();
+        s.on_data(1, 1, b"b", Instant::ZERO).unwrap();
+        assert_eq!(
+            s.next_deadline(),
+            None,
+            "an origin time never starts the timer"
+        );
+
+        assert!(s.tick(Instant::from_millis(ARMED_MS)).is_empty());
+        assert!(
+            s.tick(Instant::from_millis(ARMED_MS + RTO_MS - 1))
+                .is_empty()
+        );
+        let out = s.tick(Instant::from_millis(ARMED_MS + RTO_MS));
+        assert_eq!(sent_seqs(out, &mut s), [0, 1]);
+
+        let ack = AckPacket {
+            ack_number: AckNumber::ZERO,
+            timestamp: SrtTimestamp::ZERO,
+            dest_socket_id: SocketId::from_wire(PEER),
+            cif: AckCif::Light {
+                last_ack_seq: sn(1),
+            },
+        };
+        let _ = s.on_ack(&ack, Instant::from_millis(ACKED_MS));
+        assert!(
+            s.tick(Instant::from_millis(ACKED_MS + RTO_MS - 1))
+                .is_empty()
+        );
+        let out = s.tick(Instant::from_millis(ACKED_MS + RTO_MS));
+        assert_eq!(sent_seqs(out, &mut s), [1]);
+        assert!(
+            s.tick(Instant::from_millis(ACKED_MS + BACKED_OFF_RTO_MS - 1))
+                .is_empty()
+        );
+        let out = s.tick(Instant::from_millis(ACKED_MS + BACKED_OFF_RTO_MS));
+        assert_eq!(sent_seqs(out, &mut s), [1]);
     }
 
     #[test]
