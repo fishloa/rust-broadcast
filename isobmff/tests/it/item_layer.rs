@@ -874,3 +874,57 @@ fn a_uuid_entity_group_keeps_its_usertype_and_round_trips() {
     assert_eq!(parsed.groups()[0].entity_ids(), &[1, 2, 3]);
     assert_eq!(parsed.try_to_bytes().expect("bytes"), bytes);
 }
+
+#[test]
+fn an_iphone_spatial_photo_resolves_its_stereo_pair_and_round_trips() {
+    use broadcast_core::Serialize;
+    use isobmff::image::ItemProperty;
+    use isobmff::item::EntityGroupType;
+
+    let Some(bytes) = test_fixtures::require_bytes("heif/iphone-spatial-photo.heic", "isobmff")
+    else {
+        return;
+    };
+    let image = load_bytes(
+        &bytes,
+        ItemReaderConfig::new(test_harness::isobmff_limits()),
+    );
+    let ster = image
+        .groups()
+        .groups()
+        .iter()
+        .find(|group| group.grouping_type() == EntityGroupType::Ster)
+        .expect("ster entity group");
+    let (left, right) = image.stereo_pair(ster.group_id()).expect("stereo pair");
+    assert_ne!(left.entry().item_id(), right.entry().item_id());
+    for view in [left, right] {
+        assert_eq!(view.item_type(), ItemType::Grid);
+        let tiles: Vec<_> = view
+            .references_out()
+            .iter()
+            .filter(|reference| reference.reference_type() == ReferenceType::Dimg)
+            .map(|reference| image.item(reference.to()).expect("tile item"))
+            .collect();
+        assert!(!tiles.is_empty(), "a grid view has tiles");
+        for tile in tiles {
+            let hvcc = tile
+                .properties()
+                .iter()
+                .filter(|associated| matches!(associated.property(), ItemProperty::HvcC(_)))
+                .count();
+            assert_eq!(hvcc, 1, "each tile carries one hvcC");
+        }
+    }
+    for item in image.items() {
+        for associated in item.properties() {
+            let encoded = associated
+                .property()
+                .try_to_bytes()
+                .expect("property serializes");
+            let again = ItemProperty::parse_box(&encoded).expect("property reparses");
+            assert_eq!(again.try_to_bytes().expect("serializes"), encoded);
+        }
+    }
+    let out = test_harness::still_image::reemit_into(&image, &bytes).expect("re-emit");
+    assert!(out == bytes, "re-emitted file differs from the original");
+}

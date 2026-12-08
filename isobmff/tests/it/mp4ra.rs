@@ -846,7 +846,63 @@ fn prove_g4_box(code: &str) -> std::result::Result<(), String> {
     .map_err(|e| format!("{code}: {e}"))
 }
 
+fn apple_stereo_box_bytes(code: &str) -> Option<Vec<u8>> {
+    Some(match code {
+        "must" => boxed("must", &full(0, 0, b"eyes\0\0\0\0")),
+        "eyes" => boxed("eyes", &boxed("stri", &full(0, 0, &[0x03]))),
+        "hero" => boxed("hero", &full(0, 0, &[1])),
+        "cams" => boxed(
+            "cams",
+            &boxed("blin", &full(0, 0, &63_123u32.to_be_bytes())),
+        ),
+        "blin" => boxed("blin", &full(0, 0, &63_123u32.to_be_bytes())),
+        "cmfy" => boxed(
+            "cmfy",
+            &boxed("dadj", &full(0, 0, &(-200i32).to_be_bytes())),
+        ),
+        "dadj" => boxed("dadj", &full(0, 0, &(-200i32).to_be_bytes())),
+        "prji" => boxed("prji", &full(0, 0, b"rect")),
+        "rect" => boxed("rect", &full(0, 0, &[])),
+        "hfov" => boxed("hfov", &104_000u32.to_be_bytes()),
+        _ => return None,
+    })
+}
+
+fn apple_stereo_round_trip<T>(bytes: &[u8]) -> std::result::Result<(), String>
+where
+    T: for<'a> broadcast_core::Parse<'a, Error = isobmff::error::Error>
+        + broadcast_core::Serialize<Error = isobmff::error::Error>,
+{
+    let parsed = T::parse(config_body(bytes)).map_err(|e| format!("{e:?}"))?;
+    if bytes_of(&parsed) != config_body(bytes) {
+        return Err("no byte-exact round trip".to_string());
+    }
+    Ok(())
+}
+
+fn prove_apple_stereo_box(code: &str) -> Option<std::result::Result<(), String>> {
+    use isobmff::quicktime as q;
+    let bytes = apple_stereo_box_bytes(code)?;
+    let result = match code {
+        "must" => apple_stereo_round_trip::<q::RequiredBoxTypesBox>(&bytes),
+        "eyes" => apple_stereo_round_trip::<q::StereoViewBox>(&bytes),
+        "hero" => apple_stereo_round_trip::<q::HeroStereoEyeDescriptionBox>(&bytes),
+        "cams" => apple_stereo_round_trip::<q::StereoCameraSystemBox>(&bytes),
+        "blin" => apple_stereo_round_trip::<q::StereoCameraSystemBaselineBox>(&bytes),
+        "cmfy" => apple_stereo_round_trip::<q::StereoComfortBox>(&bytes),
+        "dadj" => apple_stereo_round_trip::<q::StereoComfortDisparityAdjustmentBox>(&bytes),
+        "prji" => apple_stereo_round_trip::<q::ProjectionInformationBox>(&bytes),
+        "rect" => apple_stereo_round_trip::<q::RectilinearProjectionBox>(&bytes),
+        "hfov" => apple_stereo_round_trip::<q::HorizontalFieldOfViewBox>(&bytes),
+        _ => return None,
+    };
+    Some(result.map_err(|e| format!("{code}: {e}")))
+}
+
 fn prove_box(code: &str) -> std::result::Result<(), String> {
+    if let Some(result) = prove_apple_stereo_box(code) {
+        return result;
+    }
     if g4_box_bytes(code).is_some() {
         return prove_g4_box(code);
     }
@@ -1454,6 +1510,9 @@ fn config_bytes(code: &str) -> std::result::Result<Vec<u8>, String> {
 }
 
 fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
+    if let Some(result) = prove_apple_stereo_box(code) {
+        return result;
+    }
     let bytes = config_bytes(code)?;
     if let Ok(parsed) = isobmff::image::ItemProperty::parse_box(&bytes)
         && !matches!(parsed, isobmff::image::ItemProperty::Opaque(_))

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Apple Stereo Video ISOBMFF Extensions 1.0 (2025-06-09) boxes in `quicktime`: `StereoCameraSystemBox` (`cams`) with `StereoCameraSystemBaselineBox` (`blin`, micrometres), `StereoComfortBox` (`cmfy`) with `StereoComfortDisparityAdjustmentBox` (`dadj`, signed, `DISPARITY_ADJUSTMENT_LIMIT`), `ProjectionBox` (`proj` inside `vexu`) with `ProjectionInformationBox` (`prji`, `ProjectionKind`) and `RectilinearProjectionBox` (`rect`), and `HorizontalFieldOfViewBox` (`hfov`, reached through `SampleEntryVariant::horizontal_field_of_view`). `StereoViewBox` gains `camera_system`, `comfort` and `baseline`, `VideoExtendedUsageBox` gains `projection`; the new children are `StereoViewChild`/`VideoExtendedUsageChild` variants and a child that does not parse stays verbatim.
+- MP4RA coverage rows (typed, not registered) for the Apple `must`, `eyes`, `hero`, `cams`, `blin`, `cmfy`, `dadj`, `prji`, `rect` and `hfov`, each proved by a byte-exact round trip.
+
+### Changed
+
+- The Apple stereo video boxes (`vexu`, `must`, `eyes`, `stri`, `hero`) now cite the final 1.0 specification instead of the 1.9.8 beta; their layouts are unchanged. The 1.0 specification drops the beta's view packing and lens collection boxes, which stay verbatim children.
+
 ## [0.2.0] - 2026-12-08
 ### Changed
 

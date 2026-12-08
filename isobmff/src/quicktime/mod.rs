@@ -41,8 +41,11 @@ pub use preload::PreloadBox;
 pub use raw_video::{UncompressedYCbCrFinding, UncompressedYCbCrFormat, YCbCrScheme};
 pub use sound::{QuickTimeSound, SoundDescriptionV1, SoundDescriptionV2, SoundEntry};
 pub use stereo_video::{
-    HeroEye, HeroStereoEyeDescriptionBox, RequiredBoxTypesBox, StereoViewBox, StereoViewChild,
-    StereoViewInformationBox, VideoExtendedUsageBox, VideoExtendedUsageChild,
+    HeroEye, HeroStereoEyeDescriptionBox, HorizontalFieldOfViewBox, ProjectionBox, ProjectionChild,
+    ProjectionInformationBox, ProjectionKind, RectilinearProjectionBox, RequiredBoxTypesBox,
+    StereoCameraSystemBaselineBox, StereoCameraSystemBox, StereoCameraSystemChild,
+    StereoComfortBox, StereoComfortChild, StereoComfortDisparityAdjustmentBox, StereoViewBox,
+    StereoViewChild, StereoViewInformationBox, VideoExtendedUsageBox, VideoExtendedUsageChild,
 };
 pub use timecode::{Timecode, TimecodeEntry, timecode_from_sample};
 pub use video::QuickTimeVideoEntry;
