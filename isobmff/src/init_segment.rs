@@ -4410,6 +4410,16 @@ impl SampleEntryVariant {
             .find_map(crate::quicktime::VideoExtendedUsageBox::from_child)
     }
 
+    /// The Apple horizontal field of view box (`hfov`) this visual entry
+    /// carries, when present; an error when it does not follow its syntax.
+    pub fn horizontal_field_of_view(
+        &self,
+    ) -> Option<Result<crate::quicktime::HorizontalFieldOfViewBox>> {
+        self.visual_extension_boxes()?
+            .iter()
+            .find_map(crate::quicktime::HorizontalFieldOfViewBox::from_child)
+    }
+
     /// The out-of-stream downmix instructions (`dmix`) this audio sample entry
     /// carries, parsed against the entry's base channel count.
     #[must_use]

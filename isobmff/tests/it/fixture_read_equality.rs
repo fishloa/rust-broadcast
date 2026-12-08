@@ -268,15 +268,17 @@ fn totals() -> Totals {
 /// and 14 `cbcs` files) and `mp4/hevc-slice-headers/` (six clear HEVC clips and 12
 /// `cbcs` files; one track each, 24 samples each) add 39 files, 39 tracks and 936
 /// samples.
+/// The iPhone spatial photo `heif/iphone-spatial-photo.heic` adds 1 file,
+/// 123 items and 356 properties.
 const EXPECTED: Totals = Totals {
-    files: 524,
-    movie_reads: 524,
-    item_reads: 26,
+    files: 525,
+    movie_reads: 525,
+    item_reads: 27,
     tracks: 448,
     samples: 275_727,
-    items: 56,
-    properties: 217,
-    digest: 17_247_390_238_965_880_117,
+    items: 179,
+    properties: 573,
+    digest: 9_153_172_456_913_011_515,
 };
 
 #[test]

@@ -236,7 +236,27 @@ const ALLOW: &[(&str, &str)] = &[
         "EmsgBox",
         "all fields are public; a literal works outside the crate",
     ),
+    (
+        "HorizontalFieldOfViewBox",
+        "public constructor covers every field",
+    ),
     ("Md5IntegrityBox", "public constructor covers every field"),
+    (
+        "ProjectionInformationBox",
+        "public constructor covers every field",
+    ),
+    (
+        "RectilinearProjectionBox",
+        "public constructor covers every field",
+    ),
+    (
+        "StereoCameraSystemBaselineBox",
+        "public constructor covers every field",
+    ),
+    (
+        "StereoComfortDisparityAdjustmentBox",
+        "public constructor covers every field",
+    ),
     ("ToneMapImage", "public constructor covers every field"),
     (
         "AVCConfigurationBox",
