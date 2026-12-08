@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.
+
 ## [0.16.0] - 2026-12-08
 ### Changed
 

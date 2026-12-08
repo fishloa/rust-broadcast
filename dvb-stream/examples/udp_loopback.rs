@@ -5,7 +5,6 @@
 
 use std::io::Read;
 use std::net::SocketAddr;
-use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use broadcast_net::net::UdpOptions;

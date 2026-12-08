@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Documentation
+
+- README example reads its one small document through `broadcast_common::bounded` with an explicit limit instead of `std::fs::read`.
+
 ## [0.7.0] - 2026-12-04
 ### Breaking
 

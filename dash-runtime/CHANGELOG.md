@@ -4,6 +4,10 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Documentation
+
+- README, rustdoc and examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.
+
 ## [0.9.0] - 2026-12-08
 ### Changed
 

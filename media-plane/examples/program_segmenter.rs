@@ -2,7 +2,6 @@
 
 use std::convert::Infallible;
 use std::io::Read;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 

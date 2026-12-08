@@ -392,10 +392,8 @@ fn has_nonzero_max(text: &str) -> bool {
 fn scan_doc_snippet(body: &str) -> Vec<String> {
     let mut hits = Vec::new();
     let bounded = BOUNDED_READ_MARKERS.iter().any(|m| body.contains(m));
-    if !bounded {
-        if let Some(needle) = READ_NEEDLES.iter().find(|n| body.contains(**n)) {
-            hits.push(format!("`{needle}` in a doc snippet"));
-        }
+    if !bounded && let Some(needle) = READ_NEEDLES.iter().find(|n| body.contains(**n)) {
+        hits.push(format!("`{needle}` in a doc snippet"));
     }
     if has_nonzero_max(body) {
         hits.push("`NonZero…::MAX` in a doc snippet".to_string());
