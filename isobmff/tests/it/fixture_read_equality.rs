@@ -269,16 +269,17 @@ fn totals() -> Totals {
 /// `cbcs` files; one track each, 24 samples each) add 39 files, 39 tracks and 936
 /// samples.
 /// The iPhone spatial photo `heif/iphone-spatial-photo.heic` adds 1 file,
-/// 123 items and 356 properties.
+/// 123 items and 356 properties; the iPhone spatial video
+/// `mp4/quicktime/iphone-spatial-video.mov` adds 1 file, 5 tracks and 201 samples.
 const EXPECTED: Totals = Totals {
-    files: 525,
-    movie_reads: 525,
+    files: 526,
+    movie_reads: 526,
     item_reads: 27,
-    tracks: 448,
-    samples: 275_727,
+    tracks: 453,
+    samples: 275_928,
     items: 179,
     properties: 573,
-    digest: 9_153_172_456_913_011_515,
+    digest: 906_934_185_871_294_205,
 };
 
 #[test]

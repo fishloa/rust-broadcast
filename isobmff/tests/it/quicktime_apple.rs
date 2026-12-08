@@ -461,3 +461,133 @@ fn an_apple_movie_has_self_reference_alis_and_tapt() {
         (1440, 1080)
     );
 }
+
+/// An iPhone Spatial-mode movie (MV-HEVC `hvc1` + `lhvC`): `vexu{eyes{stri,
+/// cams{blin}, cmfy{dadj}}, proj{prji}}` and `hfov`, all typed.
+#[test]
+fn an_iphone_spatial_video_entry_types_every_apple_stereo_box() {
+    use isobmff::quicktime::{
+        ProjectionChild, ProjectionKind, StereoCameraSystemChild, StereoComfortChild,
+        StereoViewChild, VideoExtendedUsageChild,
+    };
+    let Some(path) = fixtures::require("mp4/quicktime/iphone-spatial-video.mov", "quicktime")
+    else {
+        return;
+    };
+    let data = std::fs::read(&path).expect("fixture bytes");
+    let movie = MovieBox::parse_with(moov_bytes(&data), &test_harness::isobmff_limits())
+        .expect("moov parses");
+    let entry = movie
+        .tracks
+        .iter()
+        .flat_map(entries)
+        .find(|entry| entry.video_extended_usage().is_some())
+        .expect("a spatial entry");
+    let vexu = entry.video_extended_usage().unwrap().expect("vexu parses");
+    let eyes = vexu.stereo_view().expect("eyes");
+    let stri = eyes.information().expect("stri");
+    assert!(stri.has_left_eye_view() && stri.has_right_eye_view());
+    assert!(!stri.has_additional_views() && !stri.eye_views_reversed());
+    assert_eq!(stri.reserved(), 0);
+    assert_eq!(eyes.baseline().expect("blin").baseline_value(), 19_240);
+    let dadj = eyes
+        .comfort()
+        .and_then(|cmfy| cmfy.disparity_adjustment())
+        .expect("dadj");
+    assert_eq!(dadj.disparity_adjustment(), 200);
+    assert!(dadj.in_range());
+    let proj = vexu.projection().expect("proj");
+    assert_eq!(
+        proj.information().expect("prji").projection_kind(),
+        ProjectionKind::Rectilinear
+    );
+    let hfov = entry
+        .horizontal_field_of_view()
+        .expect("hfov")
+        .expect("hfov parses");
+    assert_eq!(hfov.field_of_view(), 63_400);
+
+    assert!(
+        vexu.children()
+            .iter()
+            .all(|c| !matches!(c, VideoExtendedUsageChild::Other(_)))
+    );
+    assert!(
+        eyes.children()
+            .iter()
+            .all(|c| !matches!(c, StereoViewChild::Other(_)))
+    );
+    assert!(
+        eyes.camera_system()
+            .unwrap()
+            .children()
+            .iter()
+            .all(|c| !matches!(c, StereoCameraSystemChild::Other(_)))
+    );
+    assert!(
+        eyes.comfort()
+            .unwrap()
+            .children()
+            .iter()
+            .all(|c| !matches!(c, StereoComfortChild::Other(_)))
+    );
+    assert!(
+        proj.children()
+            .iter()
+            .all(|c| !matches!(c, ProjectionChild::Other(_)))
+    );
+
+    let boxed = |fourcc: &[u8; 4], body: &[u8]| {
+        let mut out = u32::try_from(8 + body.len())
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(fourcc);
+        out.extend_from_slice(body);
+        out
+    };
+    let contains = |needle: &[u8]| data.windows(needle.len()).any(|w| w == needle);
+    let children = entry.visual_extension_boxes().expect("children");
+    for fourcc in [b"vexu", b"hfov"] {
+        let child = children.iter().find(|c| c.box_type == *fourcc).unwrap();
+        assert!(contains(&boxed(fourcc, &child.data)));
+    }
+    assert_eq!(vexu.try_to_bytes().unwrap(), {
+        children
+            .iter()
+            .find(|c| c.box_type == *b"vexu")
+            .unwrap()
+            .data
+            .clone()
+    });
+    assert_eq!(
+        hfov.try_to_bytes().unwrap(),
+        children
+            .iter()
+            .find(|c| c.box_type == *b"hfov")
+            .unwrap()
+            .data
+    );
+    let parts: [(&[u8; 4], Vec<u8>); 7] = [
+        (b"eyes", eyes.try_to_bytes().unwrap()),
+        (b"stri", stri.try_to_bytes().unwrap()),
+        (
+            b"cams",
+            eyes.camera_system().unwrap().try_to_bytes().unwrap(),
+        ),
+        (b"blin", eyes.baseline().unwrap().try_to_bytes().unwrap()),
+        (b"cmfy", eyes.comfort().unwrap().try_to_bytes().unwrap()),
+        (b"dadj", dadj.try_to_bytes().unwrap()),
+        (b"proj", proj.try_to_bytes().unwrap()),
+    ];
+    for (fourcc, body) in &parts {
+        assert!(
+            contains(&boxed(fourcc, body)),
+            "{fourcc:?} differs from the file"
+        );
+    }
+    let prji = proj.information().unwrap().try_to_bytes().unwrap();
+    assert!(contains(&boxed(b"prji", &prji)));
+    let whole = entry.try_to_bytes().expect("entry serializes");
+    assert!(contains(&whole), "sample entry differs from the file");
+}

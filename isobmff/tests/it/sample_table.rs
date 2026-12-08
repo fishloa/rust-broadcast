@@ -602,6 +602,11 @@ const DIGESTS: &[(&str, u32, u64)] = &[
         0x80b6_7132_6410_23f4,
     ),
     (
+        "private/quicktime/iphone-spatial-video.mov",
+        201,
+        0xf94f2c198da31262,
+    ),
+    (
         "private/quicktime/lavf-aac-tmcd.mov",
         146,
         0x5637879a7f846e9f,
