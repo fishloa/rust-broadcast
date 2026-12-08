@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- MP4RA coverage: 52 untyped codes move from held to not held, because no held document defines them. The 14 Apple `udta` atoms (`ades`, `angl`, `clfn`, `clid`, `cmid`, `cmnm`, `date`, `manu`, `modl`, `reel`, `scen`, `shot`, `slno`, `swre`) and the `ilce`/`seam` sample groups appear in neither the QuickTime book nor the Apple Stereo Video text; the V3C (23090-10) and UNCV (23001-17) codes rest only on drafts (finals held as previews). Held-untyped is now 0, not-held 428.
+
 - The Apple stereo video boxes (`vexu`, `must`, `eyes`, `stri`, `hero`) now cite the final 1.0 specification instead of the 1.9.8 beta; their layouts are unchanged. The 1.0 specification drops the beta's view packing and lens collection boxes, which stay verbatim children.
 
 ## [0.2.0] - 2026-12-08
