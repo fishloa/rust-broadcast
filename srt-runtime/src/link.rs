@@ -1187,6 +1187,9 @@ impl Link {
         if let Some(t) = self.tsbpd.next_release_after(self.elapsed(now_us)) {
             at = fold(at, span(self.epoch_us, micros(t)));
         }
+        if let Some(t) = self.sender.next_deadline() {
+            at = fold(at, span(self.epoch_us, t.as_micros()));
+        }
         if self.outbound_control.is_empty() && self.outbound_data.is_empty() {
             at = fold(
                 at,
