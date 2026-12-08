@@ -104,3 +104,51 @@ fn a_repaired_packet_is_released_at_its_origin_time_plus_latency() {
     );
     assert_eq!(delivered, [[0u8], [1], [2]]);
 }
+
+#[test]
+fn a_lost_tail_no_later_packet_reveals_is_retransmitted_and_delivered() {
+    const SENT: u32 = 6;
+    const REACHED: u32 = 3;
+    const STEP_US: u64 = 1_000;
+    let mut sender = link(SENDER_ID, RECEIVER_ID);
+    let mut receiver = link(RECEIVER_ID, SENDER_ID);
+
+    for seq in 0..SENT {
+        let t = at(u64::from(seq) * STEP_US);
+        sender.send(&[seq as u8], t);
+        for datagram in flushed(&mut sender, t) {
+            if let Ok(SrtPacket::Data(dp)) = SrtPacket::parse(&datagram)
+                && dp.seq_number < REACHED
+            {
+                let _ = receiver.on_datagram(&datagram, t);
+            }
+        }
+    }
+
+    let mut delivered: Vec<Vec<u8>> = Vec::new();
+    let mut t_us = u64::from(SENT) * STEP_US;
+    let horizon_us = 10 * micros(LATENCY);
+    while t_us < horizon_us {
+        let now = at(t_us);
+        delivered.extend(receiver.poll(now).payloads().map(<[u8]>::to_vec));
+        for datagram in flushed(&mut receiver, now) {
+            let _ = sender.on_datagram(&datagram, now);
+        }
+        let _ = sender.poll(now);
+        for datagram in flushed(&mut sender, now) {
+            delivered.extend(
+                receiver
+                    .on_datagram(&datagram, now)
+                    .payloads()
+                    .map(<[u8]>::to_vec),
+            );
+        }
+        t_us += STEP_US;
+    }
+    let expected: Vec<Vec<u8>> = (0..SENT).map(|seq| alloc::vec![seq as u8]).collect();
+    assert_eq!(
+        delivered, expected,
+        "the packets after the last one the receiver saw must be recovered"
+    );
+    assert_eq!(sender.buffered_count(), 0);
+}

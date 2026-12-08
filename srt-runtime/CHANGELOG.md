@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A sender now retransmits packets that stay unacknowledged for the §5.1 retransmission timeout (`RTO = RexmitCount * (RTT + 4 * RTTVar + 2 * SYN) + SYN`, backing off on each consecutive timeout). Before, a lost tail (the last packets of a burst, with no later packet to show the receiver a gap) was never NAKed and never resent, so the receiver stalled silently until the peer closed (#4846). `arq::Sender` gains `next_deadline`, and `Link::next_deadline` includes it.
+
 ## [0.14.0] - 2026-12-08
 ### Changed
 
