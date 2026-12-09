@@ -15,7 +15,7 @@ const FOURCCS: &[&[u8; 4]] = &[
     b"stpp", b"wvtt", b"av01", b"vp09", b"ac-4", b"Opus", b"fLaC", b"mha1", b"dtsc", b"avs3",
     b"avst", b"lav3", b"lav2", b"rgan", b"xxxx", b"alac", b"tx3g", b"dims", b"sevc", b"sqcp",
     b"svmr", b"2vuy", b"yuv2", b"v308", b"v408", b"v216", b"v410", b"v210", b"vp08", b"FFV1",
-    b"vc-1", b"iamf", b"dtsx", b"dtsy", b"mlpa", b"ipcm", b"fpcm", b"evte",
+    b"vc-1", b"iamf", b"dtsx", b"dtsy", b"mlpa", b"ipcm", b"fpcm", b"evte", b"g719", b"av3a",
 ];
 
 // The QuickTime extension, channel layout and stereo video boxes keep every
@@ -205,6 +205,8 @@ fuzz_target!(|data: &[u8]| {
         _ => round_trips::<isobmff::quicktime::TextMediaInformationAtom>(body),
     }
     let _ = isobmff::TrackExtendsBox::parse(data);
+    trip::<isobmff::g719::G719SpecificBox>(b"d719", body);
+    trip::<isobmff::hdr_vivid::CuvaConfigurationBox>(b"cuvv", body);
     let _ = isobmff::cenc::SchemeInformationBox::parse(data);
     let _ = isobmff::cenc::ProtectionSchemeInfoBox::parse(data);
 });

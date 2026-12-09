@@ -294,6 +294,13 @@ rows! {
     b"vmhd" => isobmff::init_segment::VideoMediaHeaderBox,
     b"vvhd" => isobmff::init_segment::VolumetricVisualMediaHeaderBox,
     b"xml " => isobmff::meta_track::XmlBox,
+    b"ccid" => isobmff::oma_drm::ContentIdBox,
+    b"cvru" => isobmff::oma_drm::OmaUriBox,
+    b"lrcu" => isobmff::oma_drm::OmaUriBox,
+    b"suep" => isobmff::onvif_export::SurveillanceExportBox,
+    b"cstb" => isobmff::onvif_export::CorrectStartTimeBox,
+    b"evti" => isobmff::atsc_event::EventInformationBox,
+    b"wmpi" => isobmff::watermark::WMPaceInfoBox,
 }
 
 payload_rows! {
@@ -312,6 +319,16 @@ payload_rows! {
 
 /// `iods` parses its whole box but writes only the body back: the FullBox
 /// header it keeps, then the descriptor.
+/// `ID32` borrows its ID3 payload, so the audit uses the owned form to keep
+/// the parsed value independent of the fixture bytes.
+fn parse_id32(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let parsed = isobmff::metadata::OwnedId3v2Box::parse(bytes)?;
+    let mut out = vec![0u8; parsed.serialized_len()];
+    let written = parsed.serialize_into(&mut out)?;
+    out.truncate(written);
+    Ok(out)
+}
+
 fn parse_iods(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     let parsed = isobmff::mp4esds::ObjectDescriptorBox::parse(bytes)?;
     let mut whole = vec![0u8; parsed.serialized_len()];
@@ -426,6 +443,7 @@ fn custom_parser(fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<Typed> {
             parser: parse_fdsa as Parser,
             shape: Shape::Body,
         }),
+        b"ID32" => as_whole(parse_id32),
         b"ipco" => as_whole(parse_ipco),
         b"mdat" => as_whole(parse_mdat),
         b"mfhd" => as_whole(parse_mfhd),
@@ -862,5 +880,5 @@ const PINNED_NO_OCCURRENCE: &[&str] = &[
     "cclv", "stsh", "rsot", "trpy", "nump", "tpyl", "totl", "npck", "tpay", "maxr", "dmed", "dimm",
     "drep", "tmin", "tmax", "pmax", "dmax", "payt", "tssy", "rssr", "srpp", "rtpx", "rcsr", "tPAT",
     "tPMT", "tsti", "istm", "hinf", "fiin", "paen", "fpar", "fecr", "fire", "segr", "gitn", "feci",
-    "extr", "fdpa", "fdsa",
+    "extr", "fdpa", "fdsa", "ID32", "ccid", "cvru", "lrcu", "suep", "cstb", "evti", "wmpi",
 ];

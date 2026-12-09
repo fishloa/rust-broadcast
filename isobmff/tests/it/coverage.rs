@@ -26,8 +26,11 @@ const UNTYPED_TIER_4: &[&str] = &[];
 const UNTYPED_TIER_5: &[&str] = &[];
 
 /// Typed rows the ISO/IEC 14496-12:2026 registry does not list because another
-/// part of ISO/IEC 14496 defines them: `iods` (ISO/IEC 14496-14:2003 §5.1).
-const TYPED_OUTSIDE_REGISTRY: &[&str] = &["iods"];
+/// specification defines them: `iods` (ISO/IEC 14496-14:2003 §5.1) and the
+/// spec-only codes from 3GPP, OMA DRM, ONVIF, ATSC and DASH-IF.
+const TYPED_OUTSIDE_REGISTRY: &[&str] = &[
+    "iods", "ID32", "ccid", "cvru", "lrcu", "suep", "cstb", "evti", "wmpi",
+];
 
 const REGISTRY_ENTRY: &str = "mpeg/isobmff/box-registry-14496-12-2026.tsv";
 const WHO: &str = "isobmff coverage";

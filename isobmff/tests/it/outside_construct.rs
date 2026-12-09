@@ -1743,4 +1743,66 @@ const ALLOW: &[(&str, &str)] = &[
         "ZoomTransitionEffectProperty",
         "public constructor covers every field",
     ),
+    (
+        "EventInformationBox",
+        "all fields are public; a literal works outside the crate",
+    ),
+    (
+        "EventDeliveryEnvelope",
+        "all fields are public; a literal works outside the crate",
+    ),
+    (
+        "Avs2SampleEntry",
+        "all fields are public; a literal works outside the crate",
+    ),
+    (
+        "Av3aSampleEntry",
+        "private audio entry fields; built from syntax-table bytes in spec_only_boxes.rs",
+    ),
+    (
+        "G719SpecificBox",
+        "all fields are public; a literal works outside the crate",
+    ),
+    (
+        "G719SampleEntry",
+        "private audio entry fields; built from syntax-table bytes in spec_only_boxes.rs",
+    ),
+    (
+        "CuvaConfigurationBox",
+        "all fields are public; a literal works outside the crate",
+    ),
+    (
+        "ReceivedCryptoContextIdBox",
+        "all fields are public; a literal works outside the crate",
+    ),
+    ("Id3v2Data", "public constructor covers every field"),
+    (
+        "Id3v2Box",
+        "all fields are public; a literal works outside the crate",
+    ),
+    ("Id3v2DataOwned", "public constructor covers every field"),
+    (
+        "OwnedId3v2Box",
+        "all fields are public; a literal works outside the crate",
+    ),
+    (
+        "ContentIdBox",
+        "all fields are public; a literal works outside the crate",
+    ),
+    (
+        "OmaUriBox",
+        "all fields are public; a literal works outside the crate",
+    ),
+    (
+        "SurveillanceExportBox",
+        "all fields are public; a literal works outside the crate",
+    ),
+    (
+        "CorrectStartTimeBox",
+        "all fields are public; a literal works outside the crate",
+    ),
+    (
+        "WMPaceInfoBox",
+        "all fields are public; a literal works outside the crate",
+    ),
 ];

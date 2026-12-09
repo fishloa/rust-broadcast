@@ -53,8 +53,8 @@ TYPED={
  'Box': set(TB) | {'must','eyes','hero','cams','blin','cmfy','dadj','prji','rect','ftyp','styp','mvex','emsg','senc','pssh','tenc','sthd','ccst','md5i','url','wide','tran','!mov','!mof','!six','!ssx','ttyp','tfad','tfma','spdb','3gau','rtpo','sroc','tOD','prfl','levl','ilvi','elvi','rtvi','vwdi','mvci','ldep','svdr','svip','rrgn','tiri','tibr','mvcg','mvra','buff','svpr','dstg','dsgd','srmc','srmb','ohdr','grpi','odaf','odhe','odda','odrm','icnu','infu','odtt','odrb','mdri','coin','avcn','trik','bloc','ainf','jP','jp2h','ihdr','bpcc','pclr','cmap','cdef','res','resc','resd','jp2c','uinf','ulst','svhd','proj','prhd','equi','cbmp','mshp','emib','emeb','sstl','mstv','stmg','stti','tstb','swtc','iroi','sdep','vipr','seii','3dpr','ecam','icam'},
  'QtAtom': {'albm','auth','cprt','elng','load'},
  'UdtaAtom': {'albm','alou','auth','cprt','dscp','gnre','hinf','hnti','kind','loci','ludt','perf','strk','titl','tlou','tsel','yrrc','clsf','coll','kywd','orie','rtng','thmb','urat'},
- 'SampleEntry': {'avc1','avc2','avc3','avc4','avcp','hvc1','hev1','dvh1','dvhe','vvc1','vvi1','mp4v','mp4a','mp4s','m4ae','enca','encv','ac-3','ec-3','ac-4','stpp','wvtt','av01','vp09','Opus','fLaC','mha1','mha2','mhm1','mhm2','dtsc','dtsh','dtsl','dtse','tmcd','metx','mett','stxt','urim','mebx','rgan','avs3','lav3','alac','c608','c708','lpcm','in24','in32','sowt','twos','raw','fl32','fl64','ima4','ulaw','alaw','NONE','rtp','srtp','rrtp','rsrp','rtcp','stcp','prtp','rm2t','sm2t','pm2t','fdp','PNTG','QDM2','QDMC','Qclp','SVQ1','SVQ3','WRLE','agsm','ap4h','ap4x','apch','apcn','apco','apcs','aprh','aprn','civd','dvh5','dvh6','dvhp','dvi','flic','gif','h261','h263','jpeg','mjpa','mjpb','png','rle','rpza','tga','tiff','vdva','samr','sawb','sawp','sevs','s263','3glo','3gor','3gvo','resv','resa','sbtt','mjpg','dav1','mvc1','mvc2','mvc3','mvc4','svc1','svc2','svcM','mvd1','mvd2','mvd3','mvd4','a3d1','a3d2','a3d3','a3d4','hvc2','hev2','hvt1','lhv1','lht1','hvc3','hev3','hvt2','hvt3','lhe1','evc1','evm1','evs1','evs2','dva1','dvav','enc3','encf','encm','encp','encs','enct','encu','icpa','icp3','icph','icpm','icpp','icps','icpt','icpv','ixse','mlix','uncv','vvs1','vvcN','sevc','secb','secw','sqcp','ssmv','svmr','dims','tx3g','FFV1','dtsx','dtsy','evte','fpcm','iamf','ipcm','mlpa','vc-1','vp08'},
- 'SampleEntryBox': {'hfov','avcC','vexu','hvcC','vvcC','av1C','vpcC','dac3','dec3','dac4','dOps','dfLa','ddts','mhaC','dca3','av2c','la2c','lavc','av3c','esds','m4ds','fiel','btrt','pasp','clap','colr','clli','mdcv','chnl','dmix','amve','cclv','srat','dvcC','dvvC','txtC','uriI','vttC','scrb','ccst','damr','d263','dawp','jpgC','auxi','hvtC','lhvC','vvnC','seib','vsib','3sib','qlif','svmC','devc','decb','decw','dqcp','dsmv','dvmr','dimC','diST','ftab','CoLL','SmDm','dmlp','dvc1','glbl','iacb','pcmC','silb','st3d','sv3d','udts','svcC','mvcC','svcP','mvcP','vwid','ecam','icam'},
+ 'SampleEntry': {'avc1','avc2','avc3','avc4','avcp','hvc1','hev1','dvh1','dvhe','vvc1','vvi1','mp4v','mp4a','mp4s','m4ae','enca','encv','ac-3','ec-3','ac-4','stpp','wvtt','av01','vp09','Opus','fLaC','mha1','mha2','mhm1','mhm2','dtsc','dtsh','dtsl','dtse','tmcd','metx','mett','stxt','urim','mebx','rgan','avs3','lav3','alac','c608','c708','lpcm','in24','in32','sowt','twos','raw','fl32','fl64','ima4','ulaw','alaw','NONE','rtp','srtp','rrtp','rsrp','rtcp','stcp','prtp','rm2t','sm2t','pm2t','fdp','PNTG','QDM2','QDMC','Qclp','SVQ1','SVQ3','WRLE','agsm','ap4h','ap4x','apch','apcn','apco','apcs','aprh','aprn','civd','dvh5','dvh6','dvhp','dvi','flic','gif','h261','h263','jpeg','mjpa','mjpb','png','rle','rpza','tga','tiff','vdva','samr','sawb','sawp','sevs','s263','3glo','3gor','3gvo','resv','resa','sbtt','mjpg','dav1','mvc1','mvc2','mvc3','mvc4','svc1','svc2','svcM','mvd1','mvd2','mvd3','mvd4','a3d1','a3d2','a3d3','a3d4','hvc2','hev2','hvt1','lhv1','lht1','hvc3','hev3','hvt2','hvt3','lhe1','evc1','evm1','evs1','evs2','dva1','dvav','enc3','encf','encm','encp','encs','enct','encu','icpa','icp3','icph','icpm','icpp','icps','icpt','icpv','ixse','mlix','uncv','vvs1','vvcN','sevc','secb','secw','sqcp','ssmv','svmr','dims','tx3g','FFV1','dtsx','dtsy','evte','fpcm','iamf','ipcm','mlpa','vc-1','vp08','g719','av3a','avst'},
+ 'SampleEntryBox': {'hfov','avcC','vexu','hvcC','vvcC','av1C','vpcC','dac3','dec3','dac4','dOps','dfLa','ddts','mhaC','dca3','av2c','la2c','lavc','av3c','esds','m4ds','fiel','btrt','pasp','clap','colr','clli','mdcv','chnl','dmix','amve','cclv','srat','dvcC','dvvC','txtC','uriI','vttC','scrb','ccst','damr','d263','dawp','jpgC','auxi','hvtC','lhvC','vvnC','seib','vsib','3sib','qlif','svmC','devc','decb','decw','dqcp','dsmv','dvmr','dimC','diST','ftab','CoLL','SmDm','dmlp','dvc1','glbl','iacb','pcmC','silb','st3d','sv3d','udts','svcC','mvcC','svcP','mvcP','vwid','ecam','icam','d719','cuvv'},
  'ItemProperty': {'vvcC','ispe','pasp','colr','pixi','rloc','auxC','clap','irot','lsel','imir','hvcC','avcC','av1C','a1op','a1lx','mdcv','clli','brnd','hdlp','scrb','amve','cclv','iscl','rref','crtt','mdft','udes','altt','aebr','wbbr','fobr','afbr','dobr','pano','tols','wipe','zoom','fade','splt','stpe','ssld','prdi','sstr','cmex','cmin','cexg','dadj','stag','reve','ndwt','mskC','ienc','subs','stvi','jpgC','cmpd','uncC','cpal','cpat','sbpm','cloc','fpac','oinf'},
  'ItemType': {'hvc1','avc1','av01','vvc1','evc1','hvt1','lhv1','jpeg','auvd','grid','iovl','iden','tmap','cfen','sato','Exif','mime','uri','fdel','it35','mint','mski','rgan','unci'},
  'Reference': {'thmb','auxl','dimg','cdsc','base','tbas','exbl','iloc','font','fdel','mint','pred','prem','dpnd','mask','eroi','drgn','rpds','anot','evir'},
@@ -103,6 +103,17 @@ HELD_BY_CODE={
  ('brands','cdm1'):'SCTE-215-1-1b', ('brands','cdm4'):'SCTE-215-1-1b',
  ('brands','ca3a'):'T-AI-109.7', ('brands','iamf'):'AOM-IAMF',
  ('track-references','cdtg'):'OMAF', ('track-references','shsc'):'OMAF',
+}
+# Codes typed from a held final specification but never seen in a real file.
+# The pair pins which MP4RA table a code belongs to, so a code reused in
+# another table cannot silently acquire or lose the mark.
+SPEC_ONLY={
+ ('boxes','ID32'), ('handlers','ID32'),
+ ('boxes','ccid'), ('boxes','cvru'), ('boxes','lrcu'),
+ ('boxes','suep'), ('boxes','cstb'), ('boxes','evti'), ('boxes','wmpi'),
+ ('sample-entries','g719'),
+ ('sample-entries','av3a'), ('sample-entries','avst'),
+ ('sample-entries-boxes','cuvv'),
 }
 NALU_POST_2017={'acgl','amgl','vvcb','evir','evc1','evcC','evs1','evs2','evsC','evm1','nnr1','nnrC','dcfi','lbli','minp','oinf','opth','pss1','rror','spid','spli','spor','sulm','trif','tsas','vopi','pprr','nfas','nfcs','nnet','mixn','recr','subp','vref','vreg','vvcN','supm','evcr','snut','cstg','alte','swtk'}
 def held(table,code,spec):
@@ -431,6 +442,15 @@ impl TypedKind {
         for c in sorted(TYPED[k]-all_codes):
             reason=NOT_REG_REASONS.get((k,c),'typed by the crate but absent from every MP4RA table')
             L.append(f'    TypedNotRegistered {{ kind: TypedKind::{k}, code: "{c}", reason: "{rust_str(reason)}" }},\n')
+    L.append('];\n\n')
+    # spec-only codes
+    for table_name, code in sorted(SPEC_ONLY):
+        assert any(code == c for c,_ in rows[table_name]), f'SPEC_ONLY {table_name} {code} is not in the CSV'
+    spec_only_codes=sorted({code for _,code in SPEC_ONLY})
+    L.append('/// Codes typed from the specification alone; no real file containing the code was available to verify against.\n')
+    L.append('pub const SPEC_ONLY: &[&str] = &[\n')
+    for code in spec_only_codes:
+        L.append(f'    "{code}",\n')
     L.append('];\n\n')
     # tables
     L.append('/// One MP4RA table and its partition.\n#[derive(Debug)]\npub struct Table {\n    /// The CSV file stem under `private/specs-verified/mpeg/isobmff/mp4ra/`.\n    pub csv: &\'static str,\n    /// The number of distinct codes in the CSV (duplicate rows are one code).\n    pub rows: usize,\n    /// The typed tables whose codes this table reads.\n    pub typed: &\'static [TypedKind],\n    /// Codes the crate does not type, whose defining document is held.\n    pub untyped_held: &\'static [&\'static str],\n    /// Codes the crate does not type, whose defining document is not held.\n    pub untyped_unheld: &\'static [&\'static str],\n    /// Codes that are not ISOBMFF structures this crate parses.\n    pub not_applicable: &\'static [NotApplicable],\n}\n\n/// Every MP4RA table, in the order the private README lists them.\npub const TABLES: &[Table] = &[\n')
