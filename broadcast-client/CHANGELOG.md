@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-09
+
+### Fixed
+
+- TS-over-HTTP read-ahead no longer pauses a live channel at once and forever when a data track carries PTS 0 (#4859). Only audio and video samples feed the read-ahead measure now; a data sample stamped PTS 0 used to set its origin, read a lead of tens of thousands of seconds, and emit `Action::PauseRead` before the player could report a position, so no `ResumeRead` ever followed.
+
 ### Documentation
 
 - examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.

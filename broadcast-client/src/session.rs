@@ -813,9 +813,17 @@ impl Session {
             return;
         }
         match event {
+            // Only timed audio and video feed the measure: a data or subtitle
+            // track may stamp its samples PTS 0, and as the first sample it
+            // would set the origin and the anchor tens of thousands of
+            // seconds before the media (#4859).
             Event::Tracks(specs) => {
                 for spec in specs {
-                    self.track_timescales.insert(spec.track_id, spec.timescale);
+                    if spec.config.is_video() || spec.config.is_audio() {
+                        self.track_timescales.insert(spec.track_id, spec.timescale);
+                    } else {
+                        self.track_timescales.remove(&spec.track_id);
+                    }
                 }
             }
             Event::Sample { track, sample, .. } => {
