@@ -33,6 +33,27 @@ const FIRST_PART_BIT: u8 = 0x40;
 const LAST_PART_BIT: u8 = 0x20;
 const RESERVED_MASK: u8 = 0x1F;
 
+/// Every field of ETSI TS 104 002 clause 5.5.3.4, for the checked constructor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WMPaceInfoFields {
+    /// `version`.
+    pub version: u8,
+    /// `variant`.
+    pub variant: u8,
+    /// `emulation_1`.
+    pub emulation_1: bool,
+    /// `position`.
+    pub position: u16,
+    /// `emulation_2`.
+    pub emulation_2: bool,
+    /// `firstpart`.
+    pub firstpart: bool,
+    /// `lastpart`.
+    pub lastpart: bool,
+    /// `reserved`.
+    pub reserved: u8,
+}
+
 /// `WMPaceInfo` / `WMPaceInfoBox` (ETSI TS 104 002 clause 5.5.3.4).
 ///
 /// Spec-only: implemented from ETSI TS 104 002 V1.1.1, not yet verified against a real file.
@@ -64,16 +85,17 @@ impl WMPaceInfoBox {
     /// # Errors
     ///
     /// A `position` wider than 15 bits or a `reserved` wider than 5 bits.
-    pub fn new(
-        version: u8,
-        variant: u8,
-        emulation_1: bool,
-        position: u16,
-        emulation_2: bool,
-        firstpart: bool,
-        lastpart: bool,
-        reserved: u8,
-    ) -> Result<Self> {
+    pub fn new(fields: WMPaceInfoFields) -> Result<Self> {
+        let WMPaceInfoFields {
+            version,
+            variant,
+            emulation_1,
+            position,
+            emulation_2,
+            firstpart,
+            lastpart,
+            reserved,
+        } = fields;
         fit_mask(position, POSITION_MASK, "position")?;
         fit_mask(reserved, RESERVED_MASK, "reserved")?;
         Ok(Self {

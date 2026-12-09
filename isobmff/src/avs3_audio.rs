@@ -818,6 +818,31 @@ impl Ca3SpecificBox {
     }
 }
 
+/// Every field of a plain T/AI 109.7 5.1.3.2 `av3a` entry, for its constructor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Av3aEntryFields {
+    /// `reserved[6]`.
+    pub reserved: [u8; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN],
+    /// The 16-bit block that carries `entry_version` and `reserved[3]`.
+    pub entry_version: u16,
+    /// Six reserved/vendor bytes.
+    pub reserved_1: [u8; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN],
+    /// `data_reference_index`.
+    pub data_reference_index: u16,
+    /// `ChannelCount`.
+    pub channelcount: u16,
+    /// `SampleSize`.
+    pub samplesize: u16,
+    /// Compression id and packet size.
+    pub compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
+    /// The 16.16 `SampleRate`.
+    pub samplerate: u32,
+    /// Child boxes after the fixed audio fields.
+    pub config_boxes: alloc::vec::Vec<crate::box_support::OpaqueBox>,
+    /// Bytes after the last framed child.
+    pub trailing: alloc::vec::Vec<u8>,
+}
+
 /// `av3a`, the AVS3 Audio Vivid sample entry (T/AI 109.7-2024 5.1.3.2).
 ///
 /// A plain `AudioSampleEntry` carrying one mandatory `dca3`. Its
@@ -835,20 +860,20 @@ pub struct Av3aSampleEntry {
 
 impl Av3aSampleEntry {
     /// Build a plain `av3a` entry from its AudioSampleEntry fields.
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
-    pub fn new(
-        reserved: [u8; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN],
-        entry_version: u16,
-        reserved_1: [u8; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN],
-        data_reference_index: u16,
-        channelcount: u16,
-        samplesize: u16,
-        compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
-        samplerate: u32,
-        config_boxes: alloc::vec::Vec<crate::box_support::OpaqueBox>,
-        trailing: alloc::vec::Vec<u8>,
-    ) -> Self {
+    pub fn new(fields: Av3aEntryFields) -> Self {
+        let Av3aEntryFields {
+            reserved,
+            entry_version,
+            reserved_1,
+            data_reference_index,
+            channelcount,
+            samplesize,
+            compression_id_and_packet_size,
+            samplerate,
+            config_boxes,
+            trailing,
+        } = fields;
         Self {
             entry: ParsedAudioSampleEntry {
                 reserved,

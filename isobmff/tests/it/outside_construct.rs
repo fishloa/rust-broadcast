@@ -168,9 +168,9 @@ fn a_video_entry_and_a_gpmf_entry_are_built_and_read_back() {
 
 #[test]
 fn spec_only_values_are_built_through_their_public_constructors() {
-    use isobmff::atsc_event::{EventDeliveryEnvelope, EventInformationBox};
-    use isobmff::avs3_audio::Av3aSampleEntry;
-    use isobmff::g719::{G719SampleEntry, G719SpecificBox};
+    use isobmff::atsc_event::{EventDeliveryEnvelope, EventInformationBox, EventInformationFields};
+    use isobmff::avs3_audio::{Av3aEntryFields, Av3aSampleEntry};
+    use isobmff::g719::{G719EntryFields, G719SampleEntry, G719SpecificBox};
     use isobmff::hdr_vivid::CuvvConfigurationBox;
     use isobmff::hint::{
         ReceivedCryptoContextIdBox, ReceivedCryptoDestination, ReceivedCryptoIpVersion,
@@ -179,48 +179,49 @@ fn spec_only_values_are_built_through_their_public_constructors() {
     use isobmff::oma_drm::{ContentIdBox, OmaUriBox, UriBoxKind};
     use isobmff::onvif_export::{
         CorrectStartTimeBox, CorrectStartTimeEntry, SurveillanceExportBox, SurveillanceExportEntry,
+        SurveillanceExportFields,
     };
-    use isobmff::watermark::WMPaceInfoBox;
+    use isobmff::watermark::{WMPaceInfoBox, WMPaceInfoFields};
 
     let language = Id3Language::new([5, 14, 7]).expect("eng");
-    let event = EventInformationBox::new(
-        0,
-        0,
-        b"urn:x".to_vec(),
-        b"value".to_vec(),
-        90000,
-        7,
-        8,
-        9,
-        vec![1, 2],
-    )
+    let event = EventInformationBox::new(EventInformationFields {
+        version: 0,
+        flags: 0,
+        scheme_id_uri: b"urn:x".to_vec(),
+        value: b"value".to_vec(),
+        timescale: 90000,
+        event_id: 7,
+        presentation_time_delta: 8,
+        duration: 9,
+        event_data: vec![1, 2],
+    })
     .expect("evti");
     let _ = EventDeliveryEnvelope::new(b"asset".to_vec(), 3, event).expect("wrapper");
     let _ = G719SpecificBox::new(0x41424344, 1);
-    let _ = G719SampleEntry::new(
-        [0; 6],
-        1,
-        [0; 8],
-        2,
-        16,
-        [0; 4],
-        48000,
-        0,
-        vec![],
-        Vec::new(),
-    );
-    let _ = Av3aSampleEntry::new(
-        [0; 6],
-        0,
-        [0; 6],
-        1,
-        2,
-        16,
-        [0; 4],
-        48000,
-        vec![],
-        Vec::new(),
-    );
+    let _ = G719SampleEntry::new(G719EntryFields {
+        reserved_6: [0; 6],
+        data_reference_index: 1,
+        reserved_8: [0; 8],
+        channelcount: 2,
+        samplesize: 16,
+        reserved_4: [0; 4],
+        samplerate: 48000,
+        samplerate_fraction: 0,
+        config_boxes: vec![],
+        trailing: Vec::new(),
+    });
+    let _ = Av3aSampleEntry::new(Av3aEntryFields {
+        reserved: [0; 6],
+        entry_version: 0,
+        reserved_1: [0; 6],
+        data_reference_index: 1,
+        channelcount: 2,
+        samplesize: 16,
+        compression_id_and_packet_size: [0; 4],
+        samplerate: 48000,
+        config_boxes: vec![],
+        trailing: Vec::new(),
+    });
     let _ = CuvvConfigurationBox::new(0x0009, 0x0004, 0x0008, [0; 4]);
     let _ = ReceivedCryptoContextIdBox::new(
         5000,
@@ -242,19 +243,29 @@ fn spec_only_values_are_built_through_their_public_constructors() {
         b"line".to_vec(),
     )
     .expect("suep entry");
-    let _ = SurveillanceExportBox::new(
-        1,
-        0,
-        b"unit".to_vec(),
-        b"url".to_vec(),
-        b"mac".to_vec(),
-        0,
-        b"operator".to_vec(),
-        vec![entry],
-    )
+    let _ = SurveillanceExportBox::new(SurveillanceExportFields {
+        version: 1,
+        flags: 0,
+        export_unit_name: b"unit".to_vec(),
+        export_unit_url: b"url".to_vec(),
+        export_unit_mac: b"mac".to_vec(),
+        export_unit_time: 0,
+        export_operator: b"operator".to_vec(),
+        entries: vec![entry],
+    })
     .expect("suep");
     let _ = CorrectStartTimeBox::new(vec![CorrectStartTimeEntry::new(1, 2)]).expect("cstb");
-    let _ = WMPaceInfoBox::new(1, 0, true, 33, false, true, false, 0).expect("wmpi");
+    let _ = WMPaceInfoBox::new(WMPaceInfoFields {
+        version: 1,
+        variant: 0,
+        emulation_1: true,
+        position: 33,
+        emulation_2: false,
+        firstpart: true,
+        lastpart: false,
+        reserved: 0,
+    })
+    .expect("wmpi");
 }
 
 /// Every type with a `Serialize` impl must be built here or have a reviewed reason.

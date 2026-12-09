@@ -111,6 +111,31 @@ impl Serialize for G719SpecificBox {
     }
 }
 
+/// Every field of ITU-T G.719 Table A.4, for the checked constructor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct G719EntryFields {
+    /// `Reserved_6`.
+    pub reserved_6: [u8; RESERVED_6_LEN],
+    /// `Data-reference-index`.
+    pub data_reference_index: u16,
+    /// `Reserved_8`.
+    pub reserved_8: [u8; RESERVED_8_LEN],
+    /// `NumberOfChannels`.
+    pub channelcount: u16,
+    /// `Reserved_2`, the sample size.
+    pub samplesize: u16,
+    /// `Reserved_4`.
+    pub reserved_4: [u8; RESERVED_4_LEN],
+    /// `SamplingRate`.
+    pub samplerate: u16,
+    /// `Reserved_2` after `SamplingRate`.
+    pub samplerate_fraction: u16,
+    /// Child boxes after the fixed part.
+    pub config_boxes: Vec<OpaqueBox>,
+    /// Bytes after the last framed child.
+    pub trailing: Vec<u8>,
+}
+
 /// `G719SampleEntry` — Table A.4. Every field is its own typed value, so a
 /// non-zero reserved word cannot be mistaken for a QuickTime extension.
 ///
@@ -143,20 +168,20 @@ pub struct G719SampleEntry {
 
 impl G719SampleEntry {
     /// Build a `g719` from every Table A.4 field.
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
-    pub fn new(
-        reserved_6: [u8; RESERVED_6_LEN],
-        data_reference_index: u16,
-        reserved_8: [u8; RESERVED_8_LEN],
-        channelcount: u16,
-        samplesize: u16,
-        reserved_4: [u8; RESERVED_4_LEN],
-        samplerate: u16,
-        samplerate_fraction: u16,
-        config_boxes: Vec<OpaqueBox>,
-        trailing: Vec<u8>,
-    ) -> Self {
+    pub fn new(fields: G719EntryFields) -> Self {
+        let G719EntryFields {
+            reserved_6,
+            data_reference_index,
+            reserved_8,
+            channelcount,
+            samplesize,
+            reserved_4,
+            samplerate,
+            samplerate_fraction,
+            config_boxes,
+            trailing,
+        } = fields;
         Self {
             reserved_6,
             data_reference_index,

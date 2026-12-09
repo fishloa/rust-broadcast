@@ -133,6 +133,27 @@ impl SurveillanceExportEntry {
     }
 }
 
+/// Every field of ONVIF clause 5.2, for the checked `suep` constructor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurveillanceExportFields {
+    /// FullBox version.
+    pub version: u8,
+    /// FullBox flags.
+    pub flags: u32,
+    /// `ExportUnitName`.
+    pub export_unit_name: Vec<u8>,
+    /// `ExportUnitURL`.
+    pub export_unit_url: Vec<u8>,
+    /// `ExportUnitMAC`.
+    pub export_unit_mac: Vec<u8>,
+    /// `ExportUnitTime`.
+    pub export_unit_time: u64,
+    /// `ExportOperator`.
+    pub export_operator: Vec<u8>,
+    /// Track entries.
+    pub entries: Vec<SurveillanceExportEntry>,
+}
+
 /// `suep`, the file-level SurveillanceExportBox (clause 5.2).
 ///
 /// Spec-only: implemented from ONVIF Export File Format v26.06, not yet verified against a real file.
@@ -178,17 +199,17 @@ impl SurveillanceExportBox {
     ///
     /// # Errors
     /// A string contains a NUL byte or `entries` does not fit `entry_count`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        version: u8,
-        flags: u32,
-        export_unit_name: Vec<u8>,
-        export_unit_url: Vec<u8>,
-        export_unit_mac: Vec<u8>,
-        export_unit_time: u64,
-        export_operator: Vec<u8>,
-        entries: Vec<SurveillanceExportEntry>,
-    ) -> Result<Self> {
+    pub fn new(fields: SurveillanceExportFields) -> Result<Self> {
+        let SurveillanceExportFields {
+            version,
+            flags,
+            export_unit_name,
+            export_unit_url,
+            export_unit_mac,
+            export_unit_time,
+            export_operator,
+            entries,
+        } = fields;
         check_strings(&[
             &export_unit_name,
             &export_unit_url,

@@ -55,6 +55,29 @@ fn string_len(value: &[u8]) -> usize {
     value.len() + 1
 }
 
+/// Every field of ATSC A/337 Table 4.2, for the checked constructor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventInformationFields {
+    /// FullBox version.
+    pub version: u8,
+    /// FullBox flags.
+    pub flags: u32,
+    /// `scheme_id_uri`.
+    pub scheme_id_uri: Vec<u8>,
+    /// `value`.
+    pub value: Vec<u8>,
+    /// `timescale`.
+    pub timescale: u32,
+    /// `event_id`.
+    pub event_id: u32,
+    /// `event_presentation_time_delta`.
+    pub presentation_time_delta: u32,
+    /// `event_duration`.
+    pub duration: u32,
+    /// `event_data`.
+    pub event_data: Vec<u8>,
+}
+
 /// `EventInformationBox` — ATSC A/337 Table 4.2.
 ///
 /// Spec-only: implemented from ATSC A/337:2026-04, not yet verified against a real file.
@@ -100,18 +123,18 @@ impl EventInformationBox {
     /// # Errors
     /// A NUL byte in `scheme_id_uri` or `value`, or a string longer than the
     /// wire can carry.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        version: u8,
-        flags: u32,
-        scheme_id_uri: Vec<u8>,
-        value: Vec<u8>,
-        timescale: u32,
-        event_id: u32,
-        presentation_time_delta: u32,
-        duration: u32,
-        event_data: Vec<u8>,
-    ) -> Result<Self> {
+    pub fn new(fields: EventInformationFields) -> Result<Self> {
+        let EventInformationFields {
+            version,
+            flags,
+            scheme_id_uri,
+            value,
+            timescale,
+            event_id,
+            presentation_time_delta,
+            duration,
+            event_data,
+        } = fields;
         if scheme_id_uri.contains(&NULL_FORMAT) || value.contains(&NULL_FORMAT) {
             return Err(Error::InvalidInput("ATSC string contains a NUL byte"));
         }
