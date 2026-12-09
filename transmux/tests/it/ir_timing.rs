@@ -619,18 +619,26 @@ fn data_track_subtitle_pes_passthrough() {
             });
         let matched = &all_pes[cursor + at];
         cursor += at + 1;
-        let sample_pts = sample
-            .timing
-            .and_then(|t| t.pts())
-            .expect("every PES-carried Data sample carries an absolute pts")
-            as u64;
-        if let Some(wire_pts) = matched.pts {
-            stamped_pairs += 1;
-            assert_eq!(
-                sample_pts % TS_WRAP,
-                wire_pts % TS_WRAP,
-                "sample {i}'s pts must be its own PES's PTS (modulo the 33-bit                  unwrap): got {sample_pts}, wire {wire_pts}"
-            );
+        let sample_pts = sample.timing.and_then(|t| t.pts()).map(|p| p as u64);
+        match (matched.pts, sample_pts) {
+            (Some(wire_pts), Some(sample_pts)) => {
+                stamped_pairs += 1;
+                assert_eq!(
+                    sample_pts % TS_WRAP,
+                    wire_pts % TS_WRAP,
+                    "sample {i}'s pts must be its own PES's PTS (modulo the 33-bit unwrap): got {sample_pts}, wire {wire_pts}"
+                );
+            }
+            (Some(wire_pts), None) => {
+                panic!("sample {i}'s PES carried PTS {wire_pts}, so the sample must carry it")
+            }
+            // No stamp to give it: untimed only while nothing earlier on the
+            // PID was stamped either (§2.4.2.6 derives only forward).
+            (None, None) => assert!(
+                all_pes[..cursor].iter().all(|p| p.pts.is_none()),
+                "sample {i} is untimed although an earlier PES on its PID was stamped"
+            ),
+            (None, Some(_)) => {}
         }
     }
     assert_eq!(
@@ -928,4 +936,62 @@ fn provenance_builder_round_trips() {
     let p = s.provenance.expect("with_provenance must set the field");
     assert_eq!(p.wire_dts, Some(12000));
     assert_eq!(p.wire_pts, Some(12345));
+}
+
+// ── padding_stream PES on a data PID (real TF1 capture) ─────────────────────
+
+/// `stream_id` of `padding_stream` (ISO/IEC 13818-1 Table 2-22).
+const PADDING_STREAM_ID: u8 = 0xBE;
+
+/// TF1's two data PIDs carry mostly `padding_stream` PES packets with no
+/// timing, ahead of one stamped `private_stream_1` PES. Such an access unit has
+/// nothing to derive a time from (ISO/IEC 13818-1 §2.4.2.6 derives only
+/// forward from a stamped one), so it is delivered untimed. Before this fix
+/// each was stamped PTS 0, which put the data track tens of thousands of
+/// seconds behind the media (broadcast-client #4859).
+#[test]
+fn an_unanchored_data_access_unit_is_untimed_not_stamped_zero() {
+    let Some(data) = test_fixtures::require_bytes(
+        "ts/tf1-data-pid-pts0-head-2-mb-zenith-tv.ts",
+        "an_unanchored_data_access_unit_is_untimed_not_stamped_zero",
+    ) else {
+        return;
+    };
+    let data_pids = [0x96u16, 0x97].map(|p| Pid::try_new(p).expect("13-bit pid"));
+    let padding = data
+        .chunks_exact(188)
+        .filter_map(|chunk| TsPacket::parse(chunk).ok())
+        .filter(|pkt| pkt.header.pusi && data_pids.contains(&pkt.header.pid))
+        .filter_map(|pkt| pkt.payload)
+        .filter(|payload| payload.starts_with(&[0x00, 0x00, 0x01, PADDING_STREAM_ID]))
+        .count();
+    assert!(
+        padding > 0,
+        "the capture's data PIDs carry padding_stream PES"
+    );
+
+    let media = demux(&data);
+    let data_tracks: Vec<_> = media
+        .tracks
+        .iter()
+        .filter(|t| matches!(t.spec.config, CodecConfig::Data { .. }))
+        .collect();
+    assert!(!data_tracks.is_empty(), "the capture has data tracks");
+    assert!(
+        data_tracks
+            .iter()
+            .flat_map(|t| &t.samples)
+            .any(|s| s.timing.is_none()),
+        "the unstamped padding PES are delivered, untimed"
+    );
+    for track in data_tracks {
+        for sample in &track.samples {
+            assert_ne!(
+                sample.timing.and_then(|t| t.pts()),
+                Some(0),
+                "track {:?}: no data sample is stamped PTS 0",
+                track.spec.track_id
+            );
+        }
+    }
 }

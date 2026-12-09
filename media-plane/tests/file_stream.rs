@@ -378,7 +378,13 @@ fn new_path(bytes: &[u8], container: StreamContainer) -> Vec<Emitted> {
 
 #[test]
 fn ts_streaming_session_matches_the_whole_file_session() {
-    for name in ["ts/h264-aac.ts", "ts/h264-aac-40s.ts", "ts/m6-single.ts"] {
+    // `m6-single.ts` is not here: no access unit in it carries a time, so it
+    // is not playable as a file.
+    for name in [
+        "ts/h264-aac.ts",
+        "ts/h264-aac-40s.ts",
+        "ts/france-pcr-discontinuity.ts",
+    ] {
         let bytes = test_fixtures::read(name);
         assert_same(
             name,
@@ -1023,7 +1029,7 @@ fn demand_is_wait_once_the_read_ahead_is_full_and_bytes_after_draining() {
 #[test]
 fn a_track_set_change_between_passes_is_reannounced() {
     let first = test_fixtures::read("ts/h264-aac.ts");
-    let second = test_fixtures::read("ts/m6-single.ts");
+    let second = test_fixtures::read("ts/france-pcr-discontinuity.ts");
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
         ProgramId::new(0),

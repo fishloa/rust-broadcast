@@ -899,10 +899,14 @@ fn unflagged_jumps(h: &Host) -> Vec<(TrackId, i64, i64)> {
                 if matches!(join, Some(JoinDecision::Drop(_))) {
                     continue;
                 }
+                // An untimed sample has no timestamp that could jump.
+                let Some(pts) = sample.timing.and_then(|t| t.pts()) else {
+                    continue;
+                };
                 let rec = Rec {
                     idx: i,
                     now: h.times[i],
-                    pts: sample.timing.and_then(|t| t.pts()).unwrap(),
+                    pts,
                     join: *join,
                 };
                 let is_video = join.is_some();

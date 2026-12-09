@@ -700,7 +700,7 @@ fn a_data_track_at_pts_zero_does_not_pause_a_live_channel_before_playback() {
         return;
     };
     let mut data_tracks = Vec::new();
-    let mut data_samples_at_zero = 0usize;
+    let mut unanchored_data_samples = 0usize;
     let mut fed = 0u64;
     for chunk in bytes.chunks(CHUNK) {
         let now = ts(fed * 1_000_000 / TF1_BYTES_PER_SECOND);
@@ -717,9 +717,12 @@ fn a_data_track_at_pts_zero_does_not_pause_a_live_channel_before_playback() {
                 }
                 Event::Sample { track, sample, .. }
                     if data_tracks.contains(track)
-                        && sample.timing.and_then(|t| t.pts()) == Some(0) =>
+                        && sample
+                            .timing
+                            .and_then(|t| t.pts())
+                            .is_none_or(|pts| pts == 0) =>
                 {
-                    data_samples_at_zero += 1;
+                    unanchored_data_samples += 1;
                 }
                 _ => {}
             }
@@ -731,8 +734,9 @@ fn a_data_track_at_pts_zero_does_not_pause_a_live_channel_before_playback() {
         );
     }
     assert!(
-        data_samples_at_zero > 0,
-        "the fixture still delivers a data sample at PTS 0, so the case is exercised"
+        unanchored_data_samples > 0,
+        "the fixture still delivers data samples with no time of their own \
+         (untimed, or PTS 0 from an older demuxer), so the case is exercised"
     );
     assert!(!session.read_paused(conn));
 }

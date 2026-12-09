@@ -339,7 +339,7 @@ fn track_id_for_pid(specs: &[TrackSpec], pid: Pid) -> TrackId {
 // ── Sanity: the bootstrap itself behaves as documented ──────────────────────
 
 #[test]
-fn bootstrap_yields_exactly_three_tracks_no_samples_yet() {
+fn bootstrap_yields_exactly_three_tracks_and_only_untimed_samples() {
     let (_demux, events) = bootstrap_three_tracks();
     let specs = track_added_specs(&events);
     assert_eq!(
@@ -352,12 +352,23 @@ fn bootstrap_yields_exactly_three_tracks_no_samples_yet() {
         vec![Some(PID_V), Some(PID_A), Some(PID_B)],
         "TrackAdded must fire in PMT declaration order"
     );
+    // The bootstrap's PES are `padding_stream` with no PTS, so no access unit
+    // has a time to be given: each is delivered at once, untimed, rather than
+    // held one-behind and stamped 0.
+    let samples: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            DemuxEvent::Sample { sample, .. } => Some(sample),
+            _ => None,
+        })
+        .collect();
     assert!(
-        !events
-            .iter()
-            .any(|e| matches!(e, DemuxEvent::Sample { .. })),
-        "bootstrap's second access unit per PID is deliberately left \
-         mid-flight (one-behind, unemitted) — no Sample yet"
+        !samples.is_empty(),
+        "the bootstrap's access units are delivered"
+    );
+    assert!(
+        samples.iter().all(|s| s.timing.is_none()),
+        "an access unit with no stamp and no earlier stamp on its PID is untimed"
     );
     let resolved_count = events
         .iter()
