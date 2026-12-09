@@ -33,7 +33,7 @@ const BODY_LEN: usize = U16_LEN * 3 + U32_LEN * RESERVED_WORDS;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
-pub struct CuvaConfigurationBox {
+pub struct CuvvConfigurationBox {
     /// `cuva_version_map`: one bit per supported HDR Vivid version.
     pub cuva_version_map: u16,
     /// `terminal_provide_code`; the standard states 0x0004.
@@ -44,7 +44,7 @@ pub struct CuvaConfigurationBox {
     pub reserved: [u32; RESERVED_WORDS],
 }
 
-impl<'a> Parse<'a> for CuvaConfigurationBox {
+impl<'a> Parse<'a> for CuvvConfigurationBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
@@ -72,7 +72,7 @@ impl<'a> Parse<'a> for CuvaConfigurationBox {
     }
 }
 
-impl Serialize for CuvaConfigurationBox {
+impl Serialize for CuvvConfigurationBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
@@ -81,7 +81,7 @@ impl Serialize for CuvaConfigurationBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
-        need_out(buf, need, "CuvaConfigurationBox")?;
+        need_out(buf, need, "CuvvConfigurationBox")?;
         let mut cursor = write_box_header(buf, &CUVV, need)?;
         for field in [
             self.cuva_version_map,

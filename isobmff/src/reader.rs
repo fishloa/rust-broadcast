@@ -863,6 +863,14 @@ impl SampleEntryInfo {
             .and_then(|body| crate::visual_ext::ContentColourVolumeBox::parse(body).ok())
     }
 
+    /// The HDR Vivid configuration (`cuvv`, T/UWA 005.2-1 Table 7) this
+    /// sample description carries, when it carries one.
+    #[must_use]
+    pub fn cuvv_configuration(&self) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
+        self.entry_child(&crate::hdr_vivid::CUVV)
+            .and_then(|bytes| crate::hdr_vivid::CuvvConfigurationBox::parse(bytes).ok())
+    }
+
     /// The stereoscopic layout (`st3d`, Spherical Video V2) this visual
     /// sample description carries, when it carries one.
     #[must_use]
@@ -1726,6 +1734,8 @@ pub struct Reader {
     original_type: Option<crate::segments::OriginalFileTypeBox>,
     bootstrap_info: Option<crate::adobe::BootstrapInfoBox>,
     fragment_random_access: Option<crate::adobe::FragmentRandomAccessBox>,
+    event_information: Option<crate::atsc_event::EventInformationBox>,
+    watermark_pace_info: Option<crate::watermark::WMPaceInfoBox>,
     identified_media: Vec<IdentifiedMediaData>,
     sample_references: Vec<Vec<DataReferenceBase>>,
     warnings: Vec<Warning>,
@@ -1805,6 +1815,8 @@ impl Reader {
             original_type: None,
             bootstrap_info: None,
             fragment_random_access: None,
+            event_information: None,
+            watermark_pace_info: None,
             identified_media: Vec::new(),
             sample_references: Vec::new(),
             warnings: Vec::new(),
@@ -2140,6 +2152,18 @@ impl Reader {
     #[must_use]
     pub fn fragment_random_access(&self) -> Option<&crate::adobe::FragmentRandomAccessBox> {
         self.fragment_random_access.as_ref()
+    }
+
+    /// The latest ATSC event information box (`evti`, A/337 Table 4.2).
+    #[must_use]
+    pub fn event_information(&self) -> Option<&crate::atsc_event::EventInformationBox> {
+        self.event_information.as_ref()
+    }
+
+    /// The latest DASH-IF A/B watermark pace box (`wmpi`, TS 104 002 5.5.3.4).
+    #[must_use]
+    pub fn watermark_pace_info(&self) -> Option<&crate::watermark::WMPaceInfoBox> {
+        self.watermark_pace_info.as_ref()
     }
 
     /// Fragment resolutions attempted so far (test instrumentation only).
@@ -3043,6 +3067,8 @@ fn carried_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
 fn typed_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
     fourcc == b"etyp"
         || fourcc == b"otyp"
+        || *fourcc == crate::atsc_event::EVTI
+        || *fourcc == crate::watermark::WMPI
         || *fourcc == crate::adobe::ABST
         || *fourcc == crate::adobe::AFRA
 }
@@ -3972,6 +3998,16 @@ impl Reader {
             &crate::adobe::AFRA => match crate::adobe::FragmentRandomAccessBox::parse(bytes) {
                 Ok(typed) => self.fragment_random_access = Some(typed),
                 Err(err) => self.skip_faulty(crate::adobe::AFRA, range, err)?,
+            },
+            &crate::atsc_event::EVTI => {
+                match crate::atsc_event::EventInformationBox::parse(bytes) {
+                    Ok(typed) => self.event_information = Some(typed),
+                    Err(err) => self.skip_faulty(crate::atsc_event::EVTI, range, err)?,
+                }
+            }
+            &crate::watermark::WMPI => match crate::watermark::WMPaceInfoBox::parse(bytes) {
+                Ok(typed) => self.watermark_pace_info = Some(typed),
+                Err(err) => self.skip_faulty(crate::watermark::WMPI, range, err)?,
             },
             _ => {}
         }

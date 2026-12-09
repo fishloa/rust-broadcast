@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use broadcast_core::wire::Reader;
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::{ParseWith, Serialize};
+use broadcast_core::{Parse, ParseWith, Serialize};
 
 use crate::box_support::OpaqueBox;
 use crate::box_types::{
@@ -175,6 +175,10 @@ pub enum MetaChild {
     FdItemInformation(crate::file_delivery::FdItemInformationBox),
     /// The ID3v2 box (`ID32`, 3GPP TS 26.244 Table 8.13).
     Id3v2(super::id3::OwnedId3v2Box),
+    /// The ONVIF export box (`suep`, clause 5.2).
+    SurveillanceExport(crate::onvif_export::SurveillanceExportBox),
+    /// The ONVIF start-time correction (`cstb`, clause 5.3).
+    CorrectStartTime(crate::onvif_export::CorrectStartTimeBox),
     /// Any other child, preserved verbatim.
     Opaque(OpaqueBox),
 }
@@ -191,6 +195,8 @@ impl Serialize for MetaChild {
             Self::BinaryXml(bxml) => bxml.serialized_len(),
             Self::FdItemInformation(fiin) => fiin.serialized_len(),
             Self::Id3v2(id3) => id3.serialized_len(),
+            Self::SurveillanceExport(suep) => suep.serialized_len(),
+            Self::CorrectStartTime(cstb) => cstb.serialized_len(),
             Self::Opaque(opaque) => opaque.serialized_len(),
         }
     }
@@ -204,6 +210,8 @@ impl Serialize for MetaChild {
             Self::BinaryXml(bxml) => bxml.serialize_into(buf),
             Self::FdItemInformation(fiin) => fiin.serialize_into(buf),
             Self::Id3v2(id3) => id3.serialize_into(buf),
+            Self::SurveillanceExport(suep) => suep.serialize_into(buf),
+            Self::CorrectStartTime(cstb) => cstb.serialize_into(buf),
             Self::Opaque(opaque) => opaque.serialize_into(buf),
         }
     }
@@ -259,6 +267,24 @@ impl Meta {
     pub fn fd_item_information(&self) -> Option<&crate::file_delivery::FdItemInformationBox> {
         self.children.iter().find_map(|child| match child {
             MetaChild::FdItemInformation(fiin) => Some(fiin),
+            _ => None,
+        })
+    }
+
+    /// The ONVIF `suep` child, when present.
+    #[must_use]
+    pub fn surveillance_export(&self) -> Option<&crate::onvif_export::SurveillanceExportBox> {
+        self.children.iter().find_map(|child| match child {
+            MetaChild::SurveillanceExport(suep) => Some(suep),
+            _ => None,
+        })
+    }
+
+    /// The ONVIF `cstb` child, when present.
+    #[must_use]
+    pub fn correct_start_time(&self) -> Option<&crate::onvif_export::CorrectStartTimeBox> {
+        self.children.iter().find_map(|child| match child {
+            MetaChild::CorrectStartTime(cstb) => Some(cstb),
             _ => None,
         })
     }
@@ -342,6 +368,12 @@ impl Meta {
                 super::id3::ID32 => {
                     MetaChild::Id3v2(super::id3::OwnedId3v2Box::parse_body(child.body)?)
                 }
+                crate::onvif_export::SUEP => MetaChild::SurveillanceExport(
+                    crate::onvif_export::SurveillanceExportBox::parse(child.bytes)?,
+                ),
+                crate::onvif_export::CSTB => MetaChild::CorrectStartTime(
+                    crate::onvif_export::CorrectStartTimeBox::parse(child.bytes)?,
+                ),
                 _ => {
                     let mut opaque = OpaqueBox::new(child.four_cc(), child.payload().to_vec());
                     opaque.to_end = child.to_end();

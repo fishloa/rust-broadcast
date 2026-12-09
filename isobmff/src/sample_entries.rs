@@ -331,6 +331,8 @@ pub(crate) fn find_config_box<'a>(
 pub enum SampleEntryChild {
     /// The codec configuration box (`vpcC`/`av1C`) at its wire position.
     Config,
+    /// The HDR Vivid `cuvv` configuration child.
+    Cuvv(crate::hdr_vivid::CuvvConfigurationBox),
     /// Any other child, verbatim as its whole box bytes.
     Other(Vec<u8>),
 }
@@ -356,6 +358,12 @@ pub(crate) fn entry_children(
         if bx.header.box_type.is(fourcc) && !config_seen && !bx.to_end() && !bx.has_largesize() {
             config_seen = true;
             out.push(SampleEntryChild::Config);
+        } else if bx.header.box_type.is(&crate::hdr_vivid::CUVV)
+            && !bx.to_end()
+            && !bx.has_largesize()
+            && let Ok(typed) = crate::hdr_vivid::CuvvConfigurationBox::parse(&rest[..consumed])
+        {
+            out.push(SampleEntryChild::Cuvv(typed));
         } else {
             config_seen |= bx.header.box_type.is(fourcc);
             out.push(SampleEntryChild::Other(rest[..consumed].to_vec()));
@@ -381,6 +389,11 @@ pub(crate) fn serialize_entry_children(
     for child in children {
         match child {
             SampleEntryChild::Config => write_config(buf, c)?,
+            SampleEntryChild::Cuvv(config) => {
+                let need = config.serialized_len();
+                let at = crate::box_types::write_box_header(buf, &crate::hdr_vivid::CUVV, need)?;
+                *c += at + config.serialize_into(&mut buf[at..])?;
+            }
             SampleEntryChild::Other(bytes) => {
                 buf[*c..*c + bytes.len()].copy_from_slice(bytes);
                 *c += bytes.len();
@@ -397,6 +410,7 @@ pub(crate) fn entry_children_len(children: &[SampleEntryChild], config_len: usiz
         .iter()
         .map(|c| match c {
             SampleEntryChild::Config => config_len,
+            SampleEntryChild::Cuvv(config) => config.serialized_len(),
             SampleEntryChild::Other(bytes) => bytes.len(),
         })
         .sum()

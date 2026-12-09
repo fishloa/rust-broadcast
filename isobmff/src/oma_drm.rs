@@ -29,12 +29,13 @@ use crate::box_support::{
     write_header_in_form,
 };
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box,
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxIter, FULLBOX_EXTRA_SIZE, box_len, parse_box,
     write_full_box_header,
 };
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::metadata::Udta;
+use crate::metadata::udta::UdtaChild;
 
 /// `ohdr`, the Common Headers box (5.2.1).
 pub const OHDR: [u8; BOX_TYPE_SIZE] = *b"ohdr";
@@ -1869,6 +1870,51 @@ impl Serialize for RightsObjectBox {
     }
 }
 
+/// Parse OMA user data without caller limits: children that need a limit
+/// (`meta`, `GPMF`) are kept opaque, while the DCF boxes `ccid`/`cvru`/`lrcu`
+/// become typed `Udta` children.
+fn parse_udta_for_mdri(body: &[u8]) -> Result<Udta> {
+    let mut udta = Udta::new();
+    for child in BoxIter::new(body) {
+        let child = child?;
+        let fourcc = child.four_cc();
+        let typed = match fourcc {
+            CCID => ContentIdBox::parse(child.bytes)
+                .ok()
+                .map(UdtaChild::OmaContentId),
+            CVRU | LRCU => {
+                let kind = if fourcc == CVRU {
+                    UriBoxKind::Cover
+                } else {
+                    UriBoxKind::Lyrics
+                };
+                OmaUriBox::parse_body(kind, child.body)
+                    .ok()
+                    .map(UdtaChild::OmaDrmUri)
+            }
+            _ => None,
+        };
+        udta.children.push(typed.unwrap_or_else(|| {
+            let mut opaque = OpaqueBox::new(fourcc, child.payload().to_vec());
+            opaque.to_end = child.to_end();
+            opaque.largesize = child.has_largesize();
+            UdtaChild::Opaque(opaque)
+        }));
+    }
+    Ok(udta)
+}
+
+fn typed_udta_child(child: &OpaqueBox) -> Option<Udta> {
+    let mut whole = alloc::vec![0u8; child.serialized_len()];
+    child.serialize_into(&mut whole).ok()?;
+    let item = parse_box(&whole).ok()?.0;
+    if item.four_cc() != UDTA {
+        return None;
+    }
+    let udta = parse_udta_for_mdri(item.body).ok()?;
+    same_bytes(&udta, &whole).then_some(udta)
+}
+
 /// One child of an `mdri` box.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -1878,6 +1924,8 @@ pub enum MutableDrmChild {
     TransactionTracking(TransactionTrackingBox),
     /// A Rights Object box.
     RightsObject(RightsObjectBox),
+    /// A user-data box, typed so its OMA `ccid`/`cvru`/`lrcu` children are reached.
+    UserData(Udta),
     /// Any other box (free space included), kept as read.
     Other(OpaqueBox),
 }
@@ -1889,6 +1937,7 @@ impl MutableDrmChild {
         match self {
             Self::TransactionTracking(_) => "odtt",
             Self::RightsObject(_) => "odrb",
+            Self::UserData(_) => "udta",
             Self::Other(_) => "other",
         }
     }
@@ -1903,6 +1952,7 @@ impl Serialize for MutableDrmChild {
         match self {
             Self::TransactionTracking(b) => b.serialized_len(),
             Self::RightsObject(b) => b.serialized_len(),
+            Self::UserData(b) => b.serialized_len(),
             Self::Other(b) => b.serialized_len(),
         }
     }
@@ -1911,6 +1961,7 @@ impl Serialize for MutableDrmChild {
         match self {
             Self::TransactionTracking(b) => b.serialize_into(buf),
             Self::RightsObject(b) => b.serialize_into(buf),
+            Self::UserData(b) => b.serialize_into(buf),
             Self::Other(b) => b.serialize_into(buf),
         }
     }
@@ -1974,6 +2025,8 @@ impl<'a> Parse<'a> for MutableDrmInformationBox {
                 ),
                 ODRB => typed_child::<RightsObjectBox>(&child)
                     .map_or(MutableDrmChild::Other(child), MutableDrmChild::RightsObject),
+                UDTA => typed_udta_child(&child)
+                    .map_or(MutableDrmChild::Other(child), MutableDrmChild::UserData),
                 _ => MutableDrmChild::Other(child),
             })
             .collect();
