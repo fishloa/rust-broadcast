@@ -20,7 +20,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::len::{fit_u8, fit_u16, need_out};
+use broadcast_core::len::{fit_u8, fit_u16, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, ParseWith, Serialize};
 
@@ -29,12 +29,13 @@ use crate::box_support::{
     write_header_in_form,
 };
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box,
-    write_full_box_header,
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxIter, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK, box_len,
+    parse_box, write_full_box_header,
 };
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::metadata::Udta;
+use crate::metadata::udta::UdtaChild;
 
 /// `ohdr`, the Common Headers box (5.2.1).
 pub const OHDR: [u8; BOX_TYPE_SIZE] = *b"ohdr";
@@ -62,6 +63,12 @@ pub const ODKM: [u8; BOX_TYPE_SIZE] = *b"odkm";
 pub const ODAF: [u8; BOX_TYPE_SIZE] = *b"odaf";
 /// `udta`, the user data box `odhe` may carry (6.3.2.3).
 const UDTA: [u8; BOX_TYPE_SIZE] = *b"udta";
+/// `ccid`, the OMA ContentID box (5.2.4.3.1).
+pub const CCID: [u8; BOX_TYPE_SIZE] = *b"ccid";
+/// `cvru`, the OMA CoverURI box (6.3.2.3.4).
+pub const CVRU: [u8; BOX_TYPE_SIZE] = *b"cvru";
+/// `lrcu`, the OMA LyricsURI box (6.3.2.3.5).
+pub const LRCU: [u8; BOX_TYPE_SIZE] = *b"lrcu";
 
 const U8_LEN: usize = 1;
 const U16_LEN: usize = core::mem::size_of::<u16>();
@@ -295,6 +302,284 @@ impl TextualHeaders {
 }
 
 broadcast_core::impl_spec_display!(TextualHeaders);
+
+// ---------------------------------------------------------------------------
+// ccid, cvru, lrcu — OMA DRM DCF V2.1
+// ---------------------------------------------------------------------------
+
+/// `ccid`, the OMA DRM ContentID box (clause 5.2.4.3.1). A FullBox in
+/// `udta` with a `ContentIDLength` (16 bits) and that many string bytes.
+/// This is a different layout from ISO/IEC 14496-12:2026's `ccid`; the owning
+/// container chooses which one is parsed.
+///
+/// The version is not fixed by the specification, but flags must be zero
+/// and within the 24-bit FullBox width so serialization is parseable.
+///
+/// Spec-only: implemented from OMA DRM DCF V2.1, not yet verified against a
+/// real file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct ContentIdBox {
+    version: u8,
+    flags: u32,
+    content_id: Vec<u8>,
+}
+
+impl ContentIdBox {
+    /// Build an OMA ContentID from its identity string.
+    ///
+    /// # Errors
+    /// A `content_id` longer than its 16-bit length field.
+    pub fn new(content_id: Vec<u8>) -> Result<Self> {
+        fit_u16(content_id.len(), "ContentIDLength")?;
+        Ok(Self {
+            version: 0,
+            flags: 0,
+            content_id,
+        })
+    }
+
+    /// Set the FullBox version.
+    #[must_use]
+    pub fn with_version(mut self, version: u8) -> Self {
+        self.version = version;
+        self
+    }
+
+    /// Set the FullBox flags. OMA DRM states zero, but the parser carries
+    /// the flags verbatim, so any 24-bit value remains parseable.
+    ///
+    /// # Errors
+    /// Flags wider than 24 bits.
+    pub fn with_flags(mut self, flags: u32) -> Result<Self> {
+        broadcast_core::len::fit_mask(flags, FULLBOX_FLAGS_MASK, "flags")?;
+        self.flags = flags;
+        Ok(self)
+    }
+
+    /// FullBox version.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// FullBox flags.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// `ContentID`, `ContentIDLength` bytes long on the wire.
+    #[must_use]
+    pub fn content_id(&self) -> &[u8] {
+        &self.content_id
+    }
+}
+
+impl<'a> Parse<'a> for ContentIdBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let (version, flags, body) = full_box_body(bytes, &CCID, "ccid")?;
+        need_in(body, U16_LEN, "ContentIDLength")?;
+        let len = usize::from(Reader::at(body, 0).u16("ContentIDLength")?);
+        need_in(body, U16_LEN + len, "ContentID")?;
+        if body.len() != U16_LEN + len {
+            return Err(Error::InvalidInput("ccid has bytes past ContentID"));
+        }
+        Ok(Self {
+            version,
+            flags,
+            content_id: body[U16_LEN..].to_vec(),
+        })
+    }
+}
+
+impl Serialize for ContentIdBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + U16_LEN + self.content_id.len())
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "ContentIdBox")?;
+        let mut cursor = write_full_box_header(buf, &CCID, need, self.version, self.flags, false)?;
+        let len = fit_u16(self.content_id.len(), "ContentIDLength")?;
+        put(buf, &mut cursor, &len.to_be_bytes());
+        put(buf, &mut cursor, &self.content_id);
+        Ok(cursor)
+    }
+}
+
+/// The two OMA DRM URI boxes: `cvru` (CoverURI) and `lrcu` (LyricsURI),
+/// clauses 6.3.2.3.4 and 6.3.2.3.5.
+///
+/// Spec-only: implemented from OMA DRM DCF V2.1, not yet verified against a real file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum UriBoxKind {
+    /// `cvru`, a URI for artwork.
+    Cover,
+    /// `lrcu`, a URI for lyrics text.
+    Lyrics,
+}
+
+impl UriBoxKind {
+    /// The spec label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Cover => "cvru",
+            Self::Lyrics => "lrcu",
+        }
+    }
+
+    /// The box four-CC.
+    #[must_use]
+    pub const fn fourcc(self) -> [u8; BOX_TYPE_SIZE] {
+        match self {
+            Self::Cover => CVRU,
+            Self::Lyrics => LRCU,
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(UriBoxKind);
+
+/// `cvru` / `lrcu`, the OMA DRM URI boxes (clauses 6.3.2.3.4 and
+/// 6.3.2.3.5). A FullBox whose URI is UTF-8 and runs to the end of the
+/// box; the standard specifies no terminator.
+///
+/// The version is not fixed by the specification, but flags must be zero
+/// and within the 24-bit FullBox width so serialization is parseable.
+///
+/// Spec-only: implemented from OMA DRM DCF V2.1, not yet verified against a
+/// real file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct OmaUriBox {
+    kind: UriBoxKind,
+    version: u8,
+    flags: u32,
+    uri: Vec<u8>,
+}
+
+impl OmaUriBox {
+    /// Build a `cvru`/`lrcu` from its box kind and UTF-8 URI.
+    ///
+    /// # Errors
+    /// A URI that is not UTF-8.
+    pub fn new(kind: UriBoxKind, uri: Vec<u8>) -> Result<Self> {
+        core::str::from_utf8(&uri).map_err(|_| Error::InvalidInput("OMA URI is not UTF-8"))?;
+        Ok(Self {
+            kind,
+            version: 0,
+            flags: 0,
+            uri,
+        })
+    }
+
+    /// Set the FullBox version.
+    #[must_use]
+    pub fn with_version(mut self, version: u8) -> Self {
+        self.version = version;
+        self
+    }
+
+    /// Set the FullBox flags. OMA DRM states zero, but the parser carries
+    /// the flags verbatim, so any 24-bit value remains parseable.
+    ///
+    /// # Errors
+    /// Flags wider than 24 bits.
+    pub fn with_flags(mut self, flags: u32) -> Result<Self> {
+        broadcast_core::len::fit_mask(flags, FULLBOX_FLAGS_MASK, "flags")?;
+        self.flags = flags;
+        Ok(self)
+    }
+
+    /// Which URI box this is, selected by the containing `udta`.
+    #[must_use]
+    pub const fn kind(&self) -> UriBoxKind {
+        self.kind
+    }
+
+    /// FullBox version.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// FullBox flags.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// The URI bytes, UTF-8 as the standard requires.
+    #[must_use]
+    pub fn uri(&self) -> &[u8] {
+        &self.uri
+    }
+
+    /// Parse the body of a `cvru`/`lrcu` of the given kind.
+    pub fn parse_body(kind: UriBoxKind, body: &[u8]) -> Result<Self> {
+        need_in(body, FULLBOX_EXTRA_SIZE, kind.name())?;
+        let uri = &body[FULLBOX_EXTRA_SIZE..];
+        core::str::from_utf8(uri).map_err(|_| Error::InvalidInput("OMA URI is not UTF-8"))?;
+        Ok(Self {
+            kind,
+            version: body[0],
+            flags: Reader::at(body, 1).u24("flags")?,
+            uri: uri.to_vec(),
+        })
+    }
+}
+
+impl<'a> Parse<'a> for OmaUriBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let item = parse_box(bytes)?.0;
+        let kind = if item.four_cc() == CVRU {
+            UriBoxKind::Cover
+        } else if item.four_cc() == LRCU {
+            UriBoxKind::Lyrics
+        } else {
+            return Err(Error::UnexpectedBox {
+                expected: "cvru or lrcu",
+            });
+        };
+        Self::parse_body(kind, item.body)
+    }
+}
+
+impl Serialize for OmaUriBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + self.uri.len())
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "OmaUriBox")?;
+        let mut cursor = write_full_box_header(
+            buf,
+            &self.kind.fourcc(),
+            need,
+            self.version,
+            self.flags,
+            false,
+        )?;
+        put(buf, &mut cursor, &self.uri);
+        Ok(cursor)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // grpi — 5.2.3.1
@@ -1691,6 +1976,51 @@ impl Serialize for RightsObjectBox {
     }
 }
 
+/// Parse OMA user data without caller limits: children that need a limit
+/// (`meta`, `GPMF`) are kept opaque, while the DCF boxes `ccid`/`cvru`/`lrcu`
+/// become typed `Udta` children.
+fn parse_udta_for_mdri(body: &[u8]) -> Result<Udta> {
+    let mut udta = Udta::new();
+    for child in BoxIter::new(body) {
+        let child = child?;
+        let fourcc = child.four_cc();
+        let typed = match fourcc {
+            CCID => ContentIdBox::parse(child.bytes)
+                .ok()
+                .map(UdtaChild::OmaContentId),
+            CVRU | LRCU => {
+                let kind = if fourcc == CVRU {
+                    UriBoxKind::Cover
+                } else {
+                    UriBoxKind::Lyrics
+                };
+                OmaUriBox::parse_body(kind, child.body)
+                    .ok()
+                    .map(UdtaChild::OmaDrmUri)
+            }
+            _ => None,
+        };
+        udta.children.push(typed.unwrap_or_else(|| {
+            let mut opaque = OpaqueBox::new(fourcc, child.payload().to_vec());
+            opaque.to_end = child.to_end();
+            opaque.largesize = child.has_largesize();
+            UdtaChild::Opaque(opaque)
+        }));
+    }
+    Ok(udta)
+}
+
+fn typed_udta_child(child: &OpaqueBox) -> Option<Udta> {
+    let mut whole = alloc::vec![0u8; child.serialized_len()];
+    child.serialize_into(&mut whole).ok()?;
+    let item = parse_box(&whole).ok()?.0;
+    if item.four_cc() != UDTA {
+        return None;
+    }
+    let udta = parse_udta_for_mdri(item.body).ok()?;
+    same_bytes(&udta, &whole).then_some(udta)
+}
+
 /// One child of an `mdri` box.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -1700,6 +2030,8 @@ pub enum MutableDrmChild {
     TransactionTracking(TransactionTrackingBox),
     /// A Rights Object box.
     RightsObject(RightsObjectBox),
+    /// A user-data box, typed so its OMA `ccid`/`cvru`/`lrcu` children are reached.
+    UserData(Udta),
     /// Any other box (free space included), kept as read.
     Other(OpaqueBox),
 }
@@ -1711,6 +2043,7 @@ impl MutableDrmChild {
         match self {
             Self::TransactionTracking(_) => "odtt",
             Self::RightsObject(_) => "odrb",
+            Self::UserData(_) => "udta",
             Self::Other(_) => "other",
         }
     }
@@ -1725,6 +2058,7 @@ impl Serialize for MutableDrmChild {
         match self {
             Self::TransactionTracking(b) => b.serialized_len(),
             Self::RightsObject(b) => b.serialized_len(),
+            Self::UserData(b) => b.serialized_len(),
             Self::Other(b) => b.serialized_len(),
         }
     }
@@ -1733,6 +2067,7 @@ impl Serialize for MutableDrmChild {
         match self {
             Self::TransactionTracking(b) => b.serialize_into(buf),
             Self::RightsObject(b) => b.serialize_into(buf),
+            Self::UserData(b) => b.serialize_into(buf),
             Self::Other(b) => b.serialize_into(buf),
         }
     }
@@ -1796,6 +2131,8 @@ impl<'a> Parse<'a> for MutableDrmInformationBox {
                 ),
                 ODRB => typed_child::<RightsObjectBox>(&child)
                     .map_or(MutableDrmChild::Other(child), MutableDrmChild::RightsObject),
+                UDTA => typed_udta_child(&child)
+                    .map_or(MutableDrmChild::Other(child), MutableDrmChild::UserData),
                 _ => MutableDrmChild::Other(child),
             })
             .collect();

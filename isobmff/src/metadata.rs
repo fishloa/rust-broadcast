@@ -45,6 +45,7 @@ use broadcast_core::ids::TrackId;
 
 pub mod chapters;
 pub mod gopro;
+pub mod id3;
 pub mod ilst;
 pub mod itunsmpb;
 pub mod keys;
@@ -54,6 +55,7 @@ pub mod udta;
 
 pub use chapters::{Chapter, Chpl};
 pub use gopro::GoProAtom;
+pub use id3::{Id3v2Box, Id3v2Data, Id3v2DataOwned, OwnedId3v2Box};
 pub use ilst::{Data, Ilst, IlstItem, IlstItemChild, Mean, Name};
 pub use itunsmpb::{ITUNSMPB_MEAN, ITUNSMPB_MIN_FIELDS, ITUNSMPB_NAME, Itunsmpb};
 pub use keys::{KeyEntry, Keys};
@@ -698,6 +700,8 @@ fn push_udta_child(child: &UdtaChild, items: &mut Vec<MetadataItem>) {
         | UdtaChild::Thumbnail(_)
         | UdtaChild::Orientation(_)
         | UdtaChild::OmaUri(_) => {}
+        UdtaChild::OmaContentId(ccid) => push_as_opaque(ccid, items),
+        UdtaChild::OmaDrmUri(uri) => push_as_opaque(uri, items),
         UdtaChild::Opaque(opaque) => items.push(MetadataItem::Opaque(opaque.clone())),
     }
 }
@@ -710,9 +714,28 @@ fn push_meta(meta: &Meta, items: &mut Vec<MetadataItem>) {
         }
     }
     for child in &meta.children {
-        if let MetaChild::Opaque(opaque) = child {
-            items.push(MetadataItem::Opaque(opaque.clone()));
+        match child {
+            MetaChild::Opaque(opaque) => items.push(MetadataItem::Opaque(opaque.clone())),
+            MetaChild::Id3v2(id3) => push_as_opaque(id3, items),
+            MetaChild::SurveillanceExport(suep) => push_as_opaque(suep, items),
+            MetaChild::CorrectStartTime(cstb) => push_as_opaque(cstb, items),
+            _ => {}
         }
+    }
+}
+
+/// Carry a spec-only typed box through the tag view as its own bytes, as it
+/// was carried before it was typed.
+fn push_as_opaque(typed: &impl Serialize, items: &mut Vec<MetadataItem>) {
+    let mut bytes = Vec::new();
+    if typed.serialize_append(&mut bytes).is_err() {
+        return;
+    }
+    if let Ok((item, _)) = crate::box_types::parse_box(&bytes) {
+        items.push(MetadataItem::Opaque(OpaqueBox::new(
+            item.four_cc(),
+            item.payload().to_vec(),
+        )));
     }
 }
 

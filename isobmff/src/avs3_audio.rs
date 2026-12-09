@@ -18,11 +18,17 @@
 //! `Avs3AudioDescriptor` for the transport-stream counterpart, which shares the
 //! field names). The `av3a` [`AV3A_FOURCC`] sample entry itself is a
 //! plain `AudioSampleEntry` whose `ChannelCount`/`SampleSize`/`SampleRate` the
-//! decoder shall ignore; wiring it into the init-segment audio machinery is not
-//! done here. The `reserved` bits state no value in the standard: captured on
+//! decoder shall ignore. [`Av3aSampleEntry`] wires the entry and its `dca3`
+//! child into the generic sample-entry dispatch.
+//! The `reserved` bits state no value in the standard: captured on
 //! parse and re-emitted verbatim; hand-built values are 0 (ISOBMFF convention).
 
+use crate::box_types::parse_box;
 use crate::error::{Error, Result};
+use crate::init_segment::{
+    AudioSampleEntryFields, ParsedAudioSampleEntry, audio_sample_entry_serialized_len,
+    parse_audio_sample_entry, serialize_audio_sample_entry,
+};
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::error::BufferTooShort;
@@ -809,6 +815,238 @@ impl Ca3SpecificBox {
     #[must_use]
     pub const fn new(config: Ca3Config) -> Self {
         Self { config }
+    }
+
+    /// The decoder configuration record.
+    #[must_use]
+    pub const fn config(&self) -> &Ca3Config {
+        &self.config
+    }
+}
+
+/// `av3a`, the AVS3 Audio Vivid sample entry (T/AI 109.7-2024 5.1.3.2).
+///
+/// A plain `AudioSampleEntry` carrying one mandatory `dca3`. Its
+/// `ChannelCount`, `SampleSize` and `SampleRate` are carried as read but
+/// decoders shall ignore them, because the `dca3` config supplies them.
+///
+/// Spec-only: implemented from T/AI 109.7-2024, not yet verified against a
+/// real file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct Av3aSampleEntry {
+    entry: ParsedAudioSampleEntry,
+}
+
+impl Av3aSampleEntry {
+    /// Build a plain `av3a` entry from its data reference, channel count and
+    /// sampling rate. Other AudioSampleEntry fields use the entry's
+    /// documented defaults and have `with_*` setters.
+    #[must_use]
+    pub const fn new(data_reference_index: u16, channelcount: u16, samplerate: u32) -> Self {
+        Self {
+            entry: ParsedAudioSampleEntry {
+                reserved: [0; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN],
+                entry_version: 0,
+                reserved_1: [0; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN],
+                data_reference_index,
+                channelcount,
+                samplesize: 0,
+                compression_id_and_packet_size: [0; core::mem::size_of::<u32>()],
+                samplerate,
+                quicktime: None,
+                config_boxes: alloc::vec::Vec::new(),
+                trailing: alloc::vec::Vec::new(),
+            },
+        }
+    }
+
+    /// Set the six `SampleEntry.reserved` bytes.
+    #[must_use]
+    pub fn with_reserved(
+        mut self,
+        reserved: [u8; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN],
+    ) -> Self {
+        self.entry.reserved = reserved;
+        self
+    }
+
+    /// Set the 16-bit block carrying `entry_version` and `reserved[3]`.
+    #[must_use]
+    pub fn with_entry_version(mut self, entry_version: u16) -> Self {
+        self.entry.entry_version = entry_version;
+        self
+    }
+
+    /// Set the six reserved/vendor bytes after `entry_version`.
+    #[must_use]
+    pub fn with_reserved_1(
+        mut self,
+        reserved_1: [u8; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN],
+    ) -> Self {
+        self.entry.reserved_1 = reserved_1;
+        self
+    }
+
+    /// Set the sample size the decoder shall ignore.
+    #[must_use]
+    pub fn with_samplesize(mut self, samplesize: u16) -> Self {
+        self.entry.samplesize = samplesize;
+        self
+    }
+
+    /// Set the compression id and packet size block.
+    #[must_use]
+    pub fn with_compression_id_and_packet_size(
+        mut self,
+        compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
+    ) -> Self {
+        self.entry.compression_id_and_packet_size = compression_id_and_packet_size;
+        self
+    }
+
+    /// Set the child boxes after the fixed audio fields.
+    #[must_use]
+    pub fn with_config_boxes(
+        mut self,
+        config_boxes: alloc::vec::Vec<crate::box_support::OpaqueBox>,
+    ) -> Self {
+        self.entry.config_boxes = config_boxes;
+        self
+    }
+
+    /// Set the bytes after the last framed child.
+    #[must_use]
+    pub fn with_trailing(mut self, trailing: alloc::vec::Vec<u8>) -> Self {
+        self.entry.trailing = trailing;
+        self
+    }
+
+    /// Parse a complete `av3a` entry, box header included.
+    pub fn parse_box(bytes: &[u8]) -> Result<Self> {
+        let item = parse_box(bytes)?.0;
+        if item.four_cc() != AV3A_FOURCC {
+            return Err(Error::UnexpectedBox { expected: "av3a" });
+        }
+        Ok(Self {
+            entry: parse_audio_sample_entry(bytes, "av3a")?,
+        })
+    }
+
+    /// The six `SampleEntry.reserved` bytes.
+    #[must_use]
+    pub fn reserved(&self) -> [u8; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN] {
+        self.entry.reserved
+    }
+
+    /// The 16-bit block that carries `entry_version` and `reserved[3]`.
+    #[must_use]
+    pub const fn entry_version(&self) -> u16 {
+        self.entry.entry_version
+    }
+
+    /// Six reserved/vendor bytes.
+    #[must_use]
+    pub fn reserved_1(&self) -> [u8; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN] {
+        self.entry.reserved_1
+    }
+
+    /// `data_reference_index`.
+    #[must_use]
+    pub const fn data_reference_index(&self) -> u16 {
+        self.entry.data_reference_index
+    }
+
+    /// The `ChannelCount` the decoder shall ignore.
+    #[must_use]
+    pub const fn channelcount(&self) -> u16 {
+        self.entry.channelcount
+    }
+
+    /// The `SampleSize` the decoder shall ignore.
+    #[must_use]
+    pub const fn samplesize(&self) -> u16 {
+        self.entry.samplesize
+    }
+
+    /// Compression id and packet size.
+    #[must_use]
+    pub const fn compression_id_and_packet_size(&self) -> [u8; core::mem::size_of::<u32>()] {
+        self.entry.compression_id_and_packet_size
+    }
+
+    /// The 16.16 `SampleRate` the decoder shall ignore.
+    #[must_use]
+    pub const fn samplerate(&self) -> u32 {
+        self.entry.samplerate
+    }
+
+    /// Bytes of the fixed part before the children.
+    pub(crate) fn fixed_len(&self) -> usize {
+        self.entry.fixed_len()
+    }
+
+    /// The typed `dca3` child, or an error when its body is malformed.
+    pub fn specific_box(&self) -> Result<Option<Ca3SpecificBox>> {
+        self.entry
+            .config_boxes
+            .iter()
+            .find(|child| child.box_type == DCA3_FOURCC)
+            .map(|child| Ca3SpecificBox::parse(&child.data))
+            .transpose()
+    }
+
+    /// Every child after the fixed audio fields, verbatim.
+    #[must_use]
+    pub fn config_boxes(&self) -> &[crate::box_support::OpaqueBox] {
+        &self.entry.config_boxes
+    }
+
+    /// Bytes after the last framed child, kept for a byte-exact rewrite.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.entry.trailing
+    }
+}
+
+impl<'a> Parse<'a> for Av3aSampleEntry {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        Self::parse_box(bytes)
+    }
+}
+
+impl Serialize for Av3aSampleEntry {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        audio_sample_entry_serialized_len(
+            &self.entry.quicktime,
+            &self.entry.config_boxes,
+            &self.entry.trailing,
+        )
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        serialize_audio_sample_entry(
+            buf,
+            AudioSampleEntryFields {
+                fourcc: &AV3A_FOURCC,
+                reserved: self.entry.reserved,
+                entry_version: self.entry.entry_version,
+                reserved_1: self.entry.reserved_1,
+                data_reference_index: self.entry.data_reference_index,
+                channelcount: self.entry.channelcount,
+                samplesize: self.entry.samplesize,
+                compression_id_and_packet_size: self.entry.compression_id_and_packet_size,
+                samplerate: self.entry.samplerate,
+                quicktime: &self.entry.quicktime,
+                config_boxes: &self.entry.config_boxes,
+                trailing: &self.entry.trailing,
+            },
+        )
     }
 }
 

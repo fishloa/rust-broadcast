@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use broadcast_core::wire::Reader;
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::{ParseWith, Serialize};
+use broadcast_core::{Parse, ParseWith, Serialize};
 
 use crate::box_support::OpaqueBox;
 use crate::box_types::{
@@ -173,6 +173,12 @@ pub enum MetaChild {
     BinaryXml(crate::meta_track::BinaryXmlBox),
     /// The file-delivery item information box (`fiin`, §8.12.2).
     FdItemInformation(crate::file_delivery::FdItemInformationBox),
+    /// The ID3v2 box (`ID32`, 3GPP TS 26.244 Table 8.13).
+    Id3v2(super::id3::OwnedId3v2Box),
+    /// The ONVIF export box (`suep`, clause 5.2).
+    SurveillanceExport(crate::onvif_export::SurveillanceExportBox),
+    /// The ONVIF start-time correction (`cstb`, clause 5.3).
+    CorrectStartTime(crate::onvif_export::CorrectStartTimeBox),
     /// Any other child, preserved verbatim.
     Opaque(OpaqueBox),
 }
@@ -188,6 +194,9 @@ impl Serialize for MetaChild {
             Self::Xml(xml) => xml.serialized_len(),
             Self::BinaryXml(bxml) => bxml.serialized_len(),
             Self::FdItemInformation(fiin) => fiin.serialized_len(),
+            Self::Id3v2(id3) => id3.serialized_len(),
+            Self::SurveillanceExport(suep) => suep.serialized_len(),
+            Self::CorrectStartTime(cstb) => cstb.serialized_len(),
             Self::Opaque(opaque) => opaque.serialized_len(),
         }
     }
@@ -200,6 +209,9 @@ impl Serialize for MetaChild {
             Self::Xml(xml) => xml.serialize_into(buf),
             Self::BinaryXml(bxml) => bxml.serialize_into(buf),
             Self::FdItemInformation(fiin) => fiin.serialize_into(buf),
+            Self::Id3v2(id3) => id3.serialize_into(buf),
+            Self::SurveillanceExport(suep) => suep.serialize_into(buf),
+            Self::CorrectStartTime(cstb) => cstb.serialize_into(buf),
             Self::Opaque(opaque) => opaque.serialize_into(buf),
         }
     }
@@ -259,6 +271,24 @@ impl Meta {
         })
     }
 
+    /// The ONVIF `suep` child, when present.
+    #[must_use]
+    pub fn surveillance_export(&self) -> Option<&crate::onvif_export::SurveillanceExportBox> {
+        self.children.iter().find_map(|child| match child {
+            MetaChild::SurveillanceExport(suep) => Some(suep),
+            _ => None,
+        })
+    }
+
+    /// The ONVIF `cstb` child, when present.
+    #[must_use]
+    pub fn correct_start_time(&self) -> Option<&crate::onvif_export::CorrectStartTimeBox> {
+        self.children.iter().find_map(|child| match child {
+            MetaChild::CorrectStartTime(cstb) => Some(cstb),
+            _ => None,
+        })
+    }
+
     /// The `ilst` item list, when present.
     #[must_use]
     pub fn ilst(&self) -> Option<&Ilst> {
@@ -281,6 +311,13 @@ impl Meta {
                 .map(Serialize::serialized_len)
                 .sum::<usize>()
     }
+}
+
+fn opaque_meta_child(child: &crate::box_types::BoxItem<'_>) -> MetaChild {
+    let mut opaque = OpaqueBox::new(child.four_cc(), child.payload().to_vec());
+    opaque.to_end = child.to_end();
+    opaque.largesize = child.has_largesize();
+    MetaChild::Opaque(opaque)
 }
 
 impl<'a> ParseWith<'a> for Meta {
@@ -316,10 +353,7 @@ impl Meta {
         for child in BoxIter::new(children_body) {
             let child = child?;
             if child.to_end() || child.has_largesize() {
-                let mut opaque = OpaqueBox::new(child.four_cc(), child.payload().to_vec());
-                opaque.to_end = child.to_end();
-                opaque.largesize = child.has_largesize();
-                children.push(MetaChild::Opaque(opaque));
+                children.push(opaque_meta_child(&child));
                 continue;
             }
             let parsed = match child.four_cc() {
@@ -335,12 +369,20 @@ impl Meta {
                     crate::file_delivery::FdItemInformationBox::parse_body(child.body)?,
                 ),
                 super::ilst::ILST => MetaChild::Ilst(Ilst::parse_body(child.body, limits)?),
-                _ => {
-                    let mut opaque = OpaqueBox::new(child.four_cc(), child.payload().to_vec());
-                    opaque.to_end = child.to_end();
-                    opaque.largesize = child.has_largesize();
-                    MetaChild::Opaque(opaque)
+                super::id3::ID32 => super::id3::OwnedId3v2Box::parse_body(child.body)
+                    .map(MetaChild::Id3v2)
+                    .unwrap_or_else(|_| opaque_meta_child(&child)),
+                crate::onvif_export::SUEP => {
+                    crate::onvif_export::SurveillanceExportBox::parse(child.bytes)
+                        .map(MetaChild::SurveillanceExport)
+                        .unwrap_or_else(|_| opaque_meta_child(&child))
                 }
+                crate::onvif_export::CSTB => {
+                    crate::onvif_export::CorrectStartTimeBox::parse(child.bytes)
+                        .map(MetaChild::CorrectStartTime)
+                        .unwrap_or_else(|_| opaque_meta_child(&child))
+                }
+                _ => opaque_meta_child(&child),
             };
             children.push(parsed);
         }

@@ -2626,6 +2626,8 @@ enum SinfChild {
     Extra(usize),
     /// A second `frma`, `schm` or `schi`, kept as read.
     Repeat(Vec<u8>),
+    /// The typed ONVIF `cstb` child.
+    CorrectStart,
 }
 
 /// Protection Scheme Information Box (`sinf`) — §13.4.2.
@@ -2645,6 +2647,8 @@ pub struct ProtectionSchemeInfoBox {
     pub scheme_type: Option<SchemeTypeBox>,
     /// The first `schi` child, when present.
     pub scheme_info: Option<SchemeInformationBox>,
+    /// The ONVIF `cstb` child, when present.
+    pub correct_start_time: Option<crate::onvif_export::CorrectStartTimeBox>,
     /// Unmodelled `sinf` children, kept for a byte-exact rewrite.
     pub extra_boxes: Vec<crate::box_support::OpaqueBox>,
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -2667,6 +2671,7 @@ impl ProtectionSchemeInfoBox {
             original_format,
             scheme_type,
             scheme_info,
+            correct_start_time: None,
             extra_boxes,
             order: Vec::new(),
             trailing: Box::default(),
@@ -2682,10 +2687,11 @@ impl ProtectionSchemeInfoBox {
     /// The children to write, in order: those read, in wire order, then any
     /// field set or extra box added since.
     fn write_order(&self) -> Vec<&SinfChild> {
-        const CANONICAL: [SinfChild; 3] = [
+        const CANONICAL: [SinfChild; 4] = [
             SinfChild::OriginalFormat,
             SinfChild::SchemeType,
             SinfChild::SchemeInfo,
+            SinfChild::CorrectStart,
         ];
         let mut out: Vec<&SinfChild> = self.order.iter().collect();
         for slot in &CANONICAL {
@@ -2719,6 +2725,10 @@ impl ProtectionSchemeInfoBox {
                 .scheme_info
                 .as_ref()
                 .map_or(0, Serialize::serialized_len),
+            SinfChild::CorrectStart => self
+                .correct_start_time
+                .as_ref()
+                .map_or(0, Serialize::serialized_len),
             SinfChild::Extra(index) => self
                 .extra_boxes
                 .get(*index)
@@ -2739,6 +2749,10 @@ impl ProtectionSchemeInfoBox {
                 .map_or(Ok(0), |child| child.serialize_into(buf)),
             SinfChild::SchemeInfo => self
                 .scheme_info
+                .as_ref()
+                .map_or(Ok(0), |child| child.serialize_into(buf)),
+            SinfChild::CorrectStart => self
+                .correct_start_time
                 .as_ref()
                 .map_or(Ok(0), |child| child.serialize_into(buf)),
             SinfChild::Extra(index) => self
@@ -2763,6 +2777,7 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
         let mut original_format = None;
         let mut scheme_type = None;
         let mut scheme_info = None;
+        let mut correct_start_time = None;
         let mut extra_boxes = Vec::new();
         let mut order = Vec::new();
 
@@ -2810,7 +2825,21 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
                     scheme_info = Some(SchemeInformationBox::parse(child)?);
                     SinfChild::SchemeInfo
                 }
-                b"frma" | b"schm" | b"schi" => SinfChild::Repeat(child.to_vec()),
+                b"cstb" if correct_start_time.is_none() => {
+                    if let Ok(typed) = crate::onvif_export::CorrectStartTimeBox::parse(child) {
+                        correct_start_time = Some(typed);
+                        SinfChild::CorrectStart
+                    } else {
+                        extra_boxes.push(crate::box_support::OpaqueBox {
+                            box_type: boxtype,
+                            data: body[off + BOX_HEADER_MIN_SIZE..end].to_vec(),
+                            to_end: false,
+                            largesize: false,
+                        });
+                        SinfChild::Extra(extra_boxes.len() - 1)
+                    }
+                }
+                b"frma" | b"schm" | b"schi" | b"cstb" => SinfChild::Repeat(child.to_vec()),
                 _ => {
                     extra_boxes.push(crate::box_support::OpaqueBox {
                         box_type: boxtype,
@@ -2828,6 +2857,7 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
             original_format,
             scheme_type,
             scheme_info,
+            correct_start_time,
             extra_boxes,
             order,
             trailing: body[off..].into(),

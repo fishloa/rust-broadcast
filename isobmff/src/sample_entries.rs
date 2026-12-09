@@ -278,6 +278,16 @@ pub(crate) fn serialize_visual_sample_entry(
     Ok(cursor)
 }
 
+fn cuvv_configuration_from_extra(
+    extra_boxes: &[crate::box_support::OpaqueBox],
+) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
+    extra_boxes
+        .iter()
+        .find(|box_| box_.box_type == crate::hdr_vivid::CUVV)
+        .and_then(|box_| box_.try_to_bytes().ok())
+        .and_then(|bytes| crate::hdr_vivid::CuvvConfigurationBox::parse(&bytes).ok())
+}
+
 /// How many non-config boxes precede `config_fourcc` in a visual entry's
 /// child region. Stops at the config box or the first malformed length.
 fn extra_boxes_before(
@@ -331,6 +341,8 @@ pub(crate) fn find_config_box<'a>(
 pub enum SampleEntryChild {
     /// The codec configuration box (`vpcC`/`av1C`) at its wire position.
     Config,
+    /// The HDR Vivid `cuvv` configuration child.
+    Cuvv(crate::hdr_vivid::CuvvConfigurationBox),
     /// Any other child, verbatim as its whole box bytes.
     Other(Vec<u8>),
 }
@@ -356,6 +368,12 @@ pub(crate) fn entry_children(
         if bx.header.box_type.is(fourcc) && !config_seen && !bx.to_end() && !bx.has_largesize() {
             config_seen = true;
             out.push(SampleEntryChild::Config);
+        } else if bx.header.box_type.is(&crate::hdr_vivid::CUVV)
+            && !bx.to_end()
+            && !bx.has_largesize()
+            && let Ok(typed) = crate::hdr_vivid::CuvvConfigurationBox::parse(&rest[..consumed])
+        {
+            out.push(SampleEntryChild::Cuvv(typed));
         } else {
             config_seen |= bx.header.box_type.is(fourcc);
             out.push(SampleEntryChild::Other(rest[..consumed].to_vec()));
@@ -381,6 +399,11 @@ pub(crate) fn serialize_entry_children(
     for child in children {
         match child {
             SampleEntryChild::Config => write_config(buf, c)?,
+            SampleEntryChild::Cuvv(config) => {
+                let need = config.serialized_len();
+                need_out(buf, *c + need, "cuvv")?;
+                *c += config.serialize_into(&mut buf[*c..])?;
+            }
             SampleEntryChild::Other(bytes) => {
                 buf[*c..*c + bytes.len()].copy_from_slice(bytes);
                 *c += bytes.len();
@@ -397,6 +420,7 @@ pub(crate) fn entry_children_len(children: &[SampleEntryChild], config_len: usiz
         .iter()
         .map(|c| match c {
             SampleEntryChild::Config => config_len,
+            SampleEntryChild::Cuvv(config) => config.serialized_len(),
             SampleEntryChild::Other(bytes) => bytes.len(),
         })
         .sum()
@@ -425,6 +449,13 @@ pub struct AVCSampleEntry {
 }
 
 impl AVCSampleEntry {
+    /// The HDR Vivid `cuvv` child, parsed from `extra_boxes` without changing
+    /// its wire position.
+    #[must_use]
+    pub fn cuvv_configuration(&self) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
+        cuvv_configuration_from_extra(&self.extra_boxes)
+    }
+
     /// Parse an AVC sample entry from full box bytes (including 8-byte header).
     pub fn bare_parse(bytes: &[u8]) -> Result<Self> {
         use crate::avc_config::AVCConfigurationBox;
@@ -652,6 +683,13 @@ pub struct HEVCSampleEntry {
 }
 
 impl HEVCSampleEntry {
+    /// The HDR Vivid `cuvv` child, parsed from `extra_boxes` without changing
+    /// its wire position.
+    #[must_use]
+    pub fn cuvv_configuration(&self) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
+        cuvv_configuration_from_extra(&self.extra_boxes)
+    }
+
     /// Parse an HEVC sample entry from full box bytes (including 8-byte header).
     pub fn bare_parse(bytes: &[u8]) -> Result<Self> {
         use crate::hevc_config::HEVCConfigurationBox;
@@ -792,6 +830,13 @@ pub struct VVCSampleEntry {
 }
 
 impl VVCSampleEntry {
+    /// The HDR Vivid `cuvv` child, parsed from `extra_boxes` without changing
+    /// its wire position.
+    #[must_use]
+    pub fn cuvv_configuration(&self) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
+        cuvv_configuration_from_extra(&self.extra_boxes)
+    }
+
     /// Parse a VVC sample entry from full box bytes (including 8-byte header).
     pub fn bare_parse(bytes: &[u8]) -> Result<Self> {
         let compact = crate::box_types::compact_form(bytes)?;

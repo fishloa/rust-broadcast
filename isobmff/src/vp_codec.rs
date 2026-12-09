@@ -321,6 +321,7 @@ where
     children.iter().find_map(|child| match child {
         SampleEntryChild::Other(bytes) => T::parse(bytes).ok(),
         SampleEntryChild::Config => None,
+        SampleEntryChild::Cuvv(_) => None,
     })
 }
 

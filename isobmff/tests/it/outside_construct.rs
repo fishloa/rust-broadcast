@@ -166,6 +166,101 @@ fn a_video_entry_and_a_gpmf_entry_are_built_and_read_back() {
     assert_eq!(bytes_of(&back), bytes);
 }
 
+#[test]
+fn spec_only_values_are_built_through_their_public_constructors() {
+    use isobmff::atsc_event::{EventDeliveryEnvelope, EventInformationBox};
+    use isobmff::avs3_audio::Av3aSampleEntry;
+    use isobmff::g719::{G719SampleEntry, G719SpecificBox};
+    use isobmff::hdr_vivid::CuvvConfigurationBox;
+    use isobmff::hint::{ReceivedCryptoContextIdBox, ReceivedCryptoDestination};
+    use isobmff::metadata::id3::{Id3Language, Id3v2Box, Id3v2Data, Id3v2DataOwned, OwnedId3v2Box};
+    use isobmff::oma_drm::{ContentIdBox, OmaUriBox, UriBoxKind};
+    use isobmff::onvif_export::{
+        CorrectStartTimeBox, CorrectStartTimeEntry, SurveillanceExportBox, SurveillanceExportEntry,
+    };
+    use isobmff::watermark::WMPaceInfoBox;
+
+    let language = Id3Language::new([5, 14, 7]).expect("eng");
+    let event = EventInformationBox::new(b"urn:x".to_vec(), b"value".to_vec(), 90000, 7)
+        .expect("evti")
+        .with_presentation_time_delta(8)
+        .with_duration(9)
+        .with_event_data(vec![1, 2]);
+    round_trip(&event);
+    round_trip(&EventDeliveryEnvelope::new(b"asset".to_vec(), 3, event).expect("wrapper"));
+
+    round_trip(&G719SpecificBox::new(0x4142_4344, 1));
+    let g719 = G719SampleEntry::new(1, 2, 48000)
+        .with_reserved_6([0x11; 6])
+        .with_reserved_8([0x22; 8])
+        .with_samplesize(16)
+        .with_reserved_4([0x33; 4])
+        .with_samplerate_fraction(1);
+    round_trip(&g719);
+
+    let av3a = Av3aSampleEntry::new(1, 2, 48_000)
+        .with_entry_version(1)
+        .with_samplesize(16)
+        .with_compression_id_and_packet_size([0; 4]);
+    round_trip(&av3a);
+
+    round_trip(&CuvvConfigurationBox::new(0x0009, 0x0004, 0x0008, [0; 4]));
+
+    let ccid = ReceivedCryptoContextIdBox::new(5000, ReceivedCryptoDestination::V4(0x0102_0304));
+    round_trip(&ccid);
+
+    let id3 = Id3v2Box::new(language, Id3v2Data::new(b"payload")).expect("id32");
+    let id3_bytes = bytes_of(&id3);
+    let id3_back = Id3v2Box::parse(&id3_bytes).expect("parse id32");
+    assert_eq!(id3_back, id3);
+    assert_eq!(bytes_of(&id3_back), id3_bytes);
+
+    let owned_id3 =
+        OwnedId3v2Box::new(language, Id3v2DataOwned::new(b"payload".to_vec())).expect("id32");
+    let owned_bytes = bytes_of(&owned_id3);
+    let owned_back = OwnedId3v2Box::parse(&owned_bytes).expect("parse id32");
+    assert_eq!(owned_back, owned_id3);
+    assert_eq!(bytes_of(&owned_back), owned_bytes);
+
+    let content_id = ContentIdBox::new(b"cid".to_vec()).expect("ccid");
+    round_trip(&content_id);
+    let uri = OmaUriBox::new(UriBoxKind::Cover, b"urn:cover".to_vec()).expect("cvru");
+    round_trip(&uri);
+
+    let suep_entry = SurveillanceExportEntry::new(
+        1,
+        b"name".to_vec(),
+        b"url".to_vec(),
+        b"mac".to_vec(),
+        b"line".to_vec(),
+    )
+    .expect("suep entry");
+    let suep = SurveillanceExportBox::new(b"unit".to_vec(), vec![suep_entry])
+        .expect("suep")
+        .with_export_unit_url(b"url".to_vec())
+        .expect("url")
+        .with_export_unit_mac(b"mac".to_vec())
+        .expect("mac")
+        .with_export_unit_time(0)
+        .with_export_operator(b"operator".to_vec())
+        .expect("operator");
+    round_trip(&suep);
+
+    let cstb = CorrectStartTimeBox::new(vec![CorrectStartTimeEntry::new(1, 2)]).expect("cstb");
+    round_trip(&cstb);
+
+    let wmpi = WMPaceInfoBox::new(1, 0)
+        .with_emulation_1(true)
+        .with_position(33)
+        .expect("position")
+        .with_emulation_2(false)
+        .with_firstpart(true)
+        .with_lastpart(false)
+        .with_reserved(0)
+        .expect("reserved");
+    round_trip(&wmpi);
+}
+
 /// Every type with a `Serialize` impl must be built here or have a reviewed reason.
 #[test]
 fn every_serialized_type_is_outside_constructible() {
@@ -211,20 +306,54 @@ const BUILT_HERE: &[(&str, &str)] = &[
     ("Avs3AudioGhConfig", "built in the general round trip"),
     ("Avs3AudioLlConfig", "built in the general round trip"),
     ("AvsVideoSampleEntry", "built in the video entry round trip"),
+    ("Av3aSampleEntry", "built in the spec-only constructor test"),
     ("Ca3SpecificBox", "built in the general round trip"),
     ("Chapter", "built in the general round trip"),
     ("Chpl", "built in the general round trip"),
+    ("ContentIdBox", "built in the spec-only constructor test"),
+    (
+        "CorrectStartTimeBox",
+        "built in the spec-only constructor test",
+    ),
+    (
+        "CuvvConfigurationBox",
+        "built in the spec-only constructor test",
+    ),
+    (
+        "EventDeliveryEnvelope",
+        "built in the spec-only constructor test",
+    ),
+    (
+        "EventInformationBox",
+        "built in the spec-only constructor test",
+    ),
+    ("G719SampleEntry", "built in the spec-only constructor test"),
+    ("G719SpecificBox", "built in the spec-only constructor test"),
+    ("Id3v2Box", "built in the spec-only constructor test"),
+    ("Id3v2Data", "built in the spec-only constructor test"),
+    ("Id3v2DataOwned", "built in the spec-only constructor test"),
+    ("OmaUriBox", "built in the spec-only constructor test"),
+    ("OwnedId3v2Box", "built in the spec-only constructor test"),
     ("Gpmf", "built in the video entry round trip"),
     ("GpmfEntry", "built in the video entry round trip"),
     ("IroiInfoBox", "built in the general round trip"),
     ("Jp2File", "built by the existing outside_construction test"),
     ("KeyEntry", "built in the general round trip"),
     ("Keys", "built in the general round trip"),
+    (
+        "ReceivedCryptoContextIdBox",
+        "built in the spec-only constructor test",
+    ),
     ("SensorBadPixelsMapBox", "built in the general round trip"),
+    (
+        "SurveillanceExportBox",
+        "built in the spec-only constructor test",
+    ),
     ("TemporalLayerEntry", "built in the general round trip"),
     ("Udta", "built in the general round trip"),
     ("UdtaText", "built in the general round trip"),
     ("Vc1SpecificBox", "built in the general round trip"),
+    ("WMPaceInfoBox", "built in the spec-only constructor test"),
 ];
 
 const ALLOW: &[(&str, &str)] = &[

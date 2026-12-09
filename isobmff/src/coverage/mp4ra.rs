@@ -113,6 +113,7 @@ pub const TYPED_BOXES_MP4RA: &[TypedRow] = &[
     TypedRow { code: "!ssx" },
     TypedRow { code: "3dpr" },
     TypedRow { code: "3gau" },
+    TypedRow { code: "ID32" },
     TypedRow { code: "aedb" },
     TypedRow { code: "aelm" },
     TypedRow { code: "aepp" },
@@ -133,6 +134,7 @@ pub const TYPED_BOXES_MP4RA: &[TypedRow] = &[
     TypedRow { code: "bxml" },
     TypedRow { code: "cams" },
     TypedRow { code: "cbmp" },
+    TypedRow { code: "ccid" },
     TypedRow { code: "cclv" },
     TypedRow { code: "ccst" },
     TypedRow { code: "cdef" },
@@ -149,7 +151,9 @@ pub const TYPED_BOXES_MP4RA: &[TypedRow] = &[
     TypedRow { code: "csch" },
     TypedRow { code: "csgp" },
     TypedRow { code: "cslg" },
+    TypedRow { code: "cstb" },
     TypedRow { code: "ctts" },
+    TypedRow { code: "cvru" },
     TypedRow { code: "dadj" },
     TypedRow { code: "dimm" },
     TypedRow { code: "dinf" },
@@ -170,6 +174,7 @@ pub const TYPED_BOXES_MP4RA: &[TypedRow] = &[
     TypedRow { code: "emsg" },
     TypedRow { code: "equi" },
     TypedRow { code: "etyp" },
+    TypedRow { code: "evti" },
     TypedRow { code: "extr" },
     TypedRow { code: "eyes" },
     TypedRow { code: "fdpa" },
@@ -218,6 +223,7 @@ pub const TYPED_BOXES_MP4RA: &[TypedRow] = &[
     TypedRow { code: "leva" },
     TypedRow { code: "levl" },
     TypedRow { code: "loca" },
+    TypedRow { code: "lrcu" },
     TypedRow { code: "ludt" },
     TypedRow { code: "maxr" },
     TypedRow { code: "md5i" },
@@ -328,6 +334,7 @@ pub const TYPED_BOXES_MP4RA: &[TypedRow] = &[
     TypedRow { code: "styp" },
     TypedRow { code: "stz2" },
     TypedRow { code: "subs" },
+    TypedRow { code: "suep" },
     TypedRow { code: "svdr" },
     TypedRow { code: "svhd" },
     TypedRow { code: "svip" },
@@ -379,6 +386,7 @@ pub const TYPED_BOXES_MP4RA: &[TypedRow] = &[
     TypedRow { code: "vvhd" },
     TypedRow { code: "vwdi" },
     TypedRow { code: "wide" },
+    TypedRow { code: "wmpi" },
     TypedRow { code: "xml" },
 ];
 
@@ -452,12 +460,14 @@ pub const TYPED_SAMPLE_ENTRIES: &[TypedRow] = &[
     TypedRow { code: "aprh" },
     TypedRow { code: "aprn" },
     TypedRow { code: "av01" },
+    TypedRow { code: "av3a" },
     TypedRow { code: "avc1" },
     TypedRow { code: "avc2" },
     TypedRow { code: "avc3" },
     TypedRow { code: "avc4" },
     TypedRow { code: "avcp" },
     TypedRow { code: "avs3" },
+    TypedRow { code: "avst" },
     TypedRow { code: "c608" },
     TypedRow { code: "c708" },
     TypedRow { code: "civd" },
@@ -498,6 +508,7 @@ pub const TYPED_SAMPLE_ENTRIES: &[TypedRow] = &[
     TypedRow { code: "fl64" },
     TypedRow { code: "flic" },
     TypedRow { code: "fpcm" },
+    TypedRow { code: "g719" },
     TypedRow { code: "gif" },
     TypedRow { code: "h261" },
     TypedRow { code: "h263" },
@@ -626,7 +637,9 @@ pub const TYPED_SAMPLE_ENTRY_BOXES: &[TypedRow] = &[
     TypedRow { code: "clap" },
     TypedRow { code: "clli" },
     TypedRow { code: "colr" },
+    TypedRow { code: "cuvv" },
     TypedRow { code: "d263" },
+    TypedRow { code: "d719" },
     TypedRow { code: "dOps" },
     TypedRow { code: "dac3" },
     TypedRow { code: "dac4" },
@@ -1217,6 +1230,7 @@ pub const KNOWN_BRANDS: &[TypedRow] = &[
 /// The Handler codes a held document defines and this crate types.
 pub const KNOWN_HANDLERS: &[TypedRow] = &[
     TypedRow { code: "3gsd" },
+    TypedRow { code: "ID32" },
     TypedRow { code: "MPEG" },
     TypedRow { code: "auxv" },
     TypedRow { code: "clcp" },
@@ -1394,6 +1408,11 @@ pub const TYPED_NOT_REGISTERED: &[TypedNotRegistered] = &[
         kind: TypedKind::SampleEntryBox,
         code: "av3c",
         reason: "AVS3 configuration box the crate types; no MP4RA table registers it",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::SampleEntryBox,
+        code: "d719",
+        reason: "typed by the crate but absent from every MP4RA table",
     },
     TypedNotRegistered {
         kind: TypedKind::SampleEntryBox,
@@ -1582,6 +1601,11 @@ pub const TYPED_NOT_REGISTERED: &[TypedNotRegistered] = &[
     },
 ];
 
+/// Codes typed from the specification alone; no real file containing the code was available to verify against.
+pub const SPEC_ONLY: &[&str] = &[
+    "ID32", "av3a", "avst", "ccid", "cstb", "cuvv", "cvru", "evti", "g719", "lrcu", "suep", "wmpi",
+];
+
 /// One MP4RA table and its partition.
 #[derive(Debug)]
 pub struct Table {
@@ -1613,9 +1637,7 @@ pub const TABLES: &[Table] = &[
         csv: "boxes",
         rows: 281,
         typed: &[TypedKind::Box],
-        untyped_held: &[
-            "ID32", "ccid", "cstb", "cvru", "evti", "lrcu", "suep", "wmpi",
-        ],
+        untyped_held: &[],
         untyped_unheld: &[
             "2dqr", "2dss", "Exif", "JXL", "JXS", "UITS", "bidx", "bmdm", "brob", "coif", "covi",
             "dihd", "dint", "dmon", "fidx", "fovd", "fovi", "frpa", "fvsi", "hpix", "j2kH", "j2kP",
@@ -1836,7 +1858,7 @@ pub const TABLES: &[Table] = &[
         csv: "handlers",
         rows: 49,
         typed: &[TypedKind::Handler],
-        untyped_held: &["ID32"],
+        untyped_held: &[],
         untyped_unheld: &[
             "GRAP", "avmd", "dvmd", "gesm", "hpix", "mp21", "nnet", "nrtm", "smhr",
         ],
@@ -2140,7 +2162,7 @@ pub const TABLES: &[Table] = &[
         csv: "sample-entries",
         rows: 191,
         typed: &[TypedKind::SampleEntry],
-        untyped_held: &["av3a", "avst", "g719"],
+        untyped_held: &[],
         untyped_unheld: &[
             "2dcc", "6vpt", "STGS", "a3ds", "ahap", "apac", "apv1", "camm", "cavs", "cndm", "depi",
             "dfce", "dipi", "dra1", "drac", "dts+", "dts-", "dyol", "dyvm", "dyvp", "ec+3", "g726",
@@ -2158,7 +2180,7 @@ pub const TABLES: &[Table] = &[
             TypedKind::ItemProperty,
             TypedKind::Box,
         ],
-        untyped_held: &["cuvv"],
+        untyped_held: &[],
         untyped_unheld: &[
             "6vpC", "a3dC", "acxd", "almo", "apvC", "ccfg", "clev", "dhec", "disi", "dvwC", "evcC",
             "evsC", "jaiC", "leqi", "lvcC", "maeI", "maeM", "mhaD", "mhaP", "mvdC", "pdc1", "pdi1",

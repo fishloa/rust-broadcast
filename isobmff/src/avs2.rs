@@ -10,9 +10,10 @@
 //! verbatim. The temporal-layer types are shared with [`crate::avs3`], the
 //! box layouts being identical field for field.
 //!
-//! The `avst` / `lav2` sample entry stays in `transmux`. Source note: A.2.3.1.1
-//! prints the AVS2 sample entry type as `avsv` while its syntax and the rest of
-//! the document use `avst`.
+//! The `avst` and `lav2` sample entries are typed by
+//! [`crate::avs3::AvsVideoSampleEntry`], together with the AVS3 entries.
+//! Source note: A.2.3.1.1 prints the AVS2 sample entry type as `avsv` while
+//! its syntax and the rest of the document use `avst`.
 
 use crate::avs3::parse_sequence_header_record;
 use crate::error::{Error, Result};

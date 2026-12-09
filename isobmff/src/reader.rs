@@ -863,6 +863,14 @@ impl SampleEntryInfo {
             .and_then(|body| crate::visual_ext::ContentColourVolumeBox::parse(body).ok())
     }
 
+    /// The HDR Vivid configuration (`cuvv`, T/UWA 005.2-1 Table 7) this
+    /// sample description carries, when it carries one.
+    #[must_use]
+    pub fn cuvv_configuration(&self) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
+        self.entry_child(&crate::hdr_vivid::CUVV)
+            .and_then(|bytes| crate::hdr_vivid::CuvvConfigurationBox::parse(bytes).ok())
+    }
+
     /// The stereoscopic layout (`st3d`, Spherical Video V2) this visual
     /// sample description carries, when it carries one.
     #[must_use]
@@ -1177,6 +1185,32 @@ pub struct FragmentInfo {
     /// one.
     pub level_assignment: Option<crate::index_boxes::LevelAssignmentBox>,
 }
+
+/// A typed top-level box that signals something about the fragment it
+/// precedes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FragmentPrelude {
+    /// An ATSC event information box (`evti`, A/337 Table 4.2); one or more
+    /// may precede a `moof`.
+    EventInformation(crate::atsc_event::EventInformationBox),
+    /// An A/B watermark pace box (`wmpi`, ETSI TS 104 002 5.5.3.4), one per
+    /// segment.
+    WatermarkPaceInfo(crate::watermark::WMPaceInfoBox),
+}
+
+impl FragmentPrelude {
+    /// The box type this entry was read from.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::EventInformation(_) => "evti",
+            Self::WatermarkPaceInfo(_) => "wmpi",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(FragmentPrelude);
 
 /// A fault the best-effort default tolerated, published once as
 /// [`Step::Damage`] through [`Warning::to_damage`].
@@ -1648,6 +1682,7 @@ enum Unresolved {
 #[derive(Debug)]
 struct ReadyFragment {
     info: FragmentInfo,
+    prelude: Vec<FragmentPrelude>,
     samples: Vec<SampleRef>,
     next: usize,
     emitted: bool,
@@ -1726,6 +1761,7 @@ pub struct Reader {
     original_type: Option<crate::segments::OriginalFileTypeBox>,
     bootstrap_info: Option<crate::adobe::BootstrapInfoBox>,
     fragment_random_access: Option<crate::adobe::FragmentRandomAccessBox>,
+    pending_prelude: Vec<FragmentPrelude>,
     identified_media: Vec<IdentifiedMediaData>,
     sample_references: Vec<Vec<DataReferenceBase>>,
     warnings: Vec<Warning>,
@@ -1805,6 +1841,7 @@ impl Reader {
             original_type: None,
             bootstrap_info: None,
             fragment_random_access: None,
+            pending_prelude: Vec::new(),
             identified_media: Vec::new(),
             sample_references: Vec::new(),
             warnings: Vec::new(),
@@ -1998,6 +2035,8 @@ impl Reader {
                     samples.iter().any(|sample| extent(sample) > unit_end)
                 });
         let truncated = overrun || samples_overrun;
+        // A prelude box left at a unit's end precedes no fragment of it.
+        self.pending_prelude.clear();
         if truncated && !self.tolerated() {
             let (start, len) = match self.open_box.filter(ends_past) {
                 Some(range) => (range.offset(), range.len()),
@@ -2026,6 +2065,7 @@ impl Reader {
             if !ready.emitted || emitted < kept {
                 self.ready = Some(ReadyFragment {
                     info: ready.info,
+                    prelude: ready.prelude,
                     samples,
                     next: emitted.min(kept),
                     emitted: ready.emitted,
@@ -2140,6 +2180,29 @@ impl Reader {
     #[must_use]
     pub fn fragment_random_access(&self) -> Option<&crate::adobe::FragmentRandomAccessBox> {
         self.fragment_random_access.as_ref()
+    }
+
+    /// The `evti`/`wmpi` boxes read since the last fragment was resolved, in
+    /// file order; they become the next fragment's
+    /// [`fragment_prelude`](Self::fragment_prelude).
+    #[must_use]
+    pub fn pending_prelude(&self) -> &[FragmentPrelude] {
+        &self.pending_prelude
+    }
+
+    /// The `evti`/`wmpi` boxes that preceded the fragment the last
+    /// [`Step::Fragment`] reported, in file order. Valid while that
+    /// fragment's samples are stepped out; empty when no fragment is current.
+    ///
+    /// The boxes read since the previous fragment was resolved all go to the
+    /// next one resolved, so when several `moof`s share one `mdat` they land
+    /// on the first. A seek lands on the target `moof` itself, so a fragment
+    /// reached by a seek reports no prelude.
+    #[must_use]
+    pub fn fragment_prelude(&self) -> &[FragmentPrelude] {
+        self.ready
+            .as_ref()
+            .map_or(&[], |ready| ready.prelude.as_slice())
     }
 
     /// Fragment resolutions attempted so far (test instrumentation only).
@@ -2695,6 +2758,7 @@ impl Reader {
         self.earlier_mdats.clear();
         self.ready = None;
         self.ready_queue.clear();
+        self.pending_prelude.clear();
         self.last_fragment = None;
         self.deferred_warning = None;
         // Progressive samples of a hybrid file are not re-read; the seek
@@ -3043,6 +3107,8 @@ fn carried_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
 fn typed_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
     fourcc == b"etyp"
         || fourcc == b"otyp"
+        || *fourcc == crate::atsc_event::EVTI
+        || *fourcc == crate::watermark::WMPI
         || *fourcc == crate::adobe::ABST
         || *fourcc == crate::adobe::AFRA
 }
@@ -3973,6 +4039,16 @@ impl Reader {
                 Ok(typed) => self.fragment_random_access = Some(typed),
                 Err(err) => self.skip_faulty(crate::adobe::AFRA, range, err)?,
             },
+            &crate::atsc_event::EVTI => {
+                match crate::atsc_event::EventInformationBox::parse(bytes) {
+                    Ok(typed) => self.push_prelude(FragmentPrelude::EventInformation(typed), range),
+                    Err(err) => self.skip_faulty(crate::atsc_event::EVTI, range, err)?,
+                }
+            }
+            &crate::watermark::WMPI => match crate::watermark::WMPaceInfoBox::parse(bytes) {
+                Ok(typed) => self.push_prelude(FragmentPrelude::WatermarkPaceInfo(typed), range),
+                Err(err) => self.skip_faulty(crate::watermark::WMPI, range, err)?,
+            },
             _ => {}
         }
         let budget = self.config.limits.max_carried_box_bytes;
@@ -4481,6 +4557,7 @@ impl Reader {
                 return first.map(|_| ());
             }
             self.reports.push_back(overflow_damage(what, *b"trun"));
+            self.clear_pending_fragment_meta();
             return Ok(());
         }
         let incomplete = match &first {
@@ -4496,6 +4573,7 @@ impl Reader {
                 self.warn(Warning::FragmentDataBehindPosition {
                     offset: state.offset,
                 });
+                self.clear_pending_fragment_meta();
                 return Ok(());
             }
             let claimed: u64 = resolved
@@ -4520,6 +4598,7 @@ impl Reader {
                         return Err(err);
                     }
                     self.reports.push_back(overflow_damage(what, *b"trun"));
+                    self.clear_pending_fragment_meta();
                     return Ok(());
                 }
                 if unresolved == Unresolved::Keep {
@@ -4538,12 +4617,36 @@ impl Reader {
                             offset: state.offset,
                         });
                     }
+                    self.clear_pending_fragment_meta();
                     return Ok(());
                 }
                 return Err(err);
             }
         };
         self.accept_resolved(&state, moof, resolved)
+    }
+
+    fn clear_pending_fragment_meta(&mut self) {
+        self.pending_prelude.clear();
+    }
+
+    /// Hold a fragment prelude box for the next fragment, within the caller's
+    /// top-level box budget.
+    fn push_prelude(&mut self, entry: FragmentPrelude, range: ByteRange) {
+        let within = u64::try_from(self.pending_prelude.len())
+            .is_ok_and(|held| held < self.config.limits.max_top_level_boxes);
+        if within {
+            self.pending_prelude.push(entry);
+        } else {
+            self.warn(Warning::CarryBudgetExceeded {
+                box_type: match entry {
+                    FragmentPrelude::EventInformation(_) => crate::atsc_event::EVTI,
+                    FragmentPrelude::WatermarkPaceInfo(_) => crate::watermark::WMPI,
+                },
+                offset: range.offset(),
+                size: range.len(),
+            });
+        }
     }
 
     /// Queue a fragment whose runs resolved.
@@ -4621,6 +4724,7 @@ impl Reader {
         self.last_fragment = None;
         let fragment = ReadyFragment {
             info: resolved.info,
+            prelude: core::mem::take(&mut self.pending_prelude),
             samples: resolved.samples,
             next: 0,
             emitted: false,
@@ -4630,6 +4734,7 @@ impl Reader {
         } else {
             self.ready_queue.push_back(fragment);
         }
+        self.clear_pending_fragment_meta();
         Ok(())
     }
 

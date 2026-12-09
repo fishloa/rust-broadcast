@@ -1034,13 +1034,13 @@ const VISUAL_ENTRIES: &[&str] = &[
     "icpv", "dav1", "dva1", "dvav", "mvc1", "mvc2", "mvc3", "mvc4", "svc1", "svc2", "svcM", "mvd1",
     "mvd2", "mvd3", "mvd4", "a3d1", "a3d2", "a3d3", "a3d4", "hvc2", "hev2", "hvt1", "lhv1", "lht1",
     "hvc3", "hev3", "hvt2", "hvt3", "lhe1", "evc1", "evm1", "evs1", "evs2", "mjpg", "vvs1", "vvcN",
-    "vp08", "FFV1", "vc-1",
+    "vp08", "FFV1", "vc-1", "avst",
 ];
 const AUDIO_ENTRIES: &[&str] = &[
     "mp4a", "enca", "ac-3", "ec-3", "ac-4", "Opus", "fLaC", "mha1", "mha2", "mhm1", "mhm2", "dtsc",
     "dtsh", "dtsl", "dtse", "lpcm", "in24", "in32", "sowt", "twos", "raw", "fl32", "fl64", "ima4",
     "ulaw", "alaw", "NONE", "QDM2", "QDMC", "Qclp", "agsm", "vdva", "samr", "sawb", "sawp", "sevs",
-    "resa", "icpa", "iamf", "dtsx", "dtsy", "mlpa", "ipcm", "fpcm",
+    "resa", "icpa", "iamf", "dtsx", "dtsy", "mlpa", "ipcm", "fpcm", "g719", "av3a",
 ];
 const HINT_ENTRIES: &[&str] = &[
     "rtp", "srtp", "rrtp", "rsrp", "rtcp", "stcp", "prtp", "rm2t", "sm2t", "pm2t", "fdp",
@@ -1173,6 +1173,9 @@ fn sample_entry_bytes(code: &str) -> Result<Vec<u8>, String> {
             &[1, 0]
         };
         body.extend_from_slice(&boxed(cfg, payload));
+    }
+    if code == "avst" {
+        body.extend_from_slice(&boxed("av2c", &[1, 0, 0]));
     }
     Ok(boxed(code, &body))
 }
@@ -1428,6 +1431,8 @@ fn config_bytes(code: &str) -> std::result::Result<Vec<u8>, String> {
             boxed("vpcC", &body)
         }
         "av2c" => boxed("av2c", &[1, 0, 0]),
+        "d719" => boxed("d719", &[0, 0, 0, 1, 0]),
+        "cuvv" => boxed("cuvv", &[0u8; 22]),
         "la2c" => boxed("la2c", &[1, 0, 0]),
         "av3c" => boxed("av3c", &[1, 0, 0, 0]),
         "lavc" => boxed("lavc", &[1, 0]),
@@ -1542,6 +1547,8 @@ fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
         "vttC" => isobmff::subtitle_entries::WebVttConfigurationBox::parse(&bytes).map(|_| ()),
         "dfLa" => isobmff::flac::FlacSpecificBox::parse(config_body(&bytes)).map(|_| ()),
         "dca3" => isobmff::avs3_audio::Ca3SpecificBox::parse(config_body(&bytes)).map(|_| ()),
+        "d719" => isobmff::g719::G719SpecificBox::parse(&bytes).map(|_| ()),
+        "cuvv" => isobmff::hdr_vivid::CuvvConfigurationBox::parse(&bytes).map(|_| ()),
         "mhaC" => {
             isobmff::mpegh::MHADecoderConfigurationRecord::parse(config_body(&bytes)).map(|_| ())
         }
