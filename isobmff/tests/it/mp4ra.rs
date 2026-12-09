@@ -1548,7 +1548,7 @@ fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
         "dfLa" => isobmff::flac::FlacSpecificBox::parse(config_body(&bytes)).map(|_| ()),
         "dca3" => isobmff::avs3_audio::Ca3SpecificBox::parse(config_body(&bytes)).map(|_| ()),
         "d719" => isobmff::g719::G719SpecificBox::parse(&bytes).map(|_| ()),
-        "cuvv" => isobmff::hdr_vivid::CuvaConfigurationBox::parse(&bytes).map(|_| ()),
+        "cuvv" => isobmff::hdr_vivid::CuvvConfigurationBox::parse(&bytes).map(|_| ()),
         "mhaC" => {
             isobmff::mpegh::MHADecoderConfigurationRecord::parse(config_body(&bytes)).map(|_| ())
         }

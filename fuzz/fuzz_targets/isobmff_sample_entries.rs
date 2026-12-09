@@ -206,7 +206,7 @@ fuzz_target!(|data: &[u8]| {
     }
     let _ = isobmff::TrackExtendsBox::parse(data);
     trip::<isobmff::g719::G719SpecificBox>(b"d719", body);
-    trip::<isobmff::hdr_vivid::CuvaConfigurationBox>(b"cuvv", body);
+    trip::<isobmff::hdr_vivid::CuvvConfigurationBox>(b"cuvv", body);
     let _ = isobmff::cenc::SchemeInformationBox::parse(data);
     let _ = isobmff::cenc::ProtectionSchemeInfoBox::parse(data);
 });

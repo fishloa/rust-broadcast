@@ -391,8 +391,8 @@ pub(crate) fn serialize_entry_children(
             SampleEntryChild::Config => write_config(buf, c)?,
             SampleEntryChild::Cuvv(config) => {
                 let need = config.serialized_len();
-                let at = crate::box_types::write_box_header(buf, &crate::hdr_vivid::CUVV, need)?;
-                *c += at + config.serialize_into(&mut buf[at..])?;
+                need_out(buf, *c + need, "cuvv")?;
+                *c += config.serialize_into(&mut buf[*c..])?;
             }
             SampleEntryChild::Other(bytes) => {
                 buf[*c..*c + bytes.len()].copy_from_slice(bytes);

@@ -166,6 +166,97 @@ fn a_video_entry_and_a_gpmf_entry_are_built_and_read_back() {
     assert_eq!(bytes_of(&back), bytes);
 }
 
+#[test]
+fn spec_only_values_are_built_through_their_public_constructors() {
+    use isobmff::atsc_event::{EventDeliveryEnvelope, EventInformationBox};
+    use isobmff::avs3_audio::Av3aSampleEntry;
+    use isobmff::g719::{G719SampleEntry, G719SpecificBox};
+    use isobmff::hdr_vivid::CuvvConfigurationBox;
+    use isobmff::hint::{
+        ReceivedCryptoContextIdBox, ReceivedCryptoDestination, ReceivedCryptoIpVersion,
+    };
+    use isobmff::metadata::id3::{Id3Language, Id3v2Box, Id3v2Data, Id3v2DataOwned, OwnedId3v2Box};
+    use isobmff::oma_drm::{ContentIdBox, OmaUriBox, UriBoxKind};
+    use isobmff::onvif_export::{
+        CorrectStartTimeBox, CorrectStartTimeEntry, SurveillanceExportBox, SurveillanceExportEntry,
+    };
+    use isobmff::watermark::WMPaceInfoBox;
+
+    let language = Id3Language::new([5, 14, 7]).expect("eng");
+    let event = EventInformationBox::new(
+        0,
+        0,
+        b"urn:x".to_vec(),
+        b"value".to_vec(),
+        90000,
+        7,
+        8,
+        9,
+        vec![1, 2],
+    )
+    .expect("evti");
+    let _ = EventDeliveryEnvelope::new(b"asset".to_vec(), 3, event).expect("wrapper");
+    let _ = G719SpecificBox::new(0x41424344, 1);
+    let _ = G719SampleEntry::new(
+        [0; 6],
+        1,
+        [0; 8],
+        2,
+        16,
+        [0; 4],
+        48000,
+        0,
+        vec![],
+        Vec::new(),
+    );
+    let _ = Av3aSampleEntry::new(
+        [0; 6],
+        0,
+        [0; 6],
+        1,
+        2,
+        16,
+        [0; 4],
+        48000,
+        vec![],
+        Vec::new(),
+    );
+    let _ = CuvvConfigurationBox::new(0x0009, 0x0004, 0x0008, [0; 4]);
+    let _ = ReceivedCryptoContextIdBox::new(
+        5000,
+        ReceivedCryptoIpVersion::V4,
+        ReceivedCryptoDestination::V4(0x0102_0304),
+    )
+    .expect("ccid");
+    let _ = Id3v2Data::new(&[]);
+    let _ = Id3v2Box::new(0, 0, 0, language, Id3v2Data::new(&[])).expect("id32");
+    let _ = Id3v2DataOwned::new(Vec::new());
+    let _ = OwnedId3v2Box::new(0, 0, 0, language, Id3v2DataOwned::new(Vec::new())).expect("id32");
+    let _ = ContentIdBox::new(0, 0, b"cid".to_vec()).expect("ccid");
+    let _ = OmaUriBox::new(UriBoxKind::Cover, 0, 0, b"urn:cover".to_vec()).expect("cvru");
+    let entry = SurveillanceExportEntry::new(
+        1,
+        b"name".to_vec(),
+        b"url".to_vec(),
+        b"mac".to_vec(),
+        b"line".to_vec(),
+    )
+    .expect("suep entry");
+    let _ = SurveillanceExportBox::new(
+        1,
+        0,
+        b"unit".to_vec(),
+        b"url".to_vec(),
+        b"mac".to_vec(),
+        0,
+        b"operator".to_vec(),
+        vec![entry],
+    )
+    .expect("suep");
+    let _ = CorrectStartTimeBox::new(vec![CorrectStartTimeEntry::new(1, 2)]).expect("cstb");
+    let _ = WMPaceInfoBox::new(1, 0, true, 33, false, true, false, 0).expect("wmpi");
+}
+
 /// Every type with a `Serialize` impl must be built here or have a reviewed reason.
 #[test]
 fn every_serialized_type_is_outside_constructible() {
@@ -211,20 +302,54 @@ const BUILT_HERE: &[(&str, &str)] = &[
     ("Avs3AudioGhConfig", "built in the general round trip"),
     ("Avs3AudioLlConfig", "built in the general round trip"),
     ("AvsVideoSampleEntry", "built in the video entry round trip"),
+    ("Av3aSampleEntry", "built in the spec-only constructor test"),
     ("Ca3SpecificBox", "built in the general round trip"),
     ("Chapter", "built in the general round trip"),
     ("Chpl", "built in the general round trip"),
+    ("ContentIdBox", "built in the spec-only constructor test"),
+    (
+        "CorrectStartTimeBox",
+        "built in the spec-only constructor test",
+    ),
+    (
+        "CuvvConfigurationBox",
+        "built in the spec-only constructor test",
+    ),
+    (
+        "EventDeliveryEnvelope",
+        "built in the spec-only constructor test",
+    ),
+    (
+        "EventInformationBox",
+        "built in the spec-only constructor test",
+    ),
+    ("G719SampleEntry", "built in the spec-only constructor test"),
+    ("G719SpecificBox", "built in the spec-only constructor test"),
+    ("Id3v2Box", "built in the spec-only constructor test"),
+    ("Id3v2Data", "built in the spec-only constructor test"),
+    ("Id3v2DataOwned", "built in the spec-only constructor test"),
+    ("OmaUriBox", "built in the spec-only constructor test"),
+    ("OwnedId3v2Box", "built in the spec-only constructor test"),
     ("Gpmf", "built in the video entry round trip"),
     ("GpmfEntry", "built in the video entry round trip"),
     ("IroiInfoBox", "built in the general round trip"),
     ("Jp2File", "built by the existing outside_construction test"),
     ("KeyEntry", "built in the general round trip"),
     ("Keys", "built in the general round trip"),
+    (
+        "ReceivedCryptoContextIdBox",
+        "built in the spec-only constructor test",
+    ),
     ("SensorBadPixelsMapBox", "built in the general round trip"),
+    (
+        "SurveillanceExportBox",
+        "built in the spec-only constructor test",
+    ),
     ("TemporalLayerEntry", "built in the general round trip"),
     ("Udta", "built in the general round trip"),
     ("UdtaText", "built in the general round trip"),
     ("Vc1SpecificBox", "built in the general round trip"),
+    ("WMPaceInfoBox", "built in the spec-only constructor test"),
 ];
 
 const ALLOW: &[(&str, &str)] = &[
@@ -1742,67 +1867,5 @@ const ALLOW: &[(&str, &str)] = &[
     (
         "ZoomTransitionEffectProperty",
         "public constructor covers every field",
-    ),
-    (
-        "EventInformationBox",
-        "all fields are public; a literal works outside the crate",
-    ),
-    (
-        "EventDeliveryEnvelope",
-        "all fields are public; a literal works outside the crate",
-    ),
-    (
-        "Avs2SampleEntry",
-        "all fields are public; a literal works outside the crate",
-    ),
-    (
-        "Av3aSampleEntry",
-        "private audio entry fields; built from syntax-table bytes in spec_only_boxes.rs",
-    ),
-    (
-        "G719SpecificBox",
-        "all fields are public; a literal works outside the crate",
-    ),
-    (
-        "G719SampleEntry",
-        "private audio entry fields; built from syntax-table bytes in spec_only_boxes.rs",
-    ),
-    (
-        "CuvaConfigurationBox",
-        "all fields are public; a literal works outside the crate",
-    ),
-    (
-        "ReceivedCryptoContextIdBox",
-        "all fields are public; a literal works outside the crate",
-    ),
-    ("Id3v2Data", "public constructor covers every field"),
-    (
-        "Id3v2Box",
-        "all fields are public; a literal works outside the crate",
-    ),
-    ("Id3v2DataOwned", "public constructor covers every field"),
-    (
-        "OwnedId3v2Box",
-        "all fields are public; a literal works outside the crate",
-    ),
-    (
-        "ContentIdBox",
-        "all fields are public; a literal works outside the crate",
-    ),
-    (
-        "OmaUriBox",
-        "all fields are public; a literal works outside the crate",
-    ),
-    (
-        "SurveillanceExportBox",
-        "all fields are public; a literal works outside the crate",
-    ),
-    (
-        "CorrectStartTimeBox",
-        "all fields are public; a literal works outside the crate",
-    ),
-    (
-        "WMPaceInfoBox",
-        "all fields are public; a literal works outside the crate",
     ),
 ];
