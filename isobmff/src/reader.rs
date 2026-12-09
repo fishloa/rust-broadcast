@@ -4952,7 +4952,7 @@ impl Reader {
                 subsegment_index: self.subsegment_index.clone(),
                 level_assignment: self.level_assignment.clone(),
                 event_informations: self.pending_event_informations.clone(),
-                watermark_pace_info: self.pending_watermark_pace_info.clone(),
+                watermark_pace_info: self.pending_watermark_pace_info,
             },
             samples: rows.into_iter().map(|(_, sample)| sample).collect(),
             truncated,
