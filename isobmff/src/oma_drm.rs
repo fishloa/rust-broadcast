@@ -29,8 +29,8 @@ use crate::box_support::{
     write_header_in_form,
 };
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxIter, FULLBOX_EXTRA_SIZE, box_len, parse_box,
-    write_full_box_header,
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxIter, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK, box_len,
+    parse_box, write_full_box_header,
 };
 use crate::error::{Error, Result};
 use crate::limits::Limits;
@@ -353,7 +353,7 @@ impl ContentIdBox {
     /// # Errors
     /// Flags wider than 24 bits.
     pub fn with_flags(mut self, flags: u32) -> Result<Self> {
-        broadcast_core::len::fit_mask(flags, 0x00FF_FFFF, "flags")?;
+        broadcast_core::len::fit_mask(flags, FULLBOX_FLAGS_MASK, "flags")?;
         self.flags = flags;
         Ok(self)
     }
@@ -497,7 +497,7 @@ impl OmaUriBox {
     /// # Errors
     /// Flags wider than 24 bits.
     pub fn with_flags(mut self, flags: u32) -> Result<Self> {
-        broadcast_core::len::fit_mask(flags, 0x00FF_FFFF, "flags")?;
+        broadcast_core::len::fit_mask(flags, FULLBOX_FLAGS_MASK, "flags")?;
         self.flags = flags;
         Ok(self)
     }
