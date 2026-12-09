@@ -45,6 +45,7 @@ use broadcast_core::ids::TrackId;
 
 pub mod chapters;
 pub mod gopro;
+pub mod id3;
 pub mod ilst;
 pub mod itunsmpb;
 pub mod keys;
@@ -54,6 +55,7 @@ pub mod udta;
 
 pub use chapters::{Chapter, Chpl};
 pub use gopro::GoProAtom;
+pub use id3::{Id3v2Box, Id3v2Data, Id3v2DataOwned, OwnedId3v2Box};
 pub use ilst::{Data, Ilst, IlstItem, IlstItemChild, Mean, Name};
 pub use itunsmpb::{ITUNSMPB_MEAN, ITUNSMPB_MIN_FIELDS, ITUNSMPB_NAME, Itunsmpb};
 pub use keys::{KeyEntry, Keys};
@@ -697,7 +699,9 @@ fn push_udta_child(child: &UdtaChild, items: &mut Vec<MetadataItem>) {
         | UdtaChild::UserRating(_)
         | UdtaChild::Thumbnail(_)
         | UdtaChild::Orientation(_)
-        | UdtaChild::OmaUri(_) => {}
+        | UdtaChild::OmaUri(_)
+        | UdtaChild::OmaContentId(_)
+        | UdtaChild::OmaDrmUri(_) => {}
         UdtaChild::Opaque(opaque) => items.push(MetadataItem::Opaque(opaque.clone())),
     }
 }

@@ -4259,6 +4259,12 @@ pub enum SampleEntryVariant {
     Pcm(Box<crate::pcm::PcmSampleEntry>),
     /// The event message sample entry (`evte`) — ISO/IEC 23001-18 7.2.
     EventMessage(Box<crate::event_track::EventMessageSampleEntry>),
+    /// The G.719 audio sample entry (`g719`) — ITU-T G.719 Annex A.3 (spec-only).
+    G719(Box<crate::g719::G719SampleEntry>),
+    /// The Audio Vivid audio sample entry (`av3a`) — T/AI 109.7 5.1.3.2 (spec-only).
+    Av3a(Box<crate::avs3_audio::Av3aSampleEntry>),
+    /// The AVS2 video sample entry (`avst`) — GY/T 420 A.2.3.1 (spec-only).
+    Avst(Box<crate::avs2::Avs2SampleEntry>),
     /// A sample entry this crate does not model, held as an opaque box for a byte-exact rewrite.
     Unknown(OpaqueBox),
 }
@@ -4270,6 +4276,8 @@ impl SampleEntryVariant {
     pub fn audio_config_boxes(&self) -> Option<&[OpaqueBox]> {
         match self {
             Self::Mp4a(e) => Some(&e.config_boxes),
+            Self::G719(e) => Some(e.config_boxes()),
+            Self::Av3a(e) => Some(e.config_boxes()),
             Self::Ac3(e) => Some(&e.config_boxes),
             Self::Ec3(e) => Some(&e.config_boxes),
             Self::Ac4(e) => Some(&e.config_boxes),
@@ -4307,7 +4315,8 @@ impl SampleEntryVariant {
             | Self::Uncv(_)
             | Self::Vp08(_)
             | Self::Ffv1(_)
-            | Self::Vc1(_) => visual,
+            | Self::Vc1(_)
+            | Self::Avst(_) => visual,
             Self::Mp4a(entry) => sound(&entry.quicktime),
             Self::Ac3(entry) => sound(&entry.quicktime),
             Self::Ec3(entry) => sound(&entry.quicktime),
@@ -4325,6 +4334,8 @@ impl SampleEntryVariant {
             Self::ThreeGpp2Speech(entry) => entry.fixed_len(),
             Self::Iamf(entry) => entry.fixed_len(),
             Self::DtsUhd(entry) => entry.fixed_len(),
+            Self::G719(entry) => entry.fixed_len(),
+            Self::Av3a(entry) => entry.fixed_len(),
             Self::Mlp(entry) => entry.fixed_len(),
             Self::Pcm(entry) => entry.fixed_len(),
             Self::Stpp(entry) => entry.fixed_len(),
@@ -4519,6 +4530,9 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Mlp(e) => e.serialized_len(),
             SampleEntryVariant::Pcm(e) => e.serialized_len(),
             SampleEntryVariant::EventMessage(e) => e.serialized_len(),
+            SampleEntryVariant::G719(e) => e.serialized_len(),
+            SampleEntryVariant::Av3a(e) => e.serialized_len(),
+            SampleEntryVariant::Avst(e) => e.serialized_len(),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialized_len(),
             SampleEntryVariant::Hint(e) => e.serialized_len(),
             SampleEntryVariant::Unknown(u) => u.serialized_len(),
@@ -4578,6 +4592,9 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Mlp(e) => e.serialize_into(buf),
             SampleEntryVariant::Pcm(e) => e.serialize_into(buf),
             SampleEntryVariant::EventMessage(e) => e.serialize_into(buf),
+            SampleEntryVariant::G719(e) => e.serialize_into(buf),
+            SampleEntryVariant::Av3a(e) => e.serialize_into(buf),
+            SampleEntryVariant::Avst(e) => e.serialize_into(buf),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialize_into(buf),
             SampleEntryVariant::Hint(e) => e.serialize_into(buf),
             SampleEntryVariant::Unknown(u) => Ok(u.serialize_into(buf)?),
@@ -4705,6 +4722,15 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         }
         b"ipcm" | b"fpcm" => {
             SampleEntryVariant::Pcm(Box::new(crate::pcm::PcmSampleEntry::parse(box_bytes)?))
+        }
+        b"g719" => {
+            SampleEntryVariant::G719(Box::new(crate::g719::G719SampleEntry::parse(box_bytes)?))
+        }
+        b"av3a" => SampleEntryVariant::Av3a(Box::new(crate::avs3_audio::Av3aSampleEntry::parse(
+            box_bytes,
+        )?)),
+        b"avst" => {
+            SampleEntryVariant::Avst(Box::new(crate::avs2::Avs2SampleEntry::parse(box_bytes)?))
         }
         b"evte" => SampleEntryVariant::EventMessage(Box::new(
             crate::event_track::EventMessageSampleEntry::parse(box_bytes)?,
@@ -7049,6 +7075,7 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::Vp08(_)
         | SampleEntryVariant::Ffv1(_)
         | SampleEntryVariant::Vc1(_)
+        | SampleEntryVariant::Avst(_)
         | SampleEntryVariant::NaluVideo(_) => SampleEntryMediaKind::Video,
         SampleEntryVariant::Mp4a(_)
         | SampleEntryVariant::Ac3(_)
@@ -7060,6 +7087,8 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::DtsUhd(_)
         | SampleEntryVariant::Mlp(_)
         | SampleEntryVariant::Pcm(_)
+        | SampleEntryVariant::G719(_)
+        | SampleEntryVariant::Av3a(_)
         | SampleEntryVariant::Mha(_)
         | SampleEntryVariant::Dts(_)
         | SampleEntryVariant::Ac4(_)

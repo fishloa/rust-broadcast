@@ -173,6 +173,8 @@ pub enum MetaChild {
     BinaryXml(crate::meta_track::BinaryXmlBox),
     /// The file-delivery item information box (`fiin`, §8.12.2).
     FdItemInformation(crate::file_delivery::FdItemInformationBox),
+    /// The ID3v2 box (`ID32`, 3GPP TS 26.244 Table 8.13).
+    Id3v2(super::id3::OwnedId3v2Box),
     /// Any other child, preserved verbatim.
     Opaque(OpaqueBox),
 }
@@ -188,6 +190,7 @@ impl Serialize for MetaChild {
             Self::Xml(xml) => xml.serialized_len(),
             Self::BinaryXml(bxml) => bxml.serialized_len(),
             Self::FdItemInformation(fiin) => fiin.serialized_len(),
+            Self::Id3v2(id3) => id3.serialized_len(),
             Self::Opaque(opaque) => opaque.serialized_len(),
         }
     }
@@ -200,6 +203,7 @@ impl Serialize for MetaChild {
             Self::Xml(xml) => xml.serialize_into(buf),
             Self::BinaryXml(bxml) => bxml.serialize_into(buf),
             Self::FdItemInformation(fiin) => fiin.serialize_into(buf),
+            Self::Id3v2(id3) => id3.serialize_into(buf),
             Self::Opaque(opaque) => opaque.serialize_into(buf),
         }
     }
@@ -335,6 +339,9 @@ impl Meta {
                     crate::file_delivery::FdItemInformationBox::parse_body(child.body)?,
                 ),
                 super::ilst::ILST => MetaChild::Ilst(Ilst::parse_body(child.body, limits)?),
+                super::id3::ID32 => {
+                    MetaChild::Id3v2(super::id3::OwnedId3v2Box::parse_body(child.body)?)
+                }
                 _ => {
                     let mut opaque = OpaqueBox::new(child.four_cc(), child.payload().to_vec());
                     opaque.to_end = child.to_end();

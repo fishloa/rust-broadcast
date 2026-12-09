@@ -78,8 +78,12 @@ pub const TPMT: [u8; BOX_TYPE_SIZE] = *b"tPMT";
 pub const TSTI: [u8; BOX_TYPE_SIZE] = *b"tsti";
 /// Four-CC of the Initial Sample Time Box (`istm`, §9.3.3.2).
 pub const ISTM: [u8; BOX_TYPE_SIZE] = *b"istm";
+/// Four-CC of the ISO ReceivedCryptoContextIdBox (`ccid`, §9.4.3.2.2).
+pub const CCID: [u8; BOX_TYPE_SIZE] = *b"ccid";
 
 const U8_LEN: usize = 1;
+const IP_VERSION_V4: u8 = 4;
+const IP_VERSION_V6: u8 = 6;
 const U16_LEN: usize = core::mem::size_of::<u16>();
 const U32_LEN: usize = core::mem::size_of::<u32>();
 const U64_LEN: usize = core::mem::size_of::<u64>();
@@ -1991,6 +1995,132 @@ impl Serialize for InitialSampleTimeBox {
 }
 
 // ---------------------------------------------------------------------------
+// ReceivedCryptoContextIdBox (§9.4.3.2.2)
+// ---------------------------------------------------------------------------
+
+/// `ip_version` of a [`ReceivedCryptoContextIdBox`] (§9.4.3.2.2).
+///
+/// Spec-only: implemented from ISO/IEC 14496-12:2026, not yet verified against a real file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum ReceivedCryptoIpVersion {
+    /// IPv4: a 32-bit `destIP`.
+    V4,
+    /// IPv6: the standard prints a 64-bit `destIP` (see the box's doc).
+    V6,
+}
+
+impl ReceivedCryptoIpVersion {
+    /// The spec label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::V4 => "4",
+            Self::V6 => "6",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(ReceivedCryptoIpVersion);
+
+/// `ccid`, the ReceivedCryptoContextIdBox (ISO/IEC 14496-12:2026
+/// §9.4.3.2.2). A plain Box in the `additionaldata` of an SRTP reception
+/// hint sample entry (`rsrp`).
+///
+/// The standard prints `unsigned int(64) destIP` for the IPv6 case, even
+/// though an IPv6 address is 128 bits; this type follows the printed
+/// standard exactly and carries 8 bytes. OMA DRM's `ccid` in `udta` is a
+/// different layout and is typed by [`crate::oma_drm::ContentIdBox`].
+///
+/// Spec-only: implemented from ISO/IEC 14496-12:2026, not yet verified
+/// against a real file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct ReceivedCryptoContextIdBox {
+    /// `destPort` of the SRTP session.
+    pub dest_port: u16,
+    /// `ip_version` (4 or 6).
+    pub ip_version: ReceivedCryptoIpVersion,
+    /// `destIP`: 4 bytes for IPv4, 8 for IPv6 as printed.
+    pub dest_ip: u64,
+}
+
+impl<'a> Parse<'a> for ReceivedCryptoContextIdBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let item = parse_box(bytes)?.0;
+        if item.four_cc() != CCID {
+            return Err(Error::UnexpectedBox { expected: "ccid" });
+        }
+        let ip_version_byte = item.body.get(U16_LEN).copied();
+        let ip_len = match ip_version_byte {
+            Some(IP_VERSION_V4) => U32_LEN,
+            Some(IP_VERSION_V6) => U64_LEN,
+            _ => {
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "ip_version",
+                        u64::from(ip_version_byte.unwrap_or(0)),
+                        "must be 4 or 6",
+                    ),
+                ));
+            }
+        };
+        if item.body.len() != U16_LEN + U8_LEN + ip_len {
+            return Err(Error::InvalidInput(
+                "ccid body length does not match ip_version",
+            ));
+        }
+        Ok(Self {
+            dest_port: Reader::at(item.body, 0).u16("destPort")?,
+            ip_version: if ip_len == U32_LEN {
+                ReceivedCryptoIpVersion::V4
+            } else {
+                ReceivedCryptoIpVersion::V6
+            },
+            dest_ip: if ip_len == U32_LEN {
+                u64::from(Reader::at(item.body, U16_LEN + U8_LEN).u32("destIP")?)
+            } else {
+                Reader::at(item.body, U16_LEN + U8_LEN).u64("destIP")?
+            },
+        })
+    }
+}
+
+impl Serialize for ReceivedCryptoContextIdBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        let ip_len = match self.ip_version {
+            ReceivedCryptoIpVersion::V4 => U32_LEN,
+            ReceivedCryptoIpVersion::V6 => U64_LEN,
+        };
+        box_len(BOX_HEADER_MIN_SIZE + U16_LEN + U8_LEN + ip_len)
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "ReceivedCryptoContextIdBox")?;
+        let ip_len = need - BOX_HEADER_MIN_SIZE - U16_LEN - U8_LEN;
+        let mut cursor = write_box_header(buf, &CCID, need)?;
+        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.dest_port.to_be_bytes());
+        cursor += U16_LEN;
+        buf[cursor] = match self.ip_version {
+            ReceivedCryptoIpVersion::V4 => IP_VERSION_V4,
+            ReceivedCryptoIpVersion::V6 => IP_VERSION_V6,
+        };
+        cursor += U8_LEN;
+        let bytes = self.dest_ip.to_be_bytes();
+        buf[cursor..cursor + ip_len].copy_from_slice(&bytes[bytes.len() - ip_len..]);
+        cursor += ip_len;
+        Ok(cursor)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Hint sample entries (§9.1.2, §9.2.3, §9.3.3, §9.4.1–9.4.4)
 // ---------------------------------------------------------------------------
 
@@ -2011,6 +2141,8 @@ pub enum RtpEntryChild {
     ReceivedSsrc(ReceivedSsrcBox),
     /// `srpp` — the SRTP algorithms (§9.1.2.2).
     SrtpProcess(SrtpProcessBox),
+    /// `ccid` — the received crypto context id (§9.4.3.2.2).
+    ReceivedCryptoContextId(ReceivedCryptoContextIdBox),
     /// `sinf` — the protection scheme of a protected entry (§9.4.5, §9.3.5).
     SchemeInformation(alloc::boxed::Box<crate::cenc::ProtectionSchemeInfoBox>),
     /// Any other child, verbatim.
@@ -2028,6 +2160,7 @@ impl Serialize for RtpEntryChild {
             Self::TimestampSynchrony(b) => b.serialized_len(),
             Self::ReceivedSsrc(b) => b.serialized_len(),
             Self::SrtpProcess(b) => b.serialized_len(),
+            Self::ReceivedCryptoContextId(b) => b.serialized_len(),
             Self::SchemeInformation(b) => b.serialized_len(),
             Self::Opaque(o) => o.serialized_len(),
         }
@@ -2041,6 +2174,7 @@ impl Serialize for RtpEntryChild {
             Self::TimestampSynchrony(b) => b.serialize_into(buf),
             Self::ReceivedSsrc(b) => b.serialize_into(buf),
             Self::SrtpProcess(b) => b.serialize_into(buf),
+            Self::ReceivedCryptoContextId(b) => b.serialize_into(buf),
             Self::SchemeInformation(b) => b.serialize_into(buf),
             Self::Opaque(o) => o.serialize_into(buf),
         }
@@ -2215,6 +2349,9 @@ fn parse_rtp_children(body: &[u8]) -> Result<Vec<RtpEntryChild>> {
             )?),
             RSSR => RtpEntryChild::ReceivedSsrc(ReceivedSsrcBox::parse_body(child.payload())?),
             SRPP => RtpEntryChild::SrtpProcess(SrtpProcessBox::parse(child.bytes)?),
+            CCID => RtpEntryChild::ReceivedCryptoContextId(ReceivedCryptoContextIdBox::parse(
+                child.bytes,
+            )?),
             fourcc if fourcc == *b"sinf" => RtpEntryChild::SchemeInformation(
                 alloc::boxed::Box::new(crate::cenc::ProtectionSchemeInfoBox::parse(child.bytes)?),
             ),

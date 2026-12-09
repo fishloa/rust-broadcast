@@ -20,7 +20,7 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::len::{fit_u8, fit_u16, need_out};
+use broadcast_core::len::{fit_u8, fit_u16, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, ParseWith, Serialize};
 
@@ -62,6 +62,12 @@ pub const ODKM: [u8; BOX_TYPE_SIZE] = *b"odkm";
 pub const ODAF: [u8; BOX_TYPE_SIZE] = *b"odaf";
 /// `udta`, the user data box `odhe` may carry (6.3.2.3).
 const UDTA: [u8; BOX_TYPE_SIZE] = *b"udta";
+/// `ccid`, the OMA ContentID box (5.2.4.3.1).
+pub const CCID: [u8; BOX_TYPE_SIZE] = *b"ccid";
+/// `cvru`, the OMA CoverURI box (6.3.2.3.4).
+pub const CVRU: [u8; BOX_TYPE_SIZE] = *b"cvru";
+/// `lrcu`, the OMA LyricsURI box (6.3.2.3.5).
+pub const LRCU: [u8; BOX_TYPE_SIZE] = *b"lrcu";
 
 const U8_LEN: usize = 1;
 const U16_LEN: usize = core::mem::size_of::<u16>();
@@ -295,6 +301,178 @@ impl TextualHeaders {
 }
 
 broadcast_core::impl_spec_display!(TextualHeaders);
+
+// ---------------------------------------------------------------------------
+// ccid, cvru, lrcu — OMA DRM DCF V2.1
+// ---------------------------------------------------------------------------
+
+/// `ccid`, the OMA DRM ContentID box (clause 5.2.4.3.1). A FullBox in
+/// `udta` with a `ContentIDLength` (16 bits) and that many string bytes.
+/// This is a different layout from ISO/IEC 14496-12's `ccid`; the owning
+/// container chooses which one is parsed.
+///
+/// Spec-only: implemented from OMA DRM DCF V2.1, not yet verified against a
+/// real file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct ContentIdBox {
+    /// FullBox version; the standard does not fix it.
+    pub version: u8,
+    /// FullBox flags; the standard states zero.
+    pub flags: u32,
+    /// `ContentID`, `ContentIDLength` bytes long on the wire.
+    pub content_id: Vec<u8>,
+}
+
+impl<'a> Parse<'a> for ContentIdBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let (version, flags, body) = full_box_body(bytes, &CCID, "ccid")?;
+        need_in(body, U16_LEN, "ContentIDLength")?;
+        let len = usize::from(Reader::at(body, 0).u16("ContentIDLength")?);
+        need_in(body, U16_LEN + len, "ContentID")?;
+        if body.len() != U16_LEN + len {
+            return Err(Error::InvalidInput("ccid has bytes past ContentID"));
+        }
+        Ok(Self {
+            version,
+            flags,
+            content_id: body[U16_LEN..].to_vec(),
+        })
+    }
+}
+
+impl Serialize for ContentIdBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + U16_LEN + self.content_id.len())
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "ContentIdBox")?;
+        let mut cursor = write_full_box_header(buf, &CCID, need, self.version, self.flags, false)?;
+        let len = fit_u16(self.content_id.len(), "ContentIDLength")?;
+        put(buf, &mut cursor, &len.to_be_bytes());
+        put(buf, &mut cursor, &self.content_id);
+        Ok(cursor)
+    }
+}
+
+/// The two OMA DRM URI boxes: `cvru` (CoverURI) and `lrcu` (LyricsURI),
+/// clauses 6.3.2.3.4 and 6.3.2.3.5.
+///
+/// Spec-only: implemented from OMA DRM DCF V2.1, not yet verified against a real file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum UriBoxKind {
+    /// `cvru`, a URI for artwork.
+    Cover,
+    /// `lrcu`, a URI for lyrics text.
+    Lyrics,
+}
+
+impl UriBoxKind {
+    /// The spec label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Cover => "cvru",
+            Self::Lyrics => "lrcu",
+        }
+    }
+
+    /// The box four-CC.
+    #[must_use]
+    pub const fn fourcc(self) -> [u8; BOX_TYPE_SIZE] {
+        match self {
+            Self::Cover => CVRU,
+            Self::Lyrics => LRCU,
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(UriBoxKind);
+
+/// `cvru` / `lrcu`, the OMA DRM URI boxes (clauses 6.3.2.3.4 and
+/// 6.3.2.3.5). A FullBox whose URI is UTF-8 and runs to the end of the
+/// box; the standard specifies no terminator.
+///
+/// Spec-only: implemented from OMA DRM DCF V2.1, not yet verified against a
+/// real file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct OmaUriBox {
+    /// Which URI box this is, selected by the containing `udta`.
+    pub kind: UriBoxKind,
+    /// FullBox version; the standard does not fix it.
+    pub version: u8,
+    /// FullBox flags; the standard states zero.
+    pub flags: u32,
+    /// The URI bytes, UTF-8 as the standard requires.
+    pub uri: Vec<u8>,
+}
+
+impl OmaUriBox {
+    /// Parse the body of a `cvru`/`lrcu` of the given kind.
+    pub fn parse_body(kind: UriBoxKind, body: &[u8]) -> Result<Self> {
+        need_in(body, FULLBOX_EXTRA_SIZE, kind.name())?;
+        let uri = &body[FULLBOX_EXTRA_SIZE..];
+        core::str::from_utf8(uri).map_err(|_| Error::InvalidInput("OMA URI is not UTF-8"))?;
+        Ok(Self {
+            kind,
+            version: body[0],
+            flags: Reader::at(body, 1).u24("flags")?,
+            uri: uri.to_vec(),
+        })
+    }
+}
+
+impl<'a> Parse<'a> for OmaUriBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let item = parse_box(bytes)?.0;
+        let kind = if item.four_cc() == CVRU {
+            UriBoxKind::Cover
+        } else if item.four_cc() == LRCU {
+            UriBoxKind::Lyrics
+        } else {
+            return Err(Error::UnexpectedBox {
+                expected: "cvru or lrcu",
+            });
+        };
+        Self::parse_body(kind, item.body)
+    }
+}
+
+impl Serialize for OmaUriBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + self.uri.len())
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "OmaUriBox")?;
+        let mut cursor = write_full_box_header(
+            buf,
+            &self.kind.fourcc(),
+            need,
+            self.version,
+            self.flags,
+            false,
+        )?;
+        put(buf, &mut cursor, &self.uri);
+        Ok(cursor)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // grpi — 5.2.3.1

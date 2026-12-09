@@ -323,6 +323,7 @@ registered_code_enum! {
         Vide => b"vide", "vide", "Video handler (ISO/IEC 14496-12:2026 8.4.3)";
         Volv => b"volv", "volv", "Volumetric visual media handler (ISO/IEC 14496-12:2026 8.4.3)";
         Hapt => b"hapt", "hapt", "Haptics handler (ISO/IEC 14496-12:2026 8.4.3)";
+        Id32 => b"ID32", "ID32", "ID3v2 metadata handler (3GPP TS 26.244 V19.1.0 8.3)";
         Mpd => b"mpd ", "mpd", "MPD metadata handler (ETSI TS 126 244)";
         Mpdl => b"mpdl", "mpdl", "MPD link metadata handler (ETSI TS 126 244)";
         Text => b"text", "text", "Text handler (ETSI TS 126 244)";

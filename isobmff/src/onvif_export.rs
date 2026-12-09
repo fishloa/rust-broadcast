@@ -1,0 +1,349 @@
+//! ONVIF Export File Format v26.06 boxes — clause 5.2 (`suep`) and 5.3
+//! (`cstb`). Transcription:
+//! `private/specs-verified/onvif/isobmff/mp4ra-boxes-2026-12-08.md`.
+//!
+//! `suep` is a version 1 FullBox in the file-level `meta` and lists one
+//! entry per track. Its strings are NUL-terminated UTF-8; the only
+//! syntactic count is `entry_count`, which is checked against the bytes
+//! remaining before any allocation. `TrackID` is `UInt(16)` here, not
+//! the 32-bit track ID of ISO/IEC 14496-12, because the standard says so.
+//! `cstb` is a plain Box whose `startTime` counts 100 ns intervals since
+//! 1601-01-01 UTC.
+//!
+//! Spec-only: implemented from ONVIF Export File Format v26.06, not yet
+//! verified against a real file.
+
+use alloc::vec::Vec;
+
+use broadcast_core::len::{fit_u32, need_in, need_out};
+use broadcast_core::wire::Reader;
+use broadcast_core::{Parse, Serialize};
+
+use crate::box_types::{
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box, write_box_header,
+    write_full_box_header,
+};
+use crate::error::{Error, Result};
+
+/// `suep`, the SurveillanceExportBox (clause 5.2).
+pub const SUEP: [u8; BOX_TYPE_SIZE] = *b"suep";
+/// `cstb`, the CorrectStartTimeBox (clause 5.3).
+pub const CSTB: [u8; BOX_TYPE_SIZE] = *b"cstb";
+
+const U16_LEN: usize = core::mem::size_of::<u16>();
+const U32_LEN: usize = core::mem::size_of::<u32>();
+const U64_LEN: usize = core::mem::size_of::<u64>();
+const SUEP_VERSION: u8 = 1;
+const NUL: u8 = 0;
+/// Shortest `suep` entry: a 16-bit `TrackID` and four empty strings.
+const MIN_SUEP_ENTRY_LEN: usize = U16_LEN + 4;
+
+fn take_c_string(bytes: &[u8], cursor: &mut usize, what: &'static str) -> Result<Vec<u8>> {
+    let rest = bytes
+        .get(*cursor..)
+        .ok_or(Error::InvalidInput("string past end"))?;
+    let end = rest.iter().position(|byte| *byte == NUL).ok_or_else(|| {
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            rest.len() + 1,
+            rest.len(),
+            what,
+        ))
+    })?;
+    let value = rest[..end].to_vec();
+    *cursor += end + 1;
+    Ok(value)
+}
+
+fn string_len(value: &[u8]) -> Result<usize> {
+    if value.contains(&NUL) {
+        return Err(Error::InvalidInput("ONVIF string contains a NUL byte"));
+    }
+    Ok(value.len() + 1)
+}
+
+/// One `suep` track entry (clause 5.2). All four strings are
+/// NUL-terminated on the wire; `TrackID` is 16 bits.
+///
+/// Spec-only: implemented from ONVIF Export File Format v26.06, not yet verified against a real file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct SurveillanceExportEntry {
+    /// `TrackID`, a 16-bit value as printed in the standard.
+    pub track_id: u16,
+    /// `SourceName`.
+    pub source_name: Vec<u8>,
+    /// `SourceURL`.
+    pub source_url: Vec<u8>,
+    /// `SourceMAC`.
+    pub source_mac: Vec<u8>,
+    /// `SourceLine`.
+    pub source_line: Vec<u8>,
+}
+
+impl SurveillanceExportEntry {
+    fn body_len(&self) -> Result<usize> {
+        Ok(U16_LEN
+            + string_len(&self.source_name)?
+            + string_len(&self.source_url)?
+            + string_len(&self.source_mac)?
+            + string_len(&self.source_line)?)
+    }
+
+    fn serialize_into(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
+        buf[*cursor..*cursor + U16_LEN].copy_from_slice(&self.track_id.to_be_bytes());
+        *cursor += U16_LEN;
+        for value in [
+            &self.source_name,
+            &self.source_url,
+            &self.source_mac,
+            &self.source_line,
+        ] {
+            buf[*cursor..*cursor + value.len()].copy_from_slice(value);
+            *cursor += value.len();
+            buf[*cursor] = NUL;
+            *cursor += 1;
+        }
+        Ok(())
+    }
+}
+
+/// `suep`, the file-level SurveillanceExportBox (clause 5.2).
+///
+/// Spec-only: implemented from ONVIF Export File Format v26.06, not yet verified against a real file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct SurveillanceExportBox {
+    /// FullBox `version`; the standard states version 1.
+    pub version: u8,
+    /// FullBox `flags`; the standard states zero.
+    pub flags: u32,
+    /// `ExportUnitName`.
+    pub export_unit_name: Vec<u8>,
+    /// `ExportUnitURL`.
+    pub export_unit_url: Vec<u8>,
+    /// `ExportUnitMAC`.
+    pub export_unit_mac: Vec<u8>,
+    /// `ExportUnitTime`, as an uninterpreted 64-bit integer.
+    pub export_unit_time: u64,
+    /// `ExportOperator`.
+    pub export_operator: Vec<u8>,
+    /// One entry per track, in wire order.
+    pub entries: Vec<SurveillanceExportEntry>,
+}
+
+impl SurveillanceExportBox {
+    fn body_len(&self) -> Result<usize> {
+        let mut entries = 0usize;
+        for entry in &self.entries {
+            entries = entries
+                .checked_add(entry.body_len()?)
+                .ok_or(Error::InvalidInput("suep entry length overflow"))?;
+        }
+        Ok(FULLBOX_EXTRA_SIZE
+            + string_len(&self.export_unit_name)?
+            + string_len(&self.export_unit_url)?
+            + string_len(&self.export_unit_mac)?
+            + U64_LEN
+            + string_len(&self.export_operator)?
+            + U32_LEN
+            + entries)
+    }
+
+    /// Parse the body of a `suep` (the bytes after its box header).
+    pub fn parse_body(bytes: &[u8]) -> Result<Self> {
+        need_in(bytes, FULLBOX_EXTRA_SIZE, "suep header")?;
+        let version = bytes[0];
+        let flags = Reader::at(bytes, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("suep flags")?;
+        let mut cursor = FULLBOX_EXTRA_SIZE;
+        let export_unit_name = take_c_string(bytes, &mut cursor, "ExportUnitName")?;
+        let export_unit_url = take_c_string(bytes, &mut cursor, "ExportUnitURL")?;
+        let export_unit_mac = take_c_string(bytes, &mut cursor, "ExportUnitMAC")?;
+        need_in(bytes, cursor + U64_LEN, "ExportUnitTime")?;
+        let export_unit_time = Reader::at(bytes, cursor).u64("ExportUnitTime")?;
+        cursor += U64_LEN;
+        let export_operator = take_c_string(bytes, &mut cursor, "ExportOperator")?;
+        need_in(bytes, cursor + U32_LEN, "entry_count")?;
+        let count = Reader::at(bytes, cursor).u32("entry_count")? as usize;
+        cursor += U32_LEN;
+        if count > (bytes.len() - cursor) / MIN_SUEP_ENTRY_LEN {
+            return Err(Error::InvalidInput("suep entry_count exceeds body"));
+        }
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            need_in(bytes, cursor + U16_LEN, "TrackID")?;
+            let track_id = Reader::at(bytes, cursor).u16("TrackID")?;
+            cursor += U16_LEN;
+            entries.push(SurveillanceExportEntry {
+                track_id,
+                source_name: take_c_string(bytes, &mut cursor, "SourceName")?,
+                source_url: take_c_string(bytes, &mut cursor, "SourceURL")?,
+                source_mac: take_c_string(bytes, &mut cursor, "SourceMAC")?,
+                source_line: take_c_string(bytes, &mut cursor, "SourceLine")?,
+            });
+        }
+        if cursor != bytes.len() {
+            return Err(Error::InvalidInput("suep has trailing bytes"));
+        }
+        Ok(Self {
+            version,
+            flags,
+            export_unit_name,
+            export_unit_url,
+            export_unit_mac,
+            export_unit_time,
+            export_operator,
+            entries,
+        })
+    }
+}
+
+impl<'a> Parse<'a> for SurveillanceExportBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let item = crate::box_types::parse_box(bytes)?.0;
+        if item.four_cc() != SUEP {
+            return Err(Error::UnexpectedBox { expected: "suep" });
+        }
+        let parsed = Self::parse_body(item.body)?;
+        if parsed.version != SUEP_VERSION || parsed.flags != 0 {
+            return Err(Error::InvalidInput("suep requires version 1, flags 0"));
+        }
+        Ok(parsed)
+    }
+}
+
+impl Serialize for SurveillanceExportBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        box_len(BOX_HEADER_MIN_SIZE + self.body_len().unwrap_or(0))
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let body = self.body_len()?;
+        let need = box_len(BOX_HEADER_MIN_SIZE + body);
+        need_out(buf, need, "SurveillanceExportBox")?;
+        let mut cursor = write_full_box_header(buf, &SUEP, need, self.version, self.flags, false)?;
+        for value in [
+            &self.export_unit_name,
+            &self.export_unit_url,
+            &self.export_unit_mac,
+        ] {
+            buf[cursor..cursor + value.len()].copy_from_slice(value);
+            cursor += value.len();
+            buf[cursor] = NUL;
+            cursor += 1;
+        }
+        buf[cursor..cursor + U64_LEN].copy_from_slice(&self.export_unit_time.to_be_bytes());
+        cursor += U64_LEN;
+        buf[cursor..cursor + self.export_operator.len()].copy_from_slice(&self.export_operator);
+        cursor += self.export_operator.len();
+        buf[cursor] = NUL;
+        cursor += 1;
+        let count = fit_u32(self.entries.len(), "entry_count")?;
+        buf[cursor..cursor + U32_LEN].copy_from_slice(&count.to_be_bytes());
+        cursor += U32_LEN;
+        for entry in &self.entries {
+            entry.serialize_into(buf, &mut cursor)?;
+        }
+        Ok(cursor)
+    }
+}
+
+/// One `cstb` track entry (clause 5.3). `startTime` is the raw count of
+/// 100 ns intervals since 1601-01-01 UTC.
+///
+/// Spec-only: implemented from ONVIF Export File Format v26.06, not yet verified against a real file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct CorrectStartTimeEntry {
+    /// `track_ID`, a 32-bit track ID.
+    pub track_id: u32,
+    /// `startTime`.
+    pub start_time: u64,
+}
+
+impl CorrectStartTimeEntry {
+    const LEN: usize = U32_LEN + U64_LEN;
+}
+
+/// `cstb`, the CorrectStartTimeBox (clause 5.3). A plain Box, unlike `suep`.
+///
+/// Spec-only: implemented from ONVIF Export File Format v26.06, not yet verified against a real file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct CorrectStartTimeBox {
+    /// The track entries, in wire order.
+    pub entries: Vec<CorrectStartTimeEntry>,
+}
+
+impl CorrectStartTimeBox {
+    fn body_len(&self) -> usize {
+        U32_LEN + self.entries.len() * CorrectStartTimeEntry::LEN
+    }
+
+    /// Parse the body of a `cstb` (the bytes after its box header).
+    pub fn parse_body(bytes: &[u8]) -> Result<Self> {
+        need_in(bytes, U32_LEN, "entry_count")?;
+        let count = Reader::at(bytes, 0).u32("entry_count")? as usize;
+        if count > (bytes.len() - U32_LEN) / CorrectStartTimeEntry::LEN {
+            return Err(Error::InvalidInput("cstb entry_count exceeds body"));
+        }
+        let mut cursor = U32_LEN;
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            need_in(bytes, cursor + CorrectStartTimeEntry::LEN, "cstb entry")?;
+            let mut reader = Reader::at(bytes, cursor);
+            entries.push(CorrectStartTimeEntry {
+                track_id: reader.u32("track_ID")?,
+                start_time: reader.u64("startTime")?,
+            });
+            cursor += CorrectStartTimeEntry::LEN;
+        }
+        if cursor != bytes.len() {
+            return Err(Error::InvalidInput("cstb has trailing bytes"));
+        }
+        Ok(Self { entries })
+    }
+}
+
+impl<'a> Parse<'a> for CorrectStartTimeBox {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let item = parse_box(bytes)?.0;
+        if item.four_cc() != CSTB {
+            return Err(Error::UnexpectedBox { expected: "cstb" });
+        }
+        Self::parse_body(item.body)
+    }
+}
+
+impl Serialize for CorrectStartTimeBox {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        box_len(BOX_HEADER_MIN_SIZE + self.body_len())
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let need = self.serialized_len();
+        need_out(buf, need, "CorrectStartTimeBox")?;
+        let mut cursor = write_box_header(buf, &CSTB, need)?;
+        let count = fit_u32(self.entries.len(), "entry_count")?;
+        buf[cursor..cursor + U32_LEN].copy_from_slice(&count.to_be_bytes());
+        cursor += U32_LEN;
+        for entry in &self.entries {
+            buf[cursor..cursor + U32_LEN].copy_from_slice(&entry.track_id.to_be_bytes());
+            cursor += U32_LEN;
+            buf[cursor..cursor + U64_LEN].copy_from_slice(&entry.start_time.to_be_bytes());
+            cursor += U64_LEN;
+        }
+        Ok(cursor)
+    }
+}

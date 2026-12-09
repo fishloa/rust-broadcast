@@ -21,6 +21,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use broadcast_core::wire::Reader;
 
+use broadcast_core::Parse;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::{ParseWith, Serialize};
 
@@ -168,6 +169,10 @@ pub enum UdtaChild {
     /// An OMA DRM icon URI or info URL (`icnu`/`infu`,
     /// OMA-TS-DRM-DCF-V2_0_1 6.3.2.3.5, 6.3.2.3.6).
     OmaUri(crate::oma_drm::UriUserDataBox),
+    /// An OMA DRM ContentID (`ccid`, DCF V2.1 5.2.4.3.1).
+    OmaContentId(crate::oma_drm::ContentIdBox),
+    /// An OMA DRM CoverURI or LyricsURI (`cvru`/`lrcu`, DCF V2.1 6.3.2.3).
+    OmaDrmUri(crate::oma_drm::OmaUriBox),
     /// A GoPro GPMF telemetry stream (the `GPMF` atom).
     Gpmf(crate::gpmf::Gpmf),
     /// A GoPro camera-settings atom (`FIRM`, `LENS`, `CAME`, `MUID`).
@@ -201,6 +206,8 @@ impl Serialize for UdtaChild {
             Self::Thumbnail(thumbnail) => thumbnail.serialized_len(),
             Self::Orientation(orientation) => orientation.serialized_len(),
             Self::OmaUri(uri) => uri.serialized_len(),
+            Self::OmaContentId(id) => id.serialized_len(),
+            Self::OmaDrmUri(uri) => uri.serialized_len(),
             Self::Gpmf(gpmf) => box_len(BOX_HEADER_MIN_SIZE + gpmf.serialized_len()),
             Self::GoPro(atom) => atom.serialized_len(),
             Self::Opaque(opaque) => opaque.serialized_len(),
@@ -229,6 +236,8 @@ impl Serialize for UdtaChild {
             Self::Thumbnail(thumbnail) => thumbnail.serialize_into(buf),
             Self::Orientation(orientation) => orientation.serialize_into(buf),
             Self::OmaUri(uri) => uri.serialize_into(buf),
+            Self::OmaContentId(id) => id.serialize_into(buf),
+            Self::OmaDrmUri(uri) => uri.serialize_into(buf),
             Self::Gpmf(gpmf) => {
                 let need = self.serialized_len();
                 need_out(buf, need, "GPMF atom")?;
@@ -408,6 +417,23 @@ impl Udta {
                     crate::box_support::keep_or_note(child.bytes, notes.as_deref_mut(), |_| {
                         crate::threegpp::OrientationInformationBox::parse_body(child.body)
                             .map(UdtaChild::Orientation)
+                    })?
+                }
+                crate::oma_drm::CCID => {
+                    crate::box_support::keep_or_note(child.bytes, notes.as_deref_mut(), |_| {
+                        crate::oma_drm::ContentIdBox::parse(child.bytes)
+                            .map(UdtaChild::OmaContentId)
+                    })?
+                }
+                crate::oma_drm::CVRU | crate::oma_drm::LRCU => {
+                    let kind = if fourcc == crate::oma_drm::CVRU {
+                        crate::oma_drm::UriBoxKind::Cover
+                    } else {
+                        crate::oma_drm::UriBoxKind::Lyrics
+                    };
+                    crate::box_support::keep_or_note(child.bytes, notes.as_deref_mut(), |_| {
+                        crate::oma_drm::OmaUriBox::parse_body(kind, child.body)
+                            .map(UdtaChild::OmaDrmUri)
                     })?
                 }
                 crate::oma_drm::ICNU | crate::oma_drm::INFU => {

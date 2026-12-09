@@ -97,6 +97,26 @@ const STZ2_BODY: [u8; MINIMAL_BODY_LEN] = {
     body[STZ2_FIELD_SIZE_OFFSET] = STZ2_FIELD_SIZE_BITS;
     body
 };
+/// Minimal spec-only boxes: a FullBox head, the syntax's fixed fields and
+/// empty strings or counts as each table permits.
+const SUEP_VERSION: u8 = 1;
+const SUEP_MIN_BODY_LEN: usize = 20;
+const SUEP_BODY: [u8; SUEP_MIN_BODY_LEN] = {
+    let mut body = [0u8; SUEP_MIN_BODY_LEN];
+    body[0] = SUEP_VERSION;
+    body
+};
+const EVTI_MIN_BODY_LEN: usize = 22;
+const EVTI_TIMESCALE_LOW_BYTE: usize = 9;
+const ID32_MIN_BODY_LEN: usize = crate::box_types::FULLBOX_EXTRA_SIZE + core::mem::size_of::<u16>();
+const CCID_MIN_BODY_LEN: usize = ID32_MIN_BODY_LEN;
+const CSTB_MIN_BODY_LEN: usize = U32_LEN;
+const WMPI_MIN_BODY_LEN: usize = 5;
+const EVTI_BODY: [u8; EVTI_MIN_BODY_LEN] = {
+    let mut body = [0u8; EVTI_MIN_BODY_LEN];
+    body[EVTI_TIMESCALE_LOW_BYTE] = 1;
+    body
+};
 
 fn boxed(fourcc: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(BOX_HEADER_MIN_SIZE + body.len());
@@ -255,6 +275,14 @@ leaf! {
     p_feci: b"feci", crate::file_delivery::FecInformationBox, &MINIMAL_BODY;
     p_extr: b"extr", crate::file_delivery::ExtraDataBox, &MINIMAL_BODY;
     p_fdpa: b"fdpa", crate::file_delivery::FdPacketBox, &MINIMAL_BODY;
+    p_id32: b"ID32", crate::metadata::Id3v2Box, &[0u8; ID32_MIN_BODY_LEN];
+    p_ccid: b"ccid", crate::oma_drm::ContentIdBox, &[0u8; CCID_MIN_BODY_LEN];
+    p_cvru: b"cvru", crate::oma_drm::OmaUriBox, b"\0\0\0\0x";
+    p_lrcu: b"lrcu", crate::oma_drm::OmaUriBox, b"\0\0\0\0x";
+    p_suep: b"suep", crate::onvif_export::SurveillanceExportBox, &SUEP_BODY;
+    p_cstb: b"cstb", crate::onvif_export::CorrectStartTimeBox, &[0u8; CSTB_MIN_BODY_LEN];
+    p_evti: b"evti", crate::atsc_event::EventInformationBox, &EVTI_BODY;
+    p_wmpi: b"wmpi", crate::watermark::WMPaceInfoBox, &[0u8; WMPI_MIN_BODY_LEN];
 }
 
 // Body-only visual extensions: their `Parse` takes the box payload, not the
@@ -617,6 +645,14 @@ typed! {
         p_extr: b"extr", "extr", "ExtraDataBox";
         p_fdpa: b"fdpa", "fdpa", "FdPacketBox";
         p_fdsa: b"fdsa", "fdsa", "FdSample";
+        p_id32: b"ID32", "ID32", "Id3v2Box";
+        p_ccid: b"ccid", "ccid", "ContentIdBox";
+        p_cvru: b"cvru", "cvru", "OmaUriBox";
+        p_lrcu: b"lrcu", "lrcu", "OmaUriBox";
+        p_suep: b"suep", "suep", "SurveillanceExportBox";
+        p_cstb: b"cstb", "cstb", "CorrectStartTimeBox";
+        p_evti: b"evti", "evti", "EventInformationBox";
+        p_wmpi: b"wmpi", "wmpi", "WMPaceInfoBox";
 }
 
 #[cfg(test)]
