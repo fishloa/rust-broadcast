@@ -12,7 +12,8 @@
 //! declaring `0x1000_0000` samples asked for a 10 GB `Vec` out of
 //! `ll-chunked.mp4`; see `trun_zero_width_alloc_bound.rs` for the pinned
 //! repro). It checks nothing about the *result* — only that no hostile count
-//! turns into an unbounded allocation or loop.
+//! turns into an unbounded allocation or loop. Shards are assigned per work
+//! item (file, offset, pattern), interleaving every fixture across all shards.
 
 use std::path::{Path, PathBuf};
 
@@ -34,7 +35,14 @@ const MAX_FIXTURE_LEN: u64 = 100_000;
 /// every box of every fixture.
 const FULL_SWEEP_LEN: usize = 30_000;
 const LARGE_FIXTURE_STRIDE: usize = 4;
-const SHARDS: usize = 4;
+const SHARDS: usize = 8;
+
+#[derive(Clone, Copy)]
+struct WorkItem {
+    file: usize,
+    at: usize,
+    pattern: [u8; 4],
+}
 
 fn box_stride(len: usize) -> usize {
     if len > FULL_SWEEP_LEN && std::env::var_os("RUST_BROADCAST_SOAK").is_none() {
@@ -81,15 +89,9 @@ fn after_fourcc(data: &[u8]) -> Vec<usize> {
     v
 }
 
-fn sweep_shard(shard: usize) {
-    let root = test_fixtures::path("mp4");
-    let mut files = Vec::new();
-    collect(&root, &mut files);
-    files.sort();
-    assert!(files.len() >= 10, "only {} fixtures found", files.len());
-
-    let mut parses = 0usize;
-    for path in files.iter().skip(shard).step_by(SHARDS) {
+fn build_work_items(files: &[PathBuf]) -> Vec<WorkItem> {
+    let mut items = Vec::new();
+    for (file, path) in files.iter().enumerate() {
         let data = std::fs::read(path).unwrap();
         for start in after_fourcc(&data)
             .into_iter()
@@ -100,26 +102,42 @@ fn sweep_shard(shard: usize) {
                 if at + 4 > data.len() {
                     break;
                 }
-                for pat in INFLATED {
-                    let mut m = data.clone();
-                    m[at..at + 4].copy_from_slice(&pat);
-                    let _ = test_harness::collect::media_from_mp4(
-                        &m,
-                        test_harness::collect::CollectMode::Seekable,
-                    );
-                    let _ = test_harness::collect::media_from_mp4(
-                        &m,
-                        test_harness::collect::CollectMode::Sequential { chunk: 64 * 1024 },
-                    );
-                    parses += 1;
+                for pattern in INFLATED {
+                    items.push(WorkItem { file, at, pattern });
                 }
             }
         }
     }
-    eprintln!(
-        "hostile_count_sweep shard {shard}: {} fixtures, {parses} mutated parses",
-        files.len()
-    );
+    items
+}
+
+fn sweep_shard(shard: usize) {
+    let root = test_fixtures::path("mp4");
+    let mut files = Vec::new();
+    collect(&root, &mut files);
+    files.sort();
+    assert!(files.len() >= 10, "only {} fixtures found", files.len());
+
+    let items = build_work_items(&files);
+    let mut data = Vec::new();
+    let mut current = usize::MAX;
+    let mut parses = 0usize;
+    for item in items.into_iter().skip(shard).step_by(SHARDS) {
+        if item.file != current {
+            current = item.file;
+            data = std::fs::read(&files[current]).unwrap();
+        }
+        let mut m = data.clone();
+        m[item.at..item.at + 4].copy_from_slice(&item.pattern);
+        let _ =
+            test_harness::collect::media_from_mp4(&m, test_harness::collect::CollectMode::Seekable);
+        let _ = test_harness::collect::media_from_mp4(
+            &m,
+            test_harness::collect::CollectMode::Sequential { chunk: 64 * 1024 },
+        );
+        parses += 1;
+    }
+    eprintln!("hostile_count_sweep shard {shard}: {parses} mutated parses");
     assert!(parses > 250, "shard {shard} ran only {parses} parses");
 }
 
@@ -138,5 +156,9 @@ shard_tests!(
     inflated_counts_never_become_unbounded_allocations_shard_0 => 0,
     inflated_counts_never_become_unbounded_allocations_shard_1 => 1,
     inflated_counts_never_become_unbounded_allocations_shard_2 => 2,
-    inflated_counts_never_become_unbounded_allocations_shard_3 => 3
+    inflated_counts_never_become_unbounded_allocations_shard_3 => 3,
+    inflated_counts_never_become_unbounded_allocations_shard_4 => 4,
+    inflated_counts_never_become_unbounded_allocations_shard_5 => 5,
+    inflated_counts_never_become_unbounded_allocations_shard_6 => 6,
+    inflated_counts_never_become_unbounded_allocations_shard_7 => 7
 );
