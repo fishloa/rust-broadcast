@@ -4,8 +4,8 @@ Long-form registry, evidence and MP4RA tables from the crate README. For the cra
 
 ## Coverage
 
-Typed 168 of 167 registry box types (the 168 count `iods`, which is not one of the 167): all 167 ISO/IEC 14496-12:2026 types plus
-`iods` (ISO/IEC 14496-14:2003 §5.1). The `tests/it/coverage.rs` test loads
+Typed 176 of 167 registry box types (the 176 count `iods` and eight codes defined by other specifications): all 167 ISO/IEC 14496-12:2026 types plus
+`iods` (ISO/IEC 14496-14:2003 §5.1) and the eight spec-only boxes below. The `tests/it/coverage.rs` test loads
 `private/specs-verified/mpeg/isobmff/box-registry-14496-12-2026.tsv` and pins
 every remaining type under its issue tier, so these counts cannot drift; the
 types themselves are the one table in `src/coverage.rs`.
@@ -171,7 +171,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
 | `aux-info-types.csv` | 7 | 2 | 0 | 5 | 0 |
-| `boxes.csv` | 281 | 187 | 8 | 62 | 24 |
+| `boxes.csv` | 281 | 195 | 0 | 62 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 0 | 18 | 0 |
 | `brands.csv` | 291 | 178 | 0 | 113 | 0 |
@@ -179,7 +179,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `color-types.csv` | 5 | 5 | 0 | 0 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
 | `entity-groups.csv` | 29 | 24 | 0 | 5 | 0 |
-| `handlers.csv` | 49 | 39 | 1 | 9 | 0 |
+| `handlers.csv` | 49 | 40 | 0 | 9 | 0 |
 | `item-properties.csv` | 85 | 57 | 0 | 28 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
 | `item-types.csv` | 27 | 22 | 0 | 5 | 0 |
@@ -187,8 +187,8 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 11 | 0 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 135 | 3 | 53 | 0 |
-| `sample-entries-boxes.csv` | 100 | 62 | 1 | 37 | 0 |
+| `sample-entries.csv` | 191 | 138 | 0 | 53 | 0 |
+| `sample-entries-boxes.csv` | 100 | 63 | 0 | 37 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 58 | 0 | 9 | 0 |
 | `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
@@ -200,11 +200,31 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 46 | 0 | 8 | 7 |
-| **Total** | 1566 | 1004 | 13 | 394 | 155 |
+| **Total** | 1566 | 1017 | 0 | 394 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
 listed twice, e.g. `xml ` under ISO and JPEG 2000) count once.
+
+### Spec-only
+
+These typed codes were implemented from the final specification alone; no real file
+containing any of them was available to verify against. `SPEC_ONLY` in
+`src/coverage/mp4ra.rs` is generated from `tools/gen-mp4ra-coverage.py`, and
+`tests/it/mp4ra.rs` checks that each is typed and appears in no real-file test.
+
+| Code | Specification |
+|---|---|
+| `ID32`, handler `ID32` | 3GPP TS 26.244 V19.1.0 clause 8.3, Table 8.13 |
+| `ccid`, `cvru`, `lrcu` | OMA DRM DCF V2.1 clauses 5.2.4.3.1, 6.3.2.3.4, 6.3.2.3.5 |
+| `ccid` (SRTP reception hint) | ISO/IEC 14496-12:2026 clause 9.4.3.2.2 |
+| `suep`, `cstb` | ONVIF Export File Format v26.06 clauses 5.2, 5.3 |
+| `evti` | ATSC A/337:2026-04 Tables 4.2 and 4.5 |
+| `wmpi` | ETSI TS 104 002 V1.1.1 clause 5.5.3.4 |
+| `g719`, `d719` | ITU-T G.719 (06/2008) Annex A.3, Tables A.4 and A.5 |
+| `av3a` | T/AI 109.7-2024 clause 5.1.3.2 |
+| `avst` | GY/T 420-2025 Annex A.2.3.1 |
+| `cuvv` | T/UWA 005.2-1-2026 clause 7.2, Table 7 |
 
 Grounding of the NAL-unit video boxes: `avcC`, `hvcC`, their sample entries and the L-HEVC, tile and
 operating-point structures follow the held 14496-15:2017 text; the SVC and MVC boxes follow the held 2010 text.
