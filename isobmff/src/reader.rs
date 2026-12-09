@@ -1184,6 +1184,12 @@ pub struct FragmentInfo {
     /// The movie's level assignment (`leva`, §8.8.13), when `mvex` carries
     /// one.
     pub level_assignment: Option<crate::index_boxes::LevelAssignmentBox>,
+    /// The ATSC event information boxes (`evti`, A/337 Table 4.2) seen since
+    /// the previous fragment, in file order.
+    pub event_informations: Vec<crate::atsc_event::EventInformationBox>,
+    /// The DASH-IF A/B watermark pace box (`wmpi`, TS 104 002 5.5.3.4) seen
+    /// since the previous fragment.
+    pub watermark_pace_info: Option<crate::watermark::WMPaceInfoBox>,
 }
 
 /// A fault the best-effort default tolerated, published once as
@@ -1734,8 +1740,9 @@ pub struct Reader {
     original_type: Option<crate::segments::OriginalFileTypeBox>,
     bootstrap_info: Option<crate::adobe::BootstrapInfoBox>,
     fragment_random_access: Option<crate::adobe::FragmentRandomAccessBox>,
-    event_information: Option<crate::atsc_event::EventInformationBox>,
-    watermark_pace_info: Option<crate::watermark::WMPaceInfoBox>,
+    pending_event_informations: Vec<crate::atsc_event::EventInformationBox>,
+    pending_watermark_pace_info: Option<crate::watermark::WMPaceInfoBox>,
+    file_suep: Option<crate::onvif_export::SurveillanceExportBox>,
     identified_media: Vec<IdentifiedMediaData>,
     sample_references: Vec<Vec<DataReferenceBase>>,
     warnings: Vec<Warning>,
@@ -1815,8 +1822,9 @@ impl Reader {
             original_type: None,
             bootstrap_info: None,
             fragment_random_access: None,
-            event_information: None,
-            watermark_pace_info: None,
+            pending_event_informations: Vec::new(),
+            pending_watermark_pace_info: None,
+            file_suep: None,
             identified_media: Vec::new(),
             sample_references: Vec::new(),
             warnings: Vec::new(),
@@ -2154,16 +2162,30 @@ impl Reader {
         self.fragment_random_access.as_ref()
     }
 
-    /// The latest ATSC event information box (`evti`, A/337 Table 4.2).
+    /// The ATSC event information boxes (`evti`, A/337 Table 4.2) pending for
+    /// the next fragment, in file order.
     #[must_use]
-    pub fn event_information(&self) -> Option<&crate::atsc_event::EventInformationBox> {
-        self.event_information.as_ref()
+    pub fn event_informations(&self) -> &[crate::atsc_event::EventInformationBox] {
+        &self.pending_event_informations
     }
 
-    /// The latest DASH-IF A/B watermark pace box (`wmpi`, TS 104 002 5.5.3.4).
+    /// The latest ATSC event information box pending for the next fragment.
+    #[must_use]
+    pub fn event_information(&self) -> Option<&crate::atsc_event::EventInformationBox> {
+        self.pending_event_informations.last()
+    }
+
+    /// The DASH-IF A/B watermark pace box (`wmpi`, TS 104 002 5.5.3.4) pending
+    /// for the next fragment.
     #[must_use]
     pub fn watermark_pace_info(&self) -> Option<&crate::watermark::WMPaceInfoBox> {
-        self.watermark_pace_info.as_ref()
+        self.pending_watermark_pace_info.as_ref()
+    }
+
+    /// The ONVIF export box (`suep`) carried by a file-level `meta`.
+    #[must_use]
+    pub fn file_surveillance_export(&self) -> Option<&crate::onvif_export::SurveillanceExportBox> {
+        self.file_suep.as_ref()
     }
 
     /// Fragment resolutions attempted so far (test instrumentation only).
@@ -3059,7 +3081,11 @@ impl Reader {
 /// A `styp`/`emsg` belongs to the fragment run it precedes and is emitted by
 /// the caller that writes that run.
 fn carried_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
-    fourcc != b"mfra" && fourcc != b"styp" && fourcc != b"emsg"
+    *fourcc == crate::atsc_event::EVTI
+        || *fourcc == crate::watermark::WMPI
+        || (fourcc.as_slice() != b"mfra"
+            && fourcc.as_slice() != b"styp"
+            && fourcc.as_slice() != b"emsg")
 }
 
 /// Whether a top-level box is read for its typed form even when nothing is
@@ -3067,6 +3093,7 @@ fn carried_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
 fn typed_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
     fourcc == b"etyp"
         || fourcc == b"otyp"
+        || fourcc == b"meta"
         || *fourcc == crate::atsc_event::EVTI
         || *fourcc == crate::watermark::WMPI
         || *fourcc == crate::adobe::ABST
@@ -4001,14 +4028,35 @@ impl Reader {
             },
             &crate::atsc_event::EVTI => {
                 match crate::atsc_event::EventInformationBox::parse(bytes) {
-                    Ok(typed) => self.event_information = Some(typed),
+                    Ok(typed) => {
+                        let cap = usize::try_from(self.config.limits.max_top_level_boxes)
+                            .unwrap_or(usize::MAX);
+                        if self.pending_event_informations.len() >= cap {
+                            self.warn(Warning::CarryBudgetExceeded {
+                                box_type: crate::atsc_event::EVTI,
+                                offset: range.offset(),
+                                size: bytes.len() as u64,
+                            });
+                        } else {
+                            self.pending_event_informations.push(typed);
+                        }
+                    }
                     Err(err) => self.skip_faulty(crate::atsc_event::EVTI, range, err)?,
                 }
             }
             &crate::watermark::WMPI => match crate::watermark::WMPaceInfoBox::parse(bytes) {
-                Ok(typed) => self.watermark_pace_info = Some(typed),
+                Ok(typed) => self.pending_watermark_pace_info = Some(typed),
                 Err(err) => self.skip_faulty(crate::watermark::WMPI, range, err)?,
             },
+            b"meta" => {
+                let body = item.body;
+                match crate::metadata::Meta::parse_body(body, &self.config.limits) {
+                    Ok(meta) => {
+                        self.file_suep = meta.surveillance_export().cloned();
+                    }
+                    Err(err) => self.skip_faulty(*b"meta", range, err)?,
+                }
+            }
             _ => {}
         }
         let budget = self.config.limits.max_carried_box_bytes;
@@ -4517,6 +4565,7 @@ impl Reader {
                 return first.map(|_| ());
             }
             self.reports.push_back(overflow_damage(what, *b"trun"));
+            self.clear_pending_fragment_meta();
             return Ok(());
         }
         let incomplete = match &first {
@@ -4532,6 +4581,7 @@ impl Reader {
                 self.warn(Warning::FragmentDataBehindPosition {
                     offset: state.offset,
                 });
+                self.clear_pending_fragment_meta();
                 return Ok(());
             }
             let claimed: u64 = resolved
@@ -4556,6 +4606,7 @@ impl Reader {
                         return Err(err);
                     }
                     self.reports.push_back(overflow_damage(what, *b"trun"));
+                    self.clear_pending_fragment_meta();
                     return Ok(());
                 }
                 if unresolved == Unresolved::Keep {
@@ -4574,12 +4625,18 @@ impl Reader {
                             offset: state.offset,
                         });
                     }
+                    self.clear_pending_fragment_meta();
                     return Ok(());
                 }
                 return Err(err);
             }
         };
         self.accept_resolved(&state, moof, resolved)
+    }
+
+    fn clear_pending_fragment_meta(&mut self) {
+        self.pending_event_informations.clear();
+        self.pending_watermark_pace_info = None;
     }
 
     /// Queue a fragment whose runs resolved.
@@ -4666,6 +4723,7 @@ impl Reader {
         } else {
             self.ready_queue.push_back(fragment);
         }
+        self.clear_pending_fragment_meta();
         Ok(())
     }
 
@@ -4893,6 +4951,8 @@ impl Reader {
                 ))?,
                 subsegment_index: self.subsegment_index.clone(),
                 level_assignment: self.level_assignment.clone(),
+                event_informations: self.pending_event_informations.clone(),
+                watermark_pace_info: self.pending_watermark_pace_info.clone(),
             },
             samples: rows.into_iter().map(|(_, sample)| sample).collect(),
             truncated,
