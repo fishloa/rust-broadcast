@@ -35,13 +35,13 @@ const BODY_LEN: usize = U16_LEN * 3 + U32_LEN * RESERVED_WORDS;
 #[non_exhaustive]
 pub struct CuvvConfigurationBox {
     /// `cuva_version_map`: one bit per supported HDR Vivid version.
-    pub cuva_version_map: u16,
+    cuva_version_map: u16,
     /// `terminal_provide_code`; the standard states 0x0004.
-    pub terminal_provide_code: u16,
+    terminal_provide_code: u16,
     /// `terminal_provide_oriented_code`: the highest version in the stream.
-    pub terminal_provide_oriented_code: u16,
+    terminal_provide_oriented_code: u16,
     /// The four reserved 32-bit words, carried as read.
-    pub reserved: [u32; RESERVED_WORDS],
+    reserved: [u32; RESERVED_WORDS],
 }
 
 impl CuvvConfigurationBox {
@@ -59,6 +59,30 @@ impl CuvvConfigurationBox {
             terminal_provide_oriented_code,
             reserved,
         }
+    }
+
+    /// `cuva_version_map`: one bit per supported HDR Vivid version.
+    #[must_use]
+    pub const fn cuva_version_map(&self) -> u16 {
+        self.cuva_version_map
+    }
+
+    /// `terminal_provide_code`; the standard states 0x0004.
+    #[must_use]
+    pub const fn terminal_provide_code(&self) -> u16 {
+        self.terminal_provide_code
+    }
+
+    /// `terminal_provide_oriented_code`: the highest version in the stream.
+    #[must_use]
+    pub const fn terminal_provide_oriented_code(&self) -> u16 {
+        self.terminal_provide_oriented_code
+    }
+
+    /// The four reserved 32-bit words, carried as read.
+    #[must_use]
+    pub const fn reserved(&self) -> [u32; RESERVED_WORDS] {
+        self.reserved
     }
 }
 

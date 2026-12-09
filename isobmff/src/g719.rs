@@ -51,10 +51,8 @@ const FIXED_LEN: usize = RESERVED_6_LEN
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct G719SpecificBox {
-    /// `vendor`, a four-character code of the codec manufacturer.
-    pub vendor: u32,
-    /// `decoder_version`; zero when of no importance.
-    pub decoder_version: u8,
+    vendor: u32,
+    decoder_version: u8,
 }
 
 impl G719SpecificBox {
@@ -65,6 +63,18 @@ impl G719SpecificBox {
             vendor,
             decoder_version,
         }
+    }
+
+    /// `vendor`, a four-character code of the codec manufacturer.
+    #[must_use]
+    pub const fn vendor(&self) -> u32 {
+        self.vendor
+    }
+
+    /// `decoder_version`; zero when of no importance.
+    #[must_use]
+    pub const fn decoder_version(&self) -> u8 {
+        self.decoder_version
     }
 
     /// Parse the body of a `d719` (the bytes after its box header).
@@ -111,31 +121,6 @@ impl Serialize for G719SpecificBox {
     }
 }
 
-/// Every field of ITU-T G.719 Table A.4, for the checked constructor.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct G719EntryFields {
-    /// `Reserved_6`.
-    pub reserved_6: [u8; RESERVED_6_LEN],
-    /// `Data-reference-index`.
-    pub data_reference_index: u16,
-    /// `Reserved_8`.
-    pub reserved_8: [u8; RESERVED_8_LEN],
-    /// `NumberOfChannels`.
-    pub channelcount: u16,
-    /// `Reserved_2`, the sample size.
-    pub samplesize: u16,
-    /// `Reserved_4`.
-    pub reserved_4: [u8; RESERVED_4_LEN],
-    /// `SamplingRate`.
-    pub samplerate: u16,
-    /// `Reserved_2` after `SamplingRate`.
-    pub samplerate_fraction: u16,
-    /// Child boxes after the fixed part.
-    pub config_boxes: Vec<OpaqueBox>,
-    /// Bytes after the last framed child.
-    pub trailing: Vec<u8>,
-}
-
 /// `G719SampleEntry` — Table A.4. Every field is its own typed value, so a
 /// non-zero reserved word cannot be mistaken for a QuickTime extension.
 ///
@@ -144,56 +129,145 @@ pub struct G719EntryFields {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct G719SampleEntry {
-    /// `Reserved_6` (six bytes).
-    pub reserved_6: [u8; RESERVED_6_LEN],
-    /// `Data-reference-index`.
-    pub data_reference_index: u16,
-    /// `Reserved_8` (eight bytes), never a QuickTime version hint.
-    pub reserved_8: [u8; RESERVED_8_LEN],
-    /// `NumberOfChannels`.
-    pub channelcount: u16,
-    /// `Reserved_2`, the 16-bit sample size.
-    pub samplesize: u16,
-    /// `Reserved_4` (four bytes).
-    pub reserved_4: [u8; RESERVED_4_LEN],
-    /// `SamplingRate`, the high half of the 16.16 rate.
-    pub samplerate: u16,
-    /// `Reserved_2` after `SamplingRate`, the low half of the 16.16 rate.
-    pub samplerate_fraction: u16,
-    /// Child boxes after the fixed part, verbatim.
-    pub config_boxes: Vec<OpaqueBox>,
-    /// Bytes after the last framed child, kept for a byte-exact rewrite.
-    pub trailing: Vec<u8>,
+    reserved_6: [u8; RESERVED_6_LEN],
+    data_reference_index: u16,
+    reserved_8: [u8; RESERVED_8_LEN],
+    channelcount: u16,
+    samplesize: u16,
+    reserved_4: [u8; RESERVED_4_LEN],
+    samplerate: u16,
+    samplerate_fraction: u16,
+    config_boxes: Vec<OpaqueBox>,
+    trailing: Vec<u8>,
 }
 
 impl G719SampleEntry {
-    /// Build a `g719` from every Table A.4 field.
+    /// Build a `g719` from its data reference, channel count and sampling
+    /// rate. The reserved words, sample size, child boxes and trailing bytes
+    /// use the table's documented defaults and have `with_*` setters.
     #[must_use]
-    pub fn new(fields: G719EntryFields) -> Self {
-        let G719EntryFields {
-            reserved_6,
-            data_reference_index,
-            reserved_8,
-            channelcount,
-            samplesize,
-            reserved_4,
-            samplerate,
-            samplerate_fraction,
-            config_boxes,
-            trailing,
-        } = fields;
+    pub const fn new(data_reference_index: u16, channelcount: u16, samplerate: u16) -> Self {
         Self {
-            reserved_6,
+            reserved_6: [0; RESERVED_6_LEN],
             data_reference_index,
-            reserved_8,
+            reserved_8: [0; RESERVED_8_LEN],
             channelcount,
-            samplesize,
-            reserved_4,
+            samplesize: 0,
+            reserved_4: [0; RESERVED_4_LEN],
             samplerate,
-            samplerate_fraction,
-            config_boxes,
-            trailing,
+            samplerate_fraction: 0,
+            config_boxes: Vec::new(),
+            trailing: Vec::new(),
         }
+    }
+
+    /// Set `Reserved_6`.
+    #[must_use]
+    pub fn with_reserved_6(mut self, reserved_6: [u8; RESERVED_6_LEN]) -> Self {
+        self.reserved_6 = reserved_6;
+        self
+    }
+
+    /// Set `Reserved_8`, which is never a QuickTime version hint.
+    #[must_use]
+    pub fn with_reserved_8(mut self, reserved_8: [u8; RESERVED_8_LEN]) -> Self {
+        self.reserved_8 = reserved_8;
+        self
+    }
+
+    /// Set the 16-bit `Reserved_2` sample size.
+    #[must_use]
+    pub fn with_samplesize(mut self, samplesize: u16) -> Self {
+        self.samplesize = samplesize;
+        self
+    }
+
+    /// Set `Reserved_4`.
+    #[must_use]
+    pub fn with_reserved_4(mut self, reserved_4: [u8; RESERVED_4_LEN]) -> Self {
+        self.reserved_4 = reserved_4;
+        self
+    }
+
+    /// Set the low half of the 16.16 sampling rate.
+    #[must_use]
+    pub fn with_samplerate_fraction(mut self, samplerate_fraction: u16) -> Self {
+        self.samplerate_fraction = samplerate_fraction;
+        self
+    }
+
+    /// Set the child boxes after the fixed part.
+    #[must_use]
+    pub fn with_config_boxes(mut self, config_boxes: Vec<OpaqueBox>) -> Self {
+        self.config_boxes = config_boxes;
+        self
+    }
+
+    /// Set the bytes after the last framed child.
+    #[must_use]
+    pub fn with_trailing(mut self, trailing: Vec<u8>) -> Self {
+        self.trailing = trailing;
+        self
+    }
+
+    /// `Reserved_6` (six bytes).
+    #[must_use]
+    pub const fn reserved_6(&self) -> &[u8; RESERVED_6_LEN] {
+        &self.reserved_6
+    }
+
+    /// `Data-reference-index`.
+    #[must_use]
+    pub const fn data_reference_index(&self) -> u16 {
+        self.data_reference_index
+    }
+
+    /// `Reserved_8` (eight bytes), never a QuickTime version hint.
+    #[must_use]
+    pub const fn reserved_8(&self) -> &[u8; RESERVED_8_LEN] {
+        &self.reserved_8
+    }
+
+    /// `NumberOfChannels`.
+    #[must_use]
+    pub const fn channelcount(&self) -> u16 {
+        self.channelcount
+    }
+
+    /// `Reserved_2`, the 16-bit sample size.
+    #[must_use]
+    pub const fn samplesize(&self) -> u16 {
+        self.samplesize
+    }
+
+    /// `Reserved_4` (four bytes).
+    #[must_use]
+    pub const fn reserved_4(&self) -> &[u8; RESERVED_4_LEN] {
+        &self.reserved_4
+    }
+
+    /// `SamplingRate`, the high half of the 16.16 rate.
+    #[must_use]
+    pub const fn samplerate(&self) -> u16 {
+        self.samplerate
+    }
+
+    /// `Reserved_2` after `SamplingRate`, the low half of the 16.16 rate.
+    #[must_use]
+    pub const fn samplerate_fraction(&self) -> u16 {
+        self.samplerate_fraction
+    }
+
+    /// Child boxes after the fixed part, verbatim.
+    #[must_use]
+    pub fn config_boxes(&self) -> &[OpaqueBox] {
+        &self.config_boxes
+    }
+
+    /// Bytes after the last framed child, kept for a byte-exact rewrite.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
     }
 
     /// Bytes of the fixed part before the children.

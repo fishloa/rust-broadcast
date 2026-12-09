@@ -312,32 +312,68 @@ broadcast_core::impl_spec_display!(TextualHeaders);
 /// This is a different layout from ISO/IEC 14496-12's `ccid`; the owning
 /// container chooses which one is parsed.
 ///
+/// The version is not fixed by the specification, but flags must be zero
+/// and within the 24-bit FullBox width so serialization is parseable.
+///
 /// Spec-only: implemented from OMA DRM DCF V2.1, not yet verified against a
 /// real file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct ContentIdBox {
-    /// FullBox version; the standard does not fix it.
-    pub version: u8,
-    /// FullBox flags; the standard states zero.
-    pub flags: u32,
-    /// `ContentID`, `ContentIDLength` bytes long on the wire.
-    pub content_id: Vec<u8>,
+    version: u8,
+    flags: u32,
+    content_id: Vec<u8>,
 }
 
 impl ContentIdBox {
-    /// Build an OMA ContentID from every field of clause 5.2.4.3.1.
+    /// Build an OMA ContentID from its identity string.
     ///
     /// # Errors
     /// A `content_id` longer than its 16-bit length field.
-    pub fn new(version: u8, flags: u32, content_id: Vec<u8>) -> Result<Self> {
+    pub fn new(content_id: Vec<u8>) -> Result<Self> {
         fit_u16(content_id.len(), "ContentIDLength")?;
         Ok(Self {
-            version,
-            flags,
+            version: 0,
+            flags: 0,
             content_id,
         })
+    }
+
+    /// Set the FullBox version.
+    #[must_use]
+    pub fn with_version(mut self, version: u8) -> Self {
+        self.version = version;
+        self
+    }
+
+    /// Set the FullBox flags. OMA DRM states zero, but the parser carries
+    /// the flags verbatim, so any 24-bit value remains parseable.
+    ///
+    /// # Errors
+    /// Flags wider than 24 bits.
+    pub fn with_flags(mut self, flags: u32) -> Result<Self> {
+        broadcast_core::len::fit_mask(flags, 0x00FF_FFFF, "flags")?;
+        self.flags = flags;
+        Ok(self)
+    }
+
+    /// FullBox version.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// FullBox flags.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// `ContentID`, `ContentIDLength` bytes long on the wire.
+    #[must_use]
+    pub fn content_id(&self) -> &[u8] {
+        &self.content_id
     }
 }
 
@@ -418,35 +454,76 @@ broadcast_core::impl_spec_display!(UriBoxKind);
 /// 6.3.2.3.5). A FullBox whose URI is UTF-8 and runs to the end of the
 /// box; the standard specifies no terminator.
 ///
+/// The version is not fixed by the specification, but flags must be zero
+/// and within the 24-bit FullBox width so serialization is parseable.
+///
 /// Spec-only: implemented from OMA DRM DCF V2.1, not yet verified against a
 /// real file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct OmaUriBox {
-    /// Which URI box this is, selected by the containing `udta`.
-    pub kind: UriBoxKind,
-    /// FullBox version; the standard does not fix it.
-    pub version: u8,
-    /// FullBox flags; the standard states zero.
-    pub flags: u32,
-    /// The URI bytes, UTF-8 as the standard requires.
-    pub uri: Vec<u8>,
+    kind: UriBoxKind,
+    version: u8,
+    flags: u32,
+    uri: Vec<u8>,
 }
 
 impl OmaUriBox {
-    /// Build a `cvru`/`lrcu` from every clause 6.3.2.3 field.
+    /// Build a `cvru`/`lrcu` from its box kind and UTF-8 URI.
     ///
     /// # Errors
     /// A URI that is not UTF-8.
-    pub fn new(kind: UriBoxKind, version: u8, flags: u32, uri: Vec<u8>) -> Result<Self> {
+    pub fn new(kind: UriBoxKind, uri: Vec<u8>) -> Result<Self> {
         core::str::from_utf8(&uri).map_err(|_| Error::InvalidInput("OMA URI is not UTF-8"))?;
         Ok(Self {
             kind,
-            version,
-            flags,
+            version: 0,
+            flags: 0,
             uri,
         })
+    }
+
+    /// Set the FullBox version.
+    #[must_use]
+    pub fn with_version(mut self, version: u8) -> Self {
+        self.version = version;
+        self
+    }
+
+    /// Set the FullBox flags. OMA DRM states zero, but the parser carries
+    /// the flags verbatim, so any 24-bit value remains parseable.
+    ///
+    /// # Errors
+    /// Flags wider than 24 bits.
+    pub fn with_flags(mut self, flags: u32) -> Result<Self> {
+        broadcast_core::len::fit_mask(flags, 0x00FF_FFFF, "flags")?;
+        self.flags = flags;
+        Ok(self)
+    }
+
+    /// Which URI box this is, selected by the containing `udta`.
+    #[must_use]
+    pub const fn kind(&self) -> UriBoxKind {
+        self.kind
+    }
+
+    /// FullBox version.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// FullBox flags.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// The URI bytes, UTF-8 as the standard requires.
+    #[must_use]
+    pub fn uri(&self) -> &[u8] {
+        &self.uri
     }
 
     /// Parse the body of a `cvru`/`lrcu` of the given kind.

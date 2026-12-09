@@ -73,16 +73,11 @@ fn check_strings(values: &[&[u8]]) -> Result<()> {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct SurveillanceExportEntry {
-    /// `TrackID`, a 16-bit value as printed in the standard.
-    pub track_id: u16,
-    /// `SourceName`.
-    pub source_name: Vec<u8>,
-    /// `SourceURL`.
-    pub source_url: Vec<u8>,
-    /// `SourceMAC`.
-    pub source_mac: Vec<u8>,
-    /// `SourceLine`.
-    pub source_line: Vec<u8>,
+    track_id: u16,
+    source_name: Vec<u8>,
+    source_url: Vec<u8>,
+    source_mac: Vec<u8>,
+    source_line: Vec<u8>,
 }
 
 impl SurveillanceExportEntry {
@@ -115,6 +110,36 @@ impl SurveillanceExportEntry {
         })
     }
 
+    /// `TrackID`, a 16-bit value as printed in the standard.
+    #[must_use]
+    pub const fn track_id(&self) -> u16 {
+        self.track_id
+    }
+
+    /// `SourceName`.
+    #[must_use]
+    pub fn source_name(&self) -> &[u8] {
+        &self.source_name
+    }
+
+    /// `SourceURL`.
+    #[must_use]
+    pub fn source_url(&self) -> &[u8] {
+        &self.source_url
+    }
+
+    /// `SourceMAC`.
+    #[must_use]
+    pub fn source_mac(&self) -> &[u8] {
+        &self.source_mac
+    }
+
+    /// `SourceLine`.
+    #[must_use]
+    pub fn source_line(&self) -> &[u8] {
+        &self.source_line
+    }
+
     fn serialize_into(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
         buf[*cursor..*cursor + U16_LEN].copy_from_slice(&self.track_id.to_be_bytes());
         *cursor += U16_LEN;
@@ -133,50 +158,25 @@ impl SurveillanceExportEntry {
     }
 }
 
-/// Every field of ONVIF clause 5.2, for the checked `suep` constructor.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SurveillanceExportFields {
-    /// FullBox version.
-    pub version: u8,
-    /// FullBox flags.
-    pub flags: u32,
-    /// `ExportUnitName`.
-    pub export_unit_name: Vec<u8>,
-    /// `ExportUnitURL`.
-    pub export_unit_url: Vec<u8>,
-    /// `ExportUnitMAC`.
-    pub export_unit_mac: Vec<u8>,
-    /// `ExportUnitTime`.
-    pub export_unit_time: u64,
-    /// `ExportOperator`.
-    pub export_operator: Vec<u8>,
-    /// Track entries.
-    pub entries: Vec<SurveillanceExportEntry>,
-}
-
 /// `suep`, the file-level SurveillanceExportBox (clause 5.2).
+///
+/// Standalone [`Parse`] accepts only version 1 with flags 0, as stated by
+/// the specification. `new` builds exactly that version and flags;
+/// `with_version` and `with_flags` refuse other values.
 ///
 /// Spec-only: implemented from ONVIF Export File Format v26.06, not yet verified against a real file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct SurveillanceExportBox {
-    /// FullBox `version`; the standard states version 1.
-    pub version: u8,
-    /// FullBox `flags`; the standard states zero.
-    pub flags: u32,
-    /// `ExportUnitName`.
-    pub export_unit_name: Vec<u8>,
-    /// `ExportUnitURL`.
-    pub export_unit_url: Vec<u8>,
-    /// `ExportUnitMAC`.
-    pub export_unit_mac: Vec<u8>,
-    /// `ExportUnitTime`, as an uninterpreted 64-bit integer.
-    pub export_unit_time: u64,
-    /// `ExportOperator`.
-    pub export_operator: Vec<u8>,
-    /// One entry per track, in wire order.
-    pub entries: Vec<SurveillanceExportEntry>,
+    version: u8,
+    flags: u32,
+    export_unit_name: Vec<u8>,
+    export_unit_url: Vec<u8>,
+    export_unit_mac: Vec<u8>,
+    export_unit_time: u64,
+    export_operator: Vec<u8>,
+    entries: Vec<SurveillanceExportEntry>,
 }
 
 impl SurveillanceExportBox {
@@ -195,38 +195,144 @@ impl SurveillanceExportBox {
             .saturating_add(entries)
     }
 
-    /// Build a `suep` from every clause 5.2 field.
+    /// Build a version 1, flags 0 `suep` from its identity strings and
+    /// track entries. Other strings and the export time default to empty/zero
+    /// and have `with_*` setters.
     ///
     /// # Errors
     /// A string contains a NUL byte or `entries` does not fit `entry_count`.
-    pub fn new(fields: SurveillanceExportFields) -> Result<Self> {
-        let SurveillanceExportFields {
-            version,
-            flags,
-            export_unit_name,
-            export_unit_url,
-            export_unit_mac,
-            export_unit_time,
-            export_operator,
-            entries,
-        } = fields;
-        check_strings(&[
-            &export_unit_name,
-            &export_unit_url,
-            &export_unit_mac,
-            &export_operator,
-        ])?;
+    pub fn new(export_unit_name: Vec<u8>, entries: Vec<SurveillanceExportEntry>) -> Result<Self> {
+        check_strings(&[&export_unit_name])?;
         fit_u32(entries.len(), "entry_count")?;
         Ok(Self {
-            version,
-            flags,
+            version: SUEP_VERSION,
+            flags: 0,
             export_unit_name,
-            export_unit_url,
-            export_unit_mac,
-            export_unit_time,
-            export_operator,
+            export_unit_url: Vec::new(),
+            export_unit_mac: Vec::new(),
+            export_unit_time: 0,
+            export_operator: Vec::new(),
             entries,
         })
+    }
+
+    /// Set the FullBox version. Only version 1 is parseable.
+    ///
+    /// # Errors
+    /// A version other than one.
+    pub fn with_version(mut self, version: u8) -> Result<Self> {
+        if version != SUEP_VERSION {
+            return Err(Error::InvalidInput("suep requires version 1"));
+        }
+        self.version = version;
+        Ok(self)
+    }
+
+    /// Set the FullBox flags. Only flags 0 is parseable.
+    ///
+    /// # Errors
+    /// Nonzero flags or flags wider than 24 bits.
+    pub fn with_flags(mut self, flags: u32) -> Result<Self> {
+        if flags != 0 {
+            return Err(Error::InvalidInput("suep requires flags 0"));
+        }
+        self.flags = flags;
+        Ok(self)
+    }
+
+    /// Set `ExportUnitURL`, refusing an embedded NUL terminator.
+    ///
+    /// # Errors
+    /// A string contains a NUL byte.
+    pub fn with_export_unit_url(mut self, export_unit_url: Vec<u8>) -> Result<Self> {
+        check_strings(&[&export_unit_url])?;
+        self.export_unit_url = export_unit_url;
+        Ok(self)
+    }
+
+    /// Set `ExportUnitMAC`, refusing an embedded NUL terminator.
+    ///
+    /// # Errors
+    /// A string contains a NUL byte.
+    pub fn with_export_unit_mac(mut self, export_unit_mac: Vec<u8>) -> Result<Self> {
+        check_strings(&[&export_unit_mac])?;
+        self.export_unit_mac = export_unit_mac;
+        Ok(self)
+    }
+
+    /// Set `ExportUnitTime`, as an uninterpreted count of 100 ns intervals.
+    #[must_use]
+    pub fn with_export_unit_time(mut self, export_unit_time: u64) -> Self {
+        self.export_unit_time = export_unit_time;
+        self
+    }
+
+    /// Set `ExportOperator`, refusing an embedded NUL terminator.
+    ///
+    /// # Errors
+    /// A string contains a NUL byte.
+    pub fn with_export_operator(mut self, export_operator: Vec<u8>) -> Result<Self> {
+        check_strings(&[&export_operator])?;
+        self.export_operator = export_operator;
+        Ok(self)
+    }
+
+    /// Set the track entries, checking `entry_count`.
+    ///
+    /// # Errors
+    /// More entries than the 32-bit `entry_count` can state.
+    pub fn with_entries(mut self, entries: Vec<SurveillanceExportEntry>) -> Result<Self> {
+        fit_u32(entries.len(), "entry_count")?;
+        self.entries = entries;
+        Ok(self)
+    }
+
+    /// FullBox version, always one.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// FullBox flags, always zero.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// `ExportUnitName`.
+    #[must_use]
+    pub fn export_unit_name(&self) -> &[u8] {
+        &self.export_unit_name
+    }
+
+    /// `ExportUnitURL`.
+    #[must_use]
+    pub fn export_unit_url(&self) -> &[u8] {
+        &self.export_unit_url
+    }
+
+    /// `ExportUnitMAC`.
+    #[must_use]
+    pub fn export_unit_mac(&self) -> &[u8] {
+        &self.export_unit_mac
+    }
+
+    /// `ExportUnitTime`, as an uninterpreted 64-bit integer.
+    #[must_use]
+    pub const fn export_unit_time(&self) -> u64 {
+        self.export_unit_time
+    }
+
+    /// `ExportOperator`.
+    #[must_use]
+    pub fn export_operator(&self) -> &[u8] {
+        &self.export_operator
+    }
+
+    /// One entry per track, in wire order.
+    #[must_use]
+    pub fn entries(&self) -> &[SurveillanceExportEntry] {
+        &self.entries
     }
 
     /// Parse the body of a `suep` (the bytes after its box header).
@@ -234,6 +340,9 @@ impl SurveillanceExportBox {
         need_in(bytes, FULLBOX_EXTRA_SIZE, "suep header")?;
         let version = bytes[0];
         let flags = Reader::at(bytes, crate::box_types::FULLBOX_FLAGS_OFFSET).u24("suep flags")?;
+        if version != SUEP_VERSION || flags != 0 {
+            return Err(Error::InvalidInput("suep requires version 1, flags 0"));
+        }
         let mut cursor = FULLBOX_EXTRA_SIZE;
         let export_unit_name = take_c_string(bytes, &mut cursor, "ExportUnitName")?;
         let export_unit_url = take_c_string(bytes, &mut cursor, "ExportUnitURL")?;
@@ -285,11 +394,7 @@ impl<'a> Parse<'a> for SurveillanceExportBox {
         if item.four_cc() != SUEP {
             return Err(Error::UnexpectedBox { expected: "suep" });
         }
-        let parsed = Self::parse_body(item.body)?;
-        if parsed.version != SUEP_VERSION || parsed.flags != 0 {
-            return Err(Error::InvalidInput("suep requires version 1, flags 0"));
-        }
-        Ok(parsed)
+        Self::parse_body(item.body)
     }
 }
 
@@ -339,10 +444,8 @@ impl Serialize for SurveillanceExportBox {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct CorrectStartTimeEntry {
-    /// `track_ID`, a 32-bit track ID.
-    pub track_id: u32,
-    /// `startTime`.
-    pub start_time: u64,
+    track_id: u32,
+    start_time: u64,
 }
 
 impl CorrectStartTimeEntry {
@@ -356,6 +459,18 @@ impl CorrectStartTimeEntry {
             start_time,
         }
     }
+
+    /// `track_ID`, a 32-bit track ID.
+    #[must_use]
+    pub const fn track_id(&self) -> u32 {
+        self.track_id
+    }
+
+    /// `startTime`, the raw count of 100 ns intervals.
+    #[must_use]
+    pub const fn start_time(&self) -> u64 {
+        self.start_time
+    }
 }
 
 /// `cstb`, the CorrectStartTimeBox (clause 5.3). A plain Box, unlike `suep`.
@@ -365,8 +480,7 @@ impl CorrectStartTimeEntry {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct CorrectStartTimeBox {
-    /// The track entries, in wire order.
-    pub entries: Vec<CorrectStartTimeEntry>,
+    entries: Vec<CorrectStartTimeEntry>,
 }
 
 impl CorrectStartTimeBox {
@@ -385,6 +499,12 @@ impl CorrectStartTimeBox {
     pub fn new(entries: Vec<CorrectStartTimeEntry>) -> Result<Self> {
         fit_u32(entries.len(), "entry_count")?;
         Ok(Self { entries })
+    }
+
+    /// The track entries, in wire order.
+    #[must_use]
+    pub fn entries(&self) -> &[CorrectStartTimeEntry] {
+        &self.entries
     }
 
     /// Parse the body of a `cstb` (the bytes after its box header).

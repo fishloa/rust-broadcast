@@ -33,27 +33,6 @@ const FIRST_PART_BIT: u8 = 0x40;
 const LAST_PART_BIT: u8 = 0x20;
 const RESERVED_MASK: u8 = 0x1F;
 
-/// Every field of ETSI TS 104 002 clause 5.5.3.4, for the checked constructor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WMPaceInfoFields {
-    /// `version`.
-    pub version: u8,
-    /// `variant`.
-    pub variant: u8,
-    /// `emulation_1`.
-    pub emulation_1: bool,
-    /// `position`.
-    pub position: u16,
-    /// `emulation_2`.
-    pub emulation_2: bool,
-    /// `firstpart`.
-    pub firstpart: bool,
-    /// `lastpart`.
-    pub lastpart: bool,
-    /// `reserved`.
-    pub reserved: u8,
-}
-
 /// `WMPaceInfo` / `WMPaceInfoBox` (ETSI TS 104 002 clause 5.5.3.4).
 ///
 /// Spec-only: implemented from ETSI TS 104 002 V1.1.1, not yet verified against a real file.
@@ -61,53 +40,127 @@ pub struct WMPaceInfoFields {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct WMPaceInfoBox {
-    /// `version`; 1 for this document.
-    pub version: u8,
-    /// `variant`, the A/B variant id.
-    pub variant: u8,
-    /// `emulation_1`, set to 1 to prevent start-code emulation.
-    pub emulation_1: bool,
-    /// `position`, the zero-based index in the watermark pattern.
-    pub position: u16,
-    /// `emulation_2`, set to 1 to prevent start-code emulation.
-    pub emulation_2: bool,
-    /// `firstpart`: this is the first segment with this position.
-    pub firstpart: bool,
-    /// `lastpart`: this is the last segment with this position.
-    pub lastpart: bool,
-    /// `reserved` (5 bits), carried as read.
-    pub reserved: u8,
+    version: u8,
+    variant: u8,
+    emulation_1: bool,
+    position: u16,
+    emulation_2: bool,
+    firstpart: bool,
+    lastpart: bool,
+    reserved: u8,
 }
 
 impl WMPaceInfoBox {
-    /// Build a pace info from every syntax field, checking the bit widths.
+    /// Build a pace info from its version and variant. The bit fields default
+    /// to false/zero and have `with_*` setters that check their widths.
+    #[must_use]
+    pub const fn new(version: u8, variant: u8) -> Self {
+        Self {
+            version,
+            variant,
+            emulation_1: false,
+            position: 0,
+            emulation_2: false,
+            firstpart: false,
+            lastpart: false,
+            reserved: 0,
+        }
+    }
+
+    /// Set `emulation_1`.
+    #[must_use]
+    pub fn with_emulation_1(mut self, emulation_1: bool) -> Self {
+        self.emulation_1 = emulation_1;
+        self
+    }
+
+    /// Set `position`, which occupies 15 bits.
     ///
     /// # Errors
-    ///
-    /// A `position` wider than 15 bits or a `reserved` wider than 5 bits.
-    pub fn new(fields: WMPaceInfoFields) -> Result<Self> {
-        let WMPaceInfoFields {
-            version,
-            variant,
-            emulation_1,
-            position,
-            emulation_2,
-            firstpart,
-            lastpart,
-            reserved,
-        } = fields;
+    /// A `position` wider than 15 bits.
+    pub fn with_position(mut self, position: u16) -> Result<Self> {
         fit_mask(position, POSITION_MASK, "position")?;
+        self.position = position;
+        Ok(self)
+    }
+
+    /// Set `emulation_2`.
+    #[must_use]
+    pub fn with_emulation_2(mut self, emulation_2: bool) -> Self {
+        self.emulation_2 = emulation_2;
+        self
+    }
+
+    /// Set `firstpart`.
+    #[must_use]
+    pub fn with_firstpart(mut self, firstpart: bool) -> Self {
+        self.firstpart = firstpart;
+        self
+    }
+
+    /// Set `lastpart`.
+    #[must_use]
+    pub fn with_lastpart(mut self, lastpart: bool) -> Self {
+        self.lastpart = lastpart;
+        self
+    }
+
+    /// Set `reserved`, which occupies five bits.
+    ///
+    /// # Errors
+    /// A `reserved` wider than five bits.
+    pub fn with_reserved(mut self, reserved: u8) -> Result<Self> {
         fit_mask(reserved, RESERVED_MASK, "reserved")?;
-        Ok(Self {
-            version,
-            variant,
-            emulation_1,
-            position,
-            emulation_2,
-            firstpart,
-            lastpart,
-            reserved,
-        })
+        self.reserved = reserved;
+        Ok(self)
+    }
+
+    /// `version`; 1 for this document.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// `variant`, the A/B variant id.
+    #[must_use]
+    pub const fn variant(&self) -> u8 {
+        self.variant
+    }
+
+    /// `emulation_1`, set to 1 to prevent start-code emulation.
+    #[must_use]
+    pub const fn emulation_1(&self) -> bool {
+        self.emulation_1
+    }
+
+    /// `position`, the zero-based index in the watermark pattern.
+    #[must_use]
+    pub const fn position(&self) -> u16 {
+        self.position
+    }
+
+    /// `emulation_2`, set to 1 to prevent start-code emulation.
+    #[must_use]
+    pub const fn emulation_2(&self) -> bool {
+        self.emulation_2
+    }
+
+    /// `firstpart`: this is the first segment with this position.
+    #[must_use]
+    pub const fn firstpart(&self) -> bool {
+        self.firstpart
+    }
+
+    /// `lastpart`: this is the last segment with this position.
+    #[must_use]
+    pub const fn lastpart(&self) -> bool {
+        self.lastpart
+    }
+
+    /// `reserved` (5 bits), carried as read.
+    #[must_use]
+    pub const fn reserved(&self) -> u8 {
+        self.reserved
     }
 }
 

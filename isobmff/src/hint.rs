@@ -2064,34 +2064,38 @@ broadcast_core::impl_spec_display!(ReceivedCryptoDestination);
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct ReceivedCryptoContextIdBox {
-    /// `destPort` of the SRTP session.
-    pub dest_port: u16,
-    /// `ip_version` (4 or 6).
-    pub ip_version: ReceivedCryptoIpVersion,
-    /// `destIP`: 4 bytes for IPv4, 8 for IPv6 as printed.
-    pub dest_ip: ReceivedCryptoDestination,
+    dest_port: u16,
+    dest_ip: ReceivedCryptoDestination,
 }
 
 impl ReceivedCryptoContextIdBox {
-    /// Build a `ccid` from every field of §9.4.3.2.2.
-    ///
-    /// # Errors
-    /// An `ip_version` that disagrees with the `dest_ip` variant.
-    pub fn new(
-        dest_port: u16,
-        ip_version: ReceivedCryptoIpVersion,
-        dest_ip: ReceivedCryptoDestination,
-    ) -> Result<Self> {
-        if ip_version.name() != dest_ip.name() {
-            return Err(Error::InvalidInput(
-                "ccid ip_version does not match destIP width",
-            ));
+    /// Build a `ccid` from its destination port and typed destination IP.
+    /// `ip_version` is derived from the destination variant, so the two can
+    /// never disagree.
+    #[must_use]
+    pub const fn new(dest_port: u16, dest_ip: ReceivedCryptoDestination) -> Self {
+        Self { dest_port, dest_ip }
+    }
+
+    /// `destPort` of the SRTP session.
+    #[must_use]
+    pub const fn dest_port(&self) -> u16 {
+        self.dest_port
+    }
+
+    /// `ip_version` (4 or 6), derived from `destIP`.
+    #[must_use]
+    pub const fn ip_version(&self) -> ReceivedCryptoIpVersion {
+        match self.dest_ip {
+            ReceivedCryptoDestination::V4(_) => ReceivedCryptoIpVersion::V4,
+            ReceivedCryptoDestination::V6(_) => ReceivedCryptoIpVersion::V6,
         }
-        Ok(Self {
-            dest_port,
-            ip_version,
-            dest_ip,
-        })
+    }
+
+    /// `destIP`: 4 bytes for IPv4, 8 for IPv6 as printed.
+    #[must_use]
+    pub const fn dest_ip(&self) -> ReceivedCryptoDestination {
+        self.dest_ip
     }
 }
 
@@ -2125,11 +2129,6 @@ impl<'a> Parse<'a> for ReceivedCryptoContextIdBox {
         }
         Ok(Self {
             dest_port: Reader::at(item.body, 0).u16("destPort")?,
-            ip_version: if ip_len == U32_LEN {
-                ReceivedCryptoIpVersion::V4
-            } else {
-                ReceivedCryptoIpVersion::V6
-            },
             dest_ip: match ip_version_byte {
                 Some(IP_VERSION_V4) => ReceivedCryptoDestination::V4(
                     Reader::at(item.body, U16_LEN + U8_LEN).u32("destIP")?,

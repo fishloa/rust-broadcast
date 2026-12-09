@@ -4276,7 +4276,7 @@ impl SampleEntryVariant {
     pub fn audio_config_boxes(&self) -> Option<&[OpaqueBox]> {
         match self {
             Self::Mp4a(e) => Some(&e.config_boxes),
-            Self::G719(e) => Some(&e.config_boxes),
+            Self::G719(e) => Some(e.config_boxes()),
             Self::Av3a(e) => Some(e.config_boxes()),
             Self::Ac3(e) => Some(&e.config_boxes),
             Self::Ec3(e) => Some(&e.config_boxes),

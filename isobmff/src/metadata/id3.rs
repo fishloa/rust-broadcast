@@ -35,6 +35,8 @@ const PAD_SHIFT: u32 = 15;
 const FIRST_LANGUAGE_SHIFT: u32 = 10;
 const SECOND_LANGUAGE_SHIFT: u32 = 5;
 const LANGUAGE_LETTER_BASE: u8 = 0x60;
+const LANGUAGE_LETTER_MIN: u8 = 1;
+const LANGUAGE_LETTER_MAX: u8 = 26;
 
 /// Three 5-bit ISO-639-2/T characters from 3GPP TS 26.244 Table 8.13.
 ///
@@ -48,15 +50,29 @@ pub struct Id3Language {
 }
 
 impl Id3Language {
-    /// Check that each character fits its 5-bit field.
+    /// Check that each character encodes an ISO-639-2/T lower-case letter.
+    /// Values 0 and 27..=31 are reserved by Table 8.13 and are refused;
+    /// only 1..=26 (`a`..=`z`) are accepted. This also keeps
+    /// [`Self::code`] checked-safe by construction.
     ///
     /// # Errors
-    /// A character wider than 5 bits.
+    /// A character outside 1..=26.
     pub fn new(values: [u8; LANGUAGE_CHAR_COUNT]) -> Result<Self> {
         for value in values {
-            fit_mask(value, LANGUAGE_MASK as u8, "Language")?;
+            if !(LANGUAGE_LETTER_MIN..=LANGUAGE_LETTER_MAX).contains(&value) {
+                return Err(Error::InvalidInput(
+                    "ISO-639-2/T language character out of range",
+                ));
+            }
         }
         Ok(Self { values })
+    }
+
+    /// Wrap the three 5-bit language values as read. Reserved values are
+    /// preserved so a reader can report the bytes verbatim; the checked
+    /// [`Self::new`] is the public construction path.
+    pub(crate) const fn from_raw(values: [u8; LANGUAGE_CHAR_COUNT]) -> Self {
+        Self { values }
     }
 
     /// The packed `Pad`-free 15-bit language word.
@@ -127,52 +143,81 @@ impl Serialize for Id3v2Data<'_> {
 
 /// `ID32`, the ID3v2 box (3GPP TS 26.244 Table 8.13).
 ///
+/// Only version 0 with flags 0 is modelled and accepted by [`Parse`].
+/// Standalone `parse_body` applies the same check.
+///
 /// Spec-only: implemented from 3GPP TS 26.244 V19.1.0, not yet verified against a real file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct Id3v2Box<'a> {
-    /// FullBox version, zero per the standard.
-    pub version: u8,
-    /// FullBox flags, zero per the standard.
-    pub flags: u32,
-    /// The `Pad` bit, carried as read.
-    pub pad: u8,
-    /// `Language` as three checked 5-bit values.
-    pub language: Id3Language,
-    /// A complete ID3 version 2.x.x tag.
-    pub data: Id3v2Data<'a>,
+    version: u8,
+    flags: u32,
+    pad: u8,
+    language: Id3Language,
+    data: Id3v2Data<'a>,
 }
 
 impl<'a> Id3v2Box<'a> {
+    /// Build a version 0, flags 0 `ID32` from its language and ID3 payload.
+    /// `Pad` defaults to zero and has a checked setter.
+    ///
+    /// # Errors
+    /// A `Pad` value above 1.
+    pub fn new(language: Id3Language, data: Id3v2Data<'a>) -> Result<Self> {
+        Ok(Self {
+            version: 0,
+            flags: 0,
+            pad: 0,
+            language,
+            data,
+        })
+    }
+
+    /// Set the `Pad` bit.
+    ///
+    /// # Errors
+    /// A `Pad` value above 1.
+    pub fn with_pad(mut self, pad: u8) -> Result<Self> {
+        fit_mask(pad, 1, "Pad")?;
+        self.pad = pad;
+        Ok(self)
+    }
+
+    /// FullBox version, always zero.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// FullBox flags, always zero.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// The `Pad` bit, carried as read.
+    #[must_use]
+    pub const fn pad(&self) -> u8 {
+        self.pad
+    }
+
+    /// `Language` as three checked 5-bit values.
+    #[must_use]
+    pub const fn language(&self) -> Id3Language {
+        self.language
+    }
+
+    /// A complete ID3 version 2.x.x tag.
+    #[must_use]
+    pub const fn data(&self) -> Id3v2Data<'a> {
+        self.data
+    }
+
     /// The three ISO-639-2/T lower-case letters `Language` encodes.
     #[must_use]
     pub const fn language_code(&self) -> [u8; LANGUAGE_CHAR_COUNT] {
         self.language.code()
-    }
-
-    /// Build an `ID32` from every Table 8.13 field.
-    ///
-    /// # Errors
-    /// A version or flags other than zero, or a `Pad` value above 1.
-    pub fn new(
-        version: u8,
-        flags: u32,
-        pad: u8,
-        language: Id3Language,
-        data: Id3v2Data<'a>,
-    ) -> Result<Self> {
-        if version != 0 || flags != 0 {
-            return Err(Error::InvalidInput("ID32 requires version 0, flags 0"));
-        }
-        fit_mask(pad, 1, "Pad")?;
-        Ok(Self {
-            version,
-            flags,
-            pad,
-            language,
-            data,
-        })
     }
 
     /// Parse the body of an `ID32` (the bytes after its box header).
@@ -180,16 +225,21 @@ impl<'a> Id3v2Box<'a> {
         if bytes.len() < FULLBOX_EXTRA_SIZE + LANGUAGE_LEN {
             return Err(Error::InvalidInput("ID32 body too short"));
         }
+        let version = bytes[0];
+        let flags = Reader::at(bytes, 1).u24("flags")?;
+        if version != 0 || flags != 0 {
+            return Err(Error::InvalidInput("ID32 requires version 0, flags 0"));
+        }
         let packed = Reader::at(bytes, FULLBOX_EXTRA_SIZE).u16("Pad + Language")?;
         Ok(Self {
-            version: bytes[0],
-            flags: Reader::at(bytes, 1).u24("flags")?,
+            version,
+            flags,
             pad: u8::from(packed & PAD_MASK != 0),
-            language: Id3Language::new([
+            language: Id3Language::from_raw([
                 ((packed >> FIRST_LANGUAGE_SHIFT) & LANGUAGE_MASK) as u8,
                 ((packed >> SECOND_LANGUAGE_SHIFT) & LANGUAGE_MASK) as u8,
                 (packed & LANGUAGE_MASK) as u8,
-            ])?,
+            ]),
             data: Id3v2Data::new(&bytes[FULLBOX_EXTRA_SIZE + LANGUAGE_LEN..]),
         })
     }
@@ -203,11 +253,7 @@ impl<'a> Parse<'a> for Id3v2Box<'a> {
         if item.four_cc() != ID32 {
             return Err(Error::UnexpectedBox { expected: "ID32" });
         }
-        let parsed = Self::parse_body(item.body)?;
-        if parsed.version != 0 || parsed.flags != 0 {
-            return Err(Error::InvalidInput("ID32 requires version 0, flags 0"));
-        }
-        Ok(parsed)
+        Self::parse_body(item.body)
     }
 }
 
@@ -274,21 +320,18 @@ impl Serialize for Id3v2DataOwned {
 
 /// An owned `ID32` for a `meta` that owns its child list.
 ///
+/// Only version 0 with flags 0 is modelled and accepted by parse.
+///
 /// Spec-only: implemented from 3GPP TS 26.244 V19.1.0, not yet verified against a real file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct OwnedId3v2Box {
-    /// FullBox version.
-    pub version: u8,
-    /// FullBox flags.
-    pub flags: u32,
-    /// The `Pad` bit.
-    pub pad: u8,
-    /// `Language` as three checked 5-bit values.
-    pub language: Id3Language,
-    /// A complete ID3 version 2.x.x tag.
-    pub data: Id3v2DataOwned,
+    version: u8,
+    flags: u32,
+    pad: u8,
+    language: Id3Language,
+    data: Id3v2DataOwned,
 }
 
 impl<'a> From<Id3v2Box<'a>> for OwnedId3v2Box {
@@ -314,28 +357,59 @@ impl OwnedId3v2Box {
         Ok(Id3v2Box::parse_body(bytes)?.into())
     }
 
-    /// Build an owned `ID32` from every Table 8.13 field.
+    /// Build a version 0, flags 0 owned `ID32` from its language and ID3
+    /// payload. `Pad` defaults to zero and has a checked setter.
     ///
     /// # Errors
-    /// A version or flags other than zero, or a `Pad` value above 1.
-    pub fn new(
-        version: u8,
-        flags: u32,
-        pad: u8,
-        language: Id3Language,
-        data: Id3v2DataOwned,
-    ) -> Result<Self> {
-        if version != 0 || flags != 0 {
-            return Err(Error::InvalidInput("ID32 requires version 0, flags 0"));
-        }
-        fit_mask(pad, 1, "Pad")?;
+    /// A `Pad` value above 1.
+    pub fn new(language: Id3Language, data: Id3v2DataOwned) -> Result<Self> {
         Ok(Self {
-            version,
-            flags,
-            pad,
+            version: 0,
+            flags: 0,
+            pad: 0,
             language,
             data,
         })
+    }
+
+    /// Set the `Pad` bit.
+    ///
+    /// # Errors
+    /// A `Pad` value above 1.
+    pub fn with_pad(mut self, pad: u8) -> Result<Self> {
+        fit_mask(pad, 1, "Pad")?;
+        self.pad = pad;
+        Ok(self)
+    }
+
+    /// FullBox version, always zero.
+    #[must_use]
+    pub const fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// FullBox flags, always zero.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    /// The `Pad` bit.
+    #[must_use]
+    pub const fn pad(&self) -> u8 {
+        self.pad
+    }
+
+    /// `Language` as three checked 5-bit values.
+    #[must_use]
+    pub const fn language(&self) -> Id3Language {
+        self.language
+    }
+
+    /// A complete ID3 version 2.x.x tag.
+    #[must_use]
+    pub const fn data(&self) -> &Id3v2DataOwned {
+        &self.data
     }
 
     /// The three ISO-639-2/T lower-case letters `Language` encodes.
