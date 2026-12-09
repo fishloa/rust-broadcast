@@ -1233,6 +1233,11 @@ enum DtsSource {
     /// Derived forward from the previous access unit because the PES carried
     /// no stamp (ISO/IEC 13818-1 §2.4.2.6) — a guess, not an observation.
     Interpolated,
+    /// The PES carried no stamp and no earlier access unit on this PID did
+    /// either, so there is nothing to derive one from (§2.4.2.6 derives only
+    /// forward from a stamped access unit). The resolved `(pts, dts)` are
+    /// placeholders, never a time.
+    Unanchored,
     /// A wire stamp that sits behind the program's own clock: a track-local
     /// shift, not a program timeline break.
     TrackLocal,
@@ -2306,7 +2311,7 @@ fn advance_one_behind(
         pts_uw,
         dts_uw,
         last_wire_dts_uw: match dts_source {
-            DtsSource::Interpolated => last_wire_dts_uw,
+            DtsSource::Interpolated | DtsSource::Unanchored => last_wire_dts_uw,
             DtsSource::TrackLocal | DtsSource::Wire => Some(dts_uw),
         },
         display,
@@ -3094,6 +3099,20 @@ fn push_live_au(
                     provenance,
                     events,
                 );
+            }
+            LiveKind::Data {
+                pending,
+                last_duration,
+            } if dts_source == DtsSource::Unanchored => {
+                // A data access unit with no time to give it (a padding PES or
+                // an unstamped private PES ahead of the PID's first stamp) is
+                // delivered untimed, as a section is, rather than stamped
+                // 0: a zero there read as a time tens of thousands of seconds
+                // before the media (broadcast-client #4859).
+                flush_one_behind(pending, *last_duration, track_id, provenance, events);
+                let mut sample = Sample::new(data.clone(), None, None, None, true)?;
+                sample.flags = sample.flags.with_damaged(live_damaged);
+                events.push_back(DemuxEvent::Sample { track_id, sample });
             }
             LiveKind::Data {
                 pending,
@@ -4811,9 +4830,10 @@ fn on_completed_pes(
         (pts, dts)
     } else {
         // First access unit on this PID carries no timing at all: nothing to
-        // anchor to. Keep the zero anchor (a real 90 kHz timestamp on tick 0 is
-        // not distinguishable, and `WrapState` already treats a leading zero as
-        // "no genuine value yet") — but do **not** let it seed the timeline,
+        // anchor to. The `(0, 0)` returned is a placeholder, marked
+        // `DtsSource::Unanchored` below (`WrapState` already treats a leading
+        // zero as "no genuine value yet"; a data track delivers the unit
+        // untimed) — and it must **not** seed the timeline,
         // because a `(0, 0)` anchor would make the first *stamped* access unit
         // look like a jump of however far the real clock is from zero, and that
         // inflated span would become both the interpolation period and the
@@ -4858,7 +4878,9 @@ fn on_completed_pes(
             provenance,
         )));
     }
-    let dts_source = if !stamped {
+    let dts_source = if !stamped && !stream.has_any {
+        DtsSource::Unanchored
+    } else if !stamped {
         DtsSource::Interpolated
     } else if epoch
         .last_pcr_90k

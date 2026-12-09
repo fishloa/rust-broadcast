@@ -536,7 +536,10 @@ const TS_FIXTURES: &[(&str, u64)] = &[
     // tracks (every unit damaged) are absent and the Data track on PID 140
     // loses one unit; no surviving sample changed (verified sample by sample
     // against the previous output).
-    ("ts/m6-single.ts", 0x424e322fec26c74c),
+    // Re-pinned again (0x424e322fec26c74c before): the Data track whose only
+    // access unit is unstamped is now untimed instead of stamped 0; the bytes
+    // and every other track are unchanged (`fixtures/ts/demux-baseline.txt`).
+    ("ts/m6-single.ts", 0x71e402a43adf0a93),
     // 0x322faa14c5c28795 before #1161: the capture is field-coded (PAFF), and
     // is now one sample per field pair (293 fields -> 147 samples) instead of
     // one per field. Every other fixture is unchanged.

@@ -272,7 +272,11 @@ fn samples_released_by_a_wake_up_reach_the_controller_in_the_same_poll() {
                 }
                 Event::Sample { track, sample, .. } => {
                     let ts = u64::from(timescale[&track.value()]);
-                    let pts = sample.timing.and_then(|t| t.pts()).unwrap();
+                    // An untimed sample (a data access unit with no stamp yet)
+                    // has no place on the media timeline.
+                    let Some(pts) = sample.timing.and_then(|t| t.pts()) else {
+                        continue;
+                    };
                     let dur = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
                     let end = if is_video[&track.value()] {
                         video
