@@ -4263,8 +4263,8 @@ pub enum SampleEntryVariant {
     G719(Box<crate::g719::G719SampleEntry>),
     /// The Audio Vivid audio sample entry (`av3a`) — T/AI 109.7 5.1.3.2 (spec-only).
     Av3a(Box<crate::avs3_audio::Av3aSampleEntry>),
-    /// The AVS2 video sample entry (`avst`) — GY/T 420 A.2.3.1 (spec-only).
-    Avst(Box<crate::avs2::Avs2SampleEntry>),
+    /// An AVS2/AVS3 video sample entry (`avs3`, `lav3`, `avst`, `lav2`).
+    AvsVideo(Box<crate::avs3::AvsVideoSampleEntry>),
     /// A sample entry this crate does not model, held as an opaque box for a byte-exact rewrite.
     Unknown(OpaqueBox),
 }
@@ -4276,7 +4276,7 @@ impl SampleEntryVariant {
     pub fn audio_config_boxes(&self) -> Option<&[OpaqueBox]> {
         match self {
             Self::Mp4a(e) => Some(&e.config_boxes),
-            Self::G719(e) => Some(e.config_boxes()),
+            Self::G719(e) => Some(&e.config_boxes),
             Self::Av3a(e) => Some(e.config_boxes()),
             Self::Ac3(e) => Some(&e.config_boxes),
             Self::Ec3(e) => Some(&e.config_boxes),
@@ -4316,7 +4316,7 @@ impl SampleEntryVariant {
             | Self::Vp08(_)
             | Self::Ffv1(_)
             | Self::Vc1(_)
-            | Self::Avst(_) => visual,
+            | Self::AvsVideo(_) => visual,
             Self::Mp4a(entry) => sound(&entry.quicktime),
             Self::Ac3(entry) => sound(&entry.quicktime),
             Self::Ec3(entry) => sound(&entry.quicktime),
@@ -4532,7 +4532,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::EventMessage(e) => e.serialized_len(),
             SampleEntryVariant::G719(e) => e.serialized_len(),
             SampleEntryVariant::Av3a(e) => e.serialized_len(),
-            SampleEntryVariant::Avst(e) => e.serialized_len(),
+            SampleEntryVariant::AvsVideo(e) => e.serialized_len(),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialized_len(),
             SampleEntryVariant::Hint(e) => e.serialized_len(),
             SampleEntryVariant::Unknown(u) => u.serialized_len(),
@@ -4594,7 +4594,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::EventMessage(e) => e.serialize_into(buf),
             SampleEntryVariant::G719(e) => e.serialize_into(buf),
             SampleEntryVariant::Av3a(e) => e.serialize_into(buf),
-            SampleEntryVariant::Avst(e) => e.serialize_into(buf),
+            SampleEntryVariant::AvsVideo(e) => e.serialize_into(buf),
             SampleEntryVariant::Mp4AudioEnhancement(e) => e.serialize_into(buf),
             SampleEntryVariant::Hint(e) => e.serialize_into(buf),
             SampleEntryVariant::Unknown(u) => Ok(u.serialize_into(buf)?),
@@ -4729,9 +4729,9 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"av3a" => SampleEntryVariant::Av3a(Box::new(crate::avs3_audio::Av3aSampleEntry::parse(
             box_bytes,
         )?)),
-        b"avst" => {
-            SampleEntryVariant::Avst(Box::new(crate::avs2::Avs2SampleEntry::parse(box_bytes)?))
-        }
+        b"avs3" | b"lav3" | b"avst" | b"lav2" => SampleEntryVariant::AvsVideo(Box::new(
+            crate::avs3::AvsVideoSampleEntry::parse_entry(box_bytes)?,
+        )),
         b"evte" => SampleEntryVariant::EventMessage(Box::new(
             crate::event_track::EventMessageSampleEntry::parse(box_bytes)?,
         )),
@@ -7075,7 +7075,7 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::Vp08(_)
         | SampleEntryVariant::Ffv1(_)
         | SampleEntryVariant::Vc1(_)
-        | SampleEntryVariant::Avst(_)
+        | SampleEntryVariant::AvsVideo(_)
         | SampleEntryVariant::NaluVideo(_) => SampleEntryMediaKind::Video,
         SampleEntryVariant::Mp4a(_)
         | SampleEntryVariant::Ac3(_)
