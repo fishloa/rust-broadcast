@@ -51,16 +51,18 @@ pub struct WMPaceInfoBox {
 }
 
 impl WMPaceInfoBox {
-    /// Build a pace info from its version and variant. The bit fields default
-    /// to false/zero and have `with_*` setters that check their widths.
+    /// Build a pace info from its version and variant. `emulation_1` and
+    /// `emulation_2` start set, as TS 104 002 5.5.2 requires; the other bit
+    /// fields start at false/zero. Each has a `with_*` setter that checks its
+    /// width.
     #[must_use]
     pub const fn new(version: u8, variant: u8) -> Self {
         Self {
             version,
             variant,
-            emulation_1: false,
+            emulation_1: true,
             position: 0,
-            emulation_2: false,
+            emulation_2: true,
             firstpart: false,
             lastpart: false,
             reserved: 0,

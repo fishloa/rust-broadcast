@@ -4723,15 +4723,22 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"ipcm" | b"fpcm" => {
             SampleEntryVariant::Pcm(Box::new(crate::pcm::PcmSampleEntry::parse(box_bytes)?))
         }
-        b"g719" => {
-            SampleEntryVariant::G719(Box::new(crate::g719::G719SampleEntry::parse(box_bytes)?))
+        // Spec-only entries: one a writer got slightly wrong stays opaque
+        // rather than taking the whole `stsd` down with it.
+        b"g719" => match crate::g719::G719SampleEntry::parse(box_bytes) {
+            Ok(entry) => SampleEntryVariant::G719(Box::new(entry)),
+            Err(_) => opaque_sample_entry(box_bytes, codec)?,
+        },
+        b"av3a" => match crate::avs3_audio::Av3aSampleEntry::parse(box_bytes) {
+            Ok(entry) => SampleEntryVariant::Av3a(Box::new(entry)),
+            Err(_) => opaque_sample_entry(box_bytes, codec)?,
+        },
+        b"avs3" | b"lav3" | b"avst" | b"lav2" => {
+            match crate::avs3::AvsVideoSampleEntry::parse_entry(box_bytes) {
+                Ok(entry) => SampleEntryVariant::AvsVideo(Box::new(entry)),
+                Err(_) => opaque_sample_entry(box_bytes, codec)?,
+            }
         }
-        b"av3a" => SampleEntryVariant::Av3a(Box::new(crate::avs3_audio::Av3aSampleEntry::parse(
-            box_bytes,
-        )?)),
-        b"avs3" | b"lav3" | b"avst" | b"lav2" => SampleEntryVariant::AvsVideo(Box::new(
-            crate::avs3::AvsVideoSampleEntry::parse_entry(box_bytes)?,
-        )),
         b"evte" => SampleEntryVariant::EventMessage(Box::new(
             crate::event_track::EventMessageSampleEntry::parse(box_bytes)?,
         )),
@@ -4857,16 +4864,19 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         | b"pm2t" | b"fdp " => SampleEntryVariant::Hint(Box::new(
             crate::hint::HintSampleEntry::parse_box(box_bytes)?,
         )),
-        _ => {
-            let mut c4 = [0u8; BOX_TYPE_SIZE];
-            c4.copy_from_slice(&codec[..BOX_TYPE_SIZE.min(codec.len())]);
-            let item = crate::box_types::parse_box(box_bytes)?.0;
-            let mut opaque = OpaqueBox::new(c4, item.payload().to_vec());
-            opaque.to_end = item.to_end();
-            opaque.largesize = item.has_largesize();
-            SampleEntryVariant::Unknown(opaque)
-        }
+        _ => opaque_sample_entry(box_bytes, codec)?,
     })
+}
+
+/// A sample entry kept as its own bytes, header form included.
+fn opaque_sample_entry(box_bytes: &[u8], codec: &[u8]) -> Result<SampleEntryVariant> {
+    let mut c4 = [0u8; BOX_TYPE_SIZE];
+    c4.copy_from_slice(&codec[..BOX_TYPE_SIZE.min(codec.len())]);
+    let item = crate::box_types::parse_box(box_bytes)?.0;
+    let mut opaque = OpaqueBox::new(c4, item.payload().to_vec());
+    opaque.to_end = item.to_end();
+    opaque.largesize = item.has_largesize();
+    Ok(SampleEntryVariant::Unknown(opaque))
 }
 
 impl<'a> Parse<'a> for SampleDescriptionBox {

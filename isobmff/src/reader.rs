@@ -2035,6 +2035,8 @@ impl Reader {
                     samples.iter().any(|sample| extent(sample) > unit_end)
                 });
         let truncated = overrun || samples_overrun;
+        // A prelude box left at a unit's end precedes no fragment of it.
+        self.pending_prelude.clear();
         if truncated && !self.tolerated() {
             let (start, len) = match self.open_box.filter(ends_past) {
                 Some(range) => (range.offset(), range.len()),
@@ -2191,6 +2193,11 @@ impl Reader {
     /// The `evti`/`wmpi` boxes that preceded the fragment the last
     /// [`Step::Fragment`] reported, in file order. Valid while that
     /// fragment's samples are stepped out; empty when no fragment is current.
+    ///
+    /// The boxes read since the previous fragment was resolved all go to the
+    /// next one resolved, so when several `moof`s share one `mdat` they land
+    /// on the first. A seek lands on the target `moof` itself, so a fragment
+    /// reached by a seek reports no prelude.
     #[must_use]
     pub fn fragment_prelude(&self) -> &[FragmentPrelude] {
         self.ready
@@ -2751,6 +2758,7 @@ impl Reader {
         self.earlier_mdats.clear();
         self.ready = None;
         self.ready_queue.clear();
+        self.pending_prelude.clear();
         self.last_fragment = None;
         self.deferred_warning = None;
         // Progressive samples of a hybrid file are not re-read; the seek

@@ -278,7 +278,7 @@ pub(crate) fn serialize_visual_sample_entry(
     Ok(cursor)
 }
 
-fn cuva_configuration_from_extra(
+fn cuvv_configuration_from_extra(
     extra_boxes: &[crate::box_support::OpaqueBox],
 ) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
     extra_boxes
@@ -452,8 +452,8 @@ impl AVCSampleEntry {
     /// The HDR Vivid `cuvv` child, parsed from `extra_boxes` without changing
     /// its wire position.
     #[must_use]
-    pub fn cuva_configuration(&self) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
-        cuva_configuration_from_extra(&self.extra_boxes)
+    pub fn cuvv_configuration(&self) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
+        cuvv_configuration_from_extra(&self.extra_boxes)
     }
 
     /// Parse an AVC sample entry from full box bytes (including 8-byte header).
@@ -686,8 +686,8 @@ impl HEVCSampleEntry {
     /// The HDR Vivid `cuvv` child, parsed from `extra_boxes` without changing
     /// its wire position.
     #[must_use]
-    pub fn cuva_configuration(&self) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
-        cuva_configuration_from_extra(&self.extra_boxes)
+    pub fn cuvv_configuration(&self) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
+        cuvv_configuration_from_extra(&self.extra_boxes)
     }
 
     /// Parse an HEVC sample entry from full box bytes (including 8-byte header).
@@ -833,8 +833,8 @@ impl VVCSampleEntry {
     /// The HDR Vivid `cuvv` child, parsed from `extra_boxes` without changing
     /// its wire position.
     #[must_use]
-    pub fn cuva_configuration(&self) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
-        cuva_configuration_from_extra(&self.extra_boxes)
+    pub fn cuvv_configuration(&self) -> Option<crate::hdr_vivid::CuvvConfigurationBox> {
+        cuvv_configuration_from_extra(&self.extra_boxes)
     }
 
     /// Parse a VVC sample entry from full box bytes (including 8-byte header).

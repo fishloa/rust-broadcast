@@ -2405,6 +2405,11 @@ fn parse_rtp_children(body: &[u8]) -> Result<Vec<RtpEntryChild>> {
             )?),
             RSSR => RtpEntryChild::ReceivedSsrc(ReceivedSsrcBox::parse_body(child.payload())?),
             SRPP => RtpEntryChild::SrtpProcess(SrtpProcessBox::parse(child.bytes)?),
+            // The typed form writes the compact header, so a `largesize` or
+            // to-end header stays opaque to keep the entry byte-exact.
+            CCID if child.has_largesize() || child.to_end() => {
+                RtpEntryChild::Opaque(opaque_from_child(&child))
+            }
             CCID => ReceivedCryptoContextIdBox::parse(child.bytes).map_or_else(
                 |_| RtpEntryChild::Opaque(opaque_from_child(&child)),
                 RtpEntryChild::ReceivedCryptoContextId,

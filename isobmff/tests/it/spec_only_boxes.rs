@@ -718,7 +718,7 @@ fn hvc1_carries_a_typed_cuvv_configuration() {
         &[visual.as_slice(), hvcc.as_slice(), cuvv.as_slice()].concat(),
     );
     let parsed = isobmff::sample_entries::HEVCSampleEntry::bare_parse(&hvc1).expect("hvc1");
-    let config = parsed.cuva_configuration().expect("cuvv typed");
+    let config = parsed.cuvv_configuration().expect("cuvv typed");
     assert_eq!(config.cuva_version_map(), 9);
     let mut out = vec![0u8; parsed.serialized_len()];
     parsed.serialize_into(&mut out).expect("serializes");
@@ -920,10 +920,84 @@ fn a_malformed_cuvv_child_is_carried_opaque_by_hvc1() {
     );
     let parsed = isobmff::sample_entries::HEVCSampleEntry::bare_parse(&hvc1).expect("hvc1");
     assert!(
-        parsed.cuva_configuration().is_none(),
+        parsed.cuvv_configuration().is_none(),
         "bad cuvv stays opaque"
     );
     let mut out = vec![0u8; parsed.serialized_len()];
     parsed.serialize_into(&mut out).expect("serializes");
     assert_eq!(out, hvc1);
+}
+
+#[test]
+fn malformed_spec_only_sample_entries_stay_opaque_beside_typed_siblings() {
+    let visual: Vec<u8> = (1..=78u8).collect();
+    let av2c = boxed(*b"av2c", &[1, 0, 3, 0xAA, 0xBB, 0xCC]);
+    let good_avst = boxed(*b"avst", &[visual.as_slice(), av2c.as_slice()].concat());
+    let bad_avs3 = boxed(*b"avs3", &visual);
+    let bad_g719 = boxed(*b"g719", &[0u8; 10]);
+    let bad_av3a = boxed(*b"av3a", &[0u8; 10]);
+    let mut body = full(0, 0, &[]);
+    push_u32(&mut body, 4);
+    for entry in [&bad_avs3, &bad_g719, &bad_av3a, &good_avst] {
+        body.extend_from_slice(entry);
+    }
+    let stsd = boxed(*b"stsd", &body);
+
+    let parsed =
+        isobmff::init_segment::SampleDescriptionBox::parse(&stsd).expect("stsd keeps parsing");
+    use isobmff::init_segment::SampleEntryVariant;
+    let kinds: Vec<_> = parsed
+        .entries
+        .iter()
+        .map(|entry| match entry {
+            SampleEntryVariant::Unknown(opaque) => opaque.box_type,
+            SampleEntryVariant::AvsVideo(_) => *b"AVS!",
+            _ => *b"????",
+        })
+        .collect();
+    assert_eq!(kinds, [*b"avs3", *b"g719", *b"av3a", *b"AVS!"]);
+    let mut out = vec![0u8; parsed.serialized_len()];
+    parsed.serialize_into(&mut out).expect("serializes");
+    assert_eq!(out, stsd, "the stsd rewrites byte for byte");
+}
+
+#[test]
+fn the_metadata_view_carries_spec_only_children_as_their_own_bytes() {
+    let mut body = full(0, 0, &[]);
+    body.extend_from_slice(&0x15C7_u16.to_be_bytes());
+    body.extend_from_slice(b"ID3\x04\0\0\0\0\0\0");
+    let id32 = boxed(*b"ID32", &body);
+    let meta = boxed(*b"meta", &[&[0, 0, 0, 0][..], id32.as_slice()].concat());
+    let parsed = Meta::parse_with(&meta, &test_harness::isobmff_limits()).expect("meta");
+    let view = isobmff::metadata::Metadata::from_meta(&parsed);
+    let carried = view.items.iter().find_map(|item| match item {
+        isobmff::metadata::MetadataItem::Opaque(opaque) if opaque.box_type == *b"ID32" => {
+            Some(opaque.data.clone())
+        }
+        _ => None,
+    });
+    assert_eq!(
+        carried.as_deref(),
+        Some(&body[..]),
+        "ID32 survives the tag view"
+    );
+}
+
+#[test]
+fn checked_constructors_follow_the_spec_defaults_and_bans() {
+    assert!(EventInformationBox::new(b"urn:x".to_vec(), b"v".to_vec(), 0, 1).is_err());
+    let built =
+        EventInformationBox::new(b"urn:x".to_vec(), b"v".to_vec(), 90_000, 1).expect("valid evti");
+    let mut bytes = Vec::new();
+    built.serialize_append(&mut bytes).expect("serializes");
+    assert_eq!(
+        EventInformationBox::parse(&bytes).expect("re-parses"),
+        built
+    );
+
+    let pace = WMPaceInfoBox::new(0, 1);
+    assert!(
+        pace.emulation_1() && pace.emulation_2(),
+        "TS 104 002 5.5.2 sets both"
+    );
 }

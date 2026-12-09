@@ -91,13 +91,14 @@ impl EventInformationBox {
 
     /// Build a version 0, flags 0 `evti` from its Table 4.2 identity values.
     /// A NUL byte in either string would be a second, unintended terminator,
-    /// so it is refused here. A zero `timescale` is kept: the parser
-    /// preserves semantic damage. Remaining fields default to zero/empty and
+    /// so it is refused here, as is a zero `timescale`, which Table 4.2
+    /// forbids (the parser still keeps one a file carries). Remaining fields
+    /// default to zero/empty and
     /// have `with_*` setters.
     ///
     /// # Errors
-    /// A NUL byte in `scheme_id_uri` or `value`, or a string longer than the
-    /// wire can carry.
+    /// A NUL byte in `scheme_id_uri` or `value`, a zero `timescale`, or a
+    /// string longer than the wire can carry.
     pub fn new(
         scheme_id_uri: Vec<u8>,
         value: Vec<u8>,
@@ -106,6 +107,11 @@ impl EventInformationBox {
     ) -> Result<Self> {
         if scheme_id_uri.contains(&NULL_FORMAT) || value.contains(&NULL_FORMAT) {
             return Err(Error::InvalidInput("ATSC string contains a NUL byte"));
+        }
+        if timescale == 0 {
+            return Err(Error::InvalidInput(
+                "evti timescale shall not be 0 (A/337 Table 4.2)",
+            ));
         }
         fit_u32(scheme_id_uri.len().saturating_add(1), "scheme_id_uri")?;
         fit_u32(value.len().saturating_add(1), "value")?;
