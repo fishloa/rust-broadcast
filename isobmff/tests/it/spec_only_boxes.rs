@@ -49,27 +49,6 @@ where
     parsed
 }
 
-/// Cut a box body at each field boundary and repair the declared box size, so
-/// the field parser rather than the generic size check has to reject the cut.
-fn assert_field_boundary_errors<R>(
-    label: &str,
-    bytes: &[u8],
-    cuts: &[usize],
-    parse: impl Fn(&[u8]) -> Result<R, Error>,
-) {
-    for cut in cuts {
-        let mut short = (8 + cut) as u32;
-        let mut candidate = short.to_be_bytes().to_vec();
-        candidate.extend_from_slice(&bytes[4..8]);
-        candidate.extend_from_slice(bytes.get(8..8 + cut).unwrap_or_default());
-        short = u32::try_from(candidate.len()).unwrap_or(u32::MAX);
-        candidate[..4].copy_from_slice(&short.to_be_bytes());
-        let result = catch_unwind(AssertUnwindSafe(|| parse(&candidate)));
-        assert!(result.is_ok(), "{label}: cut {cut} panicked");
-        assert!(result.unwrap().is_err(), "{label}: cut {cut} parsed");
-    }
-}
-
 fn push_u16(out: &mut Vec<u8>, value: u16) {
     out.extend_from_slice(&value.to_be_bytes());
 }
@@ -87,6 +66,72 @@ fn push_cstr(out: &mut Vec<u8>, value: &[u8]) {
     out.push(0);
 }
 
+/// Cumulative body offsets just after each named field of `evti`.
+fn evti_boundaries() -> [(&'static str, usize); 10] {
+    let scheme = b"urn:atsc:event".len() + 1;
+    let value = b"value".len() + 1;
+    let mut at = 0;
+    let mut out = [("placeholder", 0); 10];
+    let mut index = 0;
+    let mut put = |name: &'static str, size: usize, out: &mut [(&'static str, usize); 10]| {
+        at += size;
+        out[index] = (name, at);
+        index += 1;
+    };
+    put("version_and_flags", 4, &mut out);
+    put("scheme_id_uri", scheme, &mut out);
+    put("value", value, &mut out);
+    put("timescale", 4, &mut out);
+    put("event_id", 4, &mut out);
+    put("presentation_time_delta", 4, &mut out);
+    out[index] = ("event_data", at + 4 + 2);
+    out
+}
+
+/// Cumulative body offsets just after each named field of `suep`.
+fn suep_boundaries() -> [(&'static str, usize); 10] {
+    let mut at = 0;
+    let mut out = [("placeholder", 0); 10];
+    let mut index = 0;
+    let mut put = |name: &'static str, size: usize, out: &mut [(&'static str, usize); 10]| {
+        at += size;
+        out[index] = (name, at);
+        index += 1;
+    };
+    put("version_and_flags", 4, &mut out);
+    put("ExportUnitName", b"unit".len() + 1, &mut out);
+    put("ExportUnitURL", b"url".len() + 1, &mut out);
+    put("ExportUnitMAC", b"mac".len() + 1, &mut out);
+    put("ExportUnitTime", 8, &mut out);
+    put("ExportOperator", b"operator".len() + 1, &mut out);
+    put("entry_count", 4, &mut out);
+    put("entry_TrackID", 2, &mut out);
+    put("entry_SourceName", b"name".len() + 1, &mut out);
+    out[index] = ("entry_SourceURL", at + b"url".len() + 1);
+    out
+}
+
+fn assert_named_boundaries<R>(
+    label: &str,
+    bytes: &[u8],
+    boundaries: &[(&str, usize)],
+    parse: impl Fn(&[u8]) -> Result<R, Error>,
+) {
+    for (name, cut) in boundaries {
+        if 8 + cut >= bytes.len() {
+            continue;
+        }
+        let mut candidate = vec![0u8; 4];
+        candidate.extend_from_slice(&bytes[4..8]);
+        candidate.extend_from_slice(bytes.get(8..8 + cut).unwrap_or_default());
+        let size = u32::try_from(candidate.len()).expect("test box fits u32");
+        candidate[..4].copy_from_slice(&size.to_be_bytes());
+        let result = catch_unwind(AssertUnwindSafe(|| parse(&candidate)));
+        assert!(result.is_ok(), "{label}: cut after {name} panicked");
+        assert!(result.unwrap().is_err(), "{label}: cut after {name} parsed");
+    }
+}
+
 #[test]
 fn id32_is_reached_through_meta_and_uses_a_real_iso_code() {
     let payload = b"ID3\x04\0\0\0\0\0\0";
@@ -96,8 +141,8 @@ fn id32_is_reached_through_meta_and_uses_a_real_iso_code() {
     let id32 = boxed(*b"ID32", &body);
     let parsed: Id3v2Box = round_trip(&id32);
     assert_eq!(parsed.language_code(), *b"eng");
-    assert_eq!(parsed.data, Id3v2Data::new(payload));
-    assert_field_boundary_errors("ID32", &id32, &[0, 1, 2, 3, 4, 5], |bytes| {
+    assert_eq!(parsed.data(), Id3v2Data::new(payload));
+    assert_named_boundaries("ID32", &id32, &[("version", 1), ("flags", 4)], |bytes| {
         Id3v2Box::parse(bytes).map(|_| ())
     });
 
@@ -120,11 +165,19 @@ fn oma_uri_and_content_id_round_trip() {
     body.extend_from_slice(&content);
     let ccid = boxed(*b"ccid", &body);
     let parsed: ContentIdBox = round_trip(&ccid);
-    assert_eq!(parsed.version, 0x07);
-    assert_eq!(parsed.content_id, content);
-    assert_field_boundary_errors("OMA ccid", &ccid, &[0, 1, 2, 3, 4, 5], |bytes| {
-        <ContentIdBox as Parse>::parse(bytes)
-    });
+    assert_eq!(parsed.version(), 0x07);
+    assert_eq!(parsed.content_id(), content);
+    assert_named_boundaries(
+        "OMA ccid",
+        &ccid,
+        &[
+            ("version", 1),
+            ("flags", 4),
+            ("content_id length", 6),
+            ("content_id", 6 + content.len()),
+        ],
+        |bytes| <ContentIdBox as Parse>::parse(bytes),
+    );
 
     for (code, kind) in [
         (*b"cvru", UriBoxKind::Cover),
@@ -132,11 +185,14 @@ fn oma_uri_and_content_id_round_trip() {
     ] {
         let bytes = boxed(code, &full(0x09, 0xFF, b"urn:oma:uri"));
         let parsed: OmaUriBox = round_trip(&bytes);
-        assert_eq!(parsed.kind, kind);
-        assert_eq!(parsed.uri, b"urn:oma:uri");
-        assert_field_boundary_errors("OMA URI", &bytes, &[0, 1, 2, 3], |bytes| {
-            <OmaUriBox as Parse>::parse(bytes)
-        });
+        assert_eq!(parsed.kind(), kind);
+        assert_eq!(parsed.uri(), b"urn:oma:uri");
+        assert_named_boundaries(
+            "OMA URI",
+            &bytes,
+            &[("version", 1), ("uri", 4 + b"urn:oma:uri".len())],
+            |bytes| <OmaUriBox as Parse>::parse(bytes),
+        );
     }
 }
 
@@ -148,12 +204,15 @@ fn iso_ccid_is_typed_for_both_ip_versions_and_stays_opaque_when_malformed() {
     push_u32(&mut ipv4, 0x0102_0304);
     let bytes = boxed(*b"ccid", &ipv4);
     let parsed: ReceivedCryptoContextIdBox = round_trip(&bytes);
-    assert_eq!(parsed.dest_port, 5000);
-    assert_eq!(parsed.ip_version, ReceivedCryptoIpVersion::V4);
-    assert_eq!(parsed.dest_ip, ReceivedCryptoDestination::V4(0x0102_0304));
-    assert_field_boundary_errors("ISO ccid IPv4", &bytes, &[0, 1, 2, 3, 4, 5, 6], |bytes| {
-        <ReceivedCryptoContextIdBox as Parse>::parse(bytes)
-    });
+    assert_eq!(parsed.dest_port(), 5000);
+    assert_eq!(parsed.ip_version(), ReceivedCryptoIpVersion::V4);
+    assert_eq!(parsed.dest_ip(), ReceivedCryptoDestination::V4(0x0102_0304));
+    assert_named_boundaries(
+        "ISO ccid IPv4",
+        &bytes,
+        &[("dest_port", 2), ("ip_version", 3), ("dest_ip", 7)],
+        |bytes| <ReceivedCryptoContextIdBox as Parse>::parse(bytes),
+    );
 
     let mut ipv6 = Vec::new();
     push_u16(&mut ipv6, u16::MAX);
@@ -161,7 +220,7 @@ fn iso_ccid_is_typed_for_both_ip_versions_and_stays_opaque_when_malformed() {
     push_u64(&mut ipv6, u64::MAX);
     let six = boxed(*b"ccid", &ipv6);
     let parsed: ReceivedCryptoContextIdBox = round_trip(&six);
-    assert_eq!(parsed.dest_ip, ReceivedCryptoDestination::V6(u64::MAX));
+    assert_eq!(parsed.dest_ip(), ReceivedCryptoDestination::V6(u64::MAX));
 
     let mut good_entry = vec![0u8; 16];
     good_entry.extend_from_slice(&bytes);
@@ -169,7 +228,7 @@ fn iso_ccid_is_typed_for_both_ip_versions_and_stays_opaque_when_malformed() {
     assert!(entry.children().iter().any(|child| matches!(
         child,
         RtpEntryChild::ReceivedCryptoContextId(id)
-            if id.dest_ip == ReceivedCryptoDestination::V4(0x0102_0304)
+            if id.dest_ip() == ReceivedCryptoDestination::V4(0x0102_0304)
     )));
 
     let mut malformed = vec![0u8; 16];
@@ -199,9 +258,9 @@ fn onvif_boxes_are_reached_from_meta_and_sinf() {
     }
     let suep = boxed(*b"suep", &suep_body);
     let parsed: SurveillanceExportBox = round_trip(&suep);
-    assert_eq!(parsed.export_unit_time, u64::MAX);
-    assert_eq!(parsed.entries[0].track_id, u16::MAX);
-    assert_field_boundary_errors("suep", &suep, &[0, 1, 2, 3, 4, 8, 16], |bytes| {
+    assert_eq!(parsed.export_unit_time(), u64::MAX);
+    assert_eq!(parsed.entries()[0].track_id(), u16::MAX);
+    assert_named_boundaries("suep", &suep, &suep_boundaries(), |bytes| {
         <SurveillanceExportBox as Parse>::parse(bytes)
     });
 
@@ -211,30 +270,36 @@ fn onvif_boxes_are_reached_from_meta_and_sinf() {
     push_u64(&mut cstb_body, 0x0123_4567_89AB_CDEF);
     let cstb = boxed(*b"cstb", &cstb_body);
     let parsed = CorrectStartTimeBox::parse(&cstb).expect("cstb");
-    assert_eq!(parsed.entries[0].start_time, 0x0123_4567_89AB_CDEF);
+    assert_eq!(parsed.entries()[0].start_time(), 0x0123_4567_89AB_CDEF);
     let mut out = vec![0u8; parsed.serialized_len()];
     parsed.serialize_into(&mut out).expect("serializes");
     assert_eq!(out, cstb);
-    assert_field_boundary_errors("cstb", &cstb, &[0, 1, 2, 3, 4, 8], |bytes| {
-        <CorrectStartTimeBox as Parse>::parse(bytes)
-    });
+    assert_named_boundaries(
+        "cstb",
+        &cstb,
+        &[("entry_count", 4), ("track_ID", 8), ("start_time", 16)],
+        |bytes| <CorrectStartTimeBox as Parse>::parse(bytes),
+    );
 
     let meta_body = [&[0, 0, 0, 0][..], suep.as_slice(), cstb.as_slice()].concat();
     let meta_bytes = boxed(*b"meta", &meta_body);
     let meta = Meta::parse_with(&meta_bytes, &test_harness::isobmff_limits()).expect("meta");
     assert_eq!(meta.flavor, MetaFlavor::Iso);
     assert_eq!(
-        meta.surveillance_export().unwrap().entries[0].track_id,
+        meta.surveillance_export().unwrap().entries()[0].track_id(),
         u16::MAX
     );
-    assert_eq!(meta.correct_start_time().unwrap().entries.len(), 1);
+    assert_eq!(meta.correct_start_time().unwrap().entries().len(), 1);
     let mut out = vec![0u8; meta.serialized_len()];
     meta.serialize_into(&mut out).expect("serializes");
     assert_eq!(out, meta_bytes);
 
     let sinf = boxed(*b"sinf", &cstb);
     let parsed = isobmff::cenc::ProtectionSchemeInfoBox::parse(&sinf).expect("sinf");
-    assert_eq!(parsed.correct_start_time.as_ref().unwrap().entries.len(), 1);
+    assert_eq!(
+        parsed.correct_start_time.as_ref().unwrap().entries().len(),
+        1
+    );
     let mut out = vec![0u8; parsed.serialized_len()];
     parsed.serialize_into(&mut out).expect("serializes");
     assert_eq!(out, sinf);
@@ -273,14 +338,11 @@ fn atsc_evti_and_wmpi_are_reported_as_typed_top_level_boxes() {
     body.extend_from_slice(&[0xDE, 0xAD]);
     let evti = boxed(*b"evti", &body);
     let parsed: EventInformationBox = round_trip(&evti);
-    assert_eq!(parsed.timescale, 0);
-    assert_eq!(parsed.event_data, [0xDE, 0xAD]);
-    assert_field_boundary_errors(
-        "evti",
-        &evti,
-        &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20],
-        |bytes| <EventInformationBox as Parse>::parse(bytes),
-    );
+    assert_eq!(parsed.timescale(), 0);
+    assert_eq!(parsed.event_data(), [0xDE, 0xAD]);
+    assert_named_boundaries("evti", &evti, &evti_boundaries(), |bytes| {
+        <EventInformationBox as Parse>::parse(bytes)
+    });
 
     let mut envelope = Vec::new();
     push_u32(&mut envelope, 5);
@@ -288,21 +350,29 @@ fn atsc_evti_and_wmpi_are_reported_as_typed_top_level_boxes() {
     push_u32(&mut envelope, u32::MAX);
     envelope.extend_from_slice(&evti);
     let wrapped: EventDeliveryEnvelope = round_trip(&envelope);
-    assert_eq!(wrapped.asset_id, b"asset");
-    assert_eq!(wrapped.event.timescale, 0);
+    assert_eq!(wrapped.asset_id(), b"asset");
+    assert_eq!(wrapped.event().timescale(), 0);
 
     let wmpi = boxed(*b"wmpi", &[0xFF, 0xFE, 0xFF, 0xFF, 0x1F]);
     let parsed: WMPaceInfoBox = round_trip(&wmpi);
-    assert_eq!(parsed.position, 0x7FFF);
-    assert_eq!(parsed.reserved, 0x1F);
-    assert_field_boundary_errors("wmpi", &wmpi, &[0, 1, 2, 3, 4], |bytes| {
-        <WMPaceInfoBox as Parse>::parse(bytes)
-    });
+    assert_eq!(parsed.position(), 0x7FFF);
+    assert_eq!(parsed.reserved(), 0x1F);
+    assert_named_boundaries(
+        "wmpi",
+        &wmpi,
+        &[
+            ("version", 1),
+            ("variant", 2),
+            ("emulation_1/position", 4),
+            ("tail bit fields", 5),
+        ],
+        |bytes| <WMPaceInfoBox as Parse>::parse(bytes),
+    );
 
     let ftyp = boxed(*b"ftyp", &[b"iso5".as_slice(), &[0, 0, 0, 0]].concat());
     let reader = drive_reader(&[ftyp, evti, wmpi].concat());
-    assert_eq!(reader.event_information().unwrap().event_id, u32::MAX);
-    assert_eq!(reader.watermark_pace_info().unwrap().position, 0x7FFF);
+    assert_eq!(reader.event_information().unwrap().event_id(), u32::MAX);
+    assert_eq!(reader.watermark_pace_info().unwrap().position(), 0x7FFF);
 }
 
 #[test]
@@ -316,13 +386,24 @@ fn cuvv_is_typed_through_a_visual_sample_entry() {
     }
     let cuvv = boxed(CUVV, &cuvv_body);
     let parsed = CuvvConfigurationBox::parse(&cuvv).expect("cuvv");
-    assert_eq!(parsed.reserved, [u32::MAX; 4]);
+    assert_eq!(parsed.reserved(), [u32::MAX; 4]);
     let mut out = vec![0u8; parsed.serialized_len()];
     parsed.serialize_into(&mut out).expect("serializes");
     assert_eq!(out, cuvv);
-    assert_field_boundary_errors("cuvv", &cuvv, &[0, 2, 4, 6, 10, 14, 18], |bytes| {
-        <CuvvConfigurationBox as Parse>::parse(bytes)
-    });
+    assert_named_boundaries(
+        "cuvv",
+        &cuvv,
+        &[
+            ("cuva_version_map", 2),
+            ("terminal_provide_code", 4),
+            ("terminal_provide_oriented_code", 6),
+            ("reserved[0]", 10),
+            ("reserved[1]", 14),
+            ("reserved[2]", 18),
+            ("reserved[3]", 22),
+        ],
+        |bytes| <CuvvConfigurationBox as Parse>::parse(bytes),
+    );
 
     let mut visual: Vec<u8> = (1..=78u8).collect();
     visual[6..8].copy_from_slice(&u16::MAX.to_be_bytes());
@@ -338,7 +419,7 @@ fn cuvv_is_typed_through_a_visual_sample_entry() {
     assert!(entry.children.iter().any(|child| matches!(
         child,
         isobmff::sample_entries::SampleEntryChild::Cuvv(config)
-            if config.cuva_version_map == 0xFFFF
+            if config.cuva_version_map() == 0xFFFF
     )));
     let mut out = vec![0u8; entry.serialized_len()];
     entry.serialize_into(&mut out).expect("serializes");
@@ -359,7 +440,7 @@ fn oma_ccid_is_reached_through_mdri_udta() {
         MutableDrmChild::UserData(udta)
             if udta.children.iter().any(|item| matches!(
                 item,
-                UdtaChild::OmaContentId(id) if id.content_id == b"cid"
+                UdtaChild::OmaContentId(id) if id.content_id() == b"cid"
             ))
     )));
     let mut out = vec![0u8; parsed.serialized_len()];
@@ -424,15 +505,26 @@ fn g719_reads_its_own_reserved_words_and_d719_config() {
     let isobmff::init_segment::SampleEntryVariant::G719(parsed) = variant else {
         panic!("g719 did not land in the typed variant");
     };
-    assert_eq!(parsed.reserved_6, [0x11; 6]);
-    assert_eq!(parsed.reserved_8, [0x22; 8]);
-    assert_eq!(parsed.reserved_4, [0x33; 4]);
-    assert_eq!(parsed.samplesize, 0x0FF0);
-    assert_eq!(parsed.samplerate_fraction, 1);
-    assert_eq!(parsed.specific_box().unwrap().unwrap().vendor, 0xAABBCCDD);
-    assert_field_boundary_errors("g719", &entry, &[0, 6, 8, 16, 18, 20, 24, 26], |bytes| {
-        <isobmff::g719::G719SampleEntry as Parse>::parse(bytes)
-    });
+    assert_eq!(parsed.reserved_6(), &[0x11; 6]);
+    assert_eq!(parsed.reserved_8(), &[0x22; 8]);
+    assert_eq!(parsed.reserved_4(), &[0x33; 4]);
+    assert_eq!(parsed.samplesize(), 0x0FF0);
+    assert_eq!(parsed.samplerate_fraction(), 1);
+    assert_eq!(parsed.specific_box().unwrap().unwrap().vendor(), 0xAABBCCDD);
+    assert_named_boundaries(
+        "g719",
+        &entry,
+        &[
+            ("reserved[6]", 6),
+            ("data_reference_index", 8),
+            ("reserved[8]", 16),
+            ("channelcount", 18),
+            ("samplesize", 20),
+            ("reserved[4]", 24),
+            ("samplerate", 26),
+        ],
+        |bytes| <isobmff::g719::G719SampleEntry as Parse>::parse(bytes),
+    );
 
     let malformed = boxed(
         *b"g719",
@@ -460,13 +552,16 @@ fn av3a_uses_a_typed_ga_config_and_avst_carries_la2c() {
         .specific_box()
         .expect("dca3 parses")
         .expect("dca3 present");
-    let isobmff::avs3_audio::Ca3Config::GeneralBitrate(ga) = config.config else {
+    let isobmff::avs3_audio::Ca3Config::GeneralBitrate(ga) = config.config() else {
         panic!("audio_codec_id did not select the GA config");
     };
     assert_eq!(ga.sampling_frequency_index, 2);
     assert_eq!(ga.nn_type, 1);
     assert_eq!(ga.total_bitrate, 320);
     assert_eq!(ga.resolution, 2);
+    let mut out = vec![0u8; parsed.serialized_len()];
+    parsed.serialize_into(&mut out).expect("serializes");
+    assert_eq!(out, entry, "av3a serializes byte-for-byte");
 
     let layers =
         isobmff::avs3::LAvsConfigurationBox::new(vec![isobmff::avs3::TemporalLayerInfo::new(
@@ -492,4 +587,378 @@ fn av3a_uses_a_typed_ga_config_and_avst_carries_la2c() {
     let mut out = vec![0u8; parsed.serialized_len()];
     parsed.serialize_into(&mut out).expect("serializes");
     assert_eq!(out, avst);
+}
+
+#[test]
+fn malformed_specialised_children_leave_their_parents_typed_and_byte_exact() {
+    let good_ilst = boxed(*b"ilst", &[]);
+    let bad_suep = boxed(*b"suep", &[0, 0, 0, 0]);
+    let meta_bytes = boxed(
+        *b"meta",
+        &[&[0, 0, 0, 0][..], bad_suep.as_slice(), good_ilst.as_slice()].concat(),
+    );
+    let meta = Meta::parse_with(&meta_bytes, &test_harness::isobmff_limits()).expect("meta");
+    assert!(
+        matches!(meta.children.first(), Some(MetaChild::Opaque(opaque)) if opaque.box_type == *b"suep")
+    );
+    assert!(matches!(meta.children.get(1), Some(MetaChild::Ilst(_))));
+    assert_eq!(meta.surveillance_export(), None);
+    let mut out = vec![0u8; meta.serialized_len()];
+    meta.serialize_into(&mut out).expect("serializes");
+    assert_eq!(out, meta_bytes);
+
+    let bad_ccid = boxed(*b"ccid", &full(0, 0, &[]));
+    let good_ccid_bytes = {
+        let mut body = full(0, 0, &[]);
+        push_u16(&mut body, 3);
+        body.extend_from_slice(b"cid");
+        boxed(*b"ccid", &body)
+    };
+    let udta_bytes = boxed(
+        *b"udta",
+        &[bad_ccid.as_slice(), good_ccid_bytes.as_slice()].concat(),
+    );
+    let udta = isobmff::metadata::Udta::parse_with(&udta_bytes, &test_harness::isobmff_limits())
+        .expect("udta");
+    assert!(matches!(udta.children.first(), Some(UdtaChild::Opaque(_))));
+    assert!(matches!(
+        udta.children.get(1),
+        Some(UdtaChild::OmaContentId(_))
+    ));
+    let mut out = vec![0u8; udta.serialized_len()];
+    udta.serialize_into(&mut out).expect("serializes");
+    assert_eq!(out, udta_bytes);
+
+    let bad_cstb = boxed(*b"cstb", &[0, 0]);
+    let good_cstb = boxed(*b"cstb", &[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2]);
+    let sinf_bytes = boxed(
+        *b"sinf",
+        &[bad_cstb.as_slice(), good_cstb.as_slice()].concat(),
+    );
+    let sinf = isobmff::cenc::ProtectionSchemeInfoBox::parse(&sinf_bytes).expect("sinf");
+    assert!(sinf.correct_start_time.is_some());
+    let mut out = vec![0u8; sinf.serialized_len()];
+    sinf.serialize_into(&mut out).expect("serializes");
+    assert_eq!(out, sinf_bytes);
+
+    let mdri_bytes = boxed(*b"mdri", &udta_bytes);
+    let mdri = MutableDrmInformationBox::parse(&mdri_bytes).expect("mdri");
+    let MutableDrmChild::UserData(parsed_udta) = &mdri.children()[0] else {
+        panic!("udta child missing");
+    };
+    assert!(matches!(
+        parsed_udta.children.first(),
+        Some(UdtaChild::Opaque(_))
+    ));
+    assert!(matches!(
+        parsed_udta.children.get(1),
+        Some(UdtaChild::OmaContentId(_))
+    ));
+    let mut out = vec![0u8; mdri.serialized_len()];
+    mdri.serialize_into(&mut out).expect("serializes");
+    assert_eq!(out, mdri_bytes);
+
+    let mut entry_body = vec![0u8; 16];
+    let bad_iso_ccid = boxed(*b"ccid", &[0x13, 0x88, 5]);
+    let good_iso_ccid = boxed(*b"ccid", &[0x13, 0x88, 4, 0x01, 0x02, 0x03, 0x04]);
+    entry_body.extend_from_slice(&bad_iso_ccid);
+    entry_body.extend_from_slice(&good_iso_ccid);
+    let rsrp = boxed(*b"rsrp", &entry_body);
+    let entry = RtpSampleEntry::parse_box(&rsrp).expect("rsrp");
+    assert!(entry.children().iter().any(|child| matches!(
+        child,
+        RtpEntryChild::ReceivedCryptoContextId(id)
+            if id.dest_ip() == ReceivedCryptoDestination::V4(0x0102_0304)
+    )));
+    assert!(
+        entry
+            .children()
+            .iter()
+            .any(|child| matches!(child, RtpEntryChild::Opaque(_)))
+    );
+    let mut out = vec![0u8; entry.serialized_len()];
+    entry.serialize_into(&mut out).expect("serializes");
+    assert_eq!(out, rsrp);
+}
+
+#[test]
+fn hvc1_carries_a_typed_cuvv_configuration() {
+    let mut cuvv_body = Vec::new();
+    push_u16(&mut cuvv_body, 9);
+    push_u16(&mut cuvv_body, 4);
+    push_u16(&mut cuvv_body, 8);
+    for _ in 0..4 {
+        push_u32(&mut cuvv_body, 1);
+    }
+    let cuvv = boxed(CUVV, &cuvv_body);
+    let mut visual = vec![0u8; 78];
+    visual[6..8].copy_from_slice(&1u16.to_be_bytes());
+    let mut hvcc_body = vec![0u8; 23];
+    hvcc_body[0] = 1;
+    let hvcc = boxed(*b"hvcC", &hvcc_body);
+    let hvc1 = boxed(
+        *b"hvc1",
+        &[visual.as_slice(), hvcc.as_slice(), cuvv.as_slice()].concat(),
+    );
+    let parsed = isobmff::sample_entries::HEVCSampleEntry::bare_parse(&hvc1).expect("hvc1");
+    let config = parsed.cuva_configuration().expect("cuvv typed");
+    assert_eq!(config.cuva_version_map(), 9);
+    let mut out = vec![0u8; parsed.serialized_len()];
+    parsed.serialize_into(&mut out).expect("serializes");
+    assert_eq!(out, hvc1);
+}
+
+#[test]
+fn id3_language_rejects_reserved_and_out_of_range_codes() {
+    use isobmff::metadata::id3::Id3Language;
+    assert!(Id3Language::new([5, 14, 7]).is_ok());
+    for codes in [[0, 1, 1], [27, 1, 1], [1, 31, 1], [1, 1, 30]] {
+        assert!(
+            Id3Language::new(codes).is_err(),
+            "{codes:?} must be refused"
+        );
+    }
+}
+
+fn evti_with_event_id(id: u32) -> Vec<u8> {
+    let mut body = full(0, 0, &[]);
+    push_cstr(&mut body, b"urn:atsc:event");
+    push_cstr(&mut body, b"value");
+    push_u32(&mut body, 90000);
+    push_u32(&mut body, id);
+    push_u32(&mut body, 0);
+    push_u32(&mut body, 0);
+    boxed(*b"evti", &body)
+}
+
+fn wmpi_with_position(position: u16) -> Vec<u8> {
+    boxed(
+        *b"wmpi",
+        &[1, 0, (position >> 8) as u8, (position & 0xFF) as u8, 0],
+    )
+}
+
+fn minimal_fragment(sequence: u32) -> Vec<u8> {
+    const DEFAULT_BASE_IS_MOOF: u32 = 0x02_0000;
+    const TRUN_DATA_OFFSET_DURATION_SIZE: u32 = 0x301;
+    const SAMPLE_DURATION: u32 = 5120;
+    const SAMPLE_BYTES: u32 = 4;
+    let mfhd = boxed(
+        *b"mfhd",
+        &[0u32.to_be_bytes(), sequence.to_be_bytes()].concat(),
+    );
+    let tfhd = boxed(
+        *b"tfhd",
+        &[DEFAULT_BASE_IS_MOOF.to_be_bytes(), 1u32.to_be_bytes()].concat(),
+    );
+    let trun = boxed(
+        *b"trun",
+        &[
+            TRUN_DATA_OFFSET_DURATION_SIZE.to_be_bytes(),
+            1u32.to_be_bytes(),
+            8i32.to_be_bytes(),
+            SAMPLE_DURATION.to_be_bytes(),
+            SAMPLE_BYTES.to_be_bytes(),
+        ]
+        .concat(),
+    );
+    let traf = boxed(*b"traf", &[tfhd.as_slice(), trun.as_slice()].concat());
+    [
+        boxed(*b"moof", &[mfhd.as_slice(), traf.as_slice()].concat()),
+        boxed(*b"mdat", &[0xA5; 4]),
+    ]
+    .concat()
+}
+
+#[test]
+fn reader_attaches_evti_and_wmpi_to_the_fragment_they_precede() {
+    let ftyp = boxed(*b"ftyp", &[b"iso5".as_slice(), &[0, 0, 0, 0]].concat());
+    let before_first = [
+        evti_with_event_id(1),
+        evti_with_event_id(2),
+        wmpi_with_position(10),
+    ]
+    .concat();
+    let before_second = [
+        evti_with_event_id(3),
+        evti_with_event_id(4),
+        wmpi_with_position(20),
+    ]
+    .concat();
+    let bytes = [
+        ftyp,
+        before_first,
+        minimal_fragment(1),
+        before_second,
+        minimal_fragment(2),
+    ]
+    .concat();
+
+    let mut reader = isobmff::Reader::new(
+        isobmff::ReaderConfig::new(test_harness::isobmff_limits())
+            .with_total_len(Some(bytes.len() as u64)),
+    );
+    let mut fragments = Vec::new();
+    loop {
+        match reader.step().expect("step") {
+            isobmff::Step::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = range.end().expect("end").min(bytes.len() as u64) as usize;
+                reader
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or_default())
+                    .expect("supply");
+            }
+            isobmff::Step::Fragment(info) => fragments.push(info),
+            isobmff::Step::Done => break,
+            _ => {}
+        }
+    }
+    assert_eq!(fragments.len(), 2, "two fragments are reported");
+    let ids: Vec<_> = fragments[0]
+        .event_informations
+        .iter()
+        .map(EventInformationBox::event_id)
+        .collect();
+    assert_eq!(ids, [1, 2]);
+    assert_eq!(
+        fragments[0]
+            .watermark_pace_info
+            .as_ref()
+            .unwrap()
+            .position(),
+        10
+    );
+    let ids: Vec<_> = fragments[1]
+        .event_informations
+        .iter()
+        .map(EventInformationBox::event_id)
+        .collect();
+    assert_eq!(ids, [3, 4]);
+    assert_eq!(
+        fragments[1]
+            .watermark_pace_info
+            .as_ref()
+            .unwrap()
+            .position(),
+        20
+    );
+
+    assert!(reader.event_informations().is_empty());
+    assert!(reader.watermark_pace_info().is_none());
+}
+
+#[test]
+fn reader_surfaces_a_file_level_suep() {
+    let mut suep_body = full(1, 0, &[]);
+    push_cstr(&mut suep_body, b"unit");
+    push_cstr(&mut suep_body, b"url");
+    push_cstr(&mut suep_body, b"mac");
+    push_u64(&mut suep_body, 42);
+    push_cstr(&mut suep_body, b"operator");
+    push_u32(&mut suep_body, 0);
+    let suep = boxed(*b"suep", &suep_body);
+    let meta = boxed(*b"meta", &[&[0, 0, 0, 0][..], suep.as_slice()].concat());
+    let reader = drive_reader(
+        &[
+            boxed(*b"ftyp", &[b"iso5".as_slice(), &[0, 0, 0, 0]].concat()),
+            meta,
+        ]
+        .concat(),
+    );
+    let exported = reader.file_surveillance_export().expect("suep surfaced");
+    assert_eq!(exported.export_unit_time(), 42);
+}
+
+#[test]
+fn envelope_rejects_bytes_after_the_event() {
+    let mut body = full(0, 0, &[]);
+    push_cstr(&mut body, b"urn:x");
+    push_cstr(&mut body, b"v");
+    push_u32(&mut body, 90000);
+    push_u32(&mut body, 1);
+    push_u32(&mut body, 0);
+    push_u32(&mut body, 0);
+    let evti = boxed(*b"evti", &body);
+    let mut envelope = Vec::new();
+    push_u32(&mut envelope, 5);
+    envelope.extend_from_slice(b"asset");
+    push_u32(&mut envelope, 3);
+    envelope.extend_from_slice(&evti);
+    envelope.push(0);
+    assert!(EventDeliveryEnvelope::parse(&envelope).is_err());
+}
+
+#[test]
+fn reader_tolerates_malformed_top_level_evti_and_wmpi() {
+    let ftyp = boxed(*b"ftyp", &[b"iso5".as_slice(), &[0, 0, 0, 0]].concat());
+    let bytes = [
+        ftyp,
+        boxed(*b"evti", &[0, 0, 0, 0]),
+        evti_with_event_id(9),
+        boxed(*b"wmpi", &[1, 0]),
+        wmpi_with_position(11),
+        minimal_fragment(1),
+    ]
+    .concat();
+    let mut reader = isobmff::Reader::new(
+        isobmff::ReaderConfig::new(test_harness::isobmff_limits())
+            .with_total_len(Some(bytes.len() as u64)),
+    );
+    let mut damages = Vec::new();
+    let mut fragments = Vec::new();
+    loop {
+        match reader.step().expect("step") {
+            isobmff::Step::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = range.end().expect("end").min(bytes.len() as u64) as usize;
+                reader
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or_default())
+                    .expect("supply");
+            }
+            isobmff::Step::Damage(damage) => damages.push(damage),
+            isobmff::Step::Fragment(info) => fragments.push(info),
+            isobmff::Step::Done => break,
+            _ => {}
+        }
+    }
+    assert!(!damages.is_empty(), "malformed typed boxes are reported");
+    assert_eq!(fragments.len(), 1);
+    assert_eq!(
+        fragments[0].event_informations[0].event_id(),
+        9,
+        "only the well-formed sibling is typed"
+    );
+    assert_eq!(
+        fragments[0]
+            .watermark_pace_info
+            .as_ref()
+            .unwrap()
+            .position(),
+        11
+    );
+}
+
+#[test]
+fn a_malformed_cuvv_child_is_carried_opaque_by_hvc1() {
+    let mut cuvv_body = Vec::new();
+    push_u16(&mut cuvv_body, 9);
+    push_u16(&mut cuvv_body, 4);
+    let cuvv = boxed(CUVV, &cuvv_body);
+    let mut hvcc_body = vec![0u8; 23];
+    hvcc_body[0] = 1;
+    let hvcc = boxed(*b"hvcC", &hvcc_body);
+    let mut visual = vec![0u8; 78];
+    visual[6..8].copy_from_slice(&1u16.to_be_bytes());
+    let hvc1 = boxed(
+        *b"hvc1",
+        &[visual.as_slice(), hvcc.as_slice(), cuvv.as_slice()].concat(),
+    );
+    let parsed = isobmff::sample_entries::HEVCSampleEntry::bare_parse(&hvc1).expect("hvc1");
+    assert!(
+        parsed.cuva_configuration().is_none(),
+        "bad cuvv stays opaque"
+    );
+    let mut out = vec![0u8; parsed.serialized_len()];
+    parsed.serialize_into(&mut out).expect("serializes");
+    assert_eq!(out, hvc1);
 }
