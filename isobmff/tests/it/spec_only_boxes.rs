@@ -371,8 +371,25 @@ fn atsc_evti_and_wmpi_are_reported_as_typed_top_level_boxes() {
 
     let ftyp = boxed(*b"ftyp", &[b"iso5".as_slice(), &[0, 0, 0, 0]].concat());
     let reader = drive_reader(&[ftyp, evti, wmpi].concat());
-    assert_eq!(reader.event_information().unwrap().event_id(), u32::MAX);
-    assert_eq!(reader.watermark_pace_info().unwrap().position(), 0x7FFF);
+    assert_eq!(
+        prelude_values(reader.pending_prelude()),
+        [("evti", u64::from(u32::MAX)), ("wmpi", 0x7FFF)]
+    );
+}
+
+fn prelude_values(prelude: &[isobmff::reader::FragmentPrelude]) -> Vec<(&'static str, u64)> {
+    prelude
+        .iter()
+        .map(|entry| match entry {
+            isobmff::reader::FragmentPrelude::EventInformation(evti) => {
+                (entry.name(), u64::from(evti.event_id()))
+            }
+            isobmff::reader::FragmentPrelude::WatermarkPaceInfo(wmpi) => {
+                (entry.name(), u64::from(wmpi.position()))
+            }
+            _ => unreachable!("only evti and wmpi are prelude entries"),
+        })
+        .collect()
 }
 
 #[test]
@@ -808,65 +825,21 @@ fn reader_attaches_evti_and_wmpi_to_the_fragment_they_precede() {
                     .supply(range.offset(), bytes.get(start..end).unwrap_or_default())
                     .expect("supply");
             }
-            isobmff::Step::Fragment(info) => fragments.push(info),
+            isobmff::Step::Fragment(_) => fragments.push(prelude_values(reader.fragment_prelude())),
             isobmff::Step::Done => break,
             _ => {}
         }
     }
     assert_eq!(fragments.len(), 2, "two fragments are reported");
-    let ids: Vec<_> = fragments[0]
-        .event_informations
-        .iter()
-        .map(EventInformationBox::event_id)
-        .collect();
-    assert_eq!(ids, [1, 2]);
     assert_eq!(
-        fragments[0]
-            .watermark_pace_info
-            .as_ref()
-            .unwrap()
-            .position(),
-        10
+        fragments[0].clone(),
+        [("evti", 1), ("evti", 2), ("wmpi", 10)]
     );
-    let ids: Vec<_> = fragments[1]
-        .event_informations
-        .iter()
-        .map(EventInformationBox::event_id)
-        .collect();
-    assert_eq!(ids, [3, 4]);
     assert_eq!(
-        fragments[1]
-            .watermark_pace_info
-            .as_ref()
-            .unwrap()
-            .position(),
-        20
+        fragments[1].clone(),
+        [("evti", 3), ("evti", 4), ("wmpi", 20)]
     );
-
-    assert!(reader.event_informations().is_empty());
-    assert!(reader.watermark_pace_info().is_none());
-}
-
-#[test]
-fn reader_surfaces_a_file_level_suep() {
-    let mut suep_body = full(1, 0, &[]);
-    push_cstr(&mut suep_body, b"unit");
-    push_cstr(&mut suep_body, b"url");
-    push_cstr(&mut suep_body, b"mac");
-    push_u64(&mut suep_body, 42);
-    push_cstr(&mut suep_body, b"operator");
-    push_u32(&mut suep_body, 0);
-    let suep = boxed(*b"suep", &suep_body);
-    let meta = boxed(*b"meta", &[&[0, 0, 0, 0][..], suep.as_slice()].concat());
-    let reader = drive_reader(
-        &[
-            boxed(*b"ftyp", &[b"iso5".as_slice(), &[0, 0, 0, 0]].concat()),
-            meta,
-        ]
-        .concat(),
-    );
-    let exported = reader.file_surveillance_export().expect("suep surfaced");
-    assert_eq!(exported.export_unit_time(), 42);
+    assert!(reader.pending_prelude().is_empty());
 }
 
 #[test]
@@ -916,7 +889,7 @@ fn reader_tolerates_malformed_top_level_evti_and_wmpi() {
                     .expect("supply");
             }
             isobmff::Step::Damage(damage) => damages.push(damage),
-            isobmff::Step::Fragment(info) => fragments.push(info),
+            isobmff::Step::Fragment(_) => fragments.push(prelude_values(reader.fragment_prelude())),
             isobmff::Step::Done => break,
             _ => {}
         }
@@ -924,17 +897,9 @@ fn reader_tolerates_malformed_top_level_evti_and_wmpi() {
     assert!(!damages.is_empty(), "malformed typed boxes are reported");
     assert_eq!(fragments.len(), 1);
     assert_eq!(
-        fragments[0].event_informations[0].event_id(),
-        9,
-        "only the well-formed sibling is typed"
-    );
-    assert_eq!(
-        fragments[0]
-            .watermark_pace_info
-            .as_ref()
-            .unwrap()
-            .position(),
-        11
+        fragments[0].clone(),
+        [("evti", 9), ("wmpi", 11)],
+        "only the well-formed siblings are typed"
     );
 }
 

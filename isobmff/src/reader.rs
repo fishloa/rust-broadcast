@@ -1184,13 +1184,33 @@ pub struct FragmentInfo {
     /// The movie's level assignment (`leva`, §8.8.13), when `mvex` carries
     /// one.
     pub level_assignment: Option<crate::index_boxes::LevelAssignmentBox>,
-    /// The ATSC event information boxes (`evti`, A/337 Table 4.2) seen since
-    /// the previous fragment, in file order.
-    pub event_informations: Vec<crate::atsc_event::EventInformationBox>,
-    /// The DASH-IF A/B watermark pace box (`wmpi`, TS 104 002 5.5.3.4) seen
-    /// since the previous fragment.
-    pub watermark_pace_info: Option<crate::watermark::WMPaceInfoBox>,
 }
+
+/// A typed top-level box that signals something about the fragment it
+/// precedes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FragmentPrelude {
+    /// An ATSC event information box (`evti`, A/337 Table 4.2); one or more
+    /// may precede a `moof`.
+    EventInformation(crate::atsc_event::EventInformationBox),
+    /// An A/B watermark pace box (`wmpi`, ETSI TS 104 002 5.5.3.4), one per
+    /// segment.
+    WatermarkPaceInfo(crate::watermark::WMPaceInfoBox),
+}
+
+impl FragmentPrelude {
+    /// The box type this entry was read from.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::EventInformation(_) => "evti",
+            Self::WatermarkPaceInfo(_) => "wmpi",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(FragmentPrelude);
 
 /// A fault the best-effort default tolerated, published once as
 /// [`Step::Damage`] through [`Warning::to_damage`].
@@ -1662,6 +1682,7 @@ enum Unresolved {
 #[derive(Debug)]
 struct ReadyFragment {
     info: FragmentInfo,
+    prelude: Vec<FragmentPrelude>,
     samples: Vec<SampleRef>,
     next: usize,
     emitted: bool,
@@ -1740,9 +1761,7 @@ pub struct Reader {
     original_type: Option<crate::segments::OriginalFileTypeBox>,
     bootstrap_info: Option<crate::adobe::BootstrapInfoBox>,
     fragment_random_access: Option<crate::adobe::FragmentRandomAccessBox>,
-    pending_event_informations: Vec<crate::atsc_event::EventInformationBox>,
-    pending_watermark_pace_info: Option<crate::watermark::WMPaceInfoBox>,
-    file_suep: Option<crate::onvif_export::SurveillanceExportBox>,
+    pending_prelude: Vec<FragmentPrelude>,
     identified_media: Vec<IdentifiedMediaData>,
     sample_references: Vec<Vec<DataReferenceBase>>,
     warnings: Vec<Warning>,
@@ -1822,9 +1841,7 @@ impl Reader {
             original_type: None,
             bootstrap_info: None,
             fragment_random_access: None,
-            pending_event_informations: Vec::new(),
-            pending_watermark_pace_info: None,
-            file_suep: None,
+            pending_prelude: Vec::new(),
             identified_media: Vec::new(),
             sample_references: Vec::new(),
             warnings: Vec::new(),
@@ -2046,6 +2063,7 @@ impl Reader {
             if !ready.emitted || emitted < kept {
                 self.ready = Some(ReadyFragment {
                     info: ready.info,
+                    prelude: ready.prelude,
                     samples,
                     next: emitted.min(kept),
                     emitted: ready.emitted,
@@ -2162,30 +2180,22 @@ impl Reader {
         self.fragment_random_access.as_ref()
     }
 
-    /// The ATSC event information boxes (`evti`, A/337 Table 4.2) pending for
-    /// the next fragment, in file order.
+    /// The `evti`/`wmpi` boxes read since the last fragment was resolved, in
+    /// file order; they become the next fragment's
+    /// [`fragment_prelude`](Self::fragment_prelude).
     #[must_use]
-    pub fn event_informations(&self) -> &[crate::atsc_event::EventInformationBox] {
-        &self.pending_event_informations
+    pub fn pending_prelude(&self) -> &[FragmentPrelude] {
+        &self.pending_prelude
     }
 
-    /// The latest ATSC event information box pending for the next fragment.
+    /// The `evti`/`wmpi` boxes that preceded the fragment the last
+    /// [`Step::Fragment`] reported, in file order. Valid while that
+    /// fragment's samples are stepped out; empty when no fragment is current.
     #[must_use]
-    pub fn event_information(&self) -> Option<&crate::atsc_event::EventInformationBox> {
-        self.pending_event_informations.last()
-    }
-
-    /// The DASH-IF A/B watermark pace box (`wmpi`, TS 104 002 5.5.3.4) pending
-    /// for the next fragment.
-    #[must_use]
-    pub fn watermark_pace_info(&self) -> Option<&crate::watermark::WMPaceInfoBox> {
-        self.pending_watermark_pace_info.as_ref()
-    }
-
-    /// The ONVIF export box (`suep`) carried by a file-level `meta`.
-    #[must_use]
-    pub fn file_surveillance_export(&self) -> Option<&crate::onvif_export::SurveillanceExportBox> {
-        self.file_suep.as_ref()
+    pub fn fragment_prelude(&self) -> &[FragmentPrelude] {
+        self.ready
+            .as_ref()
+            .map_or(&[], |ready| ready.prelude.as_slice())
     }
 
     /// Fragment resolutions attempted so far (test instrumentation only).
@@ -3081,11 +3091,7 @@ impl Reader {
 /// A `styp`/`emsg` belongs to the fragment run it precedes and is emitted by
 /// the caller that writes that run.
 fn carried_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
-    *fourcc == crate::atsc_event::EVTI
-        || *fourcc == crate::watermark::WMPI
-        || (fourcc.as_slice() != b"mfra"
-            && fourcc.as_slice() != b"styp"
-            && fourcc.as_slice() != b"emsg")
+    fourcc != b"mfra" && fourcc != b"styp" && fourcc != b"emsg"
 }
 
 /// Whether a top-level box is read for its typed form even when nothing is
@@ -3093,7 +3099,6 @@ fn carried_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
 fn typed_top_level(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
     fourcc == b"etyp"
         || fourcc == b"otyp"
-        || fourcc == b"meta"
         || *fourcc == crate::atsc_event::EVTI
         || *fourcc == crate::watermark::WMPI
         || *fourcc == crate::adobe::ABST
@@ -4028,35 +4033,14 @@ impl Reader {
             },
             &crate::atsc_event::EVTI => {
                 match crate::atsc_event::EventInformationBox::parse(bytes) {
-                    Ok(typed) => {
-                        let cap = usize::try_from(self.config.limits.max_top_level_boxes)
-                            .unwrap_or(usize::MAX);
-                        if self.pending_event_informations.len() >= cap {
-                            self.warn(Warning::CarryBudgetExceeded {
-                                box_type: crate::atsc_event::EVTI,
-                                offset: range.offset(),
-                                size: bytes.len() as u64,
-                            });
-                        } else {
-                            self.pending_event_informations.push(typed);
-                        }
-                    }
+                    Ok(typed) => self.push_prelude(FragmentPrelude::EventInformation(typed), range),
                     Err(err) => self.skip_faulty(crate::atsc_event::EVTI, range, err)?,
                 }
             }
             &crate::watermark::WMPI => match crate::watermark::WMPaceInfoBox::parse(bytes) {
-                Ok(typed) => self.pending_watermark_pace_info = Some(typed),
+                Ok(typed) => self.push_prelude(FragmentPrelude::WatermarkPaceInfo(typed), range),
                 Err(err) => self.skip_faulty(crate::watermark::WMPI, range, err)?,
             },
-            b"meta" => {
-                let body = item.body;
-                match crate::metadata::Meta::parse_body(body, &self.config.limits) {
-                    Ok(meta) => {
-                        self.file_suep = meta.surveillance_export().cloned();
-                    }
-                    Err(err) => self.skip_faulty(*b"meta", range, err)?,
-                }
-            }
             _ => {}
         }
         let budget = self.config.limits.max_carried_box_bytes;
@@ -4635,8 +4619,26 @@ impl Reader {
     }
 
     fn clear_pending_fragment_meta(&mut self) {
-        self.pending_event_informations.clear();
-        self.pending_watermark_pace_info = None;
+        self.pending_prelude.clear();
+    }
+
+    /// Hold a fragment prelude box for the next fragment, within the caller's
+    /// top-level box budget.
+    fn push_prelude(&mut self, entry: FragmentPrelude, range: ByteRange) {
+        let within = u64::try_from(self.pending_prelude.len())
+            .is_ok_and(|held| held < self.config.limits.max_top_level_boxes);
+        if within {
+            self.pending_prelude.push(entry);
+        } else {
+            self.warn(Warning::CarryBudgetExceeded {
+                box_type: match entry {
+                    FragmentPrelude::EventInformation(_) => crate::atsc_event::EVTI,
+                    FragmentPrelude::WatermarkPaceInfo(_) => crate::watermark::WMPI,
+                },
+                offset: range.offset(),
+                size: range.len(),
+            });
+        }
     }
 
     /// Queue a fragment whose runs resolved.
@@ -4714,6 +4716,7 @@ impl Reader {
         self.last_fragment = None;
         let fragment = ReadyFragment {
             info: resolved.info,
+            prelude: core::mem::take(&mut self.pending_prelude),
             samples: resolved.samples,
             next: 0,
             emitted: false,
@@ -4951,8 +4954,6 @@ impl Reader {
                 ))?,
                 subsegment_index: self.subsegment_index.clone(),
                 level_assignment: self.level_assignment.clone(),
-                event_informations: self.pending_event_informations.clone(),
-                watermark_pace_info: self.pending_watermark_pace_info,
             },
             samples: rows.into_iter().map(|(_, sample)| sample).collect(),
             truncated,
