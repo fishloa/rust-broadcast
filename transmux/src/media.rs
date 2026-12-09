@@ -1520,6 +1520,15 @@ fn codec_config_from_entry(entry: &SampleEntryVariant) -> Result<CodecConfig> {
         SampleEntryVariant::AvcParameterSet(entry) => Err(Error::UnsupportedSampleEntry {
             fourcc: String::from_utf8_lossy(&entry.entry.codec_type).into_owned(),
         }),
+        SampleEntryVariant::AvsVideo(entry) => Err(Error::UnsupportedSampleEntry {
+            fourcc: String::from_utf8_lossy(&entry.kind.entry_fourcc()).into_owned(),
+        }),
+        SampleEntryVariant::G719(_) => Err(Error::UnsupportedSampleEntry {
+            fourcc: String::from_utf8_lossy(&isobmff::g719::G719).into_owned(),
+        }),
+        SampleEntryVariant::Av3a(_) => Err(Error::UnsupportedSampleEntry {
+            fourcc: String::from_utf8_lossy(&isobmff::avs3_audio::AV3A_FOURCC).into_owned(),
+        }),
         // A variant added to this non-exhaustive enum above this crate.
         _ => Err(Error::UnsupportedSampleEntry {
             fourcc: String::from("unknown"),
