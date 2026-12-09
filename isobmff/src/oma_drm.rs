@@ -309,7 +309,7 @@ broadcast_core::impl_spec_display!(TextualHeaders);
 
 /// `ccid`, the OMA DRM ContentID box (clause 5.2.4.3.1). A FullBox in
 /// `udta` with a `ContentIDLength` (16 bits) and that many string bytes.
-/// This is a different layout from ISO/IEC 14496-12's `ccid`; the owning
+/// This is a different layout from ISO/IEC 14496-12:2026's `ccid`; the owning
 /// container chooses which one is parsed.
 ///
 /// The version is not fixed by the specification, but flags must be zero

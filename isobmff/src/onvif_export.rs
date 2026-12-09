@@ -6,7 +6,7 @@
 //! entry per track. Its strings are NUL-terminated UTF-8; the only
 //! syntactic count is `entry_count`, which is checked against the bytes
 //! remaining before any allocation. `TrackID` is `UInt(16)` here, not
-//! the 32-bit track ID of ISO/IEC 14496-12, because the standard says so.
+//! the 32-bit track ID of ISO/IEC 14496-12:2026, because the standard says so.
 //! `cstb` is a plain Box whose `startTime` counts 100 ns intervals since
 //! 1601-01-01 UTC.
 //!
