@@ -16,7 +16,6 @@
 
 use alloc::vec::Vec;
 
-use broadcast_core::error::InvalidValue;
 use broadcast_core::len::{fit_u32, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
@@ -52,11 +51,8 @@ fn take_string(bytes: &[u8], cursor: &mut usize, what: &'static str) -> Result<V
     Ok(rest[..end].to_vec())
 }
 
-fn string_len(value: &[u8]) -> Result<usize> {
-    if value.contains(&NULL_FORMAT) {
-        return Err(Error::InvalidInput("ATSC string contains a NUL byte"));
-    }
-    Ok(value.len() + 1)
+fn string_len(value: &[u8]) -> usize {
+    value.len() + 1
 }
 
 /// `EventInformationBox` — ATSC A/337 Table 4.2.
@@ -74,7 +70,9 @@ pub struct EventInformationBox {
     pub scheme_id_uri: Vec<u8>,
     /// `value`, interpreted within the scheme.
     pub value: Vec<u8>,
-    /// `timescale`, in units per second.
+    /// `timescale`, in units per second. The standard says it shall not be
+    /// zero; a zero value is semantic damage, not a framing failure, so the
+    /// parser preserves it.
     pub timescale: u32,
     /// `event_id`.
     pub event_id: u32,
@@ -87,12 +85,49 @@ pub struct EventInformationBox {
 }
 
 impl EventInformationBox {
-    fn body_len(&self) -> Result<usize> {
-        Ok(FULLBOX_EXTRA_SIZE
-            + string_len(&self.scheme_id_uri)?
-            + string_len(&self.value)?
+    fn body_len(&self) -> usize {
+        FULLBOX_EXTRA_SIZE
+            + string_len(&self.scheme_id_uri)
+            + string_len(&self.value)
             + EVENT_FIXED_LEN
-            + self.event_data.len())
+            + self.event_data.len()
+    }
+
+    /// Build an `evti` from every Table 4.2 field. A NUL byte in either
+    /// string would be a second, unintended terminator, so it is refused here.
+    /// A zero `timescale` is kept: the parser preserves semantic damage.
+    ///
+    /// # Errors
+    /// A NUL byte in `scheme_id_uri` or `value`, or a string longer than the
+    /// wire can carry.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        version: u8,
+        flags: u32,
+        scheme_id_uri: Vec<u8>,
+        value: Vec<u8>,
+        timescale: u32,
+        event_id: u32,
+        presentation_time_delta: u32,
+        duration: u32,
+        event_data: Vec<u8>,
+    ) -> Result<Self> {
+        if scheme_id_uri.contains(&NULL_FORMAT) || value.contains(&NULL_FORMAT) {
+            return Err(Error::InvalidInput("ATSC string contains a NUL byte"));
+        }
+        fit_u32(scheme_id_uri.len().saturating_add(1), "scheme_id_uri")?;
+        fit_u32(value.len().saturating_add(1), "value")?;
+        Ok(Self {
+            version,
+            flags,
+            scheme_id_uri,
+            value,
+            timescale,
+            event_id,
+            presentation_time_delta,
+            duration,
+            event_data,
+        })
     }
 
     /// Parse the body of an `evti` (the bytes after its box header).
@@ -106,13 +141,6 @@ impl EventInformationBox {
         need_in(bytes, cursor + EVENT_FIXED_LEN, "evti fixed fields")?;
         let mut reader = Reader::at(bytes, cursor);
         let timescale = reader.u32("timescale")?;
-        if timescale == 0 {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "timescale",
-                0,
-                "shall not be zero",
-            )));
-        }
         let event_id = reader.u32("event_id")?;
         let presentation_time_delta = reader.u32("event_presentation_time_delta")?;
         let duration = reader.u32("event_duration")?;
@@ -151,11 +179,11 @@ impl Serialize for EventInformationBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + self.body_len().unwrap_or(0))
+        box_len(BOX_HEADER_MIN_SIZE + self.body_len())
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let body = self.body_len()?;
+        let body = self.body_len();
         let need = box_len(BOX_HEADER_MIN_SIZE + body);
         need_out(buf, need, "EventInformationBox")?;
         let mut cursor = write_full_box_header(buf, &EVTI, need, self.version, self.flags, false)?;
@@ -194,6 +222,25 @@ pub struct EventDeliveryEnvelope {
     pub mpu_sequence_number: u32,
     /// The wrapped event box.
     pub event: EventInformationBox,
+}
+
+impl EventDeliveryEnvelope {
+    /// Build a Table 4.5 delivery wrapper around `event`.
+    ///
+    /// # Errors
+    /// An `asset_id` longer than its 32-bit length field.
+    pub fn new(
+        asset_id: Vec<u8>,
+        mpu_sequence_number: u32,
+        event: EventInformationBox,
+    ) -> Result<Self> {
+        fit_u32(asset_id.len(), "asset_id_length")?;
+        Ok(Self {
+            asset_id,
+            mpu_sequence_number,
+            event,
+        })
+    }
 }
 
 impl<'a> Parse<'a> for EventDeliveryEnvelope {

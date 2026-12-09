@@ -326,6 +326,21 @@ pub struct ContentIdBox {
     pub content_id: Vec<u8>,
 }
 
+impl ContentIdBox {
+    /// Build an OMA ContentID from every field of clause 5.2.4.3.1.
+    ///
+    /// # Errors
+    /// A `content_id` longer than its 16-bit length field.
+    pub fn new(version: u8, flags: u32, content_id: Vec<u8>) -> Result<Self> {
+        fit_u16(content_id.len(), "ContentIDLength")?;
+        Ok(Self {
+            version,
+            flags,
+            content_id,
+        })
+    }
+}
+
 impl<'a> Parse<'a> for ContentIdBox {
     type Error = Error;
 
@@ -420,6 +435,20 @@ pub struct OmaUriBox {
 }
 
 impl OmaUriBox {
+    /// Build a `cvru`/`lrcu` from every clause 6.3.2.3 field.
+    ///
+    /// # Errors
+    /// A URI that is not UTF-8.
+    pub fn new(kind: UriBoxKind, version: u8, flags: u32, uri: Vec<u8>) -> Result<Self> {
+        core::str::from_utf8(&uri).map_err(|_| Error::InvalidInput("OMA URI is not UTF-8"))?;
+        Ok(Self {
+            kind,
+            version,
+            flags,
+            uri,
+        })
+    }
+
     /// Parse the body of a `cvru`/`lrcu` of the given kind.
     pub fn parse_body(kind: UriBoxKind, body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE, kind.name())?;

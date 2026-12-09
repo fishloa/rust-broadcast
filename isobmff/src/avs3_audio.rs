@@ -834,6 +834,38 @@ pub struct Av3aSampleEntry {
 }
 
 impl Av3aSampleEntry {
+    /// Build a plain `av3a` entry from its AudioSampleEntry fields.
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn new(
+        reserved: [u8; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN],
+        entry_version: u16,
+        reserved_1: [u8; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN],
+        data_reference_index: u16,
+        channelcount: u16,
+        samplesize: u16,
+        compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
+        samplerate: u32,
+        config_boxes: alloc::vec::Vec<crate::box_support::OpaqueBox>,
+        trailing: alloc::vec::Vec<u8>,
+    ) -> Self {
+        Self {
+            entry: ParsedAudioSampleEntry {
+                reserved,
+                entry_version,
+                reserved_1,
+                data_reference_index,
+                channelcount,
+                samplesize,
+                compression_id_and_packet_size,
+                samplerate,
+                quicktime: None,
+                config_boxes,
+                trailing,
+            },
+        }
+    }
+
     /// Parse a complete `av3a` entry, box header included.
     pub fn parse_box(bytes: &[u8]) -> Result<Self> {
         let item = parse_box(bytes)?.0;
@@ -880,14 +912,14 @@ impl Av3aSampleEntry {
         self.entry.fixed_len()
     }
 
-    /// The typed `dca3` child, when present.
-    #[must_use]
-    pub fn specific_box(&self) -> Option<Ca3SpecificBox> {
+    /// The typed `dca3` child, or an error when its body is malformed.
+    pub fn specific_box(&self) -> Result<Option<Ca3SpecificBox>> {
         self.entry
             .config_boxes
             .iter()
             .find(|child| child.box_type == DCA3_FOURCC)
-            .and_then(|child| Ca3SpecificBox::parse(&child.data).ok())
+            .map(|child| Ca3SpecificBox::parse(&child.data))
+            .transpose()
     }
 
     /// Every child after the fixed audio fields, verbatim.

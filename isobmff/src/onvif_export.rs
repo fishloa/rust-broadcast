@@ -54,11 +54,15 @@ fn take_c_string(bytes: &[u8], cursor: &mut usize, what: &'static str) -> Result
     Ok(value)
 }
 
-fn string_len(value: &[u8]) -> Result<usize> {
-    if value.contains(&NUL) {
+fn string_len(value: &[u8]) -> usize {
+    value.len() + 1
+}
+
+fn check_strings(values: &[&[u8]]) -> Result<()> {
+    if values.iter().any(|value| value.contains(&NUL)) {
         return Err(Error::InvalidInput("ONVIF string contains a NUL byte"));
     }
-    Ok(value.len() + 1)
+    Ok(())
 }
 
 /// One `suep` track entry (clause 5.2). All four strings are
@@ -82,12 +86,33 @@ pub struct SurveillanceExportEntry {
 }
 
 impl SurveillanceExportEntry {
-    fn body_len(&self) -> Result<usize> {
-        Ok(U16_LEN
-            + string_len(&self.source_name)?
-            + string_len(&self.source_url)?
-            + string_len(&self.source_mac)?
-            + string_len(&self.source_line)?)
+    fn body_len(&self) -> usize {
+        U16_LEN
+            + string_len(&self.source_name)
+            + string_len(&self.source_url)
+            + string_len(&self.source_mac)
+            + string_len(&self.source_line)
+    }
+
+    /// Build one `suep` track entry, refusing embedded NUL terminators.
+    ///
+    /// # Errors
+    /// A string contains a NUL byte.
+    pub fn new(
+        track_id: u16,
+        source_name: Vec<u8>,
+        source_url: Vec<u8>,
+        source_mac: Vec<u8>,
+        source_line: Vec<u8>,
+    ) -> Result<Self> {
+        check_strings(&[&source_name, &source_url, &source_mac, &source_line])?;
+        Ok(Self {
+            track_id,
+            source_name,
+            source_url,
+            source_mac,
+            source_line,
+        })
     }
 
     fn serialize_into(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
@@ -134,21 +159,53 @@ pub struct SurveillanceExportBox {
 }
 
 impl SurveillanceExportBox {
-    fn body_len(&self) -> Result<usize> {
-        let mut entries = 0usize;
-        for entry in &self.entries {
-            entries = entries
-                .checked_add(entry.body_len()?)
-                .ok_or(Error::InvalidInput("suep entry length overflow"))?;
-        }
-        Ok(FULLBOX_EXTRA_SIZE
-            + string_len(&self.export_unit_name)?
-            + string_len(&self.export_unit_url)?
-            + string_len(&self.export_unit_mac)?
-            + U64_LEN
-            + string_len(&self.export_operator)?
-            + U32_LEN
-            + entries)
+    fn body_len(&self) -> usize {
+        let entries = self
+            .entries
+            .iter()
+            .fold(0usize, |sum, entry| sum.saturating_add(entry.body_len()));
+        FULLBOX_EXTRA_SIZE
+            .saturating_add(string_len(&self.export_unit_name))
+            .saturating_add(string_len(&self.export_unit_url))
+            .saturating_add(string_len(&self.export_unit_mac))
+            .saturating_add(U64_LEN)
+            .saturating_add(string_len(&self.export_operator))
+            .saturating_add(U32_LEN)
+            .saturating_add(entries)
+    }
+
+    /// Build a `suep` from every clause 5.2 field.
+    ///
+    /// # Errors
+    /// A string contains a NUL byte or `entries` does not fit `entry_count`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        version: u8,
+        flags: u32,
+        export_unit_name: Vec<u8>,
+        export_unit_url: Vec<u8>,
+        export_unit_mac: Vec<u8>,
+        export_unit_time: u64,
+        export_operator: Vec<u8>,
+        entries: Vec<SurveillanceExportEntry>,
+    ) -> Result<Self> {
+        check_strings(&[
+            &export_unit_name,
+            &export_unit_url,
+            &export_unit_mac,
+            &export_operator,
+        ])?;
+        fit_u32(entries.len(), "entry_count")?;
+        Ok(Self {
+            version,
+            flags,
+            export_unit_name,
+            export_unit_url,
+            export_unit_mac,
+            export_unit_time,
+            export_operator,
+            entries,
+        })
     }
 
     /// Parse the body of a `suep` (the bytes after its box header).
@@ -219,11 +276,11 @@ impl Serialize for SurveillanceExportBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + self.body_len().unwrap_or(0))
+        box_len(BOX_HEADER_MIN_SIZE + self.body_len())
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let body = self.body_len()?;
+        let body = self.body_len();
         let need = box_len(BOX_HEADER_MIN_SIZE + body);
         need_out(buf, need, "SurveillanceExportBox")?;
         let mut cursor = write_full_box_header(buf, &SUEP, need, self.version, self.flags, false)?;
@@ -269,6 +326,15 @@ pub struct CorrectStartTimeEntry {
 
 impl CorrectStartTimeEntry {
     const LEN: usize = U32_LEN + U64_LEN;
+
+    /// Build one `track_ID`/`startTime` pair.
+    #[must_use]
+    pub const fn new(track_id: u32, start_time: u64) -> Self {
+        Self {
+            track_id,
+            start_time,
+        }
+    }
 }
 
 /// `cstb`, the CorrectStartTimeBox (clause 5.3). A plain Box, unlike `suep`.
@@ -283,8 +349,21 @@ pub struct CorrectStartTimeBox {
 }
 
 impl CorrectStartTimeBox {
-    fn body_len(&self) -> usize {
-        U32_LEN + self.entries.len() * CorrectStartTimeEntry::LEN
+    fn body_len(&self) -> Result<usize> {
+        self.entries
+            .len()
+            .checked_mul(CorrectStartTimeEntry::LEN)
+            .and_then(|bytes| U32_LEN.checked_add(bytes))
+            .ok_or(Error::InvalidInput("cstb body length overflow"))
+    }
+
+    /// Build a `cstb` from its entries, checking `entry_count`.
+    ///
+    /// # Errors
+    /// More entries than the 32-bit `entry_count` can state.
+    pub fn new(entries: Vec<CorrectStartTimeEntry>) -> Result<Self> {
+        fit_u32(entries.len(), "entry_count")?;
+        Ok(Self { entries })
     }
 
     /// Parse the body of a `cstb` (the bytes after its box header).
@@ -328,11 +407,12 @@ impl Serialize for CorrectStartTimeBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + self.body_len())
+        box_len(BOX_HEADER_MIN_SIZE + self.body_len().unwrap_or(0))
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
+        let body = self.body_len()?;
+        let need = box_len(BOX_HEADER_MIN_SIZE + body);
         need_out(buf, need, "CorrectStartTimeBox")?;
         let mut cursor = write_box_header(buf, &CSTB, need)?;
         let count = fit_u32(self.entries.len(), "entry_count")?;

@@ -6,30 +6,42 @@
 //! suffix of each `Reserved_N` is inferred to be its byte count (6, 8, 2,
 //! 4), which makes the layout the standard 28-byte AudioSampleEntry. The
 //! inference is not stated in G.719 and needs a real file to confirm it.
-//! The `Reserved_2` field holding 16 is the sample size; the final `u16`
-//! samplerate word is zero. All reserved bytes are carried as read.
+//! Every G.719 reserved word is read and written as its own table field:
+//! a non-zero `reserved_8` is never reinterpreted as a QuickTime v1/v2
+//! sound-description extension.
 //!
 //! Spec-only: implemented from ITU-T G.719 (06/2008), not yet verified
 //! against a real file.
 
-use broadcast_core::len::need_out;
+use alloc::vec::Vec;
+
+use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
+use crate::box_support::{OpaqueBox, capture_children};
 use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, box_len, parse_box, write_box_header};
 use crate::error::{Error, Result};
-use crate::init_segment::{
-    AudioSampleEntryFields, ParsedAudioSampleEntry, audio_sample_entry_serialized_len,
-    parse_audio_sample_entry, serialize_audio_sample_entry,
-};
 
 /// `g719`, the G719SampleEntry (Table A.4).
 pub const G719: [u8; BOX_TYPE_SIZE] = *b"g719";
 /// `d719`, the G719SpecificBox (Table A.5).
 pub const D719: [u8; BOX_TYPE_SIZE] = *b"d719";
 
+const U16_LEN: usize = core::mem::size_of::<u16>();
 const U32_LEN: usize = core::mem::size_of::<u32>();
 const D719_BODY_LEN: usize = U32_LEN + 1;
+const RESERVED_6_LEN: usize = 6;
+const RESERVED_8_LEN: usize = 8;
+const RESERVED_4_LEN: usize = 4;
+const FIXED_LEN: usize = RESERVED_6_LEN
+    + U16_LEN
+    + RESERVED_8_LEN
+    + U16_LEN
+    + U16_LEN
+    + RESERVED_4_LEN
+    + U16_LEN
+    + U16_LEN;
 
 /// `G719SpecificBox` — the body of `d719` (Table A.5). The `vendor`
 /// four-CC and `decoder_version` are informative.
@@ -46,6 +58,15 @@ pub struct G719SpecificBox {
 }
 
 impl G719SpecificBox {
+    /// Build a `d719` from its two Table A.5 fields.
+    #[must_use]
+    pub const fn new(vendor: u32, decoder_version: u8) -> Self {
+        Self {
+            vendor,
+            decoder_version,
+        }
+    }
+
     /// Parse the body of a `d719` (the bytes after its box header).
     pub fn parse_body(bytes: &[u8]) -> Result<Self> {
         if bytes.len() != D719_BODY_LEN {
@@ -90,78 +111,121 @@ impl Serialize for G719SpecificBox {
     }
 }
 
-/// `G719SampleEntry` — Table A.4. Every fixed field is kept as read; the
-/// `d719` child is typed through [`Self::specific_box`].
+/// `G719SampleEntry` — Table A.4. Every field is its own typed value, so a
+/// non-zero reserved word cannot be mistaken for a QuickTime extension.
 ///
 /// Spec-only: implemented from ITU-T G.719 (06/2008), not yet verified against a real file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct G719SampleEntry {
-    entry: ParsedAudioSampleEntry,
+    /// `Reserved_6` (six bytes).
+    pub reserved_6: [u8; RESERVED_6_LEN],
+    /// `Data-reference-index`.
+    pub data_reference_index: u16,
+    /// `Reserved_8` (eight bytes), never a QuickTime version hint.
+    pub reserved_8: [u8; RESERVED_8_LEN],
+    /// `NumberOfChannels`.
+    pub channelcount: u16,
+    /// `Reserved_2`, the 16-bit sample size.
+    pub samplesize: u16,
+    /// `Reserved_4` (four bytes).
+    pub reserved_4: [u8; RESERVED_4_LEN],
+    /// `SamplingRate`, the high half of the 16.16 rate.
+    pub samplerate: u16,
+    /// `Reserved_2` after `SamplingRate`, the low half of the 16.16 rate.
+    pub samplerate_fraction: u16,
+    /// Child boxes after the fixed part, verbatim.
+    pub config_boxes: Vec<OpaqueBox>,
+    /// Bytes after the last framed child, kept for a byte-exact rewrite.
+    pub trailing: Vec<u8>,
 }
 
 impl G719SampleEntry {
+    /// Build a `g719` from every Table A.4 field.
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn new(
+        reserved_6: [u8; RESERVED_6_LEN],
+        data_reference_index: u16,
+        reserved_8: [u8; RESERVED_8_LEN],
+        channelcount: u16,
+        samplesize: u16,
+        reserved_4: [u8; RESERVED_4_LEN],
+        samplerate: u16,
+        samplerate_fraction: u16,
+        config_boxes: Vec<OpaqueBox>,
+        trailing: Vec<u8>,
+    ) -> Self {
+        Self {
+            reserved_6,
+            data_reference_index,
+            reserved_8,
+            channelcount,
+            samplesize,
+            reserved_4,
+            samplerate,
+            samplerate_fraction,
+            config_boxes,
+            trailing,
+        }
+    }
+
+    /// Bytes of the fixed part before the children.
+    pub(crate) const fn fixed_len(&self) -> usize {
+        FIXED_LEN
+    }
+
+    /// The typed `d719` child, or an error when its body is malformed.
+    pub fn specific_box(&self) -> Result<Option<G719SpecificBox>> {
+        self.config_boxes
+            .iter()
+            .find(|child| child.box_type == D719)
+            .map(|child| G719SpecificBox::parse_body(&child.data))
+            .transpose()
+    }
+
     /// Parse a complete `g719` entry, box header included.
     pub fn parse_box(bytes: &[u8]) -> Result<Self> {
         let item = parse_box(bytes)?.0;
         if item.four_cc() != G719 {
             return Err(Error::UnexpectedBox { expected: "g719" });
         }
+        need_in(item.body, FIXED_LEN, "g719 fixed fields")?;
+        let body = item.body;
+        let mut reserved_6 = [0u8; RESERVED_6_LEN];
+        reserved_6.copy_from_slice(&body[..RESERVED_6_LEN]);
+        let mut cursor = RESERVED_6_LEN;
+        let data_reference_index = Reader::at(body, cursor).u16("data-reference-index")?;
+        cursor += U16_LEN;
+        let mut reserved_8 = [0u8; RESERVED_8_LEN];
+        reserved_8.copy_from_slice(&body[cursor..cursor + RESERVED_8_LEN]);
+        cursor += RESERVED_8_LEN;
+        let channelcount = Reader::at(body, cursor).u16("NumberOfChannels")?;
+        cursor += U16_LEN;
+        let samplesize = Reader::at(body, cursor).u16("Reserved_2 (samplesize)")?;
+        cursor += U16_LEN;
+        let mut reserved_4 = [0u8; RESERVED_4_LEN];
+        reserved_4.copy_from_slice(&body[cursor..cursor + RESERVED_4_LEN]);
+        cursor += RESERVED_4_LEN;
+        let samplerate = Reader::at(body, cursor).u16("SamplingRate")?;
+        cursor += U16_LEN;
+        let samplerate_fraction =
+            Reader::at(body, cursor).u16("Reserved_2 (samplerate fraction)")?;
+        cursor += U16_LEN;
+        let captured = capture_children(&body[cursor..]).into_parts();
         Ok(Self {
-            entry: parse_audio_sample_entry(bytes, "g719")?,
+            reserved_6,
+            data_reference_index,
+            reserved_8,
+            channelcount,
+            samplesize,
+            reserved_4,
+            samplerate,
+            samplerate_fraction,
+            config_boxes: captured.0,
+            trailing: captured.1,
         })
-    }
-
-    /// The six `SampleEntry.reserved` bytes.
-    #[must_use]
-    pub fn reserved(&self) -> [u8; crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN] {
-        self.entry.reserved
-    }
-
-    /// `data_reference_index`.
-    #[must_use]
-    pub const fn data_reference_index(&self) -> u16 {
-        self.entry.data_reference_index
-    }
-
-    /// `NumberOfChannels`.
-    #[must_use]
-    pub const fn channelcount(&self) -> u16 {
-        self.entry.channelcount
-    }
-
-    /// `Reserved_2`, the 16-bit sample size.
-    #[must_use]
-    pub const fn samplesize(&self) -> u16 {
-        self.entry.samplesize
-    }
-
-    /// The 16.16 `SamplingRate` word; G.719 states 48000.0.
-    #[must_use]
-    pub const fn samplerate(&self) -> u32 {
-        self.entry.samplerate
-    }
-
-    /// Bytes of the fixed part before the children.
-    pub(crate) fn fixed_len(&self) -> usize {
-        self.entry.fixed_len()
-    }
-
-    /// The typed `d719` child, when present.
-    #[must_use]
-    pub fn specific_box(&self) -> Option<G719SpecificBox> {
-        self.entry
-            .config_boxes
-            .iter()
-            .find(|child| child.box_type == D719)
-            .and_then(|child| G719SpecificBox::parse_body(&child.data).ok())
-    }
-
-    /// Every child after the fixed audio fields, verbatim.
-    #[must_use]
-    pub fn config_boxes(&self) -> &[crate::box_support::OpaqueBox] {
-        &self.entry.config_boxes
     }
 }
 
@@ -177,30 +241,39 @@ impl Serialize for G719SampleEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        audio_sample_entry_serialized_len(
-            &self.entry.quicktime,
-            &self.entry.config_boxes,
-            &self.entry.trailing,
-        )
+        let children: usize = self
+            .config_boxes
+            .iter()
+            .map(Serialize::serialized_len)
+            .sum();
+        box_len(BOX_HEADER_MIN_SIZE + FIXED_LEN + children + self.trailing.len())
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        serialize_audio_sample_entry(
-            buf,
-            AudioSampleEntryFields {
-                fourcc: &G719,
-                reserved: self.entry.reserved,
-                entry_version: self.entry.entry_version,
-                reserved_1: self.entry.reserved_1,
-                data_reference_index: self.entry.data_reference_index,
-                channelcount: self.entry.channelcount,
-                samplesize: self.entry.samplesize,
-                compression_id_and_packet_size: self.entry.compression_id_and_packet_size,
-                samplerate: self.entry.samplerate,
-                quicktime: &self.entry.quicktime,
-                config_boxes: &self.entry.config_boxes,
-                trailing: &self.entry.trailing,
-            },
-        )
+        let need = self.serialized_len();
+        need_out(buf, need, "G719SampleEntry")?;
+        let mut cursor = write_box_header(buf, &G719, need)?;
+        buf[cursor..cursor + RESERVED_6_LEN].copy_from_slice(&self.reserved_6);
+        cursor += RESERVED_6_LEN;
+        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.data_reference_index.to_be_bytes());
+        cursor += U16_LEN;
+        buf[cursor..cursor + RESERVED_8_LEN].copy_from_slice(&self.reserved_8);
+        cursor += RESERVED_8_LEN;
+        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.channelcount.to_be_bytes());
+        cursor += U16_LEN;
+        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.samplesize.to_be_bytes());
+        cursor += U16_LEN;
+        buf[cursor..cursor + RESERVED_4_LEN].copy_from_slice(&self.reserved_4);
+        cursor += RESERVED_4_LEN;
+        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.samplerate.to_be_bytes());
+        cursor += U16_LEN;
+        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.samplerate_fraction.to_be_bytes());
+        cursor += U16_LEN;
+        for child in &self.config_boxes {
+            cursor += child.serialize_into(&mut buf[cursor..])?;
+        }
+        buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
+        cursor += self.trailing.len();
+        Ok(cursor)
     }
 }

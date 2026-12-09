@@ -58,6 +58,37 @@ pub struct WMPaceInfoBox {
     pub reserved: u8,
 }
 
+impl WMPaceInfoBox {
+    /// Build a pace info from every syntax field, checking the bit widths.
+    ///
+    /// # Errors
+    ///
+    /// A `position` wider than 15 bits or a `reserved` wider than 5 bits.
+    pub fn new(
+        version: u8,
+        variant: u8,
+        emulation_1: bool,
+        position: u16,
+        emulation_2: bool,
+        firstpart: bool,
+        lastpart: bool,
+        reserved: u8,
+    ) -> Result<Self> {
+        fit_mask(position, POSITION_MASK, "position")?;
+        fit_mask(reserved, RESERVED_MASK, "reserved")?;
+        Ok(Self {
+            version,
+            variant,
+            emulation_1,
+            position,
+            emulation_2,
+            firstpart,
+            lastpart,
+            reserved,
+        })
+    }
+}
+
 impl<'a> Parse<'a> for WMPaceInfoBox {
     type Error = Error;
 

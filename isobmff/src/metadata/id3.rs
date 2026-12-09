@@ -29,13 +29,54 @@ pub const ID32: [u8; BOX_TYPE_SIZE] = *b"ID32";
 
 const LANGUAGE_LEN: usize = core::mem::size_of::<u16>();
 const LANGUAGE_CHAR_COUNT: usize = 3;
-const LANGUAGE_BITS: u64 = 5;
 const LANGUAGE_MASK: u16 = 0x1F;
 const PAD_MASK: u16 = 0x8000;
 const PAD_SHIFT: u32 = 15;
 const FIRST_LANGUAGE_SHIFT: u32 = 10;
 const SECOND_LANGUAGE_SHIFT: u32 = 5;
 const LANGUAGE_LETTER_BASE: u8 = 0x60;
+
+/// Three 5-bit ISO-639-2/T characters from 3GPP TS 26.244 Table 8.13.
+///
+/// The private values cannot exceed the 5 bits each character occupies, so
+/// [`Self::code`] cannot overflow when adding the ASCII lower-case base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct Id3Language {
+    values: [u8; LANGUAGE_CHAR_COUNT],
+}
+
+impl Id3Language {
+    /// Check that each character fits its 5-bit field.
+    ///
+    /// # Errors
+    /// A character wider than 5 bits.
+    pub fn new(values: [u8; LANGUAGE_CHAR_COUNT]) -> Result<Self> {
+        for value in values {
+            fit_mask(value, LANGUAGE_MASK as u8, "Language")?;
+        }
+        Ok(Self { values })
+    }
+
+    /// The packed `Pad`-free 15-bit language word.
+    #[must_use]
+    pub const fn packed(&self) -> u16 {
+        (self.values[0] as u16) << FIRST_LANGUAGE_SHIFT
+            | (self.values[1] as u16) << SECOND_LANGUAGE_SHIFT
+            | self.values[2] as u16
+    }
+
+    /// The three ISO-639-2/T lower-case letters this field encodes.
+    #[must_use]
+    pub const fn code(&self) -> [u8; LANGUAGE_CHAR_COUNT] {
+        [
+            self.values[0] + LANGUAGE_LETTER_BASE,
+            self.values[1] + LANGUAGE_LETTER_BASE,
+            self.values[2] + LANGUAGE_LETTER_BASE,
+        ]
+    }
+}
 
 /// An opaque ID3v2 tag payload, borrowed from the file.
 ///
@@ -97,8 +138,8 @@ pub struct Id3v2Box<'a> {
     pub flags: u32,
     /// The `Pad` bit, carried as read.
     pub pad: u8,
-    /// `Language` as three packed 5-bit values.
-    pub language: [u8; LANGUAGE_CHAR_COUNT],
+    /// `Language` as three checked 5-bit values.
+    pub language: Id3Language,
     /// A complete ID3 version 2.x.x tag.
     pub data: Id3v2Data<'a>,
 }
@@ -107,11 +148,31 @@ impl<'a> Id3v2Box<'a> {
     /// The three ISO-639-2/T lower-case letters `Language` encodes.
     #[must_use]
     pub const fn language_code(&self) -> [u8; LANGUAGE_CHAR_COUNT] {
-        [
-            self.language[0] + LANGUAGE_LETTER_BASE,
-            self.language[1] + LANGUAGE_LETTER_BASE,
-            self.language[2] + LANGUAGE_LETTER_BASE,
-        ]
+        self.language.code()
+    }
+
+    /// Build an `ID32` from every Table 8.13 field.
+    ///
+    /// # Errors
+    /// A version or flags other than zero, or a `Pad` value above 1.
+    pub fn new(
+        version: u8,
+        flags: u32,
+        pad: u8,
+        language: Id3Language,
+        data: Id3v2Data<'a>,
+    ) -> Result<Self> {
+        if version != 0 || flags != 0 {
+            return Err(Error::InvalidInput("ID32 requires version 0, flags 0"));
+        }
+        fit_mask(pad, 1, "Pad")?;
+        Ok(Self {
+            version,
+            flags,
+            pad,
+            language,
+            data,
+        })
     }
 
     /// Parse the body of an `ID32` (the bytes after its box header).
@@ -124,11 +185,11 @@ impl<'a> Id3v2Box<'a> {
             version: bytes[0],
             flags: Reader::at(bytes, 1).u24("flags")?,
             pad: u8::from(packed & PAD_MASK != 0),
-            language: [
+            language: Id3Language::new([
                 ((packed >> FIRST_LANGUAGE_SHIFT) & LANGUAGE_MASK) as u8,
                 ((packed >> SECOND_LANGUAGE_SHIFT) & LANGUAGE_MASK) as u8,
                 (packed & LANGUAGE_MASK) as u8,
-            ],
+            ])?,
             data: Id3v2Data::new(&bytes[FULLBOX_EXTRA_SIZE + LANGUAGE_LEN..]),
         })
     }
@@ -163,12 +224,8 @@ impl Serialize for Id3v2Box<'_> {
         let need = self.serialized_len();
         need_out(buf, need, "Id3v2Box")?;
         let mut cursor = write_full_box_header(buf, &ID32, need, self.version, self.flags, false)?;
-        let mut packed = (fit_mask(u64::from(self.pad), 1, "Pad")? as u16) << PAD_SHIFT;
-        for (index, value) in self.language.iter().enumerate() {
-            let shift = (LANGUAGE_CHAR_COUNT - 1 - index) as u32 * LANGUAGE_BITS as u32;
-            packed |=
-                (fit_mask(u64::from(*value), LANGUAGE_MASK as u64, "Language")? as u16) << shift;
-        }
+        let packed =
+            (fit_mask(u64::from(self.pad), 1, "Pad")? as u16) << PAD_SHIFT | self.language.packed();
         buf[cursor..cursor + LANGUAGE_LEN].copy_from_slice(&packed.to_be_bytes());
         cursor += LANGUAGE_LEN;
         cursor += self.data.serialize_into(&mut buf[cursor..])?;
@@ -228,8 +285,8 @@ pub struct OwnedId3v2Box {
     pub flags: u32,
     /// The `Pad` bit.
     pub pad: u8,
-    /// `Language` as three packed 5-bit values.
-    pub language: [u8; LANGUAGE_CHAR_COUNT],
+    /// `Language` as three checked 5-bit values.
+    pub language: Id3Language,
     /// A complete ID3 version 2.x.x tag.
     pub data: Id3v2DataOwned,
 }
@@ -257,14 +314,34 @@ impl OwnedId3v2Box {
         Ok(Id3v2Box::parse_body(bytes)?.into())
     }
 
+    /// Build an owned `ID32` from every Table 8.13 field.
+    ///
+    /// # Errors
+    /// A version or flags other than zero, or a `Pad` value above 1.
+    pub fn new(
+        version: u8,
+        flags: u32,
+        pad: u8,
+        language: Id3Language,
+        data: Id3v2DataOwned,
+    ) -> Result<Self> {
+        if version != 0 || flags != 0 {
+            return Err(Error::InvalidInput("ID32 requires version 0, flags 0"));
+        }
+        fit_mask(pad, 1, "Pad")?;
+        Ok(Self {
+            version,
+            flags,
+            pad,
+            language,
+            data,
+        })
+    }
+
     /// The three ISO-639-2/T lower-case letters `Language` encodes.
     #[must_use]
     pub const fn language_code(&self) -> [u8; LANGUAGE_CHAR_COUNT] {
-        [
-            self.language[0] + LANGUAGE_LETTER_BASE,
-            self.language[1] + LANGUAGE_LETTER_BASE,
-            self.language[2] + LANGUAGE_LETTER_BASE,
-        ]
+        self.language.code()
     }
 }
 

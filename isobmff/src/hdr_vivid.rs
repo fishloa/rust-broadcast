@@ -44,6 +44,24 @@ pub struct CuvvConfigurationBox {
     pub reserved: [u32; RESERVED_WORDS],
 }
 
+impl CuvvConfigurationBox {
+    /// Build a `cuvv` from every field of Table 7.
+    #[must_use]
+    pub const fn new(
+        cuva_version_map: u16,
+        terminal_provide_code: u16,
+        terminal_provide_oriented_code: u16,
+        reserved: [u32; RESERVED_WORDS],
+    ) -> Self {
+        Self {
+            cuva_version_map,
+            terminal_provide_code,
+            terminal_provide_oriented_code,
+            reserved,
+        }
+    }
+}
+
 impl<'a> Parse<'a> for CuvvConfigurationBox {
     type Error = Error;
 

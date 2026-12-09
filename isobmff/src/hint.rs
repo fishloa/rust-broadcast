@@ -2024,6 +2024,31 @@ impl ReceivedCryptoIpVersion {
 
 broadcast_core::impl_spec_display!(ReceivedCryptoIpVersion);
 
+/// The `destIP` of a [`ReceivedCryptoContextIdBox`], sized by `ip_version`.
+/// The IPv6 arm keeps the standard's printed `unsigned int(64)` width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum ReceivedCryptoDestination {
+    /// A 32-bit IPv4 destination address.
+    V4(u32),
+    /// A 64-bit IPv6 destination as printed in the standard.
+    V6(u64),
+}
+
+impl ReceivedCryptoDestination {
+    /// The spec label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::V4(_) => "4",
+            Self::V6(_) => "6",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(ReceivedCryptoDestination);
+
 /// `ccid`, the ReceivedCryptoContextIdBox (ISO/IEC 14496-12:2026
 /// §9.4.3.2.2). A plain Box in the `additionaldata` of an SRTP reception
 /// hint sample entry (`rsrp`).
@@ -2044,7 +2069,30 @@ pub struct ReceivedCryptoContextIdBox {
     /// `ip_version` (4 or 6).
     pub ip_version: ReceivedCryptoIpVersion,
     /// `destIP`: 4 bytes for IPv4, 8 for IPv6 as printed.
-    pub dest_ip: u64,
+    pub dest_ip: ReceivedCryptoDestination,
+}
+
+impl ReceivedCryptoContextIdBox {
+    /// Build a `ccid` from every field of §9.4.3.2.2.
+    ///
+    /// # Errors
+    /// An `ip_version` that disagrees with the `dest_ip` variant.
+    pub fn new(
+        dest_port: u16,
+        ip_version: ReceivedCryptoIpVersion,
+        dest_ip: ReceivedCryptoDestination,
+    ) -> Result<Self> {
+        if ip_version.name() != dest_ip.name() {
+            return Err(Error::InvalidInput(
+                "ccid ip_version does not match destIP width",
+            ));
+        }
+        Ok(Self {
+            dest_port,
+            ip_version,
+            dest_ip,
+        })
+    }
 }
 
 impl<'a> Parse<'a> for ReceivedCryptoContextIdBox {
@@ -2055,6 +2103,7 @@ impl<'a> Parse<'a> for ReceivedCryptoContextIdBox {
         if item.four_cc() != CCID {
             return Err(Error::UnexpectedBox { expected: "ccid" });
         }
+        need_in(item.body, U16_LEN + U8_LEN, "ip_version")?;
         let ip_version_byte = item.body.get(U16_LEN).copied();
         let ip_len = match ip_version_byte {
             Some(IP_VERSION_V4) => U32_LEN,
@@ -2081,10 +2130,13 @@ impl<'a> Parse<'a> for ReceivedCryptoContextIdBox {
             } else {
                 ReceivedCryptoIpVersion::V6
             },
-            dest_ip: if ip_len == U32_LEN {
-                u64::from(Reader::at(item.body, U16_LEN + U8_LEN).u32("destIP")?)
-            } else {
-                Reader::at(item.body, U16_LEN + U8_LEN).u64("destIP")?
+            dest_ip: match ip_version_byte {
+                Some(IP_VERSION_V4) => ReceivedCryptoDestination::V4(
+                    Reader::at(item.body, U16_LEN + U8_LEN).u32("destIP")?,
+                ),
+                _ => ReceivedCryptoDestination::V6(
+                    Reader::at(item.body, U16_LEN + U8_LEN).u64("destIP")?,
+                ),
             },
         })
     }
@@ -2094,9 +2146,9 @@ impl Serialize for ReceivedCryptoContextIdBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        let ip_len = match self.ip_version {
-            ReceivedCryptoIpVersion::V4 => U32_LEN,
-            ReceivedCryptoIpVersion::V6 => U64_LEN,
+        let ip_len = match self.dest_ip {
+            ReceivedCryptoDestination::V4(_) => U32_LEN,
+            ReceivedCryptoDestination::V6(_) => U64_LEN,
         };
         box_len(BOX_HEADER_MIN_SIZE + U16_LEN + U8_LEN + ip_len)
     }
@@ -2104,18 +2156,23 @@ impl Serialize for ReceivedCryptoContextIdBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "ReceivedCryptoContextIdBox")?;
-        let ip_len = need - BOX_HEADER_MIN_SIZE - U16_LEN - U8_LEN;
         let mut cursor = write_box_header(buf, &CCID, need)?;
         buf[cursor..cursor + U16_LEN].copy_from_slice(&self.dest_port.to_be_bytes());
         cursor += U16_LEN;
-        buf[cursor] = match self.ip_version {
-            ReceivedCryptoIpVersion::V4 => IP_VERSION_V4,
-            ReceivedCryptoIpVersion::V6 => IP_VERSION_V6,
-        };
-        cursor += U8_LEN;
-        let bytes = self.dest_ip.to_be_bytes();
-        buf[cursor..cursor + ip_len].copy_from_slice(&bytes[bytes.len() - ip_len..]);
-        cursor += ip_len;
+        match self.dest_ip {
+            ReceivedCryptoDestination::V4(value) => {
+                buf[cursor] = IP_VERSION_V4;
+                cursor += U8_LEN;
+                buf[cursor..cursor + U32_LEN].copy_from_slice(&value.to_be_bytes());
+                cursor += U32_LEN;
+            }
+            ReceivedCryptoDestination::V6(value) => {
+                buf[cursor] = IP_VERSION_V6;
+                cursor += U8_LEN;
+                buf[cursor..cursor + U64_LEN].copy_from_slice(&value.to_be_bytes());
+                cursor += U64_LEN;
+            }
+        }
         Ok(cursor)
     }
 }
@@ -2349,9 +2406,10 @@ fn parse_rtp_children(body: &[u8]) -> Result<Vec<RtpEntryChild>> {
             )?),
             RSSR => RtpEntryChild::ReceivedSsrc(ReceivedSsrcBox::parse_body(child.payload())?),
             SRPP => RtpEntryChild::SrtpProcess(SrtpProcessBox::parse(child.bytes)?),
-            CCID => RtpEntryChild::ReceivedCryptoContextId(ReceivedCryptoContextIdBox::parse(
-                child.bytes,
-            )?),
+            CCID => ReceivedCryptoContextIdBox::parse(child.bytes).map_or_else(
+                |_| RtpEntryChild::Opaque(opaque_from_child(&child)),
+                RtpEntryChild::ReceivedCryptoContextId,
+            ),
             fourcc if fourcc == *b"sinf" => RtpEntryChild::SchemeInformation(
                 alloc::boxed::Box::new(crate::cenc::ProtectionSchemeInfoBox::parse(child.bytes)?),
             ),
