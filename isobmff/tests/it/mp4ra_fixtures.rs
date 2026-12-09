@@ -941,3 +941,28 @@ fn cmaf_structural_brands_on_gpac_cmaf_headers() {
         assert_eq!(file_type.try_to_bytes().expect("ftyp bytes"), ftyp);
     }
 }
+
+/// Two brands newly typed from held documents, read out of a real file's `ftyp`
+/// (IAMF v2.0.0 brands and OMA DRM Content Format V2.1 clause 7.1.1).
+#[test]
+fn iamf_and_opf2_brands_on_real_files() {
+    use isobmff::registered::Brand;
+    for (path, want, label) in [
+        ("mp4/codecs-4258/ffmpeg-iamf-flac.mp4", Brand::Iamf, "iamf"),
+        ("mp4/oma/bento4-pdcf-ctr.mp4", Brand::Opf2, "opf2"),
+    ] {
+        let ftyp = one(path, b"ftyp");
+        let file_type = isobmff::segments::FileTypeBox::parse_box(&ftyp).expect("ftyp");
+        assert!(
+            file_type.compatible_brand_types().contains(&want),
+            "{path}: {want} among {:?}",
+            file_type.compatible_brands
+        );
+        assert_eq!(want.name(), label);
+        assert_eq!(
+            file_type.try_to_bytes().expect("ftyp bytes"),
+            ftyp,
+            "{path}"
+        );
+    }
+}

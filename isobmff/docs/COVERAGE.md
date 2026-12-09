@@ -171,15 +171,15 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
 | `aux-info-types.csv` | 7 | 2 | 0 | 5 | 0 |
-| `boxes.csv` | 281 | 187 | 0 | 70 | 24 |
+| `boxes.csv` | 281 | 187 | 8 | 62 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 0 | 18 | 0 |
-| `brands.csv` | 291 | 159 | 0 | 132 | 0 |
+| `brands.csv` | 291 | 178 | 0 | 113 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 5 | 0 | 0 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
 | `entity-groups.csv` | 29 | 24 | 0 | 5 | 0 |
-| `handlers.csv` | 49 | 39 | 0 | 10 | 0 |
+| `handlers.csv` | 49 | 39 | 1 | 9 | 0 |
 | `item-properties.csv` | 85 | 57 | 0 | 28 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
 | `item-types.csv` | 27 | 22 | 0 | 5 | 0 |
@@ -187,20 +187,20 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 11 | 0 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 135 | 0 | 56 | 0 |
-| `sample-entries-boxes.csv` | 100 | 62 | 0 | 38 | 0 |
+| `sample-entries.csv` | 191 | 135 | 3 | 53 | 0 |
+| `sample-entries-boxes.csv` | 100 | 62 | 1 | 37 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 58 | 0 | 9 | 0 |
 | `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
 | `stream-types.csv` | 15 | 0 | 0 | 0 | 15 |
 | `textualcontent.csv` | 25 | 0 | 0 | 0 | 25 |
 | `track-groups.csv` | 10 | 5 | 0 | 5 | 0 |
-| `track-references.csv` | 44 | 39 | 0 | 5 | 0 |
+| `track-references.csv` | 44 | 41 | 0 | 3 | 0 |
 | `track-references-qt.csv` | 5 | 5 | 0 | 0 | 0 |
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 46 | 0 | 8 | 7 |
-| **Total** | 1566 | 983 | 0 | 428 | 155 |
+| **Total** | 1566 | 1004 | 13 | 394 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code

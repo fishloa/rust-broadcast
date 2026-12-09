@@ -24,6 +24,10 @@
 //! view does not.
 //!
 //! Registration source: `private/specs-verified/mpeg/isobmff/mp4ra/`.
+//!
+//! The 3GPP VR/DASH/TV, OMA DRM PDCF, SL-HDR, DTS CMAF, ATSC A/345, AOM ID3-in-CMAF, CTA-5001-E,
+//! T/AI 109.7 and IAMF brands and the `cdtg`/`shsc` track references cite their clauses in
+//! `private/specs-verified/<family>/isobmff/mp4ra-identifiers-2026-12-08.md`.
 
 use crate::box_types::BOX_TYPE_SIZE;
 
@@ -224,6 +228,25 @@ registered_code_enum! {
         Cevb => b"cevb", "cevb", "EVC Baseline CMAF media profile brand (MP4RA)";
         Cevm => b"cevm", "cevm", "EVC Main CMAF media profile brand (MP4RA)";
         Clv1 => b"clv1", "clv1", "LCEVC Main CMAF media profile brand (MP4RA; ISO/IEC 23000-19:2024/Amd 1:2024 Annex O names the `lvc1` sample entry)";
+        B3gvr => b"3gvr", "3gvr", "3GPP VR file brand (3GPP TS 26.118 clause 8.2)";
+        B3vra => b"3vra", "3vra", "3GPP VR advanced video media profile brand (3GPP TS 26.118 clause 5.2.4.2)";
+        B3vrb => b"3vrb", "3vrb", "3GPP VR basic video media profile brand (3GPP TS 26.118 clause 5.2.2.2)";
+        B3vrm => b"3vrm", "3vrm", "3GPP VR main video media profile brand (3GPP TS 26.118 clause 5.2.3.2)";
+        B3gmA => b"3gmA", "3gmA", "3GP-DASH media segment brand (3GPP TS 26.247 clause 9.2.3.4)";
+        B3gtv => b"3gtv", "3gtv", "3GP TV file format brand (3GPP TS 26.116 clause 5.1.2)";
+        Opf2 => b"opf2", "opf2", "OMA DRM PDCF brand (OMA DRM Content Format V2.1 clause 7.1.1)";
+        Slh1 => b"slh1", "slh1", "SL-HDR1 reconstruction metadata brand (ETSI TS 103 433-1 Annex H)";
+        Slh2 => b"slh2", "slh2", "SL-HDR2 reconstruction metadata brand (ETSI TS 103 433-1 Annex H)";
+        Slh3 => b"slh3", "slh3", "SL-HDR3 reconstruction metadata brand (ETSI TS 103 433-1 Annex H)";
+        Dts1 => b"dts1", "dts1", "DTS-HD CMAF media profile brand (ETSI TS 102 114 Annex H.1.7)";
+        Dts2 => b"dts2", "dts2", "DTS-UHD Profile 2 CMAF media profile brand (ETSI TS 103 491 Annex E.2.7)";
+        Dts3 => b"dts3", "dts3", "DTS-UHD Profile 3 CMAF media profile brand (ETSI TS 103 491 Annex E.2.7)";
+        Cafr => b"cafr", "cafr", "Full Range Constrained Baseline VVC CMAF media profile brand (ATSC A/345 Table 5.1, clause 5.1.2)";
+        Aid3 => b"aid3", "aid3", "ID3 timed metadata in CMAF brand (AOM ID3-in-CMAF clause 2.3)";
+        Cdm1 => b"cdm1", "cdm1", "WAVE CDM1 HDR10 video CMAF media profile brand (CTA-5001-E Table 1)";
+        Cdm4 => b"cdm4", "cdm4", "WAVE CDM4 HDR10 video CMAF media profile brand (CTA-5001-E Table 1)";
+        Ca3a => b"ca3a", "ca3a", "AVS3 audio CMAF track brand (T/AI 109.7 clause 6.1.1)";
+        Iamf => b"iamf", "iamf", "IAMF ISOBMFF encapsulation brand (IAMF v2.0.0, ISO-BMFF IAMF Encapsulation, General Requirements & Brands)";
         Qt => b"qt  ", "qt", "QuickTime brand (QuickTime File Format)";
         Av01 => b"av01", "av01", "AV1 image brand (AV1 ISOBMFF binding)";
         B3ge6 => b"3ge6", "3ge6", "3GPP Release 6 extended-presentation brand (ETSI TS 126 244)";
@@ -396,6 +419,8 @@ registered_code_enum! {
         Font => b"font", "font", "Font track reference (ISO/IEC 14496-12:2026 8.3.3.4)";
         Hind => b"hind", "hind", "Hint dependency reference (ISO/IEC 14496-12:2026 8.3.3.4)";
         Hint => b"hint", "hint", "Hint track reference (ISO/IEC 14496-12:2026 8.3.3.4)";
+        Cdtg => b"cdtg", "cdtg", "Collective timed-metadata description track reference (ISO/IEC 14496-12:2026 8.3.3.2)";
+        Shsc => b"shsc", "shsc", "Shadow sync track reference (ISO/IEC 14496-12:2026 8.3.3.2, 8.6.3.1)";
         Subt => b"subt", "subt", "Subtitle track reference (ISO/IEC 14496-12:2026 8.3.3.4)";
         Thmb => b"thmb", "thmb", "Thumbnail track reference (ISO/IEC 14496-12:2026 8.3.3.4)";
         Vdep => b"vdep", "vdep", "Auxiliary depth video track reference (ISO/IEC 14496-12:2026 8.3.3.4)";

@@ -85,12 +85,32 @@ TYPED['Brand']=TYPED['Brand']|TYPED.pop('ImageBrand')|TYPED.pop('MiafBrand')  # 
 
 # spec map -------------------------------------------------------------------------
 HELD={'ISO','QT-TN2162','NALu Video','HEIF','3GPP','QT','DASH','AVIF','AV1-ISOBMFF','Dolby Vision','ETSI AC-3','ETSI AC-4','DTS','Event Message','MP4v2','CMAF','DVB','OMA DRM 2.0','DECE','JPEG2000','MIAF','ISO-Text','MPEG-H','UNCV','V3C-SYS','Apple','JPM','JPX','JPXR','JPSearch','JPEG Systems','ISO-UNCA','3GPP2'}
+# Codes whose defining document is held but whose CSV spec name is shared with
+# codes from documents that are not held. Each entry pins the CSV spec string,
+# so a registry change cannot silently mark a different document as held.
+HELD_BY_CODE={
+ ('boxes','ID32'):'id3v2', ('handlers','ID32'):'id3v2',
+ ('boxes','ccid'):'OMA DRM 2.1', ('boxes','cvru'):'OMA DRM 2.1', ('boxes','lrcu'):'OMA DRM 2.1',
+ ('boxes','suep'):'ONVIF', ('boxes','cstb'):'ONVIF', ('boxes','evti'):'ATSC 3.0 A337',
+ ('boxes','wmpi'):'DASH-IF watermarking',
+ ('sample-entries','g719'):'ITU G.719', ('sample-entries','av3a'):'T-AI-109.7',
+ ('sample-entries','avst'):'Avs2', ('sample-entries-boxes','cuvv'):'UWA',
+ ('brands','3gvr'):'3GPP-VR', ('brands','3vra'):'3GPP-VR', ('brands','3vrb'):'3GPP-VR',
+ ('brands','3vrm'):'3GPP-VR', ('brands','3gmA'):'3GPP-DASH', ('brands','3gtv'):'3GPP-TVP',
+ ('brands','opf2'):'OMA DRM 2.1', ('brands','slh1'):'SL-HDR', ('brands','slh2'):'SL-HDR',
+ ('brands','slh3'):'SL-HDR', ('brands','dts1'):'DTS-HD', ('brands','dts2'):'DTS-UHD',
+ ('brands','dts3'):'DTS-UHD', ('brands','cafr'):'ATSC 3.0 A345', ('brands','aid3'):'CMAF-ID3',
+ ('brands','cdm1'):'SCTE-215-1-1b', ('brands','cdm4'):'SCTE-215-1-1b',
+ ('brands','ca3a'):'T-AI-109.7', ('brands','iamf'):'AOM-IAMF',
+ ('track-references','cdtg'):'OMAF', ('track-references','shsc'):'OMAF',
+}
 NALU_POST_2017={'acgl','amgl','vvcb','evir','evc1','evcC','evs1','evs2','evsC','evm1','nnr1','nnrC','dcfi','lbli','minp','oinf','opth','pss1','rror','spid','spli','spor','sulm','trif','tsas','vopi','pprr','nfas','nfcs','nnet','mixn','recr','subp','vref','vreg','vvcN','supm','evcr','snut','cstg','alte','swtk'}
 def held(table,code,spec):
     if spec=='NALu Video' and code in NALU_POST_2017: return False
     # ISO/IEC 14496-30 is held only as an editors' working draft (no date, no
     # edition), so its codes stay pinned as not held until an edition is held.
     if spec=='ISO-Text': return False
+    if HELD_BY_CODE.get((table,code))==spec: return True
     return spec in HELD
 
 # table typed kinds ------------------------------------------------------------------
