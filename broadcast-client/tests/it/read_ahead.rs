@@ -678,3 +678,61 @@ fn large_limits_are_accepted_and_never_pause_a_small_file() {
         128 << 30,
     )));
 }
+
+/// A live TF1 head whose two data PIDs carry 1-byte samples stamped PTS 0
+/// while video sits near 72 000 s (#4859).
+fn tf1_data_pts0() -> Option<Vec<u8>> {
+    test_fixtures::require_bytes(
+        "ts/tf1-data-pid-pts0-head-2-mb-zenith-tv.ts",
+        "read_ahead data track at PTS 0",
+    )
+}
+
+/// The capture's real rate, about 550 kB/s.
+const TF1_BYTES_PER_SECOND: u64 = 550_000;
+
+#[test]
+fn a_data_track_at_pts_zero_does_not_pause_a_live_channel_before_playback() {
+    let mut session = open(limited(ReadAhead::time(seconds(30))));
+    let conn = connect(&mut session);
+
+    let Some(bytes) = tf1_data_pts0() else {
+        return;
+    };
+    let mut data_tracks = Vec::new();
+    let mut data_samples_at_zero = 0usize;
+    let mut fed = 0u64;
+    for chunk in bytes.chunks(CHUNK) {
+        let now = ts(fed * 1_000_000 / TF1_BYTES_PER_SECOND);
+        session.on_data(conn, chunk, now);
+        fed += chunk.len() as u64;
+        while let Some(event) = session.next_event() {
+            match &event {
+                Event::Tracks(specs) => {
+                    for spec in specs {
+                        if !spec.config.is_video() && !spec.config.is_audio() {
+                            data_tracks.push(spec.track_id);
+                        }
+                    }
+                }
+                Event::Sample { track, sample, .. }
+                    if data_tracks.contains(track)
+                        && sample.timing.and_then(|t| t.pts()) == Some(0) =>
+                {
+                    data_samples_at_zero += 1;
+                }
+                _ => {}
+            }
+        }
+        let actions = pump(&mut session, now);
+        assert!(
+            !pause_read(&actions, conn),
+            "a PTS-0 data sample paused the live channel at byte {fed}"
+        );
+    }
+    assert!(
+        data_samples_at_zero > 0,
+        "the fixture still delivers a data sample at PTS 0, so the case is exercised"
+    );
+    assert!(!session.read_paused(conn));
+}

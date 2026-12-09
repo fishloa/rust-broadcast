@@ -134,7 +134,7 @@ builds (see the table above against the in-tree versions below).
 | [`dvr-runtime`](#dvr-runtime) | Live transport protocols | 0.3.0 | — | no | 7 | not on crates.io |
 | [`hls-runtime`](#hls-runtime) | Live transport protocols | 0.18.0 | [![crates.io](https://img.shields.io/crates/v/hls-runtime.svg)](https://crates.io/crates/hls-runtime) | yes | 7 | on crates.io |
 | [`smooth-runtime`](#smooth-runtime) | Live transport protocols | 0.6.0 | — | no | 7 | not on crates.io |
-| [`broadcast-client`](#broadcast-client) | Live transport protocols | 0.10.0 | — | no | 8 | not on crates.io |
+| [`broadcast-client`](#broadcast-client) | Live transport protocols | 0.10.1 | — | no | 8 | not on crates.io |
 | [`ssai-runtime`](#ssai-runtime) | Servers, runtimes and tools | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/ssai-runtime.svg)](https://crates.io/crates/ssai-runtime) | yes | 3 | on crates.io |
 | [`dvb-tools`](#dvb-tools) | Servers, runtimes and tools | 17.2.0 | [![crates.io](https://img.shields.io/crates/v/dvb-tools.svg)](https://crates.io/crates/dvb-tools) | no | 4 | on crates.io |
 | [`playout-runtime`](#playout-runtime) | Servers, runtimes and tools | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/playout-runtime.svg)](https://crates.io/crates/playout-runtime) | yes | 4 | on crates.io |
@@ -728,7 +728,7 @@ Bytes-in/actions-out client session: auth layer, redirects, and TS-over-HTTP (`t
 
 - **Standards:** none (implementation-defined policy; requirements from zenith-tv player)
 - **Cargo description:** Generic sans-IO client session: auth, redirects, and TS-over-HTTP, HLS, DASH, Smooth, RTMP, RTSP, UDP/RTP and SRT sources.
-- **Version (in-tree):** 0.10.0 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 8
+- **Version (in-tree):** 0.10.1 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 8
 - **Depends on (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash), [`broadcast-hls`](#broadcast-hls), [`broadcast-net`](#broadcast-net), [`buffering-runtime`](#buffering-runtime), [`dash-runtime`](#dash-runtime), [`dvb-si`](#dvb-si), [`hls-runtime`](#hls-runtime), [`isobmff`](#isobmff), [`mpeg-ts`](#mpeg-ts), [`rtmp-runtime`](#rtmp-runtime), [`rtp-packet`](#rtp-packet), [`rtsp-runtime`](#rtsp-runtime), [`smooth-runtime`](#smooth-runtime), [`srt-runtime`](#srt-runtime), [`transmux`](#transmux)
 - **Used by (workspace):** [`multimux`](#multimux), [`test-harness`](#test-harness)
 - **Links:** [README](../broadcast-client/README.md) · [CHANGELOG](../broadcast-client/CHANGELOG.md) · [docs + spec pointer](../broadcast-client/docs/)
