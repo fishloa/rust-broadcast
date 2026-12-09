@@ -313,6 +313,13 @@ impl Meta {
     }
 }
 
+fn opaque_meta_child(child: &crate::box_types::BoxItem<'_>) -> MetaChild {
+    let mut opaque = OpaqueBox::new(child.four_cc(), child.payload().to_vec());
+    opaque.to_end = child.to_end();
+    opaque.largesize = child.has_largesize();
+    MetaChild::Opaque(opaque)
+}
+
 impl<'a> ParseWith<'a> for Meta {
     type Limits = Limits;
     type Error = Error;
@@ -346,10 +353,7 @@ impl Meta {
         for child in BoxIter::new(children_body) {
             let child = child?;
             if child.to_end() || child.has_largesize() {
-                let mut opaque = OpaqueBox::new(child.four_cc(), child.payload().to_vec());
-                opaque.to_end = child.to_end();
-                opaque.largesize = child.has_largesize();
-                children.push(MetaChild::Opaque(opaque));
+                children.push(opaque_meta_child(&child));
                 continue;
             }
             let parsed = match child.four_cc() {
@@ -365,21 +369,20 @@ impl Meta {
                     crate::file_delivery::FdItemInformationBox::parse_body(child.body)?,
                 ),
                 super::ilst::ILST => MetaChild::Ilst(Ilst::parse_body(child.body, limits)?),
-                super::id3::ID32 => {
-                    MetaChild::Id3v2(super::id3::OwnedId3v2Box::parse_body(child.body)?)
+                super::id3::ID32 => super::id3::OwnedId3v2Box::parse_body(child.body)
+                    .map(MetaChild::Id3v2)
+                    .unwrap_or_else(|_| opaque_meta_child(&child)),
+                crate::onvif_export::SUEP => {
+                    crate::onvif_export::SurveillanceExportBox::parse(child.bytes)
+                        .map(MetaChild::SurveillanceExport)
+                        .unwrap_or_else(|_| opaque_meta_child(&child))
                 }
-                crate::onvif_export::SUEP => MetaChild::SurveillanceExport(
-                    crate::onvif_export::SurveillanceExportBox::parse(child.bytes)?,
-                ),
-                crate::onvif_export::CSTB => MetaChild::CorrectStartTime(
-                    crate::onvif_export::CorrectStartTimeBox::parse(child.bytes)?,
-                ),
-                _ => {
-                    let mut opaque = OpaqueBox::new(child.four_cc(), child.payload().to_vec());
-                    opaque.to_end = child.to_end();
-                    opaque.largesize = child.has_largesize();
-                    MetaChild::Opaque(opaque)
+                crate::onvif_export::CSTB => {
+                    crate::onvif_export::CorrectStartTimeBox::parse(child.bytes)
+                        .map(MetaChild::CorrectStartTime)
+                        .unwrap_or_else(|_| opaque_meta_child(&child))
                 }
+                _ => opaque_meta_child(&child),
             };
             children.push(parsed);
         }

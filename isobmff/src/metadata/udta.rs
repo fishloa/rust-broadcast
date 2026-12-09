@@ -419,22 +419,26 @@ impl Udta {
                             .map(UdtaChild::Orientation)
                     })?
                 }
-                crate::oma_drm::CCID => {
-                    crate::box_support::keep_or_note(child.bytes, notes.as_deref_mut(), |_| {
-                        crate::oma_drm::ContentIdBox::parse(child.bytes)
-                            .map(UdtaChild::OmaContentId)
-                    })?
-                }
+                crate::oma_drm::CCID => match crate::oma_drm::ContentIdBox::parse(child.bytes) {
+                    Ok(typed) => Some(UdtaChild::OmaContentId(typed)),
+                    Err(err) => {
+                        note_opaque(child.bytes, notes.as_deref_mut(), err);
+                        None
+                    }
+                },
                 crate::oma_drm::CVRU | crate::oma_drm::LRCU => {
                     let kind = if fourcc == crate::oma_drm::CVRU {
                         crate::oma_drm::UriBoxKind::Cover
                     } else {
                         crate::oma_drm::UriBoxKind::Lyrics
                     };
-                    crate::box_support::keep_or_note(child.bytes, notes.as_deref_mut(), |_| {
-                        crate::oma_drm::OmaUriBox::parse_body(kind, child.body)
-                            .map(UdtaChild::OmaDrmUri)
-                    })?
+                    match crate::oma_drm::OmaUriBox::parse_body(kind, child.body) {
+                        Ok(typed) => Some(UdtaChild::OmaDrmUri(typed)),
+                        Err(err) => {
+                            note_opaque(child.bytes, notes.as_deref_mut(), err);
+                            None
+                        }
+                    }
                 }
                 crate::oma_drm::ICNU | crate::oma_drm::INFU => {
                     let kind = if fourcc == crate::oma_drm::ICNU {
@@ -489,6 +493,12 @@ impl Udta {
             children.push(parsed);
         }
         Ok(Self { children })
+    }
+}
+
+fn note_opaque(bytes: &[u8], notes: Option<&mut crate::box_support::Notes<'_>>, err: Error) {
+    if let Some(notes) = notes {
+        notes.unrepresentable(bytes, &err);
     }
 }
 
