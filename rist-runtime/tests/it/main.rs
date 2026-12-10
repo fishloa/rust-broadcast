@@ -3,6 +3,7 @@ mod arq_frame15_loss_reproduction;
 mod compound_padding_unknown;
 mod error_variants;
 mod librist_capture;
+mod main_profile_captures;
 mod nack_padding;
 mod parse_truncation;
 mod review_transport_ancillary;
