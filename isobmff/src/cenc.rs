@@ -88,6 +88,16 @@ fn fullbox_flags(full: &[u8]) -> u32 {
     u32::from_be_bytes(word)
 }
 
+#[cfg(test)]
+mod fullbox_header_tests {
+    use super::*;
+
+    #[test]
+    fn fullbox_flags_reads_the_three_flags_bytes_big_endian() {
+        assert_eq!(fullbox_flags(&[0x01, 0xAB, 0xCD, 0xEF]), 0xAB_CD_EF);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // tenc — TrackEncryptionBox (Common Encryption, de facto)
 // ---------------------------------------------------------------------------
