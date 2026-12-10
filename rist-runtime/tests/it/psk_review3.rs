@@ -154,3 +154,101 @@ fn the_first_verified_packet_brings_the_tunnel_up() {
     assert_eq!(c.state(), TunnelState::Up);
     assert_eq!(c.peer_nonce(), s.psk_nonce());
 }
+
+/// One packet of a TR-06-2:2021 sender: the legacy encapsulations (§10),
+/// encrypted under `nonce`.
+fn legacy_packet(protocol: ProtocolType, nonce: u32, seq: u32, clear: &[u8]) -> Vec<u8> {
+    use rist_runtime::tunnel::psk::{Passphrase, PskKey};
+    let mut body = clear.to_vec();
+    PskKey::derive(
+        &Passphrase::new(b"shared secret passphrase"),
+        Nonce::new(nonce),
+        PskKeyLength::Aes128,
+    )
+    .apply_keystream(TunnelSeq::new(seq), &mut body);
+    let mut w = GreHeader::new(protocol, RistVersion::Tr2021)
+        .with_sequence(TunnelSeq::new(seq))
+        .with_nonce(Nonce::new(nonce), PskKeyLength::Aes128)
+        .try_to_bytes()
+        .unwrap();
+    w.extend_from_slice(&body);
+    w
+}
+
+/// R3b-1: a sender using only the legacy encapsulations sends data that
+/// carries no redundancy; charging it against the budget dropped its key
+/// before its second keep-alive, and it never came up.
+#[test]
+fn a_legacy_mode_peer_at_100_packets_a_second_comes_up_and_delivers() {
+    let mut s = tunnel(Role::Server, Xs(91));
+    let keep_alive = [2, 0, 0, 0, 0, 7, 0x00, 0x20];
+    let data = [0x80, 0x01, 0x07, 0xd0, b'm', b'e', b'd', b'i', b'a'];
+    let mut seq = 0;
+    for ms in (0..5000u64).step_by(10) {
+        if ms % 1000 == 500 {
+            seq += 1;
+            let w = legacy_packet(ProtocolType::LegacyKeepAlive, 0x5151, seq, &keep_alive);
+            s.on_datagram(&w, at(ms)).unwrap();
+        }
+        seq += 1;
+        let w = legacy_packet(ProtocolType::LegacyReducedOverhead, 0x5151, seq, &data);
+        s.on_datagram(&w, at(ms)).unwrap();
+    }
+    assert_eq!(s.state(), TunnelState::Up);
+    assert_eq!(s.peer_nonce(), Some(Nonce::new(0x5151)));
+    let delivered = datagrams(&mut s);
+    assert_eq!(
+        delivered.len(),
+        350,
+        "everything from the second keep-alive"
+    );
+    assert!(delivered.iter().all(|p| p == b"media"));
+    assert_eq!(s.receive_derivations(), 1);
+}
+
+/// R3b-2: one Disconnect recorded from an earlier session, sent three
+/// times back to back, proved its key and closed a live, busy tunnel.
+/// §5.6.5 lets a receiver not act on a Disconnect: one under a key that is
+/// not adopted is not honoured.
+#[test]
+fn a_recorded_disconnect_sent_three_times_does_not_close_a_live_tunnel() {
+    let mut old = tunnel(Role::Client, Xs(93));
+    old.start(at(0)).unwrap();
+    drain(&mut old);
+    old.disconnect().unwrap();
+    let recorded = drain(&mut old).remove(0);
+
+    let (mut c, mut s) = up_pair(47);
+    for round in 0..5u64 {
+        c.send_datagram(1, 2, b"live").unwrap();
+        for d in drain(&mut c) {
+            s.on_datagram(&d, at(100 + round)).unwrap();
+        }
+        for _ in 0..3 {
+            s.on_datagram(&recorded, at(100 + round)).unwrap();
+        }
+    }
+    assert_eq!(s.state(), TunnelState::Up);
+    assert!(!events(&mut s).contains(&TunnelEvent::Disconnected));
+}
+
+/// R3b-2, related: a Disconnect recorded under the nonce the peer used
+/// before its last rotation was honoured at once; that key is kept for
+/// overtaken data only.
+#[test]
+fn a_disconnect_under_the_peers_previous_nonce_is_not_honoured() {
+    let (mut c, mut s) = up_pair(49);
+    let mut twin = up_pair(49).0;
+    twin.disconnect().unwrap();
+    let recorded = drain(&mut twin).remove(0);
+    c.rekey(at(1000)).unwrap();
+    for k in 0..12u64 {
+        c.send_datagram(1, 2, b"rotated").unwrap();
+        for d in drain(&mut c) {
+            s.on_datagram(&d, at(1000 + k * 1000)).unwrap();
+        }
+    }
+    assert_eq!(s.peer_nonce(), c.psk_nonce(), "the rotation is adopted");
+    s.on_datagram(&recorded, at(13_000)).unwrap();
+    assert_eq!(s.state(), TunnelState::Up);
+}
