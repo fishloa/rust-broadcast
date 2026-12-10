@@ -20,7 +20,9 @@ const CARC: &[u8] = &[
 ];
 
 fn cari() -> Vec<u8> {
-    let mut v = vec![0x00, 0x00, 0x00, 0x31, b'c', b'a', b'r', b'i', 0, 0, 0, 0, 0, 0, 0, 1];
+    let mut v = vec![
+        0x00, 0x00, 0x00, 0x31, b'c', b'a', b'r', b'i', 0, 0, 0, 0, 0, 0, 0, 1,
+    ];
     v.extend_from_slice(CARC);
     v
 }
@@ -76,7 +78,9 @@ fn the_cari_sample_entry_carries_its_carc_and_round_trips() {
 
 #[test]
 fn a_cari_without_its_carc_is_refused() {
-    let entry = [0x00, 0x00, 0x00, 0x10, b'c', b'a', b'r', b'i', 0, 0, 0, 0, 0, 0, 0, 1];
+    let entry = [
+        0x00, 0x00, 0x00, 0x10, b'c', b'a', b'r', b'i', 0, 0, 0, 0, 0, 0, 0, 1,
+    ];
     assert!(CmafAriMetaDataSampleEntry::parse(&entry).is_err());
 }
 
@@ -155,4 +159,26 @@ fn a_sap_type_wider_than_three_bits_is_refused_on_write() {
     let sample = CmafAriSample::new(vec![AriTrackChunk::new(0, 1).with_sap_type(8)]);
     let mut out = vec![0; sample.serialized_len()];
     assert!(sample.serialize_into(&mut out).is_err());
+}
+
+#[test]
+fn a_built_sample_entry_equals_the_hand_written_bytes() {
+    let built = CmafAriMetaDataSampleEntry::new(CmafAriConfigurationBox::parse(CARC).unwrap());
+    assert_eq!(built, CmafAriMetaDataSampleEntry::parse(&cari()).unwrap());
+}
+
+/// Fuzz finding: a quality count read from the packed word with no string
+/// bytes behind it parsed as that many empty identifiers, which rewrite as
+/// NUL bytes the input never had.
+#[test]
+fn a_quality_identifier_without_its_nul_is_refused() {
+    let bytes = [
+        0x00, 0x00, 0x00, 0x15, b'c', b'a', b'r', b'c', 0, 0, 0, 0, 0x85, 0, 0, 0, 0x00, 0x25,
+        0x00, 0x00, 0x00,
+    ];
+    assert!(CmafAriConfigurationBox::parse(&bytes).is_err());
+    let mut unterminated = CARC.to_vec();
+    unterminated.pop();
+    unterminated[3] -= 1;
+    assert!(CmafAriConfigurationBox::parse(&unterminated).is_err());
 }

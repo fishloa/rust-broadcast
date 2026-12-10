@@ -144,6 +144,7 @@ SCRIPTED = "scripted scenario seeds from seed-corpus.py; no capture feeds it"
 STATE = "state-machine or parameter input derived from a header byte block; no capture of this kind"
 
 NO_SEEDS: dict[str, str] = {
+    "isobmff_cmaf_ari": "no ARI track (ISO/IEC 23009-1 Annex M) exists in any public or private fixture",
     "atsc3_route": "ATSC A/331 ROUTE is abandoned; no capture exists",
     "auth_challenge": "HTTP authentication header text; no capture of this kind",
     "auth_digest_header": "HTTP authentication header text; no capture of this kind",

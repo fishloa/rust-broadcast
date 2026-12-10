@@ -302,6 +302,9 @@ fn every_serialized_type_is_outside_constructible() {
 }
 
 const BUILT_HERE: &[(&str, &str)] = &[
+    ("CmafAriConfigurationBox", "built in cmaf_ari.rs"),
+    ("CmafAriMetaDataSampleEntry", "built in cmaf_ari.rs"),
+    ("CmafAriSample", "built in cmaf_ari.rs"),
     ("Avs3AudioGaConfig", "built in the general round trip"),
     ("Avs3AudioGhConfig", "built in the general round trip"),
     ("Avs3AudioLlConfig", "built in the general round trip"),
