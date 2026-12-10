@@ -34,7 +34,8 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
-use aes::cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
+use aes::cipher::array::Array;
+use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, InnerIvInit, KeyInit, KeyIvInit, block_padding::Pkcs7};
 
 use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
@@ -89,30 +90,40 @@ pub const AUDIO_CLEAR_LEADER_LEN: usize = 16;
 /// `data.len()` must be a non-zero multiple of [`BLOCK_LEN`]; any trailing
 /// partial block is the caller's responsibility (Sample-AES leaves it clear).
 fn cbc_encrypt_blocks_in_place(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], data: &mut [u8]) {
+    cbc_encrypt_blocks_with(&aes::Aes128::new(key.into()), iv, data);
+}
+
+/// Encrypt with a caller-owned expanded cipher, reused across every block and
+/// every pattern run in one sample.
+fn cbc_encrypt_blocks_with(
+    cipher: &aes::Aes128,
+    iv: &[u8; BLOCK_LEN],
+    data: &mut [u8],
+) {
     if data.is_empty() {
         return;
     }
-    let mut enc = Aes128CbcEnc::new(key.into(), iv.into());
-    for chunk in data.chunks_exact_mut(BLOCK_LEN) {
-        let block: &mut Block<aes::Aes128> = chunk
-            .try_into()
-            .expect("chunks_exact_mut yields block-sized chunks");
-        enc.encrypt_block(block);
-    }
+    let (blocks, _) = Array::<u8, aes::cipher::consts::U16>::slice_as_chunks_mut(data);
+    Aes128CbcEnc::inner_iv_init(cipher.clone(), &(*iv).into()).encrypt_blocks(blocks);
 }
 
 /// Decrypt whole 16-byte blocks of `data` in place with AES-128-CBC.
 fn cbc_decrypt_blocks_in_place(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], data: &mut [u8]) {
+    cbc_decrypt_blocks_with(&aes::Aes128::new(key.into()), iv, data);
+}
+
+/// Decrypt with a caller-owned expanded cipher, using the CBC backend's
+/// multi-block path for runs longer than one block.
+fn cbc_decrypt_blocks_with(
+    cipher: &aes::Aes128,
+    iv: &[u8; BLOCK_LEN],
+    data: &mut [u8],
+) {
     if data.is_empty() {
         return;
     }
-    let mut dec = Aes128CbcDec::new(key.into(), iv.into());
-    for chunk in data.chunks_exact_mut(BLOCK_LEN) {
-        let block: &mut Block<aes::Aes128> = chunk
-            .try_into()
-            .expect("chunks_exact_mut yields block-sized chunks");
-        dec.decrypt_block(block);
-    }
+    let (blocks, _) = Array::<u8, aes::cipher::consts::U16>::slice_as_chunks_mut(data);
+    Aes128CbcDec::inner_iv_init(cipher.clone(), &(*iv).into()).decrypt_blocks(blocks);
 }
 
 /// Encrypt whole 16-byte blocks of `data` in place with AES-128-CBC, returning
@@ -124,7 +135,7 @@ fn cbc_decrypt_blocks_in_place(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], data: 
 /// `hls_sample_aes.c` decryptor). The E-AC-3 path does **not** use these: it
 /// resets the IV at every syncframe (§6).
 fn cbc_encrypt_blocks_chained(
-    key: &[u8; KEY_LEN],
+    cipher: &aes::Aes128,
     iv: &[u8; BLOCK_LEN],
     data: &mut [u8],
 ) -> [u8; BLOCK_LEN] {
@@ -132,13 +143,7 @@ fn cbc_encrypt_blocks_chained(
     if data.is_empty() {
         return state;
     }
-    let mut enc = Aes128CbcEnc::new(key.into(), iv.into());
-    for chunk in data.chunks_exact_mut(BLOCK_LEN) {
-        let block: &mut Block<aes::Aes128> = chunk
-            .try_into()
-            .expect("chunks_exact_mut yields block-sized chunks");
-        enc.encrypt_block(block);
-    }
+    cbc_encrypt_blocks_with(cipher, iv, data);
     if let Some(last) = data.chunks_exact(BLOCK_LEN).next_back() {
         state.copy_from_slice(last);
     }
@@ -151,7 +156,7 @@ fn cbc_encrypt_blocks_chained(
 /// AES-CBC decryption chains on the *ciphertext*, so the carried value is the
 /// last ciphertext block of `data`, captured before the in-place decrypt.
 fn cbc_decrypt_blocks_chained(
-    key: &[u8; KEY_LEN],
+    cipher: &aes::Aes128,
     iv: &[u8; BLOCK_LEN],
     data: &mut [u8],
 ) -> [u8; BLOCK_LEN] {
@@ -162,13 +167,7 @@ fn cbc_decrypt_blocks_chained(
     if let Some(last) = data.chunks_exact(BLOCK_LEN).next_back() {
         state.copy_from_slice(last);
     }
-    let mut dec = Aes128CbcDec::new(key.into(), iv.into());
-    for chunk in data.chunks_exact_mut(BLOCK_LEN) {
-        let block: &mut Block<aes::Aes128> = chunk
-            .try_into()
-            .expect("chunks_exact_mut yields block-sized chunks");
-        dec.decrypt_block(block);
-    }
+    cbc_decrypt_blocks_with(cipher, iv, data);
     state
 }
 
@@ -243,6 +242,7 @@ fn h264_transform_pattern(
     nal: &mut [u8],
     encrypt: bool,
 ) {
+    let cipher = aes::Aes128::new(key.into());
     let mut offset = H264_CLEAR_PREFIX_LEN;
     // Running CBC state, seeded from the NAL's IV and updated with each
     // encrypted block's ciphertext (the chain input for the next block).
@@ -257,9 +257,9 @@ fn h264_transform_pattern(
         if remaining > BLOCK_LEN {
             let block = &mut nal[offset..offset + BLOCK_LEN];
             chain = if encrypt {
-                cbc_encrypt_blocks_chained(key, &chain, block)
+                cbc_encrypt_blocks_chained(&cipher, &chain, block)
             } else {
-                cbc_decrypt_blocks_chained(key, &chain, block)
+                cbc_decrypt_blocks_chained(&cipher, &chain, block)
             };
             offset += BLOCK_LEN;
         } else {
@@ -1148,4 +1148,136 @@ mod tests {
             other => panic!("expected a sample, got {other:?}"),
         }
     }
+    /// Pre-optimisation Sample-AES CBC helpers, kept as a test oracle: a fresh
+    /// `Aes128Cbc*::new(key, iv)` for every block/pattern run.
+    fn old_cbc_chained(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], data: &mut [u8], encrypt: bool) -> [u8; BLOCK_LEN] {
+        let mut state = *iv;
+        if data.is_empty() {
+            return state;
+        }
+        if encrypt {
+            let mut enc = Aes128CbcEnc::new(key.into(), iv.into());
+            for chunk in data.chunks_exact_mut(BLOCK_LEN) {
+                let block: &mut aes::cipher::Block<aes::Aes128> = chunk
+                    .try_into()
+                    .expect("chunks_exact_mut yields block-sized chunks");
+                enc.encrypt_block(block);
+            }
+            state.copy_from_slice(data.chunks_exact(BLOCK_LEN).next_back().expect("non-empty"));
+        } else {
+            state.copy_from_slice(data.chunks_exact(BLOCK_LEN).next_back().expect("non-empty"));
+            let mut dec = Aes128CbcDec::new(key.into(), iv.into());
+            for chunk in data.chunks_exact_mut(BLOCK_LEN) {
+                let block: &mut aes::cipher::Block<aes::Aes128> = chunk
+                    .try_into()
+                    .expect("chunks_exact_mut yields block-sized chunks");
+                dec.decrypt_block(block);
+            }
+        }
+        state
+    }
+
+    fn old_cbc_whole(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], data: &mut [u8], encrypt: bool) {
+        if data.is_empty() {
+            return;
+        }
+        if encrypt {
+            let mut enc = Aes128CbcEnc::new(key.into(), iv.into());
+            for chunk in data.chunks_exact_mut(BLOCK_LEN) {
+                let block: &mut aes::cipher::Block<aes::Aes128> = chunk
+                    .try_into()
+                    .expect("chunks_exact_mut yields block-sized chunks");
+                enc.encrypt_block(block);
+            }
+        } else {
+            let mut dec = Aes128CbcDec::new(key.into(), iv.into());
+            for chunk in data.chunks_exact_mut(BLOCK_LEN) {
+                let block: &mut aes::cipher::Block<aes::Aes128> = chunk
+                    .try_into()
+                    .expect("chunks_exact_mut yields block-sized chunks");
+                dec.decrypt_block(block);
+            }
+        }
+    }
+
+    fn old_h264_transform(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], nal: &mut [u8], encrypt: bool) {
+        let mut offset = H264_CLEAR_PREFIX_LEN;
+        let mut chain = *iv;
+        while offset < nal.len() {
+            if nal.len() - offset > BLOCK_LEN {
+                let block = &mut nal[offset..offset + BLOCK_LEN];
+                chain = old_cbc_chained(key, &chain, block, encrypt);
+                offset += BLOCK_LEN;
+            } else {
+                break;
+            }
+            offset += H264_SKIP_LEN.min(nal.len().saturating_sub(offset));
+        }
+    }
+
+    fn old_audio_transform(
+        key: &[u8; KEY_LEN],
+        iv: &[u8; BLOCK_LEN],
+        frame: &mut [u8],
+        clear_prefix: usize,
+        encrypt: bool,
+    ) {
+        if frame.len() <= clear_prefix {
+            return;
+        }
+        let body = &mut frame[clear_prefix..];
+        let whole = (body.len() / BLOCK_LEN) * BLOCK_LEN;
+        if whole == 0 {
+            return;
+        }
+        old_cbc_whole(key, iv, &mut body[..whole], encrypt);
+    }
+
+    fn rng(state: &mut u64) -> u64 {
+        *state ^= *state >> 12;
+        *state ^= *state << 25;
+        *state ^= *state >> 27;
+        state.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// The key-reuse path must produce byte-identical bytes to the old
+    /// key-per-block code over randomized inputs and the real H.264 fixture,
+    /// including empty/short NALs and a pattern run at the very end.
+    #[test]
+    fn sample_aes_cipher_matches_old_key_per_block_oracle() {
+        let key = [0x37u8; KEY_LEN];
+        let iv = [0x91u8; BLOCK_LEN];
+        let mut state = 0xD1B5_4A32_D192_ED03u64;
+        for len in [0usize, 1, 31, 32, 47, 48, 49, 64, 176, 1024, 4096] {
+            for encrypt in [true, false] {
+                let mut data = vec![0u8; len];
+                for byte in &mut data {
+                    *byte = rng(&mut state) as u8;
+                }
+                let mut fast = data.clone();
+                let mut slow = data.clone();
+                h264_transform_pattern(&key, &iv, &mut fast, encrypt);
+                old_h264_transform(&key, &iv, &mut slow, encrypt);
+                assert_eq!(fast, slow, "h264 len {len} encrypt {encrypt}");
+
+                let prefix = 16usize;
+                let mut fast_audio = data.clone();
+                let mut slow_audio = data.clone();
+                audio_transform(&key, &iv, &mut fast_audio, prefix, encrypt);
+                old_audio_transform(&key, &iv, &mut slow_audio, prefix, encrypt);
+                assert_eq!(fast_audio, slow_audio, "audio len {len} encrypt {encrypt}");
+            }
+        }
+        let es = test_fixtures::read("crypto/sample-aes-h264/clear.h264");
+        for nal in broadcast_bitstream::annexb::iter_annexb_nals(&es) {
+            for encrypt in [true, false] {
+                let mut fast = nal.to_vec();
+                let mut slow = nal.to_vec();
+                h264_transform_pattern(&key, &iv, &mut fast, encrypt);
+                old_h264_transform(&key, &iv, &mut slow, encrypt);
+                assert_eq!(fast, slow, "fixture NAL len {} encrypt {encrypt}", nal.len());
+            }
+        }
+    }
+
 }
