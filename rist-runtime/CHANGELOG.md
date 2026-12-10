@@ -4,6 +4,14 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- RIST Main Profile, VSF TR-06-2:2024 (#4542): the `tunnel` module with the GRE header and packet (§5.1, §7.1: `RV`, `H`, Key/Nonce, Sequence Number, reserved bits kept), the VSF EtherType and packet header (§5.2), Reduced Overhead packets in the VSF and legacy encapsulations and full datagrams (§5.3), the keep-alive with its capability flags (§5.6.3) and the Future Nonce Announcement (§7.6), all round-tripping every datagram of librist 0.2.18 captures.
+- `tunnel::psk` (feature `psk`): PSK AES-128/256-CTR payload encryption under a PBKDF2-HMAC-SHA-256 key (§7.2, §7.3, Annex B vectors), odd/even passphrases (§7.4); the insecure TR-06-2:2020 IV layout is refused.
+- `tunnel::endpoint::Tunnel`: a sans-IO tunnel endpoint (startup burst, keep-alive interval and timeout of §5.6.2, disconnect of §5.6.5, discard rules of §5.1, PSK with nonce rotation), interoperating with `ristsender`/`ristreceiver` both ways, clear and PSK.
+- `bonding::Aggregator`: the TR-06-1 §5.4 receive buffer merging redundant or load-shared connections by RTP sequence number.
+- `Error::InvalidField` and `Error::LimitExceeded`.
+
 ## [0.11.0] - 2026-12-08
 
 ### Changed

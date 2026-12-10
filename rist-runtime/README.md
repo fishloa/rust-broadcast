@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/rist-runtime.svg)](https://crates.io/crates/rist-runtime)
 [![docs.rs](https://docs.rs/rist-runtime/badge.svg)](https://docs.rs/rist-runtime)
 
-RIST Simple Profile (VSF TR-06-1:2020) RTCP message codecs plus a sans-IO NACK-based ARQ engine.
+RIST Simple Profile (VSF TR-06-1:2020) RTCP message codecs plus a sans-IO NACK-based ARQ engine, the RIST Main Profile (VSF TR-06-2:2024) GRE tunnel with Pre-Shared Key encryption, and the bonding aggregator.
 
 The [crate-root guide](https://docs.rs/rist-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
 
@@ -11,7 +11,9 @@ The [crate-root guide](https://docs.rs/rist-runtime) has the quickstart, the `Ho
 
 **Does:** parse and build the RIST-specific RTCP messages that make retransmission work (Range NACK, RTT Echo, and the sender/receiver compound packets, with `rtp-packet`'s Generic NACK where RFC 4585 asks for it), and provide a small, clock-free ARQ state machine (`arq::Receiver`, `arq::Sender`) that decides *when* to request a retransmission and *which* buffered packets to resend. Every wire type round-trips byte-for-byte.
 
-**Does not:** open sockets, read a clock, build RTP media packets, do GRE tunnelling, encryption (TR-06-2 Main Profile), bonding, or null-packet deletion. The ARQ engine is driven by the caller, who passes `now: Duration` and moves bytes. Use it with `rtp-packet` for the media packets and your own UDP sockets (for example `tokio`).
+It also carries the Main Profile tunnel: the GRE header with the `RV`, `H`, Key/Nonce and Sequence Number fields, the VSF EtherType and its packet header, Reduced Overhead packets (VSF and legacy encapsulations), full datagrams, the keep-alive with its capability flags, the Future Nonce Announcement, PSK AES-128/256-CTR encryption under a PBKDF2 key with odd/even passphrases (feature `psk`), a sans-IO tunnel endpoint (`tunnel::endpoint::Tunnel`: startup burst, keep-alive interval, timeout, disconnect, discard rules, nonce rotation), and the bonding buffer that merges redundant or load-shared paths by RTP sequence number (`bonding::Aggregator`).
+
+**Does not:** open sockets, read a clock, build RTP media packets, DTLS (TR-06-2 §6), EAP-SRP authentication (§7.5, Annex D), the JSON IP-address negotiation and Reconnect exchange of the keep-alive (§5.6.4, §5.6.6), routing of full datagrams, GRE-level reordering across paths (§5.5), or null-packet deletion and extended sequence numbers (§8). The engines are driven by the caller, who passes the time and moves bytes. Use it with `rtp-packet` for the media packets and your own UDP sockets (for example `tokio`).
 
 Typical users: a RIST sender/receiver built on `tokio` UDP, a RIST proxy or monitor, or a test harness replaying captured RTCP.
 
@@ -21,8 +23,10 @@ Typical users: a RIST sender/receiver built on `tokio` UDP, a RIST proxy or moni
 |---|---|---|---|---|
 | VSF TR-06-1 "RIST Protocol Specification, Simple Profile" | 2020 (vendored `vsf_tr-06-1_2020_rist_protocol_simple_profile`) | §5.2 RTCP support (SR/RR/SDES via `rtp-packet`'s `rtcp` module, §5.2.6 RTT Echo), §5.2.1 compound structure, §5.3.2.1 bitmask NACK, §5.3.2.2 range NACK, §5.3.3 retransmitted packets, §5.3.4 burst control | Full for the wire codecs; Partial for ARQ | The ARQ timing is mostly implementer's choice in the spec (§5.3.4) and follows librist; see the `arq` module docs for which numbers are spec and which are policy |
 | VSF TR-06-1 §5.1 baseline protocol (port pairs, RTP framing) | 2020 | Port assignment, RTP header use | Not implemented | Caller owns sockets and RTP |
-| VSF TR-06-1 §5.4 bonding | 2020 | Multi-path | Not implemented | |
-| VSF TR-06-2 "RIST Main Profile" | 2024 (vendored) | Timing notes only, transcribed to `private/specs-verified/vsf/rist-runtime/tr-06-2-main-profile-timing.md` | Not implemented | Checked only to confirm it adds no ARQ timing formula |
+| VSF TR-06-1 §5.4 bonding | 2020 | Re-aggregation of one RTP stream from several connections, duplicates dropped | Full for the receiver | How a sender spreads packets is the sender's, as §5.4 leaves it |
+| VSF TR-06-2 "RIST Main Profile" | 2024 (vendored) | §5.1 GRE header, §5.2 VSF EtherType, §5.3 tunnelling modes, §5.4 receive processing, §5.6.2 to §5.6.5 keep-alive, timeout and disconnect, §7.1 to §7.4 and §7.6 PSK, Annex B | Partial | Checked against librist 0.2.18 captures and interop both ways, clear and PSK. Not implemented: §6 DTLS, §7.5/Annex D EAP-SRP, §5.6.4 JSON negotiation and §5.6.6 Reconnect, §5.5 GRE-level reordering, §8 NULL packet deletion |
+| RFC 8086 / RFC 2784 / RFC 2890 (GRE over UDP) | RFC | The header layout TR-06-2 builds on | Full for the header | |
+| RFC 8018 §5.2 (PBKDF2), RFC 3686 §2.1 (AES-CTR) | RFC | PSK key derivation and payload cipher | Full | Behind `psk`, on the RustCrypto crates |
 | IETF RFC 4585 (RTCP feedback) | RFC 4585 | §6.1 common header and §6.2.1 Generic NACK via `rtp-packet`'s `rtcp` module | Full (delegated to `rtp-packet`) | |
 | IETF RFC 3550 (RTP/RTCP) | RFC 3550 | §6.4.1 padding (P bit) validated and preserved | Full for padding | Packet types themselves come from `rtp-packet`'s `rtcp` module |
 
@@ -31,6 +35,7 @@ Typical users: a RIST sender/receiver built on `tokio` UDP, a RIST proxy or moni
 | Feature | Default | Description |
 |---|---|---|
 | `std` | yes | Links the standard library. Without it the crate is `#![no_std]` and needs only `alloc`. |
+| `psk` | no | TR-06-2 §7 Pre-Shared Key payload encryption (`tunnel::psk`, PSK settings on the tunnel endpoint). |
 
 ## Quick start
 
@@ -82,6 +87,10 @@ assert_eq!(seqs, [101, 102]);
 - **`arq::Receiver`**: sequence tracking with 16-bit wraparound, two-stage (reorder then reassembly) loss detection, RTT-driven retry scheduling, give-up on retry exhaustion or buffer age, and `ranges_to_fci`/`seqs_to_fci` helpers to choose the range or bitmask wire form.
 - **`arq::Sender`**: bounded retransmission lookup buffer, per-sequence rate limit, NACK-amplification cap (a 65 536-packet range expansion limit).
 - **`arq::rtt`**: `RttEstimator` (8-sample EWMA in integer ticks, after librist) and `rtt_sample` from an RTT Echo response.
+- **Main Profile tunnel** (`tunnel`): `GreHeader`/`GrePacket` keep every reserved bit and optional word; `TunnelPayload` reads the payload of each Protocol Type (`VsfPacket` with Reduced Overhead, keep-alive, Future Nonce and reserved subtypes; legacy `0x88B5`/`0x88B6`; full IPv4 datagrams; anything else, EAPoL included, as `Unsupported`). Every librist capture datagram re-serializes byte for byte.
+- **PSK** (`tunnel::psk`, feature `psk`): `PskKey::derive` (Annex B vectors pass), `PskCipher` with the odd/even passphrases of §7.4, a key cached per nonce and one prepared from a Future Nonce Announcement. The TR-06-2:2020 IV layout (`RV = 000`) is refused.
+- **`tunnel::endpoint::Tunnel`**: the sans-IO endpoint, client or server, with `TunnelTimings::tr06_2()` and the caller's interval, timeout and startup burst.
+- **`bonding::Aggregator`**: the TR-06-1 §5.4 receive buffer over `rtp_packet::ReorderBuffer`, bounded by `BondingBounds::for_profile`.
 - **Constants** `RIST_APP_NAME`, `RIST_APP_NAME_U32` and the three `SUBTYPE_*` values are public; PT/FMT constants come from `rtp_packet::rtcp`. `name()` plus `Display` on the enums follows the workspace label convention.
 
 ## Design notes
