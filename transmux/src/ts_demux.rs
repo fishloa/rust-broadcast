@@ -321,7 +321,9 @@ pub(crate) use codec::{
     OTI_MPEG2_VIDEO_MAIN, STREAM_TYPE_MPEG2_VIDEO, STREAM_TYPE_VISUAL, TABLE_ID_PAT, TABLE_ID_PMT,
 };
 pub use demux::StreamingTsDemux;
-pub(crate) use probe::{ac3_config, eac3_config};
+pub(crate) use probe::ac3_config;
+#[cfg(feature = "matroska")]
+pub(crate) use probe::eac3_config;
 pub(crate) use state::{audio_discontinuity_threshold_90k, mpeg_audio_config};
 #[cfg(test)]
 pub(crate) use timing::probe_counter;
