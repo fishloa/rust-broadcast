@@ -196,10 +196,11 @@ fn a_failing_segment_is_left_behind_after_three_durations() {
     );
 }
 
-/// Without a manifest each track's objects take its CMAF extension.
+/// Without a manifest every object of a track goes to `Streams(<id>.<ext>)`
+/// (§6.2 items 2 and 9).
 #[test]
 fn extension_naming_sends_no_manifest() {
-    let mut s = CmafSender::new(config(CmafNaming::Extensions), tracks(), at(0));
+    let mut s = CmafSender::new(config(CmafNaming::Streams), tracks(), at(0));
     s.on_header("v", Bytes::from_static(b"hv"), at(0));
     s.on_header("a", Bytes::from_static(b"ha"), at(0));
     s.on_segment("v", Bytes::from_static(b"s"), SEG, at(0));
@@ -214,10 +215,10 @@ fn extension_naming_sends_no_manifest() {
         paths,
         [
             "/pp/",
-            "/pp/a/1.cmfa",
-            "/pp/a/init.cmfa",
-            "/pp/v/1.cmfv",
-            "/pp/v/init.cmfv"
+            "/pp/Streams(a.cmfa)",
+            "/pp/Streams(a.cmfa)",
+            "/pp/Streams(v.cmfv)",
+            "/pp/Streams(v.cmfv)"
         ]
     );
 }
@@ -225,7 +226,7 @@ fn extension_naming_sends_no_manifest() {
 /// The tracks go up in parallel: one request in flight per track.
 #[test]
 fn tracks_upload_in_parallel() {
-    let mut s = CmafSender::new(config(CmafNaming::Extensions), tracks(), at(0));
+    let mut s = CmafSender::new(config(CmafNaming::Streams), tracks(), at(0));
     s.on_header("v", Bytes::from_static(b"hv"), at(0));
     s.on_header("a", Bytes::from_static(b"ha"), at(0));
     s.on_segment("v", Bytes::from_static(b"s"), SEG, at(0));
@@ -235,7 +236,7 @@ fn tracks_upload_in_parallel() {
     s.on_response(probe.id, &ResponseHead::new(StatusCode::OK), at(0));
     for _ in 0..2 {
         let header = s.poll(at(0)).unwrap();
-        assert!(header.url.path().contains("init"), "{}", header.url);
+        assert!(header.body.starts_with(b"h"), "{}", header.url);
         s.on_response(header.id, &ResponseHead::new(StatusCode::OK), at(0));
     }
     let first = s.poll(at(0)).unwrap();
@@ -248,7 +249,7 @@ fn tracks_upload_in_parallel() {
 #[test]
 fn an_authentication_failure_stops_the_session() {
     for status in [StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED] {
-        let mut s = CmafSender::new(config(CmafNaming::Extensions), tracks(), at(0));
+        let mut s = CmafSender::new(config(CmafNaming::Streams), tracks(), at(0));
         let probe = s.poll(at(0)).unwrap();
         s.on_response(probe.id, &ResponseHead::new(status), at(0));
         assert!(s.is_stopped(), "{status}");

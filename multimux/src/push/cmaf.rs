@@ -53,7 +53,7 @@ pub(crate) fn sender_config(
         point.set_path(&path);
     }
     let naming = match spec.naming {
-        CmafPushNaming::Extensions => CmafNaming::Extensions,
+        CmafPushNaming::Extensions => CmafNaming::Streams,
         _ => CmafNaming::Manifest,
     };
     let config = CmafSenderConfig::new(

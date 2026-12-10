@@ -6,21 +6,26 @@
 //! DASH-IF Live Media Ingest v1.3
 //! (`private/specs-verified/dash/dashif-ingest/dashif-live-media-ingest-v1.3.md`):
 //! - §6.2 item 1: the session starts with an empty request to the
-//!   publishing point.
+//!   publishing point. It only tests the receiver: a failure is reported
+//!   and the session goes on (a challenge, a redirect and a `403` are
+//!   handled as for any object).
 //! - §6.2 item 2: with [`CmafNaming::Manifest`], a DASH manifest with a
-//!   `.mpd` extension goes up to the publishing point next, shaped as item 16
-//!   requires: one Period at `PT0S` (16e, 16h), `availabilityStartTime` the
-//!   Unix epoch (16e), no `BaseURL` (16d), one AdaptationSet per track (a
-//!   switching set of one, 16f), and the same `SegmentTemplate@initialization`
-//!   (`$RepresentationID$/init.mp4`) and `@media`
-//!   (`$RepresentationID$/$Number$.m4s`) on every one (16a-c). With
-//!   [`CmafNaming::Extensions`] no manifest is sent (item 2 is a SHOULD; the
-//!   grouping is then trivial) and each track's objects take its CMAF file
-//!   extension (`.cmfv`, `.cmfa`, `.cmft`, `.cmfm`) under its own path.
-//! - §6.2 item 2: the session is initiated by at least one CMAF header for
-//!   every track: no segment goes up before each track's header has.
-//! - §6.2 items 3, 9, 11: one CMAF segment per request body, under the
-//!   track's own relative path, numbered from 1 up by one.
+//!   `.mpd` extension goes up to the publishing point next, once every
+//!   track's first segment is known (or one segment duration after the
+//!   first one), shaped as item 16 requires: one Period at `PT0S` (16e,
+//!   16h), `availabilityStartTime` the Unix epoch (16e), no `BaseURL` (16d),
+//!   one AdaptationSet per track (a switching set of one, 16f), and the same
+//!   `SegmentTemplate@initialization` (`$RepresentationID$/init.mp4`) and
+//!   `@media` (`$RepresentationID$/$Number$.m4s`) on every one (16a-c).
+//!   `startNumber` is 1 and a track's first segment is numbered from its
+//!   `tfdt`, so the numbers agree with the media times against that epoch.
+//!   With [`CmafNaming::Streams`] no manifest is sent and every object of a
+//!   track goes to `Streams(<id>.<ext>)` with its CMAF file extension
+//!   (`.cmfv`, `.cmfa`, `.cmft`, `.cmfm`), as items 2 and 9 require then.
+//! - §6.2 item 2: a track is initiated by its CMAF header: none of its
+//!   segments goes up before its header has.
+//! - §6.2 items 3, 9, 11: one CMAF segment per request body, numbered up
+//!   by one.
 //! - §6.2 item 6 and §5.3 item 2: after an error response or a transport
 //!   failure on a track, its CMAF header goes up again before its next
 //!   segment; a failed segment is resent until three segment durations have
@@ -50,7 +55,7 @@ use url::Url;
 
 use super::interface2::sender::{
     OutboundRequest, RequestId, ResponseHead, SenderLimits, SenderTimings, TransportFailure,
-    may_redirect_to,
+    may_redirect_to, redirect_target,
 };
 
 /// §6.2 item 16a: the one initialization template.
@@ -66,6 +71,12 @@ const RESEND_SEGMENT_DURATIONS: u32 = 3;
 const DASH_FULL_PROFILE: &str = "urn:mpeg:dash:profile:full:2011";
 /// The MPD's Period id.
 const PERIOD_ID: &str = "0";
+/// §6.2 item 2: the manifest's name under the publishing point.
+const MANIFEST_NAME: &str = "manifest.mpd";
+/// §6.2 items 2 and 9: the keyword naming a track when no manifest does.
+const STREAMS_KEYWORD: &str = "Streams";
+/// Bits in a byte, for the measured `@bandwidth`.
+const BITS_PER_BYTE: u64 = 8;
 
 /// How objects are named under the publishing point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,8 +85,9 @@ pub enum CmafNaming {
     /// A DASH manifest (`manifest.mpd`) names every object through the one
     /// pair of templates §6.2 item 16 requires.
     Manifest,
-    /// No manifest; each track's objects take its CMAF file extension.
-    Extensions,
+    /// No manifest: every object of a track goes to
+    /// `Streams(<id>.<CMAF extension>)` (§6.2 items 2 and 9).
+    Streams,
 }
 
 impl CmafNaming {
@@ -84,7 +96,7 @@ impl CmafNaming {
     pub fn name(&self) -> &'static str {
         match self {
             CmafNaming::Manifest => "manifest",
-            CmafNaming::Extensions => "extensions",
+            CmafNaming::Streams => "streams",
         }
     }
 }
@@ -294,15 +306,23 @@ pub enum CmafSenderEvent {
         /// Where it went.
         url: Url,
     },
-    /// A segment was left behind after its resend window, or refused.
+    /// An object was left behind: a segment after its resend window, a
+    /// refused object, or one the queue had no room for.
     GaveUp {
-        /// Its track.
-        track: String,
+        /// Its track, `None` for the probe and the manifest.
+        track: Option<String>,
         /// Where it was going.
         url: Url,
-        /// The last status, `None` after a transport failure.
+        /// The last status, `None` after a transport failure or expiry.
         status: Option<StatusCode>,
     },
+    /// A track whose id is not one path segment was left out of the session.
+    TrackRefused {
+        /// Its id.
+        track: String,
+    },
+    /// The manifest could not be written; nothing was uploaded for it.
+    ManifestUnrenderable,
     /// The session stopped on an authentication failure (§5.2 item 8,
     /// §5.3 item 4).
     Stopped {
@@ -326,11 +346,36 @@ struct Pending {
     body: Bytes,
     content_type: Option<&'static str>,
     not_before: Instant,
+    queued_at: Instant,
     give_up_at: Option<Instant>,
     duration: Duration,
     client_errors: u32,
     redirects: u32,
     challenged: bool,
+}
+
+impl Pending {
+    fn new(
+        kind: Kind,
+        url: Url,
+        body: Bytes,
+        content_type: Option<&'static str>,
+        now: Instant,
+    ) -> Self {
+        Self {
+            kind,
+            url,
+            body,
+            content_type,
+            not_before: now,
+            queued_at: now,
+            give_up_at: None,
+            duration: Duration::ZERO,
+            client_errors: 0,
+            redirects: 0,
+            challenged: false,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -339,7 +384,10 @@ struct TrackState {
     header: Option<Bytes>,
     header_sent: bool,
     header_ever_sent: bool,
-    next_number: u64,
+    header_retry: Option<Pending>,
+    next_number: Option<u64>,
+    first_seen: Option<Instant>,
+    measured_bandwidth: Option<u64>,
     queue: VecDeque<Pending>,
     in_flight: Option<(RequestId, Pending)>,
 }
@@ -352,14 +400,91 @@ pub struct CmafSender {
     session: VecDeque<Pending>,
     session_in_flight: Option<(RequestId, Pending)>,
     tracks: Vec<TrackState>,
+    manifest_queued: bool,
     next_request: u64,
     stopped: bool,
     events: VecDeque<CmafSenderEvent>,
 }
 
+/// Whether `id` names exactly one path segment under the publishing point.
+fn is_path_segment(id: &str) -> bool {
+    !id.is_empty()
+        && id != "."
+        && id != ".."
+        && !id.contains(['/', '\\', '?', '#'])
+        && !id.chars().any(char::is_control)
+}
+
+/// Where `track`'s header (`number` `None`) or segment `number` goes: the
+/// item-16 templates under [`CmafNaming::Manifest`], `Streams(<id>.<ext>)`
+/// otherwise (§6.2 items 2 and 9), each name one or more path segments
+/// appended to the publishing point.
+fn object_url(config: &CmafSenderConfig, track: &CmafTrack, number: Option<u64>) -> Url {
+    let name = match config.naming {
+        CmafNaming::Manifest => {
+            let template = if number.is_some() {
+                MEDIA_TEMPLATE
+            } else {
+                INIT_TEMPLATE
+            };
+            broadcast_dash::template::substitute(template, &track.id, number, None, track.bandwidth)
+                .unwrap_or_default()
+        }
+        CmafNaming::Streams => format!(
+            "{STREAMS_KEYWORD}({}.{})",
+            track.id,
+            track.media.extension().name()
+        ),
+    };
+    let mut url = config.publishing_point.clone();
+    if let Ok(mut segments) = url.path_segments_mut() {
+        segments.pop_if_empty().extend(name.split('/'));
+    }
+    url
+}
+
+/// The `baseMediaDecodeTime` of a CMAF segment's first track fragment
+/// (ISO/IEC 14496-12 §8.8.12).
+fn first_decode_time(segment: &[u8]) -> Option<u64> {
+    let moof = isobmff::BoxIter::new(segment)
+        .filter_map(Result::ok)
+        .find(|b| b.header.box_type.is(&isobmff::segments::MOOF))?;
+    let traf = isobmff::BoxIter::new(moof.body)
+        .filter_map(Result::ok)
+        .find(|b| b.header.box_type.is(&isobmff::movie_fragment::TRAF))?;
+    let tfdt = isobmff::BoxIter::new(traf.body)
+        .filter_map(Result::ok)
+        .find(|b| b.header.box_type.is(&isobmff::movie_fragment::TFDT))?;
+    isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(tfdt.body)
+        .ok()
+        .map(|t| t.base_media_decode_time())
+}
+
+/// `track`'s nominal segment duration in its timescale.
+fn duration_ticks(track: &CmafTrack) -> u64 {
+    let ticks = track
+        .segment_duration
+        .as_nanos()
+        .saturating_mul(u128::from(track.timescale))
+        / Duration::from_secs(1).as_nanos();
+    u64::try_from(ticks).unwrap_or(u64::MAX)
+}
+
+/// Bits per second of `bytes` over `duration`.
+fn measured_bandwidth(bytes: usize, duration: Duration) -> Option<u64> {
+    let nanos = duration.as_nanos();
+    if nanos == 0 {
+        return None;
+    }
+    let bits = (bytes as u128).saturating_mul(u128::from(BITS_PER_BYTE));
+    u64::try_from(bits.saturating_mul(Duration::from_secs(1).as_nanos()) / nanos).ok()
+}
+
 impl CmafSender {
-    /// A session for `tracks`: the probe (§6.2 item 1) and, with
-    /// [`CmafNaming::Manifest`], the manifest (item 2) are queued first.
+    /// A session for `tracks`: the probe (§6.2 item 1) is queued first and,
+    /// with [`CmafNaming::Manifest`], the manifest (item 2) follows once
+    /// every track's first segment is known. A track whose id is not one
+    /// path segment is refused ([`CmafSenderEvent::TrackRefused`]).
     #[must_use]
     pub fn new(config: CmafSenderConfig, tracks: Vec<CmafTrack>, now: Instant) -> Self {
         let authenticator = match &config.credentials {
@@ -368,48 +493,45 @@ impl CmafSender {
             }
             _ => None,
         };
-        let mut sender = Self {
-            config,
-            authenticator,
-            session: VecDeque::new(),
-            session_in_flight: None,
-            tracks: tracks
-                .into_iter()
-                .map(|track| TrackState {
-                    track,
-                    header: None,
-                    header_sent: false,
-                    header_ever_sent: false,
-                    next_number: FIRST_SEGMENT_NUMBER,
-                    queue: VecDeque::new(),
-                    in_flight: None,
-                })
-                .collect(),
-            next_request: 0,
-            stopped: false,
-            events: VecDeque::new(),
-        };
-        let probe = sender.pending(
+        let mut events = VecDeque::new();
+        let mut states = Vec::new();
+        for track in tracks {
+            if !is_path_segment(&track.id) {
+                events.push_back(CmafSenderEvent::TrackRefused { track: track.id });
+                continue;
+            }
+            states.push(TrackState {
+                track,
+                header: None,
+                header_sent: false,
+                header_ever_sent: false,
+                header_retry: None,
+                next_number: None,
+                first_seen: None,
+                measured_bandwidth: None,
+                queue: VecDeque::new(),
+                in_flight: None,
+            });
+        }
+        let probe = Pending::new(
             Kind::Probe,
-            sender.config.publishing_point.clone(),
+            config.publishing_point.clone(),
             Bytes::new(),
             None,
             now,
         );
-        sender.session.push_back(probe);
-        if sender.config.naming == CmafNaming::Manifest {
-            let url = sender.join("manifest.mpd");
-            let body = Bytes::from(sender.render_manifest().into_bytes());
-            let manifest = sender.pending(
-                Kind::Manifest,
-                url,
-                body,
-                Some(super::interface2::object::MIME_MPD),
-                now,
-            );
-            sender.session.push_back(manifest);
+        let manifest_queued = config.naming != CmafNaming::Manifest;
+        Self {
+            config,
+            authenticator,
+            session: VecDeque::from([probe]),
+            session_in_flight: None,
+            tracks: states,
+            manifest_queued,
+            next_request: 0,
+            stopped: false,
+            events,
         }
-        sender
     }
 
     /// Whether an authentication failure stopped the session.
@@ -418,66 +540,74 @@ impl CmafSender {
         self.stopped
     }
 
-    fn join(&self, name: &str) -> Url {
-        self.config
+    /// How long the probe and the manifest are retried, and a segment
+    /// resent (§5.3 item 2): three of the longest segment durations.
+    fn resend_window(&self) -> Duration {
+        self.tracks
+            .iter()
+            .map(|t| t.track.segment_duration)
+            .max()
+            .unwrap_or(self.config.timings.connect_timeout)
+            .saturating_mul(RESEND_SEGMENT_DURATIONS)
+    }
+
+    /// When the manifest goes up even though a track has no segment yet:
+    /// one segment duration after the first track's first segment.
+    fn manifest_due(&self) -> Option<Instant> {
+        if self.tracks.iter().all(|t| t.first_seen.is_some()) {
+            return self.tracks.iter().filter_map(|t| t.first_seen).min();
+        }
+        self.tracks
+            .iter()
+            .filter_map(|t| {
+                t.first_seen
+                    .and_then(|at| at.checked_add(t.track.segment_duration))
+            })
+            .min()
+    }
+
+    fn queue_manifest(&mut self, now: Instant) {
+        if self.manifest_queued {
+            return;
+        }
+        let ready = self.tracks.is_empty() || self.manifest_due().is_some_and(|at| at <= now);
+        if !ready {
+            return;
+        }
+        self.manifest_queued = true;
+        let Some(text) = self.render_manifest() else {
+            self.events.push_back(CmafSenderEvent::ManifestUnrenderable);
+            return;
+        };
+        let url = self
+            .config
             .publishing_point
-            .join(name)
-            .unwrap_or_else(|_| self.config.publishing_point.clone())
-    }
-
-    fn pending(
-        &self,
-        kind: Kind,
-        url: Url,
-        body: Bytes,
-        content_type: Option<&'static str>,
-        now: Instant,
-    ) -> Pending {
-        Pending {
-            kind,
+            .join(MANIFEST_NAME)
+            .unwrap_or_else(|_| self.config.publishing_point.clone());
+        let mut manifest = Pending::new(
+            Kind::Manifest,
             url,
-            body,
-            content_type,
-            not_before: now,
-            give_up_at: None,
-            duration: Duration::ZERO,
-            client_errors: 0,
-            redirects: 0,
-            challenged: false,
-        }
+            Bytes::from(text.into_bytes()),
+            Some(super::interface2::object::MIME_MPD),
+            now,
+        );
+        manifest.give_up_at = now.checked_add(self.resend_window());
+        self.session.push_back(manifest);
     }
 
-    fn object_name(&self, track: &CmafTrack, stem: &str) -> String {
-        match self.config.naming {
-            CmafNaming::Manifest => {
-                let template = if stem == "init" {
-                    INIT_TEMPLATE
-                } else {
-                    MEDIA_TEMPLATE
-                };
-                let number = stem.parse::<u64>().ok();
-                broadcast_dash::template::substitute(
-                    template,
-                    &track.id,
-                    number,
-                    None,
-                    track.bandwidth,
-                )
-                .unwrap_or_default()
-            }
-            CmafNaming::Extensions => {
-                format!("{}/{stem}.{}", track.id, track.media.extension().name())
-            }
-        }
-    }
-
-    /// The DASH manifest of §6.2 item 16.
+    /// The DASH manifest of §6.2 item 16 over the tracks whose first
+    /// segment is known: `$Number$` from `startNumber` 1, so that with
+    /// `availabilityStartTime` at the epoch (16e) segment `n` starts at
+    /// media time `(n - 1)` segment durations, and each track's first
+    /// segment is numbered from its `tfdt`; `@bandwidth` is the larger of
+    /// the declared and the first segment's measured rate. `None` when it
+    /// cannot be written.
     #[must_use]
-    pub fn render_manifest(&self) -> String {
+    pub fn render_manifest(&self) -> Option<String> {
         let mut period = Period::default();
         period.id = Some(PERIOD_ID.to_owned());
         period.start = Some(Duration::ZERO);
-        for state in &self.tracks {
+        for state in self.tracks.iter().filter(|t| t.first_seen.is_some()) {
             let track = &state.track;
             let mut template = SegmentTemplate::default();
             template.initialization = Some(INIT_TEMPLATE.to_owned());
@@ -485,15 +615,12 @@ impl CmafSender {
             template.multi.start_number = Some(FIRST_SEGMENT_NUMBER);
             template.multi.base.timescale =
                 broadcast_core::timescale::Timescale::new(track.timescale);
-            let ticks = track
-                .segment_duration
-                .as_nanos()
-                .saturating_mul(u128::from(track.timescale))
-                / Duration::from_secs(1).as_nanos();
-            template.multi.duration = u64::try_from(ticks).ok();
+            template.multi.duration = Some(duration_ticks(track));
             let mut rep = Representation::default();
             rep.id = track.id.clone();
-            rep.bandwidth = track.bandwidth;
+            rep.bandwidth = track
+                .bandwidth
+                .max(state.measured_bandwidth.unwrap_or_default());
             rep.common.codecs = track.codecs.clone();
             rep.segment.template = Some(template);
             let mut set = AdaptationSet::default();
@@ -509,21 +636,25 @@ impl CmafSender {
         mpd.availability_start_time = jiff::Timestamp::from_second(0).ok();
         mpd.min_buffer_time = self.tracks.iter().map(|t| t.track.segment_duration).max();
         mpd.periods.push(period);
-        mpd.to_xml().unwrap_or_default()
+        mpd.to_xml().ok()
     }
 
     /// Track `id`'s CMAF header; it goes up before the track's next segment,
-    /// and again after any error on the track (§6.2 items 2 and 6).
+    /// and again after any error on the track (§6.2 items 2 and 6). A new
+    /// header replaces one still waiting to be resent.
     pub fn on_header(&mut self, id: &str, bytes: Bytes, _now: Instant) {
         if let Some(state) = self.tracks.iter_mut().find(|t| t.track.id == id)
             && state.header.as_ref() != Some(&bytes)
         {
             state.header = Some(bytes);
             state.header_sent = false;
+            state.header_retry = None;
         }
     }
 
-    /// One CMAF segment of track `id`, of `duration`.
+    /// One CMAF segment of track `id`, of `duration`. A track's first
+    /// segment is numbered from its `tfdt` and the nominal duration (see
+    /// [`Self::render_manifest`]); later ones by one (§6.2 item 11).
     pub fn on_segment(&mut self, id: &str, bytes: Bytes, duration: Duration, now: Instant) {
         if self.stopped {
             return;
@@ -531,12 +662,22 @@ impl CmafSender {
         let Some(index) = self.tracks.iter().position(|t| t.track.id == id) else {
             return;
         };
-        let number = self.tracks[index].next_number;
-        self.tracks[index].next_number += 1;
-        let name = self.object_name(&self.tracks[index].track, &number.to_string());
+        let state = &mut self.tracks[index];
+        let number = state.next_number.unwrap_or_else(|| {
+            let ticks = duration_ticks(&state.track);
+            first_decode_time(&bytes)
+                .and_then(|t| t.checked_div(ticks))
+                .and_then(|n| n.checked_add(FIRST_SEGMENT_NUMBER))
+                .unwrap_or(FIRST_SEGMENT_NUMBER)
+        });
+        state.next_number = number.checked_add(1);
+        if state.first_seen.is_none() {
+            state.first_seen = Some(now);
+            state.measured_bandwidth = measured_bandwidth(bytes.len(), duration);
+        }
+        let url = object_url(&self.config, &self.tracks[index].track, Some(number));
         let mime = self.tracks[index].track.media.mime_type();
-        let url = self.join(&name);
-        let mut pending = self.pending(Kind::Segment, url, bytes, Some(mime), now);
+        let mut pending = Pending::new(Kind::Segment, url, bytes, Some(mime), now);
         pending.duration = duration;
         pending.give_up_at = now.checked_add(duration.saturating_mul(RESEND_SEGMENT_DURATIONS));
         let state = &mut self.tracks[index];
@@ -544,7 +685,7 @@ impl CmafSender {
         while state.queue.len() > self.config.limits.max_queued {
             if let Some(dropped) = state.queue.pop_front() {
                 self.events.push_back(CmafSenderEvent::GaveUp {
-                    track: id.to_owned(),
+                    track: Some(id.to_owned()),
                     url: dropped.url,
                     status: None,
                 });
@@ -555,53 +696,80 @@ impl CmafSender {
     /// The next request to perform: the probe and manifest first, then each
     /// track's header and segments, one in flight per track.
     pub fn poll(&mut self, now: Instant) -> Option<OutboundRequest> {
-        if self.stopped {
+        if self.stopped || self.session_in_flight.is_some() {
             return None;
         }
-        if self.session_in_flight.is_some() {
-            return None;
-        }
-        if let Some(front) = self.session.front()
-            && front.not_before <= now
-        {
+        self.queue_manifest(now);
+        if let Some(front) = self.session.front() {
+            if front.not_before > now {
+                return None;
+            }
             let pending = self.session.pop_front()?;
             let request = self.request(&pending, now);
             self.session_in_flight = Some((request.id, pending));
             return Some(request);
         }
-        if !self.session.is_empty() {
+        if !self.manifest_queued {
             return None;
         }
-        let initiated = self.tracks.iter().all(|t| t.header_ever_sent);
         for index in 0..self.tracks.len() {
             if self.tracks[index].in_flight.is_some() {
                 continue;
             }
             self.expire(index, now);
-            let state = &self.tracks[index];
-            let header_due = !state.header_sent && state.header.is_some();
-            let due = if header_due && !state.header_ever_sent {
-                true
-            } else {
-                initiated && state.queue.front().is_some_and(|p| p.not_before <= now)
-            };
-            if !due {
+            let Some(pending) = self.next_for_track(index, now) else {
                 continue;
-            }
-            let pending = if header_due {
-                let name = self.object_name(&state.track, "init");
-                let mime = state.track.media.mime_type();
-                let body = state.header.clone().unwrap_or_default();
-                self.pending(Kind::Header, self.join(&name), body, Some(mime), now)
-            } else {
-                let Some(pending) = self.tracks[index].queue.pop_front() else {
-                    continue;
-                };
-                pending
             };
             let request = self.request(&pending, now);
             self.tracks[index].in_flight = Some((request.id, pending));
             return Some(request);
+        }
+        None
+    }
+
+    /// Whether segments may go up at `now`, `front` being the one waiting:
+    /// every track has had its header up (§6.2 item 2), except a track with
+    /// no header at all once `front` has waited one segment duration.
+    fn initiated(&self, front: &Pending, now: Instant) -> bool {
+        let waited = front
+            .queued_at
+            .checked_add(front.duration)
+            .is_some_and(|at| at <= now);
+        self.tracks.iter().all(|t| {
+            t.header_ever_sent || (waited && t.header.is_none() && t.header_retry.is_none())
+        })
+    }
+
+    /// Track `index`'s next object: a header waiting to be resent once its
+    /// time comes, else its current header when it has not gone up since
+    /// the last error and a segment is due (at once for its first header),
+    /// else its next due segment once its header is up and the session is
+    /// initiated.
+    fn next_for_track(&mut self, index: usize, now: Instant) -> Option<Pending> {
+        let initiated = self.tracks[index]
+            .queue
+            .front()
+            .is_some_and(|front| self.initiated(front, now));
+        let state = &mut self.tracks[index];
+        if let Some(retry) = &state.header_retry {
+            return (retry.not_before <= now)
+                .then(|| state.header_retry.take())
+                .flatten();
+        }
+        let front_due = state.queue.front().is_some_and(|p| p.not_before <= now);
+        if let Some(header) = &state.header
+            && !state.header_sent
+        {
+            if state.header_ever_sent && !front_due {
+                return None;
+            }
+            let body = header.clone();
+            let url = object_url(&self.config, &state.track, None);
+            let mime = state.track.media.mime_type();
+            return Some(Pending::new(Kind::Header, url, body, Some(mime), now));
+        }
+        if state.header_sent && front_due && initiated {
+            return state.queue.pop_front();
         }
         None
     }
@@ -612,7 +780,7 @@ impl CmafSender {
                 break;
             }
             if let Some(gone) = self.tracks[index].queue.pop_front() {
-                let track = self.tracks[index].track.id.clone();
+                let track = Some(self.tracks[index].track.id.clone());
                 self.events.push_back(CmafSenderEvent::GaveUp {
                     track,
                     url: gone.url,
@@ -648,19 +816,29 @@ impl CmafSender {
         }
     }
 
-    /// When the engine next has a request due, if it is waiting for one.
+    /// When the engine next has something to do while no response is
+    /// awaited for it: a retry, a due segment, an expiry, or the manifest.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
         if self.stopped {
             return None;
         }
-        let session = self.session.front().map(|p| p.not_before);
-        let tracks = self
-            .tracks
-            .iter()
-            .filter(|t| t.in_flight.is_none())
-            .filter_map(|t| t.queue.front().map(|p| p.not_before));
-        session.into_iter().chain(tracks).min()
+        let mut times: Vec<Instant> = Vec::new();
+        if self.session_in_flight.is_none() {
+            times.extend(self.session.front().map(|p| p.not_before));
+        }
+        if !self.manifest_queued {
+            times.extend(self.manifest_due());
+        }
+        for state in self.tracks.iter().filter(|t| t.in_flight.is_none()) {
+            times.extend(state.header_retry.as_ref().map(|p| p.not_before));
+            if let Some(front) = state.queue.front() {
+                times.push(front.not_before);
+                times.extend(front.queued_at.checked_add(front.duration));
+                times.extend(front.give_up_at);
+            }
+        }
+        times.into_iter().min()
     }
 
     /// The response to request `id`.
@@ -673,11 +851,11 @@ impl CmafSender {
             self.complete(track, pending);
             return;
         }
-        if let Some(index) = track {
-            self.tracks[index].header_sent = false;
-        }
+        self.lose_header(track, &pending);
         if status.is_redirection() {
-            let target = response.location.and_then(|l| pending.url.join(l).ok());
+            let target = response
+                .location
+                .and_then(|l| redirect_target(&pending.url, l));
             match target {
                 Some(target)
                     if pending.redirects < self.config.limits.max_redirects
@@ -705,24 +883,32 @@ impl CmafSender {
         } else if status.is_client_error() {
             if pending.client_errors < self.config.limits.client_error_retries {
                 pending.client_errors += 1;
-                self.retry(track, pending, now);
+                self.retry(track, pending, now, Some(status));
             } else if status == StatusCode::FORBIDDEN {
                 self.stop(status);
             } else {
                 self.give_up(track, pending, Some(status));
             }
         } else {
-            self.retry(track, pending, now);
+            self.retry(track, pending, now, Some(status));
         }
     }
 
     /// Request `id` ended without a response (§6.2 item 5).
     pub fn on_failure(&mut self, id: RequestId, _failure: TransportFailure, now: Instant) {
         if let Some((track, pending)) = self.take(id) {
-            if let Some(index) = track {
-                self.tracks[index].header_sent = false;
-            }
-            self.retry(track, pending, now);
+            self.lose_header(track, &pending);
+            self.retry(track, pending, now, None);
+        }
+    }
+
+    /// After an error on one of a track's segments its header goes up
+    /// again before the next one (§6.2 item 6).
+    fn lose_header(&mut self, track: Option<usize>, pending: &Pending) {
+        if let Some(index) = track
+            && pending.kind == Kind::Segment
+        {
+            self.tracks[index].header_sent = false;
         }
     }
 
@@ -758,9 +944,18 @@ impl CmafSender {
         }
     }
 
-    fn retry(&mut self, track: Option<usize>, mut pending: Pending, now: Instant) {
-        if pending.give_up_at.is_some_and(|at| at <= now) {
-            self.give_up(track, pending, None);
+    /// Resend `pending` after the retry interval, unless its window has
+    /// passed. The probe only tests the receiver (§6.2 item 1): it is
+    /// reported and the session goes on.
+    fn retry(
+        &mut self,
+        track: Option<usize>,
+        mut pending: Pending,
+        now: Instant,
+        status: Option<StatusCode>,
+    ) {
+        if pending.kind == Kind::Probe || pending.give_up_at.is_some_and(|at| at <= now) {
+            self.give_up(track, pending, status);
             return;
         }
         pending.not_before = now
@@ -773,29 +968,31 @@ impl CmafSender {
         match track {
             None => self.session.push_front(pending),
             Some(index) if pending.kind == Kind::Header => {
-                if let Some(front) = self.tracks[index].queue.front_mut() {
-                    front.not_before = front.not_before.max(pending.not_before);
-                }
+                self.tracks[index].header_retry = Some(pending);
             }
             Some(index) => self.tracks[index].queue.push_front(pending),
         }
     }
 
+    /// Leave `pending` behind. A header left behind takes the track's
+    /// waiting segments with it: none can go up until a new header is
+    /// given.
     fn give_up(&mut self, track: Option<usize>, pending: Pending, status: Option<StatusCode>) {
+        let name = track.map(|i| self.tracks[i].track.id.clone());
         if let Some(index) = track
             && pending.kind == Kind::Header
-            && let Some(blocked) = self.tracks[index].queue.pop_front()
         {
-            let name = self.tracks[index].track.id.clone();
-            self.events.push_back(CmafSenderEvent::GaveUp {
-                track: name,
-                url: blocked.url,
-                status,
-            });
+            let state = &mut self.tracks[index];
+            state.header = None;
+            state.header_retry = None;
+            for blocked in state.queue.drain(..) {
+                self.events.push_back(CmafSenderEvent::GaveUp {
+                    track: name.clone(),
+                    url: blocked.url,
+                    status,
+                });
+            }
         }
-        let name = track
-            .map(|i| self.tracks[i].track.id.clone())
-            .unwrap_or_default();
         self.events.push_back(CmafSenderEvent::GaveUp {
             track: name,
             url: pending.url,
@@ -808,6 +1005,7 @@ impl CmafSender {
         self.session.clear();
         for state in &mut self.tracks {
             state.queue.clear();
+            state.header_retry = None;
         }
         self.events.push_back(CmafSenderEvent::Stopped { status });
     }
@@ -816,8 +1014,11 @@ impl CmafSender {
         if let Some(index) = track
             && pending.kind == Kind::Header
         {
-            self.tracks[index].header_sent = true;
-            self.tracks[index].header_ever_sent = true;
+            let state = &mut self.tracks[index];
+            if state.header.as_ref() == Some(&pending.body) {
+                state.header_sent = true;
+            }
+            state.header_ever_sent = true;
         }
         self.events.push_back(CmafSenderEvent::Uploaded {
             track: track.map(|i| self.tracks[i].track.id.clone()),

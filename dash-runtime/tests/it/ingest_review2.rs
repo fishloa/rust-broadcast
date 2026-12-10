@@ -173,7 +173,7 @@ fn b1_a_header_401_with_wrong_credentials_stops() {
 /// go on.
 #[test]
 fn m5_a_failing_probe_does_not_block_the_tracks_forever() {
-    let mut s = started(CmafNaming::Extensions);
+    let mut s = started(CmafNaming::Streams);
     let mut segment_sent = false;
     for step in 0..30 {
         let now = at(step * 500);
@@ -181,7 +181,7 @@ fn m5_a_failing_probe_does_not_block_the_tracks_forever() {
             let status = if request.body.is_empty() {
                 StatusCode::SERVICE_UNAVAILABLE
             } else {
-                segment_sent |= !request.url.path().contains("init");
+                segment_sent |= request.body.as_ref() == b"S";
                 StatusCode::OK
             };
             s.on_response(request.id, &ResponseHead::new(status), now);
@@ -194,7 +194,7 @@ fn m5_a_failing_probe_does_not_block_the_tracks_forever() {
 /// (§6.2 items 2 and 9).
 #[test]
 fn m3_without_a_manifest_objects_use_the_streams_keyword() {
-    let mut s = started(CmafNaming::Extensions);
+    let mut s = started(CmafNaming::Streams);
     let mut paths = Vec::new();
     while let Some(request) = s.poll(at(0)) {
         paths.push(request.url.path().to_owned());
@@ -221,9 +221,10 @@ fn n3_a_track_id_cannot_leave_the_publishing_point() {
     }
 }
 
-/// m4: the item-16 MPD is sent once every track's first segment is known,
-/// with that segment's decode time as `@presentationTimeOffset` and a
-/// measured `@bandwidth`.
+/// m4: the item-16 MPD is sent once every track's first segment is known;
+/// that segment is numbered from its decode time, so `$Number$` from
+/// `startNumber` 1 against the epoch agrees with the media, and
+/// `@bandwidth` is measured.
 #[test]
 fn m4_the_interface1_mpd_follows_the_media() {
     let who = "m4_the_interface1_mpd_follows_the_media";
@@ -233,22 +234,47 @@ fn m4_the_interface1_mpd_follows_the_media() {
     };
     let base = log.parent().unwrap().to_path_buf();
     let read = |name: &str| Bytes::from(std::fs::read(base.join(name)).expect(name));
-    let mut s = cmaf(CmafNaming::Manifest, vec![video()]);
+    let track = CmafTrack::new("v", CmafMedia::Video, 12_800, SEG, 1);
+    let mut s = cmaf(CmafNaming::Manifest, vec![track]);
     s.on_header("v", read("body-live__init-stream0.m4s"), at(0));
     let second = read("body-live__chunk-stream0-00002.m4s");
     s.on_segment("v", second.clone(), SEG, at(0));
     let mut mpd = None;
+    let mut segment_path = None;
     while let Some(request) = s.poll(at(0)) {
         if request.url.path().ends_with(".mpd") {
             mpd = Some(request.body.clone());
+        }
+        if request.body == second {
+            segment_path = Some(request.url.path().to_owned());
         }
         s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(0));
     }
     let mpd = Mpd::parse_with(&mpd.expect("an MPD"), &mpd_limits()).unwrap();
     let rep = &mpd.periods[0].adaptation_sets[0].representations[0];
     let template = rep.segment.template.as_ref().unwrap();
-    assert!(template.multi.base.presentation_time_offset.unwrap_or(0) > 0);
+    assert_eq!(template.multi.start_number, Some(1));
+    let ticks = template.multi.duration.unwrap();
+    let expected = tfdt(&second) / ticks + 1;
+    assert!(expected > 1, "the second segment is not numbered 1");
+    assert_eq!(segment_path, Some(format!("/pp/v/{expected}.m4s")));
     assert_eq!(rep.bandwidth, second.len() as u64 * 8 / 2);
+}
+
+fn tfdt(segment: &[u8]) -> u64 {
+    let child = |body: &[u8], kind: &[u8; 4]| {
+        isobmff::BoxIter::new(body)
+            .filter_map(Result::ok)
+            .find(|b| b.header.box_type.is(kind))
+            .map(|b| b.body.to_vec())
+            .unwrap()
+    };
+    let moof = child(segment, &isobmff::segments::MOOF);
+    let traf = child(&moof, &isobmff::movie_fragment::TRAF);
+    let body = child(&traf, &isobmff::movie_fragment::TFDT);
+    isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(&body)
+        .unwrap()
+        .base_media_decode_time()
 }
 
 fn mpd_limits() -> broadcast_dash::limits::Limits {
