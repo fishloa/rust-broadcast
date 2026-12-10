@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `tables::pmt::MAX_DESCRIPTOR_LOOP_LEN` and `tables::PSI_SECTION_LENGTH_MAX` name the H.222.0 §2.4.4.9 / §2.4.4.6 wire caps so callers need not restate them.
+
+### Fixed
+
+- PAT, CAT and PMT serialization refuses a `section_length` above the 1021-byte H.222.0 cap, and PMT serialization refuses a `program_info_length` or `ES_info_length` above the 10-bit 1023-byte maximum (§2.4.4.9), with a typed `Error::LimitExceeded`. Parsing stays best effort for out-of-spec captures.
+
 ### Changed
 
 - Section version gating uses one tree entry operation to decide change and newness instead of three lookups per section (two lookups removed per section; same gate contents, events and eviction order).

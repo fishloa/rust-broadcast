@@ -24,6 +24,9 @@ const RESERVED_EXTENSION: u16 = 0xFFFF;
 /// Two-byte descriptor header (tag + length).
 const DESC_HEADER_LEN: usize = 2;
 
+/// Shared long-section header before `section_length` counts its bytes.
+const HEADER_LEN: usize = 3;
+
 /// One CA descriptor entry from the CAT, in owned form so it
 /// outlives the source section bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +159,7 @@ impl Serialize for CatSection<'_> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        super::check_psi_section_length(self.serialized_len() - HEADER_LEN)?;
         super::descriptor_section::serialize_into(
             TABLE_ID,
             &super::descriptor_section::View {
@@ -329,24 +333,27 @@ mod tests {
         assert_eq!(loop_[0]["ca"]["ca_pid"], 0x0050);
     }
 
-    /// section_length is 12 bits (max 4095). A descriptor loop that pushes
-    /// the section past that must be rejected, not silently wrapped.
+    /// ITU-T H.222.0 §2.4.4.7 / §2.4.4.6: section_length is capped at 1021,
+    /// not merely the 12 bits the field can hold.
     #[test]
     fn serialize_rejects_descriptor_loop_exceeding_section_length() {
-        let raw = vec![0xAAu8; 4091]; // + 9 header/crc bytes > 4095
+        let raw = vec![0xAAu8; 1013];
         let cat = CatSection::new(0, true, 0, 0, DescriptorLoop::from(raw.as_slice()));
         let mut buf = vec![0u8; cat.serialized_len()];
-        assert!(matches!(
+        assert_eq!(
             cat.serialize_into(&mut buf).unwrap_err(),
-            Error::FieldOverflow(_)
-        ));
+            Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                "PSI section_length",
+                1021,
+                1022,
+            ))
+        );
     }
 
     #[test]
     fn serialize_accepts_descriptor_loop_at_section_length_boundary() {
-        // section_length = EXTENSION_HEADER_LEN(5) + loop_len + CRC_LEN(4);
-        // 4086 is the largest loop that keeps it at the 12-bit max, 4095.
-        let raw = vec![0xAAu8; 4086];
+        // section_length = EXTENSION_HEADER_LEN(5) + loop_len + CRC_LEN(4).
+        let raw = vec![0xAAu8; 1012];
         let cat = CatSection::new(0, true, 0, 0, DescriptorLoop::from(raw.as_slice()));
         let mut buf = vec![0u8; cat.serialized_len()];
         cat.serialize_into(&mut buf).expect("boundary fits");

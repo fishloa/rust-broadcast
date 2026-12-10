@@ -31,6 +31,10 @@ use super::CRC_LEN;
 pub const PMT_RESERVED_PID_BITS: u32 = 3;
 /// Width of the `reserved` above a 12-bit length.
 pub const PMT_RESERVED_LENGTH_BITS: u32 = 4;
+/// Largest `program_info_length` / `ES_info_length`: ITU-T H.222.0 §2.4.4.9
+/// requires the first two bits of each 12-bit field to be `'00'`, so the
+/// descriptor loop is at most 1023 bytes. Parsing stays best effort.
+pub const MAX_DESCRIPTOR_LOOP_LEN: usize = 0x3FF;
 const MIN_SECTION_LEN: usize =
     MIN_HEADER_LEN + EXTENSION_HEADER_LEN + PCR_PID_LEN + PROG_INFO_LEN_BYTES + CRC_LEN;
 const STREAM_HEADER_LEN: usize = 5;
@@ -39,6 +43,18 @@ const STREAM_HEADER_LEN: usize = 5;
 const PROGRAM_NUMBER_OFFSET: usize = 3;
 const PCR_PID_OFFSET: usize = 8;
 const PROGRAM_INFO_LEN_OFFSET: usize = 10;
+
+fn check_descriptor_loop_len(len: usize, what: &'static str) -> Result<()> {
+    if len > MAX_DESCRIPTOR_LOOP_LEN {
+        return Err(broadcast_core::error::LimitExceeded::new(
+            what,
+            MAX_DESCRIPTOR_LOOP_LEN as u64,
+            len as u64,
+        )
+        .into());
+    }
+    Ok(())
+}
 
 /// Byte offsets inside one stream header.
 const ELEMENTARY_PID_HI_OFFSET: usize = 2;
@@ -821,6 +837,11 @@ impl Serialize for PmtSection<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
+        check_descriptor_loop_len(self.program_info.len(), "PMT program_info_length")?;
+        for stream in &self.streams {
+            check_descriptor_loop_len(stream.es_info.len(), "PMT ES_info_length")?;
+        }
+        super::check_psi_section_length(len - MIN_HEADER_LEN)?;
         need_out(buf, len, "PmtSection")?;
 
         buf[0] = TABLE_ID;
@@ -1062,12 +1083,11 @@ mod tests {
         ));
     }
 
-    /// section_length is 12 bits (max 4095 = EXTENSION_HEADER_LEN(5) +
-    /// PCR_PID_LEN(2) + PROG_INFO_LEN_BYTES(2) + program_info + CRC(4), so
-    /// 4082 is the largest program_info loop that fits with no streams).
+    /// ITU-T H.222.0 §2.4.4.9 / §2.4.4.6: a PMT section_length over 1021 is
+    /// unencodable. Parsing remains best effort; only serialization refuses.
     #[test]
-    fn serialize_rejects_program_info_exceeding_section_length() {
-        let pi = vec![0xAAu8; 4083];
+    fn serialize_enforces_psi_section_length_cap() {
+        let pi = vec![0xAAu8; 1008];
         let pmt = PmtSection::new(
             1,
             crate::tables::SectionVersion::new(0, true, 0, 0),
@@ -1075,33 +1095,74 @@ mod tests {
             DescriptorLoop::new(&pi),
             vec![],
         );
-        let mut buf = vec![0u8; pmt.serialized_len()];
-        assert!(matches!(
-            pmt.serialize_into(&mut buf).unwrap_err(),
-            Error::FieldOverflow(_)
-        ));
-    }
-
-    #[test]
-    fn serialize_accepts_program_info_at_section_length_boundary() {
-        let pi = vec![0xAAu8; 4082];
-        let pmt = PmtSection::new(
-            1,
-            crate::tables::SectionVersion::new(0, true, 0, 0),
-            Pid::from_const(0x100),
-            DescriptorLoop::new(&pi),
-            vec![],
-        );
+        assert_eq!(pmt.serialized_len() - MIN_HEADER_LEN, 1021);
         let mut buf = vec![0u8; pmt.serialized_len()];
         pmt.serialize_into(&mut buf).expect("boundary fits");
-        let reparsed = PmtSection::parse(&buf).expect("reparse");
-        assert_eq!(pmt.program_info.raw(), reparsed.program_info.raw());
+
+        let pi = vec![0xAAu8; 1009];
+        let pmt = PmtSection::new(
+            1,
+            crate::tables::SectionVersion::new(0, true, 0, 0),
+            Pid::from_const(0x100),
+            DescriptorLoop::new(&pi),
+            vec![],
+        );
+        let mut buf = vec![0u8; pmt.serialized_len()];
+        assert_eq!(
+            pmt.serialize_into(&mut buf).unwrap_err(),
+            Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                "PSI section_length",
+                1021,
+                1022,
+            ))
+        );
     }
 
-    /// Same 12-bit field, this time on a stream's es_info_length.
+    /// ITU-T H.222.0 §2.4.4.9: the top two bits of `program_info_length` are
+    /// `'00'`, so a loop of 1024 bytes is unencodable even though the 12-bit
+    /// field would hold it. Serializing refuses; parsing stays best effort.
     #[test]
-    fn serialize_rejects_es_info_exceeding_section_length() {
-        let es = vec![0xAAu8; 4078];
+    fn serialize_rejects_program_info_past_1023() {
+        let pi = vec![0xAAu8; MAX_DESCRIPTOR_LOOP_LEN + 1];
+        let pmt = PmtSection::new(
+            1,
+            crate::tables::SectionVersion::new(0, true, 0, 0),
+            Pid::from_const(0x100),
+            DescriptorLoop::new(&pi),
+            vec![],
+        );
+        let mut buf = vec![0u8; pmt.serialized_len()];
+        assert_eq!(
+            pmt.serialize_into(&mut buf).unwrap_err(),
+            Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                "PMT program_info_length",
+                MAX_DESCRIPTOR_LOOP_LEN as u64,
+                MAX_DESCRIPTOR_LOOP_LEN as u64 + 1,
+            ))
+        );
+    }
+
+    /// Both descriptor loops have the same 10-bit maximum. The section cap
+    /// makes a 1023-byte loop unencodable inside a whole PMT, so the boundary
+    /// is checked on the loop rule itself (§2.4.4.9).
+    #[test]
+    fn descriptor_loop_len_accepts_1023_and_refuses_1024_for_both_loops() {
+        for what in ["PMT program_info_length", "PMT ES_info_length"] {
+            check_descriptor_loop_len(MAX_DESCRIPTOR_LOOP_LEN, what).expect("boundary fits");
+            assert_eq!(
+                check_descriptor_loop_len(MAX_DESCRIPTOR_LOOP_LEN + 1, what).unwrap_err(),
+                Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                    what,
+                    MAX_DESCRIPTOR_LOOP_LEN as u64,
+                    MAX_DESCRIPTOR_LOOP_LEN as u64 + 1,
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn serialize_rejects_es_info_past_1023() {
+        let es = vec![0xAAu8; MAX_DESCRIPTOR_LOOP_LEN + 1];
         let pmt = PmtSection::new(
             1,
             crate::tables::SectionVersion::new(0, true, 0, 0),
@@ -1114,10 +1175,14 @@ mod tests {
             )],
         );
         let mut buf = vec![0u8; pmt.serialized_len()];
-        assert!(matches!(
+        assert_eq!(
             pmt.serialize_into(&mut buf).unwrap_err(),
-            Error::FieldOverflow(_)
-        ));
+            Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                "PMT ES_info_length",
+                MAX_DESCRIPTOR_LOOP_LEN as u64,
+                MAX_DESCRIPTOR_LOOP_LEN as u64 + 1,
+            ))
+        );
     }
 
     #[test]

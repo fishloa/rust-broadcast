@@ -443,6 +443,12 @@ pub(crate) fn check_loop_reaches_crc(
     Ok(())
 }
 
+/// Largest `section_length` a PSI section may declare: ITU-T H.222.0 §2.4.4.6
+/// (generic semantics, Table 2-30) caps the 12-bit field's first two bits to
+/// `'00'`, so the remaining 10 bytes count at most 1021 including the CRC.
+/// Cited for PAT (§2.4.4.4), CAT (§2.4.4.7) and PMT (§2.4.4.9).
+pub const PSI_SECTION_LENGTH_MAX: usize = 0x3FD;
+
 /// Write a checked 12-bit `section_length` into `buf[1..3]`, preserving
 /// whatever flag bits the caller already wrote into the top nibble of
 /// `buf[1]` (set `buf[1]` to the section's flags constant, bottom nibble
@@ -460,6 +466,20 @@ pub(crate) fn write_section_length(buf: &mut [u8], body_len: usize) -> crate::Re
         broadcast_core::len::fit_bits(body_len as u64, SECTION_LENGTH_BITS, "section_length")?;
     buf[1] = (buf[1] & !SECTION_LENGTH_HI_MASK) | ((fitted >> u8::BITS) as u8);
     buf[SECTION_LENGTH_LO_OFFSET] = fitted as u8;
+    Ok(())
+}
+
+/// Check a PSI section's `section_length` against ITU-T H.222.0 §2.4.4.6.
+/// Serializers refuse an out-of-spec length; parsers remain best effort.
+pub(crate) fn check_psi_section_length(body_len: usize) -> crate::Result<()> {
+    if body_len > PSI_SECTION_LENGTH_MAX {
+        return Err(broadcast_core::error::LimitExceeded::new(
+            "PSI section_length",
+            PSI_SECTION_LENGTH_MAX as u64,
+            body_len as u64,
+        )
+        .into());
+    }
     Ok(())
 }
 

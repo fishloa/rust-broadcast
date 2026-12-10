@@ -55,8 +55,9 @@ const TOLERATED: &[(&str, &str)] = &[
     // is random too (0 on sections that carry a CRC_32). SSI is a structural decoded bit, not a
     // reserved bit, so the serializer re-emits the table's fixed SSI; the reserved bits proper
     // (private_indicator, reserved(2), version-byte reserved(2), bodies) are byte-exact here.
-    ("test-062.", "PROGRAM_ASSOCIATION (tid 0x00)"),
-    ("test-062.", "CONDITIONAL_ACCESS (tid 0x01)"),
+    // PAT/CAT sections in this capture declare an out-of-spec section_length
+    // and are now refused by the serializer, so they are count-only, not
+    // byte-mismatch, cases.
     ("test-062.", "CONTAINER (tid 0x75)"),
     ("test-062.", "MPE_IFEC (tid 0x7A)"),
     ("test-062.", "PROTECTION_MESSAGE (tid 0x7B)"),

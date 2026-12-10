@@ -105,6 +105,10 @@ pub enum Error {
     #[error(transparent)]
     InvalidSync(#[from] broadcast_core::error::InvalidSync),
 
+    /// A value exceeded a wire limit the spec places below the field's capacity.
+    #[error(transparent)]
+    LimitExceeded(#[from] broadcast_core::error::LimitExceeded),
+
     /// A serializer's length or count value did not fit its wire field.
     /// Returned instead of silently narrowing (`as u8`/`as u16`/masking),
     /// which would emit a misframed section (see #1129).
