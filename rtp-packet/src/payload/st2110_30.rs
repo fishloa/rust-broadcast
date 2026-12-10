@@ -1192,8 +1192,10 @@ mod tests {
         );
         assert_eq!(AudioFmtp::parse(&kept.to_param_string()).unwrap(), kept);
         assert!(AudioFmtp::parse("channel-order").is_err());
-        let mut empty = AudioFmtp::default();
-        empty.channel_order = Some(ChannelOrder::Smpte2110(vec![]));
+        let empty = AudioFmtp {
+            channel_order: Some(ChannelOrder::Smpte2110(vec![])),
+            ..AudioFmtp::default()
+        };
         assert_eq!(empty.to_param_string(), "channel-order=SMPTE2110.()");
         assert_eq!(AudioFmtp::parse(&empty.to_param_string()).unwrap(), empty);
         assert!(AudioFmtp::parse("channel-order=SMPTE2110.(ST,)").is_err());
