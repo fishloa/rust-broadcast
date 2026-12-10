@@ -474,7 +474,16 @@ mod tests {
         assert!(back.is_stated());
         assert!(back.lists(*b"hvc1"));
         assert!(!back.lists(*b"vp09"));
-        assert_eq!(back.video_info(*b"vp09"), Some(FourCcInfo::CAN_FORWARD));
+        assert_eq!(
+            back.video_info(*b"vp09"),
+            Some(
+                FourCcInfo::CAN_FORWARD
+                    .union(FourCcInfo::CAN_DECODE)
+                    .union(FourCcInfo::CAN_ENCODE)
+            ),
+            "the spec's example: vp09 can decode, encode and forward (see \"*\")"
+        );
+        assert_eq!(back.video_info(*b"av01"), Some(FourCcInfo::CAN_FORWARD));
         assert_eq!(back.audio_info(*b"Opus"), Some(FourCcInfo::CAN_DECODE));
         assert_eq!(back.audio_info(*b"fLaC"), None);
         assert!(back.caps_ex.unwrap().contains(CapsEx::MULTITRACK));
