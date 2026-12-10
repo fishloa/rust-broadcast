@@ -22,8 +22,6 @@ const MANIFEST_DIR_NEEDLE: &str = concat!("CARGO", "_MANIFEST_DIR");
 const FIXTURE_TIERS: &[&str] = &["fixtures", "private/fixtures"];
 
 const TOPIC_DIRS: &[&str] = &[
-    "av1",
-    "vp9",
     "ts",
     "ps",
     "pes",
