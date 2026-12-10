@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- RTMP push states the Enhanced RTMP codecs it can send in `connect` and sends a codec, or a further track, only when the server's `_result` offered it; otherwise `RtmpProtocolError::NotOffered` names it. RTMP ingest states `*: CanForward`, `Multitrack`, `ModEx` and `TimestampNanoOffset` (#4534). The push and ingest do not act on a reconnect request, so neither states `Reconnect`.
+
+
 ## [0.23.0] - 2026-12-08
 ### Changed
 

@@ -223,7 +223,8 @@ impl PublishTrack {
 /// no duration, because there is no length to claim.
 ///
 /// # Errors
-/// [`RtmpError::Malformed`] when `tracks` holds no track, and [`RtmpError::FieldOverflow`] when a property key
+/// [`RtmpError::Malformed`] when `tracks` holds no track, and
+/// [`RtmpError::FieldOverflow`] when a property key
 /// exceeds its AMF0 length prefix.
 pub fn publish_open(tracks: &[PublishTrack]) -> Result<Vec<PublishMessage>, RtmpError> {
     let metadata = OnMetadata::new(tracks, None)?;

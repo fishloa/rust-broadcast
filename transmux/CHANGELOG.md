@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- FLV/RTMP: a track takes frames of its own codec only (a legacy AVC/AAC frame after an E-RTMP sequence start of another codec is a dropped-unit report); a further track of a media type is written as E-RTMP multitrack, and the CLI no longer drops it; MP3 at 11/22/44.1 kHz is written as legacy `SoundFormat` 2 and read back; `FlvDemuxLimits::max_tracks` bounds the tracks a stream announces; a `TimestampOffsetNano` is applied at the millisecond clock; `MPEG2TSSequenceStart` is reported; AV1 takes its size from the `av1C` sequence header and a non-default track from `videoTrackIdInfoMap`. `flv_publisher_caps` and `flv_ingest_caps` are the E-RTMP capabilities a publisher and an ingest state.
+- `MatroskaDemux` reads `V_AV1` tracks (#4884). TS refuses FLAC with `UnsupportedTsCodec` (#4885).
 - An empty FLV audio tag is the E-RTMP silence message, no longer reported as a dropped unit. `FlvError::UnsupportedCodec` and `NoSupportedTrack` messages no longer say "AVC + AAC only". A VP9 sequence start is read in both the record form and `ffmpeg`'s FullBox form and written in the record form the specification names.
 
 - `ts_demux` is split into a module directory: the demux core, its tests and its limits presets now live in files under `src/ts_demux/` instead of one 20k-line source file. Public paths, docs and behaviour are unchanged (#4574).

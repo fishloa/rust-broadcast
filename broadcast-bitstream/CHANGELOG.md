@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `av1::av1_max_frame_size` reads the coded size from an AV1 sequence header OBU (AV1 specification §5.5), for containers that state none (#4534).
+
 - `annexb::annexb_to_length_prefixed_with` converts an access unit to length-prefixed form and visits each NAL in the same scan, so a caller that also needs a per-access-unit flag does not walk the NALs twice.
 
 ### Fixed
