@@ -1,7 +1,8 @@
+use super::*;
 /// A scrambled payload on a PES-carried PID is ciphertext: report it, drop it,
 /// and mark the unit in progress damaged. A scrambled `payload_unit_start`
 /// still ends the previous unit, which is judged by the usual intactness rule.
-fn drop_scrambled_payload(
+pub(super) fn drop_scrambled_payload(
     stream: &mut StreamState,
     pid: Pid,
     pusi: bool,
@@ -46,7 +47,7 @@ fn drop_scrambled_payload(
 
 /// One report for a declared PID that never yielded an intact unit: it has
 /// dropped units and no track. A PID whose track resolved says nothing.
-fn report_never_intact(
+pub(super) fn report_never_intact(
     pid: Pid,
     stream_type: Option<u8>,
     stream: &mut StreamState,
@@ -74,7 +75,7 @@ fn report_never_intact(
 }
 
 /// Complete one PID's buffered PES payload at end of a timeline.
-fn flush_stream_pes_tail(
+pub(super) fn flush_stream_pes_tail(
     pid: Pid,
     stream: &mut StreamState,
     epoch: &mut ProgramEpoch,
@@ -141,7 +142,7 @@ fn flush_stream_pes_tail(
 }
 
 /// Emit one PID's one-behind pending sample and held audio carry.
-fn flush_stream_live_tail(
+pub(super) fn flush_stream_live_tail(
     pid: Pid,
     stream: &mut StreamState,
     events: &mut VecDeque<DemuxEvent>,
@@ -236,4 +237,3 @@ impl Stage for StreamingTsDemux {
         }
     }
 }
-

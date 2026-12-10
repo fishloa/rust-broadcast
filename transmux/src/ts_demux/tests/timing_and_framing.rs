@@ -1,3 +1,6 @@
+use super::super::*;
+use super::*;
+
 /// Issue #2719: every clock observation must reach the consumer and the
 /// batch IR with its own wire PCR parts, an off-clock extension included.
 ///
@@ -137,10 +140,6 @@ fn every_clock_reference_keeps_its_own_wire_pcr_parts() {
         "the IR keeps every observation's own wire parts, not just the first"
     );
 }
-
-// === Audit 21 finding 57: MPEG-2 random-access detection, PSI CRC gate,
-// === and the two DoS caps, pinned at their boundaries.
-
 /// An E-AC-3 header whose `frmsiz` is 0 announces a two-byte "frame", below
 /// [`Eac3Sync`]'s eight-byte minimum: the split stops rather than emitting
 /// it as a sample (ETSI TS 102 366 §E.1.2.2 `frmsiz` is words minus one).
@@ -152,8 +151,7 @@ fn split_stops_at_a_degenerate_frame_length() {
         matches!(Eac3Sync::parse(&buf), SyncParse::Frame(_, 2)),
         "the header parses and announces (frmsiz 0 + 1) * 2 bytes"
     );
-    let split =
-        split_frames_with_tail::<Eac3Sync>(&buf, &mut broadcast_bitstream::Findings::new());
+    let split = split_frames_with_tail::<Eac3Sync>(&buf, &mut broadcast_bitstream::Findings::new());
     assert!(
         split.frames().is_empty(),
         "a frame shorter than the minimum is not emitted"
@@ -164,21 +162,18 @@ fn split_stops_at_a_degenerate_frame_length() {
         "and it is not carried either"
     );
 }
-
 /// A frame of exactly [`Eac3Sync`]'s minimum length is a frame, not a
 /// degenerate header: `frmsiz` 3 is (3 + 1) * 2 = 8 bytes.
 #[test]
 fn a_frame_of_exactly_the_minimum_length_is_split() {
     let mut buf = alloc::vec![0x0B, 0x77, 0x00, 0x03, 0x00, 0x80];
     buf.extend_from_slice(&[0u8; 18]);
-    let split =
-        split_frames_with_tail::<Eac3Sync>(&buf, &mut broadcast_bitstream::Findings::new());
+    let split = split_frames_with_tail::<Eac3Sync>(&buf, &mut broadcast_bitstream::Findings::new());
     assert_eq!(split.frames().len(), 1, "one whole frame");
     assert_eq!(split.frames()[0].1.len(), Eac3Sync::MIN_FRAME_LEN);
     assert_eq!(split.frames()[0].0, 0);
     assert_eq!(split.tail_start(), buf.len(), "nothing carried");
 }
-
 /// `picture_coding_type` and the audio re-anchor threshold are literal
 /// spec/latency numbers: the threshold is 20 ms of 90 kHz (1 800 ticks)
 /// unless twice a sample period is wider.
@@ -191,27 +186,6 @@ fn audio_reanchor_threshold_is_twenty_ms_or_two_sample_periods() {
     // A 50 Hz frame rate has a 1 800-tick period: twice that is wider.
     assert_eq!(audio_discontinuity_threshold_90k(timescale(50)), 3_600);
 }
-
-/// ADTS frames of the committed `fixtures/audio/aac.adts` fixture (48 kHz,
-/// the frame length taken from each frame's own header).
-fn adts_frames() -> Vec<Vec<u8>> {
-    let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    path.push("../fixtures/audio/aac.adts");
-    let es = std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    let mut frames = Vec::new();
-    let mut at = 0usize;
-    while at + 7 <= es.len() {
-        assert_eq!((es[at], es[at + 1] & 0xF0), (0xFF, 0xF0), "ADTS syncword");
-        let len = (usize::from(es[at + 3] & 0x03) << 11)
-            | (usize::from(es[at + 4]) << 3)
-            | (usize::from(es[at + 5]) >> 5);
-        assert!(len >= 7 && at + len <= es.len());
-        frames.push(es[at..at + len].to_vec());
-        at += len;
-    }
-    frames
-}
-
 /// The audio re-anchor boundary: a wire stamp exactly one threshold away
 /// from the predicted position is still the same timeline (the cursor
 /// continues), one tick past it is a new one (the stamp wins).
@@ -279,7 +253,6 @@ fn audio_reanchor_needs_more_than_a_threshold_step() {
         "within the threshold the cursor continues; past it the wire stamp wins"
     );
 }
-
 /// A restart drops an audio track's frame anchor: the first access unit of
 /// the new timeline is stamped from the wire, not continued from the old
 /// cursor.
@@ -351,7 +324,6 @@ fn restart_timeline_drops_the_audio_anchor_seed() {
         "with a restart the new timeline's stamp comes from the wire"
     );
 }
-
 /// Every parameter-set kind counts: a truncated PPS and an undecodable
 /// HEVC SPS must each register, not be skipped by their match arm.
 #[test]
@@ -390,7 +362,6 @@ fn invalid_parameter_sets_are_counted_per_nal_type() {
         "an opaque codec has no parameter sets to judge"
     );
 }
-
 /// A re-anchoring payload that finishes a carried frame records the anchor
 /// `lead` *before* the wire stamp, so the following access unit is still
 /// predicted at the media cadence and continues the cursor.
@@ -443,7 +414,6 @@ fn a_reanchor_past_a_carried_frame_keeps_the_prediction_on_cadence() {
         "the last access unit continues the cursor by one frame ({dts:?})"
     );
 }
-
 /// The payload that merely finishes a frame held in the carry is mid-frame:
 /// its bytes are not scanned for a new AudioSpecificConfig, even though a
 /// header-looking sequence sits inside the frame body.
@@ -523,7 +493,6 @@ fn a_carried_frames_body_is_not_reprobed_as_a_new_config() {
         "the planted header is mid-frame, so it cannot re-label the track: {rates:?}"
     );
 }
-
 /// A mid-stream flush emits the carried access unit at the seed cursor and
 /// advances all three seed fields by that access unit's span, so the next
 /// access unit continues instead of repeating it.
@@ -568,7 +537,6 @@ fn flush_audio_carry_emits_at_the_cursor_and_advances_the_seed() {
     );
     assert!(anchor.carry.is_empty(), "the carry is consumed");
 }
-
 /// Each flushed E-AC-3 access unit advances the seed cursor by its own
 /// duration, so the next flush continues one frame later on both clocks.
 #[test]
@@ -624,7 +592,6 @@ fn a_flushed_access_unit_advances_the_seed_cursor() {
     assert_eq!(dts, want, "every flush continues one frame later");
     assert_eq!(pts, want, "and so does the presentation cursor");
 }
-
 /// A held-back E-AC-3 access unit flushed by a continuity gap advances the
 /// frame cursor by its own duration, so the next access unit continues one
 /// frame later instead of repeating it.
@@ -674,7 +641,6 @@ fn a_flushed_held_access_unit_advances_the_cursor() {
         "each one-frame access unit advances the 48 kHz cursor by 1 536"
     );
 }
-
 /// An E-AC-3 access unit held back for a possible dependent substream is
 /// flushed at the old cursor when the next PES re-anchors, and the cursor
 /// then moves past it by exactly what was flushed.
@@ -719,7 +685,6 @@ fn a_held_access_unit_is_flushed_at_the_old_cursor_on_a_reanchor() {
         "the held AU continues the old cursor; the re-anchored one follows it"
     );
 }
-
 /// `advance_one_behind` takes a sample's span from the DTS delta to the
 /// next access unit, never from their sum.
 #[test]
@@ -844,7 +809,6 @@ fn one_behind_duration_is_the_delta_not_the_sum() {
         "the pre-restart backlog must not be replayed after the restart"
     );
 }
-
 /// A first PTS/DTS pair straddling 2^33 keeps its composition offset, and
 /// so does a later pair whose PTS wraps one access unit before its DTS.
 #[test]
@@ -866,7 +830,6 @@ fn a_stamp_pair_straddling_the_wrap_stays_on_one_timeline() {
         (wrap + 10_800, wrap + 3_599)
     );
 }
-
 /// A signalled discontinuity lifts the offset so the new time base
 /// continues past the last stamp emitted, and a program-wide shared offset
 /// is adopted only when it lands **strictly** after that stamp.
@@ -928,7 +891,6 @@ fn discontinuity_rebase_lifts_and_only_adopts_a_strictly_later_shared_offset() {
         "half the range past the last stamp is not the same clock, so never shared"
     );
 }
-
 #[test]
 fn eac3_tail_starts_a_new_unit_only_for_an_independent_substream() {
     // `bsid` (byte 5, ETSI TS 102 366 §4.4.1.1) up to 8 marks an AC-3
@@ -954,7 +916,6 @@ fn eac3_tail_starts_a_new_unit_only_for_an_independent_substream() {
     // reading that keeps a dependent frame from moving the anchor).
     assert!(!Eac3Sync::tail_starts_new_unit(&[0x0B, 0x77]));
 }
-
 /// The pre-PMT replay cap stays 4 MiB exactly (issue #663 P5.2): a
 /// `4 * 1024 * 1024` -> `4 + 1024 * 1024` slip would shrink it by 3 MiB
 /// silently. The PES unit cap is the caller's, and unlimited by default
@@ -967,7 +928,6 @@ fn dos_caps_are_pinned() {
         NonZeroUsize::MAX
     );
 }
-
 /// A long-form PSI section is trusted only when its CRC covers it exactly:
 /// a length that runs past the slice, one shorter than the header plus CRC,
 /// a short/`section_syntax_indicator = 0` section, and a single flipped CRC
@@ -1064,41 +1024,6 @@ fn psi_crc_gate_accepts_only_an_exactly_covered_section() {
         "no section_syntax_indicator, no CRC to accept"
     );
 }
-
-// ── audit 22: live-track attribution and the PES cap boundary ───────────
-
-fn real_h264_ts() -> Vec<u8> {
-    std::fs::read(test_fixtures::path("ts/h264-aac.ts")).expect("ts/h264-aac.ts")
-}
-
-fn video_pid_and_track(bytes: &[u8]) -> (u16, TrackId) {
-    let media = crate::collect::media_from_ts(bytes).expect("demux");
-    let track = media
-        .tracks
-        .iter()
-        .find(|t| t.spec.config.is_video())
-        .expect("video track");
-    (
-        track.spec.source_pid.expect("source pid").value(),
-        track.spec.track_id,
-    )
-}
-
-fn packets_of_pid(bytes: &[u8]) -> Vec<usize> {
-    (0..bytes.len() / TS_PACKET_SIZE)
-        .filter(|i| bytes[i * TS_PACKET_SIZE] == 0x47)
-        .map(|i| i * TS_PACKET_SIZE)
-        .collect()
-}
-
-fn pid_of(bytes: &[u8], off: usize) -> u16 {
-    ((u16::from(bytes[off + 1]) & 0x1F) << 8) | u16::from(bytes[off + 2])
-}
-
-fn drain_events(demux: &mut StreamingTsDemux) -> Vec<DemuxEvent> {
-    std::iter::from_fn(|| demux.poll_event()).collect()
-}
-
 #[test]
 fn a_continuity_gap_on_a_live_pid_names_its_track() {
     let bytes = real_h264_ts();
@@ -1130,7 +1055,6 @@ fn a_continuity_gap_on_a_live_pid_names_its_track() {
         "a gap on a resolved PID names its live track, never None"
     );
 }
-
 #[test]
 fn a_scrambled_payload_on_a_live_pid_names_its_track() {
     let bytes = real_h264_ts();
@@ -1163,7 +1087,6 @@ fn a_scrambled_payload_on_a_live_pid_names_its_track() {
         "scrambled payload on a resolved PID names its live track"
     );
 }
-
 #[test]
 fn the_pes_cap_is_exclusive_and_names_the_live_track() {
     use crate::collect::{Collected as IrMedia, CollectedTrack as IrTrack};
@@ -1281,7 +1204,6 @@ fn the_pes_cap_is_exclusive_and_names_the_live_track() {
         "a truncated unit on a live PID names its track"
     );
 }
-
 #[test]
 fn an_adaptation_field_length_of_zero_is_not_a_discontinuity_signal() {
     let mut demux = StreamingTsDemux::new(test_limits());
@@ -1317,7 +1239,6 @@ fn an_adaptation_field_length_of_zero_is_not_a_discontinuity_signal() {
         "an empty adaptation field signals nothing"
     );
 }
-
 #[test]
 fn the_degraded_budget_is_released_by_draining() {
     let mut demux = StreamingTsDemux::new(TsDemuxLimits {
@@ -1357,60 +1278,6 @@ fn the_degraded_budget_is_released_by_draining() {
         "no phantom budget after draining"
     );
 }
-
-// ── audit 22 round 2: HEVC parameter-set gating and finalize_probe ─────
-
-fn real_hevc_parameter_sets() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-    let bytes = std::fs::read(test_fixtures::path("ts/hevc/main.ts")).expect("hevc fixture");
-    let media = crate::collect::media_from_ts(&bytes).expect("demux");
-    let track = media
-        .tracks
-        .iter()
-        .find(|t| matches!(t.config(), CodecConfig::Hevc { .. }))
-        .expect("HEVC track");
-    let (mut vps, mut sps, mut pps) = (None, None, None);
-    for nal in
-        broadcast_bitstream::iter_length_prefixed_nals(&track.samples[0].data).expect("lp")
-    {
-        match nal_unit_type(NalCodec::Hevc, nal) {
-            Some(H265_NAL_VPS) => vps = Some(nal.to_vec()),
-            Some(H265_NAL_SPS) => sps = Some(nal.to_vec()),
-            Some(H265_NAL_PPS) => pps = Some(nal.to_vec()),
-            _ => {}
-        }
-    }
-    (vps.expect("VPS"), sps.expect("SPS"), pps.expect("PPS"))
-}
-
-fn flipped_nal(nal: &[u8]) -> Vec<u8> {
-    let mut out = nal.to_vec();
-    let at = out.len() - 2;
-    out[at] ^= 0x01;
-    out
-}
-
-fn invalid_hevc_nal(nal: &[u8]) -> Vec<u8> {
-    let mut out = nal.to_vec();
-    out[1] &= 0xF8;
-    out
-}
-
-fn hevc_sps_from(fixture: &str) -> Vec<u8> {
-    let bytes = std::fs::read(test_fixtures::path(fixture)).expect("hevc fixture");
-    let media = crate::collect::media_from_ts(&bytes).expect("demux");
-    let track = media
-        .tracks
-        .iter()
-        .find(|t| matches!(t.config(), CodecConfig::Hevc { .. }))
-        .expect("HEVC track");
-    broadcast_bitstream::iter_length_prefixed_nals(&track.samples[0].data)
-        .expect("lp")
-        .into_iter()
-        .find(|n| nal_unit_type(NalCodec::Hevc, n) == Some(H265_NAL_SPS))
-        .expect("SPS")
-        .to_vec()
-}
-
 #[test]
 fn hevc_parameter_set_observe_rejects_garbage_and_reports_replacements() {
     let (vps, sps, pps) = real_hevc_parameter_sets();
@@ -1471,7 +1338,6 @@ fn hevc_parameter_set_observe_rejects_garbage_and_reports_replacements() {
         "garbage AVC PPS never recorded"
     );
 }
-
 #[test]
 fn hevc_seed_probe_copies_all_three_parameter_sets() {
     let (vps, sps, pps) = real_hevc_parameter_sets();
@@ -1498,7 +1364,6 @@ fn hevc_seed_probe_copies_all_three_parameter_sets() {
         _ => panic!("expected an HEVC probe"),
     }
 }
-
 #[test]
 fn hevc_finalize_probe_resolves_an_unseeded_probe_from_all_three_sets() {
     let (vps, sps, pps) = real_hevc_parameter_sets();
@@ -1531,7 +1396,6 @@ fn hevc_finalize_probe_resolves_an_unseeded_probe_from_all_three_sets() {
         );
     }
 }
-
 #[test]
 fn hevc_finalize_probe_keeps_a_seeded_set_over_a_later_valid_one() {
     let (vps, sps, pps) = real_hevc_parameter_sets();
@@ -1571,12 +1435,11 @@ fn hevc_finalize_probe_keeps_a_seeded_set_over_a_later_valid_one() {
     assert_eq!(array(H265_NAL_SPS), seed_sps, "seeded SPS wins");
     assert_eq!(array(H265_NAL_PPS), seed_pps, "seeded PPS wins");
 }
-
 #[test]
 fn h264_finalize_probe_keeps_a_seeded_set_over_a_later_valid_one() {
     let (seed_sps, seed_pps, _) = real_avc_parameter_sets();
-    let avc = crate::rtp_sdp::avc_config_from_sprop("Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==")
-        .expect("sprop");
+    let avc =
+        crate::rtp_sdp::avc_config_from_sprop("Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==").expect("sprop");
     let later_sps = avc.config.sps[0].get();
     let later_pps = avc.config.pps[0].get();
     assert_ne!(seed_sps, later_sps);
@@ -1599,7 +1462,6 @@ fn h264_finalize_probe_keeps_a_seeded_set_over_a_later_valid_one() {
     assert_eq!(config.config.sps[0].get(), seed_sps, "seeded SPS wins");
     assert_eq!(config.config.pps[0].get(), seed_pps, "seeded PPS wins");
 }
-
 #[test]
 fn h264_finalize_probe_minimum_parameter_set_size_is_four() {
     let (_, pps, _) = real_avc_parameter_sets();
@@ -1638,16 +1500,6 @@ fn h264_finalize_probe_minimum_parameter_set_size_is_four() {
         .is_none()
     );
 }
-
-fn mhas_config_packet(payload: &[u8]) -> Vec<u8> {
-    const TYPE_CFG: u64 = 1;
-    let extra = payload.len() as u64 - 0x7FF;
-    let header = (TYPE_CFG << 37) | (0x7FF << 24) | (extra & 0xFF_FFFF);
-    let mut out = header.to_be_bytes()[3..].to_vec();
-    out.extend_from_slice(payload);
-    out
-}
-
 #[test]
 fn mpegh_config_at_the_16_bit_limit_is_accepted() {
     let payload = alloc::vec![0x0B; MPEGH_CONFIG_LEN_MAX];
@@ -1669,9 +1521,6 @@ fn mpegh_config_at_the_16_bit_limit_is_accepted() {
         "exactly 65 535 config bytes is representable"
     );
 }
-
-// ── audit 22 round 2: caps, eviction and timestamp boundaries ──────────
-
 #[test]
 fn eviction_happens_only_one_byte_past_the_unattributed_cap() {
     let mut demux = StreamingTsDemux::new(test_limits());
@@ -1704,7 +1553,6 @@ fn eviction_happens_only_one_byte_past_the_unattributed_cap() {
         "the evicted PID's buffer is gone"
     );
 }
-
 #[test]
 fn demand_saturates_one_packet_before_the_cap() {
     let mut demux = StreamingTsDemux::new(test_limits());
@@ -1721,7 +1569,6 @@ fn demand_saturates_one_packet_before_the_cap() {
         broadcast_core::stage::Demand::Saturated
     ));
 }
-
 #[test]
 fn reinserting_a_track_past_the_end_appends_instead_of_panicking() {
     let mut demux = StreamingTsDemux::new(test_limits());
@@ -1731,7 +1578,6 @@ fn reinserting_a_track_past_the_end_appends_instead_of_panicking() {
         .expect("out-of-range insertion appends");
     assert_eq!(demux.codec_order, alloc::vec![pid]);
 }
-
 #[test]
 fn removing_a_track_keeps_its_siblings() {
     let mut demux = StreamingTsDemux::new(test_limits());
@@ -1746,7 +1592,6 @@ fn removing_a_track_keeps_its_siblings() {
     demux.remove_track(a).expect("remove a");
     assert_eq!(demux.codec_order, alloc::vec![b], "b survives a's removal");
 }
-
 #[test]
 fn a_zero_span_is_not_an_observed_frame_period() {
     let (sps, pps, _) = real_avc_parameter_sets();
@@ -1788,7 +1633,6 @@ fn a_zero_span_is_not_an_observed_frame_period() {
     );
     assert_eq!(stream.frame_period, None);
 }
-
 #[test]
 fn an_unstamped_pes_masks_the_fallback_back_onto_33_bits() {
     let (sps, pps, _) = real_avc_parameter_sets();
@@ -1823,9 +1667,6 @@ fn an_unstamped_pes_masks_the_fallback_back_onto_33_bits() {
     assert_eq!(stream.fallback.0, 10, "prev + step mod 2^33");
     assert!(stream.fallback.0 < broadcast_common::clock33::WRAP_33BIT);
 }
-
-// ── audit 22 round 2: probe limits and E-AC-3 probe helpers ────────────
-
 #[test]
 fn probe_limit_constants_are_the_documented_literals() {
     assert_eq!(MAX_PROBE_BACKLOG_BYTES, 4_194_304);
@@ -1836,7 +1677,6 @@ fn probe_limit_constants_are_the_documented_literals() {
     );
     assert_eq!(EAC3_PROBE_TAIL_MAX, 65_552);
 }
-
 #[test]
 fn audio_probe_window_gates_on_the_framing() {
     let tail = alloc::vec![0xAAu8; 4];
@@ -1856,7 +1696,6 @@ fn audio_probe_window_gates_on_the_framing() {
         Some([tail.as_slice(), &[0x11u8, 0x22, 0x33]].concat())
     );
 }
-
 #[test]
 fn eac3_probe_tail_starts_at_the_independent_frame_and_respects_its_cap() {
     let frame = eac3_frame(0);
@@ -1879,7 +1718,6 @@ fn eac3_probe_tail_starts_at_the_independent_frame_and_respects_its_cap() {
         "the E-AC-3 arm is not the generic 16-byte window"
     );
 }
-
 #[test]
 fn the_first_independent_eac3_frame_skips_dependent_and_bad_crc_frames() {
     let dep = eac3_dependent_frame(0);
@@ -1913,4 +1751,3 @@ fn the_first_independent_eac3_frame_skips_dependent_and_bad_crc_frames() {
         "a good whole frame is accepted with crc"
     );
 }
-

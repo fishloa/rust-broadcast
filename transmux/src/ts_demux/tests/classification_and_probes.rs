@@ -1,7 +1,5 @@
-use broadcast_bitstream::nal::{
-    AVC_NAL_PPS, AVC_NAL_SPS, HEVC_PPS_NUT as H265_NAL_PPS, HEVC_SPS_NUT as H265_NAL_SPS,
-    HEVC_VPS_NUT as H265_NAL_VPS, NAL_TYPE_MASK, parameter_set_is_valid,
-};
+use super::super::*;
+use super::*;
 
 #[test]
 fn a_stamp_exactly_half_the_clock_ahead_unwraps_forward() {
@@ -12,21 +10,6 @@ fn a_stamp_exactly_half_the_clock_ahead_unwraps_forward() {
         i128::from(100 + 2 * half)
     );
 }
-use super::*;
-use crate::ir::DataIdentity;
-use broadcast_bitstream::MpegAudioFrameHeader;
-use broadcast_bitstream::aac_asc::{ADTS_CRC_SIZE, parse_adts_header};
-use broadcast_bitstream::dts_core::DTS_CORE_SYNC_WORD;
-use broadcast_core::Parse;
-
-use broadcast_core::timescale::Timescale;
-
-/// The PES unit bound the former library constant enforced, kept by the
-/// tests that pin the overflow behaviour a caller can still ask for.
-const TEST_PES_CAP: usize = 4 * 1024 * 1024;
-const TEST_PES_CAP_NZ: NonZeroUsize = NonZeroUsize::new(TEST_PES_CAP).unwrap();
-
-use test_harness::values::timescale;
 /// Every section-carried `stream_type` (Table 2-34) classifies as
 /// [`DataCarriage::Sections`]; the historical PES-carried 0x06/0x15 and
 /// any unrecognised `stream_type` classify as [`DataCarriage::Pes`]
@@ -53,7 +36,6 @@ fn data_carriage_classifies_every_known_stream_type() {
         );
     }
 }
-
 /// Any `stream_type` not mapped to a decoded codec becomes opaque
 /// [`Codec::Data`] (never `None`/dropped — issue #576).
 #[test]
@@ -65,22 +47,6 @@ fn from_stream_type_unknown_becomes_opaque_data() {
         Codec::Data(STREAM_TYPE_SCTE35)
     );
 }
-
-/// Bytes of TS payload each crafted payload-only packet contributes
-/// (188 − 4-byte TS header, adaptation_field_control = payload-only).
-const PACKET_PAYLOAD_LEN: usize = TS_PACKET_SIZE - 4;
-
-/// One valid payload-only TS packet on `pid` (no adaptation field), payload
-/// filled with stuffing. `cc` is the 4-bit continuity counter.
-fn payload_only_packet(pid: Pid, cc: u8) -> [u8; TS_PACKET_SIZE] {
-    let mut p = [0xFFu8; TS_PACKET_SIZE];
-    p[0] = 0x47; // sync_byte
-    p[1] = ((pid.value() >> 8) as u8) & PID_HI_MASK; // pusi=0, priority=0, PID hi
-    p[2] = (pid.value() & 0xFF) as u8; // PID lo
-    p[3] = 0x10 | (cc & 0x0F); // AFC=01 (payload only) + continuity counter
-    p
-}
-
 /// A PID whose payload floods in but which never appears in any PAT/PMT
 /// (the full-multiplex unrelated-service case) must not grow the
 /// `unattributed` buffer without bound: it is FIFO-capped at
@@ -125,7 +91,6 @@ fn unattributed_buffer_is_bounded_for_never_claimed_pid() {
         "unattributed_bytes drifted from the real retained size"
     );
 }
-
 /// A PID whose PES never completes (`payload_unit_start` never recurs —
 /// a wedged encoder, a lossy capture, or a hostile stream) must not grow
 /// its `Carrier::Pes` buffer when the caller supplies a bound:
@@ -253,7 +218,6 @@ fn runaway_pes_without_payload_unit_start_is_bounded_when_the_caller_sets_a_cap(
         "a fresh payload_unit_start must be accepted and start a new count"
     );
 }
-
 /// A legitimate high-bitrate access unit larger than the former 4 MiB
 /// library cap comes back whole with the default (unlimited)
 /// configuration (#4146).
@@ -323,7 +287,6 @@ fn an_access_unit_larger_than_four_mebibytes_is_whole_by_default() {
     let got = big_sample.expect("the >4 MiB access unit is delivered");
     assert_eq!(got.data, big, "the access unit comes back whole");
 }
-
 /// A caller-supplied PES unit limit reports the existing typed overflow
 /// event for a unit above it (#4146).
 #[test]
@@ -379,7 +342,6 @@ fn a_caller_pes_limit_reports_the_typed_overflow_event() {
         "the event reports the dropped unit's size ({dropped} > {CAP})"
     );
 }
-
 /// The B8 attack (media plane step 2 fix wave 3): a PMT declares two
 /// PIDs — PID A (rank 0, H.264) whose parameter sets never arrive (a
 /// broken encoder, not malice: every sample here is deliberately
@@ -482,7 +444,6 @@ fn probe_backlogs_together_stay_within_the_caller_total() {
     );
     assert!(abandoned > 0, "the PIDs past the total are reported");
 }
-
 #[test]
 fn probe_backlog_is_bounded_for_both_the_never_resolving_pid_and_its_collateral_pid() {
     use crate::collect::{Collected as Media, CollectedTrack as Track};
@@ -615,7 +576,6 @@ fn probe_backlog_is_bounded_for_both_the_never_resolving_pid_and_its_collateral_
         "PID B must reach a final disposition (Live or Abandoned), not stay wedged"
     );
 }
-
 /// `TrackAbandoned { reason: AbandonReason::ConfigUnrecoverable, .. }`
 /// (issue #774): a PMT-listed H.264 PID whose SPS/PPS never arrive stays
 /// `Probing` for the life of the input — well under
@@ -696,499 +656,6 @@ fn track_abandoned_config_unrecoverable_fires_at_finish() {
          config will never resolve"
     );
 }
-
-/// Bytes of long-form section header between the 3-byte
-/// `table_id`/`section_length` prefix and the table body:
-/// `table_id_extension`(2) + `version`(1) + `section_number`(1) +
-/// `last_section_number`(1) -- ISO/IEC 13818-1 §2.4.4.1.
-const SECTION_BODY_PREFIX_LEN: usize = 5;
-
-/// PES `stream_id` for an H.264 video elementary stream (ISO/IEC
-/// 13818-1 Table 2-22).
-pub(crate) const ES_STREAM_ID_VIDEO: u8 = 0xE0;
-
-/// Wrap `au` in a PES packet that carries **no** timing at all:
-/// `PTS_DTS_flags == '00'` and an empty `PES_header_data_length`
-/// (ISO/IEC 13818-1 §2.4.3.7).
-fn pes_packet_untimed(stream_id: u8, au: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x00, 0x00, 0x01, stream_id]);
-    let payload_len = au.len() + 3;
-    out.extend_from_slice(&(payload_len as u16).to_be_bytes());
-    out.push(0x80); // '10' marker, not scrambled
-    out.push(0x00); // PTS_DTS_flags = '00'
-    out.push(0x00); // PES_header_data_length = 0
-    out.extend_from_slice(au);
-    out
-}
-
-/// `stream_id` for `private_stream_1` (ISO/IEC 13818-1 Table 2-22) —
-/// what a `stream_type` 0x06 PES uses.
-const ES_STREAM_ID_PRIVATE_DATA: u8 = 0xBD;
-
-/// One 300-byte access unit payload (fits in two TS packets).
-fn data_au(seed: usize) -> Vec<u8> {
-    (0..300).map(|i| ((i + seed) & 0xFF) as u8).collect()
-}
-
-/// Access unit A for the CC-gap test.
-fn long_data_au() -> Vec<u8> {
-    data_au(0)
-}
-
-/// Access unit B for the CC-gap test — different bytes, so a delivered
-/// sample is unambiguously one or the other.
-fn long_data_au_alt() -> Vec<u8> {
-    data_au(0x55)
-}
-
-/// A PES carrying `au` with **no** timing and `PES_packet_length == 0`
-/// (unbounded — the ordinary video form, ISO/IEC 13818-1 §2.4.3.7).
-fn unbounded_pes(stream_id: u8, au: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x00, 0x00, 0x01, stream_id]);
-    out.extend_from_slice(&0u16.to_be_bytes()); // PES_packet_length = 0
-    out.push(0x80); // '10' marker, not scrambled
-    out.push(0x00); // PTS_DTS_flags = '00'
-    out.push(0x00); // PES_header_data_length = 0
-    out.extend_from_slice(au);
-    out
-}
-
-/// A PES carrying `au` with no timing at all (`PTS_DTS_flags == '00'`).
-fn untimed_pes(stream_id: u8, au: &[u8]) -> Vec<u8> {
-    pes_packet_untimed(stream_id, au)
-}
-
-/// PES `stream_id` for a private_stream_1-carried audio elementary
-/// stream (ISO/IEC 13818-1 Table 2-22) — the demux only requires a
-/// well-formed PES header, not a particular stream_id.
-const ES_STREAM_ID_AUDIO: u8 = 0xBD;
-
-/// Encode a 33-bit PTS/DTS field (ISO/IEC 13818-1 §2.4.3.7) with the
-/// given 4-bit prefix (`0010` for PTS-only, `0011` for PTS in a
-/// both-present pair, `0001` for DTS).
-fn encode_ts_field(prefix: u8, value: i64) -> [u8; 5] {
-    broadcast_common::clock33::pack_marked(value as u64, prefix)
-}
-
-/// Wrap `au` in a PES packet with a PTS, and a DTS too when `dts` is
-/// `Some` (`PTS_DTS_flags` `10` / `11` — ISO/IEC 13818-1 §2.4.3.7).
-pub(crate) fn pes_packet(stream_id: u8, pts: i64, dts: Option<i64>, au: &[u8]) -> Vec<u8> {
-    let header_data_len = if dts.is_some() { 10 } else { 5 };
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x00, 0x00, 0x01, stream_id]);
-    let payload_len = au.len() + 3 + header_data_len;
-    // A video access unit too long for the 16-bit field is sent unbounded
-    // (`PES_packet_length == 0`, ISO/IEC 13818-1 §2.4.3.7) rather than
-    // wrapped, which would silently truncate it.
-    out.extend_from_slice(&u16::try_from(payload_len).unwrap_or(0).to_be_bytes());
-    out.push(0x80); // '10' marker, not scrambled
-    out.push(if dts.is_some() { 0xC0 } else { 0x80 });
-    out.push(header_data_len as u8);
-    if let Some(d) = dts {
-        out.extend_from_slice(&encode_ts_field(0b0011, pts));
-        out.extend_from_slice(&encode_ts_field(0b0001, d));
-    } else {
-        out.extend_from_slice(&encode_ts_field(0b0010, pts));
-    }
-    out.extend_from_slice(au);
-    out
-}
-
-/// PID/table constants for [`probe_sync_scan_work_is_linear_in_the_input_not_quadratic`].
-pub(crate) const PAT_PID_UNDER_TEST: Pid = Pid::from_const(0x0000);
-pub(crate) const PMT_PID_UNDER_TEST: Pid = Pid::from_const(0x1000);
-pub(crate) const ES_PID_UNDER_TEST: Pid = Pid::from_const(0x1100);
-/// PMT `program_number` for the one-program PAT below.
-const PROGRAM_NUMBER_UNDER_TEST: u16 = 1;
-
-/// PAT section body (ISO/IEC 13818-1 Table 2-30): one program. Returned
-/// without the 8-byte section header and without the CRC, which
-/// [`psi_section_packets`] adds.
-pub(crate) fn pat_body() -> Vec<u8> {
-    let mut body = Vec::new();
-    body.extend_from_slice(&PROGRAM_NUMBER_UNDER_TEST.to_be_bytes());
-    body.extend_from_slice(&(0xE000 | PMT_PID_UNDER_TEST.value()).to_be_bytes());
-    body
-}
-
-/// PMT section body (ISO/IEC 13818-1 Table 2-33): one elementary stream.
-pub(crate) fn pmt_body(es_pid: Pid, stream_type: u8) -> Vec<u8> {
-    pmt_body_with_pcr_pid(es_pid, stream_type, Pid::from_const(0))
-}
-
-/// A PMT body with **two** elementary streams, declaring `pcr_pid` as the
-/// program's `PCR_PID` (§2.4.4.9 Table 2-33) — the A/V program shape the
-/// multi-PID discontinuity tests need.
-fn pmt_body_two_es_with_pcr_pid(
-    video_pid: Pid,
-    video_type: u8,
-    audio_pid: Pid,
-    audio_type: u8,
-    pcr_pid: Pid,
-) -> Vec<u8> {
-    let mut body = Vec::new();
-    body.extend_from_slice(&(0xE000 | pcr_pid.value()).to_be_bytes());
-    body.extend_from_slice(&0xF000u16.to_be_bytes()); // program_info_length 0
-    for (pid, stream_type) in [(video_pid, video_type), (audio_pid, audio_type)] {
-        body.push(stream_type);
-        body.extend_from_slice(&(0xE000 | pid.value()).to_be_bytes());
-        body.extend_from_slice(&0xF000u16.to_be_bytes()); // ES_info_length 0
-    }
-    body
-}
-
-/// A PMT body declaring `pcr_pid` as the program's `PCR_PID`
-/// (§2.4.4.9 Table 2-33) — what a real multiplexer sets to the video PID
-/// (or a dedicated PCR PID).
-fn pmt_body_with_pcr_pid(es_pid: Pid, stream_type: u8, pcr_pid: Pid) -> Vec<u8> {
-    let mut body = Vec::new();
-    body.extend_from_slice(&(0xE000 | pcr_pid.value()).to_be_bytes());
-    body.extend_from_slice(&0xF000u16.to_be_bytes()); // reserved + program_info_length 0
-    body.push(stream_type);
-    body.extend_from_slice(&(0xE000 | es_pid.value()).to_be_bytes());
-    body.extend_from_slice(&0xF000u16.to_be_bytes()); // reserved + ES_info_length 0
-    body
-}
-
-/// Wrap `body` in a long-form PSI section (header + CRC_32) and packetise
-/// it onto `pid` with `pusi` set on the first packet. The CRC_32 is
-/// computed by the workspace's own `CRC-32/MPEG-2` so the section passes
-/// [`mpeg_ts::section::crc_ok`].
-pub(crate) fn psi_section_packets(pid: Pid, cc0: u8, table_id: u8, body: &[u8]) -> Vec<u8> {
-    psi_section_packets_for(pid, cc0, table_id, PROGRAM_NUMBER_UNDER_TEST, body)
-}
-
-/// As [`psi_section_packets`], but with an explicit `table_id_extension`
-/// — the `program_number` for a PAT's entries and for a PMT's own header —
-/// so a multi-program multiplex can be built.
-fn psi_section_packets_for(
-    pid: Pid,
-    cc0: u8,
-    table_id: u8,
-    table_id_extension: u16,
-    body: &[u8],
-) -> Vec<u8> {
-    psi_section_packets_versioned(pid, cc0, table_id, table_id_extension, 0, body)
-}
-
-/// As [`psi_section_packets_for`], with an explicit 5-bit `version_number`.
-fn psi_section_packets_versioned(
-    pid: Pid,
-    cc0: u8,
-    table_id: u8,
-    table_id_extension: u16,
-    version: u8,
-    body: &[u8],
-) -> Vec<u8> {
-    let mut section = Vec::new();
-    let section_length = (SECTION_BODY_PREFIX_LEN + body.len() + CRC32_LEN) as u16;
-    section.push(table_id);
-    section.push(SECTION_SYNTAX_INDICATOR_BIT | (section_length >> 8) as u8);
-    section.push(section_length as u8);
-    // table_id_extension / version / current_next / section numbers.
-    section.extend_from_slice(&table_id_extension.to_be_bytes());
-    section.push(0xC1 | (version << 1)); // reserved '11', version, current_next 1
-    section.push(0x00); // section_number
-    section.push(0x00); // last_section_number
-    section.extend_from_slice(body);
-    let crc = broadcast_common::crc32_mpeg2::compute(&section);
-    section.extend_from_slice(&crc.to_be_bytes());
-    // A section starts with a `pointer_field` (§2.4.3.4 Table 2-6: the
-    // number of bytes before the first section start in this packet's
-    // payload) — here 0, i.e. the section begins immediately.
-    let mut packetised = Vec::with_capacity(section.len() + 1);
-    packetised.push(0x00);
-    packetised.extend_from_slice(&section);
-    pes_packets(pid, cc0, &packetised)
-}
-
-/// Packetise `payload` like [`pes_packets`], but with an 8-byte adaptation
-/// field whose `discontinuity_indicator` is set on the **first** packet
-/// (§2.4.3.4 Table 2-6). Used to build the "source says the stream broke
-/// here" packet a real multiplexer emits.
-fn pes_packets_with_discontinuity(pid: Pid, cc0: u8, payload: &[u8]) -> Vec<u8> {
-    /// Adaptation-field bytes *after* the length byte: the flags byte plus
-    /// stuffing.
-    const AF_LEN: usize = 8;
-    /// First payload byte: 4-byte TS header + the length byte + the field.
-    const PAYLOAD_START: usize = 4 + 1 + AF_LEN;
-    let first_take = (TS_PACKET_SIZE - PAYLOAD_START).min(payload.len());
-    let mut out = Vec::new();
-    let mut p = [0xFFu8; TS_PACKET_SIZE];
-    p[0] = 0x47;
-    p[1] = ((pid.value() >> 8) as u8 & PID_HI_MASK) | 0x40; // pusi
-    p[2] = (pid.value() & 0xFF) as u8;
-    p[3] = 0x30 | (cc0 & 0x0F); // afc = '11'
-    p[4] = AF_LEN as u8;
-    p[5] = 0x80; // discontinuity_indicator = 1
-    p[6..PAYLOAD_START].fill(0xFF); // stuffing
-    p[PAYLOAD_START..PAYLOAD_START + first_take].copy_from_slice(&payload[..first_take]);
-    out.extend_from_slice(&p);
-    // The remainder is a *continuation*, never a new unit start.
-    out.extend_from_slice(&continuation_packets(
-        pid,
-        cc0.wrapping_add(1),
-        &payload[first_take..],
-    ));
-    out
-}
-
-/// Packetise `payload` as **continuation** packets (`pusi` clear),
-/// `0xFF`-stuffed, counters incrementing from `cc0`.
-fn continuation_packets(pid: Pid, cc0: u8, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut off = 0usize;
-    let mut cc = cc0;
-    while off < payload.len() {
-        let take = (payload.len() - off).min(TS_PACKET_SIZE - 4);
-        let mut p = [0xFFu8; TS_PACKET_SIZE];
-        p[0] = 0x47;
-        p[1] = (pid.value() >> 8) as u8 & PID_HI_MASK;
-        p[2] = (pid.value() & 0xFF) as u8;
-        p[3] = 0x10 | (cc & 0x0F);
-        p[4..4 + take].copy_from_slice(&payload[off..off + take]);
-        out.extend_from_slice(&p);
-        off += take;
-        cc = cc.wrapping_add(1);
-    }
-    out
-}
-
-/// Packetise `payload` onto `pid`, `payload_unit_start` set on the first
-/// 188-byte packet only, CC incrementing from `cc0`, `0xFF` stuff.
-pub(crate) fn pes_packets(pid: Pid, cc0: u8, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut off = 0usize;
-    let mut first = true;
-    let mut cc = cc0;
-    while off < payload.len() {
-        let take = (payload.len() - off).min(TS_PACKET_SIZE - 4);
-        let mut p = [0xFFu8; TS_PACKET_SIZE];
-        p[0] = 0x47;
-        p[1] = ((pid.value() >> 8) as u8 & PID_HI_MASK) | if first { 0x40 } else { 0x00 };
-        p[2] = (pid.value() & 0xFF) as u8;
-        p[3] = 0x10 | (cc & 0x0F);
-        p[4..4 + take].copy_from_slice(&payload[off..off + take]);
-        out.extend_from_slice(&p);
-        off += take;
-        first = false;
-        cc = cc.wrapping_add(1);
-    }
-    out
-}
-
-/// Like [`pes_packets`], but the final packet is stuffed with an
-/// adaptation field the way a real muxer ends a PES, so a payload that does
-/// not fill 184 bytes marks the unit's end.
-fn pes_packets_af_stuffed(pid: Pid, cc0: u8, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut off = 0usize;
-    let mut first = true;
-    let mut cc = cc0;
-    while off < payload.len() {
-        let take = (payload.len() - off).min(TS_PACKET_SIZE - 4);
-        let mut p = [0xFFu8; TS_PACKET_SIZE];
-        p[0] = 0x47;
-        p[1] = ((pid.value() >> 8) as u8 & PID_HI_MASK) | if first { 0x40 } else { 0x00 };
-        p[2] = (pid.value() & 0xFF) as u8;
-        if take == TS_PACKET_SIZE - 4 {
-            p[3] = 0x10 | (cc & 0x0F);
-            p[4..4 + take].copy_from_slice(&payload[off..off + take]);
-        } else {
-            let af_len = TS_PACKET_SIZE - 4 - 1 - take;
-            p[3] = 0x30 | (cc & 0x0F);
-            p[4] = af_len as u8;
-            if af_len > 0 {
-                p[5] = 0x00;
-            }
-            let start = 5 + af_len;
-            p[start..start + take].copy_from_slice(&payload[off..off + take]);
-        }
-        out.extend_from_slice(&p);
-        off += take;
-        first = false;
-        cc = cc.wrapping_add(1);
-    }
-    out
-}
-
-/// Mux a never-resolving head PID (rank 0) followed by `data_pids` opaque
-/// data PIDs (each resolves on its first access unit), `video_aus` access
-/// units on the head and `data_aus` on each data PID. The head is H.264
-/// with every sample non-sync (no SPS/PPS ever carried) unless
-/// `audio_head`, in which case it is an MPEG-2 audio (`stream_type` 0x04)
-/// PID whose payload never carries a frame sync.
-/// With `resolve_last` the final head access unit is a sync sample, so a
-/// *video* head does resolve (on the second-to-last access unit: the last one
-/// flushes the one-behind PES).
-fn stalled_head_ts(
-    video_aus: u32,
-    data_pids: usize,
-    data_aus: u32,
-    audio_head: bool,
-    resolve_last: bool,
-) -> Vec<u8> {
-    use crate::collect::{Collected as Media, CollectedTrack as Track};
-    use crate::pipeline::{CodecConfig, DataCarriage, Sample, TrackSpec};
-    use crate::rtp_sdp::avc_config_from_sprop;
-
-    let frame_dur = VIDEO_TIMESCALE.get() / 30;
-    let avc = avc_config_from_sprop("Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==").unwrap();
-    let video_samples: Vec<Sample> = (0..video_aus)
-        .map(|i| {
-            let sync = resolve_last && i + 2 == video_aus;
-            let nal = if audio_head {
-                alloc::vec![0xBBu8; 3]
-            } else {
-                alloc::vec![0x41u8, 0xAA, 0xBB]
-            };
-            let mut data = if audio_head {
-                Vec::new()
-            } else {
-                (nal.len() as u32).to_be_bytes().to_vec()
-            };
-            data.extend_from_slice(&nal);
-            let dts = i64::from(i) * i64::from(frame_dur);
-            Sample::new(data, Some(dts), Some(dts), Some(frame_dur), sync)
-        })
-        .collect::<Result<Vec<_>>>()
-        .expect("valid timing");
-    let head_config = if audio_head {
-        CodecConfig::Data {
-            identity: DataIdentity::Ts {
-                stream_type: 0x04,
-                descriptors: Vec::new(),
-                carriage: DataCarriage::Pes,
-            },
-        }
-    } else {
-        CodecConfig::Avc {
-            config: avc,
-            width: 0,
-            height: 0,
-        }
-    };
-    let mut tracks = vec![Track::new(
-        TrackSpec::new(TrackId::new(1), VIDEO_TIMESCALE, head_config),
-        video_samples,
-    )];
-    for k in 0..data_pids {
-        let samples: Vec<Sample> = (0..data_aus)
-            .map(|i| {
-                let dts = i64::from(i) * i64::from(frame_dur);
-                Sample::new(
-                    alloc::vec![0xBBu8; 32],
-                    Some(dts),
-                    Some(dts),
-                    Some(frame_dur),
-                    true,
-                )
-            })
-            .collect::<Result<Vec<_>>>()
-            .expect("valid timing");
-        tracks.push(Track::new(
-            TrackSpec::new(
-                TrackId::new(2 + k as u32),
-                VIDEO_TIMESCALE,
-                CodecConfig::Data {
-                    identity: DataIdentity::Ts {
-                        stream_type: 0x7F,
-                        descriptors: Vec::new(),
-                        carriage: DataCarriage::Pes,
-                    },
-                },
-            ),
-            samples,
-        ));
-    }
-    crate::ts_mux::mux_media_with(
-        &Media::new(tracks, VIDEO_TIMESCALE),
-        Some(crate::DEFAULT_PSI_INTERVAL),
-    )
-    .expect("mux to TS")
-}
-
-/// TrackAdded source PIDs seen while feeding `ts` (no `finish()`: a live
-/// feed never ends).
-fn live_track_added_pids(ts: &[u8]) -> Vec<u16> {
-    let mut demux = StreamingTsDemux::new(test_limits());
-    let mut pids = Vec::new();
-    for chunk in ts.chunks(TS_PACKET_SIZE * 16) {
-        demux.feed(chunk).expect("valid timing");
-        while let Some(ev) = demux.poll_event() {
-            if let DemuxEvent::TrackAdded(spec) = ev {
-                pids.push(spec.source_pid.map_or(0, |p| p.value()));
-            }
-        }
-    }
-    pids
-}
-
-/// A one-program TS whose only PID is an E-AC-3 stream (`stream_type` 0x87)
-/// with one PES per element of `payloads`.
-fn eac3_pes_ts(payloads: &[Vec<u8>]) -> Vec<u8> {
-    single_es_pes_ts(STREAM_TYPE_EAC3, payloads)
-}
-
-/// A one-program TS whose only PID has `stream_type`, one PES (private
-/// stream 1, stamped) per element of `payloads`.
-fn single_es_pes_ts(stream_type: u8, payloads: &[Vec<u8>]) -> Vec<u8> {
-    let mut ts = psi_section_packets(PAT_PID_UNDER_TEST, 0, 0x00, &pat_body());
-    ts.extend(psi_section_packets(
-        PMT_PID_UNDER_TEST,
-        0,
-        0x02,
-        &pmt_body(ES_PID_UNDER_TEST, stream_type),
-    ));
-    let mut cc = 0u8;
-    for (n, es) in payloads.iter().enumerate() {
-        let pts = 90_000u64 + 2_880 * n as u64;
-        let mut pes = alloc::vec![0, 0, 1, 0xBD];
-        pes.extend_from_slice(&((3 + 5 + es.len()) as u16).to_be_bytes());
-        pes.extend_from_slice(&[0x80, 0x80, 5]);
-        pes.push(0x21 | ((pts >> 29) as u8 & 0x0E));
-        pes.push((pts >> 22) as u8);
-        pes.push(0x01 | ((pts >> 14) as u8 & 0xFE));
-        pes.push((pts >> 7) as u8);
-        pes.push(0x01 | ((pts << 1) as u8 & 0xFE));
-        pes.extend_from_slice(es);
-        ts.extend(pes_packets(ES_PID_UNDER_TEST, cc, &pes));
-        cc = cc.wrapping_add(pes.len().div_ceil(TS_PACKET_SIZE - 4) as u8);
-    }
-    ts
-}
-
-/// E-AC-3 `TrackAdded`s seen feeding `ts` live (no `finish()`).
-fn live_eac3_tracks(ts: &[u8]) -> usize {
-    let mut demux = StreamingTsDemux::new(test_limits());
-    demux.feed(ts).expect("valid timing");
-    let mut n = 0;
-    while let Some(ev) = demux.poll_event() {
-        if let DemuxEvent::TrackAdded(spec) = ev
-            && matches!(spec.config, CodecConfig::Eac3 { .. })
-        {
-            n += 1;
-        }
-    }
-    n
-}
-
-/// `dec3.bsmod` of the first (only) track of `ts`, live (no `finish()`).
-fn live_eac3_bsmod(ts: &[u8]) -> Option<u8> {
-    let mut demux = StreamingTsDemux::new(test_limits());
-    demux.feed(ts).expect("valid timing");
-    while let Some(ev) = demux.poll_event() {
-        if let DemuxEvent::TrackAdded(spec) = ev
-            && let CodecConfig::Eac3 { config, .. } = spec.config
-        {
-            return Some(config.substreams[0].bsmod);
-        }
-    }
-    None
-}
-
 /// The probe chooses its frame by `crc2` (ETSI TS 102 366 §E.2.2): a
 /// header-shaped frame a lost packet damaged, in front of an intact one,
 /// must not describe the stream. The damaged frame says `bsmod` 5, the
@@ -1202,7 +669,6 @@ fn eac3_probe_skips_a_damaged_frame_in_front_of_an_intact_one() {
     let pes = [bad, good.clone(), good].concat();
     assert_eq!(live_eac3_bsmod(&eac3_pes_ts(&[pes.clone(), pes])), Some(0));
 }
-
 /// `bsmod` is the stream's, not the chosen frame's: the first intact frame
 /// carries no `infomdate` (so `0` in isolation, §F.6.2.8) and a later one
 /// in the same window carries `bsmod` 2 (the TNT audio-description track
@@ -1216,7 +682,6 @@ fn eac3_bsmod_comes_from_the_first_intact_frame_that_carries_it() {
     let pes = [none.clone(), two, none].concat();
     assert_eq!(live_eac3_bsmod(&eac3_pes_ts(&[pes.clone(), pes])), Some(2));
 }
-
 /// Liveness is kept: when no intact frame is held at all (every frame of a
 /// very lossy capture damaged) the track is still announced from the first
 /// header-valid frame rather than never, as in #1315.
@@ -1227,7 +692,6 @@ fn eac3_probe_with_no_intact_frame_still_announces_the_track() {
     let pes = [bad.clone(), bad].concat();
     assert_eq!(live_eac3_bsmod(&eac3_pes_ts(&[pes.clone(), pes])), Some(2));
 }
-
 /// An E-AC-3 PID whose first access unit can never be proven complete (an
 /// independent frame followed only by dependent frames, every one chained,
 /// so neither a repeated independent frame nor a broken chain ever ends the
@@ -1257,7 +721,6 @@ fn eac3_probe_that_never_completes_resolves_after_the_bound() {
     assert_eq!(live_eac3_tracks(&build(bound - 1)), 0, "one frame short");
     assert_eq!(live_eac3_tracks(&build(bound)), 1, "bound reached");
 }
-
 /// A lossy capture: every PES is an access unit followed by bytes that are
 /// not a syncword, so a chain-verified access unit never appears. The probe
 /// settles for the broken-chain access unit on the first payload instead of
@@ -1282,25 +745,6 @@ fn eac3_probe_on_lossy_capture_settles_for_a_broken_chain() {
         "the access unit merely ends"
     );
 }
-
-/// `(source PID, track_id)` of every `TrackAdded`, in event order.
-fn live_track_added_ids(ts: &[u8]) -> Vec<(u16, u32)> {
-    let mut demux = StreamingTsDemux::new(test_limits());
-    let mut out = Vec::new();
-    for chunk in ts.chunks(TS_PACKET_SIZE * 16) {
-        demux.feed(chunk).expect("valid timing");
-        while let Some(ev) = demux.poll_event() {
-            if let DemuxEvent::TrackAdded(spec) = ev {
-                out.push((
-                    spec.source_pid.map_or(0, |p| p.value()),
-                    spec.track_id.value(),
-                ));
-            }
-        }
-    }
-    out
-}
-
 /// Head-of-line blocking: a PMT-first (non-video) PID whose probe never
 /// resolves must not hold back the PIDs after it forever. Two later PIDs
 /// (one stalled head, two unstalled followers) must both be promoted, in
@@ -1316,7 +760,6 @@ fn stalled_probe_does_not_block_later_pids_forever() {
         "both data PIDs promoted, in PMT order, past the stalled head"
     );
 }
-
 /// The other half of the bound: below `PROBE_HEAD_BLOCK_AUS` the head
 /// still blocks, so PMT declaration order (track ids) is preserved for a
 /// probe that is merely slow.
@@ -1328,7 +771,6 @@ fn slow_probe_still_blocks_later_pids_below_the_bound() {
         "a probe below the bound keeps PMT-order promotion"
     );
 }
-
 /// Round-2 audit: a *video* head that is slow to resolve (a long GOP: more
 /// than `PROBE_HEAD_BLOCK_AUS` access units before the first parameter
 /// sets) must NOT be stepped over. Otherwise the two later PIDs would be
@@ -1352,62 +794,6 @@ fn slow_video_head_keeps_track_id_one() {
         "slow video must be track 1, later PIDs 2 and 3"
     );
 }
-
-/// PMT body (Table 2-33) with one ES entry per `(pid, stream_type)`, in order.
-fn pmt_body_multi(es: &[(Pid, u8)]) -> Vec<u8> {
-    let mut body = Vec::new();
-    body.extend_from_slice(&(0xE000 | es[0].0.value()).to_be_bytes());
-    body.extend_from_slice(&0xF000u16.to_be_bytes());
-    for &(pid, stream_type) in es {
-        body.push(stream_type);
-        body.extend_from_slice(&(0xE000 | pid.value()).to_be_bytes());
-        body.extend_from_slice(&0xF000u16.to_be_bytes());
-    }
-    body
-}
-
-/// What a live feed reported, in order.
-#[derive(Debug, PartialEq, Eq, Clone)]
-enum Seen {
-    Added(u16, u32),
-    Resolved,
-    Sample(u32),
-    Removed(u32),
-}
-
-/// Feed `ts` live (never `finish()`) and record the events that matter.
-fn seen_events(ts: &[u8]) -> Vec<Seen> {
-    let mut demux = StreamingTsDemux::new(test_limits());
-    let mut out = Vec::new();
-    for chunk in ts.chunks(TS_PACKET_SIZE * 16) {
-        demux.feed(chunk).expect("valid timing");
-        while let Some(ev) = demux.poll_event() {
-            match ev {
-                DemuxEvent::TrackAdded(spec) => out.push(Seen::Added(
-                    spec.source_pid.map_or(0, |p| p.value()),
-                    spec.track_id.value(),
-                )),
-                DemuxEvent::TracksResolved { .. } => out.push(Seen::Resolved),
-                DemuxEvent::Sample { track_id, .. } => out.push(Seen::Sample(track_id.value())),
-                DemuxEvent::TrackRemoved { track_id, .. } => {
-                    out.push(Seen::Removed(track_id.value()));
-                }
-                _ => {}
-            }
-        }
-    }
-    out
-}
-
-fn added(seen: &[Seen]) -> Vec<(u16, u32)> {
-    seen.iter()
-        .filter_map(|e| match e {
-            Seen::Added(p, t) => Some((*p, *t)),
-            _ => None,
-        })
-        .collect()
-}
-
 /// Round-3 audit A: a stalled non-video head that the 512-AU bound steps
 /// over counts toward `TracksResolved`, so a consumer that waits for it
 /// (multimux `ProgramTracker`) announces the programme. The signal comes
@@ -1434,68 +820,6 @@ fn stalled_head_counts_toward_tracks_resolved() {
         "the promoted tracks' samples flow: {seen:?}"
     );
 }
-
-/// A TS with a PMT-first head `(0x100, head_type)` sending `head_pes`
-/// (stamped PES, after `flood_packets` TS packets of `flood` traffic) and a
-/// healthy flood PID `(0x101, flood_type)` sending `flood_payload(n)` as
-/// one PES each.
-fn silent_head_ts(
-    head_type: u8,
-    head_pes: &[Vec<u8>],
-    flood_type: u8,
-    flood_payload: impl Fn(usize) -> Vec<u8>,
-    flood_packets: usize,
-) -> Vec<u8> {
-    let head = Pid::from_const(0x0100);
-    let flood = Pid::from_const(0x0101);
-    let mut ts = psi_section_packets(PAT_PID_UNDER_TEST, 0, 0x00, &pat_body());
-    ts.extend(psi_section_packets(
-        PMT_PID_UNDER_TEST,
-        0,
-        0x02,
-        &pmt_body_multi(&[(head, head_type), (flood, flood_type)]),
-    ));
-    let mut cc = [0u8; 2];
-    let mut push = |ts: &mut Vec<u8>, which: usize, pes: &[u8]| {
-        let pid = if which == 0 { head } else { flood };
-        let packets = pes_packets(pid, cc[which], pes);
-        cc[which] = cc[which].wrapping_add((packets.len() / TS_PACKET_SIZE) as u8);
-        ts.extend_from_slice(&packets);
-    };
-    let start = ts.len();
-    let mut n = 0usize;
-    while (ts.len() - start) / TS_PACKET_SIZE < flood_packets {
-        let pes = pes_packet(
-            ES_STREAM_ID_MPEG_AUDIO,
-            CARRY_BASE_PTS_90K + n as i64 * 1920,
-            None,
-            &flood_payload(n),
-        );
-        push(&mut ts, 1, &pes);
-        n += 1;
-    }
-    for (i, h) in head_pes.iter().enumerate() {
-        let pes = pes_packet(
-            ES_STREAM_ID_MPEG_AUDIO,
-            CARRY_BASE_PTS_90K + i as i64 * 2160,
-            None,
-            h,
-        );
-        push(&mut ts, 0, &pes);
-    }
-    // Two more flood PES so the last head/flood PES is delivered.
-    for k in 0..2 {
-        let pes = pes_packet(
-            ES_STREAM_ID_MPEG_AUDIO,
-            CARRY_BASE_PTS_90K + (n + k) as i64 * 1920,
-            None,
-            &flood_payload(n + k),
-        );
-        push(&mut ts, 1, &pes);
-    }
-    ts
-}
-
 /// Round-3 audit A (late resolve): the stepped-over head still resolves
 /// when its frames arrive. It is promoted with a `TrackAdded` (a later id)
 /// and its backlog, and `TracksResolved` fires AGAIN so a consumer learns
@@ -1532,36 +856,6 @@ fn stepped_over_head_resolving_late_is_promoted_and_rearms_the_signal() {
         "the late track's samples flow"
     );
 }
-
-/// Feed `ts` one TS packet at a time; return the packet index at which the
-/// first `TrackAdded` appeared and the backlog bytes PID 0x0101 held just
-/// before that packet.
-fn first_announce(ts: &[u8]) -> Option<(usize, usize)> {
-    let mut demux = StreamingTsDemux::new(test_limits());
-    let mut prev = 0usize;
-    for (i, chunk) in ts.chunks(TS_PACKET_SIZE).enumerate() {
-        demux.feed(chunk).expect("valid timing");
-        while let Some(ev) = demux.poll_event() {
-            if matches!(ev, DemuxEvent::TrackAdded(_)) {
-                return Some((i, prev));
-            }
-        }
-        prev = demux
-            .streams
-            .get(&Pid::from_const(0x0101))
-            .map_or(0, |s| s.backlog_bytes);
-    }
-    None
-}
-
-/// Enough flood packets (one-frame ADTS PES, ~100 ES bytes per TS packet) to
-/// park well over `SILENT_HEAD_PARKED_BYTES`, but under the 4 MiB cap.
-const FLOOD_PAST_CRITERION: usize = 25_000;
-
-/// Flood packets past the old 8192-packet bound that still park less than
-/// `SILENT_HEAD_PARKED_BYTES`, each costing its bytes plus its entry.
-const FLOOD_BELOW_CRITERION: usize = 9_000;
-
 /// Round-4 audit 1: a video PID declared in the PMT that never sends a
 /// packet no longer holds the audio back forever, but is stepped over only
 /// once the audio behind it has parked `SILENT_HEAD_PARKED_BYTES`, not a
@@ -1596,7 +890,6 @@ fn declared_but_absent_video_does_not_block_audio() {
     );
     assert!(first_announce(&early).is_none());
 }
-
 /// Round-4 audit 1 (the regression): a video whose first packet arrives
 /// after 9000 TS packets of other traffic (past the old 8192-packet bound,
 /// well below the parked-bytes criterion) is still track 1, with the audio
@@ -1608,7 +901,6 @@ fn late_video_after_8192_stream_packets_keeps_track_one() {
     let seen = seen_events(&ts);
     assert_eq!(added(&seen), vec![(0x0100, 1), (0x0101, 2)], "{seen:?}");
 }
-
 /// The bound must not cost a slow-but-present head its place. A head whose
 /// first packet arrives after 5000 packets of other traffic is track 1; one
 /// that is silent past the criterion is stepped over (later id) but still
@@ -1636,7 +928,6 @@ fn slow_but_present_head_keeps_track_one_and_a_late_one_is_still_announced() {
         "silent past the criterion: stepped over, announced when it arrives: {seen:?}"
     );
 }
-
 /// A head that has delivered ANY payload keeps blocking past the parked-bytes
 /// criterion, exactly as in 0.26.0: an AVC head that sent three PES of
 /// garbage (never any parameter sets) before a flood of 25 000 audio packets
@@ -1691,7 +982,6 @@ fn present_but_unresolved_video_head_still_blocks_past_the_silent_bound() {
         "a head that has sent data is not a silent head"
     );
 }
-
 /// Round-4 audit 3: `finish()` abandoning a stepped-over head must remove
 /// it from `skipped` (the two sets are summed by `TracksResolved`).
 #[test]
@@ -1722,7 +1012,6 @@ fn finish_abandoning_a_skipped_head_keeps_resolved_and_skipped_disjoint() {
         demux.skipped
     );
 }
-
 /// Round-3 audit C: a PMT-version removal of an E-AC-3 track that is
 /// holding back its final access unit (dependent-substream hold-back,
 /// #1186) must emit that whole access unit before `TrackRemoved`.
@@ -1758,7 +1047,6 @@ fn removing_an_eac3_track_flushes_the_held_final_access_unit() {
         "every whole PES, including the held final AU, is emitted before removal: {seen:?}"
     );
 }
-
 /// A CRC-valid PMT whose body does not parse must not consume its
 /// `version_number`: the intact repeat of that same version still applies.
 #[test]
@@ -1797,7 +1085,6 @@ fn unparseable_pmt_version_is_retried_when_its_intact_repeat_arrives() {
         "the intact repeat of the unparseable version must be applied"
     );
 }
-
 /// Round-3 audit F: a track promoted from an unverified, broken-chain first
 /// frame announces no dependent substream (`dec3` 5.1), but once a
 /// dependent frame is SEEN the hold-back is on, so a dependent frame that
@@ -1850,7 +1137,6 @@ fn observed_dependent_substream_enables_the_hold_back() {
         );
     }
 }
-
 /// Round-3 audit D: an E-AC-3 probe fed one byte per PES (large frames, so
 /// the held window grows to tens of KiB) re-walked the whole window per PES.
 /// The walk is gated after `EAC3_PROBE_FULL_WALKS`, bounding the work: an
@@ -1901,4 +1187,3 @@ fn eac3_probe_rewalk_is_bounded_for_tiny_pes() {
     assert!(walks > 4096, "the gate was exercised: {walks}");
     assert_eq!(tracks, 1, "the track resolves under the gate");
 }
-

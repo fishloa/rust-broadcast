@@ -1,3 +1,4 @@
+use super::*;
 /// Event-driven, incremental MPEG-2 Transport Stream demuxer (issue #555) —
 /// the one demux core.
 ///
@@ -107,29 +108,29 @@
 /// - **`ClockReference`** is every PCR on a program's PMT-announced `PCR_PID` (issue #1354; see [`DemuxEvent::ClockReference`] for the pre-PMT policy), carrying `provenance.program_number`, with `discontinuous` set on the packet
 ///   that carries the indicator.
 pub struct StreamingTsDemux {
-    resync: TsResync,
-    packet_index: u64,
+    pub(super) resync: TsResync,
+    pub(super) packet_index: u64,
     /// Cap on queued [`DemuxEvent::InputDegraded`] events, the caller's
     /// [`TsDemuxLimits::max_degraded_events`].
-    degraded_cap: usize,
+    pub(super) degraded_cap: usize,
     /// `InputDegraded` events dropped because `degraded_cap` was reached.
-    degraded_dropped: u64,
+    pub(super) degraded_dropped: u64,
     /// Leading `events` entries already counted against `degraded_cap`.
-    queue_scanned: usize,
+    pub(super) queue_scanned: usize,
     /// `InputDegraded` events among those `queue_scanned` entries.
-    degraded_queued: usize,
-    pat_reasm: SectionReassembler,
-    pmt_reasm: BTreeMap<Pid, PmtState>,
+    pub(super) degraded_queued: usize,
+    pub(super) pat_reasm: SectionReassembler,
+    pub(super) pmt_reasm: BTreeMap<Pid, PmtState>,
     /// The PAT version being received, section by section.
-    pat_receiving: PatReceiving,
+    pub(super) pat_receiving: PatReceiving,
     /// The PMT PIDs the last complete PAT listed: the baseline the next one
     /// is diffed against.
-    pat_applied: BTreeSet<Pid>,
-    es_seen: BTreeSet<Pid>,
-    streams: BTreeMap<Pid, StreamState>,
+    pub(super) pat_applied: BTreeSet<Pid>,
+    pub(super) es_seen: BTreeSet<Pid>,
+    pub(super) streams: BTreeMap<Pid, StreamState>,
     /// One 33-bit unroll epoch per program (keyed by PMT PID), shared by all
     /// of that program's elementary streams.
-    program_epochs: BTreeMap<Pid, ProgramEpoch>,
+    pub(super) program_epochs: BTreeMap<Pid, ProgramEpoch>,
     /// Payloads for a PID not yet classified as PAT/PMT/a known ES — a real
     /// capture excerpt need not start at a clean PAT/PMT boundary, so an ES's
     /// own packets can arrive before its PMT registration completes (see the
@@ -138,7 +139,7 @@ pub struct StreamingTsDemux {
     /// full-file view the old two-pass batch demuxer had for free. FIFO-bounded
     /// by [`TsDemuxLimits::max_unattributed_bytes`] (see `unattributed_order` /
     /// `unattributed_bytes`).
-    unattributed: BTreeMap<Pid, VecDeque<PendingPacket>>,
+    pub(super) unattributed: BTreeMap<Pid, VecDeque<PendingPacket>>,
     /// ES PIDs whose declaration was withdrawn by an applied PMT diff, and
     /// which no PMT has declared since. Payload arriving on such a PID is
     /// dropped outright rather than buffered into `unattributed`: that buffer
@@ -147,31 +148,31 @@ pub struct StreamingTsDemux {
     /// stale bytes as the re-added track's first samples and anchor its
     /// `start_decode_time` in the past. Cleared per PID by
     /// [`Self::register_new_es`]. Bounded by the 13-bit PID space.
-    removed_pids: BTreeSet<Pid>,
+    pub(super) removed_pids: BTreeSet<Pid>,
     /// Which PMT PIDs currently declare each elementary PID — the refcount
     /// behind PMT-diff removal. `streams`/`es_seen` are global but `applied_es`
     /// is per-PMT, so without this a PID declared by two programs is torn down
     /// the moment *either* program's PMT stops listing it.
-    es_declarers: BTreeMap<Pid, BTreeSet<Pid>>,
+    pub(super) es_declarers: BTreeMap<Pid, BTreeSet<Pid>>,
     /// One entry per buffered `unattributed` payload, in insertion order — the
     /// FIFO eviction queue backing [`TsDemuxLimits::max_unattributed_bytes`]. Stale entries
     /// (for a PID already replayed into `streams`) are skipped harmlessly when
     /// popped.
-    unattributed_order: VecDeque<u16>,
+    pub(super) unattributed_order: VecDeque<u16>,
     /// Running total of bytes held in `unattributed`, kept in sync on push,
     /// eviction, and replay to enforce [`TsDemuxLimits::max_unattributed_bytes`].
-    unattributed_bytes: usize,
+    pub(super) unattributed_bytes: usize,
     /// Entries of `unattributed_order` whose PID's buffer has since been
     /// replayed or dropped; compacted away once they outnumber the live ones.
-    unattributed_stale: usize,
+    pub(super) unattributed_stale: usize,
     /// Codec-track PIDs, in PMT discovery order.
-    codec_order: Vec<Pid>,
+    pub(super) codec_order: Vec<Pid>,
     /// Data-track (opaque PES, issue #557) PIDs, in PMT discovery order.
-    data_order: Vec<Pid>,
+    pub(super) data_order: Vec<Pid>,
     /// PIDs that have reached a final disposition: promoted to `Live` (a
     /// track_id assigned and `TrackAdded` fired) or abandoned (config never
     /// recoverable / no access units ever arrived, concluded at `finish()`).
-    resolved: BTreeSet<Pid>,
+    pub(super) resolved: BTreeSet<Pid>,
     /// Unresolved `Probing` heads that [`PROBE_HEAD_BLOCK_AUS`] (or
     /// half the backlog bound) stepped over. Disjoint from `resolved`.
     /// They count toward [`DemuxEvent::TracksResolved`] (the declared set is
@@ -179,54 +180,54 @@ pub struct StreamingTsDemux {
     /// resolved: such a PID is still promoted, with a `TrackAdded` and its
     /// whole backlog, if it later resolves, and that promotion re-arms
     /// `TracksResolved` so a consumer learns of the late track.
-    skipped: BTreeSet<Pid>,
-    next_track_id: TrackId,
-    events: VecDeque<DemuxEvent>,
+    pub(super) skipped: BTreeSet<Pid>,
+    pub(super) next_track_id: TrackId,
+    pub(super) events: VecDeque<DemuxEvent>,
     /// Monotonic track-set generation (issue #774): bumped exactly once per
     /// *applied* PMT diff (add/update/remove), never per PID count. This is
     /// the [`DemuxEvent::TracksResolved`] de-dup key — a PID count is not
     /// reliable (a removal immediately followed by an addition can return the
     /// count to a previously-seen value, which a count-keyed de-dup would
     /// wrongly treat as "already signalled").
-    generation: u32,
+    pub(super) generation: u32,
     /// The [`generation`](Self::generation) value at which
     /// [`DemuxEvent::TracksResolved`] last fired, if ever — re-arms whenever
     /// `generation` advances past this value (issue #624 original mechanism;
     /// re-keyed off `generation` instead of a PID count by issue #774).
-    tracks_resolved_signalled_at: Option<u32>,
+    pub(super) tracks_resolved_signalled_at: Option<u32>,
     /// Per-PID continuity-counter state for `InputDegraded::ContinuityGap`
     /// detection (issue #778). Only populated for payload-bearing, non-null
     /// packets; non-payload-bearing packets (AFC `00`/`10`) are skipped and do
     /// not create entries or advance the counter. Null PID (0x1FFF) is always
     /// excluded. Removing a PID removes its state: a PMT that toggles an ES
     /// PID must not leak one 188-byte packet record per flip.
-    cc_states: BTreeMap<Pid, CcState>,
-    afd_persistence: AfdPersistence,
-    strict_pmt_order: bool,
+    pub(super) cc_states: BTreeMap<Pid, CcState>,
+    pub(super) afd_persistence: AfdPersistence,
+    pub(super) strict_pmt_order: bool,
     /// The input-packet index from which a promotion pass can change its
     /// outcome without a packet on a waiting PID (a stepped-over head's
     /// timeout); `None` when only such a packet can. Recomputed by every
     /// pass, so a packet on a PID already `Live` costs no pass.
-    promote_deadline: Option<u64>,
+    pub(super) promote_deadline: Option<u64>,
     /// Bytes allocated across every PID's in-progress PES buffer, the sum of
     /// [`StreamState::pes_held`] against [`TsDemuxLimits::max_pes_total_bytes`].
-    pes_total: usize,
+    pub(super) pes_total: usize,
     /// Whether a programme over [`TsDemuxLimits::max_programs`] has been
     /// reported since the count last fell below it.
-    programs_over: bool,
+    pub(super) programs_over: bool,
     /// As `programs_over`, for [`TsDemuxLimits::max_es_pids`].
-    es_over: bool,
+    pub(super) es_over: bool,
     /// The caller's memory bounds.
-    limits: TsDemuxLimits,
+    pub(super) limits: TsDemuxLimits,
     /// An upper bound on the bytes held across every PID's probe backlog:
     /// raised as a backlog grows, recounted when it passes
     /// [`TsDemuxLimits::max_probe_backlog_total_bytes`].
-    backlog_estimate: usize,
+    pub(super) backlog_estimate: usize,
     /// What each [`Damage`] this demuxer publishes means to the caller.
-    damage_policy: DamagePolicy,
+    pub(super) damage_policy: DamagePolicy,
     /// The `stream_type` each declared PID's PMT entry last stated, for the
     /// report of a stream that never yielded an intact unit.
-    es_stream_types: BTreeMap<Pid, u8>,
+    pub(super) es_stream_types: BTreeMap<Pid, u8>,
 }
 
 /// Per-PMT-PID reassembly + version-diffing state (issue #774): the
@@ -237,16 +238,16 @@ pub struct StreamingTsDemux {
 /// parsed but never re-diffed), and the ES PID set this PMT last applied (the
 /// diff baseline: only PIDs *this* PMT declared can be removed by it, never
 /// another program's).
-struct PmtState {
-    reasm: SectionReassembler,
-    program_number: u16,
+pub(super) struct PmtState {
+    pub(super) reasm: SectionReassembler,
+    pub(super) program_number: u16,
     /// The program's `PCR_PID` (§2.4.4.9 Table 2-33), or `None` until a PMT
     /// has been applied. A system time-base discontinuity is signalled on this
     /// PID (§2.4.3.5), and only this program's elementary streams are rebased
     /// by it (r04-W50 review).
-    pcr_pid: Option<Pid>,
-    last_applied_version: Option<u8>,
-    applied_es: BTreeSet<Pid>,
+    pub(super) pcr_pid: Option<Pid>,
+    pub(super) last_applied_version: Option<u8>,
+    pub(super) applied_es: BTreeSet<Pid>,
 }
 
 impl TsDemuxLimits {
@@ -260,7 +261,7 @@ impl TsDemuxLimits {
 
 /// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
 /// (the values `TsResync` always used).
-const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
+pub(super) const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
     .with_confirmations(
         match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
             Some(n) => n,
@@ -356,7 +357,7 @@ impl StreamingTsDemux {
     /// for the step-over criteria (a data PID with ten packets in 20 MB, an
     /// audio PID whose PES trickles). Never applied to video: its legitimate
     /// wait for an IDR scales with the video bitrate.
-    fn stuck_head_input_packets(&self) -> u64 {
+    pub(super) fn stuck_head_input_packets(&self) -> u64 {
         u64::try_from(self.limits.max_step_over_bytes / TS_PACKET_SIZE).unwrap_or(u64::MAX)
     }
 
@@ -373,7 +374,7 @@ impl StreamingTsDemux {
     }
 
     /// Enforce `degraded_cap` over the events queued since the last call.
-    fn enforce_degraded_cap(&mut self) {
+    pub(super) fn enforce_degraded_cap(&mut self) {
         let cap = self.degraded_cap;
         if self.queue_scanned == self.events.len() {
             return;
@@ -425,7 +426,7 @@ impl StreamingTsDemux {
 
     /// Process `packets` the resynchroniser just emitted, interleaving the
     /// losses it recorded with them.
-    fn process_resynced(&mut self, packets: &[[u8; TS_PACKET_SIZE]]) -> Result<()> {
+    pub(super) fn process_resynced(&mut self, packets: &[[u8; TS_PACKET_SIZE]]) -> Result<()> {
         let mut losses = self.resync.take_losses().into_iter().peekable();
         for raw in packets {
             // A loss sits *between* two packets: report it before the first
@@ -444,7 +445,7 @@ impl StreamingTsDemux {
     /// Surface one [`mpeg_ts::resync::ResyncLoss`] as a
     /// [`DemuxEvent::InputDegraded`]: a bad sync byte, garbage or a truncated
     /// tail is data the demuxer discarded and must not pass silently.
-    fn push_resync_loss(&mut self, loss: mpeg_ts::resync::ResyncLoss) {
+    pub(super) fn push_resync_loss(&mut self, loss: mpeg_ts::resync::ResyncLoss) {
         let kind = if loss.truncated_tail {
             InputDegradation::TruncatedPacket {
                 offset: loss.offset,
@@ -475,14 +476,14 @@ impl StreamingTsDemux {
     /// fabricated) when the PID is not yet known, still `Probing`/`Parked`,
     /// or has no [`StreamState`] at all (e.g. a discontinuity observed before
     /// this PID's PMT entry has been seen).
-    fn live_track_id(&self, pid: Pid) -> Option<TrackId> {
+    pub(super) fn live_track_id(&self, pid: Pid) -> Option<TrackId> {
         match self.streams.get(&pid)?.track.as_ref()? {
             TrackState::Live(live) => Some(live.track_id),
             _ => None,
         }
     }
 
-    fn process_packet(&mut self, raw: &[u8; TS_PACKET_SIZE]) -> Result<()> {
+    pub(super) fn process_packet(&mut self, raw: &[u8; TS_PACKET_SIZE]) -> Result<()> {
         let idx = self.packet_index;
         self.packet_index += 1;
         (|| {
@@ -837,7 +838,11 @@ impl StreamingTsDemux {
     /// same for both arrivals; scrambled bytes are dropped under either.
     /// Returns how far the PID's probe backlog grew, or `None` when the PID
     /// has no declared stream (the caller then buffers it before a PMT).
-    fn feed_es_packet(&mut self, pid: Pid, packet: EsPacket<'_>) -> Result<Option<usize>> {
+    pub(super) fn feed_es_packet(
+        &mut self,
+        pid: Pid,
+        packet: EsPacket<'_>,
+    ) -> Result<Option<usize>> {
         let EsPacket {
             pusi,
             scrambled,
@@ -1043,7 +1048,7 @@ impl StreamingTsDemux {
     /// [`TsDemuxLimits::max_probe_backlog_total_bytes`]: when `pid`'s backlog
     /// just grew by `grown` and the total passes the bound, `pid` is abandoned
     /// as a PID past its own bound is.
-    fn bound_backlog_total(&mut self, pid: Pid, grown: usize) {
+    pub(super) fn bound_backlog_total(&mut self, pid: Pid, grown: usize) {
         if grown == 0 {
             return;
         }
@@ -1099,7 +1104,7 @@ impl StreamingTsDemux {
     ///   `discontinuity_indicator` is set. Suppresses the event but NOT the
     ///   state update.
     /// - `packet_index` — 0-based index of this packet in the stream.
-    fn check_cc(
+    pub(super) fn check_cc(
         &mut self,
         pid: Pid,
         cc: ContinuityCounter,
@@ -1190,7 +1195,7 @@ impl StreamingTsDemux {
 
     /// Emit one continuity-gap degradation, looking up the PID's diagnostic
     /// context only when a gap is actually reported (issue #778).
-    fn report_cc_gap(
+    pub(super) fn report_cc_gap(
         &mut self,
         pid: Pid,
         cc: ContinuityCounter,
@@ -1233,7 +1238,7 @@ impl StreamingTsDemux {
     /// applied. `applied_es` is deliberately kept — it is the diff baseline of
     /// what this PID last put into `streams`, and the incoming PMT must still
     /// be diffed against it so the outgoing program's tracks are torn down.
-    fn learn_pmt_pid(&mut self, pmt_pid: Pid, program_number: u16) {
+    pub(super) fn learn_pmt_pid(&mut self, pmt_pid: Pid, program_number: u16) {
         match self.pmt_reasm.get_mut(&pmt_pid) {
             Some(state) if state.program_number != program_number => {
                 state.program_number = program_number;
@@ -1266,7 +1271,7 @@ impl StreamingTsDemux {
 
     /// Buffer a payload for a PID no PMT has claimed yet and enforce
     /// [`TsDemuxLimits::max_unattributed_bytes`].
-    fn hold_unattributed(&mut self, pid: Pid, packet: PendingPacket) {
+    pub(super) fn hold_unattributed(&mut self, pid: Pid, packet: PendingPacket) {
         self.unattributed_bytes = self.unattributed_bytes.saturating_add(packet.cost());
         self.unattributed.entry(pid).or_default().push_back(packet);
         self.unattributed_order.push_back(pid.value());
@@ -1274,7 +1279,7 @@ impl StreamingTsDemux {
     }
 
     /// Release one PID's pre-PMT buffer, leaving its order entries stale.
-    fn take_unattributed(&mut self, pid: Pid) -> Option<VecDeque<PendingPacket>> {
+    pub(super) fn take_unattributed(&mut self, pid: Pid) -> Option<VecDeque<PendingPacket>> {
         let buffered = self.unattributed.remove(&pid)?;
         for packet in &buffered {
             self.unattributed_bytes = self.unattributed_bytes.saturating_sub(packet.cost());
@@ -1284,7 +1289,7 @@ impl StreamingTsDemux {
         Some(buffered)
     }
 
-    fn compact_unattributed_order(&mut self) {
+    pub(super) fn compact_unattributed_order(&mut self) {
         let live = self
             .unattributed_order
             .len()
@@ -1304,7 +1309,7 @@ impl StreamingTsDemux {
     /// `private/specs-verified/mpeg/mpeg-ts/tables/h222_0/psi_section.md`: the
     /// PAT is the whole `program_number` to `program_map_PID` table of its
     /// version, so a programme absent from it is gone).
-    fn note_pat_section(
+    pub(super) fn note_pat_section(
         &mut self,
         version: u8,
         section_number: u8,
@@ -1353,7 +1358,7 @@ impl StreamingTsDemux {
     /// elementary streams are released as an empty PMT would release them
     /// (`TrackRemoved` for each live one), and the PID is free to carry
     /// whatever the current tables say it does.
-    fn drop_programme(&mut self, pmt_pid: Pid) -> Result<()> {
+    pub(super) fn drop_programme(&mut self, pmt_pid: Pid) -> Result<()> {
         let Some(state) = self.pmt_reasm.remove(&pmt_pid) else {
             return Ok(());
         };
@@ -1367,7 +1372,7 @@ impl StreamingTsDemux {
     /// `unattributed` payloads. Order entries whose PID has already been
     /// replayed into `streams` (and thus removed from the map) are stale and
     /// skipped without touching the byte counter.
-    fn evict_unattributed(&mut self) {
+    pub(super) fn evict_unattributed(&mut self) {
         while self.unattributed_bytes > self.limits.max_unattributed_bytes {
             let Some(pid) = self.unattributed_order.pop_front() else {
                 break;
@@ -1399,7 +1404,12 @@ impl StreamingTsDemux {
     /// for a PID never seen before. A codec-changed *re*-registration (see
     /// `apply_pmt_diff`) instead goes through [`Self::register_new_es_at`] to
     /// preserve the PID's original PMT-declaration-order slot.
-    fn register_new_es(&mut self, es_pid: Pid, codec: Codec, descriptors: Vec<u8>) -> Result<()> {
+    pub(super) fn register_new_es(
+        &mut self,
+        es_pid: Pid,
+        codec: Codec,
+        descriptors: Vec<u8>,
+    ) -> Result<()> {
         self.register_new_es_at(es_pid, codec, descriptors, None)
     }
 
@@ -1413,7 +1423,7 @@ impl StreamingTsDemux {
     /// `None` (this PID has never been ranked, or it is crossing between the
     /// codec/data lists — see the caller) appends, exactly like
     /// `register_new_es`.
-    fn register_new_es_at(
+    pub(super) fn register_new_es_at(
         &mut self,
         es_pid: Pid,
         codec: Codec,
@@ -1518,13 +1528,13 @@ impl StreamingTsDemux {
     /// track's first samples, anchoring its `start_decode_time` in the past.
     /// The blacklist is lifted by [`Self::register_new_es`] the moment a PMT
     /// declares the PID again.
-    fn remove_track(&mut self, pid: Pid) -> Result<()> {
+    pub(super) fn remove_track(&mut self, pid: Pid) -> Result<()> {
         self.remove_tracks(&[pid])
     }
 
     /// [`Self::remove_track`] for several PIDs, dropping them from the
     /// declaration-order lists in one pass instead of one scan each.
-    fn remove_tracks(&mut self, pids: &[Pid]) -> Result<()> {
+    pub(super) fn remove_tracks(&mut self, pids: &[Pid]) -> Result<()> {
         let gone: BTreeSet<Pid> = pids.iter().copied().collect();
         self.codec_order.retain(|p| {
             record_promote_visit();
@@ -1540,7 +1550,7 @@ impl StreamingTsDemux {
         Ok(())
     }
 
-    fn remove_track_state(&mut self, pid: Pid) -> Result<()> {
+    pub(super) fn remove_track_state(&mut self, pid: Pid) -> Result<()> {
         self.es_seen.remove(&pid);
         self.resolved.remove(&pid);
         self.skipped.remove(&pid);
@@ -1590,7 +1600,10 @@ impl StreamingTsDemux {
 
     /// Keep the PIDs of a PMT's `es_list` that are already tracked or fit
     /// under [`TsDemuxLimits::max_es_pids`]; report the rest once.
-    fn admit_es_list(&mut self, es_list: Vec<(Pid, Codec, Vec<u8>)>) -> Vec<(Pid, Codec, Vec<u8>)> {
+    pub(super) fn admit_es_list(
+        &mut self,
+        es_list: Vec<(Pid, Codec, Vec<u8>)>,
+    ) -> Vec<(Pid, Codec, Vec<u8>)> {
         let mut room = self.limits.max_es_pids.saturating_sub(self.es_seen.len());
         let mut over = false;
         let kept = es_list
@@ -1621,7 +1634,7 @@ impl StreamingTsDemux {
     /// re-evaluates `TracksResolved`. Called only for a section that has
     /// already been confirmed `current_next_indicator == 1` with a
     /// genuinely new `version_number` — a carousel repeat never reaches here.
-    fn apply_pmt_diff(
+    pub(super) fn apply_pmt_diff(
         &mut self,
         pmt_pid: Pid,
         old_applied_es: &BTreeSet<Pid>,
@@ -1793,7 +1806,7 @@ impl StreamingTsDemux {
     /// PID that has seen [`PROBE_HEAD_BLOCK_AUS`] access units without
     /// resolving is stepped over rather than stopped at, so one probe that
     /// cannot resolve never holds back every track behind it.
-    fn try_promote_ready(&mut self) -> Result<()> {
+    pub(super) fn try_promote_ready(&mut self) -> Result<()> {
         let mut deadline: Option<u64> = None;
         let mut complete = true;
         let mut unresolved_backlog: Option<usize> = None;
@@ -2142,7 +2155,7 @@ impl StreamingTsDemux {
     /// null packet or an unattributed PID leaves the pass's inputs as they
     /// were, so a hostile PAT/PMT set costs nothing per packet it never sends
     /// on.
-    fn promote_if_due(&mut self, pid: Pid) -> Result<()> {
+    pub(super) fn promote_if_due(&mut self, pid: Pid) -> Result<()> {
         let waiting = self
             .streams
             .get(&pid)
@@ -2182,7 +2195,7 @@ impl StreamingTsDemux {
     }
 
     /// Bytes held in the backlogs of every unresolved PID.
-    fn unresolved_backlog(&self) -> usize {
+    pub(super) fn unresolved_backlog(&self) -> usize {
         self.codec_order
             .iter()
             .chain(self.data_order.iter())
@@ -2206,7 +2219,7 @@ impl StreamingTsDemux {
     /// removable, the count can return to a previously-seen value (a removal
     /// immediately followed by an addition), which a count-keyed de-dup would
     /// wrongly treat as "already signalled" and never re-fire for.
-    fn maybe_signal_tracks_resolved(&mut self) {
+    pub(super) fn maybe_signal_tracks_resolved(&mut self) {
         let known = self.codec_order.len() + self.data_order.len();
         if known == 0 {
             return;
@@ -2337,7 +2350,7 @@ impl StreamingTsDemux {
     }
 
     /// Complete every PID's buffered PES payload at end of a timeline.
-    fn flush_pes_tails(&mut self) -> Result<()> {
+    pub(super) fn flush_pes_tails(&mut self) -> Result<()> {
         self.resync.finish();
         let tail = self.resync.take_tail_packets();
         self.process_resynced(&tail)?;
@@ -2354,7 +2367,7 @@ impl StreamingTsDemux {
         Ok(())
     }
 
-    fn resolve_eac3_probes_from_tail(&mut self) {
+    pub(super) fn resolve_eac3_probes_from_tail(&mut self) {
         // End of input is the only thing that can complete a first E-AC-3 access
         // unit that no later independent frame closed (issue #1186): resolve
         // from what the probe holds rather than abandoning the track.
@@ -2384,11 +2397,10 @@ impl StreamingTsDemux {
 
     /// Emit the one-behind pending sample and the held audio carry of every
     /// live track.
-    fn flush_live_tails(&mut self) -> Result<()> {
+    pub(super) fn flush_live_tails(&mut self) -> Result<()> {
         for (&pid, stream) in self.streams.iter_mut() {
             flush_stream_live_tail(pid, stream, &mut self.events)?;
         }
         Ok(())
     }
 }
-

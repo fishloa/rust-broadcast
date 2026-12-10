@@ -298,6 +298,34 @@ use isobmff::mp4esds::{
 use isobmff::mpegh::MHADecoderConfigurationRecord;
 use isobmff::nalu_types::{AvcPps, AvcSps};
 
+use audio::*;
+use captions::*;
+use codec::*;
+use delivery::*;
+use live::*;
+use pes_psi::*;
+use probe::*;
+use state::*;
+use timing::*;
+use video::*;
+
+pub use crate::ir::{
+    AbandonReason, DegradationRecord, DemuxEvent, DiscontinuityKind, EventProvenance,
+    InputDegradation, TimelineStep,
+};
+pub(crate) use codec::mpeg2_video_esds;
+#[cfg(test)]
+pub(crate) use codec::test_limits;
+#[cfg(test)]
+pub(crate) use codec::{
+    OTI_MPEG2_VIDEO_MAIN, STREAM_TYPE_MPEG2_VIDEO, STREAM_TYPE_VISUAL, TABLE_ID_PAT, TABLE_ID_PMT,
+};
+pub use demux::StreamingTsDemux;
+pub(crate) use probe::{ac3_config, eac3_config};
+pub(crate) use state::{audio_discontinuity_threshold_90k, mpeg_audio_config};
+#[cfg(test)]
+pub(crate) use timing::probe_counter;
+
 // ── PSI constants (ISO/IEC 13818-1 §2.4.4) ──────────────────────────────────
 
 /// The caller's memory bounds for [`StreamingTsDemux`]. There is no default:
@@ -377,18 +405,17 @@ pub struct TsDemuxLimits {
     pub damaged_units: UnitLossPolicy,
 }
 
-include!("ts_demux/codec.rs");
-include!("ts_demux/timing.rs");
-include!("ts_demux/state.rs");
-include!("ts_demux/video.rs");
-include!("ts_demux/audio.rs");
-include!("ts_demux/live.rs");
-include!("ts_demux/probe.rs");
-include!("ts_demux/pes_psi.rs");
-include!("ts_demux/captions.rs");
-include!("ts_demux/demux.rs");
-include!("ts_demux/delivery.rs");
+mod audio;
+mod captions;
+mod codec;
+mod delivery;
+mod demux;
+mod limits;
+mod live;
+mod pes_psi;
+mod probe;
+mod state;
 #[cfg(test)]
-#[path = "ts_demux/tests/mod.rs"]
 pub(crate) mod tests;
-include!("ts_demux/limits.rs");
+mod timing;
+mod video;

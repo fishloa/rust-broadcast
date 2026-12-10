@@ -1,14 +1,15 @@
+use super::*;
 /// One access unit entering a one-behind slot: the payload and sync flag of the
 /// sample it becomes, the timing it was given, and the display events it raised.
-struct OneBehindAu {
-    data: bytes::Bytes,
-    is_sync: bool,
-    damaged: bool,
-    pts_uw: i128,
-    dts_uw: i128,
-    dts_source: DtsSource,
-    display: Option<Arc<DisplayInfo>>,
-    pending_events: PendingDisplayEvents,
+pub(super) struct OneBehindAu {
+    pub(super) data: bytes::Bytes,
+    pub(super) is_sync: bool,
+    pub(super) damaged: bool,
+    pub(super) pts_uw: i128,
+    pub(super) dts_uw: i128,
+    pub(super) dts_source: DtsSource,
+    pub(super) display: Option<Arc<DisplayInfo>>,
+    pub(super) pending_events: PendingDisplayEvents,
 }
 
 /// Advance a one-behind (video/data) pending slot with a newly-built sample,
@@ -23,7 +24,7 @@ struct OneBehindAu {
 /// old-geometry sample, then `TrackUpdated` (if the codec config changed),
 /// then `DisplayChanged`, then the first new-geometry sample - exactly the
 /// order Phase 1a established for `TrackUpdated`.
-fn advance_one_behind(
+pub(super) fn advance_one_behind(
     pending: &mut Option<PendingOneBehind>,
     last_duration: &mut u32,
     au: OneBehindAu,
@@ -156,7 +157,7 @@ fn advance_one_behind(
 /// last-known duration (mirrors the batch tail rule: the final sample repeats
 /// the previous sample's duration, or `0` if there was only ever one sample),
 /// after the display events that access unit raised.
-fn flush_one_behind(
+pub(super) fn flush_one_behind(
     pending: &mut Option<PendingOneBehind>,
     last_duration: u32,
     track_id: TrackId,
@@ -202,7 +203,7 @@ fn flush_one_behind(
 /// [`annexb_to_length_prefixed`] without access unit delimiters (NAL type 9):
 /// a second field merged into the first field's sample must not introduce a
 /// second AUD into the access unit.
-fn annexb_to_length_prefixed_no_aud(annexb: &[u8]) -> Vec<u8> {
+pub(super) fn annexb_to_length_prefixed_no_aud(annexb: &[u8]) -> Vec<u8> {
     broadcast_bitstream::annexb::length_prefix(
         annexb.len(),
         iter_annexb_nals(annexb).filter(|nal| {
@@ -213,7 +214,10 @@ fn annexb_to_length_prefixed_no_aud(annexb: &[u8]) -> Vec<u8> {
 
 /// Build a video sample's coded bytes + sync flag from one Annex B (or raw
 /// MPEG-2) access unit.
-fn video_sample_bytes(codec: VideoCodec, au_data: &bytes::Bytes) -> (bytes::Bytes, bool) {
+pub(super) fn video_sample_bytes(
+    codec: VideoCodec,
+    au_data: &bytes::Bytes,
+) -> (bytes::Bytes, bool) {
     match codec {
         VideoCodec::H264 => {
             // Random-access anchor: IDR OR an open-GOP RAP signal (a
@@ -244,4 +248,3 @@ fn video_sample_bytes(codec: VideoCodec, au_data: &bytes::Bytes) -> (bytes::Byte
         ),
     }
 }
-

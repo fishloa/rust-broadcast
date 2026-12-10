@@ -1,4 +1,5 @@
-fn scale_plan_durations(plan: &mut Option<AudioPlan<'_>>, scale: u32) {
+use super::*;
+pub(super) fn scale_plan_durations(plan: &mut Option<AudioPlan<'_>>, scale: u32) {
     if scale > 1
         && let Some(p) = plan
     {
@@ -9,39 +10,39 @@ fn scale_plan_durations(plan: &mut Option<AudioPlan<'_>>, scale: u32) {
 }
 
 /// One audio frame resolved by [`plan_audio_frames`].
-struct PlannedFrame<'a> {
+pub(super) struct PlannedFrame<'a> {
     /// Sample bytes to emit; `None` for a frame with no payload after its
     /// header (still advances the cursor by its duration).
-    data: Option<alloc::borrow::Cow<'a, [u8]>>,
+    pub(super) data: Option<alloc::borrow::Cow<'a, [u8]>>,
     /// Intrinsic duration in track-timescale ticks (= samples).
-    duration: u32,
+    pub(super) duration: u32,
     /// The frame *began* in the carried bytes, i.e. in the previous PES.
-    from_carry: bool,
+    pub(super) from_carry: bool,
     /// Offset in the planned buffer where the frame (with any E-AC-3 dependent
     /// substreams folded into it) starts.
-    start: usize,
+    pub(super) start: usize,
     /// Offset in the planned buffer one past the frame's last byte.
-    end: usize,
+    pub(super) end: usize,
 }
 
 /// The frames cut from `carry ++ payload`, plus what to carry forward.
-struct AudioPlan<'a> {
-    frames: Vec<PlannedFrame<'a>>,
+pub(super) struct AudioPlan<'a> {
+    pub(super) frames: Vec<PlannedFrame<'a>>,
     /// Unfinished tail to carry into the next PES payload.
-    tail: &'a [u8],
+    pub(super) tail: &'a [u8],
     /// Some frame (or the start of the tail) *commenced* in this payload —
     /// only then does this PES's wire PTS describe a frame boundary
     /// (ISO/IEC 13818-1 §2.4.3.7: the PTS is of the first access unit that
     /// *commences* in the PES packet).
-    commences: bool,
+    pub(super) commences: bool,
     /// `false` when a non-empty carry did not join cleanly onto this payload
     /// (the carried bytes were not really a frame start, or the frame they
     /// began is not followed by another valid header): the caller drops the
     /// carry and plans the payload alone.
-    carry_ok: bool,
+    pub(super) carry_ok: bool,
 }
 
-fn plan_with<'a, F: FrameSync>(
+pub(super) fn plan_with<'a, F: FrameSync>(
     data: &'a [u8],
     carry_len: usize,
     shape: impl Fn(&F::Hdr) -> (usize, u32),
@@ -89,7 +90,7 @@ fn plan_with<'a, F: FrameSync>(
 /// Cut `data` (= carry ++ one PES payload; the first `carry_len` bytes are the
 /// carry) into frames for the two families whose frames can straddle a PES
 /// boundary. `None` for the other families.
-fn plan_audio_frames<'a>(
+pub(super) fn plan_audio_frames<'a>(
     kind: &AudioKind,
     data: &'a [u8],
     carry_len: usize,
@@ -149,7 +150,7 @@ fn plan_audio_frames<'a>(
 /// How many leading bytes of `data` merely finish the ADTS frame held in the
 /// track's carry (0 when nothing is carried or the carry is not a frame start).
 /// Those bytes are mid-frame and must not be scanned for a codec-config header.
-fn carried_frame_remainder(live: &LiveTrack, data: &[u8]) -> usize {
+pub(super) fn carried_frame_remainder(live: &LiveTrack, data: &[u8]) -> usize {
     let LiveKind::Audio {
         kind: AudioKind::Aac,
         anchor,
@@ -185,7 +186,10 @@ fn carried_frame_remainder(live: &LiveTrack, data: &[u8]) -> usize {
 /// COMPLETE access unit received intact in an earlier PES alongside the
 /// partial tail: only the tail is damaged, so the whole held access unit is
 /// emitted ([`flush_audio_carry`]) before the carry is dropped.
-fn clear_audio_carry(stream: &mut StreamState, events: &mut VecDeque<DemuxEvent>) -> Result<()> {
+pub(super) fn clear_audio_carry(
+    stream: &mut StreamState,
+    events: &mut VecDeque<DemuxEvent>,
+) -> Result<()> {
     if let Some(TrackState::Live(live)) = stream.track.as_mut()
         && let LiveTrack {
             track_id,
@@ -202,7 +206,7 @@ fn clear_audio_carry(stream: &mut StreamState, events: &mut VecDeque<DemuxEvent>
 }
 
 /// `slice` as a view of `buffer` when it lies inside it (no copy), else a copy.
-fn view_of(buffer: &bytes::Bytes, slice: &[u8]) -> bytes::Bytes {
+pub(super) fn view_of(buffer: &bytes::Bytes, slice: &[u8]) -> bytes::Bytes {
     let start = buffer.as_ptr() as usize;
     let at = slice.as_ptr() as usize;
     let inside =
@@ -217,7 +221,11 @@ fn view_of(buffer: &bytes::Bytes, slice: &[u8]) -> bytes::Bytes {
 /// The bytes of one planned frame: a view of the buffer it was planned over
 /// (the joined carry and payload, or the payload alone after a failed join), a
 /// copy only when the planner rebuilt the frame.
-fn shared_frame(joined: &bytes::Bytes, payload: &bytes::Bytes, frame: &[u8]) -> bytes::Bytes {
+pub(super) fn shared_frame(
+    joined: &bytes::Bytes,
+    payload: &bytes::Bytes,
+    frame: &[u8],
+) -> bytes::Bytes {
     let in_joined = view_of(joined, frame);
     if core::ptr::eq(in_joined.as_ptr(), frame.as_ptr()) {
         in_joined
@@ -237,7 +245,7 @@ fn shared_frame(joined: &bytes::Bytes, payload: &bytes::Bytes, frame: &[u8]) -> 
 /// genuine discontinuity (see [`AudioAnchor`]); every frame split out of
 /// this AU then advances from that base by its own `elapsed` intrinsic
 /// samples, exactly as before.
-fn emit_audio_au(
+pub(super) fn emit_audio_au(
     kind: &AudioKind,
     sample_rate: Timescale,
     anchor: &mut AudioAnchor,
@@ -518,7 +526,7 @@ fn emit_audio_au(
 /// input (issue #1186): the E-AC-3 final access unit held back for a possible
 /// dependent substream (see [`AudioAnchor::hold_final_au`]). A partial frame
 /// tail yields no whole frame and is dropped, as before.
-fn flush_audio_carry(
+pub(super) fn flush_audio_carry(
     kind: &AudioKind,
     anchor: &mut AudioAnchor,
     track_id: TrackId,
@@ -573,8 +581,7 @@ fn flush_audio_carry(
 /// frame begin a PES, so only then is the final access unit held back (see
 /// [`AudioAnchor::hold_final_au`]). `num_dep_sub` alone is not enough: it is
 /// the dependent frame's `substreamid`, which is 0 for the first one.
-fn eac3_has_dependent_substreams(config: &CodecConfig) -> bool {
+pub(super) fn eac3_has_dependent_substreams(config: &CodecConfig) -> bool {
     matches!(config, CodecConfig::Eac3 { config, .. }
         if config.substreams.iter().any(|s| s.num_dep_sub > 0 || s.chan_loc.is_some()))
 }
-

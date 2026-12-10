@@ -1,13 +1,14 @@
+use super::*;
 /// Bytes of the earlier access units an audio probe keeps/joins at a PES
 /// boundary for the header-only framings (MPEG audio, ADTS, AC-3, DTS): a frame
 /// header is at most a dozen or so bytes (DTS core's 88-bit fixed fields are the
 /// longest), so a window this size across the boundary catches a header split
 /// there (issue #1160).
-const AUDIO_PROBE_BOUNDARY_BYTES: usize = 16;
+pub(super) const AUDIO_PROBE_BOUNDARY_BYTES: usize = 16;
 
 /// A re-walk is only worth it when the held window grew by at least an eighth
 /// since the last one.
-const EAC3_PROBE_GROWTH_DIVISOR: usize = 8;
+pub(super) const EAC3_PROBE_GROWTH_DIVISOR: usize = 8;
 
 /// Syncframes an E-AC-3 probe may hold while waiting for its first access unit
 /// to complete (an independent frame, its dependent frames, then the next
@@ -20,7 +21,7 @@ const EAC3_PROBE_GROWTH_DIVISOR: usize = 8;
 /// so it does not depend on how a muxer cuts PES packets (a 1-byte PES must
 /// not trigger it). The price is the #1186 hazard in its worst case: a
 /// dependent substream that never arrives is not signalled.
-const EAC3_PROBE_MAX_FRAMES: usize = 16;
+pub(super) const EAC3_PROBE_MAX_FRAMES: usize = 16;
 
 /// Access units a `Probing` PID may hold back later-ranked `Parked` PIDs. PMT
 /// declaration order is kept whenever the earlier PID resolves in time, but a
@@ -31,7 +32,7 @@ const EAC3_PROBE_MAX_FRAMES: usize = 16;
 /// parameter sets, and skipping it would give the video a later track id than
 /// audio PIDs that were promoted past it, so a video head blocks until it
 /// resolves or [`TsDemuxLimits::max_probe_backlog_bytes`] abandons it.
-const PROBE_HEAD_BLOCK_AUS: u32 = 512;
+pub(super) const PROBE_HEAD_BLOCK_AUS: u32 = 512;
 
 /// Bytes the PIDs *behind* a completely silent head (not one payload-bearing TS
 /// packet since it was declared) must have parked before the head stops holding
@@ -57,7 +58,7 @@ const PROBE_HEAD_BLOCK_AUS: u32 = 512;
 /// over, not abandoned: if packets arrive later it resolves, is promoted with a
 /// later id and its backlog, and re-arms [`DemuxEvent::TracksResolved`].
 #[cfg(test)]
-const SILENT_HEAD_PARKED_BYTES: usize = MAX_PROBE_BACKLOG_BYTES / HEAD_STEP_OVER_DIVISOR;
+pub(super) const SILENT_HEAD_PARKED_BYTES: usize = MAX_PROBE_BACKLOG_BYTES / HEAD_STEP_OVER_DIVISOR;
 
 /// Bytes of its own payload-bearing TS packets after which a `Probing` head
 /// that has not produced a single access unit stops holding back the PIDs
@@ -72,7 +73,7 @@ const SILENT_HEAD_PARKED_BYTES: usize = MAX_PROBE_BACKLOG_BYTES / HEAD_STEP_OVER
 /// and is announced by a later [`DemuxEvent::TrackAdded`] if it ever resolves,
 /// re-arming [`DemuxEvent::TracksResolved`].
 #[cfg(test)]
-const STUCK_HEAD_OWN_BYTES: usize = MAX_PROBE_BACKLOG_BYTES / HEAD_STEP_OVER_DIVISOR;
+pub(super) const STUCK_HEAD_OWN_BYTES: usize = MAX_PROBE_BACKLOG_BYTES / HEAD_STEP_OVER_DIVISOR;
 
 /// Payloads an E-AC-3 probe gets a full window re-walk for before the walk is
 /// gated. Each unresolved payload re-joins the held tail (up to
@@ -85,17 +86,18 @@ const STUCK_HEAD_OWN_BYTES: usize = MAX_PROBE_BACKLOG_BYTES / HEAD_STEP_OVER_DIV
 /// bound for sane PES sizes) is untouched; only the pathological one defers its
 /// fallbacks until the window has grown by an eighth (the gate is dropped
 /// whenever the held tail is cleared, see `StreamState::probe_walked_len`).
-const EAC3_PROBE_FULL_WALKS: u32 = 4096;
+pub(super) const EAC3_PROBE_FULL_WALKS: u32 = 4096;
 
 /// The most an E-AC-3 probe holds: [`EAC3_PROBE_MAX_FRAMES`] syncframes of at
 /// most `2^11` 16-bit words each (ETSI TS 102 366 Annex E §E.1.3.1.3 `frmsiz`),
 /// plus a header's worth.
-const EAC3_PROBE_TAIL_MAX: usize = EAC3_PROBE_MAX_FRAMES * 2 * 2048 + AUDIO_PROBE_BOUNDARY_BYTES;
+pub(super) const EAC3_PROBE_TAIL_MAX: usize =
+    EAC3_PROBE_MAX_FRAMES * 2 * 2048 + AUDIO_PROBE_BOUNDARY_BYTES;
 
 /// The window to retry an audio config probe over when the newest access unit
 /// alone did not resolve (see [`StreamState::probe_tail`]); `None` when there is
 /// nothing held to join (or the codec is not an audio one).
-fn audio_probe_window(codec: Codec, tail: &[u8], latest: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn audio_probe_window(codec: Codec, tail: &[u8], latest: &[u8]) -> Option<Vec<u8>> {
     if tail.is_empty() {
         return None;
     }
@@ -120,7 +122,7 @@ fn audio_probe_window(codec: Codec, tail: &[u8], latest: &[u8]) -> Option<Vec<u8
 /// [`AUDIO_PROBE_BOUNDARY_BYTES`] bytes (header-only framings), or for E-AC-3
 /// everything from the first valid syncframe header on (bounded by
 /// [`EAC3_PROBE_TAIL_MAX`]; a frame that has not completed by then never will).
-fn audio_probe_next_tail(codec: Codec, tail: &[u8], latest: &[u8]) -> Vec<u8> {
+pub(super) fn audio_probe_next_tail(codec: Codec, tail: &[u8], latest: &[u8]) -> Vec<u8> {
     match codec {
         Codec::MpegAudio(_) | Codec::Aac | Codec::Ac3 | Codec::Dts => {
             let all = [tail, latest].concat();
@@ -136,7 +138,7 @@ fn audio_probe_next_tail(codec: Codec, tail: &[u8], latest: &[u8]) -> Vec<u8> {
 /// *independent* header (a dependent frame is mid-access-unit, #1186), or a
 /// header prefix not yet judgeable; empty when it exceeds
 /// [`EAC3_PROBE_TAIL_MAX`] (a frame not complete by then never will be).
-fn eac3_probe_tail(all: &[u8]) -> Vec<u8> {
+pub(super) fn eac3_probe_tail(all: &[u8]) -> Vec<u8> {
     let start = (0..all.len()).find(|&at| match Eac3Sync::parse(&all[at..]) {
         SyncParse::Frame(hdr, _) => hdr.strmtyp() != EAC3_STRMTYP_DEPENDENT,
         SyncParse::NeedMore => Eac3Sync::is_partial_sync(&all[at..]),
@@ -157,7 +159,7 @@ fn eac3_probe_tail(all: &[u8]) -> Vec<u8> {
 /// (ETSI TS 102 366 §E.2.2): a header-shaped `0B 77` inside coded data, or a
 /// frame a lost packet damaged, is skipped instead of becoming the stream's
 /// description.
-fn first_eac3_independent_offset(data: &[u8], crc: bool) -> Option<usize> {
+pub(super) fn first_eac3_independent_offset(data: &[u8], crc: bool) -> Option<usize> {
     (0..data.len()).find(|&at| match Eac3Sync::parse(&data[at..]) {
         SyncParse::Frame(hdr, len) => {
             len >= Eac3Sync::MIN_FRAME_LEN
@@ -174,7 +176,7 @@ fn first_eac3_independent_offset(data: &[u8], crc: bool) -> Option<usize> {
 /// How sure an E-AC-3 probe must be that the first access unit is whole (and
 /// intact) before it builds a config from it (see [`eac3_probe_result`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Eac3Accept {
+pub(super) enum Eac3Accept {
     /// The next access unit's independent frame was seen (issue #1186): the
     /// access unit is provably complete, and every frame of it passed its
     /// `crc2` check. What a plain probe requires.
@@ -210,7 +212,7 @@ enum Eac3Accept {
 /// verified frames carry (`Ec3SyncframeInfo::first_crc_verified_bsmod`: a frame
 /// without `infomdate` carries none, which says nothing about the stream).
 /// [`Eac3Accept`] says how much of that the first access unit must show.
-fn eac3_probe_result(
+pub(super) fn eac3_probe_result(
     latest: &[u8],
     accept: Eac3Accept,
 ) -> Option<(CodecConfig, Timescale, LiveKind)> {
@@ -282,9 +284,8 @@ pub(crate) fn eac3_config(
 /// declares a plausible length), for config recovery from a PES that starts
 /// mid-frame. Unlike a bare syncword scan it is not fooled by a `0x0B77` that
 /// merely occurs inside coded data.
-fn first_sync_offset<F: FrameSync>(data: &[u8]) -> Option<usize> {
+pub(super) fn first_sync_offset<F: FrameSync>(data: &[u8]) -> Option<usize> {
     (0..data.len()).find(
         |&at| matches!(F::parse(&data[at..]), SyncParse::Frame(_, len) if len >= F::MIN_FRAME_LEN),
     )
 }
-

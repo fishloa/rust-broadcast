@@ -1,3 +1,6 @@
+use super::super::*;
+use super::*;
+
 /// A same-length, different-bytes SPS is exactly one update.
 #[test]
 fn same_length_sps_change_raises_exactly_one_update() {
@@ -17,7 +20,6 @@ fn same_length_sps_change_raises_exactly_one_update() {
         assert_eq!(events_chunked(&bytes, chunk).1, base, "chunk {chunk}");
     }
 }
-
 /// A PPS-only change is also a real config change and must raise one.
 #[test]
 fn a_changed_pps_raises_exactly_one_update() {
@@ -45,7 +47,6 @@ fn a_changed_pps_raises_exactly_one_update() {
         "a changed PPS is a config change, so exactly one TrackUpdated"
     );
 }
-
 /// r04-W51: a broadcast stream changes its parameter sets mid-flight
 /// routinely (an SD↔HD ad break, a re-encode, a multiplex reconfiguration).
 /// Codec config recovery used to be single-shot for the life of the stream,
@@ -103,7 +104,6 @@ fn mid_stream_config_change_emits_track_updated_once_and_only_when_it_changes() 
         "TrackUpdated must carry the *new* config, on the same track id"
     );
 }
-
 /// The AAC half of r04-W51: `channel_configuration` is a Table 1.19
 /// *index*, not a channel count. Configuration 7 is eight channels (7.1)
 /// and 0 means the mapping is in-band (a `program_config_element` in the
@@ -177,9 +177,6 @@ fn adts_channel_configuration_is_mapped_through_table_1_19() {
         );
     }
 }
-
-// ── r04-W50: signalled discontinuity rebases the decode timeline ────────
-
 /// A TS adaptation-field `discontinuity_indicator` marks "a sample of a new
 /// system time clock" (ISO/IEC 13818-1 §2.4.3.5) — a splice, an encoder
 /// switch, or a remultiplex. The new time base routinely starts *below* the
@@ -354,7 +351,6 @@ fn signalled_discontinuity_keeps_dts_monotonic() {
         "every decode step must remain one frame period; got {steps:?}"
     );
 }
-
 /// Three signalled discontinuities in a row: each new time base starts
 /// *below* the previous one, so every lift compounds. The second attempt at
 /// this fix compared an offset-free "previous" value against an
@@ -465,7 +461,6 @@ fn three_signalled_discontinuities_keep_dts_monotonic() {
         "dts must be strictly increasing across every discontinuity; dts={dts:?} steps={steps:?}"
     );
 }
-
 /// A CC gap on a **continuation** packet misses 184 bytes of the access
 /// unit being assembled, so that unit must be dropped and its neighbours
 /// delivered unharmed. (The first W49 attempt set `current_pes_intact`
@@ -546,7 +541,6 @@ fn cc_gap_on_a_continuation_drops_only_that_access_unit() {
         "only the unit whose middle packet was lost may be dropped"
     );
 }
-
 /// A CC jump exactly at a `payload_unit_start` does NOT damage the unit
 /// that just completed, when that unit's own declared length was fully
 /// received. This is the segment-concatenation case: every segment is
@@ -603,7 +597,6 @@ fn cc_jump_at_a_pes_start_keeps_the_previous_complete_access_unit() {
         "a counter jump at a `payload_unit_start` must not drop the previous unit when its declared length was fully received"
     );
 }
-
 /// An **unbounded** unit (`PES_packet_length == 0`, what every video PES
 /// uses) whose own packets are all present survives a counter restart at
 /// the next `payload_unit_start`. This is the segment-concatenation and
@@ -659,7 +652,6 @@ fn cc_restart_at_a_pes_start_keeps_an_unbounded_unit() {
     assert!(got[0].starts_with(&au1), "first unit preserved");
     assert!(got[1].starts_with(&au2), "second unit preserved");
 }
-
 /// The seam case for a **bounded** unit, checked through the real segmenter:
 /// concatenating independently muxed segments must keep every access unit
 /// of both. A counter restart at a `payload_unit_start` is not truncation.
@@ -711,7 +703,6 @@ fn concatenated_segments_seam_keeps_every_access_unit() {
         "a segment seam restarts the counter but loses nothing, so all 12 access units must survive"
     );
 }
-
 /// A gap *inside* an unbounded unit — on one of its own continuation
 /// packets — still drops it: that packet's bytes provably belong to the
 /// unit, and there is no declared length to show otherwise.
@@ -762,7 +753,6 @@ fn cc_gap_inside_an_unbounded_unit_drops_it() {
         "a unit missing one of its own packets must not be delivered"
     );
 }
-
 /// A signalled discontinuity is **not** on its own a reason to drop a unit
 /// (r04-W49 review, round 3). The rule is stated in
 /// [`StreamingTsDemux::process_packet`]: a unit is damaged only by a
@@ -843,7 +833,6 @@ fn signalled_discontinuity_does_not_drop_the_unit_it_ends() {
         assert!(got_au.starts_with(want), "unit {i} must be delivered whole");
     }
 }
-
 /// An **unbounded** unit that lost its tail packet is not delivered
 /// truncated. H.222.0 gives an unbounded PES no length to prove the loss
 /// (§2.4.3.3/§2.4.3.7), but a counter gap at the next `payload_unit_start`
@@ -894,9 +883,6 @@ fn unbounded_unit_missing_its_tail_packet_is_dropped_not_delivered_truncated() {
     assert_eq!(got.len(), 1, "only the whole unit is delivered");
     assert!(got[0].starts_with(&au2), "the surviving unit is unit 2");
 }
-
-// ── r04-W48: a PES with no PTS/DTS is interpolated, not re-stamped ─────
-
 /// `PTS_DTS_flags == '00'` is legal (ISO/IEC 13818-1 §2.4.3.7) and the
 /// 2.7.4 interval constraint only requires the stamps periodically, so a
 /// video PID's access units routinely alternate stamped / unstamped. The
@@ -1031,35 +1017,6 @@ fn unstamped_pes_access_unit_is_interpolated_not_restamped() {
             .collect::<Vec<_>>()
     );
 }
-
-// ── Audio re-anchor threshold (issue B5) ───────────────────────────────
-
-/// One 44.1 kHz stereo AAC-LC access unit: a real ADTS header (built by
-/// this crate's own `aac_asc::build_adts_header`, ISO/IEC 13818-7 §6.2,
-/// `sampling_frequency_index = 4` = 44100 Hz) plus filler payload. Content
-/// is irrelevant here — this test is about the timestamp anchor, and
-/// `emit_audio_au` only needs `split_adts_frames` to find the frame.
-fn aac_44100_access_unit() -> Vec<u8> {
-    /// AAC-LC: `profile = audio_object_type - 1 = 1`.
-    const ADTS_PROFILE_AAC_LC: u8 = 1;
-    /// `sampling_frequency_index` for 44100 Hz (ISO/IEC 14496-3 Table 1.16).
-    const SFI_44100: u8 = 4;
-    /// `channel_configuration` = 2 (stereo).
-    const CHANNELS_STEREO: u8 = 2;
-    const PAYLOAD_BYTES: usize = 128;
-
-    let frame_len = (ADTS_HEADER_SIZE + PAYLOAD_BYTES) as u16;
-    let header = broadcast_bitstream::aac_asc::build_adts_header(
-        ADTS_PROFILE_AAC_LC,
-        SFI_44100,
-        CHANNELS_STEREO,
-        frame_len,
-    );
-    let mut au = header.to_vec();
-    au.resize(ADTS_HEADER_SIZE + PAYLOAD_BYTES, 0x21);
-    au
-}
-
 /// PROVENANCE: synthesised, deliberately. The case under test is a
 /// **constant integer PES increment** at 44.1 kHz, and no committed
 /// capture here carries one — `fixtures/ts/h264-aac.ts` is 48 kHz, where
@@ -1127,7 +1084,6 @@ fn constant_increment_44100_aac_emits_no_timeline_reanchor() {
          reported as a discontinuity"
     );
 }
-
 /// The other half of the threshold contract: a **genuine** timeline gap
 /// (an encoder restart / splice) must still be reported, exactly once.
 #[test]
@@ -1198,7 +1154,6 @@ fn a_real_timeline_gap_emits_exactly_one_reanchor() {
         "a forward gap reports the signed distance it moved: {step}"
     );
 }
-
 /// `split_adts_frames` must resync across PES payloads that don't start
 /// on a frame sync (issue #638 — the same defect reported for MP2, see
 /// `mpeg_legacy.rs`'s `mpeg_audio_resyncs_across_pes_boundaries`, applies
@@ -1281,42 +1236,6 @@ fn adts_resyncs_across_pes_boundaries() {
         audio.samples.len()
     );
 }
-
-/// Loads the real AudioSpecificConfig recovered from `fixtures/ts/h264-aac.ts`
-/// plus its real per-frame AAC payloads, for building real (but
-/// re-headered) ADTS test frames — same real source `adts_resyncs_across_pes_boundaries`
-/// uses.
-fn real_aac_asc_and_samples() -> (AudioSpecificConfig, Vec<Vec<u8>>) {
-    let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    path.push("..");
-    path.push("fixtures");
-    path.push("ts");
-    path.push("h264-aac.ts");
-    let ts_bytes =
-        std::fs::read(&path).unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()));
-
-    let media = crate::collect::media_from_ts(&ts_bytes).expect("demux h264-aac.ts");
-    let audio = media
-        .tracks
-        .into_iter()
-        .find(|t| matches!(t.config(), CodecConfig::Aac { .. }))
-        .expect("h264-aac.ts has an AAC track");
-    let esds = match audio.config() {
-        CodecConfig::Aac { esds, .. } => esds.clone(),
-        _ => unreachable!(),
-    };
-    let dsi = esds
-        .es_descriptor
-        .decoder_config
-        .as_ref()
-        .and_then(|dc| dc.decoder_specific_info.as_ref())
-        .expect("AAC esds carries a DecoderSpecificInfo")
-        .clone();
-    let asc = AudioSpecificConfig::parse(&dsi.data).expect("parse real AudioSpecificConfig");
-    let samples: Vec<Vec<u8>> = audio.samples.iter().map(|s| s.data.to_vec()).collect();
-    (asc, samples)
-}
-
 /// C11 (#1012): a CRC-protected ADTS frame (`protection_absent == 0`) is
 /// 9 bytes of header (fixed+variable header, 7, plus `adts_error_check()`'s
 /// 16-bit `crc_check`, 2 — ISO/IEC 13818-7 §6.2) before the raw data
@@ -1384,7 +1303,6 @@ fn adts_crc_protected_frame_strips_crc_not_sample_data() {
         );
     }
 }
-
 /// C11 (#1012): `number_of_raw_data_blocks_in_frame > 0` (a legal,
 /// if rare, ADTS encoding — several AAC frames packed into one ADTS
 /// frame) must scale the emitted sample's duration by the number of
@@ -1447,80 +1365,6 @@ fn adts_multi_raw_data_block_duration_is_multiplied() {
         "duration must be (num_raw_data_blocks + 1) * AAC_SAMPLES_PER_FRAME, not just 1024"
     );
 }
-
-/// Build an ADTS frame per ISO/IEC 13818-7 Tables 5-9 from `blocks`
-/// (`blocks.len() - 1` = `number_of_raw_data_blocks_in_frame`), laying the
-/// bytes out independently of the demuxer (`adts_frame_payload`): header,
-/// then with `crc` the position table + header CRC + a per-block CRC word
-/// after every block. CRC words are non-zero junk so any leak shows.
-fn build_adts_frame(base: &[u8; 7], blocks: &[&[u8]], crc: bool) -> Vec<u8> {
-    let n = blocks.len() - 1;
-    let mut body = Vec::new();
-    let mut positions = Vec::new();
-    for (i, b) in blocks.iter().enumerate() {
-        if i > 0 {
-            positions.push(body.len() as u16); // offset from first block
-        }
-        body.extend_from_slice(b);
-        if crc && n > 0 {
-            body.extend_from_slice(&[0xC0 | i as u8, 0xDE]); // crc_check
-        }
-    }
-    let mut tail = Vec::new();
-    if crc {
-        if n > 0 {
-            for p in &positions {
-                tail.extend_from_slice(&p.to_be_bytes());
-            }
-        }
-        tail.extend_from_slice(&[0xBE, 0xEF]); // header-level crc_check
-    }
-    tail.extend_from_slice(&body);
-    let frame_length = 7 + tail.len();
-    assert!(frame_length < (1 << 13));
-    let mut h = *base;
-    if crc {
-        h[1] &= !0x01; // protection_absent = 0
-    } else {
-        h[1] |= 0x01;
-    }
-    // frame_length: bits 30..43 of the header = h[3][1:0], h[4], h[5][7:5].
-    h[3] = (h[3] & !0x03) | ((frame_length >> 11) & 0x03) as u8;
-    h[4] = ((frame_length >> 3) & 0xFF) as u8;
-    h[5] = (h[5] & 0x1F) | (((frame_length & 0x07) as u8) << 5);
-    h[6] = (h[6] & !0x03) | n as u8;
-    let mut out = h.to_vec();
-    out.extend_from_slice(&tail);
-    out
-}
-
-fn demux_one_adts_frame(au: &[u8]) -> Vec<(Vec<u8>, Option<u32>)> {
-    let mut events: VecDeque<DemuxEvent> = VecDeque::new();
-    let mut anchor = AudioAnchor::default();
-    emit_audio_au(
-        &AudioKind::Aac,
-        timescale(44_100),
-        &mut anchor,
-        &bytes::Bytes::copy_from_slice(au),
-        0,
-        0,
-        TrackId::new(1),
-        EventProvenance::default(),
-        &mut events,
-    )
-    .expect("valid timing");
-    events
-        .iter()
-        .filter_map(|e| match e {
-            DemuxEvent::Sample { sample, .. } => Some((
-                sample.data.to_vec(),
-                sample.timing.and_then(|t| t.duration()),
-            )),
-            _ => None,
-        })
-        .collect()
-}
-
 /// #1012: multi-raw-data-block ADTS frames, with and without CRC
 /// (ISO/IEC 13818-7 §6.2 Tables 5-7), spec-laid-out synthetic blocks of
 /// different lengths: the position table and every CRC word must be
@@ -1551,7 +1395,6 @@ fn adts_multi_block_with_crc_strips_positions_and_crcs() {
         }
     }
 }
-
 /// #1012: real AAC frames from `h264-aac.ts` re-framed as multi-block
 /// CRC-protected ADTS frames must demux to exactly the same bytes as the
 /// original single-block frames, concatenated.
@@ -1572,7 +1415,6 @@ fn adts_multi_block_crc_reframed_real_aac_is_byte_identical() {
         assert!(checked >= 5, "fixture too small ({checked} groups)");
     }
 }
-
 /// #1012: a malformed position table never rejects the frame; it degrades
 /// to stripping only the header-level CRC and position table.
 #[test]
@@ -1587,7 +1429,6 @@ fn adts_multi_block_crc_bad_position_table_degrades_not_rejects() {
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].0.len(), au.len() - (7 + 2 + 2));
 }
-
 /// Every DVB descriptor-disambiguated `stream_type` (`0x06`/`0x15`) with
 /// a recognised Dolby/DTS descriptor reclassifies from opaque data to the
 /// matching audio codec (issue #641). The end-to-end E-AC-3 case (real
@@ -1619,7 +1460,6 @@ fn refine_with_descriptors_recognises_every_dolby_dts_tag() {
         Codec::Eac3
     );
 }
-
 /// A `0x06`/`0x15` stream with no Dolby/DTS descriptor (e.g. DVB
 /// subtitles, tag `0x59`) must stay opaque data, not be misclassified as
 /// audio.
@@ -1633,7 +1473,6 @@ fn refine_with_descriptors_leaves_non_audio_0x06_as_data() {
         Codec::Data(STREAM_TYPE_PES_PRIVATE)
     );
 }
-
 /// An ES_info loop ending in one stray Dolby/DTS tag byte (no length
 /// byte) carries no such descriptor: the stream stays private data
 /// (#4458).
@@ -1649,26 +1488,10 @@ fn a_lone_trailing_audio_tag_byte_does_not_reclassify_the_stream() {
         );
     }
 }
-
-fn dovi_es_info(profile_word: u16, flags: u16, dependency: Option<u16>) -> Vec<u8> {
-    let mut es = vec![0x05, 4, b'D', b'O', b'V', b'I'];
-    let mut body = vec![1u8, 0];
-    body.extend_from_slice(&((profile_word << 9) | flags).to_be_bytes());
-    if let Some(pid) = dependency {
-        body.extend_from_slice(&(pid << 3).to_be_bytes());
-    }
-    body.push(0x10);
-    es.push(dvb_si::descriptors::dovi_video_stream::TAG);
-    es.push(body.len() as u8);
-    es.extend_from_slice(&body);
-    es
-}
-
 #[test]
 fn dovi_hevc_reclassification_needs_base_layer_and_hevc_profile() {
     let classify = |es: &[u8]| {
-        Codec::Data(STREAM_TYPE_PES_PRIVATE)
-            .refine_with_descriptors(STREAM_TYPE_PES_PRIVATE, es)
+        Codec::Data(STREAM_TYPE_PES_PRIVATE).refine_with_descriptors(STREAM_TYPE_PES_PRIVATE, es)
     };
     let bl_rpu = 0b101;
     assert_eq!(classify(&dovi_es_info(8, bl_rpu, None)), Codec::Hevc);
@@ -1684,7 +1507,6 @@ fn dovi_hevc_reclassification_needs_base_layer_and_hevc_profile() {
         "an EL-only PID is not a standalone HEVC track"
     );
 }
-
 /// A `stream_type` outside the descriptor-disambiguated set (`0x06`/
 /// `0x15`) must never be reclassified, even if its ES_info descriptor
 /// loop happens to contain a Dolby/DTS tag byte -- the descriptor scan
@@ -1698,7 +1520,6 @@ fn refine_with_descriptors_ignores_other_stream_types() {
         Codec::H264
     );
 }
-
 /// F1: a PID declared by two PMTs (an ordinary shared audio/subtitle
 /// component across programs in a DVB multiplex) must not be torn down
 /// just because *one* declaring PMT reclassifies its codec while the
@@ -1847,7 +1668,6 @@ fn codec_change_on_shared_pid_does_not_tear_down_other_program_track() {
     );
     assert_eq!(demux.streams.get(&SHARED_PID).unwrap().codec, Codec::Aac);
 }
-
 /// F3: re-registering a PID after a codec-changed teardown (issue F1's
 /// `remove_track` + `register_new_es_at` pair) must preserve its original
 /// PMT-declaration-order slot, not lose it to the back of `codec_order`/
@@ -1896,6 +1716,3 @@ fn codec_change_reregistration_preserves_declaration_order_slot() {
     );
     assert_eq!(demux.streams.get(&PID_X).unwrap().codec, Codec::Data(0x08));
 }
-
-// ── InputDegradation tests (issue #778) ─────────────────────────────────
-

@@ -1,3 +1,6 @@
+use super::super::*;
+use super::*;
+
 /// Round-4 audit 2: `probe_walked_len` describes the held window, so it must
 /// never exceed the held tail (a stale length above ~58 KiB made the gate
 /// demand growth past the 64 KiB tail cap, so the window was never
@@ -35,7 +38,6 @@ fn eac3_walked_len_follows_the_held_tail() {
     }
     assert!(gated_with_tail, "the gated branch was exercised");
 }
-
 /// r04-W51 review: an AAC track must NOT report a config change merely
 /// because the ADTS *frame length* varies.
 ///
@@ -165,7 +167,6 @@ fn aac_frame_length_variation_is_not_a_config_change() {
         "the event must carry the new Table 1.19 count"
     );
 }
-
 /// r04-W47: the codec-config probes must scan only the *newest* access
 /// unit, so the byte-probe work a never-resolving PID costs stays
 /// proportional to the input length, not to its square.
@@ -199,12 +200,7 @@ fn probe_sync_scan_work_is_linear_in_the_input_not_quadratic() {
 
     let frame_len = (ADTS_HEADER_SIZE + FRAME_BODY) as u16;
     let mut frame = alloc::vec![0u8; frame_len as usize];
-    frame[..ADTS_HEADER_SIZE].copy_from_slice(&build_adts_header(
-        1,
-        REJECTED_SFI,
-        2,
-        frame_len,
-    ));
+    frame[..ADTS_HEADER_SIZE].copy_from_slice(&build_adts_header(1, REJECTED_SFI, 2, frame_len));
     let mut au = Vec::with_capacity(frame.len() * FRAMES_PER_AU);
     for _ in 0..FRAMES_PER_AU {
         au.extend_from_slice(&frame);
@@ -267,7 +263,6 @@ fn probe_sync_scan_work_is_linear_in_the_input_not_quadratic() {
         "the AAC probe must scan only the newest access unit              ({ACCESS_UNITS} accesses => {expected} probes: one pass + one              sync scan each); {probes} recorded"
     );
 }
-
 /// The same linearity bound for the two probes that walk the access unit
 /// rather than scanning for a syncword — H.264 (a NAL walk) and MPEG audio
 /// (a header scan counted by the frame walk) — so all three probe
@@ -368,9 +363,8 @@ fn video_and_mpeg_audio_probe_work_is_linear_in_the_input() {
             // probe's own walk and (test builds) once more for the sync
             // the probe uses to re-read a frame's header. A backlog rescan
             // by contrast costs ~ACCESS_UNITS²/2.
-            let bound = ACCESS_UNITS as u64
-                * 2
-                * (1 + AU_BYTES as u64 + AUDIO_PROBE_BOUNDARY_BYTES as u64);
+            let bound =
+                ACCESS_UNITS as u64 * 2 * (1 + AU_BYTES as u64 + AUDIO_PROBE_BOUNDARY_BYTES as u64);
             assert!(
                 probes <= bound,
                 "stream_type {stream_type:#04X}: {probes} probes over                      {ACCESS_UNITS} access units of {AU_BYTES} bytes — bound is                      {bound}; a quadratic rescan is ~{}",
@@ -379,58 +373,6 @@ fn video_and_mpeg_audio_probe_work_is_linear_in_the_input() {
         }
     }
 }
-
-// ── r04-W51 review: parameter-set tracking, not a one-AU snapshot ───────
-
-/// Build a TS carrying one AVC PID whose access units are exactly the
-/// `aus` given, each in its own PES packet, preceded by a PAT/PMT and the
-/// resync bootstrap. Returns the bytes and the PID used.
-fn avc_ts_over(aus: &[Vec<u8>]) -> Vec<u8> {
-    let mut cc = 0u8;
-    let mut input = Vec::new();
-    for _ in 0..mpeg_ts::resync::LOCK_CONFIRMATIONS + 1 {
-        input.extend_from_slice(&null_packet());
-    }
-    input.extend_from_slice(&psi_section_packets(
-        PAT_PID_UNDER_TEST,
-        0,
-        TABLE_ID_PAT,
-        &pat_body(),
-    ));
-    input.extend_from_slice(&psi_section_packets(
-        PMT_PID_UNDER_TEST,
-        0,
-        TABLE_ID_PMT,
-        &pmt_body(ES_PID_UNDER_TEST, STREAM_TYPE_AVC),
-    ));
-    for (i, au) in aus.iter().enumerate() {
-        let pes = pes_packet(
-            ES_STREAM_ID_VIDEO,
-            i as i64 * 3600,
-            Some(i as i64 * 3600),
-            au,
-        );
-        let packets = pes_packets(ES_PID_UNDER_TEST, cc, &pes);
-        cc = cc.wrapping_add((packets.len() / TS_PACKET_SIZE) as u8);
-        input.extend_from_slice(&packets);
-    }
-    input
-}
-
-/// The `TrackUpdated` width a TS produces, if any.
-fn updated_avc_width(bytes: &[u8]) -> Option<u16> {
-    let mut demux = StreamingTsDemux::new(test_limits());
-    demux.feed(bytes).expect("valid timing");
-    demux.finish().expect("valid timing");
-    std::iter::from_fn(|| demux.poll_event()).find_map(|e| match e {
-        DemuxEvent::TrackUpdated(spec) => match spec.config {
-            CodecConfig::Avc { width, .. } => Some(width),
-            _ => None,
-        },
-        _ => None,
-    })
-}
-
 /// A two-program multiplex where **program A**'s PCR PID signals a
 /// time-base discontinuity. Program B's timeline must be completely
 /// untouched: §2.4.3.5 scopes the indicator to "the associated program"
@@ -606,7 +548,6 @@ fn signalled_discontinuity_is_scoped_to_the_signalling_program() {
         "program A's *second* PID must be rebased by the discontinuity on              its PCR_PID too: {a2:?}"
     );
 }
-
 /// A signalled splice lifts every stream of the program by one common
 /// offset, so the new time base's own A/V skew survives it: lifting each PID
 /// independently to "last emitted + one period" erased whatever skew the new
@@ -716,7 +657,6 @@ fn splice_lift_is_common_to_the_program_so_new_base_av_skew_survives() {
         "the new base's A/V skew must survive the splice: ES1 {first:?} ES2 {second:?}"
     );
 }
-
 /// The splice offset belongs to the programme's clock, so a stream whose
 /// first stamp arrives after the discontinuity takes it too: its skew to
 /// its siblings is the one the new base carries.
@@ -820,41 +760,6 @@ fn a_stream_first_stamped_after_a_splice_takes_the_programmes_lift() {
         "a stream stamped after the splice keeps the new base's skew: ES1 {first:?} ES2 {late:?}"
     );
 }
-
-/// Real Annex-B H.264 access units from the committed `h264-aac.ts`
-/// capture: the first sample carries the SPS/PPS, so a track resolves on
-/// the first one fed. Reused by every test that needs a decodable video
-/// elementary stream without hand-rolling one.
-fn real_annexb_frames() -> Vec<Vec<u8>> {
-    let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    path.push("..");
-    path.push("fixtures");
-    path.push("ts");
-    path.push("h264-aac.ts");
-    let source =
-        std::fs::read(&path).unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()));
-    let media = crate::collect::media_from_ts(&source).expect("demux h264-aac.ts");
-    let video = media
-        .tracks
-        .iter()
-        .find(|t| matches!(t.config(), CodecConfig::Avc { .. }))
-        .expect("h264-aac.ts has an AVC track");
-    video
-        .samples
-        .iter()
-        .map(|sample| {
-            let mut au = Vec::new();
-            for nal in broadcast_bitstream::annexb::iter_length_prefixed_nals(&sample.data)
-                .expect("TsMuxStage writes valid NAL prefixes")
-            {
-                au.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-                au.extend_from_slice(nal);
-            }
-            au
-        })
-        .collect()
-}
-
 /// A backward discontinuity with a **jittered** cadence. The earlier
 /// attempt decided "old base vs new base" by exact equality
 /// (`shortfall == 0`), which cadence jitter breaks: at 23.976 fps the frame
@@ -978,7 +883,6 @@ fn jittered_cadence_backward_discontinuity_rebases() {
         BASE_A - BASE_B
     );
 }
-
 /// An 8-second forward splice must **not** become the frame period. The
 /// first estimator accepted any step up to ten seconds, so a splice sat
 /// inside the window and was then used as the constant period for every
@@ -1071,7 +975,6 @@ fn an_eight_second_splice_does_not_become_the_frame_period() {
         "the splice must not become the frame period: steps={steps:?}              (an adopted 8-second period would give {SPLICE})"
     );
 }
-
 /// A **bounded** PES that stops short of its declared length is dropped at
 /// `finish()` too, not just mid-stream: end of input is not evidence that
 /// the missing bytes were never needed (r04-W49 review).
@@ -1120,7 +1023,6 @@ fn truncated_final_bounded_pes_is_dropped_at_flush() {
         "a bounded PES that never reached its declared length must not be              delivered by finish()"
     );
 }
-
 /// A discontinuity that coincides with the 33-bit wrap. Base A ends at raw
 /// `2^33 - 3*3600`; the indicator signals a new base whose first raw stamp
 /// is `1000` — just past the wrap, and *continuing* the old base once the
@@ -1229,7 +1131,6 @@ fn wrap_coincident_discontinuity_keeps_one_frame_period_steps() {
         "base B must continue base A across the wrap, not restart near zero:              first_of_b={first_of_b} last_of_a={A_LAST}"
     );
 }
-
 /// A **forward** jump at a signalled discontinuity must not be collapsed.
 /// Round 2 computed `wanted - next` and added it even when negative, so a
 /// legitimate forward splice — the new base starting well *ahead* — was
@@ -1308,9 +1209,7 @@ fn forward_jump_at_a_signalled_discontinuity_is_not_collapsed() {
         .iter()
         .copied()
         .find(|&d| d > FRAME_PERIOD)
-        .unwrap_or_else(|| {
-            panic!("the forward jump must survive as a large step, got {steps:?}")
-        });
+        .unwrap_or_else(|| panic!("the forward jump must survive as a large step, got {steps:?}"));
     assert!(
         seam >= FORWARD_JUMP,
         "a forward jump of {FORWARD_JUMP} ticks must not be collapsed to              {seam}; the offset must never be reduced"
@@ -1320,58 +1219,6 @@ fn forward_jump_at_a_signalled_discontinuity_is_not_collapsed() {
         "and the timeline must still be strictly increasing: {steps:?}"
     );
 }
-
-/// Real SPS/PPS bytes from a committed capture: the fixture's own first
-/// access unit carries them, and they decode to a known geometry used as
-/// the oracle below.
-fn real_avc_parameter_sets() -> (Vec<u8>, Vec<u8>, u16) {
-    let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    path.push("..");
-    path.push("fixtures");
-    path.push("ts");
-    path.push("h264-aac.ts");
-    let source =
-        std::fs::read(&path).unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()));
-    let media = crate::collect::media_from_ts(&source).expect("demux h264-aac.ts");
-    let video = media
-        .tracks
-        .iter()
-        .find(|t| matches!(t.config(), CodecConfig::Avc { .. }))
-        .expect("h264-aac.ts has an AVC track");
-    let width = match video.config() {
-        CodecConfig::Avc { width, .. } => *width,
-        _ => unreachable!(),
-    };
-    let first = &video.samples[0].data;
-    let nals = broadcast_bitstream::annexb::iter_length_prefixed_nals(first)
-        .expect("TsMuxStage writes valid NAL prefixes");
-    let sps = nals
-        .iter()
-        .find(|n| (n[0] & NAL_TYPE_MASK) == AVC_NAL_SPS)
-        .expect("the first access unit carries an SPS");
-    let pps = nals
-        .iter()
-        .find(|n| (n[0] & NAL_TYPE_MASK) == AVC_NAL_PPS)
-        .expect("the first access unit carries a PPS");
-    (sps.to_vec(), pps.to_vec(), width)
-}
-
-/// Annex-B access unit from the given NALs.
-fn annexb_au(nals: &[&[u8]]) -> Vec<u8> {
-    let mut au = Vec::new();
-    for nal in nals {
-        au.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
-        au.extend_from_slice(nal);
-    }
-    au
-}
-
-/// An access unit carrying **only** a slice NAL: no parameter sets at all,
-/// which is how the tail of a real stream looks between keyframes.
-fn slice_only_au(tag: u8) -> Vec<u8> {
-    annexb_au(&[&[0x65, 0x88, 0x84, tag]])
-}
-
 /// The anti-spam half of item 5, first case: an encoder that repeats the
 /// identical SPS+PPS in its first access unit and then sends slice-only
 /// access units must produce exactly one `TrackUpdated` set — none.
@@ -1410,7 +1257,6 @@ fn parameter_sets_in_one_access_unit_then_slices_emit_no_update() {
         "slice-only access units carry no parameter sets, so nothing changed; a per-access-unit comparison raised a spurious TrackUpdated here"
     );
 }
-
 /// Second case: SPS and PPS arriving in *separate* access units (which real
 /// encoders do) must not read as a change either — the sets are tracked
 /// separately and each is only "new" once.
@@ -1429,7 +1275,6 @@ fn parameter_sets_split_across_access_units_emit_no_update() {
         "the PPS arriving one access unit after the SPS is not a change; a one-access-unit comparison reported one (and would have reported the SPS's access unit too). Track added at width {width}"
     );
 }
-
 /// And the real change: a *different* SPS mid-stream must raise exactly one
 /// `TrackUpdated`, carrying the new geometry.
 #[test]
@@ -1490,7 +1335,6 @@ fn a_changed_sps_raises_exactly_one_update() {
         "the event must carry the newly-decoded geometry, not zeros"
     );
 }
-
 /// The discriminating case for the one-access-unit mistake: the SPS and the
 /// PPS arrive in **separate** access units, and the per-access-unit
 /// comparison treats the first of them (which carries no PPS at all) as a
@@ -1522,7 +1366,6 @@ fn parameter_sets_split_across_access_units_raise_exactly_one_update() {
         "no parameter set ever changes value here — the SPS and the PPS just arrive in different access units — so nothing may be reported"
     );
 }
-
 /// The spurious-event case, precisely: a stream that alternates
 /// "SPS+PPS" and "PPS only" access units (some encoders resend only the PPS
 /// on a non-IDR keyframe). A per-access-unit snapshot loses the SPS during
@@ -1552,50 +1395,6 @@ fn alternating_parameter_set_carriage_emits_no_update() {
         "the configuration never changes, so no TrackUpdated may be raised; a per-access-unit snapshot loses the SPS during the PPS-only units and reports each following full set as a change"
     );
 }
-
-/// Rewrite a real H.264 PPS NAL so its `pic_parameter_set_id` (the first
-/// `ue(v)` of the RBSP, H.264 §7.3.2.2) is `id`, keeping every later field
-/// bit-for-bit: unescape, swap the leading `ue(v)`, drop the old
-/// alignment, re-pad after the stop bit, re-escape (§7.4.1.1).
-fn pps_with_id(pps: &[u8], id: u64) -> Vec<u8> {
-    let rbsp = broadcast_bitstream::rbsp::unescape(&pps[1..]);
-    let bits: Vec<bool> = rbsp
-        .iter()
-        .flat_map(|b| (0..8).rev().map(move |i| (b >> i) & 1 == 1))
-        .collect();
-    let zeros = bits.iter().take_while(|b| !**b).count();
-    let rest = &bits[2 * zeros + 1..];
-    let stop = rest.iter().rposition(|b| *b).expect("stop bit");
-    let v = id + 1;
-    let width = 64 - v.leading_zeros() as usize;
-    let mut out_bits: Vec<bool> = vec![false; width - 1];
-    out_bits.extend((0..width).rev().map(|i| (v >> i) & 1 == 1));
-    out_bits.extend_from_slice(&rest[..=stop]);
-    while !out_bits.len().is_multiple_of(8) {
-        out_bits.push(false);
-    }
-    let mut out = vec![pps[0]];
-    let mut zero_run = 0;
-    for chunk in out_bits.chunks(8) {
-        let byte = chunk.iter().fold(0u8, |a, b| (a << 1) | u8::from(*b));
-        if zero_run >= 2 && byte <= 3 {
-            out.push(3);
-            zero_run = 0;
-        }
-        zero_run = if byte == 0 { zero_run + 1 } else { 0 };
-        out.push(byte);
-    }
-    out
-}
-
-/// Three PPS NALs with DIFFERENT `pic_parameter_set_id`s 0, 1, 2 and
-/// otherwise the real PPS's content (issue #1166: an encoder cycling
-/// several PPS ids). `pps` must carry id 0 (the real capture's does).
-fn rotating_pps_set(pps: &[u8]) -> Vec<Vec<u8>> {
-    assert_eq!(pps_id(Codec::H264, pps), 0, "the real PPS is id 0");
-    (0u64..3).map(|i| pps_with_id(pps, i)).collect()
-}
-
 #[test]
 fn pps_with_id_helper_changes_only_the_id() {
     let (_, pps, _) = real_avc_parameter_sets();
@@ -1606,31 +1405,6 @@ fn pps_with_id_helper_changes_only_the_id() {
         assert!(parameter_set_is_valid(NalCodec::Avc, &v));
     }
 }
-
-/// Updates + the whole event log (Debug lines) for `bytes` fed in `chunk`s.
-fn events_chunked(bytes: &[u8], chunk: usize) -> (usize, Vec<String>) {
-    let mut demux = StreamingTsDemux::new(test_limits());
-    let mut log = Vec::new();
-    let mut updates = 0;
-    for c in bytes.chunks(chunk) {
-        demux.feed(c).expect("valid timing");
-        while let Some(e) = demux.poll_event() {
-            if matches!(e, DemuxEvent::TrackUpdated(_)) {
-                updates += 1;
-            }
-            log.push(format!("{e:?}"));
-        }
-    }
-    demux.finish().expect("valid timing");
-    while let Some(e) = demux.poll_event() {
-        if matches!(e, DemuxEvent::TrackUpdated(_)) {
-            updates += 1;
-        }
-        log.push(format!("{e:?}"));
-    }
-    (updates, log)
-}
-
 /// Issue #1166: an encoder carrying several PPS ids and re-sending them in a
 /// rotating order (orf1 cycles three, one per access unit) must not raise a
 /// `TrackUpdated` per rotation step. The old single "last seen PPS" slot
@@ -1663,8 +1437,7 @@ fn rotating_pps_ids_emit_no_update_and_are_chunk_invariant() {
     ])]
     .into_iter()
     .chain(
-        (0..12usize)
-            .map(|i| annexb_au(&[&set[(i + 1) % 3], &[0x65, 0x88, 0x84, 0x10 + i as u8]])),
+        (0..12usize).map(|i| annexb_au(&[&set[(i + 1) % 3], &[0x65, 0x88, 0x84, 0x10 + i as u8]])),
     )
     .collect();
     let bytes2 = avc_ts_over(&all_in_first_unit);
@@ -1678,7 +1451,6 @@ fn rotating_pps_ids_emit_no_update_and_are_chunk_invariant() {
         assert_eq!(lb, base_log, "chunk {chunk}: event sequence differs");
     }
 }
-
 /// A genuinely new PPS (same length, different bytes) after a rotation has
 /// settled is still exactly one `TrackUpdated`.
 #[test]
@@ -1716,7 +1488,6 @@ fn same_length_pps_change_after_rotation_raises_exactly_one_update() {
         assert_eq!(events_chunked(&bytes, chunk).1, base, "chunk {chunk}");
     }
 }
-
 /// Issue #1186 (follow-up of #1166): one PPS id whose content switches
 /// A -> B -> A (an encoder changing settings and back) is re-reported at
 /// EVERY switch. The old "never seen before" test reported A -> B but
@@ -1755,7 +1526,6 @@ fn pps_a_b_a_on_one_id_is_reported_at_every_switch() {
         assert_eq!(events_chunked(&bytes, chunk).1, base, "chunk {chunk}");
     }
 }
-
 /// The same switching on a *different id* per set is rotation, not change:
 /// ids 0 and 1 coexist, so A, B, A, B is silent after B's first sight.
 #[test]
@@ -1773,7 +1543,6 @@ fn pps_alternating_between_two_ids_is_rotation_not_change() {
     let (updates, _) = events_chunked(&bytes, bytes.len());
     assert_eq!(updates, 1, "only the first sight of id 1");
 }
-
 /// Issue #1171: parameter sets that are over the `avcC` u16 length limit,
 /// or whose body does not parse, are ignored — no `TrackUpdated` is
 /// raised, the track's config stays serializable, each rejection is an
@@ -1816,7 +1585,6 @@ fn invalid_parameter_sets_are_ignored_and_counted() {
         assert_eq!(events_chunked(&bytes, chunk).1, base, "chunk {chunk}");
     }
 }
-
 /// The same PPS remembering applies to HEVC; VPS/SPS still compare to the current set.
 #[test]
 fn hevc_rotating_parameter_sets_are_not_changes() {
@@ -1866,37 +1634,13 @@ fn hevc_rotating_parameter_sets_are_not_changes() {
         "SPS back to A"
     );
 }
-
-/// The (SPS, PPS, width) of the fixture's first and second resolution.
-fn two_resolution_sets() -> [(Vec<u8>, Vec<u8>, u16); 2] {
-    let path = test_fixtures::path("ts/h264-two-resolutions.ts");
-    let bytes = std::fs::read(&path).unwrap();
-    let mut demux = StreamingTsDemux::new(test_limits());
-    demux.feed(&bytes).expect("valid timing");
-    demux.finish().expect("valid timing");
-    let mut out = Vec::new();
-    while let Some(e) = demux.poll_event() {
-        let spec = match e {
-            DemuxEvent::TrackAdded(s) | DemuxEvent::TrackUpdated(s) => s,
-            _ => continue,
-        };
-        if let CodecConfig::Avc { config, width, .. } = spec.config {
-            let r = &config.config;
-            out.push((r.sps[0].get().to_vec(), r.pps[0].get().to_vec(), width));
-        }
-    }
-    assert!(out.len() >= 2 && out[0].2 != out[1].2, "two resolutions");
-    [out[0].clone(), out[1].clone()]
-}
-
 /// SPS A -> B -> A (a resolution change and back) is a real config change
 /// at EVERY switch, even though A was seen before; PPS rotation tolerance
 /// must not leak into the SPS.
 #[test]
 fn sps_switch_a_b_a_raises_an_update_per_switch() {
     let [a, b] = two_resolution_sets();
-    let au =
-        |x: &(Vec<u8>, Vec<u8>, u16), t: u8| annexb_au(&[&x.0, &x.1, &[0x65, 0x88, 0x84, t]]);
+    let au = |x: &(Vec<u8>, Vec<u8>, u16), t: u8| annexb_au(&[&x.0, &x.1, &[0x65, 0x88, 0x84, t]]);
     let aus = vec![au(&a, 1), au(&b, 2), slice_only_au(3), au(&a, 4), au(&b, 5)];
     let bytes = avc_ts_over(&aus);
     let (n, base) = events_chunked(&bytes, bytes.len());
@@ -1905,4 +1649,3 @@ fn sps_switch_a_b_a_raises_an_update_per_switch() {
         assert_eq!(events_chunked(&bytes, chunk).1, base, "chunk {chunk}");
     }
 }
-

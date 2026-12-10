@@ -1,3 +1,6 @@
+use super::super::*;
+use super::*;
+
 #[test]
 fn drop_policy_treats_a_damaged_unit_the_same_before_and_after_the_pmt() {
     let outcome = |arrival| {
@@ -19,7 +22,6 @@ fn drop_policy_treats_a_damaged_unit_the_same_before_and_after_the_pmt() {
     assert!(live.2 >= 1, "the drop is reported");
     assert_eq!(live.3, 0);
 }
-
 #[test]
 fn deliver_flagged_delivers_a_damaged_unit_the_same_before_and_after_the_pmt() {
     let outcome = |arrival| {
@@ -45,7 +47,6 @@ fn deliver_flagged_delivers_a_damaged_unit_the_same_before_and_after_the_pmt() {
         "more frames survive than under Drop: {live:?}"
     );
 }
-
 #[test]
 fn an_intact_unit_is_never_flagged_under_either_policy() {
     for policy in [UnitLossPolicy::Drop, UnitLossPolicy::DeliverFlagged] {
@@ -58,31 +59,6 @@ fn an_intact_unit_is_never_flagged_under_either_policy() {
         }
     }
 }
-
-fn never_intact(events: &[DemuxEvent]) -> Vec<(u16, Option<u8>, u64)> {
-    events
-        .iter()
-        .filter_map(|event| match event {
-            DemuxEvent::InputDegraded {
-                kind:
-                    InputDegradation::StreamNeverIntact {
-                        stream_type,
-                        units_dropped,
-                    },
-                provenance,
-                ..
-            } => Some((
-                provenance.pid.map_or(0, |pid| pid.value()),
-                *stream_type,
-                *units_dropped,
-            )),
-            _ => None,
-        })
-        .collect()
-}
-
-const EVERY_FIFTH_PACKET: usize = 5;
-
 #[test]
 fn a_stream_whose_every_unit_is_damaged_is_reported_once_at_the_end() {
     for arrival in ARRIVALS {
@@ -101,7 +77,6 @@ fn a_stream_whose_every_unit_is_damaged_is_reported_once_at_the_end() {
         );
     }
 }
-
 #[test]
 fn a_stream_that_later_configures_is_not_reported() {
     for arrival in ARRIVALS {
@@ -112,7 +87,6 @@ fn a_stream_that_later_configures_is_not_reported() {
         assert_eq!(never_intact(&events), vec![], "{arrival:?}");
     }
 }
-
 #[test]
 fn delivering_damaged_units_reports_no_stream_as_never_intact() {
     let events = capture(Arrival::AfterPmt, UnitLossPolicy::DeliverFlagged, |i, _| {
@@ -120,7 +94,6 @@ fn delivering_damaged_units_reports_no_stream_as_never_intact() {
     });
     assert_eq!(never_intact(&events), vec![]);
 }
-
 #[test]
 fn a_stream_dropped_by_the_pmt_is_reported_when_it_goes() {
     let mut demux = StreamingTsDemux::new(test_limits());
@@ -148,7 +121,6 @@ fn a_stream_dropped_by_the_pmt_is_reported_when_it_goes() {
     assert_eq!(reports[0].0, AUDIO_PID_UNDER_TEST.value());
     assert!(reports[0].2 >= 1);
 }
-
 #[test]
 fn scrambled_packets_are_reported_and_dropped_under_either_policy_and_arrival() {
     const SCRAMBLED_FRAME_PACKETS: usize = 4;

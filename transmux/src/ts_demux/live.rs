@@ -1,3 +1,4 @@
+use super::*;
 /// Apply one access unit to an already-live track, emitting whatever
 /// [`DemuxEvent::Sample`]s it resolves.
 ///
@@ -5,7 +6,7 @@
 /// [`DemuxEvent::DisplayChanged`] raised for this access unit. `display` is
 /// the display state decided for it by [`LiveTrack::display`] (after that
 /// tracker has advanced), which its `Sample` carries.
-fn push_live_au(
+pub(super) fn push_live_au(
     live: &mut LiveTrack,
     data: &bytes::Bytes,
     pts_uw: i128,
@@ -210,7 +211,7 @@ fn push_live_au(
 /// * **Anything else** (no in-band config): `None` — MPEG-2 video's config is
 ///   only geometry and opaque data's comes from the PMT, so a change cannot be
 ///   seen here. Those keep their original config, exactly as documented.
-fn reprobe_if_config_changed(
+pub(super) fn reprobe_if_config_changed(
     stream: &mut StreamState,
     live: &mut LiveTrack,
     data: &[u8],
@@ -254,7 +255,7 @@ fn reprobe_if_config_changed(
 }
 
 /// The [`NalCodec`] of a video [`Codec`] whose parameter sets are validated.
-fn nal_codec_of(codec: Codec) -> NalCodec {
+pub(super) fn nal_codec_of(codec: Codec) -> NalCodec {
     match codec {
         Codec::Hevc => NalCodec::Hevc,
         _ => NalCodec::Avc,
@@ -264,7 +265,7 @@ fn nal_codec_of(codec: Codec) -> NalCodec {
 /// Count the parameter-set NALs in `data` that look like one (header type
 /// SPS/PPS, or VPS/SPS/PPS for HEVC) but fail
 /// [`parameter_set_is_valid`](broadcast_bitstream::nal::parameter_set_is_valid).
-fn count_invalid_parameter_sets(codec: Codec, data: &[u8]) -> usize {
+pub(super) fn count_invalid_parameter_sets(codec: Codec, data: &[u8]) -> usize {
     match codec {
         Codec::H264 | Codec::Hevc => {
             broadcast_bitstream::annexb::parameter_sets(nal_codec_of(codec), data).invalid_count()
@@ -276,10 +277,10 @@ fn count_invalid_parameter_sets(codec: Codec, data: &[u8]) -> usize {
 /// The parameter sets a track has seen, each remembered separately so an
 /// SPS/PPS split across access units still compares as a whole (r04-W51).
 #[derive(Default, Clone)]
-struct ParameterSets {
-    vps: ParamSlot,
-    sps: ParamSlot,
-    pps: ParamSlot,
+pub(super) struct ParameterSets {
+    pub(super) vps: ParamSlot,
+    pub(super) sps: ParamSlot,
+    pub(super) pps: ParamSlot,
 }
 
 /// Upper bound on distinct PPS ids remembered: `pic_parameter_set_id` is in
@@ -288,7 +289,7 @@ struct ParameterSets {
 /// clause 7.4.3.3, `private/specs/itu_t_h265_hevc.pdf`), so a conformant
 /// stream never names more than 256 distinct ids; it only bounds a hostile
 /// one.
-const MAX_SEEN_PARAMETER_SETS: usize = 256;
+pub(super) const MAX_SEEN_PARAMETER_SETS: usize = 256;
 
 /// One parameter-set type's state: the NAL the track's config is built from
 /// (`current`) and, for PPS, the content last announced for each id (`by_id`).
@@ -305,16 +306,16 @@ const MAX_SEEN_PARAMETER_SETS: usize = 256;
 /// — a "never seen before" test misses the return to an already-seen A
 /// (issue #1186). SPS/VPS do not rotate and use [`ParamSlot::record_current`].
 #[derive(Default, Clone)]
-struct ParamSlot {
-    current: Option<Vec<u8>>,
-    by_id: Vec<(u64, Vec<u8>)>,
+pub(super) struct ParamSlot {
+    pub(super) current: Option<Vec<u8>>,
+    pub(super) by_id: Vec<(u64, Vec<u8>)>,
 }
 
 impl ParamSlot {
     /// Fold in one NAL of a type that does **not** rotate (SPS, VPS): any
     /// difference from the current set is a change, so switching A -> B -> A
     /// (a resolution change and back) is reported at every switch.
-    fn record_current(&mut self, bytes: &[u8]) -> bool {
+    pub(super) fn record_current(&mut self, bytes: &[u8]) -> bool {
         if self.current.as_deref() == Some(bytes) {
             return false;
         }
@@ -325,7 +326,7 @@ impl ParamSlot {
     /// Fold in one PPS announced for `id`; `true` if that id is new or its
     /// bytes changed (it then becomes the `current` set the config is built
     /// from).
-    fn record_pps(&mut self, id: u64, bytes: &[u8]) -> bool {
+    pub(super) fn record_pps(&mut self, id: u64, bytes: &[u8]) -> bool {
         match self.by_id.iter_mut().find(|(i, _)| *i == id) {
             Some((_, known)) if known.as_slice() == bytes => return false,
             Some((_, known)) => *known = bytes.to_vec(),
@@ -349,7 +350,7 @@ impl ParamSlot {
 /// The slot key of a PPS: the whole `pic_parameter_set_id`, which a damaged
 /// stream may code above the legal range, and `u64::MAX` when it does not
 /// decode.
-fn pps_id(codec: Codec, nal: &[u8]) -> u64 {
+pub(super) fn pps_id(codec: Codec, nal: &[u8]) -> u64 {
     broadcast_bitstream::nal::pps_pic_parameter_set_id(nal_codec_of(codec), nal).unwrap_or(u64::MAX)
 }
 
@@ -360,7 +361,7 @@ impl ParameterSets {
     /// one). A NAL already seen — which is what an encoder repeating its
     /// headers on every keyframe, in any rotation of its PPS/SPS ids, produces
     /// — is not a change.
-    fn observe(&mut self, codec: Codec, data: &[u8]) -> bool {
+    pub(super) fn observe(&mut self, codec: Codec, data: &[u8]) -> bool {
         if !matches!(codec, Codec::H264 | Codec::Hevc) {
             return false;
         }
@@ -380,7 +381,7 @@ impl ParameterSets {
 }
 
 /// Record `data`'s parameter sets on `sets`, returning whether any changed.
-fn observe_parameter_sets(codec: Codec, data: &[u8], sets: &mut ParameterSets) -> bool {
+pub(super) fn observe_parameter_sets(codec: Codec, data: &[u8], sets: &mut ParameterSets) -> bool {
     sets.observe(codec, data)
 }
 
@@ -388,7 +389,7 @@ fn observe_parameter_sets(codec: Codec, data: &[u8], sets: &mut ParameterSets) -
 /// invalid ones as `InputDegraded` and, while the track is still probing,
 /// resolve its config from the valid sets so a lossy start does not wait for
 /// the next access unit (issue G1). Damaged slice data is never delivered.
-fn harvest_damaged_au(
+pub(super) fn harvest_damaged_au(
     stream: &mut StreamState,
     pid: Pid,
     data: &[u8],
@@ -465,7 +466,7 @@ fn harvest_damaged_au(
 /// Seed a fresh [`ConfigProbe`] with parameter sets already known for the
 /// track, so a re-probe of a single access unit is not blind to an SPS that
 /// arrived in an earlier one (r04-W51).
-fn seed_probe_parameter_sets(probe: &mut ConfigProbe, sets: &ParameterSets) {
+pub(super) fn seed_probe_parameter_sets(probe: &mut ConfigProbe, sets: &ParameterSets) {
     match probe {
         ConfigProbe::H264 { sps, pps } => {
             sps.clone_from(&sets.sps.current);
@@ -495,7 +496,7 @@ fn seed_probe_parameter_sets(probe: &mut ConfigProbe, sets: &ParameterSets) {
 /// sufficient: a codec's config header is repeated in-band often enough that
 /// one access unit is representative (a parameter set / frame header / MHAS
 /// config arrives within the first access unit or two in any real stream).
-fn finalize_probe(
+pub(super) fn finalize_probe(
     codec: Codec,
     descriptors: &[u8],
     probe: &mut ConfigProbe,
@@ -903,7 +904,7 @@ fn finalize_probe(
 /// report; this replaces the mis-typed [`DemuxEvent::Discontinuity`] this
 /// path used to emit (a budget overflow is an abandonment, not a
 /// discontinuity — no track survives it to "continue" from).
-fn abandon_backlog(
+pub(super) fn abandon_backlog(
     stream: &mut StreamState,
     pid: Pid,
     events: &mut VecDeque<DemuxEvent>,
@@ -938,7 +939,7 @@ fn abandon_backlog(
 /// [`TsDemuxLimits::max_probe_backlog_bytes`] (issue B8); an access unit for an already
 /// [`TrackState::Abandoned`] PID is silently discarded (no further growth,
 /// no re-abandonment).
-fn advance_track(
+pub(super) fn advance_track(
     stream: &mut StreamState,
     pid: Pid,
     data: &bytes::Bytes,
@@ -1260,4 +1261,3 @@ fn advance_track(
     stream.track = Some(new_track);
     Ok(())
 }
-

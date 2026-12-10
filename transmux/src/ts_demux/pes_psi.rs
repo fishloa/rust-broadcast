@@ -1,3 +1,4 @@
+use super::*;
 /// Feeds one TS payload to a PID's `Carrier::Pes` assembler with the
 /// caller-supplied `max_pes_unit_bytes` enforced (issue #663 P5.2; the bound
 /// moved from a library constant to a caller field in #4146). Mirrors [`mpeg_pes::PesAssembler::feed`]'s own bookkeeping
@@ -8,7 +9,7 @@
 /// that had *already* completed at this same call (a `payload_unit_start`
 /// whose previous buffer was ready) is still returned normally; only the
 /// newly-started, now-oversized buffer is affected.
-fn feed_pes_bounded(
+pub(super) fn feed_pes_bounded(
     stream: &mut StreamState,
     pid: Pid,
     pusi: bool,
@@ -55,7 +56,7 @@ fn feed_pes_bounded(
 /// Report a PES unit dropped for the caller's byte budget: the
 /// [`DiscontinuityKind::BudgetExceeded`] a consumer resyncs on and the
 /// [`DamageKind::LimitReached`] beside it.
-fn report_pes_budget(
+pub(super) fn report_pes_budget(
     stream: &StreamState,
     pid: Pid,
     dropped_bytes: usize,
@@ -85,7 +86,7 @@ fn report_pes_budget(
 
 /// A [`DamageKind::LimitReached`] report for something a caller-supplied
 /// count refused to track.
-fn limit_reached(what: &'static str) -> DemuxEvent {
+pub(super) fn limit_reached(what: &'static str) -> DemuxEvent {
     DemuxEvent::damage(Damage::new(
         DamageKind::LimitReached,
         Severity::Degraded,
@@ -96,7 +97,7 @@ fn limit_reached(what: &'static str) -> DemuxEvent {
 /// Count `stream`'s PES buffer allocation into `total` and, when the total
 /// passes `limit`, drop this PID's in-progress unit: the buffer is the one
 /// that just grew, and the PID resynchronises at its next PUSI.
-fn account_pes_held(
+pub(super) fn account_pes_held(
     stream: &mut StreamState,
     pid: Pid,
     total: &mut usize,
@@ -137,7 +138,7 @@ fn account_pes_held(
 /// With no measured period yet (fewer than two stamped access units seen) the
 /// previous stamps are reused, exactly as before — there is nothing to
 /// interpolate from, and inventing a frame rate would fabricate a timeline.
-fn on_completed_pes(
+pub(super) fn on_completed_pes(
     stream: &mut StreamState,
     pid: Pid,
     unit_start: Option<ByteRange>,
@@ -320,7 +321,7 @@ fn on_completed_pes(
 /// Drive one reassembled PSI/private section through [`advance_track`]
 /// (issue #576) — sections carry no PTS/DTS at all, so `pts_uw`/`dts_uw` are
 /// dummy zeros (never read by [`LiveKind::Section`]'s immediate-emit push).
-fn on_completed_section(
+pub(super) fn on_completed_section(
     stream: &mut StreamState,
     pid: Pid,
     section: &bytes::Bytes,
@@ -336,8 +337,4 @@ fn on_completed_section(
 /// not TS-only — [`crate::flv_stream::StreamingFlvDemux`] emits it too).
 /// Re-exported from this path so `transmux::ts_demux::DemuxEvent` keeps
 /// resolving unchanged.
-pub use crate::ir::{
-    AbandonReason, DegradationRecord, DemuxEvent, DiscontinuityKind, EventProvenance,
-    InputDegradation, TimelineStep,
-};
-
+pub use crate::ir::{DemuxEvent, DiscontinuityKind, EventProvenance, InputDegradation};

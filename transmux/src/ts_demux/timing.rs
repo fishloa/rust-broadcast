@@ -1,3 +1,4 @@
+use super::*;
 /// Extend a running unwrapped timestamp by the delta to the next raw 33-bit
 /// value, correcting for a single 90 kHz wrap in either direction (§2.4.3.7).
 ///
@@ -7,14 +8,14 @@
 /// wrong). Kept as a local `fn` (rather than calling the shared function
 /// directly at each call site) only so [`WrapState::push`] below reads the
 /// same as it always has.
-fn unwrap_ts(prev_unwrapped: i128, prev_raw: u64, raw: u64) -> i128 {
+pub(super) fn unwrap_ts(prev_unwrapped: i128, prev_raw: u64, raw: u64) -> i128 {
     broadcast_common::clock33::unwrap_delta(prev_unwrapped, prev_raw, raw)
 }
 
 /// The unrolled PTS of a pair whose DTS unrolled to `dts_uw`: the wrap-correct
 /// signed distance from the raw DTS (ISO/IEC 13818-1 §2.4.3.7), so a pair
 /// straddling 2^33 stays on the DTS's timeline instead of a modulus away.
-fn pts_on_dts(dts_uw: i128, raw_dts: u64, raw_pts: u64) -> i128 {
+pub(super) fn pts_on_dts(dts_uw: i128, raw_dts: u64, raw_pts: u64) -> i128 {
     dts_uw + i128::from(broadcast_common::clock33::signed_distance(raw_dts, raw_pts))
 }
 
@@ -38,7 +39,10 @@ fn pts_on_dts(dts_uw: i128, raw_dts: u64, raw_pts: u64) -> i128 {
 /// AAC samples), which is exactly the quantity every downstream consumer
 /// (RTP packetisation, segmentation, `tfdt`) reads. For a 90 kHz track (video,
 /// opaque `Data`) this is the identity.
-fn rescale_to_track(anchor_90k: i128, timescale: broadcast_core::timescale::Timescale) -> i64 {
+pub(super) fn rescale_to_track(
+    anchor_90k: i128,
+    timescale: broadcast_core::timescale::Timescale,
+) -> i64 {
     to_ticks(rescale(
         anchor_90k,
         VIDEO_TIMESCALE,
@@ -65,25 +69,25 @@ fn rescale_to_track(anchor_90k: i128, timescale: broadcast_core::timescale::Time
 /// Compiled only for the test build — the crate is `no_std`, where
 /// `thread_local!` is not available, and nothing outside a test reads it.
 #[cfg(test)]
-mod probe_counter {
+pub(crate) mod probe_counter {
     thread_local! {
         static SYNC_PROBES: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
         static PROMOTE_VISITS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
     }
 
-    pub(super) fn record_promote_visit() {
+    pub(crate) fn record_promote_visit() {
         PROMOTE_VISITS.with(|c| c.set(c.get().wrapping_add(1)));
     }
 
-    pub(super) fn promote_visits() -> u64 {
+    pub(crate) fn promote_visits() -> u64 {
         PROMOTE_VISITS.with(|c| c.get())
     }
 
-    pub(super) fn record() {
+    pub(crate) fn record() {
         SYNC_PROBES.with(|c| c.set(c.get().wrapping_add(1)));
     }
 
-    pub(super) fn read() -> u64 {
+    pub(crate) fn read() -> u64 {
         SYNC_PROBES.with(|c| c.get())
     }
 }
@@ -92,14 +96,14 @@ mod probe_counter {
 /// parked-bytes sum it takes, so a per-packet cost that grows with the number
 /// of unresolved PIDs is measurable.
 #[cfg(test)]
-fn record_promote_visit() {
+pub(super) fn record_promote_visit() {
     probe_counter::record_promote_visit();
 }
 
 /// Non-test build: nothing to record.
 #[cfg(not(test))]
 #[inline(always)]
-fn record_promote_visit() {}
+pub(super) fn record_promote_visit() {}
 
 /// Record one pass of a codec-config probe over an access unit.
 ///
@@ -109,18 +113,18 @@ fn record_promote_visit() {}
 /// making the "scan only the newest access unit" bound measurable for every
 /// probe kind (r04-W47 review).
 #[cfg(test)]
-fn record_probe_pass() {
+pub(super) fn record_probe_pass() {
     probe_counter::record();
 }
 
 /// Non-test build: nothing to record.
 #[cfg(not(test))]
 #[inline(always)]
-fn record_probe_pass() {}
+pub(super) fn record_probe_pass() {}
 
 /// Read this thread's probe total (see [`probe_counter`]).
 #[cfg(test)]
-fn sync_probes() -> u64 {
+pub(super) fn sync_probes() -> u64 {
     probe_counter::read()
 }
 
@@ -129,7 +133,7 @@ fn sync_probes() -> u64 {
 /// header it reads), so a rescan of an accumulated backlog shows up
 /// immediately rather than being absorbed by a per-pass count.
 #[cfg(test)]
-fn counted_scan<T>(_data: &[u8], walk: impl FnOnce(&mut FrameScan<'_>) -> T) -> T {
+pub(super) fn counted_scan<T>(_data: &[u8], walk: impl FnOnce(&mut FrameScan<'_>) -> T) -> T {
     let mut count = || {
         probe_counter::record();
         core::ops::ControlFlow::Continue(())
@@ -140,7 +144,7 @@ fn counted_scan<T>(_data: &[u8], walk: impl FnOnce(&mut FrameScan<'_>) -> T) -> 
 /// Non-test build: the walk runs unchanged, its probes going nowhere.
 #[cfg(not(test))]
 #[inline(always)]
-fn counted_scan<T>(_data: &[u8], walk: impl FnOnce(&mut FrameScan<'_>) -> T) -> T {
+pub(super) fn counted_scan<T>(_data: &[u8], walk: impl FnOnce(&mut FrameScan<'_>) -> T) -> T {
     walk(&mut FrameScan::new())
 }
 
@@ -155,7 +159,7 @@ fn counted_scan<T>(_data: &[u8], walk: impl FnOnce(&mut FrameScan<'_>) -> T) -> 
 /// MPEG audio maximum (1729, Layer II at 384 kbit/s / 32 kHz, ISO/IEC 11172-3
 /// §2.4.2.3). A tail that somehow exceeds it is discarded rather than held, so
 /// hostile input can never grow this buffer.
-const AUDIO_CARRY_MAX_BYTES: usize = 16_384;
+pub(super) const AUDIO_CARRY_MAX_BYTES: usize = 16_384;
 
 /// Largest AC-4 sync frame: the 24-bit `frame_size` of the extended form (ETSI
 /// TS 103 190-1 Annex G.3, transcribed in
@@ -163,13 +167,12 @@ const AUDIO_CARRY_MAX_BYTES: usize = 16_384;
 /// word, the 16-bit size field, the 24-bit extension and the `crc_word`.
 /// AC-4 is the one framing here whose frames are not bounded by
 /// [`AUDIO_CARRY_MAX_BYTES`].
-const AC4_CARRY_MAX_BYTES: usize = 0x00FF_FFFF + 2 + 2 + 3 + 2;
+pub(super) const AC4_CARRY_MAX_BYTES: usize = 0x00FF_FFFF + 2 + 2 + 3 + 2;
 
 /// The most one audio PID's carry may hold for `kind`.
-fn audio_carry_limit(kind: &AudioKind) -> usize {
+pub(super) fn audio_carry_limit(kind: &AudioKind) -> usize {
     match kind {
         AudioKind::Ac4 { .. } => AC4_CARRY_MAX_BYTES,
         _ => AUDIO_CARRY_MAX_BYTES,
     }
 }
-
