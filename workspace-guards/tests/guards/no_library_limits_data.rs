@@ -943,7 +943,7 @@ pub const TABLE: &[Crate] = &[
             ),
             ("src/reader.rs", ".unwrap_or(usize::MAX);", SENTINEL),
             (
-                "src/sample_groups.rs",
+                "src/sample_groups/mod.rs",
                 "const MAX_CSP_LEN: usize = 4;",
                 WIRE_FIELD,
             ),
