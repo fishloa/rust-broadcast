@@ -266,3 +266,52 @@ fn audio_frames_in_one_pes_are_removed_at_their_own_decoding_times() {
         "{underflows:?}"
     );
 }
+
+// F1, H.222.0 §2.4.2.7: EBn underflows only when "one or more bytes of
+// An(j) are not present in EBn" at tdn(j). AVC video PES packets carry
+// PES_packet_length = 0, so an access unit's size is known only when the
+// next PES packet starts. AU1 (1000 payload bytes, tdn 20 ms) arrives whole
+// in packets 9-14 and no PES packet follows, while PCRs run on to packet 159
+// (29 902 µs): its bytes are all in EBn, so there is no underflow.
+#[test]
+fn unbounded_pes_without_a_successor_does_not_underflow() {
+    let mut synth = Synth::new(&[(StreamType::H264, VIDEO)]);
+    synth.pes(VIDEO, 0xE0, 1800, 1000, false);
+    synth.idle_until(160);
+    let findings = run(&synth, |_, _| {});
+    assert!(
+        !findings
+            .iter()
+            .any(|f| matches!(f, Event::Underflow { .. })),
+        "{findings:?}"
+    );
+}
+
+// F1: the same AU with PES_packet_length = 0, only its first packet (170
+// payload bytes) at packet 9 and the other 830 bytes in packets 140-144
+// (26 507 µs onwards, after tdn = 20 ms). AU2 starting at packet 145 fixes
+// AU1's size at 1000 bytes; the verdict is the one due at tdn: 830 bytes
+// missing at 20 ms.
+#[test]
+fn unbounded_pes_underflow_is_judged_once_its_size_is_known() {
+    let mut synth = Synth::new(&[(StreamType::H264, VIDEO)]);
+    let rest = synth.pes_split_length(VIDEO, 0xE0, 1800, &[0xA5; 1000], 1, false);
+    synth.idle_until(140);
+    synth.continuation(VIDEO, &rest);
+    synth.pes(VIDEO, 0xE0, 7200, 200, false);
+    synth.idle_until(200);
+    let findings = run(&synth, |_, _| {});
+    let underflows: Vec<_> = findings
+        .iter()
+        .filter(|f| matches!(f, Event::Underflow { .. }))
+        .collect();
+    assert_eq!(underflows.len(), 1, "{findings:?}");
+    assert!(
+        matches!(
+            underflows[0],
+            Event::Underflow { buffer: Buffer::Ebn, missing: Some(830), at, .. }
+                if *at == Duration::from_millis(20)
+        ),
+        "{underflows:?}"
+    );
+}

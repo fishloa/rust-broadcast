@@ -194,7 +194,21 @@ impl Synth {
         payload: &[u8],
         first_packets: usize,
     ) -> Vec<Vec<u8>> {
-        let bytes = pes_bytes(stream_id, pts, payload, true);
+        self.pes_split_length(pid, stream_id, pts, payload, first_packets, true)
+    }
+
+    /// [`Self::pes_split`] with `PES_packet_length = 0` when `exact_length`
+    /// is false.
+    pub fn pes_split_length(
+        &mut self,
+        pid: u16,
+        stream_id: u8,
+        pts: u64,
+        payload: &[u8],
+        first_packets: usize,
+        exact_length: bool,
+    ) -> Vec<Vec<u8>> {
+        let bytes = pes_bytes(stream_id, pts, payload, exact_length);
         let chunks: Vec<Vec<u8>> = bytes.chunks(PAYLOAD).map(<[u8]>::to_vec).collect();
         for (index, chunk) in chunks.iter().take(first_packets).enumerate() {
             self.push(pid, index == 0, None, chunk);
