@@ -60,6 +60,8 @@ pub struct ResolvedMulti {
     pub end_number: Option<u64>,
     /// `@k`: above 1 the Representation uses Segment Sequences (5.3.9.7).
     pub k: Option<u64>,
+    /// `@endSubNumber`, the last sub-number of the last Sequence (5.3.9.7.2).
+    pub end_sub_number: Option<u64>,
     /// The effective `SegmentTimeline`.
     pub timeline: Option<SegmentTimeline>,
 }
@@ -198,6 +200,7 @@ fn finish_multi(m: MultiInfo) -> Result<ResolvedMulti, InheritError> {
         start_number: m.start_number.unwrap_or(DEFAULT_START_NUMBER),
         end_number: m.end_number,
         k: m.k,
+        end_sub_number: m.end_sub_number,
         timeline: m.timeline,
     })
 }

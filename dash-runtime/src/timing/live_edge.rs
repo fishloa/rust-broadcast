@@ -98,14 +98,26 @@ pub struct LiveWindow {
 pub fn newest_complete(plan: &SegmentPlan, utc_now: Timestamp) -> Option<u64> {
     let (ast, ato) = plan.avail_parts()?;
     let count = match (plan.len(), plan.constant_duration()) {
-        (None, Some(d)) => complete_count_constant(
-            utc_now.as_microsecond() as i128,
-            ast,
-            plan.period_start_micros(),
-            ato,
-            d,
-            plan.timescale(),
-        ),
+        (None, Some((d, k))) => {
+            let sequences = complete_count_constant(
+                utc_now.as_microsecond() as i128,
+                ast,
+                plan.period_start_micros(),
+                ato,
+                d,
+                plan.timescale(),
+            );
+            if k > 1 {
+                // The plan counts Partial Segments, each available at its own
+                // end (5.3.9.7.1 NOTE 2): every Partial of a complete
+                // Sequence, and some of the next one.
+                let bound = sequences.saturating_add(1).saturating_mul(k);
+                plan.leading_true(bound, |s| s.available_from.is_some_and(|a| a <= utc_now))
+                    .unwrap_or(0)
+            } else {
+                sequences
+            }
+        }
         (len, _) => {
             let bound = len.unwrap_or(UNBOUNDED_COUNT);
             plan.leading_true(bound, |s| s.available_from.is_some_and(|a| a <= utc_now))

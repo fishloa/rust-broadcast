@@ -1609,7 +1609,10 @@ pub const TABLE: &[Crate] = &[
         // the RFC 8285 one-byte/two-byte forms) belong here. The `rtcp` module's
         // `RtcpPacketType`, `SdesItemType` and `RtcpPacket` enums all carry
         // `impl_spec_display!`; its `Error` is skipped by the same name.
-        skip: &["Error", "ExtensionElements"],
+        // `payload::st2110_20::Packing` is the packetiser's argument (General
+        // carries the caller's payload budget), not a spec label; the §6.3
+        // `PM` token is `fmtp::PackingMode`, which is labelled.
+        skip: &["Error", "ExtensionElements", "Packing"],
         expected: None,
         min_enums: None,
     },

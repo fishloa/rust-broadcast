@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- The unused optional `serde` dependency is gone; the feature remains a no-op so enabling it does not break the current epoch. Its only user was the already-removed `TsHlsIdrFallback` `Deserialize` impl (#4566).
+
 ### Documentation
 
 - examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.

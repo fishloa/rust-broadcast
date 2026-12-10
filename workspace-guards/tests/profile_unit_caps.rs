@@ -250,6 +250,11 @@ fn check_transmux(run: &mut Run) {
     let rtp = run.all(transmux::RtpStreamLimits::for_profile);
     run.media("RtpStreamLimits::max_au_bytes", &rtp, |l| l.max_au_bytes);
 
+    let st2110 = run.all(rtp_packet::payload::st2110_20::DepacketiseLimits::for_profile);
+    run.media("DepacketiseLimits::max_picture_octets", &st2110, |l| {
+        l.max_picture_octets
+    });
+
     let pending = run.all(transmux::segmenter::PendingLimits::for_profile);
     run.media("PendingLimits::max_bytes", &pending, |l| l.max_bytes);
 

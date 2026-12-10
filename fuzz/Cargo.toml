@@ -249,6 +249,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "rtp_st2110"
+path = "fuzz_targets/rtp_st2110.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "rtp_reorder"
 path = "fuzz_targets/rtp_reorder.rs"
 test = false
@@ -640,6 +646,12 @@ doc  = false
 [[bin]]
 name = "dash_address"
 path = "fuzz_targets/dash_address.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "dash_sequence"
+path = "fuzz_targets/dash_sequence.rs"
 test = false
 doc  = false
 

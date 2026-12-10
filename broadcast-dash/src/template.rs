@@ -34,7 +34,7 @@ pub struct TemplateUse {
     pub time: bool,
     /// `$Bandwidth$`.
     pub bandwidth: bool,
-    /// `$SubNumber$` (segment sequences; unsupported).
+    /// `$SubNumber$` (segment sequences, 5.3.9.7.2).
     pub sub_number: bool,
 }
 
@@ -76,6 +76,8 @@ pub enum TemplateError {
     MissingNumber,
     /// The template contains `$Time$` but no time was supplied.
     MissingTime,
+    /// The template contains `$SubNumber$` but no sub-number was supplied.
+    MissingSubNumber,
 }
 
 impl TemplateError {
@@ -86,7 +88,9 @@ impl TemplateError {
     pub fn fault(self) -> TemplateFault {
         match self {
             Self::Invalid(f) => f,
-            Self::MissingNumber | Self::MissingTime => TemplateFault::MissingNumberOrTime,
+            Self::MissingNumber | Self::MissingTime | Self::MissingSubNumber => {
+                TemplateFault::MissingNumberOrTime
+            }
         }
     }
 
@@ -97,6 +101,7 @@ impl TemplateError {
             Self::Invalid(_) => "invalid",
             Self::MissingNumber => "missing_number",
             Self::MissingTime => "missing_time",
+            Self::MissingSubNumber => "missing_sub_number",
         }
     }
 }
@@ -197,6 +202,9 @@ pub fn scan_media(template: &str) -> Result<TemplateUse, TemplateFault> {
     if !used.number && !used.time {
         return Err(TemplateFault::MissingNumberOrTime);
     }
+    if used.sub_number && !(used.number || used.time) {
+        return Err(TemplateFault::MissingNumberOrTime);
+    }
     Ok(used)
 }
 
@@ -226,6 +234,24 @@ pub fn substitute(
     time: Option<u64>,
     bandwidth: u64,
 ) -> Result<String, TemplateError> {
+    substitute_sequence(template, representation_id, number, time, None, bandwidth)
+}
+
+/// Substitute a template of a Segment Sequence (5.3.9.7.2), adding
+/// `$SubNumber$` alongside the `$Number$` or `$Time$` of the Sequence.
+///
+/// # Errors
+/// [`TemplateError`] as for [`substitute`], including
+/// [`TemplateError::MissingSubNumber`] when the template names a partial
+/// segment but the caller supplied no sub-number.
+pub fn substitute_sequence(
+    template: &str,
+    representation_id: &str,
+    number: Option<u64>,
+    time: Option<u64>,
+    sub_number: Option<u64>,
+    bandwidth: u64,
+) -> Result<String, TemplateError> {
     let parts = parts(template).map_err(TemplateError::Invalid)?;
     let mut out = String::with_capacity(template.len());
     for part in &parts {
@@ -242,6 +268,10 @@ pub fn substitute(
                 out.push_str(&pad(value, *width));
             }
             Part::Bandwidth(width) => out.push_str(&pad(bandwidth, *width)),
+            Part::SubNumber(width) => {
+                let value = sub_number.ok_or(TemplateError::MissingSubNumber)?;
+                out.push_str(&pad(value, *width));
+            }
         }
     }
     Ok(out)
@@ -271,6 +301,7 @@ enum Part<'a> {
     Number(Option<usize>),
     Time(Option<usize>),
     Bandwidth(Option<usize>),
+    SubNumber(Option<usize>),
 }
 
 fn number_width(ident: &str) -> Option<usize> {
@@ -306,6 +337,7 @@ fn parts(template: &str) -> Result<Vec<Part<'_>>, TemplateFault> {
             IDENT_NUMBER => Part::Number(number_width(ident)),
             IDENT_TIME => Part::Time(number_width(ident)),
             IDENT_BANDWIDTH => Part::Bandwidth(number_width(ident)),
+            IDENT_SUB_NUMBER => Part::SubNumber(number_width(ident)),
             _ => return Err(TemplateFault::UnknownIdentifier),
         });
         rest = &tail[end + 1..];
@@ -346,6 +378,9 @@ pub fn match_url(
     known_representation_ids: &[&str],
 ) -> Option<TemplateMatch> {
     let parts = parts(template).ok()?;
+    if parts.iter().any(|p| matches!(p, Part::SubNumber(_))) {
+        return None;
+    }
     let mut ids: Vec<&str> = known_representation_ids.to_vec();
     ids.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     ids.dedup();
@@ -434,6 +469,7 @@ fn walk(
         Part::Bandwidth(width) => {
             numeric(s, pi, pos, *width, &current, solutions, Field::Bandwidth)
         }
+        Part::SubNumber(_) => {}
     }
 }
 
