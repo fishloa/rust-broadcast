@@ -281,7 +281,7 @@ impl PsiRegenOp {
             if let Ok(p) = PmtSection::parse(&section) {
                 let content_crc =
                     broadcast_common::crc32_mpeg2::compute(&section[..section.len() - 4]);
-                let changed = self.pmt_probes.get(&pid).map_or(true, |probe| {
+                let changed = self.pmt_probes.get(&pid).is_none_or(|probe| {
                     probe.version != p.version_number || probe.content_crc != content_crc
                 });
                 if changed {
