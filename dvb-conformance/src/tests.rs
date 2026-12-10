@@ -4638,7 +4638,7 @@ fn tstd_monitor_with_pmt(streams: Vec<dvb_si::tables::pmt::PmtStream<'_>>) -> Co
     let config = Config::for_profile(broadcast_core::Profile::Device)
         .with_tstd_levels(crate::tstd_model::LevelValues::unknown().with_avc(20_000, 25_000))
         .with_tstd_reporting();
-    let mut monitor = ConformanceMonitor::with_config(config.clone());
+    let mut monitor = ConformanceMonitor::with_config(config);
     monitor
         .main_tstd
         .on_pmt(Pid::from_const(0x0020), &parsed, config.tstd_levels);

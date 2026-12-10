@@ -289,7 +289,7 @@ fn real_capture_bsys(name: &str) {
         .enumerate()
         .filter_map(|(index, packet)| pcr_ticks(packet).map(|ticks| (index, ticks)));
     let (first_index, first_ticks) = samples.next().expect("capture carries PCR");
-    let (last_index, last_ticks) = samples.last().expect("capture carries repeated PCR");
+    let (last_index, last_ticks) = samples.next_back().expect("capture carries repeated PCR");
     let rate = ((last_ticks - first_ticks) as f64 / 27e6 / (last_index - first_index) as f64
         * TS_PACKET as f64) as u64;
     let mut model = Tstd::new(rate.max(1), Duration::ZERO);
