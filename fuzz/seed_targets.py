@@ -102,6 +102,7 @@ TARGETS: dict[str, dict] = {
     "mpeg_ts_descriptor_loop": {"recipes": (("ts_desc", "loops", (bytes(8),)),)},
     "pes": {"recipes": (("ts_pes", ""), ("ps_pes", ""))},
     "rist_runtime": {"recipes": (("udp", "rtcp"),)},
+    "rist_tunnel": {"recipes": (("udp", "any"),)},
     "rmt_flute": {"recipes": (("bin", "flute"),)},
     "rtcp_packet": {"recipes": (("udp", "rtcp"),)},
     "rtmp_chunk_amf0": {"recipes": (("flv_tag", "script"),)},
