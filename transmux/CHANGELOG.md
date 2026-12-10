@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- TS mux packet interleaving uses a stable deque instead of a sorted vector with mid-inserts and front drains (`ts/h264-aac.ts` bench 362.64 → 238.34 µs, 34.3% faster), and the TS demux indexes continuity state by PID, computes gap diagnostics lazily and avoids repeated per-access-unit allocations (whole-stream benches 6.1-7.8% faster); output bytes, event order and damage reports are unchanged.
+- TS mux packet interleaving uses a stable deque instead of a sorted vector with mid-inserts and front drains (`ts/h264-aac.ts` bench 362.64 → 336.48 µs, 7.2% faster within noise), and the TS demux computes gap diagnostics lazily and avoids repeated per-access-unit allocations (whole-stream benches 8.7-17.3% faster); output bytes, event order and damage reports are unchanged.
 
 ### Fixed
 
