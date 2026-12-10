@@ -260,8 +260,12 @@ mod psk {
             .unwrap();
         w.extend([0u8; 12]);
         let packet = GrePacket::parse(&w).unwrap();
-        let mut c = PskDecryptor::new(Passphrase::new(b"x"));
-        assert!(c.decrypt(&packet).is_err());
+        let mut c = PskDecryptor::new(
+            Passphrase::new(b"x"),
+            PskLimits::for_profile(Profile::Server),
+        )
+        .unwrap();
+        assert!(c.open(&packet, at(0)).is_err());
         assert_eq!(c.derivations(), 0);
         let mut srv = Tunnel::with_psk(cfg(Role::Server), psk(), Box::new(Counter(9))).unwrap();
         srv.on_datagram(&w, at(0)).unwrap();

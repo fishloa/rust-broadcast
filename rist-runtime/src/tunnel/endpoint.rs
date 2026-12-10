@@ -22,26 +22,50 @@
 //! it are not performed; a keep-alive's JSON text and flags are reported as
 //! received, and this endpoint never sends `T = 1`.
 //!
-//! # PSK nonces
+//! # PSK
 //!
-//! §7.2: the sender "shall set the Key field to a random, non-zero nonce",
-//! and a new nonce "shall be generated … at least every time the sequence
-//! counter … wraps to zero. This ensures that the same IV + Key combination
-//! is never reused." The key stream is a function of (passphrase, nonce,
-//! sequence number) only, so a nonce is never part of a reusable
-//! configuration here: a PSK endpoint draws every nonce from the caller's
-//! `NonceSource` (a cryptographically secure generator), on construction,
-//! on [`Tunnel::restart`], at the sequence wrap and on every rotation, and
-//! refuses a zero value or one it has already sent under. §7.4 keeps the
-//! passphrase-selecting bit `B` (the nonce's most significant bit) on every
-//! rotation; §7.6 has an announced nonce come into use no sooner than one
-//! second after its announcement, and no different value announced before
-//! it does. A received packet under the endpoint's own nonce (a reflection,
-//! or a peer drawing the same value) is discarded.
+//! §7 encrypts without authenticating (the note closing §7.3); the
+//! [`psk`](super::psk) module says what that can and cannot protect. Two
+//! things hold here whatever arrives and whatever the caller does:
+//!
+//! - **No key stream is used twice.** §7.2: a new nonce "shall be generated
+//!   … at least every time the sequence counter … wraps to zero. This
+//!   ensures that the same IV + Key combination is never reused." A PSK
+//!   endpoint keeps its key and its sequence counter as one value, drops
+//!   the key in the step that wraps the counter, and installs a key only
+//!   for a nonce it has never drawn before from the caller's `NonceSource`
+//!   (on construction, on [`Tunnel::restart`], on every rotation and at the
+//!   wrap; never zero, never the peer's, keeping the §7.4 `B` bit). If no
+//!   such nonce can be drawn at the wrap, every send is refused with
+//!   [`Error::RekeyRequired`](crate::Error::RekeyRequired), the keep-alives
+//!   of [`Tunnel::on_deadline`] included, and
+//!   [`TunnelEvent::RekeyRequired`] is reported, until a draw succeeds. The
+//!   sequence number never restarts within one endpoint, and its first
+//!   value is drawn too unless the configuration gives one.
+//! - **A packet from a party without the passphrase changes nothing.** A
+//!   received packet acts on the tunnel only by the standing of the key
+//!   that decrypted it (`PskDecryptor`): under an adopted key it is
+//!   processed, and keeps the tunnel alive (§5.1); under a key on trial a
+//!   verified Reduced Overhead datagram is delivered and keeps an
+//!   established tunnel alive, and nothing else happens (no tunnel comes
+//!   up, no Disconnect is honoured, no keep-alive is reported); anything
+//!   else is discarded and does not count as tunnel traffic. A keep-alive
+//!   in the legacy encapsulation is honoured only when it carries the MAC
+//!   address the peer's keep-alives have carried. A Future Nonce
+//!   Announcement, which §7.6 sends in the clear, only prepares a key.
+//!
+//! §7.6 has an announced nonce come into use no sooner than one second
+//! after its announcement, and no different value announced before it does:
+//! [`Tunnel::rekey`] refuses earlier, and the rotation at the wrap draws a
+//! fresh nonce rather than use an announcement younger than a second by
+//! the latest time the endpoint has been told. A received packet under a
+//! nonce the endpoint itself has drawn (a reflection, or a peer drawing the
+//! same value) is discarded.
 //!
 //! §7.3 notes the key derivation is CPU-intensive and lets a receiver limit
-//! how often it processes a nonce change; the derivations a received packet
-//! or announcement may cost are bounded by the caller's `PskLimits`.
+//! how often it processes a nonce change; the derivations received packets
+//! and announcements may cost are bounded, apart, by the caller's
+//! `PskLimits`.
 
 use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
@@ -61,10 +85,15 @@ use crate::error::Result;
 use {
     super::gre::{Nonce, PassphraseSlot, PskKeyLength},
     super::payload::FutureNonce,
-    super::psk::{Passphrase, Passphrases, PskDecryptor, PskHeaderError, PskKey, psk_words},
+    super::psk::{
+        ADOPTION_PACKETS, KeyStanding, Passphrase, PskDecryptor, PskHeaderError, PskRefusal,
+        SendKeys, psk_words,
+    },
     alloc::boxed::Box,
-    alloc::collections::BTreeSet,
 };
+
+#[cfg(feature = "psk")]
+pub use super::psk::{ANNOUNCE_LEAD, NonceSource, PskLimits};
 
 /// Shortest keep-alive interval §5.6.2 allows (1 s).
 pub const KEEP_ALIVE_INTERVAL_MIN: Duration = Duration::from_secs(1);
@@ -79,10 +108,6 @@ pub const STARTUP_BURST_MAX: u8 = 10;
 /// Keep-alives with `D = 1` sent to acknowledge a Disconnect (§5.6.5: "up
 /// to 3").
 pub const DISCONNECT_ACKS: u8 = 3;
-/// Shortest time between a Future Nonce Announcement and the nonce's use
-/// (§7.6: "no less than one second").
-#[cfg(feature = "psk")]
-pub const ANNOUNCE_LEAD: Duration = Duration::from_secs(1);
 
 /// Embedded: a keep-alive every 5 s, half the §5.6.2 maximum, to spare a
 /// metered or battery link. No run-time cost: a timing.
@@ -257,76 +282,6 @@ impl TunnelTimings {
     }
 }
 
-/// Embedded: 2 key derivations per window, enough for one rotation and one
-/// announcement. A derivation costs about 0.2 ms of CPU.
-#[cfg(feature = "psk")]
-const MAX_DERIVATIONS_EMBEDDED: u32 = 2;
-/// Device: 4 key derivations per window.
-#[cfg(feature = "psk")]
-const MAX_DERIVATIONS_DEVICE: u32 = 4;
-/// Server: 8 key derivations per window.
-#[cfg(feature = "psk")]
-const MAX_DERIVATIONS_SERVER: u32 = 8;
-/// Headend: 16 key derivations per window.
-#[cfg(feature = "psk")]
-const MAX_DERIVATIONS_HEADEND: u32 = 16;
-/// The derivation window on every profile: §7.6's one second between an
-/// announcement and its use, the fastest legitimate rotation pace.
-#[cfg(feature = "psk")]
-const DERIVATION_WINDOW: Duration = ANNOUNCE_LEAD;
-
-/// How much key-derivation work received packets may cause (§7.3's note:
-/// a receiver may limit how often it processes a nonce change).
-#[cfg(feature = "psk")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct PskLimits {
-    /// Derivations allowed per window, over which a packet or announcement
-    /// under an unknown nonce is discarded.
-    pub max_derivations: u32,
-    /// The window.
-    pub window: Duration,
-}
-
-#[cfg(feature = "psk")]
-impl PskLimits {
-    /// The preset of `profile`.
-    #[must_use]
-    pub const fn for_profile(profile: Profile) -> Self {
-        Self {
-            max_derivations: profile.select(
-                MAX_DERIVATIONS_EMBEDDED,
-                MAX_DERIVATIONS_DEVICE,
-                MAX_DERIVATIONS_SERVER,
-                MAX_DERIVATIONS_HEADEND,
-            ),
-            window: DERIVATION_WINDOW,
-        }
-    }
-
-    /// These limits with another derivation count.
-    #[must_use]
-    pub const fn with_max_derivations(mut self, max: u32) -> Self {
-        self.max_derivations = max;
-        self
-    }
-
-    /// These limits with another window.
-    #[must_use]
-    pub const fn with_window(mut self, window: Duration) -> Self {
-        self.window = window;
-        self
-    }
-}
-
-/// Where a PSK endpoint draws its nonces: a cryptographically secure random
-/// generator of the caller's (§7.2: "a random, non-zero nonce").
-#[cfg(feature = "psk")]
-pub trait NonceSource {
-    /// A fresh random 32-bit value.
-    fn random_u32(&mut self) -> u32;
-}
-
 /// PSK settings of a tunnel (§7). It holds no nonce: those come from the
 /// endpoint's `NonceSource`.
 #[cfg(feature = "psk")]
@@ -374,13 +329,16 @@ pub struct TunnelConfig {
     pub capabilities: Capabilities,
     /// Keep-alive interval, timeout, startup burst, disconnect attempts.
     pub timings: TunnelTimings,
-    /// The first GRE Sequence Number sent.
-    pub initial_sequence: TunnelSeq,
+    /// The first GRE Sequence Number sent. `None`: 0 on a clear tunnel; on
+    /// a PSK tunnel a value drawn from the nonce source, so that two
+    /// sessions sharing a passphrase that happen to draw the same nonce
+    /// (§7.2 gives it 32 bits) overlap in fewer counter blocks.
+    pub initial_sequence: Option<TunnelSeq>,
 }
 
 impl TunnelConfig {
     /// A configuration announcing Reduced Overhead support (`V`) and no
-    /// other capability, sequence numbers from 0.
+    /// other capability, with no first sequence number given.
     #[must_use]
     pub fn new(role: Role, mac: MacAddress, timings: TunnelTimings) -> Self {
         Self {
@@ -391,7 +349,7 @@ impl TunnelConfig {
                 ..Capabilities::default()
             },
             timings,
-            initial_sequence: TunnelSeq::new(0),
+            initial_sequence: None,
         }
     }
 
@@ -405,7 +363,7 @@ impl TunnelConfig {
     /// This configuration starting its sequence numbers at `seq`.
     #[must_use]
     pub fn with_initial_sequence(mut self, seq: TunnelSeq) -> Self {
-        self.initial_sequence = seq;
+        self.initial_sequence = Some(seq);
         self
     }
 }
@@ -435,12 +393,19 @@ pub enum TunnelEvent {
         /// Its JSON text, empty when none.
         json: String,
     },
-    /// The remote endpoint announced its next PSK nonce (§7.6), and its key
-    /// was derived ahead.
+    /// A Future Nonce Announcement arrived (§7.6) and the key of its nonce
+    /// is held ahead. The message is in the clear (Figure 13): it may not
+    /// be the remote endpoint's.
     #[cfg(feature = "psk")]
     FutureNonce(Nonce),
-    /// A packet was discarded (§5.1): counted as tunnel traffic once the
-    /// tunnel is up, not used.
+    /// The PSK sequence number wrapped and no fresh nonce could be drawn
+    /// (§7.2): nothing is sent until a draw succeeds, on the next send or
+    /// [`Tunnel::rekey`]. Reported once per wrap.
+    #[cfg(feature = "psk")]
+    RekeyRequired,
+    /// A packet was discarded (§5.1). On a clear tunnel it still counts as
+    /// tunnel traffic once the tunnel is up; on a PSK tunnel only when an
+    /// adopted key decrypted it.
     Discarded {
         /// Its GRE Protocol Type.
         protocol_type: ProtocolType,
@@ -475,13 +440,16 @@ pub enum DiscardReason {
     /// Encrypted with the insecure TR-06-2:2020 IV layout (`RV = 000`),
     /// which §7.2 asks to be reported to the operator.
     InsecureIvLayout,
-    /// Encrypted under this endpoint's own transmit nonce.
+    /// Encrypted under a nonce this endpoint has drawn for itself.
     OwnNonce,
     /// A new nonce over the caller's `PskLimits` derivation budget.
     DerivationBudget,
-    /// A Future Nonce Announcement not acted on: received before any traffic
-    /// under the current key decrypted, or naming a different value while an
-    /// announced one is still unused (§7.6).
+    /// Decrypted to nothing that shows its sender holds the passphrase:
+    /// under a key not adopted, or a legacy keep-alive that does not carry
+    /// the peer's MAC address.
+    Unverified,
+    /// A Future Nonce Announcement not acted on: received before any key
+    /// was adopted, or naming a zero nonce or one of this endpoint's own.
     AnnouncementIgnored,
     /// Malformed.
     Malformed,
@@ -501,6 +469,7 @@ impl DiscardReason {
             Self::InsecureIvLayout => "insecure IV layout",
             Self::OwnNonce => "own nonce",
             Self::DerivationBudget => "derivation budget",
+            Self::Unverified => "unverified",
             Self::AnnouncementIgnored => "announcement ignored",
             Self::Malformed => "malformed",
         }
@@ -510,94 +479,26 @@ impl DiscardReason {
 broadcast_core::impl_spec_display!(DiscardReason);
 
 #[cfg(feature = "psk")]
+#[derive(Debug)]
 struct PskState {
-    passphrases: Passphrases,
-    key_length: PskKeyLength,
-    limits: PskLimits,
-    source: Box<dyn NonceSource + Send>,
-    slot: PassphraseSlot,
-    tx: (Nonce, PskKey),
-    sent_under: BTreeSet<u32>,
-    announced: Option<(Nonce, Instant)>,
+    tx: SendKeys,
     rx: PskDecryptor,
-    rx_verified: bool,
-    window_start: Option<Instant>,
-    window_used: u32,
+    rekey_reported: bool,
 }
 
-#[cfg(feature = "psk")]
-impl core::fmt::Debug for PskState {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("PskState")
-            .field("key_length", &self.key_length)
-            .field("slot", &self.slot)
-            .field("tx_nonce", &self.tx.0)
-            .finish_non_exhaustive()
-    }
-}
-
-#[cfg(feature = "psk")]
-fn fresh_nonce(
-    source: &mut dyn NonceSource,
-    slot: PassphraseSlot,
-    sent_under: &BTreeSet<u32>,
-) -> Result<Nonce> {
-    let slot_bit = match slot {
-        PassphraseSlot::Even => 0,
-        PassphraseSlot::Odd => Nonce::PASSPHRASE_BIT,
-    };
-    let value = (source.random_u32() & !Nonce::PASSPHRASE_BIT) | slot_bit;
-    if value == 0 || sent_under.contains(&value) {
-        return Err(InvalidField::new(
-            "psk_nonce",
-            "the nonce source repeated a value or gave zero (§7.2)",
-        )
-        .into());
-    }
-    Ok(Nonce::new(value))
-}
-
-#[cfg(feature = "psk")]
-impl PskState {
-    fn draw(&mut self) -> Result<Nonce> {
-        fresh_nonce(self.source.as_mut(), self.slot, &self.sent_under)
-    }
-
-    fn switch_to(&mut self, nonce: Nonce) {
-        self.sent_under.insert(nonce.get());
-        let key = PskKey::derive(
-            self.passphrases.get(nonce.passphrase()),
-            nonce,
-            self.key_length,
-        );
-        self.tx = (nonce, key);
-        self.announced = None;
-    }
-
-    fn rotate(&mut self) -> Result<()> {
-        let nonce = match self.announced {
-            Some((n, _)) => n,
-            None => self.draw()?,
-        };
-        self.switch_to(nonce);
-        Ok(())
-    }
-
-    fn spend(&mut self, now: Instant) -> bool {
-        let fresh = self
-            .window_start
-            .and_then(|s| s.checked_add(self.limits.window))
-            .is_none_or(|end| now >= end);
-        if fresh {
-            self.window_start = Some(now);
-            self.window_used = 0;
-        }
-        if self.window_used >= self.limits.max_derivations {
-            return false;
-        }
-        self.window_used += 1;
-        true
-    }
+/// What let a received packet in, which decides what it may do.
+enum Standing {
+    /// A clear tunnel: every packet is the peer's.
+    Clear,
+    /// Decrypted by an adopted key; whether the payload itself is verified.
+    #[cfg(feature = "psk")]
+    Adopted { verified: bool },
+    /// Decrypted, and verified, by a key on trial.
+    #[cfg(feature = "psk")]
+    Trial,
+    /// A Future Nonce Announcement in the clear on a PSK tunnel.
+    #[cfg(feature = "psk")]
+    Announcement,
 }
 
 /// One end of a RIST Main Profile tunnel.
@@ -611,6 +512,7 @@ pub struct Tunnel {
     disconnects_sent: u8,
     outgoing: VecDeque<Vec<u8>>,
     events: VecDeque<TunnelEvent>,
+    clock: Option<Instant>,
     #[cfg(feature = "psk")]
     psk: Option<PskState>,
 }
@@ -627,7 +529,7 @@ impl Tunnel {
     pub fn new(config: TunnelConfig) -> Result<Self> {
         config.timings.check()?;
         Ok(Self {
-            next_seq: config.initial_sequence,
+            next_seq: config.initial_sequence.unwrap_or(TunnelSeq::new(0)),
             config,
             state: TunnelState::Idle,
             last_heard: None,
@@ -635,16 +537,19 @@ impl Tunnel {
             disconnects_sent: 0,
             outgoing: VecDeque::new(),
             events: VecDeque::new(),
+            clock: None,
             #[cfg(feature = "psk")]
             psk: None,
         })
     }
 
-    /// An idle endpoint encrypting under `psk`, drawing its first nonce from
-    /// `nonces` now and every later one from it too.
+    /// An idle endpoint encrypting under `psk`, drawing its first nonce
+    /// (and, unless the configuration gives one, its first sequence number)
+    /// from `nonces` now and every later nonce from it too.
     ///
     /// # Errors
-    /// As [`new`](Self::new), or the source gave zero.
+    /// As [`new`](Self::new); a zero count or window in the `PskLimits`; or
+    /// the source gave no usable nonce.
     #[cfg(feature = "psk")]
     pub fn with_psk(
         config: TunnelConfig,
@@ -652,26 +557,20 @@ impl Tunnel {
         nonces: Box<dyn NonceSource + Send>,
     ) -> Result<Self> {
         let mut tunnel = Self::new(config)?;
-        let mut nonces = nonces;
-        let sent_under = BTreeSet::new();
-        let first = fresh_nonce(nonces.as_mut(), PassphraseSlot::Even, &sent_under)?;
-        let key = PskKey::derive(&psk.passphrase, first, psk.key_length);
-        let mut state = PskState {
-            rx: PskDecryptor::new(psk.passphrase.clone()),
-            passphrases: Passphrases::new(psk.passphrase),
-            key_length: psk.key_length,
-            limits: psk.limits,
-            source: nonces,
-            slot: PassphraseSlot::Even,
-            tx: (first, key),
-            sent_under,
-            announced: None,
-            rx_verified: false,
-            window_start: None,
-            window_used: 0,
-        };
-        state.sent_under.insert(first.get());
-        tunnel.psk = Some(state);
+        let rx = PskDecryptor::new(psk.passphrase.clone(), psk.limits)?;
+        let tx = SendKeys::new(
+            psk.passphrase,
+            psk.key_length,
+            psk.limits.nonce_draws,
+            nonces,
+            tunnel.config.initial_sequence,
+            &rx,
+        )?;
+        tunnel.psk = Some(PskState {
+            tx,
+            rx,
+            rekey_reported: false,
+        });
         Ok(tunnel)
     }
 
@@ -687,6 +586,7 @@ impl Tunnel {
     /// # Errors
     /// As [`send_datagram`](Self::send_datagram).
     pub fn start(&mut self, now: Instant) -> Result<()> {
+        self.tick(now);
         if self.config.role == Role::Client && self.state == TunnelState::Idle {
             self.state = TunnelState::Connecting;
             self.last_heard = Some(now);
@@ -700,21 +600,21 @@ impl Tunnel {
 
     /// Start a new session after a disconnect or a timeout: back to idle
     /// (then [`start`](Self::start)), with a fresh PSK nonce and the
-    /// sequence numbers continuing, so nothing sent repeats a (key, IV)
-    /// pair of the session before (§7.2).
+    /// sequence numbers continuing, and with no receive key adopted: the
+    /// peer is verified again.
     ///
     /// # Errors
     /// [`Error::InvalidField`](crate::Error::InvalidField) while the tunnel
-    /// is still running, or when the nonce source fails.
+    /// is still running, or when the nonce source fails; the tunnel is then
+    /// unchanged.
     pub fn restart(&mut self) -> Result<()> {
         if !self.state.ended() {
             return Err(InvalidField::new("tunnel", "restart only an ended tunnel").into());
         }
         #[cfg(feature = "psk")]
         if let Some(psk) = &mut self.psk {
-            let nonce = psk.draw()?;
-            psk.switch_to(nonce);
-            psk.rx_verified = false;
+            psk.tx.renew(&psk.rx)?;
+            psk.rx.end_session();
         }
         self.state = TunnelState::Idle;
         self.last_heard = None;
@@ -727,8 +627,9 @@ impl Tunnel {
     ///
     /// # Errors
     /// [`Error::InvalidField`](crate::Error::InvalidField) when the tunnel is
-    /// not carrying traffic (idle, disconnecting, closed or timed out), or
-    /// when a PSK rotation at the sequence wrap fails.
+    /// not carrying traffic (idle, disconnecting, closed or timed out);
+    /// [`Error::RekeyRequired`](crate::Error::RekeyRequired) when the PSK
+    /// sequence number has wrapped and no fresh nonce can be drawn.
     pub fn send_datagram(
         &mut self,
         source_port: u16,
@@ -781,22 +682,12 @@ impl Tunnel {
     /// # Errors
     /// [`Error::InvalidField`](crate::Error::InvalidField) for a tunnel
     /// without PSK, an announced nonce less than a second old, or a failing
-    /// source.
+    /// source; nothing has changed then.
     #[cfg(feature = "psk")]
     pub fn rekey(&mut self, now: Instant) -> Result<()> {
+        self.tick(now);
         let psk = self.psk_mut()?;
-        if let Some((_, at)) = psk.announced
-            && at
-                .checked_add(ANNOUNCE_LEAD)
-                .is_none_or(|ready| now < ready)
-        {
-            return Err(InvalidField::new(
-                "rekey",
-                "an announced nonce comes into use one second after its announcement (§7.6)",
-            )
-            .into());
-        }
-        psk.rotate()
+        psk.tx.rekey(now, &psk.rx)
     }
 
     /// Announce the nonce this endpoint will use next (§7.6), in the clear,
@@ -807,28 +698,23 @@ impl Tunnel {
     /// As [`rekey`](Self::rekey), or the tunnel is not sending.
     #[cfg(feature = "psk")]
     pub fn announce_nonce(&mut self, now: Instant) -> Result<Nonce> {
+        self.tick(now);
         if !self.state.sends() {
             return Err(not_sending());
         }
         let psk = self.psk_mut()?;
-        let nonce = match psk.announced {
-            Some((n, _)) => n,
-            None => {
-                let n = psk.draw()?;
-                psk.announced = Some((n, now));
-                n
-            }
-        };
+        let nonce = psk.tx.announce(now, &psk.rx)?;
         let mut wire = GreHeader::new(ProtocolType::Vsf, RistVersion::CURRENT)
-            .with_key_length(psk.key_length)
+            .with_key_length(psk.tx.key_length())
             .try_to_bytes()?;
         wire.extend_from_slice(&VsfPacket::FutureNonce(FutureNonce { nonce }).try_to_bytes()?);
         self.outgoing.push_back(wire);
         Ok(nonce)
     }
 
-    /// Load `passphrase` into `slot` for sending and receiving (§7.4). The
-    /// slot in use for sending cannot be replaced: load the other one, then
+    /// Load `passphrase` into `slot` for sending and receiving (§7.4);
+    /// every receive key of that slot is dropped. The slot in use for
+    /// sending cannot be replaced: load the other one, then
     /// [`switch_passphrase`](Self::switch_passphrase).
     ///
     /// # Errors
@@ -837,16 +723,8 @@ impl Tunnel {
     #[cfg(feature = "psk")]
     pub fn set_passphrase(&mut self, slot: PassphraseSlot, passphrase: Passphrase) -> Result<()> {
         let psk = self.psk_mut()?;
-        if slot == psk.slot {
-            return Err(
-                InvalidField::new("passphrase_slot", "load the slot not in use (§7.4)").into(),
-            );
-        }
-        psk.passphrases.set(slot, passphrase.clone());
+        psk.tx.set_passphrase(slot, passphrase.clone())?;
         psk.rx.set_passphrase(slot, passphrase);
-        if psk.announced.is_some_and(|(n, _)| n.passphrase() == slot) {
-            psk.announced = None;
-        }
         Ok(())
     }
 
@@ -854,23 +732,26 @@ impl Tunnel {
     /// the inverted `B` bit.
     ///
     /// # Errors
-    /// As [`set_passphrase`](Self::set_passphrase), or a failing source.
+    /// A tunnel without PSK, or a failing source; nothing has changed then.
     #[cfg(feature = "psk")]
     pub fn switch_passphrase(&mut self) -> Result<()> {
         let psk = self.psk_mut()?;
-        psk.slot = match psk.slot {
-            PassphraseSlot::Even => PassphraseSlot::Odd,
-            PassphraseSlot::Odd => PassphraseSlot::Even,
-        };
-        psk.announced = None;
-        psk.rotate()
+        psk.tx.switch_slot(&psk.rx)
     }
 
-    /// The nonce this endpoint sends under.
+    /// The nonce this endpoint sends under (the last one, while a rekey is
+    /// required).
     #[cfg(feature = "psk")]
     #[must_use]
     pub fn psk_nonce(&self) -> Option<Nonce> {
-        self.psk.as_ref().map(|p| p.tx.0)
+        self.psk.as_ref().map(|p| p.tx.nonce())
+    }
+
+    /// The nonce of the remote endpoint whose key is adopted.
+    #[cfg(feature = "psk")]
+    #[must_use]
+    pub fn peer_nonce(&self) -> Option<Nonce> {
+        self.psk.as_ref().and_then(|p| p.rx.adopted())
     }
 
     /// Key derivations received traffic has cost so far.
@@ -885,6 +766,13 @@ impl Tunnel {
         self.psk
             .as_mut()
             .ok_or_else(|| InvalidField::new("psk", "this tunnel has no PSK").into())
+    }
+
+    /// Note the latest time the caller has given; it never moves back.
+    fn tick(&mut self, now: Instant) {
+        if self.clock.is_none_or(|known| now > known) {
+            self.clock = Some(now);
+        }
     }
 
     /// The next datagram to send to the remote endpoint.
@@ -919,6 +807,7 @@ impl Tunnel {
     /// # Errors
     /// As [`send_datagram`](Self::send_datagram).
     pub fn on_deadline(&mut self, now: Instant) -> Result<()> {
+        self.tick(now);
         if !self.state.sends() {
             return Ok(());
         }
@@ -946,37 +835,71 @@ impl Tunnel {
     /// Process one datagram received from the remote endpoint.
     ///
     /// A packet that cannot be used is reported as
-    /// [`TunnelEvent::Discarded`]; once the tunnel is up it still counts as
-    /// tunnel traffic (§5.1). Only a datagram that is not a GRE packet of
-    /// version 0 at all is an error.
+    /// [`TunnelEvent::Discarded`]. On a clear tunnel it still counts as
+    /// tunnel traffic once the tunnel is up (§5.1); on a PSK tunnel only a
+    /// packet an adopted key decrypted does, and a verified one under a key
+    /// on trial. Only a datagram that is not a GRE packet of version 0 at
+    /// all is an error.
     ///
     /// # Errors
-    /// The datagram is not a GRE packet of version 0.
+    /// The datagram is not a GRE packet of version 0; or a keep-alive this
+    /// packet called for could not be sent
+    /// ([`Error::RekeyRequired`](crate::Error::RekeyRequired)).
     pub fn on_datagram(&mut self, datagram: &[u8], now: Instant) -> Result<()> {
         let packet = GrePacket::parse(datagram)?;
+        self.tick(now);
         if self.state.ended() {
             return Ok(());
         }
         let protocol_type = packet.header.protocol_type;
-        let clear = match self.classify(&packet, now) {
-            Ok(clear) => clear,
+        let (clear, standing) = match self.classify(&packet, now) {
+            Ok(admitted) => admitted,
             Err(reason) => {
-                self.traffic(now);
+                if !self.is_psk() {
+                    self.traffic(now);
+                }
                 self.discard(protocol_type, reason);
                 return Ok(());
             }
         };
-        let Ok(payload) = TunnelPayload::parse_for(protocol_type, &clear) else {
-            self.traffic(now);
+        let parsed = TunnelPayload::parse_for(protocol_type, &clear);
+        match standing {
+            Standing::Clear => self.heard(now)?,
+            #[cfg(feature = "psk")]
+            Standing::Adopted { verified: true } => self.heard(now)?,
+            #[cfg(feature = "psk")]
+            Standing::Adopted { verified: false } | Standing::Trial => self.traffic(now),
+            #[cfg(feature = "psk")]
+            Standing::Announcement => {}
+        }
+        let Ok(payload) = parsed else {
             self.discard(protocol_type, DiscardReason::Malformed);
             return Ok(());
         };
-        if self.authentic(&packet.header, &payload) {
-            self.heard(now)?;
-        } else {
-            self.traffic(now);
+        match standing {
+            #[cfg(feature = "psk")]
+            Standing::Trial => {
+                if let Some(datagram) = payload.reduced_overhead() {
+                    self.deliver(datagram);
+                }
+                Ok(())
+            }
+            #[cfg(feature = "psk")]
+            Standing::Adopted { verified: false }
+                if matches!(payload, TunnelPayload::LegacyKeepAlive(_)) =>
+            {
+                self.discard(protocol_type, DiscardReason::Unverified);
+                Ok(())
+            }
+            _ => self.on_payload(&payload, &packet.header, now),
         }
-        self.on_payload(&payload, &packet.header, now)
+    }
+
+    fn is_psk(&self) -> bool {
+        #[cfg(feature = "psk")]
+        return self.psk.is_some();
+        #[cfg(not(feature = "psk"))]
+        false
     }
 
     /// Traffic that keeps an established tunnel alive (§5.1) but does not
@@ -987,38 +910,11 @@ impl Tunnel {
         }
     }
 
-    /// Whether a packet shows the remote endpoint is there: anything on a
-    /// clear tunnel; on a PSK tunnel, an encrypted packet whose payload
-    /// decrypted to a RIST message (the only check AES-CTR without
-    /// authentication allows, §7.3), which also marks the current receive
-    /// key as in use by the peer.
-    fn authentic(&mut self, header: &GreHeader, payload: &TunnelPayload<'_>) -> bool {
-        #[cfg(not(feature = "psk"))]
-        let _ = (header, payload);
-        #[cfg(feature = "psk")]
-        if let Some(psk) = &mut self.psk {
-            let recognised = header.nonce.is_some()
-                && matches!(
-                    payload,
-                    TunnelPayload::Vsf(
-                        VsfPacket::ReducedOverhead(_)
-                            | VsfPacket::KeepAlive(_)
-                            | VsfPacket::FutureNonce(_)
-                    ) | TunnelPayload::LegacyKeepAlive(_)
-                );
-            if recognised {
-                psk.rx_verified = true;
-            }
-            return recognised;
-        }
-        true
-    }
-
     fn classify(
         &mut self,
         packet: &GrePacket<'_>,
         now: Instant,
-    ) -> core::result::Result<Vec<u8>, DiscardReason> {
+    ) -> core::result::Result<(Vec<u8>, Standing), DiscardReason> {
         #[cfg(not(feature = "psk"))]
         let _ = now;
         if !packet.header.rist_version.is_processable() {
@@ -1034,7 +930,7 @@ impl Tunnel {
         if packet.header.nonce.is_some() {
             return Err(DiscardReason::Encrypted);
         }
-        Ok(packet.body.to_vec())
+        Ok((packet.body.to_vec(), Standing::Clear))
     }
 
     #[cfg(feature = "psk")]
@@ -1042,32 +938,33 @@ impl Tunnel {
         psk: &mut PskState,
         packet: &GrePacket<'_>,
         now: Instant,
-    ) -> core::result::Result<Vec<u8>, DiscardReason> {
+    ) -> core::result::Result<(Vec<u8>, Standing), DiscardReason> {
         if packet.header.nonce.is_none() {
             let announcement = TunnelPayload::parse_for(packet.header.protocol_type, packet.body)
                 .is_ok_and(|p| matches!(p, TunnelPayload::Vsf(VsfPacket::FutureNonce(_))));
             return if announcement {
-                Ok(packet.body.to_vec())
+                Ok((packet.body.to_vec(), Standing::Announcement))
             } else {
                 Err(DiscardReason::NotEncrypted)
             };
         }
-        let (nonce, _) = psk_words(&packet.header).map_err(|e| match e {
-            PskHeaderError::InsecureIvLayout => DiscardReason::InsecureIvLayout,
-            PskHeaderError::ZeroNonce => DiscardReason::ZeroNonce,
-            _ => DiscardReason::Malformed,
-        })?;
-        if psk.sent_under.contains(&nonce.get()) {
+        if psk_words(&packet.header).is_ok_and(|(nonce, _)| psk.tx.has_drawn(nonce)) {
             return Err(DiscardReason::OwnNonce);
         }
-        let length = packet.header.key_length;
-        if !psk.rx.has_key(nonce, length) {
-            if !psk.spend(now) {
-                return Err(DiscardReason::DerivationBudget);
-            }
-            psk.rx_verified = false;
-        }
-        psk.rx.decrypt(packet).map_err(|_| DiscardReason::Malformed)
+        let opened = psk.rx.open(packet, now).map_err(|refusal| match refusal {
+            PskRefusal::Header(PskHeaderError::InsecureIvLayout) => DiscardReason::InsecureIvLayout,
+            PskRefusal::Header(PskHeaderError::ZeroNonce) => DiscardReason::ZeroNonce,
+            PskRefusal::DerivationBudget => DiscardReason::DerivationBudget,
+            PskRefusal::Unverified => DiscardReason::Unverified,
+            _ => DiscardReason::Malformed,
+        })?;
+        let standing = match opened.standing() {
+            KeyStanding::Adopted => Standing::Adopted {
+                verified: opened.verified(),
+            },
+            _ => Standing::Trial,
+        };
+        Ok((opened.into_clear(), standing))
     }
 
     fn heard(&mut self, now: Instant) -> Result<()> {
@@ -1077,7 +974,9 @@ impl Tunnel {
                 self.state = TunnelState::Up;
                 self.events.push_back(TunnelEvent::Up);
                 self.next_keep_alive = now.checked_add(self.config.timings.keep_alive_interval);
-                self.queue_keep_alive(false)?;
+                for _ in 0..self.answering_keep_alives() {
+                    self.queue_keep_alive(false)?;
+                }
             }
             TunnelState::Connecting => {
                 self.state = TunnelState::Up;
@@ -1104,11 +1003,7 @@ impl Tunnel {
         #[cfg(not(feature = "psk"))]
         let _ = (header, now);
         if let Some(datagram) = payload.reduced_overhead() {
-            self.events.push_back(TunnelEvent::Datagram {
-                source_port: datagram.source_port,
-                destination_port: datagram.destination_port,
-                payload: datagram.payload.to_vec(),
-            });
+            self.deliver(datagram);
             return Ok(());
         }
         if let Some(keep_alive) = payload.keep_alive() {
@@ -1128,6 +1023,26 @@ impl Tunnel {
         Ok(())
     }
 
+    fn deliver(&mut self, datagram: &ReducedOverhead<'_>) {
+        self.events.push_back(TunnelEvent::Datagram {
+            source_port: datagram.source_port,
+            destination_port: datagram.destination_port,
+            payload: datagram.payload.to_vec(),
+        });
+    }
+
+    /// Keep-alives a tunnel sends on coming up from idle (§5.6.2: a server
+    /// "shall start sending messages … as soon as it receives the first
+    /// message"): one, or on a PSK tunnel as many as a peer applying the
+    /// same rule needs to adopt this end's key.
+    fn answering_keep_alives(&self) -> u32 {
+        #[cfg(feature = "psk")]
+        if self.psk.is_some() {
+            return ADOPTION_PACKETS;
+        }
+        1
+    }
+
     #[cfg(feature = "psk")]
     fn on_announcement(&mut self, nonce: Nonce, header: &GreHeader, now: Instant) {
         let protocol_type = header.protocol_type;
@@ -1138,22 +1053,19 @@ impl Tunnel {
         let length = if header.rist_version.signals_key_length() {
             header.key_length
         } else {
-            psk.key_length
+            psk.tx.key_length()
         };
-        let reason = if !psk.rx_verified || psk.rx.has_pending() || nonce.get() == 0 {
-            Some(DiscardReason::AnnouncementIgnored)
-        } else if psk.rx.has_key(nonce, length) {
-            None
-        } else if !psk.spend(now) {
-            Some(DiscardReason::DerivationBudget)
-        } else if psk.rx.prepare(nonce, length) {
-            None
+        let prepared = if psk.tx.has_drawn(nonce) {
+            Err(DiscardReason::AnnouncementIgnored)
         } else {
-            Some(DiscardReason::AnnouncementIgnored)
+            psk.rx.prepare(nonce, length, now).map_err(|e| match e {
+                PskRefusal::DerivationBudget => DiscardReason::DerivationBudget,
+                _ => DiscardReason::AnnouncementIgnored,
+            })
         };
-        match reason {
-            Some(reason) => self.discard(protocol_type, reason),
-            None => self.events.push_back(TunnelEvent::FutureNonce(nonce)),
+        match prepared {
+            Ok(()) => self.events.push_back(TunnelEvent::FutureNonce(nonce)),
+            Err(reason) => self.discard(protocol_type, reason),
         }
     }
 
@@ -1189,49 +1101,35 @@ impl Tunnel {
     }
 
     fn queue(&mut self, message: VsfPacket<'_>) -> Result<()> {
-        let header =
-            GreHeader::new(ProtocolType::Vsf, RistVersion::CURRENT).with_sequence(self.next_seq);
         let mut payload = message.try_to_bytes()?;
-        let header = self.protect(header, &mut payload);
+        let header = GreHeader::new(ProtocolType::Vsf, RistVersion::CURRENT);
+        let header = self.number(header, &mut payload)?;
         let mut wire = header.try_to_bytes()?;
         wire.extend_from_slice(&payload);
         self.outgoing.push_back(wire);
-        let (next, wrapped) = self.next_seq.get().overflowing_add(1);
-        self.next_seq = TunnelSeq::new(next);
-        if wrapped {
-            self.on_wrap()?;
-        }
         Ok(())
     }
 
-    #[cfg(feature = "psk")]
-    fn on_wrap(&mut self) -> Result<()> {
-        match &mut self.psk {
-            Some(psk) => psk.rotate(),
-            None => Ok(()),
+    /// Give a packet its sequence number and, on a PSK tunnel, encrypt its
+    /// payload under the nonce that goes with that number.
+    fn number(&mut self, header: GreHeader, payload: &mut [u8]) -> Result<GreHeader> {
+        #[cfg(not(feature = "psk"))]
+        let _ = payload;
+        #[cfg(feature = "psk")]
+        if let Some(psk) = &mut self.psk {
+            let sealed = psk.tx.seal(payload, self.clock, &psk.rx);
+            let must_rekey = psk.tx.must_rekey();
+            if must_rekey && !psk.rekey_reported {
+                self.events.push_back(TunnelEvent::RekeyRequired);
+            }
+            psk.rekey_reported = must_rekey;
+            let (nonce, seq) = sealed?;
+            return Ok(header
+                .with_sequence(seq)
+                .with_nonce(nonce, psk.tx.key_length()));
         }
-    }
-
-    #[cfg(not(feature = "psk"))]
-    fn on_wrap(&mut self) -> Result<()> {
-        Ok(())
-    }
-
-    #[cfg(feature = "psk")]
-    fn protect(&mut self, header: GreHeader, payload: &mut [u8]) -> GreHeader {
-        let Some(psk) = &self.psk else {
-            return header;
-        };
-        let (nonce, key) = &psk.tx;
-        let header = header.with_nonce(*nonce, psk.key_length);
-        if let Some(seq) = header.sequence {
-            key.apply_keystream(seq, payload);
-        }
-        header
-    }
-
-    #[cfg(not(feature = "psk"))]
-    fn protect(&mut self, header: GreHeader, _payload: &mut [u8]) -> GreHeader {
-        header
+        let header = header.with_sequence(self.next_seq);
+        self.next_seq = TunnelSeq::new(self.next_seq.get().wrapping_add(1));
+        Ok(header)
     }
 }

@@ -161,20 +161,30 @@ fn every_clear_datagram_round_trips() {
 #[cfg(feature = "psk")]
 mod psk {
     use super::*;
+    use broadcast_core::Profile;
+    use broadcast_core::stage::Instant;
     use rist_runtime::tunnel::PskKeyLength;
-    use rist_runtime::tunnel::psk::{Passphrase, PskDecryptor, PskKey};
+    use rist_runtime::tunnel::psk::{
+        KeyStanding, Passphrase, PskDecryptor, PskKey, PskLimits, PskRefusal,
+    };
 
     const PASSPHRASE: &[u8] = b"testpassphrase123";
+
+    fn decryptor(passphrase: &[u8]) -> PskDecryptor {
+        PskDecryptor::new(
+            Passphrase::new(passphrase),
+            PskLimits::for_profile(Profile::Server),
+        )
+        .unwrap()
+    }
 
     #[test]
     fn the_psk_run_decrypts_to_the_plain_runs_stream() {
         let Some(all) = capture("main-psk-aes128") else {
             return;
         };
-        let mut ciphers = [
-            PskDecryptor::new(Passphrase::new(PASSPHRASE)),
-            PskDecryptor::new(Passphrase::new(PASSPHRASE)),
-        ];
+        let mut ciphers = [decryptor(PASSPHRASE), decryptor(PASSPHRASE)];
+        let mut on_trial = [0, 0];
         let mut keys: Vec<(u32, PskKey)> = Vec::new();
         let mut census = Census::default();
         for (i, d) in all.iter().enumerate() {
@@ -182,9 +192,12 @@ mod psk {
             assert_eq!(packet.try_to_bytes().unwrap(), d.bytes, "#{i}");
             let header = packet.header;
             assert_eq!(header.key_length, PskKeyLength::Aes128);
-            let clear = ciphers[usize::from(d.from_sender)]
-                .decrypt(&packet)
-                .unwrap();
+            let side = usize::from(d.from_sender);
+            let opened = ciphers[side]
+                .open(&packet, Instant::from_millis(i as u64))
+                .unwrap_or_else(|e| panic!("#{i}: {e}"));
+            on_trial[side] += usize::from(opened.standing() == KeyStanding::Trial);
+            let clear = opened.into_clear();
             let payload = TunnelPayload::parse_for(header.protocol_type, &clear)
                 .unwrap_or_else(|e| panic!("#{i}: {e}"));
             classify(&mut census, &payload);
@@ -204,10 +217,20 @@ mod psk {
         assert_eq!(keys.len(), 2, "one nonce per direction");
         for c in &ciphers {
             assert_eq!(c.derivations(), 1, "one key per direction, derived once");
+            assert!(c.adopted().is_some());
         }
+        assert_eq!(
+            on_trial,
+            [2, 2],
+            "librist's three opening keep-alives adopt its key (§5.6.2)"
+        );
 
-        let mut fresh = PskDecryptor::new(Passphrase::new(PASSPHRASE));
-        let decrypt = |p: &GrePacket<'_>| fresh.decrypt(p).unwrap();
+        let mut fresh = decryptor(PASSPHRASE);
+        let mut n = 0;
+        let decrypt = |p: &GrePacket<'_>| {
+            n += 1;
+            fresh.open(p, Instant::from_millis(n)).unwrap().into_clear()
+        };
         let secret = concatenated(media("main-psk-aes128", decrypt).unwrap());
         let plain = concatenated(media("main-plain", |p| p.body.to_vec()).unwrap());
         assert_eq!(secret.len(), 1_181_956);
@@ -219,13 +242,19 @@ mod psk {
         let Some(all) = capture("main-psk-aes128") else {
             return;
         };
-        let packet = GrePacket::parse(&all[0].bytes).unwrap();
-        let mut wrong = PskDecryptor::new(Passphrase::new(b"not the passphrase"));
-        let clear = wrong.decrypt(&packet).unwrap();
-        assert!(!matches!(
-            TunnelPayload::parse_for(packet.header.protocol_type, &clear),
-            Ok(TunnelPayload::Vsf(VsfPacket::KeepAlive(_)))
-        ));
+        let mut wrong = decryptor(b"not the passphrase");
+        for (i, d) in all.iter().enumerate().take(200) {
+            let packet = GrePacket::parse(&d.bytes).unwrap();
+            let refusal = wrong.open(&packet, Instant::from_millis(i as u64 * 1000));
+            assert!(
+                matches!(
+                    refusal,
+                    Err(PskRefusal::Unverified | PskRefusal::DerivationBudget)
+                ),
+                "#{i}: {refusal:?}"
+            );
+        }
+        assert_eq!(wrong.adopted(), None);
     }
 }
 

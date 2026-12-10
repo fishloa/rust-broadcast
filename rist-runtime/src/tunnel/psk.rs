@@ -1,35 +1,187 @@
 //! Pre-Shared Key payload encryption: VSF TR-06-2:2024 §7.2 (the nonce and
 //! the IV), §7.3 (the key: PBKDF2 per RFC 8018 §5.2 with HMAC-SHA-256, 1 024
 //! iterations, the GRE Key as salt; AES-CTR per RFC 3686 §2.1), §7.4
-//! (odd/even passphrases) and Annex B (the key-derivation example the tests
-//! check).
+//! (odd/even passphrases), §7.6 (the Future Nonce Announcement) and Annex B
+//! (the key-derivation example the tests check).
 //!
 //! The whole GRE payload is encrypted; the header stays in the clear. The
 //! counter block is the 32-bit GRE Sequence Number followed by twelve zero
 //! bytes (Figure 10), so the key stream of a packet is a function of the
-//! passphrase, the nonce and the sequence number alone: §7.2 requires the
-//! nonce to be random and non-zero and renewed so that "the same IV + Key
-//! combination is never reused". The sending side that enforces this is
-//! [`super::endpoint::Tunnel`]; this module holds the key and the receiving
-//! side's key cache. The TR-06-2:2020 arrangement (`RV = 000`, the sequence
-//! number as the low word) is insecure and refused.
+//! passphrase, the nonce and the sequence number alone. The TR-06-2:2020
+//! arrangement (`RV = 000`, the sequence number as the low word) is insecure
+//! and refused.
 //!
-//! Key schedules and passphrases are wiped when dropped and never printed.
+//! # What PSK protects, and what it cannot
+//!
+//! §7 is encryption without authentication. The note closing §7.3 says so:
+//! the algorithm "does not provide origin authentication" and "is
+//! susceptible to replay and data injection attacks". AES-CTR is also
+//! malleable: flipping a ciphertext bit flips the same plaintext bit. So
+//! every decrypted packet is input an attacker may have chosen, and nothing
+//! in this crate can change that:
+//!
+//! - whoever sits on the path can drop, delay, reorder, corrupt or repeat
+//!   packets;
+//! - whoever can read the traffic and send to the receiver can replay
+//!   recorded packets and alter known plaintext, so can inject data, forge a
+//!   Disconnect (the `D` bit of a recorded keep-alive, §5.6.5) or keep a
+//!   dead tunnel looking alive, all without the passphrase;
+//! - a replay of traffic recorded under an earlier nonce is, to the
+//!   receiver, a sender holding the passphrase: it can bring an idle server
+//!   up, and while it lasts it can delay the adoption of the peer's next
+//!   nonce;
+//! - a flood of packets under fresh nonces uses up the derivation budget,
+//!   which delays the first use of a nonce the peer has not used before
+//!   (never the nonce in use);
+//! - two endpoints, or two runs of one endpoint, that share a passphrase and
+//!   draw the same 31 random nonce bits share a key (§7.2 gives the nonce 32
+//!   bits; §7.4 takes one). A random first sequence number shortens the
+//!   overlap; nothing removes it.
+//!
+//! What the two halves of this module do guarantee:
+//!
+//! - **Sending** (`SendKeys`, behind
+//!   [`Tunnel`](super::endpoint::Tunnel)): one endpoint never encrypts two
+//!   packets under the same key and counter block (§7.2: "the same IV + Key
+//!   combination is never reused"). The key and the sequence counter are one
+//!   value: the key is dropped in the step that wraps the counter, and only
+//!   a nonce the endpoint has never drawn before puts a key back. Without
+//!   one the endpoint refuses every send, keep-alives included
+//!   ([`Error::RekeyRequired`]).
+//! - **Receiving** ([`PskDecryptor`]): a party without the passphrase cannot
+//!   change which keys are held, bring a tunnel up or down, or keep it
+//!   alive, except with the probability that a wrong key decrypts to a
+//!   recognised message (at most 3 in 2^32 for each derivation the budget
+//!   allows); and the key the peer is using is never evicted while the peer
+//!   uses it. See [`PskDecryptor`] for the rules.
+//!
+//! Key schedules, passphrases and the SHA-256 states of the key derivation
+//! are wiped when dropped and never printed. The `hmac` and `pbkdf2` crates
+//! do not wipe their own short-lived working blocks.
+
+mod receive;
+mod send;
 
 use alloc::vec::Vec;
+use core::time::Duration;
 
 use aes::cipher::{InnerIvInit, KeyInit, StreamCipher};
 use aes::{Aes128, Aes256};
+use broadcast_core::Profile;
 use broadcast_core::error::InvalidField;
 use ctr::{Ctr128BE, CtrCore};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use super::gre::{
-    AES_128_KEY_BYTES, AES_256_KEY_BYTES, GreHeader, GrePacket, Nonce, PassphraseSlot,
-    PskKeyLength, RistVersion, TunnelSeq,
+    AES_128_KEY_BYTES, AES_256_KEY_BYTES, GreHeader, Nonce, PassphraseSlot, PskKeyLength,
+    RistVersion, TunnelSeq,
 };
 use crate::error::{Error, Result};
+
+pub use receive::{ADOPTION_PACKETS, KeyStanding, Opened, PskDecryptor, PskRefusal};
+pub(crate) use send::SendKeys;
+
+/// Shortest time between a Future Nonce Announcement and the nonce's use
+/// (§7.6: "no less than one second").
+pub const ANNOUNCE_LEAD: Duration = Duration::from_secs(1);
+
+/// Embedded: 2 key derivations per window for each kind of nonce change,
+/// enough for one rotation. A derivation costs about 0.2 ms of CPU.
+const MAX_DERIVATIONS_EMBEDDED: u32 = 2;
+/// Device: 4 key derivations per window.
+const MAX_DERIVATIONS_DEVICE: u32 = 4;
+/// Server: 8 key derivations per window.
+const MAX_DERIVATIONS_SERVER: u32 = 8;
+/// Headend: 16 key derivations per window.
+const MAX_DERIVATIONS_HEADEND: u32 = 16;
+/// The derivation window on every profile: §7.6's one second between an
+/// announcement and its use, the fastest legitimate rotation pace.
+const DERIVATION_WINDOW: Duration = ANNOUNCE_LEAD;
+/// Values drawn for one new nonce on every profile before the draw fails.
+/// A working generator gives a zero or an already used 31-bit value about
+/// once in 2^31 draws for each nonce in use, so a second draw all but
+/// always succeeds; eight failures in a row mean a broken generator. A
+/// count, not a memory size.
+const NONCE_DRAWS: u32 = 8;
+
+/// How much key-derivation work received packets may cause (§7.3's note:
+/// a receiver may limit how often it processes a nonce change), and how
+/// often a new nonce is drawn again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PskLimits {
+    /// Derivations allowed per window for packets under a nonce not held,
+    /// and as many again, counted apart, for Future Nonce Announcements;
+    /// over it the packet or announcement is discarded. At least 1.
+    pub max_derivations: u32,
+    /// The window; not zero.
+    pub window: Duration,
+    /// Values drawn from the `NonceSource` for one new nonce before the draw
+    /// fails (a zero, a value used before or the peer's is drawn again). At
+    /// least 1.
+    pub nonce_draws: u32,
+}
+
+impl PskLimits {
+    /// The preset of `profile`.
+    #[must_use]
+    pub const fn for_profile(profile: Profile) -> Self {
+        Self {
+            max_derivations: profile.select(
+                MAX_DERIVATIONS_EMBEDDED,
+                MAX_DERIVATIONS_DEVICE,
+                MAX_DERIVATIONS_SERVER,
+                MAX_DERIVATIONS_HEADEND,
+            ),
+            window: DERIVATION_WINDOW,
+            nonce_draws: NONCE_DRAWS,
+        }
+    }
+
+    /// These limits with another derivation count.
+    #[must_use]
+    pub const fn with_max_derivations(mut self, max: u32) -> Self {
+        self.max_derivations = max;
+        self
+    }
+
+    /// These limits with another window.
+    #[must_use]
+    pub const fn with_window(mut self, window: Duration) -> Self {
+        self.window = window;
+        self
+    }
+
+    /// These limits with another number of draws.
+    #[must_use]
+    pub const fn with_nonce_draws(mut self, draws: u32) -> Self {
+        self.nonce_draws = draws;
+        self
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        let refuse = |field, reason| Err(InvalidField::new(field, reason).into());
+        if self.max_derivations == 0 {
+            return refuse("max_derivations", "must be at least 1");
+        }
+        if self.window.is_zero() {
+            return refuse("window", "must not be zero");
+        }
+        if self.nonce_draws == 0 {
+            return refuse("nonce_draws", "must be at least 1");
+        }
+        Ok(())
+    }
+}
+
+/// Where a PSK endpoint draws its nonces, and its first sequence number: a
+/// cryptographically secure random generator of the caller's (§7.2: "a
+/// random, non-zero nonce").
+pub trait NonceSource {
+    /// A fresh random 32-bit value.
+    fn random_u32(&mut self) -> u32;
+}
 
 /// PBKDF2 iteration count (§7.3: "shall default to … 1,024 iterations").
 pub const PBKDF2_ITERATIONS: u32 = 1024;
@@ -219,113 +371,9 @@ pub fn psk_words(header: &GreHeader) -> core::result::Result<(Nonce, TunnelSeq),
     Ok((nonce, seq))
 }
 
-/// The receiving side's keys: the key of the nonce in use and one key
-/// derived ahead for an announced nonce (§7.6), each re-derived only when
-/// the nonce changes (§7.2). Sending keys are not kept here, so receiving
-/// never evicts a sending key or the other way round.
-#[derive(Debug, Clone)]
-pub struct PskDecryptor {
-    passphrases: Passphrases,
-    current: Option<(Nonce, PskKey)>,
-    next: Option<(Nonce, PskKey)>,
-    derivations: u64,
-}
-
-impl PskDecryptor {
-    /// A decryptor with both passphrases set to `passphrase` (§7.4).
-    #[must_use]
-    pub fn new(passphrase: Passphrase) -> Self {
-        Self {
-            passphrases: Passphrases::new(passphrase),
-            current: None,
-            next: None,
-            derivations: 0,
-        }
-    }
-
-    /// Replace one passphrase (§7.4). Cached keys of that slot are dropped.
-    pub fn set_passphrase(&mut self, slot: PassphraseSlot, passphrase: Passphrase) {
-        self.passphrases.set(slot, passphrase);
-        for cached in [&mut self.current, &mut self.next] {
-            if cached.as_ref().is_some_and(|(n, _)| n.passphrase() == slot) {
-                *cached = None;
-            }
-        }
-    }
-
-    /// Key derivations run so far.
-    #[must_use]
-    pub const fn derivations(&self) -> u64 {
-        self.derivations
-    }
-
-    /// Whether a packet under `nonce` and `length` decrypts without a new
-    /// derivation.
-    #[must_use]
-    pub fn has_key(&self, nonce: Nonce, length: PskKeyLength) -> bool {
-        [&self.current, &self.next]
-            .into_iter()
-            .flatten()
-            .any(|(n, k)| *n == nonce && k.length() == length)
-    }
-
-    /// Whether a prepared key is waiting for its nonce to come into use.
-    #[must_use]
-    pub const fn has_pending(&self) -> bool {
-        self.next.is_some()
-    }
-
-    fn derive(&mut self, nonce: Nonce, length: PskKeyLength) -> PskKey {
-        self.derivations = self.derivations.saturating_add(1);
-        PskKey::derive(self.passphrases.get(nonce.passphrase()), nonce, length)
-    }
-
-    /// Derive ahead the key of an announced nonce (§7.6). A key already
-    /// prepared and not yet used is kept: §7.6 has a sender announce no new
-    /// value until the announced one is in use, so a second, different
-    /// announcement is refused (`false`) rather than allowed to evict it.
-    pub fn prepare(&mut self, nonce: Nonce, length: PskKeyLength) -> bool {
-        if self.next.is_some() || self.has_key(nonce, length) {
-            return false;
-        }
-        let key = self.derive(nonce, length);
-        self.next = Some((nonce, key));
-        true
-    }
-
-    /// The clear payload of an encrypted packet, its key length taken from
-    /// its `H` bit (§7.2; only the refused `RV = 000` lacks one).
-    ///
-    /// # Errors
-    /// A header that cannot carry a PSK packet ([`psk_words`]).
-    pub fn decrypt(&mut self, packet: &GrePacket<'_>) -> Result<Vec<u8>> {
-        let (nonce, seq) = psk_words(&packet.header)?;
-        let length = packet.header.key_length;
-        let wanted = |n: Nonce, k: &PskKey| n == nonce && k.length() == length;
-        let key = match self.current.take() {
-            Some((n, k)) if wanted(n, &k) => k,
-            _ => match self.next.take() {
-                Some((n, k)) if wanted(n, &k) => k,
-                other => {
-                    self.next = other;
-                    self.derive(nonce, length)
-                }
-            },
-        };
-        let mut clear = packet.body.to_vec();
-        self.current
-            .insert((nonce, key))
-            .1
-            .apply_keystream(seq, &mut clear);
-        Ok(clear)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tunnel::gre::ProtocolType;
-    use broadcast_core::{Parse, Serialize};
 
     const ANNEX_B_PASSPHRASE: &[u8] = b"Reliable Internet Stream Transport";
     const ANNEX_B_NONCE: u32 = 0x5249_5354;
@@ -379,113 +427,5 @@ mod tests {
             }
             assert_eq!(stream, <[u8; IV_LEN]>::from(block), "{length}");
         }
-    }
-
-    fn packet(rv: RistVersion, nonce: u32, length: PskKeyLength, body: &[u8]) -> Vec<u8> {
-        let mut w = GreHeader::new(ProtocolType::Vsf, rv)
-            .with_sequence(TunnelSeq::new(9))
-            .with_nonce(Nonce::new(nonce), length)
-            .try_to_bytes()
-            .unwrap();
-        w.extend_from_slice(body);
-        w
-    }
-
-    #[test]
-    fn decrypt_inverts_the_key_stream_at_either_length() {
-        let pass = Passphrase::new(b"secret");
-        for length in [PskKeyLength::Aes128, PskKeyLength::Aes256] {
-            let mut body = [7u8; 40];
-            PskKey::derive(&pass, Nonce::new(0x1234), length)
-                .apply_keystream(TunnelSeq::new(9), &mut body);
-            assert_ne!(body, [7u8; 40]);
-            let wire = packet(RistVersion::Tr2021, 0x1234, length, &body);
-            let mut rx = PskDecryptor::new(pass.clone());
-            assert_eq!(
-                rx.decrypt(&GrePacket::parse(&wire).unwrap()).unwrap(),
-                [7u8; 40]
-            );
-        }
-    }
-
-    #[test]
-    fn unusable_headers_are_refused_by_kind() {
-        let mut rx = PskDecryptor::new(Passphrase::new(b"k"));
-        let cases = [
-            (
-                packet(RistVersion::Tr2020, 3, PskKeyLength::Aes128, &[0; 4]),
-                PskHeaderError::InsecureIvLayout,
-            ),
-            (
-                packet(RistVersion::Tr2022, 0, PskKeyLength::Aes128, &[0; 4]),
-                PskHeaderError::ZeroNonce,
-            ),
-        ];
-        for (wire, kind) in cases {
-            let p = GrePacket::parse(&wire).unwrap();
-            assert_eq!(psk_words(&p.header), Err(kind));
-            assert!(matches!(rx.decrypt(&p), Err(Error::InvalidField(_))));
-        }
-        let clear = GreHeader::new(ProtocolType::Vsf, RistVersion::Tr2022);
-        assert_eq!(psk_words(&clear), Err(PskHeaderError::MissingNonce));
-        let no_seq = clear.with_nonce(Nonce::new(1), PskKeyLength::Aes128);
-        assert_eq!(psk_words(&no_seq), Err(PskHeaderError::MissingSequence));
-        assert_eq!(rx.derivations(), 0);
-        assert_eq!(
-            alloc::format!("{}", PskHeaderError::ZeroNonce),
-            "zero nonce"
-        );
-        assert_eq!(PskHeaderError::MissingNonce.name(), "no nonce");
-        assert_eq!(PskHeaderError::MissingSequence.name(), "no sequence number");
-    }
-
-    #[test]
-    fn the_b_bit_selects_the_odd_passphrase() {
-        let mut rx = PskDecryptor::new(Passphrase::new(b"old"));
-        rx.set_passphrase(PassphraseSlot::Odd, Passphrase::new(b"new"));
-        let mut body = [3u8; 16];
-        PskKey::derive(
-            &Passphrase::new(b"new"),
-            Nonce::new(0x8000_0001),
-            PskKeyLength::Aes128,
-        )
-        .apply_keystream(TunnelSeq::new(9), &mut body);
-        let wire = packet(
-            RistVersion::Tr2022,
-            0x8000_0001,
-            PskKeyLength::Aes128,
-            &body,
-        );
-        assert_eq!(
-            rx.decrypt(&GrePacket::parse(&wire).unwrap()).unwrap(),
-            [3u8; 16]
-        );
-        rx.set_passphrase(PassphraseSlot::Odd, Passphrase::new(b"newer"));
-        assert!(!rx.has_key(Nonce::new(0x8000_0001), PskKeyLength::Aes128));
-        assert_ne!(
-            rx.decrypt(&GrePacket::parse(&wire).unwrap()).unwrap(),
-            [3u8; 16]
-        );
-    }
-
-    #[test]
-    fn a_prepared_key_is_kept_until_used_and_not_evicted() {
-        let mut rx = PskDecryptor::new(Passphrase::new(b"p"));
-        assert!(rx.prepare(Nonce::new(42), PskKeyLength::Aes128));
-        assert!(
-            !rx.prepare(Nonce::new(43), PskKeyLength::Aes128),
-            "a pending key is not evicted"
-        );
-        assert!(rx.has_pending());
-        assert_eq!(rx.derivations(), 1);
-        let wire = packet(RistVersion::Tr2022, 42, PskKeyLength::Aes128, &[0; 4]);
-        rx.decrypt(&GrePacket::parse(&wire).unwrap()).unwrap();
-        assert_eq!(rx.derivations(), 1, "the prepared key was used");
-        assert!(!rx.has_pending());
-        assert!(
-            !rx.prepare(Nonce::new(42), PskKeyLength::Aes128),
-            "already in use"
-        );
-        assert!(rx.prepare(Nonce::new(43), PskKeyLength::Aes128));
     }
 }

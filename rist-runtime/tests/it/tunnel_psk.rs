@@ -184,7 +184,7 @@ fn a_flood_of_new_nonces_stays_within_the_budget() {
 }
 
 #[test]
-fn an_announcement_is_used_and_never_evicted_by_a_spoof() {
+fn an_announcement_is_used_and_survives_a_spoof() {
     let (mut c, mut s) = pair();
     let announced = c.announce_nonce(at(10)).unwrap();
     assert_eq!(
@@ -205,10 +205,14 @@ fn an_announcement_is_used_and_never_evicted_by_a_spoof() {
     );
     s.on_datagram(&wire[0], at(21)).unwrap();
     assert_eq!(events(&mut s), [TunnelEvent::FutureNonce(announced)]);
-    let derived = s.receive_derivations();
     s.on_datagram(&spoofed_announcement(0x7777), at(22))
         .unwrap();
-    assert_eq!(reasons(&mut s), [DiscardReason::AnnouncementIgnored]);
+    assert_eq!(
+        events(&mut s),
+        [TunnelEvent::FutureNonce(Nonce::new(0x7777))],
+        "held beside the first, which it does not displace"
+    );
+    let derived = s.receive_derivations();
     assert!(
         c.rekey(at(500)).is_err(),
         "less than a second after the announcement (§7.6)"
