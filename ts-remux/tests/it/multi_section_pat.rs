@@ -36,9 +36,7 @@ fn pmt_packets(program: u16, pid: Pid) -> Vec<[u8; 188]> {
 
 fn pat_packets(version: u8) -> Vec<[u8; 188]> {
     let entries: Vec<PatEntry> = (1000..=1259u16)
-        .map(|program| {
-            PatEntry::new(program, Pid::from_const(0x1000 + program - 1000))
-        })
+        .map(|program| PatEntry::new(program, Pid::from_const(0x1000 + program - 1000)))
         .collect();
     let sections: Vec<Vec<u8>> = split_psi_loop(
         &entries,
@@ -80,10 +78,7 @@ fn a_split_pat_version_change_does_not_remove_or_remap_programmes() {
     cfg.pid_alloc = PidAllocator::new(Pid::from_const(0x0100), Pid::from_const(0x0FFF))
         .expect("allocation range");
     cfg.limits = cfg.limits.with_max_programmes(crate::support::nz(300));
-    let run = run_free(
-        cfg,
-        vec![(InputId::new(0), input(Selection::All), stream)],
-    );
+    let run = run_free(cfg, vec![(InputId::new(0), input(Selection::All), stream)]);
 
     let removed: Vec<&Event> = run
         .events
@@ -99,9 +94,7 @@ fn a_split_pat_version_change_does_not_remove_or_remap_programmes() {
         .events
         .iter()
         .filter(|event| match event {
-            Event::PidUnmapped { from, .. } => {
-                (0x1000..=0x1104).contains(&from.value())
-            }
+            Event::PidUnmapped { from, .. } => (0x1000..=0x1104).contains(&from.value()),
             _ => false,
         })
         .collect();
@@ -115,7 +108,13 @@ fn a_split_pat_version_change_does_not_remove_or_remap_programmes() {
             _ => false,
         })
         .count();
-    assert!(removed.is_empty(), "PAT version change removed programmes: {removed:?}");
+    assert!(
+        removed.is_empty(),
+        "PAT version change removed programmes: {removed:?}"
+    );
     assert_eq!(added, 260, "each new programme is added once");
-    assert!(unmapped.is_empty(), "no output PID was released: {unmapped:?}");
+    assert!(
+        unmapped.is_empty(),
+        "no output PID was released: {unmapped:?}"
+    );
 }

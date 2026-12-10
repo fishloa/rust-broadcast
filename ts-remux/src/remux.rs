@@ -754,7 +754,11 @@ impl Core {
         };
         let sections: BTreeMap<u8, PatSection> = complete
             .section_bytes()
-            .filter_map(|bytes| PatSection::parse(bytes).ok().map(|pat| (pat.section_number, pat)))
+            .filter_map(|bytes| {
+                PatSection::parse(bytes)
+                    .ok()
+                    .map(|pat| (pat.section_number, pat))
+            })
             .collect();
         let mut programmes = BTreeMap::new();
         let mut network = None;

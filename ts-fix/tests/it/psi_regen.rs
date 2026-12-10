@@ -1604,10 +1604,7 @@ fn regen_psi_reports_a_pmt_the_section_cap_refuses() {
 fn pmt_probe_cache_keeps_two_programmes_on_one_pid_distinct() {
     let mut engine = TsFix::builder().regen_psi().build().expect("engine");
     let pid = Pid::from_const(0x1000);
-    let sections = [
-        over_cap_pmt_bytes_for(11),
-        over_cap_pmt_bytes_for(12),
-    ];
+    let sections = [over_cap_pmt_bytes_for(11), over_cap_pmt_bytes_for(12)];
     for _ in 0..3 {
         for section in &sections {
             for packet in SectionPacketiser::new(pid).packetise(&[section]) {
@@ -1695,7 +1692,11 @@ fn a_damaged_first_packet_does_not_lose_the_pat_repetition() {
         input.push(*packet);
     }
     for program in 1..=260u16 {
-        input.extend(pmt_packets(program, Pid::from_const(0x1000 + program), Vec::new()));
+        input.extend(pmt_packets(
+            program,
+            Pid::from_const(0x1000 + program),
+            Vec::new(),
+        ));
     }
     for packet in &clean {
         input.push(*packet);
