@@ -4076,6 +4076,7 @@ version = "0.7.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "rtp-packet",
  "serde",
  "test-fixtures",
  "thiserror 2.0.21",

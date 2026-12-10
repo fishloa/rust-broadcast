@@ -96,6 +96,7 @@ struct ReadmeDoctests;
 
 mod error;
 mod header;
+pub mod seamless;
 
 pub use error::*;
 pub use header::*;
