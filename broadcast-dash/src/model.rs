@@ -182,6 +182,9 @@ pub struct Descriptor {
     pub pssh: Option<String>,
     /// The `UrlQueryInfo` child of an `urn:mpeg:dash:urlparam:2014` property.
     pub url_query: Option<UrlQueryInfo>,
+    /// `up:ExtUrlQueryInfo` / `up:ExtHttpHeaderInfo` children of an
+    /// `urn:mpeg:dash:urlparam:2016` property (Annex I.3).
+    pub request_params: Vec<RequestParam>,
 }
 
 /// `up:UrlQueryInfo` (Annex I.2).

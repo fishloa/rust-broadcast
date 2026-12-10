@@ -16,6 +16,15 @@ pub struct Loaded {
 
 pub fn load(rel: &str) -> Loaded {
     let path = test_fixtures::path(rel);
+    load_path(rel, path)
+}
+
+/// Load from any fixture tier (public or private).
+pub fn load_any(rel: &str) -> Option<Loaded> {
+    test_fixtures::require(rel, "dash segment sequences").map(|path| load_path(rel, path))
+}
+
+fn load_path(rel: &str, path: PathBuf) -> Loaded {
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mpd = Mpd::parse_with(&bytes, &test_harness::limits::dash())
         .unwrap_or_else(|e| panic!("{rel}: {e}"));

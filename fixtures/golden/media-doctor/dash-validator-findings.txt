@@ -29,7 +29,68 @@ private/fixtures/candidates/dash-mpd/shaka/10480_dash_0.mpd	clean
 private/fixtures/candidates/dash-mpd/shaka/3675_dash_0.mpd	clean
 private/fixtures/candidates/dash-mpd/shaka/7401_dash_0.mpd	clean
 private/fixtures/candidates/shaka/dash-multi-codec-ec3/dash.mpd	clean
+private/fixtures/dash/alt-mpd/livesim2-sgai_30_15-replace.mpd	clean
+private/fixtures/dash/alt-mpd/shaka-dash-mpd-alternate.mpd	clean
+private/fixtures/dash/dvb/iso-ed6-example_G20-dvb-dash-2014.mpd	clean
+private/fixtures/dash/dvb/livesim-content-testpic_2s-Manifest_dvb.mpd	clean
+private/fixtures/dash/dvb/livesim2-live-testpic_2s-Manifest_dvb.mpd	clean
+private/fixtures/dash/ingest-interface2/cap-dash/body-live__manifest.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G1.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G10.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G11.mpd	dash-period-no-adaptation-sets	error
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G12.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G13-1.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G13-2.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G14.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G15.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G16.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G17.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G18.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G19.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G2.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G20.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G21_patch_base.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G22.mpd	dash-segment-timeline-monotonic	error
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G22.mpd	dash-segment-timeline-monotonic	error
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G22.mpd	dash-segment-timeline-monotonic	error
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G23.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G25.mpd	dash-representation-id-duplicate	error
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G26-1.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G26-2.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G27.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G28-1.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G28-2.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G28-3.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G28-4.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G28-5.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G29-1.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G29-2.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G3.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G30-1.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G30-2.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G4.mpd	dash-representation-id-duplicate	warning
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G5.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G6.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G7.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G8.mpd	dash-representation-id-duplicate	warning
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G8.mpd	dash-representation-id-duplicate	warning
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G8.mpd	dash-representation-id-duplicate	warning
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G8.mpd	dash-representation-id-duplicate	warning
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G8.mpd	dash-representation-id-duplicate	warning
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G8.mpd	dash-representation-id-duplicate	warning
+private/fixtures/dash/iso-23009-1-ed6-examples/example_G9.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_H1.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_H2.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_H3.mpd	clean
+private/fixtures/dash/iso-23009-1-ed6-examples/example_K6.4.mpd	clean
+private/fixtures/dash/list-mpd/imported-single-period-ad/manifest.mpd	clean
 private/fixtures/dash/qualcomm-multirate-1c-1.mpd	clean
+private/fixtures/dash/segment-sequences/k-subnumber-number/Manifest.mpd	clean
+private/fixtures/dash/segment-sequences/k-subnumber-timeline/Manifest.mpd	clean
+private/fixtures/dash/url-params/requestparam-2025-eventstream/livesim2-sgai-replace-requestparam.mpd	clean
+private/fixtures/dash/url-params/requestparam-2025-eventstream/shaka-callback-requestparam.mpd	clean
+private/fixtures/dash/url-params/urlparam-2014-urlqueryinfo/Manifest.mpd	clean
+private/fixtures/dash/url-params/urlparam-2016-ext-url-query-info/urlparams.mpd	clean
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G1.mpd	clean
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G10.mpd	clean
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G11.mpd	dash-period-no-adaptation-sets	error
