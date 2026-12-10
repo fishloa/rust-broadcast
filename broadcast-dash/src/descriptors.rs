@@ -23,6 +23,9 @@ pub const SCHEME_URLPARAM: &str = "urn:mpeg:dash:urlparam:2014";
 pub const SCHEME_URLPARAM_2016: &str = "urn:mpeg:dash:urlparam:2016";
 /// DASH-IF IOP v4.3: the last Segment number of a live Period.
 pub const SCHEME_LAST_SEGMENT_NUMBER: &str = "http://dashif.org/guidelines/last-segment-number";
+
+/// Segment Sequence Representation signalling (5.3.5.7, Table 14).
+pub const SCHEME_SSR: &str = "urn:mpeg:dash:ssr:2023";
 /// 5.5.3 rule 4: an xlink that removes its element.
 pub const XLINK_RESOLVE_TO_ZERO: &str = "urn:mpeg:dash:resolve-to-zero:2013";
 /// 5.8.5.2.2: the MP4 protection scheme (`ContentProtection`).
@@ -130,6 +133,7 @@ pub const UNDERSTOOD_ESSENTIAL: &[&str] = &[
     SCHEME_RESET,
     SCHEME_URLPARAM,
     SCHEME_LAST_SEGMENT_NUMBER,
+    SCHEME_SSR,
 ];
 
 /// Whether this core understands an `EssentialProperty` scheme.
@@ -147,6 +151,7 @@ mod scheme_tests {
         assert_eq!(SCHEME_URLPARAM_2016, "urn:mpeg:dash:urlparam:2016");
         assert_eq!(SCHEME_MP4_PROTECTION, "urn:mpeg:dash:mp4protection:2011");
         assert_ne!(SCHEME_URLPARAM_2016, SCHEME_URLPARAM);
+        assert_eq!(SCHEME_SSR, "urn:mpeg:dash:ssr:2023");
     }
 
     #[test]

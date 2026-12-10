@@ -271,16 +271,15 @@ fn segment_info_ok(period: &Period, set: &AdaptationSet, rep: &Representation) -
             let media_ok = t
                 .media
                 .as_deref()
-                .is_some_and(|m| template::scan_media(m).is_ok_and(|u| !u.sub_number));
+                .is_some_and(|m| template::scan_media(m).is_ok());
             let init_ok = t
                 .initialization
                 .as_deref()
-                .is_none_or(|i| template::scan_initialization(i).is_ok_and(|u| !u.sub_number));
-            let timeline_ok = t
-                .multi
-                .timeline
-                .as_ref()
-                .is_none_or(|tl| tl.unsupported.is_none());
+                .is_none_or(|i| template::scan_initialization(i).is_ok());
+            let timeline_ok = t.multi.timeline.as_ref().is_none_or(|tl| {
+                tl.unsupported
+                    .is_none_or(|u| u == broadcast_dash::error::Unsupported::SegmentSequence)
+            });
             media_ok && init_ok && timeline_ok
         }
         Ok(SegmentInfo::List(l)) => l

@@ -567,12 +567,9 @@ fn invalid_template_drops_the_representation_not_the_mpd() {
         r#"<Period><AdaptationSet mimeType="video/mp4"><Representation id="r" bandwidth="1">
            <SegmentTemplate duration="2" timescale="1" media="$Number$-$SubNumber$.m4s"/></Representation></AdaptationSet></Period>"#,
     );
-    assert!(matches!(
-        plan_representation(&seq, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)),
-        Err(dash_runtime::address::PlanError::Address(
-            AddressError::Unsupported(broadcast_dash::error::Unsupported::SegmentSequence)
-        ))
-    ));
+    assert!(
+        plan_representation(&seq, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS)).is_ok()
+    );
 }
 
 #[test]

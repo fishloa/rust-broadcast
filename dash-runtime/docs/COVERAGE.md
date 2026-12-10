@@ -6,6 +6,8 @@
 |---|---|---|---|---|
 | ISO/IEC 23009-1 | 2026 (6th ed.) | 5.3.1-5.3.7 MPD, Period, AdaptationSet, Representation | Full (consumed) | `Preselection`, `EventStream`, `ServiceDescription`, `Resync` are flagged, not modelled |
 | | | 5.3.9 Segment information, 5.3.9.4 templates, 5.3.9.5 derivation, 5.3.9.6 timeline | Full | `$Number$` is `startNumber + k - 1` (see DESIGN section 11); `$Time$` uses the raw `S@t` even with a non-zero `@presentationTimeOffset` (documented choice) |
+| | | 5.3.9.7 Segment Sequences (`SegmentTemplate@k`, `S@k`, `$SubNumber$`) | Full, real fixture | livesim2 `k-subnumber-number` and `k-subnumber-timeline` snapshots; each Partial Segment gets its own URL, sequence `$Time$` and availability |
+| | | 5.3.9.7 `S@ssp`, `Pattern`/`P@k`, `P@ssp`, `@endSubNumber` | Spec-only | built from the published edition and constructed-MPD tests; no real MPD or media file exists |
 | | | 5.3.2.1 PeriodStart rules, Period kinds | Full | |
 | | | 5.6 BaseURL, 5.6.5 alternates | Full | `@weight` parsed, not used (no random source) |
 | | | 5.8.5.7 UTCTiming | Parsed, sampled, used | `direct`, `http-xsdate`, `http-iso`, `http-ntp` and `http-head` (re-issued as `GET` after `405`/`501`) drive the clock; `ntp`/`sntp` are skipped with `Notice::UtcSchemeUnsupported` (no UDP in a sans-IO core); `http-ntp` reads an 8-byte RFC 5905 timestamp |

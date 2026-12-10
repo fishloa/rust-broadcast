@@ -4,6 +4,14 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Segment Sequences (5.3.9.7): `SegmentTemplate@k`, `S@k`, `S@ssp` and `Pattern` with `P@k`/`P@ssp`, `$SubNumber$` and `@endSubNumber` are addressed as ordered Partial Segments, with the Sequence's `$Time$` and per-Partial availability. `SegmentRef` gained `sub_number`, `partials_per_sequence`, `is_partial` and `sequence_time_ticks` (#4602).
+
+### Documentation
+
+- Segment Sequence support from real files and spec-only entries are distinguished in `README.md` and `docs/COVERAGE.md` (#4602).
+
 ### Documentation
 
 - README, rustdoc and examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.

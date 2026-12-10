@@ -25,9 +25,8 @@ use crate::timing::availability::{
     ticks_to_micros,
 };
 use broadcast_core::timescale::{Rounding, Timescale, rescale};
-use broadcast_dash::error::Unsupported;
 use broadcast_dash::inherit::{ListInfo, ResolvedMulti, SegmentInfo, TemplateInfo};
-use broadcast_dash::template::{self, TemplateError, TemplateFault, TemplateUse};
+use broadcast_dash::template::{self, TemplateError, TemplateFault};
 use broadcast_dash::{BaseInfo, ByteRangeSpec, UrlType};
 use core::time::Duration;
 use jiff::{SignedDuration, Timestamp};
@@ -39,6 +38,10 @@ const UNBOUNDED_COUNT: u64 = u64::MAX / 2;
 
 /// Divisor taking the midpoint of a bisection range.
 const BISECTION_DIVISOR: u64 = 2;
+
+fn times_u64(a: u64, b: u64) -> Result<u64, AddressError> {
+    a.checked_mul(b).ok_or(AddressError::Overflow)
+}
 
 fn duration_micros(d: Duration) -> i128 {
     i128::from(d.as_secs()) * MICROS + i128::from(d.subsec_micros())
@@ -166,8 +169,19 @@ pub struct SegmentRef {
     pub index: u64,
     /// `$Number$`.
     pub number: u64,
-    /// `$Time$` value in ticks.
+    /// `$Time$` value in ticks. Every Partial Segment of one Segment
+    /// Sequence carries the Sequence's earliest presentation time.
     pub time_ticks: u64,
+    /// Earliest presentation time of the enclosing Segment Sequence, the
+    /// `$Time$` substitution for every Partial Segment (5.3.9.7.2).
+    pub sequence_time_ticks: u64,
+    /// `$SubNumber$` of this Partial Segment (zero outside a Sequence).
+    pub sub_number: u64,
+    /// Number of Partial Segments in this Segment Sequence (one outside a
+    /// Sequence).
+    pub partials_per_sequence: u64,
+    /// Whether the media template uses `$SubNumber$`.
+    pub is_partial: bool,
     /// Duration in ticks.
     pub duration_ticks: u64,
     /// Ticks per second.
@@ -217,6 +231,8 @@ enum Kind {
     Duration {
         d: u64,
         start_number: u64,
+        first_number: u64,
+        derived_numbers: bool,
         count: Option<u64>,
         last_duration: u64,
     },
@@ -247,23 +263,17 @@ pub struct SegmentPlan {
     period_start_us: i128,
     avail: Option<Avail>,
     media: Option<MediaTemplate>,
+    uses_sub_number: bool,
     init: Option<(String, Option<ByteRangeSpec>)>,
     index: Option<(String, Option<ByteRangeSpec>)>,
     end_number_len: Option<u64>,
+    sequence_k: u64,
 }
 
 fn fault(template: &str, f: TemplateFault) -> AddressError {
     AddressError::InvalidTemplate {
         template: template.to_owned(),
         fault: f,
-    }
-}
-
-fn reject_sequences(used: TemplateUse) -> Result<(), AddressError> {
-    if used.sub_number {
-        Err(AddressError::Unsupported(Unsupported::SegmentSequence))
-    } else {
-        Ok(())
     }
 }
 
@@ -326,11 +336,9 @@ impl SegmentPlan {
             .as_deref()
             .ok_or(AddressError::MissingMediaTemplate)?;
         let used = template::scan_media(media).map_err(|f| fault(media, f))?;
-        reject_sequences(used)?;
         let mut init = t.multi.base.initialization.as_ref().map(url_ref);
         if let Some(tpl) = &t.initialization {
-            let used = template::scan_initialization(tpl).map_err(|f| fault(tpl, f))?;
-            reject_sequences(used)?;
+            template::scan_initialization(tpl).map_err(|f| fault(tpl, f))?;
             init = Some((
                 template::substitute(tpl, input.representation_id, None, None, input.bandwidth)
                     .map_err(|e| fault(tpl, e.fault()))?,
@@ -340,7 +348,6 @@ impl SegmentPlan {
         let mut index = t.multi.base.representation_index.as_ref().map(url_ref);
         if let Some(tpl) = &t.index {
             let used = template::scan(tpl).map_err(|f| fault(tpl, f))?;
-            reject_sequences(used)?;
             if !used.number && !used.time {
                 index = Some((
                     template::substitute(tpl, input.representation_id, None, None, input.bandwidth)
@@ -350,16 +357,47 @@ impl SegmentPlan {
             }
         }
         let m = &t.multi;
-        if m.k.is_some_and(|k| k > 1) {
-            return Err(AddressError::Unsupported(Unsupported::SegmentSequence));
-        }
+        let k = match m.k {
+            None | Some(0) | Some(1) => 1,
+            Some(k) => k,
+        };
         let ts = m.timescale;
         let pd_us = Self::period_duration_us(input);
         let pd_ticks = pd_us.map(|d| us_to_ticks_ceil(d, ts));
+        // livesim2 publishes `@startNumber="0"` with a wall-clock-numbered
+        // SSR (`SegmentTemplate@k`). A zero startNumber is not a usable first
+        // number for a dynamic open-ended template; derive it from the
+        // caller's horizon and `availabilityStartTime` (5.3.9.5.3's Number
+        // formula). The real fixture is evidence of this de facto layout.
+        let mut first_number = m.start_number;
+        if k > 1
+            && m.timeline.is_none()
+            && m.start_number == 0
+            && let Some(dynamic) = &input.dynamic
+            && let Some(horizon) = dynamic.horizon_utc
+            && let Some(d) = m.duration
+            && d > 0
+        {
+            let elapsed = i128::from(horizon.as_microsecond())
+                - i128::from(dynamic.availability_start.as_microsecond())
+                - duration_micros(input.period_start)
+                - dynamic.availability_time_offset.as_micros();
+            if elapsed > 0 {
+                let sequence_us = (i128::from(d) * 1_000_000) / i128::from(ts.get());
+                first_number = u64::try_from(elapsed / sequence_us).unwrap_or(first_number);
+            }
+        }
         let (kind, end_number_len) = if let Some(tl) = &m.timeline {
             let end = period_end_media_ticks(m, input, pd_ticks);
             let idx = TimelineIndex::build(tl, m.start_number, end, input.max_timeline_segments)?;
-            let cap = m.end_number.map(|en| idx.count_up_to_number(en));
+            let mut cap = m.end_number.map(|en| idx.count_up_to_number(en));
+            if let (Some(end_sub), true) = (m.end_sub_number, k > 1) {
+                let full = idx.len() / k;
+                if full > 0 {
+                    let limited = (full - 1) * k + end_sub.saturating_add(1).min(k);
+                    cap = Some(cap.map_or(limited, |c| c.min(limited)));
+                }
+            }
             (Kind::Timeline(idx), cap)
         } else if let Some(d) = m.duration {
             let mut count = pd_us.map(|dur| {
@@ -368,17 +406,26 @@ impl SegmentPlan {
                 let c = num.div_euclid(den) + i128::from(num.rem_euclid(den) != 0);
                 u64::try_from(c).unwrap_or(u64::MAX)
             });
+            count = count.map(|c| c.saturating_mul(k));
             if let Some(en) = m.end_number {
                 let cap = if en < m.start_number {
                     0
                 } else {
-                    en.saturating_sub(m.start_number).saturating_add(1)
+                    en.saturating_sub(m.start_number)
+                        .saturating_add(1)
+                        .saturating_mul(k)
                 };
                 count = Some(count.map_or(cap, |c| c.min(cap)));
             }
+            if let Some(en) = m.end_sub_number
+                && en < k
+            {
+                let capped = count.map_or(0, |c| if c == 0 { 0 } else { (c - 1) / k * k + en + 1 });
+                count = Some(capped);
+            }
             let last_duration = match (count, pd_ticks) {
                 (Some(c), Some(pd)) if c > 0 => {
-                    let full = (c - 1).saturating_mul(d);
+                    let full = (c / k - 1).saturating_mul(d);
                     pd.saturating_sub(full).clamp(1, d)
                 }
                 _ => d,
@@ -387,6 +434,8 @@ impl SegmentPlan {
                 Kind::Duration {
                     d,
                     start_number: m.start_number,
+                    first_number,
+                    derived_numbers: first_number != m.start_number,
                     count,
                     last_duration,
                 },
@@ -414,9 +463,11 @@ impl SegmentPlan {
                 representation_id: input.representation_id.to_owned(),
                 bandwidth: input.bandwidth,
             }),
+            uses_sub_number: used.sub_number,
             init,
             index,
             end_number_len,
+            sequence_k: k,
         })
     }
 
@@ -463,6 +514,8 @@ impl SegmentPlan {
             init: m.base.initialization.as_ref().map(url_ref),
             index: m.base.representation_index.as_ref().map(url_ref),
             end_number_len: None,
+            sequence_k: 1,
+            uses_sub_number: false,
         })
     }
 
@@ -502,6 +555,8 @@ impl SegmentPlan {
                 init,
                 index,
                 end_number_len: None,
+                sequence_k: 1,
+                uses_sub_number: false,
             });
         }
         let pd_ticks = Self::period_duration_us(input).map(|d| us_to_ticks_ceil(d, base_ts));
@@ -523,6 +578,8 @@ impl SegmentPlan {
             init,
             index,
             end_number_len: None,
+            sequence_k: 1,
+            uses_sub_number: false,
         })
     }
 
@@ -583,14 +640,21 @@ impl SegmentPlan {
         &self,
         number: u64,
         time: u64,
+        sub_number: u64,
+        partial_number: u64,
         fixed: Option<&str>,
     ) -> Result<String, AddressError> {
         match (&self.media, fixed) {
-            (Some(m), _) => template::substitute(
+            (Some(m), _) => template::substitute_sequence(
                 &m.template,
                 &m.representation_id,
-                Some(number),
+                Some(if self.uses_sub_number {
+                    number
+                } else {
+                    partial_number
+                }),
                 Some(time),
+                self.uses_sub_number.then_some(sub_number),
                 m.bandwidth,
             )
             .map_err(|e| match e {
@@ -620,57 +684,115 @@ impl SegmentPlan {
         if self.len().is_some_and(|n| index >= n) {
             return Ok(None);
         }
-        let (number, time, start_ticks, duration, reference, range) = match &self.kind {
+        let (
+            number,
+            time,
+            sequence_time,
+            start_ticks,
+            duration,
+            reference,
+            range,
+            sub_number,
+            partials,
+            is_partial,
+        ) = match &self.kind {
             Kind::Duration {
                 d,
                 start_number,
+                first_number,
+                derived_numbers,
                 count,
                 last_duration,
             } => {
-                let Some(start) = index.checked_mul(*d) else {
+                let k = self.sequence_k;
+                let sequence_index = index / k;
+                let sub = index % k;
+                let number_base = if *derived_numbers {
+                    *first_number
+                } else {
+                    *start_number
+                };
+                let Some(start) = number_base
+                    .checked_add(sequence_index)
+                    .and_then(|n| n.checked_sub(*start_number))
+                    .and_then(|n| n.checked_mul(*d))
+                else {
                     return Err(AddressError::Overflow);
                 };
-                let dur = if count.is_some_and(|c| index + 1 == c) {
+                let sequences = count.map(|c| c / k);
+                let sequence_duration = if sequences.is_some_and(|c| sequence_index + 1 == c) {
                     *last_duration
                 } else {
                     *d
                 };
-                let number = start_number
+                let number = first_number
+                    .checked_add(sequence_index)
+                    .ok_or(AddressError::Overflow)?;
+                let partial_number = first_number
                     .checked_add(index)
+                    .ok_or(AddressError::Overflow)?;
+                let partial_duration = sequence_duration / k;
+                if partial_duration == 0 {
+                    return Err(AddressError::ZeroSegmentDuration);
+                }
+                let reference = self.reference(number, start, sub, partial_number, None)?;
+                let partial_start = start
+                    .checked_add(times_u64(sub, partial_duration)?)
                     .ok_or(AddressError::Overflow)?;
                 (
                     number,
+                    partial_start,
                     start,
-                    i128::from(start),
-                    dur,
-                    self.reference(number, start, None)?,
+                    i128::from(partial_start),
+                    partial_duration,
+                    reference,
                     None,
+                    sub,
+                    k,
+                    k > 1,
                 )
             }
             Kind::Timeline(t) => {
                 let Some(s) = t.segment(index) else {
                     return Ok(None);
                 };
+                let reference = self.reference(
+                    s.number,
+                    s.sequence_time,
+                    s.sub_number,
+                    s.partial_number,
+                    None,
+                )?;
                 (
                     s.number,
                     s.time,
+                    s.sequence_time,
                     i128::from(s.time) - i128::from(self.pto),
                     s.duration,
-                    self.reference(s.number, s.time, None)?,
+                    reference,
                     None,
+                    s.sub_number,
+                    s.partials_per_sequence,
+                    s.partials_per_sequence > 1,
                 )
             }
             Kind::Fixed(v) => {
                 let Some(f) = usize::try_from(index).ok().and_then(|i| v.get(i)) else {
                     return Ok(None);
                 };
+                let reference =
+                    self.reference(f.number, f.time, 0, f.number, Some(&f.reference))?;
                 (
                     f.number,
                     f.time,
+                    f.time,
                     f.start_ticks,
                     f.duration,
-                    self.reference(f.number, f.time, Some(&f.reference))?,
+                    reference,
                     f.range,
+                    0,
+                    1,
+                    false,
                 )
             }
         };
@@ -701,6 +823,10 @@ impl SegmentPlan {
             index,
             number,
             time_ticks: time,
+            sequence_time_ticks: sequence_time,
+            sub_number,
+            partials_per_sequence: partials,
+            is_partial,
             duration_ticks: duration,
             timescale: self.timescale,
             start: micros_to_signed(start_us),

@@ -27,7 +27,9 @@ Use it to build a DASH player or repackager without taking a dependency on an HT
 - Seek, adapt automatically (the caller picks with `select_representation` and `select_audio`), decrypt, or surface `EventStream` messages.
 - Serialize an MPD. The model is consume-only; the round-trip invariant is met by a differential against `transmux`'s DASH generator (see Verification).
 - Demultiplex media, decrypt, or handle MPEG-2 TS / WebM segments, subtitles, trick modes, EventStream surfacing, MPD patch or xlink resolution (xlink `resolve-to-zero` is honoured, other remote elements are reported).
-- Implement segment sequences (`S@k` above 1, `$SubNumber$`), `MPD@type="list"`, `data:` addresses, open-ended byte ranges or hierarchical `sidx`: each is a typed `Unsupported` error that drops the Representation instead of misreading it.
+- Implement `MPD@type="list"`, `data:` addresses, open-ended byte ranges or hierarchical `sidx`: each is a typed `Unsupported` error that drops the Representation instead of misreading it.
+
+**Segment sequences (5.3.9.7) are supported.** Tested on real livesim2 snapshots: `SegmentTemplate@k` with `$SubNumber$`, `S@k` with `$Time$`, and `SegmentSequenceProperties`. Built from the published edition and marked **spec-only** (no real file exists): `S@ssp` with `Pattern`/`P@k`, a `Pattern` of Patterns (`P@ssp`), and `@endSubNumber`. See `docs/COVERAGE.md`.
 
 ## Standards supported
 
