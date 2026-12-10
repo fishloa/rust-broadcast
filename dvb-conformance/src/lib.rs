@@ -139,6 +139,8 @@ const PES_LENGTH_OFFSET: usize = 4;
 /// Bytes occupied by the optional PES header itself, including its length
 /// field, before the first `PES_packet_data_byte`.
 const PES_HEADER_LENGTH_BYTES: usize = 6;
+/// PCR_base is 1/300 of the 27 MHz clock (H.222.0 §2.4.3.4).
+const PCR_EXTENSION_DIVISOR: u64 = 300;
 
 pub mod repetition;
 pub mod rules;
@@ -1375,7 +1377,7 @@ impl ConformanceMonitor {
             if let Ok(clock) = pcr.to_clock27() {
                 let stc90 = self
                     .pcr90_unwrapper
-                    .unwrap(clock.ticks() / PTS_TICKS_PER_SEC.div_ceil(300));
+                    .unwrap(clock.ticks() / PTS_TICKS_PER_SEC.div_ceil(PCR_EXTENSION_DIVISOR));
                 self.last_stc90 = Some(stc90);
                 self.check_pcr(pid, clock, af.discontinuity_indicator, t);
             }
@@ -1770,11 +1772,11 @@ impl ConformanceMonitor {
             let delta = unwrapped.saturating_sub(origin_ticks);
             if delta >= 0 {
                 origin_at.saturating_add(Duration::from_micros(
-                    (delta as u128 * u128::from(MICROS_PER_SEC) / 90_000) as u64,
+                    (delta as u128 * u128::from(MICROS_PER_SEC) / u128::from(PTS_TICKS_PER_SEC)) as u64,
                 ))
             } else {
                 origin_at.saturating_sub(Duration::from_micros(
-                    ((-delta) as u128 * u128::from(MICROS_PER_SEC) / 90_000) as u64,
+                    ((-delta) as u128 * u128::from(MICROS_PER_SEC) / u128::from(PTS_TICKS_PER_SEC)) as u64,
                 ))
             }
         } else {

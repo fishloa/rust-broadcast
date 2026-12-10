@@ -63,6 +63,9 @@ pub const AVC_CPB_SCALE: u64 = 1200;
 pub const MUX_FRACTION_MICROS: u64 = 4_000;
 /// PES-header overhead fraction 1/750 s (H.222.0 §2.4.2.4).
 pub const OH_DENOMINATOR: u64 = 750;
+/// 1.05 = 21/20, the High-level Rbxn factor (H.222.0 §2.4.2.4).
+const HIGH_LEVEL_RBX_NUMERATOR: u64 = 21;
+const HIGH_LEVEL_RBX_DENOMINATOR: u64 = 20;
 /// Normal data-delay limit, one second (H.222.0 §2.4.2.7).
 pub const DELAY_LIMIT: Duration = Duration::from_secs(1);
 /// Still-picture data-delay limit, 60 seconds (H.222.0 §2.4.2.7).
@@ -539,7 +542,8 @@ fn video_sizes(config: &StreamConfig) -> VideoSizes {
                 let Some(res) = config.stream_rate_bps else {
                     return unavailable(Unmodelled::MissingRate);
                 };
-                (res.saturating_mul(21) / 20).min(rmax)
+                (res.saturating_mul(HIGH_LEVEL_RBX_NUMERATOR) / HIGH_LEVEL_RBX_DENOMINATOR)
+                    .min(rmax)
             } else {
                 rmax
             };

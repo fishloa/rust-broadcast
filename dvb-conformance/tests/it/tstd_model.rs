@@ -569,7 +569,7 @@ fn ground_truth_occupancy_trace_is_nonzero_then_empty() {
 }
 
 fn ffmpeg_mux(path: &std::path::Path, muxrate: u64) {
-    let mut command = std::process::Command::new("ffmpeg");
+    let mut command = std::process::Command::new(test_fixtures::process::tool("ffmpeg"));
     command
         .args([
             "-y",
