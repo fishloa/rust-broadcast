@@ -232,13 +232,10 @@ pub fn annexb_to_length_prefixed_with<'a>(
     annexb: &'a [u8],
     mut visit: impl FnMut(&'a [u8]),
 ) -> Vec<u8> {
-    let mut out = Vec::with_capacity(annexb.len());
-    for nal in iter_annexb_nals(annexb) {
-        visit(nal);
-        out.extend_from_slice(&(nal.len() as u32).to_be_bytes());
-        out.extend_from_slice(nal);
-    }
-    out
+    length_prefix(
+        annexb.len(),
+        iter_annexb_nals(annexb).inspect(|nal| visit(nal)),
+    )
 }
 
 /// Write each NAL unit behind a 4-byte big-endian length (ISO/IEC 14496-15:2017

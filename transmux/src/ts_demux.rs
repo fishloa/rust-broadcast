@@ -6572,7 +6572,7 @@ impl StreamingTsDemux {
                         payload: &packet.payload,
                     },
                 )?
-                .expect("stream was just inserted");
+                .unwrap_or(0);
             grown = grown.saturating_add(delta);
         }
         self.bound_backlog_total(es_pid, grown);
