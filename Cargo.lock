@@ -5135,6 +5135,7 @@ dependencies = [
  "multimux",
  "proc-macro2",
  "rtmp-runtime",
+ "rtp-packet",
  "rtsp-runtime",
  "scte35-splice",
  "serde_json",
