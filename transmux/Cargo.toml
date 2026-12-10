@@ -207,6 +207,10 @@ name    = "annexb_scan"
 harness = false
 
 [[bench]]
+name    = "cenc"
+harness = false
+
+[[bench]]
 name    = "ts_mux"
 harness = false
 
