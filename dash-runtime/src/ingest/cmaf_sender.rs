@@ -826,26 +826,37 @@ impl CmafSender {
     }
 
     /// When the engine next has something to do while no response is
-    /// awaited for it: a retry, a due segment, an expiry, or the manifest.
+    /// awaited for it: the session's retry or the manifest while the tracks
+    /// wait behind them, else each idle track's retry, due segment, wait
+    /// bound or expiry. `None` while only responses are awaited.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        if self.stopped {
+        if self.stopped || self.session_in_flight.is_some() {
             return None;
         }
-        let mut times: Vec<Instant> = Vec::new();
-        if self.session_in_flight.is_none() {
-            times.extend(self.session.front().map(|p| p.not_before));
+        if let Some(front) = self.session.front() {
+            return Some(front.not_before);
         }
         if !self.manifest_queued {
-            times.extend(self.manifest_due());
+            return self.manifest_due();
         }
+        let everyone_up = self.tracks.iter().all(|t| t.header_ever_sent);
+        let mut times: Vec<Instant> = Vec::new();
         for state in self.tracks.iter().filter(|t| t.in_flight.is_none()) {
             times.extend(state.header_retry.as_ref().map(|p| p.not_before));
-            if let Some(front) = state.queue.front() {
-                times.push(front.not_before);
-                times.extend(front.queued_at.checked_add(front.duration));
-                times.extend(front.give_up_at);
+            let Some(front) = state.queue.front() else {
+                continue;
+            };
+            times.extend(front.give_up_at);
+            if state.header_retry.is_some() || !(state.header_sent || state.header.is_some()) {
+                continue;
             }
+            let bound = if everyone_up {
+                Some(front.not_before)
+            } else {
+                front.queued_at.checked_add(front.duration)
+            };
+            times.extend(bound.map(|b| b.max(front.not_before)));
         }
         times.into_iter().min()
     }
