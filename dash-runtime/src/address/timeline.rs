@@ -26,14 +26,17 @@
 //!   Partials tile the Sequence; a Sequence the next `S@t` cuts short keeps
 //!   those starts and holds only the Partials that start before the cut;
 //! * each `P` entry of a Pattern is one Segment or Segment Sequence of
-//!   duration `P@d` with `P@k` Partials (Table 25), a `P@ssp` entry is the
-//!   referenced Pattern's Sequences in order, and `S@r` counts Sequences,
-//!   cycling through the Pattern (5.3.9.6.5); `S@ssp` and `S@p` differ only
-//!   in that `S@pE` applies to `S@p` (Table 24);
+//!   duration `P@d` with `P@k` Partials (Table 25), and `S@r` counts
+//!   Sequences, cycling through the Pattern (5.3.9.6.5); `S@ssp` and `S@p`
+//!   differ only in that `S@pE` applies to `S@p` (Table 24);
+//! * a `P@ssp` (a Segment Sequence of Segment Sequences, 5.3.9.7.1 case 3)
+//!   is refused as `Unsupported::NestedSegmentSequencePattern`: case 3
+//!   contradicts Table 25 (VERIFICATION.md section 4), so no layout follows;
 //! * a Partial shorter than one tick (`D < k`) is refused.
 
 use broadcast_dash::SegmentTimeline;
 
+use broadcast_dash::error::Unsupported;
 use broadcast_dash::{Pattern, TimelineEntry};
 
 use super::AddressError;
@@ -62,23 +65,13 @@ pub struct TimelineSegment {
     pub partials_per_sequence: u64,
 }
 
-/// What one pattern step repeats.
-#[derive(Debug, Clone, Copy)]
-enum Unit {
-    /// One Segment Sequence of `d` ticks and `k` Partials.
-    Leaf { d: u64, k: u64 },
-    /// The Sequences of another cycle (`P@ssp`), in order.
-    Nested(usize),
-}
-
+/// `n` Sequences of `d` ticks and `k` Partials each.
 #[derive(Debug, Clone, Copy)]
 struct Step {
-    unit: Unit,
-    /// Repetitions of the unit (`P@r + 1`).
+    d: u64,
+    k: u64,
+    /// Repetitions (`P@r + 1`).
     n: u64,
-    unit_seqs: u64,
-    unit_partials: u64,
-    unit_span: u64,
     first_seq: u64,
     first_partial: u64,
     at: u64,
@@ -150,9 +143,6 @@ pub(crate) fn partials_starting_before(limit: u64, d: u64, k: u64) -> u64 {
     u64::try_from(wide).unwrap_or(k).min(k)
 }
 
-/// Table 25 permits one level of `P@ssp` reference.
-const MAX_PATTERN_NESTING: u32 = 1;
-
 /// A gap between two `S` runs of a `SegmentTimeline`: the second run starts
 /// later than the first one ends.
 ///
@@ -171,7 +161,7 @@ pub struct TimelineBoundary {
     pub ticks: u64,
 }
 
-/// The cycles of one timeline; a `Unit::Nested` names another by index.
+/// The cycles of one timeline.
 #[derive(Debug, Clone, Default)]
 struct Cycles(Vec<Cycle>);
 
@@ -207,9 +197,9 @@ impl Builder<'_> {
             step.first_seq = seqs;
             step.first_partial = partials;
             step.at = span;
-            seqs = add(seqs, mul(step.n, step.unit_seqs)?)?;
-            partials = add(partials, mul(step.n, step.unit_partials)?)?;
-            span = add(span, mul(step.n, step.unit_span)?)?;
+            seqs = add(seqs, step.n)?;
+            partials = add(partials, mul(step.n, step.k)?)?;
+            span = add(span, mul(step.n, step.d)?)?;
             out.push(step);
         }
         if seqs == 0 || span == 0 {
@@ -229,11 +219,9 @@ impl Builder<'_> {
             return Err(AddressError::ZeroSegmentDuration);
         }
         Ok(Step {
-            unit: Unit::Leaf { d, k },
+            d,
+            k,
             n,
-            unit_seqs: 1,
-            unit_partials: k,
-            unit_span: d,
             first_seq: 0,
             first_partial: 0,
             at: 0,
@@ -245,7 +233,7 @@ impl Builder<'_> {
         self.push(vec![step])
     }
 
-    fn pattern(&mut self, id: u64, depth: u32) -> Result<usize, AddressError> {
+    fn pattern(&mut self, id: u64) -> Result<usize, AddressError> {
         if let Some(&(_, at)) = self.by_pattern.iter().find(|(p, _)| *p == id) {
             return Ok(at);
         }
@@ -256,37 +244,14 @@ impl Builder<'_> {
             .ok_or(AddressError::UnknownPattern { id })?;
         let mut steps = Vec::with_capacity(pattern.runs.len());
         for run in &pattern.runs {
-            let n = run.r.checked_add(1).ok_or(AddressError::Overflow)?;
-            match run.ssp {
-                Some(inner) => {
-                    // Table 25: `P@ssp` "shall not be present if the Pattern
-                    // element is referenced from another Pattern element".
-                    if depth >= MAX_PATTERN_NESTING || inner == id {
-                        return Err(AddressError::PatternCycle { id });
-                    }
-                    let at = self.pattern(inner, depth + 1)?;
-                    let c = &self.cycles.0[at];
-                    // A target built earlier for its own `S` may itself
-                    // reference a Pattern; nesting it would be a second level.
-                    if c.steps.iter().any(|s| matches!(s.unit, Unit::Nested(_))) {
-                        return Err(AddressError::PatternCycle { id });
-                    }
-                    steps.push(Step {
-                        unit: Unit::Nested(at),
-                        n,
-                        unit_seqs: c.seqs,
-                        unit_partials: c.partials,
-                        unit_span: c.span,
-                        first_seq: 0,
-                        first_partial: 0,
-                        at: 0,
-                    });
-                }
-                None => {
-                    let d = run.d.ok_or(AddressError::ZeroSegmentDuration)?;
-                    steps.push(Self::leaf(d, sequence_k(run.k), n)?);
-                }
+            if run.ssp.is_some() {
+                return Err(AddressError::Unsupported(
+                    Unsupported::NestedSegmentSequencePattern,
+                ));
             }
+            let n = run.r.checked_add(1).ok_or(AddressError::Overflow)?;
+            let d = run.d.ok_or(AddressError::ZeroSegmentDuration)?;
+            steps.push(Self::leaf(d, sequence_k(run.k), n)?);
         }
         let at = self.push(steps)?;
         self.by_pattern.push((id, at));
@@ -303,33 +268,19 @@ impl Cycles {
             .partition_point(|s| s.first_seq <= r)
             .checked_sub(1)?;
         let step = c.steps.get(at)?;
-        let within = r - step.first_seq;
-        let (rep, rest) = (within / step.unit_seqs, within % step.unit_seqs);
-        let start = q
-            .checked_mul(c.span)?
-            .checked_add(step.at)?
-            .checked_add(rep.checked_mul(step.unit_span)?)?;
-        let partials_before = q
-            .checked_mul(c.partials)?
-            .checked_add(step.first_partial)?
-            .checked_add(rep.checked_mul(step.unit_partials)?)?;
-        match step.unit {
-            Unit::Leaf { d, k } => Some(SeqAt {
-                start,
-                d,
-                k,
-                partials_before,
-            }),
-            Unit::Nested(inner) => {
-                let s = self.seq_at(inner, rest)?;
-                Some(SeqAt {
-                    start: start.checked_add(s.start)?,
-                    d: s.d,
-                    k: s.k,
-                    partials_before: partials_before.checked_add(s.partials_before)?,
-                })
-            }
-        }
+        let rep = r - step.first_seq;
+        Some(SeqAt {
+            start: q
+                .checked_mul(c.span)?
+                .checked_add(step.at)?
+                .checked_add(rep.checked_mul(step.d)?)?,
+            d: step.d,
+            k: step.k,
+            partials_before: q
+                .checked_mul(c.partials)?
+                .checked_add(step.first_partial)?
+                .checked_add(rep.checked_mul(step.k)?)?,
+        })
     }
 
     /// The Sequence position holding Partial `p` of the infinite repetition,
@@ -343,18 +294,11 @@ impl Cycles {
             .checked_sub(1)?;
         let step = c.steps.get(at)?;
         let within = r - step.first_partial;
-        let (rep, rest) = (within / step.unit_partials, within % step.unit_partials);
         let pos = q
             .checked_mul(c.seqs)?
             .checked_add(step.first_seq)?
-            .checked_add(rep.checked_mul(step.unit_seqs)?)?;
-        match step.unit {
-            Unit::Leaf { .. } => Some((pos, rest)),
-            Unit::Nested(inner) => {
-                let (inner_pos, sub) = self.seq_of_partial(inner, rest)?;
-                Some((pos.checked_add(inner_pos)?, sub))
-            }
-        }
+            .checked_add(within / step.k)?;
+        Some((pos, within % step.k))
     }
 
     /// How many Sequences of the infinite repetition start before `t` ticks.
@@ -368,17 +312,8 @@ impl Cycles {
         let at = c.steps.partition_point(|s| s.at < r).checked_sub(1)?;
         let step = c.steps.get(at)?;
         let within = r - step.at;
-        let (rep, rest) = (within / step.unit_span, within % step.unit_span);
-        let mut count = base
-            .checked_add(step.first_seq)?
-            .checked_add(rep.checked_mul(step.unit_seqs)?)?;
-        if rest > 0 {
-            count = count.checked_add(match step.unit {
-                Unit::Leaf { .. } => 1,
-                Unit::Nested(inner) => self.seqs_starting_before(inner, rest)?,
-            })?;
-        }
-        Some(count)
+        base.checked_add(step.first_seq)?
+            .checked_add(within.div_ceil(step.d))
     }
 
     fn seq_in_run(&self, run: &Run, ordinal: u64) -> Option<SeqAt> {
@@ -541,10 +476,10 @@ impl TimelineIndex {
             return Ok((builder.single(d, sequence_k(s.k))?, 0));
         }
         if let Some(id) = s.ssp {
-            return Ok((builder.pattern(id, 0)?, 0));
+            return Ok((builder.pattern(id)?, 0));
         }
         let id = s.p.ok_or(AddressError::ZeroSegmentDuration)?;
-        let cycle = builder.pattern(id, 0)?;
+        let cycle = builder.pattern(id)?;
         let entry = s.p_e.unwrap_or(0);
         let len = builder.cycles.0[cycle].seqs;
         if entry >= len {

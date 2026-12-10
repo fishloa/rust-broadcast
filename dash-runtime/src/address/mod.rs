@@ -52,14 +52,6 @@ pub enum AddressError {
         /// The `@p` value.
         id: u64,
     },
-    /// A `Pattern` references itself or another Pattern from a referenced
-    /// Pattern (Table 25: `P@ssp` shall not appear in a referenced Pattern).
-    #[error("Pattern reference cycle or nested reference at id {id}")]
-    #[non_exhaustive]
-    PatternCycle {
-        /// The offending `Pattern@id`.
-        id: u64,
-    },
     /// `S@pE` is not an index into its pattern.
     #[error("S@pE {entry} is outside a pattern of {len} segments")]
     #[non_exhaustive]
