@@ -5,7 +5,9 @@
 //! computed by this crate's own code. Every frame of every vector in
 //! `private/fixtures/av1/` is compared: the IVF files, the Matroska file
 //! (re-wrapped by FFmpeg as a low-overhead `.obu` stream, which is what is
-//! traced) and the two Annex B files. Skips loudly when ffmpeg is not on PATH.
+//! traced) and the two Annex B files. Skips loudly when ffmpeg is not on PATH,
+//! and fails instead under `REQUIRE_FFMPEG_ORACLE=1` or
+//! `REQUIRE_EXTERNAL_TOOLS=1` (the CI `oracles` job).
 
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -15,6 +17,10 @@ use broadcast_bitstream::av1::{
     Av1Limits, DecoderState, FrameHeader, Obu, ObuType, SequenceHeader, TileGroupLayout,
     classify_temporal_units, walk_annex_b, walk_low_overhead,
 };
+
+/// Set (or `REQUIRE_EXTERNAL_TOOLS`) to fail instead of skipping without
+/// ffmpeg; `tools/run-oracles.sh`, the CI `oracles` job, sets it.
+const REQUIRE_ENV: &str = "REQUIRE_FFMPEG_ORACLE";
 
 fn limits() -> Av1Limits {
     Av1Limits::for_profile(broadcast_core::Profile::Headend)
@@ -178,8 +184,7 @@ fn parse_trace(stderr: &str) -> Trace {
 }
 
 fn trace(path: &str) -> Option<Trace> {
-    if !test_fixtures::process::tool_available("ffmpeg", "-version") {
-        eprintln!("SKIP: ffmpeg trace_headers oracle unavailable (ffmpeg not on PATH)");
+    if !test_fixtures::process::require_tool("ffmpeg", "-version", REQUIRE_ENV) {
         return None;
     }
     let mut command = Command::new(test_fixtures::process::tool("ffmpeg"));
