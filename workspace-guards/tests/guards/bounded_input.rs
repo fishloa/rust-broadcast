@@ -131,6 +131,29 @@ fn contains_path_start(text: &str, needle: &str) -> bool {
         .any(|(at, _)| at == 0 || !is_ident(text.as_bytes()[at - 1]))
 }
 
+/// Public signatures can wrap across lines (`pub fn run_all(\n    ts: &[u8],
+/// ...)`). Group the lines up to the body brace so the whole-input parameter
+/// check sees a wrapped signature the same way it sees a one-line one.
+fn public_signature_bodies(blanked: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut lines = blanked.lines().enumerate().peekable();
+    while let Some((n, line)) = lines.next() {
+        if !contains_path_start(line, "pub fn") && !contains_path_start(line, "pub async fn") {
+            continue;
+        }
+        let mut signature = line.to_string();
+        for (_, next) in lines.by_ref() {
+            signature.push('\n');
+            signature.push_str(next);
+            if next.contains('{') || next.trim_end().ends_with(';') {
+                break;
+            }
+        }
+        out.push((n + 1, signature));
+    }
+    out
+}
+
 /// Whether `text` contains `word` as a whole identifier.
 fn contains_word(text: &str, word: &str) -> bool {
     let bytes = text.as_bytes();
@@ -231,6 +254,18 @@ fn scan_text_with(
         }
         if !reported && include_test_harness && contains_word(line, TEST_HARNESS) {
             hits.push((n, format!("`{TEST_HARNESS}`")));
+        }
+    }
+    for (n, signature) in public_signature_bodies(&body) {
+        if hits.iter().any(|(line, _)| *line == n) {
+            continue;
+        }
+        for param in WHOLE_INPUT_PARAMS {
+            let needle = format!("{param}: &[u8]");
+            if contains_path_start(&signature, &needle) {
+                hits.push((n, format!("`{needle}` in a public function")));
+                break;
+            }
         }
     }
     for n in transmux_ir_imports(&body) {
@@ -565,6 +600,9 @@ fn a_public_function_taking_a_whole_input_is_caught() {
     assert!(!scan_text(other, true).is_empty());
     assert!(scan_text("fn private(source: &[u8]) {}\n", true).is_empty());
     assert!(scan_text("pub fn new(metadata_source: &[u8]) -> Self {}\n", true).is_empty());
+    let wrapped =
+        "pub fn run_all(\n    ts: &[u8],\n    diagnostics: &[&dyn Diagnostic],\n) {\n}\n";
+    assert_eq!(scan_text(wrapped, true).len(), 1, "wrapped signature");
 }
 
 #[test]

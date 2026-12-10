@@ -7,6 +7,7 @@ private workspace helper and is never published.
 
 ### Added
 
+- `bounded_input` now checks wrapped public signatures, so a whole-input byte-slice parameter cannot hide on the next line; `unreferenced_deps` pins the four dependencies deleted by the audit-26 dead-weight sweep.
 - The `one_test_helper_home` guard pins `nz`, `nz32` and `timescale` constructors to `test_harness::values` (#4794).
 - The test-module guard checks that duplicated small test helpers have one home (#4795).
 ### Changed
