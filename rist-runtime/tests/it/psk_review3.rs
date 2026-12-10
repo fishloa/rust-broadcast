@@ -91,7 +91,7 @@ fn attempts_under_a_planted_trial_key_are_bounded_by_the_budget() {
 /// Disconnect was dropped without an event and the tunnel timed out a
 /// minute later.
 #[test]
-fn a_disconnect_after_the_peers_rotation_is_honoured() {
+fn a_rotated_peers_keep_alives_count_and_its_disconnect_once_adopted() {
     let (mut c, mut s) = up_pair(43);
     c.rekey(at(1000)).unwrap();
     for _ in 0..3 {
@@ -116,6 +116,24 @@ fn a_disconnect_after_the_peers_rotation_is_honoured() {
     for d in drain(&mut c) {
         s.on_datagram(&d, at(2200)).unwrap();
     }
+    assert_eq!(
+        s.state(),
+        TunnelState::Up,
+        "R3b-2: not under a key that is not adopted (§5.6.5)"
+    );
+    assert!(matches!(
+        events(&mut s)[..],
+        [TunnelEvent::Discarded { .. }]
+    ));
+    c.on_deadline(at(12_000)).unwrap();
+    for d in drain(&mut c) {
+        s.on_datagram(&d, at(12_000)).unwrap();
+    }
+    assert_eq!(
+        s.peer_nonce(),
+        c.psk_nonce(),
+        "adopted: old nonce quiet 10 s"
+    );
     assert_eq!(s.state(), TunnelState::Closed);
     assert!(events(&mut s).contains(&TunnelEvent::Disconnected));
 }

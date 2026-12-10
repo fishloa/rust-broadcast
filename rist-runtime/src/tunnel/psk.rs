@@ -28,10 +28,11 @@
 //!   dead tunnel looking alive, all without the passphrase;
 //! - a replay of traffic recorded under an earlier nonce is, to the
 //!   receiver, a sender holding the passphrase: it can bring an idle server
-//!   up, have its recorded control messages (a Disconnect included)
-//!   honoured once three of its packets arrive with none of the peer's
-//!   between them, and while it lasts it competes with the
-//!   peer's next nonce for the one key on trial, which delays that nonce's
+//!   up, have its recorded keep-alives reported once three of its packets
+//!   arrive with none of the peer's between them (a Disconnect is honoured
+//!   only under the adopted key, so only one recorded under the nonce the
+//!   peer is using now closes the tunnel), and while it lasts it competes
+//!   with the peer's next nonce for the one key on trial, which delays that nonce's
 //!   adoption and, when the derivation budget is also spent, the
 //!   decryption of its packets;
 //! - a flood of packets or announcements under fresh nonces, which needs

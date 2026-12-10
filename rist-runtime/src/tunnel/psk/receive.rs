@@ -35,9 +35,10 @@ const ANNOUNCED_KEYS: usize = 2;
 pub enum KeyStanding {
     /// The key of a nonce the peer is taken to be using.
     Adopted,
-    /// A key on trial that has verified [`PROVEN_PACKETS`] packets in a row
-    /// with none verified by the adopted key in between, waiting only for
-    /// that key to have been quiet long enough.
+    /// A key that has shown a holder of the passphrase behind it but is
+    /// not the peer's current one: a key on trial that has verified
+    /// [`PROVEN_PACKETS`] packets in a row with none verified by the
+    /// adopted key in between, or the key adopted before the current one.
     Proven,
     /// A key on trial that has not.
     Trial,
@@ -122,8 +123,8 @@ impl Opened {
 
     /// Whether the payload itself shows the sender holds the passphrase
     /// (see [`PskDecryptor`]). Always true under a key on trial; under an
-    /// adopted key a payload with no such redundancy is returned with
-    /// `false`.
+    /// adopted key, or the one adopted before it, a payload with no such
+    /// redundancy is returned with `false`.
     #[must_use]
     pub const fn verified(&self) -> bool {
         self.verified
@@ -137,21 +138,39 @@ enum Reading {
     Recognised(Option<MacAddress>),
     /// A keep-alive in the legacy encapsulation with zero reserved bits.
     LegacyKeepAlive(MacAddress),
-    /// Nothing a wrong key would not also give.
-    Nothing,
+    /// A payload that would have been recognised under the right key and
+    /// was not: anything else on the VSF EtherType, or a legacy keep-alive
+    /// that does not parse or has reserved bits set.
+    Failed,
+    /// A payload with no redundancy to check under any key: a legacy
+    /// Reduced Overhead packet, a full datagram, another EtherType.
+    Unverifiable,
 }
 
 fn read(protocol: ProtocolType, clear: &[u8]) -> Reading {
-    match TunnelPayload::parse_for(protocol, clear) {
-        Ok(TunnelPayload::Vsf(VsfPacket::KeepAlive(k))) => Reading::Recognised(Some(k.mac)),
-        Ok(TunnelPayload::Vsf(VsfPacket::ReducedOverhead(_) | VsfPacket::FutureNonce(_))) => {
+    let payload = TunnelPayload::parse_for(protocol, clear);
+    match (protocol, payload) {
+        (_, Ok(TunnelPayload::Vsf(VsfPacket::KeepAlive(k)))) => Reading::Recognised(Some(k.mac)),
+        (_, Ok(TunnelPayload::Vsf(VsfPacket::ReducedOverhead(_) | VsfPacket::FutureNonce(_)))) => {
             Reading::Recognised(None)
         }
-        Ok(TunnelPayload::LegacyKeepAlive(k)) if k.capabilities.reserved.get() == 0 => {
+        (_, Ok(TunnelPayload::LegacyKeepAlive(k))) if k.capabilities.reserved.get() == 0 => {
             Reading::LegacyKeepAlive(k.mac)
         }
-        _ => Reading::Nothing,
+        (ProtocolType::Vsf | ProtocolType::LegacyKeepAlive, _) => Reading::Failed,
+        _ => Reading::Unverifiable,
     }
+}
+
+/// What weighing a payload under a key came to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Weight {
+    /// It shows the sender holds the passphrase.
+    Verified,
+    /// It could have and did not: an attempt, which costs budget on trial.
+    Failed,
+    /// It could not have.
+    Nothing,
 }
 
 /// A nonce and the key derived from it.
@@ -188,7 +207,7 @@ impl Held {
                 true
             }
             Reading::LegacyKeepAlive(mac) => self.mac == Some(mac),
-            Reading::Nothing => false,
+            Reading::Failed | Reading::Unverifiable => false,
         };
         if verified {
             self.last_verified = now;
@@ -208,26 +227,27 @@ struct Trial {
 }
 
 impl Trial {
-    fn weigh(&mut self, reading: Reading) -> bool {
-        let verified = match reading {
+    fn weigh(&mut self, reading: Reading) -> Weight {
+        let weight = match reading {
             Reading::Recognised(mac) => {
                 self.mac = mac.or(self.mac);
-                true
+                Weight::Verified
             }
-            Reading::LegacyKeepAlive(mac) if self.mac == Some(mac) => true,
+            Reading::LegacyKeepAlive(mac) if self.mac == Some(mac) => Weight::Verified,
             Reading::LegacyKeepAlive(mac) => {
                 if self.verified == 0 {
                     self.mac = Some(mac);
                 }
-                false
+                Weight::Failed
             }
-            Reading::Nothing => false,
+            Reading::Failed => Weight::Failed,
+            Reading::Unverifiable => Weight::Nothing,
         };
-        if verified {
+        if weight == Weight::Verified {
             self.verified = self.verified.saturating_add(1);
             self.in_a_row = self.in_a_row.saturating_add(1);
         }
-        verified
+        weight
     }
 }
 
@@ -292,26 +312,37 @@ impl Spending {
 /// ahead from announcements (§7.6):
 ///
 /// - A packet under a nonce not held costs one derivation from the budget
-///   for unknown nonces. Its key is kept, on trial, only if the packet is
-///   verified (or is a first legacy keep-alive and no trial has a verified
-///   packet yet); otherwise the key is dropped and the packet refused. A
-///   verified packet under another nonce takes the trial over.
+///   for unknown nonces. Its key is kept, on trial, if the packet is
+///   verified; or, while no trial has a verified packet, if it is a legacy
+///   keep-alive or a payload with nothing to check (a sender using only
+///   the legacy encapsulations of §10 is verified by its second
+///   keep-alive, and its data must not cost a derivation each until
+///   then). Otherwise the key is dropped. Either way an unverified packet
+///   is refused. A verified packet under another nonce takes the trial
+///   over.
 /// - Until a trial key has verified [`PROVEN_PACKETS`] packets, every
-///   packet under it that is not verified costs one unit of the same
-///   budget, and when the budget is spent the key is dropped. So each
-///   attempt to pass off a payload costs budget: a party without the
-///   passphrase gets at most `max_derivations + 1` attempts a window, each
-///   passing with probability under 3 in 2^32 (the VSF header; a legacy
-///   keep-alive's MAC match is rarer), whatever it sends.
+///   packet under it that could have been verified and was not (a payload
+///   on the VSF EtherType, a legacy keep-alive) costs one unit of the same
+///   budget, and when the budget is spent the key is dropped. A payload
+///   with nothing to check costs nothing and gains nothing: under a trial
+///   key it is refused. So each attempt to pass off a payload costs
+///   budget: a party without the passphrase gets at most
+///   `max_derivations + 1` attempts a window, each passing with
+///   probability under 3 in 2^32 (the VSF header; a legacy keep-alive's
+///   MAC match is rarer), whatever it sends.
 /// - With no key adopted, the first verified packet adopts its key (§5.6.2:
 ///   a server sends "as soon as it receives the first message").
 /// - With a key adopted, a sender uses one nonce at a time (§7.2), so a
 ///   peer that has rotated has stopped using the adopted key. A trial key
 ///   is *proven* by [`PROVEN_PACKETS`] verified packets in a row with none
-///   verified by the adopted key in between: its control messages are then
-///   honoured like the adopted key's. It is adopted when proven and the
-///   adopted key has verified nothing for the longest keep-alive interval
-///   §5.6.2 allows (10 s; a peer still on that key would have sent one).
+///   verified by the adopted key in between: its keep-alives then count,
+///   but not its Disconnect (§5.6.5 lets a receiver not act on one), since
+///   three copies of one recorded packet are enough to prove a key. It is
+///   adopted when proven and the adopted key has verified nothing for the
+///   longest keep-alive interval §5.6.2 allows (10 s; a peer still on that
+///   key would have sent one). The key adopted before the current one is
+///   kept for packets a rotation overtook, with the standing of a proven
+///   key.
 ///   So a replay of an older nonce cannot displace the key of a peer that
 ///   is still there, and is not proven while that peer's packets keep
 ///   arriving between its own. The trial key decrypts throughout, so the
@@ -518,7 +549,7 @@ impl PskDecryptor {
             let verified = held.weigh(read(protocol, &clear), now);
             return Ok(Opened {
                 clear,
-                standing: KeyStanding::Adopted,
+                standing: KeyStanding::Proven,
                 verified,
             });
         }
@@ -526,10 +557,14 @@ impl PskDecryptor {
             && trial.derived.is(nonce, length)
         {
             trial.derived.key.apply_keystream(seq, &mut clear);
-            if !trial.weigh(read(protocol, &clear)) {
-                if trial.verified < PROVEN_PACKETS && !self.unknown_spent.spend(now, &self.limits) {
-                    self.trial = None;
-                }
+            let weight = trial.weigh(read(protocol, &clear));
+            if weight == Weight::Failed
+                && trial.verified < PROVEN_PACKETS
+                && !self.unknown_spent.spend(now, &self.limits)
+            {
+                self.trial = None;
+            }
+            if weight != Weight::Verified {
                 return Err(PskRefusal::Unverified);
             }
             return Ok(self.settle(clear, now));
@@ -557,8 +592,10 @@ impl PskDecryptor {
             verified: 0,
             in_a_row: 0,
         };
-        let verified = fresh.weigh(read(protocol, &clear));
-        let promising = fresh.mac.is_some() && self.trial.as_ref().is_none_or(|t| t.verified == 0);
+        let weight = fresh.weigh(read(protocol, &clear));
+        let verified = weight == Weight::Verified;
+        let unproven = self.trial.as_ref().is_none_or(|t| t.verified == 0);
+        let promising = unproven && (fresh.mac.is_some() || weight == Weight::Nothing);
         if verified || promising {
             self.trial = Some(fresh);
         } else if let Some(announced) = announced
@@ -913,7 +950,7 @@ mod tests {
         assert_eq!(o.standing(), KeyStanding::Adopted);
         assert_eq!(rx.adopted(), Some(Nonce::new(0x20)));
         let o = open(&mut rx, &data(PASS, 0x10, 51, b"straggler"), 10_300).unwrap();
-        assert_eq!(o.standing(), KeyStanding::Adopted, "the key before");
+        assert_eq!(o.standing(), KeyStanding::Proven, "the key before");
         assert_eq!(rx.derivations(), 2);
     }
 
@@ -972,6 +1009,37 @@ mod tests {
         let _ = open(&mut rx, &legacy_keep_alive(0x51, 0, [1; 6]), 0);
         assert!(rx.holds(Nonce::new(0x50)));
         assert!(!rx.holds(Nonce::new(0x51)));
+    }
+
+    #[test]
+    fn a_payload_with_nothing_to_check_costs_nothing_and_is_refused_on_trial() {
+        let mut rx =
+            PskDecryptor::new(Passphrase::new(PASS), limits().with_max_derivations(2)).unwrap();
+        let legacy_data = |seq| {
+            wire(
+                RistVersion::Tr2021,
+                ProtocolType::LegacyReducedOverhead,
+                PASS,
+                0x90,
+                seq,
+                PskKeyLength::Aes128,
+                &[0, 1, 0, 2, 9, 9],
+            )
+        };
+        for seq in 0..500 {
+            assert_eq!(
+                open(&mut rx, &legacy_data(seq), 0),
+                Err(PskRefusal::Unverified)
+            );
+        }
+        assert_eq!(rx.derivations(), 1, "the key waits for a keep-alive");
+        let mac = [2, 0, 0, 0, 0, 9];
+        let _ = open(&mut rx, &legacy_keep_alive(0x90, 500, mac), 0);
+        let o = open(&mut rx, &legacy_keep_alive(0x90, 501, mac), 0).unwrap();
+        assert_eq!(o.standing(), KeyStanding::Adopted);
+        let o = open(&mut rx, &legacy_data(502), 0).unwrap();
+        assert!(!o.verified(), "delivered on the adopted key's standing");
+        assert_eq!(rx.derivations(), 1);
     }
 
     #[test]

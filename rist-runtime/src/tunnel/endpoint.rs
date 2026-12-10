@@ -47,10 +47,12 @@
 //!   the derivation budget (under 3 in 2^32 each). A received packet acts
 //!   on the tunnel only by the standing of the key that decrypted it
 //!   (`PskDecryptor`): under an adopted key it is processed, and keeps the
-//!   tunnel alive (§5.1); under a proven key on trial (three verified
-//!   packets in a row, none under the adopted key between them) a verified
-//!   packet is processed the same way; under a newer
-//!   key on trial a verified Reduced Overhead datagram is delivered and
+//!   tunnel alive (§5.1); under a proven key (a key on trial with three
+//!   verified packets in a row, none under the adopted key between them,
+//!   or the key adopted before the current one) it is processed the same
+//!   way, but a Disconnect is not honoured (§5.6.5 lets a receiver not act
+//!   on one) until the key is adopted; under a newer key on trial a
+//!   verified Reduced Overhead datagram is delivered and
 //!   keeps an established tunnel alive, and any other verified message is
 //!   discarded as `KeyOnTrial`; anything else is discarded and does not
 //!   count as tunnel traffic. With no key adopted the first verified
@@ -452,8 +454,10 @@ pub enum DiscardReason {
     /// under a key not adopted, or a legacy keep-alive that does not carry
     /// the peer's MAC address.
     Unverified,
-    /// A verified message other than a datagram under a key on trial that
-    /// is not yet proven: counted, not acted on.
+    /// A message not acted on because of its key: a verified message other
+    /// than a datagram under a key on trial that is not yet proven, or a
+    /// Disconnect under any key but the adopted one (§5.6.5 lets a
+    /// receiver not act on it).
     KeyOnTrial,
     /// A Future Nonce Announcement not acted on: received before any key
     /// was adopted, or naming a zero nonce or one of this endpoint's own.
@@ -501,6 +505,10 @@ enum Standing {
     /// Decrypted by an adopted key; whether the payload itself is verified.
     #[cfg(feature = "psk")]
     Adopted { verified: bool },
+    /// Decrypted by a proven key that is not the adopted one: as adopted,
+    /// but its Disconnect is not honoured (§5.6.5).
+    #[cfg(feature = "psk")]
+    Proven { verified: bool },
     /// Decrypted, and verified, by a key on trial that is not yet proven.
     #[cfg(feature = "psk")]
     Trial,
@@ -876,9 +884,13 @@ impl Tunnel {
         match standing {
             Standing::Clear => self.heard(now)?,
             #[cfg(feature = "psk")]
-            Standing::Adopted { verified: true } => self.heard(now)?,
+            Standing::Adopted { verified: true } | Standing::Proven { verified: true } => {
+                self.heard(now)?;
+            }
             #[cfg(feature = "psk")]
-            Standing::Adopted { verified: false } | Standing::Trial => self.traffic(now),
+            Standing::Adopted { verified: false }
+            | Standing::Proven { verified: false }
+            | Standing::Trial => self.traffic(now),
             #[cfg(feature = "psk")]
             Standing::Announcement => {}
         }
@@ -896,10 +908,19 @@ impl Tunnel {
                 Ok(())
             }
             #[cfg(feature = "psk")]
-            Standing::Adopted { verified: false }
+            Standing::Adopted { verified: false } | Standing::Proven { verified: false }
                 if matches!(payload, TunnelPayload::LegacyKeepAlive(_)) =>
             {
                 self.discard(protocol_type, DiscardReason::Unverified);
+                Ok(())
+            }
+            #[cfg(feature = "psk")]
+            Standing::Proven { .. }
+                if payload
+                    .keep_alive()
+                    .is_some_and(|k| k.capabilities.disconnect) =>
+            {
+                self.discard(protocol_type, DiscardReason::KeyOnTrial);
                 Ok(())
             }
             _ => self.on_payload(&payload, &packet.header, now),
@@ -973,7 +994,9 @@ impl Tunnel {
             KeyStanding::Adopted => Standing::Adopted {
                 verified: opened.verified(),
             },
-            KeyStanding::Proven => Standing::Adopted { verified: true },
+            KeyStanding::Proven => Standing::Proven {
+                verified: opened.verified(),
+            },
             _ => Standing::Trial,
         };
         Ok((opened.into_clear(), standing))
