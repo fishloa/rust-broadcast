@@ -656,8 +656,8 @@ pub const TABLE: &[Crate] = &[
         app_paths: &[],
         allow: &[
             (
-                "src/lib.rs",
-                "const WHOLE_SECONDS_CAST_LIMIT: f64 = 9_007_199_254_740_992.0; // 2^53",
+                "src/lib/attributes.rs",
+                "pub(super) const WHOLE_SECONDS_CAST_LIMIT: f64 = 9_007_199_254_740_992.0; // 2^53",
                 ALGORITHMIC_BOUND,
             ),
             (
