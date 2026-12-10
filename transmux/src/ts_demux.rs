@@ -4960,9 +4960,6 @@ pub use crate::ir::{
 /// demuxer emits.
 const PCR_CLOCK_HZ: Timescale = broadcast_common::clock33::PCR_TIMESCALE;
 
-/// One continuity-counter slot per 13-bit PID (ISO/IEC 13818-1 §2.4.3.2).
-const CC_PID_SLOTS: usize = Pid::MASK as usize + 1;
-
 /// Per-PID continuity-counter state for [`StreamingTsDemux`] (issue #778).
 ///
 /// Tracks the last-seen CC and its payload bytes for duplicate detection
@@ -5204,9 +5201,11 @@ pub struct StreamingTsDemux {
     /// packets; non-payload-bearing packets (AFC `00`/`10`) are skipped and do
     /// not create entries or advance the counter. Null PID (0x1FFF) is always
     /// excluded.
-    cc_states: Box<[Option<u32>; CC_PID_SLOTS]>,
-    /// The state itself, sparse: the PID-indexed table holds offsets into this
-    /// Vec, so an idle demux does not allocate 8192 full CC records.
+    /// Sparse PID -> offset map into [`Self::cc_slots`]: one tree lookup per
+    /// payload packet, but the 188-byte packet record lives in a flat Vec and
+    /// its updates never rebalance a tree node.
+    cc_states: BTreeMap<Pid, usize>,
+    /// The continuity state itself, in first-seen PID order.
     cc_slots: Vec<CcState>,
     afd_persistence: AfdPersistence,
     strict_pmt_order: bool,
@@ -5384,7 +5383,7 @@ impl StreamingTsDemux {
             events: VecDeque::new(),
             generation: 0,
             tracks_resolved_signalled_at: None,
-            cc_states: Box::new(core::array::from_fn(|_| None)),
+            cc_states: BTreeMap::new(),
             cc_slots: Vec::new(),
             afd_persistence: AfdPersistence::UntilReplaced,
             strict_pmt_order: false,
@@ -6193,19 +6192,18 @@ impl StreamingTsDemux {
         discontinuity_signalled: bool,
         packet_index: u64,
     ) -> CcVerdict {
-        let slot = usize::from(pid.value());
-        let Some(index) = self.cc_states[slot] else {
-            let index = u32::try_from(self.cc_slots.len()).expect("CC slots fit a u32");
+        let Some(&index) = self.cc_states.get(&pid) else {
+            let index = self.cc_slots.len();
             self.cc_slots.push(CcState {
                 initialized: true,
                 last_cc: cc,
                 last_packet: Some(*raw),
                 dup_used_for_last: false,
             });
-            self.cc_states[slot] = Some(index);
+            self.cc_states.insert(pid, index);
             return CcVerdict::Deliver;
         };
-        let state = &mut self.cc_slots[usize::try_from(index).expect("u32 fits usize")];
+        let state = &mut self.cc_slots[index];
         if !state.initialized {
             state.initialized = true;
             state.last_cc = cc;
@@ -6446,7 +6444,7 @@ impl StreamingTsDemux {
         };
         self.programs_over = false;
         self.removed_pids.insert(pmt_pid);
-        self.cc_states[usize::from(pmt_pid.value())] = None;
+        self.cc_states.remove(&pmt_pid);
         self.apply_pmt_diff(pmt_pid, &state.applied_es, Vec::new())
     }
 
@@ -6638,7 +6636,7 @@ impl StreamingTsDemux {
         // (which the source is under no obligation to continue — r04-W49's
         // gap handling would otherwise drop that first, perfectly good access
         // unit as truncated).
-        self.cc_states[usize::from(pid.value())] = None;
+        self.cc_states.remove(&pid);
         if let Some(mut stream) = self.streams.remove(&pid) {
             self.pes_total = self.pes_total.saturating_sub(stream.pes_held);
             // Everything that arrived whole before the PMT change is still
@@ -7413,9 +7411,7 @@ impl StreamingTsDemux {
         for pmt in self.pmt_reasm.values_mut() {
             pmt.last_applied_version = None;
         }
-        for slot in self.cc_states.iter_mut() {
-            *slot = None;
-        }
+        self.cc_states.clear();
         self.cc_slots.clear();
         self.program_epochs.clear();
         for stream in self.streams.values_mut() {
@@ -20127,8 +20123,8 @@ mod ts_demux_limits_presets {
             let actual = demux.check_cc(pid, cc, &raw, signalled, index as u64);
             let expected = oracle_cc(&mut oracle, pid, cc, &raw, signalled);
             assert_eq!(actual, expected, "CC verdict drifted at packet {index}");
-            let index = demux.cc_states[usize::from(pid.value())].expect("state inserted");
-            let ours = &demux.cc_slots[usize::try_from(index).expect("u32 fits usize")];
+            let index = *demux.cc_states.get(&pid).expect("state inserted");
+            let ours = &demux.cc_slots[index];
             let theirs = oracle.get(&pid).expect("state inserted");
             assert_eq!(ours.last_cc, theirs.last_cc);
             assert_eq!(ours.last_packet, theirs.last_packet);
