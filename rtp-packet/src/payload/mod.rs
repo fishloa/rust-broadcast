@@ -61,3 +61,28 @@ pub(crate) fn chunks(len: usize, budget: usize) -> Vec<Range<usize>> {
         .map(|n| n * budget..((n + 1) * budget).min(len))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn map_converts_units_and_keeps_damage() {
+        let reassembly = Reassembly {
+            units: vec![1u8, 2],
+            damage: vec![unit_dropped("unit", 3)],
+        };
+        let mapped = reassembly.map(|unit| u16::from(unit) * 10);
+        assert_eq!(mapped.units, vec![10, 20]);
+        assert_eq!(mapped.damage, vec![unit_dropped("unit", 3)]);
+        assert_eq!(mapped.damage[0].location().ordinal(), Some(3));
+    }
+
+    #[test]
+    fn chunks_cover_the_input_and_keep_an_empty_piece() {
+        assert_eq!(chunks(5, 2), vec![0..2, 2..4, 4..5]);
+        assert_eq!(chunks(4, 2), vec![0..2, 2..4]);
+        assert_eq!(chunks(0, 2), vec![0..0]);
+    }
+}
