@@ -80,7 +80,7 @@ resolve_capability RUST_BROADCAST_FFPROBE_DASH ffprobe dash_capable \
   /opt/homebrew/opt/ffmpeg-full/bin/ffprobe /opt/homebrew/bin/ffprobe /usr/local/bin/ffprobe || capability_failed=1
 [ "$capability_failed" -eq 0 ] || exit 1
 
-tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit xmllint mediamtx tshark text2pcap)
+tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit xmllint mediamtx tshark text2pcap cmaf-ingest-receiver)
 [ "$mode" = local ] && tools+=(mediastreamvalidator)
 missing=()
 for t in "${tools[@]}"; do
@@ -160,16 +160,17 @@ suite multimux -p multimux "${common[@]}" --test it -- "${nocap[@]}" \
 # names one when the PATH ffprobe lacks it, as Homebrew's default build does).
 suite multimux-interface2 -p multimux "${common[@]}" --lib -- "${nocap[@]}" \
   dashif_interface2_e2e
+# livesim2's cmaf-ingest-receiver (go install
+# github.com/Dash-Industry-Forum/livesim2/cmd/cmaf-ingest-receiver@v1.15.3, the
+# version the CI oracles job pins) is the DASH-IF Interface-1 reference
+# receiver of the dashif_cmaf_push output; our own receiver takes it too.
+suite multimux-livesim2 -p multimux "${common[@]}" --lib -- "${nocap[@]}" dashif_cmaf_push_e2e
 
 if [ "$mode" = local ]; then
   suite media-doctor-msv -p media-doctor "${common[@]}" --test mediastreamvalidator_oracle -- "${nocap[@]}"
   suite hls-runtime-msv -p hls-runtime "${common[@]}" --test it -- "${nocap[@]}" \
     frame_rate origin_hardening
   suite dvr-runtime-msv -p dvr-runtime "${common[@]}" --test it -- "${nocap[@]}" hls_oracle
-  # livesim2's cmaf-ingest-receiver (go install
-  # github.com/Dash-Industry-Forum/livesim2/cmd/cmaf-ingest-receiver@latest)
-  # as the DASH-IF Interface-1 reference receiver for the dashif_cmaf_push output.
-  suite multimux-livesim2 -p multimux "${common[@]}" --lib -- "${nocap[@]}" dashif_cmaf_push_e2e
 fi
 
 if [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ]; then

@@ -1065,7 +1065,8 @@ impl Sender {
             mpd.periods.push(dash_period(dash, run, codecs));
         }
         if mpd.periods.is_empty() {
-            mpd.periods.push(dash_period(dash, &[], dash.codecs.clone()));
+            mpd.periods
+                .push(dash_period(dash, &[], dash.codecs.clone()));
         }
         mpd.to_xml().ok()
     }

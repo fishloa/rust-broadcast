@@ -202,3 +202,20 @@ const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds =
     dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
         .with_max_timeline_segments(1_000_000)
         .with_max_base_candidates(64);
+
+/// The `baseMediaDecodeTime` of a CMAF segment's first track fragment.
+pub fn tfdt(segment: &[u8]) -> u64 {
+    let child = |body: &[u8], kind: &[u8; 4]| {
+        isobmff::BoxIter::new(body)
+            .filter_map(Result::ok)
+            .find(|b| b.header.box_type.is(kind))
+            .map(|b| b.body.to_vec())
+            .unwrap()
+    };
+    let moof = child(segment, &isobmff::segments::MOOF);
+    let traf = child(&moof, &isobmff::movie_fragment::TRAF);
+    let body = child(&traf, &isobmff::movie_fragment::TFDT);
+    isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(&body)
+        .unwrap()
+        .base_media_decode_time()
+}

@@ -255,26 +255,10 @@ fn m4_the_interface1_mpd_follows_the_media() {
     let template = rep.segment.template.as_ref().unwrap();
     assert_eq!(template.multi.start_number, Some(1));
     let ticks = template.multi.duration.unwrap();
-    let expected = tfdt(&second) / ticks + 1;
+    let expected = crate::common::tfdt(&second) / ticks + 1;
     assert!(expected > 1, "the second segment is not numbered 1");
     assert_eq!(segment_path, Some(format!("/pp/v/{expected}.m4s")));
     assert_eq!(rep.bandwidth, second.len() as u64 * 8 / 2);
-}
-
-fn tfdt(segment: &[u8]) -> u64 {
-    let child = |body: &[u8], kind: &[u8; 4]| {
-        isobmff::BoxIter::new(body)
-            .filter_map(Result::ok)
-            .find(|b| b.header.box_type.is(kind))
-            .map(|b| b.body.to_vec())
-            .unwrap()
-    };
-    let moof = child(segment, &isobmff::segments::MOOF);
-    let traf = child(&moof, &isobmff::movie_fragment::TRAF);
-    let body = child(&traf, &isobmff::movie_fragment::TFDT);
-    isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(&body)
-        .unwrap()
-        .base_media_decode_time()
 }
 
 fn mpd_limits() -> broadcast_dash::limits::Limits {

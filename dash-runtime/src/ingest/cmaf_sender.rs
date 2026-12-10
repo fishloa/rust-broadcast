@@ -676,7 +676,8 @@ impl CmafSender {
                 .unwrap_or(FIRST_SEGMENT_NUMBER)
         });
         state.next_number = number.checked_add(1);
-        if state.first_seen.is_none() {
+        let first = state.first_seen.is_none();
+        if first {
             state.first_seen = Some(now);
             state.measured_bandwidth = measured_bandwidth(bytes.len(), duration);
         }
@@ -685,6 +686,9 @@ impl CmafSender {
         let mut pending = Pending::new(Kind::Segment, url, bytes, Some(mime), now);
         pending.duration = duration;
         pending.give_up_at = now.checked_add(duration.saturating_mul(RESEND_SEGMENT_DURATIONS));
+        if first {
+            self.resend_manifest(now);
+        }
         let state = &mut self.tracks[index];
         state.queue.push_back(pending);
         while state.queue.len() > self.config.limits.max_queued {
@@ -1029,6 +1033,66 @@ impl CmafSender {
             track: track.map(|i| self.tracks[i].track.id.clone()),
             url: pending.url,
         });
+    }
+
+    /// Add `track` to the session (§6.2 item 16g): with
+    /// [`CmafNaming::Manifest`] the manifest goes up again once its first
+    /// segment is known. A track already present, or whose id is not one
+    /// path segment, is refused.
+    pub fn add_track(&mut self, track: CmafTrack, _now: Instant) {
+        if !is_path_segment(&track.id) || self.tracks.iter().any(|t| t.track.id == track.id) {
+            self.events
+                .push_back(CmafSenderEvent::TrackRefused { track: track.id });
+            return;
+        }
+        self.tracks.push(TrackState {
+            track,
+            header: None,
+            header_sent: false,
+            header_ever_sent: false,
+            header_retry: None,
+            next_number: None,
+            first_seen: None,
+            measured_bandwidth: None,
+            queue: VecDeque::new(),
+            in_flight: None,
+        });
+    }
+
+    /// Drop track `id`: its waiting segments are given up, and with
+    /// [`CmafNaming::Manifest`] the manifest goes up again without it. A
+    /// response still due for it is ignored.
+    pub fn remove_track(&mut self, id: &str, now: Instant) {
+        let Some(index) = self.tracks.iter().position(|t| t.track.id == id) else {
+            return;
+        };
+        let state = self.tracks.remove(index);
+        for gone in state.queue {
+            self.events.push_back(CmafSenderEvent::GaveUp {
+                track: Some(id.to_owned()),
+                url: gone.url,
+                status: None,
+            });
+        }
+        self.resend_manifest(now);
+    }
+
+    /// Track `id` lost media before its next segment: that segment is
+    /// numbered from its `tfdt` again.
+    pub fn on_lost(&mut self, id: &str) {
+        if let Some(state) = self.tracks.iter_mut().find(|t| t.track.id == id) {
+            state.next_number = None;
+        }
+    }
+
+    /// Queue the manifest again once it has gone up (§6.2 item 16g).
+    fn resend_manifest(&mut self, now: Instant) {
+        if self.config.naming != CmafNaming::Manifest || !self.manifest_queued {
+            return;
+        }
+        self.session.retain(|p| p.kind != Kind::Manifest);
+        self.manifest_queued = false;
+        self.queue_manifest(now);
     }
 
     /// The next event, oldest first.

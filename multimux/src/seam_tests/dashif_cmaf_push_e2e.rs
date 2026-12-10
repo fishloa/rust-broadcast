@@ -133,7 +133,7 @@ async fn livesim2_cmaf_ingest_receiver_takes_the_push() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let mut spec = DashifCmafPushSpec::new(format!("http://127.0.0.1:{port}/upload/chan/"));
-    spec.naming = CmafPushNaming::Extensions;
+    spec.naming = CmafPushNaming::Streams;
     let (_, server) = serve(
         vec![file_route_pushing(spec)],
         crate::config::PreboundBinds::default(),

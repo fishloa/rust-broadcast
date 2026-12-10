@@ -643,6 +643,7 @@ mod tests {
 }
 
 pub mod cmaf_sender;
+pub mod cmaf_source;
 pub mod interface2;
 
 #[cfg(feature = "server")]

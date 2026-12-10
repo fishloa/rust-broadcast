@@ -703,8 +703,9 @@ pub enum CmafPushNaming {
     /// A DASH manifest and its templates.
     #[default]
     Manifest,
-    /// CMAF file extensions, no manifest.
-    Extensions,
+    /// No manifest: each track's objects go to `Streams(<id>.<ext>)`
+    /// (DASH-IF ingest §6.2 items 2 and 9).
+    Streams,
 }
 
 impl CmafPushNaming {
@@ -712,7 +713,7 @@ impl CmafPushNaming {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Manifest => "manifest",
-            Self::Extensions => "extensions",
+            Self::Streams => "streams",
         }
     }
 }

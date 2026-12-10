@@ -16,6 +16,7 @@ mod client_url_policy;
 mod clock;
 #[cfg(feature = "server")]
 mod cmaf_sender;
+mod cmaf_source;
 mod common;
 mod damage_report;
 mod dash_mpd_reader;

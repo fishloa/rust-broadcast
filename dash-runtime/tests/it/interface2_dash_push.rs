@@ -123,7 +123,11 @@ fn dash_push_into_our_receiver_with_ffmpegs_segments() {
             let init = init.source_url.as_deref().unwrap();
             assert!(rx.fetch(&format!("/live/1765000000/{init}")).is_ok());
             assert!(rep.bandwidth > 0);
-            assert_eq!(rep.common.codecs.as_deref(), Some("avc1.42C00D"), "read from the init");
+            assert_eq!(
+                rep.common.codecs.as_deref(),
+                Some("avc1.42C00D"),
+                "read from the init"
+            );
         }
         s.on_response(request.id, &ResponseHead::new(stored.status()), at(0));
     }
