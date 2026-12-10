@@ -292,9 +292,11 @@ impl EnhancedCaps {
         out
     }
 
-    /// What the peer can do with the video codec `fourcc`: the wildcard
-    /// entry overrides a codec's own ("Enhancing NetConnection connect
-    /// Command"); `None` when the map does not name it.
+    /// What the peer can do with the video codec `fourcc`: the codec's own
+    /// flags and the wildcard entry's together (the specification's example:
+    /// `"*": CanForward` plus `"vp09": CanDecode | CanEncode` means VP9 can be
+    /// decoded, encoded and forwarded); `None` when the map covers it neither
+    /// way.
     #[must_use]
     pub fn video_info(&self, fourcc: [u8; FOURCC_LEN]) -> Option<FourCcInfo> {
         lookup(self.video_fourcc_info.as_deref(), fourcc)
@@ -317,11 +319,10 @@ impl EnhancedCaps {
 }
 
 fn lookup(map: Option<&[(CodecKey, FourCcInfo)]>, fourcc: [u8; FOURCC_LEN]) -> Option<FourCcInfo> {
-    let map = map?;
-    map.iter()
-        .find(|(key, _)| *key == CodecKey::Any)
-        .or_else(|| map.iter().find(|(key, _)| key.covers(fourcc)))
+    map?.iter()
+        .filter(|(key, _)| key.covers(fourcc))
         .map(|(_, info)| *info)
+        .reduce(FourCcInfo::union)
 }
 
 fn info_map(value: &Amf0Value) -> Option<Vec<(CodecKey, FourCcInfo)>> {
