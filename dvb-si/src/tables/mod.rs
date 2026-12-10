@@ -741,6 +741,7 @@ pub mod mpe_ifec;
 pub mod nit;
 pub mod pat;
 pub mod pmt;
+pub mod psi_split;
 pub mod protection_message;
 pub mod rct;
 pub mod rnt;

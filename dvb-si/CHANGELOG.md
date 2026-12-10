@@ -4,6 +4,7 @@
 
 ### Added
 
+- `tables::psi_split::split_psi_loop` builds the minimal sequence of in-cap PAT/CAT sections, with `section_number` / `last_section_number` set, so callers can emit a large program list or descriptor loop instead of dropping it.
 - `tables::pmt::MAX_DESCRIPTOR_LOOP_LEN` and `tables::PSI_SECTION_LENGTH_MAX` name the H.222.0 §2.4.4.9 / §2.4.4.6 wire caps so callers need not restate them.
 
 ### Fixed
