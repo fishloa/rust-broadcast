@@ -9,88 +9,215 @@ use st2022::seamless::{
 };
 use std::time::Duration;
 
-// The ST 2022-7 merger over fuzzer-chosen arrivals on up to four paths,
-// windows from 1 to 2^17 packets (so the Annex A timestamp regime above half
-// the sequence space is reached), sequence numbers and timestamps that walk
-// forward, jump, repeat and wrap, and interleaved deadlines. Asserts the
-// merger's own invariants: it never holds more than `max_waiting`, and
-// between resynchronisations every output is accounted for in order (each
-// packet's ordinal is one past the end of the packet or loss run before it),
-// so no packet is duplicated, reordered or silently lost.
+// The ST 2022-7 merger over fuzzer-chosen arrivals of a source stream whose
+// truth the target holds: every datagram carries its stream (one per sender
+// restart, each with its own SSRC and first sequence number) and its index
+// in that stream, and the sequence number is a function of the two. A path
+// is a cursor into the source: it delivers in order, loses runs of up to
+// half the sequence space (delivering the two packets after a run, as RFC
+// 3550 A.1 validation needs before the merger counts across it), repeats
+// and reorders a little, and starts where the fuzzer puts it, whole wraps
+// of the sequence space behind the others included (so its stale datagrams
+// carry the live sequence numbers). Up to four paths, windows from 1 to
+// 2^17 packets, deadlines, garbage datagrams.
+//
+// Checked against that truth, never against the ordinals the merger
+// assigns: between resynchronisations the output is one stream's source
+// order (indices strictly increasing: nothing twice, nothing out of order)
+// and the indices missing between two delivered packets are exactly the
+// reported loss runs, each starting at the sequence number the source gave
+// that index. The ordinals must agree with it, and the merger never holds
+// more than `max_waiting`.
+
+const HEADER: usize = 12;
+const START: u64 = 4 * 65_536;
+
+struct Path {
+    stream: u32,
+    cursor: u64,
+}
+
+fn datagram(stream: u32, first_seq: u16, index: u64) -> Vec<u8> {
+    let mut d = vec![0x80, 97];
+    d.extend_from_slice(&first_seq.wrapping_add(index as u16).to_be_bytes());
+    d.extend_from_slice(&(index as u32).wrapping_mul(48).to_be_bytes());
+    d.extend_from_slice(&(stream + 1).to_be_bytes());
+    d.extend_from_slice(&stream.to_be_bytes());
+    d.extend_from_slice(&index.to_be_bytes());
+    d
+}
+
+fn identity(d: &[u8]) -> (u32, u64) {
+    (
+        u32::from_be_bytes(d[HEADER..HEADER + 4].try_into().expect("stream")),
+        u64::from_be_bytes(d[HEADER + 4..HEADER + 12].try_into().expect("index")),
+    )
+}
+
+#[derive(Default)]
+struct Truth {
+    first_seqs: Vec<u16>,
+    last: Option<(u32, u64)>,
+    runs: Vec<(u16, u64)>,
+    next_ordinal: Option<u64>,
+}
+
+impl Truth {
+    fn seq(&self, stream: u32, index: u64) -> u16 {
+        self.first_seqs[stream as usize].wrapping_add(index as u16)
+    }
+
+    fn check_runs(&self, before: Option<u64>) {
+        let Some((stream, after)) = self.last else {
+            assert!(self.runs.is_empty(), "a loss before the first packet");
+            return;
+        };
+        let mut at = after + 1;
+        for (first, count) in &self.runs {
+            assert!(*count > 0, "an empty loss run");
+            assert_eq!(*first, self.seq(stream, at), "a loss run starts elsewhere");
+            at += count;
+        }
+        if let Some(before) = before {
+            assert_eq!(at, before, "indices neither delivered nor reported lost");
+        }
+    }
+
+    fn take(&mut self, output: MergeOutput<Vec<u8>>) {
+        match output {
+            MergeOutput::Packet(p) => {
+                let (stream, index) = identity(p.datagram());
+                if let Some((current, last)) = self.last {
+                    assert_eq!(
+                        stream, current,
+                        "another stream without a resynchronisation"
+                    );
+                    assert!(
+                        index > last,
+                        "index {index} after {last}: twice or out of order"
+                    );
+                }
+                self.check_runs(Some(index));
+                self.runs.clear();
+                self.last = Some((stream, index));
+                assert_eq!(p.seq().get(), self.seq(stream, index));
+                if let Some(n) = self.next_ordinal {
+                    assert_eq!(p.ordinal(), n, "ordinal out of step");
+                }
+                self.next_ordinal = Some(p.ordinal() + 1);
+            }
+            MergeOutput::Lost(l) => {
+                if let Some(n) = self.next_ordinal {
+                    assert_eq!(l.ordinal(), n, "loss ordinal out of step");
+                }
+                self.next_ordinal = Some(l.ordinal() + l.count());
+                self.runs.push((l.first().get(), l.count()));
+            }
+            MergeOutput::Damage(d) if d.kind() == DamageKind::Resynchronised => {
+                self.check_runs(None);
+                self.runs.clear();
+                self.last = None;
+                self.next_ordinal = None;
+            }
+            _ => {}
+        }
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
-    if data.len() < 3 {
+    if data.len() < 8 {
         return;
     }
     let paths = (data[0] % 4) as usize + 1;
     let bounds = MergeBounds::for_profile(Profile::Server, ReceiverClass::A, StreamClass::Sbr)
         .with_max_held(1usize << (data[1] % 18))
-        .with_max_skew(Duration::from_micros(u64::from(data[2]) * 50 + 1));
+        .with_max_skew(Duration::from_micros(u64::from(data[2]) * 50 + 1))
+        .with_max_gap(Duration::from_micros(u64::from(data[3]) * 50));
+    let tick = if data[3] & 1 == 0 { 1_000 } else { 100_000 };
     let mut merger = SeamlessMerger::new(paths, bounds).expect("bounds are valid");
-    let mut now = 0u64;
-    let mut seq = 0u16;
-    let mut ts = 0u32;
-    let mut next: Option<u64> = None;
-    let mut check = |merger: &mut SeamlessMerger<Vec<u8>>, next: &mut Option<u64>| {
-        while let Some(output) = merger.poll() {
-            match output {
-                MergeOutput::Packet(p) => {
-                    if let Some(n) = *next {
-                        assert_eq!(p.ordinal(), n, "packet out of order or duplicated");
-                    }
-                    *next = Some(p.ordinal() + 1);
-                }
-                MergeOutput::Lost(l) => {
-                    assert!(l.count() > 0);
-                    if let Some(n) = *next {
-                        assert_eq!(l.ordinal(), n, "loss run out of order");
-                    }
-                    *next = Some(l.ordinal() + l.count());
-                }
-                MergeOutput::Damage(d) if d.kind() == DamageKind::Resynchronised => *next = None,
-                _ => {}
-            }
-        }
-        assert!(merger.held() <= bounds.max_waiting().max(1 << 14) + 2);
+    let mut truth = Truth {
+        first_seqs: vec![u16::from_be_bytes([data[2], data[1]])],
+        ..Truth::default()
     };
-    for rec in data[3..].chunks(4) {
-        let [op, a, b, c] = [0, 1, 2, 3].map(|i| rec.get(i).copied().unwrap_or(0));
-        now += u64::from(a) * 1_000;
-        match op % 8 {
-            0..=4 => {
-                match op % 8 {
-                    0 | 1 => seq = seq.wrapping_add(1),
-                    2 => seq = seq.wrapping_add(u16::from_be_bytes([b, c])),
-                    3 => seq = seq.wrapping_sub(u16::from(b)),
-                    _ => {}
-                }
-                ts = if op & 0x80 != 0 {
-                    ts.wrapping_add(u32::from_be_bytes([0, b, c, a]))
-                } else {
-                    ts.wrapping_add(48)
-                };
-                let ssrc: u32 = if c == 0xFF { 2 } else { 1 };
-                let mut d = vec![0x80, 97];
-                d.extend_from_slice(&seq.to_be_bytes());
-                d.extend_from_slice(&ts.to_be_bytes());
-                d.extend_from_slice(&ssrc.to_be_bytes());
-                let path = PathId::new(usize::from(b) % paths);
-                merger
-                    .feed((path, d), Instant::from_nanos(now))
-                    .expect("path in range");
+    // Each path starts up to three wraps of the sequence space behind, to
+    // within a few packets.
+    let mut cursors: Vec<Path> = (0..paths)
+        .map(|p| {
+            let place = data[4 + p];
+            let wraps = u64::from(place >> 6);
+            let near = u64::from(place & 0x3F);
+            Path {
+                stream: 0,
+                cursor: START - wraps * 65_536 - near,
             }
-            5 | 6 => {
+        })
+        .collect();
+    let mut now = 0u64;
+    let drain = |merger: &mut SeamlessMerger<Vec<u8>>, truth: &mut Truth| {
+        while let Some(output) = merger.poll() {
+            truth.take(output);
+        }
+        assert!(merger.held() <= bounds.max_waiting(paths));
+    };
+    for rec in data[8..].chunks(4) {
+        let [op, a, b, c] = [0, 1, 2, 3].map(|i| rec.get(i).copied().unwrap_or(0));
+        now += u64::from(a) * tick;
+        let at = Instant::from_nanos(now);
+        let p = usize::from(op >> 4) % paths;
+        let path = &mut cursors[p];
+        let mut after_run = None;
+        let sent = match op & 0x0F {
+            // The next packet.
+            0..=5 => {
+                path.cursor += 1;
+                Some(path.cursor)
+            }
+            // A run is lost; the two packets after it arrive.
+            6 | 7 => {
+                let run = if op & 0x0F == 6 {
+                    u64::from(b)
+                } else {
+                    u64::from(u16::from_be_bytes([b, c]) & 0x7FFF)
+                };
+                path.cursor += 2 + run;
+                after_run = Some(path.cursor - 1);
+                Some(path.cursor)
+            }
+            // A repeat or a late packet of this path.
+            8 | 9 => path.cursor.checked_sub(u64::from(b % 64)),
+            // The sender restarts: a new stream, which this path follows.
+            10 => {
+                if path.stream as usize + 1 == truth.first_seqs.len() {
+                    truth.first_seqs.push(u16::from_be_bytes([b, c]));
+                }
+                path.stream += 1;
+                path.cursor = u64::from(b);
+                Some(path.cursor)
+            }
+            11 | 12 => {
+                merger.on_deadline(at).expect("deadline");
+                None
+            }
+            13 => {
                 merger
-                    .on_deadline(Instant::from_nanos(now))
-                    .expect("deadline");
+                    .feed((PathId::new(p), vec![a, b, c]), at)
+                    .expect("path in range");
+                None
             }
             _ => {
-                merger
-                    .feed((PathId::new(0), vec![a, b, c]), Instant::from_nanos(now))
-                    .expect("path in range");
+                let due = merger.next_deadline().filter(|due| *due <= at);
+                merger.on_deadline(due.unwrap_or(at)).expect("deadline");
+                None
             }
+        };
+        for index in after_run.into_iter().chain(sent) {
+            let first_seq = truth.first_seqs[path.stream as usize];
+            let d = datagram(path.stream, first_seq, index);
+            merger.feed((PathId::new(p), d), at).expect("path in range");
         }
-        check(&mut merger, &mut next);
+        drain(&mut merger, &mut truth);
     }
     merger.finish().expect("finish");
-    check(&mut merger, &mut next);
+    drain(&mut merger, &mut truth);
+    truth.check_runs(None);
 });

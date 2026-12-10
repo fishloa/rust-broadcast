@@ -845,8 +845,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     /// (the first to arrive on a tie), at the earliest packet of the path
     /// its first packet came on (no
     /// further back than that path's packet count), then place every
-    /// collected arrival: that path's first, so the others are matched
-    /// against it.
+    /// collected arrival: that path's first and in sequence order, so the
+    /// others are matched against it.
     fn end_startup(&mut self) {
         let Some(Startup {
             pending, latest, ..
@@ -877,13 +877,13 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             own.push((label, held.seq));
         }
         let reach = i64::try_from(own.len()).unwrap_or(REORDER_SPAN);
-        if let Some((_, earliest)) = own
+        let start = own
             .iter()
             .filter(|(label, _)| *label >= -reach)
             .min_by_key(|(label, _)| *label)
-        {
-            self.origin = *earliest;
-        }
+            .copied();
+        let (start, origin) = start.unwrap_or((0, self.origin));
+        self.origin = origin;
         self.buffer.restart(self.origin.get());
         self.ssrc = Some(ssrc);
         self.edge = 0;
@@ -892,10 +892,20 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         if self.paths.len() > 1 {
             self.match_until = latest.checked_add(self.bounds.max_skew);
         }
-        let (own, others): (Vec<_>, Vec<_>) = pending
+        let (mine, others): (Vec<_>, Vec<_>) = pending
             .into_iter()
             .partition(|held| held.ssrc == ssrc && held.path == reference);
-        for held in own.into_iter().chain(others) {
+        let mut mine: Vec<(i64, Held<D>)> = own
+            .into_iter()
+            .map(|(label, _)| label.saturating_sub(start))
+            .zip(mine)
+            .collect();
+        mine.sort_by_key(|(label, _)| *label);
+        self.paths[reference.0].seen = Some(latest);
+        for (label, held) in mine {
+            self.member(held, label);
+        }
+        for held in others {
             self.place(held);
         }
     }
@@ -1240,18 +1250,10 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         let Some(run) = self.paths[index].run.take() else {
             return;
         };
-        let Standing::Member { next } = self.paths[index].standing else {
-            return;
-        };
-        let placed: Vec<(i64, Held<D>)> = run
-            .packets
-            .into_iter()
-            .map(|held| (self.label_from(next - REORDER_SPAN, held.seq), held))
-            .collect();
-        if let Some(furthest) = placed.iter().map(|(label, _)| *label).max() {
-            self.make_room(furthest);
-        }
-        for (label, held) in placed {
+        let first = i64::try_from(run.packets.len())
+            .map_or(label, |count| label.saturating_sub(count).saturating_add(1));
+        self.make_room(label);
+        for (held, label) in run.packets.into_iter().zip(first..) {
             self.member(held, label);
         }
     }
