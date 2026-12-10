@@ -73,7 +73,9 @@ pub enum Error {
         available: usize,
     },
 
-    /// A whole document exceeded the named byte limit it was read under.
+    /// A whole document exceeded the named byte limit it was read under, such
+    /// as a decompressed carousel module. It is a read budget, not a wire
+    /// field's spec maximum: serializers use [`Self::LimitExceeded`] instead.
     #[error("{limit_name} exceeds the configured limit of {limit_bytes} bytes")]
     #[non_exhaustive]
     TooLarge {
@@ -104,6 +106,10 @@ pub enum Error {
     /// A fixed marker did not match (TS sync byte, expected `0x47`).
     #[error(transparent)]
     InvalidSync(#[from] broadcast_core::error::InvalidSync),
+
+    /// A value exceeded a wire limit the spec places below the field's capacity.
+    #[error(transparent)]
+    LimitExceeded(#[from] broadcast_core::error::LimitExceeded),
 
     /// A serializer's length or count value did not fit its wire field.
     /// Returned instead of silently narrowing (`as u8`/`as u16`/masking),

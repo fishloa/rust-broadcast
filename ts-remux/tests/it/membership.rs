@@ -213,7 +213,10 @@ fn configuration_mistakes_are_typed_errors() {
     assert!(matches!(r(cfg), ConfigError::PreResolve(_)));
     let mut cfg = config(CBR);
     cfg.limits.max_programmes = nz(10_000);
-    assert!(matches!(r(cfg), ConfigError::Programmes(_)));
+    assert!(
+        Remux::new(cfg).is_ok(),
+        "a large programme budget is allowed: PAT/CAT split into sections"
+    );
     let mut cfg = config(CBR);
     cfg.nit = vec![vec![0u8; 3]];
     assert!(matches!(r(cfg), ConfigError::NitSection { index: 0, .. }));

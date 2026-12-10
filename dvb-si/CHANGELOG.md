@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- `tables::psi_split::split_psi_loop` builds the minimal sequence of in-cap PAT/CAT sections, with `section_number` / `last_section_number` set, so callers can emit a large program list or descriptor loop instead of dropping it.
+- `tables::pmt::MAX_DESCRIPTOR_LOOP_LEN` and `tables::PSI_SECTION_LENGTH_MAX` name the H.222.0 §2.4.4.9 / §2.4.4.6 wire caps so callers need not restate them.
+
+### Fixed
+
+- PAT, CAT, TSDT and PMT serialization refuses a `section_length` above the 1021-byte H.222.0 cap, and PMT serialization refuses a `program_info_length` or `ES_info_length` above the 10-bit 1023-byte maximum (§2.4.4.9), with a typed `Error::LimitExceeded`. Parsing stays best effort for out-of-spec captures.
+
 ### Changed
 
 - Section version gating uses one tree entry operation to decide change and newness instead of three lookups per section (two lookups removed per section; same gate contents, events and eviction order).

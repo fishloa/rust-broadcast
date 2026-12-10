@@ -215,4 +215,8 @@ impl Engine {
             out(&pkt);
         }
     }
+
+    pub(crate) fn take_damage(&mut self) -> alloc::vec::Vec<broadcast_core::damage::Damage> {
+        core::mem::take(&mut self.model.reports)
+    }
 }

@@ -222,6 +222,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     out.flush()
         .map_err(|e| format!("cannot write {}: {e}", cli.output.display()))?;
+    for report in engine.take_damage() {
+        eprintln!("{report}");
+    }
 
     let stats = packets.resync_stats();
     if stats.resyncs != 0 || stats.dropped_bytes != 0 {
