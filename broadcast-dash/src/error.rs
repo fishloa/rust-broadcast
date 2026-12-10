@@ -125,6 +125,12 @@ pub enum Unsupported {
     /// A `Preselection` child the model does not carry: `Switching`,
     /// `RandomAccess`, `ContentPopularityRate` or `SegmentSequenceProperties`.
     RepresentationBaseChild,
+    /// A `Pattern` whose `P` references another Pattern with `@ssp` (a
+    /// Segment Sequence of Segment Sequences): ISO/IEC 23009-1:2026
+    /// 5.3.9.7.1 case 3 describes it with a `P@p` the schema does not have
+    /// and an inner `P@k` that Table 25 forbids in a Pattern referenced from
+    /// another Pattern, so no layout can be derived from the edition.
+    NestedSegmentSequencePattern,
 }
 
 impl Unsupported {
@@ -139,6 +145,7 @@ impl Unsupported {
             Self::HierarchicalSidx => "hierarchical_sidx",
             Self::EventXmlPayload => "event_xml_payload",
             Self::RepresentationBaseChild => "representation_base_child",
+            Self::NestedSegmentSequencePattern => "nested_segment_sequence_pattern",
         }
     }
 }

@@ -352,10 +352,10 @@ fn timeline(e: &Elem<Ns>, ctx: &Ctx<'_>) -> Result<SegmentTimeline, MpdError> {
     let mut out = SegmentTimeline::default();
     for pe in e.children_named("Pattern") {
         let pattern = pattern(pe)?;
-        if pattern
-            .runs
-            .iter()
-            .any(|r| r.k.is_some_and(|k| k > 1) || r.ssp.is_some())
+        if pattern.runs.iter().any(|r| r.ssp.is_some()) {
+            out.unsupported = Some(Unsupported::NestedSegmentSequencePattern);
+        } else if out.unsupported.is_none()
+            && pattern.runs.iter().any(|r| r.k.is_some_and(|k| k > 1))
         {
             out.unsupported = Some(Unsupported::SegmentSequence);
         }
@@ -380,7 +380,7 @@ fn timeline(e: &Elem<Ns>, ctx: &Ctx<'_>) -> Result<SegmentTimeline, MpdError> {
             return Err(invalid("S@d", "must be greater than zero"));
         }
         let k = opt_u64(s, "k")?;
-        if k.is_some_and(|k| k > 1) || ssp.is_some() {
+        if out.unsupported.is_none() && (k.is_some_and(|k| k > 1) || ssp.is_some()) {
             out.unsupported = Some(Unsupported::SegmentSequence);
         }
         out.entries.push(TimelineEntry {
