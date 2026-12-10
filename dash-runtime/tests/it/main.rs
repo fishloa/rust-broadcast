@@ -13,6 +13,7 @@ mod client_periods;
 mod client_select_audio;
 mod client_static;
 mod client_url_policy;
+mod cmcd_spec_examples;
 mod clock;
 mod common;
 mod damage_report;
