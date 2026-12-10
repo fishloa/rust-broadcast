@@ -645,7 +645,35 @@ pub struct DashifPushSpec {
     /// A TLS client certificate for mutual authentication (§5.2 items 6-7).
     #[serde(default)]
     pub client_certificate: Option<ClientCertificateSpec>,
+    /// The manifest uploaded with the segments: `hls` (the default) or
+    /// `dash` (#4880).
+    #[serde(default)]
+    pub manifest: PushManifest,
 }
+
+/// The manifest a `dashif_push` output uploads (DASH-IF ingest §7.2, §7.3).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PushManifest {
+    /// An HLS media playlist (`.m3u8`).
+    #[default]
+    Hls,
+    /// A DASH MPD (`.mpd`).
+    Dash,
+}
+
+impl PushManifest {
+    /// The JSON token.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Hls => "hls",
+            Self::Dash => "dash",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(PushManifest);
 
 impl DashifPushSpec {
     /// A push to `url` with every other setting at its default.
@@ -656,6 +684,7 @@ impl DashifPushSpec {
             delete_after_secs: None,
             auth: None,
             client_certificate: None,
+            manifest: PushManifest::Hls,
         }
     }
 }
@@ -668,6 +697,7 @@ impl std::fmt::Debug for DashifPushSpec {
             .field("delete_after_secs", &self.delete_after_secs)
             .field("auth", &self.auth)
             .field("client_certificate", &self.client_certificate)
+            .field("manifest", &self.manifest)
             .finish()
     }
 }

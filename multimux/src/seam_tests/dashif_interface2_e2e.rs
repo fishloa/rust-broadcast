@@ -848,3 +848,61 @@ fn review_m7_client_certificates_load_from_pem_files() {
         other => panic!("expected ConfigInvalid, got {other:?}"),
     }
 }
+
+/// #4880: a `dashif_push` output with `"manifest": "dash"` uploads an MPD
+/// and the segments it names to the receiver, and ffprobe reads the
+/// uploaded presentation back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dash_push_output_uploads_an_mpd_ffprobe_reads() {
+    let started = jiff::Timestamp::now().as_second();
+    let rig = start(None, |ingest| {
+        let mut push = crate::config::DashifPushSpec::new(format!("http://{ingest}/live/cam"));
+        push.manifest = crate::config::PushManifest::Dash;
+        vec![route(
+            "cam",
+            InputSpec::File {
+                path: fixture_string("ts/h264-aac.ts"),
+                loop_file: true,
+            },
+            vec![OutputKind::LlHls, OutputKind::DashifPush(push)],
+        )]
+    });
+    let deadline = tokio::time::Instant::now() + PUSH_WAIT;
+    let (session, text) = loop {
+        let mut found = None;
+        for secs in started..=jiff::Timestamp::now().as_second() {
+            let path = format!("/live/cam/{secs}/media.mpd");
+            let r = rig.send(reqwest::Method::GET, &path, b"").await;
+            if r.status() == StatusCode::OK {
+                let text = r.text().await.unwrap();
+                if text.matches("<SegmentURL").count() >= 2 {
+                    found = Some((format!("/live/cam/{secs}/"), text));
+                }
+            }
+        }
+        if let Some(found) = found {
+            break found;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no pushed MPD with two segments"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert!(text.contains(r#"sourceURL="init-0.init""#), "{text}");
+    let init = rig
+        .send(reqwest::Method::GET, &format!("{session}init-0.init"), b"")
+        .await;
+    assert_eq!(init.status(), StatusCode::OK);
+    let Some(ffprobe) = test_fixtures::process::require_capability(
+        test_fixtures::process::ffprobe_dash(),
+        REQUIRE_EXTERNAL_TOOLS,
+    ) else {
+        return;
+    };
+    let url = format!("{}{session}media.mpd", rig.base);
+    let probe = tokio::task::spawn_blocking(move || ffprobe_codecs(ffprobe, &url))
+        .await
+        .unwrap();
+    assert!(probe.contains(&"h264".to_owned()), "{probe:?}");
+}

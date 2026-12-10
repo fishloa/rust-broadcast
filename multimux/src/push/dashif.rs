@@ -1,5 +1,6 @@
-//! DASH-IF Live Media Ingest Interface-2 push output (#4538): the route's
-//! fMP4 segments uploaded as an HLS presentation to a receiving entity.
+//! DASH-IF Live Media Ingest Interface-2 push output (#4538, #4880): the
+//! route's fMP4 segments uploaded as an HLS or DASH presentation to a
+//! receiving entity.
 //!
 //! [`dash_runtime::ingest::interface2::sender::Sender`] decides every
 //! request, retry, give-up, redirect, challenge answer, discontinuity and
@@ -14,8 +15,8 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use dash_runtime::ingest::interface2::sender::{
-    DeletePolicy, OutboundRequest, OutgoingSegment, ResponseHead, Sender, SenderConfig,
-    SenderEvent, SenderLimits, SenderTimings, TransportFailure,
+    DashManifest, DeletePolicy, OutboundRequest, OutgoingSegment, ResponseHead, Sender,
+    SenderConfig, SenderEvent, SenderLimits, SenderTimings, TransportFailure,
 };
 use media_plane::trunk::{SegmentCursorItem, Trunk};
 use tokio_util::sync::CancellationToken;
@@ -78,6 +79,10 @@ pub(crate) fn sender_config(
         };
         (field, e.to_string())
     })?;
+    let config = match spec.manifest {
+        crate::config::PushManifest::Dash => config.with_dash(DashManifest::new(started)),
+        _ => config,
+    };
     Ok(match &spec.auth {
         Some(auth) => config.with_credentials(auth.to_credentials()),
         None => config,
