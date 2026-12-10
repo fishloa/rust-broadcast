@@ -118,6 +118,23 @@ fn require_type(bytes: &[u8], fourcc: &[u8; BOX_TYPE_SIZE], what: &'static str) 
     Ok(())
 }
 
+#[cfg(test)]
+mod typed_box_tests {
+    use super::*;
+
+    #[test]
+    fn the_hint_box_parser_reads_the_declared_type_once() {
+        let mut bytes = alloc::vec![0, 0, 0, 8];
+        bytes.extend_from_slice(&HNTI);
+        let item = parse_box(&bytes).unwrap().0;
+        assert_eq!(item.four_cc(), HNTI);
+        assert!(item.payload().is_empty());
+        require_type(&bytes, &HNTI, "expected hnti").unwrap();
+        assert!(require_type(&bytes, &RTP, "expected rtp").is_err());
+        assert!(require_type(&bytes[..6], &HNTI, "expected hnti").is_err());
+    }
+}
+
 // ---------------------------------------------------------------------------
 // hnti — Hint Information Box (§9.1.4)
 // ---------------------------------------------------------------------------
