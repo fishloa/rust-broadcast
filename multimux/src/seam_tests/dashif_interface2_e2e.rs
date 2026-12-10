@@ -906,3 +906,81 @@ async fn a_dash_push_output_uploads_an_mpd_ffprobe_reads() {
         .unwrap();
     assert!(probe.contains(&"h264".to_owned()), "{probe:?}");
 }
+
+/// #4881: while FFmpeg uploads a low-latency DASH segment in real time, a
+/// player's GET of that segment is answered at once with the bytes so far
+/// and follows the upload to its end; the bytes it read are the object the
+/// receiver holds once the upload completes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_get_during_a_chunked_ffmpeg_upload_follows_it() {
+    use futures_util::StreamExt;
+    if !require_tool("ffmpeg", "-version", REQUIRE_EXTERNAL_TOOLS) {
+        return;
+    }
+    let rig = start(None, |_| Vec::new());
+    let _ = rig.send(reqwest::Method::GET, "/live/warm.m4s", b"").await;
+    let mut cmd = ffmpeg_push(
+        &format!("{}/live/manifest.mpd", rig.base),
+        &[
+            "-f",
+            "dash",
+            "-streaming",
+            "1",
+            "-ldash",
+            "1",
+            "-seg_duration",
+            "2",
+            "-use_template",
+            "1",
+            "-use_timeline",
+            "0",
+            "-remove_at_exit",
+            "0",
+        ],
+    );
+    cmd.arg("-re");
+    let args: Vec<_> = cmd.get_args().map(std::ffi::OsString::from).collect();
+    let mut realtime = Command::new(cmd.get_program());
+    let split = args.iter().position(|a| a == "-f").unwrap_or(0);
+    realtime
+        .args(&args[..split])
+        .arg("-re")
+        .args(&args[split..args.len() - 1])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let ffmpeg = test_fixtures::process::KillOnDrop(realtime.spawn().expect("ffmpeg starts"));
+    let path = "/live/chunk-stream0-00002.m4s";
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let response = loop {
+        let r = rig.send(reqwest::Method::GET, path, b"").await;
+        if r.status() == StatusCode::OK {
+            break r;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the upload never started"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(
+        response.headers().get("content-length").is_none(),
+        "a growing object is streamed"
+    );
+    let started = tokio::time::Instant::now();
+    let mut read = Vec::new();
+    let mut pieces = 0;
+    let mut body = response.bytes_stream();
+    while let Some(piece) = body.next().await {
+        read.extend_from_slice(&piece.expect("the upload completes"));
+        pieces += 1;
+    }
+    let followed = started.elapsed();
+    let held = rig.send(reqwest::Method::GET, path, b"").await;
+    assert_eq!(held.status(), StatusCode::OK);
+    let held = held.bytes().await.unwrap();
+    drop(ffmpeg);
+    assert_eq!(read, held.as_ref());
+    assert!(pieces > 1, "{pieces}");
+    assert!(followed >= Duration::from_millis(500), "{followed:?}");
+}

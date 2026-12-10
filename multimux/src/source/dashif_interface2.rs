@@ -23,6 +23,11 @@
 //!   deadline is `400` (§5.3 item 5e).
 //! - A manifest is read (`ReceiverConfig::prepare`) before the store's lock
 //!   is taken, so reads never wait on a parse.
+//! - An upload is stored frame by frame as it arrives (`Receiver::begin`,
+//!   `append`, `finish`), and a GET of an object still arriving is answered
+//!   with the bytes so far and then follows the upload until it completes
+//!   (#4881); a reader that waits longer than the body deadline for more, or
+//!   whose upload is dropped or replaced, has its response cut short.
 
 use std::sync::Arc;
 
@@ -32,13 +37,14 @@ use axum::http::{HeaderValue, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use dash_runtime::ingest::interface2::receiver::{
-    ALLOWED_METHODS, Admission, Receiver, ReceiverConfig, ReceiverLimits, RequestHead,
+    ALLOWED_METHODS, Admission, ReadSource, Receiver, ReceiverConfig, ReceiverLimits, RequestHead,
+    UploadId,
 };
 use parking_lot::Mutex;
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
-use crate::source::dashif_ingest::{ReadBodyError, read_limited};
+use crate::source::dashif_ingest::{ReadBodyError, read_frames};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::MultimuxError;
@@ -172,6 +178,7 @@ struct HandlerState {
     read_auth: Option<Arc<broadcast_auth::Verifier>>,
     body_timeout: tokio::time::Duration,
     budget: Arc<Semaphore>,
+    grown: Arc<tokio::sync::Notify>,
     route: Arc<str>,
 }
 
@@ -195,6 +202,7 @@ pub async fn run_dashif_interface2(
         read_auth: route.read_auth.clone(),
         body_timeout: route.body_timeout,
         budget: Arc::new(Semaphore::new(route.in_flight_bytes)),
+        grown: Arc::new(tokio::sync::Notify::new()),
         route: Arc::from(route.name.as_str()),
     };
     let app = Router::new()
@@ -266,32 +274,54 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
             drained(req, response).await
         }
         Ok(Admission::Store(ticket)) => {
+            let path = ticket.path().to_owned();
+            let begun = state.receiver.lock().begin(ticket);
+            let id = match begun {
+                Ok(id) => id,
+                Err(refusal) => return drained(req, refusal.status().into_response()).await,
+            };
             let limit = state.config.limits().max_object_bytes;
             let read = tokio::time::timeout(
                 state.body_timeout,
-                read_limited(req.into_body(), limit, &state.budget),
+                read_frames(req.into_body(), limit, &state.budget, |data| {
+                    let appended = state.receiver.lock().append(id, &data);
+                    state.grown.notify_waiters();
+                    appended.map_err(|refusal| match refusal {
+                        dash_runtime::ingest::interface2::receiver::Refusal::ObjectTooLarge(_) => {
+                            ReadBodyError::TooLarge
+                        }
+                        _ => ReadBodyError::Broken,
+                    })
+                }),
             )
             .await;
-            let (body, _hold) = match read {
-                Ok(Ok(held)) => held,
-                Ok(Err(ReadBodyError::OverBudget)) => {
-                    return (
+            let refusal = match read {
+                Ok(Ok(_hold)) => None,
+                Ok(Err(ReadBodyError::OverBudget)) => Some(
+                    (
                         StatusCode::SERVICE_UNAVAILABLE,
                         [(header::RETRY_AFTER, "1")],
                         Bytes::new(),
                     )
-                        .into_response();
-                }
+                        .into_response(),
+                ),
                 Ok(Err(ReadBodyError::TooLarge | ReadBodyError::Broken)) | Err(_) => {
-                    return StatusCode::BAD_REQUEST.into_response();
+                    Some(StatusCode::BAD_REQUEST.into_response())
                 }
             };
-            let path = ticket.path().to_owned();
-            let prepared = match state.config.prepare(ticket, body) {
-                Ok(prepared) => prepared,
-                Err(refusal) => return refusal.status().into_response(),
-            };
-            let outcome = state.receiver.lock().commit(prepared);
+            if let Some(refusal) = refusal {
+                state.receiver.lock().abort(id);
+                state.grown.notify_waiters();
+                return refusal;
+            }
+            let finished = state.receiver.lock().finish(id);
+            let outcome = finished
+                .and_then(|(ticket, body)| state.config.prepare(ticket, body))
+                .and_then(|prepared| state.receiver.lock().commit(prepared));
+            if outcome.is_err() {
+                state.receiver.lock().abort(id);
+            }
+            state.grown.notify_waiters();
             match outcome {
                 Ok(stored) => {
                     log_stored(&state.route, &path, &stored);
@@ -304,30 +334,99 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
             let deleted = state.receiver.lock().delete(&path);
             drained(req, deleted.status().into_response()).await
         }
-        Ok(Admission::Fetch { path, head_only }) => {
-            let found = state
-                .receiver
-                .lock()
-                .fetch(&path)
-                .map(|o| (o.bytes().clone(), o.content_type()));
-            match found {
-                Err(refusal) => refusal.status().into_response(),
-                Ok((bytes, content_type)) => {
-                    let length = bytes.len();
-                    let body = if head_only {
-                        axum::body::Body::empty()
-                    } else {
-                        axum::body::Body::from(bytes)
-                    };
-                    let mut response = Response::new(body);
-                    let headers = response.headers_mut();
-                    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-                    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
-                    response
+        Ok(Admission::Fetch { path, head_only }) => serve(state, path, head_only),
+        Ok(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// Answer a GET or HEAD: a complete object whole, an upload in progress as
+/// a stream that follows it.
+fn serve(state: &HandlerState, path: String, head_only: bool) -> Response {
+    let first = state.receiver.lock().read_at(&path, 0);
+    let read = match first {
+        Ok(read) => read,
+        Err(refusal) => return refusal.status().into_response(),
+    };
+    let content_type = read.content_type;
+    let complete = read.source == ReadSource::Complete;
+    let length = complete.then_some(read.bytes.len());
+    let body = match read.source {
+        _ if head_only => axum::body::Body::empty(),
+        ReadSource::Growing(upload) => {
+            let follower = Follower {
+                state: state.clone(),
+                path,
+                upload,
+                offset: 0,
+                pending: Some(read.bytes),
+            };
+            axum::body::Body::from_stream(futures_util::stream::unfold(follower, Follower::next))
+        }
+        _ => axum::body::Body::from(read.bytes),
+    };
+    let mut response = Response::new(body);
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    if let Some(length) = length {
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    }
+    response
+}
+
+/// Why a reader following an upload stopped before its end.
+#[derive(Debug, thiserror::Error)]
+enum FollowError {
+    /// The upload was dropped or replaced.
+    #[error("the upload this response followed is gone")]
+    Gone,
+    /// Nothing arrived within the body deadline.
+    #[error("the upload this response followed stalled")]
+    Stalled,
+}
+
+/// A response body following one upload in progress until it completes.
+struct Follower {
+    state: HandlerState,
+    path: String,
+    upload: UploadId,
+    offset: usize,
+    pending: Option<Bytes>,
+}
+
+impl Follower {
+    async fn next(mut self) -> Option<(Result<Bytes, FollowError>, Self)> {
+        if let Some(bytes) = self.pending.take()
+            && !bytes.is_empty()
+        {
+            self.offset += bytes.len();
+            return Some((Ok(bytes), self));
+        }
+        loop {
+            let grown = Arc::clone(&self.state.grown);
+            let notified = grown.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let read = self.state.receiver.lock().read_at(&self.path, self.offset);
+            let failure = match read {
+                Ok(read) if !read.bytes.is_empty() => {
+                    self.offset += read.bytes.len();
+                    return Some((Ok(read.bytes), self));
                 }
+                Ok(read) if read.source == ReadSource::Complete => return None,
+                Ok(read) if read.source == ReadSource::Growing(self.upload) => None,
+                _ => Some(FollowError::Gone),
+            };
+            let failure = match failure {
+                Some(failure) => Some(failure),
+                None => tokio::time::timeout(self.state.body_timeout, notified)
+                    .await
+                    .err()
+                    .map(|_| FollowError::Stalled),
+            };
+            if let Some(failure) = failure {
+                return Some((Err(failure), self));
             }
         }
-        Ok(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 

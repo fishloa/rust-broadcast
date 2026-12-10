@@ -405,9 +405,30 @@ pub(crate) async fn read_limited(
     max: usize,
     budget: &Arc<Semaphore>,
 ) -> Result<(Bytes, BudgetHold), ReadBodyError> {
+    let mut buf: Vec<u8> = Vec::new();
+    let hold = read_frames(body, max, budget, |data| {
+        buf.extend_from_slice(&data);
+        Ok(())
+    })
+    .await?;
+    Ok((Bytes::from(buf), hold))
+}
+
+/// Hand each frame of `body` to `on_data` as it arrives, under the same
+/// per-frame `max` and `budget` checks as [`read_limited`]; a refusal of
+/// `on_data` ends the read like a refusal of the checks.
+pub(crate) async fn read_frames<F>(
+    body: axum::body::Body,
+    max: usize,
+    budget: &Arc<Semaphore>,
+    mut on_data: F,
+) -> Result<BudgetHold, ReadBodyError>
+where
+    F: FnMut(Bytes) -> Result<(), ReadBodyError>,
+{
     let mut body = std::pin::pin!(body);
     let mut hold = BudgetHold(None);
-    let mut buf: Vec<u8> = Vec::new();
+    let mut total = 0usize;
     while let Some(frame) =
         std::future::poll_fn(|cx| http_body::Body::poll_frame(body.as_mut(), cx)).await
     {
@@ -416,21 +437,22 @@ pub(crate) async fn read_limited(
             Err(_) => return Err(ReadBodyError::Broken),
         };
         if let Ok(data) = frame.into_data() {
-            let refusal = if buf.len().saturating_add(data.len()) > max {
+            let len = data.len();
+            let refusal = if total.saturating_add(len) > max {
                 Some(ReadBodyError::TooLarge)
-            } else if !hold.reserve(budget, data.len()) {
+            } else if !hold.reserve(budget, len) {
                 Some(ReadBodyError::OverBudget)
             } else {
-                None
+                on_data(data).err()
             };
             if let Some(refusal) = refusal {
                 discard_refused_body(body.as_mut()).await;
                 return Err(refusal);
             }
-            buf.extend_from_slice(&data);
+            total += len;
         }
     }
-    Ok((Bytes::from(buf), hold))
+    Ok(hold)
 }
 
 #[derive(Clone)]
