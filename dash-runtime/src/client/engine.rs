@@ -246,6 +246,8 @@ pub struct DashClient {
     want_mpd: bool,
     mpd_inflight: bool,
     mpd: Option<Mpd>,
+    pending_imports: Vec<(u32, usize, Url, Option<jiff::Timestamp>)>,
+    list_pending: bool,
     periods: Vec<PeriodRun>,
     issue: usize,
     deliver: usize,
@@ -455,6 +457,8 @@ impl DashClient {
             want_mpd: true,
             mpd_inflight: false,
             mpd: None,
+            pending_imports: Vec::new(),
+            list_pending: false,
             periods: Vec::new(),
             issue: 0,
             deliver: 0,
@@ -732,9 +736,10 @@ impl DashClient {
             return Ok(());
         }
         if mpd.kind == PresentationType::List {
-            // `@type="list"` (ISO/IEC 23009-1:2026 5.3.1.4) presents imported MPDs the
-            // client does not fetch: nothing here is playable as one stream.
-            self.go_fatal(FatalKind::Unsupported(Unsupported::PresentationTypeList));
+            self.mpd = Some(mpd);
+            if let Err(reason) = self.prepare_list(now) {
+                self.go_fatal(FatalKind::MpdInvalid { reason });
+            }
             return Ok(());
         }
         if mpd.periods.is_empty() {
@@ -780,6 +785,110 @@ impl DashClient {
         Ok(())
     }
 
+    /// Queue the Linked Periods of a list MPD (5.3.2.6). A Period with an
+    /// unusable `ImportedMPD` URI falls back to a regular Period; exceeding
+    /// the caller's bound is a typed MPD error rather than a silent cap.
+    fn prepare_list(&mut self, _now: Instant) -> std::result::Result<(), &'static str> {
+        self.phase = Phase::Running;
+        let document = self.doc_url.clone().or_else(|| Some(self.mpd_url.clone()));
+        let limit = self.dash.max_imported_mpds;
+        let mut pending = Vec::new();
+        let mut next_id = 0u32;
+        {
+            let mpd = self.mpd.as_mut().ok_or("no_mpd")?;
+            let mut linked = Vec::new();
+            for (index, period) in mpd.periods.iter().enumerate() {
+                if let Some(import) = &period.imported_mpd {
+                    linked.push((index, import.url.clone()));
+                }
+            }
+            if linked.len() > limit {
+                return Err("too_many_imported_mpds");
+            }
+            for (index, reference) in linked {
+                let url = document
+                    .as_ref()
+                    .and_then(|base| base.join(&reference).ok())
+                    .ok_or("bad_imported_mpd_url")?;
+                let ready = mpd.availability_start_time.and_then(|ast| {
+                    let offset = mpd.periods[index]
+                        .imported_mpd
+                        .as_ref()
+                        .and_then(|i| i.earliest_resolution_time_offset)
+                        .unwrap_or(60.0)
+                        .max(0.0);
+                    let period_start = mpd.periods[index].start.unwrap_or_default();
+                    let at = i128::from(ast.as_microsecond()) + period_start.as_micros() as i128
+                        - (offset * 1_000_000.0) as i128;
+                    crate::client::engine::live::timestamp_from_micros_i128(at)
+                });
+                pending.push((next_id, index, url, ready));
+                next_id += 1;
+            }
+        }
+        self.pending_imports = pending;
+        if self.pending_imports.is_empty() {
+            self.activate(0);
+            self.issue = 0;
+        } else {
+            self.list_pending = true;
+        }
+        Ok(())
+    }
+
+    /// Deliver an imported MPD. A failed resolution leaves the Linked Period
+    /// as a regular Period (5.3.2.6.3 step 2).
+    pub fn on_imported_mpd(
+        &mut self,
+        id: u32,
+        bytes: &[u8],
+        now: Instant,
+    ) -> std::result::Result<(), Error> {
+        let Some(at) = self
+            .pending_imports
+            .iter()
+            .position(|(i, _, _, _)| *i == id)
+        else {
+            return Err(Error::UnrequestedImportedMpd { id });
+        };
+        let (_, period_index, url, _) = self.pending_imports.remove(at);
+        let imported = match Mpd::parse_with(bytes, &self.cfg.limits) {
+            Ok(m) => m,
+            Err(_) => {
+                self.fallback_period(period_index);
+                return Ok(());
+            }
+        };
+        if !crate::mpd::list::importable(&imported) {
+            self.fallback_period(period_index);
+            return Ok(());
+        }
+        let merged = {
+            let Some(target) = self.mpd.as_mut() else {
+                return Ok(());
+            };
+            crate::mpd::list::merge(target, period_index, &imported, &url)
+        };
+        if !merged {
+            self.fallback_period(period_index);
+        }
+        if self.pending_imports.is_empty() {
+            self.list_pending = false;
+            self.activate(0);
+            self.issue = 0;
+        }
+        let _ = now;
+        Ok(())
+    }
+
+    fn fallback_period(&mut self, index: usize) {
+        if let Some(mpd) = self.mpd.as_mut()
+            && let Some(period) = mpd.periods.get_mut(index)
+        {
+            period.imported_mpd = None;
+        }
+    }
+
     /// The MPD fetch failed; nothing is counted against the presentation, an
     /// MPD is never given up on. The caller backs off and calls
     /// [`DashClient::retry_mpd`]. The returned class carries the count of
@@ -819,6 +928,26 @@ impl DashClient {
         }
         if let Some(a) = self.mpd_action(now) {
             return Some(a);
+        }
+        if self.list_pending {
+            if self
+                .pending_imports
+                .first()
+                .and_then(|(_, _, _, ready)| *ready)
+                .is_some_and(|ready| {
+                    self.utc_now(now)
+                        .is_some_and(|utc| utc < i128::from(ready.as_microsecond()))
+                })
+            {
+                return None;
+            }
+            return self
+                .pending_imports
+                .first()
+                .map(|(id, _, url, _)| Action::FetchImportedMpd {
+                    id: *id,
+                    url: url.clone(),
+                });
         }
         if self.phase != Phase::Running {
             return None;

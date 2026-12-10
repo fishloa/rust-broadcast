@@ -10,6 +10,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Added
 
+- `MPD@type="list"` Linked Periods are resolved through `Action::FetchImportedMpd` / `DashClient::on_imported_mpd`, validated against the single-period constraints, merged per 5.3.2.6.3 and fall back to a regular Period on failure. `DashBounds::max_imported_mpds` is the caller's bound (#4601).
 - Annex I request parameters (I.2-I.4): `RequestParam`, `ExtUrlQueryInfo` and `ExtHttpHeaderInfo` are folded into segment URLs and request headers in hierarchical order, with `includeInRequests`, `headerParamSource`, `sameOriginOnly` and the 2025 essential-scheme check. Fetch actions now carry their Annex I headers (#4603).
 
 ### Documentation

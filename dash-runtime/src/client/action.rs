@@ -116,6 +116,14 @@ pub enum Action {
         /// Validators of the MPD held now.
         validators: MpdValidators,
     },
+    /// Fetch an MPD imported by a Linked Period (5.3.2.6). Report with
+    /// [`super::DashClient::on_imported_mpd`].
+    FetchImportedMpd {
+        /// Correlates the answer; one per Linked Period.
+        id: u32,
+        /// The resolved `ImportedMPD` URI.
+        url: Url,
+    },
     /// Fetch the time from a `UTCTiming` server (23009-1 5.8.5.7). Report with
     /// [`super::DashClient::on_utc_response`] or
     /// [`super::DashClient::on_utc_failure`]. Carry no credentials: the server
@@ -170,7 +178,9 @@ impl Action {
     #[must_use]
     pub fn id(&self) -> Option<ResourceId> {
         match self {
-            Self::FetchMpd { .. } | Self::FetchUtcTiming { .. } => None,
+            Self::FetchMpd { .. } | Self::FetchUtcTiming { .. } | Self::FetchImportedMpd { .. } => {
+                None
+            }
             Self::FetchInit { id, .. }
             | Self::FetchIndex { id, .. }
             | Self::FetchSegment { id, .. } => Some(*id),
@@ -182,6 +192,7 @@ impl Action {
     pub fn url(&self) -> &Url {
         match self {
             Self::FetchMpd { url, .. }
+            | Self::FetchImportedMpd { url, .. }
             | Self::FetchUtcTiming { url, .. }
             | Self::FetchInit { url, .. }
             | Self::FetchIndex { url, .. }
@@ -204,7 +215,9 @@ impl Action {
     #[must_use]
     pub fn byte_range(&self) -> Option<ByteRange> {
         match self {
-            Self::FetchMpd { .. } | Self::FetchUtcTiming { .. } => None,
+            Self::FetchMpd { .. } | Self::FetchUtcTiming { .. } | Self::FetchImportedMpd { .. } => {
+                None
+            }
             Self::FetchInit { byte_range, .. }
             | Self::FetchIndex { byte_range, .. }
             | Self::FetchSegment { byte_range, .. } => *byte_range,

@@ -35,6 +35,7 @@ mod hostile;
 mod iso_examples;
 mod labels;
 mod list_expand;
+mod list_mpd;
 mod live_captures;
 mod live_clock_ladder;
 mod live_failures;

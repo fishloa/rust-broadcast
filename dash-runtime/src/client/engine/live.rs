@@ -123,7 +123,7 @@ fn i128_from_i64(v: i64) -> i128 {
     i128::from(v)
 }
 
-fn timestamp_from_micros_i128(us: i128) -> Option<jiff::Timestamp> {
+pub(super) fn timestamp_from_micros_i128(us: i128) -> Option<jiff::Timestamp> {
     let us = i64::try_from(us.clamp(i128::from(i64::MIN), i128::from(i64::MAX))).ok()?;
     jiff::Timestamp::from_microsecond(us).ok()
 }
