@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+### Dependencies
+
+- Uses `broadcast_common::crc32_mpeg2::{INIT, update, finish}`, new in the next broadcast-common release: the `broadcast-common` requirement must move to that version (15.3.0) when this ships.
+
 ### Changed
 
 - Continuity-aware section reassembly stores the previous payload inline instead of allocating for each packet: 55% faster on the m6 fixture and 67% on france2 in the reassembly benchmark, with unchanged duplicate and gap decisions.

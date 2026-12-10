@@ -168,6 +168,16 @@ mod tests {
     use super::*;
     use alloc::vec::Vec;
 
+    #[test]
+    fn check_value_matches_the_published_crc32_mpeg2_parameters() {
+        assert_eq!(compute(b"123456789"), 0x0376_E6E7);
+        let mut state = INIT;
+        for piece in [&b"1234"[..], b"5", b"6789"] {
+            state = update(state, piece);
+        }
+        assert_eq!(finish(state), 0x0376_E6E7);
+    }
+
     const SECTION: [u8; 8] = [0x00, 0xB0, 0x0D, 0x00, 0x01, 0xC1, 0x00, 0x00];
 
     #[test]
