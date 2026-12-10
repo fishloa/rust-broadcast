@@ -144,7 +144,7 @@
 //!
 //! - `fs`: [`fs::FsRecorder`], [`fs::RecorderSlot`], [`fs::enforce_retention`]
 //!   and [`fs::FsArchive`], all blocking, the [`lifecycle`] module, and the
-//!   `media-plane` Trunk vocabulary used by [`writer`], [`feed`], [`mod@format`]
+//!   `media-plane` Trunk vocabulary used by [`writer`], [`feed`], [`format`]
 //!   and [`read`]. Without it the archive keeps its own segment sequence
 //!   number and depends on neither `media-plane` nor `transmux`.
 //!
