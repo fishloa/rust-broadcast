@@ -109,13 +109,14 @@ fn bench_cenc(c: &mut Criterion) {
             _ => broadcast_core::cenc::CencScheme::Cenc,
         };
         let cfg = EncryptConfig::new(scheme, KID, SubsamplePolicy::Video).with_pattern(pattern);
+        let sample = big_sample();
         let mut encryptor = CencEncryptStage::new(KEY, cfg.clone()).expect("encrypt config");
-        let encrypted = drive_encrypt(&mut encryptor, &spec, big_sample());
+        let encrypted = drive_encrypt(&mut encryptor, &spec, sample.clone());
         assert_eq!(encrypted.len(), 2, "track + sample emitted");
         group.bench_function(format!("{name}/encrypt"), |b| {
             b.iter(|| {
                 let mut stage = CencEncryptStage::new(KEY, cfg.clone()).expect("encrypt config");
-                black_box(drive_encrypt(&mut stage, black_box(&spec), big_sample()))
+                black_box(drive_encrypt(&mut stage, black_box(&spec), sample.clone()))
             });
         });
         group.bench_function(format!("{name}/decrypt"), |b| {
