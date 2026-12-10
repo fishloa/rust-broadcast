@@ -215,6 +215,26 @@ pub fn step_item_fail(
     (plan, ops)
 }
 
+/// Retry a recorder open only when the directory lock is briefly still held
+/// after its previous owner was dropped: a process the host spawned can keep
+/// the lock file shared for a moment after the lock is released. Every other
+/// error, and `Locked` past the bounded window, is returned at once.
+#[cfg(feature = "fs")]
+pub fn retry_locked_recorder(
+    mut open: impl FnMut() -> Result<dvr_runtime::fs::FsRecorder, dvr_runtime::fs::FsError>,
+) -> Result<dvr_runtime::fs::FsRecorder, dvr_runtime::fs::FsError> {
+    const ATTEMPTS: usize = 50;
+    const PAUSE: Duration = Duration::from_millis(20);
+    for _ in 0..ATTEMPTS.saturating_sub(1) {
+        match open() {
+            Ok(recorder) => return Ok(recorder),
+            Err(dvr_runtime::fs::FsError::Locked { .. }) => std::thread::sleep(PAUSE),
+            Err(other) => return Err(other),
+        }
+    }
+    open()
+}
+
 /// Open a recorder on a directory a previous run used, retrying a `Locked`
 /// refusal for a bounded window: a released lock file can still be shared for
 /// a moment by a process the host spawned (`RecorderSlot::take_over` documents
@@ -227,23 +247,15 @@ pub fn recorder_of(
     config: dvr_runtime::ArchiveConfig,
     trunk: &std::sync::Arc<media_plane::trunk::Trunk>,
 ) -> dvr_runtime::fs::FsRecorder {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        match dvr_runtime::fs::FsRecorder::new(
+    retry_locked_recorder(|| {
+        dvr_runtime::fs::FsRecorder::new(
             root,
             dvr_runtime::ArchiveName::new(name).expect("name"),
             config.clone(),
             trunk,
-        ) {
-            Ok(recorder) => return recorder,
-            Err(dvr_runtime::fs::FsError::Locked { .. })
-                if std::time::Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(other) => panic!("recorder: {other}"),
-        }
-    }
+        )
+    })
+    .unwrap_or_else(|error| panic!("recorder: {error}"))
 }
 
 /// Record `count` consecutive segments numbered from `first_seq` into the

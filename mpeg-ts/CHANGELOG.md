@@ -1,6 +1,15 @@
 # Changelog
 
 ## [Unreleased]
+### Dependencies
+
+- Uses `broadcast_common::crc32_mpeg2::{INIT, update, finish}`, new in the next broadcast-common release: the `broadcast-common` requirement must move to that version (15.3.0) when this ships.
+
+### Changed
+
+- Continuity-aware section reassembly stores the previous payload inline instead of allocating for each packet: 55% faster on the m6 fixture and 67% on france2 in the reassembly benchmark, with unchanged duplicate and gap decisions.
+- `Section::validate_crc` streams the header, extension header and payload into one CRC register instead of copying the whole section into a temporary `Vec`; verdicts are unchanged.
+- `resync` hops between sync bytes with `memchr` and emits packets directly from a locked, aligned caller slice instead of copying them into the internal buffer first: 32% faster on the m6 resync benchmark (p=0.09) and 68% on france2 (p=0), with identical packets, loss records and packet indices. The `std` feature now turns on `memchr/std` so the byte search can use SIMD; no-default builds stay `no_std`.
 
 ## [0.12.0] - 2026-12-08
 ### Changed

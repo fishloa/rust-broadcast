@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Section version gating uses one tree entry operation to decide change and newness instead of three lookups per section (two lookups removed per section; same gate contents, events and eviction order).
+
 ### Documentation
 
 - README and crate-root examples stream a capture in bounded chunks instead of reading it whole into memory.
