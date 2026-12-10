@@ -641,11 +641,16 @@ impl CmafSender {
 
     /// Track `id`'s CMAF header; it goes up before the track's next segment,
     /// and again after any error on the track (§6.2 items 2 and 6). A new
-    /// header replaces one still waiting to be resent.
+    /// header replaces one still waiting to be resent. A track declared
+    /// without codecs takes them from its header.
     pub fn on_header(&mut self, id: &str, bytes: Bytes, _now: Instant) {
+        let limits = self.config.limits.init;
         if let Some(state) = self.tracks.iter_mut().find(|t| t.track.id == id)
             && state.header.as_ref() != Some(&bytes)
         {
+            if state.track.codecs.is_none() {
+                state.track.codecs = super::interface2::sender::init_codecs(&bytes, limits);
+            }
             state.header = Some(bytes);
             state.header_sent = false;
             state.header_retry = None;

@@ -546,7 +546,7 @@ fn m4_the_pushed_mpd_names_the_codecs_of_each_initialization() {
         .collect();
     assert_eq!(
         codecs,
-        [Some("avc1.42c00d".to_owned()), Some("mp4a.40.2".to_owned())]
+        [Some("avc1.42C00D".to_owned()), Some("mp4a.40.2".to_owned())]
     );
 }
 
@@ -573,5 +573,5 @@ fn m4_the_interface1_mpd_names_codecs_from_the_header() {
     }
     let mpd = Mpd::parse_with(&mpd.expect("an MPD"), &mpd_limits()).unwrap();
     let rep = &mpd.periods[0].adaptation_sets[0].representations[0];
-    assert_eq!(rep.common.codecs.as_deref(), Some("avc1.42c00d"));
+    assert_eq!(rep.common.codecs.as_deref(), Some("avc1.42C00D"));
 }

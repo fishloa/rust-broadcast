@@ -193,6 +193,9 @@ pub struct SenderLimits {
     /// Missed segments kept for a late upload; past it the oldest is
     /// dropped.
     pub max_backlog: usize,
+    /// Bounds on reading an initialization segment for the `@codecs` of
+    /// the manifest.
+    pub init: isobmff::Limits,
 }
 
 impl SenderLimits {
@@ -221,7 +224,15 @@ impl SenderLimits {
                 SENDER_MAX_BACKLOG_SERVER,
                 SENDER_MAX_BACKLOG_HEADEND,
             ),
+            init: isobmff::Limits::for_profile(profile),
         }
+    }
+
+    /// Replace [`Self::init`].
+    #[must_use]
+    pub const fn with_init(mut self, init: isobmff::Limits) -> Self {
+        self.init = init;
+        self
     }
 
     /// Replace [`Self::window_segments`].
@@ -799,6 +810,7 @@ pub struct Sender {
     discontinuity_sequence: u64,
     break_pending: bool,
     current_map: Option<String>,
+    codecs: std::collections::HashMap<String, String>,
     current_init: Option<Bytes>,
     latest_duration: Option<Duration>,
     media_time: Duration,
@@ -832,6 +844,7 @@ impl Sender {
             discontinuity_sequence: 0,
             break_pending: false,
             current_map: None,
+            codecs: std::collections::HashMap::new(),
             current_init: None,
             latest_duration: None,
             media_time: Duration::ZERO,
@@ -910,6 +923,18 @@ impl Sender {
         self.current_init = Some(bytes.clone());
         let name = self.next_name("init", INIT_EXTENSION);
         self.current_map = Some(name.clone());
+        if self.config.dash.is_some() {
+            let live: Vec<&String> = self
+                .window
+                .iter()
+                .filter_map(|e| e.map.as_ref())
+                .chain(self.held.iter().filter_map(|h| h.map.as_ref()))
+                .collect();
+            self.codecs.retain(|map, _| live.contains(&map));
+            if let Some(codecs) = init_codecs(&bytes, self.config.limits.init) {
+                self.codecs.insert(name.clone(), codecs);
+            }
+        }
         let pending = self.pending(Job::Init, name, bytes, MIME_VIDEO_MP4, now);
         self.enqueue(pending);
     }
@@ -1031,10 +1056,16 @@ impl Sender {
         }
         let entries: Vec<&WindowEntry> = self.window.iter().collect();
         for run in entries.chunk_by(|a, b| a.map == b.map) {
-            mpd.periods.push(dash_period(dash, run));
+            let codecs = run
+                .first()
+                .and_then(|e| e.map.as_ref())
+                .and_then(|m| self.codecs.get(m))
+                .cloned()
+                .or_else(|| dash.codecs.clone());
+            mpd.periods.push(dash_period(dash, run, codecs));
         }
         if mpd.periods.is_empty() {
-            mpd.periods.push(dash_period(dash, &[]));
+            mpd.periods.push(dash_period(dash, &[], dash.codecs.clone()));
         }
         mpd.to_xml().ok()
     }
@@ -1505,7 +1536,7 @@ impl Sender {
 /// initialization changes), with `@start` and `@presentationTimeOffset` at
 /// the first one's media time so its `SegmentTimeline` keeps the session's
 /// media times.
-fn dash_period(dash: &DashManifest, run: &[&WindowEntry]) -> Period {
+fn dash_period(dash: &DashManifest, run: &[&WindowEntry], codecs: Option<String>) -> Period {
     let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or_default();
     let start = run.first().map_or(Duration::ZERO, |e| e.start);
     let mut timeline = SegmentTimeline::default();
@@ -1537,7 +1568,7 @@ fn dash_period(dash: &DashManifest, run: &[&WindowEntry]) -> Period {
     let mut rep = Representation::default();
     rep.id = DASH_ONLY_ID.to_owned();
     rep.bandwidth = bandwidth;
-    rep.common.codecs = dash.codecs.clone();
+    rep.common.codecs = codecs;
     rep.segment.list = Some(list);
     let mut set = AdaptationSet::default();
     set.common.mime_type = Some(dash.mime_type.clone());
@@ -1548,6 +1579,19 @@ fn dash_period(dash: &DashManifest, run: &[&WindowEntry]) -> Period {
     period.start = Some(start);
     period.adaptation_sets.push(set);
     period
+}
+
+/// The RFC 6381 codecs of an initialization segment's tracks, comma
+/// separated as `@codecs` takes them (ISO/IEC 23009-1 §5.3.7.2), or `None`
+/// when it cannot be read or names none.
+pub(crate) fn init_codecs(init: &[u8], limits: isobmff::Limits) -> Option<String> {
+    let info = crate::client::demux::init_info(init, limits).ok()?;
+    let codecs: Vec<String> = info
+        .specs
+        .iter()
+        .filter_map(|spec| transmux::dash::rfc6381_track_codec_string(spec).ok())
+        .collect();
+    (!codecs.is_empty()).then(|| codecs.join(","))
 }
 
 /// Whether an upload under `session` may follow a redirect to `target`: the
