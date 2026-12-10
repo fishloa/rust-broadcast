@@ -235,6 +235,8 @@ pub struct StreamConfig {
     pub vbv_delay: Option<u16>,
     /// `low_delay`/`low_delay_hrd` permission to underflow EBn.
     pub low_delay: bool,
+    /// AVC timing-and-HRD descriptor signals HRD-managed transfer.
+    pub hrd_management: bool,
     /// MultiplexBuffer descriptor's `MB_buffer_size`, in bytes.
     pub descriptor_mb_size: Option<u64>,
     /// Caller-supplied level table.
@@ -254,6 +256,8 @@ pub enum Unmodelled {
     MissingRate,
     /// The codec family is outside the modelled set.
     UnsupportedCoding,
+    /// HRD-managed MBn-to-EBn transfer needs codec HRD parameters not in H.222.0.
+    HrdScheme,
 }
 broadcast_core::impl_spec_display!(Unmodelled);
 
@@ -266,6 +270,7 @@ impl Unmodelled {
             Self::MissingBufferSize => "missing_buffer_size",
             Self::MissingRate => "missing_rate",
             Self::UnsupportedCoding => "unsupported_coding",
+            Self::HrdScheme => "hrd_scheme",
         }
     }
 }
@@ -464,6 +469,8 @@ struct StreamState {
     method: TransferMethod,
     unmodelled: bool,
     access_unit_arrival: Option<Duration>,
+    /// Coded buffer size was present; DTS-driven AU removal is trustworthy.
+    au_removal_trusted: bool,
 }
 
 /// Sizes and rates for one video stream, where `None` means "unmodelled".
@@ -633,14 +640,25 @@ impl Tstd {
         }
     }
 
+    /// Replace the caller's estimate of the TS byte rate (equation 2-7).
+    pub fn set_transport_rate(&mut self, rate: u64) {
+        self.transport_rate = rate.max(1);
+    }
+
     /// Rsys in byte/s (H.222.0 §2.4.2.4 equation 2-7).
     #[must_use]
-    pub fn rsys_bps(&self) -> u64 {
+    pub fn rsys_bytes_per_sec(&self) -> u64 {
         self.transport_rate
             .saturating_mul(BITS_PER_BYTE)
             .saturating_div(RSYS_TRANSPORT_DIVISOR)
             .max(RSYS_FLOOR_BPS)
             / BITS_PER_BYTE
+    }
+
+    /// Rsys in bit/s (H.222.0 §2.4.2.4 equation 2-7).
+    #[must_use]
+    pub fn rsys_bps(&self) -> u64 {
+        self.rsys_bytes_per_sec().saturating_mul(BITS_PER_BYTE)
     }
 
     /// Register a stream. `coding = None` means a systems-data PID.
@@ -649,11 +667,18 @@ impl Tstd {
     /// [`Event::Unmodelled`] and no buffer is fabricated for it.
     pub fn add_stream(&mut self, config: StreamConfig, now: Duration) {
         let sizes = video_sizes(&config);
+        let hrd_unmodelled = config.hrd_management;
         if let Some(reason) = sizes.reason {
             self.events.push(Event::Unmodelled {
                 pid: config.pid,
                 buffer: Buffer::Mbn,
                 reason,
+            });
+        } else if hrd_unmodelled {
+            self.events.push(Event::Unmodelled {
+                pid: config.pid,
+                buffer: Buffer::Ebn,
+                reason: Unmodelled::HrdScheme,
             });
         }
         let method = if !config.std_descriptor_present
@@ -674,6 +699,8 @@ impl Tstd {
         } else if config.coding.is_none() {
             bn = Some(BufferState::new(BS_AUDIO_SIZE, RX_SYS_BPS, now));
         }
+        let au_removal_trusted =
+            config.vbv_buffer_size_bits.is_some() || config.cpb_size_bytes.is_some();
         self.streams.insert(
             config.pid,
             StreamState {
@@ -682,8 +709,9 @@ impl Tstd {
                 eb,
                 bn,
                 method,
-                unmodelled: sizes.reason.is_some(),
+                unmodelled: sizes.reason.is_some() || hrd_unmodelled,
                 access_unit_arrival: None,
+                au_removal_trusted,
             },
         );
     }
@@ -815,6 +843,9 @@ impl Tstd {
         let Some(state) = self.streams.get_mut(&pid) else {
             return;
         };
+        if !state.au_removal_trusted {
+            return;
+        }
         let limit = if state.config.still_picture {
             STILL_PICTURE_DELAY_LIMIT
         } else if state.config.coding.is_some_and(|c| c != VideoCoding::Mpeg2) {
@@ -850,6 +881,30 @@ impl Tstd {
         if buffer.occupancy == 0 {
             buffer.first_byte = None;
         }
+    }
+
+    /// Whether a stream has a usable buffer of the named kind.
+    #[must_use]
+    pub fn is_modelled(&self, pid: Pid, buffer: Buffer) -> bool {
+        self.occupancy(pid, buffer).is_some()
+    }
+
+    /// Configured capacity of one buffer, when modelled.
+    #[must_use]
+    pub fn buffer_capacity(&self, pid: Pid, buffer: Buffer) -> Option<u64> {
+        let state = self.streams.get(&pid)?;
+        match buffer {
+            Buffer::Bsys => Some(self.bsys.capacity),
+            Buffer::Bn => state.bn.as_ref().map(|b| b.capacity),
+            Buffer::Mbn => state.mb.as_ref().map(|b| b.capacity),
+            Buffer::Ebn => state.eb.as_ref().map(|b| b.capacity),
+        }
+    }
+
+    /// Number of streams registered with the model.
+    #[must_use]
+    pub fn stream_count(&self) -> usize {
+        self.streams.len()
     }
 
     /// Take all findings collected since the last call.
@@ -942,6 +997,14 @@ impl LevelValues {
         self.mpeg2_vbvmax_bits = Some(vbvmax_bits);
         self
     }
+
+    /// Caller's H.264 level values, with all other tables unknown.
+    #[must_use]
+    pub const fn with_avc(mut self, max_br_units: u64, max_cpb_units: u64) -> Self {
+        self.avc_max_br_units = Some(max_br_units);
+        self.avc_max_cpb_units = Some(max_cpb_units);
+        self
+    }
 }
 
 impl StreamConfig {
@@ -960,6 +1023,7 @@ impl StreamConfig {
             leak_valid: false,
             vbv_delay: None,
             low_delay: false,
+            hrd_management: false,
             descriptor_mb_size: None,
             levels: LevelValues::unknown(),
         }
@@ -1012,6 +1076,13 @@ impl StreamConfig {
     #[must_use]
     pub const fn with_still_picture(mut self) -> Self {
         self.still_picture = true;
+        self
+    }
+
+    /// Set HRD-managed transfer (not modelled; reported as unmodelled).
+    #[must_use]
+    pub const fn with_hrd_management(mut self) -> Self {
+        self.hrd_management = true;
         self
     }
 

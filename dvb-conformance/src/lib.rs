@@ -129,6 +129,7 @@ use core::num::NonZeroUsize;
 use core::time::Duration;
 
 use tstd::TstdModel;
+use tstd_model::{LevelValues, Tstd as MainTstd};
 
 pub mod repetition;
 pub mod rules;
@@ -163,6 +164,10 @@ const PID_RST: Pid = Pid::from_const(0x0013);
 const PID_TDT_TOT: Pid = Pid::from_const(0x0014);
 /// PID 0x1FFF — Null/padding packets (ISO/IEC 13818-1 §2.4.3.3).
 const PID_NULL: Pid = Pid::from_const(0x1FFF);
+/// Highest PID H.222.0 §2.4.2.4 routes to TBsys without a PMT lookup.
+const PID_SYSTEM_MAX: u16 = 0x0003;
+/// PES PTS/DTS tick rate, 90 kHz (H.222.0 §2.4.3.4).
+const PTS_TICKS_PER_SEC: u64 = 90_000;
 
 /// Well-known SI/PSI PIDs on which CRC-checked long-form sections appear.
 const SI_PIDS: [Pid; 7] = [
@@ -587,6 +592,10 @@ pub struct ConformanceEvent {
     pub at: Duration,
     /// Human-readable specifics (e.g. "expected cc=5, got 7").
     pub detail: String,
+    /// A typed H.222.0 §2.4.2 T-STD finding, when this event came from the
+    /// main-buffer model. Existing TR 101 290 indicator timing is unchanged.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub tstd: Option<tstd_model::Event>,
 }
 
 /// Diagnostic counters.
@@ -675,6 +684,16 @@ pub struct Config {
     /// stream needs a finite value: [`Config::for_profile`] sizes it for the
     /// deployment class and `with_max_tracked_si_keys` replaces it.
     pub max_tracked_si_keys: NonZeroUsize,
+    /// Caller-supplied codec level values for the H.222.0 §2.4.2 main-buffer
+    /// model. No values are chosen by the library: streams needing a missing
+    /// value are reported as unmodelled.
+    pub tstd_levels: LevelValues,
+    /// Report H.222.0 main-buffer findings through [`ConformanceEvent`].
+    /// Off by default so the existing TR 101 290 indicator stream is unchanged.
+    pub tstd_reporting: bool,
+    /// Caller's TS byte rate for Rsys (H.222.0 §2.4.2.4 equation 2-7).
+    /// When absent the monitor estimates it from packet arrival times.
+    pub tstd_transport_rate: Option<u64>,
 }
 
 /// Embedded: 32 tracked SI keys on one program. Provisional until measured (#4834): a conformance monitor run would exercise it.
@@ -704,6 +723,27 @@ impl Config {
     #[must_use]
     pub fn with_max_tracked_si_keys(mut self, value: NonZeroUsize) -> Self {
         self.max_tracked_si_keys = value;
+        self
+    }
+
+    /// Supply the codec level tables used by the main T-STD buffer model.
+    #[must_use]
+    pub const fn with_tstd_levels(mut self, levels: LevelValues) -> Self {
+        self.tstd_levels = levels;
+        self
+    }
+
+    /// Emit typed main-buffer findings as conformance events.
+    #[must_use]
+    pub const fn with_tstd_reporting(mut self) -> Self {
+        self.tstd_reporting = true;
+        self
+    }
+
+    /// Supply the TS byte rate used by Rsys (equation 2-7).
+    #[must_use]
+    pub const fn with_tstd_transport_rate(mut self, bytes_per_sec: u64) -> Self {
+        self.tstd_transport_rate = Some(bytes_per_sec);
         self
     }
 
@@ -833,6 +873,9 @@ impl Config {
             si_min_gap: Duration::from_millis(DEFAULT_SI_MIN_GAP_MS),
             si_other_interval: Duration::from_secs(DEFAULT_SI_OTHER_INTERVAL_SECS),
             max_tracked_si_keys,
+            tstd_levels: LevelValues::unknown(),
+            tstd_reporting: false,
+            tstd_transport_rate: None,
         }
     }
 }
@@ -1091,6 +1134,14 @@ pub struct ConformanceMonitor {
 
     // T-STD buffer model (3.3, 3.9, 3.10)
     tstd: TstdModel,
+    // H.222.0 §2.4.2 main-buffer model (Bsys, Bn, MBn, EBn).
+    main_tstd: MainTstd,
+    tstd_streams: BTreeSet<Pid>,
+    tstd_reported: BTreeSet<Pid>,
+    es_pending_bytes: BTreeMap<Pid, u64>,
+    pes_clock: BTreeMap<Pid, (u64, Duration)>,
+    transport_bytes: u64,
+    transport_first: Option<Duration>,
 }
 
 impl ConformanceMonitor {
@@ -1151,7 +1202,29 @@ impl ConformanceMonitor {
             use_oracle_sweeps: false,
             tstd: TstdModel::new(Duration::ZERO),
             tstd_anchored: false,
+            main_tstd: MainTstd::new(1, Duration::ZERO),
+            tstd_streams: BTreeSet::new(),
+            tstd_reported: BTreeSet::new(),
+            es_pending_bytes: BTreeMap::new(),
+            pes_clock: BTreeMap::new(),
+            transport_bytes: 0,
+            transport_first: None,
         }
+    }
+
+    /// Events raised by the most recent [`Self::feed`] call (or by a direct
+    /// model event collection in tests).
+    #[must_use]
+    pub fn events(&self) -> &[ConformanceEvent] {
+        &self.events
+    }
+
+    /// Read-only view of the H.222.0 §2.4.2 main-buffer model driven by this
+    /// monitor. Findings are emitted through [`ConformanceEvent::tstd`] when
+    /// enabled with [`Config::with_tstd_reporting`].
+    #[must_use]
+    pub const fn main_tstd(&self) -> &tstd_model::Tstd {
+        &self.main_tstd
     }
 
     /// Feed ONE TS packet (any length; 188 expected) with its caller-supplied
@@ -1281,6 +1354,7 @@ impl ConformanceMonitor {
         // ── T-STD buffer model (3.3, 3.9, 3.10) ─────────────────────────
         // ts_packet is a raw 188-byte (or larger) TS packet.
         self.process_tstd(header, ts_packet, t);
+        self.drive_main_tstd(pid, payload, t);
 
         // ── Presence-timeout evaluation (1.3.a, 1.5.a, 1.6, 3.4) ────────
         // ── EIT P/F pairing evaluation (3.6.c) ──────────────────────────
@@ -1510,6 +1584,120 @@ impl ConformanceMonitor {
             .any(|&declared| declared == pid)
     }
 
+    /// Register the elementary streams of a CRC-valid PMT with the H.222.0
+    /// §2.4.2 main-buffer model, using only typed `dvb-si` descriptors.
+    fn configure_main_tstd(&mut self, pmt: &dvb_si::tables::pmt::PmtSection<'_>, t: Duration) {
+        use dvb_si::descriptors::any::AnyDescriptor;
+        use dvb_si::tables::pmt::StreamType;
+
+        for stream in &pmt.streams {
+            let pid = stream.elementary_pid;
+            if self.tstd_streams.contains(&pid) {
+                continue;
+            }
+            let coding = match stream.stream_type {
+                StreamType::Mpeg2Video => Some(tstd_model::VideoCoding::Mpeg2),
+                StreamType::H264 | StreamType::AdditionalViewH264 => {
+                    Some(tstd_model::VideoCoding::Avc)
+                }
+                StreamType::Hevc
+                | StreamType::HevcTemporalSubset
+                | StreamType::HevcAnnexG
+                | StreamType::HevcAnnexGTemporal
+                | StreamType::HevcAnnexH
+                | StreamType::HevcAnnexHTemporal => Some(tstd_model::VideoCoding::Hevc),
+                StreamType::Vvc | StreamType::VvcTemporalSubset => {
+                    Some(tstd_model::VideoCoding::Vvc)
+                }
+                _ => None,
+            };
+            let mut config =
+                tstd_model::StreamConfig::new(pid, coding).with_levels(self.config.tstd_levels);
+            if matches!(stream.stream_type, StreamType::AacAdts) {
+                config = config.with_adts_channels(2);
+            }
+            for descriptor in stream.es_info.iter().flatten() {
+                match descriptor {
+                    AnyDescriptor::Std(std) => {
+                        config = config.with_std_descriptor(std.leak_valid_flag);
+                    }
+                    AnyDescriptor::MultiplexBuffer(multiplex) => {
+                        config = config.with_mb_size(u64::from(multiplex.mb_buffer_size));
+                    }
+                    AnyDescriptor::AvcTimingAndHrd(hrd) if hrd.hrd_management_valid_flag => {
+                        config = config.with_hrd_management();
+                    }
+                    _ => {}
+                }
+            }
+            self.main_tstd.add_stream(config, t);
+            self.tstd_streams.insert(pid);
+        }
+    }
+
+    /// Feed one TS packet's payload through the H.222.0 main-buffer model and
+    /// surface its typed findings through the monitor's event output.
+    fn drive_main_tstd(&mut self, pid: Pid, payload: Option<&[u8]>, t: Duration) {
+        if let Some(rate) = self.config.tstd_transport_rate {
+            self.main_tstd.set_transport_rate(rate);
+        } else if let Some(first) = self.transport_first {
+            let elapsed = t.saturating_sub(first);
+            if !elapsed.is_zero() {
+                let micros = elapsed.as_micros().min(u64::MAX as u128).max(1) as u64;
+                let rate = self.transport_bytes.saturating_mul(MICROS_PER_SEC) / micros;
+                self.main_tstd.set_transport_rate(rate);
+            }
+        } else {
+            self.transport_first = Some(t);
+        }
+        self.transport_bytes = self
+            .transport_bytes
+            .saturating_add(mpeg_ts::ts::TS_PACKET_SIZE as u64);
+
+        if pid.value() <= PID_SYSTEM_MAX || self.pmt_trackings.contains_key(&pid) {
+            if let Some(payload) = payload {
+                self.main_tstd.feed_system(payload.len() as u64, t);
+            }
+        } else if self.tstd_streams.contains(&pid)
+            && let Some(payload) = payload
+        {
+            self.main_tstd.feed_es(pid, payload.len() as u64, t);
+            *self.es_pending_bytes.entry(pid).or_insert(0) += payload.len() as u64;
+        }
+        self.collect_main_tstd_events(t);
+    }
+
+    fn collect_main_tstd_events(&mut self, t: Duration) {
+        if !self.config.tstd_reporting {
+            self.main_tstd.take_events();
+            return;
+        }
+        for finding in self.main_tstd.take_events() {
+            let detail = alloc::format!("{:?}", finding);
+            let indicator = match &finding {
+                tstd_model::Event::DataDelay { .. } => Indicator::DataDelayError,
+                tstd_model::Event::NotEmptied { .. } => Indicator::EmptyBufferError,
+                _ => Indicator::BufferError,
+            };
+            let pid = match &finding {
+                tstd_model::Event::Overflow { pid, .. }
+                | tstd_model::Event::Underflow { pid, .. }
+                | tstd_model::Event::NotEmptied { pid, .. }
+                | tstd_model::Event::DataDelay { pid, .. }
+                | tstd_model::Event::Unmodelled { pid, .. } => *pid,
+            };
+            if matches!(finding, tstd_model::Event::Unmodelled { .. })
+                && !self.tstd_reported.insert(pid)
+            {
+                continue;
+            }
+            self.emit(indicator, Some(pid), t, detail);
+            if let Some(event) = self.events.last_mut() {
+                event.tstd = Some(finding);
+            }
+        }
+    }
+
     // ── Internal helpers ──────────────────────────────────────────────────
 
     fn emit(
@@ -1525,6 +1713,7 @@ impl ConformanceMonitor {
             pid,
             at,
             detail: detail.into(),
+            tstd: None,
         };
         self.stats.events += 1;
         self.events.push(event);
@@ -2046,6 +2235,7 @@ impl ConformanceMonitor {
             Ok(p) => p,
             Err(_) => return,
         };
+        self.configure_main_tstd(&pmt, t);
 
         // The referenced PID set is *rebuilt* from every new PMT version
         // (W-CONF-2, #1096): a version that drops or moves an ES PID must stop
@@ -2202,6 +2392,38 @@ impl ConformanceMonitor {
     fn check_pts(&mut self, pid: Pid, payload: &[u8], t: Duration) {
         if !mpeg_pes::PesPacket::announces_pts(payload) {
             return;
+        }
+
+        // H.222.0 §2.4.2.4: an access unit leaves EBn/Bn at its DTS (or PTS
+        // when no DTS is coded). PES timestamps are 90 kHz; anchor them to
+        // the caller's arrival clock at this PID's first timestamp so the
+        // model never reads a clock of its own.
+        if let Ok((pes, _)) = mpeg_pes::PesPacket::parse_unit(payload)
+            && let Some(header) = pes.header.as_ref()
+        {
+            let ticks = header
+                .dts
+                .map(|v| v.ticks())
+                .or_else(|| header.pts.map(|v| v.ticks()));
+            if let Some(ticks) = ticks {
+                let decode_at = match self.pes_clock.get(&pid).copied() {
+                    None => {
+                        self.pes_clock.insert(pid, (ticks, t));
+                        t
+                    }
+                    Some((first_ticks, first_at)) => {
+                        let delta = ticks.saturating_sub(first_ticks);
+                        first_at.saturating_add(Duration::from_micros(
+                            delta.saturating_mul(MICROS_PER_SEC) / PTS_TICKS_PER_SEC,
+                        ))
+                    }
+                };
+                let pending = self.es_pending_bytes.remove(&pid).unwrap_or(0);
+                if pending > 0 && self.main_tstd.is_modelled(pid, tstd_model::Buffer::Ebn) {
+                    self.main_tstd.remove_access_unit(pid, pending, decode_at);
+                    self.collect_main_tstd_events(t);
+                }
+            }
         }
 
         let state = self.pts_states.entry(pid).or_insert_with(|| PtsState {
