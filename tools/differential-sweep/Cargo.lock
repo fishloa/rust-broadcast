@@ -894,6 +894,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "bytes",
+ "memchr",
  "serde",
  "thiserror",
 ]
