@@ -177,6 +177,27 @@ impl Synth {
         self.pes_bytes(pid, stream_id, pts, &vec![0xA5; payload], exact_length);
     }
 
+    /// One PES packet with no PTS or DTS (`PTS_DTS_flags` 00, a 9-byte
+    /// header), exact `PES_packet_length`.
+    pub fn pes_untimed(&mut self, pid: u16, stream_id: u8, payload: usize) {
+        let length = 3 + payload;
+        let mut bytes = vec![
+            0x00,
+            0x00,
+            0x01,
+            stream_id,
+            (length >> 8) as u8,
+            length as u8,
+            0x80,
+            0x00,
+            0x00,
+        ];
+        bytes.extend(std::iter::repeat_n(0xA5, payload));
+        for (index, chunk) in bytes.chunks(PAYLOAD).enumerate() {
+            self.push(pid, index == 0, None, chunk);
+        }
+    }
+
     /// Like [`Self::pes`] with the given payload bytes.
     pub fn pes_bytes(
         &mut self,

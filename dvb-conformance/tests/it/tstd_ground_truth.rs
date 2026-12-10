@@ -347,3 +347,37 @@ fn eac3_dependent_frames_share_the_independent_decoding_time() {
         "{findings:?}"
     );
 }
+
+// One PES packet without a PTS must not end the model of its PID. AU1 (500
+// bytes, tdn 20 ms), then a PES packet with no PTS or DTS (300 bytes), then
+// AU3 (400 bytes, tdn 60 ms), all exact-length and in by packet 16. The
+// untimed bytes cannot be given a decoding time of their own, so they leave
+// EBn with the next timed access unit:
+//   packet 107 -> 20 126 µs: AU1 removed, EBn = 300 + 400 = 700
+//   packet 319 -> 59 982 µs: EBn = 700
+//   packet 320 -> 60 170 µs: AU3 and the untimed bytes removed, EBn = 0
+#[test]
+fn an_untimed_pes_does_not_stop_the_model() {
+    let mut synth = Synth::new(&[(StreamType::H264, VIDEO)]);
+    synth.pes(VIDEO, 0xE0, 1800, 500, true);
+    synth.pes_untimed(VIDEO, 0xE0, 300);
+    synth.pes(VIDEO, 0xE0, 5400, 400, true);
+    synth.idle_until(330);
+    let mut seen = Vec::new();
+    let findings = run(&synth, |k, monitor| {
+        if matches!(k, 107 | 319 | 320) {
+            seen.push((k, ebn(monitor, VIDEO)));
+        }
+    });
+    assert_eq!(
+        seen,
+        vec![(107, Some(700)), (319, Some(700)), (320, Some(0))],
+        "{findings:?}"
+    );
+    assert!(
+        !findings
+            .iter()
+            .any(|f| matches!(f, Event::Underflow { .. } | Event::Overflow { .. })),
+        "{findings:?}"
+    );
+}
