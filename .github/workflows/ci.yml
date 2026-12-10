@@ -443,11 +443,11 @@ jobs:
             ${{ runner.temp }}/tsduck.deb
             ${{ runner.temp }}/gpac-install
           key: oracles-${{ env.BENTO4_SHA }}-${{ env.TSDUCK_VERSION }}-${{ env.GPAC_SHA }}
-      - name: Install gpac (MP4Box), ffmpeg (ffprobe), libsrt tools, TSDuck and Bento4 (mp4dump, mp4decrypt, mp4encrypt, mp4fragment)
+      - name: Install gpac (MP4Box), ffmpeg (ffprobe), libsrt and librist tools, TSDuck and Bento4 (mp4dump, mp4decrypt, mp4encrypt, mp4fragment)
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=5 update
-          sudo apt-get -o Acquire::Retries=5 install -y ffmpeg cmake build-essential pkg-config zlib1g-dev srt-tools libxml2-utils
+          sudo apt-get -o Acquire::Retries=5 install -y ffmpeg cmake build-essential pkg-config zlib1g-dev srt-tools rist-tools libxml2-utils
           deb="${RUNNER_TEMP}/tsduck.deb"
           if [ ! -f "${deb}" ]; then
             curl --fail --silent --show-error --location --retry 5 --output "${deb}" \
