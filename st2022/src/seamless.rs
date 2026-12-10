@@ -9,61 +9,90 @@
 //! Note); this one adds no delay while the stream is whole and holds packets
 //! only behind a hole.
 //!
-//! # Skew
+//! # Skew and window
 //!
 //! A hole in the sequence numbers is waited on for [`MergeBounds::max_skew`],
 //! measured from the arrival of the first packet held behind it: the copy on
 //! a slower path arrives within the instantaneous path differential `PD`
-//! (§7). [`ReceiverClass::max_path_differential`] gives Table 1's bound for
-//! each receiver class, and [`MergeBounds::for_profile`] uses it. A path
-//! delayed by more than `max_skew` fills no hole: its copies arrive after the
-//! hole was given up and are discarded, so the output is the leading path's.
-//! The merger's output is in order but its timing varies by up to `max_skew`
-//! while a hole is waited on; the caller's playout delay (`PT`, §7) covers it.
+//! (§7). [`ReceiverClass::max_path_differential`] gives Table 1's bound. While
+//! a hole waits, the packets after it are held; [`MergeBounds::max_held`] is
+//! that window in packets, `ceil(PD x R)` for a stream of at most `R`
+//! packets per second ([`MergeBounds::for_stream`]). A packet further ahead
+//! than the window gives up the oldest holes until it fits (each reported
+//! with its true size), so an undersized window costs early give-ups, never
+//! silently dropped packets. A path delayed by more than `max_skew` fills no
+//! hole: its copies arrive after the hole was given up and are discarded. The
+//! output is in order but its timing varies by up to `max_skew` while a hole
+//! waits; the caller's playout delay (`PT`, §7) covers it.
 //!
 //! The receiver establishes `PT` at startup (§7): the merger collects
-//! arrivals for `max_skew` from the first (or until it holds `max_held`, or
-//! a quarter of the sequence space) and starts the output at the earliest
-//! packet of the first arrival's SSRC, so a packet that reached every path
-//! later than its successor is not lost at the start.
+//! distinct packets for `max_skew` from the first arrival (or until it holds
+//! `max_held` of them, or a quarter of the sequence space), takes the SSRC
+//! that sent most of them, and starts the output at its earliest packet no
+//! further back than the number of packets collected, so a packet that
+//! reached every path later than its successor is not lost at the start and
+//! a stale copy cannot move the start back.
 //!
 //! # Correlation
 //!
 //! A copy is recognised by its RTP sequence number, carried onto an unbounded
-//! count by [`rtp_packet::ReorderBuffer`]. Once the stream's timestamps have
-//! advanced, the merger also predicts each packet's position from its RTP
-//! timestamp and resolves the 16-bit sequence number to the candidate nearest
-//! that prediction (Annex A), so a window of more than half the sequence
-//! space (an HBR stream on a high-skew path) still matches copies correctly,
-//! and a copy delayed by a whole number of sequence wraps is recognised as
-//! stale rather than placed in the future. This relies on the RTP timestamp
-//! advancing with the sequence number, as it does in the input streams §4.5
-//! names (ST 2022-1 to -6, ST 2110-20/-30/-40, AES67).
+//! count by [`rtp_packet::ReorderBuffer`]. That alone is unambiguous while the
+//! window spans at most half the 16-bit sequence space. Only when
+//! [`MergeBounds::max_held`] exceeds that (Annex A's class C HBR case) does
+//! the merger also predict each packet's position from its RTP timestamp,
+//! using the rate learnt from the packets it delivered, and take the
+//! sequence-number candidate nearest the prediction (Annex A). The rate is
+//! re-learnt after a timestamp discontinuity, and a forward timestamp jump
+//! (RFC 3550 §5.1 lets the timestamp jump while the sequence number
+//! continues) never moves a packet a wrap further ahead than its sequence
+//! number puts it. The prediction is good to within the number of packets
+//! that share one timestamp, so a stream whose packets of one timestamp
+//! reach a quarter of the sequence space (a video frame of 16 384 packets or
+//! more, ST 2110-20 at 4K 4:4:4 and above) is merged with a window of at
+//! most a quarter of the space instead (as is any stream before its rate is
+//! known): holes are given up sooner, and each is reported. A path lagging
+//! within one such frame by more than half the space carries copies no RTP
+//! header field can tell apart (every one shares the frame's timestamp); a
+//! path lagging by a whole frame or more is recognised as stale.
+//!
+//! # Adopting a new stream
+//!
+//! A packet of another SSRC, or of this SSRC but outside the window, is not a
+//! copy. The merger adopts it only after RFC 3550 §A.1 validation
+//! ([`rtp_packet::SeqValidity`], `MIN_SEQUENTIAL` sequential packets) and,
+//! for another SSRC or a packet behind the window, only once no packet
+//! inside the window has arrived for [`SeamlessMerger::outage_after`]: the
+//! larger of `max_skew` and `MIN_SEQUENTIAL` times the longest gap seen
+//! between new packets, so a receiver class shorter than the packet interval
+//! does not read every gap as an outage. Datagrams whose marker and payload
+//! type spell an RTCP packet type (RFC 5761 §4: 72 to 76 with the marker set)
+//! are RTCP sharing the port, not media.
 //!
 //! # What this merger reports
 //!
 //! - [`MergeOutput::Lost`]: a run of packets no path delivered in time, one
-//!   report per run, given up when its wait expired or at
-//!   [`finish`](broadcast_core::stage::Stage::finish).
-//!   It converts into a `Degraded` [`Damage`] of kind `MediaUnitDropped`.
+//!   report per run with its count, given up when its wait expired, when a
+//!   packet beyond the window needed the room, or at
+//!   [`finish`](broadcast_core::stage::Stage::finish). It converts into a
+//!   `Degraded` [`Damage`] of kind `MediaUnitDropped` with the run's ordinal
+//!   and count. Every sequence number between two delivered packets is
+//!   either delivered or in exactly one `Lost`.
 //! - [`MergeOutput::Damage`], `Informational`, `MediaUnitDropped`: a datagram
-//!   that is not an RTP packet; and a path whose datagrams fall outside the
-//!   window (more than `max_held` packets away from the output, or another
-//!   SSRC), once each time the path leaves the window, since the other paths
-//!   still carry the stream.
-//! - [`MergeOutput::Damage`], `Degraded`, `Resynchronised`: no path delivered
-//!   a packet inside the window for `max_skew` and one outside it arrived (the
-//!   sender restarted or every path was cut); the merger restarts on it after
-//!   giving up what it held.
+//!   that is not RTP, an RTCP packet, and a path whose datagrams fall behind
+//!   the window or carry another SSRC, once each time the path leaves.
+//! - [`MergeOutput::Damage`], `Degraded`, `Resynchronised`: the merger
+//!   adopted another stream (sender restart, new SSRC) after an outage and
+//!   started again; what it held was given up first.
 //! - A datagram fed for a path the merger was not built with is an error,
 //!   not a report: that is the caller's mistake, not the input's.
 //!
 //! Spec: SMPTE ST 2022-7:2019 §4, §6, §7 Table 1 and Annex A,
 //! `private/specs-verified/smpte/st2022/st2022-7-hitless.md`
-//! (`private/specs/smpte_st2022-7_2019_seamless_protection_switching.pdf`).
+//! (`private/specs/smpte_st2022-7_2019_seamless_protection_switching.pdf`);
+//! RFC 3550 §5.1 and §A.1, `private/specs-verified/ietf/specs/rfc3550_rtp.txt`;
+//! RFC 5761 §4, `private/specs-verified/ietf/webrtc-runtime/rfc5761-rtcp-mux.md`.
 
-use alloc::collections::VecDeque;
-use alloc::vec;
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 use core::time::Duration;
 
@@ -72,8 +101,11 @@ use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::profile::Profile;
 use broadcast_core::stage::{Instant, Stage};
-use rtp_packet::seq::RTP_SEQ_MOD;
-use rtp_packet::{ReorderBuffer, RtpPacket, SeqNo, Ssrc};
+use broadcast_core::units::{BITS_PER_BYTE, NANOS_PER_SEC};
+use rtp_packet::payload::mp2t::MAX_PAYLOAD as TS_OVER_RTP_PAYLOAD;
+use rtp_packet::rtcp::{PT_APP, PT_SENDER_REPORT};
+use rtp_packet::seq::{MIN_SEQUENTIAL, SEQ_SPACE};
+use rtp_packet::{ReorderBuffer, RtpPacket, SeqNo, SeqValidity, SeqVerdict, Ssrc};
 
 /// The lowest payload bit rate of a class HBR stream, 270 Mbit/s (ST
 /// 2022-7:2019 §4.1; below it the stream is class SBR, §4.2).
@@ -99,27 +131,46 @@ pub const CLASS_C_HBR_PATH_DIFFERENTIAL: Duration = Duration::from_millis(150);
 /// and HBR streams (ST 2022-7:2019 §7 Table 1).
 pub const CLASS_D_PATH_DIFFERENTIAL: Duration = Duration::from_micros(150);
 
-/// [`Profile::Embedded`]'s packet hold: 1 Ki packets, a class A wait at
-/// 100 000 packets per second. Provisional until measured.
-pub const HELD_PACKETS_EMBEDDED: usize = 1_024;
-/// [`Profile::Device`]'s packet hold: 8 Ki packets, a class C SBR wait at
-/// about 18 000 packets per second. Provisional until measured.
-pub const HELD_PACKETS_DEVICE: usize = 8_192;
-/// [`Profile::Server`]'s packet hold: 64 Ki packets, a class C HBR wait for
-/// a 3 Gbit/s ST 2022-6 stream at 270 packets per millisecond (Annex A).
-/// Provisional until measured.
-pub const HELD_PACKETS_SERVER: usize = 65_536;
-/// [`Profile::Headend`]'s packet hold: 256 Ki packets, the Annex A 300 ms
-/// window of a 3 Gbit/s stream several times over. Provisional until
-/// measured.
-pub const HELD_PACKETS_HEADEND: usize = 262_144;
+/// The shortest packet time of ST 2110-30 audio, 125 µs (conformance levels
+/// B, BX, C and CX, ST 2110-30:2025 Tables 2 and 3,
+/// `private/specs-verified/smpte/st2110/st2110-30-audio.md`).
+pub const SHORTEST_AUDIO_PACKET_TIME: Duration = Duration::from_micros(125);
 
-const SEQ_MODULUS: Modulus = Modulus::new::<{ u16::BITS }>();
-/// The most arrivals collected at startup: they are ordered by sequence
-/// number alone, which is unambiguous only within half the 16-bit space
-/// (RFC 3550 §5.1, ST 2022-7 Annex A); a quarter leaves that margin to loss.
-const STARTUP_PACKETS: usize = (RTP_SEQ_MOD / 4) as usize;
+/// [`Profile::Embedded`]'s packet rate: 8 000 packets per second, one ST
+/// 2110-30 / AES67 audio stream at [`SHORTEST_AUDIO_PACKET_TIME`].
+pub const PACKET_RATE_EMBEDDED: u64 = NANOS_PER_SEC / SHORTEST_AUDIO_PACKET_TIME.as_nanos() as u64;
+
+/// [`Profile::Device`]'s packet rate: 25 646 packets per second, the fastest
+/// class SBR stream (just under 270 Mbit/s, §4.2) carried as ST 2022-2
+/// MPEG-2 TS over RTP with seven TS packets (1316 octets) per datagram
+/// (RFC 2250 §2, `rtp_packet::payload::mp2t::MAX_PAYLOAD`).
+pub const PACKET_RATE_DEVICE: u64 =
+    HBR_MIN_PAYLOAD_BITS_PER_SECOND.div_ceil(TS_OVER_RTP_PAYLOAD as u64 * BITS_PER_BYTE as u64);
+
+/// [`Profile::Server`]'s packet rate: 270 000 packets per second, the 3 Gbit/s
+/// 1080p60 ST 2022-6 stream of ST 2022-7:2019 Annex A ("270 packets
+/// (approximately) each millisecond").
+pub const PACKET_RATE_SERVER: u64 = 270_000;
+
+/// [`Profile::Headend`]'s packet rate: the Annex A stream as for
+/// [`Profile::Server`], the highest packet rate ST 2022-7 names. A faster
+/// stream (UHD ST 2110-20, 12G-SDI over ST 2022-6) states its own rate
+/// through [`MergeBounds::for_stream`].
+pub const PACKET_RATE_HEADEND: u64 = PACKET_RATE_SERVER;
+
+/// Packets of one timestamp from which the timestamp no longer predicts a
+/// packet's position within half the sequence space: a quarter of it, the
+/// other quarter left to the rate estimate (RFC 3550 §5.1, Annex A).
+const PREDICTION_RUN_LIMIT: u64 = SEQ_SPACE.half() / 2;
+/// The most distinct packets collected at startup: they are ordered by
+/// sequence number alone, unambiguous only within half the space; a quarter
+/// leaves that margin to loss.
+const STARTUP_PACKETS: usize = PREDICTION_RUN_LIMIT as usize;
 const TIMESTAMP_SPACE: Modulus = Modulus::new::<{ u32::BITS }>();
+const RTP_DATAGRAM: &str = "RTP datagram";
+const RTCP_PACKET: &str = "RTCP packet";
+const RTP_SEQUENCE: &str = "RTP sequence";
+const MARKER_BIT: u8 = 0x80;
 
 /// A receiver classification by the path differential it absorbs (ST
 /// 2022-7:2019 §7 Table 1).
@@ -208,26 +259,43 @@ pub struct MergeBounds {
     pub max_skew: Duration,
     /// How far, in packets, a datagram may lie from the next output packet
     /// and still belong to the window, which also bounds how many packets
-    /// are held behind holes at once. Size it to cover `max_skew` at the
-    /// stream's packet rate: a packet further ahead is dropped as outside
-    /// the window.
+    /// are held behind holes at once. A packet further ahead gives up the
+    /// oldest holes until it fits.
     pub max_held: usize,
 }
 
 impl MergeBounds {
-    /// The `profile` preset for a `class` receiver of a `stream` stream:
-    /// `max_skew` from Table 1, `max_held` the profile's packet budget.
+    /// The bounds for a `class` receiver of a `stream` stream of at most
+    /// `packets_per_second`: `max_skew` is Table 1's `PD` and `max_held` is
+    /// `ceil(PD x packets_per_second)`, every packet that can arrive while
+    /// one hole waits.
     #[must_use]
-    pub const fn for_profile(profile: Profile, class: ReceiverClass, stream: StreamClass) -> Self {
+    pub fn for_stream(class: ReceiverClass, stream: StreamClass, packets_per_second: u64) -> Self {
+        let max_skew = class.max_path_differential(stream);
+        let packets = (max_skew.as_nanos() * u128::from(packets_per_second))
+            .div_ceil(u128::from(NANOS_PER_SEC));
         Self {
-            max_skew: class.max_path_differential(stream),
-            max_held: profile.select(
-                HELD_PACKETS_EMBEDDED,
-                HELD_PACKETS_DEVICE,
-                HELD_PACKETS_SERVER,
-                HELD_PACKETS_HEADEND,
-            ),
+            max_skew,
+            max_held: usize::try_from(packets).unwrap_or(usize::MAX),
         }
+    }
+
+    /// The `profile` preset for a `class` receiver of a `stream` stream:
+    /// [`for_stream`](Self::for_stream) at the profile's packet rate
+    /// ([`PACKET_RATE_EMBEDDED`], [`PACKET_RATE_DEVICE`],
+    /// [`PACKET_RATE_SERVER`], [`PACKET_RATE_HEADEND`]).
+    #[must_use]
+    pub fn for_profile(profile: Profile, class: ReceiverClass, stream: StreamClass) -> Self {
+        Self::for_stream(
+            class,
+            stream,
+            profile.select(
+                PACKET_RATE_EMBEDDED,
+                PACKET_RATE_DEVICE,
+                PACKET_RATE_SERVER,
+                PACKET_RATE_HEADEND,
+            ),
+        )
     }
 
     /// Replace [`Self::max_skew`].
@@ -273,6 +341,14 @@ pub enum MergeError {
     /// [`MergeBounds::max_held`] is zero, so no packet could wait for a copy.
     #[error("a seamless merger needs max_held of at least one packet")]
     ZeroHeld,
+    /// [`MergeBounds::max_skew`] is longer than the monotonic clock can
+    /// count, so no wait could ever end.
+    #[error("max_skew {max_skew:?} is beyond the clock's range")]
+    #[non_exhaustive]
+    SkewOutOfRange {
+        /// The refused wait.
+        max_skew: Duration,
+    },
     /// A datagram was fed for a path outside `0..paths`.
     #[error("path {path:?} is outside the merger's {paths} paths")]
     #[non_exhaustive]
@@ -290,6 +366,7 @@ pub struct MergedPacket<D> {
     datagram: D,
     path: PathId,
     seq: SeqNo,
+    ordinal: u64,
     arrived: Instant,
 }
 
@@ -316,6 +393,13 @@ impl<D> MergedPacket<D> {
     #[must_use]
     pub fn seq(&self) -> SeqNo {
         self.seq
+    }
+
+    /// Its position, counted from the packet the merger started (or last
+    /// resynchronised) on: one more than the packet or loss run before it.
+    #[must_use]
+    pub fn ordinal(&self) -> u64 {
+        self.ordinal
     }
 
     /// When the copy used arrived.
@@ -346,8 +430,8 @@ impl Loss {
         self.count
     }
 
-    /// The position of the first packet lost, counted from the packet the
-    /// merger started (or last resynchronised) on.
+    /// The position of the first packet lost, counted as
+    /// [`MergedPacket::ordinal`] is.
     #[must_use]
     pub fn ordinal(&self) -> u64 {
         self.ordinal
@@ -362,11 +446,9 @@ impl From<Loss> for Damage {
             RTP_DATAGRAM,
         )
         .with_ordinal(loss.ordinal)
+        .with_count(loss.count)
     }
 }
-
-const RTP_DATAGRAM: &str = "RTP datagram";
-const RTP_SEQUENCE: &str = "RTP sequence";
 
 /// What a [`SeamlessMerger`] emits, in output order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -391,12 +473,23 @@ struct Held<D> {
     arrived: Instant,
 }
 
-/// The arrivals collected while the merger establishes where the output
-/// starts.
+/// The distinct packets collected while the merger establishes where the
+/// output starts.
 #[derive(Debug)]
 struct Startup<D> {
     until: Instant,
+    latest: Instant,
     pending: Vec<Held<D>>,
+    seen: BTreeSet<(u32, u16)>,
+}
+
+/// Packets outside the window, kept while RFC 3550 §A.1 validation decides
+/// whether they start a stream to adopt.
+#[derive(Debug)]
+struct Candidate<D> {
+    ssrc: Ssrc,
+    validity: SeqValidity,
+    packets: VecDeque<Held<D>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -405,45 +498,113 @@ struct TimelinePoint {
     position: i128,
 }
 
-/// The delivered stream's timestamp rate, learnt from the first and the
-/// latest packet delivered, to predict a packet's position from its RTP
-/// timestamp (Annex A).
+/// A stretch of the stream between timestamp discontinuities: its first
+/// and latest placed packets.
+#[derive(Debug, Clone, Copy)]
+struct Segment {
+    first: TimelinePoint,
+    latest: TimelinePoint,
+    latest_raw: u32,
+}
+
+impl Segment {
+    /// The position this stretch's timestamp rate predicts for `timestamp`.
+    fn predict(&self, timestamp: u32) -> Option<i128> {
+        let ticks = self.latest.position - self.first.position;
+        let packets = i128::from(self.latest.ext) - i128::from(self.first.ext);
+        if ticks <= 0 || packets <= 0 {
+            return None;
+        }
+        let offset =
+            i128::from(TIMESTAMP_SPACE.signed(u64::from(self.latest_raw), u64::from(timestamp)));
+        Some(i128::from(self.latest.ext) + offset * packets / ticks)
+    }
+}
+
+/// The stream's timestamp rate, learnt from the new packets placed inside
+/// the window, to predict a packet's position from its RTP timestamp
+/// (Annex A). A discontinuity starts a new stretch; the one before it is
+/// kept, so a copy sent before the jump but arriving after it is still
+/// placed.
 #[derive(Debug)]
 struct TimestampRate {
     unwrapper: Unwrapper,
-    first: Option<TimelinePoint>,
-    latest: Option<(TimelinePoint, u32)>,
+    current: Option<Segment>,
+    previous: Option<Segment>,
+    run: u64,
+    longest_run: u64,
 }
 
 impl TimestampRate {
     fn new() -> Self {
         Self {
             unwrapper: Unwrapper::new(TIMESTAMP_SPACE),
-            first: None,
-            latest: None,
+            current: None,
+            previous: None,
+            run: 0,
+            longest_run: 0,
         }
     }
 
     fn observe(&mut self, ext: u64, timestamp: u32) {
+        let off = |predicted: Option<i128>| {
+            predicted
+                .map(|p| (p - i128::from(ext)).unsigned_abs() > u128::from(PREDICTION_RUN_LIMIT))
+        };
+        if off(self.predict(timestamp)) == Some(true) {
+            if off(self.predict_previous(timestamp)) == Some(false) {
+                return;
+            }
+            self.unwrapper = Unwrapper::new(TIMESTAMP_SPACE);
+            self.previous = self.current.take();
+        }
+        let same = self.current.is_some_and(|c| c.latest_raw == timestamp);
+        self.run = if same { self.run + 1 } else { 1 };
+        self.longest_run = self.longest_run.max(self.run);
         let point = TimelinePoint {
             ext,
             position: self.unwrapper.unwrap(u64::from(timestamp)),
         };
-        self.first.get_or_insert(point);
-        self.latest = Some((point, timestamp));
+        let first = self.current.map_or(point, |c| c.first);
+        self.current = Some(Segment {
+            first,
+            latest: point,
+            latest_raw: timestamp,
+        });
     }
 
+    /// The position the current stretch predicts for `timestamp`, or `None`
+    /// while there is no rate or packets sharing one timestamp make it too
+    /// coarse.
     fn predict(&self, timestamp: u32) -> Option<i128> {
-        let first = self.first?;
-        let (latest, latest_raw) = self.latest?;
-        let ticks = latest.position - first.position;
-        let packets = i128::from(latest.ext - first.ext);
-        if ticks <= 0 || packets == 0 {
+        if self.long_runs() {
             return None;
         }
-        let offset =
-            i128::from(TIMESTAMP_SPACE.signed(u64::from(latest_raw), u64::from(timestamp)));
-        Some(i128::from(latest.ext) + offset * packets / ticks)
+        self.current?.predict(timestamp)
+    }
+
+    /// The position the stretch before the last discontinuity predicts.
+    fn predict_previous(&self, timestamp: u32) -> Option<i128> {
+        if self.long_runs() {
+            return None;
+        }
+        self.previous?.predict(timestamp)
+    }
+
+    /// Whether packets sharing one timestamp have made the prediction too
+    /// coarse (a video frame of a quarter of the sequence space or more).
+    fn long_runs(&self) -> bool {
+        self.longest_run >= PREDICTION_RUN_LIMIT
+    }
+
+    fn can_predict(&self) -> bool {
+        self.predict(0).is_some() || self.predict_previous(0).is_some()
+    }
+
+    fn is_behind(&self, timestamp: u32) -> bool {
+        self.current.is_some_and(|c| {
+            TIMESTAMP_SPACE.signed(u64::from(c.latest_raw), u64::from(timestamp)) < 0
+        })
     }
 }
 
@@ -462,8 +623,12 @@ pub struct SeamlessMerger<D> {
     startup: Option<Startup<D>>,
     ssrc: Option<Ssrc>,
     rate: TimestampRate,
+    ahead: Option<Candidate<D>>,
+    adopt: Option<Candidate<D>>,
     path_in_window: Vec<bool>,
     last_in_window: Option<Instant>,
+    last_new: Option<Instant>,
+    longest_gap: Duration,
     out: VecDeque<MergeOutput<D>>,
 }
 
@@ -473,13 +638,19 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     /// # Errors
     ///
     /// [`MergeError::ZeroPaths`] for no path, [`MergeError::ZeroHeld`] when
-    /// `bounds.max_held` is zero.
+    /// `bounds.max_held` is zero, [`MergeError::SkewOutOfRange`] when
+    /// `bounds.max_skew` is beyond the range of [`Instant`].
     pub fn new(paths: usize, bounds: MergeBounds) -> Result<Self, MergeError> {
         if paths == 0 {
             return Err(MergeError::ZeroPaths);
         }
         if bounds.max_held == 0 {
             return Err(MergeError::ZeroHeld);
+        }
+        if Instant::ZERO.checked_add(bounds.max_skew).is_none() {
+            return Err(MergeError::SkewOutOfRange {
+                max_skew: bounds.max_skew,
+            });
         }
         Ok(Self {
             bounds,
@@ -489,22 +660,43 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             startup: None,
             ssrc: None,
             rate: TimestampRate::new(),
-            path_in_window: vec![true; paths],
+            ahead: None,
+            adopt: None,
+            path_in_window: alloc::vec![true; paths],
             last_in_window: None,
+            last_new: None,
+            longest_gap: Duration::ZERO,
             out: VecDeque::new(),
         })
     }
 
-    /// How many packets wait: behind holes, or for the output to start.
+    /// How many packets wait: behind holes, for the output to start, or for
+    /// validation as a new stream.
     #[must_use]
     pub fn held(&self) -> usize {
-        self.buffer.held_len() + self.startup.as_ref().map_or(0, |s| s.pending.len())
+        self.buffer.held_len()
+            + self.startup.as_ref().map_or(0, |s| s.pending.len())
+            + [&self.ahead, &self.adopt]
+                .iter()
+                .filter_map(|slot| slot.as_ref())
+                .map(|c| c.packets.len())
+                .sum::<usize>()
     }
 
     /// The bounds the merger was built with.
     #[must_use]
     pub fn bounds(&self) -> MergeBounds {
         self.bounds
+    }
+
+    /// How long no packet inside the window must arrive before the merger
+    /// adopts another stream: the larger of `max_skew` and `MIN_SEQUENTIAL`
+    /// times the longest gap seen between new packets.
+    #[must_use]
+    pub fn outage_after(&self) -> Duration {
+        self.bounds
+            .max_skew
+            .max(self.longest_gap.saturating_mul(u32::from(MIN_SEQUENTIAL)))
     }
 
     fn arrive(&mut self, path: PathId, datagram: D, now: Instant) -> Result<(), MergeError> {
@@ -522,22 +714,27 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             );
             return Ok(());
         };
-        let (seq, timestamp, ssrc) = (packet.sequence_number, packet.timestamp, packet.ssrc);
+        let marker = if packet.marker { MARKER_BIT } else { 0 };
+        if (PT_SENDER_REPORT..=PT_APP).contains(&(marker | packet.payload_type)) {
+            self.report(
+                Severity::Informational,
+                DamageKind::MediaUnitDropped,
+                RTCP_PACKET,
+            );
+            return Ok(());
+        }
         let held = Held {
+            seq: packet.sequence_number,
+            timestamp: packet.timestamp,
+            ssrc: packet.ssrc,
             datagram,
             path,
-            seq,
-            timestamp,
-            ssrc,
             arrived: now,
         };
-        if let Some(startup) = &mut self.startup {
-            startup.pending.push(held);
-            if startup.pending.len() >= self.bounds.max_held.min(STARTUP_PACKETS) {
-                self.end_startup();
-            }
+        if self.startup.is_some() {
+            self.collect(held);
         } else if self.ssrc.is_none() {
-            self.begin_startup(held);
+            self.begin_startup(alloc::vec![held]);
         } else {
             self.place(held);
         }
@@ -547,128 +744,326 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     /// Collect arrivals for `max_skew` from the first before choosing where
     /// the output starts, so a packet whose copies all came later than its
     /// successor's is not lost at startup (`PT` is set at startup, §7).
-    fn begin_startup(&mut self, first: Held<D>) {
+    fn begin_startup(&mut self, first: Vec<Held<D>>) {
         self.ssrc = None;
-        let until = first
-            .arrived
-            .checked_add(self.bounds.max_skew)
-            .unwrap_or(first.arrived);
-        self.startup = Some(Startup {
-            until,
-            pending: vec![first],
-        });
-    }
-
-    /// Start the output at the earliest packet of the first arrival's
-    /// stream, then place every collected arrival in turn.
-    fn end_startup(&mut self) {
-        let Some(Startup { pending, .. }) = self.startup.take() else {
+        self.ahead = None;
+        self.adopt = None;
+        self.last_new = None;
+        self.longest_gap = Duration::ZERO;
+        let Some(arrived) = first.first().map(|held| held.arrived) else {
             return;
         };
-        let Some(first) = pending.first() else {
+        self.startup = Some(Startup {
+            until: arrived.checked_add(self.bounds.max_skew).unwrap_or(arrived),
+            latest: arrived,
+            pending: Vec::new(),
+            seen: BTreeSet::new(),
+        });
+        for held in first {
+            self.collect(held);
+        }
+    }
+
+    fn collect(&mut self, held: Held<D>) {
+        let Some(startup) = &mut self.startup else {
+            return;
+        };
+        startup.latest = startup.latest.max(held.arrived);
+        if startup.seen.insert((held.ssrc.get(), held.seq.get())) {
+            startup.pending.push(held);
+        }
+        if startup.pending.len() >= self.bounds.max_held.min(STARTUP_PACKETS) {
+            self.end_startup();
+        }
+    }
+
+    /// Start the output at the earliest packet of the SSRC that sent most of
+    /// the collected packets, no further back than their number, then place
+    /// every collected arrival in turn.
+    fn end_startup(&mut self) {
+        let Some(Startup {
+            pending, latest, ..
+        }) = self.startup.take()
+        else {
+            return;
+        };
+        let mut sent: BTreeMap<u32, usize> = BTreeMap::new();
+        for held in &pending {
+            *sent.entry(held.ssrc.get()).or_default() += 1;
+        }
+        let Some(first) = pending
+            .iter()
+            .max_by_key(|held| (sent.get(&held.ssrc.get()), core::cmp::Reverse(held.arrived)))
+        else {
             return;
         };
         let ssrc = first.ssrc;
+        let reach = u64::try_from(sent.get(&ssrc.get()).copied().unwrap_or(0)).unwrap_or(u64::MAX);
         let from_first =
-            |seq: SeqNo| SEQ_MODULUS.signed(u64::from(first.seq.get()), u64::from(seq.get()));
+            |seq: SeqNo| SEQ_SPACE.signed(u64::from(first.seq.get()), u64::from(seq.get()));
         let earliest = pending
             .iter()
-            .filter(|held| held.ssrc == ssrc && from_first(held.seq).unsigned_abs() <= self.window)
+            .filter(|held| held.ssrc == ssrc && from_first(held.seq).unsigned_abs() <= reach)
             .map(|held| held.seq)
             .min_by_key(|seq| from_first(*seq))
             .unwrap_or(first.seq);
         self.buffer.restart(earliest.get());
         self.ssrc = Some(ssrc);
         self.rate = TimestampRate::new();
-        self.last_in_window = pending.iter().map(|held| held.arrived).max();
+        self.last_in_window = Some(latest);
         for held in pending {
             self.place(held);
         }
     }
 
     fn place(&mut self, held: Held<D>) {
-        let index = held.path.0;
-        let Some(distance) = self.in_window_distance(held.seq, held.timestamp, held.ssrc) else {
-            let outage = self.last_in_window.is_none_or(|at| {
-                held.arrived.saturating_duration_since(at) >= self.bounds.max_skew
-            });
-            if outage {
-                self.flush();
-                self.report(Severity::Degraded, DamageKind::Resynchronised, RTP_SEQUENCE);
-                self.begin_startup(held);
-            } else if core::mem::replace(&mut self.path_in_window[index], false) {
-                self.report(
-                    Severity::Informational,
-                    DamageKind::MediaUnitDropped,
-                    RTP_DATAGRAM,
-                );
-            }
+        if self.ssrc != Some(held.ssrc) {
+            self.outside(held, false);
             return;
-        };
-        self.last_in_window = Some(held.arrived);
+        }
+        let distance = self.distance(held.seq, held.timestamp);
+        if distance.unsigned_abs() <= self.effective_window() {
+            self.inside(held, distance);
+        } else {
+            let ahead = distance > 0 && !self.rate.is_behind(held.timestamp);
+            self.outside(held, ahead);
+        }
+    }
+
+    fn inside(&mut self, held: Held<D>, distance: i64) {
+        let index = held.path.0;
+        self.last_in_window = self.last_in_window.max(Some(held.arrived));
         self.path_in_window[index] = true;
+        let new = distance == 0 || (distance > 0 && !self.buffer.holds(distance));
+        if new {
+            if let Some(previous) = self.last_new {
+                self.longest_gap = self
+                    .longest_gap
+                    .max(held.arrived.saturating_duration_since(previous));
+            }
+            self.last_new = Some(held.arrived);
+            let ext = self.buffer.ext_ahead(distance);
+            self.rate.observe(ext, held.timestamp);
+        }
         if distance == 0 {
             self.release(held);
             self.drain();
-        } else if distance > 0 && !self.buffer.holds(distance) {
+        } else if new {
             self.buffer.hold(distance, held);
         }
     }
 
-    /// The packet's signed distance from the next output packet, or `None`
-    /// when it lies outside the window.
-    fn in_window_distance(&self, seq: SeqNo, timestamp: u32, ssrc: Ssrc) -> Option<i64> {
-        if self.ssrc != Some(ssrc) {
-            return None;
+    /// A packet that is not a copy inside the window. `ahead`: this SSRC,
+    /// further ahead than the window, timestamp not behind the output.
+    fn outside(&mut self, held: Held<D>, ahead: bool) {
+        let index = held.path.0;
+        let at = held.arrived;
+        if !ahead && core::mem::replace(&mut self.path_in_window[index], false) {
+            self.report(
+                Severity::Informational,
+                DamageKind::MediaUnitDropped,
+                RTP_DATAGRAM,
+            );
         }
-        let near = i128::from(self.buffer.distance(seq.get()));
-        let space = i128::from(SEQ_MODULUS.modulus());
-        let distance = match self.rate.predict(timestamp) {
-            Some(predicted) => {
-                let predicted = predicted - i128::from(self.buffer.expected_ext());
-                let wraps = (predicted - near + i128::from(SEQ_MODULUS.half())).div_euclid(space);
-                near + wraps * space
+        if !self.offer(held, ahead) {
+            return;
+        }
+        if ahead {
+            if let Some(candidate) = self.ahead.take() {
+                if let Some(furthest) = candidate.packets.back() {
+                    self.make_room(furthest.seq, furthest.timestamp);
+                }
+                for held in candidate.packets {
+                    self.place_made_room(held);
+                }
             }
-            None => near,
+            return;
+        }
+        let outage = self
+            .last_in_window
+            .is_none_or(|last| at.saturating_duration_since(last) >= self.outage_after());
+        if outage && let Some(candidate) = self.adopt.take() {
+            self.flush();
+            self.report(Severity::Degraded, DamageKind::Resynchronised, RTP_SEQUENCE);
+            self.begin_startup(candidate.packets.into_iter().collect());
+        }
+    }
+
+    /// Keep `held` as part of a candidate: this stream's packets beyond the
+    /// window (`ahead`) or a stream to adopt, each in its own slot so one
+    /// cannot reset the other's validation. Whether RFC 3550 §A.1
+    /// validation now accepts the candidate.
+    fn offer(&mut self, held: Held<D>, ahead: bool) -> bool {
+        let slot = if ahead { &self.ahead } else { &self.adopt };
+        let continues = slot.as_ref().is_some_and(|c| {
+            c.ssrc == held.ssrc
+                && c.packets
+                    .back()
+                    .is_some_and(|last| last.seq.wrapping_next() == held.seq)
+        });
+        if !continues {
+            if ahead {
+                self.drop_ahead();
+            }
+            let mut validity = SeqValidity::default();
+            validity.new_source(held.seq.get());
+            let fresh = Some(Candidate {
+                ssrc: held.ssrc,
+                validity,
+                packets: VecDeque::new(),
+            });
+            if ahead {
+                self.ahead = fresh;
+            } else {
+                self.adopt = fresh;
+            }
+        }
+        let slot = if ahead {
+            &mut self.ahead
+        } else {
+            &mut self.adopt
         };
-        let distance = i64::try_from(distance).ok()?;
-        (distance.unsigned_abs() <= self.window).then_some(distance)
+        let Some(candidate) = slot else {
+            return false;
+        };
+        let verdict = candidate.validity.update_seq(held.seq.get());
+        candidate.packets.push_back(held);
+        while candidate.packets.len() > usize::from(MIN_SEQUENTIAL) {
+            candidate.packets.pop_front();
+        }
+        matches!(verdict, SeqVerdict::Valid { .. })
+    }
+
+    /// Discard the packets beyond the window that were never validated:
+    /// content the output never got, so the discard is reported. A stream
+    /// not adopted needs no report here; its path's departure was reported.
+    fn drop_ahead(&mut self) {
+        if self.ahead.take().is_some_and(|c| !c.packets.is_empty()) {
+            self.report(
+                Severity::Informational,
+                DamageKind::MediaUnitDropped,
+                RTP_DATAGRAM,
+            );
+        }
+    }
+
+    /// Give up the oldest holes, reporting each, until the packet `seq` lies
+    /// inside the window.
+    fn make_room(&mut self, seq: SeqNo, timestamp: u32) {
+        loop {
+            let distance = self.distance(seq, timestamp);
+            let window = self.effective_window();
+            let Ok(beyond) = u64::try_from(distance) else {
+                break;
+            };
+            if beyond <= window {
+                break;
+            }
+            if self.buffer.held_len() > 0 {
+                self.skip_hole();
+            } else {
+                let target = self.buffer.expected_ext().saturating_add(beyond - window);
+                self.skip_to(target);
+            }
+        }
+    }
+
+    fn place_made_room(&mut self, held: Held<D>) {
+        let distance = self.distance(held.seq, held.timestamp);
+        if distance.unsigned_abs() <= self.effective_window() {
+            self.inside(held, distance);
+        } else {
+            self.report(
+                Severity::Informational,
+                DamageKind::MediaUnitDropped,
+                RTP_DATAGRAM,
+            );
+        }
+    }
+
+    /// The window in packets, at most a quarter of the sequence space unless
+    /// the timestamp prediction can resolve more: a packet just beyond it
+    /// must still read as ahead, with the margin RFC 3550 §A.1 validation
+    /// needs, before its sequence number wraps to look behind.
+    fn effective_window(&self) -> u64 {
+        if self.rate.can_predict() {
+            self.window
+        } else {
+            self.window.min(PREDICTION_RUN_LIMIT)
+        }
+    }
+
+    /// The packet's signed distance from the next output packet: its
+    /// sequence number's nearest reading, moved by whole wraps where the
+    /// timestamp says so. A move forward is taken only for a window wider
+    /// than half the space, and only for a packet the sequence number puts
+    /// behind or while the held packets already span half the space (Annex
+    /// A); otherwise a forward timestamp jump (RFC 3550 §5.1) would push a
+    /// packet a wrap ahead. A move back marks a copy delayed by whole wraps
+    /// as stale. A prediction further from the sequence number than the
+    /// window plus one wrap comes from across a timestamp discontinuity and
+    /// is not used: such a copy is taken by its sequence number, so a path
+    /// lagging by more than that (far beyond any Table 1 class) is not told
+    /// from the stream.
+    fn distance(&self, seq: SeqNo, timestamp: u32) -> i64 {
+        let near = self.buffer.distance(seq.get());
+        let stale = near - SEQ_SPACE.modulus().cast_signed();
+        let predictions = [
+            self.rate.predict(timestamp),
+            self.rate.predict_previous(timestamp),
+        ];
+        if predictions.iter().all(Option::is_none) {
+            let frame_behind = self.rate.long_runs() && near > 0 && self.rate.is_behind(timestamp);
+            return if frame_behind { stale } else { near };
+        }
+        let expected = i128::from(self.buffer.expected_ext());
+        let plausible = self.window.saturating_add(SEQ_SPACE.modulus());
+        let Some(reference) = predictions
+            .into_iter()
+            .flatten()
+            .filter_map(|predicted| i64::try_from(predicted - expected).ok())
+            .find(|reference| (reference - near).unsigned_abs() <= plausible)
+        else {
+            return near;
+        };
+        let raw = u64::from(seq.get().wrapping_sub(self.buffer.expected()));
+        let spans_half = self.buffer.held_len() as u64 >= SEQ_SPACE.half();
+        let forward_allowed = self.window >= SEQ_SPACE.half() && (near < 0 || spans_half);
+        match SEQ_SPACE.extend_near(reference, raw) {
+            Some(resolved) if resolved < near || (resolved > near && forward_allowed) => resolved,
+            _ => near,
+        }
     }
 
     fn release(&mut self, held: Held<D>) {
         let ext = self.buffer.expected_ext();
-        Self::emit(&mut self.rate, &mut self.out, ext, held);
+        Self::emit(&mut self.out, ext, held);
         self.buffer.advance();
     }
 
     fn drain(&mut self) {
-        let Self {
-            buffer, rate, out, ..
-        } = self;
+        let Self { buffer, out, .. } = self;
         let mut ext = buffer.expected_ext();
         buffer.drain(|held| {
-            Self::emit(rate, out, ext, held);
+            Self::emit(out, ext, held);
             ext = ext.saturating_add(1);
         });
     }
 
-    fn emit(rate: &mut TimestampRate, out: &mut VecDeque<MergeOutput<D>>, ext: u64, held: Held<D>) {
-        rate.observe(ext, held.timestamp);
+    fn emit(out: &mut VecDeque<MergeOutput<D>>, ext: u64, held: Held<D>) {
         out.push_back(MergeOutput::Packet(MergedPacket {
             datagram: held.datagram,
             path: held.path,
             seq: held.seq,
+            ordinal: ext,
             arrived: held.arrived,
         }));
     }
 
-    /// Give up the hole before the first held packet and release what
-    /// follows it.
-    fn skip_hole(&mut self) {
-        let Some((ext, _)) = self.buffer.first_held() else {
-            return;
-        };
-        let skipped = self.buffer.skip_to(ext);
+    /// Give up the packets before the extended count `target`, reporting
+    /// them, and release what follows.
+    fn skip_to(&mut self, target: u64) {
+        let skipped = self.buffer.skip_to(target);
         if skipped.lost() > 0 {
             self.out.push_back(MergeOutput::Lost(Loss {
                 first: SeqNo::new(skipped.from_seq),
@@ -677,6 +1072,14 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             }));
         }
         self.drain();
+    }
+
+    /// Give up the hole before the first held packet and release what
+    /// follows it.
+    fn skip_hole(&mut self) {
+        if let Some((ext, _)) = self.buffer.first_held() {
+            self.skip_to(ext);
+        }
     }
 
     fn flush(&mut self) {
@@ -707,6 +1110,8 @@ impl<D: AsRef<[u8]>> Stage for SeamlessMerger<D> {
     fn finish(&mut self) -> Result<(), MergeError> {
         self.end_startup();
         self.flush();
+        self.drop_ahead();
+        self.adopt = None;
         Ok(())
     }
 
@@ -734,6 +1139,7 @@ impl<D: AsRef<[u8]>> Stage for SeamlessMerger<D> {
 mod tests {
     use super::*;
     use alloc::string::ToString;
+    use alloc::vec;
 
     const SSRC: u32 = 0x1234_5678;
     const STEP: u32 = 48;
@@ -741,13 +1147,17 @@ mod tests {
     const SKEW: u64 = 10;
     const FIRST: u16 = 100;
 
-    fn rtp(seq: u16, ssrc: u32) -> Vec<u8> {
+    fn rtp_with(seq: u16, timestamp: u32, ssrc: u32) -> Vec<u8> {
         let mut d = vec![0x80, 97];
         d.extend_from_slice(&seq.to_be_bytes());
-        d.extend_from_slice(&(u32::from(seq) * STEP).to_be_bytes());
+        d.extend_from_slice(&timestamp.to_be_bytes());
         d.extend_from_slice(&ssrc.to_be_bytes());
         d.extend_from_slice(&seq.to_be_bytes());
         d
+    }
+
+    fn rtp(seq: u16, ssrc: u32) -> Vec<u8> {
+        rtp_with(seq, u32::from(seq) * STEP, ssrc)
     }
 
     fn at(ms: u64) -> Instant {
@@ -823,38 +1233,50 @@ mod tests {
     }
 
     #[test]
-    fn startup_ends_early_when_max_held_arrived() {
-        let mut m = merger(1, bounds(2));
+    fn startup_ends_early_when_max_held_distinct_packets_arrived() {
+        let mut m = merger(2, bounds(2));
         feed(&mut m, 0, 101, 0);
+        feed(&mut m, 1, 101, 0);
+        assert_eq!(m.held(), 1, "a second copy is not a second packet");
+        assert_eq!(drain(&mut m), []);
         feed(&mut m, 0, 100, 1);
         assert_eq!(drain(&mut m), [Seen::Packet(100, 0), Seen::Packet(101, 0)]);
     }
 
     #[test]
-    fn startup_ignores_a_packet_further_behind_than_the_window() {
-        let mut m = merger(1, bounds(4));
-        feed(&mut m, 0, 100, 0);
-        feed(&mut m, 0, 90, 1);
-        feed(&mut m, 0, 97, 2);
-        m.on_deadline(at(SKEW)).unwrap();
+    fn startup_follows_the_ssrc_that_sent_most() {
+        let mut m = merger(2, bounds(16));
+        m.feed((PathId::new(1), rtp(7, SSRC + 1)), at(0)).unwrap();
+        feed(&mut m, 0, 101, 1);
+        feed(&mut m, 0, 102, 2);
+        m.finish().unwrap();
         assert_eq!(
             drain(&mut m),
-            [
-                DEPARTED,
-                Seen::Packet(97, 0),
-                Seen::Lost(98, 2),
-                Seen::Packet(100, 0)
-            ]
+            [DEPARTED, Seen::Packet(101, 0), Seen::Packet(102, 0)]
         );
     }
 
     #[test]
-    fn startup_follows_the_first_arrivals_ssrc() {
+    fn startup_ties_go_to_the_first_arrival() {
         let mut m = merger(2, bounds(16));
         feed(&mut m, 0, 101, 0);
         m.feed((PathId::new(1), rtp(7, SSRC + 1)), at(1)).unwrap();
         m.finish().unwrap();
         assert_eq!(drain(&mut m), [Seen::Packet(101, 0), DEPARTED]);
+    }
+
+    #[test]
+    fn startup_reaches_back_no_further_than_the_packets_collected() {
+        let mut m = merger(1, bounds(16));
+        feed(&mut m, 0, 100, 0);
+        feed(&mut m, 0, 90, 1);
+        feed(&mut m, 0, 98, 2);
+        m.on_deadline(at(SKEW)).unwrap();
+        assert_eq!(
+            drain(&mut m),
+            [Seen::Packet(98, 0), Seen::Lost(99, 1), Seen::Packet(100, 0)],
+            "90 lies before the start, so it is no part of the output"
+        );
     }
 
     #[test]
@@ -912,25 +1334,136 @@ mod tests {
         );
     }
 
+    /// The deadline is exact: a copy one nanosecond before `max_skew` after
+    /// the packet behind the hole fills it, one at `max_skew` does not, for
+    /// every Table 1 maximum, at the 125 µs packet time.
     #[test]
-    fn the_window_bounds_what_is_held() {
+    fn the_hole_wait_ends_exactly_at_max_skew() {
+        let spacing = SHORTEST_AUDIO_PACKET_TIME.as_nanos() as u64;
+        for (class, stream) in [
+            (ReceiverClass::A, StreamClass::Sbr),
+            (ReceiverClass::B, StreamClass::Sbr),
+            (ReceiverClass::C, StreamClass::Sbr),
+            (ReceiverClass::C, StreamClass::Hbr),
+            (ReceiverClass::D, StreamClass::Sbr),
+        ] {
+            let b = MergeBounds::for_stream(class, stream, PACKET_RATE_EMBEDDED);
+            let skew = b.max_skew.as_nanos() as u64;
+            for (late, filled) in [(skew - 1, true), (skew, false)] {
+                let mut m = merger(2, b);
+                let ns = |i: u64| Instant::from_nanos(i * spacing);
+                m.feed((PathId::new(0), rtp(0, SSRC)), ns(0)).unwrap();
+                m.on_deadline(Instant::from_nanos(skew)).unwrap();
+                let start = skew.div_ceil(spacing) + 1;
+                m.feed((PathId::new(0), rtp(1, SSRC)), ns(start)).unwrap();
+                m.feed((PathId::new(0), rtp(3, SSRC)), ns(start + 1))
+                    .unwrap();
+                let copy = Instant::from_nanos((start + 1) * spacing + late);
+                m.on_deadline(copy).unwrap();
+                m.feed((PathId::new(1), rtp(2, SSRC)), copy).unwrap();
+                let seen = drain(&mut m);
+                let expected = if filled {
+                    vec![
+                        Seen::Packet(0, 0),
+                        Seen::Packet(1, 0),
+                        Seen::Packet(2, 1),
+                        Seen::Packet(3, 0),
+                    ]
+                } else {
+                    vec![
+                        Seen::Packet(0, 0),
+                        Seen::Packet(1, 0),
+                        Seen::Lost(2, 1),
+                        Seen::Packet(3, 0),
+                    ]
+                };
+                assert_eq!(seen, expected, "{class} {stream} copy {late} ns after");
+            }
+        }
+    }
+
+    /// A packet beyond the window gives up the oldest holes, each reported
+    /// with its true size, so every sequence number is delivered or lost.
+    #[test]
+    fn a_packet_beyond_the_window_gives_up_the_oldest_holes() {
         let mut m = started(1, 3);
         feed(&mut m, 0, 102, 11);
         feed(&mut m, 0, 103, 11);
         feed(&mut m, 0, 105, 11);
-        assert_eq!(drain(&mut m), [DEPARTED]);
-        assert_eq!(m.held(), 2);
-        feed(&mut m, 0, 103, 11);
-        assert_eq!(m.held(), 2, "a second copy of a held packet is not held");
-        feed(&mut m, 0, 101, 11);
+        assert_eq!(
+            drain(&mut m),
+            [],
+            "one packet beyond the window waits for a second"
+        );
+        assert_eq!(m.held(), 3);
+        feed(&mut m, 0, 106, 11);
         assert_eq!(
             drain(&mut m),
             [
-                Seen::Packet(101, 0),
+                Seen::Lost(101, 1),
                 Seen::Packet(102, 0),
-                Seen::Packet(103, 0)
+                Seen::Packet(103, 0),
             ]
         );
+        feed(&mut m, 0, 112, 12);
+        feed(&mut m, 0, 113, 12);
+        m.finish().unwrap();
+        assert_eq!(
+            drain(&mut m),
+            [
+                Seen::Lost(104, 1),
+                Seen::Packet(105, 0),
+                Seen::Packet(106, 0),
+                Seen::Lost(107, 3),
+                Seen::Lost(110, 2),
+                Seen::Packet(112, 0),
+                Seen::Packet(113, 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn another_stream_interleaved_does_not_stall_making_room() {
+        let mut m = started(2, 3);
+        feed(&mut m, 0, 102, 11);
+        feed(&mut m, 0, 103, 11);
+        feed(&mut m, 0, 104, 11);
+        feed(&mut m, 0, 106, 11);
+        m.feed((PathId::new(1), rtp(500, SSRC + 1)), at(11))
+            .unwrap();
+        feed(&mut m, 0, 107, 11);
+        assert_eq!(
+            drain(&mut m),
+            [
+                DEPARTED,
+                Seen::Lost(101, 1),
+                Seen::Packet(102, 0),
+                Seen::Packet(103, 0),
+                Seen::Packet(104, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_single_far_packet_is_not_adopted_and_its_discard_is_reported() {
+        let mut m = started(1, 4);
+        feed(&mut m, 0, 9_000, 11);
+        feed(&mut m, 0, 101, 12);
+        assert_eq!(drain(&mut m), [Seen::Packet(101, 0)]);
+        feed(&mut m, 0, 102, 13);
+        m.finish().unwrap();
+        assert_eq!(drain(&mut m), [Seen::Packet(102, 0), DEPARTED]);
+    }
+
+    #[test]
+    fn a_far_ahead_packet_whose_timestamp_is_behind_is_stale() {
+        let mut m = started(2, 4);
+        m.feed((PathId::new(1), rtp_with(9_000, 0, SSRC)), at(11))
+            .unwrap();
+        m.feed((PathId::new(1), rtp_with(9_001, 0, SSRC)), at(12))
+            .unwrap();
+        feed(&mut m, 0, 101, 13);
+        assert_eq!(drain(&mut m), [DEPARTED, Seen::Packet(101, 0)]);
     }
 
     #[test]
@@ -965,6 +1498,11 @@ mod tests {
     #[test]
     fn sequence_numbers_wrap() {
         let mut m = merger(2, bounds(8));
+        let feed = |m: &mut SeamlessMerger<Vec<u8>>, path: usize, seq: u16, ms: u64| {
+            let timestamp = u32::from(seq.wrapping_sub(u16::MAX - 1)) * STEP;
+            m.feed((PathId::new(path), rtp_with(seq, timestamp, SSRC)), at(ms))
+                .unwrap();
+        };
         feed(&mut m, 0, u16::MAX - 1, 0);
         feed(&mut m, 0, 0, 5);
         m.on_deadline(at(SKEW)).unwrap();
@@ -990,6 +1528,27 @@ mod tests {
     }
 
     #[test]
+    fn rtcp_sharing_the_port_is_reported_and_skipped() {
+        let mut m = started(1, 8);
+        for packet_type in PT_SENDER_REPORT..=PT_APP {
+            let mut sr = vec![0x80, packet_type, 0, 6];
+            sr.extend_from_slice(&SSRC.to_be_bytes());
+            sr.extend_from_slice(&[0xAB; 20]);
+            m.feed((PathId::new(0), sr), at(11)).unwrap();
+        }
+        assert_eq!(drain(&mut m).len(), 5);
+        assert_eq!(m.held(), 0);
+        let mut marked = rtp(101, SSRC);
+        marked[1] = MARKER_BIT | 97;
+        m.feed((PathId::new(0), marked), at(12)).unwrap();
+        assert_eq!(
+            drain(&mut m),
+            [Seen::Packet(101, 0)],
+            "a marked media packet is media"
+        );
+    }
+
+    #[test]
     fn an_unknown_path_is_an_error() {
         let mut m = merger(2, bounds(8));
         let err = m.feed((PathId::new(2), rtp(1, SSRC)), at(0)).unwrap_err();
@@ -1004,7 +1563,7 @@ mod tests {
     }
 
     #[test]
-    fn a_merger_needs_a_path_and_a_hold() {
+    fn a_merger_needs_a_path_a_hold_and_a_countable_skew() {
         assert_eq!(
             SeamlessMerger::<Vec<u8>>::new(0, bounds(8)).unwrap_err(),
             MergeError::ZeroPaths
@@ -1013,6 +1572,14 @@ mod tests {
             SeamlessMerger::<Vec<u8>>::new(2, bounds(0)).unwrap_err(),
             MergeError::ZeroHeld
         );
+        assert_eq!(
+            SeamlessMerger::<Vec<u8>>::new(2, bounds(8).with_max_skew(Duration::MAX)).unwrap_err(),
+            MergeError::SkewOutOfRange {
+                max_skew: Duration::MAX
+            }
+        );
+        let longest = Duration::from_nanos(u64::MAX);
+        assert!(SeamlessMerger::<Vec<u8>>::new(2, bounds(8).with_max_skew(longest)).is_ok());
         assert_eq!(merger(2, bounds(8)).bounds(), bounds(8));
     }
 
@@ -1033,42 +1600,88 @@ mod tests {
     }
 
     #[test]
-    fn another_ssrc_is_not_a_copy_until_the_stream_is_silent_for_max_skew() {
+    fn another_ssrc_is_adopted_only_validated_and_after_an_outage() {
         let mut m = started(2, 4);
-        m.feed((PathId::new(1), rtp(101, SSRC + 1)), at(18))
+        let foreign = |m: &mut SeamlessMerger<Vec<u8>>, seq: u16, ms: u64| {
+            m.feed((PathId::new(1), rtp(seq, SSRC + 1)), at(ms))
+                .unwrap();
+        };
+        foreign(&mut m, 500, 11);
+        foreign(&mut m, 501, 12);
+        assert_eq!(
+            drain(&mut m),
+            [DEPARTED],
+            "validated but the stream is live"
+        );
+        foreign(&mut m, 502, 18);
+        assert_eq!(drain(&mut m), []);
+        foreign(&mut m, 503, 19);
+        assert_eq!(drain(&mut m), [RESYNC], "silent for max_skew since 9 ms");
+        foreign(&mut m, 504, 20);
+        m.on_deadline(at(29)).unwrap();
+        assert_eq!(
+            drain(&mut m),
+            [
+                Seen::Packet(502, 1),
+                Seen::Packet(503, 1),
+                Seen::Packet(504, 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn one_packet_of_another_ssrc_is_never_adopted() {
+        let mut m = started(2, 4);
+        m.feed((PathId::new(1), rtp(500, SSRC + 1)), at(40))
             .unwrap();
-        assert_eq!(drain(&mut m), [DEPARTED]);
-        m.feed((PathId::new(1), rtp(500, SSRC + 1)), at(19))
+        feed(&mut m, 0, 101, 41);
+        assert_eq!(drain(&mut m), [DEPARTED, Seen::Packet(101, 0)]);
+    }
+
+    /// RFC 3550 packet times longer than a class's `PD` do not read as an
+    /// outage: `outage_after` follows the longest gap between new packets.
+    #[test]
+    fn the_outage_timeout_covers_the_packet_interval() {
+        let b = MergeBounds::for_stream(ReceiverClass::D, StreamClass::Sbr, PACKET_RATE_EMBEDDED);
+        let mut m = merger(2, b);
+        assert_eq!(m.outage_after(), CLASS_D_PATH_DIFFERENTIAL);
+        for seq in 0..10 {
+            feed(&mut m, 0, seq, u64::from(seq));
+            m.on_deadline(at(u64::from(seq))).unwrap();
+        }
+        assert_eq!(m.outage_after(), Duration::from_millis(2));
+        m.feed((PathId::new(1), rtp(7_000, SSRC + 1)), at(10))
             .unwrap();
-        assert_eq!(drain(&mut m), [RESYNC]);
-        feed(&mut m, 0, 101, 21);
-        m.on_deadline(at(30)).unwrap();
-        assert_eq!(drain(&mut m), [Seen::Packet(500, 1), DEPARTED]);
+        m.feed((PathId::new(1), rtp(7_001, SSRC + 1)), at(10))
+            .unwrap();
+        feed(&mut m, 0, 10, 10);
+        let seen = drain(&mut m);
+        assert!(!seen.contains(&RESYNC), "{seen:?}");
+        assert_eq!(seen.last(), Some(&Seen::Packet(10, 0)));
     }
 
     #[test]
     fn a_resynchronisation_gives_up_what_was_held() {
-        let mut m = started(1, 4);
+        let mut m = started(2, 4);
         feed(&mut m, 0, 102, 11);
-        feed(&mut m, 0, 9_000, 21);
+        assert_eq!(m.outage_after(), Duration::from_millis(22));
+        m.feed((PathId::new(1), rtp(9_000, SSRC + 1)), at(20))
+            .unwrap();
+        m.feed((PathId::new(1), rtp(9_001, SSRC + 1)), at(33))
+            .unwrap();
         assert_eq!(
             drain(&mut m),
-            [Seen::Lost(101, 1), Seen::Packet(102, 0), RESYNC]
+            [DEPARTED, Seen::Lost(101, 1), Seen::Packet(102, 0), RESYNC]
         );
-        m.on_deadline(at(31)).unwrap();
-        assert_eq!(drain(&mut m), [Seen::Packet(9_000, 0)]);
+        m.on_deadline(at(43)).unwrap();
+        assert_eq!(
+            drain(&mut m),
+            [Seen::Packet(9_000, 1), Seen::Packet(9_001, 1)]
+        );
     }
 
     #[test]
-    fn a_far_packet_inside_max_skew_is_dropped_not_adopted() {
-        let mut m = started(1, 4);
-        feed(&mut m, 0, 9_000, 9);
-        feed(&mut m, 0, 101, 10);
-        assert_eq!(drain(&mut m), [DEPARTED, Seen::Packet(101, 0)]);
-    }
-
-    #[test]
-    fn a_loss_converts_into_degraded_damage_at_its_ordinal() {
+    fn a_loss_converts_into_degraded_damage_with_its_ordinal_and_count() {
         let mut m = started(1, 4);
         feed(&mut m, 0, 103, 11);
         m.finish().unwrap();
@@ -1087,26 +1700,31 @@ mod tests {
         assert_eq!(damage.severity(), Severity::Degraded);
         assert_eq!(damage.what(), "RTP datagram");
         assert_eq!(damage.location().ordinal(), Some(1));
+        assert_eq!(damage.location().count(), Some(2));
     }
 
     #[test]
-    fn a_merged_packet_hands_back_the_datagram_and_its_arrival() {
+    fn a_merged_packet_hands_back_the_datagram_its_ordinal_and_arrival() {
         let mut m = merger(1, bounds(4));
         feed(&mut m, 0, 7, 3);
+        feed(&mut m, 0, 9, 3);
         m.finish().unwrap();
-        let Some(MergeOutput::Packet(p)) = m.poll() else {
-            panic!("expected a packet");
-        };
-        assert_eq!(p.arrived(), at(3));
-        assert_eq!(p.datagram(), &rtp(7, SSRC));
-        assert_eq!(p.into_datagram(), rtp(7, SSRC));
-    }
-
-    #[test]
-    fn a_wait_that_cannot_end_on_the_clock_ends_with_the_first_arrival() {
-        let mut m = merger(1, bounds(4).with_max_skew(Duration::MAX));
-        feed(&mut m, 0, 7, 3);
-        assert_eq!(m.next_deadline(), Some(at(3)));
+        let packets: Vec<_> = core::iter::from_fn(|| m.poll())
+            .filter_map(|o| match o {
+                MergeOutput::Packet(p) => Some(p),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(packets[0].arrived(), at(3));
+        assert_eq!(packets[0].datagram(), &rtp(7, SSRC));
+        assert_eq!(
+            packets
+                .iter()
+                .map(MergedPacket::ordinal)
+                .collect::<Vec<_>>(),
+            [0, 2]
+        );
+        assert_eq!(packets[0].clone().into_datagram(), rtp(7, SSRC));
     }
 
     #[test]
@@ -1163,6 +1781,47 @@ mod tests {
     }
 
     #[test]
+    fn profile_rates_are_their_cited_streams() {
+        assert_eq!(PACKET_RATE_EMBEDDED, 8_000);
+        assert_eq!(PACKET_RATE_DEVICE, 25_646);
+        assert_eq!(PACKET_RATE_SERVER, 270_000);
+        assert_eq!(PACKET_RATE_HEADEND, PACKET_RATE_SERVER);
+    }
+
+    /// `max_held` is `ceil(PD x R)` for every profile, class and stream.
+    #[test]
+    fn every_preset_window_is_ceil_pd_times_rate() {
+        let expected = [
+            (Profile::Embedded, [80, 400, 3_600, 1_200, 2]),
+            (Profile::Device, [257, 1_283, 11_541, 3_847, 4]),
+            (Profile::Server, [2_700, 13_500, 121_500, 40_500, 41]),
+            (Profile::Headend, [2_700, 13_500, 121_500, 40_500, 41]),
+        ];
+        let cases = [
+            (ReceiverClass::A, StreamClass::Sbr),
+            (ReceiverClass::B, StreamClass::Sbr),
+            (ReceiverClass::C, StreamClass::Sbr),
+            (ReceiverClass::C, StreamClass::Hbr),
+            (ReceiverClass::D, StreamClass::Sbr),
+        ];
+        for (profile, windows) in expected {
+            for ((class, stream), window) in cases.into_iter().zip(windows) {
+                let b = MergeBounds::for_profile(profile, class, stream);
+                assert_eq!(b.max_held, window, "{profile} {class} {stream}");
+                assert_eq!(b.max_skew, class.max_path_differential(stream));
+            }
+        }
+        assert_eq!(
+            MergeBounds::for_stream(ReceiverClass::A, StreamClass::Sbr, 1_000).max_held,
+            10
+        );
+        assert_eq!(
+            MergeBounds::for_stream(ReceiverClass::A, StreamClass::Sbr, 1_001).max_held,
+            11
+        );
+    }
+
+    #[test]
     fn stream_class_splits_at_270_mbit() {
         assert_eq!(
             StreamClass::from_payload_bit_rate(269_999_999),
@@ -1178,7 +1837,7 @@ mod tests {
     fn profiles_grow_the_hold() {
         let held = Profile::ALL
             .map(|p| MergeBounds::for_profile(p, ReceiverClass::C, StreamClass::Hbr).max_held);
-        assert!(held.windows(2).all(|w| w[0] < w[1]), "{held:?}");
+        assert!(held.windows(2).all(|w| w[0] <= w[1]), "{held:?}");
     }
 
     #[test]
