@@ -409,7 +409,8 @@ impl ReconnectRequest {
     }
 
     /// The reconnect request an `onStatus` info object carries, when its
-    /// `code` is `NetConnection.Connect.ReconnectRequest`.
+    /// `code` is `NetConnection.Connect.ReconnectRequest` and its `level` is
+    /// `status` (both MUST, "Reconnect Request").
     #[must_use]
     pub fn from_info_object(info: &Amf0Value) -> Option<Self> {
         let (Amf0Value::Object(pairs) | Amf0Value::EcmaArray(pairs)) = info else {
@@ -421,7 +422,9 @@ impl ReconnectRequest {
                 _ => None,
             })
         };
-        (text("code").as_deref() == Some(RECONNECT_REQUEST_CODE)).then(|| Self {
+        let is_request = text("code").as_deref() == Some(RECONNECT_REQUEST_CODE)
+            && text("level").as_deref() == Some(RECONNECT_REQUEST_LEVEL);
+        is_request.then(|| Self {
             tc_url: text("tcUrl"),
             description: text("description"),
         })

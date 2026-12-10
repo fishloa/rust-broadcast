@@ -493,7 +493,9 @@ impl ServerSession {
     /// and the request's info object, on the `NetConnection` (message stream
     /// 0). A client that stated [`crate::ertmp::CapsEx::RECONNECT`] in
     /// [`Self::peer_caps`] reconnects at its next media boundary; the session
-    /// keeps processing what the client sends until it disconnects.
+    /// keeps processing what the client sends until it disconnects. A client
+    /// that did not state it may ignore the request, so check
+    /// `peer_caps().caps_ex` first when the move matters.
     ///
     /// # Errors
     /// [`RtmpError::UnexpectedState`] before `connect` or after the session
