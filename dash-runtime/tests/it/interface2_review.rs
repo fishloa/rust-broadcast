@@ -9,7 +9,8 @@ use dash_runtime::ingest::interface2::receiver::{
     Admission, Receiver, ReceiverConfig, ReceiverLimits, Refusal, RequestHead, StoreFull, Stored,
 };
 use dash_runtime::ingest::interface2::sender::{
-    DeletePolicy, OutgoingSegment, Sender, SenderConfig, SenderEvent, SenderLimits, SenderTimings,
+    DeletePolicy, OutgoingSegment, ResponseHead, Sender, SenderConfig, SenderEvent, SenderLimits,
+    SenderTimings,
 };
 use http::{Method, StatusCode};
 
@@ -52,7 +53,7 @@ fn sender_at(url: &str, limits: SenderLimits, delete: DeletePolicy) -> Sender {
             url::Url::parse(url).unwrap(),
             "p",
             "ua",
-            SenderTimings::dashif_ingest(),
+            SenderTimings::for_profile(broadcast_core::Profile::Server),
             limits,
             delete,
         )
@@ -163,10 +164,7 @@ fn m4_ts_takes_and_serves_only_video_mp2t() {
         Refusal::ContentTypeMismatch
     );
     put(&mut r, "/live/y.ts", None, b"G").unwrap();
-    assert_eq!(
-        r.fetch("/live/y.ts").unwrap().content_type(),
-        Some("video/mp2t")
-    );
+    assert_eq!(r.fetch("/live/y.ts").unwrap().content_type(), "video/mp2t");
 }
 
 /// n3: a playlist sent as `vnd.apple.mpegURL` is served with the RFC 8216
@@ -185,7 +183,7 @@ fn n3_playlists_are_served_with_the_rfc8216_type() {
     for p in ["/live/p.m3u8", "/live/q.m3u8"] {
         assert_eq!(
             r.fetch(p).unwrap().content_type(),
-            Some("application/vnd.apple.mpegurl")
+            "application/vnd.apple.mpegurl"
         );
     }
 }
@@ -244,7 +242,11 @@ fn m5_redirects_stay_on_the_origin_and_never_downgrade() {
         let mut s = sender("https://h/live/1/");
         s.on_segment(seg_of(2), at(0));
         let req = s.poll(at(0)).unwrap();
-        s.on_response(req.id, StatusCode::TEMPORARY_REDIRECT, Some(target), at(0));
+        s.on_response(
+            req.id,
+            &ResponseHead::new(StatusCode::TEMPORARY_REDIRECT).with_location(target),
+            at(0),
+        );
         if let Some(next) = s.poll(at(0)) {
             assert_ne!(next.url.as_str(), target, "followed {target}");
         }
@@ -254,8 +256,8 @@ fn m5_redirects_stay_on_the_origin_and_never_downgrade() {
     let req = s.poll(at(0)).unwrap();
     s.on_response(
         req.id,
-        StatusCode::TEMPORARY_REDIRECT,
-        Some("https://h/live/1/segment-0.m4s"),
+        &ResponseHead::new(StatusCode::TEMPORARY_REDIRECT)
+            .with_location("https://h/live/1/segment-0.m4s"),
         at(0),
     );
     assert_eq!(
@@ -274,12 +276,11 @@ fn m5_a_redirected_segment_keeps_its_name_in_the_playlist() {
     let req = s.poll(at(0)).unwrap();
     s.on_response(
         req.id,
-        StatusCode::TEMPORARY_REDIRECT,
-        Some("/elsewhere/x.m4s"),
+        &ResponseHead::new(StatusCode::TEMPORARY_REDIRECT).with_location("/elsewhere/x.m4s"),
         at(0),
     );
     let moved = s.poll(at(0)).unwrap();
-    s.on_response(moved.id, StatusCode::OK, None, at(0));
+    s.on_response(moved.id, &ResponseHead::new(StatusCode::OK), at(0));
     let text = s.render_playlist();
     assert!(text.contains("\nsegment-0.m4s\n"), "{text}");
     assert!(!text.contains("elsewhere"), "{text}");
@@ -293,7 +294,7 @@ fn m6_userinfo_never_reaches_debug_output() {
     let req = s.poll(at(0)).unwrap();
     assert!(!format!("{req:?}").contains("secret"));
     assert!(!format!("{:?}", s.config()).contains("secret"));
-    s.on_response(req.id, StatusCode::BAD_REQUEST, None, at(0));
+    s.on_response(req.id, &ResponseHead::new(StatusCode::BAD_REQUEST), at(0));
     for e in events(&mut s) {
         assert!(!format!("{e:?}").contains("secret"), "{e:?}");
     }
@@ -305,7 +306,7 @@ fn m7_an_unanswerable_401_stops_the_session() {
     let mut s = sender("http://h/live/1/");
     s.on_segment(seg_of(2), at(0));
     let req = s.poll(at(0)).unwrap();
-    s.on_response(req.id, StatusCode::UNAUTHORIZED, None, at(0));
+    s.on_response(req.id, &ResponseHead::new(StatusCode::UNAUTHORIZED), at(0));
     assert!(s.is_stopped());
 }
 
@@ -326,9 +327,9 @@ fn m2_a_refused_init_is_not_named_by_the_playlist() {
     s.on_init(Bytes::from_static(b"i"), at(0));
     s.on_segment(seg_of(2), at(0));
     let req = s.poll(at(0)).unwrap();
-    s.on_response(req.id, StatusCode::BAD_REQUEST, None, at(0));
+    s.on_response(req.id, &ResponseHead::new(StatusCode::BAD_REQUEST), at(0));
     while let Some(req) = s.poll(at(0)) {
-        s.on_response(req.id, StatusCode::OK, None, at(0));
+        s.on_response(req.id, &ResponseHead::new(StatusCode::OK), at(0));
     }
     assert!(!s.render_playlist().contains("init-0.init"));
 }
@@ -353,7 +354,7 @@ fn m3_endlist_survives_a_given_up_last_segment() {
             if req.url.path().ends_with(".m3u8") {
                 last = String::from_utf8(req.body.to_vec()).unwrap();
             }
-            s.on_response(req.id, status, None, now);
+            s.on_response(req.id, &ResponseHead::new(status), now);
         }
     }
     assert!(last.contains("#EXT-X-ENDLIST"), "{last}");
@@ -370,10 +371,10 @@ fn m4_a_late_segment_is_deleted_too() {
     );
     s.on_segment(seg_of(2), at(0));
     let req = s.poll(at(0)).unwrap();
-    s.on_response(req.id, StatusCode::BAD_REQUEST, None, at(0));
+    s.on_response(req.id, &ResponseHead::new(StatusCode::BAD_REQUEST), at(0));
     let late = s.poll(at(0)).unwrap();
     assert!(late.url.path().ends_with("segment-0.m4s"));
-    s.on_response(late.id, StatusCode::OK, None, at(0));
+    s.on_response(late.id, &ResponseHead::new(StatusCode::OK), at(0));
     let delete = s.poll(at(5_000)).expect("the late segment is deleted");
     assert_eq!(delete.method, Method::DELETE);
     assert!(delete.url.path().ends_with("segment-0.m4s"));
@@ -391,10 +392,14 @@ fn m5_a_failing_init_expires() {
     for _ in 0..20 {
         if let Some(req) = s.poll(at(now)) {
             if req.url.path().ends_with(".init") {
-                s.on_response(req.id, StatusCode::SERVICE_UNAVAILABLE, None, at(now));
+                s.on_response(
+                    req.id,
+                    &ResponseHead::new(StatusCode::SERVICE_UNAVAILABLE),
+                    at(now),
+                );
             } else {
                 segment_sent |= req.url.path().ends_with(".m4s");
-                s.on_response(req.id, StatusCode::OK, None, at(now));
+                s.on_response(req.id, &ResponseHead::new(StatusCode::OK), at(now));
             }
         }
         now += 500;
@@ -408,7 +413,7 @@ fn n2_a_redirect_without_location_is_named_so() {
     let mut s = sender("http://h/live/1/");
     s.on_segment(seg_of(2), at(0));
     let req = s.poll(at(0)).unwrap();
-    s.on_response(req.id, StatusCode::FOUND, None, at(0));
+    s.on_response(req.id, &ResponseHead::new(StatusCode::FOUND), at(0));
     assert!(
         events(&mut s)
             .iter()
@@ -424,7 +429,7 @@ fn n4_an_unrepresentable_delete_wait_is_refused() {
         url::Url::parse("http://h/live/1/").unwrap(),
         "p",
         "ua",
-        SenderTimings::dashif_ingest(),
+        SenderTimings::for_profile(broadcast_core::Profile::Server),
         SenderLimits::for_profile(broadcast_core::Profile::Server),
         DeletePolicy::After(Duration::MAX),
     );
@@ -440,7 +445,162 @@ fn n5_an_unchanged_init_is_not_sent_again() {
     let mut inits = 0;
     while let Some(req) = s.poll(at(0)) {
         inits += usize::from(req.url.path().ends_with(".init"));
-        s.on_response(req.id, StatusCode::OK, None, at(0));
+        s.on_response(req.id, &ResponseHead::new(StatusCode::OK), at(0));
     }
     assert_eq!(inits, 1);
+}
+
+/// M7: a challenge is answered once with the caller's credentials; a second
+/// 401 stops the session.
+#[test]
+fn m7_a_digest_challenge_is_answered_once() {
+    let config = SenderConfig::new(
+        url::Url::parse("http://h/live/1/").unwrap(),
+        "p",
+        "ua",
+        SenderTimings::for_profile(broadcast_core::Profile::Server),
+        SenderLimits::for_profile(broadcast_core::Profile::Server),
+        DeletePolicy::Never,
+    )
+    .unwrap()
+    .with_credentials(broadcast_auth::Credentials::new("enc", "pw"));
+    let mut s = Sender::new(config);
+    s.on_segment(seg_of(2), at(0));
+    let first = s.poll(at(0)).unwrap();
+    assert!(first.authorization.is_none());
+    let challenge = r#"Digest realm="ingest", nonce="abc", qop="auth", algorithm=SHA-256"#;
+    s.on_response(
+        first.id,
+        &ResponseHead::new(StatusCode::UNAUTHORIZED).with_www_authenticate(challenge),
+        at(0),
+    );
+    let answered = s.poll(at(0)).unwrap();
+    let authorization = answered.authorization.clone().expect("answered");
+    assert!(authorization.starts_with("Digest "), "{authorization}");
+    assert!(!format!("{answered:?}").contains("Digest "));
+    s.on_response(
+        answered.id,
+        &ResponseHead::new(StatusCode::UNAUTHORIZED).with_www_authenticate(challenge),
+        at(0),
+    );
+    assert!(s.is_stopped());
+}
+
+/// M7: URL userinfo becomes credentials, never part of a request URL.
+#[test]
+fn m7_userinfo_is_moved_out_of_every_url() {
+    let mut s = sender("http://enc:pw@h/live/1/");
+    s.on_segment(seg_of(2), at(0));
+    let first = s.poll(at(0)).unwrap();
+    assert_eq!(first.url.as_str(), "http://h/live/1/segment-0.m4s");
+    s.on_response(
+        first.id,
+        &ResponseHead::new(StatusCode::UNAUTHORIZED).with_www_authenticate(r#"Basic realm="x""#),
+        at(0),
+    );
+    let answered = s.poll(at(0)).unwrap();
+    assert_eq!(answered.authorization.as_deref(), Some("Basic ZW5jOnB3"));
+}
+
+/// M7: a Bearer token needs no challenge (RFC 6750).
+#[test]
+fn m7_a_bearer_token_is_sent_from_the_first_request() {
+    let config = SenderConfig::new(
+        url::Url::parse("http://h/live/1/").unwrap(),
+        "p",
+        "ua",
+        SenderTimings::for_profile(broadcast_core::Profile::Server),
+        SenderLimits::for_profile(broadcast_core::Profile::Server),
+        DeletePolicy::Never,
+    )
+    .unwrap()
+    .with_credentials(broadcast_auth::Credentials::bearer("tok"));
+    let mut s = Sender::new(config);
+    s.on_segment(seg_of(2), at(0));
+    assert_eq!(
+        s.poll(at(0)).unwrap().authorization.as_deref(),
+        Some("Bearer tok")
+    );
+}
+
+/// M5: a permanent redirect of an object moves the whole session.
+#[test]
+fn m5_a_permanent_redirect_moves_the_session() {
+    let mut s = sender("http://h/live/1/");
+    s.on_segment(seg_of(2), at(0));
+    s.on_segment(seg_of(2), at(0));
+    let first = s.poll(at(0)).unwrap();
+    s.on_response(
+        first.id,
+        &ResponseHead::new(StatusCode::PERMANENT_REDIRECT).with_location("/moved/segment-0.m4s"),
+        at(0),
+    );
+    assert!(
+        events(&mut s)
+            .iter()
+            .any(|e| matches!(e, SenderEvent::SessionMoved { .. }))
+    );
+    let mut urls = Vec::new();
+    while let Some(req) = s.poll(at(0)) {
+        urls.push(req.url.to_string());
+        s.on_response(req.id, &ResponseHead::new(StatusCode::OK), at(0));
+    }
+    assert!(
+        urls.iter().all(|u| u.starts_with("http://h/moved/")),
+        "{urls:?}"
+    );
+}
+
+/// M5: a redirect the session may not follow is its own cause.
+#[test]
+fn m5_a_refused_redirect_is_named_so() {
+    let mut s = sender("https://h/live/1/");
+    s.on_segment(seg_of(2), at(0));
+    let req = s.poll(at(0)).unwrap();
+    s.on_response(
+        req.id,
+        &ResponseHead::new(StatusCode::FOUND).with_location("http://h/live/1/x.m4s"),
+        at(0),
+    );
+    assert!(
+        events(&mut s)
+            .iter()
+            .any(|e| format!("{e:?}").contains("RedirectRefused"))
+    );
+}
+
+/// n5: segments lost before the sender mark the next one discontinuous.
+#[test]
+fn n5_lost_segments_mark_a_discontinuity() {
+    let mut s = sender("http://h/live/1/");
+    s.on_segment(seg_of(2), at(0));
+    s.on_lost();
+    s.on_segment(seg_of(2), at(0));
+    while let Some(req) = s.poll(at(0)) {
+        s.on_response(req.id, &ResponseHead::new(StatusCode::OK), at(0));
+    }
+    let text = s.render_playlist();
+    assert_eq!(text.matches("#EXT-X-DISCONTINUITY\n").count(), 1, "{text}");
+}
+
+/// M11: the connect bound is handed on with every request.
+#[test]
+fn m11_the_connect_timeout_travels_with_each_request() {
+    let timings = SenderTimings::for_profile(broadcast_core::Profile::Server)
+        .with_connect_timeout(Duration::from_millis(1500));
+    let mut s = Sender::new(
+        SenderConfig::new(
+            url::Url::parse("http://h/live/1/").unwrap(),
+            "p",
+            "ua",
+            timings,
+            SenderLimits::for_profile(broadcast_core::Profile::Server),
+            DeletePolicy::Never,
+        )
+        .unwrap(),
+    );
+    s.on_segment(seg_of(4), at(0));
+    let req = s.poll(at(0)).unwrap();
+    assert_eq!(req.connect_timeout, Duration::from_millis(1500));
+    assert_eq!(req.deadline, at(0).checked_add(Duration::from_secs(4)));
 }

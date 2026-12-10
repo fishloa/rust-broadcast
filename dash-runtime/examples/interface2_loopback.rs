@@ -15,7 +15,7 @@ use dash_runtime::ingest::interface2::receiver::{
     Admission, Receiver, ReceiverConfig, ReceiverLimits, RequestHead, StoreFull,
 };
 use dash_runtime::ingest::interface2::sender::{
-    DeletePolicy, OutgoingSegment, Sender, SenderConfig, SenderLimits, SenderTimings,
+    DeletePolicy, OutgoingSegment, ResponseHead, Sender, SenderConfig, SenderLimits, SenderTimings,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         session,
         "media",
         "interface2-loopback/1",
-        SenderTimings::dashif_ingest().with_request_timeout(Duration::from_secs(4)),
+        SenderTimings::for_profile(Profile::Device).with_connect_timeout(Duration::from_secs(4)),
         SenderLimits::for_profile(Profile::Device).with_window_segments(6),
         DeletePolicy::After(Duration::from_secs(30)),
     )?);
@@ -60,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(refusal) => refusal.status(),
         };
         println!("{} {path} -> {status}", request.method);
-        sender.on_response(request.id, status, None, now);
+        sender.on_response(request.id, &ResponseHead::new(status), now);
     }
 
     let playlist = receiver.fetch("/live/1765000000/media.m3u8")?;

@@ -128,7 +128,7 @@ fn a_content_type_table6_does_not_permit_is_415_and_a_permitted_one_is_kept() {
     rx.store(ticket, Bytes::from_static(b"x")).unwrap();
     assert_eq!(
         rx.fetch("/live/a.mp4").unwrap().content_type(),
-        Some("application/mp4")
+        "application/mp4"
     );
 }
 
@@ -141,17 +141,17 @@ fn an_object_without_a_content_type_is_served_with_the_table6_type() {
     put(&mut rx, "/live/s.ts", b"x").unwrap();
     assert_eq!(
         rx.fetch("/live/a.m4s").unwrap().content_type(),
-        Some("video/iso.segment")
+        "video/iso.segment"
     );
     assert_eq!(
         rx.fetch("/live/m.mpd").unwrap().content_type(),
-        Some("application/dash+xml")
+        "application/dash+xml"
     );
     assert_eq!(
         rx.fetch("/live/p.m3u8").unwrap().content_type(),
-        Some("application/x-mpegURL")
+        "application/vnd.apple.mpegurl"
     );
-    assert_eq!(rx.fetch("/live/s.ts").unwrap().content_type(), None);
+    assert_eq!(rx.fetch("/live/s.ts").unwrap().content_type(), "video/mp2t");
 }
 
 #[test]
@@ -255,8 +255,10 @@ fn a_full_store_refuses_with_507() {
     );
 }
 
+/// The least recently written object among unnamed media and manifests
+/// goes first; a manifest that goes releases what it named.
 #[test]
-fn eviction_takes_the_oldest_media_no_manifest_names() {
+fn eviction_takes_the_least_recently_written_unnamed_media_or_manifest() {
     let mut rx = receiver_with(limits().with_max_objects(4), StoreFull::EvictOldestMedia);
     put(&mut rx, "/live/init.mp4", b"i").unwrap();
     put(&mut rx, "/live/s0.m4s", b"0").unwrap();
@@ -277,13 +279,29 @@ fn eviction_takes_the_oldest_media_no_manifest_names() {
     );
     assert!(rx.fetch("/live/s1.m4s").is_ok(), "a listed segment stays");
 
-    let refused = put(&mut rx, "/live/s3.m4s", b"3").map(|_| ());
-    assert!(refused.is_ok(), "s2 is unlisted, so it goes");
-    assert!(rx.fetch("/live/s2.m4s").is_err());
-    assert!(
-        rx.fetch("/live/p.m3u8").is_ok(),
-        "a manifest is never evicted"
+    let stored = put_stored(&mut rx, "/live/s3.m4s", b"3");
+    assert_eq!(
+        stored.evicted,
+        vec!["/live/p.m3u8".to_owned()],
+        "the playlist is older than the unlisted s2"
     );
+    let stored = put_stored(&mut rx, "/live/s4.m4s", b"4");
+    assert_eq!(
+        stored.evicted,
+        vec!["/live/init.mp4".to_owned()],
+        "nothing names init any more"
+    );
+}
+
+fn put_stored(
+    rx: &mut Receiver,
+    path: &str,
+    body: &[u8],
+) -> dash_runtime::ingest::interface2::receiver::Stored {
+    let Ok(Admission::Store(ticket)) = rx.admit(&RequestHead::new(&Method::PUT, path)) else {
+        panic!("{path} not admitted")
+    };
+    rx.store(ticket, Bytes::copy_from_slice(body)).unwrap()
 }
 
 #[test]
@@ -299,6 +317,7 @@ fn eviction_keeps_the_initialization_segments_a_dash_mpd_names() {
     put(&mut rx, "/live/init-stream1.m4s", b"i1").unwrap();
     put(&mut rx, "/live/manifest.mpd", &mpd).unwrap();
     put(&mut rx, "/live/chunk-stream0-00001.m4s", b"c1").unwrap();
+    put(&mut rx, "/live/manifest.mpd", &mpd).unwrap();
     put(&mut rx, "/live/chunk-stream0-00002.m4s", b"c2").unwrap();
     assert!(rx.fetch("/live/init-stream0.m4s").is_ok());
     assert!(rx.fetch("/live/init-stream1.m4s").is_ok());
@@ -308,11 +327,14 @@ fn eviction_keeps_the_initialization_segments_a_dash_mpd_names() {
 #[test]
 fn eviction_with_nothing_evictable_is_507() {
     let mut rx = receiver_with(limits().with_max_objects(1), StoreFull::EvictOldestMedia);
-    put(&mut rx, "/live/m.mpd", b"<MPD/>").unwrap();
+    put(&mut rx, "/live/a.m4s", b"a").unwrap();
+    let playlist = b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\na.m4s\n";
     assert_eq!(
-        put(&mut rx, "/live/a.m4s", b"a").unwrap_err(),
-        Refusal::StoreFull
+        put(&mut rx, "/live/p.m3u8", playlist).unwrap_err(),
+        Refusal::StoreFull,
+        "the only other object is one the playlist names"
     );
+    assert!(rx.fetch("/live/a.m4s").is_ok());
 }
 
 #[test]
@@ -376,9 +398,9 @@ fn an_unreadable_manifest_is_stored_and_flagged() {
 fn deleting_a_manifest_releases_what_it_named_for_eviction() {
     let mut rx = receiver_with(limits().with_max_objects(3), StoreFull::EvictOldestMedia);
     put(&mut rx, "/live/s0.m4s", b"0").unwrap();
+    put(&mut rx, "/live/s1.m4s", b"1").unwrap();
     let playlist = b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\ns0.m4s\n";
     put(&mut rx, "/live/p.m3u8", playlist).unwrap();
-    put(&mut rx, "/live/s1.m4s", b"1").unwrap();
     put(&mut rx, "/live/s2.m4s", b"2").unwrap();
     assert!(rx.fetch("/live/s0.m4s").is_ok(), "named, so kept");
     assert!(rx.fetch("/live/s1.m4s").is_err());

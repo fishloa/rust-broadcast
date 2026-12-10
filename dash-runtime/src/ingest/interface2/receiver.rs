@@ -15,8 +15,33 @@
 //! Interface-2 output sends the MPD before the segments its template names,
 //! and §7.2 sets no upload order for DASH, so a DASH manifest is never
 //! checked for one.
+//!
+//! # Paths
+//!
+//! A stored path and a manifest's reference share one canonical form: each
+//! segment percent-decoded and re-encoded the way `url` encodes a path
+//! segment. A segment that decodes to nothing, `.`, `..`, or anything holding
+//! `/`, `\`, `?`, `#` or a control character is outside the publishing path.
+//!
+//! # A full store
+//!
+//! With [`StoreFull::EvictOldestMedia`] the store removes the least recently
+//! written object among the media objects no held manifest names and the
+//! manifests themselves (never the incoming object or what it names); a
+//! removed manifest no longer protects what it named. So a manifest pins its
+//! media only while it is newer than what it would displace, a source that
+//! restarted under a new path displaces the old session, and the store never
+//! locks itself into refusing. An object that cannot fit even after every
+//! such removal is refused before anything is removed.
+//!
+//! # Parsing outside a lock
+//!
+//! [`ReceiverConfig::prepare`] reads a manifest's references and needs only
+//! the configuration; [`Receiver::commit`] updates the store in time
+//! proportional to that one manifest. A host that shares the store behind a
+//! lock prepares outside it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use broadcast_core::ParseWith;
 use broadcast_core::impl_spec_display;
@@ -194,14 +219,13 @@ impl ReceiverConfig {
         on_full: StoreFull,
     ) -> Result<Self, ReceiverConfigError> {
         let trimmed = publishing_path.trim_end_matches('/');
-        let valid = publishing_path.starts_with('/')
-            && !publishing_path.contains(['?', '#'])
-            && (trimmed.is_empty() || segments_are_clean(trimmed));
-        if !valid {
-            return Err(ReceiverConfigError::InvalidPublishingPath);
-        }
+        let publishing_path = if trimmed.is_empty() && publishing_path.starts_with('/') {
+            String::new()
+        } else {
+            canonical_path(trimmed).ok_or(ReceiverConfigError::InvalidPublishingPath)?
+        };
         Ok(Self {
-            publishing_path: trimmed.to_owned(),
+            publishing_path,
             limits,
             on_full,
         })
@@ -218,15 +242,71 @@ impl ReceiverConfig {
     pub fn limits(&self) -> &ReceiverLimits {
         &self.limits
     }
+
+    /// Check `body` against the object bound and read what it names when it
+    /// is a manifest, without touching the store.
+    ///
+    /// # Errors
+    /// [`Refusal::ObjectTooLarge`] for a body over the object bound.
+    pub fn prepare(&self, ticket: StoreTicket, body: Bytes) -> Result<Prepared, Refusal> {
+        check_object_size(&self.limits, body.len() as u64)?;
+        let references = match ticket.extension {
+            Extension::M3u8 => hls_references(&ticket.path, &body, &self.limits.hls),
+            Extension::Mpd => dash_references(&ticket.path, &body, &self.limits.dash),
+            _ => Some(Vec::new()),
+        };
+        Ok(Prepared {
+            ticket,
+            body,
+            references,
+        })
+    }
+
+    fn canonical_inside(&self, raw: &str) -> Option<String> {
+        let path = canonical_path(raw)?;
+        let inside = path
+            .strip_prefix(self.publishing_path.as_str())
+            .is_some_and(|rest| rest.starts_with('/'));
+        inside.then_some(path)
+    }
 }
 
-/// Whether every `/`-separated segment after the leading `/` is non-empty
-/// and neither `.` nor `..`, plainly or percent-encoded.
-fn segments_are_clean(path: &str) -> bool {
-    path.split('/').skip(1).all(|segment| {
-        let decoded = segment.to_ascii_lowercase().replace("%2e", ".");
-        !segment.is_empty() && decoded != "." && decoded != ".." && !decoded.contains("%2f")
-    })
+/// The canonical form of an absolute path, or `None` when a segment is
+/// empty, a dot segment, or holds `/`, `\`, `?`, `#` or a control character
+/// once percent-decoded.
+fn canonical_path(raw: &str) -> Option<String> {
+    let rest = raw.strip_prefix('/')?;
+    let mut segments: Vec<std::borrow::Cow<'_, str>> = Vec::new();
+    for segment in rest.split('/') {
+        let decoded = percent_encoding::percent_decode_str(segment)
+            .decode_utf8()
+            .ok()?;
+        let clean = !decoded.is_empty()
+            && decoded != "."
+            && decoded != ".."
+            && !decoded.contains(['/', '\\', '?', '#'])
+            && !decoded.chars().any(char::is_control);
+        if !clean {
+            return None;
+        }
+        segments.push(decoded);
+    }
+    let mut url = url::Url::parse(RESOLUTION_ORIGIN).ok()?;
+    url.path_segments_mut()
+        .ok()?
+        .clear()
+        .extend(segments.iter().map(AsRef::as_ref));
+    Some(url.path().to_owned())
+}
+
+fn check_object_size(limits: &ReceiverLimits, length: u64) -> Result<(), Refusal> {
+    broadcast_core::len::check_limit(
+        length,
+        limits.max_object_bytes as u64,
+        "interface-2 object bytes",
+    )
+    .map(drop)
+    .map_err(Refusal::ObjectTooLarge)
 }
 
 /// The head of one ingest request: what admission decides on before a byte
@@ -280,13 +360,14 @@ pub enum Refusal {
     #[error("method not allowed")]
     MethodNotAllowed,
     /// The path is outside the publishing path, or carries an empty or dot
-    /// segment: 403 (§7.1.2 item 2, §5.3 item 4).
+    /// segment, a backslash or a control character: 403 (§7.1.2 item 2,
+    /// §5.3 item 4).
     #[error("path outside the publishing path (§7.1.2 item 2)")]
     OutsidePublishingPath,
     /// The extension is not one Table 6 or §7.3.1 names: 415 (§5.3 item 5b).
     #[error("file extension not permitted (Table 6)")]
     UnsupportedExtension,
-    /// The `Content-Type` is not one Table 6 permits with the extension: 415
+    /// The `Content-Type` is not one permitted with the extension: 415
     /// (§5.3 item 5b).
     #[error("media type not permitted for the extension (Table 6)")]
     ContentTypeMismatch,
@@ -294,8 +375,7 @@ pub enum Refusal {
     /// (§5.3 item 5e).
     #[error(transparent)]
     ObjectTooLarge(broadcast_core::error::LimitExceeded),
-    /// The store is full and [`StoreFull`] could not make room: 507
-    /// (§5.3 item 5d).
+    /// The store cannot make room for the object: 507 (§5.3 item 5d).
     #[error("object store full (§5.3 item 5d)")]
     StoreFull,
     /// A GET or HEAD of a path the store does not hold: 404.
@@ -325,11 +405,11 @@ impl Refusal {
 pub struct StoreTicket {
     path: String,
     extension: Extension,
-    content_type: Option<String>,
+    content_type: &'static str,
 }
 
 impl StoreTicket {
-    /// The path the object is stored under.
+    /// The canonical path the object is stored under.
     #[must_use]
     pub fn path(&self) -> &str {
         &self.path
@@ -342,6 +422,15 @@ impl StoreTicket {
     }
 }
 
+/// A body checked and read by [`ReceiverConfig::prepare`], ready for
+/// [`Receiver::commit`].
+#[derive(Debug, Clone)]
+pub struct Prepared {
+    ticket: StoreTicket,
+    body: Bytes,
+    references: Option<Vec<String>>,
+}
+
 /// What an admitted request does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -350,12 +439,12 @@ pub enum Admission {
     Store(StoreTicket),
     /// DELETE: call [`Receiver::delete`].
     Delete {
-        /// The path to delete.
+        /// The canonical path to delete.
         path: String,
     },
     /// GET or HEAD: answer from [`Receiver::fetch`].
     Fetch {
-        /// The path to serve.
+        /// The canonical path to serve.
         path: String,
         /// HEAD: answer without the body.
         head_only: bool,
@@ -367,7 +456,7 @@ pub enum Admission {
 pub struct StoredObject {
     bytes: Bytes,
     extension: Extension,
-    content_type: Option<String>,
+    content_type: &'static str,
 }
 
 impl StoredObject {
@@ -383,14 +472,12 @@ impl StoredObject {
         self.extension
     }
 
-    /// The media type the object is served with: the one it was sent with,
-    /// else the first Table 6 lists for its extension; `None` for a `.ts`
-    /// sent without one.
+    /// The media type the object is served with: always one this crate
+    /// names for its extension ([`Extension::served_type`]), never a
+    /// client's text.
     #[must_use]
-    pub fn content_type(&self) -> Option<&str> {
+    pub fn content_type(&self) -> &'static str {
         self.content_type
-            .as_deref()
-            .or_else(|| self.extension.media_types().first().copied())
     }
 }
 
@@ -409,7 +496,7 @@ pub struct Stored {
     /// requires the source to upload them first.
     pub missing_references: Vec<String>,
     /// The object is a manifest the receiver could not read to find what it
-    /// names. It is stored all the same.
+    /// names. It is stored all the same, and protects nothing.
     pub manifest_unreadable: bool,
 }
 
@@ -447,6 +534,7 @@ impl Deleted {
 struct Entry {
     object: StoredObject,
     seq: u64,
+    references: Vec<String>,
 }
 
 /// The receiving entity of one publishing path: it admits requests, holds
@@ -458,7 +546,7 @@ pub struct Receiver {
     order: BTreeMap<u64, String>,
     next_seq: u64,
     stored_bytes: u64,
-    referenced: HashSet<String>,
+    referenced: HashMap<String, usize>,
 }
 
 impl Receiver {
@@ -471,7 +559,7 @@ impl Receiver {
             order: BTreeMap::new(),
             next_seq: 0,
             stored_bytes: 0,
-            referenced: HashSet::new(),
+            referenced: HashMap::new(),
         }
     }
 
@@ -521,86 +609,75 @@ impl Receiver {
             Method::HEAD => Op::Fetch { head_only: true },
             _ => return Err(Refusal::MethodNotAllowed),
         };
-        if !self.is_inside(head.path) {
-            return Err(Refusal::OutsidePublishingPath);
-        }
-        let path = head.path.to_owned();
+        let path = self
+            .config
+            .canonical_inside(head.path)
+            .ok_or(Refusal::OutsidePublishingPath)?;
         match op {
             Op::Delete => Ok(Admission::Delete { path }),
             Op::Fetch { head_only } => Ok(Admission::Fetch { path, head_only }),
             Op::Store => {
-                let extension =
-                    Extension::of_path(head.path).ok_or(Refusal::UnsupportedExtension)?;
-                if let Some(content_type) = head.content_type
-                    && !extension.permits(content_type)
-                {
-                    return Err(Refusal::ContentTypeMismatch);
-                }
+                let extension = Extension::of_path(&path).ok_or(Refusal::UnsupportedExtension)?;
+                let content_type = match head.content_type {
+                    Some(sent) => extension
+                        .served_type(sent)
+                        .ok_or(Refusal::ContentTypeMismatch)?,
+                    None => extension.default_type(),
+                };
                 if let Some(length) = head.content_length {
-                    self.check_object_size(length)?;
+                    check_object_size(&self.config.limits, length)?;
                 }
                 Ok(Admission::Store(StoreTicket {
                     path,
                     extension,
-                    content_type: head.content_type.map(str::to_owned),
+                    content_type,
                 }))
             }
         }
     }
 
-    fn is_inside(&self, path: &str) -> bool {
-        let base = self.config.publishing_path.as_str();
-        path.strip_prefix(base)
-            .and_then(|rest| rest.strip_prefix('/'))
-            .is_some_and(|rest| !rest.is_empty())
-            && !path.contains(['?', '#'])
-            && segments_are_clean(path)
-    }
-
-    fn check_object_size(&self, length: u64) -> Result<(), Refusal> {
-        let limit = self.config.limits.max_object_bytes;
-        broadcast_core::len::check_limit(length, limit as u64, "interface-2 object bytes")
-            .map(drop)
-            .map_err(Refusal::ObjectTooLarge)
-    }
-
-    /// Store `body` under the ticket's path, overwriting what the path held
-    /// (§7.1.2 item 4).
+    /// Store `body` under the ticket's path: [`ReceiverConfig::prepare`]
+    /// then [`Self::commit`].
     ///
     /// # Errors
-    /// [`Refusal::ObjectTooLarge`] for a body over the object bound, and
-    /// [`Refusal::StoreFull`] when the store cannot make room.
+    /// As those two.
     pub fn store(&mut self, ticket: StoreTicket, body: Bytes) -> Result<Stored, Refusal> {
-        self.check_object_size(body.len() as u64)?;
+        let prepared = self.config.prepare(ticket, body)?;
+        self.commit(prepared)
+    }
+
+    /// Store a prepared object under its path, overwriting what the path
+    /// held (§7.1.2 item 4).
+    ///
+    /// # Errors
+    /// [`Refusal::StoreFull`] when the store cannot make room; nothing is
+    /// removed then.
+    pub fn commit(&mut self, prepared: Prepared) -> Result<Stored, Refusal> {
+        let Prepared {
+            ticket,
+            body,
+            references,
+        } = prepared;
+        let manifest_unreadable = references.is_none();
+        let references = references.unwrap_or_default();
         let incoming = body.len() as u64;
-        let previous = self
-            .objects
-            .get(&ticket.path)
-            .map(|e| e.object.bytes.len() as u64);
-        let mut evicted = Vec::new();
-        loop {
-            let count = self.objects.len() + usize::from(previous.is_none());
-            let bytes = self
-                .stored_bytes
-                .saturating_sub(previous.unwrap_or(0))
-                .saturating_add(incoming);
-            let limits = &self.config.limits;
-            if count <= limits.max_objects && bytes <= limits.max_stored_bytes {
-                break;
-            }
-            let victim = match self.config.on_full {
-                StoreFull::Refuse => None,
-                StoreFull::EvictOldestMedia => self.oldest_evictable(&ticket.path),
-            };
-            match victim {
-                Some(path) => {
-                    self.remove(&path);
-                    evicted.push(path);
-                }
-                None => return Err(Refusal::StoreFull),
-            }
+        let victims = self.plan_room(&ticket.path, incoming, &references)?;
+        for victim in &victims {
+            self.remove(victim);
         }
         let replaced = self.remove(&ticket.path);
+        let missing_references = if ticket.extension == Extension::M3u8 {
+            references
+                .iter()
+                .filter(|r| !self.objects.contains_key(r.as_str()))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for reference in &references {
+            *self.referenced.entry(reference.clone()).or_default() += 1;
+        }
         let seq = self.next_seq;
         self.next_seq += 1;
         self.order.insert(seq, ticket.path.clone());
@@ -610,44 +687,86 @@ impl Receiver {
             extension: ticket.extension,
             content_type: ticket.content_type,
         };
-        self.objects
-            .insert(ticket.path.clone(), Entry { object, seq });
-
-        let mut outcome = Stored {
+        self.objects.insert(
+            ticket.path,
+            Entry {
+                object,
+                seq,
+                references,
+            },
+        );
+        Ok(Stored {
             replaced,
-            evicted,
-            missing_references: Vec::new(),
-            manifest_unreadable: false,
+            evicted: victims,
+            missing_references,
+            manifest_unreadable,
+        })
+    }
+
+    /// The objects to remove so `incoming` bytes fit under `path`, or
+    /// [`Refusal::StoreFull`] when no permitted removal makes room.
+    fn plan_room(
+        &self,
+        path: &str,
+        incoming: u64,
+        keep: &[String],
+    ) -> Result<Vec<String>, Refusal> {
+        let limits = &self.config.limits;
+        let previous = self.objects.get(path).map(|e| e.object.bytes.len() as u64);
+        let mut count = self.objects.len() + usize::from(previous.is_none());
+        let mut bytes = self
+            .stored_bytes
+            .saturating_sub(previous.unwrap_or(0))
+            .saturating_add(incoming);
+        let fits = |count: usize, bytes: u64| {
+            count <= limits.max_objects && bytes <= limits.max_stored_bytes
         };
-        if ticket.extension.role() == ObjectRole::Manifest {
-            match self.references_of(&ticket.path) {
-                Some(references) => {
-                    if ticket.extension == Extension::M3u8 {
-                        outcome.missing_references = references
-                            .into_iter()
-                            .filter(|r| !self.objects.contains_key(r))
-                            .collect();
-                    }
-                }
-                None => outcome.manifest_unreadable = true,
+        if fits(count, bytes) {
+            return Ok(Vec::new());
+        }
+        if self.config.on_full == StoreFull::Refuse || incoming > limits.max_stored_bytes {
+            return Err(Refusal::StoreFull);
+        }
+        let mut released: HashMap<&str, usize> = HashMap::new();
+        if let Some(entry) = self.objects.get(path) {
+            for r in &entry.references {
+                *released.entry(r.as_str()).or_default() += 1;
             }
         }
-        if ticket.extension.role() == ObjectRole::Manifest {
-            self.refresh_references();
+        let mut victims: Vec<String> = Vec::new();
+        while !fits(count, bytes) {
+            let pinned = |candidate: &str, released: &HashMap<&str, usize>| {
+                let held = self.referenced.get(candidate).copied().unwrap_or(0);
+                held > released.get(candidate).copied().unwrap_or(0)
+            };
+            let victim = self.order.values().find(|candidate| {
+                let candidate = candidate.as_str();
+                candidate != path
+                    && !keep.iter().any(|k| k == candidate)
+                    && !victims.iter().any(|v| v == candidate)
+                    && self.objects.get(candidate).is_some_and(|e| {
+                        e.object.extension.role() == ObjectRole::Manifest
+                            || !pinned(candidate, &released)
+                    })
+            });
+            let Some(victim) = victim else {
+                return Err(Refusal::StoreFull);
+            };
+            if let Some(entry) = self.objects.get(victim.as_str()) {
+                for r in &entry.references {
+                    *released.entry(r.as_str()).or_default() += 1;
+                }
+                count -= 1;
+                bytes = bytes.saturating_sub(entry.object.bytes.len() as u64);
+            }
+            victims.push(victim.clone());
         }
-        Ok(outcome)
+        Ok(victims)
     }
 
     /// Remove `path` (§7.1.1 item 1).
     pub fn delete(&mut self, path: &str) -> Deleted {
-        let was_manifest = self
-            .objects
-            .get(path)
-            .is_some_and(|e| e.object.extension.role() == ObjectRole::Manifest);
         let existed = self.remove(path);
-        if was_manifest {
-            self.refresh_references();
-        }
         let folder_removed = existed.then(|| self.emptied_folder(path)).flatten();
         Deleted {
             existed,
@@ -660,23 +779,30 @@ impl Receiver {
     /// # Errors
     /// [`Refusal::NotFound`] when the store does not hold it.
     pub fn fetch(&self, path: &str) -> Result<&StoredObject, Refusal> {
+        let canonical = canonical_path(path).ok_or(Refusal::NotFound)?;
         self.objects
-            .get(path)
+            .get(&canonical)
             .map(|e| &e.object)
             .ok_or(Refusal::NotFound)
     }
 
     fn remove(&mut self, path: &str) -> bool {
-        match self.objects.remove(path) {
-            Some(entry) => {
-                self.order.remove(&entry.seq);
-                self.stored_bytes = self
-                    .stored_bytes
-                    .saturating_sub(entry.object.bytes.len() as u64);
-                true
+        let Some(entry) = self.objects.remove(path) else {
+            return false;
+        };
+        self.order.remove(&entry.seq);
+        self.stored_bytes = self
+            .stored_bytes
+            .saturating_sub(entry.object.bytes.len() as u64);
+        for reference in &entry.references {
+            if let Some(count) = self.referenced.get_mut(reference) {
+                *count -= 1;
+                if *count == 0 {
+                    self.referenced.remove(reference);
+                }
             }
-            None => false,
         }
+        true
     }
 
     fn emptied_folder(&self, path: &str) -> Option<String> {
@@ -688,54 +814,32 @@ impl Receiver {
         let still_used = self.objects.keys().any(|k| k.starts_with(&prefix));
         (!still_used).then(|| folder.to_owned())
     }
-
-    fn oldest_evictable(&self, keep: &str) -> Option<String> {
-        self.order
-            .values()
-            .find(|path| {
-                path.as_str() != keep
-                    && !self.referenced.contains(path.as_str())
-                    && self
-                        .objects
-                        .get(path.as_str())
-                        .is_some_and(|e| e.object.extension.role() == ObjectRole::Media)
-            })
-            .cloned()
-    }
-
-    fn refresh_references(&mut self) {
-        let manifests: Vec<String> = self
-            .objects
-            .iter()
-            .filter(|(_, e)| e.object.extension.role() == ObjectRole::Manifest)
-            .map(|(p, _)| p.clone())
-            .collect();
-        self.referenced = manifests
-            .iter()
-            .filter_map(|p| self.references_of(p))
-            .flatten()
-            .collect();
-    }
-
-    /// The stored paths the manifest at `path` names, or `None` when it
-    /// cannot be read.
-    fn references_of(&self, path: &str) -> Option<Vec<String>> {
-        let entry = self.objects.get(path)?;
-        let bytes = &entry.object.bytes;
-        match entry.object.extension {
-            Extension::M3u8 => hls_references(path, bytes, &self.config.limits.hls),
-            Extension::Mpd => dash_init_references(path, bytes, &self.config.limits.dash),
-            _ => Some(Vec::new()),
-        }
-    }
 }
 
-/// `reference` resolved against the manifest at `manifest_path`, as a path
-/// of this receiver; `None` for a reference to another host.
-fn resolve(manifest_path: &str, reference: &str) -> Option<String> {
+/// `reference` resolved against the object at `base_path`, as a canonical
+/// path of this receiver; `None` for a reference to another host or one
+/// holding a backslash or control character.
+fn resolve(base_path: &str, reference: &str) -> Option<String> {
+    if reference.contains('\\') || reference.chars().any(char::is_control) {
+        return None;
+    }
     let origin = url::Url::parse(RESOLUTION_ORIGIN).ok()?;
-    let base = origin.join(manifest_path).ok()?;
+    let base = origin.join(base_path).ok()?;
     let target = base.join(reference).ok()?;
+    if target.origin() != origin.origin() {
+        return None;
+    }
+    canonical_path(target.path())
+}
+
+/// `reference` joined to `base_path` as a base for further references (a
+/// `BaseURL`, which may name a directory); `None` for another host.
+fn join_base(base_path: &str, reference: &str) -> Option<String> {
+    if reference.contains('\\') || reference.chars().any(char::is_control) {
+        return None;
+    }
+    let origin = url::Url::parse(RESOLUTION_ORIGIN).ok()?;
+    let target = origin.join(base_path).ok()?.join(reference).ok()?;
     (target.origin() == origin.origin()).then(|| target.path().to_owned())
 }
 
@@ -766,59 +870,92 @@ fn hls_references(
         }
         uris.push(segment.uri.clone());
     }
+    Some(dedup_resolved(path, uris.iter().map(String::as_str)))
+}
+
+fn dedup_resolved<'a>(base: &str, uris: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for uri in uris {
-        if let Some(resolved) = resolve(path, &uri)
+        if let Some(resolved) = resolve(base, uri)
             && !out.contains(&resolved)
         {
             out.push(resolved);
         }
     }
-    Some(out)
+    out
 }
 
-/// The initialization segments a DASH MPD's `SegmentTemplate@initialization`
-/// names for each Representation (ISO/IEC 23009-1 §5.3.9.4.4).
-fn dash_init_references(
+/// What a DASH MPD names for each Representation, resolved through its
+/// `BaseURL` chain (ISO/IEC 23009-1 §5.6): the `SegmentTemplate@initialization`
+/// (§5.3.9.4.4), the `Initialization@sourceURL` of a `SegmentBase` or
+/// `SegmentList`, and each `SegmentURL@media`. Media named by a template is
+/// not listed: an MPD names it only as a pattern.
+fn dash_references(
     path: &str,
     bytes: &[u8],
     limits: &broadcast_dash::limits::Limits,
 ) -> Option<Vec<String>> {
     let mpd = Mpd::parse_with(bytes, limits).ok()?;
-    let mut out = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let join = |base: &str, level: &[broadcast_dash::BaseUrl]| match level.first() {
+        Some(b) => join_base(base, &b.url).unwrap_or_else(|| base.to_owned()),
+        None => base.to_owned(),
+    };
+    let mpd_base = join(path, &mpd.base_urls);
     for period in &mpd.periods {
+        let period_base = join(&mpd_base, &period.base_urls);
         for set in &period.adaptation_sets {
+            let set_base = join(&period_base, &set.base_urls);
             for rep in &set.representations {
-                let init = rep
-                    .segment
-                    .template
-                    .as_ref()
-                    .and_then(|t| t.initialization.as_deref())
-                    .or_else(|| {
-                        set.segment
-                            .template
-                            .as_ref()
-                            .and_then(|t| t.initialization.as_deref())
-                    })
-                    .or_else(|| {
-                        period
-                            .segment
-                            .template
-                            .as_ref()
-                            .and_then(|t| t.initialization.as_deref())
-                    });
-                let Some(template) = init else { continue };
-                if let Ok(name) = broadcast_dash::template::substitute(
-                    template,
-                    &rep.id,
-                    None,
-                    None,
-                    rep.bandwidth,
-                ) && let Some(resolved) = resolve(path, &name)
+                let rep_base = join(&set_base, &rep.base_urls);
+                let layers = [&rep.segment, &set.segment, &period.segment];
+                let template_init = layers.iter().find_map(|l| {
+                    l.template
+                        .as_ref()
+                        .and_then(|t| t.initialization.as_deref())
+                });
+                if let Some(template) = template_init
+                    && let Ok(name) = broadcast_dash::template::substitute(
+                        template,
+                        &rep.id,
+                        None,
+                        None,
+                        rep.bandwidth,
+                    )
+                    && let Some(resolved) = resolve(&rep_base, &name)
                 {
-                    out.push(resolved);
+                    names.push(resolved);
+                }
+                for layer in layers {
+                    let info = layer
+                        .base
+                        .as_ref()
+                        .map(|b| &b.info)
+                        .or_else(|| layer.list.as_ref().map(|l| &l.multi.base));
+                    if let Some(source) = info
+                        .and_then(|i| i.initialization.as_ref())
+                        .and_then(|i| i.source_url.as_deref())
+                        && let Some(resolved) = resolve(&rep_base, source)
+                    {
+                        names.push(resolved);
+                    }
+                    if let Some(list) = &layer.list {
+                        for url in &list.urls {
+                            if let Some(media) = url.media.as_deref()
+                                && let Some(resolved) = resolve(&rep_base, media)
+                            {
+                                names.push(resolved);
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        if !out.contains(&name) {
+            out.push(name);
         }
     }
     Some(out)

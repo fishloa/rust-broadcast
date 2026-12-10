@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use dash_runtime::ingest::interface2::sender::{
-    DeletePolicy, OutboundRequest, OutgoingSegment, Sender, SenderConfig, SenderEvent,
+    DeletePolicy, OutboundRequest, OutgoingSegment, ResponseHead, Sender, SenderConfig, SenderEvent,
     SenderLimits, SenderTimings, TransportFailure,
 };
 use media_plane::trunk::{SegmentCursorItem, Trunk};
@@ -55,7 +55,7 @@ pub(crate) fn sender_config(
         session,
         playlist_name.unwrap_or(DEFAULT_PLAYLIST_NAME),
         USER_AGENT,
-        SenderTimings::dashif_ingest(),
+        SenderTimings::for_profile(broadcast_core::Profile::Server),
         SenderLimits::for_profile(broadcast_core::Profile::Server),
         delete,
     )
@@ -163,7 +163,11 @@ async fn perform<F>(
                 .get(reqwest::header::LOCATION)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned);
-            sender.on_response(request.id, response.status(), location.as_deref(), now());
+            let mut head = ResponseHead::new(response.status());
+            if let Some(location) = location.as_deref() {
+                head = head.with_location(location);
+            }
+            sender.on_response(request.id, &head, now());
         }
         Err(error) => {
             let failure = if error.is_timeout() {

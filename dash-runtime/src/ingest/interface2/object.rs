@@ -28,6 +28,10 @@ pub const MIME_APPLICATION_MP4: &str = "application/mp4";
 pub const MIME_ISO_SEGMENT: &str = "video/iso.segment";
 /// Table 6: `.key`.
 pub const MIME_KEY: &str = "application/octet-stream";
+/// `.ts`: Table 6 names no media type; the Apple HLS Authoring
+/// Specification item 10.4 recommends `video/mp2t`
+/// (`private/specs-verified/hls/apple/hls-authoring-spec.md`).
+pub const MIME_MP2T: &str = "video/mp2t";
 
 const M3U8_TYPES: [&str; 4] = [
     MIME_M3U8,
@@ -42,6 +46,7 @@ const APPLICATION_MP4_TYPES: [&str; 1] = [MIME_APPLICATION_MP4];
 const MP4_TYPES: [&str; 2] = [MIME_VIDEO_MP4, MIME_APPLICATION_MP4];
 const ISO_SEGMENT_TYPES: [&str; 1] = [MIME_ISO_SEGMENT];
 const KEY_TYPES: [&str; 1] = [MIME_KEY];
+const TS_TYPES: [&str; 1] = [MIME_MP2T];
 
 /// The file extension of an Interface-2 object (Table 6, §7.3.1 item 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -73,8 +78,8 @@ pub enum Extension {
     Header,
     /// `.key`, an HLS key file (§7.3.1 item 2).
     Key,
-    /// `.ts`, an MPEG-2 TS segment, HLS only (§7.3.1 item 3). Table 6 lists
-    /// no media type for it.
+    /// `.ts`, an MPEG-2 TS segment, HLS only (§7.3.1 item 3), typed
+    /// [`MIME_MP2T`].
     Ts,
 }
 
@@ -130,8 +135,8 @@ impl Extension {
         }
     }
 
-    /// The media types Table 6 permits with this extension (for `.m3u8`
-    /// also RFC 8216 §4's); empty for `.ts`, which Table 6 does not list.
+    /// The media types permitted with this extension: Table 6's, for
+    /// `.m3u8` also RFC 8216 §4's, for `.ts` [`MIME_MP2T`].
     #[must_use]
     pub fn media_types(&self) -> &'static [&'static str] {
         match self {
@@ -145,22 +150,57 @@ impl Extension {
             Extension::Mp4 => &MP4_TYPES,
             Extension::M4s => &ISO_SEGMENT_TYPES,
             Extension::Key => &KEY_TYPES,
-            Extension::Ts => &[],
+            Extension::Ts => &TS_TYPES,
         }
     }
 
     /// Whether `content_type` (parameters after `;` ignored, compared
-    /// without regard to ASCII case) is one this extension permits. Always
-    /// `true` for `.ts`, whose media type Table 6 does not fix.
+    /// without regard to ASCII case) is one this extension permits.
     #[must_use]
     pub fn permits(&self, content_type: &str) -> bool {
+        self.served_type(content_type).is_some()
+    }
+
+    /// The media type an object sent as `content_type` is served with, or
+    /// `None` when the type is not permitted. The served type is always this
+    /// crate's own spelling, never the client's: a playlist is served as
+    /// RFC 8216 §4's `application/vnd.apple.mpegurl` whichever permitted
+    /// spelling it was sent with.
+    #[must_use]
+    pub fn served_type(&self, content_type: &str) -> Option<&'static str> {
         let essence = content_type
             .split(';')
             .next()
             .unwrap_or(content_type)
             .trim();
-        let types = self.media_types();
-        types.is_empty() || types.iter().any(|t| t.eq_ignore_ascii_case(essence))
+        let matched = self
+            .media_types()
+            .iter()
+            .copied()
+            .find(|t| t.eq_ignore_ascii_case(essence))?;
+        Some(match self {
+            Extension::M3u8 => self.default_type(),
+            _ => matched,
+        })
+    }
+
+    /// The media type an object sent without `Content-Type` is served with.
+    #[must_use]
+    pub fn default_type(&self) -> &'static str {
+        match self {
+            Extension::M3u8 => MIME_M3U8_RFC8216,
+            Extension::Mpd => MIME_MPD,
+            Extension::Cmfv
+            | Extension::M4v
+            | Extension::Init
+            | Extension::Header
+            | Extension::Mp4 => MIME_VIDEO_MP4,
+            Extension::Cmfa | Extension::M4a => MIME_AUDIO_MP4,
+            Extension::Cmft | Extension::Cmfm => MIME_APPLICATION_MP4,
+            Extension::M4s => MIME_ISO_SEGMENT,
+            Extension::Key => MIME_KEY,
+            Extension::Ts => MIME_MP2T,
+        }
     }
 
     /// What the object is to the presentation.
@@ -234,6 +274,18 @@ mod tests {
         assert!(!Extension::M3u8.permits("text/plain"));
         assert!(Extension::Key.permits("application/octet-stream"));
         assert!(Extension::Ts.permits("video/mp2t"));
+        assert!(!Extension::Ts.permits("text/html"));
+        assert_eq!(
+            Extension::M3u8.served_type("vnd.apple.mpegURL"),
+            Some("application/vnd.apple.mpegurl")
+        );
+        assert_eq!(
+            Extension::Mp4.served_type("application/mp4"),
+            Some("application/mp4")
+        );
+        for ext in Extension::ALL {
+            assert!(ext.media_types().contains(&ext.default_type()), "{ext}");
+        }
     }
 
     #[test]

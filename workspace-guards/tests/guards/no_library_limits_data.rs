@@ -991,11 +991,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "TransportBounds",
         "device facts, not deployment sizes: named per-device constructors exempt it from Profile presets (#4766, #4560)",
     ),
-    (
-        "dash-runtime",
-        "SenderTimings",
-        "protocol timings, not deployment sizes: DASH-IF ingest v1.3 §5.3 item 1 fixes the range on every profile, so the one named preset `dashif_ingest` replaces a Profile preset (#4538)",
-    ),
 ];
 
 #[cfg(test)]

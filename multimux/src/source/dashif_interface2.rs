@@ -262,7 +262,7 @@ async fn handle(State(state): State<HandlerState>, req: Request<axum::body::Body
                 .receiver
                 .lock()
                 .fetch(&path)
-                .map(|o| (o.bytes().clone(), o.content_type().map(str::to_owned)));
+                .map(|o| (o.bytes().clone(), Some(o.content_type().to_owned())));
             match found {
                 Err(refusal) => refusal.status().into_response(),
                 Ok((bytes, content_type)) => {

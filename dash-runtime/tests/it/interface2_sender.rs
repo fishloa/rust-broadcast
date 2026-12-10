@@ -12,8 +12,8 @@ use dash_runtime::ingest::interface2::receiver::{
     Admission, Receiver, ReceiverConfig, ReceiverLimits, RequestHead, StoreFull,
 };
 use dash_runtime::ingest::interface2::sender::{
-    DeletePolicy, GiveUpCause, ObjectKind, OutboundRequest, OutgoingSegment, Sender, SenderConfig,
-    SenderConfigError, SenderEvent, SenderLimits, SenderTimings, TransportFailure,
+    DeletePolicy, GiveUpCause, ObjectKind, OutboundRequest, OutgoingSegment, ResponseHead, Sender,
+    SenderConfig, SenderConfigError, SenderEvent, SenderLimits, SenderTimings, TransportFailure,
 };
 use http::{Method, StatusCode};
 use url::Url;
@@ -27,7 +27,7 @@ fn limits() -> SenderLimits {
 }
 
 fn timings() -> SenderTimings {
-    SenderTimings::dashif_ingest()
+    SenderTimings::for_profile(broadcast_core::Profile::Server)
 }
 
 fn sender_with(limits: SenderLimits, delete: DeletePolicy) -> Sender {
@@ -71,7 +71,7 @@ fn drain_ok(sender: &mut Sender, now: Instant) -> Vec<String> {
     let mut names = Vec::new();
     while let Some(request) = sender.poll(now) {
         names.push(name(&request));
-        sender.on_response(request.id, StatusCode::OK, None, now);
+        sender.on_response(request.id, &ResponseHead::new(StatusCode::OK), now);
     }
     names
 }
@@ -92,7 +92,7 @@ fn objects_go_up_in_the_7_3_4_order_one_at_a_time() {
     s.on_segment(seg(2), at(0));
     let first = s.poll(at(0)).unwrap();
     assert!(s.poll(at(0)).is_none(), "one request in flight at a time");
-    s.on_response(first.id, StatusCode::OK, None, at(0));
+    s.on_response(first.id, &ResponseHead::new(StatusCode::OK), at(0));
     assert_eq!(
         drain_ok(&mut s, at(0)),
         ["segment-1.m4s", "live.m3u8", "segment-2.m4s", "live.m3u8"]
@@ -109,12 +109,10 @@ fn every_request_has_its_table6_type_the_user_agent_and_a_deadline() {
     while let Some(request) = s.poll(at(3)) {
         assert_eq!(request.method, Method::PUT);
         assert_eq!(request.user_agent, UA);
-        assert_eq!(
-            request.deadline,
-            at(3).checked_add(timings().request_timeout)
-        );
+        assert_eq!(request.connect_timeout, timings().connect_timeout);
+        assert_eq!(request.deadline, at(3).checked_add(SEG));
         seen.push((name(&request), request.content_type));
-        s.on_response(request.id, StatusCode::CREATED, None, at(3));
+        s.on_response(request.id, &ResponseHead::new(StatusCode::CREATED), at(3));
     }
     assert_eq!(
         seen,
@@ -178,7 +176,11 @@ fn a_failed_segment_is_retried_until_its_duration_passes_then_left_as_a_disconti
     s.on_segment(seg(1), at(0));
     s.on_segment(seg(2), at(0));
     let request = s.poll(at(0)).unwrap();
-    s.on_response(request.id, StatusCode::SERVICE_UNAVAILABLE, None, at(0));
+    s.on_response(
+        request.id,
+        &ResponseHead::new(StatusCode::SERVICE_UNAVAILABLE),
+        at(0),
+    );
     assert!(s.poll(at(0)).is_none(), "the retry waits its interval");
     assert_eq!(s.next_deadline(), Some(at(1)));
     let retry = s.poll(at(1)).unwrap();
@@ -212,7 +214,7 @@ fn a_failed_playlist_is_retried_and_superseded_by_the_next_segment() {
     let mut s = sender();
     s.on_segment(seg(1), at(0));
     let request = s.poll(at(0)).unwrap();
-    s.on_response(request.id, StatusCode::OK, None, at(0));
+    s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(0));
     let list = s.poll(at(0)).unwrap();
     assert_eq!(name(&list), "live.m3u8");
     s.on_failure(list.id, TransportFailure::Timeout, at(0));
@@ -223,7 +225,7 @@ fn a_failed_playlist_is_retried_and_superseded_by_the_next_segment() {
         "a manifest is retried (§7.1.3 1a)"
     );
     s.on_segment(seg(2), at(1));
-    s.on_response(again.id, StatusCode::BAD_GATEWAY, None, at(1));
+    s.on_response(again.id, &ResponseHead::new(StatusCode::BAD_GATEWAY), at(1));
     assert!(events(&mut s).iter().any(|e| matches!(
         e,
         SenderEvent::GaveUp {
@@ -240,9 +242,9 @@ fn a_403_stops_the_session_once_its_retries_are_spent() {
     let mut s = sender_with(limits().with_client_error_retries(1), DeletePolicy::Never);
     s.on_segment(seg(1), at(0));
     let request = s.poll(at(0)).unwrap();
-    s.on_response(request.id, StatusCode::FORBIDDEN, None, at(0));
+    s.on_response(request.id, &ResponseHead::new(StatusCode::FORBIDDEN), at(0));
     let retry = s.poll(at(1)).expect("one retry");
-    s.on_response(retry.id, StatusCode::FORBIDDEN, None, at(1));
+    s.on_response(retry.id, &ResponseHead::new(StatusCode::FORBIDDEN), at(1));
     assert!(s.is_stopped());
     assert_eq!(
         events(&mut s),
@@ -260,7 +262,7 @@ fn a_403_with_no_retries_stops_at_once() {
     let mut s = sender();
     s.on_segment(seg(1), at(0));
     let request = s.poll(at(0)).unwrap();
-    s.on_response(request.id, StatusCode::FORBIDDEN, None, at(0));
+    s.on_response(request.id, &ResponseHead::new(StatusCode::FORBIDDEN), at(0));
     assert!(s.is_stopped());
 }
 
@@ -270,7 +272,11 @@ fn a_400_gives_the_object_up_and_the_stream_goes_on() {
     s.on_segment(seg(1), at(0));
     s.on_segment(seg(2), at(0));
     let request = s.poll(at(0)).unwrap();
-    s.on_response(request.id, StatusCode::BAD_REQUEST, None, at(0));
+    s.on_response(
+        request.id,
+        &ResponseHead::new(StatusCode::BAD_REQUEST),
+        at(0),
+    );
     assert!(!s.is_stopped());
     assert!(events(&mut s).iter().any(|e| matches!(
         e,
@@ -294,17 +300,15 @@ fn a_redirect_is_followed_to_its_location_within_the_bound() {
     let request = s.poll(at(0)).unwrap();
     s.on_response(
         request.id,
-        StatusCode::TEMPORARY_REDIRECT,
-        Some("http://other.test/in/segment-0.m4s"),
+        &ResponseHead::new(StatusCode::TEMPORARY_REDIRECT).with_location("/in/segment-0.m4s"),
         at(0),
     );
     let moved = s.poll(at(0)).unwrap();
-    assert_eq!(moved.url.as_str(), "http://other.test/in/segment-0.m4s");
+    assert_eq!(moved.url.as_str(), "http://ingest.test/in/segment-0.m4s");
     assert_eq!(moved.body, request.body);
     s.on_response(
         moved.id,
-        StatusCode::PERMANENT_REDIRECT,
-        Some("x.m4s"),
+        &ResponseHead::new(StatusCode::PERMANENT_REDIRECT).with_location("x.m4s"),
         at(0),
     );
     assert!(events(&mut s).iter().any(|e| matches!(
@@ -321,11 +325,11 @@ fn a_redirect_without_a_location_is_given_up() {
     let mut s = sender();
     s.on_segment(seg(1), at(0));
     let request = s.poll(at(0)).unwrap();
-    s.on_response(request.id, StatusCode::FOUND, None, at(0));
+    s.on_response(request.id, &ResponseHead::new(StatusCode::FOUND), at(0));
     assert!(events(&mut s).iter().any(|e| matches!(
         e,
         SenderEvent::GaveUp {
-            cause: GiveUpCause::TooManyRedirects,
+            cause: GiveUpCause::NoLocation,
             ..
         }
     )));
@@ -350,7 +354,7 @@ fn segments_leaving_the_window_are_deleted_after_the_policy_wait() {
     assert_eq!(delete.method, Method::DELETE);
     assert_eq!(name(&delete), "segment-0.m4s");
     assert!(delete.body.is_empty());
-    s.on_response(delete.id, StatusCode::OK, None, at(5));
+    s.on_response(delete.id, &ResponseHead::new(StatusCode::OK), at(5));
     assert!(events(&mut s).contains(&SenderEvent::Deleted { url: delete.url }));
 }
 
@@ -374,11 +378,11 @@ fn a_failed_delete_is_reported_and_not_retried() {
     s.on_segment(seg(1), at(0));
     for _ in 0..4 {
         let r = s.poll(at(0)).unwrap();
-        s.on_response(r.id, StatusCode::OK, None, at(0));
+        s.on_response(r.id, &ResponseHead::new(StatusCode::OK), at(0));
     }
     let delete = s.poll(at(0)).unwrap();
     assert_eq!(delete.method, Method::DELETE);
-    s.on_response(delete.id, StatusCode::NOT_FOUND, None, at(0));
+    s.on_response(delete.id, &ResponseHead::new(StatusCode::NOT_FOUND), at(0));
     assert!(events(&mut s).contains(&SenderEvent::DeleteFailed { url: delete.url }));
     assert!(s.poll(at(10)).is_none());
 }
@@ -424,7 +428,7 @@ fn the_backlog_drops_its_oldest_past_its_bound() {
     s.on_segment(seg(2), at(0));
     for _ in 0..2 {
         let r = s.poll(at(0)).unwrap();
-        s.on_response(r.id, StatusCode::BAD_REQUEST, None, at(0));
+        s.on_response(r.id, &ResponseHead::new(StatusCode::BAD_REQUEST), at(0));
     }
     assert!(
         events(&mut s)
@@ -438,8 +442,8 @@ fn a_stale_response_is_ignored() {
     let mut s = sender();
     s.on_segment(seg(1), at(0));
     let r = s.poll(at(0)).unwrap();
-    s.on_response(r.id, StatusCode::OK, None, at(0));
-    s.on_response(r.id, StatusCode::FORBIDDEN, None, at(0));
+    s.on_response(r.id, &ResponseHead::new(StatusCode::OK), at(0));
+    s.on_response(r.id, &ResponseHead::new(StatusCode::FORBIDDEN), at(0));
     assert!(!s.is_stopped());
 }
 
@@ -525,7 +529,7 @@ fn sender_into_receiver_follows_ffmpegs_request_shape_with_ffmpegs_segments() {
         };
         let stored = rx.store(ticket, request.body.clone()).unwrap();
         assert!(stored.missing_references.is_empty(), "{path}");
-        s.on_response(request.id, stored.status(), None, at(0));
+        s.on_response(request.id, &ResponseHead::new(stored.status()), at(0));
     }
     assert_eq!(ours, ffmpeg_kinds);
     for (n, segment) in segments.iter().enumerate() {
@@ -574,7 +578,7 @@ fn the_end_of_the_stream_is_written_only_after_the_last_segment() {
         if name(&request) == "live.m3u8" {
             bodies.push(String::from_utf8(request.body.to_vec()).unwrap());
         }
-        s.on_response(request.id, StatusCode::OK, None, at(0));
+        s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(0));
     }
     let (last, earlier) = bodies.split_last().unwrap();
     assert!(last.contains("#EXT-X-ENDLIST"));

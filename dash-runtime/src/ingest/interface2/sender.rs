@@ -1,4 +1,4 @@
-//! The Interface-2 ingest source: uploads a live HLS presentation of CMAF
+//! The Interface-2 ingest source: uploads a live presentation of CMAF
 //! segments to a receiving entity, one object at a time, in the order §7.3.4
 //! sets, and answers each response as §5.3 and §7.1.3 direct.
 //!
@@ -6,24 +6,42 @@
 //! (`private/specs-verified/dash/dashif-ingest/dashif-live-media-ingest-v1.3.md`):
 //! - §5.1: every request carries the configured `User-Agent`.
 //! - §5.2 item 1: objects go up with PUT.
-//! - §5.2 item 8 and §7.1.3 item 2: a 403 is retried
+//! - §5.2 items 6-7: credentials are the caller's [`Credentials`] (Basic,
+//!   Digest or Bearer through `broadcast-auth`), never URL userinfo, which
+//!   [`SenderConfig::new`] moves out of the session URL. A `401` is answered
+//!   once from its challenge; a `401` that cannot be answered, or that
+//!   follows an answer, stops the session. Client certificates are the
+//!   host's TLS configuration.
+//! - §5.2 item 8 and §7.1.3 item 2: a `403` is retried
 //!   [`SenderLimits::client_error_retries`] times, after which the session
 //!   stops; any other 4xx is retried as often and then given up.
-//! - §5.3 item 1: each request is bounded by [`SenderTimings::request_timeout`].
-//! - §5.3 item 6: a 30x is followed to its `Location`, at most
-//!   [`SenderLimits::max_redirects`] times per object.
-//! - §7.1.1 item 1: a segment that leaves the playlist window is deleted
-//!   after the [`DeletePolicy`] delay.
+//! - §5.3 item 1: the host bounds establishing a connection by
+//!   [`SenderTimings::connect_timeout`]; the upload itself by
+//!   [`OutboundRequest::deadline`], which for a segment is its duration
+//!   after its first attempt (§7.1.3 item 1b) and for any other object the
+//!   duration of the latest segment (§5.2 item 9: a rate commensurate with
+//!   the fragment duration).
+//! - §5.3 item 6: a 30x is followed to its `Location` on the session's
+//!   origin (or an `https` upgrade of it, or an origin the caller allows),
+//!   never to a plain-`http` downgrade, at most
+//!   [`SenderLimits::max_redirects`] times per object; a `301`/`308` moves
+//!   the session. The playlist names objects by their names, never by a
+//!   redirect target.
+//! - §7.1.1 item 1: a segment that leaves the playlist window, or that went
+//!   up late, is deleted after the [`DeletePolicy`] wait.
 //! - §7.1.2 items 1, 3, 5-7 and Table 6: every object has a unique name under
-//!   the configured session URL, ending in a number that grows with each
-//!   object, with its Table 6 extension and media type; initialization
-//!   segments end in `.init`.
+//!   the session URL, ending in a number that grows with each object, with
+//!   its Table 6 extension and media type; initialization segments end in
+//!   `.init`.
 //! - §7.1.3 item 1: after a timeout, an abort or a 5xx, a playlist is
-//!   retried and a segment is retried until its duration has passed since
-//!   its first attempt; a segment given up is left out of the playlist, the
-//!   next segment carries `EXT-X-DISCONTINUITY`, and the missed segment is
-//!   uploaded again at a lower priority (its playlist entry is not restored:
-//!   the §7.1.3 note warns clients may not accept a changed past).
+//!   retried (and superseded by the next one), and a segment or an
+//!   initialization segment is retried until a segment duration has passed
+//!   since its first attempt; a segment given up is left out of the
+//!   playlist, the next segment carries `EXT-X-DISCONTINUITY`, and the
+//!   missed segment is uploaded again at a lower priority (its playlist
+//!   entry is not restored: the §7.1.3 note warns clients may not accept a
+//!   changed past); an initialization segment given up is not named by
+//!   `EXT-X-MAP`.
 //! - §7.3.4: the segment, then the playlist naming it, and the next segment
 //!   only after that.
 //!
@@ -34,6 +52,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use broadcast_auth::{Authenticator, Credentials, RequestContext};
 use broadcast_core::impl_spec_display;
 use broadcast_core::stage::Instant;
 use broadcast_hls::{DecimalSeconds, MapTag, MediaPlaylist, MediaSegment, MediaSequence};
@@ -43,9 +62,10 @@ use url::Url;
 
 use super::object::{MIME_ISO_SEGMENT, MIME_M3U8, MIME_VIDEO_MP4};
 
-/// Every profile: the request bound of §5.3 item 1, "in the order of a
-/// segment duration (e.g., 1-6 seconds)", at the top of that range.
-const SENDER_REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
+/// Every profile: the bound on establishing the connection, §5.3 item 1
+/// ("in the order of a segment duration (e.g., 1-6 seconds)"), at the top
+/// of that range.
+const SENDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 /// Every profile: the wait before a retry, the bottom of the §5.3 item 1
 /// range.
 const SENDER_RETRY_INTERVAL: Duration = Duration::from_secs(1);
@@ -86,32 +106,40 @@ const INIT_EXTENSION: &str = "init";
 const SEGMENT_EXTENSION: &str = "m4s";
 /// The extension of the uploaded playlist (§7.3.1 item 1).
 const PLAYLIST_EXTENSION: &str = "m3u8";
+/// The scheme a redirect may always move to (§5.2 item 1: HTTP over TLS).
+const SECURE_SCHEME: &str = "https";
 
 /// The sender's timings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SenderTimings {
-    /// How long one request may take before the host abandons it (§5.3
-    /// item 1).
-    pub request_timeout: Duration,
+    /// How long establishing a connection may take (§5.3 item 1). The host
+    /// applies it; the engine hands it on with every request.
+    pub connect_timeout: Duration,
     /// The wait before an object is sent again.
     pub retry_interval: Duration,
 }
 
 impl SenderTimings {
-    /// The one preset: the §5.3 item 1 range, the same on every profile.
+    /// The [`broadcast_core::Profile`] preset: the §5.3 item 1 range, the
+    /// same on every profile.
     #[must_use]
-    pub const fn dashif_ingest() -> Self {
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            request_timeout: SENDER_REQUEST_TIMEOUT,
+            connect_timeout: profile.select(
+                SENDER_CONNECT_TIMEOUT,
+                SENDER_CONNECT_TIMEOUT,
+                SENDER_CONNECT_TIMEOUT,
+                SENDER_CONNECT_TIMEOUT,
+            ),
             retry_interval: SENDER_RETRY_INTERVAL,
         }
     }
 
-    /// Replace [`Self::request_timeout`].
+    /// Replace [`Self::connect_timeout`].
     #[must_use]
-    pub const fn with_request_timeout(mut self, request_timeout: Duration) -> Self {
-        self.request_timeout = request_timeout;
+    pub const fn with_connect_timeout(mut self, connect_timeout: Duration) -> Self {
+        self.connect_timeout = connect_timeout;
         self
     }
 
@@ -206,9 +234,9 @@ impl SenderLimits {
     }
 }
 
-/// Whether, and when, a segment that left the playlist window is deleted
-/// from the receiving entity (§7.1.1 item 1: "SHOULD", the wait
-/// configurable).
+/// Whether, and when, a segment that left the playlist window (or went up
+/// late) is deleted from the receiving entity (§7.1.1 item 1: "SHOULD", the
+/// wait configurable).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DeletePolicy {
@@ -236,7 +264,7 @@ impl_spec_display!(DeletePolicy);
 #[non_exhaustive]
 pub enum SenderConfigError {
     /// The session URL cannot carry relative object names: it is not an
-    /// `http`/`https` URL ending in `/`.
+    /// `http`/`https` URL ending in `/`, or its userinfo cannot be read.
     #[error("session URL must be an http(s) URL ending in '/'")]
     InvalidSessionUrl,
     /// The playlist name is empty or holds a `/`.
@@ -245,13 +273,18 @@ pub enum SenderConfigError {
     /// The playlist window is empty.
     #[error("the playlist window must hold at least one segment")]
     EmptyWindow,
+    /// The delete wait is longer than the engine's clock can count.
+    #[error("the delete wait is longer than the clock can represent")]
+    DeleteWaitOutOfRange,
 }
 
 /// An ingest source's configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SenderConfig {
     session_url: Url,
+    credentials: Option<Credentials>,
+    redirect_origins: Vec<url::Origin>,
     playlist_name: String,
     user_agent: String,
     timings: SenderTimings,
@@ -259,16 +292,33 @@ pub struct SenderConfig {
     delete: DeletePolicy,
 }
 
+impl std::fmt::Debug for SenderConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SenderConfig")
+            .field("session_url", &self.session_url.as_str())
+            .field("credentials", &self.credentials.as_ref().map(|_| "***"))
+            .field("redirect_origins", &self.redirect_origins)
+            .field("playlist_name", &self.playlist_name)
+            .field("user_agent", &self.user_agent)
+            .field("timings", &self.timings)
+            .field("limits", &self.limits)
+            .field("delete", &self.delete)
+            .finish()
+    }
+}
+
 impl SenderConfig {
     /// Upload under `session_url`, a directory URL (ending in `/`) unique to
     /// this live stream session (§7.1.2 items 1 and 3: one way is the
-    /// session's start time in the path), with the media playlist named
-    /// `<playlist_name>.m3u8`, every request carrying `user_agent` (§5.1).
+    /// session's start time in the path, [`Self::session_url_at`]), with the
+    /// media playlist named `<playlist_name>.m3u8`, every request carrying
+    /// `user_agent` (§5.1). Userinfo in `session_url` becomes the session's
+    /// credentials and is removed from every URL the engine hands out.
     ///
     /// # Errors
     /// [`SenderConfigError`] for a session URL that is not an `http(s)`
-    /// directory URL, a playlist name that is not one path segment, or an
-    /// empty window.
+    /// directory URL, a playlist name that is not one path segment, an
+    /// empty window, or a delete wait the clock cannot count.
     pub fn new(
         session_url: Url,
         playlist_name: &str,
@@ -287,14 +337,40 @@ impl SenderConfig {
         if limits.window_segments == 0 {
             return Err(SenderConfigError::EmptyWindow);
         }
+        if let DeletePolicy::After(wait) = delete
+            && Instant::ZERO.checked_add(wait).is_none()
+        {
+            return Err(SenderConfigError::DeleteWaitOutOfRange);
+        }
+        let credentials = broadcast_auth::credentials_from_url(&session_url)
+            .map_err(|_| SenderConfigError::InvalidSessionUrl)?;
+        let session_url = broadcast_auth::strip_userinfo(&session_url)
+            .map_err(|_| SenderConfigError::InvalidSessionUrl)?;
         Ok(Self {
             session_url,
+            credentials,
+            redirect_origins: Vec::new(),
             playlist_name: playlist_name.to_owned(),
             user_agent: user_agent.to_owned(),
             timings,
             limits,
             delete,
         })
+    }
+
+    /// Answer the receiver's challenges with `credentials` (§5.2 items 6-7),
+    /// in place of any taken from the session URL.
+    #[must_use]
+    pub fn with_credentials(mut self, credentials: Credentials) -> Self {
+        self.credentials = Some(credentials);
+        self
+    }
+
+    /// Follow a redirect to `origin` as well as to the session's own.
+    #[must_use]
+    pub fn with_redirect_origin(mut self, origin: url::Origin) -> Self {
+        self.redirect_origins.push(origin);
+        self
     }
 
     /// The session URL of a live stream session that started at `started`,
@@ -323,10 +399,16 @@ impl SenderConfig {
             .map_err(|_| SenderConfigError::InvalidSessionUrl)
     }
 
-    /// The session URL objects are named under.
+    /// The session URL objects are named under, without userinfo.
     #[must_use]
     pub fn session_url(&self) -> &Url {
         &self.session_url
+    }
+
+    /// The timings, for the host's connection setup.
+    #[must_use]
+    pub fn timings(&self) -> &SenderTimings {
+        &self.timings
     }
 }
 
@@ -374,25 +456,84 @@ impl RequestId {
 }
 
 /// One HTTP request for the host to perform.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OutboundRequest {
     /// Echo this with the outcome.
     pub id: RequestId,
     /// PUT for an upload, DELETE for a removal.
     pub method: Method,
-    /// Where to send it.
+    /// Where to send it; never carries userinfo.
     pub url: Url,
     /// The `Content-Type` (Table 6), for an upload.
     pub content_type: Option<&'static str>,
     /// The `User-Agent` (§5.1).
     pub user_agent: String,
+    /// The `Authorization` header value, once the receiver has challenged.
+    pub authorization: Option<String>,
     /// The body; empty for a DELETE.
     pub body: Bytes,
-    /// Abandon the request at this instant and report
+    /// Abandon establishing the connection after this long (§5.3 item 1)
+    /// and report [`TransportFailure::Timeout`].
+    pub connect_timeout: Duration,
+    /// Abandon the whole request at this instant and report
     /// [`TransportFailure::Timeout`]; `None` when the instant is past the
     /// clock's range.
     pub deadline: Option<Instant>,
+}
+
+impl std::fmt::Debug for OutboundRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OutboundRequest")
+            .field("id", &self.id)
+            .field("method", &self.method)
+            .field("url", &self.url.as_str())
+            .field("content_type", &self.content_type)
+            .field("user_agent", &self.user_agent)
+            .field("authorization", &self.authorization.as_ref().map(|_| "***"))
+            .field("body_len", &self.body.len())
+            .field("connect_timeout", &self.connect_timeout)
+            .field("deadline", &self.deadline)
+            .finish()
+    }
+}
+
+/// The parts of a response the engine decides on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ResponseHead<'a> {
+    /// The status.
+    pub status: StatusCode,
+    /// The `Location` header, for a 30x.
+    pub location: Option<&'a str>,
+    /// The `WWW-Authenticate` header, for a 401.
+    pub www_authenticate: Option<&'a str>,
+}
+
+impl<'a> ResponseHead<'a> {
+    /// A response with only a status.
+    #[must_use]
+    pub fn new(status: StatusCode) -> Self {
+        Self {
+            status,
+            location: None,
+            www_authenticate: None,
+        }
+    }
+
+    /// Attach the `Location` header.
+    #[must_use]
+    pub fn with_location(mut self, location: &'a str) -> Self {
+        self.location = Some(location);
+        self
+    }
+
+    /// Attach the `WWW-Authenticate` header.
+    #[must_use]
+    pub fn with_www_authenticate(mut self, challenge: &'a str) -> Self {
+        self.www_authenticate = Some(challenge);
+        self
+    }
 }
 
 /// A request that ended without a response (§7.1.3 item 1).
@@ -450,19 +591,23 @@ impl_spec_display!(ObjectKind);
 pub enum GiveUpCause {
     /// Its retries of a 4xx answer ran out.
     Refused(StatusCode),
-    /// A segment's duration passed without a successful upload (§7.1.3
+    /// A segment duration passed without a successful upload (§7.1.3
     /// item 1b).
     Expired,
     /// More objects waited than [`SenderLimits::max_queued`].
     QueueFull,
     /// More redirects than [`SenderLimits::max_redirects`].
     TooManyRedirects,
+    /// A redirect without a `Location`.
+    NoLocation,
+    /// A redirect to an origin or scheme the session may not move to.
+    RedirectRefused,
     /// A playlist that failed while a segment waited behind it: the
     /// playlist that follows that segment replaces it (§7.3.4).
     Superseded,
 }
 
-/// What the sender reports.
+/// What the sender reports. URLs never carry userinfo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SenderEvent {
@@ -502,8 +647,13 @@ pub enum SenderEvent {
         /// What it named.
         url: Url,
     },
-    /// The session stopped: a 403 outlasted its retries (§5.2 item 8).
-    /// Nothing further is sent.
+    /// A `301`/`308` moved the session to a new URL.
+    SessionMoved {
+        /// The new session URL.
+        url: Url,
+    },
+    /// The session stopped: an authentication failure (§5.2 item 8,
+    /// §5.3 item 4). Nothing further is sent.
     Stopped {
         /// The last status.
         status: StatusCode,
@@ -522,6 +672,7 @@ enum Job {
 #[derive(Debug, Clone)]
 struct Pending {
     job: Job,
+    name: String,
     url: Url,
     body: Bytes,
     content_type: Option<&'static str>,
@@ -529,6 +680,7 @@ struct Pending {
     give_up_at: Option<Instant>,
     client_errors: u32,
     redirects: u32,
+    challenged: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -536,7 +688,7 @@ struct WindowEntry {
     name: String,
     duration: Duration,
     discontinuous: bool,
-    map: String,
+    map: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -550,13 +702,14 @@ struct HeldSegment {
     index: u64,
     duration: Duration,
     discontinuous: bool,
-    map: String,
+    map: Option<String>,
 }
 
 /// The ingest source of one live stream session.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Sender {
     config: SenderConfig,
+    authenticator: Option<Authenticator>,
     queue: VecDeque<Pending>,
     backlog: VecDeque<Pending>,
     deletes: VecDeque<(Instant, Url)>,
@@ -567,6 +720,8 @@ pub struct Sender {
     discontinuity_sequence: u64,
     break_pending: bool,
     current_map: Option<String>,
+    current_init: Option<Bytes>,
+    latest_duration: Option<Duration>,
     next_object: u64,
     next_request: u64,
     ended: bool,
@@ -578,8 +733,15 @@ impl Sender {
     /// A session with nothing uploaded yet.
     #[must_use]
     pub fn new(config: SenderConfig) -> Self {
+        let authenticator = match &config.credentials {
+            Some(credentials @ Credentials::Bearer { .. }) => {
+                Authenticator::from_challenge("", credentials.clone()).ok()
+            }
+            _ => None,
+        };
         Self {
             config,
+            authenticator,
             queue: VecDeque::new(),
             backlog: VecDeque::new(),
             deletes: VecDeque::new(),
@@ -590,6 +752,8 @@ impl Sender {
             discontinuity_sequence: 0,
             break_pending: false,
             current_map: None,
+            current_init: None,
+            latest_duration: None,
             next_object: 0,
             next_request: 0,
             ended: false,
@@ -604,17 +768,26 @@ impl Sender {
         &self.config
     }
 
-    /// Whether a 403 stopped the session.
+    /// Whether an authentication failure stopped the session.
     #[must_use]
     pub fn is_stopped(&self) -> bool {
         self.stopped
     }
 
-    fn object_url(&mut self, stem: &str, extension: &str) -> Url {
+    /// Whether nothing is in flight, queued, held back or due later: the
+    /// session has nothing left to send.
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.in_flight.is_none()
+            && self.queue.is_empty()
+            && self.backlog.is_empty()
+            && self.deletes.is_empty()
+    }
+
+    fn next_name(&mut self, stem: &str, extension: &str) -> String {
         let number = self.next_object;
         self.next_object += 1;
-        let name = format!("{stem}-{number}.{extension}");
-        self.join(&name)
+        format!("{stem}-{number}.{extension}")
     }
 
     fn join(&self, name: &str) -> Url {
@@ -627,33 +800,43 @@ impl Sender {
     fn pending(
         &self,
         job: Job,
-        url: Url,
+        name: String,
         body: Bytes,
         content_type: &'static str,
         now: Instant,
     ) -> Pending {
         Pending {
             job,
-            url,
+            url: self.join(&name),
+            name,
             body,
             content_type: Some(content_type),
             not_before: now,
             give_up_at: None,
             client_errors: 0,
             redirects: 0,
+            challenged: false,
         }
     }
 
-    /// A new initialization segment: it goes up before any segment that
-    /// follows it, named `init-<n>.init`.
+    /// The current initialization segment. It goes up, named
+    /// `init-<n>.init`, before any segment that follows it; the same bytes
+    /// again are not sent again.
     pub fn on_init(&mut self, bytes: Bytes, now: Instant) {
-        if self.stopped {
+        if self.stopped || self.current_init.as_ref() == Some(&bytes) {
             return;
         }
-        let url = self.object_url("init", INIT_EXTENSION);
-        self.current_map = Some(url.to_string());
-        let pending = self.pending(Job::Init, url, bytes, MIME_VIDEO_MP4, now);
+        self.current_init = Some(bytes.clone());
+        let name = self.next_name("init", INIT_EXTENSION);
+        self.current_map = Some(name.clone());
+        let pending = self.pending(Job::Init, name, bytes, MIME_VIDEO_MP4, now);
         self.enqueue(pending);
+    }
+
+    /// Segments were lost before they reached the sender: the next segment
+    /// carries a discontinuity.
+    pub fn on_lost(&mut self) {
+        self.break_pending = true;
     }
 
     /// A finished segment: it goes up as `segment-<n>.m4s`, followed by the
@@ -662,18 +845,18 @@ impl Sender {
         if self.stopped {
             return;
         }
-        let url = self.object_url("segment", SEGMENT_EXTENSION);
+        let name = self.next_name("segment", SEGMENT_EXTENSION);
         let index = self.next_object;
-        let map = self.current_map.clone().unwrap_or_default();
+        self.latest_duration = Some(segment.duration);
         self.held.push(HeldSegment {
             index,
             duration: segment.duration,
             discontinuous: segment.discontinuous,
-            map,
+            map: self.current_map.clone(),
         });
         let pending = self.pending(
             Job::Segment { index },
-            url,
+            name,
             segment.bytes,
             MIME_ISO_SEGMENT,
             now,
@@ -681,14 +864,14 @@ impl Sender {
         self.enqueue(pending);
     }
 
-    /// The stream ended: the playlist goes up once more with
-    /// `EXT-X-ENDLIST`.
+    /// The stream ended: once the last segment is settled, the playlist goes
+    /// up with `EXT-X-ENDLIST`.
     pub fn on_end(&mut self, now: Instant) {
         if self.stopped {
             return;
         }
         self.ended = true;
-        self.queue_playlist(now);
+        self.queue_playlist(now, false);
     }
 
     fn enqueue(&mut self, pending: Pending) {
@@ -707,19 +890,16 @@ impl Sender {
         }
     }
 
-    fn queue_playlist(&mut self, now: Instant) {
+    fn queue_playlist(&mut self, now: Instant, front: bool) {
         self.queue.retain(|p| p.job != Job::Playlist);
-        let url = self.playlist_url();
+        let name = format!("{}.{PLAYLIST_EXTENSION}", self.config.playlist_name);
         let body = Bytes::from(self.render_playlist().into_bytes());
-        let pending = self.pending(Job::Playlist, url, body, MIME_M3U8, now);
-        self.queue.push_back(pending);
-    }
-
-    fn playlist_url(&self) -> Url {
-        self.join(&format!(
-            "{}.{PLAYLIST_EXTENSION}",
-            self.config.playlist_name
-        ))
+        let pending = self.pending(Job::Playlist, name, body, MIME_M3U8, now);
+        if front {
+            self.queue.push_front(pending);
+        } else {
+            self.queue.push_back(pending);
+        }
     }
 
     /// The media playlist over the uploaded window (RFC 8216 §4.3).
@@ -734,8 +914,8 @@ impl Sender {
         let mut longest = Duration::ZERO;
         for entry in &self.window {
             longest = longest.max(entry.duration);
-            let map = (!entry.map.is_empty()).then(|| MapTag {
-                uri: self.relative(&entry.map),
+            let map = entry.map.as_ref().map(|uri| MapTag {
+                uri: uri.clone(),
                 ..MapTag::default()
             });
             playlist.segments.push(MediaSegment {
@@ -750,28 +930,31 @@ impl Sender {
         playlist.to_m3u8().unwrap_or_default()
     }
 
-    fn relative(&self, absolute: &str) -> String {
-        absolute
-            .strip_prefix(self.config.session_url.as_str())
-            .unwrap_or(absolute)
-            .to_owned()
-    }
-
     /// The next request to perform, when one is due and none is in flight.
     pub fn poll(&mut self, now: Instant) -> Option<OutboundRequest> {
         if self.stopped || self.in_flight.is_some() {
             return None;
         }
         self.expire_front(now);
-        let pending = if self.queue.front().is_some_and(|p| p.not_before <= now) {
+        let mut pending = if self.queue.front().is_some_and(|p| p.not_before <= now) {
             self.queue.pop_front()
         } else if self.queue.is_empty() {
             self.take_low_priority(now)
         } else {
             None
         }?;
+        if pending.give_up_at.is_none() {
+            pending.give_up_at = self.budget_of(&pending).and_then(|d| now.checked_add(d));
+        }
+        let deadline = pending.give_up_at.or_else(|| {
+            let span = self
+                .latest_duration
+                .unwrap_or(self.config.timings.connect_timeout);
+            now.checked_add(span)
+        });
         let id = RequestId(self.next_request);
         self.next_request += 1;
+        let authorization = self.authorization_for(&pending);
         let request = OutboundRequest {
             id,
             method: if pending.job == Job::Delete {
@@ -782,29 +965,39 @@ impl Sender {
             url: pending.url.clone(),
             content_type: pending.content_type,
             user_agent: self.config.user_agent.clone(),
+            authorization,
             body: pending.body.clone(),
-            deadline: now.checked_add(self.config.timings.request_timeout),
+            connect_timeout: self.config.timings.connect_timeout,
+            deadline,
         };
-        let mut pending = pending;
-        if let Job::Segment { .. } = pending.job
-            && pending.give_up_at.is_none()
-        {
-            pending.give_up_at = self
-                .held_duration(&pending)
-                .and_then(|d| now.checked_add(d));
-        }
         self.in_flight = Some(InFlight { id, pending });
         Some(request)
     }
 
-    fn held_duration(&self, pending: &Pending) -> Option<Duration> {
-        let Job::Segment { index } = pending.job else {
-            return None;
+    fn authorization_for(&mut self, pending: &Pending) -> Option<String> {
+        let authenticator = self.authenticator.as_mut()?;
+        let method = if pending.job == Job::Delete {
+            Method::DELETE
+        } else {
+            Method::PUT
         };
-        self.held
-            .iter()
-            .find(|h| h.index == index)
-            .map(|h| h.duration)
+        let ctx = RequestContext::new(method.as_str(), pending.url.path()).with_body(&pending.body);
+        authenticator.authorization(&ctx).ok()
+    }
+
+    /// How long an object may keep trying from its first attempt: a
+    /// segment's own duration, and for an initialization segment the
+    /// duration of the segment behind it (§7.1.3 item 1b).
+    fn budget_of(&self, pending: &Pending) -> Option<Duration> {
+        match pending.job {
+            Job::Segment { index } => self
+                .held
+                .iter()
+                .find(|h| h.index == index)
+                .map(|h| h.duration),
+            Job::Init => self.held.first().map(|h| h.duration),
+            _ => None,
+        }
     }
 
     fn expire_front(&mut self, now: Instant) {
@@ -824,6 +1017,7 @@ impl Sender {
             let (_, url) = self.deletes.pop_front()?;
             return Some(Pending {
                 job: Job::Delete,
+                name: String::new(),
                 url,
                 body: Bytes::new(),
                 content_type: None,
@@ -831,6 +1025,7 @@ impl Sender {
                 give_up_at: None,
                 client_errors: 0,
                 redirects: 0,
+                challenged: false,
             });
         }
         if self.backlog.front().is_some_and(|p| p.not_before <= now) {
@@ -861,30 +1056,27 @@ impl Sender {
         }
     }
 
-    /// The response to request `id`: its status and, for a 30x, its
-    /// `Location`.
-    pub fn on_response(
-        &mut self,
-        id: RequestId,
-        status: StatusCode,
-        location: Option<&str>,
-        now: Instant,
-    ) {
+    /// The response to request `id`.
+    pub fn on_response(&mut self, id: RequestId, response: &ResponseHead<'_>, now: Instant) {
         let Some(mut pending) = self.take_in_flight(id) else {
             return;
         };
+        let status = response.status;
         if status.is_success() {
             self.complete(pending, now);
         } else if status.is_redirection() {
-            let target = location.and_then(|l| pending.url.join(l).ok());
-            match target {
-                Some(url) if pending.redirects < self.config.limits.max_redirects => {
-                    pending.redirects += 1;
-                    pending.url = url;
-                    pending.not_before = now;
-                    self.requeue(pending);
-                }
-                _ => self.fail(pending, GiveUpCause::TooManyRedirects),
+            match response.location {
+                None => self.fail(pending, GiveUpCause::NoLocation),
+                Some(location) => self.redirect(pending, status, location, now),
+            }
+        } else if status == StatusCode::UNAUTHORIZED {
+            let answered = !pending.challenged && self.answer_challenge(response.www_authenticate);
+            if answered {
+                pending.challenged = true;
+                pending.not_before = now;
+                self.requeue(pending);
+            } else {
+                self.stop(status);
             }
         } else if status.is_client_error() {
             if pending.job == Job::Delete {
@@ -903,6 +1095,74 @@ impl Sender {
         } else {
             self.on_transient(pending, now);
         }
+    }
+
+    fn answer_challenge(&mut self, challenge: Option<&str>) -> bool {
+        let (Some(challenge), Some(credentials)) = (challenge, self.config.credentials.clone())
+        else {
+            return false;
+        };
+        match Authenticator::from_challenge(challenge, credentials) {
+            Ok(authenticator) => {
+                self.authenticator = Some(authenticator);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn redirect(&mut self, mut pending: Pending, status: StatusCode, location: &str, now: Instant) {
+        let Ok(target) = pending.url.join(location) else {
+            self.fail(pending, GiveUpCause::RedirectRefused);
+            return;
+        };
+        if !self.may_redirect_to(&target) {
+            self.fail(pending, GiveUpCause::RedirectRefused);
+            return;
+        }
+        if pending.redirects >= self.config.limits.max_redirects {
+            self.fail(pending, GiveUpCause::TooManyRedirects);
+            return;
+        }
+        let permanent = matches!(
+            status,
+            StatusCode::MOVED_PERMANENTLY | StatusCode::PERMANENT_REDIRECT
+        );
+        if permanent
+            && !pending.name.is_empty()
+            && target.path().ends_with(&format!("/{}", pending.name))
+            && let Ok(moved) = target.join("./")
+        {
+            self.config.session_url = moved.clone();
+            for queued in self.queue.iter_mut().chain(self.backlog.iter_mut()) {
+                if !queued.name.is_empty() {
+                    queued.url = moved
+                        .join(&queued.name)
+                        .unwrap_or_else(|_| queued.url.clone());
+                }
+            }
+            self.events
+                .push_back(SenderEvent::SessionMoved { url: moved });
+        }
+        pending.redirects += 1;
+        pending.url = target;
+        pending.not_before = now;
+        self.requeue(pending);
+    }
+
+    /// A redirect may go to the session's origin, an `https` upgrade of its
+    /// host, or an origin the caller allows; never to plain `http` from
+    /// `https`.
+    fn may_redirect_to(&self, target: &Url) -> bool {
+        let session = &self.config.session_url;
+        let downgrade = session.scheme() == SECURE_SCHEME && target.scheme() != SECURE_SCHEME;
+        if downgrade || !matches!(target.scheme(), "http" | "https") {
+            return false;
+        }
+        let origin = target.origin();
+        origin == session.origin()
+            || (target.scheme() == SECURE_SCHEME && target.host() == session.host())
+            || self.config.redirect_origins.contains(&origin)
     }
 
     /// Request `id` ended without a response (§7.1.3 item 1).
@@ -926,7 +1186,7 @@ impl Sender {
                 .events
                 .push_back(SenderEvent::DeleteFailed { url: pending.url }),
             Job::Late => self.retry_late(pending, now),
-            Job::Segment { .. } if pending.give_up_at.is_some_and(|at| at <= now) => {
+            Job::Segment { .. } | Job::Init if pending.give_up_at.is_some_and(|at| at <= now) => {
                 self.give_up(pending, GiveUpCause::Expired);
             }
             Job::Playlist
@@ -942,14 +1202,14 @@ impl Sender {
     }
 
     fn retry_later(&mut self, mut pending: Pending, now: Instant) {
+        if pending.job == Job::Late {
+            self.retry_late(pending, now);
+            return;
+        }
         pending.not_before = now
             .checked_add(self.config.timings.retry_interval)
             .unwrap_or(now);
-        if pending.job == Job::Late {
-            self.retry_late(pending, now);
-        } else {
-            self.requeue(pending);
-        }
+        self.requeue(pending);
     }
 
     fn retry_late(&mut self, mut pending: Pending, now: Instant) {
@@ -993,21 +1253,39 @@ impl Sender {
             Job::Segment { .. } | Job::Late => ObjectKind::Segment,
             Job::Playlist | Job::Delete => ObjectKind::Playlist,
         };
-        if let Job::Segment { index } = pending.job {
-            self.held.retain(|h| h.index != index);
-            self.break_pending = true;
-            let mut late = pending.clone();
-            late.job = Job::Late;
-            late.give_up_at = None;
-            late.client_errors = 0;
-            late.redirects = 0;
-            self.backlog.push_back(late);
-            while self.backlog.len() > self.config.limits.max_backlog {
-                if let Some(dropped) = self.backlog.pop_front() {
-                    self.events
-                        .push_back(SenderEvent::BacklogDropped { url: dropped.url });
+        match pending.job {
+            Job::Segment { index } => {
+                self.held.retain(|h| h.index != index);
+                self.break_pending = true;
+                let mut late = pending.clone();
+                late.job = Job::Late;
+                late.url = self.join(&late.name);
+                late.give_up_at = None;
+                late.client_errors = 0;
+                late.redirects = 0;
+                late.challenged = false;
+                self.backlog.push_back(late);
+                while self.backlog.len() > self.config.limits.max_backlog {
+                    if let Some(dropped) = self.backlog.pop_front() {
+                        self.events
+                            .push_back(SenderEvent::BacklogDropped { url: dropped.url });
+                    }
+                }
+                if self.ended && self.held.is_empty() {
+                    self.queue_playlist(pending.not_before, false);
                 }
             }
+            Job::Init => {
+                if self.current_map.as_deref() == Some(pending.name.as_str()) {
+                    self.current_map = None;
+                }
+                for held in &mut self.held {
+                    if held.map.as_deref() == Some(pending.name.as_str()) {
+                        held.map = None;
+                    }
+                }
+            }
+            _ => {}
         }
         self.events.push_back(SenderEvent::GaveUp {
             kind,
@@ -1026,7 +1304,7 @@ impl Sender {
                 if let Some(position) = self.held.iter().position(|h| h.index == index) {
                     let held = self.held.remove(position);
                     self.window.push_back(WindowEntry {
-                        name: self.relative(pending.url.as_str()),
+                        name: pending.name.clone(),
                         duration: held.duration,
                         discontinuous: held.discontinuous || self.break_pending,
                         map: held.map,
@@ -1038,7 +1316,7 @@ impl Sender {
                     kind: ObjectKind::Segment,
                     url: pending.url,
                 });
-                self.queue_playlist_after_segment(now);
+                self.queue_playlist(now, true);
             }
             Job::Playlist => self.events.push_back(SenderEvent::Uploaded {
                 kind: ObjectKind::Playlist,
@@ -1047,18 +1325,21 @@ impl Sender {
             Job::Delete => self
                 .events
                 .push_back(SenderEvent::Deleted { url: pending.url }),
-            Job::Late => self
-                .events
-                .push_back(SenderEvent::LateUploaded { url: pending.url }),
+            Job::Late => {
+                self.schedule_delete(&pending.name, now);
+                self.events
+                    .push_back(SenderEvent::LateUploaded { url: pending.url });
+            }
         }
     }
 
-    fn queue_playlist_after_segment(&mut self, now: Instant) {
-        self.queue.retain(|p| p.job != Job::Playlist);
-        let url = self.playlist_url();
-        let body = Bytes::from(self.render_playlist().into_bytes());
-        let pending = self.pending(Job::Playlist, url, body, MIME_M3U8, now);
-        self.queue.push_front(pending);
+    fn schedule_delete(&mut self, name: &str, now: Instant) {
+        if let DeletePolicy::After(wait) = self.config.delete
+            && let Some(due) = now.checked_add(wait)
+        {
+            let url = self.join(name);
+            self.deletes.push_back((due, url));
+        }
     }
 
     fn slide_window(&mut self, now: Instant) {
@@ -1070,12 +1351,7 @@ impl Sender {
             if left.discontinuous {
                 self.discontinuity_sequence += 1;
             }
-            if let DeletePolicy::After(wait) = self.config.delete
-                && let Some(due) = now.checked_add(wait)
-            {
-                let url = self.join(&left.name);
-                self.deletes.push_back((due, url));
-            }
+            self.schedule_delete(&left.name, now);
         }
     }
 

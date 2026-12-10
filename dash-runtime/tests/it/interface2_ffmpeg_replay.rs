@@ -136,7 +136,7 @@ fn ffmpeg_dash_interface2_session_is_accepted_and_reconstructed_byte_for_byte() 
         "every re-sent manifest overwrote the one before"
     );
     let mpd = rx.fetch("/live/manifest.mpd").unwrap();
-    assert_eq!(mpd.content_type(), Some("application/dash+xml"));
+    assert_eq!(mpd.content_type(), "application/dash+xml");
     assert!(!outcomes.last().unwrap().manifest_unreadable);
 }
 
@@ -157,7 +157,7 @@ fn ffmpeg_hls_interface2_session_is_accepted_in_order_and_reconstructed_byte_for
     );
     assert_eq!(
         rx.fetch("/live/index.m3u8").unwrap().content_type(),
-        Some("application/x-mpegURL")
+        "application/vnd.apple.mpegurl"
     );
 }
 
