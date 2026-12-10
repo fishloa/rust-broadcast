@@ -234,23 +234,13 @@ pub(crate) fn split_cstrings(
     count: usize,
     what: &'static str,
 ) -> Result<Vec<Vec<u8>>> {
+    let mut parts = body.split(|byte| *byte == 0);
     let mut out = Vec::with_capacity(count);
-    let mut cursor = 0usize;
     for _ in 0..count {
-        let rest = body
-            .get(cursor..)
-            .ok_or(Error::InvalidInput("string property body"))?;
-        let end = rest
-            .iter()
-            .position(|byte| *byte == 0)
-            .ok_or(Error::InvalidInput(what))?;
-        out.push(rest[..end].to_vec());
-        cursor = cursor
-            .checked_add(end)
-            .and_then(|value| value.checked_add(1))
-            .ok_or(Error::InvalidInput(what))?;
+        out.push(parts.next().ok_or(Error::InvalidInput(what))?.to_vec());
     }
-    if cursor != body.len() {
+    let consumed: usize = out.iter().map(|value| value.len() + 1).sum();
+    if consumed != body.len() {
         return Err(Error::InvalidInput(what));
     }
     Ok(out)
