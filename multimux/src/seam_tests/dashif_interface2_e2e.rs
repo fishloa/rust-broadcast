@@ -571,3 +571,59 @@ async fn review_m10_a_chunked_body_over_the_cap_is_400() {
         .unwrap();
     assert_eq!(big.status(), StatusCode::BAD_REQUEST);
 }
+
+/// Review M9: bodies in flight share one byte budget per route (the
+/// Interface-1 listener's): a second upload past it is 503, and the budget
+/// comes back when the first one ends.
+#[tokio::test]
+async fn review_m9_bodies_in_flight_share_one_budget() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    const HELD: usize = 48 << 10;
+    let rig = start_with(
+        None,
+        |_| Vec::new(),
+        |config| {
+            if let InputSpec::DashifInterface2 {
+                max_in_flight_bytes,
+                ..
+            } = &mut config.routes[0].input
+            {
+                *max_in_flight_bytes = Some(64 << 10);
+            }
+        },
+    );
+    let _ = rig.send(reqwest::Method::GET, "/live/warm.m4s", b"").await;
+    let addr = rig.base.trim_start_matches("http://").to_owned();
+    let mut first = tokio::net::TcpStream::connect(addr).await.unwrap();
+    first
+        .write_all(
+            format!("PUT /live/a.m4s HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n{HELD:x}\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    first.write_all(&vec![0u8; HELD]).await.unwrap();
+    first.write_all(b"\r\n").await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let refused = loop {
+        let second = rig
+            .send(reqwest::Method::PUT, "/live/b.m4s", &vec![0u8; HELD])
+            .await;
+        if second.status() == StatusCode::SERVICE_UNAVAILABLE
+            || tokio::time::Instant::now() > deadline
+        {
+            break second;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refused.headers()["retry-after"], "1");
+    first.write_all(b"0\r\n\r\n").await.unwrap();
+    let mut answer = vec![0; 32];
+    let n = first.read(&mut answer).await.unwrap();
+    assert!(String::from_utf8_lossy(&answer[..n]).starts_with("HTTP/1.1 200"));
+    let third = rig
+        .send(reqwest::Method::PUT, "/live/c.m4s", &vec![0u8; HELD])
+        .await;
+    assert_eq!(third.status(), StatusCode::OK);
+}
