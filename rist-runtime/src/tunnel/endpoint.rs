@@ -30,7 +30,7 @@
 //! is never reused." The key stream is a function of (passphrase, nonce,
 //! sequence number) only, so a nonce is never part of a reusable
 //! configuration here: a PSK endpoint draws every nonce from the caller's
-//! [`NonceSource`] (a cryptographically secure generator), on construction,
+//! `NonceSource` (a cryptographically secure generator), on construction,
 //! on [`Tunnel::restart`], at the sequence wrap and on every rotation, and
 //! refuses a zero value or one it has already sent under. §7.4 keeps the
 //! passphrase-selecting bit `B` (the nonce's most significant bit) on every
@@ -41,7 +41,7 @@
 //!
 //! §7.3 notes the key derivation is CPU-intensive and lets a receiver limit
 //! how often it processes a nonce change; the derivations a received packet
-//! or announcement may cost are bounded by the caller's [`PskLimits`].
+//! or announcement may cost are bounded by the caller's `PskLimits`.
 
 use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
@@ -328,7 +328,7 @@ pub trait NonceSource {
 }
 
 /// PSK settings of a tunnel (§7). It holds no nonce: those come from the
-/// endpoint's [`NonceSource`].
+/// endpoint's `NonceSource`.
 #[cfg(feature = "psk")]
 #[derive(Clone)]
 pub struct PskConfig {
@@ -477,7 +477,7 @@ pub enum DiscardReason {
     InsecureIvLayout,
     /// Encrypted under this endpoint's own transmit nonce.
     OwnNonce,
-    /// A new nonce over the caller's [`PskLimits`] derivation budget.
+    /// A new nonce over the caller's `PskLimits` derivation budget.
     DerivationBudget,
     /// A Future Nonce Announcement not acted on: received before any traffic
     /// under the current key decrypted, or naming a different value while an
