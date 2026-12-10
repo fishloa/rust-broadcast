@@ -298,6 +298,7 @@ fn the_layout_dispatchers_round_trip_and_name_their_layout() {
 /// type but `Metadata`) carries one `VideoCommand` and no FourCC.
 #[test]
 fn a_command_frame_carries_one_command() {
+    round_trip_video(&[0xD6, 0x32]);
     let tag = round_trip_video(&[0xD1, 0x01]);
     assert_eq!(tag.body, ExVideoBody::Command(VideoCommand::EndSeek));
     assert_eq!(tag.tracks().count(), 0);
@@ -552,7 +553,11 @@ fn video_multitrack_writes_are_checked() {
     let bytes = mixed.try_to_bytes().expect("mixed codecs");
     assert_eq!(ExVideoTag::parse(&bytes).unwrap(), mixed);
     let empty = tag(AvMultitrackType::ManyTracks, Vec::new());
-    assert_eq!(empty.try_to_bytes().unwrap(), [0x96, 0x11]);
+    assert!(empty.try_to_bytes().is_err(), "one codec, no track");
+    assert!(ExVideoTag::parse(&[0x96, 0x11, b'a', b'v', b'0', b'1']).is_err());
+    assert!(ExVideoTag::parse(&[0x96, 0x01, b'a', b'v', b'0', b'1']).is_err());
+    let none = tag(AvMultitrackType::ManyTracksManyCodecs, Vec::new());
+    assert_eq!(none.try_to_bytes().unwrap(), [0x96, 0x21]);
     assert_eq!(
         ExVideoTag::parse(&[0x96, 0x21]).unwrap().tracks().count(),
         0

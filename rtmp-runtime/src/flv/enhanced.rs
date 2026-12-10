@@ -843,6 +843,11 @@ fn read_tracks<'a>(
         return Err(RtmpError::malformed("E-RTMP reserved AvMultitrackType"));
     }
     let mut tracks = Vec::new();
+    if shared_fourcc.is_some() && r.remaining() == 0 {
+        return Err(RtmpError::malformed(
+            "E-RTMP multitrack message names a codec but carries no track",
+        ));
+    }
     while r.remaining() > 0 {
         let fourcc = match shared_fourcc {
             Some(fourcc) => fourcc,
@@ -916,7 +921,9 @@ fn write_tracks<P: Copy, T: TrackPayload<P>>(
     let shared = multitrack_type != AvMultitrackType::ManyTracksManyCodecs;
     if shared {
         let Some(first) = tracks.first() else {
-            return Ok(());
+            return Err(RtmpError::malformed(
+                "E-RTMP multitrack message of one codec without a track",
+            ));
         };
         if tracks
             .iter()
@@ -1164,10 +1171,14 @@ impl<'a> ExVideoTag<'a> {
     }
 
     fn encode(&self, out: &mut dyn Sink) -> ExResult<()> {
-        if matches!(
-            self.packet_type,
-            VideoPacketType::Multitrack | VideoPacketType::ModEx
-        ) {
+        let body_form = match self.body {
+            ExVideoBody::Command(_) => self.packet_type == VideoPacketType::ModEx,
+            ExVideoBody::Tracks(_) => matches!(
+                self.packet_type,
+                VideoPacketType::Multitrack | VideoPacketType::ModEx
+            ),
+        };
+        if body_form {
             return Err(RtmpError::malformed(
                 "E-RTMP video packet type is the body form, not the media",
             ));
