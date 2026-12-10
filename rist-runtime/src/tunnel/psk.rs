@@ -52,6 +52,10 @@
 //!   peer's, whose rotation then costs a derivation like an unannounced
 //!   one, and an announcement reported by the endpoint may not be the
 //!   peer's;
+//! - a spoofed legacy keep-alive under a fresh nonce (accepted one time in
+//!   eight) can displace a legacy-encapsulation peer's not-yet-verified
+//!   key, delaying its start; blocking it would let a planted key lock the
+//!   peer out;
 //! - two endpoints, or two runs of one endpoint, that share a passphrase and
 //!   draw the same 31 random nonce bits share a key (§7.2 gives the nonce 32
 //!   bits; §7.4 takes one). A random first sequence number shortens the
