@@ -190,6 +190,7 @@ impl EsDrive {
                 pes_header: 0,
                 next_time: None,
                 last_time: None,
+                lost_sync: false,
                 trick_mode: false,
                 remaining: 0,
             }),
@@ -215,6 +216,7 @@ struct AudioFrames {
     last_time: Option<Duration>,
     trick_mode: bool,
     remaining: u64,
+    lost_sync: bool,
 }
 
 /// Frame length in bytes and duration of the audio frame at the start of
@@ -549,13 +551,26 @@ impl MainTstdDriver {
                     return;
                 }
                 let Some((unit, header_len)) = access_unit(clock, &payload) else {
-                    self.model
-                        .mark_unmodelled(pid, Unmodelled::UntimedAccessUnit);
+                    match drive.frames.as_mut() {
+                        Some(frames) => {
+                            frames.resync();
+                            drive.started = false;
+                            self.model.mark_damaged(pid);
+                            self.model
+                                .note_unmodelled(pid, Unmodelled::UntimedAccessUnit);
+                        }
+                        None => {
+                            self.model
+                                .begin_access_unit(pid, AccessUnit::new(None, 0), at);
+                            self.model.feed_es(pid, payload.len() as u64, at);
+                        }
+                    }
                     return;
                 };
                 let rest = payload.get(header_len..).unwrap_or_default();
                 match drive.frames.as_mut() {
                     Some(frames) => {
+                        frames.lost_sync = false;
                         frames.pes_header += unit.header_bytes;
                         frames.trick_mode |= unit.trick_mode;
                         if let Some(decode_at) = unit.decode_at {
@@ -616,6 +631,9 @@ impl AudioFrames {
 
     /// Feed PES payload bytes, opening one access unit per coded frame.
     fn feed(&mut self, model: &mut Tstd, pid: Pid, data: &[u8], at: Duration) {
+        if self.lost_sync {
+            return;
+        }
         let mut bytes = core::mem::take(&mut self.stash);
         bytes.extend_from_slice(data);
         let mut pos = 0;
@@ -634,7 +652,9 @@ impl AudioFrames {
                         None => self.last_time.or(self.next_time),
                     };
                     let Some(decode_at) = start else {
-                        model.mark_unmodelled(pid, Unmodelled::UntimedAccessUnit);
+                        model.note_unmodelled(pid, Unmodelled::UntimedAccessUnit);
+                        self.resync();
+                        self.lost_sync = true;
                         return;
                     };
                     let mut unit =
@@ -655,7 +675,10 @@ impl AudioFrames {
                     return;
                 }
                 Err(()) => {
-                    model.mark_unmodelled(pid, Unmodelled::AudioFrameSync);
+                    model.mark_damaged(pid);
+                    model.note_unmodelled(pid, Unmodelled::AudioFrameSync);
+                    self.resync();
+                    self.lost_sync = true;
                     return;
                 }
             }

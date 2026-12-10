@@ -512,14 +512,17 @@ pub enum Unmodelled {
     /// The `vbv_delay` transfer method (equation 2-6) applies, or may apply
     /// because the stream's `vbv_delay` is not known.
     VbvDelayMethod,
-    /// A PES packet carries no PTS or DTS, so its decoding time is unknown.
+    /// A PES packet carries no PTS or DTS (or its header cannot be read), so
+    /// its bytes leave with the next timed access unit. Reported once per
+    /// stream; modelling continues.
     UntimedAccessUnit,
     /// A trick-mode PES packet: delayed B-picture removal is not modelled.
     TrickMode,
     /// The PES packet is scrambled, so its header cannot be read.
     Scrambled,
-    /// An audio frame header could not be read, so access-unit boundaries
-    /// and decoding times are lost.
+    /// An audio frame header could not be read: the PES packet is marked
+    /// damaged and frame timing resumes at the next PES packet. Reported once
+    /// per stream; modelling continues.
     AudioFrameSync,
 }
 broadcast_core::impl_spec_display!(Unmodelled);
@@ -654,7 +657,8 @@ impl Event {
 #[non_exhaustive]
 pub struct AccessUnit {
     /// `tdn(j)` from the DTS (or PTS) on the system time clock; `None` when
-    /// the PES header carries neither.
+    /// the PES header carries neither: its bytes then have no decoding time
+    /// of their own and leave with the next timed access unit.
     pub decode_at: Option<Duration>,
     /// PES header bytes, from `packet_start_code_prefix` through the last
     /// header byte; they enter MBn or Bn with the first payload bytes.
@@ -883,7 +887,7 @@ struct StreamState {
     underflow_permitted: bool,
     underflow_episode: bool,
     delay_episode: bool,
-    trick_reported: bool,
+    noted: Vec<Unmodelled>,
 }
 
 fn audio_buffer(coding: AudioCoding, channels: Option<u8>) -> Result<u64, Unmodelled> {
@@ -1114,7 +1118,7 @@ impl Tstd {
                 underflow_permitted,
                 underflow_episode: false,
                 delay_episode: false,
-                trick_reported: false,
+                noted: Vec::new(),
             },
         );
     }
@@ -1128,6 +1132,14 @@ impl Tstd {
     #[must_use]
     pub fn stream_config(&self, pid: Pid) -> Option<&StreamConfig> {
         self.streams.get(&pid).map(|state| &state.config)
+    }
+
+    /// Report, once per stream and reason, that part of a stream is not
+    /// modelled; the stream stays modelled.
+    pub fn note_unmodelled(&mut self, pid: Pid, reason: Unmodelled) {
+        if let Some(state) = self.streams.get_mut(&pid) {
+            note(pid, state, reason, &mut self.events);
+        }
     }
 
     /// Stop modelling a stream and report why.
@@ -1179,10 +1191,6 @@ impl Tstd {
     pub fn begin_access_unit(&mut self, pid: Pid, unit: AccessUnit, at: Duration) {
         self.advance_to(at);
         let at = self.now;
-        let Some(decode_at) = unit.decode_at else {
-            self.mark_unmodelled(pid, Unmodelled::UntimedAccessUnit);
-            return;
-        };
         let Some(state) = self.streams.get_mut(&pid) else {
             return;
         };
@@ -1193,14 +1201,12 @@ impl Tstd {
         if let Some(last) = state.queue.back_mut() {
             last.end = Some(last.end.map_or(position, |end| end.min(position)));
         }
-        if unit.trick_mode && !state.trick_reported {
-            state.trick_reported = true;
-            self.events.push(Event::Unmodelled {
-                pid,
-                buffer: path.buffer(),
-                reason: Unmodelled::TrickMode,
-            });
+        if unit.trick_mode {
+            note(pid, state, Unmodelled::TrickMode, &mut self.events);
         }
+        let Some(path) = state.path.as_mut() else {
+            return;
+        };
         let (start, end) = match path {
             Path::Video(video) => {
                 video.headers.push_back((video.arrived, unit.header_bytes));
@@ -1226,6 +1232,11 @@ impl Tstd {
             }
         };
         judge_deferred(pid, state, &mut self.events);
+        let Some(decode_at) = unit.decode_at else {
+            note(pid, state, Unmodelled::UntimedAccessUnit, &mut self.events);
+            advance_stream(pid, state, at, &mut self.events);
+            return;
+        };
         state.queue.push_back(Pending {
             start,
             end,
@@ -1366,6 +1377,20 @@ impl Tstd {
     }
 }
 
+fn note(pid: Pid, state: &mut StreamState, reason: Unmodelled, events: &mut Vec<Event>) {
+    let Some(buffer) = state.path.as_ref().map(Path::buffer) else {
+        return;
+    };
+    if !state.noted.contains(&reason) {
+        state.noted.push(reason);
+        events.push(Event::Unmodelled {
+            pid,
+            buffer,
+            reason,
+        });
+    }
+}
+
 fn arm_empty_check(video: &mut VideoPath, at: Duration) {
     if video.empty_rule && video.next_check.is_none() && video.mb.occupancy > 0 {
         video.next_check = Some(at + MBN_EMPTY_INTERVAL);
@@ -1441,7 +1466,6 @@ fn examine(pid: Pid, state: &mut StreamState, index: usize, at: Duration, events
         return;
     };
     let delivered = path.delivered();
-    let buffer = path.buffer();
     let unit = &mut state.queue[index];
     unit.examined = true;
     let Some(end) = unit.end else {
