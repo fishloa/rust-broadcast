@@ -110,12 +110,17 @@ fn opaque_from_child(child: &crate::box_types::BoxItem<'_>) -> OpaqueBox {
     }
 }
 
-fn require_type(bytes: &[u8], fourcc: &[u8; BOX_TYPE_SIZE], what: &'static str) -> Result<()> {
+/// Parse a whole box and require its declared four-CC.
+fn typed_box<'a>(
+    bytes: &'a [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    what: &'static str,
+) -> Result<crate::box_types::BoxItem<'a>> {
     let item = parse_box(bytes)?.0;
     if item.four_cc() != *fourcc {
         return Err(Error::InvalidInput(what));
     }
-    Ok(())
+    Ok(item)
 }
 
 #[cfg(test)]
@@ -126,12 +131,11 @@ mod typed_box_tests {
     fn the_hint_box_parser_reads_the_declared_type_once() {
         let mut bytes = alloc::vec![0, 0, 0, 8];
         bytes.extend_from_slice(&HNTI);
-        let item = parse_box(&bytes).unwrap().0;
+        let item = typed_box(&bytes, &HNTI, "expected hnti").unwrap();
         assert_eq!(item.four_cc(), HNTI);
         assert!(item.payload().is_empty());
-        require_type(&bytes, &HNTI, "expected hnti").unwrap();
-        assert!(require_type(&bytes, &RTP, "expected rtp").is_err());
-        assert!(require_type(&bytes[..6], &HNTI, "expected hnti").is_err());
+        assert!(typed_box(&bytes, &RTP, "expected rtp").is_err());
+        assert!(typed_box(&bytes[..6], &HNTI, "expected hnti").is_err());
     }
 }
 
@@ -186,8 +190,7 @@ impl<'a> Parse<'a> for RtpHintInformation {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &RTP, "expected rtp")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &RTP, "expected rtp")?.payload())
     }
 }
 
@@ -244,8 +247,7 @@ impl<'a> Parse<'a> for SdpHintInformation {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &SDP, "expected sdp")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &SDP, "expected sdp")?.payload())
     }
 }
 
@@ -363,8 +365,7 @@ impl<'a> Parse<'a> for HintInformationBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &HNTI, "expected hnti")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &HNTI, "expected hnti")?.payload())
     }
 }
 
@@ -443,8 +444,7 @@ macro_rules! stat_u64_box {
                 type Error = Error;
 
                 fn parse(bytes: &'a [u8]) -> Result<Self> {
-                    require_type(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?;
-                    Self::parse_body(parse_box(bytes)?.0.payload())
+                    Self::parse_body(typed_box(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?.payload())
                 }
             }
 
@@ -525,8 +525,7 @@ macro_rules! stat_u32_box {
                 type Error = Error;
 
                 fn parse(bytes: &'a [u8]) -> Result<Self> {
-                    require_type(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?;
-                    Self::parse_body(parse_box(bytes)?.0.payload())
+                    Self::parse_body(typed_box(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?.payload())
                 }
             }
 
@@ -606,8 +605,7 @@ macro_rules! stat_i32_box {
                 type Error = Error;
 
                 fn parse(bytes: &'a [u8]) -> Result<Self> {
-                    require_type(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?;
-                    Self::parse_body(parse_box(bytes)?.0.payload())
+                    Self::parse_body(typed_box(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?.payload())
                 }
             }
 
@@ -693,8 +691,7 @@ impl<'a> Parse<'a> for MaxrBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &MAXR, "expected maxr")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &MAXR, "expected maxr")?.payload())
     }
 }
 
@@ -777,8 +774,7 @@ impl<'a> Parse<'a> for PaytBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &PAYT, "expected payt")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &PAYT, "expected payt")?.payload())
     }
 }
 
@@ -979,8 +975,7 @@ impl<'a> Parse<'a> for HintStatisticsBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &HINF, "expected hinf")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &HINF, "expected hinf")?.payload())
     }
 }
 
@@ -1047,8 +1042,7 @@ impl<'a> Parse<'a> for TimescaleEntryBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &TIMS, "expected tims")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &TIMS, "expected tims")?.payload())
     }
 }
 
@@ -1110,8 +1104,7 @@ macro_rules! signed_offset_box {
                 type Error = Error;
 
                 fn parse(bytes: &'a [u8]) -> Result<Self> {
-                    require_type(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?;
-                    Self::parse_body(parse_box(bytes)?.0.payload())
+                    Self::parse_body(typed_box(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?.payload())
                 }
             }
 
@@ -1185,8 +1178,7 @@ impl<'a> Parse<'a> for TimestampSynchronyBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &TSSY, "expected tssy")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &TSSY, "expected tssy")?.payload())
     }
 }
 
@@ -1245,8 +1237,7 @@ impl<'a> Parse<'a> for ReceivedSsrcBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &RSSR, "expected rssr")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &RSSR, "expected rssr")?.payload())
     }
 }
 
@@ -1302,8 +1293,7 @@ impl<'a> Parse<'a> for RtpHdrExtBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &RTPX, "expected rtpx")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &RTPX, "expected rtpx")?.payload())
     }
 }
 
@@ -1368,8 +1358,7 @@ impl<'a> Parse<'a> for ReceivedCsrcBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &RCSR, "expected rcsr")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &RCSR, "expected rcsr")?.payload())
     }
 }
 
@@ -1575,8 +1564,7 @@ impl<'a> Parse<'a> for SrtpProcessBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &SRPP, "expected srpp")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &SRPP, "expected srpp")?.payload())
     }
 }
 
@@ -1678,8 +1666,7 @@ macro_rules! ts_section_box {
                 type Error = Error;
 
                 fn parse(bytes: &'a [u8]) -> Result<Self> {
-                    require_type(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?;
-                    Self::parse_body(parse_box(bytes)?.0.payload())
+                    Self::parse_body(typed_box(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?.payload())
                 }
             }
 
@@ -1904,8 +1891,7 @@ impl<'a> Parse<'a> for TsTimingBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &TSTI, "expected tsti")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &TSTI, "expected tsti")?.payload())
     }
 }
 
@@ -1987,8 +1973,7 @@ impl<'a> Parse<'a> for InitialSampleTimeBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        require_type(bytes, &ISTM, "expected istm")?;
-        Self::parse_body(parse_box(bytes)?.0.payload())
+        Self::parse_body(typed_box(bytes, &ISTM, "expected istm")?.payload())
     }
 }
 
