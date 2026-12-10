@@ -58,7 +58,7 @@ fn two_paths_merge_to_the_source_minus_the_double_losses() {
     }
     arrivals.sort_by_key(|(t, _, _)| *t);
 
-    let max_queued = bounds().max_waiting() + 1;
+    let max_queued = bounds().max_waiting(PATHS.len()) + 1;
     let mut merge = ByteMerge::new(
         MergePolicy::Hitless2022_7 { bounds: bounds() },
         PATHS.len(),
@@ -107,7 +107,7 @@ fn a_hitless_merge_rejects_what_it_could_not_release_within_max_queued() {
     let mut merge = ByteMerge::new(
         MergePolicy::Hitless2022_7 { bounds: bounds() },
         2,
-        bounds().max_waiting() + 1,
+        bounds().max_waiting(2) + 1,
     )
     .unwrap();
     let packet = |seq: u16| {
@@ -127,5 +127,5 @@ fn a_hitless_merge_rejects_what_it_could_not_release_within_max_queued() {
     };
     assert!(matches!(err, MergeError::QueueFull { .. }), "{err:?}");
     assert!(fed > 0);
-    assert!(merge.len() <= bounds().max_waiting() + 1);
+    assert!(merge.len() <= bounds().max_waiting(2) + 1);
 }

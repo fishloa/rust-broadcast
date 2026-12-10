@@ -37,7 +37,9 @@
 //! message to `st2022`'s [`SeamlessMerger`], which owns the RTP header parse,
 //! the sequence-number window (over `rtp-packet`'s reorder buffer) and the
 //! skew wait; this module only maps sources to paths and bounds what the
-//! merger may release. Packets no path delivered, and messages it skipped,
+//! merger may release. A source is merged once one of its messages has been
+//! found identical to the stream's at the same position, so a source that
+//! appears after the others fills no hole until then. Packets no path delivered, and messages it skipped,
 //! come back as [`Damage`] through [`ByteMerge::take_damage`].
 //!
 //! # Bounding
@@ -201,7 +203,8 @@ pub enum MergeConfigError {
     #[error("hitless merge needs max_queued of at least {needed}, got {max_queued}")]
     #[non_exhaustive]
     HitlessQueueTooSmall {
-        /// The smallest `max_queued` the merger's `max_held` allows.
+        /// The smallest `max_queued` the merger's `max_held` and the number
+        /// of sources allow.
         needed: usize,
         /// The configured queue bound.
         max_queued: usize,
@@ -1044,10 +1047,10 @@ mod tests {
     #[test]
     fn a_hitless_queue_must_hold_what_the_merger_may_release() {
         assert_eq!(
-            ByteMerge::new(hitless(4), 2, 8).unwrap_err(),
+            ByteMerge::new(hitless(4), 2, 18).unwrap_err(),
             MergeConfigError::HitlessQueueTooSmall {
-                needed: 9,
-                max_queued: 8
+                needed: 19,
+                max_queued: 18
             }
         );
         let err = ByteMerge::new(hitless(0), 2, 10).unwrap_err();
@@ -1064,31 +1067,36 @@ mod tests {
             .name(),
             "hitless merge queue too small"
         );
-        assert!(ByteMerge::new(hitless(4), 2, 9).is_ok());
+        assert!(ByteMerge::new(hitless(4), 2, 19).is_ok());
+        assert!(
+            ByteMerge::new(hitless(4), 1, 12).is_ok(),
+            "one path: the window, and a window, one more and two on trial"
+        );
+        assert!(ByteMerge::new(hitless(4), 1, 11).is_err());
     }
 
     #[test]
     fn untaken_reports_never_block_the_stream_and_their_overflow_is_counted() {
-        let mut merge = ByteMerge::new(hitless(4), 2, 9).unwrap();
+        let mut merge = ByteMerge::new(hitless(4), 2, 19).unwrap();
         for _ in 0..100 {
             merge
                 .feed(SourceId::new(0), Bytes::from_static(b"x"), Instant::ZERO)
                 .unwrap();
         }
         merge.feed(SourceId::new(0), rtp(1), Instant::ZERO).unwrap();
-        assert_eq!(merge.damage_dropped(), 100 - 9);
-        assert_eq!(merge.take_damage().len(), 9);
-        assert_eq!(merge.damage_dropped(), 100 - 9, "the count is cumulative");
+        assert_eq!(merge.damage_dropped(), 100 - 19);
+        assert_eq!(merge.take_damage().len(), 19);
+        assert_eq!(merge.damage_dropped(), 100 - 19, "the count is cumulative");
     }
 
     #[test]
     fn hitless_uses_the_first_copy_and_reports_a_double_loss() {
-        let mut merge = ByteMerge::new(hitless(4), 2, 11).unwrap();
+        let mut merge = ByteMerge::new(hitless(4), 2, 19).unwrap();
         let (a, b) = (SourceId::new(0), SourceId::new(1));
         merge.feed(a, rtp(10), Instant::from_millis(0)).unwrap();
+        merge.feed(b, rtp(10), Instant::from_millis(1)).unwrap();
         assert_eq!(merge.next_deadline(), Some(Instant::from_millis(10)));
         merge.on_deadline(Instant::from_millis(10));
-        merge.feed(b, rtp(10), Instant::from_millis(11)).unwrap();
         merge.feed(b, rtp(11), Instant::from_millis(11)).unwrap();
         merge.feed(a, rtp(13), Instant::from_millis(12)).unwrap();
         assert_eq!(merge.len(), 2);

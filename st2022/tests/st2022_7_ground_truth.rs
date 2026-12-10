@@ -533,3 +533,30 @@ fn a_packet_a_quarter_of_the_space_behind_its_path_is_late() {
     assert_eq!(out.delivered, whole(40_000));
     assert_eq!((out.lost.len(), out.resyncs), (0, 0));
 }
+
+/// A path that appears long after the startup, 40 000 packets behind with a
+/// 40 500-packet window: its sequence numbers also read as 25 536 ahead.
+/// The reading ahead is refuted when the stream gets there, the path is
+/// confirmed when it reaches what the stream delivered since it appeared,
+/// and from then on it fills path A's holes: one path A opened while B was
+/// still on trial, one later.
+#[test]
+fn a_path_joining_late_beyond_half_the_space_is_confirmed_within_its_lag() {
+    let lag = 40_000u64;
+    let bounds = MergeBounds::for_profile(Profile::Server, ReceiverClass::C, StreamClass::Hbr)
+        .with_max_skew(Duration::from_micros(lag + 1));
+    let n = 300_000u64;
+    let mut arrivals = Vec::new();
+    for i in 0..n {
+        let d = packet(i as u16, (i as u32) * 100, SSRC, i);
+        if i != 105_000 && i != 190_000 {
+            arrivals.push((i * US, 0, d.clone()));
+        }
+        if i >= 60_000 && i != 150_000 && i + lag < n {
+            arrivals.push(((i + lag) * US, 1, d));
+        }
+    }
+    let out = merge(2, bounds, arrivals, |i| i as u16);
+    assert_eq!(out.delivered, whole(n));
+    assert_eq!((out.lost.len(), out.resyncs, out.informational), (0, 0, 0));
+}
