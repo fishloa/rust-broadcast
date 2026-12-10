@@ -35,7 +35,7 @@ pub fn unescape_into(out: &mut Vec<u8>, escaped: &[u8]) {
         if at < EMULATION_BYTE_RUN_LEN
             || at - EMULATION_BYTE_RUN_LEN < copied
             || escaped[at - 1] != 0
-            || escaped[at - 2] != 0
+            || escaped[at - EMULATION_BYTE_RUN_LEN] != 0
         {
             continue;
         }
