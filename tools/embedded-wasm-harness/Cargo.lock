@@ -494,6 +494,7 @@ version = "0.12.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "memchr",
  "mpeg-pes",
  "mpeg-ts",
  "serde",
