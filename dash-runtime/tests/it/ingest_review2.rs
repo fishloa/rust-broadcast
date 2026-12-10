@@ -559,3 +559,219 @@ fn m4_the_interface1_mpd_names_codecs_from_the_header() {
     let rep = &mpd.periods[0].adaptation_sets[0].representations[0];
     assert_eq!(rep.common.codecs.as_deref(), Some("avc1.42C00D"));
 }
+
+/// Answer 200 until the first segment request (not the probe, manifest or a
+/// header), which is returned unanswered.
+fn until_segment(
+    s: &mut CmafSender,
+    now: Instant,
+) -> dash_runtime::ingest::interface2::sender::OutboundRequest {
+    for _ in 0..10 {
+        let request = s.poll(now).expect("a request is due");
+        if request.body.as_ref() == b"S" {
+            return request;
+        }
+        s.on_response(request.id, &ResponseHead::new(StatusCode::OK), now);
+    }
+    panic!("no segment was requested");
+}
+
+fn gave_up(s: &mut CmafSender) -> Vec<Option<StatusCode>> {
+    std::iter::from_fn(|| s.next_event())
+        .filter_map(|e| match e {
+            CmafSenderEvent::GaveUp { status, .. } => Some(status),
+            _ => None,
+        })
+        .collect()
+}
+
+/// m8: a segment redirected same-origin is resent to the `Location`, after
+/// its header (the redirect is an error response, §6.2 item 6).
+#[test]
+fn m8_a_redirected_segment_follows_its_location() {
+    let mut s = started(CmafNaming::Manifest);
+    let segment = until_segment(&mut s, at(0));
+    s.on_response(
+        segment.id,
+        &ResponseHead::new(StatusCode::TEMPORARY_REDIRECT).with_location("/pp/moved/1.m4s"),
+        at(0),
+    );
+    let header = s.poll(at(0)).unwrap();
+    assert!(header.url.path().ends_with("init.mp4"), "{}", header.url);
+    s.on_response(header.id, &ResponseHead::new(StatusCode::OK), at(0));
+    let moved = s.poll(at(0)).unwrap();
+    assert_eq!(moved.url.path(), "/pp/moved/1.m4s");
+}
+
+/// m8: a redirect off `https`, one without `Location`, and one past the
+/// redirect limit are each given up.
+#[test]
+fn m8_refused_redirects_give_the_segment_up() {
+    let location = |l: Option<&'static str>| {
+        let head = ResponseHead::new(StatusCode::TEMPORARY_REDIRECT);
+        match l {
+            Some(l) => head.with_location(l),
+            None => head,
+        }
+    };
+    for (label, answer) in [
+        ("downgrade", location(Some("http://h/pp/v/1.m4s"))),
+        ("no location", location(None)),
+    ] {
+        let mut s = started(CmafNaming::Manifest);
+        let segment = until_segment(&mut s, at(0));
+        s.on_response(segment.id, &answer, at(0));
+        assert_eq!(
+            gave_up(&mut s),
+            [Some(StatusCode::TEMPORARY_REDIRECT)],
+            "{label}"
+        );
+    }
+    let mut s = started(CmafNaming::Manifest);
+    let mut request = until_segment(&mut s, at(0));
+    let mut redirects = 0;
+    loop {
+        s.on_response(request.id, &location(Some("/pp/loop/1.m4s")), at(0));
+        redirects += 1;
+        let next = loop {
+            match s.poll(at(0)) {
+                Some(r) if r.body.as_ref() == b"S" => break Some(r),
+                Some(r) => s.on_response(r.id, &ResponseHead::new(StatusCode::OK), at(0)),
+                None => break None,
+            }
+        };
+        match next {
+            Some(next) => request = next,
+            None => break,
+        }
+    }
+    assert_eq!(redirects, limits().max_redirects + 1);
+    assert_eq!(gave_up(&mut s), [Some(StatusCode::TEMPORARY_REDIRECT)]);
+}
+
+/// m8: a segment's challenge is answered once; a second 401 stops.
+#[test]
+fn m8_a_segment_401_is_answered_once() {
+    let config = CmafSenderConfig::new(
+        url::Url::parse("https://h/pp/").unwrap(),
+        CmafNaming::Manifest,
+        "ua",
+        timings(),
+        limits(),
+    )
+    .unwrap()
+    .with_credentials(broadcast_auth::Credentials::new("u", "p"));
+    let mut s = CmafSender::new(config, vec![video()], at(0));
+    s.on_header("v", Bytes::from_static(b"H"), at(0));
+    s.on_segment("v", Bytes::from_static(b"S"), SEG, at(0));
+    let challenge =
+        ResponseHead::new(StatusCode::UNAUTHORIZED).with_www_authenticate(r#"Basic realm="x""#);
+    let segment = until_segment(&mut s, at(0));
+    s.on_response(segment.id, &challenge, at(0));
+    let again = until_segment(&mut s, at(0));
+    assert!(again.authorization.is_some(), "the challenge is answered");
+    s.on_response(again.id, &challenge, at(0));
+    assert!(s.is_stopped());
+}
+
+/// m8: after a transport failure the header goes up again, after the retry
+/// interval, before the segment (§6.2 items 5-6).
+#[test]
+fn m8_a_transport_failure_resends_the_header_after_the_interval() {
+    use dash_runtime::ingest::interface2::sender::TransportFailure;
+    for failure in [TransportFailure::Timeout, TransportFailure::Aborted] {
+        let mut s = started(CmafNaming::Manifest);
+        let segment = until_segment(&mut s, at(0));
+        s.on_failure(segment.id, failure, at(0));
+        assert!(s.poll(at(0)).is_none(), "{failure:?}: not at once");
+        assert_eq!(s.next_deadline(), Some(at(1_000)), "{failure:?}");
+        let header = s.poll(at(1_000)).unwrap();
+        assert_eq!(header.body.as_ref(), b"H", "{failure:?}");
+        s.on_response(header.id, &ResponseHead::new(StatusCode::OK), at(1_000));
+        assert_eq!(s.poll(at(1_000)).unwrap().body.as_ref(), b"S");
+    }
+}
+
+/// m8: past `max_queued` waiting segments the oldest is given up.
+#[test]
+fn m8_queue_overflow_gives_the_oldest_up() {
+    let config = CmafSenderConfig::new(
+        url::Url::parse("https://h/pp/").unwrap(),
+        CmafNaming::Streams,
+        "ua",
+        timings(),
+        limits().with_max_queued(2),
+    )
+    .unwrap();
+    let mut s = CmafSender::new(config, vec![video()], at(0));
+    for body in [&b"1"[..], b"2", b"3"] {
+        s.on_segment("v", Bytes::from(body.to_vec()), SEG, at(0));
+    }
+    assert_eq!(gave_up(&mut s), [None]);
+}
+
+/// m8: no deadline while the tracks wait behind the probe or the only
+/// track's request is in flight, and a header's retry once it failed: a
+/// waiting segment never makes the deadline `now` while it cannot go.
+#[test]
+fn m8_next_deadline_follows_what_waits() {
+    let mut s = started(CmafNaming::Streams);
+    let probe = s.poll(at(0)).unwrap();
+    assert_eq!(s.next_deadline(), None, "the tracks wait behind the probe");
+    s.on_response(probe.id, &ResponseHead::new(StatusCode::OK), at(0));
+    let header = s.poll(at(0)).unwrap();
+    assert_eq!(s.next_deadline(), None, "only the header, in flight");
+    s.on_response(
+        header.id,
+        &ResponseHead::new(StatusCode::SERVICE_UNAVAILABLE),
+        at(0),
+    );
+    assert_eq!(s.next_deadline(), Some(at(1_000)), "the header's retry");
+}
+
+/// m8: every CMAF track type takes its own extension under `Streams()`.
+#[test]
+fn m8_streams_names_carry_each_cmaf_extension() {
+    let tracks = vec![
+        CmafTrack::new("a", CmafMedia::Audio, 48_000, SEG, 1),
+        CmafTrack::new("t", CmafMedia::Text, 1_000, SEG, 1),
+        CmafTrack::new("m", CmafMedia::Metadata, 1_000, SEG, 1),
+    ];
+    let mut s = cmaf(CmafNaming::Streams, tracks);
+    for id in ["a", "t", "m"] {
+        s.on_header(id, Bytes::from_static(b"H"), at(0));
+    }
+    let mut paths = Vec::new();
+    while let Some(request) = s.poll(at(0)) {
+        paths.push(request.url.path().to_owned());
+        s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(0));
+    }
+    assert_eq!(
+        paths,
+        [
+            "/pp/",
+            "/pp/Streams(a.cmfa)",
+            "/pp/Streams(t.cmft)",
+            "/pp/Streams(m.cmfm)"
+        ]
+    );
+}
+
+/// m8: a track added twice is refused; a removed track's waiting segments
+/// are given up and a late response for it is ignored.
+#[test]
+fn m8_the_track_set_changes() {
+    let mut s = started(CmafNaming::Streams);
+    s.add_track(video(), at(0));
+    assert!(matches!(
+        s.next_event(),
+        Some(CmafSenderEvent::TrackRefused { .. })
+    ));
+    let probe = s.poll(at(0)).unwrap();
+    s.on_response(probe.id, &ResponseHead::new(StatusCode::OK), at(0));
+    let header = s.poll(at(0)).unwrap();
+    s.remove_track("v", at(0));
+    assert_eq!(gave_up(&mut s), [None]);
+    s.on_response(header.id, &ResponseHead::new(StatusCode::OK), at(0));
+    assert!(s.poll(at(0)).is_none());
+}
