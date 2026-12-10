@@ -518,6 +518,10 @@ impl OutgoingSegment {
 pub struct RequestId(u64);
 
 impl RequestId {
+    pub(crate) fn from_counter(counter: u64) -> Self {
+        Self(counter)
+    }
+
     /// The request's sequence number in this session.
     #[must_use]
     pub fn get(self) -> u64 {
@@ -1310,15 +1314,11 @@ impl Sender {
     /// host, or an origin the caller allows; never to plain `http` from
     /// `https`.
     fn may_redirect_to(&self, target: &Url) -> bool {
-        let session = &self.config.session_url;
-        let downgrade = session.scheme() == SECURE_SCHEME && target.scheme() != SECURE_SCHEME;
-        if downgrade || !matches!(target.scheme(), "http" | "https") {
-            return false;
-        }
-        let origin = target.origin();
-        origin == session.origin()
-            || (target.scheme() == SECURE_SCHEME && target.host() == session.host())
-            || self.config.redirect_origins.contains(&origin)
+        may_redirect_to(
+            &self.config.session_url,
+            target,
+            &self.config.redirect_origins,
+        )
     }
 
     /// Request `id` ended without a response (§7.1.3 item 1).
@@ -1517,6 +1517,20 @@ impl Sender {
     pub fn next_event(&mut self) -> Option<SenderEvent> {
         self.events.pop_front()
     }
+}
+
+/// Whether an upload under `session` may follow a redirect to `target`: the
+/// session's origin, an `https` upgrade of its host, or an origin in
+/// `allowed`; never plain `http` from `https` (§5.2 item 1, §5.3 item 6).
+pub(crate) fn may_redirect_to(session: &Url, target: &Url, allowed: &[url::Origin]) -> bool {
+    let downgrade = session.scheme() == SECURE_SCHEME && target.scheme() != SECURE_SCHEME;
+    if downgrade || !matches!(target.scheme(), "http" | "https") {
+        return false;
+    }
+    let origin = target.origin();
+    origin == session.origin()
+        || (target.scheme() == SECURE_SCHEME && target.host() == session.host())
+        || allowed.contains(&origin)
 }
 
 /// `duration` in whole seconds, rounded up: `EXT-X-TARGETDURATION` (RFC 8216
