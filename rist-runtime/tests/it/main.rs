@@ -7,6 +7,7 @@ mod librist_main_interop;
 mod main_profile_captures;
 mod nack_padding;
 mod parse_truncation;
+mod review_regressions;
 mod review_transport_ancillary;
 mod rist_fixture_range_nack_pcap;
 mod round_trip;
