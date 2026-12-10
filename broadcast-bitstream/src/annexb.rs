@@ -219,7 +219,7 @@ impl<'a> Iterator for AnnexBNalIter<'a> {
 /// Recorded exception to the no-raw-byte rule: a stream-format converter
 /// produces bytes.
 pub fn annexb_to_length_prefixed(annexb: &[u8]) -> Vec<u8> {
-    length_prefix(annexb.len(), iter_annexb_nals(annexb))
+    annexb_to_length_prefixed_with(annexb, |_| {})
 }
 
 /// [`annexb_to_length_prefixed`] with one visit per NAL unit during the same
@@ -310,82 +310,6 @@ pub fn iter_length_prefixed_nals_with(lp: &[u8], length_size: usize) -> Result<V
         off = end;
     }
     Ok(nals)
-}
-
-/// Allocation-free iterator over a length-prefixed buffer, for callers that
-/// only walk the NAL units once. The whole buffer is validated up front with
-/// the same rules as [`iter_length_prefixed_nals_with`], so every yielded NAL
-/// is well-formed and the iterator cannot fail mid-walk.
-///
-/// # Errors
-/// The same invalid length size, truncated prefix or overrun as
-/// [`iter_length_prefixed_nals_with`].
-pub fn iter_length_prefixed_nals_iter(
-    lp: &[u8],
-    length_size: usize,
-) -> Result<LengthPrefixedNalIter<'_>> {
-    if !VALID_NAL_LENGTH_SIZES.contains(&length_size) {
-        return Err(Error::InvalidValue(InvalidValue::new(
-            "NAL length size",
-            length_size as u64,
-            "must be 1, 2 or 4 (lengthSizeMinusOne 0/1/3; 2 is reserved)",
-        )));
-    }
-    let mut off = 0usize;
-    while off < lp.len() {
-        let prefix_end =
-            off.checked_add(length_size)
-                .ok_or(Error::BufferTooShort(BufferTooShort::new(
-                    usize::MAX,
-                    lp.len(),
-                    "NAL length prefix",
-                )))?;
-        need_in(lp, prefix_end, "NAL length prefix")?;
-        let mut len = 0usize;
-        for &byte in &lp[off..prefix_end] {
-            len = (len << u8::BITS as usize) | usize::from(byte);
-        }
-        let end = prefix_end
-            .checked_add(len)
-            .ok_or(Error::BufferTooShort(BufferTooShort::new(
-                usize::MAX,
-                lp.len(),
-                "NAL length prefix overflows the buffer offset",
-            )))?;
-        need_in(lp, end, "NAL payload")?;
-        off = end;
-    }
-    Ok(LengthPrefixedNalIter {
-        lp,
-        length_size,
-        off: 0,
-    })
-}
-
-/// Iterator returned by [`iter_length_prefixed_nals_iter`].
-#[non_exhaustive]
-pub struct LengthPrefixedNalIter<'a> {
-    lp: &'a [u8],
-    length_size: usize,
-    off: usize,
-}
-
-impl<'a> Iterator for LengthPrefixedNalIter<'a> {
-    type Item = &'a [u8];
-
-    fn next(&mut self) -> Option<&'a [u8]> {
-        if self.off >= self.lp.len() {
-            return None;
-        }
-        let start = self.off + self.length_size;
-        let mut len = 0usize;
-        for &byte in &self.lp[self.off..start] {
-            len = (len << u8::BITS as usize) | usize::from(byte);
-        }
-        let end = start + len;
-        self.off = end;
-        Some(&self.lp[start..end])
-    }
 }
 
 /// How many NAL units the well-formed head of a length-prefixed buffer holds:
@@ -881,13 +805,6 @@ mod tests {
             let converted = annexb_to_length_prefixed_with(data, |nal| visited.push(nal));
             assert_eq!(visited, expected, "one-pass visitor drifted");
             assert_eq!(converted, annexb_to_length_prefixed(data));
-            let lp = annexb_to_length_prefixed(data);
-            assert_eq!(
-                iter_length_prefixed_nals_iter(&lp, NAL_LENGTH_SIZE)
-                    .expect("well-formed")
-                    .collect::<Vec<_>>(),
-                iter_length_prefixed_nals(&lp).expect("well-formed")
-            );
         }
     }
 }
