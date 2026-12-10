@@ -234,6 +234,10 @@ impl Trial {
                 Weight::Verified
             }
             Reading::LegacyKeepAlive(mac) if self.mac == Some(mac) => Weight::Verified,
+            Reading::LegacyKeepAlive(mac) if self.mac.is_none() => {
+                self.mac = Some(mac);
+                Weight::Nothing
+            }
             Reading::LegacyKeepAlive(mac) => {
                 if self.verified == 0 {
                     self.mac = Some(mac);
@@ -317,13 +321,16 @@ impl Spending {
 ///   keep-alive or a payload with nothing to check (a sender using only
 ///   the legacy encapsulations of §10 is verified by its second
 ///   keep-alive, and its data must not cost a derivation each until
-///   then). Otherwise the key is dropped. Either way an unverified packet
-///   is refused. A verified packet under another nonce takes the trial
-///   over.
+///   then). A payload with nothing to check does not take the place of a
+///   trial key that has learned a MAC address from a keep-alive. Otherwise
+///   the key is dropped. Either way an unverified packet is refused. A
+///   verified packet under another nonce takes the trial over.
 /// - Until a trial key has verified [`PROVEN_PACKETS`] packets, every
 ///   packet under it that could have been verified and was not (a payload
-///   on the VSF EtherType, a legacy keep-alive) costs one unit of the same
-///   budget, and when the budget is spent the key is dropped. A payload
+///   on the VSF EtherType, a legacy keep-alive whose MAC address differs
+///   from the one learned) costs one unit of the same budget, and when the
+///   budget is spent the key is dropped. The first legacy keep-alive under
+///   a key only teaches its MAC address and costs nothing. A payload
 ///   with nothing to check costs nothing and gains nothing: under a trial
 ///   key it is refused. So each attempt to pass off a payload costs
 ///   budget: a party without the passphrase gets at most
@@ -595,7 +602,8 @@ impl PskDecryptor {
         let weight = fresh.weigh(read(protocol, &clear));
         let verified = weight == Weight::Verified;
         let unproven = self.trial.as_ref().is_none_or(|t| t.verified == 0);
-        let promising = unproven && (fresh.mac.is_some() || weight == Weight::Nothing);
+        let unlearned = self.trial.as_ref().is_none_or(|t| t.mac.is_none());
+        let promising = unproven && weight == Weight::Nothing && (fresh.mac.is_some() || unlearned);
         if verified || promising {
             self.trial = Some(fresh);
         } else if let Some(announced) = announced
