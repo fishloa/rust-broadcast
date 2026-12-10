@@ -266,6 +266,11 @@ impl Builder<'_> {
                     }
                     let at = self.pattern(inner, depth + 1)?;
                     let c = &self.cycles.0[at];
+                    // A target built earlier for its own `S` may itself
+                    // reference a Pattern; nesting it would be a second level.
+                    if c.steps.iter().any(|s| matches!(s.unit, Unit::Nested(_))) {
+                        return Err(AddressError::PatternCycle { id });
+                    }
                     steps.push(Step {
                         unit: Unit::Nested(at),
                         n,
