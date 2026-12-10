@@ -20,10 +20,7 @@ const GUARD: Duration = Duration::from_secs(15);
 
 /// A loopback RTMP server stating `caps`, returning the FLV it received and
 /// the capabilities the client stated.
-async fn serve(
-    listener: TcpListener,
-    caps: Option<EnhancedCaps>,
-) -> (Vec<u8>, EnhancedCaps) {
+async fn serve(listener: TcpListener, caps: Option<EnhancedCaps>) -> (Vec<u8>, EnhancedCaps) {
     let (mut sock, _) = listener.accept().await.expect("accept");
     let mut session = ServerSession::new(
         RtmpServerConfig::for_profile(broadcast_core::Profile::Server).with_enhanced(caps),
@@ -51,7 +48,8 @@ async fn serve(
 }
 
 fn source() -> Option<test_harness::collect::Collected> {
-    let bytes = test_fixtures::require_bytes("rtmp/enhanced/gen-h264-aac-ac3.mp4", "push_rtmp_ertmp")?;
+    let bytes =
+        test_fixtures::require_bytes("rtmp/enhanced/gen-h264-aac-ac3.mp4", "push_rtmp_ertmp")?;
     Some(
         test_harness::collect::media_from_mp4(&bytes, test_harness::collect::CollectMode::Seekable)
             .expect("demux the H.264 + AAC + AC-3 source"),
@@ -119,8 +117,15 @@ async fn a_forwarding_server_gets_every_track_and_reads_the_push_caps() {
         .await
         .expect("server task must not hang")
         .expect("server task");
-    assert!(stated.lists(*b"ac-3") && stated.lists(*b"hvc1"), "{stated:?}");
-    assert!(stated.caps_ex.is_some_and(|c| c.contains(CapsEx::MULTITRACK)));
+    assert!(
+        stated.lists(*b"ac-3") && stated.lists(*b"hvc1"),
+        "{stated:?}"
+    );
+    assert!(
+        stated
+            .caps_ex
+            .is_some_and(|c| c.contains(CapsEx::MULTITRACK))
+    );
     let back = test_harness::collect::media_from_flv(&flv).expect("re-demux");
     let shape = |m: &test_harness::collect::Collected| {
         let mut v: Vec<_> = m

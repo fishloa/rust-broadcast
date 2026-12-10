@@ -419,7 +419,8 @@ impl RtmpRoute {
         )
         .with_session(
             rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Server)
-                .with_expected_stream_key(self.stream_key.clone()),
+                .with_expected_stream_key(self.stream_key.clone())
+                .with_enhanced(Some(transmux::flv_ingest_caps())),
         );
         let prebound = self.prebound.lock().take();
         let acceptor = match prebound {

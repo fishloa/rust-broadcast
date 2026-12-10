@@ -353,6 +353,12 @@ fn codec(error: isobmff::Error) -> FlvError {
 
 // ── Mux: a track configuration to its FLV carriage ──────────────────────
 
+/// Every FourCC [`carriage`] writes, video then audio.
+pub(crate) const WRITTEN_FOURCCS: [[u8; 4]; 12] = [
+    *b"avc1", *b"hvc1", *b"vvc1", *b"av01", *b"vp09", *b"vp08", *b"mp4a", *b"Opus", *b"fLaC",
+    *b"ac-3", *b"ec-3", *b".mp3",
+];
+
 /// How one IR track is carried in FLV.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Carriage {

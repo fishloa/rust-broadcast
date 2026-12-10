@@ -6,7 +6,10 @@
 //! §E.4.2/§E.4.3) — **not** MPEG-2 TS (issue #934: the pre-fix defect muxed
 //! every push output, RTMP included, to MPEG-2 TS and shipped those TS bytes
 //! as a video message, which no RTMP server can decode). `PushTransport::setup`
-//! sends `onMetaData` plus the AVC/AAC sequence headers (`avcC`/ASC) once, then
+//! checks the tracks against the server's Enhanced RTMP capabilities, sends
+//! `onMetaData` plus every track's sequence header once (AVC/AAC in the
+//! Annex E layout, the E-RTMP FourCC codecs and further tracks as E-RTMP
+//! messages), then
 //! the connection's `RtmpMuxStage` frames every later sample as FLV-framed
 //! payloads (`transmux::flv_frame_payloads`) dispatched through
 //! `send_video`/`send_audio` — see `transmux::flv` for the tag-body layout this
@@ -201,7 +204,8 @@ impl PushTransport for RtmpTransport {
                 target,
                 rtmp_runtime::client::RtmpClientConfig::for_profile(
                     broadcast_core::Profile::Server,
-                ),
+                )
+                .with_enhanced(Some(transmux::flv_publisher_caps())),
                 config.timeouts,
             ))
             .await
@@ -244,16 +248,17 @@ impl PushTransport for RtmpTransport {
             .map_err(RtmpPushError::Io)
     }
 
-    /// FLV's mainstream is AVC video + AAC audio only (issue #942) — see
-    /// `transmux::flv_track_kind`.
+    /// The codecs FLV carries: AVC and AAC, and the Enhanced RTMP FourCC
+    /// codecs — see `transmux::flv_track_kind`.
     fn supports_codec(&self, config: &CodecConfig) -> bool {
         flv_track_kind(config).is_some()
     }
 
-    /// Send `onMetaData` plus the AVC/AAC sequence headers (`avcC`/ASC) once,
-    /// before any frame data (issue #934) — a decoder cannot initialise
-    /// without them. Tracks this transport cannot carry over RTMP (anything
-    /// but AVC/AAC — see `transmux::flv_track_kind`) are excluded here.
+    /// Send `onMetaData` plus every track's sequence header once, before any
+    /// frame data (issue #934) — a decoder cannot initialise without them.
+    /// Tracks FLV cannot carry (`transmux::flv_track_kind`) are excluded; a
+    /// codec or further track the server's `connect` `_result` did not offer
+    /// is refused with [`RtmpProtocolError::NotOffered`].
     ///
     /// This is also where the connection's [`RtmpMuxStage`] is created and
     /// given its tracks: the stage frames every later message, so its chunk
@@ -273,11 +278,16 @@ impl PushTransport for RtmpTransport {
         // plans them (the RTMP publisher's own sequence, RTMP 1.0 §7.1). The
         // muxer then writes only the frame messages, on its own chunk streams,
         // so one writer never inherits another's chunk-header state.
-        let plan = publish_open(
-            &transmux::publish_tracks(&flv_tracks)
-                .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Flv(e)))?,
-        )
-        .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Publish(e)))?;
+        let described = transmux::publish_tracks(&flv_tracks)
+            .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Flv(e)))?;
+        self.client
+            .as_mut()
+            .ok_or_else(|| RtmpPushError::Connect(RtmpConnectError::NotConnected))?
+            .server_caps()
+            .check_publish(&described)
+            .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::NotOffered(e)))?;
+        let plan = publish_open(&described)
+            .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Publish(e)))?;
         for message in plan {
             let bytes = {
                 let client = self
@@ -368,8 +378,8 @@ pub enum RtmpConnectError {
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum RtmpProtocolError {
-    /// No track of the batch can be published over RTMP (not AVC/AAC).
-    #[error("no AVC video or AAC audio track to publish over RTMP")]
+    /// No track of the batch has an FLV carriage.
+    #[error("no track FLV can carry to publish over RTMP")]
     NoCarriableTrack,
     /// Building the FLV/onMetaData payload failed.
     #[error(transparent)]
@@ -390,6 +400,11 @@ pub enum RtmpProtocolError {
     /// Encoding a message failed.
     #[error(transparent)]
     Encode(#[from] std::io::Error),
+    /// The server's `connect` `_result` did not offer a codec, or
+    /// multitrack, that the push would send (E-RTMP v2 "Enhancing
+    /// NetConnection connect Command").
+    #[error("the RTMP server did not offer it: {0}")]
+    NotOffered(rtmp_runtime::ertmp::NotOffered),
 }
 
 /// test hook: the `tcUrl` the shared URL parser gives the transport.

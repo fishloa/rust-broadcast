@@ -35,8 +35,8 @@ mod public_surface;
 mod push_drive;
 mod push_log_redaction;
 mod push_rtmp;
-mod push_rtmp_ertmp;
 mod push_rtmp_bounds;
+mod push_rtmp_ertmp;
 mod push_rtsp;
 mod push_rtsp_bounds;
 #[cfg(test)]

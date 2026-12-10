@@ -89,6 +89,7 @@ use crate::rebase::BreakRebase;
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
 use isobmff::avc_config::AVCConfigurationBox;
 use isobmff::mp4esds::{AUDIO_ES_ID, EsdsBox, OTI_MPEG4_AUDIO, STREAM_TYPE_AUDIO};
+use rtmp_runtime::ertmp::{CapsEx, CodecKey, EnhancedCaps, FourCcInfo};
 
 // ---------------------------------------------------------------------------
 // Spec constants (Adobe FLV v10.1 Annex E) — no magic numbers outside tests.
@@ -1582,6 +1583,38 @@ pub fn flv_track_kind(config: &CodecConfig) -> Option<FlvPayloadKind> {
     flv_codec::carriage(config).map(payload_kind)
 }
 
+/// The Enhanced RTMP capabilities a publisher built on this crate states in
+/// `connect` ("Enhancing NetConnection connect Command"): every FourCC
+/// [`FlvMuxStage`] and [`crate::rtmp::RtmpMuxStage`] write, and `Multitrack`
+/// (a further track of a media type is a multitrack message). `Reconnect` is
+/// not stated: acting on a reconnect request is the application's.
+#[must_use]
+pub fn flv_publisher_caps() -> EnhancedCaps {
+    let list = flv_codec::WRITTEN_FOURCCS
+        .iter()
+        .map(|fourcc| CodecKey::FourCc(*fourcc))
+        .collect();
+    EnhancedCaps::new()
+        .with_fourcc_list(list)
+        .with_caps_ex(CapsEx::MULTITRACK)
+}
+
+/// The Enhanced RTMP capabilities an ingest built on this crate states in its
+/// `connect` `_result`: it forwards any codec (`"*": CanForward` in both info
+/// maps; a FourCC the demuxer does not map is reported, never misread), reads
+/// multitrack messages and parses `ModEx`, applying a `TimestampOffsetNano`.
+#[must_use]
+pub fn flv_ingest_caps() -> EnhancedCaps {
+    EnhancedCaps::new()
+        .with_video_fourcc_info(alloc::vec![(CodecKey::Any, FourCcInfo::CAN_FORWARD)])
+        .with_audio_fourcc_info(alloc::vec![(CodecKey::Any, FourCcInfo::CAN_FORWARD)])
+        .with_caps_ex(
+            CapsEx::MULTITRACK
+                .union(CapsEx::MOD_EX)
+                .union(CapsEx::TIMESTAMP_NANO_OFFSET),
+        )
+}
+
 fn payload_kind(carriage: Carriage) -> FlvPayloadKind {
     if carriage.is_video() {
         FlvPayloadKind::Video
@@ -2113,6 +2146,27 @@ mod tests {
         );
         assert_eq!(two[1].body[0] & 0x0F, 6, "VideoPacketType Multitrack");
         assert_eq!(publish_tracks(&[data_track(3)]), Ok(Vec::new()));
+    }
+
+    /// The publisher states every FourCC it writes and `Multitrack`; the
+    /// ingest forwards any codec, so a publish of any carried track set
+    /// passes its check.
+    #[test]
+    fn the_stated_capabilities_cover_what_the_writer_sends() {
+        let publisher = flv_publisher_caps();
+        for fourcc in flv_codec::WRITTEN_FOURCCS {
+            assert!(publisher.lists(fourcc), "{fourcc:?}");
+        }
+        assert!(
+            publisher
+                .caps_ex
+                .is_some_and(|c| c.contains(CapsEx::MULTITRACK))
+        );
+        let ingest = flv_ingest_caps();
+        assert_eq!(ingest.video_info(*b"vp09"), Some(FourCcInfo::CAN_FORWARD));
+        let tracks = publish_tracks(&[avc_track(1), avc_track(2)]).expect("two AVC tracks");
+        assert_eq!(ingest.check_publish(&tracks), Ok(()));
+        assert!(EnhancedCaps::new().check_publish(&tracks).is_err());
     }
 
     /// A break continues from the last written timestamp plus the *triggering*
