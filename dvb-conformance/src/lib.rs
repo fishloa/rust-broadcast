@@ -168,6 +168,8 @@ const PID_NULL: Pid = Pid::from_const(0x1FFF);
 const PID_SYSTEM_MAX: u16 = 0x0003;
 /// PES PTS/DTS tick rate, 90 kHz (H.222.0 §2.4.3.4).
 const PTS_TICKS_PER_SEC: u64 = 90_000;
+/// Two-channel ADTS audio (H.222.0 §2.4.2.4 BSn table row 1..2).
+const ADTS_STEREO_CHANNELS: u8 = 2;
 
 /// Well-known SI/PSI PIDs on which CRC-checked long-form sections appear.
 const SI_PIDS: [Pid; 7] = [
@@ -1614,7 +1616,7 @@ impl ConformanceMonitor {
             let mut config =
                 tstd_model::StreamConfig::new(pid, coding).with_levels(self.config.tstd_levels);
             if matches!(stream.stream_type, StreamType::AacAdts) {
-                config = config.with_adts_channels(2);
+                config = config.with_adts_channels(ADTS_STEREO_CHANNELS);
             }
             for descriptor in stream.es_info.iter().flatten() {
                 match descriptor {
