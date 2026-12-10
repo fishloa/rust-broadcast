@@ -309,3 +309,41 @@ fn unbounded_pes_underflow_is_judged_once_its_size_is_known() {
         "{underflows:?}"
     );
 }
+
+// ETSI TS 102 366 §E.1.3.1.1: a dependent substream frame belongs to the
+// access unit of the independent frame before it, so it shares that frame's
+// decoding time. One E-AC-3 PES (stream_type 0x06 with an
+// enhanced_AC-3_descriptor) carries I0 D0 I1 D1 I2 D2, each 512 bytes, PTS
+// 2700: I0/D0 decode at 30 ms, I1/D1 at 62 ms, I2/D2 at 94 ms. The 14 + 3072
+// bytes arrive by packet 25; Bn = 3086.
+//   packet 170 -> 31 970 µs: I0 + header + D0 removed, Bn = 3086 - 1038 = 2048
+//   packet 331 -> 62 238 µs: I1 + D1 removed, Bn = 1024
+#[test]
+fn eac3_dependent_frames_share_the_independent_decoding_time() {
+    let descriptor = [0x7A_u8, 0x01, 0x00];
+    let mut synth =
+        Synth::with_descriptors(&[(StreamType::PesPrivateData, AUDIO, &descriptor[..])]);
+    let mut payload = Vec::new();
+    for _ in 0..3 {
+        payload.extend(crate::tstd_synth::eac3_frame(0, 255));
+        payload.extend(crate::tstd_synth::eac3_frame(1, 255));
+    }
+    synth.pes_bytes(AUDIO, 0xBD, 2700, &payload, true);
+    synth.idle_until(340);
+    let mut seen = Vec::new();
+    let findings = run(&synth, |k, monitor| {
+        if matches!(k, 170 | 331) {
+            seen.push((
+                k,
+                monitor
+                    .main_tstd()
+                    .occupancy(Pid::from_const(AUDIO), Buffer::Bn),
+            ));
+        }
+    });
+    assert_eq!(
+        seen,
+        vec![(170, Some(2048)), (331, Some(1024))],
+        "{findings:?}"
+    );
+}

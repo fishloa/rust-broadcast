@@ -37,6 +37,15 @@ impl Synth {
     /// then PCR twice (the clock needs two for equation 2-5): the first
     /// stream packet is packet 9.
     pub fn new(streams: &[(StreamType, u16)]) -> Self {
+        let streams: Vec<_> = streams
+            .iter()
+            .map(|&(kind, pid)| (kind, pid, &[][..]))
+            .collect();
+        Self::with_descriptors(&streams)
+    }
+
+    /// [`Self::new`] with each stream's ES_info descriptor bytes.
+    pub fn with_descriptors(streams: &[(StreamType, u16, &[u8])]) -> Self {
         let mut synth = Self {
             packets: Vec::new(),
             cc: std::collections::BTreeMap::new(),
@@ -60,8 +69,8 @@ impl Synth {
             DescriptorLoop::default(),
             streams
                 .iter()
-                .map(|&(kind, pid)| {
-                    PmtStream::new(kind, Pid::from_const(pid), DescriptorLoop::default())
+                .map(|&(kind, pid, descriptors)| {
+                    PmtStream::new(kind, Pid::from_const(pid), DescriptorLoop::new(descriptors))
                 })
                 .collect(),
         );
@@ -261,4 +270,31 @@ pub fn mp2_frames(count: usize) -> Vec<u8> {
     let mut frame = vec![0x00; 576];
     frame[..4].copy_from_slice(&[0xFF, 0xFD, 0xA4, 0x00]);
     frame.repeat(count)
+}
+
+/// One E-AC-3 syncframe of `frmsiz + 1` 16-bit words (ETSI TS 102 366
+/// §E.1.2.2): 48 kHz, six audio blocks (1536 samples, 32 ms), 2/0, bsid 16,
+/// zero-padded. `strmtyp` 1 is a dependent substream.
+pub fn eac3_frame(strmtyp: u64, frmsiz: u64) -> Vec<u8> {
+    let mut w = test_fixtures::bits::BitWriter::new();
+    w.u(16, 0x0B77);
+    w.u(2, strmtyp);
+    w.u(3, 0);
+    w.u(11, frmsiz);
+    w.u(2, 0);
+    w.u(2, 3);
+    w.u(3, 2);
+    w.u(1, 0);
+    w.u(5, 16);
+    w.u(5, 31);
+    w.u(1, 0);
+    if strmtyp == 1 {
+        w.u(1, 0);
+    }
+    w.u(1, 0);
+    w.u(1, 0);
+    w.align_zero();
+    let mut frame = w.finish();
+    frame.resize((frmsiz as usize + 1) * 2, 0);
+    frame
 }
