@@ -103,6 +103,8 @@ const TS_PID_HIGH_SHIFT: u16 = 8;
 const TS_PID_LOW_OFFSET: usize = 2;
 /// Byte offset of `section_number` in a long-form section.
 const SECTION_NUMBER_OFFSET: usize = 6;
+/// CRC-32 trailer of a long PSI section.
+const PSI_CRC_LEN: usize = 4;
 /// `version_number` is 5 bits (ISO/IEC 13818-1 §2.4.4.9), so it wraps here.
 const VERSION_NUMBER_WRAP: u8 = 32;
 
@@ -280,7 +282,7 @@ impl PsiRegenOp {
         while let Some(section) = reasm.pop_section() {
             if let Ok(p) = PmtSection::parse(&section) {
                 let content_crc =
-                    broadcast_common::crc32_mpeg2::compute(&section[..section.len() - 4]);
+                    broadcast_common::crc32_mpeg2::compute(&section[..section.len() - PSI_CRC_LEN]);
                 let changed = self.pmt_probes.get(&pid).is_none_or(|probe| {
                     probe.version != p.version_number || probe.content_crc != content_crc
                 });
