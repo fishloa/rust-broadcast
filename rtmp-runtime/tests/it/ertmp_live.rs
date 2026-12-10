@@ -199,7 +199,7 @@ impl MediaMtx {
         )
         .expect("write the mediamtx config");
         let mut command = Command::new(test_fixtures::process::tool("mediamtx"));
-        command.arg(&config);
+        command.arg(&config).current_dir(&dir);
         let server =
             test_fixtures::process::spawn_tied_to_parent(&command, Stdio::null(), Stdio::null())
                 .expect("spawn mediamtx");
