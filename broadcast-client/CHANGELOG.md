@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The DASH source reports Alternative MPD events, non-linear playback selections and supplementary video Preselections (ISO/IEC 23009-1:2026 5.16, Annex L, 5.8.5.16) once each as `UnsupportedFeature` (`alternative_mpd`, `nonlinear_playback`, `supplementary_video`): the session plays the main presentation only (#4605).
 - The DASH source sends the Annex I request headers `dash-runtime` attaches to MPD, imported-MPD, init, index and segment requests, and answers `FetchImportedMpd` through `on_imported_mpd_with` and `on_imported_mpd_failure` (#4601, #4603).
 
 ## [0.10.1] - 2026-12-09
