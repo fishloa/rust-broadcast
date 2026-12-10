@@ -16,8 +16,8 @@
 
 use std::fs;
 
+use crate::SegmentSeq;
 use broadcast_core::range::ByteRange;
-use media_plane::ids::SegmentSeq;
 
 use super::{FsArchive, read_bounded_playlist};
 use crate::layout;

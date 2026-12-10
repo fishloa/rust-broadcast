@@ -11,11 +11,10 @@
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::SegmentSeq;
+use crate::writer::InitGeneration;
 use bytes::Bytes;
 use dvb_si::epg::{PresentEvent, PresentEventChange, PresentEventTracker};
-use media_plane::ids::SegmentSeq;
-
-use crate::writer::InitGeneration;
 
 /// One service's EIT present/following tracker plus the newest programme
 /// change the recorder has not taken yet.

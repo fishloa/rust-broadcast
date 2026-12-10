@@ -18,7 +18,7 @@ use isobmff::init_segment::MOOV;
 use isobmff::sample_groups::PRFT;
 use isobmff::segments::{FTYP, MDAT, MOOF, STYP};
 
-use crate::read::span;
+use crate::span;
 
 /// Whether a top-level box belongs to the segment a following `moof` opens
 /// rather than to the init.
