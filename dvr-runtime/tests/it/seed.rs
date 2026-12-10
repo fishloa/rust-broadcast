@@ -562,6 +562,10 @@ fn recorder_for(root: &std::path::Path, name: &str) -> Result<FsRecorder, FsErro
     )
 }
 
+fn recorder_for_after_drop(root: &std::path::Path, name: &str) -> FsRecorder {
+    crate::support::retry_locked_recorder(|| recorder_for(root, name)).expect("recorder")
+}
+
 #[test]
 fn a_second_recorder_on_one_directory_is_refused() {
     let root = scratch("lock");
@@ -651,7 +655,7 @@ fn a_stale_temp_playlist_is_removed_reported_and_never_an_archive_file() {
     record_run(&root, "route", periods(10), 0, &[(0, 1)]);
     std::fs::write(dir.join(".p5.m3u8.tmp"), b"#EXTM3U\n").expect("tmp");
     assert!(dvr_runtime::layout::classify(".p5.m3u8.tmp", ArchiveContainer::Fmp4).is_none());
-    let mut recorder = recorder_for(&root, "route").expect("recorder");
+    let mut recorder = recorder_for_after_drop(&root, "route");
     assert!(!dir.join(".p5.m3u8.tmp").exists());
     assert_eq!(
         recorder.poll_event(),
