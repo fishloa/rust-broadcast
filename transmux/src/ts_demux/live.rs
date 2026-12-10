@@ -824,7 +824,7 @@ pub(super) fn finalize_probe(
             let info = Ac3SyncframeInfo::from_es(&latest[start..]).ok()?;
             let timescale = Timescale::try_new(info.sample_rate()).ok()?;
             Some((
-                ac3_config(&info),
+                CodecConfig::ac3_from_syncframe(&info),
                 timescale,
                 LiveKind::Audio {
                     sample_rate: timescale,

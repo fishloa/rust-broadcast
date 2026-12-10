@@ -1019,7 +1019,7 @@ impl Stream {
                 Some(TrackSpec::new(
                     track_id,
                     self.audio_timescale,
-                    crate::ts_demux::ac3_config(&info),
+                    crate::ir::CodecConfig::ac3_from_syncframe(&info),
                 ))
             }
             Body::MpegAudio(_) => {
