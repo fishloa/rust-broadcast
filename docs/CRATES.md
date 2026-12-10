@@ -229,7 +229,7 @@ One credentials model and one challenge-response helper for clients, plus one se
 - **Cargo description:** Shared multi-scheme HTTP/RTSP auth: Basic/Digest (RFC 7235, RFC 2326 §14) via http-auth, Bearer (RFC 6750); one Credentials model + challenge->response helper for rtsp-runtime and multimux's HTTP clients.
 - **Version (in-tree):** 0.11.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-net`](#broadcast-net)
-- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`multimux`](#multimux), [`rtsp-runtime`](#rtsp-runtime), [`test-harness`](#test-harness), [`webrtc-runtime`](#webrtc-runtime)
+- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`dash-runtime`](#dash-runtime), [`multimux`](#multimux), [`rtsp-runtime`](#rtsp-runtime), [`test-harness`](#test-harness), [`webrtc-runtime`](#webrtc-runtime)
 - **Links:** [README](../broadcast-auth/README.md) · [CHANGELOG](../broadcast-auth/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-auth) · [docs.rs](https://docs.rs/broadcast-auth)
 
 ### MPEG-2 TS / PES / PS framing
@@ -685,7 +685,7 @@ The player on top of `broadcast-dash` (the MPD model and parser live there): a l
 - **Standards:** ISO/IEC 23009-1:2026 (5.3, 5.6, 5.8.5.7, Annex A, Annex I); DASH-IF IOP v4.3 (live timing); ETSI TS 103 285 (BaseURL priority)
 - **Cargo description:** Sans-IO MPEG-DASH (ISO/IEC 23009-1): MPD model and parser, segment addressing, UTC clock and live-edge arithmetic, and a client for static and dynamic presentations. No I/O, no clock reads.
 - **Version (in-tree):** 0.9.0 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 7
-- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash), [`broadcast-hls`](#broadcast-hls), [`broadcast-net`](#broadcast-net), [`container-probe`](#container-probe), [`isobmff`](#isobmff), [`media-plane`](#media-plane), [`transmux`](#transmux)
+- **Depends on (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash), [`broadcast-hls`](#broadcast-hls), [`broadcast-net`](#broadcast-net), [`container-probe`](#container-probe), [`isobmff`](#isobmff), [`media-plane`](#media-plane), [`transmux`](#transmux)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`multimux`](#multimux), [`test-harness`](#test-harness)
 - **Links:** [README](../dash-runtime/README.md) · [CHANGELOG](../dash-runtime/CHANGELOG.md) · [docs + spec pointer](../dash-runtime/docs/)
 
@@ -1175,6 +1175,7 @@ flowchart BT
   compliance_probe --> media_doctor
   compliance_probe --> media_plane
   container_probe --> broadcast_bitstream
+  dash_runtime --> broadcast_auth
   dash_runtime --> media_plane
   dvb_bbframe --> broadcast_common
   dvb_ci --> dvb_si
