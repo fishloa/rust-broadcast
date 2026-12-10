@@ -702,7 +702,7 @@ fn monotonic_timeline_message_prints_bare_ticks_at_unit_timescale() {
 #[test]
 fn dynamic_mpd_without_availability_start_time_is_an_error() {
     let Some(path) = test_fixtures::require(
-        "dash-dvb/livesim2-live-testpic_2s-Manifest_dvb.mpd",
+        "dash/dvb/livesim2-live-testpic_2s-Manifest_dvb.mpd",
         "dynamic_mpd_without_availability_start_time_is_an_error",
     ) else {
         return;

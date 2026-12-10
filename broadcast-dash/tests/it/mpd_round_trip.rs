@@ -794,7 +794,7 @@ fn an_over_precise_fraction_is_truncated_once_and_survives_the_writer() {
 #[test]
 fn adaptation_set_maxima_are_read_and_written() {
     let Some(path) = test_fixtures::require(
-        "dash-dvb/livesim-content-testpic_2s-Manifest_dvb.mpd",
+        "dash/dvb/livesim-content-testpic_2s-Manifest_dvb.mpd",
         "adaptation_set_maxima_are_read_and_written",
     ) else {
         return;

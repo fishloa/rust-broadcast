@@ -29,15 +29,16 @@ private/fixtures/candidates/dash-mpd/shaka/10480_dash_0.mpd	clean
 private/fixtures/candidates/dash-mpd/shaka/3675_dash_0.mpd	clean
 private/fixtures/candidates/dash-mpd/shaka/7401_dash_0.mpd	clean
 private/fixtures/candidates/shaka/dash-multi-codec-ec3/dash.mpd	clean
-private/fixtures/dash-alt-mpd/livesim2-sgai_30_15-replace.mpd	clean
-private/fixtures/dash-alt-mpd/shaka-dash-mpd-alternate.mpd	clean
-private/fixtures/dash-dvb/iso-ed6-example_G20-dvb-dash-2014.mpd	dvb-dash-representation-profile	warning
-private/fixtures/dash-dvb/iso-ed6-example_G20-dvb-dash-2014.mpd	dvb-dash-representation-profile	warning
-private/fixtures/dash-dvb/iso-ed6-example_G20-dvb-dash-2014.mpd	dvb-dash-representation-profile	warning
-private/fixtures/dash-dvb/iso-ed6-example_G20-dvb-dash-2014.mpd	dvb-dash-representation-profile	warning
-private/fixtures/dash-dvb/iso-ed6-example_G20-dvb-dash-2014.mpd	dvb-dash-switching	warning
-private/fixtures/dash-dvb/livesim-content-testpic_2s-Manifest_dvb.mpd	clean
-private/fixtures/dash-dvb/livesim2-live-testpic_2s-Manifest_dvb.mpd	clean
+private/fixtures/dash/alt-mpd/livesim2-sgai_30_15-replace.mpd	clean
+private/fixtures/dash/alt-mpd/shaka-dash-mpd-alternate.mpd	clean
+private/fixtures/dash/dvb/iso-ed6-example_G20-dvb-dash-2014.mpd	dvb-dash-representation-profile	warning
+private/fixtures/dash/dvb/iso-ed6-example_G20-dvb-dash-2014.mpd	dvb-dash-representation-profile	warning
+private/fixtures/dash/dvb/iso-ed6-example_G20-dvb-dash-2014.mpd	dvb-dash-representation-profile	warning
+private/fixtures/dash/dvb/iso-ed6-example_G20-dvb-dash-2014.mpd	dvb-dash-representation-profile	warning
+private/fixtures/dash/dvb/iso-ed6-example_G20-dvb-dash-2014.mpd	dvb-dash-switching	warning
+private/fixtures/dash/dvb/livesim-content-testpic_2s-Manifest_dvb.mpd	clean
+private/fixtures/dash/dvb/livesim2-live-testpic_2s-Manifest_dvb.mpd	clean
+private/fixtures/dash/ingest-interface2/cap-dash/body-live__manifest.mpd	clean
 private/fixtures/dash/iso-23009-1-ed6-examples/example_G1.mpd	clean
 private/fixtures/dash/iso-23009-1-ed6-examples/example_G10.mpd	clean
 private/fixtures/dash/iso-23009-1-ed6-examples/example_G11.mpd	dash-period-no-adaptation-sets	error
@@ -98,7 +99,6 @@ private/fixtures/dash/url-params/requestparam-2025-eventstream/livesim2-sgai-rep
 private/fixtures/dash/url-params/requestparam-2025-eventstream/shaka-callback-requestparam.mpd	clean
 private/fixtures/dash/url-params/urlparam-2014-urlqueryinfo/Manifest.mpd	clean
 private/fixtures/dash/url-params/urlparam-2016-ext-url-query-info/urlparams.mpd	clean
-private/fixtures/dashif-ingest-interface2/cap-dash/body-live__manifest.mpd	clean
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G1.mpd	clean
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G10.mpd	clean
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G11.mpd	dash-period-no-adaptation-sets	error

@@ -1,7 +1,7 @@
 //! DVB-DASH profile rules (ETSI TS 103 285 V1.4.1 clause 4) on real MPDs.
 //!
 //! No negative DVB-DASH MPD exists in any public or private corpus
-//! (`private/fixtures/dash-dvb/PROVENANCE.md`), so every negative case here is
+//! (`private/fixtures/dash/dvb/PROVENANCE.md`), so every negative case here is
 //! a real DVB-DASH MPD with one edit that breaks one clause 4 rule. Each case
 //! asserts the unedited MPD does not earn the finding and the edited one does,
 //! with the rule's severity, so removing or loosening a check fails its case.
@@ -15,9 +15,9 @@ use std::collections::BTreeMap;
 
 use media_doctor::{DvbDashRule, Report, Severity, check_dash_mpd};
 
-const LIVESIM: &str = "dash-dvb/livesim-content-testpic_2s-Manifest_dvb.mpd";
-const LIVESIM2: &str = "dash-dvb/livesim2-live-testpic_2s-Manifest_dvb.mpd";
-const G20: &str = "dash-dvb/iso-ed6-example_G20-dvb-dash-2014.mpd";
+const LIVESIM: &str = "dash/dvb/livesim-content-testpic_2s-Manifest_dvb.mpd";
+const LIVESIM2: &str = "dash/dvb/livesim2-live-testpic_2s-Manifest_dvb.mpd";
+const G20: &str = "dash/dvb/iso-ed6-example_G20-dvb-dash-2014.mpd";
 const PARSE_ERROR: &str = "dash-parse-error";
 const DVB_PREFIX: &str = "dvb-dash-";
 const VIDEO_SET: &str = r#"<AdaptationSet contentType="video""#;
