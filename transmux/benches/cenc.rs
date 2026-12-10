@@ -11,17 +11,15 @@ use bytes::Bytes;
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use transmux::mux_stage::MuxInput;
 use transmux::{
-    CencDecryptStage, CencEncryptStage, CodecConfig, EncryptConfig, KeyMap, Sample, SubsamplePolicy,
-    TrackSpec, h264_decrypt_nal, h264_encrypt_nal,
+    CencDecryptStage, CencEncryptStage, CodecConfig, EncryptConfig, KeyMap, Sample,
+    SubsamplePolicy, TrackSpec, h264_decrypt_nal, h264_encrypt_nal,
 };
 
 const KID: [u8; 16] = [
-    0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee,
-    0xff,
+    0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
 ];
 const KEY: [u8; 16] = [
-    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e,
-    0x0f,
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
 ];
 const IV: [u8; 16] = [0x42; 16];
 const SAMPLE_BYTES: usize = 1 << 20;
@@ -48,8 +46,7 @@ fn big_sample() -> Sample {
         data.push(n);
         data.extend(core::iter::repeat_n(0xa5, nal_len - 1));
     }
-    Sample::new(Bytes::from(data), Some(0), Some(0), Some(9000), true)
-        .expect("sample timing")
+    Sample::new(Bytes::from(data), Some(0), Some(0), Some(9000), true).expect("sample timing")
 }
 
 fn drive_encrypt(stage: &mut CencEncryptStage, spec: &TrackSpec, sample: Sample) -> Vec<MuxInput> {
@@ -67,11 +64,7 @@ fn drive_encrypt(stage: &mut CencEncryptStage, spec: &TrackSpec, sample: Sample)
     out
 }
 
-fn drive_decrypt(
-    stage: &mut CencDecryptStage,
-    spec: &TrackSpec,
-    inputs: Vec<MuxInput>,
-) -> usize {
+fn drive_decrypt(stage: &mut CencDecryptStage, spec: &TrackSpec, inputs: Vec<MuxInput>) -> usize {
     let MuxInput::Sample { sample, .. } = &inputs[1] else {
         panic!("encryptor emits track + sample");
     };
@@ -121,10 +114,8 @@ fn bench_cenc(c: &mut Criterion) {
         });
         group.bench_function(format!("{name}/decrypt"), |b| {
             b.iter(|| {
-                let mut stage = CencDecryptStage::new(
-                    KeyMap::new().with_key(KID, KEY),
-                    SAMPLE_BYTES as u64,
-                );
+                let mut stage =
+                    CencDecryptStage::new(KeyMap::new().with_key(KID, KEY), SAMPLE_BYTES as u64);
                 black_box(drive_decrypt(&mut stage, &spec, encrypted.clone()))
             });
         });
