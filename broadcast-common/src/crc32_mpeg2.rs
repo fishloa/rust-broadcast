@@ -18,7 +18,7 @@ const TABLE_ENTRIES: usize = 256;
 /// Bytes consumed per slicing-by-8 step.
 const SLICE_BYTES: usize = 8;
 /// Bytes of the register that can be folded directly into the first four table rows.
-const SLICE_FIRST_ROWS: usize = SLICE_BYTES / CRC_STEP_BITS as usize;
+const SLICE_FIRST_ROWS: usize = SLICE_BYTES / 2;
 /// Bit shifts of one table/compute step (MSB-first, no reflection).
 const CRC_HI_SHIFT: u32 = 24;
 const CRC_STEP_BITS: u32 = 8;

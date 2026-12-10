@@ -7,7 +7,7 @@
 
 ### Changed
 
-- `crc32_mpeg2::compute` folds eight bytes per step with const-generated tables: 86% faster at 188 bytes, 87% at 4096 bytes and 88% at 65536 bytes, with identical CRCs.
+- `crc32_mpeg2::compute` folds eight bytes per step with const-generated tables: 80% faster at 188 bytes, 79% at 4096 bytes and 78% at 65536 bytes, with identical CRCs.
 
 ## [15.2.0] - 2026-12-08
 ### Changed
