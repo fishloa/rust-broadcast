@@ -572,6 +572,18 @@ mod tests {
             Amf0Value::String("NetConnection.Connect.Closed".to_string()),
         )]);
         assert_eq!(ReconnectRequest::from_info_object(&other), None);
+        let wrong_level = Amf0Value::Object(vec![
+            (
+                "code".to_string(),
+                Amf0Value::String(RECONNECT_REQUEST_CODE.to_string()),
+            ),
+            ("level".to_string(), Amf0Value::String("error".to_string())),
+        ]);
+        assert_eq!(
+            ReconnectRequest::from_info_object(&wrong_level),
+            None,
+            "a reconnect request MUST carry level status"
+        );
         assert_eq!(ReconnectRequest::from_info_object(&Amf0Value::Null), None);
     }
 }
