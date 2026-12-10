@@ -108,6 +108,35 @@ fn second_video_representation(text: &str) -> String {
     )
 }
 
+const LIVESIM_TEMPLATE: &str = r#"<SegmentTemplate startNumber="1" initialization="$RepresentationID$/init.mp4" duration="2" media="$RepresentationID$/$Number$.m4s"/>"#;
+const EXT_LIVE: &str = ",urn:dvb:dash:profile:dvb-dash:isoff-ext-live:2014";
+const EXT_ON_DEMAND: &str = ",urn:dvb:dash:profile:dvb-dash:isoff-ext-on-demand:2014";
+
+/// The livesim MPD with its video AdaptationSet addressed by a
+/// `SegmentTimeline` of `entries` at a timescale of 10.
+fn video_timeline(text: &str, entries: &str) -> String {
+    let timeline = format!(
+        r#"<SegmentTemplate timescale="10" startNumber="1" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Number$.m4s"><SegmentTimeline>{entries}</SegmentTimeline></SegmentTemplate>"#
+    );
+    edit_block(text, VIDEO_SET, LIVESIM_TEMPLATE, &timeline)
+}
+
+/// The livesim MPD turned On Demand (clause 4.2.6): no SegmentTemplate
+/// anywhere, each Representation with its own relative BaseURL.
+fn on_demand(text: &str) -> String {
+    assert_eq!(text.matches(LIVESIM_TEMPLATE).count(), 2);
+    let audio = replace_once(
+        &text.replace(LIVESIM_TEMPLATE, ""),
+        "</Representation>",
+        "<BaseURL>A48.mp4</BaseURL></Representation>",
+    );
+    replace_once(
+        &audio,
+        r#"sar="1:1"/>"#,
+        r#"sar="1:1"><BaseURL>V300.mp4</BaseURL></Representation>"#,
+    )
+}
+
 struct Case {
     name: &'static str,
     fixture: &'static str,
@@ -327,7 +356,7 @@ fn negative_cases() -> Vec<Case> {
         Case {
             name: "no isoff-ext-live profile to infer",
             fixture: LIVESIM,
-            edit: |t| replace_once(t, ",urn:dvb:dash:profile:dvb-dash:isoff-ext-live:2014", ""),
+            edit: |t| replace_once(t, EXT_LIVE, ""),
             rule: DvbDashRule::RepresentationProfile.name(),
             schema_valid: true,
         },
@@ -409,6 +438,55 @@ fn negative_cases() -> Vec<Case> {
                 )
             },
             rule: DvbDashRule::UtcTiming.name(),
+            schema_valid: true,
+        },
+        Case {
+            name: "a 500 ms timeline segment before the last",
+            fixture: LIVESIM,
+            edit: |t| video_timeline(t, r#"<S t="0" d="20" r="2"/><S d="5"/><S d="20"/>"#),
+            rule: DvbDashRule::SegmentDurationMin.name(),
+            schema_valid: true,
+        },
+        Case {
+            name: "a repeated 500 ms last timeline entry",
+            fixture: LIVESIM,
+            edit: |t| video_timeline(t, r#"<S t="0" d="20" r="2"/><S d="5" r="1"/>"#),
+            rule: DvbDashRule::SegmentDurationMin.name(),
+            schema_valid: true,
+        },
+        Case {
+            name: "an On Demand Period without the isoff-ext-on-demand profile",
+            fixture: LIVESIM,
+            edit: on_demand,
+            rule: DvbDashRule::RepresentationProfile.name(),
+            schema_valid: true,
+        },
+        Case {
+            name: "a video AdaptationSet without @maxHeight",
+            fixture: LIVESIM,
+            edit: |t| replace_once(t, r#" maxHeight="360""#, ""),
+            rule: DvbDashRule::VideoAdaptationSetAttributes.name(),
+            schema_valid: true,
+        },
+        Case {
+            name: "a video AdaptationSet without @maxFrameRate",
+            fixture: LIVESIM,
+            edit: |t| replace_once(t, r#" maxFrameRate="60/2""#, ""),
+            rule: DvbDashRule::VideoAdaptationSetAttributes.name(),
+            schema_valid: true,
+        },
+        Case {
+            name: "a video Representation without @width",
+            fixture: LIVESIM,
+            edit: |t| replace_once(t, r#" width="640""#, ""),
+            rule: DvbDashRule::VideoRepresentationAttributes.name(),
+            schema_valid: true,
+        },
+        Case {
+            name: "a video Representation without @height",
+            fixture: LIVESIM,
+            edit: |t| replace_once(t, r#" height="360""#, ""),
+            rule: DvbDashRule::VideoRepresentationAttributes.name(),
             schema_valid: true,
         },
     ]
@@ -510,14 +588,27 @@ fn the_real_mpds_earn_exactly_their_findings() {
     }
 }
 
-/// Edits that keep the rule met earn nothing: a second video AdaptationSet
-/// that keeps Role main, and a second Representation that keeps the
-/// switching constraints.
+/// Edits that keep the rules met earn nothing: a timeline whose one short
+/// segment is the last of the Period, the MPD turned On Demand with the
+/// `isoff-ext-on-demand` profile, a second video AdaptationSet that keeps Role
+/// main, and a second Representation that keeps the switching constraints.
 #[test]
 fn edits_that_keep_a_rule_met_earn_nothing() {
     let Some(text) = read(LIVESIM) else {
         return;
     };
+    let short_last = video_timeline(&text, r#"<S t="0" d="20" r="2"/><S d="5"/>"#);
+    assert!(
+        dvb_counts(&check(&short_last)).is_empty(),
+        "{:?}",
+        check(&short_last).findings()
+    );
+    let declared = replace_once(&on_demand(&text), EXT_LIVE, EXT_ON_DEMAND);
+    assert!(
+        dvb_counts(&check(&declared)).is_empty(),
+        "{:?}",
+        check(&declared).findings()
+    );
     let two_sets = repeat_block(&text, VIDEO_SET, SET_END, 2, |a, _| a.to_owned());
     assert!(severities(&check(&two_sets), DvbDashRule::VideoMainRole.name()).is_empty());
     let two_reps = second_video_representation(&text);
