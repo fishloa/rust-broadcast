@@ -1270,6 +1270,7 @@ impl ConformanceMonitor {
 
         // ── Step 5: Continuity_count_error (1.4) ─────────────────────────
         let mut duplicate = false;
+        let mut lost = false;
         if pid != PID_NULL {
             // W-CONF-5 (#1096): the discontinuity indicator is taken from the
             // adaptation field `TsPacket::parse` already decoded, so the
@@ -1279,7 +1280,7 @@ impl ConformanceMonitor {
                 .adaptation_field()
                 .and_then(|af| af.ok())
                 .is_some_and(|af| af.discontinuity_indicator);
-            duplicate = self.check_cc(
+            (duplicate, lost) = self.check_cc(
                 pid,
                 header.continuity_counter,
                 header.has_payload(),
@@ -1357,8 +1358,9 @@ impl ConformanceMonitor {
             self.main_tstd.on_packet(
                 &packet,
                 ts_packet.len(),
-                duplicate,
+                tstd_drive::Delivery { duplicate, lost },
                 self.config.pcr_discontinuity_limit,
+                t,
             );
             self.collect_main_tstd_events(t);
         }
@@ -1659,13 +1661,14 @@ impl ConformanceMonitor {
         t: Duration,
         raw: &[u8],
         discontinuity: bool,
-    ) -> bool {
+    ) -> (bool, bool) {
         use rules::CcVerdict;
 
         let verdict = self.cc_tracker.observe(
             pid,
             rules::CcObservation::new(cc.value(), has_payload, discontinuity, raw),
         );
+        let lost = matches!(verdict, CcVerdict::CountMismatch { .. });
         let (error, duplicate) = match verdict {
             CcVerdict::CountAdvanced => (false, false),
             CcVerdict::CountDuplicate => (false, true),
@@ -1682,7 +1685,7 @@ impl ConformanceMonitor {
                 format!("continuity counter fault on PID 0x{pid:04X} ({verdict})"),
             );
         }
-        duplicate
+        (duplicate, lost)
     }
 
     /// CRC-check a completed section and, if on PID_PAT, process it.

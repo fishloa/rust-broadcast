@@ -21,6 +21,13 @@ const AUDIO: Pid = Pid::from_const(0x0101);
 const AVC_L4_MAX_BR: u64 = 20_000;
 const AVC_L4_MAX_CPB: u64 = 25_000;
 const VIDEO_RATE: &str = "1500k";
+/// ffmpeg's audio PES payload target and its maximum demux-decode delay. Its
+/// defaults (2930 bytes, 0.7 s) deliver 128 kbit/s audio up to 11 kB ahead
+/// of decoding, far beyond the 3584-byte "other audio" Bn of H.222.0
+/// §2.4.2.4 (the model reports the overflow), so both muxes ask for smaller
+/// audio PES packets sent closer to their decoding time.
+const PES_PAYLOAD_SIZE: &str = "1024";
+const MUX_DELAY_SECS: &str = "0.15";
 const AUDIO_RATE: &str = "128k";
 /// Comfortably above 1.5 Mbit/s video + 128 kbit/s audio + overhead.
 const COMPLIANT_MUXRATE: u64 = 3_000_000;
@@ -62,6 +69,10 @@ fn mux(path: &std::path::Path, muxrate: u64) -> bool {
             AUDIO_RATE,
             "-f",
             "mpegts",
+            "-pes_payload_size",
+            PES_PAYLOAD_SIZE,
+            "-muxdelay",
+            MUX_DELAY_SECS,
             "-muxrate",
         ])
         .arg(muxrate.to_string())

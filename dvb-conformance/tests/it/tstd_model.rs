@@ -7,7 +7,6 @@ use dvb_conformance::tstd_model::{
     AccessUnit, AudioCoding, BS_AUDIO_SIZE, BS_SYS_SIZE, Buffer, Event, LevelValues, StreamConfig,
     Tstd, Unmodelled, VideoCoding,
 };
-use dvb_conformance::{Config, ConformanceMonitor};
 use dvb_si::tables::pat::PatSection;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::TsPacket;

@@ -5,7 +5,8 @@
 //! `27 × i''` (H.222.0 §2.4.2.3 equation 2-1), where `i''` is the index of the
 //! byte holding the last bit of `program_clock_reference_base`. Equation 2-4
 //! then gives `t(i) = i` microseconds for every byte `i`: packet `k` spans
-//! bytes `188k ..= 188k + 187`, so it is complete at `188k + 187` µs.
+//! bytes `188k ..= 188k + 187`, so it is complete at `188k + 187` µs, and a
+//! PCR in packet `k` is byte `188k + 10`.
 
 use broadcast_core::Serialize;
 use dvb_si::descriptors::any::DescriptorLoop;
@@ -143,15 +144,12 @@ impl Synth {
         self.push(0x1FFF, false, None, &[0xFF; PAYLOAD]);
     }
 
-    /// Pad with null packets (and a PCR every 40 packets) until packet `k`
-    /// is the next one written.
+    /// Pad with PCR packets until packet `k` is the next one written. The
+    /// T-STD times a byte from the PCRs on both sides of it (equation 2-5),
+    /// so after PCR packet `k` the model has reached byte `188k + 10`.
     pub fn idle_until(&mut self, k: usize) {
         while self.packets.len() < k {
-            if self.packets.len() % 40 == 0 {
-                self.pcr();
-            } else {
-                self.null();
-            }
+            self.pcr();
         }
     }
 
@@ -165,23 +163,24 @@ impl Synth {
     /// One PES packet with a PTS (H.222.0 Table 2-21): a 14-byte header
     /// (`PES_header_data_length` 5) then `payload` bytes, written as full
     /// 184-byte payloads with adaptation stuffing in the last packet.
-    /// `exact_length = false` writes `PES_packet_length = 0`. Returns the
-    /// packet indices written.
-    pub fn pes(
+    /// `exact_length = false` writes `PES_packet_length = 0`.
+    pub fn pes(&mut self, pid: u16, stream_id: u8, pts: u64, payload: usize, exact_length: bool) {
+        self.pes_bytes(pid, stream_id, pts, &vec![0xA5; payload], exact_length);
+    }
+
+    /// Like [`Self::pes`] with the given payload bytes.
+    pub fn pes_bytes(
         &mut self,
         pid: u16,
         stream_id: u8,
         pts: u64,
-        payload: usize,
+        payload: &[u8],
         exact_length: bool,
-    ) -> Vec<usize> {
-        let bytes = pes_bytes(stream_id, pts, &vec![0xA5; payload], exact_length);
-        let mut written = Vec::new();
+    ) {
+        let bytes = pes_bytes(stream_id, pts, payload, exact_length);
         for (index, chunk) in bytes.chunks(PAYLOAD).enumerate() {
-            written.push(self.packets.len());
             self.push(pid, index == 0, None, chunk);
         }
-        written
     }
 
     /// Like [`Self::pes`] with an exact `PES_packet_length`, but only the

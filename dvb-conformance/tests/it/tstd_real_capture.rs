@@ -89,17 +89,18 @@ fn check_program(name: &str, data: &[u8], program: u16, totals: &mut Totals) {
                 pid.value()
             );
             // A 2-8 Mbit/s broadcast AVC stream buffers about 0.3-1.5 s of
-            // video ahead of decoding: 75 kB to 1.5 MB in EBn. MBn holds only
-            // the bytes that arrived faster than Rbxn = 24 Mbit/s, plus PES
-            // headers awaiting their next payload byte: a few TS payloads.
+            // video ahead of decoding: 75 kB to 1.5 MB in EBn. Each packet's
+            // payload enters MBn when the packet is complete, so MBn holds at
+            // least one TS payload (184 bytes) and, as the transport rate is
+            // close to Rbxn = 24 Mbit/s, never more than MBSn.
             assert!(
                 (75_000..=1_500_000).contains(&ebn),
                 "{name} 0x{:04X}: EBn peak {ebn} outside 75 kB..1.5 MB",
                 pid.value()
             );
             assert!(
-                (1..=4_000).contains(&mbn),
-                "{name} 0x{:04X}: MBn peak {mbn} outside 1..4000",
+                (184..=mbs).contains(&mbn),
+                "{name} 0x{:04X}: MBn peak {mbn} outside 184..{mbs}",
                 pid.value()
             );
             totals.video += 1;
@@ -134,7 +135,7 @@ fn check_program(name: &str, data: &[u8], program: u16, totals: &mut Totals) {
             !matches!(
                 f,
                 Event::Unmodelled {
-                    reason: Unmodelled::MissingBufferSize,
+                    reason: Unmodelled::MissingBufferSize | Unmodelled::Scrambled,
                     ..
                 }
             )
@@ -171,15 +172,15 @@ fn france2_avc_and_eac3() {
 
 #[test]
 fn tnt_video_head() {
-    check_capture("ts/france-tnt-uhf32-video-head-6-mb.ts", 5, 0);
+    check_capture("ts/france-tnt-uhf32-video-head-6-mb.ts", 5, 12);
 }
 
 #[test]
 fn tnt_video_w30() {
-    check_capture("ts/france-tnt-uhf32-video-w30-mb-10-mb.ts", 5, 0);
+    check_capture("ts/france-tnt-uhf32-video-w30-mb-10-mb.ts", 5, 12);
 }
 
 #[test]
 fn hotbird_mpeg2_and_mpeg_audio() {
-    check_capture("ts/hotbird-mhp-video-head-6-mb.ts", 0, 0);
+    check_capture("ts/hotbird-mhp-video-head-6-mb.ts", 0, 7);
 }

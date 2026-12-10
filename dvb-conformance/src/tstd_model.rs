@@ -36,10 +36,11 @@
 //!   ([`Unmodelled::VbvDelayMethod`], [`Unmodelled::HrdScheme`]).
 //! - The delayed removal of trick-mode B pictures ([`Unmodelled::TrickMode`]);
 //!   an access unit flagged for trick mode may underflow.
-//! - An access unit is one PES packet: a PES packet carrying several access
-//!   units is removed whole at the decoding time of its first. That removes
-//!   bytes early, so it can hide an overflow but never invents an underflow
-//!   of an access unit that arrived complete before its decoding time.
+//! - Each [`Tstd::begin_access_unit`] call is one access unit. The monitor
+//!   opens one per PES packet for video and one per coded frame for MPEG-1/2
+//!   audio, AC-3/Enhanced AC-3 and DTS, with each frame's decoding time
+//!   carried on from the PES packet's PTS. ADTS and ISO/IEC 14496-3 audio
+//!   are one access unit per PES packet.
 //! - After an underflow the access unit is removed as soon as it is complete,
 //!   as the low-delay re-examination of §2.4.2.4 does, instead of at
 //!   two-field intervals.
@@ -517,6 +518,9 @@ pub enum Unmodelled {
     TrickMode,
     /// The PES packet is scrambled, so its header cannot be read.
     Scrambled,
+    /// An audio frame header could not be read, so access-unit boundaries
+    /// and decoding times are lost.
+    AudioFrameSync,
 }
 broadcast_core::impl_spec_display!(Unmodelled);
 
@@ -535,6 +539,7 @@ impl Unmodelled {
             Self::UntimedAccessUnit => "untimed_access_unit",
             Self::TrickMode => "trick_mode",
             Self::Scrambled => "scrambled",
+            Self::AudioFrameSync => "audio_frame_sync",
         }
     }
 }
@@ -746,6 +751,7 @@ struct Pending {
     decode_at: Duration,
     first_byte: Duration,
     trick_mode: bool,
+    damaged: bool,
     examined: bool,
 }
 
@@ -1125,6 +1131,23 @@ impl Tstd {
         });
     }
 
+    /// The newest access unit lost bytes in transit (a continuity-counter
+    /// gap): it ends with the bytes already delivered, and its missing bytes
+    /// are not reported as underflow, since they never reached the decoder.
+    pub fn mark_damaged(&mut self, pid: Pid) {
+        let Some(state) = self.streams.get_mut(&pid) else {
+            return;
+        };
+        let Some(path) = state.path.as_ref() else {
+            return;
+        };
+        let position = path.position();
+        if let Some(last) = state.queue.back_mut() {
+            last.damaged = true;
+            last.end = Some(last.end.map_or(position, |end| end.min(position)));
+        }
+    }
+
     /// Bring every buffer to `now`: leak MBn -> EBn, remove each access unit
     /// at its decoding time, and apply the one-second MBn rule.
     pub fn advance_to(&mut self, now: Duration) {
@@ -1192,6 +1215,7 @@ impl Tstd {
             decode_at,
             first_byte: at,
             trick_mode: unit.trick_mode,
+            damaged: false,
             examined: false,
         });
         advance_stream(pid, state, at, &mut self.events);
@@ -1406,7 +1430,7 @@ fn examine(pid: Pid, state: &mut StreamState, index: usize, at: Duration, events
         state.underflow_episode = false;
         return;
     }
-    if state.underflow_permitted || unit.trick_mode {
+    if state.underflow_permitted || unit.trick_mode || unit.damaged {
         return;
     }
     if !core::mem::replace(&mut state.underflow_episode, true) {

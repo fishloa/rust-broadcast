@@ -64,11 +64,12 @@ fn ebn(monitor: &ConformanceMonitor, pid: u16) -> Option<u64> {
 // 3600, 5400 (tdn = 20, 40, 60 ms), all delivered by packet 34 (6579 µs).
 // Their 1014 + 3014 + 514 bytes take packets 9-14, 15-31 and 32-34. At
 // 3 byte/µs every payload byte has leaked into EBn long before 19 ms, and the
-// last payload byte has carried every preceding PES header out of MBn.
-//   packet 105 ends 19 927 µs < 20 ms: EBn = 1000 + 3000 + 500 = 4500, MBn = 0
-//   packet 106 ends 20 115 µs >= 20 ms: AU1 removed, EBn = 3500
-//   packet 211 ends 39 855 µs < 40 ms: EBn = 3500
-//   packet 212 ends 40 043 µs >= 40 ms: AU2 removed, EBn = 500
+// last payload byte has carried every preceding PES header out of MBn. The
+// packets that follow are PCRs, so after packet k the model is at 188k + 10 µs:
+//   packet 106 -> 19 938 µs < 20 ms: EBn = 1000 + 3000 + 500 = 4500, MBn = 0
+//   packet 107 -> 20 126 µs >= 20 ms: AU1 removed, EBn = 3500
+//   packet 212 -> 39 866 µs < 40 ms: EBn = 3500
+//   packet 213 -> 40 054 µs >= 40 ms: AU2 removed, EBn = 500
 #[test]
 fn removal_pairs_each_access_unit_with_its_own_decode_time() {
     let mut synth = Synth::new(&[(StreamType::H264, VIDEO)]);
@@ -78,7 +79,7 @@ fn removal_pairs_each_access_unit_with_its_own_decode_time() {
     synth.idle_until(260);
     let mut seen = Vec::new();
     let findings = run(&synth, |k, monitor| {
-        if matches!(k, 105 | 106 | 211 | 212) {
+        if matches!(k, 106 | 107 | 212 | 213) {
             seen.push((
                 k,
                 ebn(monitor, VIDEO),
@@ -91,10 +92,10 @@ fn removal_pairs_each_access_unit_with_its_own_decode_time() {
     assert_eq!(
         seen,
         vec![
-            (105, Some(4500), Some(0)),
-            (106, Some(3500), Some(0)),
-            (211, Some(3500), Some(0)),
-            (212, Some(500), Some(0)),
+            (106, Some(4500), Some(0)),
+            (107, Some(3500), Some(0)),
+            (212, Some(3500), Some(0)),
+            (213, Some(500), Some(0)),
         ]
     );
     assert!(
@@ -197,14 +198,15 @@ fn mbn_not_emptied_within_one_second() {
 }
 
 // (d) H.222.0 §2.4.2.4 "other audio": BSn = 3584 bytes, and §2.4.2.7 "Bn
-// shall not overflow". One MPEG-1 audio PES (stream_type 0x03) of 4000
-// payload bytes, PES_packet_length exact, PTS 9000 (100 ms). Bn takes PES
-// header bytes too, 184 bytes per packet: after 19 packets 3496 <= 3584,
-// after 20 packets 3680 > 3584, so exactly one overflow with occupancy 3680.
+// shall not overflow". One MPEG-1 audio PES (stream_type 0x03) of seven
+// 576-byte Layer II frames (4032 payload bytes), PES_packet_length exact,
+// PTS 9000 (100 ms, after the last packet). Bn takes PES header bytes too,
+// 184 bytes per packet: after 19 packets 3496 <= 3584, after 20 packets
+// 3680 > 3584, so exactly one overflow with occupancy 3680.
 #[test]
 fn other_audio_bn_overflow_is_reported() {
     let mut synth = Synth::new(&[(StreamType::Mpeg1Audio, AUDIO)]);
-    synth.pes(AUDIO, 0xC0, 9000, 4000, true);
+    synth.pes_bytes(AUDIO, 0xC0, 9000, &crate::tstd_synth::mp2_frames(7), true);
     synth.idle_until(60);
     let findings = run(&synth, |_, _| {});
     let overflows: Vec<_> = findings

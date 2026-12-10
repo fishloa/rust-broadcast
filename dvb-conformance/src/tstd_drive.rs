@@ -3,11 +3,10 @@
 //! H.222.0 §2.4.2.3 (`private/specs-verified/itu/h222/h222-0-2023-08-2.4.2-tstd.md`):
 //! the T-STD decodes one program at a time and times every byte on that
 //! program's clock. Byte `i` arrives at `t(i) = PCR(i'') / 27 MHz + (i - i'')
-//! / transport_rate` (equation 2-4). Equation 2-5 takes the rate from the
-//! *next* PCR; a sans-IO monitor cannot look ahead, so the rate between the
-//! two most recent PCRs is used, which §2.4.2.3 itself prescribes across a
-//! time-base discontinuity and which is exact for a constant-rate interval.
-//! Packets before the second PCR of the program are not timed and not fed.
+//! / transport_rate(i)` (equation 2-4), the rate taken from the PCRs before
+//! and after the byte (equation 2-5); the program's packets are therefore
+//! held until the next PCR arrives. Packets before the first PCR of the
+//! program are not timed and not fed.
 //!
 //! Each PES header is read with `mpeg-pes`; its DTS (or PTS) is carried onto
 //! the program's clock wrap-safely (`broadcast_common::clock33::PTS_SPACE`)
@@ -29,8 +28,15 @@ use dvb_si::tables::pmt::{PmtSection, StreamType};
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{ScramblingControl, TsPacket};
 
+use broadcast_bitstream::ac3_syncframe::{
+    AC3_SYNCWORD_WIRE_BYTES, EAC3_STRMTYP_DEPENDENT, Ec3SyncframeInfo, SAMPLES_PER_AUDIO_BLOCK,
+};
+use broadcast_bitstream::dts_core::{DTS_CORE_SYNC_WORD, DtsCoreFrameInfo};
+use broadcast_bitstream::mpeg_audio::MpegAudioFrameHeader;
+
 use crate::tstd_model::{
-    AccessUnit, AudioCoding, Event, LevelValues, StreamConfig, Tstd, Unmodelled, VideoCoding,
+    AccessUnit, AudioCoding, Event, LevelValues, StreamConfig, StreamKind, Tstd, Unmodelled,
+    VideoCoding,
 };
 
 /// Highest PID whose packets enter TBsys without a PMT lookup: PAT, CAT,
@@ -42,67 +48,110 @@ const SYSTEM_CLOCK_HZ: u64 = broadcast_common::clock33::PCR_HZ;
 /// `program_clock_reference_base`: header (4), `adaptation_field_length`
 /// (1), flags (1), then the 33-bit base in bytes 6..=10 (H.222.0 Table 2-6).
 const PCR_BASE_LAST_BYTE: u64 = 10;
+/// Bytes held back to read an audio frame header split across packets; every
+/// header the frame parsers read fits well inside it.
+const FRAME_HEADER_WINDOW: usize = 64;
+/// `frmsiz` counts 16-bit words (ETSI TS 102 366 §E.1.3.1.3).
+const AC3_BYTES_PER_WORD: u64 = 2;
 /// Bytes of a PES packet up to and including `PES_packet_length`
 /// (H.222.0 Table 2-21); the length counts the bytes after them.
 const PES_LENGTH_FIELD_END: u64 = 6;
 
+/// The last PCR of the program: its 27 MHz value, its place on the model's
+/// continuous timeline, and the index of the byte that carried it.
+#[derive(Debug, Clone, Copy)]
+struct PcrMark {
+    raw: u64,
+    stc: i64,
+    index: u64,
+}
+
+/// Bytes and 27 MHz ticks between two PCRs: the transport rate of
+/// equation 2-5.
+#[derive(Debug, Clone, Copy)]
+struct Rate {
+    bytes: u64,
+    ticks: u64,
+}
+
+impl Rate {
+    fn bytes_per_sec(self) -> u64 {
+        let rate =
+            u128::from(self.bytes) * u128::from(SYSTEM_CLOCK_HZ) / u128::from(self.ticks.max(1));
+        u64::try_from(rate).unwrap_or(u64::MAX)
+    }
+}
+
 /// The program's system time clock, reconstructed from its PCRs.
 #[derive(Debug, Clone, Default)]
 struct StcClock {
-    last_raw: Option<u64>,
-    last_stc: i64,
-    last_index: u64,
-    rate: Option<(u64, u64)>,
+    mark: Option<PcrMark>,
+    rate: Option<Rate>,
 }
 
 impl StcClock {
-    /// Model time of byte `index`, once two PCRs have given a rate.
-    fn time_of(&self, index: u64) -> Option<i64> {
-        let (bytes, ticks) = self.rate?;
-        self.last_raw?;
-        let since = i128::from(index) - i128::from(self.last_index);
-        let offset = since * i128::from(ticks) / i128::from(bytes.max(1));
-        i64::try_from(i128::from(self.last_stc) + offset).ok()
+    /// Equation 2-4: the timeline value of byte `index` at `rate`.
+    fn time_with(&self, rate: Rate, index: u64) -> Option<i64> {
+        let mark = self.mark?;
+        let since = i128::from(index) - i128::from(mark.index);
+        let offset = since * i128::from(rate.ticks) / i128::from(rate.bytes.max(1));
+        i64::try_from(i128::from(mark.stc) + offset).ok()
     }
 
-    fn on_pcr(&mut self, clock: Clock27, index: u64, discontinuity: bool, step_limit: Duration) {
+    /// A PCR of the program at byte `index`. Returns the rate that times the
+    /// bytes since the previous PCR: equation 2-5 from the two PCRs, or, after
+    /// a time-base discontinuity, the rate of the old time base (§2.4.2.3).
+    fn on_pcr(
+        &mut self,
+        clock: Clock27,
+        index: u64,
+        discontinuity: bool,
+        step_limit: Duration,
+    ) -> Option<Rate> {
         let raw = clock.ticks();
-        let Some(previous) = self.last_raw else {
-            self.last_raw = Some(raw);
-            self.last_stc = i64::try_from(raw).unwrap_or(i64::MAX);
-            self.last_index = index;
-            return;
+        let Some(mark) = self.mark else {
+            self.mark = Some(PcrMark {
+                raw,
+                stc: i64::try_from(raw).unwrap_or(i64::MAX),
+                index,
+            });
+            return None;
         };
-        let delta = pcr_signed_distance(previous, raw);
-        let jumped = Clock27::from_27mhz(previous)
+        let delta = pcr_signed_distance(mark.raw, raw);
+        let jumped = Clock27::from_27mhz(mark.raw)
             .is_ok_and(|from| mpeg_ts::pcr::pcr_step_exceeds(from, clock, step_limit));
-        let bytes = index.saturating_sub(self.last_index);
-        if discontinuity || jumped || delta <= 0 || bytes == 0 {
-            if let Some(continued) = self.time_of(index) {
-                self.last_stc = continued;
-            }
+        let bytes = index.saturating_sub(mark.index);
+        let continuous = !discontinuity && !jumped && delta > 0 && bytes > 0;
+        let used = if continuous {
+            let exact = Rate {
+                bytes,
+                ticks: delta.unsigned_abs(),
+            };
+            self.rate = Some(exact);
+            Some(exact)
         } else {
-            self.rate = Some((bytes, delta.unsigned_abs()));
-            self.last_stc = self.last_stc.saturating_add(delta);
-        }
-        self.last_raw = Some(raw);
-        self.last_index = index;
+            self.rate
+        };
+        let stc = if continuous {
+            Some(mark.stc.saturating_add(delta))
+        } else {
+            used.and_then(|rate| self.time_with(rate, index))
+        };
+        self.mark = Some(PcrMark {
+            raw,
+            stc: stc.unwrap_or(mark.stc),
+            index,
+        });
+        used
     }
 
-    /// Transport rate in byte/s between the two most recent PCRs.
-    fn byte_rate(&self) -> Option<u64> {
-        let (bytes, ticks) = self.rate?;
-        let rate = u128::from(bytes) * u128::from(SYSTEM_CLOCK_HZ) / u128::from(ticks.max(1));
-        u64::try_from(rate).ok()
-    }
-
-    /// Model time of a 90 kHz PTS/DTS, carried to the nearest unwrapped value
-    /// of the current time base.
+    /// Timeline value of a 90 kHz PTS/DTS on the current time base, carried
+    /// to the unwrapped value nearest the last PCR.
     fn time_of_pts(&self, ticks: u64) -> Option<i64> {
-        let raw = self.last_raw?;
-        let reference = i64::try_from(raw / PCR_EXT_MODULUS).ok()?;
+        let mark = self.mark?;
+        let reference = i64::try_from(mark.raw / PCR_EXT_MODULUS).ok()?;
         let near = PTS_SPACE.extend_near(reference, ticks)?;
-        let base_offset = self.last_stc - i64::try_from(raw).ok()?;
+        let base_offset = mark.stc - i64::try_from(mark.raw).ok()?;
         near.checked_mul(i64::try_from(PCR_EXT_MODULUS).ok()?)?
             .checked_add(base_offset)
     }
@@ -114,12 +163,132 @@ fn to_duration(ticks27: i64) -> Duration {
     Duration::from_nanos(u64::try_from(ns).unwrap_or(u64::MAX))
 }
 
+/// How the monitor's continuity check classed a packet (H.222.0 §2.4.3.3).
 #[derive(Debug, Clone, Copy)]
+pub(crate) struct Delivery {
+    /// A legal duplicate: not delivered to the buffers (§2.4.2.4).
+    pub(crate) duplicate: bool,
+    /// One or more packets before it were lost.
+    pub(crate) lost: bool,
+}
+
+#[derive(Debug, Clone)]
 struct EsDrive {
     started: bool,
+    frames: Option<AudioFrames>,
+}
+
+impl EsDrive {
+    fn new(config: &StreamConfig) -> Self {
+        let frames = match config.kind {
+            StreamKind::Audio(
+                coding @ (AudioCoding::MpegAudio | AudioCoding::DvbAc3 | AudioCoding::DvbDts),
+            ) => Some(AudioFrames {
+                coding,
+                stash: Vec::new(),
+                pes_header: 0,
+                next_time: None,
+                trick_mode: false,
+                remaining: 0,
+            }),
+            _ => None,
+        };
+        Self {
+            started: false,
+            frames,
+        }
+    }
+}
+
+/// Splits an audio stream into its access units, the coded frames
+/// (H.222.0 §2.4.2.4: decoding times of access units without a PTS are
+/// derived from the elementary stream), each frame header read with
+/// `broadcast-bitstream`.
+#[derive(Debug, Clone)]
+struct AudioFrames {
+    coding: AudioCoding,
+    stash: Vec<u8>,
+    pes_header: u64,
+    next_time: Option<Duration>,
+    trick_mode: bool,
+    remaining: u64,
+}
+
+/// Frame length in bytes and duration of the audio frame at the start of
+/// `data`; `Ok(None)` when more bytes are needed to read its header.
+fn audio_frame(coding: AudioCoding, data: &[u8]) -> Result<Option<(u64, Duration)>, ()> {
+    let parsed = match coding {
+        AudioCoding::MpegAudio => MpegAudioFrameHeader::parse(data)
+            .map(|header| {
+                (
+                    header.frame_length() as u64,
+                    header.samples_per_frame(),
+                    header.sample_rate(),
+                )
+            })
+            .map_err(drop),
+        AudioCoding::DvbAc3 if !data.starts_with(&AC3_SYNCWORD_WIRE_BYTES) => Err(()),
+        AudioCoding::DvbDts if !data.starts_with(&DTS_CORE_SYNC_WORD.to_be_bytes()) => Err(()),
+        AudioCoding::DvbAc3 => Ec3SyncframeInfo::parse_at(data, 0)
+            .map(|frame| {
+                let samples = if frame.strmtyp() == EAC3_STRMTYP_DEPENDENT {
+                    0
+                } else {
+                    u32::from(frame.numblks()) * SAMPLES_PER_AUDIO_BLOCK
+                };
+                (
+                    (u64::from(frame.frmsiz()) + 1) * AC3_BYTES_PER_WORD,
+                    samples,
+                    frame.sample_rate(),
+                )
+            })
+            .map_err(drop),
+        AudioCoding::DvbDts => DtsCoreFrameInfo::parse_at(data, 0)
+            .map(|frame| {
+                (
+                    frame.frame_size() as u64,
+                    frame.samples_per_frame(),
+                    frame.sample_rate(),
+                )
+            })
+            .map_err(drop),
+        _ => Err(()),
+    };
+    match parsed {
+        Ok((length, samples, rate)) if length > 0 && rate > 0 => {
+            let ns = u64::from(samples) * NANOS_PER_SEC / u64::from(rate);
+            Ok(Some((length, Duration::from_nanos(ns))))
+        }
+        Err(()) if data.len() < FRAME_HEADER_WINDOW => Ok(None),
+        _ => Err(()),
+    }
+}
+
+/// A packet of the program held until the next PCR fixes its arrival time.
+#[derive(Debug, Clone)]
+struct Held {
+    end: u64,
+    pid: Pid,
+    caller_at: Duration,
+    lost: bool,
+    content: HeldContent,
+}
+
+#[derive(Debug, Clone)]
+enum HeldContent {
+    System(u64),
+    Payload { bytes: u64 },
+    Start { scrambled: bool, payload: Vec<u8> },
+    Audio(Vec<u8>),
 }
 
 /// One program's T-STD, fed packet by packet.
+///
+/// Equation 2-5 needs the PCR that follows a byte, so the program's packets
+/// are held until the next PCR of the program arrives and are then fed at
+/// their exact arrival times. When no PCR arrives within the monitor's
+/// indicator 2.3b limit of caller time, the held packets are timed at the
+/// last known rate instead, so the hold stays bounded by the caller's limit.
 #[derive(Debug, Clone)]
 pub(crate) struct MainTstdDriver {
     wanted: Option<u16>,
@@ -128,7 +297,9 @@ pub(crate) struct MainTstdDriver {
     clock: StcClock,
     model: Tstd,
     streams: BTreeMap<Pid, EsDrive>,
+    held: Vec<Held>,
     byte_index: u64,
+    last_time: Duration,
 }
 
 impl MainTstdDriver {
@@ -140,7 +311,9 @@ impl MainTstdDriver {
             clock: StcClock::default(),
             model: Tstd::new(0, Duration::ZERO),
             streams: BTreeMap::new(),
+            held: Vec::new(),
             byte_index: 0,
+            last_time: Duration::ZERO,
         }
     }
 
@@ -165,11 +338,8 @@ impl MainTstdDriver {
         if self.pcr_pid != Some(pmt.pcr_pid) {
             self.pcr_pid = Some(pmt.pcr_pid);
             self.clock = StcClock::default();
+            self.held.clear();
         }
-        let now = self
-            .clock
-            .time_of(self.byte_index)
-            .map_or(Duration::ZERO, to_duration);
         let mut listed = Vec::new();
         for stream in &pmt.streams {
             let Some(config) = stream_config(stream, levels) else {
@@ -178,8 +348,8 @@ impl MainTstdDriver {
             let pid = config.pid;
             listed.push(pid);
             if self.model.stream_config(pid) != Some(&config) {
-                self.model.add_stream(config, now);
-                self.streams.insert(pid, EsDrive { started: false });
+                self.streams.insert(pid, EsDrive::new(&config));
+                self.model.add_stream(config, self.last_time);
             }
         }
         let stale: Vec<Pid> = self
@@ -193,13 +363,15 @@ impl MainTstdDriver {
         }
     }
 
-    /// One parsed transport packet of `length` bytes.
+    /// One parsed transport packet of `length` bytes, at caller time
+    /// `caller_at`.
     pub(crate) fn on_packet(
         &mut self,
         packet: &TsPacket<'_>,
         length: usize,
-        duplicate: bool,
+        delivery: Delivery,
         step_limit: Duration,
+        caller_at: Duration,
     ) {
         let start = self.byte_index;
         self.byte_index = start.saturating_add(length as u64);
@@ -209,87 +381,221 @@ impl MainTstdDriver {
             && let Some(pcr) = af.pcr
             && let Ok(clock) = pcr.to_clock27()
         {
-            self.clock.on_pcr(
-                clock,
-                start + PCR_BASE_LAST_BYTE,
-                af.discontinuity_indicator,
-                step_limit,
-            );
+            let index = start + PCR_BASE_LAST_BYTE;
+            let previous = self.clock.clone();
+            match self
+                .clock
+                .on_pcr(clock, index, af.discontinuity_indicator, step_limit)
+            {
+                Some(rate) => self.release(&previous, rate, Some(index)),
+                None => self.held.clear(),
+            }
         }
-        if let Some(rate) = self.clock.byte_rate() {
-            self.model.set_transport_rate(rate);
+        if self.clock.mark.is_some()
+            && !delivery.duplicate
+            && let Some(content) = self.content(packet)
+        {
+            self.held.push(Held {
+                end: self.byte_index.saturating_sub(1),
+                pid,
+                caller_at,
+                lost: delivery.lost,
+                content,
+            });
         }
-        let Some(arrived) = self.clock.time_of(self.byte_index.saturating_sub(1)) else {
-            return;
-        };
-        let at = to_duration(arrived);
-        self.model.advance_to(at);
-        if duplicate {
-            return;
+        if let (Some(first), Some(rate)) = (self.held.first(), self.clock.rate)
+            && caller_at.saturating_sub(first.caller_at) > step_limit
+        {
+            let clock = self.clock.clone();
+            self.release(&clock, rate, None);
         }
-        let Some(payload) = packet.payload else {
-            return;
-        };
+    }
+
+    /// What of `packet` the model needs, or `None` when it is outside the
+    /// program.
+    fn content(&self, packet: &TsPacket<'_>) -> Option<HeldContent> {
+        let pid = packet.header.pid;
+        let payload = packet.payload?;
         let is_system = pid.value() <= PID_SYSTEM_MAX
             || self.program.is_some_and(|(pmt_pid, _)| pmt_pid == pid);
         if is_system {
-            self.model.feed_system(payload.len() as u64, at);
+            return Some(HeldContent::System(payload.len() as u64));
+        }
+        let drive = self.streams.get(&pid)?;
+        Some(if packet.header.pusi {
+            HeldContent::Start {
+                scrambled: packet.header.scrambling != ScramblingControl::NotScrambled,
+                payload: payload.to_vec(),
+            }
+        } else if drive.frames.is_some() {
+            HeldContent::Audio(payload.to_vec())
+        } else {
+            HeldContent::Payload {
+                bytes: payload.len() as u64,
+            }
+        })
+    }
+
+    /// Feed every held packet at its arrival time on `clock` at `rate`, then
+    /// bring the model to the PCR byte `until`.
+    fn release(&mut self, clock: &StcClock, rate: Rate, until: Option<u64>) {
+        self.model.set_transport_rate(rate.bytes_per_sec());
+        for held in core::mem::take(&mut self.held) {
+            let Some(at) = clock.time_with(rate, held.end).map(to_duration) else {
+                continue;
+            };
+            self.last_time = self.last_time.max(at);
+            self.model.advance_to(at);
+            self.deliver(clock, held, at);
+        }
+        if let Some(at) = until.and_then(|index| clock.time_with(rate, index)) {
+            let at = to_duration(at);
+            self.last_time = self.last_time.max(at);
+            self.model.advance_to(at);
+        }
+    }
+
+    fn deliver(&mut self, clock: &StcClock, held: Held, at: Duration) {
+        let pid = held.pid;
+        if let HeldContent::System(bytes) = held.content {
+            self.model.feed_system(bytes, at);
             return;
         }
         let Some(drive) = self.streams.get_mut(&pid) else {
             return;
         };
-        if !packet.header.pusi {
-            if drive.started {
-                self.model.feed_es(pid, payload.len() as u64, at);
+        if held.lost {
+            self.model.mark_damaged(pid);
+            if let Some(frames) = drive.frames.as_mut() {
+                frames.resync();
+                drive.started = false;
             }
-            return;
         }
-        drive.started = true;
-        if packet.header.scrambling != ScramblingControl::NotScrambled {
-            self.model.mark_unmodelled(pid, Unmodelled::Scrambled);
-            return;
+        match held.content {
+            HeldContent::System(_) => {}
+            HeldContent::Payload { bytes } => {
+                if drive.started {
+                    self.model.feed_es(pid, bytes, at);
+                }
+            }
+            HeldContent::Audio(payload) => {
+                if drive.started
+                    && let Some(frames) = drive.frames.as_mut()
+                {
+                    frames.feed(&mut self.model, pid, &payload, at);
+                }
+            }
+            HeldContent::Start { scrambled, payload } => {
+                drive.started = true;
+                if scrambled {
+                    self.model.mark_unmodelled(pid, Unmodelled::Scrambled);
+                    return;
+                }
+                let Some((unit, header_len)) = access_unit(clock, &payload) else {
+                    self.model
+                        .mark_unmodelled(pid, Unmodelled::UntimedAccessUnit);
+                    return;
+                };
+                let rest = payload.get(header_len..).unwrap_or_default();
+                match drive.frames.as_mut() {
+                    Some(frames) => {
+                        frames.pes_header += unit.header_bytes;
+                        frames.trick_mode |= unit.trick_mode;
+                        if let Some(decode_at) = unit.decode_at {
+                            frames.next_time = Some(decode_at);
+                        }
+                        frames.feed(&mut self.model, pid, rest, at);
+                    }
+                    None => {
+                        self.model.begin_access_unit(pid, unit, at);
+                        self.model.feed_es(pid, rest.len() as u64, at);
+                    }
+                }
+            }
         }
-        let (unit, payload_here) = self.access_unit(payload);
-        self.model.begin_access_unit(pid, unit, at);
-        self.model.feed_es(pid, payload_here, at);
+    }
+}
+
+/// The access unit a PES packet starting in `payload` opens and the length of
+/// its PES header, or `None` when the header cannot be read.
+fn access_unit(clock: &StcClock, payload: &[u8]) -> Option<(AccessUnit, usize)> {
+    let (pes, truncation) = mpeg_pes::PesPacket::parse_unit(payload).ok()?;
+    let header = pes.header.as_ref()?;
+    let header_len = pes
+        .payload
+        .as_ptr()
+        .addr()
+        .saturating_sub(payload.as_ptr().addr());
+    let header_bytes = header_len as u64;
+    let ticks = header
+        .dts
+        .map(|dts| dts.ticks())
+        .or_else(|| header.pts.map(|pts| pts.ticks()));
+    let decode_at = ticks
+        .and_then(|ticks| clock.time_of_pts(ticks))
+        .map(to_duration);
+    let mut unit = AccessUnit::new(decode_at, header_bytes);
+    if pes.length == mpeg_pes::PesLength::Exact {
+        let after_length = header_bytes - PES_LENGTH_FIELD_END;
+        let declared = truncation.map_or(after_length + pes.payload.len() as u64, |cut| {
+            cut.declared as u64
+        });
+        unit = unit.with_payload_bytes(declared.saturating_sub(after_length));
+    }
+    if header.dsm_trick_mode.is_some() {
+        unit = unit.with_trick_mode();
+    }
+    Some((unit, header_len))
+}
+
+impl AudioFrames {
+    /// Drop the partial frame after a loss; the next PES packet restarts it.
+    fn resync(&mut self) {
+        self.stash.clear();
+        self.pes_header = 0;
+        self.trick_mode = false;
+        self.remaining = 0;
     }
 
-    /// The access unit a PES packet starting in `payload` opens, and how many
-    /// of its payload bytes this packet carries.
-    fn access_unit(&self, payload: &[u8]) -> (AccessUnit, u64) {
-        let untimed = (AccessUnit::new(None, payload.len() as u64), 0);
-        let Ok((pes, truncation)) = mpeg_pes::PesPacket::parse_unit(payload) else {
-            return untimed;
-        };
-        let Some(header) = pes.header.as_ref() else {
-            return untimed;
-        };
-        let header_len = pes
-            .payload
-            .as_ptr()
-            .addr()
-            .saturating_sub(payload.as_ptr().addr()) as u64;
-        let ticks = header
-            .dts
-            .map(|dts| dts.ticks())
-            .or_else(|| header.pts.map(|pts| pts.ticks()));
-        let decode_at = ticks
-            .and_then(|ticks| self.clock.time_of_pts(ticks))
-            .map(to_duration);
-        let mut unit = AccessUnit::new(decode_at, header_len);
-        if pes.length == mpeg_pes::PesLength::Exact {
-            let declared = truncation.map_or(
-                header_len - PES_LENGTH_FIELD_END + pes.payload.len() as u64,
-                |cut| cut.declared as u64,
-            );
-            unit =
-                unit.with_payload_bytes(declared.saturating_sub(header_len - PES_LENGTH_FIELD_END));
+    /// Feed PES payload bytes, opening one access unit per coded frame.
+    fn feed(&mut self, model: &mut Tstd, pid: Pid, data: &[u8], at: Duration) {
+        let mut bytes = core::mem::take(&mut self.stash);
+        bytes.extend_from_slice(data);
+        let mut pos = 0;
+        while pos < bytes.len() {
+            if self.remaining > 0 {
+                let take = self.remaining.min((bytes.len() - pos) as u64);
+                model.feed_es(pid, take, at);
+                self.remaining -= take;
+                pos += take as usize;
+                continue;
+            }
+            match audio_frame(self.coding, &bytes[pos..]) {
+                Ok(Some((length, duration))) => {
+                    let Some(decode_at) = self.next_time else {
+                        model.mark_unmodelled(pid, Unmodelled::UntimedAccessUnit);
+                        return;
+                    };
+                    let mut unit =
+                        AccessUnit::new(Some(decode_at), core::mem::take(&mut self.pes_header))
+                            .with_payload_bytes(length);
+                    if core::mem::take(&mut self.trick_mode) {
+                        unit = unit.with_trick_mode();
+                    }
+                    model.begin_access_unit(pid, unit, at);
+                    self.next_time = Some(decode_at + duration);
+                    self.remaining = length;
+                }
+                Ok(None) => {
+                    self.stash = bytes.split_off(pos);
+                    return;
+                }
+                Err(()) => {
+                    model.mark_unmodelled(pid, Unmodelled::AudioFrameSync);
+                    return;
+                }
+            }
         }
-        if header.dsm_trick_mode.is_some() {
-            unit = unit.with_trick_mode();
-        }
-        (unit, pes.payload.len() as u64)
     }
 }
 
