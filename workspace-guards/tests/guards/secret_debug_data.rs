@@ -19,6 +19,15 @@ pub const TABLE: &[Crate] = &[
         ct_compare: true,
     },
     Crate {
+        name: "dash-runtime",
+        allow: &[(
+            "src/ingest/mod.rs",
+            "IngestState",
+            "`headers` is the set of Interface-1 representation ids whose init segment arrived, not HTTP headers",
+        )],
+        ct_compare: true,
+    },
+    Crate {
         name: "dvb-ci-runtime",
         allow: &[],
         ct_compare: false,
