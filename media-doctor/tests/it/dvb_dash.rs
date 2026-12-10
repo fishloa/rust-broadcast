@@ -25,10 +25,12 @@ const AUDIO_SET: &str = r#"<AdaptationSet contentType="audio""#;
 const SET_END: &str = "</AdaptationSet>";
 const LIVESIM_VIDEO_REP: &str = r#"<Representation id="V300" codecs="avc1.64001e" bandwidth="300000" width="640" height="360" frameRate="60/2" sar="1:1"/>"#;
 const LIVESIM2_VIDEO_REP: &str = r#"<Representation id="V300" bandwidth="300000" width="640" height="360" sar="1:1" frameRate="60/2" codecs="avc1.64001e"></Representation>"#;
-const OVER_MPD_BYTES: usize = 256 * 1024 + 1;
-const OVER_PERIODS: usize = 65;
-const OVER_SETS: usize = 17;
-const OVER_REPRESENTATIONS: usize = 17;
+const MPD_BYTES: usize = 256 * 1024;
+const PERIODS: usize = 64;
+const SETS: usize = 16;
+const REPRESENTATIONS: usize = 16;
+const SEGMENT_BASE: &str =
+    r#"<SegmentBase indexRange="800-1999"><Initialization range="0-799"/></SegmentBase>"#;
 
 fn read(rel: &str) -> Option<String> {
     let path = test_fixtures::require(rel, "dvb_dash")?;
@@ -122,19 +124,87 @@ fn video_timeline(text: &str, entries: &str) -> String {
 }
 
 /// The livesim MPD turned On Demand (clause 4.2.6): no SegmentTemplate
-/// anywhere, each Representation with its own relative BaseURL.
+/// anywhere, each Representation with its own relative BaseURL and an
+/// indexed `SegmentBase` (clauses 4.2.7, 4.2.8, 4.3).
 fn on_demand(text: &str) -> String {
     assert_eq!(text.matches(LIVESIM_TEMPLATE).count(), 2);
     let audio = replace_once(
         &text.replace(LIVESIM_TEMPLATE, ""),
         "</Representation>",
-        "<BaseURL>A48.mp4</BaseURL></Representation>",
+        &format!("<BaseURL>A48.mp4</BaseURL>{SEGMENT_BASE}</Representation>"),
     );
     replace_once(
         &audio,
         r#"sar="1:1"/>"#,
-        r#"sar="1:1"><BaseURL>V300.mp4</BaseURL></Representation>"#,
+        &format!(r#"sar="1:1"><BaseURL>V300.mp4</BaseURL>{SEGMENT_BASE}</Representation>"#),
     )
+}
+
+/// [`on_demand`] with the `isoff-ext-on-demand` profile its Representations need.
+fn declared_on_demand(text: &str) -> String {
+    replace_once(&on_demand(text), EXT_LIVE, EXT_ON_DEMAND)
+}
+
+/// [`declared_on_demand`] with a second video Representation.
+fn on_demand_two_videos(text: &str) -> String {
+    let od = declared_on_demand(text);
+    let range = block(&od, r#"<Representation id="V300""#, "</Representation>");
+    let rep = od[range.clone()].to_owned();
+    format!(
+        "{}{rep}{}{}",
+        &od[..range.start],
+        rep.replace("V300", "V600"),
+        &od[range.end..]
+    )
+}
+
+/// The livesim video AdaptationSet addressed by a `SegmentTemplate` of
+/// `duration` ms plus `extra` attributes.
+fn video_template(text: &str, duration: u32, extra: &str) -> String {
+    edit_block(
+        text,
+        VIDEO_SET,
+        LIVESIM_TEMPLATE,
+        &format!(
+            r#"<SegmentTemplate timescale="1000" duration="{duration}" {extra} startNumber="1" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Number$.m4s"/>"#
+        ),
+    )
+}
+
+/// The MPD padded with a comment to exactly `total` bytes.
+fn padded_to(text: &str, total: usize) -> String {
+    let frame = "<!---->".len();
+    let pad = total - text.len() - frame;
+    let out = replace_once(text, "</MPD>", &format!("<!--{}--></MPD>", "x".repeat(pad)));
+    assert_eq!(out.len(), total);
+    out
+}
+
+fn periods(text: &str, count: usize) -> String {
+    let range = block(text, "<Period ", "</Period>");
+    let period = &text[range.clone()];
+    let repeated: String = (0..count)
+        .map(|i| period.replace(r#"id="precambrian""#, &format!(r#"id="p{i}""#)))
+        .collect();
+    format!("{}{repeated}{}", &text[..range.start], &text[range.end..])
+}
+
+fn audio_sets(text: &str, count: usize) -> String {
+    let range = block(text, AUDIO_SET, SET_END);
+    let set = &text[range.clone()];
+    format!(
+        "{}{}{}",
+        &text[..range.start],
+        set.repeat(count),
+        &text[range.end..]
+    )
+}
+
+fn video_representations(text: &str, count: usize) -> String {
+    let reps: String = (0..count)
+        .map(|i| LIVESIM_VIDEO_REP.replace("V300", &format!("V{i}")))
+        .collect();
+    replace_once(text, LIVESIM_VIDEO_REP, &reps)
 }
 
 struct Case {
@@ -142,55 +212,42 @@ struct Case {
     fixture: &'static str,
     edit: fn(&str) -> String,
     rule: &'static str,
+    severity: Severity,
     schema_valid: bool,
 }
 
 fn negative_cases() -> Vec<Case> {
     vec![
         Case {
-            name: "an MPD over 256 Kbytes",
+            name: "an MPD one byte over 256 Kbytes",
             fixture: LIVESIM,
-            edit: |t| {
-                replace_once(
-                    t,
-                    "</MPD>",
-                    &format!("<!--{}--></MPD>", "x".repeat(OVER_MPD_BYTES)),
-                )
-            },
+            edit: |t| padded_to(t, MPD_BYTES + 1),
             rule: DvbDashRule::MpdSize.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
             name: "65 Periods",
             fixture: LIVESIM,
-            edit: |t| {
-                repeat_block(t, "<Period ", "</Period>", OVER_PERIODS, |p, i| {
-                    p.replace(r#"id="precambrian""#, &format!(r#"id="p{i}""#))
-                })
-            },
+            edit: |t| periods(t, PERIODS + 1),
             rule: DvbDashRule::PeriodCount.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
-            name: "17 audio AdaptationSets in one Period",
+            name: "17 AdaptationSets in one Period",
             fixture: LIVESIM,
-            edit: |t| repeat_block(t, AUDIO_SET, SET_END, OVER_SETS, |a, _| a.to_owned()),
+            edit: |t| audio_sets(t, SETS),
             rule: DvbDashRule::AdaptationSetCount.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
             name: "17 Representations in the video AdaptationSet",
             fixture: LIVESIM,
-            edit: |t| {
-                repeat_block(
-                    t,
-                    "<Representation id=\"V300\"",
-                    "/>",
-                    OVER_REPRESENTATIONS,
-                    |r, i| r.replace("V300", &format!("V{i}")),
-                )
-            },
+            edit: |t| video_representations(t, REPRESENTATIONS + 1),
             rule: DvbDashRule::RepresentationCount.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
@@ -198,6 +255,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: G20,
             edit: |t| replace_once(t, r#"duration="1000000""#, r#"duration="950000""#),
             rule: DvbDashRule::SegmentDurationMin.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
@@ -205,6 +263,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: G20,
             edit: |t| replace_once(t, r#"duration="8000000""#, r#"duration="16000000""#),
             rule: DvbDashRule::SegmentDurationMax.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
@@ -223,6 +282,7 @@ fn negative_cases() -> Vec<Case> {
                 )
             },
             rule: DvbDashRule::SegmentList.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -233,6 +293,7 @@ fn negative_cases() -> Vec<Case> {
                 repeat_block(&alternate, VIDEO_SET, SET_END, 2, |a, _| a.to_owned())
             },
             rule: DvbDashRule::VideoMainRole.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
@@ -246,6 +307,7 @@ fn negative_cases() -> Vec<Case> {
                 )
             },
             rule: DvbDashRule::XlinkOnRequest.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -253,6 +315,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| replace_once(t, r#" contentType="audio""#, ""),
             rule: DvbDashRule::ContentType.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -267,6 +330,7 @@ fn negative_cases() -> Vec<Case> {
                 )
             },
             rule: DvbDashRule::Switching.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -281,6 +345,7 @@ fn negative_cases() -> Vec<Case> {
                 )
             },
             rule: DvbDashRule::Switching.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -298,6 +363,7 @@ fn negative_cases() -> Vec<Case> {
                 replace_once(&two, r#" maxSegmentDuration="PT2.006S""#, "")
             },
             rule: DvbDashRule::Switching.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -305,6 +371,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| edit_block(t, VIDEO_SET, r#"startWithSAP="1""#, r#"startWithSAP="7""#),
             rule: PARSE_ERROR,
+            severity: Severity::Error,
             schema_valid: false,
         },
         Case {
@@ -319,6 +386,7 @@ fn negative_cases() -> Vec<Case> {
                 )
             },
             rule: PARSE_ERROR,
+            severity: Severity::Error,
             schema_valid: false,
         },
         Case {
@@ -337,6 +405,7 @@ fn negative_cases() -> Vec<Case> {
                 )
             },
             rule: DvbDashRule::LiveAddressing.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -351,6 +420,7 @@ fn negative_cases() -> Vec<Case> {
                 )
             },
             rule: DvbDashRule::MimeType.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -358,6 +428,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| replace_once(t, EXT_LIVE, ""),
             rule: DvbDashRule::RepresentationProfile.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -374,6 +445,7 @@ fn negative_cases() -> Vec<Case> {
                 )
             },
             rule: DvbDashRule::AbsoluteBaseUrl.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -387,6 +459,7 @@ fn negative_cases() -> Vec<Case> {
                 )
             },
             rule: DvbDashRule::AvailabilityTimeOffset.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
@@ -394,6 +467,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| replace_once(t, r#" frameRate="60/2""#, ""),
             rule: DvbDashRule::VideoRepresentationAttributes.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
@@ -401,6 +475,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| replace_once(t, r#" sar="1:1""#, ""),
             rule: DvbDashRule::VideoSar.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -408,6 +483,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| replace_once(t, r#" par="16:9""#, ""),
             rule: DvbDashRule::VideoAdaptationSetAttributes.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -415,6 +491,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| replace_once(t, r#" maxWidth="640""#, ""),
             rule: DvbDashRule::VideoAdaptationSetAttributes.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -425,6 +502,7 @@ fn negative_cases() -> Vec<Case> {
                 format!("{}{}", &t[..range.start], &t[range.end..])
             },
             rule: DvbDashRule::UtcTiming.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -438,6 +516,7 @@ fn negative_cases() -> Vec<Case> {
                 )
             },
             rule: DvbDashRule::UtcTiming.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -445,6 +524,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| video_timeline(t, r#"<S t="0" d="20" r="2"/><S d="5"/><S d="20"/>"#),
             rule: DvbDashRule::SegmentDurationMin.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
@@ -452,6 +532,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| video_timeline(t, r#"<S t="0" d="20" r="2"/><S d="5" r="1"/>"#),
             rule: DvbDashRule::SegmentDurationMin.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
@@ -459,6 +540,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: on_demand,
             rule: DvbDashRule::RepresentationProfile.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -466,6 +548,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| replace_once(t, r#" maxHeight="360""#, ""),
             rule: DvbDashRule::VideoAdaptationSetAttributes.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -473,6 +556,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| replace_once(t, r#" maxFrameRate="60/2""#, ""),
             rule: DvbDashRule::VideoAdaptationSetAttributes.name(),
+            severity: Severity::Warning,
             schema_valid: true,
         },
         Case {
@@ -480,6 +564,7 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| replace_once(t, r#" width="640""#, ""),
             rule: DvbDashRule::VideoRepresentationAttributes.name(),
+            severity: Severity::Error,
             schema_valid: true,
         },
         Case {
@@ -487,50 +572,358 @@ fn negative_cases() -> Vec<Case> {
             fixture: LIVESIM,
             edit: |t| replace_once(t, r#" height="360""#, ""),
             rule: DvbDashRule::VideoRepresentationAttributes.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "959 ms video segments",
+            fixture: LIVESIM,
+            edit: |t| video_template(t, 959, ""),
+            rule: DvbDashRule::SegmentDurationMin.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "15.001 s video segments",
+            fixture: LIVESIM,
+            edit: |t| video_template(t, 15_001, ""),
+            rule: DvbDashRule::SegmentDurationMax.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "a single short @duration segment in a longer Period",
+            fixture: LIVESIM,
+            edit: |t| video_template(t, 500, ""),
+            rule: DvbDashRule::SegmentDurationMin.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "a Period SegmentList",
+            fixture: LIVESIM,
+            edit: |t| {
+                replace_once(
+                    t,
+                    r#"<Period id="precambrian" start="PT0S">"#,
+                    r#"<Period id="precambrian" start="PT0S"><SegmentList duration="2"><SegmentURL media="p.m4s"/></SegmentList>"#,
+                )
+            },
+            rule: "dvb-dash-period-segment-list",
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "a live Representation addressed by its own template beside one without",
+            fixture: LIVESIM,
+            edit: |t| {
+                let reps = format!(
+                    "{}{}",
+                    LIVESIM_VIDEO_REP
+                        .replace("/>", &format!(">{LIVESIM_TEMPLATE}</Representation>")),
+                    LIVESIM_VIDEO_REP.replace("V300", "V600")
+                );
+                let moved = edit_block(t, VIDEO_SET, LIVESIM_TEMPLATE, "");
+                replace_once(&moved, LIVESIM_VIDEO_REP, &reps)
+            },
+            rule: DvbDashRule::LiveAddressing.name(),
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+        Case {
+            name: "an On Demand AdaptationSet of two Representations without subsegment alignment",
+            fixture: LIVESIM,
+            edit: on_demand_two_videos,
+            rule: "dvb-dash-on-demand-switching",
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+        Case {
+            name: "an On Demand AdaptationSet of two Representations starting subsegments with SAP 3",
+            fixture: LIVESIM,
+            edit: |t| {
+                edit_block(
+                    &on_demand_two_videos(t),
+                    VIDEO_SET,
+                    r#"startWithSAP="1""#,
+                    r#"startWithSAP="1" subsegmentAlignment="true" subsegmentStartsWithSAP="3""#,
+                )
+            },
+            rule: "dvb-dash-on-demand-switching",
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+        Case {
+            name: "an On Demand Representation without a BaseURL",
+            fixture: LIVESIM,
+            edit: |t| replace_once(&declared_on_demand(t), "<BaseURL>A48.mp4</BaseURL>", ""),
+            rule: "dvb-dash-on-demand-addressing",
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+        Case {
+            name: "an On Demand Representation without SegmentBase@indexRange",
+            fixture: LIVESIM,
+            edit: |t| {
+                replace_once(
+                    &declared_on_demand(t),
+                    &format!("<BaseURL>A48.mp4</BaseURL>{SEGMENT_BASE}"),
+                    "<BaseURL>A48.mp4</BaseURL>",
+                )
+            },
+            rule: "dvb-dash-on-demand-addressing",
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+        Case {
+            name: "low latency content without a ServiceDescription",
+            fixture: G20,
+            edit: |t| {
+                let range = block(t, "<ServiceDescription ", "</ServiceDescription>");
+                format!("{}{}", &t[..range.start], &t[range.end..])
+            },
+            rule: "dvb-dash-low-latency-service-description",
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+        Case {
+            name: "low latency content whose ServiceDescription has two Latency elements",
+            fixture: G20,
+            edit: |t| {
+                replace_once(
+                    t,
+                    r#"<Latency target="3500" referenceId="0"/>"#,
+                    r#"<Latency target="3500" referenceId="0"/><Latency target="5000" referenceId="0"/>"#,
+                )
+            },
+            rule: "dvb-dash-low-latency-service-description",
+            severity: Severity::Warning,
             schema_valid: true,
         },
     ]
 }
 
-fn expected_severity(rule: &str) -> Severity {
-    DvbDashRule::ALL
-        .iter()
-        .find(|r| r.name() == rule)
-        .map_or(Severity::Error, DvbDashRule::severity)
+/// Edits that keep a rule met: each must not earn `rule`. The limits sit
+/// exactly at the clause 4.5 value, so tightening a limit fails here.
+fn met_cases() -> Vec<Case> {
+    vec![
+        Case {
+            name: "an MPD of exactly 256 Kbytes",
+            fixture: LIVESIM,
+            edit: |t| padded_to(t, MPD_BYTES),
+            rule: DvbDashRule::MpdSize.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "64 Periods",
+            fixture: LIVESIM,
+            edit: |t| periods(t, PERIODS),
+            rule: DvbDashRule::PeriodCount.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "16 AdaptationSets in one Period",
+            fixture: LIVESIM,
+            edit: |t| audio_sets(t, SETS - 1),
+            rule: DvbDashRule::AdaptationSetCount.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "16 Representations in the video AdaptationSet",
+            fixture: LIVESIM,
+            edit: |t| video_representations(t, REPRESENTATIONS),
+            rule: DvbDashRule::RepresentationCount.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "960 ms video segments",
+            fixture: LIVESIM,
+            edit: |t| video_template(t, 960, ""),
+            rule: DvbDashRule::SegmentDurationMin.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "15 s video segments",
+            fixture: LIVESIM,
+            edit: |t| video_template(t, 15_000, ""),
+            rule: DvbDashRule::SegmentDurationMax.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "16 s video segments indexed by SegmentTemplate@index (review probe p2)",
+            fixture: LIVESIM,
+            edit: |t| video_template(t, 16_000, r#"index="$RepresentationID$/$Number$.sidx""#),
+            rule: DvbDashRule::SegmentDurationMax.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "16 s video segments with MPD@maxSubsegmentDuration",
+            fixture: LIVESIM,
+            edit: |t| {
+                replace_once(
+                    &video_template(t, 16_000, ""),
+                    r#"maxSegmentDuration="PT2S""#,
+                    r#"maxSegmentDuration="PT16S" maxSubsegmentDuration="PT2S""#,
+                )
+            },
+            rule: DvbDashRule::SegmentDurationMax.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "16 s segments of an AdaptationSet that is neither video nor audio",
+            fixture: LIVESIM,
+            edit: |t| {
+                edit_block(
+                    &video_template(t, 16_000, ""),
+                    VIDEO_SET,
+                    r#"contentType="video""#,
+                    r#"contentType="image""#,
+                )
+            },
+            rule: DvbDashRule::SegmentDurationMax.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "a 500 ms segment that is the whole of its Period",
+            fixture: LIVESIM,
+            edit: |t| {
+                replace_once(
+                    &video_template(t, 500, ""),
+                    r#"mediaPresentationDuration="PT1H""#,
+                    r#"mediaPresentationDuration="PT0.4S""#,
+                )
+            },
+            rule: DvbDashRule::SegmentDurationMin.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "a timeline whose one short segment is the last of the Period",
+            fixture: LIVESIM,
+            edit: |t| video_timeline(t, r#"<S t="0" d="20" r="2"/><S d="5"/>"#),
+            rule: DvbDashRule::SegmentDurationMin.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "an absolute BaseURL in an On Demand Period (review probe p1)",
+            fixture: LIVESIM,
+            edit: |t| {
+                replace_once(
+                    &declared_on_demand(t),
+                    "<BaseURL>V300.mp4</BaseURL>",
+                    "<BaseURL>https://cdn.example.com/vod/V300.mp4</BaseURL>",
+                )
+            },
+            rule: DvbDashRule::AbsoluteBaseUrl.name(),
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+        Case {
+            name: "an On Demand MPD declaring isoff-ext-on-demand",
+            fixture: LIVESIM,
+            edit: declared_on_demand,
+            rule: DvbDashRule::RepresentationProfile.name(),
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+        Case {
+            name: "an On Demand AdaptationSet of two aligned Representations",
+            fixture: LIVESIM,
+            edit: |t| {
+                edit_block(
+                    &on_demand_two_videos(t),
+                    VIDEO_SET,
+                    r#"startWithSAP="1""#,
+                    r#"startWithSAP="1" subsegmentAlignment="true" subsegmentStartsWithSAP="1""#,
+                )
+            },
+            rule: "dvb-dash-on-demand-switching",
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+        Case {
+            name: "a second video AdaptationSet that keeps Role main",
+            fixture: LIVESIM,
+            edit: |t| repeat_block(t, VIDEO_SET, SET_END, 2, |a, _| a.to_owned()),
+            rule: DvbDashRule::VideoMainRole.name(),
+            severity: Severity::Error,
+            schema_valid: true,
+        },
+        Case {
+            name: "a second Representation that keeps the switching constraints",
+            fixture: LIVESIM,
+            edit: second_video_representation,
+            rule: DvbDashRule::Switching.name(),
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+        Case {
+            name: "a second Representation in a dynamic MPD with @maxSegmentDuration",
+            fixture: LIVESIM2,
+            edit: |t| {
+                replace_once(
+                    t,
+                    LIVESIM2_VIDEO_REP,
+                    &format!(
+                        "{LIVESIM2_VIDEO_REP}{}",
+                        LIVESIM2_VIDEO_REP.replace("V300", "V600")
+                    ),
+                )
+            },
+            rule: DvbDashRule::Switching.name(),
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+        Case {
+            name: "an upper-case @mimeType",
+            fixture: LIVESIM,
+            edit: |t| {
+                edit_block(
+                    t,
+                    VIDEO_SET,
+                    r#"mimeType="video/mp4""#,
+                    r#"mimeType="Video/MP4""#,
+                )
+            },
+            rule: DvbDashRule::MimeType.name(),
+            severity: Severity::Warning,
+            schema_valid: true,
+        },
+    ]
 }
 
 #[test]
 fn each_edit_earns_its_finding_and_the_real_mpd_does_not() {
+    let mut failures = Vec::new();
     for case in negative_cases() {
         let Some(text) = read(case.fixture) else {
             return;
         };
-        let before = check(&text);
-        assert!(
-            severities(&before, case.rule).is_empty(),
-            "{}: the unedited {} already has {}: {:?}",
-            case.name,
-            case.fixture,
-            case.rule,
-            before.findings()
-        );
-        let after = check(&(case.edit)(&text));
-        let hits = severities(&after, case.rule);
-        assert!(
-            !hits.is_empty(),
-            "{}: no {} finding: {:?}",
-            case.name,
-            case.rule,
-            after.findings()
-        );
-        let want = expected_severity(case.rule);
-        assert!(
-            hits.iter().all(|s| *s == want),
-            "{}: {} reported as {hits:?}, want {want:?}",
-            case.name,
-            case.rule
-        );
+        if !severities(&check(&text), case.rule).is_empty() {
+            failures.push(format!(
+                "{}: the unedited {} already has {}",
+                case.name, case.fixture, case.rule
+            ));
+        }
+        let hits = severities(&check(&(case.edit)(&text)), case.rule);
+        if hits.is_empty() || hits.iter().any(|s| *s != case.severity) {
+            failures.push(format!(
+                "{}: {} reported as {hits:?}, want {:?}",
+                case.name, case.rule, case.severity
+            ));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
@@ -588,43 +981,21 @@ fn the_real_mpds_earn_exactly_their_findings() {
     }
 }
 
-/// Edits that keep the rules met earn nothing: a timeline whose one short
-/// segment is the last of the Period, the MPD turned On Demand with the
-/// `isoff-ext-on-demand` profile, a second video AdaptationSet that keeps Role
-/// main, and a second Representation that keeps the switching constraints.
 #[test]
 fn edits_that_keep_a_rule_met_earn_nothing() {
-    let Some(text) = read(LIVESIM) else {
-        return;
-    };
-    let short_last = video_timeline(&text, r#"<S t="0" d="20" r="2"/><S d="5"/>"#);
-    assert!(
-        dvb_counts(&check(&short_last)).is_empty(),
-        "{:?}",
-        check(&short_last).findings()
-    );
-    let declared = replace_once(&on_demand(&text), EXT_LIVE, EXT_ON_DEMAND);
-    assert!(
-        dvb_counts(&check(&declared)).is_empty(),
-        "{:?}",
-        check(&declared).findings()
-    );
-    let two_sets = repeat_block(&text, VIDEO_SET, SET_END, 2, |a, _| a.to_owned());
-    assert!(severities(&check(&two_sets), DvbDashRule::VideoMainRole.name()).is_empty());
-    let two_reps = second_video_representation(&text);
-    assert!(severities(&check(&two_reps), DvbDashRule::Switching.name()).is_empty());
-    let Some(live) = read(LIVESIM2) else {
-        return;
-    };
-    let two_live = replace_once(
-        &live,
-        LIVESIM2_VIDEO_REP,
-        &format!(
-            "{LIVESIM2_VIDEO_REP}{}",
-            LIVESIM2_VIDEO_REP.replace("V300", "V600")
-        ),
-    );
-    assert!(severities(&check(&two_live), DvbDashRule::Switching.name()).is_empty());
+    let mut failures = Vec::new();
+    for case in met_cases() {
+        let Some(text) = read(case.fixture) else {
+            return;
+        };
+        let edited = (case.edit)(&text);
+        assert_ne!(edited, text, "{}: the edit changed nothing", case.name);
+        let report = check(&edited);
+        if !severities(&report, case.rule).is_empty() {
+            failures.push(format!("{}: {} reported", case.name, case.rule));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// Without a DVB DASH profile URN the clause 4 rules do not apply, however
@@ -664,7 +1035,7 @@ fn xmllint_oracle_agrees_on_schema_validity() {
             panic!("{fixture} is schema-invalid: {e}");
         }
     }
-    for case in negative_cases() {
+    for case in negative_cases().into_iter().chain(met_cases()) {
         let Some(text) = read(case.fixture) else {
             return;
         };
@@ -684,4 +1055,48 @@ fn xmllint_oracle_agrees_on_schema_validity() {
             );
         }
     }
+}
+
+/// An AdaptationSet-level SegmentTemplate is checked once for the
+/// AdaptationSet, not once per Representation that inherits it (G20's video
+/// AdaptationSet has three).
+#[test]
+fn an_inherited_template_earns_one_finding_per_adaptation_set() {
+    let Some(text) = read(G20) else {
+        return;
+    };
+    let edited = replace_once(
+        &text,
+        r#"availabilityTimeOffset="7.500""#,
+        r#"availabilityTimeOffset="8.500""#,
+    );
+    let report = check(&edited);
+    assert_eq!(
+        severities(&report, DvbDashRule::AvailabilityTimeOffset.name()).len(),
+        1,
+        "{:?}",
+        report.findings()
+    );
+}
+
+/// `@availabilityTimeOffset="INF"` is valid ISO/IEC 23009-1 but exceeds any
+/// segment duration, and the finding says INF rather than a float rendering.
+#[test]
+fn an_infinite_availability_time_offset_is_named_inf() {
+    let Some(text) = read(G20) else {
+        return;
+    };
+    let edited = replace_once(
+        &text,
+        r#"availabilityTimeOffset="7.500""#,
+        r#"availabilityTimeOffset="INF""#,
+    );
+    let report = check(&edited);
+    let finding = report
+        .findings()
+        .iter()
+        .find(|f| f.rule_id == DvbDashRule::AvailabilityTimeOffset.name())
+        .expect("an INF offset is reported");
+    assert!(finding.message.contains("INF"), "{}", finding.message);
+    assert!(!finding.message.contains("inf s"), "{}", finding.message);
 }
