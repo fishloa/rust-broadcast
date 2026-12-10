@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- CENC `cbcs` encryption/decryption and HLS Sample-AES now expand the AES-128 key once per sample or NAL instead of once per crypt run, and CBC decrypt uses the multi-block backend. In the 1 MiB four-subsample benchmark, `cbcs` 1:9 encrypt measured 2.033 ms -> 1.013 ms and decrypt 1.456 ms -> 1.203 ms; Sample-AES H.264 NALs measured 97 us -> 37.7 us (encrypt) and 75 us -> 50.5 us (decrypt). Ciphertext and chain IVs are byte-identical.
+
 ### Fixed
 
 - `StreamingTsDemux` no longer stamps PTS/DTS 0 on a data-track access unit whose PES carries no timestamp when no earlier PES on its PID did either (a `padding_stream` PES ahead of the first stamped one, or a private PES that is never stamped). There is nothing to derive a time from (ISO/IEC 13818-1 §2.4.2.6), so the sample is now delivered untimed, as a section-carried sample already is. The zero read as a time tens of thousands of seconds before the media on a live channel (broadcast-client #4859). Video and audio tracks are unchanged.
