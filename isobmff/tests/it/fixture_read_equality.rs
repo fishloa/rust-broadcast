@@ -274,16 +274,18 @@ fn totals() -> Totals {
 /// The private fixtures added for the DASH segment-sequence, URL-parameter
 /// and list-MPD tests (47 init and media segments) and the AV1 CENC clips
 /// (4 files) add 51 files, 11 tracks and 328 samples; no existing file's
-/// result changed (isobmff itself is untouched by that change).
+/// result changed (isobmff itself is untouched by that change). The DASH-IF
+/// ingest Interface 2 captures (ffmpeg DASH and HLS PUT sessions) add 16
+/// files and 4 tracks; their media segments carry no samples in `moov`.
 const EXPECTED: Totals = Totals {
-    files: 577,
-    movie_reads: 577,
+    files: 593,
+    movie_reads: 593,
     item_reads: 27,
-    tracks: 464,
+    tracks: 468,
     samples: 276_256,
     items: 179,
     properties: 573,
-    digest: 2_547_308_527_444_150_310,
+    digest: 2_578_020_495_874_243_665,
 };
 
 #[test]
