@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- CENC `cbcs` encryption/decryption and HLS Sample-AES now expand the AES-128 key once per sample or NAL instead of once per crypt run, and CBC decrypt uses the multi-block backend. In the 1 MiB four-subsample benchmark, `cbcs` 1:9 encrypt measured 2.033 ms -> 1.013 ms and decrypt 1.456 ms -> 1.203 ms; Sample-AES H.264 NALs measured 97 us -> 37.7 us (encrypt) and 75 us -> 50.5 us (decrypt). Ciphertext and chain IVs are byte-identical.
+- CENC `cbcs` encryption/decryption and HLS Sample-AES now expand the AES-128 key once per sample or NAL instead of once per crypt run, and CBC decrypt uses the multi-block backend. In the 1 MiB four-subsample benchmark, `cbcs` 1:9 encrypt measured 653 us -> 273 us and decrypt 495 us -> 161 us; `cbcs` 5:5 decrypt 416 us -> 169 us; Sample-AES H.264 NALs measured 48.3 us -> 35.8 us (encrypt). Ciphertext and chain IVs are byte-identical. The 5:5 encrypt and sample-AES decrypt deltas are within the drift shown by the untouched CTR control on this shared host.
 
 ### Fixed
 
