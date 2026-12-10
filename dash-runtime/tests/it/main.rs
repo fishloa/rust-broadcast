@@ -13,6 +13,7 @@ mod client_events;
 mod client_faults;
 mod client_misc;
 mod client_periods;
+mod client_seek;
 mod client_select_audio;
 mod client_static;
 mod client_url_policy;
