@@ -193,7 +193,7 @@ impl PskConfig {
     /// `nonce`. The nonce is the caller's random, non-zero value (§7.2).
     ///
     /// # Errors
-    /// [`Error::InvalidField`] for a zero nonce.
+    /// [`Error::InvalidField`](crate::Error::InvalidField) for a zero nonce.
     pub fn new(passphrase: Passphrase, nonce: Nonce, key_length: PskKeyLength) -> Result<Self> {
         check_nonce(nonce)?;
         Ok(Self {
@@ -423,9 +423,9 @@ impl Tunnel {
     /// Send one UDP datagram through the tunnel in Reduced Overhead Mode.
     ///
     /// # Errors
-    /// [`Error::InvalidField`] when the tunnel is not sending (idle, closed
+    /// [`Error::InvalidField`](crate::Error::InvalidField) when the tunnel is not sending (idle, closed
     /// or timed out), or when a PSK tunnel's sequence number has wrapped
-    /// under the same nonce (§7.2: call [`rekey`](Self::rekey) first).
+    /// under the same nonce (§7.2: call `rekey` first).
     pub fn send_datagram(
         &mut self,
         source_port: u16,
@@ -458,7 +458,7 @@ impl Tunnel {
     /// wraps; also on a passphrase change, §7.4).
     ///
     /// # Errors
-    /// [`Error::InvalidField`] for a zero nonce or a tunnel without PSK.
+    /// [`Error::InvalidField`](crate::Error::InvalidField) for a zero nonce or a tunnel without PSK.
     #[cfg(feature = "psk")]
     pub fn rekey(&mut self, nonce: Nonce) -> Result<()> {
         check_nonce(nonce)?;

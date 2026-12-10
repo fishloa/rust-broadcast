@@ -8,7 +8,7 @@
 //!   §5.6.3, §7.6).
 //! - [`keep_alive`]: the keep-alive message and its capability flags
 //!   (§5.6.3).
-//! - [`psk`]: AES-CTR payload encryption under a PBKDF2 key (§7.2 to §7.4).
+//! - `psk` (feature `psk`): AES-CTR payload encryption under a PBKDF2 key (§7.2 to §7.4).
 //! - [`endpoint`]: a sans-IO tunnel endpoint (§5.6.2 keep-alive and
 //!   timeout, §5.6.5 disconnect).
 //!
