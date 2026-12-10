@@ -158,6 +158,7 @@ NO_SEEDS: dict[str, str] = {
     "ci_tpdu": "no EN 50221 capture exists",
     "dash_address": "numeric parameters read from bytes; MPDs seed only its neighbourhood (legacy seeds)",
     "dash_base_url": "URL strings; no capture of this kind",
+    "dash_interface2_receiver": "request scripts; the FFmpeg Interface-2 captures are replayed by dash-runtime's own test",
     "dash_client_live": SCRIPTED,
     "dash_client_static": SCRIPTED,
     "dash_session": SCRIPTED,
