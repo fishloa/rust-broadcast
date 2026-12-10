@@ -17,8 +17,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 - AV1 OBU and header facts (`av1`, default-on, #4543): bounded `leb128()`
   (stops after eight bytes, refuses values above `2^32 - 1`) and byte-exact
-  OBU header round trips; low-overhead and Annex B OBU walkers that report
-  damage as findings; sequence-header profile, timing, decoder-model,
+  OBU header round trips with `Obu::payload_offset`; low-overhead and Annex B
+  OBU walkers that report damage (including an Annex B `obu_size` that
+  disagrees with `obu_length`) as findings and skip an OBU above the caller's
+  byte cap, whose presets admit the largest conforming frame of the Annex A
+  levels each profile targets; sequence-header profile, timing, decoder-model,
   operating-point, frame-size-width and colour facts (`seq_force_*` keep the
   `SELECT` value 2); the whole §5.9.2 `uncompressed_header()` through
   `FrameHeader::parse`, with a caller-threaded `DecoderState` updated by the
@@ -30,9 +33,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   `TileGroupLayout` (`parse` for `OBU_TILE_GROUP`, `parse_frame` for
   `OBU_FRAME` after `byte_alignment()`) with `tg_start`/`tg_end` and every
   tile's size-field and data offsets; `MetadataType` per §6.7.1; and
-  `classify_temporal_units`, the §7.5 random-access rule plus the type of a
-  frame shown by `show_existing_frame`. Verified frame by frame against
-  FFmpeg's `trace_headers` on twelve libaom vectors (IVF, Matroska, Annex B).
+  `FrameTracker` and `classify_temporal_units`, the §7.5 random-access rule
+  plus the type of a frame shown by `show_existing_frame`, where a malformed
+  header is a finding and the walk goes on. Verified frame by frame against
+  FFmpeg's `trace_headers` on 12 streams of 10 libaom vectors (IVF,
+  Matroska, and two of them re-wrapped as Annex B), run in CI.
 - `annexb::annexb_to_length_prefixed_with` converts an access unit to length-prefixed form and visits each NAL in the same scan, so a caller that also needs a per-access-unit flag does not walk the NALs twice.
 
 ## [0.2.0] - 2026-12-08

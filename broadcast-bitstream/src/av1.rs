@@ -69,11 +69,11 @@ use crate::findings::{Findings, ParseFinding};
 
 /// Most significant bit of the first OBU header byte (§5.3.2).
 const FORBIDDEN_BIT_SHIFT: u32 = 7;
-/// Width of `obu_type` (§5.3.2).
-/// Width of `obu_type`, `f(4)`, and its shift after `obu_forbidden_bit`.
+/// Width of `obu_type`, `f(4)` (§5.3.2).
 const OBU_TYPE_BITS: u32 = 4;
-/// Shift of `obu_type` within the first header byte (one forbidden bit precedes it).
-const OBU_TYPE_SHIFT: u32 = OBU_TYPE_BITS - 1;
+/// Shift of `obu_type` within the first header byte: it ends right after the
+/// one-bit `obu_forbidden_bit` (§5.3.2).
+const OBU_TYPE_SHIFT: u32 = FORBIDDEN_BIT_SHIFT - OBU_TYPE_BITS;
 /// Width of `temporal_id` (§5.3.3).
 const TEMPORAL_ID_BITS: u32 = 3;
 /// Width of `spatial_id` (§5.3.3).
@@ -657,9 +657,9 @@ const FRAME_SIZE_BITS: u32 = 4;
 /// First `seq_level_idx` that carries a `seq_tier` bit (§5.5.1).
 const TIER_LEVEL_MIN: u8 = 8;
 /// `seq_profile` that carries `twelve_bit` (§5.5.2).
-const PROFILE_2: u8 = 2;
+const PROFILE_PROFESSIONAL: u8 = 2;
 /// `seq_profile` whose chroma is 4:4:4 (§5.5.2).
-const PROFILE_1: u8 = 1;
+const PROFILE_HIGH: u8 = 1;
 /// `colour_primaries` value `CP_BT_709` (§5.5.2).
 const CP_BT_709: u8 = 1;
 /// `transfer_characteristics` value `TC_SRGB` (§5.5.2).
@@ -997,7 +997,7 @@ fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<Col
     let high_bitdepth = reader
         .read_bool("high_bitdepth")
         .map_err(BitError::into_error::<Error>)?;
-    let bit_depth = if seq_profile == PROFILE_2 && high_bitdepth {
+    let bit_depth = if seq_profile == PROFILE_PROFESSIONAL && high_bitdepth {
         let twelve_bit = reader
             .read_bool("twelve_bit")
             .map_err(BitError::into_error::<Error>)?;
@@ -1006,7 +1006,7 @@ fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<Col
         } else {
             DEPTH_HIGH
         }
-    } else if seq_profile <= PROFILE_2 {
+    } else if seq_profile <= PROFILE_PROFESSIONAL {
         if high_bitdepth {
             DEPTH_HIGH
         } else {
@@ -1015,7 +1015,7 @@ fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<Col
     } else {
         return Err(Error::Unsupported("seq_profile above 2"));
     };
-    let mono_chrome = if seq_profile == PROFILE_1 {
+    let mono_chrome = if seq_profile == PROFILE_HIGH {
         false
     } else {
         reader
@@ -1078,7 +1078,7 @@ fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<Col
         (0, 0)
     } else if seq_profile == 0 {
         (1, 1)
-    } else if seq_profile == PROFILE_1 {
+    } else if seq_profile == PROFILE_HIGH {
         (0, 0)
     } else if bit_depth == DEPTH_EXTENDED {
         let x = reader
@@ -1955,6 +1955,10 @@ struct FrameReader<'r, 'a> {
     saved: Saved,
     order_hints: [Option<u32>; REFS_PER_FRAME],
     ref_valid: [Option<bool>; NUM_REF_FRAMES],
+    /// `OrderHints` hold this frame's values (§5.9.2).
+    order_hints_final: bool,
+    /// The loop filter deltas hold this frame's values (§5.9.11).
+    loop_filter_final: bool,
 }
 
 impl FrameHeader {
@@ -2005,15 +2009,25 @@ impl FrameHeader {
             },
             order_hints: state.order_hints,
             ref_valid: state.slots.map(|slot| slot.map(|slot| slot.valid)),
+            order_hints_final: false,
+            loop_filter_final: false,
         };
         let outcome = frame.uncompressed_header();
         let FrameReader {
             header,
-            saved,
-            order_hints,
+            mut saved,
+            mut order_hints,
             ref_valid,
+            order_hints_final,
+            loop_filter_final,
             ..
         } = frame;
+        if !order_hints_final {
+            order_hints = [None; REFS_PER_FRAME];
+        }
+        if !loop_filter_final {
+            saved.loop_filter = LoopFilterDeltas::UNKNOWN;
+        }
         match outcome {
             Err(Halt::Failed(error)) => {
                 state.forget();
@@ -2267,6 +2281,7 @@ impl FrameReader<'_, '_> {
             }
             size
         };
+        self.order_hints_final = true;
         self.header.coded.allow_intrabc = Some(allow_intrabc);
         self.header.frame_size = Some(size);
         let disable_frame_end_update_cdf = seq.reduced_still_picture_header
@@ -2300,6 +2315,7 @@ impl FrameReader<'_, '_> {
         self.header.coded.coded_lossless = Some(coded_lossless);
         let all_lossless = coded_lossless && size.frame_width == size.upscaled_width;
         self.loop_filter_params(coded_lossless || allow_intrabc)?;
+        self.loop_filter_final = true;
         self.cdef_params(coded_lossless || allow_intrabc)?;
         self.lr_params(all_lossless || allow_intrabc)?;
         if !coded_lossless {
@@ -2335,6 +2351,9 @@ impl FrameReader<'_, '_> {
         self.header.frame_type = shown.map(|slot| slot.frame_type);
         self.header.order_hint = shown.map(|slot| slot.order_hint);
         self.header.frame_size = shown.and_then(|slot| slot.size);
+        if let Some(slot) = shown {
+            self.header.gm_params = slot.gm_params;
+        }
         self.header.refresh_frame_flags = shown.map(|slot| {
             if slot.frame_type == FrameType::Key {
                 ALL_FRAMES
@@ -3115,8 +3134,9 @@ impl FrameHeader {
     pub const fn apply_grain(&self) -> Option<bool> {
         self.coded.apply_grain
     }
-    /// `gm_params[LAST_FRAME + j][0..6]` for `j = 0..REFS_PER_FRAME` of a
-    /// coded frame (§5.9.24), `None` where unknown.
+    /// `gm_params[LAST_FRAME + j][0..6]` for `j = 0..REFS_PER_FRAME` (§5.9.24;
+    /// the shown slot's saved values on `show_existing_frame`, §7.21), `None`
+    /// where unknown.
     #[must_use]
     pub const fn gm_params(&self) -> [Option<[i32; GM_PARAM_COUNT]>; REFS_PER_FRAME] {
         self.gm_params
