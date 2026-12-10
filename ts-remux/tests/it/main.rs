@@ -4,6 +4,7 @@ mod support;
 mod cli;
 mod continuity;
 mod descriptor_pid_drift;
+mod cat_same_version;
 mod discontinuity;
 mod live;
 mod membership;

@@ -1321,23 +1321,13 @@ impl Core {
             Err(_) => self.unbuildable(),
             Ok(None) => {}
             Ok(Some((bytes, version))) => {
-                if bytes.is_empty() {
-                    self.schedule_table_sections(
-                        CAT_PID,
-                        CAT_TABLE,
-                        old_count,
-                        &[],
-                        dvb_si::mux::PAT_MAX_INTERVAL,
-                    );
-                } else {
-                    self.schedule_table_sections(
-                        CAT_PID,
-                        CAT_TABLE,
-                        old_count,
-                        &bytes,
-                        dvb_si::mux::PAT_MAX_INTERVAL,
-                    );
-                }
+                self.schedule_table_sections(
+                    CAT_PID,
+                    CAT_TABLE,
+                    old_count,
+                    &bytes,
+                    dvb_si::mux::PAT_MAX_INTERVAL,
+                );
                 self.cat = TableState {
                     bytes,
                     version,
@@ -1645,13 +1635,8 @@ mod tests {
     fn removing_a_split_cat_removes_every_old_section() {
         let mut remux = Remux::new(config()).expect("remux");
         remux.core.cat.bytes = vec![vec![0x01], vec![0x02], vec![0x03]];
-        remux.core.schedule_table_sections(
-            CAT_PID,
-            CAT_TABLE,
-            3,
-            &[],
-            dvb_si::mux::PAT_MAX_INTERVAL,
-        );
+        remux.core.cat.present = true;
+        remux.core.regen_cat(&BTreeMap::new());
         let removed: Vec<u8> = remux
             .core
             .si_ops
