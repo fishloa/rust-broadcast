@@ -1564,14 +1564,14 @@ fn is_ac3_family(info: &TrackInfo) -> bool {
 /// syncframe (the same `Ac3SyncframeInfo` read the TS and PS demuxers make).
 fn ac3_config_from_frame(first_frame: &[u8]) -> Result<CodecConfig> {
     let info = Ac3SyncframeInfo::from_es(first_frame)?;
-    Ok(crate::ts_demux::ac3_config(&info))
+    Ok(crate::ir::CodecConfig::ac3_from_syncframe(&info))
 }
 
 /// The E-AC-3 configuration from the track's first Block, which is one access
 /// unit: its independent frame and the dependent frames that follow.
 fn eac3_config_from_frame(first_frame: &[u8]) -> Result<CodecConfig> {
     let frames = Ec3SyncframeInfo::from_es_first_au(first_frame);
-    crate::ts_demux::eac3_config(frames, first_frame).ok_or(Error::InvalidInput(
+    crate::ir::CodecConfig::eac3_from_syncframes(frames, first_frame).ok_or(Error::InvalidInput(
         "matroska: the first A_EAC3 Block holds no E-AC-3 syncframe",
     ))
 }

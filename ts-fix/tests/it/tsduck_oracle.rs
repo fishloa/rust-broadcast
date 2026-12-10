@@ -240,3 +240,168 @@ fn regen_psi_preserves_nit_and_version_per_tsp_tables() {
 
     let _ = std::fs::remove_file(&out_path);
 }
+
+const DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn split_binary_sections(binary: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos + 3 <= binary.len() {
+        let total = 3 + ((usize::from(binary[pos + 1] & 0x0F) << 8) | usize::from(binary[pos + 2]));
+        assert!(pos + total <= binary.len(), "truncated TSDuck section");
+        out.push(binary[pos..pos + total].to_vec());
+        pos += total;
+    }
+    assert_eq!(pos, binary.len(), "TSDuck binary has trailing bytes");
+    out
+}
+
+fn tsduck_pat(count: usize, name: &str) -> Vec<Vec<u8>> {
+    let dir = test_fixtures::process::scratch_dir(name);
+    let source = dir.join("pat.xml");
+    let binary = dir.join("pat.bin");
+    let mut xml = String::from(
+        "<tsduck>\n  <PAT version=\"0\" current=\"true\" transport_stream_id=\"0x0001\">\n",
+    );
+    for program in 1..=count {
+        let pid = 0x1000 + program;
+        xml.push_str(&format!(
+            "    <service service_id=\"0x{program:04X}\" program_map_PID=\"0x{pid:04X}\"/>\n"
+        ));
+    }
+    xml.push_str("  </PAT>\n</tsduck>\n");
+    std::fs::write(&source, xml).expect("write PAT XML");
+    let mut command = Command::new("tstabcomp");
+    command.arg("-o").arg(&binary).arg(&source);
+    let result = test_fixtures::process::output_bounded(&mut command, DEADLINE).expect("compile");
+    assert!(result.status.success(), "tstabcomp failed");
+    split_binary_sections(&std::fs::read(&binary).expect("read PAT binary"))
+}
+
+fn pmt_packets_for(program: u16, pid: Pid) -> Vec<[u8; 188]> {
+    use broadcast_core::traits::Serialize;
+    use dvb_si::descriptors::DescriptorLoop;
+    use dvb_si::tables::SectionVersion;
+    use dvb_si::tables::pmt::PmtSection;
+
+    let pmt = PmtSection::new(
+        program,
+        SectionVersion::new(0, true, 0, 0),
+        Pid::from_const(0x1FFF),
+        DescriptorLoop::new(&[]),
+        Vec::new(),
+    )
+    .try_to_bytes()
+    .expect("PMT serializes");
+    mpeg_ts::mux::SectionPacketiser::new(pid)
+        .packetise(&[&pmt])
+        .into_iter()
+        .map(|packet| {
+            let mut bytes = [0u8; 188];
+            bytes.copy_from_slice(&packet);
+            bytes
+        })
+        .collect()
+}
+
+fn regen_psi_output(input: &[[u8; 188]]) -> Vec<u8> {
+    let mut engine = TsFix::builder().regen_psi().build().expect("engine");
+    let mut output = Vec::new();
+    for packet in input {
+        engine
+            .push(packet, |pkt| output.extend_from_slice(pkt))
+            .expect("valid packet");
+    }
+    engine.finish(|pkt| output.extend_from_slice(pkt));
+    output
+}
+
+fn tstables_sections(output: &[u8], pid: u16, name: &str) -> Vec<Vec<u8>> {
+    let dir = test_fixtures::process::scratch_dir(name);
+    let ts = dir.join("out.ts");
+    let binary = dir.join("sections.bin");
+    std::fs::write(&ts, output).expect("write TS");
+    let mut command = Command::new("tstables");
+    command
+        .arg("--pid")
+        .arg(pid.to_string())
+        .arg("--all-sections")
+        .arg("--binary-output")
+        .arg(&binary)
+        .arg(&ts);
+    let result = test_fixtures::process::output_bounded(&mut command, DEADLINE).expect("tstables");
+    assert!(result.status.success(), "tstables failed");
+    split_binary_sections(&std::fs::read(&binary).expect("read sections"))
+}
+
+#[test]
+fn tsduck_reads_the_split_pat_our_regen_emits() {
+    if !test_fixtures::process::require_tool("tstabcomp", "--version", "REQUIRE_TSDUCK")
+        || !test_fixtures::process::require_tool("tstables", "--version", "REQUIRE_TSDUCK")
+    {
+        return;
+    }
+    let expected = tsduck_pat(260, "ts-fix-oracle-pat");
+    assert!(expected.len() > 1, "TSDuck must split a 260-program PAT");
+    let mut input = Vec::new();
+    for program in 1..=260u16 {
+        input.extend(pmt_packets_for(program, Pid::from_const(0x1000 + program)));
+    }
+    let views: Vec<&[u8]> = expected.iter().map(Vec::as_slice).collect();
+    for packet in mpeg_ts::mux::SectionPacketiser::new(Pid::from_const(0)).packetise(&views) {
+        input.push(packet);
+    }
+    let output = regen_psi_output(&input);
+    let seen = tstables_sections(&output, 0, "ts-fix-oracle-pat-out");
+    assert_eq!(
+        seen, expected,
+        "TSDuck sees the exact TSDuck-compiled section set"
+    );
+}
+
+#[test]
+fn tsduck_sees_the_over_cap_pmt_that_ts_fix_forwards_unchanged() {
+    use broadcast_core::damage::DamageKind;
+    use broadcast_core::error::WireError;
+
+    if !test_fixtures::process::require_tool("tstables", "--version", "REQUIRE_TSDUCK") {
+        return;
+    }
+    let descriptor_bytes = 1004;
+    let body_len = 5 + 2 + 2 + 5 + descriptor_bytes + 4;
+    let mut section = vec![0u8; 3 + body_len];
+    section[0] = dvb_si::tables::pmt::TABLE_ID;
+    section[1] = 0xB0 | (body_len >> 8) as u8;
+    section[2] = (body_len & 0xFF) as u8;
+    section[3..5].copy_from_slice(&1u16.to_be_bytes());
+    section[5] = 0xC1;
+    section[8..10].copy_from_slice(&[0xE1, 0xFF]);
+    section[10..12].copy_from_slice(&[0xF0, 0x00]);
+    section[12..17].copy_from_slice(&[0x06, 0xE1, 0x00, 0xF3, 0xEC]);
+    let crc = broadcast_common::crc32_mpeg2::compute(&section[..section.len() - 4]);
+    let crc_at = section.len() - 4;
+    section[crc_at..].copy_from_slice(&crc.to_be_bytes());
+
+    let mut engine = TsFix::builder().regen_psi().build().expect("engine");
+    let mut output = Vec::new();
+    for packet in
+        mpeg_ts::mux::SectionPacketiser::new(Pid::from_const(0x1000)).packetise(&[&section])
+    {
+        engine
+            .push(&packet, |pkt| output.extend_from_slice(pkt))
+            .expect("valid packet");
+    }
+    let reports = engine.take_damage();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].kind(), DamageKind::MetadataUninterpreted);
+    assert!(
+        reports[0].what().contains("forwarded unchanged"),
+        "report must say what TSDuck will observe"
+    );
+    assert!(matches!(
+        reports[0].cause(),
+        Some(WireError::LimitExceeded(exceeded)) if exceeded.limit == 1021
+    ));
+    let seen = tstables_sections(&output, 0x1000, "ts-fix-oracle-pmt");
+    assert_eq!(seen, vec![section], "TSDuck sees the PMT byte for byte");
+}

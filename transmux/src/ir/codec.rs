@@ -13,6 +13,9 @@ use broadcast_core::Serialize;
 use crate::error::{Error, Result};
 use crate::units::BITS_PER_KILOBIT;
 use broadcast_bitstream::aac_asc::HeAacProfile;
+use broadcast_bitstream::ac3_syncframe::{
+    Ac3SyncframeInfo, EAC3_STRMTYP_DEPENDENT, Ec3SyncframeInfo, ec3_specific_box_from_syncframes,
+};
 use broadcast_bitstream::codec_config_ext::EsdsBoxCodecInfo;
 use isobmff::ac3::{Ac3SpecificBox, Ec3SpecificBox};
 use isobmff::ac4::Ac4SpecificBox;
@@ -430,6 +433,44 @@ broadcast_core::impl_spec_display!(DataIdentity);
 /// AAC, MPEG audio, AC-3/E-AC-3 and FLV audio all carry (ISO/IEC 14496-12:2026
 /// §12.2.3).
 pub(crate) const AUDIO_SAMPLE_SIZE_BITS: u16 = 16;
+
+impl CodecConfig {
+    /// The AC-3 track configuration (`dac3`) of a stream whose first syncframe is
+    /// `info`, shared by every demuxer that carries AC-3.
+    pub(crate) fn ac3_from_syncframe(info: &Ac3SyncframeInfo) -> Self {
+        Self::Ac3 {
+            config: info.into_dac3(),
+            channel_count: u16::from(info.channel_count()),
+            sample_rate: info.sample_rate(),
+            sample_size: AUDIO_SAMPLE_SIZE_BITS,
+        }
+    }
+
+    /// The E-AC-3 track configuration (`dec3`) of the access unit whose syncframes
+    /// are `frames` and whose bytes are `es`: each independent substream's
+    /// `bsmod` is the one the stream's CRC-verified frames carry, when there is
+    /// one. Shared by every demuxer that carries E-AC-3.
+    pub(crate) fn eac3_from_syncframes(
+        mut frames: Vec<Ec3SyncframeInfo>,
+        es: &[u8],
+    ) -> Option<Self> {
+        for f in frames
+            .iter_mut()
+            .filter(|f| f.strmtyp() != EAC3_STRMTYP_DEPENDENT)
+        {
+            if let Some(bsmod) = Ec3SyncframeInfo::first_crc_verified_bsmod(es, f.substreamid()) {
+                *f = f.with_bsmod(bsmod);
+            }
+        }
+        let info = *frames.first()?;
+        Some(Self::Eac3 {
+            config: ec3_specific_box_from_syncframes(&frames).ok()?,
+            channel_count: u16::from(info.channel_count()),
+            sample_rate: info.sample_rate(),
+            sample_size: AUDIO_SAMPLE_SIZE_BITS,
+        })
+    }
+}
 
 /// Output channels of HE-AAC v2: Parametric Stereo upmixes the mono core
 /// (ISO/IEC 14496-3 §8.6.4).

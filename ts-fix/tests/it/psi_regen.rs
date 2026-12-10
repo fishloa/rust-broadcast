@@ -9,13 +9,17 @@ use crate::support::{
     PAT_PID, PMT1_PID, PMT2_PID, build_two_program_ts_with_cycled_psi as build_two_program_ts,
     dummy_es_packet, null_packet, serialize_pat, serialize_pmt,
 };
+use broadcast_core::damage::{DamageKind, Severity};
+use broadcast_core::error::WireError;
 use broadcast_core::traits::{Parse, Serialize};
 use dvb_si::descriptors::DescriptorLoop;
+use dvb_si::tables::SectionVersion;
 use dvb_si::tables::pat::{PatEntry, PatSection};
 use dvb_si::tables::pmt::{self, PmtSection, PmtStream, StreamType};
+use dvb_si::tables::psi_split::{PAT_ENTRY_BYTES, PAT_SECTION_FIXED_BYTES, split_psi_loop};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::Pid;
-use mpeg_ts::ts::{TsHeader, extract_ts_payload};
+use mpeg_ts::ts::{SectionReassembler, TsHeader, extract_ts_payload};
 use std::fs;
 use ts_fix::{PidFilter, Stuffing, TsFix};
 
@@ -1475,5 +1479,242 @@ fn regen_psi_flush_output_passes_through_every_later_op_once() {
         pids.last().copied(),
         Some(NULL_PID),
         "the trailing stuffing op pads the flushed PAT"
+    );
+}
+
+fn pmt_packets(program: u16, pid: Pid, descriptors: Vec<u8>) -> Vec<[u8; 188]> {
+    let pmt = PmtSection::new(
+        program,
+        SectionVersion::new(0, true, 0, 0),
+        Pid::from_const(0x1FFF),
+        DescriptorLoop::new(&[]),
+        vec![PmtStream::new(
+            StreamType::from_u8(0x06),
+            Pid::from_const(0x0300),
+            DescriptorLoop::new(&descriptors),
+        )],
+    )
+    .try_to_bytes()
+    .expect("PMT encodes");
+    SectionPacketiser::new(pid)
+        .packetise(&[&pmt])
+        .into_iter()
+        .map(|packet| {
+            let mut bytes = [0u8; 188];
+            bytes.copy_from_slice(&packet);
+            bytes
+        })
+        .collect()
+}
+
+#[test]
+fn regen_psi_emits_every_section_of_a_large_pat() {
+    let mut input = Vec::new();
+    for program in 1..=260u16 {
+        let pid = Pid::from_const(0x1000 + program);
+        input.extend(pmt_packets(program, pid, Vec::new()));
+    }
+    // A second cycle makes the op know the mapping is complete, so it emits
+    // the regenerated PAT before any PMT packet on that cycle.
+    for program in 1..=260u16 {
+        let pid = Pid::from_const(0x1000 + program);
+        input.extend(pmt_packets(program, pid, Vec::new()));
+    }
+
+    let input: Vec<u8> = input.into_iter().flatten().collect();
+    let output = run(&input, |b| b.regen_psi());
+    let mut reasm = SectionReassembler::default();
+    let mut sections = Vec::new();
+    for packet in output.chunks_exact(188) {
+        if pid_from_packet(packet) != PAT_PID {
+            continue;
+        }
+        let pusi = (packet[1] & 0x40) != 0;
+        let payload = extract_ts_payload(packet).expect("PAT has a payload");
+        reasm.feed(payload, pusi);
+        while let Some(section) = reasm.pop_section() {
+            sections.push(PatSection::parse(&section).expect("PAT parses"));
+        }
+    }
+    assert_eq!(sections.len(), 2, "260 programs need two PAT sections");
+    assert_eq!(sections[0].section_number, 0);
+    assert_eq!(sections[0].last_section_number, 1);
+    assert_eq!(sections[1].section_number, 1);
+    assert_eq!(sections[1].last_section_number, 1);
+    let programs: Vec<u16> = sections
+        .iter()
+        .flat_map(|section| section.entries.iter().map(|entry| entry.program_number))
+        .collect();
+    assert_eq!(programs, (1..=260u16).collect::<Vec<_>>());
+}
+
+fn over_cap_pmt_bytes_for(program: u16) -> Vec<u8> {
+    let descriptor_bytes = 1004;
+    let body_len = 5 + 2 + 2 + 5 + descriptor_bytes + 4;
+    let mut bytes = vec![0u8; 3 + body_len];
+    bytes[0] = pmt::TABLE_ID;
+    bytes[1] = 0xB0 | (body_len >> 8) as u8;
+    bytes[2] = (body_len & 0xFF) as u8;
+    bytes[3..5].copy_from_slice(&program.to_be_bytes());
+    bytes[5] = 0xC1;
+    bytes[8..10].copy_from_slice(&[0xE1, 0xFF]);
+    bytes[10..12].copy_from_slice(&[0xF0, 0x00]);
+    bytes[12..17].copy_from_slice(&[0x06, 0xE1, 0x00, 0xF3, 0xEC]);
+    let crc = broadcast_common::crc32_mpeg2::compute(&bytes[..bytes.len() - 4]);
+    let crc_at = bytes.len() - 4;
+    bytes[crc_at..].copy_from_slice(&crc.to_be_bytes());
+    assert!(PmtSection::parse(&bytes).is_ok());
+    bytes
+}
+
+#[test]
+fn regen_psi_reports_a_pmt_the_section_cap_refuses() {
+    let mut engine = TsFix::builder().regen_psi().build().expect("engine");
+    let section = over_cap_pmt_bytes_for(1);
+    let packets = SectionPacketiser::new(Pid::from_const(0x1000)).packetise(&[&section]);
+    for _ in 0..2 {
+        for packet in &packets {
+            engine.push(packet, |_| {}).expect("valid TS packet");
+        }
+    }
+    let reports = engine.take_damage();
+    assert_eq!(
+        reports.len(),
+        1,
+        "one report per PMT version/content, not per repetition"
+    );
+    assert_eq!(reports[0].kind(), DamageKind::MetadataUninterpreted);
+    assert_eq!(reports[0].severity(), Severity::Informational);
+    assert_eq!(
+        reports[0].what(),
+        "PMT section over the H.222.0 PSI cap: forwarded unchanged"
+    );
+    assert!(
+        matches!(
+            reports[0].cause(),
+            Some(WireError::LimitExceeded(exceeded))
+                if exceeded.what == "PSI section_length" && exceeded.limit == 1021
+        ),
+        "report carries the typed cap cause, got {:?}",
+        reports[0].cause()
+    );
+}
+
+#[test]
+fn pmt_probe_cache_keeps_two_programmes_on_one_pid_distinct() {
+    let mut engine = TsFix::builder().regen_psi().build().expect("engine");
+    let pid = Pid::from_const(0x1000);
+    let sections = [over_cap_pmt_bytes_for(11), over_cap_pmt_bytes_for(12)];
+    for _ in 0..3 {
+        for section in &sections {
+            for packet in SectionPacketiser::new(pid).packetise(&[section]) {
+                engine.push(&packet, |_| {}).expect("valid TS packet");
+            }
+        }
+    }
+    let reports = engine.take_damage();
+    assert_eq!(
+        reports.len(),
+        2,
+        "one finding per distinct PMT programme on this PID, not per repetition"
+    );
+}
+
+#[test]
+fn regen_psi_emits_a_split_pat_once_per_input_repetition() {
+    let entries: Vec<PatEntry> = (1..=260u16)
+        .map(|n| PatEntry::new(n, Pid::from_const(0x1000 + n)))
+        .collect();
+    let original: Vec<Vec<u8>> = split_psi_loop(
+        &entries,
+        PAT_SECTION_FIXED_BYTES,
+        |_| PAT_ENTRY_BYTES,
+        |slice, number, last| {
+            PatSection::new(1, 0, true, number, last, slice.to_vec()).try_to_bytes()
+        },
+    )
+    .expect("original PAT splits");
+    let expected_pat_packets = {
+        let views: Vec<&[u8]> = original.iter().map(Vec::as_slice).collect();
+        SectionPacketiser::new(PAT_PID).packetise(&views).len()
+    };
+    assert!(expected_pat_packets > 2, "the fixture must span packets");
+
+    let mut input = Vec::new();
+    for program in 1..=260u16 {
+        input.extend(pmt_packets(
+            program,
+            Pid::from_const(0x1000 + program),
+            Vec::new(),
+        ));
+    }
+    let views: Vec<&[u8]> = original.iter().map(Vec::as_slice).collect();
+    for packet in SectionPacketiser::new(PAT_PID).packetise(&views) {
+        input.push(packet);
+    }
+
+    let input: Vec<u8> = input.into_iter().flatten().collect();
+    let output = run(&input, |b| b.regen_psi());
+    let emitted_pat_packets = output
+        .chunks_exact(188)
+        .filter(|packet| pid_from_packet(packet) == PAT_PID)
+        .count();
+    assert_eq!(
+        emitted_pat_packets, expected_pat_packets,
+        "one regenerated section set per PAT repetition, not one per input packet"
+    );
+}
+
+#[test]
+fn a_damaged_first_packet_does_not_lose_the_pat_repetition() {
+    let entries: Vec<PatEntry> = (1..=260u16)
+        .map(|program| PatEntry::new(program, Pid::from_const(0x1000 + program)))
+        .collect();
+    let original: Vec<Vec<u8>> = split_psi_loop(
+        &entries,
+        PAT_SECTION_FIXED_BYTES,
+        |_| PAT_ENTRY_BYTES,
+        |slice, number, last| {
+            PatSection::new(1, 0, true, number, last, slice.to_vec()).try_to_bytes()
+        },
+    )
+    .expect("original PAT splits");
+    let views: Vec<&[u8]> = original.iter().map(Vec::as_slice).collect();
+    let clean: Vec<[u8; 188]> = SectionPacketiser::new(PAT_PID)
+        .packetise(&views)
+        .into_iter()
+        .collect();
+    let expected = clean.len() * 2;
+
+    let mut input = Vec::new();
+    // A first repetition lets the op learn transport_stream_id before PMTs.
+    for packet in &clean {
+        input.push(*packet);
+    }
+    for program in 1..=260u16 {
+        input.extend(pmt_packets(
+            program,
+            Pid::from_const(0x1000 + program),
+            Vec::new(),
+        ));
+    }
+    for packet in &clean {
+        input.push(*packet);
+    }
+    let mut damaged = clean.clone();
+    damaged[0][4..].fill(0xFF);
+    for packet in &damaged {
+        input.push(*packet);
+    }
+
+    let input: Vec<u8> = input.into_iter().flatten().collect();
+    let output = run(&input, |b| b.regen_psi());
+    let emitted = output
+        .chunks_exact(188)
+        .filter(|packet| pid_from_packet(packet) == PAT_PID)
+        .count();
+    assert_eq!(
+        emitted, expected,
+        "a corrupted first packet must not lose the whole PAT repetition"
     );
 }
