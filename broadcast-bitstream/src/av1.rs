@@ -2116,8 +2116,7 @@ impl FrameReader<'_, '_> {
             self.ref_valid = [Some(false); NUM_REF_FRAMES];
             self.order_hints = [Some(0); REFS_PER_FRAME];
         }
-        let coded = &mut self.header.coded;
-        coded.disable_cdf_update = Some(read_flag(self.reader, "disable_cdf_update")?);
+        self.header.coded.disable_cdf_update = Some(self.flag("disable_cdf_update")?);
         let allow_screen_content_tools = if seq.force_screen_content_tools == SELECT_TOOLS {
             self.flag("allow_screen_content_tools")?
         } else {
@@ -3597,7 +3596,7 @@ pub fn classify_temporal_units(
             ObuType::FrameHeader | ObuType::RedundantFrameHeader | ObuType::Frame => {
                 let first = !entry.has_frame;
                 entry.has_frame = true;
-                if seen_frame_header && obu.header.obu_type != ObuType::Frame {
+                if seen_frame_header {
                     continue;
                 }
                 let Some(seq) = sequence.as_ref() else {
@@ -3622,7 +3621,7 @@ pub fn classify_temporal_units(
                     seen_frame_header = true;
                     if obu.header.obu_type == ObuType::Frame {
                         seen_frame_header = TileGroupLayout::parse_frame(obu.payload, &header, limits)
-                            .map_or(false, |layout| !layout.ends_frame());
+                            .is_ok_and(|layout| !layout.ends_frame());
                     }
                 }
                 current_frame = Some(header);
@@ -3630,7 +3629,8 @@ pub fn classify_temporal_units(
             ObuType::TileGroup => {
                 let tile_info = current_frame.as_ref().and_then(FrameHeader::tile_info);
                 if let Some(tile_info) = tile_info
-                    && TileGroupLayout::parse(obu.payload, &tile_info, limits)?.ends_frame()
+                    && TileGroupLayout::parse(obu.payload, &tile_info, limits)
+                        .is_ok_and(|layout| layout.ends_frame())
                 {
                     seen_frame_header = false;
                 }
