@@ -871,7 +871,7 @@ impl Stream {
             .saturating_add(self.video.ready.len());
         let probe = match &self.body {
             Body::VideoProbe(probe) => probe.len(),
-            Body::Ac3(state) => state.buf.len(),
+            Body::Ac3(state) => state.buf.len().saturating_sub(state.start),
             _ => 0,
         };
         self.pending
@@ -2018,7 +2018,23 @@ impl Ac3State {
 mod ac3_offset_tests {
     use super::*;
 
-    type Driven = (Vec<(u64, Vec<u8>)>, u64, Option<Ac3SyncframeInfo>, usize);
+    type Driven = (
+        Vec<(u64, Vec<u8>)>,
+        u64,
+        Option<Ac3SyncframeInfo>,
+        usize,
+        Vec<usize>,
+        Vec<Vec<usize>>,
+    );
+
+    fn held_cost_for(buf: Vec<u8>, start: usize) -> usize {
+        let mut stream = Stream::new(Codec::Ac3, Body::Ac3(Ac3State::new()));
+        if let Body::Ac3(state) = &mut stream.body {
+            state.buf = buf;
+            state.start = start;
+        }
+        stream.held_cost()
+    }
 
     /// The drain-per-frame splitter `Ac3State` replaced, kept as a test oracle.
     struct LegacyAc3State {
@@ -2115,25 +2131,37 @@ mod ac3_offset_tests {
         if legacy {
             let mut state = LegacyAc3State::new();
             let mut frames = Vec::new();
+            let mut costs = Vec::new();
+            let mut steps = Vec::new();
             for payload in chunks {
                 state.push(payload);
                 state.decide();
+                let mut lengths = Vec::new();
                 while let Some(frame) = state.pop_frame() {
+                    lengths.push(frame.1.len());
                     frames.push(frame);
                 }
+                steps.push(lengths);
+                costs.push(held_cost_for(state.buf.clone(), 0));
             }
-            (frames, state.base, state.info, state.probed)
+            (frames, state.base, state.info, state.probed, costs, steps)
         } else {
             let mut state = Ac3State::new();
             let mut frames = Vec::new();
+            let mut costs = Vec::new();
+            let mut steps = Vec::new();
             for payload in chunks {
                 state.push(payload);
                 state.decide();
+                let mut lengths = Vec::new();
                 while let Some(frame) = state.pop_frame() {
+                    lengths.push(frame.1.len());
                     frames.push(frame);
                 }
+                steps.push(lengths);
+                costs.push(held_cost_for(state.buf.clone(), state.start));
             }
-            (frames, state.base, state.info, state.probed)
+            (frames, state.base, state.info, state.probed, costs, steps)
         }
     }
 
@@ -2165,6 +2193,54 @@ mod ac3_offset_tests {
                 );
             }
         }
+    }
+
+    fn run_with_hold_limit(chunks: &[Vec<u8>], limit: usize) -> (usize, bool) {
+        let limits = test_limits().with_max_total_held_bytes(limit);
+        let mut state = DemuxState::new(limits);
+        state
+            .streams
+            .push(Stream::new(Codec::Ac3, Body::Ac3(Ac3State::new())));
+        for payload in chunks {
+            state.streams[0]
+                .push_ac3(payload, None, None, &limits)
+                .expect("push AC-3");
+            state.enforce_hold(0);
+        }
+        let dropped = state
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(event, DemuxEvent::Damage(damage) if damage.kind() == DamageKind::TrackDropped)
+            })
+            .count();
+        let resolved = state.streams[0].resolved;
+        (dropped, resolved)
+    }
+
+    #[test]
+    fn ac3_offset_hold_accounting_matches_per_frame_drain() {
+        let data = test_fixtures::read("ps/ffmpeg-mpeg2video-2xac3.a0.ac3");
+        let chunks: Vec<Vec<u8>> = data.chunks(1316).map(<[u8]>::to_vec).collect();
+        let legacy = drive(&chunks, true);
+        let mut samples = 0usize;
+        let mut sample_bytes = 0usize;
+        let mut threshold = 0usize;
+        for (cost, lengths) in legacy.4.iter().zip(&legacy.5) {
+            samples = samples.saturating_add(lengths.len());
+            sample_bytes = sample_bytes.saturating_add(lengths.iter().sum::<usize>());
+            let total = cost
+                .saturating_add(sample_bytes)
+                .saturating_add(samples.saturating_mul(core::mem::size_of::<Sample>()));
+            threshold = threshold.max(total);
+        }
+        assert!(threshold > 0, "the fixture must hold something");
+        assert_eq!(run_with_hold_limit(&chunks, threshold), (0, false));
+        let (dropped, resolved) = run_with_hold_limit(&chunks, threshold - 1);
+        assert!(
+            dropped > 0 && resolved,
+            "one byte below the oracle cost must drop"
+        );
     }
 }
 
