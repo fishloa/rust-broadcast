@@ -185,6 +185,9 @@ pub struct Descriptor {
     /// `up:ExtUrlQueryInfo` / `up:ExtHttpHeaderInfo` children of an
     /// `urn:mpeg:dash:urlparam:2016` property (Annex I.3).
     pub request_params: Vec<RequestParam>,
+    /// The `SupVideoInfo` child of a supplementary video descriptor
+    /// (5.8.5.16).
+    pub sup_video_info: Option<SupVideoInfo>,
 }
 
 /// `up:UrlQueryInfo` (Annex I.2).
@@ -552,8 +555,160 @@ pub struct StreamEvent {
     pub essential_properties: Vec<Descriptor>,
     /// `ServiceDescription` children (ISO/IEC 23009-1:2026 K.6 service-description events).
     pub service_descriptions: Vec<ServiceDescription>,
+    /// The DASH-defined XML payload: `SelectionInfo` (Annex L),
+    /// `InsertPresentation` (5.16.3) or `ReplacePresentation` (5.16.4).
+    pub payload: Option<EventPayload>,
     /// Set when the Event carries an XML payload this model cannot hold.
     pub unsupported: Option<Unsupported>,
+}
+
+/// The DASH-defined XML body of an `Event` (Annex B `EventType`, the
+/// `xs:choice` beside `ServiceDescription`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EventPayload {
+    /// `SelectionInfo` of a non-linear playback event (Annex L.3.4.2).
+    SelectionInfo(SelectionInfo),
+    /// `InsertPresentation` of an Alternative MPD Insertion event (5.16.3,
+    /// Table 60).
+    InsertPresentation(AlternativeMpd),
+    /// `ReplacePresentation` of an Alternative MPD Replacement event (5.16.4,
+    /// Table 62).
+    ReplacePresentation(ReplacePresentation),
+}
+
+impl EventPayload {
+    /// The element name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::SelectionInfo(_) => "SelectionInfo",
+            Self::InsertPresentation(_) => "InsertPresentation",
+            Self::ReplacePresentation(_) => "ReplacePresentation",
+        }
+    }
+}
+impl_spec_display!(EventPayload);
+
+/// The attribute an `AlternativeMPDEventType` carried its MPD reference in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum UriAttribute {
+    /// `@uri`, the attribute of the schema and Table 63.
+    #[default]
+    Uri,
+    /// `@url`, written by some players and test assets (Shaka Player's
+    /// `dash-mpd-alternate`) where the schema has `@uri`; kept so the writer
+    /// reproduces the document, and reported by the client.
+    Url,
+}
+
+impl UriAttribute {
+    /// The attribute name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Uri => "uri",
+            Self::Url => "url",
+        }
+    }
+}
+impl_spec_display!(UriAttribute);
+
+/// `AlternativeMPDEventType` (ISO/IEC 23009-1:2026 5.16.5, Table 63; 5.16.6
+/// schema): the properties common to `InsertPresentation` and
+/// `ReplacePresentation`. Times are in units of the `EventStream@timescale`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct AlternativeMpd {
+    /// `@uri`: the MPD of the alternative Media Presentation, possibly with
+    /// MPD anchors (C.4).
+    pub uri: String,
+    /// The attribute `uri` was read from.
+    pub uri_attribute: UriAttribute,
+    /// `@earliestResolutionTimeOffset`; absent means 60 seconds in units of
+    /// the timescale.
+    pub earliest_resolution_time_offset: Option<u64>,
+    /// `@serviceDescriptionId`.
+    pub service_description_id: Option<u32>,
+    /// `@maxDuration`; absent means infinity.
+    pub max_duration: Option<u64>,
+    /// `@executeOnce` (default false).
+    pub execute_once: Option<bool>,
+    /// `@noJump` (default 0): 1 executes every skipped event, 2 only the
+    /// latest.
+    pub no_jump: Option<i64>,
+    /// `@skipAfter` (default `PT0S`).
+    pub skip_after: Option<Duration>,
+    /// `SupplementalProperty` children.
+    pub supplemental_properties: Vec<Descriptor>,
+}
+
+/// `ReplacePresentation` (`AlternativeMPDReplaceEventType`, 5.16.4 Table 62).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct ReplacePresentation {
+    /// The common properties.
+    pub alternative: AlternativeMpd,
+    /// `@returnOffset`: the resumption offset from `Event@presentationTime`.
+    pub return_offset: Option<u64>,
+    /// `@clip` (default true).
+    pub clip: Option<bool>,
+    /// `@startWithOffset` (default false).
+    pub start_with_offset: Option<bool>,
+}
+
+/// `@dataEncoding` (Annex B `ContentEncodingType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ContentEncoding {
+    /// `base64`, IETF RFC 4648 clause 4.
+    Base64,
+}
+
+impl ContentEncoding {
+    /// The attribute token.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Base64 => "base64",
+        }
+    }
+}
+impl_spec_display!(ContentEncoding);
+
+/// `Selection` (Annex L.3.4.3, Table L.2): one available Period of a
+/// non-linear storyline node.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct Selection {
+    /// `@dataEncoding`.
+    pub data_encoding: Option<ContentEncoding>,
+    /// `@parameter`: the value the client reports for this choice.
+    pub parameter: String,
+    /// `@data`: interactive data for the application.
+    pub data: Option<String>,
+}
+
+/// `SelectionInfo` (Annex L.3.4.2, Table L.1; Annex B `SelectionInfoType`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct SelectionInfo {
+    /// `@selectionInfo`: information common to every choice.
+    pub selection_info: Option<String>,
+    /// `@contactURL`: where the client reports the choice.
+    pub contact_url: String,
+    /// `Selection` children (one or more).
+    pub selections: Vec<Selection>,
+}
+
+/// `SupVideoInfo` (5.8.5.16.2, Table 37; 5.8.5.16.3 `SupVideoInfoType`): the
+/// child of a supplementary video descriptor (`urn:mpeg:dash:supv:2022`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct SupVideoInfo {
+    /// `@processingInfo`.
+    pub processing_info: Option<String>,
 }
 
 /// An `EventStream` (ISO/IEC 23009-1 clause 5.10.2, Table 43; Annex B

@@ -265,6 +265,7 @@ fn descriptor(e: &Elem<Ns>) -> Result<Descriptor, MpdError> {
         pssh,
         request_params,
         url_query,
+        sup_video_info: None,
     })
 }
 
@@ -798,6 +799,7 @@ fn event(e: &Elem<Ns>) -> Result<StreamEvent, MpdError> {
             .children_named("ServiceDescription")
             .map(service_description)
             .collect::<Result<Vec<_>, _>>()?,
+        payload: None,
         unsupported,
     })
 }
