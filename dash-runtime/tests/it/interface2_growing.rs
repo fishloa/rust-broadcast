@@ -34,12 +34,12 @@ fn a_growing_object_is_served_as_it_arrives() {
     let mut rx = receiver(limits());
     let t = ticket(&rx, "/live/s.m4s");
     let id = rx.begin(t).unwrap();
-    rx.append(id, b"ab").unwrap();
+    rx.append(id, Bytes::from_static(b"ab")).unwrap();
     let first = rx.read_at("/live/s.m4s", 0).unwrap();
     assert_eq!(first.bytes.as_ref(), b"ab");
     assert_eq!(first.source, ReadSource::Growing(id));
     assert_eq!(first.content_type, "video/iso.segment");
-    rx.append(id, b"cd").unwrap();
+    rx.append(id, Bytes::from_static(b"cd")).unwrap();
     assert_eq!(rx.read_at("/live/s.m4s", 2).unwrap().bytes.as_ref(), b"cd");
     let (ticket, body) = rx.finish(id).unwrap();
     assert_eq!(
@@ -60,7 +60,7 @@ fn a_complete_object_is_served_while_its_replacement_uploads() {
     rx.store(t, Bytes::from_static(b"#EXTM3U\n")).unwrap();
     let t = ticket(&rx, "/live/p.m3u8");
     let id = rx.begin(t).unwrap();
-    rx.append(id, b"#EXT").unwrap();
+    rx.append(id, Bytes::from_static(b"#EXT")).unwrap();
     let read = rx.read_at("/live/p.m3u8", 0).unwrap();
     assert_eq!(read.bytes.as_ref(), b"#EXTM3U\n");
     assert_eq!(read.source, ReadSource::Complete);
@@ -71,10 +71,13 @@ fn an_aborted_upload_is_gone() {
     let mut rx = receiver(limits());
     let t = ticket(&rx, "/live/s.m4s");
     let id = rx.begin(t).unwrap();
-    rx.append(id, b"ab").unwrap();
+    rx.append(id, Bytes::from_static(b"ab")).unwrap();
     rx.abort(id);
     assert_eq!(rx.read_at("/live/s.m4s", 0).unwrap_err(), Refusal::NotFound);
-    assert_eq!(rx.append(id, b"x").unwrap_err(), Refusal::NotFound);
+    assert_eq!(
+        rx.append(id, Bytes::from_static(b"x")).unwrap_err(),
+        Refusal::NotFound
+    );
     assert!(rx.is_empty());
 }
 
@@ -85,9 +88,9 @@ fn uploads_in_progress_are_bounded_in_number_and_size() {
     let refused = rx.begin(ticket(&rx, "/live/b.m4s")).unwrap_err();
     assert_eq!(refused, Refusal::TooManyUploads);
     assert_eq!(refused.status(), http::StatusCode::SERVICE_UNAVAILABLE);
-    rx.append(a, b"1234").unwrap();
+    rx.append(a, Bytes::from_static(b"1234")).unwrap();
     assert!(matches!(
-        rx.append(a, b"5"),
+        rx.append(a, Bytes::from_static(b"5")),
         Err(Refusal::ObjectTooLarge(_))
     ));
     assert_eq!(rx.read_at("/live/a.m4s", 0).unwrap_err(), Refusal::NotFound);
@@ -124,7 +127,7 @@ fn ffmpeg_low_latency_dash_session_is_served_while_it_uploads() {
         let id = rx.begin(ticket(&rx, path)).unwrap();
         let mut seen = Vec::new();
         for piece in body.chunks(4096) {
-            rx.append(id, piece).unwrap();
+            rx.append(id, Bytes::copy_from_slice(piece)).unwrap();
             let read = rx.read_at(path, seen.len()).unwrap();
             assert_eq!(read.source, ReadSource::Growing(id));
             early_reads += usize::from(!read.bytes.is_empty());

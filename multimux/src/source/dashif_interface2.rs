@@ -29,6 +29,7 @@
 //!   (#4881); a reader that waits longer than the body deadline for more, or
 //!   whose upload is dropped or replaced, has its response cut short.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Router;
@@ -37,8 +38,8 @@ use axum::http::{HeaderValue, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use dash_runtime::ingest::interface2::receiver::{
-    ALLOWED_METHODS, Admission, ReadSource, Receiver, ReceiverConfig, ReceiverLimits, RequestHead,
-    UploadId,
+    ALLOWED_METHODS, Admission, FollowCursor, Followed, ReadSource, Receiver, ReceiverConfig,
+    ReceiverLimits, RequestHead, UploadId,
 };
 use parking_lot::Mutex;
 use tokio::net::TcpListener;
@@ -178,7 +179,7 @@ struct HandlerState {
     read_auth: Option<Arc<broadcast_auth::Verifier>>,
     body_timeout: tokio::time::Duration,
     budget: Arc<Semaphore>,
-    grown: Arc<tokio::sync::Notify>,
+    wakers: Arc<Mutex<HashMap<UploadId, Arc<tokio::sync::Notify>>>>,
     route: Arc<str>,
 }
 
@@ -202,7 +203,7 @@ pub async fn run_dashif_interface2(
         read_auth: route.read_auth.clone(),
         body_timeout: route.body_timeout,
         budget: Arc::new(Semaphore::new(route.in_flight_bytes)),
-        grown: Arc::new(tokio::sync::Notify::new()),
+        wakers: Arc::new(Mutex::new(HashMap::new())),
         route: Arc::from(route.name.as_str()),
     };
     let app = Router::new()
@@ -280,12 +281,14 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
                 Ok(id) => id,
                 Err(refusal) => return drained(req, refusal.status().into_response()).await,
             };
+            let waker = Arc::new(tokio::sync::Notify::new());
+            state.wakers.lock().insert(id, Arc::clone(&waker));
             let limit = state.config.limits().max_object_bytes;
             let read = tokio::time::timeout(
                 state.body_timeout,
                 read_frames(req.into_body(), limit, &state.budget, |data| {
-                    let appended = state.receiver.lock().append(id, &data);
-                    state.grown.notify_waiters();
+                    let appended = state.receiver.lock().append(id, data);
+                    waker.notify_waiters();
                     appended.map_err(|refusal| match refusal {
                         dash_runtime::ingest::interface2::receiver::Refusal::ObjectTooLarge(_) => {
                             ReadBodyError::TooLarge
@@ -311,7 +314,8 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
             };
             if let Some(refusal) = refusal {
                 state.receiver.lock().abort(id);
-                state.grown.notify_waiters();
+                state.wakers.lock().remove(&id);
+                waker.notify_waiters();
                 return refusal;
             }
             let finished = state.receiver.lock().finish(id);
@@ -321,7 +325,8 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
             if outcome.is_err() {
                 state.receiver.lock().abort(id);
             }
-            state.grown.notify_waiters();
+            state.wakers.lock().remove(&id);
+            waker.notify_waiters();
             match outcome {
                 Ok(stored) => {
                     log_stored(&state.route, &path, &stored);
@@ -331,7 +336,16 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
             }
         }
         Ok(Admission::Delete { path }) => {
-            let deleted = state.receiver.lock().delete(&path);
+            let deleted = {
+                let mut receiver = state.receiver.lock();
+                if let Ok(read) = receiver.read_at(&path, 0)
+                    && let ReadSource::Growing(upload) = read.source
+                    && let Some(waker) = state.wakers.lock().get(&upload)
+                {
+                    waker.notify_waiters();
+                }
+                receiver.delete(&path)
+            };
             drained(req, deleted.status().into_response()).await
         }
         Ok(Admission::Fetch { path, head_only }) => serve(state, path, head_only),
@@ -353,11 +367,17 @@ fn serve(state: &HandlerState, path: String, head_only: bool) -> Response {
     let body = match read.source {
         _ if head_only => axum::body::Body::empty(),
         ReadSource::Growing(upload) => {
+            let waker = state
+                .wakers
+                .lock()
+                .get(&upload)
+                .cloned()
+                .unwrap_or_default();
             let follower = Follower {
                 state: state.clone(),
                 path,
-                upload,
-                offset: 0,
+                cursor: FollowCursor::new(upload, read.bytes.len()),
+                waker,
                 pending: Some(read.bytes),
             };
             axum::body::Body::from_stream(futures_util::stream::unfold(follower, Follower::next))
@@ -384,12 +404,14 @@ enum FollowError {
     Stalled,
 }
 
-/// A response body following one upload in progress until it completes.
+/// A response body following one upload in progress until it completes:
+/// the engine decides every step (`Receiver::follow`); this only waits for
+/// the upload's own wake-up, bounded by the body deadline.
 struct Follower {
     state: HandlerState,
     path: String,
-    upload: UploadId,
-    offset: usize,
+    cursor: FollowCursor,
+    waker: Arc<tokio::sync::Notify>,
     pending: Option<Bytes>,
 }
 
@@ -398,33 +420,30 @@ impl Follower {
         if let Some(bytes) = self.pending.take()
             && !bytes.is_empty()
         {
-            self.offset += bytes.len();
             return Some((Ok(bytes), self));
         }
         loop {
-            let grown = Arc::clone(&self.state.grown);
-            let notified = grown.notified();
+            let waker = Arc::clone(&self.waker);
+            let notified = waker.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let read = self.state.receiver.lock().read_at(&self.path, self.offset);
-            let failure = match read {
-                Ok(read) if !read.bytes.is_empty() => {
-                    self.offset += read.bytes.len();
-                    return Some((Ok(read.bytes), self));
+            let step = self
+                .state
+                .receiver
+                .lock()
+                .follow(&self.path, &mut self.cursor);
+            match step {
+                Followed::Bytes(bytes) => return Some((Ok(bytes), self)),
+                Followed::Waiting => {
+                    if tokio::time::timeout(self.state.body_timeout, notified)
+                        .await
+                        .is_err()
+                    {
+                        return Some((Err(FollowError::Stalled), self));
+                    }
                 }
-                Ok(read) if read.source == ReadSource::Complete => return None,
-                Ok(read) if read.source == ReadSource::Growing(self.upload) => None,
-                _ => Some(FollowError::Gone),
-            };
-            let failure = match failure {
-                Some(failure) => Some(failure),
-                None => tokio::time::timeout(self.state.body_timeout, notified)
-                    .await
-                    .err()
-                    .map(|_| FollowError::Stalled),
-            };
-            if let Some(failure) = failure {
-                return Some((Err(failure), self));
+                Followed::Done => return None,
+                _ => return Some((Err(FollowError::Gone), self)),
             }
         }
     }

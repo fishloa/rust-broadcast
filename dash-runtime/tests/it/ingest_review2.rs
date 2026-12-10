@@ -280,7 +280,7 @@ fn put(rx: &mut Receiver, path: &str, body: &[u8]) {
 fn m2_readers_of_a_growing_upload_share_its_bytes() {
     let mut rx = receiver(rx_limits(), StoreFull::Refuse);
     let id = rx.begin(ticket(&rx, "/live/g.m4s")).unwrap();
-    rx.append(id, &vec![7u8; 1 << 20]).unwrap();
+    rx.append(id, Bytes::from(vec![7u8; 1 << 20])).unwrap();
     let x = rx.read_at("/live/g.m4s", 0).unwrap();
     let y = rx.read_at("/live/g.m4s", 0).unwrap();
     assert_eq!(x.bytes.as_ptr(), y.bytes.as_ptr());
@@ -292,7 +292,7 @@ fn m2_a_delete_during_an_upload_wins() {
     let mut rx = receiver(rx_limits(), StoreFull::Refuse);
     put(&mut rx, "/live/d.m4s", b"old");
     let id = rx.begin(ticket(&rx, "/live/d.m4s")).unwrap();
-    rx.append(id, b"new").unwrap();
+    rx.append(id, Bytes::from_static(b"new")).unwrap();
     let deleted = rx.delete("/live/d.m4s");
     assert!(deleted.existed);
     if let Ok((t, body)) = rx.finish(id) {
@@ -417,4 +417,54 @@ fn m3_each_segment_keeps_its_initialization_in_the_mpd() {
             ("init-2.init".to_owned(), vec!["segment-3.m4s".to_owned()]),
         ]
     );
+}
+
+/// M1 (N1): a reader following upload A ends when B replaces A on the path.
+#[test]
+fn m1_a_follower_of_a_replaced_upload_is_told_it_is_gone() {
+    use dash_runtime::ingest::interface2::receiver::{FollowCursor, Followed};
+    let mut rx = receiver(rx_limits(), StoreFull::Refuse);
+    let a = rx.begin(ticket(&rx, "/live/s.m4s")).unwrap();
+    rx.append(a, Bytes::from_static(b"AAAAAAAA")).unwrap();
+    let mut cursor = FollowCursor::new(a, 0);
+    assert_eq!(
+        rx.follow("/live/s.m4s", &mut cursor),
+        Followed::Bytes(Bytes::from_static(b"AAAAAAAA"))
+    );
+    let b = rx.begin(ticket(&rx, "/live/s.m4s")).unwrap();
+    rx.append(b, Bytes::from_static(b"BBBBBBBBBBBBBBBB"))
+        .unwrap();
+    assert_eq!(rx.follow("/live/s.m4s", &mut cursor), Followed::Gone);
+}
+
+/// M1 (N1b): an older upload committed after a newer one began is never
+/// served to the newer one's reader, and the newer one's reader ends with
+/// its own bytes.
+#[test]
+fn m1_a_follower_never_reads_another_uploads_object() {
+    use dash_runtime::ingest::interface2::receiver::{FollowCursor, Followed};
+    let mut rx = receiver(rx_limits(), StoreFull::Refuse);
+    let a = rx.begin(ticket(&rx, "/live/s.m4s")).unwrap();
+    rx.append(a, Bytes::from_static(b"AAAA")).unwrap();
+    let (ta, ba) = rx.finish(a).unwrap();
+    let b = rx.begin(ticket(&rx, "/live/s.m4s")).unwrap();
+    rx.append(b, Bytes::from_static(b"BB")).unwrap();
+    let mut cursor = FollowCursor::new(b, 0);
+    assert_eq!(
+        rx.follow("/live/s.m4s", &mut cursor),
+        Followed::Bytes(Bytes::from_static(b"BB"))
+    );
+    let prepared = rx.config().prepare(ta, ba).unwrap();
+    rx.commit(prepared).unwrap();
+    assert_eq!(rx.follow("/live/s.m4s", &mut cursor), Followed::Waiting);
+    rx.append(b, Bytes::from_static(b"CC")).unwrap();
+    assert_eq!(
+        rx.follow("/live/s.m4s", &mut cursor),
+        Followed::Bytes(Bytes::from_static(b"CC"))
+    );
+    let (tb, bb) = rx.finish(b).unwrap();
+    let prepared = rx.config().prepare(tb, bb).unwrap();
+    rx.commit(prepared).unwrap();
+    assert_eq!(rx.follow("/live/s.m4s", &mut cursor), Followed::Done);
+    assert_eq!(rx.fetch("/live/s.m4s").unwrap().bytes().as_ref(), b"BBCC");
 }

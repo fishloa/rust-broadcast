@@ -255,8 +255,8 @@ fn a_full_store_refuses_with_507() {
     );
 }
 
-/// The least recently written object among unnamed media and manifests
-/// goes first; a manifest that goes releases what it named.
+/// The least recently written unnamed media goes first, and a folder's
+/// newest manifest outlives the unnamed media under it.
 #[test]
 fn eviction_takes_the_least_recently_written_unnamed_media_or_manifest() {
     let mut rx = receiver_with(limits().with_max_objects(4), StoreFull::EvictOldestMedia);
@@ -282,15 +282,22 @@ fn eviction_takes_the_least_recently_written_unnamed_media_or_manifest() {
     let stored = put_stored(&mut rx, "/live/s3.m4s", b"3");
     assert_eq!(
         stored.evicted,
-        vec!["/live/p.m3u8".to_owned()],
-        "the playlist is older than the unlisted s2"
+        vec!["/live/s2.m4s".to_owned()],
+        "the folder's newest playlist outlives unlisted media under it"
     );
     let stored = put_stored(&mut rx, "/live/s4.m4s", b"4");
-    assert_eq!(
-        stored.evicted,
-        vec!["/live/init.mp4".to_owned()],
-        "nothing names init any more"
-    );
+    assert_eq!(stored.evicted, vec!["/live/s3.m4s".to_owned()]);
+}
+
+/// A manifest that is not its folder's newest goes oldest-first like media.
+#[test]
+fn an_older_manifest_of_a_folder_is_evicted_in_age_order() {
+    let mut rx = receiver_with(limits().with_max_objects(3), StoreFull::EvictOldestMedia);
+    put(&mut rx, "/live/a.m3u8", b"#EXTM3U\n").unwrap();
+    put(&mut rx, "/live/b.m3u8", b"#EXTM3U\n").unwrap();
+    put(&mut rx, "/live/s.m4s", b"s").unwrap();
+    let stored = put_stored(&mut rx, "/live/t.m4s", b"t");
+    assert_eq!(stored.evicted, vec!["/live/a.m3u8".to_owned()]);
 }
 
 fn put_stored(

@@ -435,6 +435,7 @@ pub struct StoreTicket {
     path: String,
     extension: Extension,
     content_type: &'static str,
+    upload: Option<UploadId>,
 }
 
 impl StoreTicket {
@@ -567,8 +568,59 @@ pub struct UploadId(u64);
 struct Upload {
     id: UploadId,
     ticket: StoreTicket,
-    body: Vec<u8>,
+    pieces: Vec<Bytes>,
+    length: usize,
     finished: Option<Bytes>,
+}
+
+impl Upload {
+    /// The stored piece holding byte `offset`, from `offset` on: one piece,
+    /// so a reader shares the upload's bytes instead of copying them.
+    fn piece_at(&self, offset: usize) -> Bytes {
+        if let Some(body) = &self.finished {
+            return body.slice(offset.min(body.len())..);
+        }
+        let mut start = 0;
+        for piece in &self.pieces {
+            let end = start + piece.len();
+            if offset < end {
+                return piece.slice(offset - start..);
+            }
+            start = end;
+        }
+        Bytes::new()
+    }
+}
+
+/// A reader following one upload ([`Receiver::follow`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FollowCursor {
+    upload: UploadId,
+    offset: usize,
+}
+
+impl FollowCursor {
+    /// Follow `upload` from `offset`, typically the bytes a first
+    /// [`Receiver::read_at`] returned.
+    #[must_use]
+    pub fn new(upload: UploadId, offset: usize) -> Self {
+        Self { upload, offset }
+    }
+}
+
+/// What one step of following an upload gives (#4881).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Followed {
+    /// The next bytes, shared with the upload.
+    Bytes(Bytes),
+    /// Nothing new yet; the upload is still arriving.
+    Waiting,
+    /// The upload completed and every byte was given.
+    Done,
+    /// The upload was dropped, deleted or replaced by another: the bytes
+    /// given so far are not the start of what the path now holds.
+    Gone,
 }
 
 /// Where a read was served from.
@@ -598,6 +650,7 @@ struct Entry {
     object: StoredObject,
     seq: u64,
     references: Vec<String>,
+    committed_by: Option<UploadId>,
 }
 
 /// The receiving entity of one publishing path: it admits requests, holds
@@ -698,6 +751,7 @@ impl Receiver {
                     path,
                     extension,
                     content_type,
+                    upload: None,
                 }))
             }
         }
@@ -725,12 +779,16 @@ impl Receiver {
             body,
             references,
         } = prepared;
-        if self
-            .uploads
-            .get(&ticket.path)
-            .is_some_and(|u| u.finished.is_some())
+        let committed_by = ticket.upload;
+        if committed_by.is_some()
+            && self
+                .uploads
+                .get(&ticket.path)
+                .is_some_and(|u| Some(u.id) == committed_by)
         {
             self.uploads.remove(&ticket.path);
+        } else if committed_by.is_some() && !self.uploads.contains_key(&ticket.path) {
+            return Err(Refusal::NotFound);
         }
         let manifest_unreadable = references.is_none();
         let references = references.unwrap_or_default();
@@ -767,6 +825,7 @@ impl Receiver {
                 object,
                 seq,
                 references,
+                committed_by,
             },
         );
         Ok(Stored {
@@ -813,8 +872,7 @@ impl Receiver {
                 let held = self.referenced.get(candidate).copied().unwrap_or(0);
                 held > released.get(candidate).copied().unwrap_or(0)
             };
-            let victim = self.order.values().find(|candidate| {
-                let candidate = candidate.as_str();
+            let evictable = |candidate: &str| {
                 candidate != path
                     && !keep.iter().any(|k| k == candidate)
                     && !victims.iter().any(|v| v == candidate)
@@ -822,7 +880,12 @@ impl Receiver {
                         e.object.extension.role() == ObjectRole::Manifest
                             || !pinned(candidate, &released)
                     })
-            });
+            };
+            let victim = self
+                .order
+                .values()
+                .filter(|c| evictable(c.as_str()))
+                .find(|c| !self.shields_newer_media(c.as_str(), &evictable));
             let Some(victim) = victim else {
                 return Err(Refusal::StoreFull);
             };
@@ -838,9 +901,41 @@ impl Receiver {
         Ok(victims)
     }
 
+    /// Whether `candidate` is the newest manifest of its folder while
+    /// evictable media under that folder is left: such a manifest is the
+    /// presentation's current one, and media it does not name (a DASH
+    /// template's segments) goes before it.
+    fn shields_newer_media(&self, candidate: &str, evictable: &dyn Fn(&str) -> bool) -> bool {
+        let Some(entry) = self.objects.get(candidate) else {
+            return false;
+        };
+        if entry.object.extension.role() != ObjectRole::Manifest {
+            return false;
+        }
+        let Some((folder, _)) = candidate.rsplit_once('/') else {
+            return false;
+        };
+        let prefix = format!("{folder}/");
+        let newest = self
+            .objects
+            .iter()
+            .filter(|(p, e)| {
+                e.object.extension.role() == ObjectRole::Manifest
+                    && p.rsplit_once('/').is_some_and(|(f, _)| f == folder)
+            })
+            .all(|(_, e)| e.seq <= entry.seq);
+        newest
+            && self.objects.iter().any(|(p, e)| {
+                e.object.extension.role() != ObjectRole::Manifest
+                    && p.starts_with(&prefix)
+                    && evictable(p)
+            })
+    }
+
     /// Remove `path` (§7.1.1 item 1).
     pub fn delete(&mut self, path: &str) -> Deleted {
-        let existed = self.remove(path);
+        let aborted = self.uploads.remove(path).is_some();
+        let existed = self.remove(path) || aborted;
         let folder_removed = existed.then(|| self.emptied_folder(path)).flatten();
         Deleted {
             existed,
@@ -863,12 +958,15 @@ impl Receiver {
         }
         let id = UploadId(self.next_upload);
         self.next_upload += 1;
+        let mut ticket = ticket;
+        ticket.upload = Some(id);
         self.uploads.insert(
             ticket.path.clone(),
             Upload {
                 id,
                 ticket,
-                body: Vec::new(),
+                pieces: Vec::new(),
+                length: 0,
                 finished: None,
             },
         );
@@ -880,18 +978,21 @@ impl Receiver {
     /// # Errors
     /// [`Refusal::ObjectTooLarge`] past the object bound (the upload is
     /// dropped), [`Refusal::NotFound`] for an upload that is gone.
-    pub fn append(&mut self, id: UploadId, bytes: &[u8]) -> Result<(), Refusal> {
+    pub fn append(&mut self, id: UploadId, bytes: Bytes) -> Result<(), Refusal> {
         let path = self.upload_path(id).ok_or(Refusal::NotFound)?;
         let limits = self.config.limits;
         let Some(upload) = self.uploads.get_mut(&path) else {
             return Err(Refusal::NotFound);
         };
-        let length = upload.body.len().saturating_add(bytes.len()) as u64;
-        if let Err(refusal) = check_object_size(&limits, length) {
+        let length = upload.length.saturating_add(bytes.len());
+        if let Err(refusal) = check_object_size(&limits, length as u64) {
             self.uploads.remove(&path);
             return Err(refusal);
         }
-        upload.body.extend_from_slice(bytes);
+        upload.length = length;
+        if !bytes.is_empty() {
+            upload.pieces.push(bytes);
+        }
         Ok(())
     }
 
@@ -903,7 +1004,11 @@ impl Receiver {
     pub fn finish(&mut self, id: UploadId) -> Result<(StoreTicket, Bytes), Refusal> {
         let path = self.upload_path(id).ok_or(Refusal::NotFound)?;
         let upload = self.uploads.get_mut(&path).ok_or(Refusal::NotFound)?;
-        let body = Bytes::from(std::mem::take(&mut upload.body));
+        let pieces = std::mem::take(&mut upload.pieces);
+        let body = match pieces.as_slice() {
+            [one] => one.clone(),
+            _ => Bytes::from(pieces.concat()),
+        };
         upload.finished = Some(body.clone());
         Ok((upload.ticket.clone(), body))
     }
@@ -939,15 +1044,42 @@ impl Receiver {
             });
         }
         let upload = self.uploads.get(&canonical).ok_or(Refusal::NotFound)?;
-        let bytes = match &upload.finished {
-            Some(body) => body.slice(offset.min(body.len())..),
-            None => Bytes::copy_from_slice(upload.body.get(offset..).unwrap_or_default()),
-        };
         Ok(ReadAt {
-            bytes,
+            bytes: upload.piece_at(offset),
             content_type: upload.ticket.content_type,
             source: ReadSource::Growing(upload.id),
         })
+    }
+
+    /// The next step of a reader following one upload (#4881): bytes of
+    /// that upload, or of the object it committed, and nothing of any other
+    /// upload or object at the path.
+    pub fn follow(&self, path: &str, cursor: &mut FollowCursor) -> Followed {
+        let Some(canonical) = canonical_path(path) else {
+            return Followed::Gone;
+        };
+        if let Some(upload) = self.uploads.get(&canonical)
+            && upload.id == cursor.upload
+        {
+            let bytes = upload.piece_at(cursor.offset);
+            if bytes.is_empty() {
+                return Followed::Waiting;
+            }
+            cursor.offset += bytes.len();
+            return Followed::Bytes(bytes);
+        }
+        match self.objects.get(&canonical) {
+            Some(entry) if entry.committed_by == Some(cursor.upload) => {
+                let body = &entry.object.bytes;
+                if cursor.offset >= body.len() {
+                    return Followed::Done;
+                }
+                let bytes = body.slice(cursor.offset..);
+                cursor.offset = body.len();
+                Followed::Bytes(bytes)
+            }
+            _ => Followed::Gone,
+        }
     }
 
     /// The object stored under `path`.
