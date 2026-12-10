@@ -2,20 +2,10 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- The H.222.0 §2.4.2 main-buffer model now leaks MBn -> EBn at Rbxn, drains Bsys at Rsys only, removes access units at coded DTS with PES-header bytes excluded, uses bit/byte units consistently, and keeps T-STD-only findings out of the TR 101 290 indicator counts (#4532).
-
-
 ### Added
 
-- `ConformanceMonitor` now drives the H.222.0 §2.4.2 main-buffer model from the PMT and PES headers: `Config::with_tstd_levels`, `with_tstd_reporting` and `with_tstd_transport_rate` supply the caller's level tables and opt in to typed T-STD events through `ConformanceEvent::tstd` (#4532). Existing TR 101 290 indicators and their timing are unchanged.
-
-
-### Added
-
-- `tstd_model`: a sans-IO H.222.0 §2.4.2 model of Bsys, Bn, MBn and EBn with typed T-STD events, leak and `vbv_delay` transfer methods, ADTS/MPEG-audio buffer sizes, and caller-supplied codec level tables (#4532). Values that H.222.0 does not carry are never guessed: streams missing them report `Event::Unmodelled`.
-
+- `tstd_model`: a sans-IO H.222.0 §2.4.2 model of Bsys, the audio Bn and the video MBn/EBn (#4532). Each access unit is removed from EBn or Bn at its own decoding time by `Tstd::advance_to`, so bytes that arrive late are an underflow at `tdn(j)`, with the missing byte count. MBn leaks into EBn at Rbxn by the leak method (MPEG-2, H.264, H.265, H.266) with PES header bytes discarded; Bn sizes follow §2.4.2.4 and, for DVB AC-3/Enhanced AC-3 and DTS, ETSI TS 101 154 §4.1.6.11; the one-second MBn empty rule and the 1/10/60 s data-delay limits are checked. Codec level tables are the caller's `LevelValues`; anything the model cannot size is a typed `Event::Unmodelled`, never a guess.
+- `ConformanceMonitor` drives that model for one program when `Config::with_tstd_reporting` is set (`with_tstd_levels`, `with_tstd_program`): bytes are timed from the program's PCR by H.222.0 equations 2-4 and 2-5, PTS/DTS are carried onto that clock wrap-safely, audio PES packets are split into coded frames with `broadcast-bitstream`, and a continuity gap marks the access unit damaged. Overflow/underflow are emitted as 3.3 `Buffer_error`, MBn not emptied as 3.9 and data delay as 3.10, each with the typed finding in `ConformanceEvent::tstd`; every finding, including `Unmodelled`, is in `ConformanceMonitor::tstd_findings`. With reporting off the indicator stream is unchanged. MPEG-2 video is reported unmodelled because the monitor does not parse `vbv_buffer_size` from the sequence header. New dependency: `broadcast-bitstream`.
 
 ### Changed
 

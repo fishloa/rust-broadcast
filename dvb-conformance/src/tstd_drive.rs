@@ -657,3 +657,34 @@ fn stream_config(
     }
     Some(config)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use broadcast_common::clock33::{PCR_WRAP_27MHZ, WRAP_33BIT};
+
+    // Two PCRs 1 ms either side of the 2^33 x 300 wrap, 3008 bytes apart
+    // (24.064 Mbit/s): the timeline advances by 54 000 ticks, not backwards,
+    // and a DTS on either side of the 33-bit wrap lands on the matching PCR.
+    #[test]
+    fn clock_and_decode_times_cross_the_wrap() {
+        let before = PCR_WRAP_27MHZ - 27_000;
+        let mut clock = StcClock::default();
+        let first = Clock27::from_27mhz(before).expect("in range");
+        let second = Clock27::from_27mhz(27_000).expect("in range");
+        assert!(
+            clock
+                .on_pcr(first, 10, false, Duration::from_millis(100))
+                .is_none()
+        );
+        let rate = clock
+            .on_pcr(second, 3018, false, Duration::from_millis(100))
+            .expect("continuous");
+        assert_eq!((rate.bytes, rate.ticks), (3008, 54_000));
+        let start = i64::try_from(before).expect("fits");
+        assert_eq!(clock.mark.map(|mark| mark.stc), Some(start + 54_000));
+        assert_eq!(clock.time_of_pts(90), Some(start + 54_000));
+        assert_eq!(clock.time_of_pts(WRAP_33BIT - 90), Some(start));
+        assert_eq!(clock.time_with(rate, 3018 + 1504), Some(start + 81_000));
+    }
+}
