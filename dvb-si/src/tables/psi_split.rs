@@ -13,6 +13,8 @@ use super::PSI_SECTION_LENGTH_MAX;
 
 /// Header extension (5 bytes) plus CRC (4 bytes) of a PAT section.
 pub const PAT_SECTION_FIXED_BYTES: usize = 9;
+/// Encoded size of one PAT `program_number` / PID pair.
+pub const PAT_ENTRY_BYTES: usize = 4;
 /// Header extension (5 bytes) plus CRC (4 bytes) of a CAT section.
 pub const CAT_SECTION_FIXED_BYTES: usize = 9;
 
@@ -34,13 +36,15 @@ where
     F: FnMut(&[T], u8, u8) -> Result<S, E>,
     E: From<LimitExceeded>,
 {
-    let capacity = PSI_SECTION_LENGTH_MAX.checked_sub(fixed_bytes).ok_or_else(|| {
-        LimitExceeded::new(
-            "PSI section fixed bytes",
-            PSI_SECTION_LENGTH_MAX as u64,
-            fixed_bytes as u64,
-        )
-    })?;
+    let capacity = PSI_SECTION_LENGTH_MAX
+        .checked_sub(fixed_bytes)
+        .ok_or_else(|| {
+            LimitExceeded::new(
+                "PSI section fixed bytes",
+                PSI_SECTION_LENGTH_MAX as u64,
+                fixed_bytes as u64,
+            )
+        })?;
 
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     let mut start = 0;
@@ -48,12 +52,9 @@ where
     for (index, item) in items.iter().enumerate() {
         let size = item_bytes(item);
         if size > capacity {
-            return Err(LimitExceeded::new(
-                "PSI section item",
-                capacity as u64,
-                size as u64,
-            )
-            .into());
+            return Err(
+                LimitExceeded::new("PSI section item", capacity as u64, size as u64).into(),
+            );
         }
         if used + size > capacity {
             ranges.push((start, index));
@@ -99,7 +100,7 @@ mod tests {
         let sections = split_psi_loop(
             &entries,
             PAT_SECTION_FIXED_BYTES,
-            |_| 4,
+            |_| PAT_ENTRY_BYTES,
             |slice, number, last| {
                 PatSection::new(1, 0, true, number, last, slice.to_vec()).try_to_bytes()
             },

@@ -82,9 +82,7 @@ use broadcast_core::error::WireError;
 use broadcast_core::traits::{Parse, Serialize};
 use dvb_si::tables::pat::{PatEntry, PatSection};
 use dvb_si::tables::pmt::{self, PmtSection};
-use dvb_si::tables::psi_split::{
-    PAT_ENTRY_BYTES, PAT_SECTION_FIXED_BYTES, split_psi_loop,
-};
+use dvb_si::tables::psi_split::{PAT_ENTRY_BYTES, PAT_SECTION_FIXED_BYTES, split_psi_loop};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::ts::{SectionReassembler, TS_PACKET_SIZE, TsHeader, extract_ts_payload};
 
@@ -231,8 +229,12 @@ impl PsiRegenOp {
     ) {
         if self.reported_pmt_refusals.insert(pid) {
             model.reports.push(
-                Damage::new(DamageKind::MetadataSkipped, Severity::Degraded, "PMT section")
-                    .with_cause(WireError::LimitExceeded(exceeded)),
+                Damage::new(
+                    DamageKind::MetadataSkipped,
+                    Severity::Degraded,
+                    "PMT section",
+                )
+                .with_cause(WireError::LimitExceeded(exceeded)),
             );
         }
     }
@@ -242,13 +244,7 @@ impl PsiRegenOp {
     /// Returns `true` if a PMT was parsed for a `program_number` already in the
     /// map — i.e. the PMT cycle has wrapped, signalling that the mapping is
     /// complete (every program's PMT has been seen at least once).
-    fn scan_pmt(
-        &mut self,
-        pid: Pid,
-        payload: &[u8],
-        pusi: bool,
-        model: &mut StreamModel,
-    ) -> bool {
+    fn scan_pmt(&mut self, pid: Pid, payload: &[u8], pusi: bool, model: &mut StreamModel) -> bool {
         // Only start tracking a PID once we see a section beginning with the PMT
         // table_id (bounds memory: we don't reassemble every PID in the mux).
         let reasm = match self.pmt_reasm.entry(pid) {

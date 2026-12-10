@@ -837,10 +837,7 @@ impl Serialize for PmtSection<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        check_descriptor_loop_len(
-            self.program_info.len(),
-            "PMT program_info descriptor loop",
-        )?;
+        check_descriptor_loop_len(self.program_info.len(), "PMT program_info descriptor loop")?;
         for stream in &self.streams {
             check_descriptor_loop_len(stream.es_info.len(), "PMT ES_info descriptor loop")?;
         }

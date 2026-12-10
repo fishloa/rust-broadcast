@@ -494,8 +494,11 @@ fn real_captures_reserialize_byte_identically() {
         );
     }
     let tolerated = |f: &str, k: &str| TOLERATED.iter().any(|(p, tk)| f.starts_with(p) && *tk == k);
-    let refusal_allowed =
-        |f: &str, k: &str| REFUSED.iter().any(|(p, rk, _)| f.starts_with(p) && *rk == k);
+    let refusal_allowed = |f: &str, k: &str| {
+        REFUSED
+            .iter()
+            .any(|(p, rk, _)| f.starts_with(p) && *rk == k)
+    };
     let mut failures = Vec::new();
     let mut refusals = Vec::new();
     for (k, st) in s.sections.iter().chain(s.descs.iter()) {

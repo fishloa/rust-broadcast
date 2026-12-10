@@ -189,9 +189,15 @@ pub(crate) fn build_cat(
             for descriptor in slice {
                 loop_bytes.extend_from_slice(descriptor);
             }
-            CatSection::new(version, true, number, last, DescriptorLoop::new(&loop_bytes))
-                .try_to_bytes()
-                .map_err(|_| Unbuildable)
+            CatSection::new(
+                version,
+                true,
+                number,
+                last,
+                DescriptorLoop::new(&loop_bytes),
+            )
+            .try_to_bytes()
+            .map_err(|_| Unbuildable)
         },
     )?;
     Ok(Some(sections))
