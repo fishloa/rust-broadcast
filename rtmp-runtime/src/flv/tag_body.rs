@@ -1092,6 +1092,14 @@ impl OnMetadata {
                 channel_count,
                 ..
             } => Some((*sample_rate, *channel_count, fourcc.to_metadata_id())),
+            PublishTrack::Mp3 {
+                sample_rate,
+                channel_count,
+            } => Some((
+                *sample_rate,
+                *channel_count,
+                f64::from(SoundFormat::Mp3.to_code()),
+            )),
             _ => None,
         });
         if video.is_none() && audio.is_none() {
@@ -1462,6 +1470,17 @@ fn track_info_maps(tracks: &[PublishTrack]) -> Vec<(String, Amf0Value)> {
             } => (
                 &mut audio,
                 audio_entry(fourcc.to_metadata_id(), *sample_rate, *channel_count),
+            ),
+            PublishTrack::Mp3 {
+                sample_rate,
+                channel_count,
+            } => (
+                &mut audio,
+                audio_entry(
+                    super::AudioFourCc::Mp3.to_metadata_id(),
+                    *sample_rate,
+                    *channel_count,
+                ),
             ),
         };
         map.push((id.get().to_string(), Amf0Value::Object(entry)));

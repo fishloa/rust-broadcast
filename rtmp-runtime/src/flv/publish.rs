@@ -47,6 +47,15 @@ pub enum PublishTrack {
         /// The raw `AudioSpecificConfig` bytes.
         asc: Vec<u8>,
     },
+    /// An MP3 audio track in the legacy layout (`SoundFormat` 2, Annex E
+    /// §E.4.2): its sample rate and channel count; MP3 frames describe
+    /// themselves, so it opens with no sequence header.
+    Mp3 {
+        /// Sample rate in Hz.
+        sample_rate: u32,
+        /// Channel count.
+        channel_count: u16,
+    },
     /// An Enhanced RTMP video track (E-RTMP v2 "Enhanced Video"): its codec
     /// FourCC, coded size and the configuration record its `SequenceStart`
     /// carries.
@@ -88,7 +97,10 @@ impl PublishTrack {
     /// first of its media type (AVC and AAC).
     #[must_use]
     pub fn is_legacy(&self) -> bool {
-        matches!(self, Self::Video { .. } | Self::Audio { .. })
+        matches!(
+            self,
+            Self::Video { .. } | Self::Audio { .. } | Self::Mp3 { .. }
+        )
     }
 
     /// The FourCC an E-RTMP message of this track names (`avc1`/`mp4a` for
@@ -109,6 +121,7 @@ impl PublishTrack {
             Self::Video { avc_config, .. } => (Ok(VideoFourCc::Avc), avc_config),
             Self::EnhancedVideo { fourcc, config, .. } => (Ok(*fourcc), config),
             Self::Audio { asc, .. } => (Err(AudioFourCc::Aac), asc),
+            Self::Mp3 { .. } => (Err(AudioFourCc::Mp3), &[]),
             Self::EnhancedAudio { fourcc, config, .. } => (Err(*fourcc), config),
         }
     }
@@ -185,6 +198,7 @@ impl PublishTrack {
                 );
                 Ok(Some((MessageTypeId::Video, tag.try_to_bytes()?)))
             }
+            Self::Mp3 { .. } => Ok(None),
             Self::EnhancedAudio { fourcc, config, .. } => {
                 if config.is_empty() {
                     return Ok(None);

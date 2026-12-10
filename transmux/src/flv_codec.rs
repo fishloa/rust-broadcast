@@ -353,6 +353,13 @@ fn codec(error: isobmff::Error) -> FlvError {
 
 // ── Mux: a track configuration to its FLV carriage ──────────────────────
 
+/// The MP3 sample rates the Annex E `SoundRate` codes 1 to 3 stand for.
+const MP3_RATE_11K: u32 = 11_025;
+/// See [`MP3_RATE_11K`].
+const MP3_RATE_22K: u32 = 22_050;
+/// See [`MP3_RATE_11K`].
+const MP3_RATE_44K: u32 = 44_100;
+
 /// Every FourCC [`carriage`] writes, video then audio.
 pub(crate) const WRITTEN_FOURCCS: [[u8; 4]; 12] = [
     *b"avc1", *b"hvc1", *b"vvc1", *b"av01", *b"vp09", *b"vp08", *b"mp4a", *b"Opus", *b"fLaC",
@@ -366,6 +373,8 @@ pub(crate) enum Carriage {
     LegacyAvc,
     /// Annex E AAC (`SoundFormat` 10).
     LegacyAac,
+    /// Annex E MP3 (`SoundFormat` 2), for the rates its `SoundRate` states.
+    LegacyMp3,
     /// An E-RTMP video FourCC.
     Video(VideoFourCc),
     /// An E-RTMP audio FourCC.
@@ -376,6 +385,18 @@ impl Carriage {
     /// Whether the track is video.
     pub(crate) fn is_video(self) -> bool {
         matches!(self, Self::LegacyAvc | Self::Video(_))
+    }
+}
+
+/// The Annex E `SoundRate` of an MP3 sample rate, for the three rates it
+/// states (§E.4.2: 11, 22 and 44 kHz).
+pub(crate) fn legacy_mp3_rate(sample_rate: u32) -> Option<rtmp_runtime::flv::SoundRate> {
+    use rtmp_runtime::flv::SoundRate;
+    match sample_rate {
+        MP3_RATE_11K => Some(SoundRate::Khz11),
+        MP3_RATE_22K => Some(SoundRate::Khz22),
+        MP3_RATE_44K => Some(SoundRate::Khz44),
+        _ => None,
     }
 }
 
@@ -397,8 +418,15 @@ pub(crate) fn carriage(config: &CodecConfig) -> Option<Carriage> {
         CodecConfig::Eac3 { .. } => Carriage::Audio(AudioFourCc::Eac3),
         CodecConfig::MpegAudio {
             layer: MpegAudioLayer::LayerIII,
+            sample_rate,
             ..
-        } => Carriage::Audio(AudioFourCc::Mp3),
+        } => {
+            if legacy_mp3_rate(*sample_rate).is_some() {
+                Carriage::LegacyMp3
+            } else {
+                Carriage::Audio(AudioFourCc::Mp3)
+            }
+        }
         _ => return None,
     })
 }

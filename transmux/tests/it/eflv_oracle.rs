@@ -89,6 +89,7 @@ fn ffprobe_name(config: &CodecConfig) -> &'static str {
         CodecConfig::Opus { .. } => "opus",
         CodecConfig::Flac { .. } => "flac",
         CodecConfig::Ac3 { .. } => "ac3",
+        CodecConfig::MpegAudio { .. } => "mp3",
         other => panic!("no ffprobe codec name for {}", other.name()),
     }
 }
@@ -237,6 +238,7 @@ fn eflv_oracle_muxed_enhanced_codecs_decode_cleanly() {
         "mp4/flac.mp4",
         "ts/dolby/ac3.ts",
         "mkv/vp9-opus.webm",
+        "mp4/frag/mp3.frag.mp4",
     ] {
         check_muxed(name, &test_fixtures::read(name));
     }

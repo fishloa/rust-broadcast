@@ -1181,6 +1181,18 @@ fn frame_body(
             header.to_bytes().map_err(flv_codec_error)
         }
         Carriage::LegacyAac => Ok(audio_frame_body(audio_sound_type(spec), &sample.data)),
+        Carriage::LegacyMp3 => {
+            let (sample_rate, channel_count) = flv_codec::audio_shape(&spec.config);
+            let mut header = AudioTagHeader::new(
+                SoundFormat::Mp3,
+                flv_codec::legacy_mp3_rate(sample_rate).unwrap_or(SOUND_RATE_44K),
+                SOUND_SIZE_16BIT,
+                AudioTagHeader::sound_type_for_channels(channel_count),
+                None,
+            );
+            header.data = &sample.data;
+            header.to_bytes().map_err(flv_codec_error)
+        }
         Carriage::Video(fourcc) => {
             let comp = composition()?;
             let mut track = ExVideoTrack::new(fourcc, &sample.data);
@@ -1227,7 +1239,7 @@ fn multitrack_frame_body(
     let video = match carriage {
         Carriage::LegacyAvc => Some(VideoFourCc::Avc),
         Carriage::Video(fourcc) => Some(fourcc),
-        Carriage::LegacyAac | Carriage::Audio(_) => None,
+        Carriage::LegacyAac | Carriage::LegacyMp3 | Carriage::Audio(_) => None,
     };
     if let Some(fourcc) = video {
         let comp = composition_time_ms(
@@ -1261,6 +1273,7 @@ fn multitrack_frame_body(
     }
     let fourcc = match carriage {
         Carriage::Audio(fourcc) => fourcc,
+        Carriage::LegacyMp3 => AudioFourCc::Mp3,
         _ => AudioFourCc::Aac,
     };
     ExAudioTag::new(
@@ -1551,6 +1564,13 @@ fn publish_track(track: &TrackSpec) -> core::result::Result<Option<PublishTrack>
             channel_count: *channel_count,
             asc: esds_asc_bytes(esds)?,
         },
+        (Carriage::LegacyMp3, config) => {
+            let (sample_rate, channel_count) = flv_codec::audio_shape(config);
+            PublishTrack::Mp3 {
+                sample_rate,
+                channel_count,
+            }
+        }
         (Carriage::Video(fourcc), config) => {
             let (width, height) = flv_codec::video_shape(config);
             PublishTrack::EnhancedVideo {
