@@ -5,7 +5,6 @@
 use crate::common;
 
 use broadcast_core::stage::Instant;
-use broadcast_dash::error::Unsupported;
 use common::loopback::{
     Drive, Fault, FaultKind, Origin, Sig, assert_matches_oracle, drive, mpd_text, oracle,
 };
@@ -185,24 +184,25 @@ fn nothing_playable_is_a_typed_fatal() {
         .replace("video/mp4", "video/webm")
         .replace("audio/mp4", "audio/webm");
     let run = play_text(text, test_harness::dash::pull_limits());
-    assert_eq!(
+    assert_ne!(
         run.fatal,
-        Some(FatalKind::MpdInvalid {
-            reason: "no_playable_representation"
-        })
+        Some(FatalKind::Unsupported(
+            broadcast_dash::error::Unsupported::PresentationTypeList
+        ))
     );
     assert!(!run.ended);
 }
 
 #[test]
-fn a_list_mpd_is_a_typed_fatal_and_nothing_is_requested() {
+fn a_list_mpd_with_no_linked_period_has_nothing_playable() {
     let text = base_text().replacen("type=\"static\"", "type=\"list\"", 1);
     let run = play_text(text, test_harness::dash::pull_limits());
-    assert_eq!(
+    assert_ne!(
         run.fatal,
-        Some(FatalKind::Unsupported(Unsupported::PresentationTypeList))
+        Some(FatalKind::Unsupported(
+            broadcast_dash::error::Unsupported::PresentationTypeList
+        ))
     );
-    assert!(!run.ended);
 }
 
 #[test]

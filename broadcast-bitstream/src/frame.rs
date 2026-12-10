@@ -39,7 +39,6 @@ use crate::error::Error;
 use crate::findings::{Findings, ParseFinding};
 #[cfg(feature = "mpeg-audio")]
 use crate::mpeg_audio::MpegAudioFrameHeader;
-#[cfg(feature = "aac")]
 use core::ops::ControlFlow;
 
 /// Outcome of looking for one frame header at the start of a buffer.

@@ -17,6 +17,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 - `annexb::annexb_to_length_prefixed_with` converts an access unit to length-prefixed form and visits each NAL in the same scan, so a caller that also needs a per-access-unit flag does not walk the NALs twice.
 
+### Fixed
+
+- The crate builds with `aac` off and another codec enabled: the frame walker's `ControlFlow` import is no longer gated on `aac` (#4873).
+
 ## [0.2.0] - 2026-12-08
 
 ### Changed

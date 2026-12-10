@@ -136,6 +136,9 @@ pub enum Notice {
     /// A `UTCTiming` URL left the MPD origin while `cross_origin_urls` is
     /// off and was skipped.
     UtcCrossOrigin,
+    /// A negative or NaN `ImportedMPD@earliestResolutionTimeOffset` was read
+    /// as 0: the Linked Period resolves at its PeriodStart.
+    ResolutionOffsetCoerced,
 }
 
 impl Notice {
@@ -199,6 +202,11 @@ impl Notice {
                 Severity::Informational,
                 "DASH UTCTiming URL",
             ),
+            Self::ResolutionOffsetCoerced => (
+                DamageKind::MetadataUninterpreted,
+                Severity::Informational,
+                "DASH ImportedMPD@earliestResolutionTimeOffset",
+            ),
         };
         Damage::new(kind, severity, what)
     }
@@ -216,6 +224,7 @@ impl Notice {
             Self::FellBehind => "fell_behind",
             Self::UtcSchemeUnsupported => "utc_scheme_unsupported",
             Self::UtcCrossOrigin => "utc_cross_origin",
+            Self::ResolutionOffsetCoerced => "resolution_offset_coerced",
         }
     }
 }

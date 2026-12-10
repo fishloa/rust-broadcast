@@ -16,7 +16,6 @@ broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-f
 broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 bytes            = { version = "1", default-features = false }
-serde            = { version = "1", default-features = false, features = ["derive"], optional = true }
 thiserror        = { version = "2", default-features = false }
 transmux         = { path = "../transmux", version = "0.35.0", default-features = false, optional = true }
 rtmp-runtime     = { path = "../rtmp-runtime", version = "0.14.0", default-features = false, optional = true }
@@ -62,9 +61,9 @@ default = ["std"]
 # The `ts_session::test_support` helpers (muxed TS bytes, configs) for a host's tests: a
 # `[dev-dependencies]` feature, not for production builds.
 test-support = ["std"]
-# `Deserialize` for the configuration enums a host reads from a file
-# (`segmenter::program::TsHlsIdrFallback`).
-serde = ["dep:serde"]
+# Kept as a no-op so enabling `--features serde` stays possible in the current
+# epoch; the `Deserialize` impl and the optional dependency are gone.
+serde   = []
 std     = ["broadcast-common/std", "broadcast-net/std", "broadcast-core/std", "thiserror/std", "dep:transmux", "dep:rtmp-runtime", "transmux/std", "transmux/flv", "transmux/ps", "transmux/matroska", "transmux/hls", "transmux/captions", "dep:isobmff", "isobmff/std", "dep:timed-metadata", "dep:event-listener", "dep:parking_lot", "dep:container-probe", "dep:caption-convert", "dep:dvb-si", "dep:tracing", "dep:broadcast-hls"]
 
 [package.metadata.docs.rs]
