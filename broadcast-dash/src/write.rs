@@ -1092,9 +1092,31 @@ fn write_descriptor(w: &mut Writer<Vec<u8>>, name: &str, d: &Descriptor) -> Resu
     if let Some(v) = &d.default_kid {
         e.push_attribute(("cenc:default_KID", v.as_str()));
     }
-    let has_children = d.url_query.is_some() || d.pssh.is_some();
+    let has_children = d.url_query.is_some() || d.pssh.is_some() || !d.request_params.is_empty();
     if has_children {
         w.write_event(Event::Start(e)).map_err(io_err)?;
+        for param in &d.request_params {
+            let name = if param.header.is_some() {
+                "urlparam:ExtHttpHeaderInfo"
+            } else {
+                "urlparam:ExtUrlQueryInfo"
+            };
+            let mut pe = BytesStart::new(name);
+            if param.query.use_mpd_url_query {
+                pe.push_attribute(("useMPDUrlQuery", "true"));
+            }
+            push_query_attrs(&mut pe, &param.query);
+            if let Some(v) = &param.include_in_requests {
+                pe.push_attribute(("includeInRequests", v.as_str()));
+            }
+            if let Some(v) = &param.header_param_source {
+                pe.push_attribute(("headerParamSource", v.as_str()));
+            }
+            if let Some(v) = param.same_origin_only {
+                pe.push_attribute(("sameOriginOnly", if v { "true" } else { "false" }));
+            }
+            w.write_event(Event::Empty(pe)).map_err(io_err)?;
+        }
         if let Some(p) = &d.pssh {
             w.write_event(Event::Start(BytesStart::new("cenc:pssh")))
                 .map_err(io_err)?;

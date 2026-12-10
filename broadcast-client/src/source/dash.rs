@@ -1088,23 +1088,24 @@ impl DashSource {
                 id,
                 url,
                 byte_range,
+                headers: param_headers,
             }
             | DashAction::FetchIndex {
                 id,
                 url,
                 byte_range,
+                headers: param_headers,
             }
             | DashAction::FetchSegment {
                 id,
                 url,
                 byte_range,
-            } => (
-                Purpose::Resource(id),
-                METHOD_GET,
-                url,
-                byte_range,
-                Vec::new(),
-            ),
+                headers: param_headers,
+            } => {
+                let mut all = Vec::new();
+                all.extend(param_headers);
+                (Purpose::Resource(id), METHOD_GET, url, byte_range, all)
+            }
             _ => return,
         };
         let mut req = new_req(purpose, method, url, byte_range, self.body_limit(purpose));

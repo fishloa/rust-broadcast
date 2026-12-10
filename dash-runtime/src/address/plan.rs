@@ -370,8 +370,7 @@ impl SegmentPlan {
         // caller's horizon and `availabilityStartTime` (5.3.9.5.3's Number
         // formula). The real fixture is evidence of this de facto layout.
         let mut first_number = m.start_number;
-        if k > 1
-            && m.timeline.is_none()
+        if m.timeline.is_none()
             && m.start_number == 0
             && let Some(dynamic) = &input.dynamic
             && let Some(horizon) = dynamic.horizon_utc

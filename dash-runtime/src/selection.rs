@@ -265,7 +265,19 @@ fn unknown_essential(descs: &[broadcast_dash::Descriptor]) -> bool {
     descs.iter().any(|d| !essential_understood(d))
 }
 
-fn segment_info_ok(period: &Period, set: &AdaptationSet, rep: &Representation) -> bool {
+fn segment_info_ok(mpd: &Mpd, period: &Period, set: &AdaptationSet, rep: &Representation) -> bool {
+    let uses_2025 = !mpd.request_params.is_empty()
+        || !period.request_params.is_empty()
+        || !set.request_params.is_empty()
+        || !rep.request_params.is_empty();
+    if uses_2025
+        && !mpd
+            .essential_properties
+            .iter()
+            .any(|d| d.scheme_id_uri == broadcast_dash::descriptors::SCHEME_URLPARAM_2025)
+    {
+        return false;
+    }
     match resolve_segment_info(period, set, rep) {
         Ok(SegmentInfo::Template(t)) => {
             let media_ok = t
@@ -401,7 +413,7 @@ pub fn select(
                 Some(DropReason::UnknownEssentialProperty)
             } else if !rep.content_protections.is_empty() {
                 Some(DropReason::UnsupportedEncryption)
-            } else if !segment_info_ok(period, set, rep) {
+            } else if !segment_info_ok(mpd, period, set, rep) {
                 Some(DropReason::InvalidSegmentInfo)
             } else {
                 None

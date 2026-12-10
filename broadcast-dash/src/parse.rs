@@ -241,12 +241,29 @@ fn descriptor(e: &Elem<Ns>) -> Result<Descriptor, MpdError> {
         .iter()
         .find(|c| c.ns == Ns::Cenc && c.name == "pssh")
         .map(|c| c.text.trim().to_owned());
+    let mut request_params = Vec::new();
+    for child in &e.children {
+        let header = match child.name.as_str() {
+            "ExtUrlQueryInfo" => None,
+            "ExtHttpHeaderInfo" => Some("MPEG-DASH-Param".to_owned()),
+            _ => continue,
+        };
+        request_params.push(RequestParam {
+            query: url_query_info(child)?,
+            xlink: None,
+            include_in_requests: opt_str(child, "includeInRequests"),
+            header_param_source: opt_str(child, "headerParamSource"),
+            same_origin_only: opt_bool(child, "sameOriginOnly")?,
+            header,
+        });
+    }
     Ok(Descriptor {
         scheme_id_uri,
         value: opt_str(e, "value"),
         id: opt_str(e, "id"),
         default_kid: e.attr_in(Ns::Cenc, "default_KID").map(str::to_owned),
         pssh,
+        request_params,
         url_query,
     })
 }

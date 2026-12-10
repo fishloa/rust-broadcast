@@ -63,5 +63,6 @@ mod timeline_len_get;
 mod timeline_patterns;
 mod timeline_zero_duration;
 mod transmux_packager_mpd;
+mod url_params;
 mod vectors;
 mod xml_namespaces;

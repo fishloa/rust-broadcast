@@ -1,0 +1,216 @@
+//! Annex I parameter processing (ISO/IEC 23009-1 Annex I.2-I.4).
+
+use crate::common;
+use broadcast_core::ParseWith;
+use broadcast_dash::Mpd;
+use dash_runtime::client::{Action, DashClient, ResponseMeta};
+
+const LIMITS: fn() -> broadcast_dash::limits::Limits = test_harness::limits::dash;
+
+fn parse(xml: &str) -> Mpd {
+    Mpd::parse_with(xml.as_bytes(), &LIMITS()).unwrap_or_else(|e| panic!("{e}\n{xml}"))
+}
+
+fn query(mpd: &Mpd, url_query: Option<&str>) -> dash_runtime::mpd::urls::RequestParams {
+    let period = &mpd.periods[0];
+    let set = &period.adaptation_sets[0];
+    let rep = &set.representations[0];
+    dash_runtime::mpd::urls::request_params(mpd, period, set, rep, url_query).unwrap()
+}
+
+#[test]
+fn livesim2_urlqueryinfo_copies_the_mpd_query_into_segment_requests() {
+    let rel = "dash/url-params/urlparam-2014-urlqueryinfo/Manifest.mpd";
+    let loaded = common::load_any(rel).expect("private fixture");
+    let mpd_bytes = std::fs::read(
+        test_fixtures::require(rel, "dash url params").expect("private fixture path"),
+    )
+    .expect("MPD bytes");
+    let doc = url::Url::parse(
+        "http://dash.test/dash/url-params/urlparam-2014-urlqueryinfo/Manifest.mpd?foo=bar&tok=1",
+    )
+    .unwrap();
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        doc,
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
+    let first = broadcast_core::stage::Instant::from_micros(5_000_000);
+    client.set_wall_clock(jiff::Timestamp::from_second(1_796_906_824).unwrap(), first);
+    let mut requested = Vec::new();
+    for round in 0..8 {
+        let now = broadcast_core::stage::Instant::from_micros(5_000_000 + round * 1_000_000);
+        while let Some(action) = client.poll(now) {
+            match action {
+                Action::FetchMpd { .. } => {
+                    client
+                        .on_mpd_with(&mpd_bytes, &ResponseMeta::at(now), now)
+                        .unwrap();
+                }
+                Action::FetchUtcTiming { id, .. } => client
+                    .on_utc_failure(id, broadcast_net::failures::Failure::Status(404), now)
+                    .unwrap(),
+                Action::FetchInit { id, url, .. } | Action::FetchSegment { id, url, .. } => {
+                    if matches!(id, dash_runtime::client::ResourceId::Segment { .. }) {
+                        requested.push(url.as_str().to_owned());
+                    }
+                    let root = loaded.url.to_file_path().unwrap();
+                    let tail = url
+                        .path()
+                        .rsplit_once("/url-params/urlparam-2014-urlqueryinfo/")
+                        .unwrap()
+                        .1;
+                    let bytes =
+                        std::fs::read(root.parent().unwrap().join(tail)).unwrap_or_default();
+                    match id {
+                        dash_runtime::client::ResourceId::Init { .. } => {
+                            if let Err(error) = client.on_init(id, &bytes, now) {
+                                let _ = client.on_failure(
+                                    id,
+                                    broadcast_net::failures::Failure::Status(404),
+                                    now,
+                                );
+                                let _ = error;
+                            }
+                        }
+                        dash_runtime::client::ResourceId::Segment { .. } => {
+                            if let Err(error) = client.on_segment(id, &bytes, now) {
+                                let _ = client.on_failure(
+                                    id,
+                                    broadcast_net::failures::Failure::Status(404),
+                                    now,
+                                );
+                                let _ = error;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        while let Some(_output) = client.next_output() {}
+        if requested.len() >= 2 {
+            assert!(
+                requested
+                    .iter()
+                    .filter(|u| u.contains("/V300/"))
+                    .all(|u| u.ends_with("?foo=bar&tok=1")),
+                "{requested:?}"
+            );
+            assert!(
+                requested
+                    .iter()
+                    .any(|u| u.contains("V300/898453413.m4s?foo=bar&tok=1")),
+                "{requested:?}"
+            );
+            return;
+        }
+    }
+    panic!("no matching segment requests: {requested:?}");
+}
+
+const EXTENDED: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:up="urn:mpeg:dash:schema:urlparam:2016"
+ type="static" mediaPresentationDuration="PT4S">
+ <EssentialProperty schemeIdUri="urn:mpeg:dash:urlparam:2025"/>
+ <Period><AdaptationSet mimeType="video/mp4">
+  <EssentialProperty schemeIdUri="urn:mpeg:dash:urlparam:2016" includeInRequests="segment init">
+   <up:ExtUrlQueryInfo queryString="tok=$query:token$&amp;v=1" queryTemplate="$querypart$" sameOriginOnly="true"/>
+   <up:ExtHttpHeaderInfo queryString="h=secret" queryTemplate="$querypart$" header="MPEG-DASH-Param"/>
+  </EssentialProperty>
+  <SegmentTemplate timescale="1000" duration="2000" media="$Number$.m4s" initialization="init.mp4"/>
+  <Representation id="v" bandwidth="1"/>
+ </AdaptationSet></Period></MPD>"#;
+
+#[test]
+fn extended_query_template_selects_parameters_and_writes_headers() {
+    let params = query(&parse(EXTENDED), Some("token=abc&other=x"));
+    assert_eq!(params.query.as_deref(), Some("tok=abc&v=1"));
+    assert_eq!(
+        params.headers,
+        vec![("MPEG-DASH-Param".to_owned(), "h=secret".to_owned())]
+    );
+    assert!(params.includes("segment"));
+    assert!(!params.includes("mpd"));
+}
+
+#[test]
+fn same_origin_only_drops_parameters_sent_to_another_origin() {
+    let params = query(&parse(EXTENDED), Some("token=abc"));
+    let mpd = url::Url::parse("https://origin.test/a/manifest.mpd").unwrap();
+    let same = url::Url::parse("https://origin.test/a/seg.m4s").unwrap();
+    let other = url::Url::parse("https://cdn.test/a/seg.m4s").unwrap();
+    assert_eq!(params.for_origin(&same, &mpd), params);
+    let filtered = params.for_origin(&other, &mpd);
+    assert_eq!(filtered.query, None);
+    assert!(filtered.headers.is_empty());
+}
+
+#[test]
+fn urlparam_2025_without_the_essential_property_drops_the_representation() {
+    let xml = EXTENDED
+        .replace(
+            r#"<EssentialProperty schemeIdUri="urn:mpeg:dash:urlparam:2025"/>"#,
+            "",
+        )
+        .replace(
+            "<Representation",
+            r#"<RequestParam queryString="x=1"/><Representation"#,
+        );
+    let mpd = parse(&xml);
+    let selection =
+        dash_runtime::selection::select(&mpd, 0, &broadcast_net::abr::Policy::default(), None);
+    assert!(
+        selection.variants.is_empty(),
+        "the 2025 scheme must be announced as essential"
+    );
+    assert!(
+        selection
+            .dropped
+            .iter()
+            .any(|d| { d.reason == dash_runtime::selection::DropReason::InvalidSegmentInfo })
+    );
+
+    let announced = parse(&EXTENDED.replace(
+        "<Representation",
+        r#"<RequestParam queryString="x=1"/><Representation"#,
+    ));
+    let selection = dash_runtime::selection::select(
+        &announced,
+        0,
+        &broadcast_net::abr::Policy::default(),
+        None,
+    );
+    assert_eq!(selection.variants.len(), 1);
+}
+
+#[test]
+fn segment_actions_carry_annex_i_header_parameters() {
+    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+        url::Url::parse("http://dash.test/manifest.mpd?token=abc").unwrap(),
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
+    let now = broadcast_core::stage::Instant::ZERO;
+    assert!(matches!(client.poll(now), Some(Action::FetchMpd { .. })));
+    client
+        .on_mpd_with(EXTENDED.as_bytes(), &ResponseMeta::at(now), now)
+        .unwrap();
+    let mut seen = false;
+    for _ in 0..16 {
+        while let Some(action) = client.poll(now) {
+            if matches!(action, Action::FetchSegment { .. }) {
+                assert_eq!(
+                    action.headers(),
+                    &[("MPEG-DASH-Param".to_owned(), "h=secret".to_owned())]
+                );
+                seen = true;
+            }
+        }
+        while let Some(_) = client.next_output() {}
+        if seen {
+            return;
+        }
+    }
+    assert!(seen, "no segment action emitted");
+}

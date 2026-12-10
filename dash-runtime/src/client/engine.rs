@@ -22,7 +22,7 @@ use super::meta::ResponseMeta;
 use super::output::{AudioRendition, DropCause, ManifestSelection, Notice, Output, VariantInfo};
 use crate::address::base_index;
 use crate::address::{AddressError, PlanError, PlanOptions, SegmentPlan, plan_representation};
-use crate::mpd::urls::{BaseCandidate, append_query, representation_candidates, segment_url_query};
+use crate::mpd::urls::{BaseCandidate, append_query, representation_candidates};
 use crate::selection::{RepRef, Selection, SetClass, select};
 use crate::timing::clock::UtcClock;
 use crate::timing::period::{duration_micros, period_timings};
@@ -104,6 +104,7 @@ struct RepState {
     cand: usize,
     cand_failures: u32,
     query: Option<String>,
+    params: crate::mpd::urls::RequestParams,
     plan: Option<SegmentPlan>,
     index: Option<IndexReq>,
     init_key: InitKey,
@@ -1165,9 +1166,21 @@ impl DashClient {
             let info = self.reqs.get(&id)?;
             (info.rep, info.reference.clone(), info.range, info.kind)
         };
-        let url = {
+        let (url, param_headers) = {
             let rep = self.rep(rep_id)?;
-            match self.resolve(rep, &reference, kind == ReqKind::Segment) {
+            let request_kind = match kind {
+                ReqKind::Init => "init",
+                ReqKind::Index => "index",
+                ReqKind::Segment => "segment",
+            };
+            let applies = rep.params.includes(request_kind);
+            let mut url = match self.resolve_with(
+                &rep.candidates,
+                rep.cand,
+                None,
+                &reference,
+                kind == ReqKind::Segment,
+            ) {
                 Ok(u) => u,
                 Err(cause) => {
                     let reason = match cause {
@@ -1178,7 +1191,19 @@ impl DashClient {
                     self.go_fatal(FatalKind::UnsupportedAddressing { reason });
                     return None;
                 }
+            };
+            let mut headers = Vec::new();
+            if applies && let Some(document) = self.doc_url.as_ref() {
+                let params = rep.params.for_origin(&url, document);
+                if let Some(q) = params.query.as_deref().filter(|q| !q.is_empty()) {
+                    let text = crate::mpd::urls::append_query(url.as_str(), q);
+                    if let Ok(joined) = url::Url::parse(&text) {
+                        url = joined;
+                    }
+                }
+                headers = params.headers.clone();
             }
+            (url, headers)
         };
         self.parked.remove(&id);
         self.inflight.insert(id);
@@ -1192,17 +1217,20 @@ impl DashClient {
                     id,
                     url,
                     byte_range: range,
+                    headers: param_headers.clone(),
                 })
             }
             ReqKind::Index => Some(Action::FetchIndex {
                 id,
                 url,
                 byte_range: range,
+                headers: param_headers,
             }),
             ReqKind::Segment => Some(Action::FetchSegment {
                 id,
                 url,
                 byte_range: range,
+                headers: param_headers,
             }),
         }
     }
@@ -1355,8 +1383,23 @@ impl DashClient {
         if candidates.is_empty() && !self.dash.cross_origin_urls {
             return Err(DropCause::CrossOrigin);
         }
-        let query = segment_url_query(mpd, period, set, rep, self.mpd_query.as_deref())
-            .map_err(|_| DropCause::UnusableUrl)?;
+        let uses_2025 = !mpd.request_params.is_empty()
+            || !period.request_params.is_empty()
+            || !set.request_params.is_empty()
+            || !rep.request_params.is_empty();
+        if uses_2025
+            && !mpd
+                .essential_properties
+                .iter()
+                .any(|d| d.scheme_id_uri == broadcast_dash::descriptors::SCHEME_URLPARAM_2025)
+        {
+            return Err(DropCause::Addressing("urlparam_scheme_unsignalled"));
+        }
+        let params =
+            crate::mpd::urls::request_params(mpd, period, set, rep, self.mpd_query.as_deref())
+                .map_err(|_| DropCause::UnusableUrl)?;
+        let applies = params.includes("segment");
+        let query = applies.then(|| params.query.clone()).flatten();
         let planned = plan_representation(mpd, at, &self.plan_options());
         let init = Self::init_reference(mpd, at, &planned)?.ok_or(DropCause::NoInitialization)?;
         let (plan, index) = match planned {
@@ -1394,6 +1437,7 @@ impl DashClient {
             cand: 0,
             cand_failures: 0,
             query,
+            params,
             plan,
             index,
             init_key: InitKey {

@@ -138,6 +138,8 @@ pub enum Action {
         url: Url,
         /// Byte-range request, if any.
         byte_range: Option<ByteRange>,
+        /// Annex I request headers.
+        headers: Vec<(String, String)>,
     },
     /// GET a `sidx` (SegmentBase index).
     FetchIndex {
@@ -147,6 +149,8 @@ pub enum Action {
         url: Url,
         /// Byte-range request, if any.
         byte_range: Option<ByteRange>,
+        /// Annex I request headers.
+        headers: Vec<(String, String)>,
     },
     /// GET a Media Segment.
     FetchSegment {
@@ -156,6 +160,8 @@ pub enum Action {
         url: Url,
         /// Byte-range request, if any.
         byte_range: Option<ByteRange>,
+        /// Annex I request headers.
+        headers: Vec<(String, String)>,
     },
 }
 
@@ -180,6 +186,17 @@ impl Action {
             | Self::FetchInit { url, .. }
             | Self::FetchIndex { url, .. }
             | Self::FetchSegment { url, .. } => url,
+        }
+    }
+
+    /// Annex I HTTP headers the host must send with this request.
+    #[must_use]
+    pub fn headers(&self) -> &[(String, String)] {
+        match self {
+            Self::FetchInit { headers, .. }
+            | Self::FetchIndex { headers, .. }
+            | Self::FetchSegment { headers, .. } => headers,
+            _ => &[],
         }
     }
 
