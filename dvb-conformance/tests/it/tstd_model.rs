@@ -457,3 +457,199 @@ fn whole_monitor_real_capture_hotbird_video_head() {
     data.truncate(data.len() / TS_PACKET * TS_PACKET);
     real_capture_monitor("ts/hotbird-mhp-video-head-6-mb.ts", capture_rate(&data));
 }
+
+// Round-3 ground truth. Arithmetic is worked by hand here; the test never
+// asks the model what the expected occupancy is.
+//
+// H.222.0 §2.4.2.4 leak method: Rbxn = Rmax = 8 000 000 bit/s =
+// 1 000 000 byte/s. Over 500 µs exactly 500 bytes move MBn -> EBn.
+// Feed 512 bytes at t=0: MBn = 512, EBn = 0. At t=500 µs:
+// MBn = 512 - 500 = 12, EBn = 500.
+#[test]
+fn ground_truth_leak_moves_exact_bytes_by_hand() {
+    let now = Duration::ZERO;
+    let mut model = Tstd::new(37_600_000, now);
+    model.add_stream(mpeg2_config(), now);
+    model.feed_es(PID_VIDEO, 512, now);
+    assert_eq!(model.occupancy(PID_VIDEO, Buffer::Mbn), Some(512));
+    assert_eq!(model.occupancy(PID_VIDEO, Buffer::Ebn), Some(0));
+
+    let later = now + Duration::from_micros(500);
+    model.feed_es(PID_VIDEO, 0, later);
+    assert_eq!(
+        model.occupancy(PID_VIDEO, Buffer::Mbn),
+        Some(12),
+        "MBn must lose exactly Rbx * 500us / 8 = 500 bytes"
+    );
+    assert_eq!(
+        model.occupancy(PID_VIDEO, Buffer::Ebn),
+        Some(500),
+        "EBn must gain exactly the 500 bytes MBn released"
+    );
+}
+
+// H.222.0 §2.4.2.4 "Removal of access units": Bn empties only when an AU is
+// removed at tdn(j), not continuously at Rxn. 1000 bytes fed at t=0 remain
+// 1000 bytes after one idle second until the AU is removed.
+#[test]
+fn ground_truth_bn_does_not_drain_without_an_access_unit() {
+    let now = Duration::ZERO;
+    let mut model = Tstd::new(37_600_000, now);
+    let config = audio_config().with_vbv_buffer_size_bits(8);
+    model.add_stream(config, now);
+    model.feed_es(PID_AUDIO, 1000, now);
+    let later = now + Duration::from_secs(1);
+    model.feed_es(PID_AUDIO, 0, later);
+    assert_eq!(
+        model.occupancy(PID_AUDIO, Buffer::Bn),
+        Some(1000),
+        "Bn has no continuous drain in H.222.0 §2.4.2.4"
+    );
+}
+
+// H.222.0 §2.4.2.7: Bn shall not underflow. 100 bytes present, an AU of
+// 101 bytes removed at its DTS: exactly one byte of underflow.
+#[test]
+fn ground_truth_bn_underflows_by_exactly_one_byte() {
+    let now = Duration::ZERO;
+    let mut model = Tstd::new(37_600_000, now);
+    let config = audio_config().with_vbv_buffer_size_bits(8);
+    model.add_stream(config, now);
+    model.feed_es(PID_AUDIO, 100, now);
+    model.remove_access_unit(PID_AUDIO, 101, now);
+    assert!(
+        model.take_events().iter().any(|event| matches!(
+            event,
+            Event::Underflow {
+                buffer: Buffer::Bn,
+                ..
+            }
+        )),
+        "101 - 100 = 1 byte of Bn underflow must be reported"
+    );
+    assert_eq!(model.occupancy(PID_AUDIO, Buffer::Bn), Some(0));
+}
+
+// H.222.0 §2.4.2.4: every main buffer must be observed non-empty and must
+// return to zero. Hand-computed: 512 bytes into MBn, 500 bytes leak in 500us,
+// then the 12-byte remainder leaks in 12us (12 bytes / 1e6 B/s = 12us).
+#[test]
+fn ground_truth_occupancy_trace_is_nonzero_then_empty() {
+    let now = Duration::ZERO;
+    let mut model = Tstd::new(37_600_000, now);
+    model.add_stream(mpeg2_config(), now);
+    model.feed_es(PID_VIDEO, 512, now);
+    let mid = now + Duration::from_micros(500);
+    model.feed_es(PID_VIDEO, 0, mid);
+    let drained = mid + Duration::from_micros(12);
+    model.feed_es(PID_VIDEO, 0, drained);
+    assert_eq!(model.occupancy(PID_VIDEO, Buffer::Mbn), Some(0));
+    model.remove_access_unit(PID_VIDEO, 512, drained);
+    assert_eq!(model.occupancy(PID_VIDEO, Buffer::Ebn), Some(0));
+    assert!(
+        model.peak_occupancy(PID_VIDEO, Buffer::Mbn).unwrap_or(0) > 0
+            && model.peak_occupancy(PID_VIDEO, Buffer::Ebn).unwrap_or(0) > 0
+    );
+}
+
+fn ffmpeg_mux(path: &std::path::Path, muxrate: u64) {
+    let mut command = std::process::Command::new("ffmpeg");
+    command
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=64x64:rate=25:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=1000:duration=2",
+            "-c:v",
+            "mpeg2video",
+            "-b:v",
+            "500k",
+            "-c:a",
+            "mp2",
+            "-b:a",
+            "128k",
+            "-f",
+            "mpegts",
+            "-muxrate",
+        ])
+        .arg(muxrate.to_string())
+        .arg(path);
+    let output = test_fixtures::process::output_bounded(&mut command, Duration::from_secs(60))
+        .expect("run ffmpeg");
+    assert!(output.status.success(), "ffmpeg failed: {output:?}");
+}
+
+fn monitor_generated(data: &[u8], rate: u64) -> (Vec<String>, Vec<(Pid, Buffer, u64)>) {
+    let config = dvb_conformance::Config::for_profile(broadcast_core::Profile::Device)
+        .with_tstd_levels(test_levels())
+        .with_tstd_reporting()
+        .with_tstd_transport_rate(rate);
+    let mut monitor = dvb_conformance::ConformanceMonitor::with_config(config);
+    let mut events = Vec::new();
+    for (index, packet) in data.chunks_exact(TS_PACKET).enumerate() {
+        let t = Duration::from_secs_f64(index as f64 * TS_PACKET as f64 / rate as f64);
+        for event in monitor.feed(packet, t) {
+            if let Some(finding) = &event.tstd {
+                events.push(format!("{finding:?}"));
+            }
+        }
+    }
+    let buffers = [Buffer::Bsys, Buffer::Bn, Buffer::Mbn, Buffer::Ebn];
+    let mut peaks = Vec::new();
+    for (pid, _) in pmt_streams(data) {
+        for buffer in buffers {
+            if let Some(peak) = monitor.main_tstd().peak_occupancy(pid, buffer) {
+                peaks.push((pid, buffer, peak));
+            }
+        }
+    }
+    (events, peaks)
+}
+
+#[test]
+fn ffmpeg_generated_compliant_and_starved_streams() {
+    if !test_fixtures::process::tool_available("ffmpeg", "-version") {
+        eprintln!("SKIP: ffmpeg is not available");
+        return;
+    }
+    let scratch = test_fixtures::process::scratch_dir("tstd-ffmpeg");
+    let compliant_path = scratch.path().join("compliant.ts");
+    let starved_path = scratch.path().join("starved.ts");
+    let compliant_rate = 1_000_000 / 8;
+    let starved_rate = 300_000 / 8;
+    ffmpeg_mux(&compliant_path, 1_000_000);
+    ffmpeg_mux(&starved_path, 300_000);
+
+    let compliant = std::fs::read(&compliant_path).expect("read compliant capture");
+    let starved = std::fs::read(&starved_path).expect("read starved capture");
+    let (compliant_events, compliant_peaks) = monitor_generated(&compliant, compliant_rate);
+    let (starved_events, starved_peaks) = monitor_generated(&starved, starved_rate);
+
+    assert!(
+        compliant_peaks.iter().any(|(_, _, peak)| *peak > 0),
+        "compliant stream must actually fill a buffer: {compliant_peaks:?}"
+    );
+    assert!(
+        !compliant_events
+            .iter()
+            .any(|event| event.contains("Underflow")),
+        "compliant stream must not underflow: {compliant_events:?}"
+    );
+    assert!(
+        starved_events
+            .iter()
+            .any(|event| event.contains("Underflow")),
+        "starved stream must underflow: {starved_events:?}"
+    );
+    assert!(
+        starved_peaks.iter().any(|(_, _, peak)| *peak > 0),
+        "starved stream must actually fill a buffer: {starved_peaks:?}"
+    );
+}

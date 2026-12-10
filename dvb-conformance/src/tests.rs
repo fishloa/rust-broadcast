@@ -4726,3 +4726,18 @@ fn tstd_avc_hrd_management_is_reported_unmodelled() {
         })
     )));
 }
+
+#[test]
+fn tstd_tbn_overflows_when_burst_exceeds_rx_by_hand() {
+    use crate::tstd::PidStdState;
+
+    // H.222.0 §2.4.2.4: TBSn = 512 bytes; Rxn for other audio =
+    // 2 000 000 bit/s = 250 000 byte/s. Over 1 ms exactly 250 bytes drain.
+    // 512 - 250 + 300 = 562 bytes, 50 bytes over TBSn.
+    let now = Duration::ZERO;
+    let mut state = PidStdState::new(250_000, now);
+    assert!(!state.tb.feed(512, now));
+    let later = now + Duration::from_millis(1);
+    assert!(state.tb.feed(300, later));
+    assert_eq!(state.tb.occupancy(), 562);
+}

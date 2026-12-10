@@ -371,6 +371,7 @@ struct BufferState {
     empty_since_check: bool,
     next_empty_check: Option<Duration>,
     reported: bool,
+    peak: u64,
 }
 
 impl BufferState {
@@ -384,6 +385,7 @@ impl BufferState {
             empty_since_check: false,
             next_empty_check: None,
             reported: false,
+            peak: 0,
         }
     }
 
@@ -421,6 +423,7 @@ impl BufferState {
             self.empty_since_check = true;
         }
         self.occupancy = self.occupancy.saturating_add(bytes);
+        self.peak = self.peak.max(self.occupancy);
         self.occupancy > self.capacity
     }
 
@@ -880,6 +883,26 @@ impl Tstd {
         buffer.occupancy = buffer.occupancy.saturating_sub(bytes);
         if buffer.occupancy == 0 {
             buffer.first_byte = None;
+        }
+    }
+
+    /// Highest occupancy observed in one buffer since the model was created.
+    #[must_use]
+    pub fn peak_occupancy(&self, pid: Pid, buffer: Buffer) -> Option<u64> {
+        match buffer {
+            Buffer::Bsys => Some(self.bsys.peak),
+            Buffer::Bn => self
+                .streams
+                .get(&pid)
+                .and_then(|s| s.bn.as_ref().map(|b| b.peak)),
+            Buffer::Mbn => self
+                .streams
+                .get(&pid)
+                .and_then(|s| s.mb.as_ref().map(|b| b.peak)),
+            Buffer::Ebn => self
+                .streams
+                .get(&pid)
+                .and_then(|s| s.eb.as_ref().map(|b| b.peak)),
         }
     }
 
