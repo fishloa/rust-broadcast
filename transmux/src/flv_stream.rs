@@ -2593,6 +2593,64 @@ mod tests {
             .count();
         assert_eq!(samples, 1, "the empty access unit is still a sample");
     }
+
+    /// An AAC sequence header whose `AudioSpecificConfig` does not parse is
+    /// skipped metadata, not a track and not an error.
+    #[test]
+    fn an_unreadable_aac_sequence_header_is_reported_metadata() {
+        let mut out = flv_header();
+        write_tag(
+            &mut out,
+            tag_type::AUDIO,
+            0,
+            &[0xAF, aac_packet_type::sequence_header(), 0xF8],
+        );
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let events = feed_and_drain(&mut demux, &out).expect("not fatal");
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                DemuxEvent::Damage(damage) if damage.kind() == DamageKind::MetadataSkipped
+            )),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, DemuxEvent::TrackAdded(_))),
+            "{events:?}"
+        );
+    }
+
+    /// An AVC end-of-sequence tag carries no media unit and is not damage.
+    #[test]
+    fn an_avc_end_of_sequence_is_silent() {
+        let mut out = synthetic_avc_flv(1, 40);
+        write_tag(&mut out, tag_type::VIDEO, 80, &[0x17, 0x02, 0, 0, 0]);
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let mut events = feed_and_drain(&mut demux, &out).expect("legal");
+        events.extend(finish_and_drain(&mut demux));
+        assert_eq!(video_samples(&events).len(), 1);
+        assert!(
+            !events.iter().any(|ev| matches!(ev, DemuxEvent::Damage(_))),
+            "{events:?}"
+        );
+    }
+
+    /// A legacy audio tag of a `SoundFormat` other than AAC adds no track.
+    #[test]
+    fn a_legacy_non_aac_audio_tag_adds_no_track() {
+        let mut out = flv_header();
+        write_tag(&mut out, tag_type::AUDIO, 0, &[0x2F, 0xFF, 0xFB]);
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let events = feed_and_drain(&mut demux, &out).expect("legal");
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, DemuxEvent::TrackAdded(_))),
+            "{events:?}"
+        );
+    }
 }
 
 /// Embedded: 16 levels and 1024 values, a small encoder's onMetaData. Measured (#4834): exercised on a real fixture by the Embedded harness.

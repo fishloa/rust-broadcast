@@ -512,3 +512,133 @@ fn metadata_with_a_zoned_creation_date_parses_and_reports_the_zone() {
     assert_eq!(diagnostics.len(), 1);
     assert!(OnMetadata::parse(&body, TEST_AMF0_LIMITS).is_some());
 }
+
+/// Every nibble value of each `VideoTagHeader`/`AudioTagHeader` code table
+/// maps to a variant and back to the same code, and each tabled value keeps
+/// its specification label (§E.4.2, §E.4.3).
+#[test]
+fn every_header_code_round_trips_with_its_label() {
+    let frame_names = [
+        "unknown",
+        "keyframe",
+        "inter frame",
+        "disposable inter frame",
+        "generated keyframe",
+        "video info/command frame",
+        "reserved",
+        "reserved",
+    ];
+    for code in 0u8..16 {
+        let frame = FrameType::from_code(code);
+        assert_eq!(frame.to_code(), code);
+        let expected = frame_names
+            .get(usize::from(code))
+            .copied()
+            .unwrap_or("unknown");
+        assert_eq!(frame.name(), expected, "FrameType {code}");
+        assert_eq!(frame.is_keyframe(), code == 1 || code == 4);
+
+        let codec = CodecId::from_code(code);
+        assert_eq!(codec.to_code(), code);
+        let codec_name = match code {
+            2 => "Sorenson H.263",
+            3 => "Screen video",
+            4 => "On2 VP6",
+            5 => "On2 VP6 with alpha channel",
+            6 => "Screen video version 2",
+            7 => "AVC",
+            12 => "HEVC",
+            10 | 11 => "unknown",
+            _ => "reserved",
+        };
+        assert_eq!(codec.name(), codec_name, "CodecID {code}");
+
+        let format = SoundFormat::from_code(code);
+        assert_eq!(format.to_code(), code);
+        let format_name = match code {
+            0 => "linear PCM, platform endian",
+            1 => "ADPCM",
+            2 => "MP3",
+            3 => "linear PCM, little endian",
+            4 => "Nellymoser 16 kHz mono",
+            5 => "Nellymoser 8 kHz mono",
+            6 => "Nellymoser",
+            7 => "G.711 A-law",
+            8 => "G.711 mu-law",
+            9 => "reserved",
+            10 => "AAC",
+            11 => "Speex",
+            14 => "MP3 8 kHz",
+            15 => "device-specific sound",
+            _ => "unknown",
+        };
+        assert_eq!(format.name(), format_name, "SoundFormat {code}");
+    }
+    for code in 0u8..4 {
+        let rate = SoundRate::from_code(code);
+        assert_eq!(rate.to_code(), code);
+        assert_eq!(
+            rate.name(),
+            ["5.5 kHz", "11 kHz", "22 kHz", "44 kHz"][usize::from(code)]
+        );
+    }
+    for code in 0u8..2 {
+        let size = SoundSize::from_code(code);
+        assert_eq!(size.to_code(), code);
+        assert_eq!(size.name(), ["8-bit", "16-bit"][usize::from(code)]);
+        assert_eq!(size.bits(), [8, 16][usize::from(code)]);
+        let kind = SoundType::from_code(code);
+        assert_eq!(kind.to_code(), code);
+        assert_eq!(kind.name(), ["mono", "stereo"][usize::from(code)]);
+    }
+    for code in 0u8..4 {
+        let avc = AvcPacketType::from_code(code);
+        assert_eq!(avc.to_code(), code);
+        assert_eq!(
+            avc.name(),
+            ["sequence header", "NALU", "end of sequence", "unknown"][usize::from(code)]
+        );
+        let aac = AacPacketType::from_code(code);
+        assert_eq!(aac.to_code(), code);
+        assert_eq!(
+            aac.name(),
+            ["sequence header", "raw", "unknown", "unknown"][usize::from(code)]
+        );
+    }
+    assert_eq!(
+        alloc::format!("{}", SoundFormat::from_code(9)),
+        "reserved(0x09)"
+    );
+    assert_eq!(alloc::format!("{}", CodecId::Avc), "AVC");
+}
+
+/// The `Debug` forms name the header fields and the data length, never the
+/// coded bytes themselves.
+#[test]
+fn header_debug_names_fields_not_bytes() {
+    let mut video = VideoTagHeader::new(
+        FrameType::Inter,
+        CodecId::Avc,
+        Some(AvcPacketType::Nalu),
+        Some(3),
+    );
+    video.data = &[1, 2, 3];
+    let text = alloc::format!("{video:?}");
+    assert!(
+        text.contains("data_len: 3") && text.contains("composition_time: Some(3)"),
+        "{text}"
+    );
+    let mut audio = AudioTagHeader::new(
+        SoundFormat::Aac,
+        SoundRate::Khz44,
+        SoundSize::Bits16,
+        SoundType::Mono,
+        Some(AacPacketType::Raw),
+    );
+    audio.data = &[9, 9];
+    let text = alloc::format!("{audio:?}");
+    assert!(
+        text.contains("data_len: 2") && text.contains("sound_type: Mono"),
+        "{text}"
+    );
+}

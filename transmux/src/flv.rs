@@ -1944,6 +1944,81 @@ mod tests {
         .expect("valid timing")
     }
 
+    fn data_track(id: u32) -> TrackSpec {
+        TrackSpec::new(
+            TrackId::new(id),
+            Timescale::try_new(90_000).expect("a non-zero timescale"),
+            CodecConfig::Vorbis {
+                codec_private: alloc::vec![],
+                channels: 2,
+                sample_rate: 48_000,
+            },
+        )
+    }
+
+    /// The stage's track-set rules: no track after the first tag, no
+    /// removal, no repeated id, and no codec FLV cannot carry.
+    #[test]
+    fn the_stage_refuses_late_removed_duplicate_and_uncarried_tracks() {
+        let mut stage = FlvMuxStage::new();
+        let now = Instant::from_nanos(0);
+        stage
+            .feed(MuxInput::Track(Box::new(avc_track(1))), now)
+            .expect("an AVC track");
+        assert_eq!(
+            stage.feed(MuxInput::Track(Box::new(avc_track(1))), now),
+            Err(FlvError::DuplicateTrack { track: 1 })
+        );
+        assert!(matches!(
+            stage.feed(MuxInput::Track(Box::new(data_track(3))), now),
+            Err(FlvError::UnsupportedCodec { .. })
+        ));
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(1),
+                    sample: timed(0, 40),
+                },
+                now,
+            )
+            .expect("a sample");
+        assert_eq!(
+            stage.feed(MuxInput::Track(Box::new(avc_track(2))), now),
+            Err(FlvError::TrackAfterStart)
+        );
+        assert_eq!(
+            stage.feed(
+                MuxInput::TrackRemoved {
+                    track: TrackId::new(1)
+                },
+                now
+            ),
+            Err(FlvError::TrackRemovedAfterStart)
+        );
+    }
+
+    /// The payload builders skip what FLV cannot carry: a data track has no
+    /// frame payload, a sample without a DTS none either, and a track list
+    /// with nothing carryable has no metadata.
+    #[test]
+    fn payload_builders_skip_what_flv_cannot_carry() {
+        let data = data_track(3);
+        assert_eq!(flv_frame_payload(&data, &timed(0, 40)), Ok(None));
+        let untimed = Sample::new(alloc::vec![0u8; 4], None, None, None, true).expect("valid");
+        assert_eq!(flv_frame_payload(&avc_track(1), &untimed), Ok(None));
+        assert_eq!(
+            on_metadata_body(&[], None, None, None),
+            Err(FlvError::NoSupportedTrack)
+        );
+        assert!(matches!(
+            flv_sequence_header_payloads(&[data]),
+            Err(FlvError::UnsupportedCodec { .. })
+        ));
+        let two = flv_sequence_header_payloads(&[avc_track(1), avc_track(2)]).expect("two AVC");
+        assert_eq!(two.len(), 1, "only the first AVC track opens the stream");
+        assert_eq!(publish_tracks(&[data_track(3)]), Ok(Vec::new()));
+    }
+
     /// A break continues from the last written timestamp plus the *triggering*
     /// track's last duration, and later tags keep their spacing: rebasing by
     /// the other track's duration would start the run 60 ms too late.
