@@ -3,6 +3,7 @@ mod bit_shortfall_units;
 mod box_audit;
 mod box_walk_untrusted_sizes;
 mod caller_limits;
+mod cmaf_ari;
 mod captions;
 mod cenc;
 mod codec_config_boxes;
