@@ -475,9 +475,6 @@ fn module_path(crate_dir: &str, file: &str) -> String {
         .strip_prefix(&format!("{crate_dir}/src/"))
         .and_then(|rest| rest.strip_suffix(".rs"))
         .expect("a src file");
-    if let Some(parent) = include_parent(crate_dir, inner) {
-        return module_path(crate_dir, &parent);
-    }
     let mut parts: Vec<&str> = inner.split('/').collect();
     if matches!(parts.last(), Some(&"lib" | &"mod")) {
         parts.pop();
@@ -485,24 +482,6 @@ fn module_path(crate_dir: &str, file: &str) -> String {
     let mut path = vec![crate_dir.replace('-', "_")];
     path.extend(parts.into_iter().map(str::to_string));
     path.join("::")
-}
-
-fn include_parent(crate_dir: &str, inner: &str) -> Option<String> {
-    for (file, _) in git_grep(
-        &workspace_root(),
-        r#"include!\(\""#,
-        &[&format!("{crate_dir}/src")],
-    ) {
-        let source = std::fs::read_to_string(workspace_root().join(&file)).expect("source");
-        let needle = format!("include!(\"{inner}.rs\")");
-        if source.lines().any(|line| line.trim() == needle) {
-            let parent = file
-                .strip_prefix(&format!("{crate_dir}/src/"))?
-                .strip_suffix(".rs")?;
-            return Some(format!("{crate_dir}/src/{parent}.rs"));
-        }
-    }
-    None
 }
 
 fn git_grep(root: &Path, pattern: &str, paths: &[&str]) -> Vec<(String, usize)> {
