@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TS muxing now uses dvb-si's 10-bit PMT descriptor-loop maximum of 1023 bytes; the merge had used the 12-bit field's 4095-byte maximum. A loop past 1023 is refused by the merge instead of being accepted and then truncated. In practice the 1021-byte PMT `section_length` cap trips first, so no previously valid output changes.
+- The 1021-byte PSI `section_length` check now lives in dvb-si's PAT, CAT and PMT serializers; transmux maps the typed error back to the same `BufferCapExceeded` as before.
 - `StreamingTsDemux` no longer stamps PTS/DTS 0 on a data-track access unit whose PES carries no timestamp when no earlier PES on its PID did either (a `padding_stream` PES ahead of the first stamped one, or a private PES that is never stamped). There is nothing to derive a time from (ISO/IEC 13818-1 §2.4.2.6), so the sample is now delivered untimed, as a section-carried sample already is. The zero read as a time tens of thousands of seconds before the media on a live channel (broadcast-client #4859). Video and audio tracks are unchanged.
 
 ### Documentation

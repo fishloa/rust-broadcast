@@ -73,7 +73,7 @@
 //!   malformed `ES_info` loop with contradictory signalling under one tag.
 //! - The merged loop is rejected with a typed error
 //!   ([`Error::BufferCapExceeded`]) rather than silently truncated if it
-//!   would exceed the 12-bit `ES_info_length` field's 4095-byte maximum
+//!   would exceed the 10-bit `ES_info_length` field's 1023-byte maximum
 //!   (§2.4.4.9) — a truncated descriptor loop is a malformed PMT.
 
 use alloc::collections::VecDeque;
@@ -132,13 +132,6 @@ const TABLE_ID_PMT: u8 = 0x02;
 /// Mask for the low 4 bits of the 12-bit `section_length` high byte.
 #[cfg(test)]
 const SECTION_LENGTH_HI_MASK: u8 = 0x0F;
-/// Maximum `section_length` this crate accepts (§2.4.4.9): the 12-bit wire
-/// field can encode up to 4095, but §2.4.4.4 additionally bounds every
-/// section other than the private/DSM-CC forms to 1021 bytes, so a PMT past
-/// this — about 20 audio tracks with language/AC-3/DVB descriptors — is
-/// rejected rather than emitting an out-of-spec section or, past 4095,
-/// silently wrapping the length field.
-const MAX_SECTION_LENGTH: usize = 0x3FD;
 /// `version_number` is a 5-bit field (§2.4.4.9), so it increments modulo 32.
 const SECTION_VERSION_MODULUS: u8 = 32;
 // ── stream_type → codec (ISO/IEC 13818-1 Table 2-34 + ETSI TS 101 154) ──────
@@ -173,9 +166,6 @@ const STREAM_TYPE_AC3: u8 = 0x81;
 const STREAM_TYPE_DTS: u8 = 0x82;
 /// E-AC-3 (user-private) — ETSI TS 101 154 §G.
 const STREAM_TYPE_EAC3: u8 = 0x87;
-
-/// Maximum value of the 12-bit `ES_info_length` field (§2.4.4.9).
-const MAX_ES_INFO_LENGTH: usize = 0x0FFF;
 
 /// `CA_descriptor` tag (ISO/IEC 13818-1 §2.6.16) — denied from ES_info
 /// passthrough (issue #775, see the module doc's policy section): it names a
@@ -367,10 +357,6 @@ const AF_FLAGS_OFFSET: usize = TS_HEADER_LEN + 1;
 /// Stamps per gap when scanning consecutive PCR stamps (`windows(2)`).
 #[cfg(feature = "hls")]
 const PCR_STAMP_PAIR_LEN: usize = 2;
-
-/// Bytes a PSI `section_length` does not count: `table_id` and the 2-byte
-/// `section_length` field itself (§2.4.4).
-const PSI_SECTION_LENGTH_PREFIX: usize = 3;
 
 /// Media timescale of a Transport Stream / PES clock (90 kHz).
 /// The 90 kHz MPEG-2 Systems clock, both as a `Timescale` and as the `u64`
@@ -1800,7 +1786,7 @@ struct DroppedDescriptor {
 /// A malformed inherited loop is walked only up to its last complete descriptor, mirroring the demux
 /// side's own defensive TLV walk (`ts_demux::Codec::refine_with_descriptors`).
 ///
-/// Returns [`Error::BufferCapExceeded`] — naming the 4095-byte `ES_info_length`
+/// Returns [`Error::BufferCapExceeded`] — naming the 1023-byte `ES_info_length`
 /// cap (§2.4.4.9) — if the merged loop would overflow it, rather than
 /// silently truncating into a malformed PMT.
 fn merge_es_info_descriptors(
@@ -1843,10 +1829,10 @@ fn merge_es_info_descriptors(
         out.extend_from_slice(d);
     }
 
-    if out.len() > MAX_ES_INFO_LENGTH {
+    if out.len() > dvb_si::tables::pmt::MAX_DESCRIPTOR_LOOP_LEN {
         return Err(Error::BufferCapExceeded {
             what: "PMT ES_info descriptor loop",
-            cap: MAX_ES_INFO_LENGTH,
+            cap: dvb_si::tables::pmt::MAX_DESCRIPTOR_LOOP_LEN,
         });
     }
     Ok((out, dropped))
@@ -2718,6 +2704,18 @@ fn first_hevc_nal_type(annexb: &[u8]) -> Option<u8> {
         .and_then(|n| nal_unit_type(NalCodec::Hevc, n))
 }
 
+/// Surface dvb-si's typed PSI caps as this crate's buffer-cap error, keeping
+/// the same `BufferCapExceeded` shape callers saw before the check moved.
+fn map_psi_serialize_error(what: &'static str, error: dvb_si::Error) -> Error {
+    match error {
+        dvb_si::Error::LimitExceeded(exceeded) => Error::BufferCapExceeded {
+            what: exceeded.what,
+            cap: exceeded.limit as usize,
+        },
+        _ => Error::InvalidInput(what),
+    }
+}
+
 /// Build a PAT section (one program → `pmt_pid`) with its trailing CRC_32.
 /// ISO/IEC 13818-1 §2.4.4.4.
 fn build_pat_section(pmt_pid: Pid) -> Result<Vec<u8>> {
@@ -2730,7 +2728,7 @@ fn build_pat_section(pmt_pid: Pid) -> Result<Vec<u8>> {
         alloc::vec![dvb_si::tables::pat::PatEntry::new(PROGRAM_NUMBER, pmt_pid)],
     );
     pat.try_to_bytes()
-        .map_err(|_| Error::InvalidInput("dvb-si PAT serialize"))
+        .map_err(|e| map_psi_serialize_error("dvb-si PAT serialize", e))
 }
 
 /// Build a PMT section listing every planned elementary stream, with its
@@ -2746,8 +2744,7 @@ fn build_pat_section(pmt_pid: Pid) -> Result<Vec<u8>> {
 fn build_pmt_section(pcr_pid: Pid, plans: &[EsPlan], version: u8) -> Result<Vec<u8>> {
     let mut streams = Vec::with_capacity(plans.len());
     for p in plans {
-        let es_len = p.descriptors.len().min(MAX_ES_INFO_LENGTH);
-        let es_info = dvb_si::descriptors::any::DescriptorLoop::from(&p.descriptors[..es_len]);
+        let es_info = dvb_si::descriptors::any::DescriptorLoop::from(p.descriptors.as_slice());
         streams.push(dvb_si::tables::pmt::PmtStream::new(
             dvb_si::tables::pmt::StreamType::from_u8(p.kind.stream_type()),
             p.pid,
@@ -2762,19 +2759,8 @@ fn build_pmt_section(pcr_pid: Pid, plans: &[EsPlan], version: u8) -> Result<Vec<
         program_info,
         streams,
     );
-    // Preserve the §2.4.4.4 1021-byte section_length cap check (issue #1129).
-    if pmt
-        .serialized_len()
-        .saturating_sub(PSI_SECTION_LENGTH_PREFIX)
-        > MAX_SECTION_LENGTH
-    {
-        return Err(Error::BufferCapExceeded {
-            what: "PSI section_length",
-            cap: MAX_SECTION_LENGTH,
-        });
-    }
     pmt.try_to_bytes()
-        .map_err(|_| Error::InvalidInput("dvb-si PMT serialize"))
+        .map_err(|e| map_psi_serialize_error("dvb-si PMT serialize", e))
 }
 
 /// Packetise one complete PSI section into 188-byte TS packets on `pid`.
@@ -3544,13 +3530,12 @@ mod tests {
 
     #[test]
     fn merge_es_info_descriptors_accepts_exactly_the_cap_and_refuses_more() {
-        // A 3-byte descriptor (tag 0x80, length 1, one body byte): 1365 of them
-        // are exactly the 4095-byte ES_info_length cap (§2.4.4.9), which a PMT
+        // A 3-byte descriptor (tag 0x80, length 1, one body byte): 341 of them
+        // are exactly the 1023-byte ES_info_length cap (§2.4.4.9), which a PMT
         // may state but not exceed.
         let descriptor = [0x80u8, 0x01, 0xAA];
-        let at_cap: alloc::vec::Vec<u8> =
-            core::iter::repeat_n(descriptor, 1365).flatten().collect();
-        assert_eq!(at_cap.len(), MAX_ES_INFO_LENGTH);
+        let at_cap: alloc::vec::Vec<u8> = core::iter::repeat_n(descriptor, 341).flatten().collect();
+        assert_eq!(at_cap.len(), dvb_si::tables::pmt::MAX_DESCRIPTOR_LOOP_LEN);
         assert_eq!(
             merge_es_info_descriptors(&at_cap, &[])
                 .expect("exactly at the cap is legal")
@@ -3559,8 +3544,11 @@ mod tests {
             "a loop of exactly the cap is neither truncated nor refused"
         );
 
-        let mut over = at_cap;
-        over.extend_from_slice(&descriptor);
+        // A 4-byte descriptor makes 1024, one byte past the 10-bit maximum.
+        let over = core::iter::repeat_n([0x80u8, 0x02, 0xAA, 0xBB], 256)
+            .flatten()
+            .collect::<alloc::vec::Vec<u8>>();
+        assert_eq!(over.len(), dvb_si::tables::pmt::MAX_DESCRIPTOR_LOOP_LEN + 1);
         assert!(
             matches!(
                 merge_es_info_descriptors(&over, &[]),
@@ -3572,12 +3560,12 @@ mod tests {
 
     #[test]
     fn merge_es_info_descriptors_overflow_returns_typed_error_not_truncated() {
-        // 17 descriptors of 255 bytes each (tag + 0xFD length + 253-byte
-        // body) = 17 * 255 = 4335 bytes, comfortably over the 4095-byte
-        // ES_info_length cap — using a tag that is neither denied nor
-        // synthesized, so every one of them would otherwise pass through.
+        // 5 descriptors of 255 bytes each (tag + 0xFD length + 253-byte
+        // body) = 1275 bytes, past the 1023-byte ES_info_length cap — using a
+        // tag that is neither denied nor synthesized, so every one of them
+        // would otherwise pass through.
         const BODY_LEN: u8 = 0xFD; // 253
-        const N: usize = 17;
+        const N: usize = 5;
         let mut inherited = Vec::new();
         for _ in 0..N {
             inherited.push(0x80u8); // arbitrary private descriptor tag
@@ -3585,7 +3573,7 @@ mod tests {
             inherited.extend(core::iter::repeat_n(0xAAu8, BODY_LEN as usize));
         }
         assert!(
-            inherited.len() > MAX_ES_INFO_LENGTH,
+            inherited.len() > dvb_si::tables::pmt::MAX_DESCRIPTOR_LOOP_LEN,
             "test setup must actually overflow"
         );
 
@@ -3593,7 +3581,7 @@ mod tests {
         match result {
             Err(Error::BufferCapExceeded { what, cap }) => {
                 assert_eq!(what, "PMT ES_info descriptor loop");
-                assert_eq!(cap, MAX_ES_INFO_LENGTH);
+                assert_eq!(cap, dvb_si::tables::pmt::MAX_DESCRIPTOR_LOOP_LEN);
             }
             other => panic!(
                 "expected Err(Error::BufferCapExceeded {{ .. }}) for an over-cap ES_info loop, \
@@ -3605,9 +3593,7 @@ mod tests {
     /// One ES entry with a large-but-in-cap `ES_info` loop pushes the PMT's
     /// overall `section_length` (fixed 9 bytes + this entry's 5-byte header +
     /// descriptors + 4-byte trailing CRC) to 1022 — one past the §2.4.4.4 cap
-    /// of 1021 (#1129). Unfixed, `finish_section` masked the 12-bit field
-    /// (`& SECTION_LENGTH_HI_MASK`) and returned `Ok` with an out-of-spec (and,
-    /// past 4095, wrapped) section.
+    /// of 1021. Unfixed, an out-of-spec section went on the air.
     #[test]
     fn pmt_section_length_past_1021_errors() {
         let plans = alloc::vec![EsPlan {
@@ -3629,7 +3615,7 @@ mod tests {
                 err,
                 Error::BufferCapExceeded {
                     what: "PSI section_length",
-                    cap: MAX_SECTION_LENGTH,
+                    cap: dvb_si::tables::PSI_SECTION_LENGTH_MAX,
                 }
             ),
             "expected BufferCapExceeded for PSI section_length, got {err:?}"
@@ -3655,7 +3641,7 @@ mod tests {
         }];
         let pmt = build_pmt_section(ES_PID_BASE, &plans, 0).unwrap();
         let section_length = (((pmt[1] & SECTION_LENGTH_HI_MASK) as usize) << 8) | pmt[2] as usize;
-        assert_eq!(section_length, MAX_SECTION_LENGTH);
+        assert_eq!(section_length, dvb_si::tables::PSI_SECTION_LENGTH_MAX);
         assert_eq!(crc32_mpeg2::compute(&pmt), 0);
     }
 
