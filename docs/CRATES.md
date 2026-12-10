@@ -86,10 +86,10 @@ builds (see the table above against the in-tree versions below).
 
 | Crate | Domain | In-tree version | crates.io | `no_std` (CI) | Layer | Status |
 |---|---|---|---|---|---|---|
-| [`broadcast-core`](#broadcast-core) | Foundation | 0.1.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-core.svg)](https://crates.io/crates/broadcast-core) | no | 0 | internal, `publish = false` |
-| [`broadcast-codec`](#broadcast-codec) | Foundation | 0.1.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-codec.svg)](https://crates.io/crates/broadcast-codec) | no | 1 | internal, `publish = false` |
+| [`broadcast-core`](#broadcast-core) | Foundation | 0.1.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-core.svg)](https://crates.io/crates/broadcast-core) | no | 0 | on crates.io |
+| [`broadcast-codec`](#broadcast-codec) | Foundation | 0.1.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-codec.svg)](https://crates.io/crates/broadcast-codec) | no | 1 | on crates.io |
 | [`broadcast-common`](#broadcast-common) | Foundation | 15.2.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-common.svg)](https://crates.io/crates/broadcast-common) | yes | 1 | on crates.io |
-| [`broadcast-bitstream`](#broadcast-bitstream) | Foundation | 0.2.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-bitstream.svg)](https://crates.io/crates/broadcast-bitstream) | no | 2 | internal, `publish = false` |
+| [`broadcast-bitstream`](#broadcast-bitstream) | Foundation | 0.2.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-bitstream.svg)](https://crates.io/crates/broadcast-bitstream) | no | 2 | on crates.io |
 | [`broadcast-net`](#broadcast-net) | Foundation | 0.2.0 | — | yes | 3 | not on crates.io |
 | [`broadcast-auth`](#broadcast-auth) | Foundation | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-auth.svg)](https://crates.io/crates/broadcast-auth) | no | 4 | on crates.io |
 | [`mpeg-pes`](#mpeg-pes) | MPEG-2 TS / PES / PS framing | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/mpeg-pes.svg)](https://crates.io/crates/mpeg-pes) | yes | 2 | on crates.io |
@@ -172,7 +172,7 @@ The stable floor every wire crate builds on: the symmetric `Parse<'a>` / `ParseP
 
 - **Standards:** ISO/IEC 23001-7 scheme identity (`cenc`); no format of its own
 - **Cargo description:** Frozen wire-format contract for the rust-broadcast crates: symmetric Parse/Serialize traits, checked field-width helpers, MSB-first bit I/O, reserved-bit fields, media timescales, the shared error kinds and the CENC scheme identity. no_std + alloc.
-- **Version (in-tree):** 0.1.1 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 0
+- **Version (in-tree):** 0.1.1 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 0
 - **Depends on (workspace):** none
 - **Used by (workspace):** 66 workspace crates
 - **Links:** [README](../broadcast-core/README.md) · [CHANGELOG](../broadcast-core/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-core) · [docs.rs](https://docs.rs/broadcast-core)
@@ -183,7 +183,7 @@ The vocabulary an outside codec library exchanges with the workspace: `CodecId`/
 
 - **Standards:** none (codec seam; no wire format of its own)
 - **Cargo description:** Codec seam for rust-broadcast: raw audio/video frame types, the sans-IO Decoder/Encoder traits an outside codec plugs into, and the registry that chooses among providers. Holds no codec itself. no_std + alloc.
-- **Version (in-tree):** 0.1.1 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 1
+- **Version (in-tree):** 0.1.1 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 1
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`transmux`](#transmux)
 - **Links:** [README](../broadcast-codec/README.md) · [CHANGELOG](../broadcast-codec/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-codec) · [docs.rs](https://docs.rs/broadcast-codec)
@@ -205,7 +205,7 @@ The codec-bitstream layer, so a project that only splits, classifies or describe
 
 - **Standards:** ITU-T H.264 §7.3/§7.4/§9.1 (incl. §7.3.2.2 PPS and §7.3.3 slice header), ITU-T H.265 §7.3/§7.4/§9.2.2, H.264/H.265 Annex D/E (pic_timing, VUI); ISO/IEC 14496-15:2017 §4.3.3 and §5.3.3.1.2 (length-prefix conversion, avcC); SMPTE ST 2094-40 (HDR10+); ITU-T H.265 D.2.28/D.2.35 (mdcv/clli); ATSC A/53 Part 4 (caption SEI)
 - **Cargo description:** Codec bitstream parsers for rust-broadcast: the exp-Golomb/RBSP bit reader, NAL classification, SPS/slice/interlace facts, HDR metadata, AAC AudioSpecificConfig and ADTS, AC-3/E-AC-3, AC-4, DTS core, MHAS framing, the MPEG-2 video sequence header and the MPEG-1/2/2.5 audio frame header, plus the AFD and bar data the video codecs carry. Parses facts only; holds no decoder. no_std + alloc.
-- **Version (in-tree):** 0.2.0 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 2
+- **Version (in-tree):** 0.2.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`isobmff`](#isobmff)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`container-probe`](#container-probe), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`smooth-runtime`](#smooth-runtime), [`test-harness`](#test-harness), [`transmux`](#transmux)
 - **Links:** [README](../broadcast-bitstream/README.md) · [CHANGELOG](../broadcast-bitstream/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-bitstream) · [docs.rs](https://docs.rs/broadcast-bitstream)
@@ -1061,11 +1061,13 @@ The same graph as a diagram (transitive edges removed, so an arrow means "depend
 ```mermaid
 flowchart BT
   subgraph L0["layer 0"]
+    broadcast_core["broadcast-core"]
     mp4_emsg["mp4-emsg"]
     rtcp_packet["rtcp-packet"]
     tshttp_runtime["tshttp-runtime"]
   end
   subgraph L1["layer 1"]
+    broadcast_codec["broadcast-codec"]
     broadcast_common["broadcast-common"]
     broadcast_loudness["broadcast-loudness"]
     broadcast_matroska["broadcast-matroska"]
@@ -1081,6 +1083,7 @@ flowchart BT
   end
   subgraph L2["layer 2"]
     atsc3_route["atsc3-route"]
+    broadcast_bitstream["broadcast-bitstream"]
     broadcast_dash["broadcast-dash"]
     broadcast_hls["broadcast-hls"]
     broadcast_smooth["broadcast-smooth"]

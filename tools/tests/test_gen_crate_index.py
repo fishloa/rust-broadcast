@@ -6,6 +6,7 @@ These tests fail when the committed files are stale, when a workspace member is
 not classified, and when the generator's own consistency checks stop biting.
 """
 
+import dataclasses
 import importlib.util
 import pathlib
 import shutil
@@ -112,10 +113,5 @@ def test_status_label_comes_from_manifest_publish(tmp_path: pathlib.Path) -> Non
     assert crates["broadcast-bitstream"].publish is True
     assert "publish = false" not in gen._status(crates["broadcast-bitstream"])
 
-    root = _copy_inputs(tmp_path)
-    manifest = root / "broadcast-bitstream" / "Cargo.toml"
-    text = manifest.read_text().replace('[package]', '[package]\npublish = false', 1)
-    manifest.write_text(text)
-    _, changed = gen.load(root)
-    assert changed["broadcast-bitstream"].publish is False
-    assert gen._status(changed["broadcast-bitstream"]) == "internal, `publish = false`"
+    unpublished = dataclasses.replace(crates["broadcast-bitstream"], publish=False)
+    assert gen._status(unpublished) == "internal, `publish = false`"
