@@ -29,23 +29,16 @@
 //! itself: [`ByteMerge::feed`] takes one `Bytes` per call, not a `&[u8]`
 //! slice a caller could concatenate several messages into.
 //!
-//! # `Hitless2022_7` is deliberately absent, not stubbed
+//! # `Hitless2022_7`
 //!
-//! SMPTE ST 2022-7 seamless switching dedupes two identical RTP streams by
-//! comparing RTP sequence numbers, selecting whichever copy of each sequence
-//! number arrives first and discarding the duplicate. Raw `Bytes` cannot
-//! express that: telling two arrivals apart as "the same sequence number"
-//! needs an RTP header parse and per-stream sequence-number bookkeeping this
-//! layer does not have (and should not grow just to make room for a variant —
-//! see the "no correct producer" note below). That work lands with #752,
-//! where it gets a real implementation. Until then, this crate's
-//! [`MergePolicy`] simply does not have a `Hitless2022_7` variant — it is not
-//! present as an empty/unimplemented arm, a `todo!()`, or a doc-only stub.
-//! This project has already been bitten more than once by shipping a variant
-//! with no correct producer behind it; the fix here is to not create another,
-//! rather than to add one and hope nobody constructs it. [`MergePolicy`] is
-//! `#[non_exhaustive]` specifically so adding `Hitless2022_7` later is
-//! additive, not a breaking change to every match arm in the workspace.
+//! SMPTE ST 2022-7 seamless protection switching reconstructs one RTP stream
+//! from redundant copies sent over different paths, using the first copy of
+//! each datagram to arrive. [`MergePolicy::Hitless2022_7`] hands every
+//! message to `st2022`'s [`SeamlessMerger`], which owns the RTP header parse,
+//! the sequence-number window (over `rtp-packet`'s reorder buffer) and the
+//! skew wait; this module only maps sources to paths and bounds what the
+//! merger may release. Packets no path delivered, and messages it skipped,
+//! come back as [`Damage`] through [`ByteMerge::take_damage`].
 //!
 //! # Bounding
 //!
@@ -68,9 +61,12 @@
 use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
+use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
+use broadcast_core::stage::Stage;
 use bytes::Bytes;
 use core::time::Duration;
+use st2022::seamless::{MergeBounds, MergeOutput, PathId, SeamlessMerger};
 use thiserror::Error;
 
 /// Identifies one of the `N` sources feeding a [`ByteMerge`].
@@ -97,10 +93,7 @@ impl SourceId {
 
 /// Policy [`ByteMerge`] uses to reduce `N` sources to one output stream.
 ///
-/// `#[non_exhaustive]`: see the [module docs](self) on why `Hitless2022_7`
-/// is deliberately not a variant here yet, and why that makes this attribute
-/// load-bearing rather than decorative — adding it in #752 must not break
-/// every exhaustive `match` in the workspace.
+/// `#[non_exhaustive]`: a new policy is additive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MergePolicy {
@@ -151,7 +144,19 @@ pub enum MergePolicy {
         /// How long `primary` must be silent before `secondary` takes over.
         silence_timeout: Duration,
     },
-    // `Hitless2022_7` intentionally NOT a variant — see the module docs.
+    /// SMPTE ST 2022-7 seamless protection switching: every source is a
+    /// path carrying copies of the same RTP datagrams, and the output is the
+    /// reconstructed stream in sequence order (see the [module docs](self)).
+    ///
+    /// The packets the merger holds count against `max_queued`, twice each
+    /// (a held packet can come out as itself and a loss report before it),
+    /// plus a margin of three for the reports one message can add, so a
+    /// merge's output and reports never exceed the bound: a `feed` that could
+    /// push them past it is rejected with [`MergeError::QueueFull`].
+    Hitless2022_7 {
+        /// The merger's skew wait and packet window.
+        bounds: MergeBounds,
+    },
 }
 
 /// Errors [`ByteMerge::feed`] can return.
@@ -188,6 +193,20 @@ pub enum MergeConfigError {
     /// `max_queued == 0`: a zero-length output queue rejects every message.
     #[error("ByteMerge max_queued must be > 0")]
     ZeroMaxQueued,
+    /// `max_queued` cannot hold what a [`MergePolicy::Hitless2022_7`] merger
+    /// may release at once.
+    #[error("hitless merge needs max_queued of at least {needed}, got {max_queued}")]
+    #[non_exhaustive]
+    HitlessQueueTooSmall {
+        /// The smallest `max_queued` the merger's `max_held` allows.
+        needed: usize,
+        /// The configured queue bound.
+        max_queued: usize,
+    },
+    /// `ByteMerge::new` was given a [`MergePolicy::Hitless2022_7`] whose
+    /// bounds the merger refuses.
+    #[error("hitless merge bounds refused: {0}")]
+    Hitless(#[from] st2022::seamless::MergeError),
     /// A `Failover` source is outside `0..num_sources`.
     #[error(
         "failover source out of range: primary {primary:?}, secondary {secondary:?} for {num_sources} sources"
@@ -211,6 +230,8 @@ impl MergeConfigError {
             Self::ZeroSources => "ByteMerge num_sources must be > 0",
             Self::ZeroMaxQueued => "ByteMerge max_queued must be > 0",
             Self::FailoverOutOfRange { .. } => "failover source out of range",
+            Self::HitlessQueueTooSmall { .. } => "hitless merge queue too small",
+            Self::Hitless(_) => "hitless merge bounds refused",
         }
     }
 }
@@ -233,7 +254,16 @@ pub struct ByteMerge {
     active: usize,
     queue: VecDeque<(Bytes, Instant)>,
     max_queued: usize,
+    hitless: Option<SeamlessMerger<Bytes>>,
+    damage: Vec<Damage>,
 }
+
+/// Reports one message can add to a hitless merge beyond the packets it
+/// holds: a resynchronisation, a path leaving the window or a datagram that
+/// is not RTP, plus the message itself held a second time.
+const HITLESS_REPORT_MARGIN: usize = 3;
+/// A held packet can come out as itself and as the loss report before it.
+const HITLESS_OUTPUTS_PER_HELD: usize = 2;
 
 impl ByteMerge {
     /// Construct a merge for `num_sources` sources (`0..num_sources`),
@@ -272,7 +302,20 @@ impl ByteMerge {
                 }
                 primary.0
             }
-            MergePolicy::FirstArrival => 0,
+            MergePolicy::FirstArrival | MergePolicy::Hitless2022_7 { .. } => 0,
+        };
+        let hitless = match &policy {
+            MergePolicy::Hitless2022_7 { bounds } => {
+                let needed = bounds
+                    .max_held
+                    .saturating_mul(HITLESS_OUTPUTS_PER_HELD)
+                    .saturating_add(HITLESS_REPORT_MARGIN);
+                if max_queued < needed {
+                    return Err(MergeConfigError::HitlessQueueTooSmall { needed, max_queued });
+                }
+                Some(SeamlessMerger::new(num_sources, *bounds)?)
+            }
+            _ => None,
         };
         Ok(ByteMerge {
             policy,
@@ -282,6 +325,8 @@ impl ByteMerge {
             active,
             queue: VecDeque::new(),
             max_queued,
+            hitless,
+            damage: Vec::new(),
         })
     }
 
@@ -307,7 +352,9 @@ impl ByteMerge {
     /// every message is forwarded under [`MergePolicy::FirstArrival`]; under
     /// [`MergePolicy::Failover`] only the currently-active source's messages
     /// are (see that variant's docs for exactly when that is, and the
-    /// switch-back rule).
+    /// switch-back rule); under [`MergePolicy::Hitless2022_7`] the first copy
+    /// of each RTP datagram is forwarded in sequence order, possibly after
+    /// the merger held it.
     ///
     /// Returns [`MergeError::UnknownSource`] if `source` is out of range, or
     /// [`MergeError::QueueFull`] if the output queue is already at its bound
@@ -324,10 +371,26 @@ impl ByteMerge {
             });
         }
 
+        if let Some(merger) = &mut self.hitless {
+            let committed = self.queue.len()
+                + self.damage.len()
+                + merger.held().saturating_mul(HITLESS_OUTPUTS_PER_HELD);
+            if committed + HITLESS_REPORT_MARGIN > self.max_queued {
+                return Err(MergeError::QueueFull {
+                    max_queued: self.max_queued,
+                });
+            }
+            self.last_seen[source.0] = Some(at);
+            if merger.feed((PathId::new(source.0), msg), at).is_ok() {
+                self.collect_hitless();
+            }
+            return Ok(());
+        }
+
         // Decide first, mutate after: a message rejected for `QueueFull`
         // must leave `last_seen`/`first_seen`/`active` untouched.
         let (forward, new_active) = match &self.policy {
-            MergePolicy::FirstArrival => (true, self.active),
+            MergePolicy::FirstArrival | MergePolicy::Hitless2022_7 { .. } => (true, self.active),
             MergePolicy::Failover {
                 primary, secondary, ..
             } => {
@@ -375,15 +438,55 @@ impl ByteMerge {
         self.queue.pop_front()
     }
 
-    /// When [`ByteMerge::on_deadline`] should next be called to check a
-    /// [`MergePolicy::Failover`] silence timeout.
+    /// Take the reports a [`MergePolicy::Hitless2022_7`] merge produced since
+    /// the last call: each run of packets no path delivered, and each message
+    /// it skipped. Always empty under the other policies.
+    pub fn take_damage(&mut self) -> Vec<Damage> {
+        core::mem::take(&mut self.damage)
+    }
+
+    /// Give up, under [`MergePolicy::Hitless2022_7`], every hole still
+    /// waited on and release what the merger holds: the end of the input.
+    /// A no-op under the other policies.
+    pub fn finish(&mut self) {
+        if let Some(merger) = &mut self.hitless
+            && merger.finish().is_ok()
+        {
+            self.collect_hitless();
+        }
+    }
+
+    fn collect_hitless(&mut self) {
+        let Some(merger) = &mut self.hitless else {
+            return;
+        };
+        while let Some(output) = merger.poll() {
+            match output {
+                MergeOutput::Packet(packet) => {
+                    let arrived = packet.arrived();
+                    self.queue.push_back((packet.into_datagram(), arrived));
+                }
+                MergeOutput::Lost(loss) => self.damage.push(loss.into()),
+                MergeOutput::Damage(damage) => self.damage.push(damage),
+                _ => {}
+            }
+        }
+    }
+
+    /// When [`ByteMerge::on_deadline`] should next be called: a
+    /// [`MergePolicy::Failover`] silence timeout, or the end of a
+    /// [`MergePolicy::Hitless2022_7`] merger's startup or hole wait.
     ///
     /// `None` under [`MergePolicy::FirstArrival`] (arrival-driven, no clock
-    /// needed) and under `Failover` before any source has produced a first
-    /// message (see that variant's docs).
+    /// needed), under `Failover` before any source has produced a first
+    /// message (see that variant's docs), and under `Hitless2022_7` while
+    /// nothing waits.
     pub fn next_deadline(&self) -> Option<Instant> {
+        if let Some(merger) = &self.hitless {
+            return merger.next_deadline();
+        }
         match &self.policy {
-            MergePolicy::FirstArrival => None,
+            MergePolicy::FirstArrival | MergePolicy::Hitless2022_7 { .. } => None,
             MergePolicy::Failover {
                 primary,
                 silence_timeout,
@@ -402,8 +505,16 @@ impl ByteMerge {
 
     /// Drive time-based transitions: under [`MergePolicy::Failover`], switch
     /// to `secondary` if `primary` has been silent for at least
-    /// `silence_timeout` as of `now`. A no-op under [`MergePolicy::FirstArrival`].
+    /// `silence_timeout` as of `now`; under [`MergePolicy::Hitless2022_7`],
+    /// end the startup or give up the holes whose wait has expired. A no-op
+    /// under [`MergePolicy::FirstArrival`].
     pub fn on_deadline(&mut self, now: Instant) {
+        if let Some(merger) = &mut self.hitless {
+            if merger.on_deadline(now).is_ok() {
+                self.collect_hitless();
+            }
+            return;
+        }
         if let MergePolicy::Failover {
             primary,
             secondary,
@@ -906,6 +1017,88 @@ mod tests {
             merge.poll(),
             Some((Bytes::from_static(b"x"), Instant::ZERO))
         );
+    }
+
+    fn hitless(max_held: usize) -> MergePolicy {
+        MergePolicy::Hitless2022_7 {
+            bounds: MergeBounds::for_profile(
+                broadcast_core::profile::Profile::Embedded,
+                st2022::seamless::ReceiverClass::A,
+                st2022::seamless::StreamClass::Sbr,
+            )
+            .with_max_held(max_held),
+        }
+    }
+
+    fn rtp(seq: u16) -> Bytes {
+        let mut d = alloc::vec![0x80, 97];
+        d.extend_from_slice(&seq.to_be_bytes());
+        d.extend_from_slice(&[0; 8]);
+        Bytes::from(d)
+    }
+
+    #[test]
+    fn a_hitless_queue_must_hold_what_the_merger_may_release() {
+        assert_eq!(
+            ByteMerge::new(hitless(4), 2, 10).unwrap_err(),
+            MergeConfigError::HitlessQueueTooSmall {
+                needed: 11,
+                max_queued: 10
+            }
+        );
+        let err = ByteMerge::new(hitless(0), 2, 10).unwrap_err();
+        assert_eq!(
+            err,
+            MergeConfigError::Hitless(st2022::seamless::MergeError::ZeroHeld)
+        );
+        assert_eq!(err.name(), "hitless merge bounds refused");
+        assert_eq!(
+            MergeConfigError::HitlessQueueTooSmall {
+                needed: 11,
+                max_queued: 10
+            }
+            .name(),
+            "hitless merge queue too small"
+        );
+        assert!(ByteMerge::new(hitless(4), 2, 11).is_ok());
+    }
+
+    #[test]
+    fn hitless_uses_the_first_copy_and_reports_a_double_loss() {
+        let mut merge = ByteMerge::new(hitless(4), 2, 11).unwrap();
+        let (a, b) = (SourceId::new(0), SourceId::new(1));
+        merge.feed(a, rtp(10), Instant::from_millis(0)).unwrap();
+        assert_eq!(merge.next_deadline(), Some(Instant::from_millis(10)));
+        merge.on_deadline(Instant::from_millis(10));
+        merge.feed(b, rtp(10), Instant::from_millis(11)).unwrap();
+        merge.feed(b, rtp(11), Instant::from_millis(11)).unwrap();
+        merge.feed(a, rtp(13), Instant::from_millis(12)).unwrap();
+        assert_eq!(merge.len(), 2);
+        assert_eq!(merge.poll(), Some((rtp(10), Instant::from_millis(0))));
+        assert_eq!(merge.poll(), Some((rtp(11), Instant::from_millis(11))));
+        merge.on_deadline(Instant::from_millis(22));
+        assert_eq!(merge.poll(), Some((rtp(13), Instant::from_millis(12))));
+        let damage = merge.take_damage();
+        assert_eq!(damage.len(), 1);
+        assert_eq!(damage[0].location().ordinal(), Some(2));
+        assert!(merge.take_damage().is_empty());
+        merge.feed(a, rtp(15), Instant::from_millis(23)).unwrap();
+        merge.finish();
+        assert_eq!(merge.poll(), Some((rtp(15), Instant::from_millis(23))));
+        assert_eq!(merge.take_damage().len(), 1);
+        merge
+            .feed(a, Bytes::from_static(b"not rtp"), Instant::from_millis(24))
+            .unwrap();
+        assert_eq!(merge.take_damage().len(), 1);
+    }
+
+    #[test]
+    fn only_hitless_reports_damage_or_finishes() {
+        let mut merge = ByteMerge::new(MergePolicy::FirstArrival, 1, 4).unwrap();
+        merge.feed(SourceId::new(0), rtp(1), Instant::ZERO).unwrap();
+        merge.finish();
+        assert!(merge.take_damage().is_empty());
+        assert_eq!(merge.len(), 1);
     }
 
     #[test]

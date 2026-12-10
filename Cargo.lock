@@ -2444,6 +2444,7 @@ dependencies = [
  "rtmp-runtime",
  "scte35-splice",
  "serde",
+ "st2022",
  "test-alloc",
  "test-fixtures",
  "test-harness",
