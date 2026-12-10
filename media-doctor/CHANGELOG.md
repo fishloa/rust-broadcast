@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `payload::decode_ts` takes `packets` as its byte-slice name: the value is a TS packet stream the caller has already bounded, and the wrapped-signature `bounded_input` guard now names that contract (#4560).
+
 ### Documentation
 
 - README and crate-root examples stream a capture in bounded chunks instead of reading it whole into memory.
