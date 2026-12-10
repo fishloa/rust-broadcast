@@ -597,12 +597,7 @@ impl Receiver {
                     self.remove(&path);
                     evicted.push(path);
                 }
-                None => {
-                    if !evicted.is_empty() {
-                        self.refresh_references();
-                    }
-                    return Err(Refusal::StoreFull);
-                }
+                None => return Err(Refusal::StoreFull),
             }
         }
         let replaced = self.remove(&ticket.path);
@@ -637,10 +632,7 @@ impl Receiver {
                 None => outcome.manifest_unreadable = true,
             }
         }
-        if replaced
-            || ticket.extension.role() == ObjectRole::Manifest
-            || !outcome.evicted.is_empty()
-        {
+        if ticket.extension.role() == ObjectRole::Manifest {
             self.refresh_references();
         }
         Ok(outcome)
@@ -648,8 +640,12 @@ impl Receiver {
 
     /// Remove `path` (§7.1.1 item 1).
     pub fn delete(&mut self, path: &str) -> Deleted {
+        let was_manifest = self
+            .objects
+            .get(path)
+            .is_some_and(|e| e.object.extension.role() == ObjectRole::Manifest);
         let existed = self.remove(path);
-        if existed {
+        if was_manifest {
             self.refresh_references();
         }
         let folder_removed = existed.then(|| self.emptied_folder(path)).flatten();

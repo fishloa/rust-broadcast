@@ -371,3 +371,22 @@ fn an_unreadable_manifest_is_stored_and_flagged() {
     assert!(stored.manifest_unreadable);
     assert!(rx.fetch("/live/m.mpd").is_ok());
 }
+
+#[test]
+fn deleting_a_manifest_releases_what_it_named_for_eviction() {
+    let mut rx = receiver_with(limits().with_max_objects(3), StoreFull::EvictOldestMedia);
+    put(&mut rx, "/live/s0.m4s", b"0").unwrap();
+    let playlist = b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\ns0.m4s\n";
+    put(&mut rx, "/live/p.m3u8", playlist).unwrap();
+    put(&mut rx, "/live/s1.m4s", b"1").unwrap();
+    put(&mut rx, "/live/s2.m4s", b"2").unwrap();
+    assert!(rx.fetch("/live/s0.m4s").is_ok(), "named, so kept");
+    assert!(rx.fetch("/live/s1.m4s").is_err());
+    rx.delete("/live/p.m3u8");
+    put(&mut rx, "/live/s3.m4s", b"3").unwrap();
+    put(&mut rx, "/live/s4.m4s", b"4").unwrap();
+    assert!(
+        rx.fetch("/live/s0.m4s").is_err(),
+        "no longer named, so evicted"
+    );
+}
