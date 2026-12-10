@@ -150,9 +150,9 @@ fn dts_rate_bps(rate: u8) -> u32 {
 /// Find the byte offset of the [`DTS_CORE_SYNC_WORD`] in a buffer.
 fn find_dts_sync(data: &[u8]) -> Result<usize> {
     const SYNC_BYTES: [u8; core::mem::size_of::<u32>()] = DTS_CORE_SYNC_WORD.to_be_bytes();
-    memchr::memmem::find(data, &SYNC_BYTES).ok_or_else(|| {
-        Error::InvalidInput("DTS core syncword (0x7FFE8001) not found in elementary stream")
-    })
+    memchr::memmem::find(data, &SYNC_BYTES).ok_or(Error::InvalidInput(
+        "DTS core syncword (0x7FFE8001) not found in elementary stream",
+    ))
 }
 
 /// Fields parsed from a DTS core-substream frame header (ETSI TS 102 114

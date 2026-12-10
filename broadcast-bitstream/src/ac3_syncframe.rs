@@ -1318,9 +1318,9 @@ fn skip_eac3_bits(es: &[u8], bit_pos: &mut usize, n: usize) -> Result<()> {
 /// # Errors
 /// [`Error::InvalidInput`] when the buffer holds no syncword.
 pub fn find_syncword(data: &[u8]) -> Result<usize> {
-    memchr::memmem::find(data, &AC3_SYNCWORD_WIRE_BYTES).ok_or_else(|| {
-        Error::InvalidInput("AC-3/E-AC-3 syncword (0x0B77) not found in elementary stream")
-    })
+    memchr::memmem::find(data, &AC3_SYNCWORD_WIRE_BYTES).ok_or(Error::InvalidInput(
+        "AC-3/E-AC-3 syncword (0x0B77) not found in elementary stream",
+    ))
 }
 
 /// Sample rate lookup for AC-3 fscod (Table 4.3).
