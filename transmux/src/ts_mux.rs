@@ -1389,11 +1389,14 @@ pub(crate) fn mux_media_with(media: &Media, psi_interval: Option<Duration>) -> R
     Ok(bytes)
 }
 
+/// Divisor that splits a binary-search interval in half.
+const INSERTION_SEARCH_DENOMINATOR: usize = 2;
+
 fn insertion_point(pending: &VecDeque<TaggedPacket>, key: (u64, u32)) -> usize {
     let mut low = 0usize;
     let mut high = pending.len();
     while low < high {
-        let middle = low + (high - low) / 2;
+        let middle = low + (high - low) / INSERTION_SEARCH_DENOMINATOR;
         let held = &pending[middle];
         if (held.order, held.track_index) <= key {
             low = middle + 1;
