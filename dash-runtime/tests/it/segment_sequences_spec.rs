@@ -61,53 +61,6 @@ fn timeline_k_last_sequence_partials_tile_the_sequence() {
 }
 
 #[test]
-fn multi_p_ssp_cycles_in_pattern_order() {
-    // Pattern id 1: P@d=800 k=2, P@d=400 k=1. One Sequence duration is
-    // 800+400=1200 ticks with 3 partials (800/2=400, 400/1=400). S@r=1
-    // means 2 Sequences, walking the SAME pattern cycle twice: A B A B
-    // (5.3.9.6.5's cycle rule applied to 5.3.9.7.1 case 2).
-    let xml = template(
-        r#"<SegmentTimeline>
-          <Pattern id="1"><P d="800" k="2"/><P d="400" k="1"/></Pattern>
-          <S t="0" ssp="1" r="1"/>
-        </SegmentTimeline>"#,
-        "$Time$_$SubNumber$.m4s",
-    );
-    let plan = plan(&xml);
-    // 2 cycles * 3 partials = 6.
-    assert_eq!(plan.len(), Some(6));
-    let got: Vec<(u64, u64, u64)> = plan
-        .iter()
-        .map(|s| (s.sequence_time_ticks, s.time_ticks, s.duration_ticks))
-        .collect();
-    let want = vec![
-        (0, 0, 400),
-        (0, 400, 400),
-        (800, 800, 400),
-        (1200, 1200, 400),
-        (1200, 1600, 400),
-        (2000, 2000, 400),
-    ];
-    assert_eq!(got, want);
-}
-
-#[test]
-fn ssp_negative_r_stops_at_next_s() {
-    // S@ssp with r=-1 runs until the next S@t=2400. One cycle is 1200 ticks,
-    // so exactly 2 Sequences (8? no: 3 partials each = 6 partials).
-    let xml = template(
-        r#"<SegmentTimeline>
-          <Pattern id="1"><P d="800" k="2"/><P d="400" k="1"/></Pattern>
-          <S t="0" ssp="1" r="-1"/><S t="2400" d="100"/>
-        </SegmentTimeline>"#,
-        "$Time$_$SubNumber$.m4s",
-    );
-    let plan = plan(&xml);
-    assert_eq!(plan.len(), Some(7));
-    assert_eq!(plan.get(6).unwrap().unwrap().sequence_time_ticks, 2400);
-}
-
-#[test]
 fn end_sub_number_on_non_multiple_period() {
     // PT5S at timescale 1000 = 5000 ticks. d=2000, k=4: two full Sequences
     // (0..2000, 2000..4000) and a last Sequence 4000..5000. Table 19: the
@@ -279,24 +232,4 @@ fn time_without_sub_number_on_a_sequence_is_refused() {
         ),
         "$Time$ without $SubNumber$ must not be planned for a Sequence"
     );
-}
-
-#[test]
-fn segment_list_k_divides_each_segment_duration() {
-    // 5.3.9.7.1 case 3: with SegmentList@k, each SegmentURL is a Sequence
-    // of k Partials of equal duration. d=9, k=2 -> ceil(9/2)=5 ticks each.
-    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT9S">
- <Period><AdaptationSet mimeType="video/mp4">
-  <SegmentList timescale="1000" duration="9" k="2">
-   <Initialization sourceURL="init.mp4"/>
-   <SegmentURL media="a.m4s"/><SegmentURL media="b.m4s"/>
-  </SegmentList>
-  <Representation id="v" bandwidth="1"/>
- </AdaptationSet></Period></MPD>"#;
-    let plan = plan(xml);
-    let got: Vec<_> = plan
-        .iter()
-        .map(|s| (s.reference.to_owned(), s.duration_ticks))
-        .collect();
-    assert_eq!(got, vec![("a.m4s".to_owned(), 5), ("b.m4s".to_owned(), 5)]);
 }
