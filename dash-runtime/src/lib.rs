@@ -121,6 +121,7 @@ struct ReadmeDoctests;
 
 pub mod address;
 pub mod client;
+pub mod cmcd;
 pub mod error;
 pub mod ingest;
 pub mod limits;

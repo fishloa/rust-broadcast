@@ -28,6 +28,7 @@ http             = "1"
 headers          = { workspace = true }
 container-probe  = { path = "../container-probe", version = "0.8.0", default-features = false }
 url              = "2"
+percent-encoding = "2"
 jiff             = { version = "1", default-features = false, features = ["std"] }
 thiserror        = "2"
 tracing          = "0.1"
@@ -42,7 +43,6 @@ test-alloc       = { path = "../test-alloc" }
 test-fixtures     = { path = "../test-fixtures" }
 test-harness     = { path = "../test-harness" }
 workspace-guards  = { path = "../workspace-guards" }
-percent-encoding = "2"
 
 [lints]
 workspace = true

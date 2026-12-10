@@ -30,7 +30,7 @@ case "$mode" in ci | local) ;; *) echo "usage: $0 [ci|local]" >&2; exit 2 ;; esa
 
 export REQUIRE_EXTERNAL_TOOLS=1 REQUIRE_FFPROBE=1 REQUIRE_FFMPEG=1 REQUIRE_TSDUCK=1
 export SRT_REQUIRE_LIBSRT=1 MULTIMUX_ALLOW_ORACLE_SKIP=
-export REQUIRE_FFMPEG_WHIP=1 REQUIRE_FFPROBE_DASH=1
+export REQUIRE_FFMPEG_WHIP=1 REQUIRE_FFPROBE_DASH=1 REQUIRE_BUN=1
 
 tool_var() { printf 'RUST_BROADCAST_%s' "$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')"; }
 
@@ -80,7 +80,7 @@ resolve_capability RUST_BROADCAST_FFPROBE_DASH ffprobe dash_capable \
   /opt/homebrew/opt/ffmpeg-full/bin/ffprobe /opt/homebrew/bin/ffprobe /usr/local/bin/ffprobe || capability_failed=1
 [ "$capability_failed" -eq 0 ] || exit 1
 
-tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit xmllint mediamtx)
+tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit xmllint mediamtx bun)
 [ "$mode" = local ] && tools+=(mediastreamvalidator)
 missing=()
 for t in "${tools[@]}"; do
@@ -144,6 +144,7 @@ suite srt-runtime -p srt-runtime "${common[@]}" --tests -- "${nocap[@]}" libsrt
 suite broadcast-client -p broadcast-client "${common[@]}" --test it -- "${nocap[@]}" \
   srt_wire rtsp_avsync
 suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish
+suite dash-runtime -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" cmcd_oracle
 suite caption-convert -p caption-convert "${common[@]}" --test it -- "${nocap[@]}" webvtt_cc_fixture
 suite multimux -p multimux "${common[@]}" --test it -- "${nocap[@]}" \
   emsg_mp4box dovi_route hdr10_route hdr10plus_route smooth_oracle smooth_output \

@@ -94,7 +94,10 @@ fn the_standard_video_request_is_built_from_typed_values() {
     p.insert(CmcdKey::Sf, CmcdValue::token("d"));
     p.insert(CmcdKey::Rtp, CmcdValue::integer(12000));
     p.insert(CmcdKey::Ot, CmcdValue::token("v"));
-    p.insert(CmcdKey::Nor, CmcdValue::string_list(vec!["next-seg.mp4".to_owned()]));
+    p.insert(
+        CmcdKey::Nor,
+        CmcdValue::string_list(vec!["next-seg.mp4".to_owned()]),
+    );
     p.insert(CmcdKey::Mtp, CmcdValue::list(vec![(15000, None)]));
     p.insert(CmcdKey::Dl, CmcdValue::integer(1000));
     p.insert(CmcdKey::D, CmcdValue::integer(4000));
@@ -135,7 +138,10 @@ fn a_query_is_appended_after_an_existing_one() {
     p.insert(CmcdKey::V, CmcdValue::integer(2));
     let mut url = url::Url::parse("https://cdn.example/a/seg.m4s?token=1").unwrap();
     p.append_to_url(&mut url);
-    assert_eq!(url.as_str(), "https://cdn.example/a/seg.m4s?token=1&CMCD=v%3D2");
+    assert_eq!(
+        url.as_str(),
+        "https://cdn.example/a/seg.m4s?token=1&CMCD=v%3D2"
+    );
     let mut bare = url::Url::parse("https://cdn.example/a/seg.m4s").unwrap();
     p.append_to_url(&mut bare);
     assert_eq!(bare.as_str(), "https://cdn.example/a/seg.m4s?CMCD=v%3D2");
