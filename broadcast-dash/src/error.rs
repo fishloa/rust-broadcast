@@ -120,7 +120,7 @@ pub enum Unsupported {
     OpenEndedRange,
     /// A `sidx` reference that points at another `sidx`.
     HierarchicalSidx,
-    /// An `Event` whose content is an XML payload rather than text.
+    /// An `Event` whose content is an XML element of another namespace.
     EventXmlPayload,
     /// A `Preselection` child the model does not carry: `Switching`,
     /// `RandomAccess`, `ContentPopularityRate` or `SegmentSequenceProperties`.

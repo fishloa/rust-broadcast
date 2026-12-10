@@ -35,7 +35,10 @@ fn every_parsed_fixture_round_trips_through_the_writer() {
         count += 1;
     }
     assert!(count >= 20, "round-tripped only {count} fixtures");
-    assert!(refused > 0, "no fixture carries an XML Event payload");
+    assert!(
+        refused < count,
+        "the DASH-defined Event payloads must round-trip, {refused} refused"
+    );
 }
 
 #[test]
@@ -441,7 +444,7 @@ fn event_streams_preselections_producer_times_and_resyncs_round_trip() {
 
 #[test]
 fn an_event_with_an_xml_payload_is_flagged_and_refused_on_write() {
-    let xml = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><EventStream schemeIdUri="urn:e"><Event presentationTime="1"><ReplacePresentation uri="http://x"/></Event></EventStream></Period></MPD>"#;
+    let xml = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><EventStream schemeIdUri="urn:e"><Event presentationTime="1"><Signal xmlns="urn:scte:scte35:2013:xml"/></Event></EventStream></Period></MPD>"#;
     let mpd = Mpd::parse_with(xml, &crate::support::limits()).unwrap();
     let event = &mpd.periods[0].event_streams[0].events[0];
     assert_eq!(event.unsupported, Some(Unsupported::EventXmlPayload));

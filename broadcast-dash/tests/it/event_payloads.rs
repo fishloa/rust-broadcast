@@ -32,10 +32,9 @@ fn replace(ev: &StreamEvent) -> &ReplacePresentation {
 
 #[test]
 fn iso_g23_preroll_replace_presentation_is_typed_and_round_trips() {
-    let Some(bytes) = test_fixtures::require_bytes(
-        "dash/iso-23009-1-ed6-examples/example_G23.mpd",
-        "iso_g23",
-    ) else {
+    let Some(bytes) =
+        test_fixtures::require_bytes("dash/iso-23009-1-ed6-examples/example_G23.mpd", "iso_g23")
+    else {
         return;
     };
     let mpd = parse(&bytes);
@@ -98,16 +97,18 @@ fn livesim2_replace_presentation_is_typed_and_round_trips() {
 
 #[test]
 fn shaka_url_attribute_is_read_as_uri_and_kept_for_the_writer() {
-    let Some(bytes) = test_fixtures::require_bytes(
-        "dash/alt-mpd/shaka-dash-mpd-alternate.mpd",
-        "shaka_url",
-    ) else {
+    let Some(bytes) =
+        test_fixtures::require_bytes("dash/alt-mpd/shaka-dash-mpd-alternate.mpd", "shaka_url")
+    else {
         return;
     };
     let mpd = parse(&bytes);
     let ev = &mpd.periods[1].event_streams[0].events[0];
     let r = replace(ev);
-    assert_eq!(r.alternative.uri, "/base/test/test/assets/dash-multi-codec/dash.mpd");
+    assert_eq!(
+        r.alternative.uri,
+        "/base/test/test/assets/dash-multi-codec/dash.mpd"
+    );
     assert_eq!(r.alternative.uri_attribute, UriAttribute::Url);
     let xml = mpd.to_xml().unwrap();
     assert!(xml.contains("<ReplacePresentation url="), "{xml}");
@@ -154,10 +155,9 @@ fn hand_built_replace_presentation_return_offset_and_start_with_offset_round_tri
 
 #[test]
 fn iso_g24_selection_info_is_typed_and_round_trips() {
-    let Some(fragment) = test_fixtures::require_bytes(
-        "dash/iso-23009-1-ed6-examples/example_G24.xml",
-        "iso_g24",
-    ) else {
+    let Some(fragment) =
+        test_fixtures::require_bytes("dash/iso-23009-1-ed6-examples/example_G24.xml", "iso_g24")
+    else {
         return;
     };
     let fragment = String::from_utf8(fragment).unwrap();
@@ -212,7 +212,9 @@ fn hand_built_supplementary_video_descriptor_round_trips() {
     let mpd = parse(xml);
     let d = &mpd.periods[0].preselections[0].supplemental_properties[0];
     assert_eq!(
-        d.sup_video_info.as_ref().and_then(|s| s.processing_info.as_deref()),
+        d.sup_video_info
+            .as_ref()
+            .and_then(|s| s.processing_info.as_deref()),
         Some("1 11")
     );
     round_trips(&mpd);

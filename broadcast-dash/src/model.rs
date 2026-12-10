@@ -529,11 +529,12 @@ impl_spec_display!(EventStatus);
 /// One `Event` of an `EventStream` (ISO/IEC 23009-1 clause 5.10.2, Table 44;
 /// Annex B `EventType`).
 ///
-/// An Event whose content is an XML payload (`SelectionInfo`,
-/// `InsertPresentation`, `ReplacePresentation` or a foreign-namespace
-/// element, e.g. an SCTE 35 `Signal`) is parsed with [`StreamEvent::unsupported`]
-/// set and its payload dropped; [`Mpd::to_xml`] then refuses to write the MPD
-/// with [`Unsupported::EventXmlPayload`] instead of silently losing it.
+/// The DASH-defined XML bodies (`SelectionInfo`, `InsertPresentation`,
+/// `ReplacePresentation`) are typed in [`StreamEvent::payload`]. An Event
+/// with a foreign-namespace element (e.g. an SCTE 35 `Signal`) is parsed with
+/// [`StreamEvent::unsupported`] set and that element dropped; [`Mpd::to_xml`]
+/// then refuses to write the MPD with [`Unsupported::EventXmlPayload`]
+/// instead of silently losing it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct StreamEvent {

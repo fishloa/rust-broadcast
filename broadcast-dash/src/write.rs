@@ -317,7 +317,8 @@ fn write_event(w: &mut Writer<Vec<u8>>, ev: &StreamEvent) -> Result<(), MpdError
     }
     let has_children = !(ev.supplemental_properties.is_empty()
         && ev.essential_properties.is_empty()
-        && ev.service_descriptions.is_empty());
+        && ev.service_descriptions.is_empty()
+        && ev.payload.is_none());
     if !has_children {
         return write_text_element(w, e, "Event", &ev.text);
     }
@@ -329,6 +330,9 @@ fn write_event(w: &mut Writer<Vec<u8>>, ev: &StreamEvent) -> Result<(), MpdError
     for sd in &ev.service_descriptions {
         write_service_description(w, sd)?;
     }
+    if let Some(p) = &ev.payload {
+        write_event_payload(w, p)?;
+    }
     for d in &ev.supplemental_properties {
         write_descriptor(w, "SupplementalProperty", d)?;
     }
@@ -336,6 +340,95 @@ fn write_event(w: &mut Writer<Vec<u8>>, ev: &StreamEvent) -> Result<(), MpdError
         write_descriptor(w, "EssentialProperty", d)?;
     }
     w.write_event(Event::End(BytesEnd::new("Event")))
+        .map_err(io_err)
+}
+
+fn bool_token(v: bool) -> &'static str {
+    if v { "true" } else { "false" }
+}
+
+fn write_event_payload(w: &mut Writer<Vec<u8>>, p: &EventPayload) -> Result<(), MpdError> {
+    match p {
+        EventPayload::SelectionInfo(s) => write_selection_info(w, s),
+        EventPayload::InsertPresentation(a) => {
+            write_alternative_mpd(w, p.name(), push_alternative_attrs(p.name(), a), a)
+        }
+        EventPayload::ReplacePresentation(r) => {
+            let mut e = push_alternative_attrs(p.name(), &r.alternative);
+            if let Some(v) = r.return_offset {
+                e.push_attribute(("returnOffset", v.to_string().as_str()));
+            }
+            if let Some(v) = r.clip {
+                e.push_attribute(("clip", bool_token(v)));
+            }
+            if let Some(v) = r.start_with_offset {
+                e.push_attribute(("startWithOffset", bool_token(v)));
+            }
+            write_alternative_mpd(w, p.name(), e, &r.alternative)
+        }
+    }
+}
+
+fn push_alternative_attrs<'a>(name: &'a str, a: &AlternativeMpd) -> BytesStart<'a> {
+    let mut e = BytesStart::new(name);
+    e.push_attribute((a.uri_attribute.name(), a.uri.as_str()));
+    if let Some(v) = a.earliest_resolution_time_offset {
+        e.push_attribute(("earliestResolutionTimeOffset", v.to_string().as_str()));
+    }
+    if let Some(v) = a.service_description_id {
+        e.push_attribute(("serviceDescriptionId", v.to_string().as_str()));
+    }
+    if let Some(v) = a.max_duration {
+        e.push_attribute(("maxDuration", v.to_string().as_str()));
+    }
+    if let Some(v) = a.execute_once {
+        e.push_attribute(("executeOnce", bool_token(v)));
+    }
+    if let Some(v) = a.no_jump {
+        e.push_attribute(("noJump", v.to_string().as_str()));
+    }
+    if let Some(v) = a.skip_after {
+        e.push_attribute(("skipAfter", xs_duration(v).as_str()));
+    }
+    e
+}
+
+fn write_alternative_mpd(
+    w: &mut Writer<Vec<u8>>,
+    name: &str,
+    e: BytesStart<'_>,
+    a: &AlternativeMpd,
+) -> Result<(), MpdError> {
+    if a.supplemental_properties.is_empty() {
+        return w.write_event(Event::Empty(e)).map_err(io_err);
+    }
+    w.write_event(Event::Start(e)).map_err(io_err)?;
+    for d in &a.supplemental_properties {
+        write_descriptor(w, "SupplementalProperty", d)?;
+    }
+    w.write_event(Event::End(BytesEnd::new(name)))
+        .map_err(io_err)
+}
+
+fn write_selection_info(w: &mut Writer<Vec<u8>>, s: &SelectionInfo) -> Result<(), MpdError> {
+    let mut e = BytesStart::new("SelectionInfo");
+    if let Some(v) = &s.selection_info {
+        e.push_attribute(("selectionInfo", v.as_str()));
+    }
+    e.push_attribute(("contactURL", s.contact_url.as_str()));
+    w.write_event(Event::Start(e)).map_err(io_err)?;
+    for sel in &s.selections {
+        let mut se = BytesStart::new("Selection");
+        if let Some(v) = sel.data_encoding {
+            se.push_attribute(("dataEncoding", v.name()));
+        }
+        se.push_attribute(("parameter", sel.parameter.as_str()));
+        if let Some(v) = &sel.data {
+            se.push_attribute(("data", v.as_str()));
+        }
+        w.write_event(Event::Empty(se)).map_err(io_err)?;
+    }
+    w.write_event(Event::End(BytesEnd::new("SelectionInfo")))
         .map_err(io_err)
 }
 
@@ -1099,7 +1192,10 @@ fn write_descriptor(w: &mut Writer<Vec<u8>>, name: &str, d: &Descriptor) -> Resu
     if let Some(v) = &d.default_kid {
         e.push_attribute(("cenc:default_KID", v.as_str()));
     }
-    let has_children = d.url_query.is_some() || d.pssh.is_some() || !d.request_params.is_empty();
+    let has_children = d.url_query.is_some()
+        || d.pssh.is_some()
+        || !d.request_params.is_empty()
+        || d.sup_video_info.is_some();
     if has_children {
         w.write_event(Event::Start(e)).map_err(io_err)?;
         for param in &d.request_params {
@@ -1140,6 +1236,13 @@ fn write_descriptor(w: &mut Writer<Vec<u8>>, name: &str, d: &Descriptor) -> Resu
             ));
             push_query_attrs(&mut qe, q);
             w.write_event(Event::Empty(qe)).map_err(io_err)?;
+        }
+        if let Some(sv) = &d.sup_video_info {
+            let mut se = BytesStart::new("SupVideoInfo");
+            if let Some(v) = &sv.processing_info {
+                se.push_attribute(("processingInfo", v.as_str()));
+            }
+            w.write_event(Event::Empty(se)).map_err(io_err)?;
         }
         w.write_event(Event::End(BytesEnd::new(name)))
             .map_err(io_err)?;
