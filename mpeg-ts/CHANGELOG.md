@@ -5,6 +5,7 @@
 
 - Continuity-aware section reassembly stores the previous payload inline instead of allocating for each packet: 55% faster on the m6 fixture and 67% on france2 in the reassembly benchmark, with unchanged duplicate and gap decisions.
 - `Section::validate_crc` streams the header, extension header and payload into one CRC register instead of copying the whole section into a temporary `Vec`; verdicts are unchanged.
+- `resync` hops between sync bytes with `memchr` and emits packets directly from a locked, aligned caller slice instead of copying them into the internal buffer first: 38% faster on the m6 resync benchmark (france2 within noise), with identical packets, loss records and packet indices.
 
 ## [0.12.0] - 2026-12-08
 ### Changed
