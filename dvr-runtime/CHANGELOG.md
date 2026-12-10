@@ -6,10 +6,6 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
-### Changed
-
-- Technically breaking: `media-plane` is now an optional dependency behind the `fs` feature, the natural owner because the Trunk cursor and overrun policy are what the blocking recorder drives. The writer, feed, playlist-format and read modules move behind the same feature; without `fs` the archive still offers its file layout, recovery and segment sequence number with no `media-plane` or `transmux` in the normal dependency tree (#4801).
-
 ### Documentation
 
 - examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.

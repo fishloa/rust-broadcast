@@ -13,15 +13,20 @@
 
 use std::time::Duration;
 
-use crate::SegmentSeq;
 use broadcast_core::range::ByteRange;
 use broadcast_core::stage::Instant;
 use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use broadcast_hls::{MediaPlaylist, ParseDiagnosticKind, ParseOptions};
+use media_plane::ids::SegmentSeq;
 
 use crate::format;
-use crate::span;
 use crate::{ArchiveContainer, PeriodNum};
+
+/// The byte range at `offset` for `length` bytes, or `None` for a zero length:
+/// an archive never records an empty range.
+pub(crate) fn span(offset: u64, length: u64) -> Option<ByteRange> {
+    (length > 0).then(|| ByteRange::new(offset, length))
+}
 
 /// One archived segment, with the exact values it was written with and the
 /// byte ranges that locate it.

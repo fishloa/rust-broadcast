@@ -26,7 +26,6 @@
 //! it, and read the playlist back:
 //!
 //! ```
-//! # #[cfg(feature = "fs")] {
 //! use std::collections::BTreeMap;
 //! use std::num::NonZeroUsize;
 //! use std::time::Duration;
@@ -83,7 +82,6 @@
 //! assert_eq!(period.segments.len(), 3);
 //! assert!(period.closed);
 //! assert_eq!(media.len(), 3 * 188);
-//! # }
 //! ```
 //!
 //! # How do I...
@@ -128,13 +126,13 @@
 //!
 //! # Modules
 //!
-//! Writing (feature `fs`): [`writer`] (the plan-returning state machine),
-//! [`feed`] (what the ingest side queues for a recorder: fMP4 inits and EIT
-//! bytes), [`format`](mod@format) (the vendor tags and the programme
-//! `EXT-X-DATERANGE`). Always available: [`layout`] (file and directory names).
+//! Writing: [`writer`] (the plan-returning state machine), [`feed`] (what
+//! the ingest side queues for a recorder: fMP4 inits and EIT bytes),
+//! [`format`](mod@format) (the vendor tags and the programme `EXT-X-DATERANGE`),
+//! [`layout`] (file and directory names).
 //!
-//! Reading (feature `fs`): [`read`] (period playlists, catch-up planning and
-//! rendering). Always available: [`recover`] (fMP4 period rescan).
+//! Reading: [`read`] (period playlists, catch-up planning and rendering),
+//! [`recover`] (fMP4 period rescan).
 //!
 //! On disk (feature `fs`): [`fs`] (recorder, slot, retention, archive
 //! reader), [`lifecycle`] (what a recorder fault or handover means, as typed
@@ -143,12 +141,9 @@
 //! # Feature flags
 //!
 //! - `fs`: [`fs::FsRecorder`], [`fs::RecorderSlot`], [`fs::enforce_retention`]
-//!   and [`fs::FsArchive`], all blocking, the [`lifecycle`] module, and the
-//!   `media-plane` Trunk vocabulary used by [`writer`], [`feed`], [`format`]
-//!   and [`read`]. Without it the archive keeps its own segment sequence
-//!   number and depends on neither `media-plane` nor `transmux`.
+//!   and [`fs::FsArchive`], all blocking, and the [`lifecycle`] module.
 //!
-//! The core is `std` but has no
+//! The core is `std` (it reuses `media-plane`'s segment types) but has no
 //! async, tokio, tracing, metrics or serde.
 //!
 //! # Spec citations
@@ -206,33 +201,16 @@
 #![deny(missing_docs)]
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use broadcast_core::range::ByteRange;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
-pub use ids::SegmentSeq;
+use media_plane::ids::SegmentSeq;
 
-/// The byte range at `offset` for `length` bytes, or `None` for a zero length:
-/// an archive never records an empty range.
-pub(crate) fn span(offset: u64, length: u64) -> Option<ByteRange> {
-    (length > 0).then(|| ByteRange::new(offset, length))
-}
-
-pub mod ids;
-pub mod layout;
-pub mod recover;
-
-#[cfg(feature = "fs")]
-#[cfg_attr(docsrs, doc(cfg(feature = "fs")))]
 pub mod feed;
-#[cfg(feature = "fs")]
-#[cfg_attr(docsrs, doc(cfg(feature = "fs")))]
 pub mod format;
-#[cfg(feature = "fs")]
-#[cfg_attr(docsrs, doc(cfg(feature = "fs")))]
+pub mod layout;
 pub mod read;
-#[cfg(feature = "fs")]
-#[cfg_attr(docsrs, doc(cfg(feature = "fs")))]
+pub mod recover;
 pub mod writer;
 
 #[cfg(feature = "fs")]
@@ -243,11 +221,7 @@ pub mod fs;
 #[cfg_attr(docsrs, doc(cfg(feature = "fs")))]
 pub mod lifecycle;
 
-#[cfg(feature = "fs")]
-#[cfg_attr(docsrs, doc(cfg(feature = "fs")))]
 pub use feed::{ProgrammeLatch, RecorderFeed};
-#[cfg(feature = "fs")]
-#[cfg_attr(docsrs, doc(cfg(feature = "fs")))]
 pub use writer::{
     ArchiveWriter, InitGeneration, Plan, PlanId, PlanOutcome, RollReason, Step, StoreFailure,
     StoreOp, WriterCounters, WriterEvent,
@@ -566,7 +540,6 @@ pub struct ArchiveConfig {
     pub retention: RetentionLimits,
     /// What the pinning cursor does when the live ring wants to evict a
     /// segment it has not consumed yet.
-    #[cfg(feature = "fs")]
     pub overrun: media_plane::trunk::ArchiveOverrun,
     /// Added to a segment's Trunk sequence number to get its archive sequence
     /// number. A restarted run must set it so its numbers exceed the archive's
@@ -677,7 +650,6 @@ impl ArchiveConfig {
             target_duration,
             period_duration: None,
             retention,
-            #[cfg(feature = "fs")]
             overrun: media_plane::trunk::ArchiveOverrun::Gap,
             seq_offset: 0,
             discontinuity_base: 0,
@@ -696,7 +668,6 @@ impl ArchiveConfig {
     }
 
     /// Set [`Self::overrun`].
-    #[cfg(feature = "fs")]
     #[must_use]
     pub fn with_overrun(mut self, overrun: media_plane::trunk::ArchiveOverrun) -> Self {
         self.overrun = overrun;
@@ -802,7 +773,6 @@ pub enum ArchiveError {
     #[error("a plan is still outstanding")]
     PlanPending,
     /// The plan id was not the outstanding plan's.
-    #[cfg(feature = "fs")]
     #[error("unknown plan {id}")]
     #[non_exhaustive]
     UnknownPlan {

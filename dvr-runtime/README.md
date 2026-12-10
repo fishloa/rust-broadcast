@@ -109,7 +109,6 @@ clock and the cursor items its `media_plane::Trunk` publishes, and executes
 the plan.
 
 ```rust,no_run
-# #[cfg(feature = "fs")] {
 use std::num::NonZeroUsize;
 use std::time::Duration;
 use broadcast_core::stage::Instant;
@@ -154,7 +153,6 @@ loop {
     }
 }
 # Ok(())
-# }
 # }
 ```
 
