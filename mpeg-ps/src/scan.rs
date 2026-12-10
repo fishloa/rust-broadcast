@@ -594,10 +594,11 @@ fn declared_unit_len(avail: &[u8]) -> Option<usize> {
     )
 }
 
-/// Offset of the first `pack_start_code` in `data`, if any.
-fn find_pack_start(data: &[u8]) -> Option<usize> {
-    data.windows(START_CODE_LEN)
-        .position(|window| window == PACK_START_CODE.to_be_bytes())
+/// Offset of the first `pack_start_code` in `data`, if any. Shared by the
+/// streaming scanner and the whole-buffer walker.
+pub(crate) fn find_pack_start(data: &[u8]) -> Option<usize> {
+    const PACK_START_BYTES: [u8; START_CODE_LEN] = PACK_START_CODE.to_be_bytes();
+    memchr::memmem::find(data, &PACK_START_BYTES)
 }
 
 #[cfg(test)]
@@ -611,6 +612,53 @@ mod tests {
     const PACK: [u8; 14] = [
         0x00, 0x00, 0x01, 0xBA, 0x44, 0x00, 0x04, 0x00, 0x04, 0x01, 0x43, 0x36, 0x3B, 0xF8,
     ];
+
+    /// The scan `find_pack_start` replaced: test every four-byte window.
+    fn find_pack_start_byte_by_byte(data: &[u8]) -> Option<usize> {
+        let code = PACK_START_CODE.to_be_bytes();
+        data.windows(START_CODE_LEN).position(|w| w == code)
+    }
+
+    #[test]
+    fn pack_start_scan_matches_byte_by_byte_oracle() {
+        let cases: [&[u8]; 5] = [
+            &[],
+            &[0x00, 0x00, 0x01, 0xBA],
+            &[0xFF, 0x00, 0x00, 0x01, 0xBA],
+            &[0x00, 0x00, 0x01, 0xBA, 0xFF],
+            &[
+                0x00, 0x00, 0x01, 0xBA, 0x00, 0x00, 0x01, 0xBA, 0x00, 0x00, 0x01, 0xBA,
+            ],
+        ];
+        for data in cases {
+            assert_eq!(find_pack_start(data), find_pack_start_byte_by_byte(data));
+        }
+
+        let fixture = test_fixtures::read("ps/ffmpeg-mpeg2video-mp2.ps");
+        assert_eq!(
+            find_pack_start(&fixture),
+            find_pack_start_byte_by_byte(&fixture)
+        );
+
+        let mut state = 0x9E3779B9u64;
+        for len in 0..512usize {
+            let mut data = Vec::with_capacity(len);
+            for _ in 0..len {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let byte = (state >> 33) as u8;
+                data.push(if byte == 0 { 0x00 } else { byte });
+            }
+            if len >= START_CODE_LEN && state & 1 == 0 {
+                let at = (state as usize) % (len - START_CODE_LEN + 1);
+                data[at..at + START_CODE_LEN].copy_from_slice(&PACK[..START_CODE_LEN]);
+            }
+            assert_eq!(
+                find_pack_start(&data),
+                find_pack_start_byte_by_byte(&data),
+                "randomized case of length {len}"
+            );
+        }
+    }
 
     fn pes(stream_id: u8, payload: &[u8]) -> Vec<u8> {
         let mut out = vec![0x00, 0x00, 0x01, stream_id];

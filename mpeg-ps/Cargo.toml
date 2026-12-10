@@ -21,6 +21,7 @@ broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-f
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 mpeg-pes   = { path = "../mpeg-pes",   version = "0.11.0", default-features = false }
 mpeg-ts    = { path = "../mpeg-ts",    version = "0.12.0", default-features = false }
+memchr     = { version = "2", default-features = false }
 thiserror  = { version = "2", default-features = false }
 serde      = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
 

@@ -2581,6 +2581,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "criterion",
+ "memchr",
  "mpeg-pes",
  "mpeg-ts",
  "serde",
