@@ -376,3 +376,155 @@ fn payload_offset_locates_the_payload_in_the_walked_bytes() {
         }
     }
 }
+
+fn header_facts(header: &FrameHeader) -> Vec<(&'static str, Option<i64>)> {
+    let flag = |value: Option<bool>| value.map(i64::from);
+    let size = header.frame_size();
+    let tiles = header.tile_info();
+    let mut out = vec![
+        (
+            "frame_type",
+            header.frame_type().map(|t| i64::from(t.code())),
+        ),
+        ("show_frame", Some(i64::from(header.show_frame()))),
+        ("showable_frame", flag(header.showable_frame())),
+        (
+            "refresh_frame_flags",
+            header.refresh_frame_flags().map(i64::from),
+        ),
+        ("order_hint", header.order_hint().map(i64::from)),
+        (
+            "primary_ref_frame",
+            header.primary_ref_frame().map(i64::from),
+        ),
+        ("frame_width", size.map(|s| i64::from(s.frame_width()))),
+        ("frame_height", size.map(|s| i64::from(s.frame_height()))),
+        (
+            "upscaled_width",
+            size.map(|s| i64::from(s.upscaled_width())),
+        ),
+        ("render_width", size.map(|s| i64::from(s.render_width()))),
+        ("tile_columns", tiles.map(|t| i64::from(t.columns()))),
+        ("tile_rows", tiles.map(|t| i64::from(t.rows()))),
+        ("base_q_idx", header.base_q_idx().map(i64::from)),
+        ("coded_lossless", flag(header.coded_lossless())),
+        ("reference_select", flag(header.reference_select())),
+        ("skip_mode_present", flag(header.skip_mode_present())),
+        ("reduced_tx_set", flag(header.reduced_tx_set())),
+        ("apply_grain", flag(header.apply_grain())),
+        ("header_bits", header.header_bits().map(|b| b as i64)),
+    ];
+    for params in header.gm_params() {
+        for value in params.map_or([None; 6], |p| p.map(Some)) {
+            out.push(("gm_params", value.map(i64::from)));
+        }
+    }
+    out
+}
+
+fn assert_equal_or_unknown(context: &str, full: &FrameHeader, mid: &FrameHeader) {
+    for ((name, full), (_, mid)) in header_facts(full).into_iter().zip(header_facts(mid)) {
+        assert!(
+            mid.is_none() || mid == full,
+            "{context}: {name} is {mid:?} from a mid-stream start but {full:?} from the start"
+        );
+    }
+}
+
+fn assert_state_equal_or_unknown(context: &str, full: &DecoderState, mid: &DecoderState) {
+    for index in 0..8 {
+        let Some(mid_slot) = mid.slot(index) else {
+            continue;
+        };
+        let full_slot = full
+            .slot(index)
+            .unwrap_or_else(|| panic!("{context}: slot {index} known mid-stream only"));
+        assert_eq!(
+            mid_slot.frame_type(),
+            full_slot.frame_type(),
+            "{context}: slot {index}"
+        );
+        assert_eq!(
+            mid_slot.order_hint(),
+            full_slot.order_hint(),
+            "{context}: slot {index}"
+        );
+        assert!(
+            mid_slot.size().is_none() || mid_slot.size() == full_slot.size(),
+            "{context}: slot {index} size"
+        );
+        for (m, f) in mid_slot
+            .saved_order_hints()
+            .iter()
+            .zip(full_slot.saved_order_hints())
+        {
+            assert!(
+                m.is_none() || *m == f,
+                "{context}: slot {index} saved order hints"
+            );
+        }
+        for (m, f) in mid_slot.gm_params().iter().zip(full_slot.gm_params()) {
+            assert!(m.is_none() || *m == f, "{context}: slot {index} gm params");
+        }
+    }
+}
+
+/// Starting a walk at a later temporal unit (the sequence header kept in
+/// front) must give, for every frame header and every reference slot, either
+/// the value the from-the-start walk gives or `None`. The from-the-start
+/// values are the ones `av1_trace_oracle` checks against FFmpeg. Every frame
+/// header the full walk reads must also be read mid-stream.
+#[test]
+fn mid_stream_start_reports_none_never_a_guess() {
+    use broadcast_bitstream::av1::FrameTracker;
+    for name in [
+        "av1/av1-1-b8-05-mv.ivf",
+        "av1/av1-1-b8-22-svc-L1T2.ivf",
+        "av1/av1-1-b8-22-svc-L2T2.ivf",
+        "av1/av1-1-b8-23-film_grain-50.ivf",
+        "av1/av1-1-b8-24-monochrome.ivf",
+    ] {
+        let bytes = fixture(name);
+        let stream = ivf_payload(&bytes);
+        let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
+        let seq_obu = obus
+            .iter()
+            .find(|obu| obu.header().obu_type() == ObuType::SequenceHeader)
+            .expect("sequence header");
+        let seq_bytes =
+            &stream[seq_obu.offset()..seq_obu.payload_offset() + seq_obu.payload().len()];
+        let mut full = FrameTracker::new();
+        let mut full_headers = Vec::new();
+        let mut full_states = Vec::new();
+        for obu in &obus {
+            full_headers.push(full.push(obu, &limits()).expect("full walk").cloned());
+            full_states.push(full.state().clone());
+        }
+        let unit_starts: Vec<usize> = obus
+            .iter()
+            .enumerate()
+            .filter(|(_, obu)| obu.header().obu_type() == ObuType::TemporalDelimiter)
+            .map(|(index, _)| index)
+            .collect();
+        for &start in unit_starts.iter().skip(1) {
+            let mut cut = seq_bytes.to_vec();
+            cut.extend_from_slice(&stream[obus[start].offset()..]);
+            let mid_obus = walk_low_overhead(&cut, &limits(), &mut Default::default());
+            assert_eq!(mid_obus.len(), obus.len() - start + 1, "{name}");
+            let mut mid = FrameTracker::new();
+            mid.push(&mid_obus[0], &limits()).expect("sequence header");
+            for (offset, obu) in mid_obus.iter().enumerate().skip(1) {
+                let index = start + offset - 1;
+                let context = format!("{name} from OBU {start}, OBU {index}");
+                let header = mid.push(obu, &limits()).expect("mid walk").cloned();
+                match (&full_headers[index], &header) {
+                    (Some(full), Some(mid)) => assert_equal_or_unknown(&context, full, mid),
+                    (Some(_), None) => panic!("{context}: frame header skipped mid-stream"),
+                    (None, Some(_)) => panic!("{context}: frame header read twice"),
+                    (None, None) => {}
+                }
+                assert_state_equal_or_unknown(&context, &full_states[index], mid.state());
+            }
+        }
+    }
+}
