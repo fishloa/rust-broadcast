@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `seamless`: SMPTE ST 2022-7:2019 seamless protection switching (#4536). `SeamlessMerger` is a sans-IO `Stage` that merges the RTP datagrams of two or more redundant paths into one stream in sequence order, first copy wins; a hole waits `MergeBounds::max_skew` for another path's copy, the output starts after a startup window of the same length at the earliest packet, copies are matched by sequence number over `rtp-packet`'s `ReorderBuffer` and by RTP timestamp when the window is wider than half the sequence space (Annex A), and each run of packets no path delivered is a `Loss` that converts into a `Damage`. `ReceiverClass`/`StreamClass` carry Table 1's path differential bounds; `MergeBounds::for_profile` builds the preset.
+- Depends on `broadcast-common` and `rtp-packet`.
+
 ### Documentation
 
 - README example reads its one small document through `broadcast_common::bounded` with an explicit limit instead of `std::fs::read`.

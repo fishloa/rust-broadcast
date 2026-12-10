@@ -7,10 +7,13 @@
 //! redundant paths apart), the frame count, timestamp reference, scrambling,
 //! FEC usage and clock frequency, the optional video source format
 //! (MAP/FRAME/FRATE/SAMPLE), the optional video timestamp and the optional
-//! header extension. The RTP header is `rtp-packet`'s; the SDI payload, ST
-//! 2022-5 FEC and the ST 2022-7 merge are out of scope.
+//! header extension. The RTP header is `rtp-packet`'s; the SDI payload and
+//! ST 2022-5 FEC are out of scope.
 //!
-//! It depends only on `broadcast-core`. Every enum keeps an unknown wire
+//! [`seamless`] is the ST 2022-7 merger: redundant RTP paths in, one RTP
+//! stream out, with every unrecoverable loss reported.
+//!
+//! It depends on `broadcast-core`, `broadcast-common` and `rtp-packet`. Every enum keeps an unknown wire
 //! value in a reserved catch-all, so the header round-trips byte for byte,
 //! checked against a real HBRMT capture. `no_std` + `alloc`.
 //!
@@ -65,11 +68,15 @@
 //!   `examples/build_hbrmt.rs`.
 //! - Walk the header extension's items: [`PayloadHeader::extension_items`],
 //!   [`ExtensionItem`], no example yet.
+//! - Merge two redundant ST 2022-7 paths into one RTP stream:
+//!   [`seamless::SeamlessMerger`], [`seamless::MergeBounds::for_profile`],
+//!   `examples/merge_2022_7.rs`.
 //!
 //! # Modules
 //!
-//! The crate has no public modules: [`PayloadHeader`], its field types and
-//! [`Error`] are at the crate root.
+//! - [`seamless`]: the ST 2022-7 seamless protection switching merger.
+//!
+//! [`PayloadHeader`], its field types and [`Error`] are at the crate root.
 //!
 //! # Feature flags
 //!
@@ -81,8 +88,8 @@
 //!
 //! SMPTE ST 2022-6:2012 §6.4 (High Bit Rate Media Payload Header), in
 //! `private/specs-verified/smpte/st2022/st2022-6-framing.md`; SMPTE ST
-//! 2022-7:2019 for the `VSID` use, in
-//! `private/specs-verified/smpte/st2022/st2022-7-hitless.md`.
+//! 2022-7:2019 §4, §6, §7 Table 1 and Annex A for the merger and the `VSID`
+//! use, in `private/specs-verified/smpte/st2022/st2022-7-hitless.md`.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]

@@ -401,9 +401,9 @@ lifecycle = "active"
 
 [crate.st2022]
 domain = "live"
-summary = "SMPTE ST 2022-6 HBRMT (SDI over IP) RTP payload header."
-standards = "SMPTE ST 2022-6:2012"
-what = "Parses and serializes the HBRMT payload header that carries uncompressed SDI over RTP. ST 2022-7 seamless protection switching is not implemented anywhere in the workspace."
+summary = "SMPTE ST 2022-6 HBRMT (SDI over IP) RTP payload header and the ST 2022-7 seamless switching merger."
+standards = "SMPTE ST 2022-6:2012, SMPTE ST 2022-7:2019"
+what = "Parses and serializes the HBRMT payload header that carries uncompressed SDI over RTP, and merges redundant ST 2022-7 RTP paths into one stream without a switch-over gap, reporting every packet no path delivered."
 crates_io = true
 lifecycle = "active"
 

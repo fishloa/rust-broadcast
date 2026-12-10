@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `MergePolicy::Hitless2022_7 { bounds }`: SMPTE ST 2022-7 seamless protection switching in `ByteMerge` (#4536), over `st2022::seamless::SeamlessMerger`. Each source is a path; the merged messages are the reconstructed RTP stream in sequence order. `ByteMerge::take_damage` returns each run of packets no path delivered and each message the merger skipped; `ByteMerge::finish` gives up the holes still waited on at the end of input. A hitless merge counts the packets it holds against `max_queued` (`MergeConfigError::HitlessQueueTooSmall` when the queue cannot hold `2 * max_held + 3`), and `MergeConfigError::Hitless` carries a bounds error from the merger. Depends on `st2022`.
+
 ### Documentation
 
 - examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.
