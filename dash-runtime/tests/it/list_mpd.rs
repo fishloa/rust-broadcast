@@ -248,14 +248,10 @@ fn a_list_mpd_with_two_imports_plays_both_in_order() {
     );
 }
 
-#[test]
-fn a_linked_period_resolves_from_the_playhead_without_holding_back_earlier_periods() {
-    // Table 5: @earliestResolutionTimeOffset is the offset from PeriodStart
-    // to the smallest playhead position at which the import may be
-    // requested. The Linked Period starts at 6 s with an offset of 2 s, so
-    // the request waits for the playhead to reach 4 s: after the regular
-    // Period's segments 1 (0 s) and 2 (2 s) and a segment starting at 4 s
-    // (Number 3) are requested, and before any request of the Linked Period.
+/// A regular 6 s Period then a Linked Period with an offset of 2 s, each
+/// `<Period>` opening tag given: the import must wait for the playhead to
+/// reach 6 - 2 = 4 s.
+fn assert_resolves_at_four_seconds(main: &str, linked: &str) {
     let ad = ad_mpd();
     let sets_at = ad.find("<AdaptationSet").unwrap();
     let sets_end = ad.rfind("</AdaptationSet>").unwrap() + "</AdaptationSet>".len();
@@ -264,8 +260,8 @@ fn a_linked_period_resolves_from_the_playhead_without_holding_back_earlier_perio
         r#"<?xml version="1.0"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1.5S"
  profiles="urn:mpeg:dash:profile:list:2024">
- <Period id="main" start="PT0S" duration="PT6S"><BaseURL>regular/</BaseURL>{sets}</Period>
- <Period id="ad" start="PT6S" duration="PT6S"><ImportedMPD earliestResolutionTimeOffset="2">imported/ad/manifest.mpd</ImportedMPD></Period>
+ {main}<BaseURL>regular/</BaseURL>{sets}</Period>
+ {linked}<ImportedMPD earliestResolutionTimeOffset="2">imported/ad/manifest.mpd</ImportedMPD></Period>
 </MPD>"#
     );
     let run = run(
@@ -312,6 +308,32 @@ fn a_linked_period_resolves_from_the_playhead_without_holding_back_earlier_perio
     for period in &run.periods {
         assert_period_plays(period);
     }
+}
+
+#[test]
+fn a_linked_period_resolves_from_the_playhead_without_holding_back_earlier_periods() {
+    // Table 5: @earliestResolutionTimeOffset is the offset from PeriodStart
+    // to the smallest playhead position at which the import may be
+    // requested. The Linked Period starts at 6 s with an offset of 2 s, so
+    // the request waits for the playhead to reach 4 s: after the regular
+    // Period's segments 1 (0 s) and 2 (2 s) and a segment starting at 4 s
+    // (Number 3) are requested, and before any request of the Linked Period.
+    assert_resolves_at_four_seconds(
+        r#"<Period id="main" start="PT0S" duration="PT6S">"#,
+        r#"<Period id="ad" start="PT6S" duration="PT6S">"#,
+    );
+}
+
+#[test]
+fn a_linked_period_without_start_resolves_from_its_derived_period_start() {
+    // 5.3.2.1: with no @start, the first Period of a static presentation
+    // starts at 0 and a Period after one with @duration starts at the
+    // previous PeriodStart + @duration = 0 + 6 s. Table 5 measures the
+    // offset from that derived PeriodStart: the import waits for 4 s too.
+    assert_resolves_at_four_seconds(
+        r#"<Period id="main" duration="PT6S">"#,
+        r#"<Period id="ad" duration="PT6S">"#,
+    );
 }
 
 #[test]

@@ -447,3 +447,47 @@ fn a_partial_shorter_than_one_tick_is_refused() {
         Err(PlanError::Address(AddressError::ZeroSegmentDuration))
     ));
 }
+
+/// Pattern 1 is `P d=1`; Pattern `j > 1` is `P ssp=j-1`; one `S p=j` per
+/// Pattern in order, so each Pattern is built (and cached) before the next
+/// one references it.
+fn pattern_chain(len: u64) -> broadcast_dash::SegmentTimeline {
+    let mut tl = broadcast_dash::SegmentTimeline::default();
+    for id in 1..=len {
+        let mut run = broadcast_dash::PatternRun::default();
+        if id == 1 {
+            run.d = Some(1);
+        } else {
+            run.ssp = Some(id - 1);
+        }
+        let mut pattern = broadcast_dash::Pattern::default();
+        pattern.id = id;
+        pattern.runs = vec![run];
+        tl.patterns.push(pattern);
+        let mut s = broadcast_dash::TimelineEntry::new(1);
+        s.d = None;
+        s.p = Some(id);
+        tl.entries.push(s);
+    }
+    tl
+}
+
+#[test]
+fn a_chain_of_pattern_references_is_refused_at_the_second_level() {
+    // Table 25: P@ssp "shall not be present if the Pattern element is
+    // referenced from another Pattern element". Pattern 2 references 1 (one
+    // level, allowed); Pattern 3 references 2, which itself references 1:
+    // two levels, refused with a typed error naming Pattern 3, however the
+    // chain was reached (here through Pattern 2 already built for S p=2).
+    assert!(TimelineIndex::build(&pattern_chain(2), 1, None, 1_000).is_ok());
+    assert!(matches!(
+        TimelineIndex::build(&pattern_chain(3), 1, None, 1_000),
+        Err(AddressError::PatternCycle { id: 3, .. })
+    ));
+    // A chain long enough to exhaust the stack if it were nested is refused
+    // the same way, at the same Pattern.
+    assert!(matches!(
+        TimelineIndex::build(&pattern_chain(50_000), 1, None, 1_000_000),
+        Err(AddressError::PatternCycle { id: 3, .. })
+    ));
+}

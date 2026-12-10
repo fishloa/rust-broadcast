@@ -35,7 +35,11 @@ struct Played {
 /// and Numbers 898 453 413 and 898 453 414) and answers 404 for any other
 /// path; every committed body must be accepted. The snapshot's audio
 /// AdaptationSet has no committed segment, so it is cut from the MPD text.
-fn play_urlparam(mpd_bytes: &[u8], rounds: u64) -> Played {
+fn play_urlparam(
+    mpd_bytes: &[u8],
+    rounds: u64,
+    final_url: impl Fn(&url::Url) -> Option<String>,
+) -> Played {
     let text = String::from_utf8(mpd_bytes.to_vec()).unwrap();
     let audio = text.find(r#"<AdaptationSet id="2""#).unwrap();
     let audio_end =
@@ -66,9 +70,12 @@ fn play_urlparam(mpd_bytes: &[u8], rounds: u64) -> Played {
             match action {
                 Action::FetchMpd { url, headers, .. } => {
                     played.mpd_urls.push((url.as_str().to_owned(), headers));
-                    client
-                        .on_mpd_with(mpd_bytes, &ResponseMeta::at(now), now)
-                        .unwrap();
+                    let answered = final_url(&url);
+                    let mut meta = ResponseMeta::at(now);
+                    if let Some(f) = answered.as_deref() {
+                        meta = meta.with_final_url(f);
+                    }
+                    client.on_mpd_with(mpd_bytes, &meta, now).unwrap();
                 }
                 Action::FetchUtcTiming { id, .. } => client
                     .on_utc_failure(id, broadcast_net::failures::Failure::Status(404), now)
@@ -127,7 +134,7 @@ fn livesim2_urlqueryinfo_copies_the_mpd_query_into_segment_requests() {
     let mpd_bytes =
         std::fs::read(test_fixtures::require(URLPARAM_2014, "dash url params").unwrap())
             .expect("MPD bytes");
-    let played = play_urlparam(&mpd_bytes, 16);
+    let played = play_urlparam(&mpd_bytes, 16, |_| None);
     let base = "http://dash.test/dash/url-params/urlparam-2014-urlqueryinfo/V300/";
     assert_eq!(
         played.video[..3],
@@ -142,24 +149,29 @@ fn livesim2_urlqueryinfo_copies_the_mpd_query_into_segment_requests() {
     assert!(played.samples > 0, "the committed segments play");
 }
 
+fn with_mpd_params() -> String {
+    let mpd_bytes =
+        std::fs::read(test_fixtures::require(URLPARAM_2014, "dash url params").unwrap())
+            .expect("MPD bytes");
+    String::from_utf8(mpd_bytes).unwrap().replacen(
+        "<Period ",
+        r#"<RequestParam queryString="a=1" includeInRequests="mpd"/><RequestParam queryString="h=2&amp;i=3" header="X-Param" includeInRequests="mpd"/><Period "#,
+        1,
+    )
+}
+
 #[test]
 fn mpd_request_parameters_reach_every_mpd_fetch_without_growing() {
     // Table I.4 "mpd": an MPD-level RequestParam with includeInRequests="mpd"
     // and queryString="a=1" (I.3.4.2 case 3) is appended to the MPD request
     // URL (I.3.5.2, "&" because the URL has a query); a second one with
     // header="X-Param" and queryString="h=2&i=3" becomes the header value
-    // "h=2, i=3" (I.3.5.3). The refresh after minimumUpdatePeriod (2 s)
-    // carries the same URL: parameters are applied to the MPD URL the
-    // client holds, never to a URL that already carries them.
-    let mpd_bytes =
-        std::fs::read(test_fixtures::require(URLPARAM_2014, "dash url params").unwrap())
-            .expect("MPD bytes");
-    let text = String::from_utf8(mpd_bytes).unwrap().replacen(
-        "<Period ",
-        r#"<RequestParam queryString="a=1" includeInRequests="mpd"/><RequestParam queryString="h=2&amp;i=3" header="X-Param" includeInRequests="mpd"/><Period "#,
-        1,
-    );
-    let played = play_urlparam(text.as_bytes(), 16);
+    // "h=2, i=3" (I.3.5.3). Every response reports the URL it was fetched
+    // from (the URL sent, parameters included); the refresh after
+    // minimumUpdatePeriod (2 s) still carries the parameters once.
+    let played = play_urlparam(with_mpd_params().as_bytes(), 16, |url| {
+        Some(url.to_string())
+    });
     assert!(played.mpd_urls.len() >= 3, "{:?}", played.mpd_urls);
     assert_eq!(
         played.mpd_urls[0].0, URLPARAM_DOC,
@@ -171,6 +183,29 @@ fn mpd_request_parameters_reach_every_mpd_fetch_without_growing() {
             headers,
             &vec![("X-Param".to_owned(), "h=2, i=3".to_owned())]
         );
+    }
+}
+
+#[test]
+fn a_redirect_keeping_the_query_does_not_absorb_the_mpd_parameters() {
+    // The first refresh (sent with "&a=1") is redirected to moved/Manifest.mpd
+    // keeping the whole query. The client follows the redirect (A.11) but
+    // the URL it holds is the target without the "a=1" it added itself, so
+    // later refreshes carry "a=1" once and the MPD query that Segment URLs
+    // copy (useMPDUrlQuery) stays "foo=bar&tok=1" (I.2.3.2).
+    let moved = URLPARAM_DOC.replace("/Manifest.mpd?", "/moved/Manifest.mpd?");
+    let played = play_urlparam(with_mpd_params().as_bytes(), 16, |url| {
+        let text = url.to_string();
+        (text.contains("a=1") && !text.contains("/moved/"))
+            .then(|| text.replace("/Manifest.mpd?", "/moved/Manifest.mpd?"))
+    });
+    assert!(played.mpd_urls.len() >= 4, "{:?}", played.mpd_urls);
+    assert_eq!(played.mpd_urls[1].0, format!("{URLPARAM_DOC}&a=1"));
+    for (url, _) in &played.mpd_urls[2..] {
+        assert_eq!(url, &format!("{moved}&a=1"));
+    }
+    for url in played.video.iter().filter(|u| u.contains(".m4s")) {
+        assert!(url.ends_with(".m4s?foo=bar&tok=1"), "{url}");
     }
 }
 
