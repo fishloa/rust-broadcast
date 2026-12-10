@@ -189,6 +189,7 @@ impl EsDrive {
                 stash: Vec::new(),
                 pes_header: 0,
                 next_time: None,
+                last_time: None,
                 trick_mode: false,
                 remaining: 0,
             }),
@@ -211,13 +212,17 @@ struct AudioFrames {
     stash: Vec<u8>,
     pes_header: u64,
     next_time: Option<Duration>,
+    last_time: Option<Duration>,
     trick_mode: bool,
     remaining: u64,
 }
 
 /// Frame length in bytes and duration of the audio frame at the start of
-/// `data`; `Ok(None)` when more bytes are needed to read its header.
-fn audio_frame(coding: AudioCoding, data: &[u8]) -> Result<Option<(u64, Duration)>, ()> {
+/// `data`, the duration `None` for a frame that belongs to the access unit
+/// before it (an E-AC-3 dependent or additional independent substream,
+/// ETSI TS 102 366 §E.1.3.1.1); `Ok(None)` when more bytes are needed to read
+/// its header.
+fn audio_frame(coding: AudioCoding, data: &[u8]) -> Result<Option<(u64, Option<Duration>)>, ()> {
     let parsed = match coding {
         AudioCoding::MpegAudio => MpegAudioFrameHeader::parse(data)
             .map(|header| {
@@ -232,11 +237,12 @@ fn audio_frame(coding: AudioCoding, data: &[u8]) -> Result<Option<(u64, Duration
         AudioCoding::DvbDts if !data.starts_with(&DTS_CORE_SYNC_WORD.to_be_bytes()) => Err(()),
         AudioCoding::DvbAc3 => Ec3SyncframeInfo::parse_at(data, 0)
             .map(|frame| {
-                let samples = if frame.strmtyp() == EAC3_STRMTYP_DEPENDENT {
-                    0
-                } else {
-                    u32::from(frame.numblks()) * SAMPLES_PER_AUDIO_BLOCK
-                };
+                let samples =
+                    if frame.strmtyp() == EAC3_STRMTYP_DEPENDENT || frame.substreamid() != 0 {
+                        0
+                    } else {
+                        u32::from(frame.numblks()) * SAMPLES_PER_AUDIO_BLOCK
+                    };
                 (
                     (u64::from(frame.frmsiz()) + 1) * AC3_BYTES_PER_WORD,
                     samples,
@@ -258,7 +264,10 @@ fn audio_frame(coding: AudioCoding, data: &[u8]) -> Result<Option<(u64, Duration
     match parsed {
         Ok((length, samples, rate)) if length > 0 && rate > 0 => {
             let ns = u64::from(samples) * NANOS_PER_SEC / u64::from(rate);
-            Ok(Some((length, Duration::from_nanos(ns))))
+            Ok(Some((
+                length,
+                (samples > 0).then_some(Duration::from_nanos(ns)),
+            )))
         }
         Err(()) if data.len() < FRAME_HEADER_WINDOW => Ok(None),
         _ => Err(()),
@@ -620,7 +629,11 @@ impl AudioFrames {
             }
             match audio_frame(self.coding, &bytes[pos..]) {
                 Ok(Some((length, duration))) => {
-                    let Some(decode_at) = self.next_time else {
+                    let start = match duration {
+                        Some(_) => self.next_time,
+                        None => self.last_time.or(self.next_time),
+                    };
+                    let Some(decode_at) = start else {
                         model.mark_unmodelled(pid, Unmodelled::UntimedAccessUnit);
                         return;
                     };
@@ -631,7 +644,10 @@ impl AudioFrames {
                         unit = unit.with_trick_mode();
                     }
                     model.begin_access_unit(pid, unit, at);
-                    self.next_time = Some(decode_at + duration);
+                    if let Some(duration) = duration {
+                        self.last_time = Some(decode_at);
+                        self.next_time = Some(decode_at + duration);
+                    }
                     self.remaining = length;
                 }
                 Ok(None) => {
