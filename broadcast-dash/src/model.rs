@@ -871,14 +871,28 @@ pub struct AdaptationSet {
     pub content_type: Option<String>,
     /// `@par`.
     pub par: Option<String>,
+    /// `@minBandwidth` (5.3.3.2 Table 6).
+    pub min_bandwidth: Option<u32>,
+    /// `@maxBandwidth` (5.3.3.2 Table 6).
+    pub max_bandwidth: Option<u32>,
+    /// `@minWidth` (5.3.3.2 Table 6).
+    pub min_width: Option<u32>,
     /// `@maxWidth` (5.3.3.2 Table 6).
     pub max_width: Option<u32>,
+    /// `@minHeight` (5.3.3.2 Table 6).
+    pub min_height: Option<u32>,
     /// `@maxHeight` (5.3.3.2 Table 6).
     pub max_height: Option<u32>,
+    /// `@minFrameRate` (5.3.3.2 Table 6), the `FrameRateType` text.
+    pub min_frame_rate: Option<String>,
     /// `@maxFrameRate` (5.3.3.2 Table 6), the `FrameRateType` text.
     pub max_frame_rate: Option<String>,
     /// `@segmentAlignment` (`true` or a non-zero count).
     pub segment_alignment: bool,
+    /// `@subsegmentAlignment` (5.3.3.2 Table 6; `true` or a non-zero count).
+    pub subsegment_alignment: bool,
+    /// `@subsegmentStartsWithSAP` (5.3.3.2 Table 6).
+    pub subsegment_starts_with_sap: Option<u8>,
     /// `@startWithSAP`.
     pub start_with_sap: Option<u8>,
     /// `@bitstreamSwitching`.

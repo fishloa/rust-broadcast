@@ -197,9 +197,16 @@ fn a_model_with_every_field_set_round_trips() {
     aset.lang = Some("en".to_string());
     aset.content_type = Some("video".to_string());
     aset.par = Some("16:9".to_string());
+    aset.min_bandwidth = Some(500_000);
+    aset.max_bandwidth = Some(8_000_000);
+    aset.min_width = Some(640);
     aset.max_width = Some(1920);
+    aset.min_height = Some(360);
     aset.max_height = Some(1080);
+    aset.min_frame_rate = Some("25".to_string());
     aset.max_frame_rate = Some("50".to_string());
+    aset.subsegment_alignment = true;
+    aset.subsegment_starts_with_sap = Some(1);
     aset.segment_alignment = true;
     aset.start_with_sap = Some(1);
     aset.bitstream_switching = Some(true);
@@ -802,7 +809,9 @@ fn adaptation_set_ranges_are_read_and_written() {
     let bytes = std::fs::read(path).expect("read the livesim MPD");
     let mpd = Mpd::parse_with(&bytes, &crate::support::limits()).expect("the MPD parses");
     let video = &mpd.periods[0].adaptation_sets[1];
+    assert_eq!(video.min_width, Some(640));
     assert_eq!(video.max_width, Some(640));
+    assert_eq!(video.min_height, Some(360));
     assert_eq!(video.max_height, Some(360));
     assert_eq!(video.max_frame_rate.as_deref(), Some("60/2"));
     let xml = mpd.to_xml().expect("the model writes");

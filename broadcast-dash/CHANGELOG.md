@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `AdaptationSet::max_width`, `max_height` and `max_frame_rate`: `@maxWidth`, `@maxHeight` and `@maxFrameRate` (ISO/IEC 23009-1:2026 5.3.3.2 Table 6) are read and written back, for the DVB-DASH clause 4.4 checks in `media-doctor` (#4539).
+- `AdaptationSet` reads and writes the rest of its 5.3.3.2 Table 6 attributes: `min_bandwidth`/`max_bandwidth`, `min_width`/`max_width`, `min_height`/`max_height`, `min_frame_rate`/`max_frame_rate`, `subsegment_alignment` and `subsegment_starts_with_sap`, for the DVB-DASH clause 4.2.7 and 4.4 checks in `media-doctor` (#4539).
 
 ## [0.5.0] - 2026-12-08
 ### Changed

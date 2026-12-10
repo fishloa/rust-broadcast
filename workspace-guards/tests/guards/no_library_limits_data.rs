@@ -683,6 +683,11 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/model.rs",
+                "pub max_bandwidth: Option<u32>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
                 "pub max_height: Option<u32>,",
                 OPTIONAL_ATTRIBUTE,
             ),

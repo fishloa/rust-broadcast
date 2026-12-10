@@ -1251,14 +1251,31 @@ fn write_adaptation_set(w: &mut Writer<Vec<u8>>, a: &AdaptationSet) -> Result<()
     if let Some(v) = &a.par {
         e.push_attribute(("par", v.as_str()));
     }
-    if let Some(v) = a.max_width {
-        e.push_attribute(("maxWidth", v.to_string().as_str()));
+    for (name, value) in [
+        ("minBandwidth", a.min_bandwidth),
+        ("maxBandwidth", a.max_bandwidth),
+        ("minWidth", a.min_width),
+        ("maxWidth", a.max_width),
+        ("minHeight", a.min_height),
+        ("maxHeight", a.max_height),
+    ] {
+        if let Some(v) = value {
+            e.push_attribute((name, v.to_string().as_str()));
+        }
     }
-    if let Some(v) = a.max_height {
-        e.push_attribute(("maxHeight", v.to_string().as_str()));
+    for (name, value) in [
+        ("minFrameRate", &a.min_frame_rate),
+        ("maxFrameRate", &a.max_frame_rate),
+    ] {
+        if let Some(v) = value {
+            e.push_attribute((name, v.as_str()));
+        }
     }
-    if let Some(v) = &a.max_frame_rate {
-        e.push_attribute(("maxFrameRate", v.as_str()));
+    if a.subsegment_alignment {
+        e.push_attribute(("subsegmentAlignment", "true"));
+    }
+    if let Some(v) = a.subsegment_starts_with_sap {
+        e.push_attribute(("subsegmentStartsWithSAP", v.to_string().as_str()));
     }
     if let Some(v) = &a.lang {
         e.push_attribute(("lang", v.as_str()));
