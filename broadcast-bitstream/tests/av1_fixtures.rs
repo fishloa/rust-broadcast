@@ -579,3 +579,63 @@ fn malformed_headers_are_findings_not_a_failed_walk() {
         "classification continues"
     );
 }
+
+#[test]
+fn obu_byte_limit_is_compared_without_truncation() {
+    let annexb = fixture("av1/av1-1-b8-22-svc-L1T2.annexb");
+    let reference = walk_annex_b(&annexb, &limits(), &mut Default::default());
+    if let Ok(wide) = usize::try_from(1u64 << 32) {
+        let mut findings = Default::default();
+        let obus = walk_annex_b(&annexb, &limits().with_max_obu_bytes(wide), &mut findings);
+        assert_eq!(obus.len(), reference.len());
+        assert!(findings.is_empty());
+    }
+}
+
+#[test]
+fn temporal_unit_limit_keeps_whole_units_numbered_from_zero() {
+    let bytes = fixture("av1/av1-1-b8-01-size-16x16.ivf");
+    let stream = ivf_payload(&bytes);
+    let all = walk_low_overhead(&stream, &limits(), &mut Default::default());
+    let first_unit = all
+        .iter()
+        .filter(|obu| obu.temporal_unit() == all[0].temporal_unit())
+        .count();
+    assert!(first_unit >= 3, "TD, sequence header and frame");
+    assert_eq!(all[0].temporal_unit(), 0, "ordinals start at zero");
+    let mut findings = Default::default();
+    let one = walk_low_overhead(&stream, &limits().with_max_temporal_units(1), &mut findings);
+    assert_eq!(one.len(), first_unit, "the one permitted unit is whole");
+    assert!(!findings.is_empty(), "the cut is reported");
+}
+
+#[test]
+fn annex_b_obu_size_disagreeing_with_obu_length_is_a_finding() {
+    let mut findings = Default::default();
+    let obus = walk_annex_b(
+        &[0x05, 0x04, 0x03, 0x12, 0x00, 0xFF],
+        &limits(),
+        &mut findings,
+    );
+    assert!(
+        !findings.is_empty(),
+        "B.3: inconsistent obu_size and obu_length"
+    );
+    assert!(obus.iter().all(|obu| obu.payload().is_empty()));
+}
+
+#[test]
+fn obu_byte_preset_admits_a_conforming_frame_of_the_profile_level() {
+    use broadcast_core::Profile;
+    // Annex A: CompressedRatio >= 0.8 with UnCompressedSize =
+    // MaxPicSize * PicSizeProfileFactor(36) / 8, i.e. MaxPicSize * 45 / 8 bytes.
+    for (profile, max_pic_size) in [
+        (Profile::Embedded, 2_359_296u64),
+        (Profile::Device, 8_912_896),
+        (Profile::Server, 35_651_584),
+        (Profile::Headend, 35_651_584),
+    ] {
+        let limit = Av1Limits::for_profile(profile).max_obu_bytes() as u64;
+        assert!(limit >= max_pic_size * 45 / 8, "{profile:?}: {limit}");
+    }
+}
