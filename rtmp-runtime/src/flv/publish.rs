@@ -84,6 +84,23 @@ impl PublishTrack {
         matches!(self, Self::Video { .. } | Self::EnhancedVideo { .. })
     }
 
+    /// Whether this track opens in the legacy Annex E layout when it is the
+    /// first of its media type (AVC and AAC).
+    #[must_use]
+    pub fn is_legacy(&self) -> bool {
+        matches!(self, Self::Video { .. } | Self::Audio { .. })
+    }
+
+    /// The FourCC an E-RTMP message of this track names (`avc1`/`mp4a` for
+    /// AVC/AAC), and whether it is a video codec.
+    #[must_use]
+    pub fn fourcc_bytes(&self) -> ([u8; 4], bool) {
+        match self.fourcc_and_record().0 {
+            Ok(video) => (video.to_bytes(), true),
+            Err(audio) => (audio.to_bytes(), false),
+        }
+    }
+
     /// The FourCC and configuration record this track opens an E-RTMP
     /// multitrack message with (a legacy AVC/AAC track uses `avc1`/`mp4a`),
     /// as a video or an audio codec.

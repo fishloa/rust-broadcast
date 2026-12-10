@@ -366,7 +366,28 @@ impl EnhancedCaps {
     /// The first thing a publish of `tracks` would send that was not
     /// offered.
     pub fn check_publish(&self, tracks: &[crate::flv::PublishTrack]) -> Result<(), NotOffered> {
-        let _ = tracks;
+        for (track, track_id) in tracks.iter().zip(crate::flv::track_ids(tracks)) {
+            let multitrack = track_id != crate::flv::ExTrackId::DEFAULT;
+            if track.is_legacy() && !multitrack {
+                continue;
+            }
+            let (fourcc, video) = track.fourcc_bytes();
+            let mapped = if video {
+                self.video_info(fourcc)
+            } else {
+                self.audio_info(fourcc)
+            };
+            if !self.lists(fourcc) && mapped.is_none() {
+                return Err(NotOffered::Codec(fourcc));
+            }
+            if multitrack
+                && !self
+                    .caps_ex
+                    .is_some_and(|caps| caps.contains(CapsEx::MULTITRACK))
+            {
+                return Err(NotOffered::Multitrack);
+            }
+        }
         Ok(())
     }
 }
