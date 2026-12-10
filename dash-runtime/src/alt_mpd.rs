@@ -10,15 +10,13 @@
 //! `execution-delta`, `expected-duration` and `execution-count` states.
 //! Verbatim text: `private/specs-verified/dash/23009-1-2026/05-16-alternative-media-presentations.md`.
 //!
-//! The host owns time and media: it reports the main presentation's
-//! playhead ([`AltScheduler::on_playhead`]), fetches the alternative MPDs
-//! [`AltScheduler::due_resolutions`] names (with the `altmpd` Annex I query
-//! of [`crate::mpd::urls::alternative_mpd_request_params`] answered by
-//! [`AltScheduler::state`]), reports each one's duration APD, plays the
-//! alternative presentation when an [`AltStep::Execute`] says so, reports its
-//! progress, and moves the main playhead to the resumption time of
-//! [`AltStep::Resume`]. All times are media times of the main presentation,
-//! relative to the start of the Period that carries the event.
+//! [`crate::client::DashClient`] drives the model: it feeds the events
+//! each MPD carries, fetches the alternative MPDs the model says are due,
+//! executes the event at the playhead and returns to the main presentation
+//! at the resumption time. The public surface here is [`AltKind`], which
+//! [`crate::client::Output::AlternativeStarted`] reports. All times are media
+//! times of the main presentation, relative to the start of the Period that
+//! carries the event.
 //!
 //! Readings the code takes:
 //!
@@ -39,10 +37,8 @@
 //! * `@maxDuration` absent is infinity (Table 63), so `APDmax` is
 //!   `Option<Duration>` with `None` unbounded; a live alternative
 //!   presentation has no APD either, and its `APDA` is then `APDmax`.
-//! * Execution counts as successful when [`AltStep::Execute`] is returned;
-//!   a host that cannot start the presentation calls
-//!   [`AltScheduler::on_start_failed`], which takes the count back
-//!   (5.16.2.2.6 NOTE 3).
+//! * Execution counts as successful when the switch is made; a failed
+//!   start takes the count back (5.16.2.2.6 NOTE 3).
 //! * `execution-delta` is written in seconds with up to six decimals.
 
 use std::collections::BTreeMap;
