@@ -649,14 +649,16 @@ impl VideoFormat {
     fn row_index(&self, row_number: u16, field: bool) -> Option<usize> {
         let row_number = usize::from(row_number);
         let index = row_number / self.pgroup.rows();
-        (row_number % self.pgroup.rows() == 0 && index < self.rows(field)).then_some(index)
+        (row_number.is_multiple_of(self.pgroup.rows()) && index < self.rows(field)).then_some(index)
     }
 
     fn placement(&self, segment: &SrdSegment<'_>) -> Option<Range<usize>> {
         let row = self.row_index(segment.row_number, segment.field)?;
         let offset = usize::from(segment.offset);
         let per_row = self.pgroup.pixels_per_row();
-        if offset % per_row != 0 || segment.data.len() % self.pgroup.octets() != 0 {
+        if !offset.is_multiple_of(per_row)
+            || !segment.data.len().is_multiple_of(self.pgroup.octets())
+        {
             return None;
         }
         let start = offset / per_row * self.pgroup.octets();
@@ -766,7 +768,7 @@ pub fn packetise(
             (budget, SRD_HEADER_LEN)
         }
         Packing::Block => {
-            if BPM_PAYLOAD_OCTETS % octets != 0 {
+            if !BPM_PAYLOAD_OCTETS.is_multiple_of(octets) {
                 return Err(invalid(
                     "st2110_20_packing",
                     octets as u64,

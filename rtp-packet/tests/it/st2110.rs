@@ -17,7 +17,7 @@ use rtp_packet::payload::st2110_30::{
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
-use test_fixtures::process::{output_bounded, require_tool, scratch_dir};
+use test_fixtures::process::{output_bounded, require_tool, scratch_dir, tool};
 
 const WHO: &str = "rtp-packet st2110";
 const TOOL_DEADLINE: Duration = Duration::from_secs(120);
@@ -53,7 +53,7 @@ fn ffmpeg(args: &[&str]) -> Option<Vec<u8>> {
         return None;
     }
     let out = output_bounded(
-        Command::new("ffmpeg")
+        Command::new(tool("ffmpeg"))
             .args(["-hide_banner", "-loglevel", "error"])
             .args(args)
             .arg("pipe:1"),
@@ -90,7 +90,7 @@ fn tshark(packets: &[Vec<u8>], decode_as: &[&str], fields: &[&str]) -> Option<Ve
     std::fs::write(&hex, text).unwrap();
     let ports = format!("{UDP_PORT},{UDP_PORT}");
     let made = output_bounded(
-        Command::new("text2pcap")
+        Command::new(tool("text2pcap"))
             .args(["-q", "-u", &ports])
             .arg(&hex)
             .arg(&pcap),
@@ -102,7 +102,7 @@ fn tshark(packets: &[Vec<u8>], decode_as: &[&str], fields: &[&str]) -> Option<Ve
         "{}",
         String::from_utf8_lossy(&made.stderr)
     );
-    let mut cmd = Command::new("tshark");
+    let mut cmd = Command::new(tool("tshark"));
     cmd.arg("-r").arg(Path::new(&pcap));
     for d in decode_as {
         cmd.args(["-d", d]);
@@ -362,7 +362,7 @@ fn video_pictures_equal_what_ffmpeg_encodes() {
         };
         assert_eq!(out.units.len(), FRAMES * per_frame, "{}", v.rel);
         let Some(expected) = expected_pictures(v, &format) else {
-            return;
+            continue;
         };
         let got: Vec<&Vec<u8>> = out.units.iter().map(|p| &p.data).collect();
         assert_eq!(got, expected.iter().collect::<Vec<_>>(), "{}", v.rel);

@@ -402,9 +402,9 @@ pub struct VideoFmtp {
     pub tcs: Option<Tcs>,
     /// `RANGE`; absent means `NARROW`.
     pub range: Option<SignalRange>,
-    /// `MAXUDP`, the maximum UDP size; absent means the Standard UDP Size
-    /// Limit of ST 2110-10.
-    pub max_udp_size: Option<u16>,
+    /// `MAXUDP` (§7.3), the maximum UDP size; absent means the Standard UDP
+    /// Size Limit of ST 2110-10.
+    pub signalled_udp_size: Option<u16>,
     /// `PAR`; absent means `1:1`.
     pub pixel_aspect_ratio: Option<PixelAspectRatio>,
 }
@@ -426,7 +426,7 @@ impl VideoFmtp {
             segmented: false,
             tcs: None,
             range: None,
-            max_udp_size: None,
+            signalled_udp_size: None,
             pixel_aspect_ratio: None,
         }
     }
@@ -528,7 +528,7 @@ impl VideoFmtp {
                 RANGE => {
                     out.range = Some(token(&SignalRange::ALL, SignalRange::name, value, RANGE)?)
                 }
-                MAXUDP => out.max_udp_size = Some(decimal(value, MAXUDP)?),
+                MAXUDP => out.signalled_udp_size = Some(decimal(value, MAXUDP)?),
                 _ => {
                     let (w, h) = value
                         .split_once(ASPECT_SEPARATOR)
@@ -595,7 +595,7 @@ impl VideoFmtp {
         if let Some(range) = &self.range {
             put(RANGE, Some(range));
         }
-        if let Some(size) = &self.max_udp_size {
+        if let Some(size) = &self.signalled_udp_size {
             put(MAXUDP, Some(size));
         }
         if let Some(par) = &self.pixel_aspect_ratio {
@@ -608,6 +608,7 @@ impl VideoFmtp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::ToString;
     use alloc::vec;
 
     /// §7.7, the informative example, joined onto one line.
@@ -642,7 +643,7 @@ mod tests {
         f.packing_mode = Some(PackingMode::Block);
         f.ssn = Some(Ssn::St2110_20_2022);
         f.range = Some(SignalRange::FullProtect);
-        f.max_udp_size = Some(8960);
+        f.signalled_udp_size = Some(8960);
         f.pixel_aspect_ratio = Some(PixelAspectRatio::new(12, 11).unwrap());
         let text = f.to_param_string();
         assert_eq!(

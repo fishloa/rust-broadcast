@@ -1,5 +1,6 @@
 use super::*;
 use crate::Ssrc;
+use alloc::string::ToString;
 use alloc::vec;
 
 fn format(sampling: Sampling, depth: Depth, width: u16, height: u16, scan: Scan) -> VideoFormat {

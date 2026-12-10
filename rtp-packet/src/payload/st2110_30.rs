@@ -27,6 +27,7 @@ use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::damage::Damage;
 use broadcast_core::error::InvalidValue;
+use broadcast_core::wire::Reader;
 use core::fmt;
 use core::ops::Range;
 use core::time::Duration;
@@ -43,7 +44,6 @@ pub const L24_ENCODING_NAME: &str = "L24";
 pub const L16_SAMPLE_OCTETS: usize = 2;
 /// Octets of one `L24` sample.
 pub const L24_SAMPLE_OCTETS: usize = 3;
-const L24_SIGN_SHIFT: u32 = i32::BITS - L24_SAMPLE_OCTETS as u32 * u8::BITS;
 const L24_MIN: i32 = -(1 << (L24_SAMPLE_OCTETS as u32 * u8::BITS - 1));
 const L24_MAX: i32 = (1 << (L24_SAMPLE_OCTETS as u32 * u8::BITS - 1)) - 1;
 
@@ -167,22 +167,20 @@ impl PcmFormat {
 /// number of sampling instants (RFC 3190 §7 keeps every channel of an instant
 /// in one packet).
 pub fn decode_samples(format: &PcmFormat, payload: &[u8]) -> Result<Vec<i32>> {
-    if payload.len() % format.frame_octets() != 0 {
+    if !payload.len().is_multiple_of(format.frame_octets()) {
         return Err(invalid(
             "pcm_payload_len",
             payload.len() as u64,
             "not a whole number of sampling instants",
         ));
     }
-    let samples = payload.chunks_exact(format.encoding.sample_octets());
-    Ok(match format.encoding {
-        PcmEncoding::L16 => samples
-            .map(|s| i32::from(i16::from_be_bytes([s[0], s[1]])))
-            .collect(),
-        PcmEncoding::L24 => samples
-            .map(|s| i32::from_be_bytes([s[0], s[1], s[2], 0]) >> L24_SIGN_SHIFT)
-            .collect(),
-    })
+    let mut r = Reader::new(payload);
+    let count = payload.len() / format.encoding.sample_octets();
+    let samples = (0..count).map(|_| match format.encoding {
+        PcmEncoding::L16 => r.i16(L16_ENCODING_NAME).map(i32::from),
+        PcmEncoding::L24 => r.i24(L24_ENCODING_NAME),
+    });
+    Ok(samples.collect::<core::result::Result<Vec<_>, _>>()?)
 }
 
 /// Append the payload of interleaved `samples` to `out`; `out` is unchanged on
@@ -194,7 +192,7 @@ pub fn decode_samples(format: &PcmFormat, payload: &[u8]) -> Result<Vec<i32>> {
 /// instants (`pcm_samples_len`) or a sample is outside the encoding's range
 /// (`pcm_sample`).
 pub fn encode_samples(format: &PcmFormat, samples: &[i32], out: &mut Vec<u8>) -> Result<()> {
-    if samples.len() % usize::from(format.channels) != 0 {
+    if !samples.len().is_multiple_of(usize::from(format.channels)) {
         return Err(invalid(
             "pcm_samples_len",
             samples.len() as u64,
@@ -229,7 +227,7 @@ const NANOS_PER_SECOND: u128 = 1_000_000_000;
 /// whole, non-zero number of sampling periods.
 pub fn frames_per_packet(sample_rate: u32, packet_time: Duration) -> Result<u32> {
     let ticks = u128::from(sample_rate) * packet_time.as_nanos();
-    if ticks == 0 || ticks % NANOS_PER_SECOND != 0 {
+    if ticks == 0 || !ticks.is_multiple_of(NANOS_PER_SECOND) {
         return Err(invalid(
             "pcm_packet_time",
             u64::from(sample_rate),
@@ -246,7 +244,7 @@ pub fn frames_per_packet(sample_rate: u32, packet_time: Duration) -> Result<u32>
 pub fn packet_time(sample_rate: u32, frames: u32) -> Option<Duration> {
     let nanos = u128::from(frames) * NANOS_PER_SECOND;
     let rate = u128::from(sample_rate);
-    if rate == 0 || nanos % rate != 0 {
+    if rate == 0 || !nanos.is_multiple_of(rate) {
         return None;
     }
     u64::try_from(nanos / rate).ok().map(Duration::from_nanos)
@@ -273,16 +271,16 @@ pub fn packet_frames(total_frames: usize, frames_per_packet: u32) -> Result<Vec<
 
 /// The base sampling rate every level uses, in Hz (§6.1: mandatory).
 pub const BASE_SAMPLE_RATE: u32 = 48_000;
-/// The doubled sampling rate of the `X` levels, in Hz.
-pub const DOUBLE_SAMPLE_RATE: u32 = 96_000;
-/// The packet time of levels A and AX.
+/// The higher sampling rate of the `X` levels, in Hz (§6.1, §7).
+pub const HIGH_SAMPLE_RATE: u32 = 96_000;
+/// The packet time of levels A and AX (§7 Tables 2 and 3).
 pub const STANDARD_PACKET_TIME: Duration = Duration::from_micros(1_000);
-/// The packet time of levels B, BX, C and CX.
+/// The packet time of levels B, BX, C and CX (§7 Tables 2 and 3).
 pub const SHORT_PACKET_TIME: Duration = Duration::from_micros(125);
 const STEREO_GROUP_LIMIT: u16 = 4;
 const SINGLE_STREAM_LIMIT: u16 = 8;
 const FIRST_MULTICHANNEL: u16 = 9;
-const DOUBLE_RATE_CHANNEL_LIMIT: u16 = 32;
+const HIGH_RATE_CHANNEL_LIMIT: u16 = 32;
 const CHANNEL_LIMIT: u16 = 64;
 
 /// One row of §7 Table 2 or Table 3.
@@ -315,7 +313,7 @@ const SENDER_A: [LevelRow; 1] = [row(
     SINGLE_STREAM_LIMIT,
 )];
 const SENDER_AX: [LevelRow; 1] = [row(
-    DOUBLE_SAMPLE_RATE,
+    HIGH_SAMPLE_RATE,
     STANDARD_PACKET_TIME,
     1,
     STEREO_GROUP_LIMIT,
@@ -327,7 +325,7 @@ const SENDER_B: [LevelRow; 1] = [row(
     SINGLE_STREAM_LIMIT,
 )];
 const SENDER_BX: [LevelRow; 1] = [row(
-    DOUBLE_SAMPLE_RATE,
+    HIGH_SAMPLE_RATE,
     SHORT_PACKET_TIME,
     1,
     SINGLE_STREAM_LIMIT,
@@ -339,10 +337,10 @@ const SENDER_C: [LevelRow; 1] = [row(
     CHANNEL_LIMIT,
 )];
 const SENDER_CX: [LevelRow; 1] = [row(
-    DOUBLE_SAMPLE_RATE,
+    HIGH_SAMPLE_RATE,
     SHORT_PACKET_TIME,
     FIRST_MULTICHANNEL,
-    DOUBLE_RATE_CHANNEL_LIMIT,
+    HIGH_RATE_CHANNEL_LIMIT,
 )];
 
 const RECEIVER_A: [LevelRow; 1] = SENDER_A;
@@ -354,7 +352,7 @@ const RECEIVER_AX: [LevelRow; 2] = [
         SINGLE_STREAM_LIMIT,
     ),
     row(
-        DOUBLE_SAMPLE_RATE,
+        HIGH_SAMPLE_RATE,
         STANDARD_PACKET_TIME,
         1,
         STEREO_GROUP_LIMIT,
@@ -378,17 +376,12 @@ const RECEIVER_BX: [LevelRow; 4] = [
     ),
     row(BASE_SAMPLE_RATE, SHORT_PACKET_TIME, 1, SINGLE_STREAM_LIMIT),
     row(
-        DOUBLE_SAMPLE_RATE,
+        HIGH_SAMPLE_RATE,
         STANDARD_PACKET_TIME,
         1,
         STEREO_GROUP_LIMIT,
     ),
-    row(
-        DOUBLE_SAMPLE_RATE,
-        SHORT_PACKET_TIME,
-        1,
-        SINGLE_STREAM_LIMIT,
-    ),
+    row(HIGH_SAMPLE_RATE, SHORT_PACKET_TIME, 1, SINGLE_STREAM_LIMIT),
 ];
 const RECEIVER_C: [LevelRow; 2] = [
     row(
@@ -408,16 +401,16 @@ const RECEIVER_CX: [LevelRow; 4] = [
     ),
     row(BASE_SAMPLE_RATE, SHORT_PACKET_TIME, 1, CHANNEL_LIMIT),
     row(
-        DOUBLE_SAMPLE_RATE,
+        HIGH_SAMPLE_RATE,
         STANDARD_PACKET_TIME,
         1,
         STEREO_GROUP_LIMIT,
     ),
     row(
-        DOUBLE_SAMPLE_RATE,
+        HIGH_SAMPLE_RATE,
         SHORT_PACKET_TIME,
         1,
-        DOUBLE_RATE_CHANNEL_LIMIT,
+        HIGH_RATE_CHANNEL_LIMIT,
     ),
 ];
 
@@ -691,7 +684,21 @@ pub enum ChannelOrder {
     },
 }
 
+/// The `<convention>` [`ChannelOrder::name`] gives any convention but
+/// `SMPTE2110`.
+pub const OTHER_CONVENTION: &str = "other";
+
 impl ChannelOrder {
+    /// The convention: `SMPTE2110`, or `other` for any other (whose spelling
+    /// [`Display`](fmt::Display) keeps).
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Smpte2110(_) => SMPTE2110_CONVENTION,
+            Self::Other { .. } => OTHER_CONVENTION,
+        }
+    }
+
     /// The channels the order declares; `None` for another convention, whose
     /// count this module does not know.
     #[must_use]
@@ -880,6 +887,7 @@ pub fn depacketise(format: &PcmFormat, packets: &[Vec<u8>]) -> Result<Reassembly
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::ToString;
     use alloc::vec;
     use broadcast_core::Serialize;
 
@@ -1118,6 +1126,8 @@ mod tests {
         let order = dv.channel_order.unwrap();
         assert_eq!(order.declared_channels(), None);
         assert_eq!(order.to_string(), "DV.LRCWO");
+        assert_eq!(order.name(), OTHER_CONVENTION);
+        assert_eq!(ChannelOrder::Smpte2110(vec![]).name(), "SMPTE2110");
         assert_eq!(ChannelOrder::channel_groups(Some(&order), 1), vec![None]);
         assert_eq!(
             AudioFmtp::parse("emphasis=50-15").unwrap(),

@@ -5,7 +5,7 @@
 //! elements. Every structure parses and serializes byte for byte. Beside the
 //! headers it holds the RTP payload formats as bytes in and bytes out (H.264
 //! per RFC 6184, AAC per RFC 3640, KLV per RFC 6597, MPEG-2 TS per RFC 2250,
-//! and AV3A audio), the RFC 3550 Appendix A.1 sequence validity check, and a
+//! SMPTE ST 2110-20 video and ST 2110-30 audio, and AV3A audio), the RFC 3550 Appendix A.1 sequence validity check, and a
 //! reorder buffer.
 //!
 //! This is the one RTP codec of the workspace: `transmux`, `rtsp-runtime`'s
@@ -77,6 +77,11 @@
 //! - Carry MPEG-2 TS over RTP: [`payload::mp2t::Packetiser`],
 //!   [`payload::mp2t::ts_payload`], `examples/ts_over_rtp.rs`.
 //! - Carry AAC or KLV: [`payload::aac`], [`payload::klv`]; no example yet.
+//! - Carry SMPTE ST 2110 video or PCM audio: [`payload::st2110_20`]
+//!   ([`packetise`](payload::st2110_20::packetise),
+//!   [`depacketise`](payload::st2110_20::depacketise),
+//!   [`VideoFmtp`](payload::st2110_20::fmtp::VideoFmtp)) and
+//!   [`payload::st2110_30`]; no example yet.
 //! - Carry AV3A audio: [`payload::av3a`] (feature `av3a`); no example yet.
 //!
 //! # Modules
@@ -88,8 +93,8 @@
 //! RTCP: [`rtcp`] (reports, SDES, BYE, APP, feedback and compound packets,
 //! with its own error type).
 //!
-//! Payload formats: [`payload`] (H.264, AAC, KLV, MPEG-2 TS and, with `av3a`,
-//! AV3A).
+//! Payload formats: [`payload`] (H.264, AAC, KLV, MPEG-2 TS, ST 2110-20,
+//! ST 2110-30 and, with `av3a`, AV3A).
 //!
 //! # Feature flags
 //!
@@ -106,7 +111,8 @@
 //! `private/specs-verified/rtp/rtp-packet/rtp-header.md` and
 //! `private/specs-verified/rtp/rtcp-packet/rtcp.md`); RFC 8285 §4.2 and §4.3
 //! (`private/specs-verified/rtp/rtp-packet/rfc8285_header_ext.md`); RFC 4585
-//! §6.2.1; RFC 5506; RFC 6184; RFC 3640; RFC 6597; RFC 2250 §2; T/AI
+//! §6.2.1; RFC 5506; RFC 6184; RFC 3640; RFC 6597; RFC 2250 §2; SMPTE ST
+//! 2110-20:2022 and RFC 4175; SMPTE ST 2110-30:2025, RFC 3190 and RFC 3551; T/AI
 //! 109.7-2024 clause 10.1 and T/AI 109.3-2023 Annex A for AV3A.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
