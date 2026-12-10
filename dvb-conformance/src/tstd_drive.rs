@@ -18,6 +18,7 @@
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 use core::time::Duration;
 
 use broadcast_common::clock33::{Clock27, PCR_EXT_MODULUS, PTS_SPACE, pcr_signed_distance};
@@ -298,12 +299,15 @@ pub(crate) struct MainTstdDriver {
     model: Tstd,
     streams: BTreeMap<Pid, EsDrive>,
     held: Vec<Held>,
+    max_held: NonZeroUsize,
+    hold_reported: bool,
+    events: Vec<Event>,
     byte_index: u64,
     last_time: Duration,
 }
 
 impl MainTstdDriver {
-    pub(crate) fn new(wanted: Option<u16>) -> Self {
+    pub(crate) fn new(wanted: Option<u16>, max_held: NonZeroUsize) -> Self {
         Self {
             wanted,
             program: None,
@@ -312,6 +316,9 @@ impl MainTstdDriver {
             model: Tstd::new(0, Duration::ZERO),
             streams: BTreeMap::new(),
             held: Vec::new(),
+            max_held,
+            hold_reported: false,
+            events: Vec::new(),
             byte_index: 0,
             last_time: Duration::ZERO,
         }
@@ -327,7 +334,9 @@ impl MainTstdDriver {
     }
 
     pub(crate) fn take_events(&mut self) -> Vec<Event> {
-        self.model.take_events()
+        let mut events = core::mem::take(&mut self.events);
+        events.extend(self.model.take_events());
+        events
     }
 
     /// A CRC-valid PMT section from `pmt_pid`.
@@ -392,7 +401,10 @@ impl MainTstdDriver {
                 .clock
                 .on_pcr(clock, index, af.discontinuity_indicator, step_limit)
             {
-                Some(rate) => self.release(&previous, rate, Some(index)),
+                Some(rate) => {
+                    self.hold_reported = false;
+                    self.release(&previous, rate, Some(index));
+                }
                 None => self.held.clear(),
             }
         }
@@ -408,11 +420,42 @@ impl MainTstdDriver {
                 content,
             });
         }
-        if let (Some(first), Some(rate)) = (self.held.first(), self.clock.rate)
-            && caller_at.saturating_sub(first.caller_at) > step_limit
-        {
+        let over_count = self.held.len() > self.max_held.get();
+        let over_time = self
+            .held
+            .first()
+            .is_some_and(|first| caller_at.saturating_sub(first.caller_at) > step_limit);
+        if over_count || over_time {
+            self.overrun(over_count);
+        }
+    }
+
+    /// The hold outgrew the caller's bound (`by_count`) or the 2.3b limit of
+    /// caller time: time the held packets at the last PCR rate, or drop them
+    /// when the program has given no rate.
+    fn overrun(&mut self, by_count: bool) {
+        let packets = self.held.len() as u64;
+        let timed = self.clock.rate.is_some();
+        if by_count && !core::mem::replace(&mut self.hold_reported, true) {
+            self.events.push(Event::HoldLimit {
+                pid: self.pcr_pid.unwrap_or(Pid::from_const(0)),
+                packets,
+                timed,
+            });
+        }
+        if let Some(rate) = self.clock.rate {
             let clock = self.clock.clone();
             self.release(&clock, rate, None);
+            return;
+        }
+        for held in core::mem::take(&mut self.held) {
+            if let Some(drive) = self.streams.get_mut(&held.pid) {
+                self.model.mark_damaged(held.pid);
+                drive.started = false;
+                if let Some(frames) = drive.frames.as_mut() {
+                    frames.resync();
+                }
+            }
         }
     }
 

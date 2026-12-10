@@ -4801,4 +4801,49 @@ fn tstd_hold_is_bounded_when_pcr_stops() {
         "held {} packets after one PCR",
         monitor.main_tstd.held_len()
     );
+    assert_eq!(
+        monitor.config.tstd_max_held_packets.get(),
+        4096,
+        "Device preset"
+    );
+}
+
+// F2: the bound is the caller's, and reaching it is reported once, with the
+// packets dropped (no rate yet) rather than timed.
+#[test]
+fn tstd_hold_limit_is_reported() {
+    let mut monitor = ConformanceMonitor::with_config(
+        Config::for_profile(broadcast_core::Profile::Device)
+            .with_tstd_reporting()
+            .with_tstd_max_held_packets(crate::preset_units::non_zero(100)),
+    );
+    acquire_sync(&mut monitor);
+    let pat = packetise_section(PID_PAT, &build_pat_section(&[(1, 0x0100)]));
+    feed_all(&mut monitor, &pat, ms(5), ms(1));
+    let pmt = packetise_section(0x0100, &build_pmt_section(1, 0x0200, &[0x0200]));
+    feed_all(&mut monitor, &pmt, ms(10), ms(1));
+    let af = make_pcr_adaptation(0, 0, false, false);
+    let start = ms(20);
+    monitor.feed(
+        &make_ts_packet(0x0200, 0, true, true, &af, &[0xA5; 176]),
+        start,
+    );
+    let mut findings = Vec::new();
+    for i in 1..1_000_u64 {
+        let packet = make_ts_packet(0x0200, (i & 0x0F) as u8, false, false, &[], &[0xA5; 184]);
+        monitor.feed(&packet, start + Duration::from_micros(i));
+        findings.extend_from_slice(monitor.tstd_findings());
+        assert!(monitor.main_tstd.held_len() <= 100);
+    }
+    let limits: Vec<_> = findings
+        .iter()
+        .filter(|f| matches!(f, crate::tstd_model::Event::HoldLimit { .. }))
+        .collect();
+    assert_eq!(limits.len(), 1, "{findings:?}");
+    assert!(matches!(
+        limits[0],
+        crate::tstd_model::Event::HoldLimit { pid, packets: 101, timed: false }
+            if *pid == Pid::from_const(0x0200)
+    ));
+    assert!(monitor.events().is_empty(), "{:?}", monitor.events());
 }

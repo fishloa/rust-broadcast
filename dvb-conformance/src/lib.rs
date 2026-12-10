@@ -693,7 +693,22 @@ pub struct Config {
     /// The program the main-buffer model decodes (H.222.0 §2.4.2.3: one
     /// program at a time); `None` takes the first program whose PMT arrives.
     pub tstd_program: Option<u16>,
+    /// Packets of the decoded program the main-buffer model may hold while
+    /// it waits for the next PCR (equation 2-5 needs it). Past this bound
+    /// the held packets are timed at the last PCR rate, or dropped when the
+    /// program has given no rate yet, and
+    /// [`tstd_model::Event::HoldLimit`] is reported.
+    pub tstd_max_held_packets: NonZeroUsize,
 }
+
+/// Embedded: 1024 held packets, about 40 ms of a 38 Mbit/s multiplex.
+/// Provisional until measured (#4834).
+const TSTD_HELD_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(1024);
+/// Device: 4096 held packets, about 100 ms (the 2.3a PCR interval) of a
+/// 60 Mbit/s multiplex.
+const TSTD_HELD_DEVICE: NonZeroUsize = crate::preset_units::non_zero(4096);
+/// Server and Headend: 16 384 held packets, 100 ms of a 245 Mbit/s input.
+const TSTD_HELD_SERVER: NonZeroUsize = crate::preset_units::non_zero(16_384);
 
 /// Embedded: 32 tracked SI keys on one program. Provisional until measured (#4834): a conformance monitor run would exercise it.
 const TRACKED_KEYS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(32);
@@ -710,12 +725,27 @@ impl Config {
     /// the caller's key cap is sized by the profile.
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
-        Self::new(profile.select(
+        let mut config = Self::new(profile.select(
             TRACKED_KEYS_EMBEDDED,
             TRACKED_KEYS_DEVICE,
             TRACKED_KEYS_SERVER,
             TRACKED_KEYS_HEADEND,
-        ))
+        ));
+        config.tstd_max_held_packets = profile.select(
+            TSTD_HELD_EMBEDDED,
+            TSTD_HELD_DEVICE,
+            TSTD_HELD_SERVER,
+            TSTD_HELD_SERVER,
+        );
+        config
+    }
+
+    /// Replace the bound on packets held for PCR timing
+    /// ([`tstd_max_held_packets`](Self::tstd_max_held_packets)).
+    #[must_use]
+    pub const fn with_tstd_max_held_packets(mut self, value: NonZeroUsize) -> Self {
+        self.tstd_max_held_packets = value;
+        self
     }
 
     /// Replace the tracked-key cap.
@@ -876,6 +906,7 @@ impl Config {
             tstd_levels: LevelValues::unknown(),
             tstd_reporting: false,
             tstd_program: None,
+            tstd_max_held_packets: TSTD_HELD_EMBEDDED,
         }
     }
 }
@@ -1154,6 +1185,7 @@ impl ConformanceMonitor {
     /// Create a monitor with the given configuration.
     pub fn with_config(config: Config) -> Self {
         let config_tstd_program = config.tstd_program;
+        let config_tstd_held = config.tstd_max_held_packets;
         let mut si_reassemblies = BTreeMap::new();
         for &pid in &SI_PIDS {
             si_reassemblies.insert(
@@ -1198,7 +1230,7 @@ impl ConformanceMonitor {
             use_oracle_sweeps: false,
             tstd: TstdModel::new(Duration::ZERO),
             tstd_anchored: false,
-            main_tstd: MainTstdDriver::new(config_tstd_program),
+            main_tstd: MainTstdDriver::new(config_tstd_program, config_tstd_held),
             tstd_findings: Vec::new(),
         }
     }

@@ -596,6 +596,18 @@ pub enum Event {
         /// System-time-clock time of the finding.
         at: Duration,
     },
+    /// More packets of the program waited for a PCR than the caller's bound
+    /// allows: they were timed at the last PCR rate (`timed`), or dropped
+    /// because the program had given no rate yet, with each access unit they
+    /// touched marked damaged.
+    HoldLimit {
+        /// The program's `PCR_PID`.
+        pid: Pid,
+        /// Packets held when the bound was reached.
+        packets: u64,
+        /// Whether they were timed at the last rate rather than dropped.
+        timed: bool,
+    },
     /// A stream is not modelled.
     Unmodelled {
         /// Elementary PID.
@@ -617,6 +629,7 @@ impl Event {
             Self::Underflow { .. } => "underflow",
             Self::NotEmptied { .. } => "not_emptied",
             Self::DataDelay { .. } => "data_delay",
+            Self::HoldLimit { .. } => "hold_limit",
             Self::Unmodelled { .. } => "unmodelled",
         }
     }
@@ -629,6 +642,7 @@ impl Event {
             | Self::Underflow { pid, .. }
             | Self::NotEmptied { pid, .. }
             | Self::DataDelay { pid, .. }
+            | Self::HoldLimit { pid, .. }
             | Self::Unmodelled { pid, .. } => *pid,
         }
     }
