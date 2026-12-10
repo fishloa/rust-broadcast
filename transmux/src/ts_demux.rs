@@ -241,6 +241,7 @@ use crate::ir::{
 };
 use crate::mpeg2_display::{Mpeg2DisplayTracker, Mpeg2Outcome};
 use alloc::boxed::Box;
+use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -5200,13 +5201,9 @@ pub struct StreamingTsDemux {
     /// detection (issue #778). Only populated for payload-bearing, non-null
     /// packets; non-payload-bearing packets (AFC `00`/`10`) are skipped and do
     /// not create entries or advance the counter. Null PID (0x1FFF) is always
-    /// excluded.
-    /// Sparse PID -> offset map into [`Self::cc_slots`]: one tree lookup per
-    /// payload packet, but the 188-byte packet record lives in a flat Vec and
-    /// its updates never rebalance a tree node.
-    cc_states: BTreeMap<Pid, usize>,
-    /// The continuity state itself, in first-seen PID order.
-    cc_slots: Vec<CcState>,
+    /// excluded. Removing a PID removes its state: a PMT that toggles an ES
+    /// PID must not leak one 188-byte packet record per flip.
+    cc_states: BTreeMap<Pid, CcState>,
     afd_persistence: AfdPersistence,
     strict_pmt_order: bool,
     /// The input-packet index from which a promotion pass can change its
@@ -5384,7 +5381,6 @@ impl StreamingTsDemux {
             generation: 0,
             tracks_resolved_signalled_at: None,
             cc_states: BTreeMap::new(),
-            cc_slots: Vec::new(),
             afd_persistence: AfdPersistence::UntilReplaced,
             strict_pmt_order: false,
             promote_deadline: None,
@@ -6190,18 +6186,18 @@ impl StreamingTsDemux {
         discontinuity_signalled: bool,
         packet_index: u64,
     ) -> CcVerdict {
-        let Some(&index) = self.cc_states.get(&pid) else {
-            let index = self.cc_slots.len();
-            self.cc_slots.push(CcState {
-                initialized: true,
-                last_cc: cc,
-                last_packet: Some(*raw),
-                dup_used_for_last: false,
-            });
-            self.cc_states.insert(pid, index);
-            return CcVerdict::Deliver;
+        let state = match self.cc_states.entry(pid) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                entry.insert(CcState {
+                    initialized: true,
+                    last_cc: cc,
+                    last_packet: Some(*raw),
+                    dup_used_for_last: false,
+                });
+                return CcVerdict::Deliver;
+            }
         };
-        let state = &mut self.cc_slots[index];
         if !state.initialized {
             state.initialized = true;
             state.last_cc = cc;
@@ -7411,7 +7407,6 @@ impl StreamingTsDemux {
             pmt.last_applied_version = None;
         }
         self.cc_states.clear();
-        self.cc_slots.clear();
         self.program_epochs.clear();
         for stream in self.streams.values_mut() {
             stream.restart_timeline(self.limits.max_pes_unit_bytes);
@@ -20015,16 +20010,19 @@ mod ts_demux_limits_presets {
         }
     }
 
-    fn oracle_cc(
-        states: &mut BTreeMap<Pid, CcState>,
+    /// Old `check_cc` copied verbatim from origin/main, with only the
+    /// receiver turned into an explicit demux argument.
+    fn oracle_check_cc(
+        demux: &mut StreamingTsDemux,
         pid: Pid,
         cc: ContinuityCounter,
         raw: &[u8; TS_PACKET_SIZE],
         discontinuity_signalled: bool,
+        packet_index: u64,
     ) -> CcVerdict {
-        use alloc::collections::btree_map::Entry;
-
-        match states.entry(pid) {
+        let track = demux.live_track_id(pid);
+        let media = demux.streams.get(&pid).and_then(StreamState::media_time);
+        match demux.cc_states.entry(pid) {
             Entry::Occupied(mut e) => {
                 let state = e.get_mut();
                 if !state.initialized {
@@ -20033,19 +20031,54 @@ mod ts_demux_limits_presets {
                     state.last_packet = Some(*raw);
                     return CcVerdict::Deliver;
                 }
+                // §2.4.3.3: a legal duplicate repeats the previous packet
+                // byte-for-byte (PCR field excepted), same continuity_counter.
+                // The decoder shall discard it — it carries no new data, and
+                // feeding it to the reassembler duplicated 184 payload bytes
+                // into the access unit under construction (r04-W49).
+                //
+                // `pkt.payload` alone cannot decide this: a duplicate's PCR is
+                // legally re-encoded, so the comparison must cover the whole
+                // packet. `check_duplicate` also folds in the "two, and only
+                // two consecutive" rule — a third identical repeat is an error,
+                // not a duplicate.
                 if cc == state.last_cc
-                    && let Some(prev) = state.last_packet.as_ref()
+                    && let Some(prev) = state.last_packet
                 {
-                    match mpeg_ts::ts_dup::check_duplicate(prev, raw, state.dup_used_for_last) {
+                    match mpeg_ts::ts_dup::check_duplicate(&prev, raw, state.dup_used_for_last) {
+                        // §2.4.3.3's one legal repeat. `dup_used_for_last`
+                        // records that this PID has now spent it.
                         mpeg_ts::ts_dup::DuplicateVerdict::Legal => {
                             state.dup_used_for_last = true;
                             state.last_packet = Some(*raw);
                             return CcVerdict::Duplicate;
                         }
+                        // A third (or later) identical repeat: "two, and only
+                        // two" consecutive packets (§2.4.3.3; TR 101 290 1.4
+                        // "duplicate more than twice") makes it a continuity
+                        // fault, reported once PER excess packet. No packet
+                        // was lost - it is a redundant copy - so its payload
+                        // is discarded like a duplicate rather than dropping
+                        // the access unit under construction, and the run
+                        // stays "spent" (`dup_used_for_last` is NOT reset),
+                        // so a 5-packet run reports 3 faults, not an
+                        // alternating legal/illegal pattern.
                         mpeg_ts::ts_dup::DuplicateVerdict::IllegalThirdRepeat => {
                             if !discontinuity_signalled {
-                                state.last_packet = Some(*raw);
-                                return CcVerdict::Duplicate;
+                                report_degradation(
+                                    &mut demux.events,
+                                    track,
+                                    media,
+                                    InputDegradation::ContinuityGap {
+                                        expected: state.last_cc.next().value(),
+                                        got: cc.value(),
+                                    },
+                                    EventProvenance {
+                                        pid: Some(pid),
+                                        packet_index: Some(packet_index),
+                                        program_number: None,
+                                    },
+                                );
                             }
                             state.last_packet = Some(*raw);
                             return CcVerdict::Duplicate;
@@ -20054,11 +20087,30 @@ mod ts_demux_limits_presets {
                     }
                 }
                 let expected = state.last_cc.next();
-                let verdict = if !discontinuity_signalled && cc != expected {
-                    CcVerdict::Gap
-                } else {
-                    CcVerdict::Deliver
-                };
+                let mut verdict = CcVerdict::Deliver;
+                if !discontinuity_signalled && cc != expected {
+                    report_degradation(
+                        &mut demux.events,
+                        track,
+                        media,
+                        InputDegradation::ContinuityGap {
+                            expected: expected.value(),
+                            got: cc.value(),
+                        },
+                        EventProvenance {
+                            pid: Some(pid),
+                            packet_index: Some(packet_index),
+                            program_number: None,
+                        },
+                    );
+                    // The gap lost at least one packet, so the access unit the
+                    // reassembler is part-way through is missing bytes. Let it
+                    // be delivered as if complete and it is corrupt — the
+                    // coarse timeline repair (`rebase`) cannot tell a complete
+                    // PES from a truncated one. Request the drop, matching
+                    // `rtp_stream`'s own response to loss.
+                    verdict = CcVerdict::Gap;
+                }
                 state.last_cc = cc;
                 state.last_packet = Some(*raw);
                 state.dup_used_for_last = false;
@@ -20077,7 +20129,7 @@ mod ts_demux_limits_presets {
     }
 
     #[test]
-    fn pid_indexed_cc_matches_btreemap_oracle() {
+    fn pid_indexed_cc_matches_verbatim_oracle_including_reports_and_removals() {
         let mut state = 0xA076_1D64_78BD_642Fu64;
         let mut next = || {
             state = state
@@ -20086,7 +20138,16 @@ mod ts_demux_limits_presets {
             state
         };
         let mut packets: Vec<(Pid, ContinuityCounter, [u8; TS_PACKET_SIZE], bool)> = Vec::new();
-        let mut templates: Vec<[u8; TS_PACKET_SIZE]> = Vec::new();
+        let mut template = [0u8; TS_PACKET_SIZE];
+        for byte in &mut template {
+            *byte = (next() & 0xFF) as u8;
+        }
+        let repeated = Pid::from_wire_masked(0x0100);
+        let counter = ContinuityCounter::from_wire_masked(3);
+        for _ in 0..6 {
+            packets.push((repeated, counter, template, false));
+        }
+        let mut templates: Vec<[u8; TS_PACKET_SIZE]> = vec![template];
         for _ in 0..512 {
             let word = next();
             let pid = Pid::from_wire_masked((word & 0x1FFF) as u16);
@@ -20098,8 +20159,8 @@ mod ts_demux_limits_presets {
                 }
                 templates.push(raw);
             }
-            let template = templates[(word as usize) % templates.len()];
-            packets.push((pid, cc, template, word % 11 == 0));
+            let raw = templates[(word as usize) % templates.len()];
+            packets.push((pid, cc, raw, word % 11 == 0));
         }
         let ts = test_fixtures::read("ts/h264-aac.ts");
         for raw in ts.chunks_exact(TS_PACKET_SIZE) {
@@ -20109,18 +20170,73 @@ mod ts_demux_limits_presets {
             }
         }
 
-        let mut demux = StreamingTsDemux::new(test_limits());
-        let mut oracle: BTreeMap<Pid, CcState> = BTreeMap::new();
+        let mut actual_demux = StreamingTsDemux::new(test_limits());
+        let mut oracle_demux = StreamingTsDemux::new(test_limits());
         for (index, (pid, cc, raw, signalled)) in packets.into_iter().enumerate() {
-            let actual = demux.check_cc(pid, cc, &raw, signalled, index as u64);
-            let expected = oracle_cc(&mut oracle, pid, cc, &raw, signalled);
+            let actual = actual_demux.check_cc(pid, cc, &raw, signalled, index as u64);
+            let expected =
+                oracle_check_cc(&mut oracle_demux, pid, cc, &raw, signalled, index as u64);
             assert_eq!(actual, expected, "CC verdict drifted at packet {index}");
-            let index = *demux.cc_states.get(&pid).expect("state inserted");
-            let ours = &demux.cc_slots[index];
-            let theirs = oracle.get(&pid).expect("state inserted");
-            assert_eq!(ours.last_cc, theirs.last_cc);
-            assert_eq!(ours.last_packet, theirs.last_packet);
-            assert_eq!(ours.dup_used_for_last, theirs.dup_used_for_last);
+            let actual_events: Vec<String> = actual_demux
+                .events
+                .iter()
+                .map(|event| format!("{event:?}"))
+                .collect();
+            let expected_events: Vec<String> = oracle_demux
+                .events
+                .iter()
+                .map(|event| format!("{event:?}"))
+                .collect();
+            assert_eq!(actual_events, expected_events, "reports drifted at {index}");
+            assert_eq!(
+                actual_demux.cc_states.len(),
+                oracle_demux.cc_states.len(),
+                "state count drifted at {index}"
+            );
+            for (pid, state) in &actual_demux.cc_states {
+                let theirs = oracle_demux.cc_states.get(pid).expect("same state set");
+                assert_eq!(state.last_cc, theirs.last_cc, "last_cc drifted at {index}");
+                assert_eq!(
+                    state.last_packet, theirs.last_packet,
+                    "duplicate baseline drifted at {index}"
+                );
+                assert_eq!(
+                    state.dup_used_for_last, theirs.dup_used_for_last,
+                    "duplicate budget drifted at {index}"
+                );
+            }
+            // A PMT withdrawing the PID, then a timeline restart: both
+            // implementations must drop the same state.
+            if index % 97 == 96 {
+                actual_demux.cc_states.remove(&pid);
+                oracle_demux.cc_states.remove(&pid);
+            }
+            if index % 193 == 192 {
+                actual_demux.cc_states.clear();
+                oracle_demux.cc_states.clear();
+            }
         }
+    }
+
+    #[test]
+    fn cc_state_does_not_leak_when_a_pid_is_toggled() {
+        let cc = ContinuityCounter::from_wire_masked(3);
+        let mut raw = [0u8; TS_PACKET_SIZE];
+        raw[0] = 0x47;
+        let mut demux = StreamingTsDemux::new(test_limits());
+        for index in 0..10_000u64 {
+            let pid = Pid::from_wire_masked(0x0100 + (index % 64) as u16);
+            demux.check_cc(pid, cc, &raw, false, index);
+            demux.remove_track_state(pid).expect("PMT removal succeeds");
+            assert!(
+                demux.cc_states.len() <= 1,
+                "CC state leaked after {} PID flips: {}",
+                index + 1,
+                demux.cc_states.len()
+            );
+        }
+        let live = Pid::from_wire_masked(0x0100);
+        demux.check_cc(live, cc, &raw, false, 10_000);
+        assert_eq!(demux.cc_states.len(), 1, "only the live PID remains");
     }
 }
