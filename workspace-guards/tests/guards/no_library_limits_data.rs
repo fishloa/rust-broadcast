@@ -678,6 +678,21 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/model.rs",
+                "pub max_width: Option<u32>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_height: Option<u32>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_frame_rate: Option<String>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
                 "pub max_difference: Option<u32>,",
                 OPTIONAL_ATTRIBUTE,
             ),
