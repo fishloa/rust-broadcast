@@ -34,6 +34,7 @@ mod display_sample;
 mod epoch_successor;
 mod error_variants;
 mod hostile;
+mod ingest_review2;
 mod interface2_dash_push;
 mod interface2_ffmpeg_replay;
 mod interface2_growing;
