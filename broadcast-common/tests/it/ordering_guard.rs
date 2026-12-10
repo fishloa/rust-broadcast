@@ -251,7 +251,6 @@ fn consts_ascending(root: &Path, rel: &str, start: &str, end: &str) {
             let t = l.trim();
             let t = t
                 .strip_prefix("pub(crate) ")
-                .or(t.strip_prefix("pub(super) "))
                 .or(t.strip_prefix("pub "))
                 .unwrap_or(t);
             let t = t.strip_prefix("const ")?;
@@ -451,13 +450,13 @@ fn named_const_blocks_ascending() {
     );
     consts_ascending(
         &r,
-        "transmux/src/ts_demux/codec.rs",
+        "transmux/src/ts_demux.rs",
         "const STREAM_TYPE_MPEG2_VIDEO",
         "const STREAM_TYPE_METADATA_PES",
     );
     consts_ascending(
         &r,
-        "transmux/src/ts_demux/codec.rs",
+        "transmux/src/ts_demux.rs",
         "const STREAM_TYPE_PRIVATE_SECTIONS",
         "const STREAM_TYPE_SCTE35",
     );
