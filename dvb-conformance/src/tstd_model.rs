@@ -19,6 +19,8 @@ use broadcast_core::units::MICROS_PER_SEC;
 
 /// Bits per byte in a T-STD byte-rate conversion (H.222.0 §2.4.2.2).
 const BITS_PER_BYTE: u64 = 8;
+/// PID 0x0000, the PAT PID that carries H.222.0 system information.
+const PID_SYSTEM: Pid = Pid::from_const(0x0000);
 /// H.222.0 §2.4.2.4: Rbxn = 1.2 × Rmax (numerator).
 const LEAK_FACTOR_NUMERATOR: u64 = 6;
 /// H.222.0 §2.4.2.4: Rbxn = 1.2 × Rmax (denominator).
@@ -55,7 +57,7 @@ pub const RSYS_TRANSPORT_DIVISOR: u64 = 500;
 pub const RX_SYS_BPS: u64 = 1_000_000;
 /// Rxn for "other audio": 2 Mbit/s (H.222.0 §2.4.2.4).
 pub const RX_AUDIO_BPS: u64 = 2_000_000;
-/// Rbxn for H.264 video is 1200 × MaxBR[level] (H.222.0 §2.14.3.1).
+/// Rbxn for H.264 video is 1200 × `MaxBR[level]` (H.222.0 §2.14.3.1).
 pub const AVC_CPB_SCALE: u64 = 1200;
 /// Multiplex overhead fraction 4 ms (H.222.0 §2.4.2.4).
 pub const MUX_FRACTION_MICROS: u64 = 4_000;
@@ -159,24 +161,30 @@ impl TransferMethod {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct LevelValues {
-    /// Rmax[profile, level] from H.262 Table 8-13, in bit/s.
+    /// `Rmax[profile, level]` from H.262 Table 8-13, in bit/s.
     pub mpeg2_rmax_bps: Option<u64>,
-    /// VBVmax[profile, level] from H.262 Table 8-14, in bits.
+    /// `VBVmax[profile, level]` from H.262 Table 8-14, in bits.
     pub mpeg2_vbvmax_bits: Option<u64>,
-    /// MaxBR[level] from H.264 Annex A Table A-1, in 1200 bit/s units.
+    /// `MaxBR[level]` from H.264 Annex A Table A-1, in 1200 bit/s units.
     pub avc_max_br_units: Option<u64>,
-    /// MaxCPB[level] from H.264 Annex A Table A-1, in 1200-byte units.
+    /// `MaxCPB[level]` from H.264 Annex A Table A-1, in 1200-byte units.
     pub avc_max_cpb_units: Option<u64>,
-    /// MaxBR[level] from H.265 Annex A, in bit/s.
+    /// `MaxBR[level]` from H.265 Annex A, in bit/s.
     pub hevc_max_br_bps: Option<u64>,
-    /// MaxCPB[level] from H.265 Annex A, in bytes.
+    /// `MaxCPB[level]` from H.265 Annex A, in bytes.
     pub hevc_max_cpb_bytes: Option<u64>,
-    /// CpbNalFactor from H.265 Annex A.
+    /// CpbNalFactor from H.265 Annex A (H.222.0 §2.17.2).
     pub hevc_cpb_nal_factor: Option<u64>,
-    /// MaxBR[level] from H.266 Annex A, in bit/s.
+    /// BrNalFactor from H.265 Annex A (H.222.0 §2.17.2).
+    pub hevc_br_nal_factor: Option<u64>,
+    /// `MaxBR[level]` from H.266 Annex A, in bit/s.
     pub vvc_max_br_bps: Option<u64>,
-    /// MaxCPB[level] from H.266 Annex A, in bytes.
+    /// `MaxCPB[level]` from H.266 Annex A, in bytes.
     pub vvc_max_cpb_bytes: Option<u64>,
+    /// CpbNalFactor from H.266 Annex A (H.222.0 §2.23.2).
+    pub vvc_cpb_nal_factor: Option<u64>,
+    /// BrNalFactor from H.266 Annex A (H.222.0 §2.23.2).
+    pub vvc_br_nal_factor: Option<u64>,
 }
 
 impl LevelValues {
@@ -191,8 +199,11 @@ impl LevelValues {
             hevc_max_br_bps: None,
             hevc_max_cpb_bytes: None,
             hevc_cpb_nal_factor: None,
+            hevc_br_nal_factor: None,
             vvc_max_br_bps: None,
             vvc_max_cpb_bytes: None,
+            vvc_cpb_nal_factor: None,
+            vvc_br_nal_factor: None,
         }
     }
 }
@@ -380,7 +391,7 @@ impl BufferState {
         }
         let micros = (elapsed.as_secs().saturating_mul(MICROS_PER_SEC))
             .saturating_add(u64::from(elapsed.subsec_micros()));
-        let drained = (micros.saturating_mul(self.rate_bps)) / MICROS_PER_SEC / 8;
+        let drained = (micros.saturating_mul(self.rate_bps)) / MICROS_PER_SEC / BITS_PER_BYTE;
         if drained >= self.occupancy {
             self.occupancy = 0;
             self.first_byte = None;
@@ -491,10 +502,10 @@ fn video_sizes(config: &StreamConfig) -> VideoSizes {
             };
             let overhead = rmax.saturating_mul(MUX_FRACTION_MICROS) / MICROS_PER_SEC
                 + rmax.saturating_mul(MICROS_PER_SEC / OH_DENOMINATOR) / MICROS_PER_SEC;
-            let eb = vbv.div_ceil(8);
+            let eb = vbv.div_ceil(BITS_PER_BYTE);
             let mb = config.descriptor_mb_size.unwrap_or_else(|| {
                 overhead
-                    .saturating_add(vbvmax.div_ceil(8))
+                    .saturating_add(vbvmax.div_ceil(BITS_PER_BYTE))
                     .saturating_sub(eb)
             });
             VideoSizes {
@@ -537,17 +548,30 @@ fn video_sizes(config: &StreamConfig) -> VideoSizes {
             }
         }
         Some(VideoCoding::Hevc | VideoCoding::Vvc) => {
-            let max_br = if config.coding == Some(VideoCoding::Hevc) {
+            let hevc = config.coding == Some(VideoCoding::Hevc);
+            let max_br = if hevc {
                 levels.hevc_max_br_bps
             } else {
                 levels.vvc_max_br_bps
             };
-            let max_cpb = if config.coding == Some(VideoCoding::Hevc) {
+            let max_cpb = if hevc {
                 levels.hevc_max_cpb_bytes
             } else {
                 levels.vvc_max_cpb_bytes
             };
-            let (Some(max_br), Some(max_cpb)) = (max_br, max_cpb) else {
+            let cpb_factor = if hevc {
+                levels.hevc_cpb_nal_factor
+            } else {
+                levels.vvc_cpb_nal_factor
+            };
+            let br_factor = if hevc {
+                levels.hevc_br_nal_factor
+            } else {
+                levels.vvc_br_nal_factor
+            };
+            let (Some(max_br), Some(max_cpb), Some(cpb_factor), Some(br_factor)) =
+                (max_br, max_cpb, cpb_factor, br_factor)
+            else {
                 return VideoSizes {
                     mb: None,
                     eb: None,
@@ -559,17 +583,24 @@ fn video_sizes(config: &StreamConfig) -> VideoSizes {
             let overhead = max_br.saturating_mul(MUX_FRACTION_MICROS) / MICROS_PER_SEC
                 + max_br.saturating_mul(MICROS_PER_SEC / OH_DENOMINATOR) / MICROS_PER_SEC;
             let cpb = config.cpb_size_bytes.unwrap_or(max_cpb);
+            if config.stream_rate_bps.is_none() {
+                return VideoSizes {
+                    mb: None,
+                    eb: None,
+                    rx_bps: None,
+                    rbx_bps: None,
+                    reason: Some(Unmodelled::MissingRate),
+                };
+            }
             VideoSizes {
-                mb: Some(
-                    config
-                        .descriptor_mb_size
-                        .unwrap_or_else(|| overhead.saturating_add(max_cpb).saturating_sub(cpb)),
-                ),
-                eb: Some(cpb),
-                rx_bps: Some(config.stream_rate_bps.unwrap_or_else(|| {
-                    max_br.saturating_mul(LEAK_FACTOR_NUMERATOR) / LEAK_FACTOR_DENOMINATOR
+                mb: Some(config.descriptor_mb_size.unwrap_or_else(|| {
+                    overhead
+                        .saturating_add(max_cpb.saturating_mul(cpb_factor))
+                        .saturating_sub(cpb)
                 })),
-                rbx_bps: Some(max_br),
+                eb: Some(cpb),
+                rx_bps: config.stream_rate_bps,
+                rbx_bps: Some(max_br.saturating_mul(br_factor)),
                 reason: None,
             }
         }
@@ -680,16 +711,10 @@ impl Tstd {
         self.bsys.set_rate(rate);
         if self.bsys.feed(bytes, at) && !self.bsys.reported {
             self.bsys.reported = true;
-            push_overflow(
-                &mut self.events,
-                Buffer::Bsys,
-                Pid::from_const(0x0000),
-                at,
-                &self.bsys,
-            );
+            push_overflow(&mut self.events, Buffer::Bsys, PID_SYSTEM, at, &self.bsys);
         }
-        self.reset_overflow_flag(Buffer::Bsys, Pid::from_const(0x0000));
-        self.check_delay(Buffer::Bsys, Pid::from_const(0x0000), DELAY_LIMIT, at);
+        self.reset_overflow_flag(Buffer::Bsys, PID_SYSTEM);
+        self.check_delay(Buffer::Bsys, PID_SYSTEM, DELAY_LIMIT, at);
     }
 
     /// Check the one-second MBn empty requirement (H.222.0 §2.4.2.7,
@@ -720,11 +745,12 @@ impl Tstd {
         if state.access_unit_arrival.is_none() {
             state.access_unit_arrival = Some(at);
         }
-        if let Some(bn) = state.bn.as_mut() {
-            if bn.feed(bytes, at) && !bn.reported {
-                bn.reported = true;
-                push_overflow(&mut self.events, Buffer::Bn, pid, at, bn);
-            }
+        if let Some(bn) = state.bn.as_mut()
+            && bn.feed(bytes, at)
+            && !bn.reported
+        {
+            bn.reported = true;
+            push_overflow(&mut self.events, Buffer::Bn, pid, at, bn);
         }
         let method = state.method;
         let rbx = state.config.stream_rate_bps;
