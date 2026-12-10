@@ -58,7 +58,7 @@ fn two_paths_merge_to_the_source_minus_the_double_losses() {
     }
     arrivals.sort_by_key(|(t, _, _)| *t);
 
-    let max_queued = 2 * HELD + 3;
+    let max_queued = bounds().max_waiting() + 1;
     let mut merge = ByteMerge::new(
         MergePolicy::Hitless2022_7 { bounds: bounds() },
         PATHS.len(),
@@ -93,8 +93,13 @@ fn two_paths_merge_to_the_source_minus_the_double_losses() {
         "merged stream must be the source minus the double losses"
     );
     assert_eq!(damage.len(), LOST_ON_BOTH.len(), "{damage:?}");
-    assert!(damage.iter().all(|d| d.kind() == DamageKind::MediaUnitDropped
-        && d.severity() == Severity::Degraded));
+    assert!(
+        damage
+            .iter()
+            .all(|d| d.kind() == DamageKind::MediaUnitDropped
+                && d.severity() == Severity::Degraded
+                && d.location().count() == Some(1))
+    );
 }
 
 #[test]
@@ -102,7 +107,7 @@ fn a_hitless_merge_rejects_what_it_could_not_release_within_max_queued() {
     let mut merge = ByteMerge::new(
         MergePolicy::Hitless2022_7 { bounds: bounds() },
         2,
-        2 * HELD + 3,
+        bounds().max_waiting() + 1,
     )
     .unwrap();
     let packet = |seq: u16| {
@@ -122,5 +127,5 @@ fn a_hitless_merge_rejects_what_it_could_not_release_within_max_queued() {
     };
     assert!(matches!(err, MergeError::QueueFull { .. }), "{err:?}");
     assert!(fed > 0);
-    assert!(merge.len() <= 2 * HELD + 3);
+    assert!(merge.len() <= bounds().max_waiting() + 1);
 }

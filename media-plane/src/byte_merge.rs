@@ -148,11 +148,14 @@ pub enum MergePolicy {
     /// path carrying copies of the same RTP datagrams, and the output is the
     /// reconstructed stream in sequence order (see the [module docs](self)).
     ///
-    /// The packets the merger holds count against `max_queued`, twice each
-    /// (a held packet can come out as itself and a loss report before it),
-    /// plus a margin of three for the reports one message can add, so a
-    /// merge's output and reports never exceed the bound: a `feed` that could
-    /// push them past it is rejected with [`MergeError::QueueFull`].
+    /// The packets the merger holds count against `max_queued` with the
+    /// queued output, so released packets never exceed the bound: one
+    /// message adds at most one packet to the two together, and a `feed`
+    /// that could push them past it is rejected with
+    /// [`MergeError::QueueFull`]. Reports are kept apart, at most
+    /// `max_queued` of them, the oldest dropped and counted
+    /// ([`ByteMerge::damage_dropped`]) when [`ByteMerge::take_damage`] is
+    /// not called, so an unread report never blocks the stream.
     Hitless2022_7 {
         /// The merger's skew wait and packet window.
         bounds: MergeBounds,
@@ -255,15 +258,9 @@ pub struct ByteMerge {
     queue: VecDeque<(Bytes, Instant)>,
     max_queued: usize,
     hitless: Option<SeamlessMerger<Bytes>>,
-    damage: Vec<Damage>,
+    damage: VecDeque<Damage>,
+    damage_dropped: u64,
 }
-
-/// Reports one message can add to a hitless merge beyond the packets it
-/// holds: a resynchronisation, a path leaving the window or a datagram that
-/// is not RTP, plus the message itself held a second time.
-const HITLESS_REPORT_MARGIN: usize = 3;
-/// A held packet can come out as itself and as the loss report before it.
-const HITLESS_OUTPUTS_PER_HELD: usize = 2;
 
 impl ByteMerge {
     /// Construct a merge for `num_sources` sources (`0..num_sources`),
@@ -306,10 +303,7 @@ impl ByteMerge {
         };
         let hitless = match &policy {
             MergePolicy::Hitless2022_7 { bounds } => {
-                let needed = bounds
-                    .max_held
-                    .saturating_mul(HITLESS_OUTPUTS_PER_HELD)
-                    .saturating_add(HITLESS_REPORT_MARGIN);
+                let needed = bounds.max_waiting().saturating_add(1);
                 if max_queued < needed {
                     return Err(MergeConfigError::HitlessQueueTooSmall { needed, max_queued });
                 }
@@ -326,7 +320,8 @@ impl ByteMerge {
             queue: VecDeque::new(),
             max_queued,
             hitless,
-            damage: Vec::new(),
+            damage: VecDeque::new(),
+            damage_dropped: 0,
         })
     }
 
@@ -372,10 +367,7 @@ impl ByteMerge {
         }
 
         if let Some(merger) = &mut self.hitless {
-            let committed = self.queue.len()
-                + self.damage.len()
-                + merger.held().saturating_mul(HITLESS_OUTPUTS_PER_HELD);
-            if committed + HITLESS_REPORT_MARGIN > self.max_queued {
+            if self.queue.len() + merger.held() >= self.max_queued {
                 return Err(MergeError::QueueFull {
                     max_queued: self.max_queued,
                 });
@@ -440,9 +432,24 @@ impl ByteMerge {
 
     /// Take the reports a [`MergePolicy::Hitless2022_7`] merge produced since
     /// the last call: each run of packets no path delivered, and each message
-    /// it skipped. Always empty under the other policies.
+    /// it skipped. At most `max_queued` are kept between calls. Always empty
+    /// under the other policies.
     pub fn take_damage(&mut self) -> Vec<Damage> {
-        core::mem::take(&mut self.damage)
+        core::mem::take(&mut self.damage).into()
+    }
+
+    /// How many reports were dropped, oldest first, because more than
+    /// `max_queued` waited for [`ByteMerge::take_damage`].
+    pub fn damage_dropped(&self) -> u64 {
+        self.damage_dropped
+    }
+
+    fn push_damage(&mut self, damage: Damage) {
+        if self.damage.len() >= self.max_queued {
+            self.damage.pop_front();
+            self.damage_dropped = self.damage_dropped.saturating_add(1);
+        }
+        self.damage.push_back(damage);
     }
 
     /// Give up, under [`MergePolicy::Hitless2022_7`], every hole still
@@ -457,17 +464,14 @@ impl ByteMerge {
     }
 
     fn collect_hitless(&mut self) {
-        let Some(merger) = &mut self.hitless else {
-            return;
-        };
-        while let Some(output) = merger.poll() {
+        while let Some(output) = self.hitless.as_mut().and_then(Stage::poll) {
             match output {
                 MergeOutput::Packet(packet) => {
                     let arrived = packet.arrived();
                     self.queue.push_back((packet.into_datagram(), arrived));
                 }
-                MergeOutput::Lost(loss) => self.damage.push(loss.into()),
-                MergeOutput::Damage(damage) => self.damage.push(damage),
+                MergeOutput::Lost(loss) => self.push_damage(loss.into()),
+                MergeOutput::Damage(damage) => self.push_damage(damage),
                 _ => {}
             }
         }
@@ -1040,10 +1044,10 @@ mod tests {
     #[test]
     fn a_hitless_queue_must_hold_what_the_merger_may_release() {
         assert_eq!(
-            ByteMerge::new(hitless(4), 2, 10).unwrap_err(),
+            ByteMerge::new(hitless(4), 2, 8).unwrap_err(),
             MergeConfigError::HitlessQueueTooSmall {
-                needed: 11,
-                max_queued: 10
+                needed: 9,
+                max_queued: 8
             }
         );
         let err = ByteMerge::new(hitless(0), 2, 10).unwrap_err();
@@ -1060,7 +1064,21 @@ mod tests {
             .name(),
             "hitless merge queue too small"
         );
-        assert!(ByteMerge::new(hitless(4), 2, 11).is_ok());
+        assert!(ByteMerge::new(hitless(4), 2, 9).is_ok());
+    }
+
+    #[test]
+    fn untaken_reports_never_block_the_stream_and_their_overflow_is_counted() {
+        let mut merge = ByteMerge::new(hitless(4), 2, 9).unwrap();
+        for _ in 0..100 {
+            merge
+                .feed(SourceId::new(0), Bytes::from_static(b"x"), Instant::ZERO)
+                .unwrap();
+        }
+        merge.feed(SourceId::new(0), rtp(1), Instant::ZERO).unwrap();
+        assert_eq!(merge.damage_dropped(), 100 - 9);
+        assert_eq!(merge.take_damage().len(), 9);
+        assert_eq!(merge.damage_dropped(), 100 - 9, "the count is cumulative");
     }
 
     #[test]
@@ -1081,6 +1099,7 @@ mod tests {
         let damage = merge.take_damage();
         assert_eq!(damage.len(), 1);
         assert_eq!(damage[0].location().ordinal(), Some(2));
+        assert_eq!(damage[0].location().count(), Some(1));
         assert!(merge.take_damage().is_empty());
         merge.feed(a, rtp(15), Instant::from_millis(23)).unwrap();
         merge.finish();
@@ -1098,6 +1117,7 @@ mod tests {
         merge.feed(SourceId::new(0), rtp(1), Instant::ZERO).unwrap();
         merge.finish();
         assert!(merge.take_damage().is_empty());
+        assert_eq!(merge.damage_dropped(), 0);
         assert_eq!(merge.len(), 1);
     }
 

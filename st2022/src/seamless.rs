@@ -166,6 +166,9 @@ const PREDICTION_RUN_LIMIT: u64 = SEQ_SPACE.half() / 2;
 /// sequence number alone, unambiguous only within half the space; a quarter
 /// leaves that margin to loss.
 const STARTUP_PACKETS: usize = PREDICTION_RUN_LIMIT as usize;
+/// The candidate slots a merger keeps beyond its window: this stream's
+/// packets beyond the window, and a stream it may adopt.
+const CANDIDATE_SLOTS: usize = 2;
 const TIMESTAMP_SPACE: Modulus = Modulus::new::<{ u32::BITS }>();
 const RTP_DATAGRAM: &str = "RTP datagram";
 const RTCP_PACKET: &str = "RTCP packet";
@@ -296,6 +299,15 @@ impl MergeBounds {
                 PACKET_RATE_HEADEND,
             ),
         )
+    }
+
+    /// The most packets a merger under these bounds holds at once: the
+    /// window, plus the RFC 3550 §A.1 `MIN_SEQUENTIAL` packets it validates
+    /// beyond the window and as many of a stream it may adopt.
+    #[must_use]
+    pub fn max_waiting(&self) -> usize {
+        self.max_held
+            .saturating_add(CANDIDATE_SLOTS * usize::from(MIN_SEQUENTIAL))
     }
 
     /// Replace [`Self::max_skew`].
@@ -1819,6 +1831,23 @@ mod tests {
             MergeBounds::for_stream(ReceiverClass::A, StreamClass::Sbr, 1_001).max_held,
             11
         );
+    }
+
+    #[test]
+    fn a_merger_never_holds_more_than_max_waiting() {
+        let b = bounds(3);
+        assert_eq!(b.max_waiting(), 7);
+        let mut m = started(2, 3);
+        feed(&mut m, 0, 102, 11);
+        feed(&mut m, 0, 103, 11);
+        feed(&mut m, 0, 104, 11);
+        feed(&mut m, 0, 106, 11);
+        m.feed((PathId::new(1), rtp(500, SSRC + 1)), at(11))
+            .unwrap();
+        m.feed((PathId::new(1), rtp(501, SSRC + 1)), at(11))
+            .unwrap();
+        assert_eq!(m.held(), 3 + 1 + 2);
+        assert!(m.held() <= b.max_waiting());
     }
 
     #[test]
