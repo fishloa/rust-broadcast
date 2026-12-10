@@ -12,6 +12,8 @@ mod psk_invariants;
 #[cfg(feature = "psk")]
 mod psk_review2;
 #[cfg(feature = "psk")]
+mod psk_review3;
+#[cfg(feature = "psk")]
 mod psk_rules;
 mod review_regressions;
 mod review_transport_ancillary;
