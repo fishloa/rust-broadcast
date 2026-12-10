@@ -170,6 +170,7 @@ NO_SEEDS: dict[str, str] = {
     "rdd29": "no Dolby Atmos capture exists",
     "rtmp_client_session": "handshake and command scripts; no capture of this kind",
     "rtmp_server_session": "handshake and command scripts; no capture of this kind",
+    "rtp_st2110": "ST 2110 payloads, fmtp text and L24 samples; the st2110 fixtures are length-prefixed datagram files no extractor reads",
     "rtsp_headers": "RTSP header text; no capture of this kind",
     "rtsp_server_codec": "RTSP framing text; no capture of this kind",
     "smooth_client": "manifest and fragments are compiled into the target",

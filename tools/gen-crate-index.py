@@ -273,7 +273,8 @@ def _anchor(name: str) -> str:
 
 
 def _status(c: Crate) -> str:
-    if c.lifecycle == "internal":
+    """Publication status comes from the manifest, never the editorial lifecycle."""
+    if not c.publish:
         return "internal, `publish = false`"
     if c.lifecycle == "archived":
         state = "archived"

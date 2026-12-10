@@ -138,10 +138,26 @@ for p in json.load(sys.stdin)["packages"]:
     done
 }
 
+# The per-feature `--tests` lane can hide an import gated on the wrong feature:
+# a dev-dependency of this crate may enable that feature, so the crate's own
+# lib still compiles. Build the lib alone with the no-aac audio combinations
+# that used to be rescued by such a dev-dependency (#4873).
+check_bitstream_no_aac_audio() {
+    local c=broadcast-bitstream f
+    for f in ac3 ac3,dts,mpeg-audio dts,mpeg-audio; do
+        mine || continue
+        echo "::group::$c (--lib --no-default-features --features $f)"
+        run cargo check -p "$c" --lib --no-default-features --features "$f" --locked \
+            || { echo "::error::$c lib fails with '$f'"; fail=1; }
+        echo "::endgroup::"
+    done
+}
+
 for c in "${each_feature_alone[@]}"; do
     if [ "$#" -gt 0 ]; then
         case " $* " in *" $c "*) ;; *) continue ;; esac
     fi
     check_each_feature_alone "$c"
 done
+check_bitstream_no_aac_audio "$@"
 exit "$fail"

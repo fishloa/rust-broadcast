@@ -6,6 +6,10 @@
 
 - DVB-DASH profile rules: `check_dash_mpd` applies twenty-four rules of ETSI TS 103 285 V1.4.1 clause 4 (dimensions, segment lists, xlink, video Role main, live and On Demand AdaptationSet and Representation constraints, `@availabilityTimeOffset` and the low-latency ServiceDescription, video attributes, UTCTiming) to an MPD whose `@profiles` names a DVB DASH profile. Each rule is a typed `DvbDashRule` with its clause and severity (#4539).
 
+### Changed
+
+- `payload::decode_ts` takes `packets` as its byte-slice name: the value is a TS packet stream the caller has already bounded, and the wrapped-signature `bounded_input` guard now names that contract (#4560).
+
 ### Documentation
 
 - README and crate-root examples stream a capture in bounded chunks instead of reading it whole into memory.
