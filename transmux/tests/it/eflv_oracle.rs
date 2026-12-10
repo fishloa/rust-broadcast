@@ -262,7 +262,8 @@ fn eflv_oracle_remuxed_fixtures_decode_cleanly() {
 /// `ffprobe` and `ffmpeg` read the same.
 #[test]
 fn eflv_oracle_a_second_audio_track_is_multitrack() {
-    let Some(source) = test_fixtures::require_bytes("rtmp/enhanced/gen-h264-aac-ac3.mp4", "eflv_oracle")
+    let Some(source) =
+        test_fixtures::require_bytes("rtmp/enhanced/gen-h264-aac-ac3.mp4", "eflv_oracle")
     else {
         return;
     };
@@ -287,5 +288,8 @@ fn eflv_oracle_a_second_audio_track_is_multitrack() {
     std::fs::write(&path, &flv).expect("write FLV");
     agree("two-audio", &back, &ffprobe(&path));
     let errors = ffmpeg_decode_errors(&path);
-    assert!(errors.is_empty(), "ffmpeg decode of our multitrack FLV: {errors}");
+    assert!(
+        errors.is_empty(),
+        "ffmpeg decode of our multitrack FLV: {errors}"
+    );
 }

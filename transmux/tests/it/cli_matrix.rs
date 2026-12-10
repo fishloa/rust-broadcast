@@ -2183,12 +2183,12 @@ type MatrixCase<'a> = (
 /// Inputs the plain table cannot hold: two audio tracks, timeline breaks, three
 /// audio tracks, and a lossy capture with its damaged units delivered. Every
 /// output reads back with every audio and video track and every sample, from
-/// the seekable read and the forward read alike. FLV carries one audio and one
-/// video stream, so the second audio track is dropped with a warning.
+/// the seekable read and the forward read alike. FLV carries a further audio
+/// track as an Enhanced RTMP multitrack message.
 #[test]
 fn cli_matrix_multi_audio_and_discontinuity_every_output() {
     let ac3_refusals = [("smooth", smooth("AC-3"))];
-    let lossy_refusals = [("flv", flv("E-AC-3")), ("smooth", smooth("E-AC-3"))];
+    let lossy_refusals = [("smooth", smooth("E-AC-3"))];
     let one = read("ts/lossless-synthetic.ts");
     let cases: [MatrixCase; 5] = [
         (
@@ -2259,17 +2259,8 @@ fn cli_matrix_multi_audio_and_discontinuity_every_output() {
                         continue;
                     }
                 };
-                let outcome = read_back(kind, &output).and_then(|back| {
-                    let mut expected = source.clone();
-                    if kind.format == OutputFormat::Flv {
-                        let mut audio_seen = false;
-                        expected.tracks.retain(|track| {
-                            !track.spec.config.is_audio()
-                                || !core::mem::replace(&mut audio_seen, true)
-                        });
-                    }
-                    same_shape(&expected, &back.media)
-                });
+                let outcome =
+                    read_back(kind, &output).and_then(|back| same_shape(&source, &back.media));
                 if let Err(why) = outcome {
                     failures.push(format!("{what}: {why}"));
                 }
