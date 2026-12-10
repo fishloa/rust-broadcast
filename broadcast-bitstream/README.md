@@ -12,8 +12,10 @@ What it holds today:
 
 - **AV1** ([`av1`], `av1`) — `leb128()` and OBU headers with byte-exact
   serializers, bounded low-overhead and Annex B OBU walkers, sequence-header
-  colour/bit-depth/operating-point facts, the frame-header facts a muxer needs,
-  tile-group byte ranges, metadata classification and temporal-unit random-access
+  colour/bit-depth/operating-point facts, the whole uncompressed frame header
+  read with caller-threaded reference state (an unknown reference slot gives
+  `None`, never a guess), tile-group byte layouts for `OBU_FRAME` and
+  `OBU_TILE_GROUP`, metadata classification and §7.5 random-access
   classification. The walkers report malformed OBUs as `ParseFinding`s.
 
 - **The bit reader** ([`bitreader`]) — the owning RBSP reader with `ue(v)` and

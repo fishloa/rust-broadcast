@@ -89,36 +89,6 @@ pub const TABLE: &[Crate] = &[
                 "AV1 spec 4.10.3: uvlc() escape value (1 << 32) - 1, a coded constant",
             ),
             (
-                "src/av1.rs",
-                "const MAX_TILE_WIDTH: u32 = 4096;",
-                "AV1 spec 3 symbol table: MAX_TILE_WIDTH",
-            ),
-            (
-                "src/av1.rs",
-                "const MAX_TILE_AREA: u32 = 4096 * 2304;",
-                "AV1 spec 3 symbol table: MAX_TILE_AREA",
-            ),
-            (
-                "src/av1.rs",
-                "const MAX_TILE_COLS: u32 = 64;",
-                "AV1 spec 3 symbol table: MAX_TILE_COLS",
-            ),
-            (
-                "src/av1.rs",
-                "const MAX_TILE_ROWS: u32 = 64;",
-                "AV1 spec 3 symbol table: MAX_TILE_ROWS",
-            ),
-            (
-                "src/av1.rs",
-                "const MAX_SEGMENTS: usize = 8;",
-                "AV1 spec 3 symbol table: MAX_SEGMENTS",
-            ),
-            (
-                "src/av1.rs",
-                "const SEG_LVL_MAX: usize = 8;",
-                "AV1 spec 3 symbol table: SEG_LVL_MAX",
-            ),
-            (
                 "src/aac_asc.rs",
                 "const STACK_ASC_MAX: usize = 64;",
                 ALGORITHMIC_BOUND,

@@ -6,7 +6,7 @@
 //! loudly and a missing entry in a present checkout is a hard failure.
 
 use broadcast_bitstream::av1::{
-    Av1Limits, DecoderState, FrameHeader, FrameType, ObuHeader, ObuType, SequenceHeader,
+    Av1Limits, DecoderState, FrameHeader, ObuHeader, ObuType, SequenceHeader,
     TileGroupLayout, classify_temporal_units, read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
 };
 
@@ -283,7 +283,7 @@ fn unknown_reference_state_is_none_not_guessed() {
     let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
     let seq = sequence(&obus);
     let mut state = DecoderState::new();
-    let mut frames = obus
+    let frames = obus
         .iter()
         .filter(|obu| matches!(obu.header().obu_type(), ObuType::Frame | ObuType::FrameHeader));
     let mut unknown = 0;
@@ -318,4 +318,16 @@ fn unknown_reference_state_is_none_not_guessed() {
     assert!(existing.show_existing_frame());
     assert_eq!(existing.frame_type(), None, "slot unknown, so frame_type is None");
     assert_eq!(existing.refresh_frame_flags(), None);
+}
+
+#[test]
+fn leb128_edge_encodings_follow_4_10_5() {
+    assert_eq!(read_leb128(&[0x80, 0x00], 0).expect("padded"), (0, 2, 2));
+    let eight = [0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x55];
+    assert_eq!(
+        read_leb128(&eight, 0).expect("reading stops after eight bytes"),
+        (1, 8, 8)
+    );
+    assert!(read_leb128(&[0x80, 0x80, 0x80, 0x80, 0x10], 0).is_err(), "2^32");
+    assert!(read_leb128(&[0x80], 0).is_err(), "truncated");
 }

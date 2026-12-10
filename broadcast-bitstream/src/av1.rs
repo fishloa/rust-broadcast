@@ -1,23 +1,23 @@
 //! AV1 OBU, sequence-header and frame-header facts.
 //!
 //! Spec: AOMedia AV1 Bitstream & Decoding Process Specification 1.0.0 with
-//! Errata 1 (`private/specs/aom_av1_bitstream_decoding_spec_v1.0.0_errata1.pdf`):
-//! §4.10.5 (`leb128()`), §5.2 (low-overhead bitstream format), §5.3 (OBU
-//! header and extension), §5.5 (sequence header and `color_config()`), §5.9
-//! (frame header, up to `tile_info()`), §5.9.15/§5.9.16 (tile geometry),
-//! §5.11.1 (`tile_group_obu()`), §6.2 (OBU semantics), §6.7.1 (metadata
-//! types), §7.4/§7.5 (show_existing_frame and OBU ordering) and Annex B
-//! (length-delimited format). Verified transcriptions of the syntax tables are
-//! in `private/specs-verified/aomedia/av1/`; the constant values of §3
-//! (`REFS_PER_FRAME`, `MAX_TILE_WIDTH`, `MAX_TILE_AREA`, `MAX_TILE_COLS`,
-//! `MAX_TILE_ROWS`, `MAX_SEGMENTS`, `SEG_LVL_MAX`, `PRIMARY_REF_NONE`) come
-//! from the PDF's symbol table.
+//! Errata 1 (`private/specs/aom_av1_bitstream_decoding_spec_v1.0.0_errata1.pdf`;
+//! syntax transcriptions in `private/specs-verified/aomedia/av1/`): §3
+//! (symbols), §4.10 (`leb128()`, `uvlc()`, `su()`, `ns()`), §5.2 (low-overhead
+//! format), §5.3 (OBU header and extension), §5.5 (sequence header and
+//! `color_config()`), §5.9 (the whole `uncompressed_header()`), §5.10 (frame
+//! OBU), §5.11.1 (`tile_group_obu()`), §6.2 and §6.7.1 (OBU and metadata
+//! types), §7.5 (ordering of OBUs, random access), §7.8 (`set_frame_refs`),
+//! §7.12.2 (`get_qindex`), §7.20/§7.21 (reference frame update and loading)
+//! and Annex B (length-delimited format).
 //!
-//! This module reads facts, never decodes tiles. A walker reports a malformed
-//! or truncated OBU as [`ParseFinding`] through [`Findings`] and continues at
-//! the next length-delimited unit where possible. Every bound is the
-//! caller's: [`Av1Limits`] caps OBU counts, nesting-independent payload size,
-//! operating points and tile counts before anything is allocated.
+//! This module reads facts, never decodes tiles. [`FrameHeader::parse`] reads
+//! every syntax element of the uncompressed header with a caller-threaded
+//! [`DecoderState`] holding the reference slots; a fact that needs a slot the
+//! caller has not seen is `None`, never guessed. A walker reports a malformed
+//! or truncated OBU as a [`ParseFinding`] through [`Findings`]. Every bound is
+//! the caller's: [`Av1Limits`] caps OBU counts, payload size, operating points,
+//! tiles and temporal units before anything is allocated.
 
 /// Width of `extension_header_reserved_3bits` (§5.3.3).
 const EXTENSION_RESERVED_BITS: u32 = 3;
@@ -44,7 +44,7 @@ const COLOR_CODE_BITS: u32 = 8;
 /// `CP_UNSPECIFIED`, `TC_UNSPECIFIED`, `MC_UNSPECIFIED` (§6.4.2).
 const UNSPECIFIED_CODE: u8 = 2;
 /// `BitDepth` with `twelve_bit` (§5.5.2).
-const DEPTH_TWELVE_BIT: u8 = 12;
+const DEPTH_EXTENDED: u8 = 12;
 /// `BitDepth` with `high_bitdepth` alone (§5.5.2).
 const DEPTH_HIGH: u8 = 10;
 /// `BitDepth` without `high_bitdepth` (§5.5.2).
@@ -979,7 +979,7 @@ fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<Col
         let twelve_bit = reader
             .read_bool("twelve_bit")
             .map_err(BitError::into_error::<Error>)?;
-        if twelve_bit { DEPTH_TWELVE_BIT } else { DEPTH_HIGH }
+        if twelve_bit { DEPTH_EXTENDED } else { DEPTH_HIGH }
     } else if seq_profile <= PROFILE_2 {
         if high_bitdepth { DEPTH_HIGH } else { DEPTH_STANDARD }
     } else {
@@ -1050,7 +1050,7 @@ fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<Col
         (1, 1)
     } else if seq_profile == PROFILE_1 {
         (0, 0)
-    } else if bit_depth == DEPTH_TWELVE_BIT {
+    } else if bit_depth == DEPTH_EXTENDED {
         let x = reader
             .read_bits(1, "subsampling_x")
             .map_err(BitError::into_error::<Error>)? as u8;
