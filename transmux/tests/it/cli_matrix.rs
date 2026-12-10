@@ -321,12 +321,6 @@ const ROWS: &[Row] = &[
 /// (`cli_matrix_outside_tools_agree` fails on a mark that no longer bites).
 const DEFECTS: &[(&str, &str, u32, &str)] = &[
     (
-        "mp4/av1.mp4",
-        "mkv",
-        4884,
-        "MatroskaDemux reads no V_AV1 track back",
-    ),
-    (
         "mp4/flac.mp4",
         "ts",
         4885,
