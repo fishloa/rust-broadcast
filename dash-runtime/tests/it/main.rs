@@ -9,6 +9,7 @@ mod client_cmcd;
 mod client_config;
 mod client_downgrade;
 mod client_engine_gaps;
+mod client_events;
 mod client_faults;
 mod client_misc;
 mod client_periods;

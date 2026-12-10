@@ -304,6 +304,12 @@ pub struct DashClient {
     cmcd_session: Option<String>,
     /// CMCD values only the host knows.
     cmcd_host: crate::cmcd::CmcdPayload,
+    /// Alternative MPD events already dispatched, by `Event@id`.
+    alt_seen: BTreeMap<u64, crate::alt_mpd::AltEvent>,
+    /// Non-linear selections already dispatched.
+    selections_seen: BTreeSet<(Option<String>, Option<u64>, core::time::Duration)>,
+    /// Supplementary video Preselections already dispatched.
+    supplementary_seen: BTreeSet<(Option<String>, Option<String>)>,
 }
 
 fn output_weight(output: &Output) -> usize {
@@ -539,6 +545,9 @@ impl DashClient {
             remembered_done: VecDeque::new(),
             cmcd_session: None,
             cmcd_host: crate::cmcd::CmcdPayload::new(),
+            alt_seen: BTreeMap::new(),
+            selections_seen: BTreeSet::new(),
+            supplementary_seen: BTreeSet::new(),
         }
     }
 
@@ -588,6 +597,94 @@ impl DashClient {
                 .map(|s| s.trim_start_matches(PARAMETER_SEPARATOR).to_owned()),
             None => Some(after.to_owned()),
         }
+    }
+
+    /// Dispatch the events of the MPD held now that this client interprets
+    /// (5.10.2 on-receive): Alternative MPD events (5.16), non-linear
+    /// playback selections (Annex L) and supplementary video Preselections
+    /// (5.8.5.16), each once until it changes. Returns whether an event
+    /// stream of another scheme, or an `InbandEventStream`, remains.
+    pub(super) fn surface_mpd_events(&mut self) -> bool {
+        let Some(mpd) = self.mpd.as_ref() else {
+            return false;
+        };
+        let timings = period_timings(mpd);
+        let mut out = Vec::new();
+        let mut notices = Vec::new();
+        let mut unhandled = mpd.features.inband_event_stream;
+        for (index, period) in mpd.periods.iter().enumerate() {
+            let length = timings
+                .get(index)
+                .and_then(|t| Some(t.end?.saturating_sub(t.start?)));
+            for stream in &period.event_streams {
+                let mut known = false;
+                for event in &stream.events {
+                    if let Some(alt) = crate::alt_mpd::AltEvent::from_mpd(stream, event, length) {
+                        known = true;
+                        if matches!(
+                            &event.payload,
+                            Some(broadcast_dash::EventPayload::InsertPresentation(a))
+                                if a.uri_attribute == broadcast_dash::UriAttribute::Url
+                        ) || matches!(
+                            &event.payload,
+                            Some(broadcast_dash::EventPayload::ReplacePresentation(r))
+                                if r.alternative.uri_attribute == broadcast_dash::UriAttribute::Url
+                        ) {
+                            notices.push(Notice::AlternativeMpdUrlAttribute);
+                        }
+                        match alt {
+                            Ok(alt) => {
+                                if self.alt_seen.get(&alt.id) != Some(&alt) {
+                                    self.alt_seen.insert(alt.id, alt.clone());
+                                    out.push(Output::AlternativeMpdEvent {
+                                        period: index,
+                                        event: alt,
+                                        status: event.status,
+                                    });
+                                }
+                            }
+                            Err(_) => notices.push(Notice::AlternativeMpdEventInvalid),
+                        }
+                    } else if let Some(sel) =
+                        crate::nonlinear::NonLinearSelection::from_mpd(stream, event)
+                    {
+                        known = true;
+                        match sel {
+                            Ok(sel) => {
+                                let key = (period.id.clone(), sel.id, sel.start);
+                                if self.selections_seen.insert(key) {
+                                    out.push(Output::NonLinearSelection {
+                                        period: index,
+                                        period_id: period.id.clone(),
+                                        selection: sel,
+                                    });
+                                }
+                            }
+                            Err(_) => notices.push(Notice::NonLinearSelectionInvalid),
+                        }
+                    }
+                }
+                unhandled |= !known;
+            }
+            for pre in &period.preselections {
+                if let Some(video) = crate::supplementary::SupplementaryVideo::of(pre) {
+                    let key = (period.id.clone(), pre.id.clone());
+                    if self.supplementary_seen.insert(key) {
+                        out.push(Output::SupplementaryVideo {
+                            period: index,
+                            video,
+                        });
+                    }
+                }
+            }
+        }
+        for n in notices {
+            self.notice_once(n);
+        }
+        for o in out {
+            self.outputs.push_back(o);
+        }
+        unhandled
     }
 
     /// The MPD URL given to [`DashClient::new`].
@@ -865,6 +962,8 @@ impl DashClient {
         if self.cmcd_signalled() == super::cmcd::Signalled::VersionUnsupported {
             self.notice_once(Notice::CmcdVersionUnsupported);
         }
+        let unhandled = self.surface_mpd_events();
+        let event_streams = event_streams && unhandled;
         if event_streams {
             self.notice_once(Notice::EventStreamIgnored);
         }

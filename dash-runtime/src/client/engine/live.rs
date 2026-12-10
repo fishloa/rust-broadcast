@@ -1417,7 +1417,8 @@ impl DashClient {
         if patch_location {
             self.notice_once(Notice::PatchIgnored);
         }
-        if event_streams {
+        let unhandled = self.surface_mpd_events();
+        if event_streams && unhandled {
             self.notice_once(Notice::EventStreamIgnored);
         }
         if reset || !self.remap_periods() {
