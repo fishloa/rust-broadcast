@@ -871,6 +871,12 @@ pub struct AdaptationSet {
     pub content_type: Option<String>,
     /// `@par`.
     pub par: Option<String>,
+    /// `@maxWidth` (5.3.3.2 Table 6).
+    pub max_width: Option<u32>,
+    /// `@maxHeight` (5.3.3.2 Table 6).
+    pub max_height: Option<u32>,
+    /// `@maxFrameRate` (5.3.3.2 Table 6), the `FrameRateType` text.
+    pub max_frame_rate: Option<String>,
     /// `@segmentAlignment` (`true` or a non-zero count).
     pub segment_alignment: bool,
     /// `@startWithSAP`.

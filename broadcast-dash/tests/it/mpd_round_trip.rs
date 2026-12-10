@@ -197,6 +197,9 @@ fn a_model_with_every_field_set_round_trips() {
     aset.lang = Some("en".to_string());
     aset.content_type = Some("video".to_string());
     aset.par = Some("16:9".to_string());
+    aset.max_width = Some(1920);
+    aset.max_height = Some(1080);
+    aset.max_frame_rate = Some("50".to_string());
     aset.segment_alignment = true;
     aset.start_with_sap = Some(1);
     aset.bitstream_switching = Some(true);
@@ -782,5 +785,27 @@ fn an_over_precise_fraction_is_truncated_once_and_survives_the_writer() {
         &crate::support::limits(),
     )
     .expect("reparses");
+    assert_eq!(again, mpd);
+}
+
+/// The DVB-DASH livesim MPD carries the video AdaptationSet's maximum
+/// picture size and frame rate (ISO/IEC 23009-1:2026 5.3.3.2 Table 6); the
+/// model reads them and the writer gives them back.
+#[test]
+fn adaptation_set_maxima_are_read_and_written() {
+    let Some(path) = test_fixtures::require(
+        "dash-dvb/livesim-content-testpic_2s-Manifest_dvb.mpd",
+        "adaptation_set_maxima_are_read_and_written",
+    ) else {
+        return;
+    };
+    let bytes = std::fs::read(path).expect("read the livesim MPD");
+    let mpd = Mpd::parse_with(&bytes, &crate::support::limits()).expect("the MPD parses");
+    let video = &mpd.periods[0].adaptation_sets[1];
+    assert_eq!(video.max_width, Some(640));
+    assert_eq!(video.max_height, Some(360));
+    assert_eq!(video.max_frame_rate.as_deref(), Some("60/2"));
+    let xml = mpd.to_xml().expect("the model writes");
+    let again = Mpd::parse_with(xml.as_bytes(), &crate::support::limits()).expect("reparses");
     assert_eq!(again, mpd);
 }

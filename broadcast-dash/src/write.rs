@@ -1251,6 +1251,15 @@ fn write_adaptation_set(w: &mut Writer<Vec<u8>>, a: &AdaptationSet) -> Result<()
     if let Some(v) = &a.par {
         e.push_attribute(("par", v.as_str()));
     }
+    if let Some(v) = a.max_width {
+        e.push_attribute(("maxWidth", v.to_string().as_str()));
+    }
+    if let Some(v) = a.max_height {
+        e.push_attribute(("maxHeight", v.to_string().as_str()));
+    }
+    if let Some(v) = &a.max_frame_rate {
+        e.push_attribute(("maxFrameRate", v.as_str()));
+    }
     if let Some(v) = &a.lang {
         e.push_attribute(("lang", v.as_str()));
     }

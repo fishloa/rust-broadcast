@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `AdaptationSet::max_width`, `max_height` and `max_frame_rate`: `@maxWidth`, `@maxHeight` and `@maxFrameRate` (ISO/IEC 23009-1:2026 5.3.3.2 Table 6) are read and written back, for the DVB-DASH clause 4.4 checks in `media-doctor` (#4539).
+
 ## [0.5.0] - 2026-12-08
 ### Changed
 

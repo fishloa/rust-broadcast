@@ -68,6 +68,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -263,6 +266,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -456,6 +462,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -660,6 +669,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -834,6 +846,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -1106,6 +1121,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -1313,6 +1331,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -1440,6 +1461,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -1692,6 +1716,13 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -1996,6 +2027,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -2236,6 +2270,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -2451,6 +2488,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -2766,6 +2806,13 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -2903,6 +2950,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -3140,6 +3190,13 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -3296,6 +3353,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -3578,6 +3638,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -3914,6 +3977,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -4162,6 +4234,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -4522,6 +4597,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -4770,6 +4854,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -5108,6 +5195,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -5358,6 +5454,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -5696,6 +5795,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -6006,6 +6114,13 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -6166,6 +6281,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -6479,6 +6597,13 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -6637,6 +6762,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -6919,6 +7047,15 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -7102,6 +7239,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "4:3",
+                        ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -7339,6 +7485,15 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -7470,6 +7625,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -7638,6 +7796,15 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -7769,6 +7936,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -7976,6 +8146,15 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -8120,6 +8299,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -8336,6 +8518,15 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -8476,6 +8667,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -8714,6 +8908,13 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -8903,6 +9104,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -9182,6 +9386,13 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -9338,6 +9549,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -9602,6 +9816,15 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -9752,6 +9975,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -10020,6 +10246,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -10168,6 +10397,15 @@ Ok(
                         ),
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -10389,6 +10627,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -10583,6 +10824,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -10807,6 +11051,13 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -10993,6 +11244,13 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -11179,6 +11437,13 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -11430,6 +11695,13 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -11683,6 +11955,13 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -11871,6 +12150,13 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -12057,6 +12343,13 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -12276,6 +12569,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -12441,6 +12737,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -12755,6 +13054,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -12905,6 +13207,15 @@ Ok(
                         ),
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -13122,6 +13433,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1920,
+                        ),
+                        max_height: Some(
+                            1080,
+                        ),
+                        max_frame_rate: Some(
+                            "24",
+                        ),
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -13318,6 +13638,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            1920,
+                        ),
+                        max_height: Some(
+                            1080,
+                        ),
+                        max_frame_rate: Some(
+                            "24",
                         ),
                         segment_alignment: true,
                         start_with_sap: None,
@@ -13560,6 +13889,13 @@ Ok(
                         par: Some(
                             "12:5",
                         ),
+                        max_width: Some(
+                            960,
+                        ),
+                        max_height: Some(
+                            400,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -13834,6 +14170,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -14046,6 +14385,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -14194,6 +14536,15 @@ Ok(
                         ),
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -14428,6 +14779,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -14578,6 +14932,15 @@ Ok(
                         ),
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -14809,6 +15172,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -14957,6 +15323,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -15116,6 +15485,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -15217,6 +15589,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -15638,6 +16013,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -16032,6 +16410,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "24",
+                        ),
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -16339,6 +16726,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -16542,6 +16932,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "24",
+                        ),
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -16849,6 +17248,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -17109,6 +17511,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -17327,6 +17732,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -17556,6 +17964,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -17787,6 +18198,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -18019,6 +18433,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -18292,6 +18709,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -18658,6 +19078,9 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -18817,6 +19240,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -19054,6 +19480,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -19211,6 +19640,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -19389,6 +19821,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -19555,6 +19990,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -19794,6 +20232,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -19951,6 +20392,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -20106,6 +20550,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -20261,6 +20708,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -20648,6 +21098,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -20794,6 +21247,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -21244,6 +21700,9 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -21424,6 +21883,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -21662,6 +22124,15 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: Some(
+                            1080,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "30",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -21872,6 +22343,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -22141,6 +22615,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -22375,6 +22852,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: Some(
                             1,
@@ -22517,6 +22997,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: Some(
                             1,
@@ -22769,6 +23252,13 @@ Ok(
                         par: Some(
                             "12:5",
                         ),
+                        max_width: Some(
+                            960,
+                        ),
+                        max_height: Some(
+                            400,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -23043,6 +23533,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -23264,6 +23757,15 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: Some(
+                            1920,
+                        ),
+                        max_height: Some(
+                            1080,
+                        ),
+                        max_frame_rate: Some(
+                            "60",
+                        ),
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: Some(
@@ -23632,6 +24134,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: Some(
@@ -23931,6 +24436,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -24347,6 +24855,13 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1080,
+                        ),
+                        max_height: Some(
+                            1920,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -24590,6 +25105,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -24800,6 +25318,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -25092,6 +25613,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -25334,6 +25858,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -25683,6 +26210,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -25906,6 +26436,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -26332,6 +26865,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -26656,6 +27192,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -27000,6 +27539,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             0,
@@ -27422,6 +27964,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -27702,6 +28247,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -27975,6 +28529,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -28226,6 +28789,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -28488,6 +29060,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -28782,6 +29363,9 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -29125,6 +29709,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -29656,6 +30243,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -30055,6 +30645,9 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -30325,6 +30918,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -30684,6 +31286,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -30831,6 +31436,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -30967,6 +31575,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -31116,6 +31727,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -31327,6 +31941,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -31466,6 +32083,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -31697,6 +32317,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -32044,6 +32667,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "24",
+                        ),
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -32338,6 +32970,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -32472,6 +33107,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "24",
                         ),
                         segment_alignment: true,
                         start_with_sap: None,
@@ -32691,6 +33335,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -32794,6 +33441,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -32899,6 +33549,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -32989,6 +33642,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -33271,6 +33927,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -33395,6 +34054,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -33519,6 +34181,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -33653,6 +34318,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -33963,6 +34631,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -34197,6 +34868,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: Some(
                             1,
@@ -34360,6 +35034,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: Some(
                             1,
@@ -34565,6 +35242,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -34709,6 +35389,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -34918,6 +35601,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -35220,6 +35906,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -35522,6 +36211,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -35575,6 +36267,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -35628,6 +36323,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -35746,6 +36444,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -35853,6 +36554,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -35960,6 +36664,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -36067,6 +36774,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -36589,6 +37299,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -36721,6 +37434,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "30",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -36941,6 +37663,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -37148,6 +37873,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "24",
                         ),
                         segment_alignment: true,
                         start_with_sap: None,
@@ -37495,6 +38229,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -37736,6 +38473,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -37903,6 +38643,15 @@ Ok(
                         ),
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -38171,6 +38920,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -38554,6 +39306,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -38899,6 +39660,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -39049,6 +39813,15 @@ Ok(
                         ),
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -39312,6 +40085,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -39528,6 +40304,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -39678,6 +40457,15 @@ Ok(
                         ),
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -39934,6 +40722,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -40091,6 +40882,15 @@ Ok(
                         ),
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            640,
+                        ),
+                        max_height: Some(
+                            360,
+                        ),
+                        max_frame_rate: Some(
+                            "60/2",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -40340,6 +41140,13 @@ Ok(
                         par: Some(
                             "4:3",
                         ),
+                        max_width: Some(
+                            320,
+                        ),
+                        max_height: Some(
+                            240,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -40479,6 +41286,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -40709,6 +41519,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -40857,6 +41670,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -41016,6 +41832,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -41117,6 +41936,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -41538,6 +42360,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -41932,6 +42757,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "24",
+                        ),
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -42239,6 +43073,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -42442,6 +43279,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "24",
+                        ),
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -42749,6 +43595,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -43009,6 +43858,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -43227,6 +44079,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -43456,6 +44311,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -43687,6 +44545,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -43919,6 +44780,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -44192,6 +45056,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -44558,6 +45425,9 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -44717,6 +45587,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -44954,6 +45827,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -45111,6 +45987,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -45289,6 +46168,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -45455,6 +46337,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -45694,6 +46579,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -45851,6 +46739,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -46006,6 +46897,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -46161,6 +47055,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -46548,6 +47445,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -46694,6 +47594,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -47144,6 +48047,9 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -47324,6 +48230,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -47562,6 +48471,15 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: Some(
+                            1080,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "30",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -47772,6 +48690,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -48041,6 +48962,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -48275,6 +49199,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: Some(
                             1,
@@ -48417,6 +49344,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: Some(
                             1,
@@ -48669,6 +49599,13 @@ Ok(
                         par: Some(
                             "12:5",
                         ),
+                        max_width: Some(
+                            960,
+                        ),
+                        max_height: Some(
+                            400,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -48943,6 +49880,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -49164,6 +50104,15 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: Some(
+                            1920,
+                        ),
+                        max_height: Some(
+                            1080,
+                        ),
+                        max_frame_rate: Some(
+                            "60",
+                        ),
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: Some(
@@ -49532,6 +50481,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: Some(
@@ -49831,6 +50783,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -50247,6 +51202,13 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1080,
+                        ),
+                        max_height: Some(
+                            1920,
+                        ),
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -50490,6 +51452,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -50700,6 +51665,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -50992,6 +51960,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -51234,6 +52205,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -51583,6 +52557,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -51806,6 +52783,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -52232,6 +53212,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -52556,6 +53539,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -52900,6 +53886,9 @@ Ok(
                             "video",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             0,
@@ -53322,6 +54311,9 @@ Ok(
                             "audio",
                         ),
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -53602,6 +54594,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -53875,6 +54876,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
+                        ),
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -54126,6 +55136,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -54388,6 +55407,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -54682,6 +55710,9 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -55025,6 +56056,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -55556,6 +56590,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             2,
@@ -55955,6 +56992,9 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -56225,6 +57265,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "25",
                         ),
                         segment_alignment: true,
                         start_with_sap: Some(
@@ -56584,6 +57633,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -56731,6 +57783,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -56867,6 +57922,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -57016,6 +58074,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -57227,6 +58288,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -57366,6 +58430,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -57597,6 +58664,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -57944,6 +59014,15 @@ Ok(
                         par: Some(
                             "16:9",
                         ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "24",
+                        ),
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -58238,6 +59317,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -58372,6 +59454,15 @@ Ok(
                         content_type: None,
                         par: Some(
                             "16:9",
+                        ),
+                        max_width: Some(
+                            1280,
+                        ),
+                        max_height: Some(
+                            720,
+                        ),
+                        max_frame_rate: Some(
+                            "24",
                         ),
                         segment_alignment: true,
                         start_with_sap: None,
@@ -58591,6 +59682,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -58694,6 +59788,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -58799,6 +59896,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -58889,6 +59989,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -59171,6 +60274,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -59295,6 +60401,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -59419,6 +60528,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -59553,6 +60665,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -59863,6 +60978,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
@@ -60097,6 +61215,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: Some(
                             1,
@@ -60260,6 +61381,9 @@ Ok(
                         ),
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: false,
                         start_with_sap: Some(
                             1,
@@ -60465,6 +61589,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -60609,6 +61736,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -60818,6 +61948,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -61120,6 +62253,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -61422,6 +62558,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -61475,6 +62614,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -61528,6 +62670,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -61646,6 +62791,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -61753,6 +62901,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -61860,6 +63011,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -61967,6 +63121,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: None,
                         bitstream_switching: None,
@@ -62489,6 +63646,9 @@ Ok(
                         lang: None,
                         content_type: None,
                         par: None,
+                        max_width: None,
+                        max_height: None,
+                        max_frame_rate: None,
                         segment_alignment: true,
                         start_with_sap: Some(
                             1,
