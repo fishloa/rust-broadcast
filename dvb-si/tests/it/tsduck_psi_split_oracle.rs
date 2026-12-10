@@ -49,7 +49,9 @@ fn compile(xml: &str, name: &str) -> Vec<Vec<u8>> {
 }
 
 fn pat_xml(count: usize) -> String {
-    let mut xml = String::from("<tsduck>\n  <PAT version=\"0\" current=\"true\" transport_stream_id=\"0x0001\">\n");
+    let mut xml = String::from(
+        "<tsduck>\n  <PAT version=\"0\" current=\"true\" transport_stream_id=\"0x0001\">\n",
+    );
     for program in 1..=count {
         let pid = 0x1000 + program;
         xml.push_str(&format!(
@@ -63,7 +65,10 @@ fn pat_xml(count: usize) -> String {
 fn our_pat(count: usize) -> Vec<Vec<u8>> {
     let entries: Vec<PatEntry> = (1..=count)
         .map(|program| {
-            PatEntry::new(program as u16, mpeg_ts::pid::Pid::from_const(0x1000 + program as u16))
+            PatEntry::new(
+                program as u16,
+                mpeg_ts::pid::Pid::from_const(0x1000 + program as u16),
+            )
         })
         .collect();
     split_psi_loop(
@@ -134,7 +139,9 @@ fn pat_split_matches_tsduck_at_every_boundary() {
             .map(|bytes| PatSection::parse(bytes).expect("TSDuck PAT parses"))
             .collect();
         assert!(
-            parsed.iter().all(|s| s.version_number == parsed[0].version_number),
+            parsed
+                .iter()
+                .all(|s| s.version_number == parsed[0].version_number),
             "one version across TSDuck sections"
         );
         assert!(
@@ -160,7 +167,9 @@ fn cat_split_matches_tsduck() {
         .map(|bytes| CatSection::parse(bytes).expect("TSDuck CAT parses"))
         .collect();
     assert!(
-        parsed.iter().all(|s| s.version_number == parsed[0].version_number),
+        parsed
+            .iter()
+            .all(|s| s.version_number == parsed[0].version_number),
         "one version across TSDuck sections"
     );
     assert!(

@@ -237,17 +237,17 @@ mod tests {
     #[test]
     fn an_item_larger_than_one_section_is_a_typed_refusal() {
         let item = vec![0u8; CAT_SECTION_FIXED_BYTES + PSI_SECTION_LENGTH_MAX];
-        let result: Result<Vec<Vec<u8>>, crate::error::Error> = split_psi_loop(
-            &[item],
-            CAT_SECTION_FIXED_BYTES,
-            Vec::len,
-            |_, _, _| Ok(Vec::new()),
-        );
+        let result: Result<Vec<Vec<u8>>, crate::error::Error> =
+            split_psi_loop(&[item], CAT_SECTION_FIXED_BYTES, Vec::len, |_, _, _| {
+                Ok(Vec::new())
+            });
         assert_eq!(
             result.unwrap_err(),
-            crate::error::Error::LimitExceeded(
-                broadcast_core::error::LimitExceeded::new("PSI section item", 1012, 1030)
-            )
+            crate::error::Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                "PSI section item",
+                1012,
+                1030
+            ))
         );
     }
 }

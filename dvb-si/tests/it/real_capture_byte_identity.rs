@@ -508,14 +508,14 @@ fn real_captures_reserialize_byte_identically() {
     }
     let tolerated = |f: &str, k: &str| TOLERATED.iter().any(|(p, tk)| f.starts_with(p) && *tk == k);
     let refusal_allowed = |f: &str, k: &str, n: u64, ex: &str| {
-        REFUSED.iter().any(|(p, rk, why, count)| {
-            f.starts_with(p) && *rk == k && n == *count && ex == *why
-        })
+        REFUSED
+            .iter()
+            .any(|(p, rk, why, count)| f.starts_with(p) && *rk == k && n == *count && ex == *why)
     };
     let descriptor_error_allowed = |f: &str, k: &str, n: u64, ex: &str| {
-        DESCRIPTOR_REFUSED.iter().any(|(p, rk, why, count)| {
-            f.starts_with(p) && *rk == k && n == *count && ex == *why
-        })
+        DESCRIPTOR_REFUSED
+            .iter()
+            .any(|(p, rk, why, count)| f.starts_with(p) && *rk == k && n == *count && ex == *why)
     };
     let mut failures = Vec::new();
     let mut refusals = Vec::new();

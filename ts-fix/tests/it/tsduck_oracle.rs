@@ -353,7 +353,10 @@ fn tsduck_reads_the_split_pat_our_regen_emits() {
     }
     let output = regen_psi_output(&input);
     let seen = tstables_sections(&output, 0, "ts-fix-oracle-pat-out");
-    assert_eq!(seen, expected, "TSDuck sees the exact TSDuck-compiled section set");
+    assert_eq!(
+        seen, expected,
+        "TSDuck sees the exact TSDuck-compiled section set"
+    );
 }
 
 #[test]
@@ -381,10 +384,12 @@ fn tsduck_sees_the_over_cap_pmt_that_ts_fix_forwards_unchanged() {
 
     let mut engine = TsFix::builder().regen_psi().build().expect("engine");
     let mut output = Vec::new();
-    for packet in mpeg_ts::mux::SectionPacketiser::new(Pid::from_const(0x1000))
-        .packetise(&[&section])
+    for packet in
+        mpeg_ts::mux::SectionPacketiser::new(Pid::from_const(0x1000)).packetise(&[&section])
     {
-        engine.push(&packet, |pkt| output.extend_from_slice(pkt)).expect("valid packet");
+        engine
+            .push(&packet, |pkt| output.extend_from_slice(pkt))
+            .expect("valid packet");
     }
     let reports = engine.take_damage();
     assert_eq!(reports.len(), 1);

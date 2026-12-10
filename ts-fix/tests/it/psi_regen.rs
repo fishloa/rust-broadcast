@@ -16,9 +16,7 @@ use dvb_si::descriptors::DescriptorLoop;
 use dvb_si::tables::SectionVersion;
 use dvb_si::tables::pat::{PatEntry, PatSection};
 use dvb_si::tables::pmt::{self, PmtSection, PmtStream, StreamType};
-use dvb_si::tables::psi_split::{
-    PAT_ENTRY_BYTES, PAT_SECTION_FIXED_BYTES, split_psi_loop,
-};
+use dvb_si::tables::psi_split::{PAT_ENTRY_BYTES, PAT_SECTION_FIXED_BYTES, split_psi_loop};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{SectionReassembler, TsHeader, extract_ts_payload};
@@ -1624,7 +1622,11 @@ fn regen_psi_emits_a_split_pat_once_per_input_repetition() {
 
     let mut input = Vec::new();
     for program in 1..=260u16 {
-        input.extend(pmt_packets(program, Pid::from_const(0x1000 + program), Vec::new()));
+        input.extend(pmt_packets(
+            program,
+            Pid::from_const(0x1000 + program),
+            Vec::new(),
+        ));
     }
     let views: Vec<&[u8]> = original.iter().map(Vec::as_slice).collect();
     for packet in SectionPacketiser::new(PAT_PID).packetise(&views) {

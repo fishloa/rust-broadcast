@@ -1600,8 +1600,8 @@ fn finding_what(f: &Finding) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Bitrate, Pacing, PidAllocator, RemuxConfig, RemuxLimits};
     use crate::Remux;
+    use crate::config::{Bitrate, Pacing, PidAllocator, RemuxConfig, RemuxLimits};
 
     fn config() -> RemuxConfig {
         RemuxConfig::new(

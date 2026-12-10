@@ -156,8 +156,8 @@ fn tsduck_sees_a_multi_section_input_cat_round_trip_with_one_version() {
     let mut stream = fx::read("ts/gulli-opengop.ts");
     let views: Vec<&[u8]> = expected.iter().map(Vec::as_slice).collect();
     for _ in 0..2 {
-        for packet in mpeg_ts::mux::SectionPacketiser::new(mpeg_ts::pid::Pid::from_const(1))
-            .packetise(&views)
+        for packet in
+            mpeg_ts::mux::SectionPacketiser::new(mpeg_ts::pid::Pid::from_const(1)).packetise(&views)
         {
             stream.extend_from_slice(&packet);
         }

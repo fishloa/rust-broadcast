@@ -279,7 +279,8 @@ impl PsiRegenOp {
         let mut refused = None;
         while let Some(section) = reasm.pop_section() {
             if let Ok(p) = PmtSection::parse(&section) {
-                let content_crc = broadcast_common::crc32_mpeg2::compute(&section[..section.len() - 4]);
+                let content_crc =
+                    broadcast_common::crc32_mpeg2::compute(&section[..section.len() - 4]);
                 let changed = self.pmt_probes.get(&pid).map_or(true, |probe| {
                     probe.version != p.version_number || probe.content_crc != content_crc
                 });
