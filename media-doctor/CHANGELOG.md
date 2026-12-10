@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- DVB-DASH profile rules: `check_dash_mpd` applies twenty rules of ETSI TS 103 285 V1.4.1 clause 4 (dimensions, segment lists, xlink, video Role main, AdaptationSet and Representation constraints, `@availabilityTimeOffset`, video attributes, UTCTiming) to an MPD whose `@profiles` names a DVB DASH profile. Each rule is a typed `DvbDashRule` with its clause and severity (#4539).
+
 ### Documentation
 
 - README and crate-root examples stream a capture in bounded chunks instead of reading it whole into memory.
