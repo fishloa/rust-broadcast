@@ -1610,7 +1610,7 @@ pub fn flv_track_kind(config: &CodecConfig) -> Option<FlvPayloadKind> {
 /// not stated: acting on a reconnect request is the application's.
 #[must_use]
 pub fn flv_publisher_caps() -> EnhancedCaps {
-    let list = flv_codec::WRITTEN_FOURCCS
+    let list = flv_codec::written_fourccs()
         .iter()
         .map(|fourcc| CodecKey::FourCc(*fourcc))
         .collect();
@@ -2174,7 +2174,7 @@ mod tests {
     #[test]
     fn the_stated_capabilities_cover_what_the_writer_sends() {
         let publisher = flv_publisher_caps();
-        for fourcc in flv_codec::WRITTEN_FOURCCS {
+        for fourcc in flv_codec::written_fourccs() {
             assert!(publisher.lists(fourcc), "{fourcc:?}");
         }
         assert!(

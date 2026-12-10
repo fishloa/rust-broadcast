@@ -106,7 +106,7 @@ impl PublishTrack {
     /// The FourCC an E-RTMP message of this track names (`avc1`/`mp4a` for
     /// AVC/AAC), and whether it is a video codec.
     #[must_use]
-    pub fn fourcc_bytes(&self) -> ([u8; 4], bool) {
+    pub fn fourcc_bytes(&self) -> ([u8; FOURCC_LEN], bool) {
         match self.fourcc_and_record().0 {
             Ok(video) => (video.to_bytes(), true),
             Err(audio) => (audio.to_bytes(), false),
@@ -311,6 +311,9 @@ impl PublishMessage {
         }
     }
 }
+
+/// Byte width of a FourCC.
+const FOURCC_LEN: usize = 4;
 
 /// Chunk stream id the publish opening messages travel on: the payload stream's
 /// (audio, data), which is also where [`crate::client::ClientSession::send_audio`]

@@ -360,11 +360,29 @@ const MP3_RATE_22K: u32 = 22_050;
 /// See [`MP3_RATE_11K`].
 const MP3_RATE_44K: u32 = 44_100;
 
-/// Every FourCC [`carriage`] writes, video then audio.
-pub(crate) const WRITTEN_FOURCCS: [[u8; 4]; 12] = [
-    *b"avc1", *b"hvc1", *b"vvc1", *b"av01", *b"vp09", *b"vp08", *b"mp4a", *b"Opus", *b"fLaC",
-    *b"ac-3", *b"ec-3", *b".mp3",
-];
+/// Byte width of a FourCC.
+const FOURCC_LEN: usize = 4;
+/// How many FourCCs [`carriage`] writes.
+const WRITTEN_FOURCC_COUNT: usize = 12;
+
+/// Every FourCC [`carriage`] writes, video then audio (AVC and AAC are
+/// `avc1`/`mp4a` when written as a further, multitrack, track).
+pub(crate) fn written_fourccs() -> [[u8; FOURCC_LEN]; WRITTEN_FOURCC_COUNT] {
+    [
+        VideoFourCc::Avc.to_bytes(),
+        VideoFourCc::Hevc.to_bytes(),
+        VideoFourCc::Vvc.to_bytes(),
+        VideoFourCc::Av1.to_bytes(),
+        VideoFourCc::Vp9.to_bytes(),
+        VideoFourCc::Vp8.to_bytes(),
+        AudioFourCc::Aac.to_bytes(),
+        AudioFourCc::Opus.to_bytes(),
+        AudioFourCc::Flac.to_bytes(),
+        AudioFourCc::Ac3.to_bytes(),
+        AudioFourCc::Eac3.to_bytes(),
+        AudioFourCc::Mp3.to_bytes(),
+    ]
+}
 
 /// How one IR track is carried in FLV.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -48,11 +48,14 @@ use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 const IS_EX_VIDEO_HEADER: u8 = 0x80;
 /// Shift of the legacy 4-bit `FrameType` in the first video byte (§E.4.3).
 const FRAME_TYPE_SHIFT: u32 = 4;
-/// The largest `TimestampOffsetNano` ("Enhanced Video": "storing values up
-/// to 999,999 ns").
+/// The largest `TimestampOffsetNano` ("storing values up to 999,999 ns",
+/// `private/specs-verified/rtmp/enhanced/enhanced-rtmp-v2-normative.md`,
+/// "Enhanced Video" `ModEx`).
 const MAX_TIMESTAMP_OFFSET_NANOS: u32 = 999_999;
 /// Nanoseconds per millisecond, the stream clock's unit.
 const NANOS_PER_MILLI: u32 = 1_000_000;
+/// Half a millisecond: an offset at or past it rounds up.
+const HALF_MILLI_NANOS: u32 = 500_000;
 /// The `onMetaData` per-track maps ("Enhancing onMetaData").
 const VIDEO_TRACK_INFO_MAP: &str = "videoTrackIdInfoMap";
 /// The `width` property of the top level and of a per-track entry.
@@ -604,7 +607,7 @@ fn nano_offset_ms(mod_ex: &[ModEx<'_>], span: TagSpan, events: &mut VecDeque<Dem
             );
             continue;
         }
-        total += i64::from((nanos + NANOS_PER_MILLI / 2) / NANOS_PER_MILLI);
+        total += i64::from((nanos + HALF_MILLI_NANOS) / NANOS_PER_MILLI);
     }
     total
 }
