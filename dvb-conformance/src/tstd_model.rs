@@ -753,6 +753,7 @@ struct Pending {
     trick_mode: bool,
     damaged: bool,
     examined: bool,
+    deferred: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -1146,6 +1147,7 @@ impl Tstd {
             last.damaged = true;
             last.end = Some(last.end.map_or(position, |end| end.min(position)));
         }
+        judge_deferred(pid, state, &mut self.events);
     }
 
     /// Bring every buffer to `now`: leak MBn -> EBn, remove each access unit
@@ -1209,6 +1211,7 @@ impl Tstd {
                 )
             }
         };
+        judge_deferred(pid, state, &mut self.events);
         state.queue.push_back(Pending {
             start,
             end,
@@ -1217,6 +1220,7 @@ impl Tstd {
             trick_mode: unit.trick_mode,
             damaged: false,
             examined: false,
+            deferred: None,
         });
         advance_stream(pid, state, at, &mut self.events);
     }
@@ -1426,7 +1430,29 @@ fn examine(pid: Pid, state: &mut StreamState, index: usize, at: Duration, events
     let buffer = path.buffer();
     let unit = &mut state.queue[index];
     unit.examined = true;
-    if unit.end.is_some_and(|end| delivered >= end) {
+    let Some(end) = unit.end else {
+        unit.deferred = Some(delivered);
+        return;
+    };
+    judge(pid, state, index, delivered, end, at, events);
+}
+
+/// The verdict of §2.4.2.7 for one access unit: `delivered` bytes were in
+/// the buffer at its decoding time `at`, and it ends at `end`.
+fn judge(
+    pid: Pid,
+    state: &mut StreamState,
+    index: usize,
+    delivered: u64,
+    end: u64,
+    at: Duration,
+    events: &mut Vec<Event>,
+) {
+    let Some(buffer) = state.path.as_ref().map(Path::buffer) else {
+        return;
+    };
+    let unit = &state.queue[index];
+    if delivered >= end {
         state.underflow_episode = false;
         return;
     }
@@ -1434,13 +1460,26 @@ fn examine(pid: Pid, state: &mut StreamState, index: usize, at: Duration, events
         return;
     }
     if !core::mem::replace(&mut state.underflow_episode, true) {
-        let present = delivered.max(unit.start);
         events.push(Event::Underflow {
             buffer,
             pid,
-            missing: unit.end.map(|end| end - present),
+            missing: Some(end - delivered.max(unit.start)),
             at,
         });
+    }
+}
+
+/// An unbounded PES packet's access unit examined before its size was known
+/// is judged, at its decoding time, once the next PES packet ends it.
+fn judge_deferred(pid: Pid, state: &mut StreamState, events: &mut Vec<Event>) {
+    for index in 0..state.queue.len() {
+        let unit = &mut state.queue[index];
+        let (Some(delivered), Some(end)) = (unit.deferred, unit.end) else {
+            continue;
+        };
+        unit.deferred = None;
+        let at = unit.decode_at;
+        judge(pid, state, index, delivered, end, at, events);
     }
 }
 
