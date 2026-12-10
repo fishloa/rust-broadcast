@@ -25,7 +25,7 @@
 //! # PSK
 //!
 //! §7 encrypts without authenticating (the note closing §7.3); the
-//! [`psk`](super::psk) module says what that can and cannot protect. Two
+//! `psk` module says what that can and cannot protect. Two
 //! things hold here whatever arrives and whatever the caller does:
 //!
 //! - **No key stream is used twice.** §7.2: a new nonce "shall be generated
@@ -39,7 +39,7 @@
 //!   such nonce can be drawn at the wrap, every send is refused with
 //!   [`Error::RekeyRequired`](crate::Error::RekeyRequired), the keep-alives
 //!   of [`Tunnel::on_deadline`] included, and
-//!   [`TunnelEvent::RekeyRequired`] is reported, until a draw succeeds. The
+//!   `TunnelEvent::RekeyRequired` is reported, until a draw succeeds. The
 //!   sequence number never restarts within one endpoint, and its first
 //!   value is drawn too unless the configuration gives one.
 //! - **A packet from a party without the passphrase changes nothing.** A
@@ -56,7 +56,7 @@
 //!
 //! §7.6 has an announced nonce come into use no sooner than one second
 //! after its announcement, and no different value announced before it does:
-//! [`Tunnel::rekey`] refuses earlier, and the rotation at the wrap draws a
+//! `Tunnel::rekey` refuses earlier, and the rotation at the wrap draws a
 //! fresh nonce rather than use an announcement younger than a second by
 //! the latest time the endpoint has been told. A received packet under a
 //! nonce the endpoint itself has drawn (a reflection, or a peer drawing the
