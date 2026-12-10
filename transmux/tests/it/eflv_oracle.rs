@@ -255,3 +255,37 @@ fn eflv_oracle_remuxed_fixtures_decode_cleanly() {
         check_muxed(name, &bytes);
     }
 }
+
+/// A second audio track is written as E-RTMP multitrack (`OneTrack`,
+/// trackId 1), never as more frames of track 0: an H.264 + AAC + AC-3 source
+/// reads back as three tracks with every sample in its own track, and
+/// `ffprobe` and `ffmpeg` read the same.
+#[test]
+fn eflv_oracle_a_second_audio_track_is_multitrack() {
+    let Some(source) = test_fixtures::require_bytes("rtmp/enhanced/gen-h264-aac-ac3.mp4", "eflv_oracle")
+    else {
+        return;
+    };
+    let input = collect::media_from_mp4(&source, collect::CollectMode::Seekable).expect("demux");
+    let mut stage = transmux::FlvMuxStage::new();
+    let flv = crate::mux_bytes::mux_result(&mut stage, &input).expect("mux FLV");
+    let back = collect::media_from_flv(&flv).expect("read back");
+    let shape = |media: &Collected| {
+        let mut tracks: Vec<_> = media
+            .tracks
+            .iter()
+            .map(|t| (t.spec.config.name(), t.samples.len()))
+            .collect();
+        tracks.sort();
+        tracks
+    };
+    assert_eq!(shape(&back), shape(&input), "every track and every sample");
+    if !tools() {
+        return;
+    }
+    let path = test_fixtures::process::scratch_file("eflv_oracle", "two-audio.flv");
+    std::fs::write(&path, &flv).expect("write FLV");
+    agree("two-audio", &back, &ffprobe(&path));
+    let errors = ffmpeg_decode_errors(&path);
+    assert!(errors.is_empty(), "ffmpeg decode of our multitrack FLV: {errors}");
+}
