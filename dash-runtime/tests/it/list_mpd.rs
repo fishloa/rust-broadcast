@@ -1,131 +1,489 @@
-//! List MPDs (ISO/IEC 23009-1 5.3.1.4, 5.3.2.6): a Linked Period imports
-//! the real single-period ad MPD through a sans-IO fetch action.
+//! List MPDs (ISO/IEC 23009-1 5.3.1.4, 5.3.2.6): Linked Periods import the
+//! real single-period ad MPD through a sans-IO fetch action.
+//!
+//! The test origin serves exactly the files it holds and answers 404 for any
+//! other path; every body it serves must be accepted. The ad fixture commits
+//! media for Representations V1 and A only (segments 1 to 3 of 2 s), so the
+//! origin serves the ad MPD with V4 and V2 cut from its text.
+
+use std::collections::BTreeMap;
 
 use crate::common;
+use broadcast_core::ParseWith;
 use broadcast_core::stage::Instant;
-use dash_runtime::client::{Action, DashClient, ResponseMeta};
+use broadcast_dash::Mpd;
+use dash_runtime::client::{Action, DashClient, Output, ResourceId, ResponseMeta};
 
-const LIST: &str = r#"<?xml version="1.0"?>
-<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1.5S"
- profiles="urn:mpeg:dash:profile:isoff-on-demand:2011">
- <Period id="ad" start="PT0S" duration="PT10S">
-  <ImportedMPD earliestResolutionTimeOffset="0">imported/manifest.mpd</ImportedMPD>
- </Period>
-</MPD>"#;
+const AD: &str = "dash/list-mpd/imported-single-period-ad/manifest.mpd";
 
-#[test]
-fn a_list_mpd_imports_and_plays_the_real_single_period_ad() {
-    let rel = "dash/list-mpd/imported-single-period-ad/manifest.mpd";
-    let loaded = common::load_any(rel).expect("private fixture");
-    let imported = std::fs::read(test_fixtures::require(rel, "dash list MPD").unwrap())
-        .expect("imported MPD bytes");
-    let doc = url::Url::parse("http://dash.test/list.mpd").unwrap();
-    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
-        doc,
+fn ad_mpd() -> String {
+    let bytes = std::fs::read(test_fixtures::require(AD, "dash list MPD").unwrap()).unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    let mut out = String::new();
+    let mut skip = false;
+    for line in text.lines() {
+        if line.contains(r#"<Representation id="V4""#)
+            || line.contains(r#"<Representation id="V2""#)
+        {
+            skip = true;
+        }
+        if !skip {
+            out.push_str(line);
+            out.push('\n');
+        }
+        if skip && line.contains("</Representation>") {
+            skip = false;
+        }
+    }
+    out
+}
+
+fn ad_dir() -> std::path::PathBuf {
+    let loaded = common::load_any(AD).expect("private fixture");
+    loaded
+        .url
+        .to_file_path()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned()
+}
+
+fn client() -> DashClient {
+    DashClient::new(dash_runtime::client::DashClientConfig::new(
+        url::Url::parse("http://dash.test/list.mpd").unwrap(),
         test_harness::dash::dash_config(),
         test_harness::dash::pull_limits(),
-    ));
+    ))
+}
+
+/// What a run against the test origin saw, in request order.
+#[derive(Default)]
+struct Run {
+    /// `import <path>` or `get <path>` per request.
+    requests: Vec<String>,
+    /// Paths the origin did not hold.
+    missing: Vec<String>,
+    /// Sample decode times per track, split at each `PeriodChanged`.
+    periods: Vec<BTreeMap<u32, Vec<i64>>>,
+}
+
+/// Drive `client` with `list` against an origin that holds `imports` (path
+/// to MPD text) and, under each media prefix, the ad's committed files.
+fn run(list: &str, imports: &[(&str, String)], media: &[&str]) -> Run {
+    let dir = ad_dir();
+    let mut client = client();
     let now = Instant::ZERO;
     assert!(matches!(client.poll(now), Some(Action::FetchMpd { .. })));
     client
-        .on_mpd_with(LIST.as_bytes(), &ResponseMeta::at(now), now)
+        .on_mpd_with(list.as_bytes(), &ResponseMeta::at(now), now)
         .unwrap();
-    let mut imports = 0;
-    let mut segment_urls = Vec::new();
-    let mut dts: std::collections::BTreeMap<u32, Vec<i64>> = std::collections::BTreeMap::new();
+    let mut out = Run::default();
     for _ in 0..64 {
         while let Some(action) = client.poll(now) {
             match action {
-                Action::FetchImportedMpd { id, url } => {
-                    assert_eq!(url.as_str(), "http://dash.test/imported/manifest.mpd");
-                    imports += 1;
-                    client.on_imported_mpd(id, &imported, now).unwrap();
-                }
-                Action::FetchUtcTiming { id, .. } => {
-                    client
-                        .on_utc_failure(id, broadcast_net::failures::Failure::Status(404), now)
-                        .unwrap();
+                Action::FetchImportedMpd { id, url, .. } => {
+                    let path = url.path().to_owned();
+                    out.requests.push(format!("import {path}"));
+                    match imports.iter().find(|(p, _)| *p == path) {
+                        Some((_, text)) => {
+                            client.on_imported_mpd(id, text.as_bytes(), now).unwrap()
+                        }
+                        None => {
+                            out.missing.push(path);
+                            client.on_imported_mpd_failure(
+                                id,
+                                broadcast_net::failures::Failure::Status(404),
+                                now,
+                            );
+                        }
+                    }
                 }
                 Action::FetchInit { id, url, .. } | Action::FetchSegment { id, url, .. } => {
-                    // 5.3.2.6.3 step 3e: no BaseURL in the imported MPD, so
-                    // its own URL is the Period's absolute BaseURL.
-                    assert!(url.path().starts_with("/imported/"), "wrong BaseURL: {url}");
-                    let relative = url.path().trim_start_matches("/imported/");
-                    if matches!(id, dash_runtime::client::ResourceId::Segment { .. }) {
-                        segment_urls.push(url.as_str().to_owned());
-                    }
-                    // The committed fixture carries V1 media; V4 is the
-                    // first Representation and has no files of its own.
-                    let relative = relative.replacen("V4/", "V1/", 1);
-                    let path = loaded.url.to_file_path().unwrap();
-                    let bytes =
-                        std::fs::read(path.parent().unwrap().join(relative)).unwrap_or_default();
+                    let path = url.path().to_owned();
+                    out.requests.push(format!("get {path}"));
+                    let file = media
+                        .iter()
+                        .find_map(|prefix| path.strip_prefix(prefix))
+                        .map(|tail| dir.join(tail))
+                        .filter(|f| f.is_file());
+                    let Some(file) = file else {
+                        out.missing.push(path);
+                        let _ = client.on_failure(
+                            id,
+                            broadcast_net::failures::Failure::Status(404),
+                            now,
+                        );
+                        continue;
+                    };
+                    let bytes = std::fs::read(file).unwrap();
                     match id {
-                        dash_runtime::client::ResourceId::Init { .. } => {
-                            let _ = client.on_init(id, &bytes, now);
-                        }
-                        dash_runtime::client::ResourceId::Segment { .. } => {
-                            let _ = client.on_segment(id, &bytes, now);
-                        }
-                        _ => {}
+                        ResourceId::Init { .. } => client.on_init(id, &bytes, now).unwrap(),
+                        ResourceId::Segment { .. } => client.on_segment(id, &bytes, now).unwrap(),
+                        other => panic!("no {other:?} in these MPDs"),
                     }
                 }
-                _ => {}
+                other => panic!("unexpected action {other:?}"),
             }
         }
         while let Some(output) = client.next_output() {
-            if let dash_runtime::client::Output::Samples { track_id, samples } = output {
-                dts.entry(track_id.value()).or_default().extend(
-                    samples
-                        .iter()
-                        .filter_map(|s| s.timing.and_then(|t| t.dts())),
-                );
+            match output {
+                Output::PeriodChanged { .. } => out.periods.push(BTreeMap::new()),
+                Output::Samples { track_id, samples } => {
+                    let period = out.periods.last_mut().expect("a Period started");
+                    period.entry(track_id.value()).or_default().extend(
+                        samples
+                            .iter()
+                            .filter_map(|s| s.timing.and_then(|t| t.dts())),
+                    );
+                }
+                Output::Fatal(kind) => panic!("fatal {kind:?}"),
+                _ => {}
             }
         }
-        if !dts.is_empty() && segment_urls.len() >= 2 {
-            break;
+    }
+    out
+}
+
+fn gets(prefix: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    for rep in ["V1", "A"] {
+        v.push(format!("get {prefix}{rep}/init.mp4"));
+        for n in 1..=3 {
+            v.push(format!("get {prefix}{rep}/{n}.m4s"));
         }
     }
-    assert_eq!(imports, 1, "one Linked Period, one imported MPD");
-    assert!(!segment_urls.is_empty(), "{segment_urls:?}");
-    assert!(!dts.is_empty(), "the imported Period's samples must arrive");
-    for (track, times) in &dts {
-        assert!(!times.is_empty(), "track {track} has samples");
+    v.sort();
+    v
+}
+
+fn assert_period_plays(period: &BTreeMap<u32, Vec<i64>>) {
+    assert_eq!(period.len(), 2, "video and audio samples: {period:?}");
+    for (track, times) in period {
+        assert!(!times.is_empty(), "track {track}");
         assert!(
-            times.windows(2).all(|pair| pair[0] <= pair[1]),
-            "track {track} samples arrive in order"
+            times.windows(2).all(|w| w[0] < w[1]),
+            "track {track} samples arrive in decode order"
         );
     }
 }
 
 #[test]
-fn a_failed_import_falls_back_to_a_regular_period() {
-    let broken = LIST.replace("imported/manifest.mpd", "missing/manifest.mpd");
-    let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
-        url::Url::parse("http://dash.test/list.mpd").unwrap(),
-        test_harness::dash::dash_config(),
-        test_harness::dash::pull_limits(),
-    ));
-    let now = Instant::ZERO;
-    assert!(matches!(client.poll(now), Some(Action::FetchMpd { .. })));
-    client
-        .on_mpd_with(broken.as_bytes(), &ResponseMeta::at(now), now)
-        .unwrap();
-    let Some(Action::FetchImportedMpd { id, .. }) = client.poll(now) else {
-        panic!("the Linked Period must be resolved through the caller");
-    };
-    client.on_imported_mpd_failure(id, broadcast_net::failures::Failure::Status(404), now);
-    let mut segment_requests = 0;
-    for _ in 0..8 {
-        while let Some(action) = client.poll(now) {
-            if matches!(action, Action::FetchSegment { .. }) {
-                segment_requests += 1;
-            }
-        }
-        while client.next_output().is_some() {}
+fn a_list_mpd_with_two_imports_plays_both_in_order() {
+    // Two Linked Periods (5.3.2.6), each 6 s, each importing the ad MPD
+    // (10 s). Step 3d iii: the merged @duration is min(6 s, 10 s) = 6 s,
+    // so each plays ceil(6 / 2) = 3 segments of 2 s (5.3.9.5.3). Step 3e:
+    // the imported MPD has no BaseURL, so each Period's BaseURL is its own
+    // imported MPD URL, http://dash.test/imported/adN/manifest.mpd.
+    let list = r#"<?xml version="1.0"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1.5S"
+ profiles="urn:mpeg:dash:profile:list:2024">
+ <Period id="ad1" start="PT0S" duration="PT6S"><ImportedMPD>imported/ad1/manifest.mpd</ImportedMPD></Period>
+ <Period id="ad2" start="PT6S" duration="PT6S"><ImportedMPD>imported/ad2/manifest.mpd</ImportedMPD></Period>
+</MPD>"#;
+    let ad = ad_mpd();
+    let run = run(
+        list,
+        &[
+            ("/imported/ad1/manifest.mpd", ad.clone()),
+            ("/imported/ad2/manifest.mpd", ad),
+        ],
+        &["/imported/ad1/", "/imported/ad2/"],
+    );
+    assert!(
+        run.missing.is_empty(),
+        "requested outside the origin: {:?}",
+        run.missing
+    );
+    let imports: Vec<_> = run
+        .requests
+        .iter()
+        .filter(|r| r.starts_with("import"))
+        .collect();
+    assert_eq!(
+        imports,
+        [
+            "import /imported/ad1/manifest.mpd",
+            "import /imported/ad2/manifest.mpd"
+        ]
+    );
+    let first: Vec<_> = run
+        .requests
+        .iter()
+        .filter(|r| r.starts_with("get /imported/ad1/"))
+        .cloned()
+        .collect();
+    let second: Vec<_> = run
+        .requests
+        .iter()
+        .filter(|r| r.starts_with("get /imported/ad2/"))
+        .cloned()
+        .collect();
+    let mut sorted = first.clone();
+    sorted.sort();
+    assert_eq!(sorted, gets("/imported/ad1/"));
+    let mut sorted = second.clone();
+    sorted.sort();
+    assert_eq!(sorted, gets("/imported/ad2/"));
+    let last_first = run
+        .requests
+        .iter()
+        .rposition(|r| r.starts_with("get /imported/ad1/"));
+    let first_second = run
+        .requests
+        .iter()
+        .position(|r| r.starts_with("get /imported/ad2/"));
+    assert!(
+        last_first < first_second,
+        "Period ad1 is fetched before ad2"
+    );
+    assert_eq!(run.periods.len(), 2, "two Periods play");
+    for period in &run.periods {
+        assert_period_plays(period);
     }
     assert_eq!(
-        segment_requests, 0,
-        "a Period with no content plays nothing"
+        run.periods[0].values().map(Vec::len).collect::<Vec<_>>(),
+        run.periods[1].values().map(Vec::len).collect::<Vec<_>>(),
+        "the same 6 s of the ad plays twice"
     );
+}
+
+#[test]
+fn a_linked_period_resolves_from_the_playhead_without_holding_back_earlier_periods() {
+    // Table 5: @earliestResolutionTimeOffset is the offset from PeriodStart
+    // to the smallest playhead position at which the import may be
+    // requested. The Linked Period starts at 6 s with an offset of 2 s, so
+    // the request waits for the playhead to reach 4 s: after the regular
+    // Period's segments 1 (0 s) and 2 (2 s) and a segment starting at 4 s
+    // (Number 3) are requested, and before any request of the Linked Period.
+    let ad = ad_mpd();
+    let sets_at = ad.find("<AdaptationSet").unwrap();
+    let sets_end = ad.rfind("</AdaptationSet>").unwrap() + "</AdaptationSet>".len();
+    let sets = &ad[sets_at..sets_end];
+    let list = format!(
+        r#"<?xml version="1.0"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1.5S"
+ profiles="urn:mpeg:dash:profile:list:2024">
+ <Period id="main" start="PT0S" duration="PT6S"><BaseURL>regular/</BaseURL>{sets}</Period>
+ <Period id="ad" start="PT6S" duration="PT6S"><ImportedMPD earliestResolutionTimeOffset="2">imported/ad/manifest.mpd</ImportedMPD></Period>
+</MPD>"#
+    );
+    let run = run(
+        &list,
+        &[("/imported/ad/manifest.mpd", ad)],
+        &["/regular/", "/imported/ad/"],
+    );
+    assert!(run.missing.is_empty(), "{:?}", run.missing);
+    let import = run
+        .requests
+        .iter()
+        .position(|r| r == "import /imported/ad/manifest.mpd")
+        .expect("the Linked Period is resolved");
+    for before in [
+        "get /regular/V1/1.m4s",
+        "get /regular/A/1.m4s",
+        "get /regular/V1/2.m4s",
+        "get /regular/A/2.m4s",
+    ] {
+        let at = run.requests.iter().position(|r| r == before).unwrap();
+        assert!(
+            at < import,
+            "{before} precedes the import: {:?}",
+            run.requests
+        );
+    }
+    let at_four = ["get /regular/V1/3.m4s", "get /regular/A/3.m4s"]
+        .iter()
+        .filter_map(|r| run.requests.iter().position(|x| x == r))
+        .min()
+        .unwrap();
+    assert!(
+        at_four < import,
+        "the playhead reached 4 s first: {:?}",
+        run.requests
+    );
+    let linked = run
+        .requests
+        .iter()
+        .position(|r| r.starts_with("get /imported/ad/"))
+        .unwrap();
+    assert!(import < linked);
+    assert_eq!(run.periods.len(), 2);
+    for period in &run.periods {
+        assert_period_plays(period);
+    }
+}
+
+#[test]
+fn an_infinite_resolution_offset_resolves_at_once_and_is_not_fatal() {
+    // @earliestResolutionTimeOffset is an xs:double; INF puts the smallest
+    // playhead position at minus infinity, so the import may be requested
+    // at any time.
+    let list = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S" availabilityStartTime="1970-01-01T00:00:00Z">
+      <Period id="p" start="PT0S" duration="PT6S"><ImportedMPD earliestResolutionTimeOffset="INF">imported/ad1/manifest.mpd</ImportedMPD></Period>
+     </MPD>"#;
+    let run = run(
+        list,
+        &[("/imported/ad1/manifest.mpd", ad_mpd())],
+        &["/imported/ad1/"],
+    );
+    assert_eq!(run.requests[0], "import /imported/ad1/manifest.mpd");
+    assert!(run.missing.is_empty());
+    assert_eq!(run.periods.len(), 1);
+}
+
+#[test]
+fn a_failed_import_falls_back_to_a_regular_period() {
+    // Step 2: the Linked Period carries no content of its own, so with the
+    // ImportedMPD removed it is invalid and removed; the next Period plays.
+    let list = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S">
+      <Period id="gone" start="PT0S" duration="PT6S"><ImportedMPD>missing/manifest.mpd</ImportedMPD></Period>
+      <Period id="ad" start="PT6S" duration="PT6S"><ImportedMPD>imported/ad1/manifest.mpd</ImportedMPD></Period>
+     </MPD>"#;
+    let run = run(
+        list,
+        &[("/imported/ad1/manifest.mpd", ad_mpd())],
+        &["/imported/ad1/"],
+    );
+    assert_eq!(run.missing, ["/missing/manifest.mpd"]);
+    let mut got: Vec<_> = run
+        .requests
+        .iter()
+        .filter(|r| r.starts_with("get "))
+        .cloned()
+        .collect();
+    got.sort();
+    assert_eq!(got, gets("/imported/ad1/"));
+    assert_eq!(run.periods.len(), 1);
+    assert_period_plays(&run.periods[0]);
+}
+
+#[test]
+fn the_imported_period_merges_per_the_reference_processing_model() {
+    // 5.3.2.6.3 step 3 on a Linked Period and an imported MPD:
+    // 3a iii: the imported MPD-level SupplementalProperty "urn:x:mpd"
+    //   moves to Period level; 3a iv: Period@minBufferTime takes the
+    //   imported MPD@minBufferTime (PT3S).
+    // 3b: of the Linked Period only @start, @duration, @id, ServiceDescription,
+    //   SupplementalProperty, EssentialProperty, EventStream and RequestParam
+    //   remain; its BaseURL and AssetIdentifier go.
+    // 3c: equivalent elements from the imported Period replace the Linked
+    //   Period's (EventStream "urn:x:e"/"1", SupplementalProperty
+    //   "urn:x:s"/"1", ServiceDescription@id 7); the rest are kept (both
+    //   RequestParams, EventStream "urn:x:linked").
+    // 3d: @id and @start of the Linked Period win; @duration is the smaller.
+    let target = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S" profiles="urn:mpeg:dash:profile:list:2024">
+      <Period id="linked" start="PT10S" duration="PT6S">
+       <BaseURL>http://other.test/</BaseURL>
+       <AssetIdentifier schemeIdUri="urn:x:asset" value="linked"/>
+       <SupplementalProperty schemeIdUri="urn:x:s" value="1" id="linked"/>
+       <EssentialProperty schemeIdUri="urn:x:keep" value="1"/>
+       <EventStream schemeIdUri="urn:x:e" value="1" timescale="1"/>
+       <EventStream schemeIdUri="urn:x:linked" timescale="1"/>
+       <ServiceDescription id="7"><Scope schemeIdUri="urn:x:linked"/></ServiceDescription>
+       <RequestParam queryString="l=1"/>
+       <ImportedMPD>ad.mpd</ImportedMPD>
+      </Period></MPD>"#;
+    let imported = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT3S" mediaPresentationDuration="PT10S" profiles="urn:mpeg:dash:profile:sps:2024">
+      <SupplementalProperty schemeIdUri="urn:x:mpd" value="m"/>
+      <Period id="imported" duration="PT10S">
+       <SupplementalProperty schemeIdUri="urn:x:s" value="1" id="imported"/>
+       <EventStream schemeIdUri="urn:x:e" value="1" timescale="1000"/>
+       <EventStream schemeIdUri="urn:x:imported" timescale="1"/>
+       <ServiceDescription id="7"><Scope schemeIdUri="urn:x:imported"/></ServiceDescription>
+       <RequestParam queryString="i=1"/>
+       <AdaptationSet mimeType="video/mp4"><SegmentTemplate media="$Number$.m4s" duration="2" startNumber="1"/><Representation id="v" bandwidth="1"/></AdaptationSet>
+      </Period></MPD>"#;
+    let limits = test_harness::limits::dash();
+    let mut target = Mpd::parse_with(target.as_bytes(), &limits).unwrap();
+    let imported = Mpd::parse_with(imported.as_bytes(), &limits).unwrap();
+    let document = url::Url::parse("http://dash.test/ads/ad.mpd").unwrap();
+    assert!(dash_runtime::mpd::list::merge(
+        &mut target,
+        0,
+        &imported,
+        &document
+    ));
+    let p = &target.periods[0];
+    assert_eq!(p.id.as_deref(), Some("linked"));
+    assert_eq!(p.start, Some(std::time::Duration::from_secs(10)));
+    assert_eq!(p.duration, Some(std::time::Duration::from_secs(6)));
+    assert_eq!(p.min_buffer_time, Some(std::time::Duration::from_secs(3)));
+    assert!(p.imported_mpd.is_none());
+    assert!(p.asset_identifier.is_none());
+    assert_eq!(
+        p.base_urls
+            .iter()
+            .map(|b| b.url.as_str())
+            .collect::<Vec<_>>(),
+        ["http://dash.test/ads/ad.mpd"]
+    );
+    assert_eq!(p.adaptation_sets.len(), 1);
+    let supplemental: Vec<_> = p
+        .supplemental_properties
+        .iter()
+        .map(|d| (d.scheme_id_uri.as_str(), d.id.as_deref()))
+        .collect();
+    assert_eq!(
+        supplemental,
+        [("urn:x:s", Some("imported")), ("urn:x:mpd", None)]
+    );
+    assert_eq!(
+        p.essential_properties
+            .iter()
+            .map(|d| d.scheme_id_uri.as_str())
+            .collect::<Vec<_>>(),
+        ["urn:x:keep"]
+    );
+    let events: Vec<_> = p
+        .event_streams
+        .iter()
+        .map(|e| (e.scheme_id_uri.as_str(), e.timescale.map(|t| t.get())))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("urn:x:e", Some(1000)),
+            ("urn:x:linked", Some(1)),
+            ("urn:x:imported", Some(1))
+        ]
+    );
+    assert_eq!(p.service_descriptions.len(), 1);
+    assert_eq!(
+        p.request_params
+            .iter()
+            .map(|r| r.query.query_string.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("l=1"), Some("i=1")]
+    );
+    assert!(
+        target
+            .profiles
+            .iter()
+            .any(|p| p == "urn:mpeg:dash:profile:sps:2024")
+    );
+}
+
+#[test]
+fn a_rejected_merge_leaves_the_target_untouched() {
+    // Step 5: an invalid result (no AdaptationSet) is reverted entirely,
+    // MPD@profiles included.
+    let limits = test_harness::limits::dash();
+    let text = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S" profiles="urn:mpeg:dash:profile:list:2024">
+      <Period id="linked" start="PT0S"><ImportedMPD>ad.mpd</ImportedMPD></Period></MPD>"#;
+    let mut target = Mpd::parse_with(text.as_bytes(), &limits).unwrap();
+    let before = target.clone();
+    let empty = Mpd::parse_with(
+        br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S" mediaPresentationDuration="PT1S" profiles="urn:x:other"><Period/></MPD>"#,
+        &limits,
+    )
+    .unwrap();
+    let document = url::Url::parse("http://dash.test/ad.mpd").unwrap();
+    assert!(!dash_runtime::mpd::list::merge(
+        &mut target,
+        0,
+        &empty,
+        &document
+    ));
+    assert_eq!(target, before);
 }

@@ -145,44 +145,6 @@ fn hostile_division_and_pattern_cycles_are_typed_errors() {
 }
 
 #[test]
-fn an_infinite_import_offset_is_a_typed_mpd_error() {
-    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S"
-      availabilityStartTime="1970-01-01T00:00:00Z">
-      <Period id="p"><ImportedMPD earliestResolutionTimeOffset="INF">imported.mpd</ImportedMPD></Period>
-     </MPD>"#;
-    let mut client =
-        dash_runtime::client::DashClient::new(dash_runtime::client::DashClientConfig::new(
-            url::Url::parse("http://dash.test/list.mpd").unwrap(),
-            test_harness::dash::dash_config(),
-            test_harness::dash::pull_limits(),
-        ));
-    let now = broadcast_core::stage::Instant::ZERO;
-    assert!(matches!(
-        client.poll(now),
-        Some(dash_runtime::client::Action::FetchMpd { .. })
-    ));
-    client
-        .on_mpd_with(
-            xml.as_bytes(),
-            &dash_runtime::client::ResponseMeta::at(now),
-            now,
-        )
-        .unwrap();
-    let mut fatal = None;
-    while let Some(output) = client.next_output() {
-        if let dash_runtime::client::Output::Fatal(kind) = output {
-            fatal = Some(kind);
-        }
-    }
-    assert_eq!(
-        fatal,
-        Some(dash_runtime::client::FatalKind::MpdInvalid {
-            reason: "invalid_earliest_resolution_time_offset"
-        })
-    );
-}
-
-#[test]
 fn polling_an_unanswered_import_is_idempotent() {
     let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S">
       <Period id="p"><ImportedMPD earliestResolutionTimeOffset="0">imported.mpd</ImportedMPD></Period>
