@@ -373,7 +373,7 @@ fn leb128_spec_vectors_including_non_canonical_encodings() {
     }
 }
 
-/// §5.11.1 conformance: each tile group starts at the frame's next tile
+/// §6.10.1 conformance: each tile group starts at the frame's next tile
 /// (`tg_start == TileNum`) and a frame's tile groups end at `NumTiles - 1`.
 /// Real svc-L1T2 frames (one frame header, three tile groups) with one tile
 /// group removed break each rule, and each break is a finding.

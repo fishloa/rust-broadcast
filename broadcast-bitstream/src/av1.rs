@@ -6,7 +6,7 @@
 //! (symbols), §4.10 (`leb128()`, `uvlc()`, `su()`, `ns()`), §5.2 (low-overhead
 //! format), §5.3 (OBU header and extension), §5.5 (sequence header and
 //! `color_config()`), §5.9 (the whole `uncompressed_header()`), §5.10 (frame
-//! OBU), §5.11.1 (`tile_group_obu()`), §6.2 and §6.7.1 (OBU and metadata
+//! OBU), §5.11.1 and §6.10.1 (`tile_group_obu()`), §6.2 and §6.7.1 (OBU and metadata
 //! types), §7.5 (ordering of OBUs, random access), §7.8 (`set_frame_refs`),
 //! §7.12.2 (`get_qindex`), §7.20/§7.21 (reference frame update and loading)
 //! and Annex B (length-delimited format).
@@ -1658,13 +1658,18 @@ fn read_ns(reader: &mut BitReader<'_>, n: u32) -> Result<u32> {
         return Ok(0);
     }
     let w = u32::BITS - (n - 1).leading_zeros();
-    let m = (1u32 << w) - n;
-    let v = read_field(reader, w - 1, "ns value")?;
+    let m = (1u64 << w) - u64::from(n);
+    let v = u64::from(read_field(reader, w - 1, "ns value")?);
     if v < m {
-        return Ok(v);
+        return u32::try_from(v).map_err(|_| ns_overflow(v));
     }
-    let extra = read_field(reader, 1, "ns extra bit")?;
-    Ok((v << 1) - m + extra)
+    let extra = u64::from(read_field(reader, 1, "ns extra bit")?);
+    let value = (v << 1) - m + extra;
+    u32::try_from(value).map_err(|_| ns_overflow(value))
+}
+
+fn ns_overflow(value: u64) -> Error {
+    Error::from(InvalidValue::new("ns value", value, "a 32-bit value"))
 }
 
 /// `tile_log2` (§5.9.16): smallest `k` with `blkSize << k >= target`.
@@ -3661,7 +3666,20 @@ pub struct FrameTracker {
     state: DecoderState,
     current: Option<FrameHeader>,
     seen_frame_header: bool,
+    /// `TileNum` the next tile group of the current frame must start at
+    /// (§6.10.1), while the frame is open and its tile count known.
+    next_tile: Option<u32>,
 }
+
+/// §6.10.1: the last tile group of each frame ends at the last tile.
+const FRAME_ENDS_AT_LAST_TILE: &str =
+    "tg_end of the last tile group of a frame equals NumTiles - 1";
+/// §6.10.1: tile groups arrive in order.
+const TILE_GROUP_IN_ORDER: &str = "tg_start equals TileNum when the tile group starts";
+/// §6.10.1: an `OBU_FRAME` carries the whole frame's tiles.
+const FRAME_OBU_WHOLE: &str = "tile_start_and_end_present_flag is 0 in an OBU_FRAME";
+/// §6.8.14: the CDF update tile exists.
+const CONTEXT_TILE_EXISTS: &str = "context_update_tile_id is less than TileCols * TileRows";
 
 impl FrameTracker {
     /// Nothing seen yet: no sequence header and no known reference slot.
@@ -3688,7 +3706,10 @@ impl FrameTracker {
     /// A malformed sequence or frame header is a [`ParseFinding`]: the
     /// sequence header (for the former) and every reference slot are
     /// forgotten, and the walk goes on. So is an `OBU_REDUNDANT_FRAME_HEADER`
-    /// outside a frame (§6.8.1).
+    /// outside a frame (§6.8.1). A broken tile-group conformance requirement
+    /// (§6.10.1: tile groups in order, the frame's last ending at its last
+    /// tile, none signalled inside an `OBU_FRAME`; `context_update_tile_id`
+    /// within the frame) is a [`ParseFinding::Av1Conformance`].
     pub fn push(
         &mut self,
         obu: &Obu<'_>,
@@ -3696,7 +3717,10 @@ impl FrameTracker {
         findings: &mut Findings,
     ) -> Option<&FrameHeader> {
         match obu.header.obu_type {
-            ObuType::TemporalDelimiter => self.seen_frame_header = false,
+            ObuType::TemporalDelimiter => {
+                self.close_frame(obu.offset, findings);
+                self.seen_frame_header = false;
+            }
             ObuType::SequenceHeader => match SequenceHeader::parse(obu.payload, limits) {
                 Ok(seq) => self.sequence = Some(seq),
                 Err(error) => {
@@ -3709,6 +3733,7 @@ impl FrameTracker {
                 findings.push(ParseFinding::obu(obu.offset));
             }
             ObuType::FrameHeader | ObuType::Frame => {
+                self.close_frame(obu.offset, findings);
                 let seq = self.sequence.as_ref()?;
                 let header = match FrameHeader::parse(obu, seq, limits, &mut self.state) {
                     Ok(header) => header,
@@ -3718,25 +3743,32 @@ impl FrameTracker {
                         return None;
                     }
                 };
-                self.seen_frame_header = if header.show_existing_frame {
-                    false
-                } else if obu.header.obu_type == ObuType::Frame {
-                    TileGroupLayout::parse_frame(obu.payload, &header, limits)
-                        .is_ok_and(|layout| !layout.ends_frame())
-                } else {
-                    true
-                };
+                self.seen_frame_header = !header.show_existing_frame;
+                self.next_tile = None;
+                if let Some(tile_info) = header.tile_info()
+                    && !header.show_existing_frame
+                {
+                    if tile_info.context_update_tile_id >= tile_info.num_tiles() {
+                        findings.push(ParseFinding::av1_conformance(
+                            obu.offset,
+                            CONTEXT_TILE_EXISTS,
+                        ));
+                    }
+                    self.next_tile = Some(0);
+                }
+                if obu.header.obu_type == ObuType::Frame {
+                    let layout = TileGroupLayout::parse_frame(obu.payload, &header, limits);
+                    self.tile_group(layout.ok(), obu.offset, true, findings);
+                }
                 self.current = Some(header);
                 return self.current.as_ref();
             }
             ObuType::TileGroup => {
                 let tile_info = self.current.as_ref().and_then(FrameHeader::tile_info);
-                if let Some(tile_info) = tile_info
-                    && TileGroupLayout::parse(obu.payload, &tile_info, limits)
-                        .is_ok_and(|layout| layout.ends_frame())
-                {
-                    self.seen_frame_header = false;
-                }
+                let layout = tile_info.and_then(|tile_info| {
+                    TileGroupLayout::parse(obu.payload, &tile_info, limits).ok()
+                });
+                self.tile_group(layout, obu.offset, false, findings);
             }
             _ => {}
         }
@@ -3747,6 +3779,45 @@ impl FrameTracker {
         self.state.forget();
         self.current = None;
         self.seen_frame_header = false;
+        self.next_tile = None;
+    }
+
+    /// A frame still waiting for tiles when the next frame or temporal unit
+    /// starts never reached its last tile (§6.10.1).
+    fn close_frame(&mut self, offset: usize, findings: &mut Findings) {
+        if self.next_tile.take().is_some() {
+            findings.push(ParseFinding::av1_conformance(
+                offset,
+                FRAME_ENDS_AT_LAST_TILE,
+            ));
+        }
+    }
+
+    fn tile_group(
+        &mut self,
+        layout: Option<TileGroupLayout>,
+        offset: usize,
+        in_frame_obu: bool,
+        findings: &mut Findings,
+    ) {
+        let Some(layout) = layout else {
+            self.next_tile = None;
+            return;
+        };
+        if in_frame_obu && layout.tile_start_and_end_present {
+            findings.push(ParseFinding::av1_conformance(offset, FRAME_OBU_WHOLE));
+        }
+        if let Some(expected) = self.next_tile
+            && layout.tg_start != expected
+        {
+            findings.push(ParseFinding::av1_conformance(offset, TILE_GROUP_IN_ORDER));
+        }
+        if layout.ends_frame() {
+            self.next_tile = None;
+            self.seen_frame_header = false;
+        } else {
+            self.next_tile = Some(layout.tg_end.saturating_add(1));
+        }
     }
 }
 

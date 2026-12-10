@@ -35,7 +35,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   tile's size-field and data offsets; `MetadataType` per §6.7.1; and
   `FrameTracker` and `classify_temporal_units`, the §7.5 random-access rule
   plus the type of a frame shown by `show_existing_frame`, where a malformed
-  header is a finding and the walk goes on. Verified frame by frame against
+  header is a finding and the walk goes on, as is a broken tile-group
+  conformance requirement (§6.10.1: tile-group order, a frame ending at its
+  last tile, an `OBU_FRAME` carrying all its tiles, `context_update_tile_id`
+  within the frame). Verified frame by frame against
   FFmpeg's `trace_headers` on 12 streams of 10 libaom vectors (IVF,
   Matroska, and two of them re-wrapped as Annex B), run in CI.
 - `annexb::annexb_to_length_prefixed_with` converts an access unit to length-prefixed form and visits each NAL in the same scan, so a caller that also needs a per-access-unit flag does not walk the NALs twice.
