@@ -155,6 +155,37 @@ fn read_sized(bytes: &[u8], cursor: &mut usize, size: usize, what: &'static str)
     Ok(value)
 }
 
+#[cfg(test)]
+mod sized_field_tests {
+    use super::*;
+
+    #[test]
+    fn read_sized_accepts_only_the_declared_widths() {
+        let mut cursor = 0;
+        assert_eq!(read_sized(&[0, 0, 0, 7], &mut cursor, 4, "size").unwrap(), 7);
+        assert_eq!(cursor, 4);
+        let mut cursor = 0;
+        assert_eq!(
+            read_sized(&[0, 0, 0, 0, 0, 0, 0, 9], &mut cursor, 8, "size").unwrap(),
+            9
+        );
+        assert_eq!(cursor, 8);
+        assert!(read_sized(&[0, 0, 0], &mut 0, 3, "size").is_err());
+    }
+
+    #[test]
+    fn write_sized_preserves_the_declared_width_and_rejects_overflow() {
+        let mut buf = [0xFF; 8];
+        let mut cursor = 0;
+        write_sized(&mut buf, &mut cursor, 4, 7, "size").unwrap();
+        assert_eq!(buf, [0, 0, 0, 7, 0xFF, 0xFF, 0xFF, 0xFF]);
+        assert_eq!(cursor, 4);
+        assert!(write_sized(&mut buf, &mut cursor, 0, 1, "size").is_err());
+        assert!(write_sized(&mut buf, &mut cursor, 4, 0x1_0000_0000, "size").is_err());
+        assert_eq!(cursor, 4);
+    }
+}
+
 /// Narrow a validated width back to the nibble it came from.
 fn size_byte(size: usize) -> u8 {
     match size {
