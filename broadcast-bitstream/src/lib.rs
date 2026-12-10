@@ -178,6 +178,8 @@
 //!   `no_std` + `alloc` either way.
 //! - `h264`, `hevc`, `vvc` (default): the per-codec NAL types, SPS decoders,
 //!   slice headers and HDR code.
+//! - `av1` (default): OBU headers, OBU walkers, sequence and frame header
+//!   facts.
 //! - `aac`, `ac3`, `ac4`, `dts`, `mpegh`, `mpeg-audio` (default): the audio
 //!   parsers.
 //! - `mpeg2` (default): the MPEG-2 video sequence header and extensions.
@@ -210,6 +212,8 @@ struct ReadmeDoctests;
 
 #[cfg(feature = "aac")]
 pub mod aac_asc;
+#[cfg(feature = "av1")]
+pub mod av1;
 #[cfg(feature = "ac3")]
 pub mod ac3_syncframe;
 #[cfg(feature = "ac4")]
@@ -261,6 +265,14 @@ pub mod sps;
 pub mod user_data;
 
 #[cfg(feature = "aac")]
+#[cfg(feature = "av1")]
+pub use av1::{
+    Av1Limits, ColorConfig, DecoderModelInfo, FrameHeader, FrameType, MetadataType, Obu,
+    ObuExtension, ObuHeader, ObuType, OperatingPoint, SequenceHeader, TemporalUnitFacts,
+    TileGroupLayout, TileInfo, TimingInfo, classify_temporal_units, read_leb128, walk_annex_b,
+    walk_low_overhead, write_leb128,
+};
+
 pub use aac_asc::{
     AAC_CHANNEL_COUNT_UNKNOWN, ADTS_BLOCK_POSITION_SIZE, ADTS_CRC_SIZE, ADTS_HEADER_SIZE,
     AdtsHeader, AudioObjectType, AudioSpecificConfig, ChannelConfiguration, HeAacProfile,

@@ -764,6 +764,11 @@ test = false
 doc  = false
 
 [[bin]]
+name = "broadcast_bitstream_av1"
+path = "fuzz_targets/broadcast_bitstream_av1.rs"
+required-features = ["broadcast-bitstream"]
+
+[[bin]]
 name = "broadcast_bitstream_nal"
 path = "fuzz_targets/broadcast_bitstream_nal.rs"
 test = false

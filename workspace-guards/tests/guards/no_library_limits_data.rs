@@ -84,6 +84,46 @@ pub const TABLE: &[Crate] = &[
         app_paths: &[],
         allow: &[
             (
+                "src/av1.rs",
+                "pub const fn new(",
+                "all five bounds are passed by the caller; AV1 has no deployment profile preset (#4543)",
+            ),
+            (
+                "src/av1.rs",
+                "const UVLC_ESCAPE: u32 = u32::MAX;",
+                "AV1 spec 4.10.3: uvlc() escape value (1 << 32) - 1, a coded constant",
+            ),
+            (
+                "src/av1.rs",
+                "const MAX_TILE_WIDTH: u32 = 4096;",
+                "AV1 spec 3 symbol table: MAX_TILE_WIDTH",
+            ),
+            (
+                "src/av1.rs",
+                "const MAX_TILE_AREA: u32 = 4096 * 2304;",
+                "AV1 spec 3 symbol table: MAX_TILE_AREA",
+            ),
+            (
+                "src/av1.rs",
+                "const MAX_TILE_COLS: u32 = 64;",
+                "AV1 spec 3 symbol table: MAX_TILE_COLS",
+            ),
+            (
+                "src/av1.rs",
+                "const MAX_TILE_ROWS: u32 = 64;",
+                "AV1 spec 3 symbol table: MAX_TILE_ROWS",
+            ),
+            (
+                "src/av1.rs",
+                "const MAX_SEGMENTS: usize = 8;",
+                "AV1 spec 3 symbol table: MAX_SEGMENTS",
+            ),
+            (
+                "src/av1.rs",
+                "const SEG_LVL_MAX: usize = 8;",
+                "AV1 spec 3 symbol table: SEG_LVL_MAX",
+            ),
+            (
                 "src/aac_asc.rs",
                 "const STACK_ASC_MAX: usize = 64;",
                 ALGORITHMIC_BOUND,
@@ -971,6 +1011,11 @@ pub const TABLE: &[Crate] = &[
 /// Limit structs that have no `for_profile` preset yet: `(crate, struct,
 /// reason)`. Later phases of #4766 shrink the list; it never grows.
 pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
+    (
+        "broadcast-bitstream",
+        "Av1Limits",
+        "every bound is a caller argument; no deployment profile exists for a pure bitstream walk (#4543)",
+    ),
     (
         "dvb-ci-runtime",
         "DriverBounds",

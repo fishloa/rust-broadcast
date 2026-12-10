@@ -10,6 +10,12 @@ this crate alone instead of taking the whole muxing hub.
 
 What it holds today:
 
+- **AV1** ([`av1`], `av1`) — `leb128()` and OBU headers with byte-exact
+  serializers, bounded low-overhead and Annex B OBU walkers, sequence-header
+  colour/bit-depth/operating-point facts, the frame-header facts a muxer needs,
+  tile-group byte ranges, metadata classification and temporal-unit random-access
+  classification. The walkers report malformed OBUs as `ParseFinding`s.
+
 - **The bit reader** ([`bitreader`]) — the owning RBSP reader with `ue(v)` and
   `se(v)` Exp-Golomb decoding, on top of `broadcast_core::bits`.
 - **RBSP handling** ([`rbsp`]) — emulation-prevention byte removal and

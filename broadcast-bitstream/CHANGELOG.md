@@ -15,6 +15,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- AV1 OBU and header facts (`av1`, default-on): bounded `leb128()` and OBU
+  header round trips, low-overhead and Annex B OBU walkers that report damage,
+  sequence-header profile/timing/operating-point/colour facts, frame-header
+  and tile-byte-range facts, metadata/OBU type labels and temporal-unit
+  random-access classification (#4543).
 - `annexb::annexb_to_length_prefixed_with` converts an access unit to length-prefixed form and visits each NAL in the same scan, so a caller that also needs a per-access-unit flag does not walk the NALs twice.
 
 ## [0.2.0] - 2026-12-08
