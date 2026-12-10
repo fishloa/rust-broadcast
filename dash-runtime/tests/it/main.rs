@@ -62,6 +62,7 @@ mod live_world;
 mod mpd_fixtures;
 mod no_clock_guard;
 mod origin_pin;
+mod pushed_mpd_xsd;
 mod rule_gaps;
 mod segment_sequences;
 mod segment_sequences_spec;
