@@ -835,24 +835,20 @@ impl Tstd {
         }
         let method = state.method;
         let rbx = state.rbx_bps;
-        let ready = if state.mb.is_some() && method == TransferMethod::Leak && rbx > 0 {
-            state
-                .mb
-                .as_ref()
-                .expect("checked")
-                .available_since_last(at, rbx)
-        } else {
-            0
+        let ready = match (state.mb.as_ref(), method, rbx) {
+            (Some(mb), TransferMethod::Leak, rate) if rate > 0 => mb.available_since_last(at, rate),
+            _ => 0,
         };
         if ready > 0 {
             self.leak(pid, ready, at);
         }
         let state = self.streams.get_mut(&pid).expect("stream just checked");
-        if let Some(mb) = state.mb.as_mut() {
-            if mb.feed(bytes, at) && !mb.reported {
-                mb.reported = true;
-                push_overflow(&mut self.events, Buffer::Mbn, pid, at, mb);
-            }
+        if let Some(mb) = state.mb.as_mut()
+            && mb.feed(bytes, at)
+            && !mb.reported
+        {
+            mb.reported = true;
+            push_overflow(&mut self.events, Buffer::Mbn, pid, at, mb);
         }
         self.reset_overflow_flag(Buffer::Bn, pid);
         self.reset_overflow_flag(Buffer::Mbn, pid);
