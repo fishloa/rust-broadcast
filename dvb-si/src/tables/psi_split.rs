@@ -4,7 +4,8 @@
 //! section loop that may span sections; only the PMT is one section per
 //! programme (§2.4.4.9). [`split_psi_loop`] keeps each section's
 //! `section_length` within the §2.4.4.6 cap and numbers the sequence with
-//! `section_number` / `last_section_number` (§2.4.4.6).
+//! `section_number` / `last_section_number` (§2.4.4.6). The transcription is
+//! `private/specs-verified/mpeg/mpeg-ts/tables/h222_0/psi_section.md`.
 
 use alloc::vec::Vec;
 use broadcast_core::error::LimitExceeded;
@@ -155,5 +156,98 @@ mod tests {
         }
         let expected: Vec<u8> = descriptors.iter().flatten().copied().collect();
         assert_eq!(reassembled, expected);
+    }
+
+    fn descriptors_of(sizes: &[usize]) -> Vec<Vec<u8>> {
+        sizes
+            .iter()
+            .map(|total| {
+                let mut descriptor = vec![0x80, (total - 2) as u8];
+                descriptor.resize(*total, 0xAA);
+                descriptor
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pat_boundary_253_entries_fit_and_254_split() {
+        for (count, sections_expected) in [(253, 1), (254, 2)] {
+            let entries: Vec<PatEntry> = (1..=count)
+                .map(|n: u16| PatEntry::new(n, Pid::from_const(0x1000)))
+                .collect();
+            let bytes: Vec<Vec<u8>> = split_psi_loop(
+                &entries,
+                PAT_SECTION_FIXED_BYTES,
+                |_| PAT_ENTRY_BYTES,
+                |slice, number, last| {
+                    PatSection::new(7, 3, true, number, last, slice.to_vec()).try_to_bytes()
+                },
+            )
+            .expect("split");
+            let sections: Vec<PatSection> = bytes
+                .iter()
+                .map(|bytes| PatSection::parse(bytes).expect("parse"))
+                .collect();
+            assert_eq!(sections.len(), sections_expected);
+            assert_eq!(sections[0].entries.len(), 253);
+            assert!(sections.iter().all(|s| s.version_number == 3));
+            assert!(
+                sections
+                    .iter()
+                    .all(|s| s.last_section_number == (sections_expected - 1) as u8)
+            );
+        }
+    }
+
+    #[test]
+    fn cat_boundary_1012_bytes_fit_and_1013_split() {
+        for (sizes, sections_expected) in [([253, 253, 253, 253], 1), ([253, 253, 253, 254], 2)] {
+            let descriptors = descriptors_of(&sizes);
+            let total: usize = sizes.iter().sum();
+            let views: Vec<&[u8]> = descriptors.iter().map(Vec::as_slice).collect();
+            let bytes: Vec<Vec<u8>> = split_psi_loop(
+                &views,
+                CAT_SECTION_FIXED_BYTES,
+                |descriptor| descriptor.len(),
+                |slice, number, last| {
+                    let mut loop_bytes = Vec::new();
+                    for descriptor in slice {
+                        loop_bytes.extend_from_slice(descriptor);
+                    }
+                    CatSection::new(5, true, number, last, DescriptorLoop::new(&loop_bytes))
+                        .try_to_bytes()
+                },
+            )
+            .expect("split");
+            let sections: Vec<CatSection> = bytes
+                .iter()
+                .map(|bytes| CatSection::parse(bytes).expect("parse"))
+                .collect();
+            assert_eq!(total, 1012 + sections_expected - 1);
+            assert_eq!(sections.len(), sections_expected);
+            assert!(sections.iter().all(|s| s.version_number == 5));
+            assert!(
+                sections
+                    .iter()
+                    .all(|s| s.last_section_number == (sections_expected - 1) as u8)
+            );
+        }
+    }
+
+    #[test]
+    fn an_item_larger_than_one_section_is_a_typed_refusal() {
+        let item = vec![0u8; CAT_SECTION_FIXED_BYTES + PSI_SECTION_LENGTH_MAX];
+        let result: Result<Vec<Vec<u8>>, crate::error::Error> = split_psi_loop(
+            &[item],
+            CAT_SECTION_FIXED_BYTES,
+            Vec::len,
+            |_, _, _| Ok(Vec::new()),
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            crate::error::Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new("PSI section item", 1012, 1030)
+            )
+        );
     }
 }

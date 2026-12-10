@@ -58,6 +58,7 @@ mod tables_edges;
 mod text_iso6937_table;
 mod truncation_no_panic;
 mod tsduck_decompile_oracle;
+mod tsduck_psi_split_oracle;
 mod tsduck_interop;
 mod typed_pid;
 mod wire_enum_conversions;
