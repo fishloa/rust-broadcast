@@ -8,8 +8,8 @@
 //! `h222-0-2023-08-2.17.2-hevc-tstd.md` (§2.17.2),
 //! `h222-0-2023-08-2.23.2-vvc-tstd.md` (§2.23.2) and
 //! `h222-0-2023-08-2.11-14496-tstd.md` (§2.11.2.2, ISO/IEC 14496-3 audio).
-//! The DVB AC-3/Enhanced AC-3 and DTS main buffers are ETSI TS 101 154
-//! V2.10.1 §4.1.6.11 (`private/specs/etsi_ts_101_154_v02.10.01_av_coding_in_dvb.pdf`).
+//! The DVB AC-3/Enhanced AC-3 and DTS main buffers are the values ETSI TS
+//! 101 154 V2.10.1 §4.1.6.11 recommends (`private/specs/etsi_ts_101_154_v02.10.01_av_coding_in_dvb.pdf`).
 //!
 //! The model is sans-IO. Every time it is given is a time on the program's
 //! system time clock (the `t(i)` and `tdn(j)` of §2.4.2.1), which the caller
@@ -76,9 +76,12 @@ pub const BS_ADTS_SURROUND_SIZE: u64 = 8976;
 pub const BS_ADTS_MULTI_SIZE: u64 = 12804;
 /// Bytes in Bn for 13..48 channels (§2.4.2.4, §2.11.2.2).
 pub const BS_ADTS_WIDE_SIZE: u64 = 51216;
-/// Bytes in Bn for AC-3 and Enhanced AC-3 in DVB (ETSI TS 101 154 §4.1.6.11).
+/// Bytes in Bn for AC-3 and Enhanced AC-3 in DVB: the value ETSI TS 101 154
+/// §4.1.6.11 recommends ("It is recommended that ..."), not an H.222.0
+/// requirement.
 pub const BS_DVB_AC3_SIZE: u64 = 5696;
-/// Bytes in Bn for DTS in DVB (ETSI TS 101 154 §4.1.6.11).
+/// Bytes in Bn for DTS in DVB: the value ETSI TS 101 154 §4.1.6.11
+/// recommends.
 pub const BS_DVB_DTS_SIZE: u64 = 9088;
 /// Highest channel count of the 1..2 row of the BSn table (§2.4.2.4).
 const CHANNELS_STEREO_MAX: u8 = 2;
@@ -162,9 +165,10 @@ pub enum AudioCoding {
     /// ISO/IEC 14496-3 audio (LATM or raw): the BSn row for the channel
     /// count and the 10 s delay limit (§2.11.2.2, §2.4.2.7).
     Mpeg4Audio,
-    /// AC-3 or Enhanced AC-3 in DVB: 5696 bytes (ETSI TS 101 154 §4.1.6.11).
+    /// AC-3 or Enhanced AC-3 in DVB: 5696 bytes, recommended by ETSI TS 101
+    /// 154 §4.1.6.11.
     DvbAc3,
-    /// DTS in DVB: 9088 bytes (ETSI TS 101 154 §4.1.6.11).
+    /// DTS in DVB: 9088 bytes, recommended by ETSI TS 101 154 §4.1.6.11.
     DvbDts,
 }
 broadcast_core::impl_spec_display!(AudioCoding);

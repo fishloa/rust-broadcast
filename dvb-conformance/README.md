@@ -171,21 +171,40 @@ run only with `Config::with_tstd_reporting`:
 - Video: MBn -> EBn by the leak method at Rbxn, PES headers discarded; one
   access unit per PES packet. MPEG-2 also gets the one-second MBn empty rule.
 - Audio: Bn for MPEG-1/2 audio ("other audio", 3584 bytes), DVB AC-3 and
-  Enhanced AC-3 (5696 bytes) and DTS (9088 bytes, ETSI TS 101 154
-  §4.1.6.11), one access unit per coded frame; ADTS and ISO/IEC 14496-3 by
-  channel count.
+  Enhanced AC-3 (5696 bytes) and DTS (9088 bytes); the two DVB sizes are
+  what ETSI TS 101 154 §4.1.6.11 *recommends*, so an overflow against them
+  breaches a DVB guideline, not an H.222.0 requirement. One access unit per
+  coded frame, an E-AC-3 dependent substream sharing its independent frame's
+  decoding time; ADTS and ISO/IEC 14496-3 by channel count.
 - Bsys: PAT, CAT and the program's PMT, drained at Rsys (equation 2-7).
 - Overflow and underflow are reported as 3.3, MBn not emptied as 3.9 and
   data delay as 3.10, each with the typed finding in `ConformanceEvent::tstd`.
+  The 3.9 rule applies to MPEG-2 video only, which the monitor cannot size,
+  so through the monitor 3.9 never fires; it is reachable through the direct
+  `Tstd` API. For 3.10 the limit is H.222.0's: 10 s for H.264/H.265/H.266
+  and ISO/IEC 14496 data, where TR 101 290 states 1 s.
+- An access unit of a PES packet with `PES_packet_length` 0 is judged only
+  once the next PES packet fixes its size; the verdict is dated `tdn(j)`.
+- The packets held for PCR timing are bounded by the caller
+  (`Config::with_tstd_max_held_packets`, sized by `for_profile`); past the
+  bound they are timed at the last PCR rate, or dropped when there is none,
+  and `tstd_model::Event::HoldLimit` is reported.
 
 The codec level tables (Rmax, VBVmax, MaxBR, MaxCPB, the NAL factors) are not
-in H.222.0 and are the caller's (`Config::with_tstd_levels`). What the monitor
+in H.222.0 and are the caller's (`Config::with_tstd_levels`). The monitor
+reads neither the stream's level nor its NAL HRD `cpb_size`, so every H.264,
+H.265 and H.266 stream of the program is sized from that one table at the
+level maximum (EBSn = NAL MaxCPB, MBSn = BSmux + BSoh): a stream that signals
+a smaller `cpb_size` gets a larger EBn and a smaller MBn than §2.14.3.1
+gives it. What the monitor
 cannot know is reported as `tstd_model::Event::Unmodelled` through
 `ConformanceMonitor::tstd_findings`, never as an indicator: MPEG-2 video
 (`vbv_buffer_size` is in the sequence header, which is not parsed), ADTS and
 LATM audio (channel count), the `vbv_delay` method, HRD-managed transfer,
-scrambled PES packets, trick mode and a PES packet without a PTS or DTS. A
-continuity gap marks the access unit damaged rather than an underflow. TBn
+scrambled PES packets and trick mode. A PES packet without a PTS or DTS, or
+an unreadable audio frame header, is reported once and modelling continues:
+the untimed bytes leave with the next timed access unit. A continuity gap
+marks the access unit damaged rather than an underflow. TBn
 and TBsys -> MBn/Bn/Bsys transfers are instantaneous at packet end, and the
 low-delay flags are honoured only through the direct `Tstd` API.
 
