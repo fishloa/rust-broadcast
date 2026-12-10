@@ -321,6 +321,11 @@ impl MainTstdDriver {
         &self.model
     }
 
+    #[cfg(test)]
+    pub(crate) fn held_len(&self) -> usize {
+        self.held.len()
+    }
+
     pub(crate) fn take_events(&mut self) -> Vec<Event> {
         self.model.take_events()
     }

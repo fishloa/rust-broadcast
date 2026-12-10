@@ -4770,3 +4770,35 @@ fn tstd_tbn_overflows_when_burst_exceeds_rx_by_hand() {
     assert!(state.tb.feed(300, later));
     assert_eq!(state.tb.occupancy(), 562);
 }
+
+// F2: a program whose PCR stops after its first value gives equation 2-5 no
+// rate, so its packets cannot be timed. The driver must not hold them
+// without bound: with the Device preset at most 4096 packets are held.
+// 10 000 video packets follow one PCR, 1 µs of caller time apart (far inside
+// the 2.3b limit, so the caller-time fallback never fires).
+#[test]
+fn tstd_hold_is_bounded_when_pcr_stops() {
+    let mut monitor = ConformanceMonitor::with_config(
+        Config::for_profile(broadcast_core::Profile::Device).with_tstd_reporting(),
+    );
+    acquire_sync(&mut monitor);
+    let pat = packetise_section(PID_PAT, &build_pat_section(&[(1, 0x0100)]));
+    feed_all(&mut monitor, &pat, ms(5), ms(1));
+    let pmt = packetise_section(0x0100, &build_pmt_section(1, 0x0200, &[0x0200]));
+    feed_all(&mut monitor, &pmt, ms(10), ms(1));
+    let af = make_pcr_adaptation(0, 0, false, false);
+    let start = ms(20);
+    monitor.feed(
+        &make_ts_packet(0x0200, 0, true, true, &af, &[0xA5; 176]),
+        start,
+    );
+    for i in 1..10_000_u64 {
+        let packet = make_ts_packet(0x0200, (i & 0x0F) as u8, false, false, &[], &[0xA5; 184]);
+        monitor.feed(&packet, start + Duration::from_micros(i));
+    }
+    assert!(
+        monitor.main_tstd.held_len() <= 4096,
+        "held {} packets after one PCR",
+        monitor.main_tstd.held_len()
+    );
+}
