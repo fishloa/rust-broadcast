@@ -29,8 +29,8 @@ use crate::ids::{ExtendedSeqNo, SeqNo};
 use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::damage::Damage;
-use broadcast_core::error::{FieldOverflow, InvalidValue};
-use broadcast_core::len::{fit_bits, fit_u16, need_out};
+use broadcast_core::error::{BufferTooShort, FieldOverflow, InvalidValue};
+use broadcast_core::len::{check_limit, fit_bits, fit_u16, need_out};
 use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 use core::ops::Range;
@@ -653,6 +653,9 @@ impl VideoFormat {
     }
 
     fn placement(&self, segment: &SrdSegment<'_>) -> Option<Range<usize>> {
+        if self.scan == Scan::Progressive && segment.field {
+            return None;
+        }
         let row = self.row_index(segment.row_number, segment.field)?;
         let offset = usize::from(segment.offset);
         let per_row = self.pgroup.pixels_per_row();
@@ -672,7 +675,9 @@ impl VideoFormat {
 #[non_exhaustive]
 pub enum Packing {
     /// General Packing Mode (§6.3.2): each payload, headers included, at most
-    /// `max_payload_len` octets (the caller's, from its UDP size limit).
+    /// `max_payload_len` octets. The caller derives it from the prevailing UDP
+    /// Size Limit of ST 2110-10 (§6.2.1), less the RTP header and any CSRC
+    /// list or header extension it adds.
     General {
         /// The largest RTP payload.
         max_payload_len: usize,
@@ -707,23 +712,31 @@ pub struct PacketPlan {
 
 impl PacketPlan {
     /// The packet's payload over `picture`, the bytes `packetise` planned.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BufferTooShort`] when `picture` is shorter than the plan.
     pub fn payload<'a>(
         &self,
         extended_sequence_number: u16,
         field: bool,
         picture: &'a [u8],
-    ) -> VideoPayload<'a> {
-        VideoPayload::new(
-            extended_sequence_number,
-            self.segments
-                .iter()
-                .map(|s| {
-                    let data = picture.get(s.range.clone()).unwrap_or_default();
-                    SrdSegment::new(field, s.row_number, s.offset, data)
-                })
-                .collect(),
-        )
+    ) -> Result<VideoPayload<'a>> {
+        let segments = self
+            .segments
+            .iter()
+            .map(|s| {
+                picture
+                    .get(s.range.clone())
+                    .map(|data| SrdSegment::new(field, s.row_number, s.offset, data))
+                    .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                        s.range.end,
+                        picture.len(),
+                        "ST 2110-20 picture",
+                    )))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(VideoPayload::new(extended_sequence_number, segments))
     }
 }
 
@@ -737,8 +750,8 @@ impl PacketPlan {
 ///
 /// # Errors
 ///
-/// [`Error::InvalidValue`] when `picture_len` is not the format's picture
-/// size, the General budget cannot hold one pgroup after the headers, the
+/// [`Error::InvalidValue`] when `field` is set for progressive video,
+/// `picture_len` is not the format's picture size, the General budget cannot hold one pgroup after the headers, the
 /// pgroup does not divide the Block payload, or a Block packet cannot reach
 /// 7 × 180 octets within three headers.
 pub fn packetise(
@@ -747,6 +760,13 @@ pub fn packetise(
     picture_len: usize,
     packing: Packing,
 ) -> Result<Vec<PacketPlan>> {
+    if field && format.scan == Scan::Progressive {
+        return Err(invalid(
+            "st2110_20_field",
+            1,
+            "progressive video carries F = 0 (§6.1.4)",
+        ));
+    }
     if picture_len != format.picture_octets(field) {
         return Err(invalid(
             "st2110_20_picture_len",
@@ -841,41 +861,117 @@ pub struct Picture {
     pub data: Vec<u8>,
 }
 
+/// Every profile: an 8K (7680 × 4320) picture of 16-bit 4:4:4 samples,
+/// 6 octets a pixel (§6.2.3 Table 1), the largest raster in common
+/// production use.
+const PICTURE_OCTETS_CAP: usize = 7680 * 4320 * 6;
+
+/// The caller's bounds for [`depacketise`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DepacketiseLimits {
+    /// The largest picture [`depacketise`] will hold. The format comes from
+    /// the sender's SDP, where `width` and `height` may each be 32767 (§7.2).
+    pub max_picture_octets: usize,
+}
+
+impl DepacketiseLimits {
+    /// The [`broadcast_core::Profile`] preset; replace the field with
+    /// [`with_max_picture_octets`](Self::with_max_picture_octets).
+    #[must_use]
+    pub const fn for_profile(_profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_picture_octets: PICTURE_OCTETS_CAP,
+        }
+    }
+
+    /// Replace the picture cap.
+    #[must_use]
+    pub const fn with_max_picture_octets(mut self, value: usize) -> Self {
+        self.max_picture_octets = value;
+        self
+    }
+}
+
 const MALFORMED_WHAT: &str = "ST 2110-20 picture with a malformed payload header";
 const LOST_WHAT: &str = "ST 2110-20 picture with a lost RTP packet";
-const MISPLACED_WHAT: &str = "ST 2110-20 picture with a segment outside the format's geometry";
+const MISPLACED_WHAT: &str =
+    "ST 2110-20 picture with a segment outside the format's geometry or before the previous one";
+const MISSING_WHAT: &str = "ST 2110-20 picture whose segments skip rows or pixels";
 const UNMARKED_WHAT: &str = "ST 2110-20 picture that ended without its marker packet";
-const SHORT_WHAT: &str = "ST 2110-20 picture whose segments do not fill it";
+const SHORT_WHAT: &str = "ST 2110-20 picture whose marker packet came before it was filled";
 
 struct Building {
     timestamp: u32,
     field: bool,
     data: Vec<u8>,
-    received: usize,
     fault: Option<&'static str>,
+}
+
+impl Building {
+    fn place(&mut self, format: &VideoFormat, segment: &SrdSegment<'_>) {
+        if self.fault.is_some() || segment.data.is_empty() {
+            return;
+        }
+        let fault = match format.placement(segment) {
+            Some(range) if segment.field == self.field => match range.start.cmp(&self.data.len()) {
+                core::cmp::Ordering::Equal => {
+                    self.data.extend_from_slice(segment.data);
+                    return;
+                }
+                core::cmp::Ordering::Greater => MISSING_WHAT,
+                core::cmp::Ordering::Less => MISPLACED_WHAT,
+            },
+            _ => MISPLACED_WHAT,
+        };
+        self.fault = Some(fault);
+        self.data = Vec::new();
+    }
 }
 
 /// Read packets in arrival order back into pictures of `format`.
 ///
-/// A picture is complete at its marker packet (§6.1.2) when its segments
-/// filled it. A picture with a sequence-number gap (§6.1.2), a payload that
-/// does not parse, a segment outside the geometry or too few octets, and one
-/// whose timestamp or F bit changes before its marker, is dropped and
-/// reported as [`Damage`], once. The Extended Sequence Number is not used to
-/// detect loss: a sender that leaves it at zero (as `ffmpeg` does) is still
-/// read.
+/// Rows only increase within a picture and offsets only increase within a
+/// row (§6.1.4, §6.1.5), so each segment must start where the previous one
+/// ended: one that starts earlier (a duplicate or an overlap) or outside the
+/// geometry is misplaced, and one that starts later leaves rows or pixels
+/// missing. A picture is complete at its marker packet (§6.1.2) when its
+/// segments filled it exactly; F is 0 for progressive video (§6.1.4).
+///
+/// Any other picture is dropped and reported as [`Damage`], once: a
+/// sequence-number gap inside it, a payload that does not parse, a misplaced
+/// or missing segment, a marker before it is full, and a timestamp or F
+/// change before its marker. A gap at a picture boundary is charged to the
+/// picture that lost its marker; the next one stands or falls on its own
+/// segments. The Extended Sequence Number is not used to detect loss: a
+/// sender that leaves it at zero (as `ffmpeg` does) is still read. A picture
+/// is held as it arrives, so memory follows the octets received.
 ///
 /// # Errors
 ///
-/// The RTP header's own error for an unparseable packet.
-pub fn depacketise(format: &VideoFormat, packets: &[Vec<u8>]) -> Result<Reassembly<Picture>> {
+/// The RTP header's own error for an unparseable packet;
+/// [`Error::LimitExceeded`] when the format's picture is larger than
+/// `limits.max_picture_octets`, before anything is read.
+pub fn depacketise(
+    format: &VideoFormat,
+    limits: &DepacketiseLimits,
+    packets: &[Vec<u8>],
+) -> Result<Reassembly<Picture>> {
+    let largest = format
+        .picture_octets(false)
+        .max(format.picture_octets(true));
+    check_limit(
+        largest as u64,
+        limits.max_picture_octets as u64,
+        "ST 2110-20 picture octets",
+    )?;
     let mut units = Vec::new();
     let mut damage: Vec<Damage> = Vec::new();
     let mut current: Option<Building> = None;
     let mut last_seq: Option<SeqNo> = None;
     let mut close = |building: Building, index: usize, units: &mut Vec<Picture>| {
         let fault = building.fault.or_else(|| {
-            (building.received != format.picture_octets(building.field)).then_some(SHORT_WHAT)
+            (building.data.len() != format.picture_octets(building.field)).then_some(SHORT_WHAT)
         });
         match fault {
             Some(what) => damage.push(unit_dropped(what, index)),
@@ -896,22 +992,20 @@ pub fn depacketise(format: &VideoFormat, packets: &[Vec<u8>]) -> Result<Reassemb
             .ok()
             .and_then(|p| p.segments.first())
             .map_or_else(|| current.as_ref().is_some_and(|c| c.field), |s| s.field);
-        if current
+        let continues = current
             .as_ref()
-            .is_some_and(|c| c.timestamp != header.timestamp || c.field != field)
-            && let Some(mut previous) = current.take()
-        {
+            .is_some_and(|c| c.timestamp == header.timestamp && c.field == field);
+        if !continues && let Some(mut previous) = current.take() {
             previous.fault.get_or_insert(UNMARKED_WHAT);
             close(previous, index, &mut units);
         }
         let building = current.get_or_insert_with(|| Building {
             timestamp: header.timestamp,
             field,
-            data: vec![0; format.picture_octets(field)],
-            received: 0,
+            data: Vec::new(),
             fault: None,
         });
-        if gap {
+        if gap && continues {
             building.fault.get_or_insert(LOST_WHAT);
         }
         match payload {
@@ -919,16 +1013,8 @@ pub fn depacketise(format: &VideoFormat, packets: &[Vec<u8>]) -> Result<Reassemb
                 building.fault.get_or_insert(MALFORMED_WHAT);
             }
             Ok(payload) => {
-                for segment in payload.segments.iter().filter(|s| !s.data.is_empty()) {
-                    match format.placement(segment) {
-                        Some(range) if segment.field == field => {
-                            building.received += range.len();
-                            building.data[range].copy_from_slice(segment.data);
-                        }
-                        _ => {
-                            building.fault.get_or_insert(MISPLACED_WHAT);
-                        }
-                    }
+                for segment in &payload.segments {
+                    building.place(format, segment);
                 }
             }
         }

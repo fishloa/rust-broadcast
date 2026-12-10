@@ -3,6 +3,10 @@ use crate::Ssrc;
 use alloc::string::ToString;
 use alloc::vec;
 
+fn limits() -> DepacketiseLimits {
+    DepacketiseLimits::for_profile(broadcast_core::Profile::Embedded)
+}
+
 fn format(sampling: Sampling, depth: Depth, width: u16, height: u16, scan: Scan) -> VideoFormat {
     VideoFormat::new(sampling, depth, width, height, scan).unwrap()
 }
@@ -292,7 +296,7 @@ fn general_packing_fills_to_the_budget() {
     );
     let pic = picture(f.picture_octets(false));
     for (n, plan) in plans.iter().enumerate() {
-        let len = plan.payload(0, false, &pic).serialized_len();
+        let len = plan.payload(0, false, &pic).unwrap().serialized_len();
         assert!(len <= 1428, "packet {n} is {len}");
         assert_eq!(plan.marker, n + 1 == plans.len());
     }
@@ -356,7 +360,7 @@ fn packetise_refuses_bad_inputs_and_plans_an_empty_field() {
     let single = format(Sampling::Rgb, Depth::Bits8, 4, 1, Scan::Interlaced);
     let plans = packetise(&single, true, 0, Packing::Block).unwrap();
     assert_eq!(plans.len(), 1);
-    let payload = plans[0].payload(0, true, &[]);
+    let payload = plans[0].payload(0, true, &[]).unwrap();
     assert_eq!(payload.try_to_bytes().unwrap(), [0, 0, 0, 0, 0x80, 0, 0, 0]);
 }
 
@@ -390,7 +394,11 @@ fn send(
         .map(|plan| {
             let (high, low) = split_sequence_number(ExtendedSeqNo::new(*seq));
             *seq = seq.wrapping_add(1);
-            let payload = plan.payload(high, field, pic).try_to_bytes().unwrap();
+            let payload = plan
+                .payload(high, field, pic)
+                .unwrap()
+                .try_to_bytes()
+                .unwrap();
             rtp(low.into(), ts, plan.marker, &payload)
         })
         .collect()
@@ -436,7 +444,7 @@ fn packetise_then_depacketise_returns_every_picture() {
                 data: pic,
             });
         }
-        let out = depacketise(&f, &packets).unwrap();
+        let out = depacketise(&f, &limits(), &packets).unwrap();
         assert!(out.damage.is_empty(), "{:?}", out.damage);
         assert_eq!(out.units, expected);
     }
@@ -467,9 +475,16 @@ fn depacketise_reports_each_dropped_picture_once() {
     let mut misplaced = good.clone();
     let wrong_row = VideoPayload::new(0, vec![SrdSegment::new(false, 9, 0, &[0; 3])]);
     misplaced[0] = rtp(0, 1, false, &wrong_row.try_to_bytes().unwrap());
-    let mut short = good.clone();
+    let mut skipped = good.clone();
     let start = VideoPayload::new(0, vec![SrdSegment::new(false, 0, 0, &[0; 3])]);
-    short[0] = rtp(0, 1, false, &start.try_to_bytes().unwrap());
+    skipped[0] = rtp(0, 1, false, &start.try_to_bytes().unwrap());
+    let mut short = good.clone();
+    short.pop();
+    if let Some(last) = short.last_mut() {
+        let mut header = RtpPacket::parse(last).unwrap();
+        header.marker = true;
+        *last = header.try_to_bytes().unwrap();
+    }
     let mut open = good.clone();
     open.pop();
 
@@ -478,15 +493,16 @@ fn depacketise_reports_each_dropped_picture_once() {
         (unmarked, UNMARKED_WHAT, 1),
         (malformed, MALFORMED_WHAT, 0),
         (misplaced, MISPLACED_WHAT, 0),
+        (skipped, MISSING_WHAT, 0),
         (short, SHORT_WHAT, 0),
         (open, UNMARKED_WHAT, 0),
     ] {
-        let out = depacketise(&f, &packets).unwrap();
+        let out = depacketise(&f, &limits(), &packets).unwrap();
         let reported: Vec<&str> = out.damage.iter().map(|d| d.what()).collect();
         assert_eq!(reported, vec![what]);
         assert_eq!(out.units.len(), units, "{what}");
     }
-    assert!(depacketise(&f, &[vec![0x80]]).is_err());
+    assert!(depacketise(&f, &limits(), &[vec![0x80]]).is_err());
 }
 
 /// A segment is placed only at a pgroup boundary of its own row and field.
@@ -538,7 +554,7 @@ fn a_duplicated_row_does_not_stand_in_for_a_missing_one() {
             SrdSegment::new(false, 0, 0, &row),
         ],
     )];
-    let out = depacketise(&rgb_2x2(), &packets).unwrap();
+    let out = depacketise(&rgb_2x2(), &limits(), &packets).unwrap();
     assert!(out.units.is_empty());
     assert_eq!(out.damage.len(), 1);
 }
@@ -558,7 +574,7 @@ fn an_overlapping_segment_is_not_counted_twice() {
             SrdSegment::new(false, 1, 0, &half),
         ],
     )];
-    let out = depacketise(&rgb_2x2(), &packets).unwrap();
+    let out = depacketise(&rgb_2x2(), &limits(), &packets).unwrap();
     assert!(out.units.is_empty());
     assert_eq!(out.damage.len(), 1);
 }
@@ -572,7 +588,7 @@ fn a_lost_marker_packet_does_not_drop_the_next_picture() {
         one_packet(2, 2, false, vec![SrdSegment::new(false, 0, 0, &row)]),
         one_packet(3, 2, true, vec![SrdSegment::new(false, 1, 0, &row)]),
     ];
-    let out = depacketise(&rgb_2x2(), &packets).unwrap();
+    let out = depacketise(&rgb_2x2(), &limits(), &packets).unwrap();
     assert_eq!(out.units.len(), 1);
     assert_eq!(out.units[0].timestamp, 2);
     let what: Vec<&str> = out.damage.iter().map(|d| d.what()).collect();
@@ -592,7 +608,7 @@ fn progressive_video_carries_f_zero() {
             SrdSegment::new(true, 1, 0, &row),
         ],
     )];
-    let out = depacketise(&rgb_2x2(), &packets).unwrap();
+    let out = depacketise(&rgb_2x2(), &limits(), &packets).unwrap();
     assert!(out.units.is_empty());
     assert_eq!(out.damage.len(), 1);
     assert!(
@@ -606,4 +622,53 @@ fn progressive_video_carries_f_zero() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn the_picture_limit_is_checked_before_reading() {
+    let f = rgb_2x2();
+    let tight = limits().with_max_picture_octets(11);
+    assert!(matches!(
+        depacketise(&f, &tight, &[]),
+        Err(Error::LimitExceeded(_))
+    ));
+    assert!(depacketise(&f, &limits().with_max_picture_octets(12), &[]).is_ok());
+    let field = format(Sampling::Rgb, Depth::Bits8, 2, 3, Scan::Interlaced);
+    assert_eq!(field.picture_octets(false), 12);
+    assert!(depacketise(&field, &limits().with_max_picture_octets(11), &[]).is_err());
+}
+
+/// Review P4: an SDP-legal 32767 x 32767 16-bit RGB stream is refused by the
+/// preset, not allocated.
+#[test]
+fn the_preset_refuses_a_six_gigabyte_picture() {
+    let f = format(
+        Sampling::Rgb,
+        Depth::Bits16,
+        32_767,
+        32_767,
+        Scan::Progressive,
+    );
+    assert!(f.picture_octets(false) > limits().max_picture_octets);
+    assert!(depacketise(&f, &limits(), &[]).is_err());
+}
+
+/// Review P10: a picture shorter than the plan is an error, not an empty
+/// segment.
+#[test]
+fn a_short_picture_is_refused_by_the_plan() {
+    let f = rgb_2x2();
+    let plans = packetise(
+        &f,
+        false,
+        12,
+        Packing::General {
+            max_payload_len: 1400,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        plans[0].payload(0, false, &[0u8; 3]),
+        Err(Error::BufferTooShort(_))
+    ));
 }

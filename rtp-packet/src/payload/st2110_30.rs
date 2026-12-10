@@ -18,11 +18,11 @@
 //! AES67 itself is not held; nothing here encodes a rule that only AES67
 //! states.
 
-use super::{Reassembly, unit_dropped};
+use super::{FmtpParam, Reassembly, fmtp_entries, unit_dropped};
 use crate::error::{Error, Result};
 use crate::header::RtpPacket;
 use crate::ids::SeqNo;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::damage::Damage;
@@ -221,6 +221,11 @@ const NANOS_PER_SECOND: u128 = 1_000_000_000;
 /// Sampling instants per packet for a packet time (§7: the packet time of a
 /// conformance level; one sampling-clock tick per instant, §6.1).
 ///
+/// 1 ms at 44.1 kHz, which §6.1 recommends receivers also accept, is not a
+/// whole number of instants; its packet size is an AES67 rule that is not
+/// held here, so a caller states the instant count itself and uses
+/// [`packet_frames`] and [`packet_time`].
+///
 /// # Errors
 ///
 /// [`Error::InvalidValue`] (`pcm_packet_time`) when the packet time is not a
@@ -286,6 +291,7 @@ const CHANNEL_LIMIT: u16 = 64;
 /// One row of §7 Table 2 or Table 3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
 pub struct LevelRow {
     /// Sampling clock rate in Hz.
     pub sample_rate: u32,
@@ -497,6 +503,7 @@ broadcast_core::impl_spec_display!(ConformanceLevel);
 /// The three properties §7 classifies a stream by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
 pub struct StreamShape {
     /// Sampling clock rate in Hz.
     pub sample_rate: u32,
@@ -507,6 +514,16 @@ pub struct StreamShape {
 }
 
 impl StreamShape {
+    /// A shape.
+    #[must_use]
+    pub const fn new(sample_rate: u32, packet_time: Duration, channels: u16) -> Self {
+        Self {
+            sample_rate,
+            packet_time,
+            channels,
+        }
+    }
+
     fn fits(&self, row: &LevelRow) -> bool {
         self.sample_rate == row.sample_rate
             && self.packet_time == row.packet_time
@@ -526,6 +543,7 @@ impl StreamShape {
 /// The `channel-order` convention §6.2.2 defines.
 pub const SMPTE2110_CONVENTION: &str = "SMPTE2110";
 const CHANNEL_ORDER_PARAM: &str = "channel-order";
+const FMTP_SEPARATOR: &str = "; ";
 const UNDEFINED_PREFIX: char = 'U';
 const UNDEFINED_DIGITS: usize = 2;
 const DECIMAL_RADIX: u32 = 10;
@@ -711,17 +729,25 @@ impl ChannelOrder {
 
     /// The group of every channel of a stream of `channels` channels; a
     /// channel the order does not declare is Undefined (§6.2.2), as is every
-    /// channel under another convention or no order at all.
+    /// channel of a group the stream does not carry whole, and every channel
+    /// under another convention or no order at all. RFC 3190 §7 requires the
+    /// order to match the channel count; compare
+    /// [`declared_channels`](Self::declared_channels) with it to see a
+    /// mismatch.
     #[must_use]
     pub fn channel_groups(order: Option<&Self>, channels: u16) -> Vec<Option<ChannelGroup>> {
-        let mut out: Vec<Option<ChannelGroup>> = match order {
-            Some(Self::Smpte2110(groups)) => groups
-                .iter()
-                .flat_map(|g| core::iter::repeat_n(Some(*g), usize::from(g.channels())))
-                .collect(),
-            _ => Vec::new(),
-        };
-        out.resize(usize::from(channels), None);
+        let total = usize::from(channels);
+        let mut out: Vec<Option<ChannelGroup>> = Vec::with_capacity(total);
+        if let Some(Self::Smpte2110(groups)) = order {
+            for group in groups {
+                let width = usize::from(group.channels());
+                if out.len() + width > total {
+                    break;
+                }
+                out.extend(core::iter::repeat_n(Some(*group), width));
+            }
+        }
+        out.resize(total, None);
         out
     }
 
@@ -740,7 +766,9 @@ impl ChannelOrder {
             .and_then(|o| o.strip_suffix(')'))
             .ok_or_else(|| invalid("channel_order", 0, "SMPTE2110 order is not parenthesised"))?;
         list.split(',')
-            .map(|symbol| ChannelGroup::from_symbol(symbol.trim()))
+            .map(str::trim)
+            .filter(|symbol| !(list.trim().is_empty() && symbol.is_empty()))
+            .map(ChannelGroup::from_symbol)
             .collect::<Result<Vec<_>>>()
             .map(Self::Smpte2110)
     }
@@ -764,19 +792,21 @@ impl fmt::Display for ChannelOrder {
     }
 }
 
-/// The `a=fmtp` parameters ST 2110-30 adds: `channel-order` (§6.2.2). Other
-/// parameters are skipped.
+/// The `a=fmtp` parameters of an ST 2110-30 stream: `channel-order`
+/// (§6.2.2) typed, every other entry kept in order.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct AudioFmtp {
     /// `channel-order`; absent means every channel is Undefined.
     pub channel_order: Option<ChannelOrder>,
+    /// Every other entry, in the order read.
+    pub other_parameters: Vec<FmtpParam>,
 }
 
 impl AudioFmtp {
     /// Parse the parameter list of an `a=fmtp` line (the part after the
-    /// payload type): `;`-separated `name=value` entries.
+    /// payload type): `;`-separated `name=value` or bare `name` entries.
     ///
     /// # Errors
     ///
@@ -784,31 +814,44 @@ impl AudioFmtp {
     /// twice.
     pub fn parse(params: &str) -> Result<Self> {
         let mut out = Self::default();
-        for entry in params.split(';') {
-            let Some((name, value)) = entry.trim().split_once('=') else {
-                continue;
-            };
-            if name.trim().eq_ignore_ascii_case(CHANNEL_ORDER_PARAM) {
-                if out.channel_order.is_some() {
-                    return Err(invalid(
-                        "channel_order",
-                        0,
-                        "parameter given more than once",
-                    ));
+        for entry in fmtp_entries(params) {
+            let param = FmtpParam::from_entry(entry);
+            match (
+                param.name.eq_ignore_ascii_case(CHANNEL_ORDER_PARAM),
+                &param.value,
+            ) {
+                (true, Some(value)) => {
+                    if out.channel_order.is_some() {
+                        return Err(invalid(
+                            "channel_order",
+                            0,
+                            "parameter given more than once",
+                        ));
+                    }
+                    out.channel_order = Some(ChannelOrder::parse(value)?);
                 }
-                out.channel_order = Some(ChannelOrder::parse(value.trim())?);
+                (true, None) => {
+                    return Err(invalid("channel_order", 0, "no <convention>.<order> value"));
+                }
+                (false, _) => out.other_parameters.push(param),
             }
         }
         Ok(out)
     }
 
-    /// The parameter list, empty when nothing is set.
+    /// The parameter list: `channel-order` first, then the other entries in
+    /// order, joined by `"; "`; empty when nothing is set.
     #[must_use]
     pub fn to_param_string(&self) -> String {
-        self.channel_order
+        let order = self
+            .channel_order
             .as_ref()
-            .map(|order| alloc::format!("{CHANNEL_ORDER_PARAM}={order}"))
-            .unwrap_or_default()
+            .map(|order| alloc::format!("{CHANNEL_ORDER_PARAM}={order}"));
+        order
+            .into_iter()
+            .chain(self.other_parameters.iter().map(ToString::to_string))
+            .collect::<Vec<_>>()
+            .join(FMTP_SEPARATOR)
     }
 }
 
@@ -823,7 +866,6 @@ pub struct PcmBlock {
 }
 
 const LOST_WHAT: &str = "PCM run broken by a lost or reordered RTP packet";
-const TIMING_WHAT: &str = "PCM run broken by an RTP timestamp discontinuity";
 const PAYLOAD_WHAT: &str = "PCM packet that is not a whole number of sampling instants";
 
 struct Run {
@@ -835,10 +877,12 @@ struct Run {
 /// Read packets in arrival order back into runs of samples.
 ///
 /// A run continues while each packet has the next sequence number and the
-/// timestamp one packet's worth of sampling instants on (§6.1); a break of
-/// either starts a new run and is reported as [`Damage`]. A packet whose
-/// payload is not whole sampling instants is dropped, ends the run and is
-/// reported.
+/// timestamp one packet's worth of sampling instants on (§6.1). A sequence
+/// gap starts a new run and is reported as [`Damage`] (samples were lost); a
+/// timestamp jump between consecutive packets starts a new run, whose own
+/// timestamp carries the jump, and is not damage (no sample was dropped). A
+/// packet whose payload is not whole sampling instants is dropped, ends the
+/// run and is reported.
 ///
 /// # Errors
 ///
@@ -855,15 +899,10 @@ pub fn depacketise(format: &PcmFormat, packets: &[Vec<u8>]) -> Result<Reassembly
             continue;
         };
         if let Some(current) = run.as_ref() {
-            let broken = if current.next_sequence != header.sequence_number {
-                Some(LOST_WHAT)
+            if current.next_sequence != header.sequence_number {
+                damage.push(unit_dropped(LOST_WHAT, index));
+                units.extend(run.take().map(|r| r.block));
             } else if current.next_timestamp != header.timestamp {
-                Some(TIMING_WHAT)
-            } else {
-                None
-            };
-            if let Some(what) = broken {
-                damage.push(unit_dropped(what, index));
                 units.extend(run.take().map(|r| r.block));
             }
         }
@@ -1138,10 +1177,26 @@ mod tests {
         assert_eq!(order.name(), OTHER_CONVENTION);
         assert_eq!(ChannelOrder::Smpte2110(vec![]).name(), "SMPTE2110");
         assert_eq!(ChannelOrder::channel_groups(Some(&order), 1), vec![None]);
+        let kept =
+            AudioFmtp::parse("emphasis=50-15; channel-order=SMPTE2110.(ST); x-flag").unwrap();
         assert_eq!(
-            AudioFmtp::parse("emphasis=50-15").unwrap(),
-            AudioFmtp::default()
+            kept.other_parameters,
+            vec![
+                FmtpParam::new("emphasis", Some("50-15")),
+                FmtpParam::new("x-flag", None)
+            ]
         );
+        assert_eq!(
+            kept.to_param_string(),
+            "channel-order=SMPTE2110.(ST); emphasis=50-15; x-flag"
+        );
+        assert_eq!(AudioFmtp::parse(&kept.to_param_string()).unwrap(), kept);
+        assert!(AudioFmtp::parse("channel-order").is_err());
+        let mut empty = AudioFmtp::default();
+        empty.channel_order = Some(ChannelOrder::Smpte2110(vec![]));
+        assert_eq!(empty.to_param_string(), "channel-order=SMPTE2110.()");
+        assert_eq!(AudioFmtp::parse(&empty.to_param_string()).unwrap(), empty);
+        assert!(AudioFmtp::parse("channel-order=SMPTE2110.(ST,)").is_err());
         assert_eq!(AudioFmtp::default().to_param_string(), "");
         assert!(AudioFmtp::parse("channel-order=SMPTE2110").is_err());
         assert!(AudioFmtp::parse("channel-order=SMPTE2110.51,ST").is_err());

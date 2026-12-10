@@ -9,7 +9,8 @@ use broadcast_core::{Parse, Serialize};
 use rtp_packet::RtpPacket;
 use rtp_packet::payload::st2110_20::fmtp::VideoFmtp;
 use rtp_packet::payload::st2110_20::{
-    self, Packing, Picture, Scan, VideoFormat, VideoPayload, depacketise as video_depacketise,
+    self, DepacketiseLimits, Packing, Picture, Scan, VideoFormat, VideoPayload,
+    depacketise as video_depacketise,
 };
 use rtp_packet::payload::st2110_30::{
     self, ConformanceLevel, PcmEncoding, PcmFormat, StreamShape, decode_samples, encode_samples,
@@ -161,11 +162,7 @@ fn audio_packets_round_trip_and_are_level_a() {
         let frames = (samples.len() / usize::from(format.channels())) as u32;
         match st2110_30::packet_time(format.sample_rate(), frames) {
             Some(packet_time) => {
-                let shape = StreamShape {
-                    sample_rate: format.sample_rate(),
-                    packet_time,
-                    channels: format.channels(),
-                };
+                let shape = StreamShape::new(format.sample_rate(), packet_time, format.channels());
                 assert_eq!(shape.sender_levels(), vec![ConformanceLevel::A]);
                 assert_eq!(packet_time, st2110_30::STANDARD_PACKET_TIME);
                 level_a += 1;
@@ -284,6 +281,10 @@ const FRAMES: usize = 2;
 /// header: ffmpeg's payload budget.
 const FFMPEG_MAX_PAYLOAD: usize = 1388;
 
+fn limits() -> DepacketiseLimits {
+    DepacketiseLimits::for_profile(broadcast_core::Profile::Server)
+}
+
 fn video(rel: &str) -> Option<(Vec<Vec<u8>>, VideoFormat)> {
     let (packets, sdp) = load(rel, &format!("{rel}.sdp"))?;
     let format = VideoFmtp::parse(fmtp_params(&sdp))
@@ -353,7 +354,7 @@ fn video_pictures_equal_what_ffmpeg_encodes() {
         let Some((packets, format)) = video(v.rel) else {
             return;
         };
-        let out = video_depacketise(&format, &packets).unwrap();
+        let out = video_depacketise(&format, &limits(), &packets).unwrap();
         assert!(out.damage.is_empty(), "{}: {:?}", v.rel, out.damage);
         let per_frame = if format.scan() == Scan::Progressive {
             1
@@ -391,7 +392,9 @@ fn video_packetiser_reproduces_ffmpeg() {
             assert_eq!(most, st2110_20::MAX_SRD_HEADERS + 1, "{}", v.rel);
             continue;
         }
-        let pictures: Vec<Picture> = video_depacketise(&format, &packets).unwrap().units;
+        let pictures: Vec<Picture> = video_depacketise(&format, &limits(), &packets)
+            .unwrap()
+            .units;
         let mut wire = packets.iter();
         for picture in &pictures {
             let plans = st2110_20::packetise(
@@ -410,6 +413,7 @@ fn video_packetiser_reproduces_ffmpeg() {
                     .extended_sequence_number;
                 let ours = plan
                     .payload(esn, picture.field, &picture.data)
+                    .unwrap()
                     .try_to_bytes()
                     .unwrap();
                 assert_eq!(ours, theirs.payload, "{}", v.rel);
@@ -428,7 +432,7 @@ fn ffmpeg_420_row_numbering_is_reported() {
     let Some((packets, format)) = video(RFC_4175_420) else {
         return;
     };
-    let out = video_depacketise(&format, &packets).unwrap();
+    let out = video_depacketise(&format, &limits(), &packets).unwrap();
     assert!(out.units.is_empty());
     assert_eq!(out.damage.len(), FRAMES);
     let odd = packets.iter().any(|p| {

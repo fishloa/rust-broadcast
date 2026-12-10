@@ -2,9 +2,10 @@
 //! from and written as the `;`-separated list that follows the payload type,
 //! entries `<name>=<value>` or a bare `<name>` (§7.1).
 
-use super::{Depth, Sampling, Scan, VideoFormat, invalid};
+use super::{Depth, MAX_DIMENSION, Sampling, Scan, VideoFormat, invalid};
 use crate::error::Result;
-use alloc::string::String;
+use crate::payload::{FmtpParam, fmtp_entries};
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
@@ -367,13 +368,106 @@ fn token<T: Copy>(
     lookup(all, name, value).ok_or_else(|| invalid(field, 0, "not a value the standard defines"))
 }
 
+/// `width` or `height`: 1 to 32767 (§7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct Dimension(u16);
+
+impl Dimension {
+    /// A dimension.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidValue`](crate::Error::InvalidValue) outside `1..=32767`.
+    pub fn new(value: u16) -> Result<Self> {
+        if value == 0 || value > MAX_DIMENSION {
+            return Err(invalid(
+                "st2110_20_dimension",
+                u64::from(value),
+                "outside 1..=32767",
+            ));
+        }
+        Ok(Self(value))
+    }
+
+    /// The value.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+
+    fn parse(value: &str, field: &'static str) -> Result<Self> {
+        let n: u32 = decimal(value, field)?;
+        u16::try_from(n)
+            .ok()
+            .and_then(|n| Self::new(n).ok())
+            .ok_or_else(|| invalid(field, u64::from(n), "outside 1..=32767"))
+    }
+}
+
+/// The Standard UDP Size Limit, in octets (SMPTE ST 2110-10:2022 §6.3,
+/// `private/specs-verified/smpte/st2110/st2110-10-system-timing.md`).
+pub const STANDARD_UDP_SIZE_LIMIT: u16 = 1460;
+
+/// A rule of §7 (or of §6.3.3 on packing) that a parameter list breaks while
+/// still describing a stream that can be read. These are conformance
+/// findings, not parse failures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum FmtpFinding {
+    /// `exactframerate` is not in lowest terms (§7.2: the numerically
+    /// smallest numerator, an integer rate as a single number).
+    FrameRateNotReduced,
+    /// `SSN` is not `ST2110-20:2022` with `colorimetry=ALPHA` or
+    /// `TCS=ST2115LOGS3`, or not `ST2110-20:2017` otherwise (§7.2).
+    SsnMismatch,
+    /// `sampling=KEY` without `colorimetry=ALPHA` (§7.4.1).
+    KeyWithoutAlpha,
+    /// `sampling=KEY` with a `TCS` (§7.4.1).
+    KeyWithTcs,
+    /// `RANGE=FULLPROTECT` with `colorimetry=BT2100` (§7.3).
+    FullProtectWithBt2100,
+    /// `MAXUDP` above the Standard UDP Size Limit with `PM=2110BPM`
+    /// (§6.3.3).
+    ExtendedUdpWithBlockPacking,
+}
+
+impl FmtpFinding {
+    /// A short label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::FrameRateNotReduced => "exactframerate not reduced",
+            Self::SsnMismatch => "SSN does not match the parameters",
+            Self::KeyWithoutAlpha => "KEY without colorimetry ALPHA",
+            Self::KeyWithTcs => "KEY with a TCS",
+            Self::FullProtectWithBt2100 => "RANGE FULLPROTECT with BT2100",
+            Self::ExtendedUdpWithBlockPacking => "extended UDP size with 2110BPM",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(FmtpFinding);
+
+const fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
 /// The `a=fmtp` parameters of an ST 2110-20 stream.
 ///
 /// `sampling`, `depth`, `width` and `height` are needed to read the stream
 /// and a parse without them fails; the other §7.2 parameters a conformant
 /// sender also signals are optional here so that a stream described by an
 /// RFC 4175 sender can still be read ([`VideoFmtp::missing_required`] names
-/// what is absent).
+/// what is absent, [`VideoFmtp::conformance_findings`] what breaks a rule).
+/// Every entry this standard does not define (the ST 2110-21 `TP`, `TROFF`
+/// and `CMAX`, for one) is kept in order and rendered back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -382,10 +476,10 @@ pub struct VideoFmtp {
     pub sampling: Sampling,
     /// `depth`.
     pub depth: Depth,
-    /// `width`, 1 to 32767.
-    pub width: u16,
-    /// `height`, 1 to 32767.
-    pub height: u16,
+    /// `width`.
+    pub width: Dimension,
+    /// `height`.
+    pub height: Dimension,
     /// `exactframerate`.
     pub exact_frame_rate: Option<FrameRate>,
     /// `colorimetry`.
@@ -394,25 +488,32 @@ pub struct VideoFmtp {
     pub packing_mode: Option<PackingMode>,
     /// `SSN`.
     pub ssn: Option<Ssn>,
-    /// `interlace` present.
-    pub interlace: bool,
-    /// `segmented` present (only with `interlace`).
-    pub segmented: bool,
+    /// `interlace` and `segmented` (§7.3): progressive when neither is
+    /// present.
+    pub scan: Scan,
     /// `TCS`; absent means `SDR` except for `KEY`.
     pub tcs: Option<Tcs>,
     /// `RANGE`; absent means `NARROW`.
     pub range: Option<SignalRange>,
-    /// `MAXUDP` (§7.3), the maximum UDP size; absent means the Standard UDP
-    /// Size Limit of ST 2110-10.
+    /// `MAXUDP` (§7.3), the largest UDP size the sender uses; absent means
+    /// the Standard UDP Size Limit of ST 2110-10.
     pub signalled_udp_size: Option<u16>,
     /// `PAR`; absent means `1:1`.
     pub pixel_aspect_ratio: Option<PixelAspectRatio>,
+    /// Every other entry, in the order read.
+    pub other_parameters: Vec<FmtpParam>,
 }
 
 impl VideoFmtp {
-    /// Parameters with the four geometry values and nothing else.
+    /// Parameters with the four geometry values, progressive, and nothing
+    /// else.
     #[must_use]
-    pub const fn new(sampling: Sampling, depth: Depth, width: u16, height: u16) -> Self {
+    pub const fn new(
+        sampling: Sampling,
+        depth: Depth,
+        width: Dimension,
+        height: Dimension,
+    ) -> Self {
         Self {
             sampling,
             depth,
@@ -422,22 +523,12 @@ impl VideoFmtp {
             colorimetry: None,
             packing_mode: None,
             ssn: None,
-            interlace: false,
-            segmented: false,
+            scan: Scan::Progressive,
             tcs: None,
             range: None,
             signalled_udp_size: None,
             pixel_aspect_ratio: None,
-        }
-    }
-
-    /// The scan the parameters signal.
-    #[must_use]
-    pub const fn scan(&self) -> Scan {
-        match (self.interlace, self.segmented) {
-            (false, _) => Scan::Progressive,
-            (true, false) => Scan::Interlaced,
-            (true, true) => Scan::Segmented,
+            other_parameters: Vec::new(),
         }
     }
 
@@ -450,9 +541,9 @@ impl VideoFmtp {
         VideoFormat::new(
             self.sampling,
             self.depth,
-            self.width,
-            self.height,
-            self.scan(),
+            self.width.get(),
+            self.height.get(),
+            self.scan,
         )
     }
 
@@ -470,30 +561,84 @@ impl VideoFmtp {
         .collect()
     }
 
+    /// The rules of §7 (and §6.3.3) the parameters break, in
+    /// [`FmtpFinding`] order.
+    #[must_use]
+    pub fn conformance_findings(&self) -> Vec<FmtpFinding> {
+        let key = self.sampling == Sampling::Key;
+        let alpha = self.colorimetry == Some(Colorimetry::Alpha);
+        let needs_2022 = alpha || self.tcs == Some(Tcs::St2115LogS3);
+        let expected_ssn = if needs_2022 {
+            Ssn::St2110_20_2022
+        } else {
+            Ssn::St2110_20_2017
+        };
+        [
+            (
+                FmtpFinding::FrameRateNotReduced,
+                self.exact_frame_rate
+                    .is_some_and(|r| gcd(r.numerator, r.denominator) != 1),
+            ),
+            (
+                FmtpFinding::SsnMismatch,
+                self.ssn.is_some_and(|ssn| ssn != expected_ssn),
+            ),
+            (FmtpFinding::KeyWithoutAlpha, key && !alpha),
+            (FmtpFinding::KeyWithTcs, key && self.tcs.is_some()),
+            (
+                FmtpFinding::FullProtectWithBt2100,
+                self.range == Some(SignalRange::FullProtect)
+                    && self.colorimetry == Some(Colorimetry::Bt2100),
+            ),
+            (
+                FmtpFinding::ExtendedUdpWithBlockPacking,
+                self.packing_mode == Some(PackingMode::Block)
+                    && self
+                        .signalled_udp_size
+                        .is_some_and(|size| size > STANDARD_UDP_SIZE_LIMIT),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(finding, broken)| broken.then_some(finding))
+        .collect()
+    }
+
     /// Parse the parameter list of an `a=fmtp` line (the part after the
-    /// payload type). Parameter names are matched as §7 spells them; a name
-    /// this standard does not define is skipped.
+    /// payload type). Parameter names are matched as §7 spells them; any
+    /// other entry is kept in [`other_parameters`](Self::other_parameters).
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidValue`](crate::Error::InvalidValue) for a missing `sampling`, `depth`, `width` or
-    /// `height`, a value the standard does not define, a parameter given
-    /// twice, or `segmented` without `interlace`.
+    /// [`Error::InvalidValue`](crate::Error::InvalidValue) for a missing
+    /// `sampling`, `depth`, `width` or `height`, a value the standard does
+    /// not define (a `width` or `height` outside 1 to 32767 among them), a
+    /// parameter given twice, a value on `interlace` or `segmented`, or
+    /// `segmented` without `interlace`.
     pub fn parse(params: &str) -> Result<Self> {
         let mut seen = [false; KNOWN.len()];
         let mut sampling = None;
         let mut depth = None;
         let mut width = None;
         let mut height = None;
-        let mut out = Self::new(Sampling::Rgb, Depth::Bits8, 1, 1);
-        for entry in params.split(';').map(str::trim).filter(|e| !e.is_empty()) {
-            let (name, value) = entry.split_once('=').unwrap_or((entry, ""));
-            let Some(slot) = KNOWN.iter().position(|k| *k == name) else {
+        let (mut interlace, mut segmented) = (false, false);
+        let mut out = Self::new(Sampling::Rgb, Depth::Bits8, Dimension(1), Dimension(1));
+        for entry in fmtp_entries(params) {
+            let param = FmtpParam::from_entry(entry);
+            let Some(slot) = KNOWN.iter().position(|k| *k == param.name) else {
+                out.other_parameters.push(param);
                 continue;
             };
             if core::mem::replace(&mut seen[slot], true) {
                 return Err(invalid(KNOWN[slot], 0, "parameter given more than once"));
             }
+            let flag = matches!(KNOWN[slot], INTERLACE | SEGMENTED);
+            let value = match (flag, param.value.as_deref()) {
+                (true, None) => "",
+                (true, Some(_)) => {
+                    return Err(invalid(KNOWN[slot], 0, "a standalone name takes no value"));
+                }
+                (false, value) => value.unwrap_or_default(),
+            };
             match KNOWN[slot] {
                 SAMPLING => {
                     sampling = Some(
@@ -507,8 +652,8 @@ impl VideoFmtp {
                             .ok_or_else(|| invalid(DEPTH, 0, "not a §7.4.2 value"))?,
                     );
                 }
-                WIDTH => width = Some(decimal(value, WIDTH)?),
-                HEIGHT => height = Some(decimal(value, HEIGHT)?),
+                WIDTH => width = Some(Dimension::parse(value, WIDTH)?),
+                HEIGHT => height = Some(Dimension::parse(value, HEIGHT)?),
                 EXACT_FRAME_RATE => out.exact_frame_rate = Some(FrameRate::parse(value)?),
                 COLORIMETRY => {
                     out.colorimetry = Some(token(
@@ -522,8 +667,8 @@ impl VideoFmtp {
                     out.packing_mode = Some(token(&PackingMode::ALL, PackingMode::name, value, PM)?)
                 }
                 SSN => out.ssn = Some(token(&Ssn::ALL, Ssn::name, value, SSN)?),
-                INTERLACE => out.interlace = true,
-                SEGMENTED => out.segmented = true,
+                INTERLACE => interlace = true,
+                SEGMENTED => segmented = true,
                 TCS => out.tcs = Some(token(&Tcs::ALL, Tcs::name, value, TCS)?),
                 RANGE => {
                     out.range = Some(token(&SignalRange::ALL, SignalRange::name, value, RANGE)?)
@@ -538,13 +683,18 @@ impl VideoFmtp {
                 }
             }
         }
-        if out.segmented && !out.interlace {
-            return Err(invalid(
-                SEGMENTED,
-                0,
-                "segmented without interlace is forbidden",
-            ));
-        }
+        out.scan = match (interlace, segmented) {
+            (false, false) => Scan::Progressive,
+            (true, false) => Scan::Interlaced,
+            (true, true) => Scan::Segmented,
+            (false, true) => {
+                return Err(invalid(
+                    SEGMENTED,
+                    0,
+                    "segmented without interlace is forbidden",
+                ));
+            }
+        };
         let missing = |name| invalid(name, 0, "required parameter absent");
         out.sampling = sampling.ok_or_else(|| missing(SAMPLING))?;
         out.depth = depth.ok_or_else(|| missing(DEPTH))?;
@@ -556,7 +706,7 @@ impl VideoFmtp {
     /// The parameter list, entries joined by `"; "` (§7.1), in the order of
     /// the §7.7 example: `sampling`, `width`, `height`, `exactframerate`,
     /// `depth`, `interlace`, `segmented`, `TCS`, `colorimetry`, `PM`, `SSN`,
-    /// then `RANGE`, `MAXUDP` and `PAR`.
+    /// then `RANGE`, `MAXUDP`, `PAR` and the other entries in order.
     #[must_use]
     pub fn to_param_string(&self) -> String {
         let mut entries: Vec<String> = Vec::new();
@@ -568,16 +718,16 @@ impl VideoFmtp {
             entries.push(entry);
         };
         put(SAMPLING, Some(&self.sampling));
-        put(WIDTH, Some(&self.width));
-        put(HEIGHT, Some(&self.height));
+        put(WIDTH, Some(&self.width.get()));
+        put(HEIGHT, Some(&self.height.get()));
         if let Some(rate) = &self.exact_frame_rate {
             put(EXACT_FRAME_RATE, Some(rate));
         }
         put(DEPTH, Some(&self.depth));
-        if self.interlace {
+        if self.scan != Scan::Progressive {
             put(INTERLACE, None);
         }
-        if self.segmented {
+        if self.scan == Scan::Segmented {
             put(SEGMENTED, None);
         }
         if let Some(tcs) = &self.tcs {
@@ -601,6 +751,9 @@ impl VideoFmtp {
         if let Some(par) = &self.pixel_aspect_ratio {
             put(PAR, Some(par));
         }
+        for other in &self.other_parameters {
+            entries.push(other.to_string());
+        }
         entries.join(SEPARATOR)
     }
 }
@@ -619,14 +772,15 @@ mod tests {
         let f = VideoFmtp::parse(EXAMPLE).unwrap();
         assert_eq!(f.sampling, Sampling::YCbCr422);
         assert_eq!(f.depth, Depth::Bits10);
-        assert_eq!((f.width, f.height), (1280, 720));
+        assert_eq!((f.width.get(), f.height.get()), (1280, 720));
         let rate = f.exact_frame_rate.unwrap();
         assert_eq!((rate.numerator(), rate.denominator()), (60000, 1001));
         assert_eq!(f.tcs, Some(Tcs::Sdr));
         assert_eq!(f.colorimetry, Some(Colorimetry::Bt709));
         assert_eq!(f.packing_mode, Some(PackingMode::General));
         assert_eq!(f.ssn, Some(Ssn::St2110_20_2017));
-        assert_eq!(f.scan(), Scan::Progressive);
+        assert_eq!(f.scan, Scan::Progressive);
+        assert!(f.conformance_findings().is_empty());
         assert!(f.missing_required().is_empty());
         assert_eq!(f.to_param_string(), EXAMPLE);
         assert_eq!(f.format().unwrap().row_octets(), 3200);
@@ -634,10 +788,18 @@ mod tests {
 
     #[test]
     fn every_optional_parameter_round_trips() {
-        let mut f = VideoFmtp::new(Sampling::Key, Depth::Float16, 1920, 1081);
+        let mut f = VideoFmtp::new(
+            Sampling::Key,
+            Depth::Float16,
+            Dimension::new(1920).unwrap(),
+            Dimension::new(1081).unwrap(),
+        );
         f.exact_frame_rate = Some(FrameRate::new(25, 1).unwrap());
-        f.interlace = true;
-        f.segmented = true;
+        f.scan = Scan::Segmented;
+        f.other_parameters = vec![
+            FmtpParam::new("TP", Some("2110TPN")),
+            FmtpParam::new("x-flag", None),
+        ];
         f.tcs = Some(Tcs::St2115LogS3);
         f.colorimetry = Some(Colorimetry::Alpha);
         f.packing_mode = Some(PackingMode::Block);
@@ -648,10 +810,20 @@ mod tests {
         let text = f.to_param_string();
         assert_eq!(
             text,
-            "sampling=KEY; width=1920; height=1081; exactframerate=25; depth=16f; interlace; segmented; TCS=ST2115LOGS3; colorimetry=ALPHA; PM=2110BPM; SSN=ST2110-20:2022; RANGE=FULLPROTECT; MAXUDP=8960; PAR=12:11"
+            "sampling=KEY; width=1920; height=1081; exactframerate=25; depth=16f; interlace; segmented; TCS=ST2115LOGS3; colorimetry=ALPHA; PM=2110BPM; SSN=ST2110-20:2022; RANGE=FULLPROTECT; MAXUDP=8960; PAR=12:11; TP=2110TPN; x-flag"
         );
         assert_eq!(VideoFmtp::parse(&text).unwrap(), f);
-        assert_eq!(f.scan(), Scan::Segmented);
+        assert_eq!(
+            f.conformance_findings(),
+            vec![
+                FmtpFinding::KeyWithTcs,
+                FmtpFinding::ExtendedUdpWithBlockPacking
+            ]
+        );
+        for scan in [Scan::Progressive, Scan::Interlaced, Scan::Segmented] {
+            f.scan = scan;
+            assert_eq!(VideoFmtp::parse(&f.to_param_string()).unwrap().scan, scan);
+        }
         let par = f.pixel_aspect_ratio.unwrap();
         assert_eq!((par.width(), par.height()), (12, 11));
     }
@@ -682,7 +854,7 @@ mod tests {
     fn an_rfc_4175_sdp_reads_and_names_what_it_lacks() {
         let f = VideoFmtp::parse("sampling=YCbCr-4:2:2; width=64; height=8; depth=8; interlace")
             .unwrap();
-        assert_eq!(f.scan(), Scan::Interlaced);
+        assert_eq!(f.scan, Scan::Interlaced);
         assert_eq!(
             f.missing_required(),
             vec!["exactframerate", "colorimetry", "PM", "SSN"]
@@ -722,12 +894,68 @@ mod tests {
             assert!(VideoFmtp::parse(&text).is_err(), "height {bad}");
         }
         let edge = VideoFmtp::parse("sampling=RGB; width=32767; height=32767; depth=8").unwrap();
-        assert_eq!((edge.width, edge.height), (32767, 32767));
+        assert_eq!((edge.width.get(), edge.height.get()), (32767, 32767));
+        assert!(Dimension::new(0).is_err() && Dimension::new(32_768).is_err());
         assert!(VideoFmtp::parse("sampling=RGB; width=1; height=1; depth=8; interlace=7").is_err());
         let skipped = VideoFmtp::parse("sampling=RGB;width=2;height=3;depth=8;foo=bar;").unwrap();
-        assert_eq!((skipped.width, skipped.height), (2, 3));
+        assert_eq!((skipped.width.get(), skipped.height.get()), (2, 3));
+        assert_eq!(
+            skipped.other_parameters,
+            vec![FmtpParam::new("foo", Some("bar"))]
+        );
         assert!(PixelAspectRatio::new(1, 0).is_err());
         assert!(FrameRate::new(0, 1).is_err());
         assert_eq!(skipped.format().unwrap().width(), 2);
+    }
+
+    /// Review P8: a real 2110 SDP carries the ST 2110-21 parameters; they
+    /// survive a round trip in place.
+    #[test]
+    fn st2110_21_parameters_survive_a_round_trip() {
+        let text = "sampling=YCbCr-4:2:2; width=1920; height=1080; exactframerate=25; depth=10; colorimetry=BT709; PM=2110GPM; SSN=ST2110-20:2017; TP=2110TPN; TROFF=37";
+        let f = VideoFmtp::parse(text).unwrap();
+        assert_eq!(f.to_param_string(), text);
+    }
+
+    /// Review P11 and nit 11: §7 cross-parameter rules are reported.
+    #[test]
+    fn cross_parameter_rules_are_findings() {
+        let base = "sampling=RGB; width=1; height=1; depth=8";
+        let findings = |extra: &str| {
+            VideoFmtp::parse(&alloc::format!("{base}; {extra}"))
+                .unwrap()
+                .conformance_findings()
+        };
+        assert_eq!(
+            findings("exactframerate=50/2"),
+            vec![FmtpFinding::FrameRateNotReduced]
+        );
+        assert!(findings("exactframerate=30000/1001").is_empty());
+        assert_eq!(
+            findings("colorimetry=ALPHA; SSN=ST2110-20:2017"),
+            vec![FmtpFinding::SsnMismatch]
+        );
+        assert_eq!(
+            findings("TCS=ST2115LOGS3; SSN=ST2110-20:2017"),
+            vec![FmtpFinding::SsnMismatch]
+        );
+        assert_eq!(
+            findings("SSN=ST2110-20:2022"),
+            vec![FmtpFinding::SsnMismatch]
+        );
+        assert_eq!(
+            findings("colorimetry=BT2100; RANGE=FULLPROTECT"),
+            vec![FmtpFinding::FullProtectWithBt2100]
+        );
+        assert!(findings("PM=2110BPM; MAXUDP=1460").is_empty());
+        assert_eq!(
+            findings("PM=2110BPM; MAXUDP=1461"),
+            vec![FmtpFinding::ExtendedUdpWithBlockPacking]
+        );
+        let key = VideoFmtp::parse("sampling=KEY; width=1; height=1; depth=8; colorimetry=BT709")
+            .unwrap()
+            .conformance_findings();
+        assert_eq!(key, vec![FmtpFinding::KeyWithoutAlpha]);
+        assert_eq!(FmtpFinding::KeyWithTcs.to_string(), "KEY with a TCS");
     }
 }

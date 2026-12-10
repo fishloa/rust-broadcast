@@ -22,6 +22,7 @@ pub mod mp2t;
 pub mod st2110_20;
 pub mod st2110_30;
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use core::ops::Range;
@@ -49,6 +50,50 @@ impl<T> Reassembly<T> {
             damage: self.damage,
         }
     }
+}
+
+/// One `a=fmtp` entry a payload format does not type: a bare `name` or a
+/// `name=value` pair (RFC 8866 §6.15), kept in the order it was read so a
+/// parameter list renders back with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct FmtpParam {
+    /// The parameter name.
+    pub name: String,
+    /// The value after `=`, `None` for a bare name.
+    pub value: Option<String>,
+}
+
+impl FmtpParam {
+    /// An entry.
+    #[must_use]
+    pub fn new(name: &str, value: Option<&str>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.map(Into::into),
+        }
+    }
+
+    pub(crate) fn from_entry(entry: &str) -> Self {
+        match entry.split_once('=') {
+            Some((name, value)) => Self::new(name.trim(), Some(value.trim())),
+            None => Self::new(entry, None),
+        }
+    }
+}
+
+impl core::fmt::Display for FmtpParam {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match &self.value {
+            Some(value) => write!(f, "{}={value}", self.name),
+            None => f.write_str(&self.name),
+        }
+    }
+}
+
+pub(crate) fn fmtp_entries(params: &str) -> impl Iterator<Item = &str> {
+    params.split(';').map(str::trim).filter(|e| !e.is_empty())
 }
 
 pub(crate) fn unit_dropped(what: &'static str, packet_index: usize) -> Damage {
