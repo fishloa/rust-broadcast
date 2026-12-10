@@ -47,6 +47,9 @@ const VPCC_FULLBOX_PREFIX: [u8; 4] = [1, 0, 0, 0];
 /// Byte width of the fixed part of a `VPCodecConfigurationRecord` before
 /// its `codecInitializationData`.
 const VPCC_RECORD_FIXED: usize = 8;
+/// Offset of the `bitDepth`/`chromaSubsampling`/`videoFullRangeFlag` byte in
+/// the record (a bit depth is never zero).
+const VPCC_BIT_DEPTH_AT: usize = 2;
 /// Offset of `codecInitializationDataSize` in the record.
 const VPCC_INIT_SIZE_AT: usize = 6;
 /// The `fLaC` signature a FLAC sequence start opens with (E-RTMP v2
@@ -209,7 +212,7 @@ fn record_form(record: &[u8]) -> bool {
         .get(VPCC_INIT_SIZE_AT..VPCC_RECORD_FIXED)
         .map(|size| usize::from(u16::from_be_bytes([size[0], size[1]])))
         .is_some_and(|size| VPCC_RECORD_FIXED + size == record.len())
-        && record.get(2) != Some(&0)
+        && record.get(VPCC_BIT_DEPTH_AT) != Some(&0)
 }
 
 /// The audio configuration a `SequenceStart` of `fourcc` states, or `None`
