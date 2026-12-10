@@ -243,6 +243,7 @@ async fn this_client_publishes_ertmp_that_ffprobe_reads_through_mediamtx() {
         return;
     };
     let tags = media_tags(&file);
+    let crate_dir_before = crate_dir_listing();
     let server = MediaMtx::start();
     let url = format!("rtmp://127.0.0.1:{}/live/ertmp", server.port);
     let caps = EnhancedCaps::new()
@@ -317,6 +318,25 @@ async fn this_client_publishes_ertmp_that_ffprobe_reads_through_mediamtx() {
         .collect();
     codecs.sort();
     assert_eq!(codecs, ["hevc", "opus"], "ffprobe read through mediamtx");
+    drop(client);
+    drop(server);
+    assert_eq!(
+        crate_dir_listing(),
+        crate_dir_before,
+        "mediamtx wrote nothing into the crate directory"
+    );
+}
+
+/// The names in the crate directory, where cargo runs the tests: a server
+/// started from there would write its files (`mediamtx` writes `auto.crt`
+/// and `auto.key`) beside the sources.
+fn crate_dir_listing() -> Vec<std::ffi::OsString> {
+    let mut names: Vec<_> = std::fs::read_dir(env!("CARGO_MANIFEST_DIR"))
+        .expect("read the crate directory")
+        .map(|entry| entry.expect("a directory entry").file_name())
+        .collect();
+    names.sort();
+    names
 }
 
 /// The `onMetaData` properties of the file's script tag.
