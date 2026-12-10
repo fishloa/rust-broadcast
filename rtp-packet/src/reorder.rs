@@ -11,9 +11,8 @@
 //! reported as.
 
 use alloc::collections::BTreeMap;
-use broadcast_common::modular::Modulus;
 
-const SEQ_SPACE: Modulus = Modulus::new::<{ u16::BITS }>();
+use crate::seq::SEQ_SPACE;
 
 /// What [`ReorderBuffer::skip_to`] gave up on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

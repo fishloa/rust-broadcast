@@ -10,6 +10,12 @@
 /// The 16-bit sequence-number space, RFC 3550 §A.1's `RTP_SEQ_MOD`.
 pub const RTP_SEQ_MOD: u32 = 1 << 16;
 
+/// The sequence-number space as wrap arithmetic (RFC 3550 §5.1: the
+/// sequence number is 16 bits and wraps), the one home every RTP
+/// sequence comparison in the workspace goes through.
+pub const SEQ_SPACE: broadcast_common::modular::Modulus =
+    broadcast_common::modular::Modulus::new::<{ u16::BITS }>();
+
 /// `RTP_SEQ_MOD + 1`, the value RFC 3550 §A.1's `init_seq` stores in
 /// `bad_seq` "so seq == bad_seq is false".
 pub const RTP_SEQ_MOD_PLUS_ONE: u32 = RTP_SEQ_MOD + 1;
@@ -252,6 +258,11 @@ mod tests {
             MAX_WILD_JUMP_U16,
             "MAX_DROPOUT must sit below the wild-jump window"
         );
+    }
+
+    #[test]
+    fn the_wrap_space_is_rtp_seq_mod() {
+        assert_eq!(SEQ_SPACE.modulus(), u64::from(RTP_SEQ_MOD));
     }
 
     #[test]
