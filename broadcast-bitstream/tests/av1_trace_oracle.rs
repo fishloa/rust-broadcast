@@ -710,6 +710,19 @@ fn compare(
     }
     let units = classify_temporal_units(obus, &limits(), &mut Default::default())
         .expect("temporal units classify");
+    let traced_show_existing = oracle
+        .iter()
+        .filter(|obu| obu.fields(Section::Frame).get("show_existing_frame") == Some(&1))
+        .count();
+    let classified_show_existing = units
+        .iter()
+        .filter(|unit| unit.show_existing_frame())
+        .count();
+    assert_eq!(
+        classified_show_existing, traced_show_existing,
+        "{name}: temporal units with show_existing_frame vs traced headers"
+    );
+    tally.fields += 1;
     assert_eq!(
         units.len(),
         trace.key_packets.len(),
@@ -775,7 +788,8 @@ fn ffmpeg_trace_headers_matches_av1_facts() {
         let stream = std::fs::read(&path).expect("read Annex B");
         run(name, &path.to_string_lossy(), &stream, true, &mut tally);
     }
-    let Some(mkv) = test_fixtures::require("video/av1/av1-1-b8-03-sizeup.mkv", "av1_trace_oracle") else {
+    let Some(mkv) = test_fixtures::require("video/av1/av1-1-b8-03-sizeup.mkv", "av1_trace_oracle")
+    else {
         return;
     };
     let scratch = test_fixtures::process::scratch_dir("av1-trace-oracle");

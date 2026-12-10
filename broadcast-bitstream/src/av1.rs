@@ -4200,3 +4200,18 @@ impl SequenceHeader {
         self.force_integer_mv
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_ns_handles_the_largest_range() {
+        let bytes = [0xFF; 8];
+        for n in [u32::MAX, u32::MAX - 1, (1 << 31) + 1] {
+            let mut reader = BitReader::new(&bytes);
+            let value = read_ns(&mut reader, n).expect("ns over the whole u32 range");
+            assert!(value < n, "{value} < {n}");
+        }
+    }
+}

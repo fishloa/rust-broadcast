@@ -77,7 +77,13 @@ fn ivf_walk_and_sequence_header_facts() {
     let vectors = [
         ("video/av1/av1-1-b8-01-size-16x16.ivf", 16, 16, 8, false),
         ("video/av1/av1-1-b8-01-size-66x66.ivf", 66, 66, 8, false),
-        ("video/av1/av1-1-b10-00-quantizer-00.ivf", 640, 360, 10, false),
+        (
+            "video/av1/av1-1-b10-00-quantizer-00.ivf",
+            640,
+            360,
+            10,
+            false,
+        ),
         ("video/av1/av1-1-b8-24-monochrome.ivf", 320, 180, 8, true),
     ];
     for (name, width, height, depth, monochrome) in vectors {
@@ -122,28 +128,11 @@ fn ivf_walk_and_sequence_header_facts() {
 }
 
 #[test]
-fn show_existing_frame_counts_from_provenance() {
-    for (name, expected) in [
-        ("video/av1/av1-1-b8-05-mv.ivf", 1),
-        ("video/av1/av1-1-b8-23-film_grain-50.ivf", 3),
-        ("video/av1/av1-1-b8-24-monochrome.ivf", 4),
-    ] {
-        let bytes = fixture(name);
-        let stream = ivf_payload(&bytes);
-        let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
-        let units = classify_temporal_units(&obus, &limits(), &mut Default::default())
-            .expect("temporal units");
-        let count = units
-            .iter()
-            .filter(|facts| facts.show_existing_frame())
-            .count();
-        assert_eq!(count, expected, "{name}: show_existing_frame count");
-    }
-}
-
-#[test]
 fn svc_extension_ids_and_annex_b_equality() {
-    for name in ["video/av1/av1-1-b8-22-svc-L1T2", "video/av1/av1-1-b8-23-film_grain-50"] {
+    for name in [
+        "video/av1/av1-1-b8-22-svc-L1T2",
+        "video/av1/av1-1-b8-23-film_grain-50",
+    ] {
         let ivf = fixture(&format!("{name}.ivf"));
         let annexb = fixture(&format!("{name}.annexb"));
         let ivf_payload = ivf_payload(&ivf);
@@ -197,7 +186,7 @@ fn svc_extension_ids_and_annex_b_equality() {
 }
 
 #[test]
-fn every_ivf_frame_walks_and_leb128_round_trips() {
+fn every_ivf_frame_walks_and_headers_reparse() {
     for name in [
         "video/av1/av1-1-b8-16-intra_only-intrabc-extreme-dv.ivf",
         "video/av1/av1-1-b8-22-svc-L1T2.ivf",
@@ -214,13 +203,6 @@ fn every_ivf_frame_walks_and_leb128_round_trips() {
                 let header_start = obu.offset();
                 let serialized = ObuHeader::parse(&frame[header_start..]).expect("header reparses");
                 assert_eq!(serialized, obu.header());
-                let mut written = Vec::new();
-                for value in [0, 1, 127, 128, 16_383, 0xFFFF_FFFF] {
-                    write_leb128(&mut written, value);
-                    let (read, count, after) = read_leb128(&written, 0).expect("leb128 read");
-                    assert_eq!((read, count, after), (value, written.len(), written.len()));
-                    written.clear();
-                }
             }
         }
     }
@@ -337,19 +319,97 @@ fn unknown_reference_state_is_none_not_guessed() {
     assert_eq!(existing.refresh_frame_flags(), None);
 }
 
+/// `leb128()` (§4.10.5) vectors worked by hand from the clause: each byte
+/// contributes its low seven bits at `7 * i`, reading stops at a clear top bit
+/// or after the eighth byte, and the value must not exceed `2^32 - 1`.
 #[test]
-fn leb128_edge_encodings_follow_4_10_5() {
-    assert_eq!(read_leb128(&[0x80, 0x00], 0).expect("padded"), (0, 2, 2));
-    let eight = [0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x55];
-    assert_eq!(
-        read_leb128(&eight, 0).expect("reading stops after eight bytes"),
-        (1, 8, 8)
-    );
-    assert!(
-        read_leb128(&[0x80, 0x80, 0x80, 0x80, 0x10], 0).is_err(),
-        "2^32"
-    );
-    assert!(read_leb128(&[0x80], 0).is_err(), "truncated");
+fn leb128_spec_vectors_including_non_canonical_encodings() {
+    let accepted: &[(&[u8], u32, usize)] = &[
+        (&[0x00], 0, 1),
+        (&[0x7F], 127, 1),
+        (&[0x80, 0x01], 128, 2),
+        (&[0xE5, 0x8E, 0x26], 624_485, 3),
+        (&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F], u32::MAX, 5),
+        (&[0x80, 0x00], 0, 2),
+        (&[0xFF, 0x80, 0x00], 127, 3),
+        (&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00], 0, 8),
+        (
+            &[0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x55],
+            1,
+            8,
+        ),
+    ];
+    for (bytes, value, count) in accepted {
+        assert_eq!(
+            read_leb128(bytes, 0).expect("accepted encoding"),
+            (*value, *count, *count),
+            "{bytes:02X?}"
+        );
+        let padded: Vec<u8> = [&[0xAA][..], bytes].concat();
+        assert_eq!(
+            read_leb128(&padded, 1).expect("at an offset"),
+            (*value, *count, count + 1)
+        );
+    }
+    for (value, canonical) in [
+        (0u32, &[0x00][..]),
+        (127, &[0x7F]),
+        (128, &[0x80, 0x01]),
+        (624_485, &[0xE5, 0x8E, 0x26]),
+        (u32::MAX, &[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]),
+    ] {
+        let mut written = Vec::new();
+        write_leb128(&mut written, value);
+        assert_eq!(written, canonical, "canonical encoding of {value}");
+    }
+    let refused: &[&[u8]] = &[
+        &[0x80, 0x80, 0x80, 0x80, 0x10],
+        &[0xFF, 0xFF, 0xFF, 0xFF, 0x1F],
+        &[0x80],
+        &[],
+    ];
+    for bytes in refused {
+        assert!(read_leb128(bytes, 0).is_err(), "{bytes:02X?}");
+    }
+}
+
+/// §5.11.1 conformance: each tile group starts at the frame's next tile
+/// (`tg_start == TileNum`) and a frame's tile groups end at `NumTiles - 1`.
+/// Real svc-L1T2 frames (one frame header, three tile groups) with one tile
+/// group removed break each rule, and each break is a finding.
+#[test]
+fn tile_group_conformance_breaks_are_findings() {
+    use broadcast_bitstream::findings::ParseFinding;
+    let bytes = fixture("video/av1/av1-1-b8-22-svc-L1T2.ivf");
+    let stream = ivf_payload(&bytes);
+    let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
+    let mut clean = Default::default();
+    classify_temporal_units(&obus, &limits(), &mut clean).expect("classification");
+    assert!(clean.is_empty(), "the vector conforms");
+    let tile_groups: Vec<usize> = obus
+        .iter()
+        .enumerate()
+        .filter(|(_, obu)| obu.header().obu_type() == ObuType::TileGroup)
+        .map(|(index, _)| index)
+        .collect();
+    for (removed, rule) in [(tile_groups[1], "tg_start"), (tile_groups[2], "NumTiles")] {
+        let kept: Vec<_> = obus
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != removed)
+            .map(|(_, obu)| *obu)
+            .collect();
+        let mut findings = broadcast_bitstream::findings::Findings::new();
+        classify_temporal_units(&kept, &limits(), &mut findings).expect("classification");
+        assert!(
+            findings.items().iter().any(|finding| matches!(
+                finding,
+                ParseFinding::Av1Conformance { requirement, .. } if requirement.contains(rule)
+            )),
+            "removing OBU {removed} breaks the {rule} rule: {:?}",
+            findings.items()
+        );
+    }
 }
 
 #[test]
