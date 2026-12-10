@@ -128,8 +128,17 @@ use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 use core::time::Duration;
 
+use broadcast_common::modular::{Modulus, Unwrapper};
 use tstd::TstdModel;
 use tstd_model::{LevelValues, Tstd as MainTstd};
+
+/// 33-bit PTS/DTS modulus (H.222.0 §2.4.3.4).
+const MODULUS_33: Modulus = Modulus::new::<33>();
+/// `PES_packet_length` field offset (H.222.0 §2.4.3.7).
+const PES_LENGTH_OFFSET: usize = 4;
+/// Bytes occupied by the optional PES header itself, including its length
+/// field, before the first `PES_packet_data_byte`.
+const PES_HEADER_LENGTH_BYTES: usize = 6;
 
 pub mod repetition;
 pub mod rules;
@@ -460,6 +469,11 @@ pub enum Indicator {
     /// parameters from descriptors.
     EmptyBufferError,
 
+    /// A typed H.222.0 §2.4.2 T-STD finding that has no TR 101 290
+    /// indicator (for example an unmodelled stream). Never emitted without
+    /// caller opt-in.
+    TstdEvent,
+
     /// TR 101 290 v1.4.1 Table 5.0c indicator 3.10 — Data_delay_error.
     ///
     /// Checks that data delay through the T-STD transport buffers (TBn,
@@ -497,6 +511,7 @@ impl Indicator {
             | Self::BufferError
             | Self::EmptyBufferError
             | Self::DataDelayError
+            | Self::TstdEvent
             | Self::EitPfError
             | Self::NitOtherError
             | Self::SdtOtherError
@@ -532,6 +547,7 @@ impl Indicator {
             Self::BufferError => "Buffer_error",
             Self::EmptyBufferError => "Empty_buffer_error",
             Self::DataDelayError => "Data_delay_error",
+            Self::TstdEvent => "TSTD_event",
             Self::EitPfError => "EIT_PF_error",
             Self::NitOtherError => "NIT_other_error",
             Self::SdtOtherError => "SDT_other_error",
@@ -567,6 +583,7 @@ impl Indicator {
             Self::BufferError => "TR 101 290 v1.4.1 Table 5.0c indicator 3.3",
             Self::EmptyBufferError => "TR 101 290 v1.4.1 Table 5.0c indicator 3.9",
             Self::DataDelayError => "TR 101 290 v1.4.1 Table 5.0c indicator 3.10",
+            Self::TstdEvent => "ITU-T H.222.0 (08/2023) §2.4.2",
             Self::EitPfError => "TR 101 290 v1.4.1 Table 5.0c indicator 3.6.c",
             Self::NitOtherError => "TR 101 290 v1.4.1 Table 5.0c indicator 3.1.b",
             Self::SdtOtherError => "TR 101 290 v1.4.1 Table 5.0c indicator 3.5.b",
@@ -696,6 +713,8 @@ pub struct Config {
     /// Caller's TS byte rate for Rsys (H.222.0 §2.4.2.4 equation 2-7).
     /// When absent the monitor estimates it from packet arrival times.
     pub tstd_transport_rate: Option<u64>,
+    /// Caller's coded stream bit rate for AVC/HEVC/VVC when not in the PMT.
+    pub tstd_stream_rate_bps: Option<u64>,
 }
 
 /// Embedded: 32 tracked SI keys on one program. Provisional until measured (#4834): a conformance monitor run would exercise it.
@@ -746,6 +765,13 @@ impl Config {
     #[must_use]
     pub const fn with_tstd_transport_rate(mut self, bytes_per_sec: u64) -> Self {
         self.tstd_transport_rate = Some(bytes_per_sec);
+        self
+    }
+
+    /// Supply the coded bit rate used by AVC/HEVC/VVC Rxn (H.222.0 §2.14.3.1).
+    #[must_use]
+    pub const fn with_tstd_stream_rate_bps(mut self, bps: u64) -> Self {
+        self.tstd_stream_rate_bps = Some(bps);
         self
     }
 
@@ -878,6 +904,7 @@ impl Config {
             tstd_levels: LevelValues::unknown(),
             tstd_reporting: false,
             tstd_transport_rate: None,
+            tstd_stream_rate_bps: None,
         }
     }
 }
@@ -1139,9 +1166,16 @@ pub struct ConformanceMonitor {
     // H.222.0 §2.4.2 main-buffer model (Bsys, Bn, MBn, EBn).
     main_tstd: MainTstd,
     tstd_streams: BTreeSet<Pid>,
+    tstd_adts_pids: BTreeSet<Pid>,
     tstd_reported: BTreeSet<Pid>,
-    es_pending_bytes: BTreeMap<Pid, u64>,
-    pes_clock: BTreeMap<Pid, (u64, Duration)>,
+    dts_unwrappers: BTreeMap<Pid, Unwrapper>,
+    pcr90_unwrapper: Unwrapper,
+    last_stc90: Option<i128>,
+    last_mbn_empty_check: Option<u64>,
+    pending_decode_at: BTreeMap<Pid, Duration>,
+    dts_origin: BTreeMap<Pid, (i128, Duration)>,
+    pending_au_bytes: BTreeMap<Pid, u64>,
+    pending_received_bytes: BTreeMap<Pid, u64>,
     transport_bytes: u64,
     transport_first: Option<Duration>,
 }
@@ -1206,9 +1240,16 @@ impl ConformanceMonitor {
             tstd_anchored: false,
             main_tstd: MainTstd::new(1, Duration::ZERO),
             tstd_streams: BTreeSet::new(),
+            tstd_adts_pids: BTreeSet::new(),
             tstd_reported: BTreeSet::new(),
-            es_pending_bytes: BTreeMap::new(),
-            pes_clock: BTreeMap::new(),
+            dts_unwrappers: BTreeMap::new(),
+            pcr90_unwrapper: Unwrapper::new(MODULUS_33),
+            last_stc90: None,
+            last_mbn_empty_check: None,
+            pending_decode_at: BTreeMap::new(),
+            dts_origin: BTreeMap::new(),
+            pending_au_bytes: BTreeMap::new(),
+            pending_received_bytes: BTreeMap::new(),
             transport_bytes: 0,
             transport_first: None,
         }
@@ -1332,6 +1373,10 @@ impl ConformanceMonitor {
             // time on the PCR clock; as on 101 290 indicator 2.1's error path,
             // the packet is not measured rather than folded in.
             if let Ok(clock) = pcr.to_clock27() {
+                let stc90 = self
+                    .pcr90_unwrapper
+                    .unwrap(clock.ticks() / PTS_TICKS_PER_SEC.div_ceil(300));
+                self.last_stc90 = Some(stc90);
                 self.check_pcr(pid, clock, af.discontinuity_indicator, t);
             }
         } else {
@@ -1356,7 +1401,7 @@ impl ConformanceMonitor {
         // ── T-STD buffer model (3.3, 3.9, 3.10) ─────────────────────────
         // ts_packet is a raw 188-byte (or larger) TS packet.
         self.process_tstd(header, ts_packet, t);
-        self.drive_main_tstd(pid, payload, t);
+        self.drive_main_tstd(pid, header.pusi, payload, t);
 
         // ── Presence-timeout evaluation (1.3.a, 1.5.a, 1.6, 3.4) ────────
         // ── EIT P/F pairing evaluation (3.6.c) ──────────────────────────
@@ -1615,8 +1660,12 @@ impl ConformanceMonitor {
             };
             let mut config =
                 tstd_model::StreamConfig::new(pid, coding).with_levels(self.config.tstd_levels);
+            if let Some(rate) = self.config.tstd_stream_rate_bps {
+                config = config.with_rate_bps(rate);
+            }
             if matches!(stream.stream_type, StreamType::AacAdts) {
                 config = config.with_adts_channels(ADTS_STEREO_CHANNELS);
+                self.tstd_adts_pids.insert(pid);
             }
             for descriptor in stream.es_info.iter().flatten() {
                 match descriptor {
@@ -1639,7 +1688,7 @@ impl ConformanceMonitor {
 
     /// Feed one TS packet's payload through the H.222.0 main-buffer model and
     /// surface its typed findings through the monitor's event output.
-    fn drive_main_tstd(&mut self, pid: Pid, payload: Option<&[u8]>, t: Duration) {
+    fn drive_main_tstd(&mut self, pid: Pid, pusi: bool, payload: Option<&[u8]>, t: Duration) {
         if let Some(rate) = self.config.tstd_transport_rate {
             self.main_tstd.set_transport_rate(rate);
         } else if let Some(first) = self.transport_first {
@@ -1663,10 +1712,101 @@ impl ConformanceMonitor {
         } else if self.tstd_streams.contains(&pid)
             && let Some(payload) = payload
         {
+            self.note_pes_for_tstd(pid, pusi, payload, t);
             self.main_tstd.feed_es(pid, payload.len() as u64, t);
-            *self.es_pending_bytes.entry(pid).or_insert(0) += payload.len() as u64;
+            *self.pending_received_bytes.entry(pid).or_insert(0) += payload.len() as u64;
+        }
+        let second = t.as_secs();
+        if self.last_mbn_empty_check.is_none_or(|last| second > last) {
+            self.last_mbn_empty_check = Some(second);
+            for stream_pid in self.tstd_streams.clone() {
+                self.main_tstd.check_mbn_empty(stream_pid, t);
+            }
         }
         self.collect_main_tstd_events(t);
+    }
+
+    /// Record a PES access unit's payload size and decode time for the
+    /// H.222.0 §2.4.2.4 "Removal of access units" rule. PES header bytes are
+    /// excluded; they are discarded on the MBn -> EBn transfer.
+    fn note_pes_for_tstd(&mut self, pid: Pid, pusi: bool, payload: &[u8], t: Duration) {
+        if !pusi || !mpeg_pes::PesPacket::announces_pts(payload) {
+            return;
+        }
+        let Ok((pes, _)) = mpeg_pes::PesPacket::parse_unit(payload) else {
+            return;
+        };
+        let Some(header) = pes.header.as_ref() else {
+            return;
+        };
+        let Some(ticks) = header
+            .dts
+            .map(|value| value.ticks())
+            .or_else(|| header.pts.map(|value| value.ticks()))
+        else {
+            return;
+        };
+        let header_bytes = payload.len().saturating_sub(pes.payload.len());
+        let declared = if payload.len() >= PES_HEADER_LENGTH_BYTES {
+            usize::from(u16::from_be_bytes([
+                payload[PES_LENGTH_OFFSET],
+                payload[PES_LENGTH_OFFSET + 1],
+            ]))
+        } else {
+            0
+        };
+        // An access unit's DTS removes the whole coded AU, including bytes
+        // that have not arrived yet; that is what makes starvation visible
+        // as EBn/Bn underflow (§2.4.2.7).
+        let payload_bytes =
+            declared.saturating_sub(header_bytes.saturating_sub(PES_HEADER_LENGTH_BYTES)) as u64;
+        let unwrapped = self
+            .dts_unwrappers
+            .entry(pid)
+            .or_insert_with(|| Unwrapper::new(MODULUS_33))
+            .unwrap(ticks);
+        let decode_at = if let Some((origin_ticks, origin_at)) = self.dts_origin.get(&pid).copied()
+        {
+            let delta = unwrapped.saturating_sub(origin_ticks);
+            if delta >= 0 {
+                origin_at.saturating_add(Duration::from_micros(
+                    (delta as u128 * u128::from(MICROS_PER_SEC) / 90_000) as u64,
+                ))
+            } else {
+                origin_at.saturating_sub(Duration::from_micros(
+                    ((-delta) as u128 * u128::from(MICROS_PER_SEC) / 90_000) as u64,
+                ))
+            }
+        } else {
+            // The PCR supplies the 33-bit clock wrap/unroll; the first
+            // coded decode time is aligned to the caller's first arrival
+            // time so later DTS deltas, not PCR lead, drive removals.
+            let _ = self.last_stc90;
+            let arrival_micros = self.config.tstd_transport_rate.map_or(0, |rate| {
+                (u128::from(payload_bytes) * u128::from(MICROS_PER_SEC) / u128::from(rate.max(1)))
+                    as u64
+            });
+            let origin_at = t.saturating_add(Duration::from_micros(arrival_micros));
+            self.dts_origin.insert(pid, (unwrapped, origin_at));
+            origin_at
+        };
+        let received = core::mem::take(self.pending_received_bytes.entry(pid).or_default());
+        let au_bytes = if self.tstd_adts_pids.contains(&pid) {
+            payload_bytes
+        } else {
+            // MPEG-1/2 audio PES packets commonly carry several access
+            // units; without an audio frame parser only the bytes actually
+            // received can be removed without inventing an AU boundary.
+            received
+        };
+        if let (Some(previous_bytes), Some(previous_at)) = (
+            self.pending_au_bytes.insert(pid, au_bytes),
+            self.pending_decode_at.insert(pid, decode_at),
+        ) {
+            self.main_tstd
+                .remove_access_unit(pid, previous_bytes, previous_at);
+            self.collect_main_tstd_events(t);
+        }
     }
 
     fn collect_main_tstd_events(&mut self, t: Duration) {
@@ -1677,9 +1817,10 @@ impl ConformanceMonitor {
         for finding in self.main_tstd.take_events() {
             let detail = alloc::format!("{:?}", finding);
             let indicator = match &finding {
-                tstd_model::Event::DataDelay { .. } => Indicator::DataDelayError,
-                tstd_model::Event::NotEmptied { .. } => Indicator::EmptyBufferError,
-                _ => Indicator::BufferError,
+                tstd_model::Event::Overflow { .. } | tstd_model::Event::Underflow { .. } => {
+                    Indicator::BufferError
+                }
+                _ => Indicator::TstdEvent,
             };
             let pid = match &finding {
                 tstd_model::Event::Overflow { pid, .. }
@@ -2394,38 +2535,6 @@ impl ConformanceMonitor {
     fn check_pts(&mut self, pid: Pid, payload: &[u8], t: Duration) {
         if !mpeg_pes::PesPacket::announces_pts(payload) {
             return;
-        }
-
-        // H.222.0 §2.4.2.4: an access unit leaves EBn/Bn at its DTS (or PTS
-        // when no DTS is coded). PES timestamps are 90 kHz; anchor them to
-        // the caller's arrival clock at this PID's first timestamp so the
-        // model never reads a clock of its own.
-        if let Ok((pes, _)) = mpeg_pes::PesPacket::parse_unit(payload)
-            && let Some(header) = pes.header.as_ref()
-        {
-            let ticks = header
-                .dts
-                .map(|v| v.ticks())
-                .or_else(|| header.pts.map(|v| v.ticks()));
-            if let Some(ticks) = ticks {
-                let decode_at = match self.pes_clock.get(&pid).copied() {
-                    None => {
-                        self.pes_clock.insert(pid, (ticks, t));
-                        t
-                    }
-                    Some((first_ticks, first_at)) => {
-                        let delta = ticks.saturating_sub(first_ticks);
-                        first_at.saturating_add(Duration::from_micros(
-                            delta.saturating_mul(MICROS_PER_SEC) / PTS_TICKS_PER_SEC,
-                        ))
-                    }
-                };
-                let pending = self.es_pending_bytes.remove(&pid).unwrap_or(0);
-                if pending > 0 && self.main_tstd.is_modelled(pid, tstd_model::Buffer::Ebn) {
-                    self.main_tstd.remove_access_unit(pid, pending, decode_at);
-                    self.collect_main_tstd_events(t);
-                }
-            }
         }
 
         let state = self.pts_states.entry(pid).or_insert_with(|| PtsState {

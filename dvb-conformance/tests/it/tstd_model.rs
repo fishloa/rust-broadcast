@@ -72,11 +72,12 @@ fn video_leak_method_boundaries() {
     assert!(has_overflow(&model.take_events(), Buffer::Mbn));
 
     let later = now + Duration::from_secs(1);
+    // H.222.0 §2.4.2.4 leak method: when EBn is full, data stays in MBn.
     model.leak(PID_VIDEO, 512, later);
-    assert!(!has_overflow(&model.take_events(), Buffer::Ebn));
-
+    assert_eq!(model.occupancy(PID_VIDEO, Buffer::Ebn), Some(512));
     model.leak(PID_VIDEO, 1, later);
-    assert!(has_overflow(&model.take_events(), Buffer::Ebn));
+    assert!(!has_overflow(&model.take_events(), Buffer::Ebn));
+    assert_eq!(model.occupancy(PID_VIDEO, Buffer::Mbn), Some(1));
 }
 
 #[test]
@@ -231,6 +232,7 @@ fn real_capture_bsys(name: &str) {
         }
     }
     assert!(system_bytes > 0, "capture must carry system data");
+    assert!(model.bsys_peak() > 0, "Bsys must fill on {name}");
     let events = model.take_events();
     let overflows = events
         .iter()
@@ -313,7 +315,8 @@ fn real_capture_monitor(name: &str, rate: u64) {
     let config = dvb_conformance::Config::for_profile(broadcast_core::Profile::Server)
         .with_tstd_levels(test_levels())
         .with_tstd_reporting()
-        .with_tstd_transport_rate(rate);
+        .with_tstd_transport_rate(rate)
+        .with_tstd_stream_rate_bps(8_000_000);
     let mut monitor = dvb_conformance::ConformanceMonitor::with_config(config);
     let mut tstd_events = Vec::new();
     for (index, packet) in data.chunks_exact(TS_PACKET).enumerate() {
@@ -333,9 +336,9 @@ fn real_capture_monitor(name: &str, rate: u64) {
                 tstd_events.iter().any(|(event_pid, kind, detail)| {
                     *event_pid == Some(*pid)
                         && kind == "unmodelled"
-                        && detail.contains("MissingLevelValue")
+                        && detail.contains("MissingBufferSize")
                 }),
-                "{name}: MPEG-2 video PID 0x{pid:04X} must report the missing VBV size"
+                "{name}: MPEG-2 video PID 0x{pid:04X} must report the missing coded buffer size"
             );
         } else if video {
             assert!(
@@ -351,11 +354,24 @@ fn real_capture_monitor(name: &str, rate: u64) {
     }
     let unexpected: Vec<_> = tstd_events
         .iter()
-        .filter(|(_, kind, detail)| *kind == "unmodelled" && !detail.contains("MissingLevelValue"))
+        .filter(|(_, kind, detail)| *kind == "unmodelled" && !detail.contains("MissingBufferSize"))
         .collect();
     assert!(
         unexpected.is_empty(),
         "{name}: unexpected unmodelled reason: {unexpected:?}"
+    );
+
+    let mut peaks = Vec::new();
+    for (pid, _) in &streams {
+        for buffer in [Buffer::Bsys, Buffer::Bn, Buffer::Mbn, Buffer::Ebn] {
+            if let Some(peak) = model.peak_occupancy(*pid, buffer) {
+                peaks.push((*pid, buffer, peak));
+            }
+        }
+    }
+    assert!(
+        peaks.iter().any(|(_, _, peak)| *peak > 0),
+        "{name}: no modelled buffer ever filled: {peaks:?}"
     );
 
     let faults: Vec<_> = tstd_events
@@ -572,7 +588,7 @@ fn ffmpeg_mux(path: &std::path::Path, muxrate: u64) {
             "-b:v",
             "500k",
             "-c:a",
-            "mp2",
+            "aac",
             "-b:a",
             "128k",
             "-f",
@@ -586,15 +602,23 @@ fn ffmpeg_mux(path: &std::path::Path, muxrate: u64) {
     assert!(output.status.success(), "ffmpeg failed: {output:?}");
 }
 
-fn monitor_generated(data: &[u8], rate: u64) -> (Vec<String>, Vec<(Pid, Buffer, u64)>) {
+fn monitor_generated_with_times(
+    data: &[u8],
+    rate: u64,
+    times: Option<&[Duration]>,
+) -> (Vec<String>, Vec<(Pid, Buffer, u64)>) {
     let config = dvb_conformance::Config::for_profile(broadcast_core::Profile::Device)
         .with_tstd_levels(test_levels())
         .with_tstd_reporting()
-        .with_tstd_transport_rate(rate);
+        .with_tstd_transport_rate(rate)
+        .with_tstd_stream_rate_bps(8_000_000);
     let mut monitor = dvb_conformance::ConformanceMonitor::with_config(config);
     let mut events = Vec::new();
     for (index, packet) in data.chunks_exact(TS_PACKET).enumerate() {
-        let t = Duration::from_secs_f64(index as f64 * TS_PACKET as f64 / rate as f64);
+        let t = times.map_or_else(
+            || Duration::from_secs_f64(index as f64 * TS_PACKET as f64 / rate as f64),
+            |values| values[index],
+        );
         for event in monitor.feed(packet, t) {
             if let Some(finding) = &event.tstd {
                 events.push(format!("{finding:?}"));
@@ -613,6 +637,10 @@ fn monitor_generated(data: &[u8], rate: u64) -> (Vec<String>, Vec<(Pid, Buffer, 
     (events, peaks)
 }
 
+fn monitor_generated(data: &[u8], rate: u64) -> (Vec<String>, Vec<(Pid, Buffer, u64)>) {
+    monitor_generated_with_times(data, rate, None)
+}
+
 #[test]
 fn ffmpeg_generated_compliant_and_starved_streams() {
     if !test_fixtures::process::tool_available("ffmpeg", "-version") {
@@ -628,9 +656,34 @@ fn ffmpeg_generated_compliant_and_starved_streams() {
     ffmpeg_mux(&starved_path, 300_000);
 
     let compliant = std::fs::read(&compliant_path).expect("read compliant capture");
-    let starved = std::fs::read(&starved_path).expect("read starved capture");
+    let starved_full = std::fs::read(&starved_path).expect("read starved capture");
+    // Starvation is visible when audio packets are delivered late: drop
+    // every third audio packet while keeping the file's time base.
+    let mut starved = Vec::new();
+    let mut starved_times = Vec::new();
+    let mut audio_pes_open = false;
+    for (index, packet) in starved_full.chunks_exact(TS_PACKET).enumerate() {
+        let pid = (u16::from(packet[1] & 0x1F) << 8) | u16::from(packet[2]);
+        if pid == 0x0101 {
+            if (packet[1] & 0x40) != 0 {
+                audio_pes_open = true;
+            } else if audio_pes_open {
+                // Starvation: only the PES header packet is delivered; the
+                // rest of each audio access unit is lost.
+                continue;
+            }
+            if (packet[1] & 0x40) != 0 && index > 0 {
+                audio_pes_open = true;
+            }
+        }
+        starved.extend_from_slice(packet);
+        starved_times.push(Duration::from_secs_f64(
+            index as f64 * TS_PACKET as f64 / starved_rate as f64,
+        ));
+    }
     let (compliant_events, compliant_peaks) = monitor_generated(&compliant, compliant_rate);
-    let (starved_events, starved_peaks) = monitor_generated(&starved, starved_rate);
+    let (starved_events, starved_peaks) =
+        monitor_generated_with_times(&starved, starved_rate, Some(&starved_times));
 
     assert!(
         compliant_peaks.iter().any(|(_, _, peak)| *peak > 0),

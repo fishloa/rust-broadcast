@@ -4658,9 +4658,11 @@ fn tstd_pmt_descriptors_are_applied() {
     let parsed = PmtSection::parse(&section_bytes).expect("PMT round trip");
     let config = Config::for_profile(broadcast_core::Profile::Device)
         .with_tstd_levels(crate::tstd_model::LevelValues::unknown().with_avc(25_000, 25_000))
-        .with_tstd_reporting();
+        .with_tstd_reporting()
+        .with_tstd_stream_rate_bps(8_000_000);
     let mut monitor = ConformanceMonitor::with_config(config);
     monitor.configure_main_tstd(&parsed, Duration::ZERO);
+    eprintln!("DBG events={:?}", monitor.events());
     assert_eq!(
         monitor
             .main_tstd()
@@ -4714,7 +4716,8 @@ fn tstd_avc_hrd_management_is_reported_unmodelled() {
     let parsed = PmtSection::parse(&section_bytes).expect("PMT round trip");
     let config = Config::for_profile(broadcast_core::Profile::Device)
         .with_tstd_levels(crate::tstd_model::LevelValues::unknown().with_avc(25_000, 25_000))
-        .with_tstd_reporting();
+        .with_tstd_reporting()
+        .with_tstd_stream_rate_bps(8_000_000);
     let mut monitor = ConformanceMonitor::with_config(config);
     monitor.configure_main_tstd(&parsed, Duration::ZERO);
     monitor.collect_main_tstd_events(Duration::ZERO);
