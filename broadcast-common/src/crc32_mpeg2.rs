@@ -169,6 +169,7 @@ pub fn verify_trailer(bytes: &[u8], what: &'static str) -> Option<Result<(), Crc
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec::Vec;
 
     const SECTION: [u8; 8] = [0x00, 0xB0, 0x0D, 0x00, 0x01, 0xC1, 0x00, 0x00];
 
