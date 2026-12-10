@@ -39,14 +39,11 @@
 //! makes its forward-delta duration knowable (or [`finish`
 //! ](StreamingFlvDemux::finish) flushes it at end of stream).
 //!
-//! # Non-AVC/AAC tracks
+//! # Codecs
 //!
-//! Unlike the TS demux (which
-//! carries every other `stream_type` as an opaque `Data` track so nothing is
-//! dropped), a video tag whose `CodecID` isn't AVC, or an audio tag whose
-//! `SoundFormat` isn't AAC, is **silently skipped** here too — no track, no
-//! error (see the `codec_id_avc()`/`SOUND_FORMAT_AAC` checks in the
-//! `process_video_tag`/`process_audio_tag` helpers).
+//! Legacy AVC and AAC tags and the Enhanced RTMP v2 FourCC codecs are routed
+//! to tracks by `flv_route`; a legacy tag of another `CodecID`/`SoundFormat`
+//! adds no track, and an E-RTMP message this crate cannot use is reported.
 //!
 //! # Ordering assumption (encoder conformance)
 //!

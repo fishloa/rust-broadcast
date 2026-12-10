@@ -5,16 +5,16 @@
 //! [`MatroskaDemux`](crate::MatroskaDemux): the incremental
 //! [`StreamingFlvDemux`](crate::flv_stream::StreamingFlvDemux) parses an FLV
 //! byte stream into events on the neutral IR, and [`FlvMuxStage`]
-//! ([`Stage`]) muxes its tracks and samples back into FLV incrementally. transmux carries the FLV mainstream — **H.264/AVC video + AAC audio**
-//! (Annex E §E.4.3.2 / §E.4.2.2) — reusing the existing
-//! [`CodecConfig::Avc`] / [`CodecConfig::Aac`]; no new codec variant.
+//! ([`Stage`]) muxes its tracks and samples back into FLV incrementally.
+//! transmux carries H.264/AVC video and AAC audio in the Annex E layout
+//! (§E.4.3.2 / §E.4.2.2), and HEVC, VVC, AV1, VP9, VP8, Opus, FLAC, AC-3,
+//! E-AC-3 and MP3 as Enhanced RTMP v2 FourCC bodies (Veovera "Enhanced RTMP
+//! (V2)", `private/specs-verified/rtmp/enhanced/enhanced-rtmp-v2-normative.md`);
+//! the codec mapping both ways is `flv_codec`.
 //!
-//! **Unlike the TS demux** (which carries every other `stream_type` as an
-//! opaque [`CodecConfig::Data`] track so nothing is dropped), a video tag
-//! whose `CodecID` isn't AVC, or an audio tag whose `SoundFormat` isn't AAC,
-//! is **silently skipped** here — no track, no error, no other signal that
-//! data was discarded (see the `continue` sites in
-//! [`StreamingFlvDemux::feed`](crate::flv_stream::StreamingFlvDemux::feed)).
+//! A legacy video tag whose `CodecID` isn't AVC, or a legacy audio tag whose
+//! `SoundFormat` isn't AAC, adds no track; an E-RTMP message of a FourCC this
+//! crate does not map is reported as damage.
 //!
 //! # Layout (Adobe FLV v10.1 Annex E)
 //!

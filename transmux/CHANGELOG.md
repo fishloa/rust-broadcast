@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Enhanced RTMP v2 in FLV and RTMP (#4534): `StreamingFlvDemux` reads HEVC, VVC, AV1, VP9, VP8, AVC, Opus, FLAC and AAC `SequenceStart` records, AC-3/E-AC-3/MP3 tracks configured from their first frame, and each multitrack `trackId` as its own track; `FlvMuxStage`, `RtmpMuxStage` and the FLV payload builders write HEVC, VVC, AV1, VP9, VP8, Opus, FLAC, AC-3, E-AC-3 and MP3 as E-RTMP bodies (AVC and AAC keep the Annex E layout). The CLI's `flv` output now carries those codecs; `ffprobe` and `ffmpeg` read the output (`tests/it/eflv_oracle.rs`, `cli_matrix`).
+
 ### Changed
+
+- An empty FLV audio tag is the E-RTMP silence message, no longer reported as a dropped unit. `FlvError::UnsupportedCodec` and `NoSupportedTrack` messages no longer say "AVC + AAC only". A VP9 sequence start is read in both the record form and `ffmpeg`'s FullBox form and written in the record form the specification names.
 
 - `ts_demux` is split into a module directory: the demux core, its tests and its limits presets now live in files under `src/ts_demux/` instead of one 20k-line source file. Public paths, docs and behaviour are unchanged (#4574).
 - Program Stream AC-3 splitting tracks a read offset into its buffer and compacts once per feed instead of draining the buffer once per frame (one front memmove removed per frame; frame bytes, offsets and damage unchanged).

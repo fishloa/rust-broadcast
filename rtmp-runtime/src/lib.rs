@@ -100,6 +100,11 @@
 //!   [`client::ClientEvent::Media`]; no example yet.
 //! - Walk the tags of an FLV file: [`flv::tags`], [`flv::FlvHeader`]; no
 //!   example yet.
+//! - Read or write an Enhanced RTMP (HEVC, AV1, VP9, Opus, ...) tag body:
+//!   [`flv::VideoTag`], [`flv::AudioTag`], [`flv::ExVideoTag`],
+//!   [`flv::ExAudioTag`]; no example yet.
+//! - State or read E-RTMP `connect` capabilities, or ask a client to
+//!   reconnect: [`ertmp::EnhancedCaps`], [`server::ServerSession::reconnect_request`].
 //!
 //! # Modules
 //!
@@ -110,7 +115,8 @@
 //! assembly and writing), [`message`] (message types, protocol and user
 //! control), [`amf0`] (values and commands), [`ids`] (chunk stream, message
 //! stream, sequence and timestamp identities), [`flv`] (FLV file, tag and
-//! tag-body syntax).
+//! tag-body syntax, legacy and Enhanced RTMP), [`ertmp`] (Enhanced RTMP
+//! `connect` capabilities and the reconnect request).
 //!
 //! Sockets and URLs: [`io`] (feature `tokio`, the async server and client),
 //! [`target`] (feature `target`, the `rtmp[s]://` URL).
@@ -131,7 +137,9 @@
 //! (protocol control), §6 (message format), §7.1 and §7.2 (message types and
 //! commands), transcribed in `private/specs-verified/rtmp/rtmp-runtime/rtmp.md`;
 //! AMF0 as the RTMP specification references it; the Adobe FLV and F4V file
-//! format specification v10.1 for the FLV tags.
+//! format specification v10.1 for the FLV tags; Veovera Enhanced RTMP (V2),
+//! v2-2026-11-22-r2, transcribed in
+//! `private/specs-verified/rtmp/enhanced/enhanced-rtmp-v2-normative.md`.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
