@@ -629,14 +629,16 @@ impl TimelineIndex {
         let at = self.runs.partition_point(|r| r.time <= time);
         let run = *self.runs.get(at.checked_sub(1)?)?;
         let target = run.phase.saturating_add(time - run.time);
-        let started = self
+        let last = run.count - 1;
+        let ordinal = self
             .cycles
             .seqs_starting_before(run.cycle, target.saturating_add(1))
-            .unwrap_or(u64::MAX);
-        let ordinal = started
-            .saturating_sub(run.entry)
-            .saturating_sub(1)
-            .min(run.count - 1);
+            .map_or(last, |started| {
+                started
+                    .saturating_sub(run.entry)
+                    .saturating_sub(1)
+                    .min(last)
+            });
         let seq = self.cycles.seq_in_run(&run, ordinal)?;
         let within = (time - run.time).saturating_sub(seq.start);
         let held = if ordinal + 1 == run.count {
