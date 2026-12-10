@@ -301,11 +301,16 @@ impl<'a> Section<'a> {
         let Some(expected) = self.parsed_crc32 else {
             return Ok(());
         };
-        let mut covered = alloc::vec::Vec::with_capacity(MIN_HEADER_LEN + LONG_FORM_EXTRA);
-        covered.extend_from_slice(&self.header_bytes()?);
-        covered.extend_from_slice(&self.extension_header_bytes()?);
-        covered.extend_from_slice(self.payload);
-        Ok(crc::verify(&covered, expected, SECTION_CRC_WHAT)?)
+        let header = self.header_bytes()?;
+        let extension = self.extension_header_bytes()?;
+        let state = crc::update(crc::INIT, &header);
+        let state = crc::update(state, &extension);
+        let computed = crc::finish(crc::update(state, self.payload));
+        if computed == expected {
+            Ok(())
+        } else {
+            Err(broadcast_core::error::CrcMismatch::new(SECTION_CRC_WHAT, computed, expected).into())
+        }
     }
 }
 
@@ -818,5 +823,55 @@ mod tests {
             section.serialize_into(&mut buf),
             Err(Error::FieldOverflow(_))
         ));
+    }
+
+    /// The pre-F4 concatenated CRC, kept as the streaming-path oracle: the
+    /// header, extension header and payload were copied into one `Vec` and
+    /// fed to `compute`.
+    fn concatenated_crc(raw: &[u8]) -> u32 {
+        crc32(&raw[..raw.len() - CRC_LEN])
+    }
+
+    #[test]
+    fn validate_crc_matches_the_concatenated_oracle() {
+        let mut seed = 0xA076_1D64_78BD_642Fu64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let check = |payload: &[u8]| {
+            let raw = make_long_section(0x42, 0x0001, 0, true, 0, 0, payload);
+            let expected = concatenated_crc(&raw);
+            let actual = crc::finish(
+                crc::update(
+                    crc::update(crc::INIT, &raw[..MIN_HEADER_LEN]),
+                    &raw[MIN_HEADER_LEN..MIN_HEADER_LEN + LONG_FORM_EXTRA],
+                ),
+            );
+            let actual = crc::update(actual, payload);
+            assert_eq!(crc::finish(actual), expected, "CRC drifted");
+            let section = Section::parse(&raw).unwrap();
+            assert_eq!(section.validate_crc(), Ok(()), "payload of {} bytes", payload.len());
+            let mut damaged = raw.clone();
+            *damaged.last_mut().expect("CRC byte") ^= 1;
+            let damaged = Section::parse(&damaged).unwrap();
+            assert!(matches!(
+                damaged.validate_crc(),
+                Err(Error::CrcMismatch(..))
+            ));
+        };
+        check(&[]);
+        check(&[0x47]);
+        check(&[0xAA; 8]);
+        for size in [188usize, 2048] {
+            let payload: Vec<u8> = (0..size).map(|_| next() as u8).collect();
+            check(&payload);
+        }
+        let capture = test_fixtures::read("ts/m6-single.ts");
+        for chunk in capture.chunks(188).take(64) {
+            check(chunk);
+        }
     }
 }
