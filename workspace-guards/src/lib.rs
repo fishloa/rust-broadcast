@@ -132,6 +132,23 @@ fn visit_module(
             }
         }
     }
+    if test_only {
+        for rel in included_files(text) {
+            let candidate = path.parent().unwrap_or(Path::new("")).join(rel);
+            if candidate.is_file() {
+                visit_module(&candidate, true, texts, prod, test);
+            }
+        }
+    }
+}
+
+fn included_files(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.trim().strip_prefix("include!"))
+        .filter_map(|rest| rest.trim().strip_prefix('('))
+        .filter_map(|rest| rest.trim().strip_prefix('"'))
+        .filter_map(|rest| rest.split_once('"').map(|(rel, _)| rel.to_string()))
+        .collect()
 }
 
 /// The `members` of the root `Cargo.toml`.
