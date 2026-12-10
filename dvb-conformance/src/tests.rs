@@ -4621,3 +4621,108 @@ fn profile_presets_are_pinned() {
         1
     );
 }
+
+#[test]
+fn tstd_pmt_descriptors_are_applied() {
+    use broadcast_core::Parse;
+    use dvb_si::descriptors::any::DescriptorLoop;
+    use dvb_si::descriptors::avc_timing_and_hrd::AvcTimingAndHrdDescriptor;
+    use dvb_si::descriptors::multiplex_buffer::MultiplexBufferDescriptor;
+    use dvb_si::descriptors::std::StdDescriptor;
+    use dvb_si::tables::pmt::{PmtSection, PmtStream, StreamType};
+
+    let mut descriptors = Vec::new();
+    for descriptor in [
+        StdDescriptor::new(false).serialized_bytes(),
+        MultiplexBufferDescriptor {
+            mb_buffer_size: 4096,
+            tb_leak_rate: 1,
+        }
+        .serialized_bytes(),
+        AvcTimingAndHrdDescriptor::new(false, None, false, false, false).serialized_bytes(),
+    ] {
+        descriptors.extend_from_slice(&descriptor);
+    }
+    let pmt = PmtSection::new(
+        1,
+        dvb_si::tables::SectionVersion::new(0, true, 0, 0),
+        Pid::from_const(0x0100),
+        Default::default(),
+        vec![PmtStream::new(
+            StreamType::H264,
+            Pid::from_const(0x0100),
+            DescriptorLoop::new(&descriptors),
+        )],
+    );
+    let section_bytes = pmt.serialized_bytes();
+    let parsed = PmtSection::parse(&section_bytes).expect("PMT round trip");
+    let config = Config::for_profile(broadcast_core::Profile::Device)
+        .with_tstd_levels(crate::tstd_model::LevelValues::unknown().with_avc(25_000, 25_000))
+        .with_tstd_reporting();
+    let mut monitor = ConformanceMonitor::with_config(config);
+    monitor.configure_main_tstd(&parsed, Duration::ZERO);
+    assert_eq!(
+        monitor
+            .main_tstd()
+            .buffer_capacity(Pid::from_const(0x0100), crate::tstd_model::Buffer::Mbn),
+        Some(4096),
+        "MultiplexBuffer_descriptor must size MBn"
+    );
+    assert!(
+        monitor
+            .main_tstd()
+            .is_modelled(Pid::from_const(0x0100), crate::tstd_model::Buffer::Ebn)
+    );
+}
+
+trait SerializedBytes {
+    fn serialized_bytes(&self) -> Vec<u8>;
+}
+
+impl<T: Serialize> SerializedBytes for T {
+    fn serialized_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![0u8; self.serialized_len()];
+        if self.serialize_into(&mut bytes).is_ok() {
+            bytes
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+#[test]
+fn tstd_avc_hrd_management_is_reported_unmodelled() {
+    use broadcast_core::Parse;
+    use dvb_si::descriptors::any::DescriptorLoop;
+    use dvb_si::descriptors::avc_timing_and_hrd::AvcTimingAndHrdDescriptor;
+    use dvb_si::tables::pmt::{PmtSection, PmtStream, StreamType};
+
+    let descriptors =
+        AvcTimingAndHrdDescriptor::new(true, None, false, false, false).serialized_bytes();
+    let pmt = PmtSection::new(
+        1,
+        dvb_si::tables::SectionVersion::new(0, true, 0, 0),
+        Pid::from_const(0x0100),
+        Default::default(),
+        vec![PmtStream::new(
+            StreamType::H264,
+            Pid::from_const(0x0100),
+            DescriptorLoop::new(&descriptors),
+        )],
+    );
+    let section_bytes = pmt.serialized_bytes();
+    let parsed = PmtSection::parse(&section_bytes).expect("PMT round trip");
+    let config = Config::for_profile(broadcast_core::Profile::Device)
+        .with_tstd_levels(crate::tstd_model::LevelValues::unknown().with_avc(25_000, 25_000))
+        .with_tstd_reporting();
+    let mut monitor = ConformanceMonitor::with_config(config);
+    monitor.configure_main_tstd(&parsed, Duration::ZERO);
+    monitor.collect_main_tstd_events(Duration::ZERO);
+    assert!(monitor.events().iter().any(|event| matches!(
+        event.tstd,
+        Some(crate::tstd_model::Event::Unmodelled {
+            reason: crate::tstd_model::Unmodelled::HrdScheme,
+            ..
+        })
+    )));
+}
