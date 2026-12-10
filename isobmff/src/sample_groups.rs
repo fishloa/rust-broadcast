@@ -50,7 +50,8 @@ use broadcast_core::{Parse, Serialize};
 // Wire-layout constants
 // ---------------------------------------------------------------------------
 
-const U32_PAIR_LEN: usize = core::mem::size_of::<u64>();
+const U16_LEN: usize = core::mem::size_of::<u16>();
+const U64_LEN: usize = core::mem::size_of::<u64>();
 const SGPD_ENTRY_PREFIX_LEN: usize = core::mem::size_of::<u32>();
 const SUBS_ENTRY_HEADER_LEN: usize = core::mem::size_of::<u32>() + core::mem::size_of::<u16>();
 const SUBS_V2_ENTRY_HEADER_LEN: usize = core::mem::size_of::<u32>() + core::mem::size_of::<u16>();
@@ -519,6 +520,13 @@ mod typed_entry_tests {
     use super::*;
 
     #[test]
+    fn u16_at_reads_big_endian_or_reports_a_short_body() {
+        assert_eq!(u16_at(&[0x12, 0x34], 0), Some(0x1234));
+        assert_eq!(u16_at(&[0, 0x12, 0x34], 1), Some(0x1234));
+        assert_eq!(u16_at(&[0x12], 0), None);
+    }
+
+    #[test]
     fn typed_entry_reads_fixed_layouts_at_their_declared_widths() {
         assert_eq!(
             typed_entry(GROUPING_TYPE_ROLL, &[0xFF, 0xFE]),
@@ -542,6 +550,13 @@ mod typed_entry_tests {
     }
 }
 
+/// Read a big-endian `u16` at `offset`, or `None` when the body is too short.
+fn u16_at(bytes: &[u8], offset: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(
+        *bytes.get(offset..offset + U16_LEN)?.first_chunk()?,
+    ))
+}
+
 fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry> {
     match grouping_type {
         GROUPING_TYPE_ROLL if bytes.len() == ROLL_ENTRY_LEN => Some(SgpdEntry::Roll {
@@ -552,25 +567,19 @@ fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry> {
         }),
         GROUPING_TYPE_EQIV if bytes.len() == EQIV_ENTRY_LEN => Some(SgpdEntry::Eqiv {
             time_offset: i16::from_be_bytes(*bytes.first_chunk()?),
-            timescale_multiplier: u16::from_be_bytes([
-                bytes[SECOND_U16_OFFSET],
-                bytes[SECOND_U16_OFFSET + 1],
-            ]),
+            timescale_multiplier: u16_at(bytes, SECOND_U16_OFFSET)?,
         }),
         GROUPING_TYPE_AEBR if bytes.len() == AEBR_ENTRY_LEN => Some(SgpdEntry::Aebr {
             exposure_step: bytes[0] as i8,
             exposure_numerator: bytes[1] as i8,
         }),
         GROUPING_TYPE_WBBR if bytes.len() == WBBR_ENTRY_LEN => Some(SgpdEntry::Wbbr {
-            blue_amber: u16::from_be_bytes([bytes[0], bytes[1]]),
+            blue_amber: u16_at(bytes, 0)?,
             green_magenta: bytes[SECOND_U16_OFFSET] as i8,
         }),
         GROUPING_TYPE_FOBR if bytes.len() == FOBR_ENTRY_LEN => Some(SgpdEntry::Fobr {
-            focus_distance_numerator: u16::from_be_bytes([bytes[0], bytes[1]]),
-            focus_distance_denominator: u16::from_be_bytes([
-                bytes[SECOND_U16_OFFSET],
-                bytes[SECOND_U16_OFFSET + 1],
-            ]),
+            focus_distance_numerator: u16_at(bytes, 0)?,
+            focus_distance_denominator: u16_at(bytes, SECOND_U16_OFFSET)?,
         }),
         GROUPING_TYPE_AFBR if bytes.len() == AFBR_ENTRY_LEN => Some(SgpdEntry::Afbr {
             flash_exposure_numerator: bytes[0] as i8,
@@ -581,7 +590,7 @@ fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry> {
             f_stop_denominator: bytes[1] as i8,
         }),
         GROUPING_TYPE_PANO if bytes.len() == PANO_ENTRY_LEN => Some(SgpdEntry::Pano {
-            frame_number: u16::from_be_bytes([bytes[0], bytes[1]]),
+            frame_number: u16_at(bytes, 0)?,
         }),
         GROUPING_TYPE_REFS => crate::image_sequence::DirectReferenceSamplesList::parse(bytes)
             .ok()
@@ -991,11 +1000,11 @@ impl SampleToGroupBox {
         // Each entry is a fixed 8 bytes (sample_count + group_description_index).
         let mut entries = Vec::with_capacity(bounded_entry_count(
             body.len().saturating_sub(c),
-            U32_PAIR_LEN,
+            U64_LEN,
             entry_count,
         ));
         for _ in 0..entry_count {
-            need_in(body, c + U32_PAIR_LEN, "sbgp entry")?;
+            need_in(body, c + U64_LEN, "sbgp entry")?;
             let sample_count = Reader::at(body, c).u32("sample group field")?;
             let group_description_index =
                 Reader::at(body, c + core::mem::size_of::<u32>()).u32("sample group field")?;
@@ -1003,7 +1012,7 @@ impl SampleToGroupBox {
                 sample_count,
                 group_description_index,
             });
-            c += U32_PAIR_LEN;
+            c += U64_LEN;
         }
         Ok(Self {
             version,
@@ -1049,7 +1058,7 @@ impl Serialize for SampleToGroupBox {
                 + core::mem::size_of::<u32>()
                 + gtp_size
                 + core::mem::size_of::<u32>()
-                + self.entries.len() * U32_PAIR_LEN,
+                + self.entries.len() * U64_LEN,
         )
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -1077,9 +1086,9 @@ impl Serialize for SampleToGroupBox {
         for entry in &self.entries {
             buf[c..c + core::mem::size_of::<u32>()]
                 .copy_from_slice(&entry.sample_count.to_be_bytes());
-            buf[c + core::mem::size_of::<u32>()..c + U32_PAIR_LEN]
+            buf[c + core::mem::size_of::<u32>()..c + U64_LEN]
                 .copy_from_slice(&entry.group_description_index.to_be_bytes());
-            c += U32_PAIR_LEN;
+            c += U64_LEN;
         }
         Ok(c)
     }
