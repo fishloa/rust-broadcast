@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Burst output reserves its full packet capacity once instead of growing the byte vector as packets are emitted (up to `max_burst_packets` reallocations removed per burst; output bytes unchanged).
+
 ## [0.2.0] - 2026-12-08
 ### Changed
 

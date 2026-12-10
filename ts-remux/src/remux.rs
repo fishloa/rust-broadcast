@@ -1385,7 +1385,7 @@ impl Core {
     fn run_burst(&mut self, inputs: &mut BTreeMap<InputId, Input>) {
         let max = self.cfg.limits.max_burst_packets.get();
         let first_slot = self.next_slot;
-        let mut bytes: Vec<u8> = Vec::new();
+        let mut bytes: Vec<u8> = Vec::with_capacity(max.saturating_mul(TS_PACKET_SIZE));
         let mut count = 0;
         while count < max && self.gate_open(inputs) {
             let packet = self.emit_slot(inputs);
