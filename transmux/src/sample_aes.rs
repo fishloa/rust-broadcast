@@ -103,8 +103,13 @@ fn cbc_encrypt_blocks_with(
     if data.is_empty() {
         return;
     }
-    let (blocks, _) = Array::<u8, aes::cipher::consts::U16>::slice_as_chunks_mut(data);
-    Aes128CbcEnc::inner_iv_init(cipher.clone(), &(*iv).into()).encrypt_blocks(blocks);
+    let mut enc = Aes128CbcEnc::inner_iv_init(cipher.clone(), &(*iv).into());
+    for chunk in data.chunks_exact_mut(BLOCK_LEN) {
+        let block: &mut aes::cipher::Block<aes::Aes128> = chunk
+            .try_into()
+            .expect("chunks_exact_mut yields block-sized chunks");
+        enc.encrypt_block(block);
+    }
 }
 
 /// Decrypt whole 16-byte blocks of `data` in place with AES-128-CBC.

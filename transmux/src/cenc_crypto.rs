@@ -74,7 +74,7 @@
 //! feature.
 
 use aes::cipher::array::Array;
-use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, InnerIvInit, KeyInit, KeyIvInit, StreamCipher};
+use aes::cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, InnerIvInit, KeyInit, KeyIvInit, StreamCipher};
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use bytes::{Bytes, BytesMut};
 
@@ -515,12 +515,14 @@ pub(crate) fn cbcs_pattern(
                 // only be read *after* the in-place encryption pass writes
                 // it (unlike decrypt, which already holds the ciphertext
                 // before touching the buffer).
-                let (blocks, _) = Array::<u8, aes::cipher::consts::U16>::slice_as_chunks_mut(
-                    &mut range[offset..offset + run_len],
-                );
                 let mut enc =
                     Aes128CbcEnc::inner_iv_init(cipher.clone(), &(*chain_iv).into());
-                enc.encrypt_blocks(blocks);
+                for chunk in range[offset..offset + run_len].chunks_exact_mut(KEY_LEN) {
+                    let block: &mut Block<aes::Aes128> = chunk
+                        .try_into()
+                        .expect("chunks_exact_mut yields block-sized chunks");
+                    enc.encrypt_block(block);
+                }
                 chain_iv.copy_from_slice(&range[offset + run_len - KEY_LEN..offset + run_len]);
             }
         }
