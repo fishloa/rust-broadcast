@@ -6118,9 +6118,7 @@ impl StreamingTsDemux {
             for s in sections {
                 on_completed_section(stream, pid, &s, &mut self.events)?;
             }
-            Ok(Some(
-                stream.backlog_bytes.saturating_sub(backlog_before),
-            ))
+            Ok(Some(stream.backlog_bytes.saturating_sub(backlog_before)))
         }
     }
 
@@ -6563,21 +6561,22 @@ impl StreamingTsDemux {
         self.streams.insert(es_pid, stream);
         let mut grown = 0usize;
         for packet in buffered.into_iter().flatten() {
-            let delta = self.feed_es_packet(
-                es_pid,
-                EsPacket {
-                    pusi: packet.pusi,
-                    scrambled: packet.scrambled,
-                    cc_verdict: if packet.gap {
-                        CcVerdict::Gap
-                    } else {
-                        CcVerdict::Deliver
+            let delta = self
+                .feed_es_packet(
+                    es_pid,
+                    EsPacket {
+                        pusi: packet.pusi,
+                        scrambled: packet.scrambled,
+                        cc_verdict: if packet.gap {
+                            CcVerdict::Gap
+                        } else {
+                            CcVerdict::Deliver
+                        },
+                        index: packet.index,
+                        payload: &packet.payload,
                     },
-                    index: packet.index,
-                    payload: &packet.payload,
-                },
-            )?
-            .expect("stream was just inserted");
+                )?
+                .expect("stream was just inserted");
             grown = grown.saturating_add(delta);
         }
         self.bound_backlog_total(es_pid, grown);
@@ -19982,10 +19981,8 @@ mod ts_demux_limits_presets {
             state
         };
         let mut steps: Vec<u64> = (0..256).map(|_| next() % 3_000_000).collect();
-        let media = test_harness::collect::media_from_ts(
-            &test_fixtures::read("ts/h264-aac.ts"),
-        )
-        .expect("fixture demuxes");
+        let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
+            .expect("fixture demuxes");
         for track in &media.tracks {
             let mut previous = None;
             for sample in &track.samples {
@@ -20108,12 +20105,7 @@ mod ts_demux_limits_presets {
         for raw in ts.chunks_exact(TS_PACKET_SIZE) {
             let raw: &[u8; TS_PACKET_SIZE] = raw.try_into().expect("188-byte packet");
             if let Ok(pkt) = TsPacket::parse(raw) {
-                packets.push((
-                    pkt.header.pid,
-                    pkt.header.continuity_counter,
-                    *raw,
-                    false,
-                ));
+                packets.push((pkt.header.pid, pkt.header.continuity_counter, *raw, false));
             }
         }
 

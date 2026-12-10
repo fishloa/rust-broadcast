@@ -333,13 +333,13 @@ pub fn iter_length_prefixed_nals_iter(
     }
     let mut off = 0usize;
     while off < lp.len() {
-        let prefix_end = off
-            .checked_add(length_size)
-            .ok_or(Error::BufferTooShort(BufferTooShort::new(
-                usize::MAX,
-                lp.len(),
-                "NAL length prefix",
-            )))?;
+        let prefix_end =
+            off.checked_add(length_size)
+                .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                    usize::MAX,
+                    lp.len(),
+                    "NAL length prefix",
+                )))?;
         need_in(lp, prefix_end, "NAL length prefix")?;
         let mut len = 0usize;
         for &byte in &lp[off..prefix_end] {
@@ -813,10 +813,7 @@ mod tests {
         let mut nals = Vec::new();
         for (idx, &position) in positions.iter().enumerate() {
             let start = position + START_CODE_PREFIX_LEN;
-            let end = positions
-                .get(idx + 1)
-                .copied()
-                .unwrap_or(data.len());
+            let end = positions.get(idx + 1).copied().unwrap_or(data.len());
             let mut slice = &data[start..end];
             while let Some((&0, rest)) = slice.split_last() {
                 slice = rest;
@@ -874,7 +871,12 @@ mod tests {
         for data in &inputs {
             let expected = oracle_nals(data);
             let actual: Vec<&[u8]> = iter_annexb_nals(data).collect();
-            assert_eq!(actual, expected, "NAL slices drifted for {:?}", &data[..data.len().min(16)]);
+            assert_eq!(
+                actual,
+                expected,
+                "NAL slices drifted for {:?}",
+                &data[..data.len().min(16)]
+            );
             let mut visited = Vec::new();
             let converted = annexb_to_length_prefixed_with(data, |nal| visited.push(nal));
             assert_eq!(visited, expected, "one-pass visitor drifted");

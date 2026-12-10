@@ -3984,9 +3984,8 @@ mod tests {
         track_index: u32,
         packet: [u8; TS_PACKET_SIZE],
     ) {
-        let at = pending.partition_point(|held| {
-            (held.order, held.track_index) <= (sort_key, track_index)
-        });
+        let at = pending
+            .partition_point(|held| (held.order, held.track_index) <= (sort_key, track_index));
         pending.insert(
             at,
             TaggedPacket {
@@ -4005,11 +4004,7 @@ mod tests {
         }
     }
 
-    fn release_new(
-        pending: &mut VecDeque<TaggedPacket>,
-        limit: u64,
-        out: &mut Vec<Vec<u8>>,
-    ) {
+    fn release_new(pending: &mut VecDeque<TaggedPacket>, limit: u64, out: &mut Vec<Vec<u8>>) {
         let ready = insertion_point(pending, (limit, TIELESS));
         for _ in 0..ready {
             out.push(
@@ -4042,10 +4037,8 @@ mod tests {
             }
             work.push((key, track as u32, packet));
         }
-        let media = test_harness::collect::media_from_ts(
-            &test_fixtures::read("ts/h264-aac.ts"),
-        )
-        .expect("fixture demuxes");
+        let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
+            .expect("fixture demuxes");
         for (track, collected) in media.tracks.iter().enumerate() {
             for sample in &collected.samples {
                 let key = sample
@@ -4077,6 +4070,9 @@ mod tests {
         oracle_release(&mut old, u64::MAX, &mut old_out);
         release_new(&mut new, u64::MAX, &mut new_out);
         assert_eq!(old_out.len(), new_out.len());
-        assert_eq!(old_out, new_out, "release order drifted from the Vec oracle");
+        assert_eq!(
+            old_out, new_out,
+            "release order drifted from the Vec oracle"
+        );
     }
 }
