@@ -51,8 +51,7 @@ pub const NAL_LENGTH_SIZE_MINUS_ONE: u8 = (NAL_LENGTH_SIZE - 1) as u8;
 pub fn iter_annexb_nals(annexb: &[u8]) -> AnnexBNalIter<'_> {
     AnnexBNalIter {
         data: annexb,
-        code_positions: start_code_positions(annexb),
-        idx: 0,
+        next_from: 0,
     }
 }
 
@@ -161,11 +160,12 @@ pub fn find_start_code_prefix(data: &[u8], from: usize) -> Option<usize> {
 
 /// Positions of every start code's first `00` (of the trailing `00 00 01`).
 ///
-/// Shared by [`iter_annexb_nals`] and the PS demuxer (which carried a verbatim
-/// copy; audit r04-O1). Built on [`find_start_code_prefix`], as are the other
-/// scanners in this crate (they differ only in what they do with a hit:
-/// `au` pulls back over `zero_byte`s / resumes incrementally, `mpeg_legacy`
-/// also matches the byte after the prefix).
+/// The eager scan the lazy [`iter_annexb_nals`] replaced, kept as its test-only
+/// oracle. Built on [`find_start_code_prefix`], as are the other scanners in
+/// this crate (they differ only in what they do with a hit: `au` pulls back
+/// over `zero_byte`s / resumes incrementally, `mpeg_legacy` also matches the
+/// byte after the prefix).
+#[cfg(test)]
 pub(crate) fn start_code_positions(data: &[u8]) -> Vec<usize> {
     let mut positions = Vec::new();
     let mut p = 0usize;
@@ -180,8 +180,9 @@ pub(crate) fn start_code_positions(data: &[u8]) -> Vec<usize> {
 #[non_exhaustive]
 pub struct AnnexBNalIter<'a> {
     data: &'a [u8],
-    code_positions: Vec<usize>,
-    idx: usize,
+    /// First offset at or after which the next prefix may begin: just past
+    /// the prefix that opened the NAL last yielded (or 0 at construction).
+    next_from: usize,
 }
 
 impl<'a> Iterator for AnnexBNalIter<'a> {
@@ -193,20 +194,12 @@ impl<'a> Iterator for AnnexBNalIter<'a> {
         // stack — e.g. a hostile H.264 PES with `PES_packet_length = 0` fed
         // through `annexb_to_length_prefixed` (r04-W4).
         loop {
-            if self.idx >= self.code_positions.len() {
-                return None;
-            }
-            // NAL body starts just after this `00 00 01`.
-            let start = self.code_positions[self.idx] + START_CODE_PREFIX_LEN;
-            // ...and ends at the next start code's first `00` (so an extra leading
-            // `00` of a 4-byte code lands in the trailing bytes and is stripped),
-            // or at end of buffer for the last NAL.
-            let end = self
-                .code_positions
-                .get(self.idx + 1)
-                .copied()
-                .unwrap_or(self.data.len());
-            self.idx += 1;
+            let at = find_start_code_prefix(self.data, self.next_from)?;
+            let start = at + START_CODE_PREFIX_LEN;
+            let end = find_start_code_prefix(self.data, start).unwrap_or(self.data.len());
+            // The prefix at `end` opens the next NAL (or the buffer ends), so
+            // the next scan starts exactly there, never past an empty NAL.
+            self.next_from = end;
             let mut slice = &self.data[start..end];
             // Strip trailing zero_byte padding (never part of the RBSP).
             while let Some((&0, rest)) = slice.split_last() {
@@ -227,6 +220,25 @@ impl<'a> Iterator for AnnexBNalIter<'a> {
 /// produces bytes.
 pub fn annexb_to_length_prefixed(annexb: &[u8]) -> Vec<u8> {
     length_prefix(annexb.len(), iter_annexb_nals(annexb))
+}
+
+/// [`annexb_to_length_prefixed`] with one visit per NAL unit during the same
+/// scan, so a caller that also needs a per-access-unit fact (a key-frame flag)
+/// does not scan and allocate a second NAL list.
+///
+/// Recorded exception to the no-raw-byte rule: a stream-format converter
+/// produces bytes.
+pub fn annexb_to_length_prefixed_with<'a>(
+    annexb: &'a [u8],
+    mut visit: impl FnMut(&'a [u8]),
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(annexb.len());
+    for nal in iter_annexb_nals(annexb) {
+        visit(nal);
+        out.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+        out.extend_from_slice(nal);
+    }
+    out
 }
 
 /// Write each NAL unit behind a 4-byte big-endian length (ISO/IEC 14496-15:2017
@@ -298,6 +310,82 @@ pub fn iter_length_prefixed_nals_with(lp: &[u8], length_size: usize) -> Result<V
         off = end;
     }
     Ok(nals)
+}
+
+/// Allocation-free iterator over a length-prefixed buffer, for callers that
+/// only walk the NAL units once. The whole buffer is validated up front with
+/// the same rules as [`iter_length_prefixed_nals_with`], so every yielded NAL
+/// is well-formed and the iterator cannot fail mid-walk.
+///
+/// # Errors
+/// The same invalid length size, truncated prefix or overrun as
+/// [`iter_length_prefixed_nals_with`].
+pub fn iter_length_prefixed_nals_iter(
+    lp: &[u8],
+    length_size: usize,
+) -> Result<LengthPrefixedNalIter<'_>> {
+    if !VALID_NAL_LENGTH_SIZES.contains(&length_size) {
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "NAL length size",
+            length_size as u64,
+            "must be 1, 2 or 4 (lengthSizeMinusOne 0/1/3; 2 is reserved)",
+        )));
+    }
+    let mut off = 0usize;
+    while off < lp.len() {
+        let prefix_end = off
+            .checked_add(length_size)
+            .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                usize::MAX,
+                lp.len(),
+                "NAL length prefix",
+            )))?;
+        need_in(lp, prefix_end, "NAL length prefix")?;
+        let mut len = 0usize;
+        for &byte in &lp[off..prefix_end] {
+            len = (len << u8::BITS as usize) | usize::from(byte);
+        }
+        let end = prefix_end
+            .checked_add(len)
+            .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                usize::MAX,
+                lp.len(),
+                "NAL length prefix overflows the buffer offset",
+            )))?;
+        need_in(lp, end, "NAL payload")?;
+        off = end;
+    }
+    Ok(LengthPrefixedNalIter {
+        lp,
+        length_size,
+        off: 0,
+    })
+}
+
+/// Iterator returned by [`iter_length_prefixed_nals_iter`].
+#[non_exhaustive]
+pub struct LengthPrefixedNalIter<'a> {
+    lp: &'a [u8],
+    length_size: usize,
+    off: usize,
+}
+
+impl<'a> Iterator for LengthPrefixedNalIter<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        if self.off >= self.lp.len() {
+            return None;
+        }
+        let start = self.off + self.length_size;
+        let mut len = 0usize;
+        for &byte in &self.lp[self.off..start] {
+            len = (len << u8::BITS as usize) | usize::from(byte);
+        }
+        let end = start + len;
+        self.off = end;
+        Some(&self.lp[start..end])
+    }
 }
 
 /// How many NAL units the well-formed head of a length-prefixed buffer holds:
@@ -715,6 +803,89 @@ mod tests {
         // The three defined sizes are all accepted.
         for size in VALID_NAL_LENGTH_SIZES {
             assert!(iter_length_prefixed_nals_with(&[], size).is_ok());
+        }
+    }
+
+    /// The eager Vec-of-positions iterator the lazy walker replaced, kept as
+    /// an executable oracle for the NAL slices it yielded.
+    fn oracle_nals(data: &[u8]) -> Vec<&[u8]> {
+        let positions = start_code_positions(data);
+        let mut nals = Vec::new();
+        for (idx, &position) in positions.iter().enumerate() {
+            let start = position + START_CODE_PREFIX_LEN;
+            let end = positions
+                .get(idx + 1)
+                .copied()
+                .unwrap_or(data.len());
+            let mut slice = &data[start..end];
+            while let Some((&0, rest)) = slice.split_last() {
+                slice = rest;
+            }
+            if !slice.is_empty() {
+                nals.push(slice);
+            }
+        }
+        nals
+    }
+
+    #[test]
+    fn lazy_annexb_iter_matches_eager_oracle_and_converter_visits_once() {
+        let mut state = 0xD1B5_4A32_D192_ED03u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            state
+        };
+        let mut inputs: Vec<Vec<u8>> = vec![
+            Vec::new(),
+            vec![0x00, 0x00, 0x01],
+            vec![0x00, 0x00, 0x01, 0x65, 0x00, 0x00],
+            vec![0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x41],
+            vec![0x00, 0x00, 0x00, 0x01, 0x65, 0x01, 0x00, 0x00, 0x01, 0x41],
+        ];
+        for _ in 0..256 {
+            let len = (next() % 64) as usize;
+            let mut data = Vec::with_capacity(len + 12);
+            for _ in 0..(len + 12) {
+                let byte = (next() & 0xFF) as u8;
+                data.push(byte);
+            }
+            // Plant start codes, including adjacent and overlapping ones.
+            for _ in 0..4 {
+                let at = (next() as usize) % data.len();
+                if at + 3 <= data.len() {
+                    data[at..at + 3].copy_from_slice(&[0, 0, 1]);
+                }
+            }
+            inputs.push(data);
+        }
+        let ts = test_fixtures::read("ts/h264-aac.ts");
+        let media = test_harness::collect::media_from_ts(&ts).expect("fixture demuxes");
+        for track in &media.tracks {
+            if !track.spec.config.is_video() {
+                continue;
+            }
+            for sample in &track.samples {
+                let au = length_prefixed_to_annexb(&sample.data).expect("length-prefixed sample");
+                inputs.push(au);
+            }
+        }
+        for data in &inputs {
+            let expected = oracle_nals(data);
+            let actual: Vec<&[u8]> = iter_annexb_nals(data).collect();
+            assert_eq!(actual, expected, "NAL slices drifted for {:?}", &data[..data.len().min(16)]);
+            let mut visited = Vec::new();
+            let converted = annexb_to_length_prefixed_with(data, |nal| visited.push(nal));
+            assert_eq!(visited, expected, "one-pass visitor drifted");
+            assert_eq!(converted, annexb_to_length_prefixed(data));
+            let lp = annexb_to_length_prefixed(data);
+            assert_eq!(
+                iter_length_prefixed_nals_iter(&lp, NAL_LENGTH_SIZE)
+                    .expect("well-formed")
+                    .collect::<Vec<_>>(),
+                iter_length_prefixed_nals(&lp).expect("well-formed")
+            );
         }
     }
 }
