@@ -3125,6 +3125,8 @@ pub struct Obu<'a> {
     payload: &'a [u8],
     /// Byte offset of this OBU's first header byte within the walked slice.
     offset: usize,
+    /// Byte offset of the payload's first byte within the walked slice.
+    payload_offset: usize,
     /// Temporal unit ordinal; zero in a bare OBU walk.
     temporal_unit: usize,
     /// Frame unit ordinal; zero in a bare OBU walk.
@@ -3178,6 +3180,7 @@ pub fn walk_low_overhead<'a>(
             obu_size: size,
             payload: &bytes[after_size..after_size.saturating_add(size)],
             offset: start,
+            payload_offset: after_size,
             temporal_unit: unit,
             frame_unit: 0,
         });
@@ -3258,7 +3261,8 @@ pub fn walk_annex_b<'a>(
                     header,
                     obu_size: obu_end.saturating_sub(body_start),
                     payload: &bytes[body_start..obu_end],
-                    offset: obu_at,
+                    offset: after_length,
+                    payload_offset: body_start,
                     temporal_unit: temporal,
                     frame_unit,
                 });
@@ -3984,10 +3988,17 @@ impl<'a> Obu<'a> {
     pub const fn payload(&self) -> &'a [u8] {
         self.payload
     }
-    /// Accessor for the `offset` field.
+    /// Byte offset of this OBU's first header byte within the walked slice.
     #[must_use]
     pub const fn offset(&self) -> usize {
         self.offset
+    }
+    /// Byte offset of the payload's first byte within the walked slice:
+    /// add it to a payload-relative offset such as [`TileSpan::offset`] to
+    /// address the walked bytes.
+    #[must_use]
+    pub const fn payload_offset(&self) -> usize {
+        self.payload_offset
     }
     /// Accessor for the `temporal_unit` field.
     #[must_use]
