@@ -1900,7 +1900,9 @@ enum Decision {
 /// Incremental AC-3 syncframe splitter.
 struct Ac3State {
     buf: Vec<u8>,
-    /// Absolute ES offset of `buf[0]`.
+    /// Index of the first unconsumed byte in `buf`.
+    start: usize,
+    /// Absolute ES offset of `buf[start]`.
     base: u64,
     info: Option<Ac3SyncframeInfo>,
     checked: bool,
@@ -1912,6 +1914,7 @@ impl Ac3State {
     fn new() -> Self {
         Self {
             buf: Vec::new(),
+            start: 0,
             base: 0,
             info: None,
             checked: false,
@@ -1921,10 +1924,15 @@ impl Ac3State {
 
     fn reanchor(&mut self, offset: u64) {
         self.buf.clear();
+        self.start = 0;
         self.base = offset;
     }
 
     fn push(&mut self, payload: &[u8]) {
+        if self.start > 0 {
+            self.buf.drain(..self.start);
+            self.start = 0;
+        }
         if self.info.is_none() {
             self.probed = self.probed.saturating_add(payload.len());
         }
@@ -1938,11 +1946,12 @@ impl Ac3State {
         if self.checked {
             return self.info.map_or(Decision::Failed, Decision::Decided);
         }
-        let Ok(offset) = broadcast_bitstream::ac3_syncframe::find_syncword(&self.buf) else {
+        let available = &self.buf[self.start..];
+        let Ok(offset) = broadcast_bitstream::ac3_syncframe::find_syncword(available) else {
             self.skip_to_syncword(0);
             return Decision::Pending;
         };
-        match Ac3SyncframeInfo::from_es(&self.buf[offset..]) {
+        match Ac3SyncframeInfo::from_es(&available[offset..]) {
             Ok(info) => {
                 self.info = Some(info);
                 self.checked = true;
@@ -1958,23 +1967,27 @@ impl Ac3State {
 
     fn pop_frame(&mut self) -> Option<(u64, Vec<u8>)> {
         loop {
-            if self.buf.len() < AC3_SYNCWORD_WIRE_BYTES.len() {
+            let start = self.start;
+            let available = self.buf.len() - start;
+            if available < AC3_SYNCWORD_WIRE_BYTES.len() {
                 return None;
             }
-            if !self.buf.starts_with(&AC3_SYNCWORD_WIRE_BYTES) {
+            let at = &self.buf[start..];
+            if !at.starts_with(&AC3_SYNCWORD_WIRE_BYTES) {
                 self.skip_to_syncword(0);
                 continue;
             }
-            match Ac3SyncframeInfo::parse_at(&self.buf, 0) {
+            match Ac3SyncframeInfo::parse_at(at, 0) {
                 Ok(info) => match info.frame_len_bytes() {
                     Some(len) if len > 0 => {
-                        if self.buf.len() < len {
+                        if available < len {
                             return None;
                         }
-                        let frame: Vec<u8> = self.buf.drain(..len).collect();
-                        let start = self.base;
+                        let frame = self.buf[start..start + len].to_vec();
+                        let frame_offset = self.base;
+                        self.start += len;
                         self.base = self.base.saturating_add(len as u64);
-                        return Some((start, frame));
+                        return Some((frame_offset, frame));
                     }
                     _ => self.skip_to_syncword(1),
                 },
@@ -1988,16 +2001,171 @@ impl Ac3State {
     /// `from`, or, when none is buffered, all but the last byte (which may
     /// begin one).
     fn skip_to_syncword(&mut self, from: usize) {
-        let from = from.min(self.buf.len());
-        let len = match broadcast_bitstream::ac3_syncframe::find_syncword(&self.buf[from..]) {
-            Ok(position) => from + position,
-            Err(_) => self
-                .buf
-                .len()
-                .saturating_sub(AC3_SYNCWORD_WIRE_BYTES.len() - 1),
-        };
-        self.buf.drain(..len);
-        self.base = self.base.saturating_add(len as u64);
+        let available = self.buf.len() - self.start;
+        let from = from.min(available);
+        let consumed =
+            match broadcast_bitstream::ac3_syncframe::find_syncword(&self.buf[self.start + from..])
+            {
+                Ok(position) => from + position,
+                Err(_) => available.saturating_sub(AC3_SYNCWORD_WIRE_BYTES.len() - 1),
+            };
+        self.start += consumed;
+        self.base = self.base.saturating_add(consumed as u64);
+    }
+}
+
+#[cfg(test)]
+mod ac3_offset_tests {
+    use super::*;
+
+    /// The drain-per-frame splitter `Ac3State` replaced, kept as a test oracle.
+    struct LegacyAc3State {
+        buf: Vec<u8>,
+        base: u64,
+        info: Option<Ac3SyncframeInfo>,
+        checked: bool,
+        probed: usize,
+    }
+
+    impl LegacyAc3State {
+        fn new() -> Self {
+            Self {
+                buf: Vec::new(),
+                base: 0,
+                info: None,
+                checked: false,
+                probed: 0,
+            }
+        }
+
+        fn push(&mut self, payload: &[u8]) {
+            if self.info.is_none() {
+                self.probed = self.probed.saturating_add(payload.len());
+            }
+            self.buf.extend_from_slice(payload);
+        }
+
+        fn decide(&mut self) -> Decision {
+            if self.checked {
+                return self.info.map_or(Decision::Failed, Decision::Decided);
+            }
+            let Ok(offset) = broadcast_bitstream::ac3_syncframe::find_syncword(&self.buf) else {
+                self.skip_to_syncword(0);
+                return Decision::Pending;
+            };
+            match Ac3SyncframeInfo::from_es(&self.buf[offset..]) {
+                Ok(info) => {
+                    self.info = Some(info);
+                    self.checked = true;
+                    Decision::Decided(info)
+                }
+                Err(broadcast_bitstream::Error::BufferTooShort(_)) => Decision::Pending,
+                Err(_) => {
+                    self.checked = true;
+                    Decision::Failed
+                }
+            }
+        }
+
+        fn pop_frame(&mut self) -> Option<(u64, Vec<u8>)> {
+            loop {
+                if self.buf.len() < AC3_SYNCWORD_WIRE_BYTES.len() {
+                    return None;
+                }
+                if !self.buf.starts_with(&AC3_SYNCWORD_WIRE_BYTES) {
+                    self.skip_to_syncword(0);
+                    continue;
+                }
+                match Ac3SyncframeInfo::parse_at(&self.buf, 0) {
+                    Ok(info) => match info.frame_len_bytes() {
+                        Some(len) if len > 0 => {
+                            if self.buf.len() < len {
+                                return None;
+                            }
+                            let frame: Vec<u8> = self.buf.drain(..len).collect();
+                            let start = self.base;
+                            self.base = self.base.saturating_add(len as u64);
+                            return Some((start, frame));
+                        }
+                        _ => self.skip_to_syncword(1),
+                    },
+                    Err(broadcast_bitstream::Error::BufferTooShort(_)) => return None,
+                    Err(_) => self.skip_to_syncword(1),
+                }
+            }
+        }
+
+        fn skip_to_syncword(&mut self, from: usize) {
+            let from = from.min(self.buf.len());
+            let len = match broadcast_bitstream::ac3_syncframe::find_syncword(&self.buf[from..]) {
+                Ok(position) => from + position,
+                Err(_) => self
+                    .buf
+                    .len()
+                    .saturating_sub(AC3_SYNCWORD_WIRE_BYTES.len() - 1),
+            };
+            self.buf.drain(..len);
+            self.base = self.base.saturating_add(len as u64);
+        }
+    }
+
+    fn drive(
+        chunks: &[Vec<u8>],
+        legacy: bool,
+    ) -> (Vec<(u64, Vec<u8>)>, u64, Option<Ac3SyncframeInfo>, usize) {
+        if legacy {
+            let mut state = LegacyAc3State::new();
+            let mut frames = Vec::new();
+            for payload in chunks {
+                state.push(payload);
+                state.decide();
+                while let Some(frame) = state.pop_frame() {
+                    frames.push(frame);
+                }
+            }
+            (frames, state.base, state.info, state.probed)
+        } else {
+            let mut state = Ac3State::new();
+            let mut frames = Vec::new();
+            for payload in chunks {
+                state.push(payload);
+                state.decide();
+                while let Some(frame) = state.pop_frame() {
+                    frames.push(frame);
+                }
+            }
+            (frames, state.base, state.info, state.probed)
+        }
+    }
+
+    #[test]
+    fn ac3_offset_splitting_matches_per_frame_drain() {
+        let fixture = test_fixtures::read("ps/ffmpeg-ac3-dts.a0.ac3");
+        let fake = test_fixtures::read("ps/ffmpeg-ac3-dts-with-fake-ac3-sync.ps");
+        let mut streams = vec![Vec::new(), fixture, fake];
+        let mut state = 0xC0FFEEu64;
+        for len in [0usize, 1, 2, 3, 7, 64, 1024] {
+            let mut data = Vec::new();
+            for _ in 0..len {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                data.push((state >> 33) as u8);
+            }
+            if len >= AC3_SYNCWORD_WIRE_BYTES.len() {
+                data[0..AC3_SYNCWORD_WIRE_BYTES.len()].copy_from_slice(&AC3_SYNCWORD_WIRE_BYTES);
+            }
+            streams.push(data);
+        }
+        for data in streams {
+            for chunk_size in [1usize, 5, 1316, usize::MAX] {
+                let chunks: Vec<Vec<u8>> =
+                    data.chunks(chunk_size.max(1)).map(<[u8]>::to_vec).collect();
+                assert_eq!(
+                    drive(&chunks, false),
+                    drive(&chunks, true),
+                    "chunk size {chunk_size}"
+                );
+            }
+        }
     }
 }
 
