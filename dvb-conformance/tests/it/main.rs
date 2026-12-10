@@ -6,4 +6,5 @@ mod tbsys_real_capture;
 mod tstd_ffmpeg;
 mod tstd_ground_truth;
 mod tstd_model;
+mod tstd_real_capture;
 mod tstd_synth;

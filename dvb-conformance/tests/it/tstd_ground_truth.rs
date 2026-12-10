@@ -61,8 +61,8 @@ fn ebn(monitor: &ConformanceMonitor, pid: u16) -> Option<u64> {
 
 // (a) H.222.0 §2.4.2.4 "Removal of access units": each AU leaves EBn at its
 // own tdn(j). Three AVC AUs of 1000, 3000 and 500 payload bytes, PTS 1800,
-// 3600, 5400 (tdn = 20, 40, 60 ms), all delivered by packet 29 (5639 µs).
-// Their 1014 + 3014 + 514 bytes take packets 4-9, 10-26 and 27-29. At
+// 3600, 5400 (tdn = 20, 40, 60 ms), all delivered by packet 34 (6579 µs).
+// Their 1014 + 3014 + 514 bytes take packets 9-14, 15-31 and 32-34. At
 // 3 byte/µs every payload byte has leaked into EBn long before 19 ms, and the
 // last payload byte has carried every preceding PES header out of MBn.
 //   packet 105 ends 19 927 µs < 20 ms: EBn = 1000 + 3000 + 500 = 4500, MBn = 0
@@ -107,8 +107,9 @@ fn removal_pairs_each_access_unit_with_its_own_decode_time() {
 
 // (b) H.222.0 §2.4.2.7 / §2.14.3.1: "Underflow of EBn occurs for AVC access
 // unit An(j) when one or more bytes of An(j) are not present in EBn at the
-// decoding time tdn(j)." AU1 (1000 payload bytes, tdn 20 ms) has only its
-// first packet (14 header + 170 payload bytes) delivered at packet 4; the
+// decoding time tdn(j)." AU1 (1000 payload bytes declared by an exact
+// PES_packet_length, tdn 20 ms) has only its
+// first packet (14 header + 170 payload bytes) delivered at packet 9; the
 // other 830 payload bytes arrive in packets 140-144 (26 507 µs onwards). At
 // 20 ms EBn holds 170 bytes of AU1, so the underflow is found at tdn = 20 ms
 // with 1000 - 170 = 830 bytes missing, not when a later PES header arrives.
@@ -142,7 +143,13 @@ fn late_bytes_underflow_at_the_decoding_time() {
         "{underflows:?}"
     );
     assert!(
-        format!("{:?}", underflows[0]).contains("missing: 830"),
+        matches!(
+            underflows[0],
+            Event::Underflow {
+                missing: Some(830),
+                ..
+            }
+        ),
         "{underflows:?}"
     );
     assert_eq!(last, Some(200));
@@ -158,15 +165,14 @@ fn late_bytes_underflow_at_the_decoding_time() {
 #[test]
 fn mbn_not_emptied_within_one_second() {
     let pid = Pid::from_const(VIDEO);
-    let config = StreamConfig::new(pid, Some(VideoCoding::Mpeg2))
+    let config = StreamConfig::video(pid, VideoCoding::Mpeg2)
         .with_vbv_buffer_size_bits(8000)
         .with_levels(LevelValues::unknown().with_mpeg2(8_000_000, 16_000));
     let run = |bytes: u64| {
         let mut model = Tstd::new(1_000_000, Duration::ZERO);
         model.add_stream(config.clone(), Duration::ZERO);
         model.feed_es(pid, bytes, Duration::ZERO);
-        model.feed_es(pid, 0, Duration::from_millis(1500));
-        model.check_mbn_empty(pid, Duration::from_secs(1));
+        model.advance_to(Duration::from_millis(1500));
         (
             model.take_events(),
             model.occupancy(pid, Buffer::Mbn),

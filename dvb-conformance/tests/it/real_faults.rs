@@ -674,10 +674,6 @@ fn rows() -> Vec<Row> {
 
 const UNPROVED: &[(Indicator, &str)] = &[
     (
-        Indicator::TstdEvent,
-        "typed H.222.0 §2.4.2 finding, not a TR 101 290 measurement indicator",
-    ),
-    (
         Indicator::PcrAccuracyError,
         "never emitted: needs +/-500 ns hardware arrival timestamps",
     ),
@@ -801,9 +797,8 @@ fn every_indicator_is_proved_or_declared_unproved() {
         I::BufferError,
         I::EmptyBufferError,
         I::DataDelayError,
-        I::TstdEvent,
     ];
-    assert_eq!(claimed.len(), 29, "the README claims 29 indicator variants");
+    assert_eq!(claimed.len(), 28, "the README claims 28 indicator variants");
     let rows = rows();
     for ind in claimed {
         let proved = rows.iter().filter(|r| r.indicator == ind).count();

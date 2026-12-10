@@ -20,6 +20,8 @@ const TICKS_PER_BYTE: u64 = 27;
 /// Byte offset of the last bit of `program_clock_reference_base` in a packet
 /// whose adaptation field starts at byte 4 (H.222.0 Table 2-6).
 const PCR_BASE_LAST_BYTE: u64 = 10;
+/// Null packets before the PSI, for TR 101 290 sync acquisition.
+const SYNC_LEAD: usize = 5;
 pub const PID_PMT: u16 = 0x0020;
 pub const PID_PCR: u16 = 0x01FF;
 
@@ -29,15 +31,18 @@ pub struct Synth {
 }
 
 impl Synth {
-    /// PCR twice (the clock needs two for equation 2-5), then the PAT and a
-    /// PMT for program 1 with `PCR_PID` 0x01FF and the given streams.
+    /// Five null packets (TR 101 290 1.1 acquires sync on the fifth), the PAT
+    /// and a PMT for program 1 with `PCR_PID` 0x01FF and the given streams,
+    /// then PCR twice (the clock needs two for equation 2-5): the first
+    /// stream packet is packet 9.
     pub fn new(streams: &[(StreamType, u16)]) -> Self {
         let mut synth = Self {
             packets: Vec::new(),
             cc: std::collections::BTreeMap::new(),
         };
-        synth.pcr();
-        synth.pcr();
+        for _ in 0..SYNC_LEAD {
+            synth.null();
+        }
         let pat = PatSection::new(
             1,
             0,
@@ -60,12 +65,9 @@ impl Synth {
                 .collect(),
         );
         synth.section(PID_PMT, &serialized(&pmt));
+        synth.pcr();
+        synth.pcr();
         synth
-    }
-
-    /// Index of the next packet.
-    pub fn next_index(&self) -> usize {
-        self.packets.len()
     }
 
     /// Arrival time of packet `k`'s last byte, in microseconds.
@@ -182,9 +184,9 @@ impl Synth {
         written
     }
 
-    /// Like [`Self::pes`] with `PES_packet_length = 0`, but only the first
-    /// `first_packets` packets are written now; the rest are returned for the
-    /// caller to write later.
+    /// Like [`Self::pes`] with an exact `PES_packet_length`, but only the
+    /// first `first_packets` packets are written now; the rest are returned
+    /// for the caller to write later.
     pub fn pes_split(
         &mut self,
         pid: u16,
@@ -193,7 +195,7 @@ impl Synth {
         payload: usize,
         first_packets: usize,
     ) -> Vec<Vec<u8>> {
-        let bytes = pes_bytes(stream_id, pts, payload, false);
+        let bytes = pes_bytes(stream_id, pts, payload, true);
         let chunks: Vec<Vec<u8>> = bytes.chunks(PAYLOAD).map(<[u8]>::to_vec).collect();
         for (index, chunk) in chunks.iter().take(first_packets).enumerate() {
             self.push(pid, index == 0, None, chunk);

@@ -4622,57 +4622,99 @@ fn profile_presets_are_pinned() {
     );
 }
 
-#[test]
-fn tstd_pmt_descriptors_are_applied() {
+fn tstd_monitor_with_pmt(streams: Vec<dvb_si::tables::pmt::PmtStream<'_>>) -> ConformanceMonitor {
     use broadcast_core::Parse;
-    use dvb_si::descriptors::any::DescriptorLoop;
-    use dvb_si::descriptors::avc_timing_and_hrd::AvcTimingAndHrdDescriptor;
-    use dvb_si::descriptors::multiplex_buffer::MultiplexBufferDescriptor;
-    use dvb_si::descriptors::std::StdDescriptor;
-    use dvb_si::tables::pmt::{PmtSection, PmtStream, StreamType};
+    use dvb_si::tables::pmt::PmtSection;
 
-    let mut descriptors = Vec::new();
-    for descriptor in [
-        StdDescriptor::new(false).serialized_bytes(),
-        MultiplexBufferDescriptor {
-            mb_buffer_size: 4096,
-            tb_leak_rate: 1,
-        }
-        .serialized_bytes(),
-        AvcTimingAndHrdDescriptor::new(false, None, false, false, false).serialized_bytes(),
-    ] {
-        descriptors.extend_from_slice(&descriptor);
-    }
     let pmt = PmtSection::new(
         1,
         dvb_si::tables::SectionVersion::new(0, true, 0, 0),
         Pid::from_const(0x0100),
         Default::default(),
-        vec![PmtStream::new(
-            StreamType::H264,
-            Pid::from_const(0x0100),
-            DescriptorLoop::new(&descriptors),
-        )],
+        streams,
     );
     let section_bytes = pmt.serialized_bytes();
     let parsed = PmtSection::parse(&section_bytes).expect("PMT round trip");
     let config = Config::for_profile(broadcast_core::Profile::Device)
-        .with_tstd_levels(crate::tstd_model::LevelValues::unknown().with_avc(25_000, 25_000))
-        .with_tstd_reporting()
-        .with_tstd_stream_rate_bps(8_000_000);
-    let mut monitor = ConformanceMonitor::with_config(config);
-    monitor.configure_main_tstd(&parsed, Duration::ZERO);
+        .with_tstd_levels(crate::tstd_model::LevelValues::unknown().with_avc(20_000, 25_000))
+        .with_tstd_reporting();
+    let mut monitor = ConformanceMonitor::with_config(config.clone());
+    monitor
+        .main_tstd
+        .on_pmt(Pid::from_const(0x0020), &parsed, config.tstd_levels);
+    monitor.collect_main_tstd_events(Duration::ZERO);
+    monitor
+}
+
+// H.222.0 §2.14.3.1 with H.264 Table A-1 level 4.0 (MaxBR 20 000, MaxCPB
+// 25 000): EBSn = 1200 x 25 000 / 8 = 3 750 000 bytes; MBSn = BSmux + BSoh =
+// (0.004 + 1/750) s x 24 000 000 bit/s = 96 000 + 32 000 bits = 16 000 bytes.
+// The MultiplexBuffer descriptor (§2.6.52) belongs to ISO/IEC 14496 SL
+// streams and must not resize MBn. MPEG-1 audio is "other audio" (3584 bytes,
+// §2.4.2.4); DVB AC-3 is 5696 bytes (ETSI TS 101 154 §4.1.6.11). A private
+// PES stream with no audio descriptor (subtitles, teletext) is not a T-STD
+// audio stream, and ADTS without a channel count is reported unmodelled.
+#[test]
+fn tstd_pmt_streams_are_sized_from_the_clauses() {
+    use crate::tstd_model::{Buffer, Event, Unmodelled};
+    use dvb_si::descriptors::any::DescriptorLoop;
+    use dvb_si::descriptors::multiplex_buffer::MultiplexBufferDescriptor;
+    use dvb_si::tables::pmt::{PmtStream, StreamType};
+
+    let mux_buffer = MultiplexBufferDescriptor {
+        mb_buffer_size: 4096,
+        tb_leak_rate: 1,
+    }
+    .serialized_bytes();
+    let ac3 = [0x6A_u8, 0x01, 0x00];
+    let monitor = tstd_monitor_with_pmt(vec![
+        PmtStream::new(
+            StreamType::H264,
+            Pid::from_const(0x0100),
+            DescriptorLoop::new(&mux_buffer),
+        ),
+        PmtStream::new(
+            StreamType::Mpeg1Audio,
+            Pid::from_const(0x0101),
+            DescriptorLoop::default(),
+        ),
+        PmtStream::new(
+            StreamType::PesPrivateData,
+            Pid::from_const(0x0102),
+            DescriptorLoop::new(&ac3),
+        ),
+        PmtStream::new(
+            StreamType::PesPrivateData,
+            Pid::from_const(0x0103),
+            DescriptorLoop::default(),
+        ),
+        PmtStream::new(
+            StreamType::AacAdts,
+            Pid::from_const(0x0104),
+            DescriptorLoop::default(),
+        ),
+    ]);
+    let model = monitor.main_tstd();
+    let capacity = |pid: u16, buffer| model.buffer_capacity(Pid::from_const(pid), buffer);
+    assert_eq!(capacity(0x0100, Buffer::Ebn), Some(3_750_000));
+    assert_eq!(capacity(0x0100, Buffer::Mbn), Some(16_000));
     assert_eq!(
-        monitor
-            .main_tstd()
-            .buffer_capacity(Pid::from_const(0x0100), crate::tstd_model::Buffer::Mbn),
-        Some(4096),
-        "MultiplexBuffer_descriptor must size MBn"
+        model.leak_rate_bps(Pid::from_const(0x0100)),
+        Some(24_000_000)
     );
+    assert_eq!(capacity(0x0101, Buffer::Bn), Some(3584));
+    assert_eq!(capacity(0x0102, Buffer::Bn), Some(5696));
+    assert_eq!(model.stream_config(Pid::from_const(0x0103)), None);
+    assert_eq!(capacity(0x0104, Buffer::Bn), None);
+    assert!(monitor.tstd_findings().iter().any(|finding| matches!(
+        finding,
+        Event::Unmodelled { pid, reason: Unmodelled::MissingChannelCount, .. }
+            if *pid == Pid::from_const(0x0104)
+    )));
     assert!(
-        monitor
-            .main_tstd()
-            .is_modelled(Pid::from_const(0x0100), crate::tstd_model::Buffer::Ebn)
+        monitor.events().is_empty(),
+        "an unmodelled stream is not a TR 101 290 indicator: {:?}",
+        monitor.events()
     );
 }
 
@@ -4693,40 +4735,25 @@ impl<T: Serialize> SerializedBytes for T {
 
 #[test]
 fn tstd_avc_hrd_management_is_reported_unmodelled() {
-    use broadcast_core::Parse;
     use dvb_si::descriptors::any::DescriptorLoop;
     use dvb_si::descriptors::avc_timing_and_hrd::AvcTimingAndHrdDescriptor;
-    use dvb_si::tables::pmt::{PmtSection, PmtStream, StreamType};
+    use dvb_si::tables::pmt::{PmtStream, StreamType};
 
     let descriptors =
         AvcTimingAndHrdDescriptor::new(true, None, false, false, false).serialized_bytes();
-    let pmt = PmtSection::new(
-        1,
-        dvb_si::tables::SectionVersion::new(0, true, 0, 0),
+    let monitor = tstd_monitor_with_pmt(vec![PmtStream::new(
+        StreamType::H264,
         Pid::from_const(0x0100),
-        Default::default(),
-        vec![PmtStream::new(
-            StreamType::H264,
-            Pid::from_const(0x0100),
-            DescriptorLoop::new(&descriptors),
-        )],
-    );
-    let section_bytes = pmt.serialized_bytes();
-    let parsed = PmtSection::parse(&section_bytes).expect("PMT round trip");
-    let config = Config::for_profile(broadcast_core::Profile::Device)
-        .with_tstd_levels(crate::tstd_model::LevelValues::unknown().with_avc(25_000, 25_000))
-        .with_tstd_reporting()
-        .with_tstd_stream_rate_bps(8_000_000);
-    let mut monitor = ConformanceMonitor::with_config(config);
-    monitor.configure_main_tstd(&parsed, Duration::ZERO);
-    monitor.collect_main_tstd_events(Duration::ZERO);
-    assert!(monitor.events().iter().any(|event| matches!(
-        event.tstd,
-        Some(crate::tstd_model::Event::Unmodelled {
+        DescriptorLoop::new(&descriptors),
+    )]);
+    assert!(monitor.tstd_findings().iter().any(|finding| matches!(
+        finding,
+        crate::tstd_model::Event::Unmodelled {
             reason: crate::tstd_model::Unmodelled::HrdScheme,
             ..
-        })
+        }
     )));
+    assert!(monitor.events().is_empty());
 }
 
 #[test]
