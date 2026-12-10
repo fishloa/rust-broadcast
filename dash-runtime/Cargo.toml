@@ -21,6 +21,8 @@ broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-f
 broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false, features = ["jiff", "http-date", "url", "dash", "std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 broadcast-dash   = { path = "../broadcast-dash", version = "0.5.0" }
+broadcast-hls    = { path = "../broadcast-hls", version = "0.11.0" }
+bytes            = "1"
 transmux         = { path = "../transmux", version = "0.35.0", default-features = false, features = ["std"] }
 isobmff          = { path = "../isobmff", version = "0.2.0", default-features = false }
 media-plane      = { path = "../media-plane", version = "0.16.0", optional = true, default-features = false, features = ["std"] }
@@ -43,6 +45,8 @@ test-fixtures     = { path = "../test-fixtures" }
 test-harness     = { path = "../test-harness" }
 workspace-guards  = { path = "../workspace-guards" }
 percent-encoding = "2"
+serde_json       = { workspace = true }
+sha2             = { version = "0.11", default-features = false }
 
 [lints]
 workspace = true

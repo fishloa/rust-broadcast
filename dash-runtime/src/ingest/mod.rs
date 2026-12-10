@@ -1,4 +1,5 @@
-//! DASH-IF Live Media Ingest (Interface-1) — sans-IO core (increment P1).
+//! DASH-IF Live Media Ingest — sans-IO cores: Interface-1 (CMAF ingest, this
+//! module and `session`) and Interface-2 (DASH and HLS ingest, [`interface2`]).
 //!
 //! Request classification ([`classify`]), MPD manifest grouping extraction
 //! ([`ManifestGrouping::from_mpd`]), the §5.3 status mapping ([`IngestError::status`]),
@@ -640,6 +641,8 @@ mod tests {
         }
     }
 }
+
+pub mod interface2;
 
 #[cfg(feature = "server")]
 pub mod session;

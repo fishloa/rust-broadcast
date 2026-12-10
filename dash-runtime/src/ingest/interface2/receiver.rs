@@ -1,0 +1,824 @@
+//! The Interface-2 receiving entity: request admission, the object store,
+//! and the §5.3 status of every answer.
+//!
+//! DASH-IF Live Media Ingest v1.3
+//! (`private/specs-verified/dash/dashif-ingest/dashif-live-media-ingest-v1.3.md`):
+//! §5.2 item 1 (POST and PUT carry objects alike), §5.3 items 4-5 (403, 404,
+//! 415, 5xx, 400), §7.1.1 item 1 (DELETE: 200 OK, the emptied folder goes
+//! too), §7.1.2 items 2, 4, 6-7 and Table 6 (objects stay inside the
+//! configured path, a re-sent path overwrites, extension and media type),
+//! §7.3.4 (HLS: media before the playlist that names it).
+//!
+//! The ordering rule of §7.3.4 binds the ingest source, so the receiver does
+//! not refuse a playlist that names an object it does not hold yet: it
+//! reports the names in [`Stored::missing_references`]. FFmpeg's DASH
+//! Interface-2 output sends the MPD before the segments its template names,
+//! and §7.2 sets no upload order for DASH, so a DASH manifest is never
+//! checked for one.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use broadcast_core::ParseWith;
+use broadcast_core::impl_spec_display;
+use broadcast_dash::Mpd;
+use broadcast_hls::{MediaPlaylist, PlaylistKind};
+use bytes::Bytes;
+use http::{Method, StatusCode};
+
+use super::object::{Extension, ObjectRole};
+
+/// The methods a receiving entity answers, for an `Allow` header: PUT and
+/// POST (§5.2 item 1), DELETE (§7.1.1 item 1), and GET/HEAD to serve what it
+/// holds.
+pub const ALLOWED_METHODS: &str = "PUT, POST, DELETE, GET, HEAD";
+
+/// The origin a reference in a stored manifest is resolved against: the
+/// reserved `.invalid` top-level domain (RFC 2606 §2), so a reference that
+/// names another host never resolves to a stored path.
+const RESOLUTION_ORIGIN: &str = "http://receiver.invalid/";
+
+/// Every profile: one object is a segment, a manifest or a key; 64 MiB
+/// holds a 10 s 4K segment at 50 Mbit/s.
+const RECEIVER_MAX_OBJECT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
+/// Embedded: objects held at once.
+const RECEIVER_MAX_OBJECTS_EMBEDDED: usize = 256;
+/// Device: objects held at once.
+const RECEIVER_MAX_OBJECTS_DEVICE: usize = 1024;
+/// Server: objects held at once.
+const RECEIVER_MAX_OBJECTS_SERVER: usize = 16 << 10;
+/// Headend: objects held at once.
+const RECEIVER_MAX_OBJECTS_HEADEND: usize = 64 << 10;
+/// Embedded: bytes held at once.
+const RECEIVER_MAX_STORED_BYTES_EMBEDDED: u64 = 64 << 20;
+/// Device: bytes held at once.
+const RECEIVER_MAX_STORED_BYTES_DEVICE: u64 = 256 << 20;
+/// Server: bytes held at once.
+const RECEIVER_MAX_STORED_BYTES_SERVER: u64 = 4 << 30;
+/// Headend: bytes held at once.
+const RECEIVER_MAX_STORED_BYTES_HEADEND: u64 = 16 << 30;
+
+/// The receiver's bounds: one object, and what the store holds at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReceiverLimits {
+    /// The largest object accepted.
+    pub max_object_bytes: usize,
+    /// The most objects held at once.
+    pub max_objects: usize,
+    /// The most bytes held at once.
+    pub max_stored_bytes: u64,
+    /// The bounds an HLS playlist is read under, to check its references.
+    pub hls: broadcast_hls::limits::Limits,
+    /// The bounds a DASH MPD is read under, to find its initialization
+    /// segments.
+    pub dash: broadcast_dash::limits::Limits,
+}
+
+impl ReceiverLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented
+    /// constant, replaceable through its `with_*` setter.
+    #[must_use]
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_object_bytes: RECEIVER_MAX_OBJECT_BYTES,
+            max_objects: profile.select(
+                RECEIVER_MAX_OBJECTS_EMBEDDED,
+                RECEIVER_MAX_OBJECTS_DEVICE,
+                RECEIVER_MAX_OBJECTS_SERVER,
+                RECEIVER_MAX_OBJECTS_HEADEND,
+            ),
+            max_stored_bytes: profile.select(
+                RECEIVER_MAX_STORED_BYTES_EMBEDDED,
+                RECEIVER_MAX_STORED_BYTES_DEVICE,
+                RECEIVER_MAX_STORED_BYTES_SERVER,
+                RECEIVER_MAX_STORED_BYTES_HEADEND,
+            ),
+            hls: broadcast_hls::limits::Limits::for_profile(profile),
+            dash: broadcast_dash::limits::Limits::for_profile(profile),
+        }
+    }
+
+    /// Replace [`Self::max_object_bytes`].
+    #[must_use]
+    pub const fn with_max_object_bytes(mut self, max_object_bytes: usize) -> Self {
+        self.max_object_bytes = max_object_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_objects`].
+    #[must_use]
+    pub const fn with_max_objects(mut self, max_objects: usize) -> Self {
+        self.max_objects = max_objects;
+        self
+    }
+
+    /// Replace [`Self::max_stored_bytes`].
+    #[must_use]
+    pub const fn with_max_stored_bytes(mut self, max_stored_bytes: u64) -> Self {
+        self.max_stored_bytes = max_stored_bytes;
+        self
+    }
+
+    /// Replace [`Self::hls`].
+    #[must_use]
+    pub const fn with_hls(mut self, hls: broadcast_hls::limits::Limits) -> Self {
+        self.hls = hls;
+        self
+    }
+
+    /// Replace [`Self::dash`].
+    #[must_use]
+    pub const fn with_dash(mut self, dash: broadcast_dash::limits::Limits) -> Self {
+        self.dash = dash;
+        self
+    }
+}
+
+/// What the store does when an object would take it past
+/// [`ReceiverLimits::max_objects`] or [`ReceiverLimits::max_stored_bytes`].
+/// §7.1.1 makes the ingest source responsible for deleting what its
+/// manifests no longer name; a source that does not needs one of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StoreFull {
+    /// Refuse the object with 507 (§5.3 item 5d).
+    Refuse,
+    /// Evict the oldest media objects that no stored manifest names
+    /// (an HLS segment, map or key URI, or a DASH initialization segment),
+    /// and refuse with 507 only when none is left to evict.
+    EvictOldestMedia,
+}
+
+impl StoreFull {
+    /// The lowercase policy label.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            StoreFull::Refuse => "refuse",
+            StoreFull::EvictOldestMedia => "evict_oldest_media",
+        }
+    }
+}
+
+impl_spec_display!(StoreFull);
+
+/// Why a receiver configuration was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ReceiverConfigError {
+    /// The publishing path does not start with `/`, or holds `?`, `#`, an
+    /// empty segment or a dot segment.
+    #[error("publishing path must be an absolute path without query, empty or dot segments")]
+    InvalidPublishingPath,
+}
+
+/// A receiving entity's configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReceiverConfig {
+    publishing_path: String,
+    limits: ReceiverLimits,
+    on_full: StoreFull,
+}
+
+impl ReceiverConfig {
+    /// A receiver for the objects under `publishing_path` (§7.1.2 item 2),
+    /// bounded by `limits`, with `on_full` deciding what a full store does.
+    ///
+    /// # Errors
+    /// [`ReceiverConfigError::InvalidPublishingPath`] for a path that is not
+    /// absolute or carries a query, an empty segment or a dot segment.
+    pub fn new(
+        publishing_path: &str,
+        limits: ReceiverLimits,
+        on_full: StoreFull,
+    ) -> Result<Self, ReceiverConfigError> {
+        let trimmed = publishing_path.trim_end_matches('/');
+        let valid = publishing_path.starts_with('/')
+            && !publishing_path.contains(['?', '#'])
+            && (trimmed.is_empty() || segments_are_clean(trimmed));
+        if !valid {
+            return Err(ReceiverConfigError::InvalidPublishingPath);
+        }
+        Ok(Self {
+            publishing_path: trimmed.to_owned(),
+            limits,
+            on_full,
+        })
+    }
+
+    /// The publishing path, without a trailing `/` (empty for the root).
+    #[must_use]
+    pub fn publishing_path(&self) -> &str {
+        &self.publishing_path
+    }
+
+    /// The bounds.
+    #[must_use]
+    pub fn limits(&self) -> &ReceiverLimits {
+        &self.limits
+    }
+}
+
+/// Whether every `/`-separated segment after the leading `/` is non-empty
+/// and neither `.` nor `..`, plainly or percent-encoded.
+fn segments_are_clean(path: &str) -> bool {
+    path.split('/').skip(1).all(|segment| {
+        let decoded = segment.to_ascii_lowercase().replace("%2e", ".");
+        !segment.is_empty() && decoded != "." && decoded != ".." && !decoded.contains("%2f")
+    })
+}
+
+/// The head of one ingest request: what admission decides on before a byte
+/// of the body is read.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct RequestHead<'a> {
+    /// The request method.
+    pub method: &'a Method,
+    /// The request path, without query.
+    pub path: &'a str,
+    /// The `Content-Type`, when the request carries one.
+    pub content_type: Option<&'a str>,
+    /// The `Content-Length`, when the request declares one.
+    pub content_length: Option<u64>,
+}
+
+impl<'a> RequestHead<'a> {
+    /// A request head with no `Content-Type` and no `Content-Length`.
+    #[must_use]
+    pub fn new(method: &'a Method, path: &'a str) -> Self {
+        Self {
+            method,
+            path,
+            content_type: None,
+            content_length: None,
+        }
+    }
+
+    /// Attach the `Content-Type`.
+    #[must_use]
+    pub fn with_content_type(mut self, content_type: &'a str) -> Self {
+        self.content_type = Some(content_type);
+        self
+    }
+
+    /// Attach the `Content-Length`.
+    #[must_use]
+    pub fn with_content_length(mut self, content_length: u64) -> Self {
+        self.content_length = Some(content_length);
+        self
+    }
+}
+
+/// Why a request was refused, and the status it is answered with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// A method other than PUT, POST, DELETE, GET or HEAD: 405 with
+    /// [`ALLOWED_METHODS`].
+    #[error("method not allowed")]
+    MethodNotAllowed,
+    /// The path is outside the publishing path, or carries an empty or dot
+    /// segment: 403 (§7.1.2 item 2, §5.3 item 4).
+    #[error("path outside the publishing path (§7.1.2 item 2)")]
+    OutsidePublishingPath,
+    /// The extension is not one Table 6 or §7.3.1 names: 415 (§5.3 item 5b).
+    #[error("file extension not permitted (Table 6)")]
+    UnsupportedExtension,
+    /// The `Content-Type` is not one Table 6 permits with the extension: 415
+    /// (§5.3 item 5b).
+    #[error("media type not permitted for the extension (Table 6)")]
+    ContentTypeMismatch,
+    /// The object is larger than [`ReceiverLimits::max_object_bytes`]: 400
+    /// (§5.3 item 5e).
+    #[error(transparent)]
+    ObjectTooLarge(broadcast_core::error::LimitExceeded),
+    /// The store is full and [`StoreFull`] could not make room: 507
+    /// (§5.3 item 5d).
+    #[error("object store full (§5.3 item 5d)")]
+    StoreFull,
+    /// A GET or HEAD of a path the store does not hold: 404.
+    #[error("object not found")]
+    NotFound,
+}
+
+impl Refusal {
+    /// The status the request is answered with.
+    #[must_use]
+    pub fn status(&self) -> StatusCode {
+        match self {
+            Refusal::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            Refusal::OutsidePublishingPath => StatusCode::FORBIDDEN,
+            Refusal::UnsupportedExtension | Refusal::ContentTypeMismatch => {
+                StatusCode::UNSUPPORTED_MEDIA_TYPE
+            }
+            Refusal::ObjectTooLarge(_) => StatusCode::BAD_REQUEST,
+            Refusal::StoreFull => StatusCode::INSUFFICIENT_STORAGE,
+            Refusal::NotFound => StatusCode::NOT_FOUND,
+        }
+    }
+}
+
+/// An admitted store request, waiting for its body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreTicket {
+    path: String,
+    extension: Extension,
+    content_type: Option<String>,
+}
+
+impl StoreTicket {
+    /// The path the object is stored under.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The object's extension.
+    #[must_use]
+    pub fn extension(&self) -> Extension {
+        self.extension
+    }
+}
+
+/// What an admitted request does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Admission {
+    /// PUT or POST: read the body and hand it to [`Receiver::store`].
+    Store(StoreTicket),
+    /// DELETE: call [`Receiver::delete`].
+    Delete {
+        /// The path to delete.
+        path: String,
+    },
+    /// GET or HEAD: answer from [`Receiver::fetch`].
+    Fetch {
+        /// The path to serve.
+        path: String,
+        /// HEAD: answer without the body.
+        head_only: bool,
+    },
+}
+
+/// One stored object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredObject {
+    bytes: Bytes,
+    extension: Extension,
+    content_type: Option<String>,
+}
+
+impl StoredObject {
+    /// The object's bytes, exactly as received.
+    #[must_use]
+    pub fn bytes(&self) -> &Bytes {
+        &self.bytes
+    }
+
+    /// The object's extension.
+    #[must_use]
+    pub fn extension(&self) -> Extension {
+        self.extension
+    }
+
+    /// The media type the object is served with: the one it was sent with,
+    /// else the first Table 6 lists for its extension; `None` for a `.ts`
+    /// sent without one.
+    #[must_use]
+    pub fn content_type(&self) -> Option<&str> {
+        self.content_type
+            .as_deref()
+            .or_else(|| self.extension.media_types().first().copied())
+    }
+}
+
+/// The outcome of a stored object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Stored {
+    /// The path held an object before, which this one overwrote (§7.1.2
+    /// item 4).
+    pub replaced: bool,
+    /// The objects [`StoreFull::EvictOldestMedia`] removed to make room, in
+    /// eviction order.
+    pub evicted: Vec<String>,
+    /// For an HLS media playlist: the stored paths it names (segment, map
+    /// and key URIs) that the store does not hold, in playlist order. §7.3.4
+    /// requires the source to upload them first.
+    pub missing_references: Vec<String>,
+    /// The object is a manifest the receiver could not read to find what it
+    /// names. It is stored all the same.
+    pub manifest_unreadable: bool,
+}
+
+impl Stored {
+    /// The status the request is answered with: 200 OK.
+    #[must_use]
+    pub fn status(&self) -> StatusCode {
+        StatusCode::OK
+    }
+}
+
+/// The outcome of a DELETE (§7.1.1 item 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Deleted {
+    /// The store held the path. A DELETE of an absent path still answers
+    /// 200: a source resends after a lost answer (§5.3 items 2-3), and the
+    /// content it asked to remove is gone either way.
+    pub existed: bool,
+    /// The folder that held the last object under it, removed with it
+    /// (§7.1.1 item 1b): only the immediate parent, never the publishing
+    /// path itself.
+    pub folder_removed: Option<String>,
+}
+
+impl Deleted {
+    /// The status the request is answered with: 200 OK (§7.1.1 item 1a).
+    #[must_use]
+    pub fn status(&self) -> StatusCode {
+        StatusCode::OK
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Entry {
+    object: StoredObject,
+    seq: u64,
+}
+
+/// The receiving entity of one publishing path: it admits requests, holds
+/// the objects, and serves them back.
+#[derive(Debug, Clone)]
+pub struct Receiver {
+    config: ReceiverConfig,
+    objects: HashMap<String, Entry>,
+    order: BTreeMap<u64, String>,
+    next_seq: u64,
+    stored_bytes: u64,
+    referenced: HashSet<String>,
+}
+
+impl Receiver {
+    /// An empty store.
+    #[must_use]
+    pub fn new(config: ReceiverConfig) -> Self {
+        Self {
+            config,
+            objects: HashMap::new(),
+            order: BTreeMap::new(),
+            next_seq: 0,
+            stored_bytes: 0,
+            referenced: HashSet::new(),
+        }
+    }
+
+    /// The configuration.
+    #[must_use]
+    pub fn config(&self) -> &ReceiverConfig {
+        &self.config
+    }
+
+    /// How many objects the store holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.objects.len()
+    }
+
+    /// Whether the store holds nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+
+    /// How many bytes the store holds.
+    #[must_use]
+    pub fn stored_bytes(&self) -> u64 {
+        self.stored_bytes
+    }
+
+    /// Decide a request from its head alone.
+    ///
+    /// # Errors
+    /// The [`Refusal`] to answer with, before any of the body is read.
+    pub fn admit(&self, head: &RequestHead<'_>) -> Result<Admission, Refusal> {
+        enum Op {
+            Store,
+            Delete,
+            Fetch { head_only: bool },
+        }
+        let op = match *head.method {
+            Method::PUT | Method::POST => Op::Store,
+            Method::DELETE => Op::Delete,
+            Method::GET => Op::Fetch { head_only: false },
+            Method::HEAD => Op::Fetch { head_only: true },
+            _ => return Err(Refusal::MethodNotAllowed),
+        };
+        if !self.is_inside(head.path) {
+            return Err(Refusal::OutsidePublishingPath);
+        }
+        let path = head.path.to_owned();
+        match op {
+            Op::Delete => Ok(Admission::Delete { path }),
+            Op::Fetch { head_only } => Ok(Admission::Fetch { path, head_only }),
+            Op::Store => {
+                let extension =
+                    Extension::of_path(head.path).ok_or(Refusal::UnsupportedExtension)?;
+                if let Some(content_type) = head.content_type
+                    && !extension.permits(content_type)
+                {
+                    return Err(Refusal::ContentTypeMismatch);
+                }
+                if let Some(length) = head.content_length {
+                    self.check_object_size(length)?;
+                }
+                Ok(Admission::Store(StoreTicket {
+                    path,
+                    extension,
+                    content_type: head.content_type.map(str::to_owned),
+                }))
+            }
+        }
+    }
+
+    fn is_inside(&self, path: &str) -> bool {
+        let base = self.config.publishing_path.as_str();
+        path.strip_prefix(base)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_some_and(|rest| !rest.is_empty())
+            && !path.contains(['?', '#'])
+            && segments_are_clean(path)
+    }
+
+    fn check_object_size(&self, length: u64) -> Result<(), Refusal> {
+        let limit = self.config.limits.max_object_bytes;
+        broadcast_core::len::check_limit(length, limit as u64, "interface-2 object bytes")
+            .map(drop)
+            .map_err(Refusal::ObjectTooLarge)
+    }
+
+    /// Store `body` under the ticket's path, overwriting what the path held
+    /// (§7.1.2 item 4).
+    ///
+    /// # Errors
+    /// [`Refusal::ObjectTooLarge`] for a body over the object bound, and
+    /// [`Refusal::StoreFull`] when the store cannot make room.
+    pub fn store(&mut self, ticket: StoreTicket, body: Bytes) -> Result<Stored, Refusal> {
+        self.check_object_size(body.len() as u64)?;
+        let incoming = body.len() as u64;
+        let previous = self
+            .objects
+            .get(&ticket.path)
+            .map(|e| e.object.bytes.len() as u64);
+        let mut evicted = Vec::new();
+        loop {
+            let count = self.objects.len() + usize::from(previous.is_none());
+            let bytes = self
+                .stored_bytes
+                .saturating_sub(previous.unwrap_or(0))
+                .saturating_add(incoming);
+            let limits = &self.config.limits;
+            if count <= limits.max_objects && bytes <= limits.max_stored_bytes {
+                break;
+            }
+            let victim = match self.config.on_full {
+                StoreFull::Refuse => None,
+                StoreFull::EvictOldestMedia => self.oldest_evictable(&ticket.path),
+            };
+            match victim {
+                Some(path) => {
+                    self.remove(&path);
+                    evicted.push(path);
+                }
+                None => {
+                    if !evicted.is_empty() {
+                        self.refresh_references();
+                    }
+                    return Err(Refusal::StoreFull);
+                }
+            }
+        }
+        let replaced = self.remove(&ticket.path);
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.order.insert(seq, ticket.path.clone());
+        self.stored_bytes = self.stored_bytes.saturating_add(incoming);
+        let object = StoredObject {
+            bytes: body,
+            extension: ticket.extension,
+            content_type: ticket.content_type,
+        };
+        self.objects
+            .insert(ticket.path.clone(), Entry { object, seq });
+
+        let mut outcome = Stored {
+            replaced,
+            evicted,
+            missing_references: Vec::new(),
+            manifest_unreadable: false,
+        };
+        if ticket.extension.role() == ObjectRole::Manifest {
+            match self.references_of(&ticket.path) {
+                Some(references) => {
+                    if ticket.extension == Extension::M3u8 {
+                        outcome.missing_references = references
+                            .into_iter()
+                            .filter(|r| !self.objects.contains_key(r))
+                            .collect();
+                    }
+                }
+                None => outcome.manifest_unreadable = true,
+            }
+        }
+        if replaced
+            || ticket.extension.role() == ObjectRole::Manifest
+            || !outcome.evicted.is_empty()
+        {
+            self.refresh_references();
+        }
+        Ok(outcome)
+    }
+
+    /// Remove `path` (§7.1.1 item 1).
+    pub fn delete(&mut self, path: &str) -> Deleted {
+        let existed = self.remove(path);
+        if existed {
+            self.refresh_references();
+        }
+        let folder_removed = existed.then(|| self.emptied_folder(path)).flatten();
+        Deleted {
+            existed,
+            folder_removed,
+        }
+    }
+
+    /// The object stored under `path`.
+    ///
+    /// # Errors
+    /// [`Refusal::NotFound`] when the store does not hold it.
+    pub fn fetch(&self, path: &str) -> Result<&StoredObject, Refusal> {
+        self.objects
+            .get(path)
+            .map(|e| &e.object)
+            .ok_or(Refusal::NotFound)
+    }
+
+    fn remove(&mut self, path: &str) -> bool {
+        match self.objects.remove(path) {
+            Some(entry) => {
+                self.order.remove(&entry.seq);
+                self.stored_bytes = self
+                    .stored_bytes
+                    .saturating_sub(entry.object.bytes.len() as u64);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn emptied_folder(&self, path: &str) -> Option<String> {
+        let (folder, _) = path.rsplit_once('/')?;
+        if folder.len() <= self.config.publishing_path.len() {
+            return None;
+        }
+        let prefix = format!("{folder}/");
+        let still_used = self.objects.keys().any(|k| k.starts_with(&prefix));
+        (!still_used).then(|| folder.to_owned())
+    }
+
+    fn oldest_evictable(&self, keep: &str) -> Option<String> {
+        self.order
+            .values()
+            .find(|path| {
+                path.as_str() != keep
+                    && !self.referenced.contains(path.as_str())
+                    && self
+                        .objects
+                        .get(path.as_str())
+                        .is_some_and(|e| e.object.extension.role() == ObjectRole::Media)
+            })
+            .cloned()
+    }
+
+    fn refresh_references(&mut self) {
+        let manifests: Vec<String> = self
+            .objects
+            .iter()
+            .filter(|(_, e)| e.object.extension.role() == ObjectRole::Manifest)
+            .map(|(p, _)| p.clone())
+            .collect();
+        self.referenced = manifests
+            .iter()
+            .filter_map(|p| self.references_of(p))
+            .flatten()
+            .collect();
+    }
+
+    /// The stored paths the manifest at `path` names, or `None` when it
+    /// cannot be read.
+    fn references_of(&self, path: &str) -> Option<Vec<String>> {
+        let entry = self.objects.get(path)?;
+        let bytes = &entry.object.bytes;
+        match entry.object.extension {
+            Extension::M3u8 => hls_references(path, bytes, &self.config.limits.hls),
+            Extension::Mpd => dash_init_references(path, bytes, &self.config.limits.dash),
+            _ => Some(Vec::new()),
+        }
+    }
+}
+
+/// `reference` resolved against the manifest at `manifest_path`, as a path
+/// of this receiver; `None` for a reference to another host.
+fn resolve(manifest_path: &str, reference: &str) -> Option<String> {
+    let origin = url::Url::parse(RESOLUTION_ORIGIN).ok()?;
+    let base = origin.join(manifest_path).ok()?;
+    let target = base.join(reference).ok()?;
+    (target.origin() == origin.origin()).then(|| target.path().to_owned())
+}
+
+/// The segment, map and key URIs of an HLS media playlist (§7.3.4: segment,
+/// key file, playlist); empty for a multivariant playlist, whose variant
+/// playlists §7.3.4 does not order.
+fn hls_references(
+    path: &str,
+    bytes: &[u8],
+    limits: &broadcast_hls::limits::Limits,
+) -> Option<Vec<String>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    if PlaylistKind::of(text) != PlaylistKind::Media {
+        return Some(Vec::new());
+    }
+    let playlist = MediaPlaylist::parse(text, limits).ok()?;
+    let mut uris: Vec<String> = Vec::new();
+    for segment in &playlist.segments {
+        for (_, key) in segment.key_tags() {
+            if let Ok(key) = key
+                && let Some(uri) = key.uri
+            {
+                uris.push(uri);
+            }
+        }
+        if let Some(map) = &segment.map {
+            uris.push(map.uri.clone());
+        }
+        uris.push(segment.uri.clone());
+    }
+    let mut out: Vec<String> = Vec::new();
+    for uri in uris {
+        if let Some(resolved) = resolve(path, &uri)
+            && !out.contains(&resolved)
+        {
+            out.push(resolved);
+        }
+    }
+    Some(out)
+}
+
+/// The initialization segments a DASH MPD's `SegmentTemplate@initialization`
+/// names for each Representation (ISO/IEC 23009-1 §5.3.9.4.4).
+fn dash_init_references(
+    path: &str,
+    bytes: &[u8],
+    limits: &broadcast_dash::limits::Limits,
+) -> Option<Vec<String>> {
+    let mpd = Mpd::parse_with(bytes, limits).ok()?;
+    let mut out = Vec::new();
+    for period in &mpd.periods {
+        for set in &period.adaptation_sets {
+            for rep in &set.representations {
+                let init = rep
+                    .segment
+                    .template
+                    .as_ref()
+                    .and_then(|t| t.initialization.as_deref())
+                    .or_else(|| {
+                        set.segment
+                            .template
+                            .as_ref()
+                            .and_then(|t| t.initialization.as_deref())
+                    })
+                    .or_else(|| {
+                        period
+                            .segment
+                            .template
+                            .as_ref()
+                            .and_then(|t| t.initialization.as_deref())
+                    });
+                let Some(template) = init else { continue };
+                if let Ok(name) = broadcast_dash::template::substitute(
+                    template,
+                    &rep.id,
+                    None,
+                    None,
+                    rep.bandwidth,
+                ) && let Some(resolved) = resolve(path, &name)
+                {
+                    out.push(resolved);
+                }
+            }
+        }
+    }
+    Some(out)
+}
