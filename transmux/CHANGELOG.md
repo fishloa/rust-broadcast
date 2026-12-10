@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Program Stream AC-3 splitting tracks a read offset into its buffer and compacts once per feed instead of draining the buffer once per frame (one front memmove removed per frame; frame bytes, offsets and damage unchanged).
+- TS mux packet interleaving uses a stable deque instead of a sorted vector with mid-inserts and front drains (`ts/h264-aac.ts` bench 362.64 → 336.48 µs, 7.2% faster within noise), and the TS demux computes gap diagnostics lazily and avoids repeated per-access-unit allocations (whole-stream benches 8.7-17.3% faster); output bytes, event order and damage reports are unchanged.
 - CENC `cbcs` encryption/decryption and HLS Sample-AES now expand the AES-128 key once per sample or NAL instead of once per crypt run, and CBC decrypt uses the multi-block backend. In the 1 MiB four-subsample benchmark, `cbcs` 1:9 encrypt measured 653 us -> 273 us and decrypt 495 us -> 161 us; `cbcs` 5:5 decrypt 416 us -> 169 us; Sample-AES H.264 NALs measured 48.3 us -> 35.8 us (encrypt). Ciphertext and chain IVs are byte-identical. The 5:5 encrypt and sample-AES decrypt deltas are within the drift shown by the untouched CTR control on this shared host.
 
 ### Fixed

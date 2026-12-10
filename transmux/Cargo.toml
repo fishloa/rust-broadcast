@@ -210,6 +210,10 @@ harness = false
 name    = "cenc"
 harness = false
 
+[[bench]]
+name    = "ts_mux"
+harness = false
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
