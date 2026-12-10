@@ -25,7 +25,12 @@ thiserror  = { version = "2", default-features = false }
 serde      = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
 
 [dev-dependencies]
+criterion = { workspace = true, features = ["html_reports"] }
 test-fixtures = { path = "../test-fixtures" }
+
+[[bench]]
+name = "scan"
+harness = false
 
 [features]
 default = ["std"]

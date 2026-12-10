@@ -94,6 +94,7 @@ name = "split_audio_frames"
 required-features = ["std", "aac", "ac3"]
 
 [dev-dependencies]
+criterion = { workspace = true, features = ["html_reports"] }
 test-fixtures = { path = "../test-fixtures" }
 test-alloc = { path = "../test-alloc" }
 # The synthetic E-AC-3 syncframe builders (`test_harness::ac3`) the AC-3 tests
@@ -105,6 +106,10 @@ test-harness = { path = "../test-harness" }
 # than a hand-built bitstream. Dev-only: the library keeps only its four deps.
 mpeg-ts = { path = "../mpeg-ts", default-features = false }
 mpeg-pes = { path = "../mpeg-pes", default-features = false }
+
+[[bench]]
+name = "rbsp"
+harness = false
 
 [[test]]
 name = "au_copy_linear"
