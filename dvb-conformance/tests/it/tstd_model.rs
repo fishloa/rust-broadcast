@@ -248,3 +248,212 @@ fn real_capture_public_bsys_no_overflow() {
 fn real_capture_private_bsys_no_overflow() {
     real_capture_bsys("ts/france-tnt-uhf32-si-audio.ts");
 }
+
+// Published level-table values, cited here because H.222.0 does not carry
+// them and no private transcription exists for these codec level tables.
+// H.262 | ISO/IEC 13818-2 Table 8-13/8-14, Main Profile/Main Level:
+// Rmax = 15 Mbit/s, VBVmax = 1 835 008 bits.
+// H.264 | ISO/IEC 14496-10 Annex A Table A-1, level 4.0:
+// MaxBR = 25 000 (1200 bit/s units), MaxCPB = 25 000 (1200-byte units).
+const MPEG2_MAIN_RMAX_BPS: u64 = 15_000_000;
+const MPEG2_MAIN_VBVMAX_BITS: u64 = 1_835_008;
+const AVC_L4_MAX_BR_UNITS: u64 = 25_000;
+const AVC_L4_MAX_CPB_UNITS: u64 = 25_000;
+
+fn test_levels() -> LevelValues {
+    LevelValues::unknown()
+        .with_mpeg2(MPEG2_MAIN_RMAX_BPS, MPEG2_MAIN_VBVMAX_BITS)
+        .with_avc(AVC_L4_MAX_BR_UNITS, AVC_L4_MAX_CPB_UNITS)
+}
+
+fn pmt_streams(data: &[u8]) -> Vec<(Pid, u8)> {
+    let mut found = Vec::new();
+    for packet in data.chunks_exact(TS_PACKET) {
+        let Ok(packet) = TsPacket::parse(packet) else {
+            continue;
+        };
+        if !packet.header.pusi || packet.payload.is_none_or(|p| p.is_empty()) {
+            continue;
+        }
+        let payload = packet.payload.expect("checked above");
+        let start = usize::from(payload[0]) + 1;
+        let Some(section) = payload.get(start..) else {
+            continue;
+        };
+        let Some(len) = section_total(section) else {
+            continue;
+        };
+        let Some(section) = section.get(..len) else {
+            continue;
+        };
+        if let Ok(pmt) = dvb_si::tables::pmt::PmtSection::parse(section) {
+            for stream in pmt.streams {
+                found.push((stream.elementary_pid, stream.stream_type.to_u8()));
+            }
+            if !found.is_empty() {
+                break;
+            }
+        }
+    }
+    found.sort_by_key(|(pid, _)| pid.value());
+    found.dedup();
+    found
+}
+
+fn real_capture_monitor(name: &str, rate: u64) {
+    let Some(path) = test_fixtures::require(name, "tstd_model") else {
+        return;
+    };
+    let mut file = std::fs::File::open(path).expect("open capture");
+    let mut data = Vec::new();
+    file.read_to_end(&mut data).expect("read capture");
+    data.truncate(data.len() / TS_PACKET * TS_PACKET);
+    let streams = pmt_streams(&data);
+    assert!(!streams.is_empty(), "capture must carry a PMT");
+    let config = dvb_conformance::Config::for_profile(broadcast_core::Profile::Server)
+        .with_tstd_levels(test_levels())
+        .with_tstd_reporting()
+        .with_tstd_transport_rate(rate);
+    let mut monitor = dvb_conformance::ConformanceMonitor::with_config(config);
+    let mut tstd_events = Vec::new();
+    for (index, packet) in data.chunks_exact(TS_PACKET).enumerate() {
+        let t = Duration::from_secs_f64(index as f64 * TS_PACKET as f64 / rate as f64);
+        for event in monitor.feed(packet, t) {
+            if let Some(finding) = &event.tstd {
+                tstd_events.push((event.pid, finding.name().to_owned(), format!("{finding:?}")));
+            }
+        }
+    }
+    let model = monitor.main_tstd();
+    for (pid, stream_type) in &streams {
+        let video = matches!(stream_type, 0x02 | 0x1B | 0x24);
+        let audio = matches!(stream_type, 0x03 | 0x04 | 0x0F | 0x81);
+        if *stream_type == 0x02 {
+            assert!(
+                tstd_events.iter().any(|(event_pid, kind, detail)| {
+                    *event_pid == Some(*pid)
+                        && kind == "unmodelled"
+                        && detail.contains("MissingLevelValue")
+                }),
+                "{name}: MPEG-2 video PID 0x{pid:04X} must report the missing VBV size"
+            );
+        } else if video {
+            assert!(
+                model.is_modelled(*pid, Buffer::Mbn) || model.is_modelled(*pid, Buffer::Ebn),
+                "{name}: video PID 0x{pid:04X} must have a modelled buffer"
+            );
+        } else if audio {
+            assert!(
+                model.is_modelled(*pid, Buffer::Bn),
+                "{name}: audio PID 0x{pid:04X} must have a modelled Bn"
+            );
+        }
+    }
+    let unexpected: Vec<_> = tstd_events
+        .iter()
+        .filter(|(_, kind, detail)| *kind == "unmodelled" && !detail.contains("MissingLevelValue"))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "{name}: unexpected unmodelled reason: {unexpected:?}"
+    );
+
+    let faults: Vec<_> = tstd_events
+        .iter()
+        .filter(|(_, name, _)| matches!(name.as_str(), "overflow" | "underflow"))
+        .collect();
+    assert!(
+        faults.is_empty(),
+        "{name}: T-STD overflow/underflow: {faults:?}"
+    );
+}
+
+fn capture_rate(data: &[u8]) -> u64 {
+    let mut samples = Vec::new();
+    for (index, packet) in data.chunks_exact(TS_PACKET).enumerate() {
+        if let Some(ticks) = pcr_ticks(packet) {
+            samples.push((index, ticks));
+        }
+    }
+    let mut rates = Vec::new();
+    for pair in samples.windows(2) {
+        let (first_index, first_ticks) = pair[0];
+        let (last_index, last_ticks) = pair[1];
+        let delta = last_ticks.saturating_sub(first_ticks);
+        if delta > 0 && last_index > first_index {
+            rates.push(delta as f64 / 27e6 / (last_index - first_index) as f64 * TS_PACKET as f64);
+        }
+    }
+    rates.sort_by(f64::total_cmp);
+    let rate = rates[rates.len() / 2] as u64;
+    assert!(rate > 0, "capture must carry usable PCRs");
+    rate
+}
+
+#[test]
+fn whole_monitor_real_capture_france2() {
+    let Some(path) = test_fixtures::require("ts/france2.ts", "tstd_model") else {
+        return;
+    };
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .expect("open capture")
+        .read_to_end(&mut data)
+        .expect("read capture");
+    data.truncate(data.len() / TS_PACKET * TS_PACKET);
+    // `france2-provenance.md`: 16 000 packets / 3 008 000 bytes = 8 s.
+    const FRANCE2_SECONDS: u64 = 8;
+    real_capture_monitor("ts/france2.ts", data.len() as u64 / FRANCE2_SECONDS);
+}
+
+#[test]
+fn whole_monitor_real_capture_tnt_video_head() {
+    let Some(path) = test_fixtures::require("ts/france-tnt-uhf32-video-head-6-mb.ts", "tstd_model")
+    else {
+        return;
+    };
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .expect("open capture")
+        .read_to_end(&mut data)
+        .expect("read capture");
+    data.truncate(data.len() / TS_PACKET * TS_PACKET);
+    real_capture_monitor(
+        "ts/france-tnt-uhf32-video-head-6-mb.ts",
+        capture_rate(&data),
+    );
+}
+
+#[test]
+fn whole_monitor_real_capture_tnt_video_w30() {
+    let Some(path) =
+        test_fixtures::require("ts/france-tnt-uhf32-video-w30-mb-10-mb.ts", "tstd_model")
+    else {
+        return;
+    };
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .expect("open capture")
+        .read_to_end(&mut data)
+        .expect("read capture");
+    data.truncate(data.len() / TS_PACKET * TS_PACKET);
+    real_capture_monitor(
+        "ts/france-tnt-uhf32-video-w30-mb-10-mb.ts",
+        capture_rate(&data),
+    );
+}
+
+#[test]
+fn whole_monitor_real_capture_hotbird_video_head() {
+    let Some(path) = test_fixtures::require("ts/hotbird-mhp-video-head-6-mb.ts", "tstd_model")
+    else {
+        return;
+    };
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .expect("open capture")
+        .read_to_end(&mut data)
+        .expect("read capture");
+    data.truncate(data.len() / TS_PACKET * TS_PACKET);
+    real_capture_monitor("ts/hotbird-mhp-video-head-6-mb.ts", capture_rate(&data));
+}
