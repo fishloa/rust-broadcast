@@ -494,11 +494,12 @@ fn mid_stream_start_reports_none_never_a_guess() {
             .expect("sequence header");
         let seq_bytes =
             &stream[seq_obu.offset()..seq_obu.payload_offset() + seq_obu.payload().len()];
+        let mut findings = broadcast_bitstream::findings::Findings::new();
         let mut full = FrameTracker::new();
         let mut full_headers = Vec::new();
         let mut full_states = Vec::new();
         for obu in &obus {
-            full_headers.push(full.push(obu, &limits()).expect("full walk").cloned());
+            full_headers.push(full.push(obu, &limits(), &mut findings).cloned());
             full_states.push(full.state().clone());
         }
         let unit_starts: Vec<usize> = obus
@@ -513,11 +514,11 @@ fn mid_stream_start_reports_none_never_a_guess() {
             let mid_obus = walk_low_overhead(&cut, &limits(), &mut Default::default());
             assert_eq!(mid_obus.len(), obus.len() - start + 1, "{name}");
             let mut mid = FrameTracker::new();
-            mid.push(&mid_obus[0], &limits()).expect("sequence header");
+            mid.push(&mid_obus[0], &limits(), &mut findings);
             for (offset, obu) in mid_obus.iter().enumerate().skip(1) {
                 let index = start + offset - 1;
                 let context = format!("{name} from OBU {start}, OBU {index}");
-                let header = mid.push(obu, &limits()).expect("mid walk").cloned();
+                let header = mid.push(obu, &limits(), &mut findings).cloned();
                 match (&full_headers[index], &header) {
                     (Some(full), Some(mid)) => assert_equal_or_unknown(&context, full, mid),
                     (Some(_), None) => panic!("{context}: frame header skipped mid-stream"),
@@ -527,6 +528,7 @@ fn mid_stream_start_reports_none_never_a_guess() {
                 assert_state_equal_or_unknown(&context, &full_states[index], mid.state());
             }
         }
+        assert!(findings.is_empty(), "{name}: findings");
     }
 }
 

@@ -3625,18 +3625,42 @@ impl FrameTracker {
 
     /// Take one OBU. Returns the frame header when this OBU started a new
     /// frame (a frame header before any sequence header is not read).
-    pub fn push(&mut self, obu: &Obu<'_>, limits: &Av1Limits) -> Result<Option<&FrameHeader>> {
+    ///
+    /// A malformed sequence or frame header is a [`ParseFinding`]: the
+    /// sequence header (for the former) and every reference slot are
+    /// forgotten, and the walk goes on. So is an `OBU_REDUNDANT_FRAME_HEADER`
+    /// outside a frame (§6.8.1).
+    pub fn push(
+        &mut self,
+        obu: &Obu<'_>,
+        limits: &Av1Limits,
+        findings: &mut Findings,
+    ) -> Option<&FrameHeader> {
         match obu.header.obu_type {
             ObuType::TemporalDelimiter => self.seen_frame_header = false,
-            ObuType::SequenceHeader => {
-                self.sequence = Some(SequenceHeader::parse(obu.payload, limits)?);
+            ObuType::SequenceHeader => match SequenceHeader::parse(obu.payload, limits) {
+                Ok(seq) => self.sequence = Some(seq),
+                Err(error) => {
+                    findings.push(ParseFinding::parameter_set("AV1 sequence header", &error));
+                    self.sequence = None;
+                    self.forget();
+                }
+            },
+            ObuType::RedundantFrameHeader => {
+                if !self.seen_frame_header {
+                    findings.push(ParseFinding::obu(obu.offset));
+                }
             }
-            ObuType::RedundantFrameHeader => {}
             ObuType::FrameHeader | ObuType::Frame => {
-                let Some(seq) = self.sequence.as_ref() else {
-                    return Ok(None);
+                let seq = self.sequence.as_ref()?;
+                let header = match FrameHeader::parse(obu, seq, limits, &mut self.state) {
+                    Ok(header) => header,
+                    Err(error) => {
+                        findings.push(ParseFinding::parameter_set("AV1 frame header", &error));
+                        self.forget();
+                        return None;
+                    }
                 };
-                let header = FrameHeader::parse(obu, seq, limits, &mut self.state)?;
                 self.seen_frame_header = if header.show_existing_frame {
                     false
                 } else if obu.header.obu_type == ObuType::Frame {
@@ -3646,7 +3670,7 @@ impl FrameTracker {
                     true
                 };
                 self.current = Some(header);
-                return Ok(self.current.as_ref());
+                return self.current.as_ref();
             }
             ObuType::TileGroup => {
                 let tile_info = self.current.as_ref().and_then(FrameHeader::tile_info);
@@ -3659,15 +3683,23 @@ impl FrameTracker {
             }
             _ => {}
         }
-        Ok(None)
+        None
+    }
+
+    fn forget(&mut self) {
+        self.state.forget();
+        self.current = None;
+        self.seen_frame_header = false;
     }
 }
 
 /// Classify the temporal units of a walk from its start (§7.5), reading the
-/// frame headers through one [`FrameTracker`].
+/// frame headers through one [`FrameTracker`]; a malformed header is a
+/// finding, not a failed walk. Only the caller's temporal-unit limit fails it.
 pub fn classify_temporal_units(
     obus: &[Obu<'_>],
     limits: &Av1Limits,
+    findings: &mut Findings,
 ) -> Result<Vec<TemporalUnitFacts>> {
     let mut facts: Vec<TemporalUnitFacts> = Vec::new();
     let mut tracker = FrameTracker::new();
@@ -3694,7 +3726,7 @@ pub fn classify_temporal_units(
         );
         let first = is_frame && !entry.has_frame;
         entry.has_frame |= is_frame;
-        let Some(header) = tracker.push(obu, limits)? else {
+        let Some(header) = tracker.push(obu, limits, findings) else {
             continue;
         };
         if first {

@@ -1,8 +1,8 @@
 #![no_main]
 
 use broadcast_bitstream::av1::{
-    Av1Limits, DecoderState, FrameHeader, ObuHeader, ObuType, SequenceHeader, TileGroupLayout,
-    classify_temporal_units, walk_annex_b, walk_low_overhead,
+    Av1Limits, DecoderState, FrameHeader, FrameTracker, ObuHeader, ObuType, SequenceHeader,
+    TileGroupLayout, classify_temporal_units, walk_annex_b, walk_low_overhead,
 };
 use broadcast_bitstream::findings::Findings;
 use broadcast_core::Profile;
@@ -10,8 +10,9 @@ use libfuzzer_sys::fuzz_target;
 
 // Arbitrary bytes through both OBU walkers, then every reader over the walked
 // OBUs in stream order: sequence headers, frame headers with one threaded
-// reference state, tile-group layouts of OBU_FRAME and OBU_TILE_GROUP, and the
-// temporal-unit classifier. No read may panic or loop without bound.
+// reference state, tile-group layouts of OBU_FRAME and OBU_TILE_GROUP, the
+// frame tracker and the temporal-unit classifier. No read may panic or loop
+// without bound.
 fuzz_target!(|data: &[u8]| {
     let limits = Av1Limits::for_profile(Profile::Embedded)
         .with_max_obu_bytes(1 << 16)
@@ -23,8 +24,10 @@ fuzz_target!(|data: &[u8]| {
         let mut sequence = None;
         let mut state = DecoderState::new();
         let mut frame = None;
+        let mut tracker = FrameTracker::new();
         for obu in obus.iter() {
             let _ = ObuHeader::parse(&data[obu.offset()..]);
+            let _ = tracker.push(obu, &limits, &mut findings);
             match obu.header().obu_type() {
                 ObuType::SequenceHeader => {
                     if let Ok(seq) = SequenceHeader::parse(obu.payload(), &limits) {
@@ -49,6 +52,6 @@ fuzz_target!(|data: &[u8]| {
                 _ => {}
             }
         }
-        let _ = classify_temporal_units(obus, &limits);
+        let _ = classify_temporal_units(obus, &limits, &mut findings);
     }
 });
