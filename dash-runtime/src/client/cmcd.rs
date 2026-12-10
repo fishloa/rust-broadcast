@@ -37,9 +37,12 @@ pub const CID_REQUEST_TYPE: &str = "urn:mpeg:dash:cmcd#cid";
 pub const SID_REQUEST_TYPE: &str = "urn:mpeg:dash:cmcd#sid";
 /// Table K.8 `@mode` value for header transmission.
 const MODE_HEADER: &str = "header";
-/// Table K.8: `contentId` and `sessionID` are at most 64 characters.
+/// ISO/IEC 23009-1:2026 §K.3.7 Table K.8: `contentId` and `sessionID` are
+/// at most 64 characters.
 const MAX_ID_CHARS: usize = 64;
 const BITS_PER_KILOBIT: u64 = 1000;
+/// Half of [`BITS_PER_KILOBIT`]: kbps are rounded to the nearest integer.
+const KBPS_ROUNDING_BIAS: u64 = 500;
 
 /// Whether CMCD travels as a query argument or in headers (Table K.8 `mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,7 +171,7 @@ pub(crate) struct CmcdRequest<'a> {
 }
 
 fn kbps(bits: u64) -> i64 {
-    i64::try_from((bits + BITS_PER_KILOBIT / 2) / BITS_PER_KILOBIT).unwrap_or(i64::MAX)
+    i64::try_from((bits + KBPS_ROUNDING_BIAS) / BITS_PER_KILOBIT).unwrap_or(i64::MAX)
 }
 
 /// CTA-5004-B Table 1 `ot` token of a set the client plays.

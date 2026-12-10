@@ -50,7 +50,8 @@ use broadcast_dash::{EventPayload, EventStatus, EventStream, StreamEvent};
 pub const SCHEME_INSERT: &str = "urn:mpeg:dash:event:alternativeMPD:insert:2025";
 /// 5.16.4: the Replacement event scheme.
 pub const SCHEME_REPLACE: &str = "urn:mpeg:dash:event:alternativeMPD:replace:2025";
-/// Table 63: `@earliestResolutionTimeOffset` defaults to 60 seconds.
+/// ISO/IEC 23009-1:2026 §5.16.5 Table 63: `@earliestResolutionTimeOffset`
+/// defaults to 60 seconds.
 pub const DEFAULT_EARLIEST_RESOLUTION: Duration = Duration::from_secs(60);
 /// Annex I.4.2 prefix of the client state identifiers.
 pub const STATE_PREFIX: &str = "urn:mpeg:dash:state:";

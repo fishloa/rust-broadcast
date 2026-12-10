@@ -624,6 +624,11 @@ pub const TABLE: &[Crate] = &[
         scope: Scope::Crate,
         matcher: Matcher::Dash,
         skip: &[
+            "AltEventError",
+            "CmcdError",
+            "CmcdKeyName",
+            "NonLinearError",
+            "ProcessingInfoError",
             "EpochError",
             "MpdError",
             "IngestError",

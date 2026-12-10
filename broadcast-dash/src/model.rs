@@ -632,7 +632,8 @@ pub struct AlternativeMpd {
     pub earliest_resolution_time_offset: Option<u64>,
     /// `@serviceDescriptionId`.
     pub service_description_id: Option<u32>,
-    /// `@maxDuration`; absent means infinity.
+    /// `@maxDuration` (ISO/IEC 23009-1:2026 §5.16.5 Table 63); absent means
+    /// infinity.
     pub max_duration: Option<u64>,
     /// `@executeOnce` (default false).
     pub execute_once: Option<bool>,

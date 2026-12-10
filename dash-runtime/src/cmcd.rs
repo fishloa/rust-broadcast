@@ -41,6 +41,7 @@ const ESCAPE: char = '\\';
 const MAX_INTEGER_DIGITS: usize = 15;
 /// RFC 8941 section 3.3.2: at most twelve integer and three fraction digits.
 const MAX_DECIMAL_INTEGER_DIGITS: usize = 12;
+/// RFC 8941 §3.3.2: at most three fraction digits.
 const MAX_DECIMAL_FRACTION_DIGITS: usize = 3;
 const THOUSANDTHS: i64 = 1000;
 const DECIMAL_RADIX: i64 = 10;
@@ -220,7 +221,7 @@ impl fmt::Display for CmcdDecimal {
         let units = abs / THOUSANDTHS.unsigned_abs();
         let mut frac = abs % THOUSANDTHS.unsigned_abs();
         let mut digits = MAX_DECIMAL_FRACTION_DIGITS;
-        while digits > 1 && frac % DECIMAL_RADIX.unsigned_abs() == 0 {
+        while digits > 1 && frac.is_multiple_of(DECIMAL_RADIX.unsigned_abs()) {
             frac /= DECIMAL_RADIX.unsigned_abs();
             digits -= 1;
         }
@@ -363,6 +364,7 @@ impl_spec_display!(CmcdValue);
 pub enum CmcdError {
     /// The text is not an RFC 8941 dictionary of CMCD members.
     #[error("CMCD payload invalid at byte {at}: {what}")]
+    #[non_exhaustive]
     Syntax {
         /// Byte offset of the fault.
         at: usize,
@@ -371,6 +373,7 @@ pub enum CmcdError {
     },
     /// A key with no Table 1 header cannot travel in header mode.
     #[error("CMCD key `{key}` has no header (CTA-5004-B Table 1)")]
+    #[non_exhaustive]
     NoHeader {
         /// The key.
         key: String,
