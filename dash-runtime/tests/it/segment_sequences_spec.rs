@@ -50,11 +50,13 @@ fn timeline_k_last_sequence_partials_tile_the_sequence() {
         let sub = at % 4;
         let seg = plan.get(at).unwrap().unwrap();
         assert_eq!(seg.sequence_time_ticks, seq * 10, "at {at}");
-        // partial start = seq*10 + sub*10/4, duration = 10/4 in tick units;
-        // integer ticks floor here, so use a duration that divides exactly.
+        // 5.3.9.7.1: partial start = seq*10 + sub*10/4 (floor ticks) and
+        // duration = (sub+1)*10/4 - sub*10/4, so the four partials tile 10.
         assert_eq!(seg.sub_number, sub, "at {at}");
-        assert_eq!(seg.duration_ticks, 2, "at {at}");
-        assert_eq!(seg.time_ticks, seq * 10 + sub * 2, "at {at}");
+        let starts = [0, 2, 5, 7];
+        let durations = [2, 3, 2, 3];
+        assert_eq!(seg.duration_ticks, durations[sub as usize], "at {at}");
+        assert_eq!(seg.time_ticks, seq * 10 + starts[sub as usize], "at {at}");
     }
 }
 
@@ -81,10 +83,10 @@ fn multi_p_ssp_cycles_in_pattern_order() {
     let want = vec![
         (0, 0, 400),
         (0, 400, 400),
-        (0, 800, 400),
+        (800, 800, 400),
         (1200, 1200, 400),
         (1200, 1600, 400),
-        (1200, 2000, 400),
+        (2000, 2000, 400),
     ];
     assert_eq!(got, want);
 }
