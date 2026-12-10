@@ -968,6 +968,14 @@ const META_AUDIO_CODEC_ID: &str = "audiocodecid";
 const META_FILE_SIZE: &str = "filesize";
 /// The `encoder` property name.
 const META_ENCODER: &str = "encoder";
+/// The per-track video map ("Enhancing onMetaData").
+const META_VIDEO_TRACK_INFO_MAP: &str = "videoTrackIdInfoMap";
+/// The per-track audio map ("Enhancing onMetaData").
+const META_AUDIO_TRACK_INFO_MAP: &str = "audioTrackIdInfoMap";
+/// A per-track entry's sample rate, as the specification's example names it.
+const META_TRACK_SAMPLE_RATE: &str = "samplerate";
+/// A per-track entry's channel count, as the specification's example names it.
+const META_TRACK_CHANNELS: &str = "channels";
 
 /// The informational properties an `onMetaData` script tag states, typed.
 ///
@@ -1116,6 +1124,7 @@ impl OnMetadata {
                 ),
             ));
         }
+        properties.extend(track_info_maps(tracks));
         Ok(Self::from_properties(&[], properties))
     }
 
@@ -1406,6 +1415,96 @@ impl Serialize for OnMetadata {
         debug_assert_eq!(rest, len);
         Ok(rest)
     }
+}
+
+/// `videoTrackIdInfoMap` / `audioTrackIdInfoMap` ("Enhancing onMetaData"):
+/// one entry per track after the first of its media type, keyed by its
+/// multitrack id, each stating the properties the specification's example
+/// does. No map when a media type has one track.
+fn track_info_maps(tracks: &[PublishTrack]) -> Vec<(String, Amf0Value)> {
+    let mut video = Vec::new();
+    let mut audio = Vec::new();
+    for (track, id) in tracks.iter().zip(super::track_ids(tracks)) {
+        if id == super::ExTrackId::DEFAULT {
+            continue;
+        }
+        let (map, entry) = match track {
+            PublishTrack::Video { width, height, .. } => (
+                &mut video,
+                video_entry(super::VideoFourCc::Avc.to_metadata_id(), *width, *height),
+            ),
+            PublishTrack::EnhancedVideo {
+                fourcc,
+                width,
+                height,
+                ..
+            } => (
+                &mut video,
+                video_entry(fourcc.to_metadata_id(), *width, *height),
+            ),
+            PublishTrack::Audio {
+                sample_rate,
+                channel_count,
+                ..
+            } => (
+                &mut audio,
+                audio_entry(
+                    super::AudioFourCc::Aac.to_metadata_id(),
+                    *sample_rate,
+                    *channel_count,
+                ),
+            ),
+            PublishTrack::EnhancedAudio {
+                fourcc,
+                sample_rate,
+                channel_count,
+                ..
+            } => (
+                &mut audio,
+                audio_entry(fourcc.to_metadata_id(), *sample_rate, *channel_count),
+            ),
+        };
+        map.push((id.get().to_string(), Amf0Value::Object(entry)));
+    }
+    let mut out = Vec::new();
+    if !video.is_empty() {
+        out.push((
+            META_VIDEO_TRACK_INFO_MAP.to_string(),
+            Amf0Value::Object(video),
+        ));
+    }
+    if !audio.is_empty() {
+        out.push((
+            META_AUDIO_TRACK_INFO_MAP.to_string(),
+            Amf0Value::Object(audio),
+        ));
+    }
+    out
+}
+
+fn video_entry(codec_id: f64, width: u16, height: u16) -> Vec<(String, Amf0Value)> {
+    alloc::vec![
+        (META_WIDTH.to_string(), Amf0Value::Number(f64::from(width))),
+        (
+            META_HEIGHT.to_string(),
+            Amf0Value::Number(f64::from(height))
+        ),
+        (META_VIDEO_CODEC_ID.to_string(), Amf0Value::Number(codec_id)),
+    ]
+}
+
+fn audio_entry(codec_id: f64, sample_rate: u32, channel_count: u16) -> Vec<(String, Amf0Value)> {
+    alloc::vec![
+        (META_AUDIO_CODEC_ID.to_string(), Amf0Value::Number(codec_id)),
+        (
+            META_TRACK_SAMPLE_RATE.to_string(),
+            Amf0Value::Number(f64::from(sample_rate)),
+        ),
+        (
+            META_TRACK_CHANNELS.to_string(),
+            Amf0Value::Number(f64::from(channel_count)),
+        ),
+    ]
 }
 
 /// The handler name an AMF0 value states.

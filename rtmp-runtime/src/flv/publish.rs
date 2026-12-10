@@ -14,9 +14,10 @@ use alloc::vec::Vec;
 use crate::RtmpError;
 use crate::chunk::Message;
 use crate::flv::{
-    AacPacketType, AudioFourCc, AudioPacketType, AudioTagHeader, AvcPacketType, CodecId,
-    ExAudioTag, ExAudioTrack, ExVideoTag, ExVideoTrack, FrameType, OnMetadata, SoundFormat,
-    SoundRate, SoundSize, VideoFourCc, VideoPacketType, VideoTagHeader,
+    AacPacketType, AudioFourCc, AudioPacketType, AudioTagHeader, AvMultitrackType, AvcPacketType,
+    CodecId, ExAudioTag, ExAudioTrack, ExTrackId, ExTracks, ExVideoBody, ExVideoTag, ExVideoTrack,
+    FrameType, OnMetadata, SoundFormat, SoundRate, SoundSize, VideoFourCc, VideoPacketType,
+    VideoTagHeader,
 };
 use crate::ids::{ChunkStreamId, MessageStreamId, Timestamp};
 use crate::message::MessageTypeId;
@@ -77,9 +78,64 @@ pub enum PublishTrack {
 }
 
 impl PublishTrack {
-    /// This track's decoder-configuration tag body at timestamp 0, or none
-    /// for a codec whose frames carry their own configuration.
-    fn sequence_header(&self) -> Result<Option<(MessageTypeId, Vec<u8>)>, RtmpError> {
+    /// Whether this is a video track.
+    #[must_use]
+    pub fn is_video(&self) -> bool {
+        matches!(self, Self::Video { .. } | Self::EnhancedVideo { .. })
+    }
+
+    /// The FourCC and configuration record this track opens an E-RTMP
+    /// multitrack message with (a legacy AVC/AAC track uses `avc1`/`mp4a`),
+    /// as a video or an audio codec.
+    fn fourcc_and_record(&self) -> (Result<VideoFourCc, AudioFourCc>, &[u8]) {
+        match self {
+            Self::Video { avc_config, .. } => (Ok(VideoFourCc::Avc), avc_config),
+            Self::EnhancedVideo { fourcc, config, .. } => (Ok(*fourcc), config),
+            Self::Audio { asc, .. } => (Err(AudioFourCc::Aac), asc),
+            Self::EnhancedAudio { fourcc, config, .. } => (Err(*fourcc), config),
+        }
+    }
+
+    /// This track's decoder-configuration tag body at timestamp 0 as the
+    /// track `track_id` of its media type, or none for a codec whose frames
+    /// carry their own configuration. Track 0 is the single-track form; any
+    /// other is an E-RTMP `OneTrack` multitrack message ("Multitrack
+    /// Streaming via Enhanced RTMP").
+    fn sequence_header(
+        &self,
+        track_id: ExTrackId,
+    ) -> Result<Option<(MessageTypeId, Vec<u8>)>, RtmpError> {
+        if track_id != ExTrackId::DEFAULT {
+            let (codec, record) = self.fourcc_and_record();
+            return match codec {
+                Ok(fourcc) => {
+                    let tag = ExVideoTag::new(
+                        FrameType::Keyframe,
+                        VideoPacketType::SequenceStart,
+                        ExVideoBody::Tracks(ExTracks::Multitrack {
+                            multitrack_type: AvMultitrackType::OneTrack,
+                            tracks: alloc::vec![
+                                ExVideoTrack::new(fourcc, record).with_track_id(track_id)
+                            ],
+                        }),
+                    );
+                    Ok(Some((MessageTypeId::Video, tag.try_to_bytes()?)))
+                }
+                Err(_) if record.is_empty() => Ok(None),
+                Err(fourcc) => {
+                    let tag = ExAudioTag::new(
+                        AudioPacketType::SequenceStart,
+                        ExTracks::Multitrack {
+                            multitrack_type: AvMultitrackType::OneTrack,
+                            tracks: alloc::vec![
+                                ExAudioTrack::new(fourcc, record).with_track_id(track_id)
+                            ],
+                        },
+                    );
+                    Ok(Some((MessageTypeId::Audio, tag.try_to_bytes()?)))
+                }
+            };
+        }
         match self {
             Self::Video { avc_config, .. } => {
                 let mut header = VideoTagHeader::new(
@@ -142,8 +198,8 @@ pub fn publish_open(tracks: &[PublishTrack]) -> Result<Vec<PublishMessage>, Rtmp
     let metadata = OnMetadata::new(tracks, None)?;
     let mut plan = Vec::with_capacity(tracks.len() + 1);
     plan.push(PublishMessage::Metadata(metadata.publish_body()?));
-    for track in tracks {
-        if let Some((message_type_id, body)) = track.sequence_header()? {
+    for (track, track_id) in tracks.iter().zip(track_ids(tracks)) {
+        if let Some((message_type_id, body)) = track.sequence_header(track_id)? {
             plan.push(PublishMessage::SequenceHeader {
                 message_type_id,
                 body,
@@ -151,6 +207,27 @@ pub fn publish_open(tracks: &[PublishTrack]) -> Result<Vec<PublishMessage>, Rtmp
         }
     }
     Ok(plan)
+}
+
+/// The multitrack id of each of `tracks`: the n-th track of a media type is
+/// track n - 1, so the first video and the first audio track are the
+/// default tracks ("Multitrack Media Message Guidelines").
+#[must_use]
+pub fn track_ids(tracks: &[PublishTrack]) -> Vec<ExTrackId> {
+    let (mut video, mut audio) = (0u8, 0u8);
+    tracks
+        .iter()
+        .map(|track| {
+            let next = if track.is_video() {
+                &mut video
+            } else {
+                &mut audio
+            };
+            let id = ExTrackId::new(*next);
+            *next = next.saturating_add(1);
+            id
+        })
+        .collect()
 }
 
 /// One message of the opening plan (RTMP §7.1.2, §7.1.4, §7.1.5).

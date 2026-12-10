@@ -38,7 +38,7 @@ pub use enhanced::{
     ExVideoBody, ExVideoTag, ExVideoTrack, ModEx, ModExType, MultichannelConfig, VideoCommand,
     VideoFourCc, VideoPacketType, VideoTag,
 };
-pub use publish::{PublishMessage, PublishTrack, publish_open};
+pub use publish::{PublishMessage, PublishTrack, publish_open, track_ids};
 pub use tag_body::{
     AAC_PACKET_DATA_OFFSET, AUDIO_TAG_HEADER_LEN, AVC_PACKET_DATA_OFFSET, AacPacketType,
     AudioTagHeader, AvcPacketType, COMPOSITION_TIME_MAX, COMPOSITION_TIME_MIN, CodecId, FrameType,
