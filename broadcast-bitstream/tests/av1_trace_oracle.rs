@@ -3,7 +3,7 @@
 //! prints each syntax element with its bit offset in the OBU, the frame size
 //! and tile grid it derived, and the tile-group header fields; nothing is
 //! computed by this crate's own code. Every frame of every vector in
-//! `private/fixtures/av1/` is compared: the IVF files, the Matroska file
+//! `private/fixtures/video/av1/` is compared: the IVF files, the Matroska file
 //! (re-wrapped by FFmpeg as a low-overhead `.obu` stream, which is what is
 //! traced) and the two Annex B files. Skips loudly when ffmpeg is not on PATH,
 //! and fails instead under `REQUIRE_FFMPEG_ORACLE=1` or
@@ -747,15 +747,15 @@ fn run(name: &str, trace_path: &str, stream: &[u8], annex_b: bool, tally: &mut T
 fn ffmpeg_trace_headers_matches_av1_facts() {
     let mut tally = Tally::default();
     for name in [
-        "av1/av1-1-b8-01-size-16x16.ivf",
-        "av1/av1-1-b8-01-size-66x66.ivf",
-        "av1/av1-1-b10-00-quantizer-00.ivf",
-        "av1/av1-1-b8-05-mv.ivf",
-        "av1/av1-1-b8-16-intra_only-intrabc-extreme-dv.ivf",
-        "av1/av1-1-b8-22-svc-L1T2.ivf",
-        "av1/av1-1-b8-22-svc-L2T2.ivf",
-        "av1/av1-1-b8-23-film_grain-50.ivf",
-        "av1/av1-1-b8-24-monochrome.ivf",
+        "video/av1/av1-1-b8-01-size-16x16.ivf",
+        "video/av1/av1-1-b8-01-size-66x66.ivf",
+        "video/av1/av1-1-b10-00-quantizer-00.ivf",
+        "video/av1/av1-1-b8-05-mv.ivf",
+        "video/av1/av1-1-b8-16-intra_only-intrabc-extreme-dv.ivf",
+        "video/av1/av1-1-b8-22-svc-L1T2.ivf",
+        "video/av1/av1-1-b8-22-svc-L2T2.ivf",
+        "video/av1/av1-1-b8-23-film_grain-50.ivf",
+        "video/av1/av1-1-b8-24-monochrome.ivf",
     ] {
         let Some(path) = test_fixtures::require(name, "av1_trace_oracle") else {
             return;
@@ -766,8 +766,8 @@ fn ffmpeg_trace_headers_matches_av1_facts() {
         }
     }
     for name in [
-        "av1/av1-1-b8-22-svc-L1T2.annexb",
-        "av1/av1-1-b8-23-film_grain-50.annexb",
+        "video/av1/av1-1-b8-22-svc-L1T2.annexb",
+        "video/av1/av1-1-b8-23-film_grain-50.annexb",
     ] {
         let Some(path) = test_fixtures::require(name, "av1_trace_oracle") else {
             return;
@@ -775,7 +775,7 @@ fn ffmpeg_trace_headers_matches_av1_facts() {
         let stream = std::fs::read(&path).expect("read Annex B");
         run(name, &path.to_string_lossy(), &stream, true, &mut tally);
     }
-    let Some(mkv) = test_fixtures::require("av1/av1-1-b8-03-sizeup.mkv", "av1_trace_oracle") else {
+    let Some(mkv) = test_fixtures::require("video/av1/av1-1-b8-03-sizeup.mkv", "av1_trace_oracle") else {
         return;
     };
     let scratch = test_fixtures::process::scratch_dir("av1-trace-oracle");
@@ -788,7 +788,7 @@ fn ffmpeg_trace_headers_matches_av1_facts() {
     assert!(output.status.success(), "ffmpeg -f obu re-wrap of the MKV");
     let stream = std::fs::read(&obu_path).expect("read re-wrapped OBU stream");
     run(
-        "av1/av1-1-b8-03-sizeup.mkv",
+        "video/av1/av1-1-b8-03-sizeup.mkv",
         &obu_path.to_string_lossy(),
         &stream,
         false,
