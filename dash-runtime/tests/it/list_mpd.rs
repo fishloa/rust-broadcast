@@ -91,7 +91,7 @@ fn a_list_mpd_imports_and_plays_the_real_single_period_ad() {
             .all(|u| u.contains("/V4/") || u.contains("/A/")),
         "{segment_urls:?}"
     );
-    let _ = samples;
+    assert!(samples, "the imported Period's samples must arrive");
 }
 
 #[test]

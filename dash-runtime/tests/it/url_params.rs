@@ -214,3 +214,71 @@ fn segment_actions_carry_annex_i_header_parameters() {
     }
     assert!(seen, "no segment action emitted");
 }
+
+const MULTI_PARAM: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:up="urn:mpeg:dash:schema:urlparam:2016"
+ type="static" mediaPresentationDuration="PT4S">
+ <EssentialProperty schemeIdUri="urn:mpeg:dash:urlparam:2025"/>
+ <RequestParam queryString="m=1" includeInRequests="segment"/>
+ <Period><AdaptationSet mimeType="video/mp4">
+  <RequestParam queryString="s=$query:token$" queryTemplate="$querypart$" includeInRequests="segment"/>
+  <RequestParam queryString="i=2" includeInRequests="init"/>
+  <SegmentTemplate timescale="1000" duration="2000" media="$Number$.m4s" initialization="init.mp4"/>
+  <Representation id="v" bandwidth="1"/>
+ </AdaptationSet></Period></MPD>"#;
+
+#[test]
+fn annex_i_parameters_are_scoped_per_element() {
+    // I.3.4.3: MPD-level first, then Period, AdaptationSet, Representation.
+    // I.3.2: @includeInRequests is per element, `segment` default, `*` all.
+    let params = query(&parse(MULTI_PARAM), Some("token=abc"));
+    assert_eq!(
+        params.query.as_deref(),
+        Some("m=1&s=abc"),
+        "MPD first; $query:token$ is filled from the MPD URL query"
+    );
+    let init = query(&parse(&MULTI_PARAM.replace(r#"includeInRequests="segment"/>"#, r#"includeInRequests="init"/>"#)), Some("token=abc"));
+    assert_eq!(init.query.as_deref(), Some("m=1&s=abc&i=2"));
+}
+
+#[test]
+fn star_includes_all_request_types() {
+    let xml = MULTI_PARAM.replace(r#"includeInRequests="segment"/>"#, r#"includeInRequests="*"/>"#);
+    let params = query(&parse(&xml), Some("token=abc"));
+    assert!(params.includes("segment"));
+    assert!(params.includes("init"));
+    assert!(params.includes("mpd"));
+}
+
+#[test]
+fn query_string_without_use_mpd_url_query_is_literal() {
+    // I.2.3.2: the MPD query is only an initial string when
+    // @useMPDUrlQuery=true. A scheme identifier in @queryString is replaced
+    // with "<null>" (I.2.3.3) only when the client knows no such scheme.
+    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011">
+ <Period><AdaptationSet mimeType="video/mp4">
+  <EssentialProperty schemeIdUri="urn:mpeg:dash:urlparam:2014">
+   <UrlQueryInfo xmlns="urn:mpeg:dash:schema:urlparam:2014" queryString="a=$query:x$&amp;b=$urn:unknown$"/>
+  </EssentialProperty>
+  <SegmentTemplate timescale="1000" duration="2000" media="$Number$.m4s"/>
+  <Representation id="v" bandwidth="1"/>
+ </AdaptationSet></Period></MPD>"#;
+    let params = query(&parse(xml), Some("x=mpd"));
+    assert_eq!(params.query.as_deref(), Some("a=&b=<null>"));
+}
+
+#[test]
+fn same_origin_only_is_per_element() {
+    let xml = MULTI_PARAM.replace(
+        r#"<RequestParam queryString="i=2" includeInRequests="init"/>"#,
+        r#"<RequestParam queryString="i=2" includeInRequests="init" sameOriginOnly="true"/>"#,
+    );
+    let params = query(&parse(&xml), Some("token=abc"));
+    let mpd = url::Url::parse("https://origin.test/a/manifest.mpd").unwrap();
+    let other = url::Url::parse("https://cdn.test/a/seg.m4s").unwrap();
+    let filtered = params.for_origin(&other, &mpd);
+    assert_eq!(
+        filtered.query.as_deref(),
+        Some("m=1&s=abc"),
+        "only the init parameter is same-origin"
+    );
+}
