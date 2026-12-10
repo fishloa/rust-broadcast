@@ -9,6 +9,7 @@ use broadcast_common::clock33::{
 };
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::stage::{Demand, Instant, Stage};
+use dvb_si::collect::SectionSetCollector;
 use dvb_si::demux::SectionEvent;
 use dvb_si::mux::{SectionInterval, SectionKey, SiMux};
 use dvb_si::table_id::TableId;
@@ -732,19 +733,32 @@ impl Core {
     }
 
     fn on_pat_section(inp: &mut Input, bytes: &[u8]) -> bool {
-        let Ok(pat) = PatSection::parse(bytes) else {
+        let complete = match inp
+            .pat_collector
+            .push_section_with_pid(Some(PAT_PID), bytes)
+        {
+            Ok(complete) => complete,
+            Err(_) => {
+                inp.pat_collector = SectionSetCollector::new(inp.gate);
+                match inp
+                    .pat_collector
+                    .push_section_with_pid(Some(PAT_PID), bytes)
+                {
+                    Ok(complete) => complete,
+                    Err(_) => return false,
+                }
+            }
+        };
+        let Some(complete) = complete else {
             return false;
         };
-        if inp.pat_version != Some(pat.version_number) {
-            inp.pat.clear();
-            inp.pat_version = Some(pat.version_number);
-        }
-        inp.pat
-            .retain(|number, _| *number <= pat.last_section_number);
-        inp.pat.insert(pat.section_number, pat);
+        let sections: BTreeMap<u8, PatSection> = complete
+            .section_bytes()
+            .filter_map(|bytes| PatSection::parse(bytes).ok().map(|pat| (pat.section_number, pat)))
+            .collect();
         let mut programmes = BTreeMap::new();
         let mut network = None;
-        for section in inp.pat.values() {
+        for section in sections.values() {
             for entry in &section.entries {
                 if entry.program_number == 0 {
                     network = Some(entry.pid);
@@ -754,16 +768,30 @@ impl Core {
             }
         }
         let changed = programmes != inp.programmes || network != inp.network_pid;
+        inp.pat = sections;
         inp.programmes = programmes;
         inp.network_pid = network;
         changed
     }
 
     fn on_cat_section(inp: &mut Input, bytes: &[u8]) -> bool {
-        let Ok(Some(complete)) = inp
+        let complete = match inp
             .cat_collector
             .push_section_with_pid(Some(CAT_PID), bytes)
-        else {
+        {
+            Ok(complete) => complete,
+            Err(_) => {
+                inp.cat_collector = SectionSetCollector::new(inp.gate);
+                match inp
+                    .cat_collector
+                    .push_section_with_pid(Some(CAT_PID), bytes)
+                {
+                    Ok(complete) => complete,
+                    Err(_) => return false,
+                }
+            }
+        };
+        let Some(complete) = complete else {
             return false;
         };
         let sections: Vec<Vec<u8>> = complete.section_bytes().map(<[u8]>::to_vec).collect();

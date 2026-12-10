@@ -66,7 +66,7 @@ pub(crate) struct Input {
     profile: broadcast_core::Profile,
     pub(crate) max_report_keys: usize,
     pub(crate) pat: BTreeMap<u8, PatSection>,
-    pub(crate) pat_version: Option<u8>,
+    pub(crate) pat_collector: SectionSetCollector,
     pub(crate) programmes: BTreeMap<u16, Pid>,
     pub(crate) network_pid: Option<Pid>,
     pub(crate) pmts: BTreeMap<u16, Vec<u8>>,
@@ -115,7 +115,7 @@ impl Input {
             gate,
             profile,
             pat: BTreeMap::new(),
-            pat_version: None,
+            pat_collector: SectionSetCollector::new(gate),
             programmes: BTreeMap::new(),
             network_pid: None,
             pmts: BTreeMap::new(),
@@ -143,7 +143,7 @@ impl Input {
     pub(crate) fn restart(&mut self) {
         self.demux = demux_for(self.gate, self.profile);
         self.pat.clear();
-        self.pat_version = None;
+        self.pat_collector = SectionSetCollector::new(self.gate);
         self.cat.clear();
         self.cat_collector = SectionSetCollector::new(self.gate);
         self.pending.clear();

@@ -7,6 +7,7 @@ mod descriptor_pid_drift;
 mod discontinuity;
 mod live;
 mod membership;
+mod multi_section_pat;
 mod overload;
 mod properties;
 mod remux_real;
