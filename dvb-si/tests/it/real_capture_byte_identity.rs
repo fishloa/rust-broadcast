@@ -61,21 +61,26 @@ const TOLERATED: &[(&str, &str)] = &[
     ("test-062.", "METADATA (tid 0x06)"),
 ];
 
-/// Real sections the serializer refuses, `(capture prefix, survey key, reason)`.
-/// A refusal must be an out-of-spec section from the capture, never a regression:
-/// an unlisted refusal fails, and a listed one that never occurs is stale.
-const REFUSED: &[(&str, &str, &str)] = &[
+/// Real sections the serializer refuses, `(capture prefix, survey key,
+/// expected error, expected count)`. The error string pins the shared kind,
+/// field, cap and declared value, so an in-cap regression cannot hide here.
+const REFUSED: &[(&str, &str, &str, u64)] = &[
     (
         "test-062.",
         "PROGRAM_ASSOCIATION (tid 0x00)",
-        "declared section_length above the 1021-byte H.222.0 cap",
+        "LimitExceeded(LimitExceeded { what: \"PSI section_length\", limit: 1021, value: 3305 })",
+        1,
     ),
     (
         "test-062.",
         "CONDITIONAL_ACCESS (tid 0x01)",
-        "declared section_length above the 1021-byte H.222.0 cap",
+        "LimitExceeded(LimitExceeded { what: \"PSI section_length\", limit: 1021, value: 2075 })",
+        1,
     ),
 ];
+
+/// Descriptor serializer errors are a separate bucket; none is allowed today.
+const DESCRIPTOR_REFUSED: &[(&str, &str, &str, u64)] = &[];
 
 /// `(stride, offset_of_188_packet_in_stride, first_sync)` or `None`.
 fn detect(data: &[u8]) -> Option<(usize, usize, usize)> {
@@ -97,6 +102,8 @@ struct Stat {
     parse_err: u64,
     /// file -> (count, example serializer error) for sections the serializer refused.
     refused: BTreeMap<String, (u64, String)>,
+    /// file -> (count, example serializer error) for descriptor loops the serializer refused.
+    descriptor_errors: BTreeMap<String, (u64, String)>,
     /// file -> (count, example)
     mismatch: BTreeMap<String, (u64, String)>,
 }
@@ -207,7 +214,13 @@ fn record(
     st.total += 1;
     match re {
         None => st.identical += 1,
-        Some(Err(_)) => st.parse_err += 1,
+        Some(Err(reason)) => {
+            let e = st
+                .descriptor_errors
+                .entry(file.to_string())
+                .or_insert_with(|| (0, reason));
+            e.0 += 1;
+        }
         Some(Ok(v)) if v == orig => st.identical += 1,
         Some(Ok(v)) => {
             let e = st.mismatch.entry(file.to_string()).or_insert_with(|| {
@@ -494,10 +507,15 @@ fn real_captures_reserialize_byte_identically() {
         );
     }
     let tolerated = |f: &str, k: &str| TOLERATED.iter().any(|(p, tk)| f.starts_with(p) && *tk == k);
-    let refusal_allowed = |f: &str, k: &str| {
-        REFUSED
-            .iter()
-            .any(|(p, rk, _)| f.starts_with(p) && *rk == k)
+    let refusal_allowed = |f: &str, k: &str, n: u64, ex: &str| {
+        REFUSED.iter().any(|(p, rk, why, count)| {
+            f.starts_with(p) && *rk == k && n == *count && ex == *why
+        })
+    };
+    let descriptor_error_allowed = |f: &str, k: &str, n: u64, ex: &str| {
+        DESCRIPTOR_REFUSED.iter().any(|(p, rk, why, count)| {
+            f.starts_with(p) && *rk == k && n == *count && ex == *why
+        })
     };
     let mut failures = Vec::new();
     let mut refusals = Vec::new();
@@ -508,8 +526,13 @@ fn real_captures_reserialize_byte_identically() {
             }
         }
         for (f, (n, ex)) in &st.refused {
-            if !refusal_allowed(f, k) {
+            if !refusal_allowed(f, k, *n, ex) {
                 refusals.push(format!("{f}: {k} x{n}: {ex}"));
+            }
+        }
+        for (f, (n, ex)) in &st.descriptor_errors {
+            if !descriptor_error_allowed(f, k, *n, ex) {
+                refusals.push(format!("descriptor {f}: {k} x{n}: {ex}"));
             }
         }
     }
@@ -523,20 +546,37 @@ fn real_captures_reserialize_byte_identically() {
         "real captures re-serialize differently (new deviation or serializer bug):\n{}",
         failures.join("\n")
     );
-    // The refusal allowlist must not go stale either.
-    for (p, k, reason) in REFUSED {
+    // The refusal allowlist must not go stale, and its count must stay exact.
+    for (p, k, expected, count) in REFUSED {
         if !files.iter().any(|f| {
             f.file_name()
                 .is_some_and(|n| n.to_string_lossy().starts_with(p))
         }) {
             continue; // that capture is not in this corpus (partial checkout)
         }
-        let hit = s
-            .sections
-            .get(*k)
-            .into_iter()
-            .any(|st| st.refused.keys().any(|f| f.starts_with(p)));
-        assert!(hit, "stale REFUSED entry ({p}, {k}): {reason}");
+        let hit = s.sections.get(*k).and_then(|st| {
+            st.refused
+                .iter()
+                .find(|(f, (n, ex))| f.starts_with(p) && *n == *count && ex == expected)
+        });
+        assert!(hit.is_some(), "stale or changed REFUSED entry ({p}, {k})");
+    }
+    for (p, k, expected, count) in DESCRIPTOR_REFUSED {
+        if !files.iter().any(|f| {
+            f.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(p))
+        }) {
+            continue;
+        }
+        let hit = s.descs.get(*k).and_then(|st| {
+            st.descriptor_errors
+                .iter()
+                .find(|(f, (n, ex))| f.starts_with(p) && *n == *count && ex == expected)
+        });
+        assert!(
+            hit.is_some(),
+            "stale or changed descriptor error entry ({p}, {k})"
+        );
     }
     // The allowlist must not go stale: every tolerated pair must still occur.
     for (p, k) in TOLERATED {
