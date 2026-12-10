@@ -15,6 +15,7 @@ use crate::PREFIX_LEN as SYSTEM_HEADER_PREFIX_LEN;
 use crate::error::Error;
 use crate::pack_header::{PACK_START_CODE, PackHeader};
 use crate::program_stream_map::{MAP_STREAM_ID, ProgramStreamMap, program_stream_map_wire_len};
+use crate::scan::find_pack_start;
 use crate::system_header::{SYSTEM_HEADER_START_CODE, SystemHeader};
 use crate::{PROGRAM_END_CODE, Result};
 
@@ -292,12 +293,6 @@ pub fn scan_packs(b: &[u8]) -> PackScan<'_> {
         skipped,
         remaining: &b[pos..],
     }
-}
-
-/// Offset of the first `pack_start_code` in `data`, if any.
-fn find_pack_start(data: &[u8]) -> Option<usize> {
-    let code = PACK_START_CODE.to_be_bytes();
-    data.windows(code.len()).position(|w| w == code)
 }
 
 #[cfg(test)]

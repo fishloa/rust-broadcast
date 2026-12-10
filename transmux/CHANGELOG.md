@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Program Stream AC-3 splitting tracks a read offset into its buffer and compacts once per feed instead of draining the buffer once per frame (one front memmove removed per frame; frame bytes, offsets and damage unchanged).
 - TS mux packet interleaving uses a stable deque instead of a sorted vector with mid-inserts and front drains (`ts/h264-aac.ts` bench 362.64 → 336.48 µs, 7.2% faster within noise), and the TS demux computes gap diagnostics lazily and avoids repeated per-access-unit allocations (whole-stream benches 8.7-17.3% faster); output bytes, event order and damage reports are unchanged.
 
 ### Fixed

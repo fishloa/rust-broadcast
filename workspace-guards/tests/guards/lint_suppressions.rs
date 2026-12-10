@@ -273,6 +273,9 @@ fn collect_rs_files(
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
+            if path.file_name().is_some_and(|n| n == "target") {
+                continue;
+            }
             collect_rs_files(&path, root, out);
         } else if path.extension().and_then(|x| x.to_str()) == Some("rs") {
             let rel = path
