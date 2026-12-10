@@ -788,14 +788,14 @@ fn an_over_precise_fraction_is_truncated_once_and_survives_the_writer() {
     assert_eq!(again, mpd);
 }
 
-/// The DVB-DASH livesim MPD carries the video AdaptationSet's maximum
-/// picture size and frame rate (ISO/IEC 23009-1:2026 5.3.3.2 Table 6); the
+/// The DVB-DASH livesim MPD carries the video AdaptationSet's minimum and
+/// maximum picture size and maximum frame rate (ISO/IEC 23009-1:2026 5.3.3.2 Table 6); the
 /// model reads them and the writer gives them back.
 #[test]
-fn adaptation_set_maxima_are_read_and_written() {
+fn adaptation_set_ranges_are_read_and_written() {
     let Some(path) = test_fixtures::require(
         "dash/dvb/livesim-content-testpic_2s-Manifest_dvb.mpd",
-        "adaptation_set_maxima_are_read_and_written",
+        "adaptation_set_ranges_are_read_and_written",
     ) else {
         return;
     };
@@ -806,6 +806,15 @@ fn adaptation_set_maxima_are_read_and_written() {
     assert_eq!(video.max_height, Some(360));
     assert_eq!(video.max_frame_rate.as_deref(), Some("60/2"));
     let xml = mpd.to_xml().expect("the model writes");
+    for attribute in [
+        r#"minWidth="640""#,
+        r#"maxWidth="640""#,
+        r#"minHeight="360""#,
+        r#"maxHeight="360""#,
+        r#"maxFrameRate="60/2""#,
+    ] {
+        assert!(xml.contains(attribute), "{attribute} lost on write:\n{xml}");
+    }
     let again = Mpd::parse_with(xml.as_bytes(), &crate::support::limits()).expect("reparses");
     assert_eq!(again, mpd);
 }
