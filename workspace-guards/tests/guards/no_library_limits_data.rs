@@ -932,16 +932,16 @@ pub const TABLE: &[Crate] = &[
                 WIRE_FIELD,
             ),
             (
-                "src/reader.rs",
+                "src/reader/fragment_scan.rs",
                 "let total = self.config.total_len.unwrap_or(u64::MAX);",
                 SENTINEL,
             ),
             (
-                "src/reader.rs",
+                "src/reader/fragment_scan.rs",
                 ".or(self.config.total_len.map(|_| u64::MAX))",
                 WIRE_FIELD,
             ),
-            ("src/reader.rs", ".unwrap_or(usize::MAX);", SENTINEL),
+            ("src/reader/track.rs", ".unwrap_or(usize::MAX);", SENTINEL),
             (
                 "src/sample_groups/mod.rs",
                 "const MAX_CSP_LEN: usize = 4;",
