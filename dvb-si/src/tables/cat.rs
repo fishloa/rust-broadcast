@@ -24,9 +24,6 @@ const RESERVED_EXTENSION: u16 = 0xFFFF;
 /// Two-byte descriptor header (tag + length).
 const DESC_HEADER_LEN: usize = 2;
 
-/// Shared long-section header before `section_length` counts its bytes.
-const HEADER_LEN: usize = 3;
-
 /// One CA descriptor entry from the CAT, in owned form so it
 /// outlives the source section bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,7 +156,6 @@ impl Serialize for CatSection<'_> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        super::check_psi_section_length(self.serialized_len() - HEADER_LEN)?;
         super::descriptor_section::serialize_into(
             TABLE_ID,
             &super::descriptor_section::View {

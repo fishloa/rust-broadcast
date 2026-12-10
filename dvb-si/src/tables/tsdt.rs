@@ -224,22 +224,26 @@ mod tests {
         ));
     }
 
-    /// section_length is 12 bits (max 4095 = EXTENSION_HEADER_LEN(5) +
-    /// descriptors + CRC_LEN(4), so 4086 is the largest loop that fits).
+    /// TSDT is a long PSI section (H.222.0 §2.4.4.12 / §2.4.4.6): its
+    /// `section_length` is capped at 1021, not merely the 12-bit field width.
     #[test]
     fn serialize_rejects_descriptor_loop_exceeding_section_length() {
-        let raw = vec![0xAAu8; 4087];
+        let raw = vec![0xAAu8; 1013];
         let tsdt = TsdtSection::new(1, 0, true, 0, 0, DescriptorLoop::from(raw.as_slice()));
         let mut buf = vec![0u8; tsdt.serialized_len()];
-        assert!(matches!(
+        assert_eq!(
             tsdt.serialize_into(&mut buf).unwrap_err(),
-            Error::FieldOverflow(_)
-        ));
+            Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                "PSI section_length",
+                1021,
+                1022,
+            ))
+        );
     }
 
     #[test]
     fn serialize_accepts_descriptor_loop_at_section_length_boundary() {
-        let raw = vec![0xAAu8; 4086];
+        let raw = vec![0xAAu8; 1012];
         let tsdt = TsdtSection::new(1, 0, true, 0, 0, DescriptorLoop::from(raw.as_slice()));
         let mut buf = vec![0u8; tsdt.serialized_len()];
         tsdt.serialize_into(&mut buf).expect("boundary fits");
