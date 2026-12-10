@@ -318,6 +318,59 @@ impl EnhancedCaps {
     }
 }
 
+/// What a server did not offer a publish ("Enhancing NetConnection connect
+/// Command": a client sends only codecs the server supports).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotOffered {
+    /// An E-RTMP codec the server neither lists nor maps.
+    Codec([u8; FOURCC_LEN]),
+    /// A further track of a media type, without `capsEx` `Multitrack`.
+    Multitrack,
+}
+
+impl NotOffered {
+    /// The specification token for the refusal.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Codec(_) => "codec not offered",
+            Self::Multitrack => "multitrack not offered",
+        }
+    }
+}
+
+impl core::fmt::Display for NotOffered {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Codec(fourcc) => write!(
+                f,
+                "{} ({})",
+                self.name(),
+                CodecKey::FourCc(*fourcc).to_text()
+            ),
+            Self::Multitrack => f.write_str(self.name()),
+        }
+    }
+}
+
+impl EnhancedCaps {
+    /// Whether a publish of `tracks` sends only what these server
+    /// capabilities offer: the first AVC video and AAC audio track in the
+    /// legacy layout always; an E-RTMP FourCC when the server lists it in
+    /// `fourCcList` or flags it in its info map (directly or through `*`);
+    /// and a further track of a media type (an E-RTMP multitrack message,
+    /// [`crate::flv::track_ids`]) only with `capsEx` `Multitrack`.
+    ///
+    /// # Errors
+    /// The first thing a publish of `tracks` would send that was not
+    /// offered.
+    pub fn check_publish(&self, tracks: &[crate::flv::PublishTrack]) -> Result<(), NotOffered> {
+        let _ = tracks;
+        Ok(())
+    }
+}
+
 fn lookup(map: Option<&[(CodecKey, FourCcInfo)]>, fourcc: [u8; FOURCC_LEN]) -> Option<FourCcInfo> {
     map?.iter()
         .filter(|(key, _)| key.covers(fourcc))

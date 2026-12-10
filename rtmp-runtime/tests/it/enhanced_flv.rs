@@ -124,3 +124,57 @@ fn every_enhanced_tag_body_round_trips_byte_for_byte() {
         }
     }
 }
+
+/// What a server stated in `connect`'s `_result` decides what a publisher
+/// may send ("Enhancing NetConnection connect Command"): legacy AVC and AAC
+/// always, an E-RTMP codec only when the server lists or maps it, and a
+/// further track of a media type only when it also states `Multitrack`.
+#[test]
+fn a_publish_sends_only_what_the_server_offered() {
+    use rtmp_runtime::ertmp::{CapsEx, CodecKey, EnhancedCaps, FourCcInfo, NotOffered};
+    use rtmp_runtime::flv::PublishTrack;
+    let avc = PublishTrack::Video {
+        width: 16,
+        height: 16,
+        avc_config: vec![1],
+    };
+    let hevc = PublishTrack::EnhancedVideo {
+        fourcc: VideoFourCc::Hevc,
+        width: 16,
+        height: 16,
+        config: vec![1],
+    };
+    let ac3 = PublishTrack::EnhancedAudio {
+        fourcc: AudioFourCc::Ac3,
+        sample_rate: 48_000,
+        channel_count: 2,
+        config: Vec::new(),
+    };
+    let aac = PublishTrack::Audio {
+        sample_rate: 48_000,
+        channel_count: 2,
+        asc: vec![0x11, 0x90],
+    };
+    let legacy = EnhancedCaps::new();
+    assert_eq!(legacy.check_publish(&[avc.clone(), aac.clone()]), Ok(()));
+    assert_eq!(
+        legacy.check_publish(&[hevc.clone()]),
+        Err(NotOffered::Codec(*b"hvc1"))
+    );
+    let listed = EnhancedCaps::new().with_fourcc_list(vec![CodecKey::FourCc(*b"hvc1")]);
+    assert_eq!(listed.check_publish(&[hevc.clone(), aac.clone()]), Ok(()));
+    assert_eq!(
+        listed.check_publish(&[aac.clone(), ac3.clone()]),
+        Err(NotOffered::Codec(*b"ac-3")),
+        "a second audio track is an E-RTMP ac-3 message"
+    );
+    let forwards = EnhancedCaps::new()
+        .with_audio_fourcc_info(vec![(CodecKey::Any, FourCcInfo::CAN_FORWARD)])
+        .with_video_fourcc_info(vec![(CodecKey::Any, FourCcInfo::CAN_FORWARD)]);
+    assert_eq!(
+        forwards.check_publish(&[aac.clone(), ac3.clone()]),
+        Err(NotOffered::Multitrack)
+    );
+    let multitrack = forwards.with_caps_ex(CapsEx::MULTITRACK);
+    assert_eq!(multitrack.check_publish(&[avc, hevc, aac, ac3]), Ok(()));
+}
