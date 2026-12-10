@@ -47,7 +47,7 @@ fn main() {
     }
     arrivals.sort_by_key(|(t, _, _)| *t);
 
-    let mut report = |merger: &mut SeamlessMerger<Vec<u8>>| {
+    let report = |merger: &mut SeamlessMerger<Vec<u8>>| {
         while let Some(output) = merger.poll() {
             match output {
                 MergeOutput::Packet(p) => {
@@ -67,7 +67,9 @@ fn main() {
             merger.on_deadline(due).expect("deadline");
             report(&mut merger);
         }
-        merger.feed((PathId::new(path), d), now).expect("known path");
+        merger
+            .feed((PathId::new(path), d), now)
+            .expect("known path");
         report(&mut merger);
     }
     merger.finish().expect("finish");

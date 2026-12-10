@@ -114,7 +114,6 @@ pub const HELD_PACKETS_SERVER: usize = 65_536;
 /// measured.
 pub const HELD_PACKETS_HEADEND: usize = 262_144;
 
-const SEQ_SPACE: i128 = RTP_SEQ_MOD as i128;
 const SEQ_MODULUS: Modulus = Modulus::new::<{ u16::BITS }>();
 /// The most arrivals collected at startup: they are ordered by sequence
 /// number alone, which is unambiguous only within half the 16-bit space
@@ -621,11 +620,12 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             return None;
         }
         let near = i128::from(self.buffer.distance(seq.get()));
+        let space = i128::from(SEQ_MODULUS.modulus());
         let distance = match self.rate.predict(timestamp) {
             Some(predicted) => {
                 let predicted = predicted - i128::from(self.buffer.expected_ext());
-                let wraps = (predicted - near + SEQ_SPACE / 2).div_euclid(SEQ_SPACE);
-                near + wraps * SEQ_SPACE
+                let wraps = (predicted - near + i128::from(SEQ_MODULUS.half())).div_euclid(space);
+                near + wraps * space
             }
             None => near,
         };
