@@ -2018,6 +2018,8 @@ impl Ac3State {
 mod ac3_offset_tests {
     use super::*;
 
+    type Driven = (Vec<(u64, Vec<u8>)>, u64, Option<Ac3SyncframeInfo>, usize);
+
     /// The drain-per-frame splitter `Ac3State` replaced, kept as a test oracle.
     struct LegacyAc3State {
         buf: Vec<u8>,
@@ -2109,10 +2111,7 @@ mod ac3_offset_tests {
         }
     }
 
-    fn drive(
-        chunks: &[Vec<u8>],
-        legacy: bool,
-    ) -> (Vec<(u64, Vec<u8>)>, u64, Option<Ac3SyncframeInfo>, usize) {
+    fn drive(chunks: &[Vec<u8>], legacy: bool) -> Driven {
         if legacy {
             let mut state = LegacyAc3State::new();
             let mut frames = Vec::new();
