@@ -645,6 +645,13 @@ pub const TABLE: &[Crate] = &[
             "FailureClass",
             "ResolvedRef",
             "ResolveError",
+            // Interface-2 (#4538): errors and data-carrying outcomes, not labels.
+            "Admission",
+            "GiveUpCause",
+            "ReceiverConfigError",
+            "Refusal",
+            "SenderConfigError",
+            "SenderEvent",
         ],
         expected: None,
         min_enums: Some(15),
