@@ -12611,6 +12611,432 @@ Ok(
         },
     },
 )
+private/fixtures/dash/list-mpd/imported-single-period-ad/manifest.mpd
+Ok(
+    Mpd {
+        id: None,
+        profiles: [
+            "urn:mpeg:dash:profile:sps:2024",
+        ],
+        kind: Static,
+        availability_start_time: None,
+        availability_end_time: None,
+        publish_time: None,
+        media_presentation_duration: Some(
+            10s,
+        ),
+        minimum_update_period: None,
+        min_buffer_time: Some(
+            1.5s,
+        ),
+        time_shift_buffer_depth: None,
+        suggested_presentation_delay: None,
+        max_segment_duration: Some(
+            2.006s,
+        ),
+        max_subsegment_duration: None,
+        base_urls: [],
+        locations: [],
+        request_params: [],
+        patch_locations: [],
+        service_descriptions: [],
+        utc_timings: [],
+        essential_properties: [],
+        supplemental_properties: [],
+        content_steering: None,
+        periods: [
+            Period {
+                id: None,
+                start: None,
+                duration: Some(
+                    10s,
+                ),
+                min_buffer_time: None,
+                bitstream_switching: false,
+                xlink: None,
+                base_urls: [],
+                segment: SegmentLayer {
+                    base: None,
+                    list: None,
+                    template: None,
+                },
+                request_params: [],
+                asset_identifier: None,
+                event_streams: [],
+                imported_mpd: None,
+                essential_properties: [],
+                supplemental_properties: [],
+                adaptation_sets: [
+                    AdaptationSet {
+                        id: None,
+                        group: None,
+                        lang: None,
+                        content_type: None,
+                        par: Some(
+                            "16:9",
+                        ),
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "video/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: Some(
+                                                15360,
+                                            ),
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: None,
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: Some(
+                                            30720,
+                                        ),
+                                        start_number: Some(
+                                            1,
+                                        ),
+                                        end_number: None,
+                                        k: None,
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: None,
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Number$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [],
+                        supplemental_properties: [],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [],
+                        representations: [
+                            Representation {
+                                id: "V4",
+                                bandwidth: 4008339,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: Some(
+                                        1280,
+                                    ),
+                                    height: Some(
+                                        720,
+                                    ),
+                                    sar: Some(
+                                        "1:1",
+                                    ),
+                                    frame_rate: Some(
+                                        "30",
+                                    ),
+                                    audio_sampling_rate: None,
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "avc1.64001F",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                            Representation {
+                                id: "V2",
+                                bandwidth: 2016571,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: Some(
+                                        960,
+                                    ),
+                                    height: Some(
+                                        540,
+                                    ),
+                                    sar: Some(
+                                        "1:1",
+                                    ),
+                                    frame_rate: Some(
+                                        "30",
+                                    ),
+                                    audio_sampling_rate: None,
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "avc1.64001F",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                            Representation {
+                                id: "V1",
+                                bandwidth: 1007539,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: Some(
+                                        640,
+                                    ),
+                                    height: Some(
+                                        360,
+                                    ),
+                                    sar: Some(
+                                        "1:1",
+                                    ),
+                                    frame_rate: Some(
+                                        "30",
+                                    ),
+                                    audio_sampling_rate: None,
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "avc1.64001E",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                    AdaptationSet {
+                        id: None,
+                        group: None,
+                        lang: Some(
+                            "en",
+                        ),
+                        content_type: None,
+                        par: None,
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "audio/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: Some(
+                                                48000,
+                                            ),
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: None,
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: Some(
+                                            96000,
+                                        ),
+                                        start_number: Some(
+                                            1,
+                                        ),
+                                        end_number: None,
+                                        k: None,
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: None,
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Number$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [],
+                        supplemental_properties: [],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [],
+                        representations: [
+                            Representation {
+                                id: "A",
+                                bandwidth: 95892,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: None,
+                                    height: None,
+                                    sar: None,
+                                    frame_rate: None,
+                                    audio_sampling_rate: Some(
+                                        "48000",
+                                    ),
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "mp4a.40.2",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [
+                                    Descriptor {
+                                        scheme_id_uri: "urn:mpeg:dash:23003:3:audio_channel_configuration:2011",
+                                        value: Some(
+                                            "2",
+                                        ),
+                                        id: None,
+                                        default_kid: None,
+                                        pssh: None,
+                                        url_query: None,
+                                    },
+                                ],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                ],
+                preselections: [],
+                service_descriptions: [],
+            },
+        ],
+        features: MpdFeatures {
+            inband_event_stream: false,
+            service_description: false,
+            low_latency: false,
+            xlink_resolve_to_zero: false,
+        },
+    },
+)
 private/fixtures/dash/qualcomm-multirate-1c-1.mpd
 Ok(
     Mpd {
@@ -13174,6 +13600,2611 @@ Ok(
             inband_event_stream: false,
             service_description: false,
             low_latency: false,
+            xlink_resolve_to_zero: false,
+        },
+    },
+)
+private/fixtures/dash/segment-sequences/k-subnumber-number/Manifest.mpd
+Ok(
+    Mpd {
+        id: None,
+        profiles: [
+            "urn:mpeg:dash:profile:isoff-live:2011",
+            "http://dashif.org/guidelines/dash-if-simple",
+            "urn:mpeg:dash:profile:advanced-linear:2025",
+        ],
+        kind: Dynamic,
+        availability_start_time: Some(
+            1970-01-01T00:00:00Z,
+        ),
+        availability_end_time: None,
+        publish_time: Some(
+            1970-01-01T00:00:00Z,
+        ),
+        media_presentation_duration: None,
+        minimum_update_period: Some(
+            2s,
+        ),
+        min_buffer_time: Some(
+            2s,
+        ),
+        time_shift_buffer_depth: Some(
+            60s,
+        ),
+        suggested_presentation_delay: None,
+        max_segment_duration: Some(
+            2.006s,
+        ),
+        max_subsegment_duration: None,
+        base_urls: [],
+        locations: [],
+        request_params: [],
+        patch_locations: [],
+        service_descriptions: [],
+        utc_timings: [
+            UtcTiming {
+                scheme: HttpXsdate,
+                scheme_id_uri: "urn:mpeg:dash:utc:http-xsdate:2014",
+                value: "https://time.akamai.com/?iso&ms",
+                id: None,
+            },
+        ],
+        essential_properties: [],
+        supplemental_properties: [],
+        content_steering: None,
+        periods: [
+            Period {
+                id: Some(
+                    "P0",
+                ),
+                start: Some(
+                    0ns,
+                ),
+                duration: None,
+                min_buffer_time: None,
+                bitstream_switching: false,
+                xlink: None,
+                base_urls: [],
+                segment: SegmentLayer {
+                    base: None,
+                    list: None,
+                    template: None,
+                },
+                request_params: [],
+                asset_identifier: None,
+                event_streams: [],
+                imported_mpd: None,
+                essential_properties: [],
+                supplemental_properties: [],
+                adaptation_sets: [
+                    AdaptationSet {
+                        id: Some(
+                            2,
+                        ),
+                        group: None,
+                        lang: Some(
+                            "en",
+                        ),
+                        content_type: Some(
+                            "audio",
+                        ),
+                        par: None,
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "audio/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:role:2011",
+                                value: Some(
+                                    "main",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: Some(
+                                                48000,
+                                            ),
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: Some(
+                                                false,
+                                            ),
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: Some(
+                                            96000,
+                                        ),
+                                        start_number: Some(
+                                            0,
+                                        ),
+                                        end_number: None,
+                                        k: Some(
+                                            4,
+                                        ),
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: None,
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Number$_$SubNumber$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [],
+                        supplemental_properties: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:adaptation-set-switching:2016",
+                                value: Some(
+                                    "1",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [],
+                        representations: [
+                            Representation {
+                                id: "A48",
+                                bandwidth: 48000,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: None,
+                                    height: None,
+                                    sar: None,
+                                    frame_rate: None,
+                                    audio_sampling_rate: Some(
+                                        "48000",
+                                    ),
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "mp4a.40.2",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [
+                                    Descriptor {
+                                        scheme_id_uri: "urn:mpeg:dash:23003:3:audio_channel_configuration:2011",
+                                        value: Some(
+                                            "2",
+                                        ),
+                                        id: None,
+                                        default_kid: None,
+                                        pssh: None,
+                                        url_query: None,
+                                    },
+                                ],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                    AdaptationSet {
+                        id: Some(
+                            1,
+                        ),
+                        group: None,
+                        lang: None,
+                        content_type: Some(
+                            "video",
+                        ),
+                        par: Some(
+                            "16:9",
+                        ),
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "video/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:role:2011",
+                                value: Some(
+                                    "main",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: Some(
+                                                90000,
+                                            ),
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: Some(
+                                                false,
+                                            ),
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: Some(
+                                            180000,
+                                        ),
+                                        start_number: Some(
+                                            0,
+                                        ),
+                                        end_number: None,
+                                        k: Some(
+                                            4,
+                                        ),
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: None,
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Number$_$SubNumber$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:ssr:2023",
+                                value: Some(
+                                    "2",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        supplemental_properties: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:adaptation-set-switching:2016",
+                                value: Some(
+                                    "2",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [
+                            SegmentSequenceProperties {
+                                cadence: 2,
+                                sap_type: 1,
+                                event: true,
+                                alignment: [],
+                            },
+                        ],
+                        representations: [
+                            Representation {
+                                id: "V300",
+                                bandwidth: 300000,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: Some(
+                                        640,
+                                    ),
+                                    height: Some(
+                                        360,
+                                    ),
+                                    sar: Some(
+                                        "1:1",
+                                    ),
+                                    frame_rate: Some(
+                                        "60/2",
+                                    ),
+                                    audio_sampling_rate: None,
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "avc1.64001e",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                ],
+                preselections: [],
+                service_descriptions: [],
+            },
+        ],
+        features: MpdFeatures {
+            inband_event_stream: false,
+            service_description: false,
+            low_latency: true,
+            xlink_resolve_to_zero: false,
+        },
+    },
+)
+private/fixtures/dash/segment-sequences/k-subnumber-timeline/Manifest.mpd
+Ok(
+    Mpd {
+        id: None,
+        profiles: [
+            "urn:mpeg:dash:profile:isoff-live:2011",
+            "http://dashif.org/guidelines/dash-if-simple",
+            "urn:mpeg:dash:profile:advanced-linear:2025",
+        ],
+        kind: Dynamic,
+        availability_start_time: Some(
+            1970-01-01T00:00:00Z,
+        ),
+        availability_end_time: None,
+        publish_time: Some(
+            2026-12-10T12:47:26Z,
+        ),
+        media_presentation_duration: None,
+        minimum_update_period: Some(
+            2s,
+        ),
+        min_buffer_time: Some(
+            2s,
+        ),
+        time_shift_buffer_depth: Some(
+            60s,
+        ),
+        suggested_presentation_delay: None,
+        max_segment_duration: Some(
+            2.006s,
+        ),
+        max_subsegment_duration: None,
+        base_urls: [],
+        locations: [],
+        request_params: [],
+        patch_locations: [],
+        service_descriptions: [],
+        utc_timings: [
+            UtcTiming {
+                scheme: HttpXsdate,
+                scheme_id_uri: "urn:mpeg:dash:utc:http-xsdate:2014",
+                value: "https://time.akamai.com/?iso&ms",
+                id: None,
+            },
+        ],
+        essential_properties: [],
+        supplemental_properties: [],
+        content_steering: None,
+        periods: [
+            Period {
+                id: Some(
+                    "P0",
+                ),
+                start: Some(
+                    0ns,
+                ),
+                duration: None,
+                min_buffer_time: None,
+                bitstream_switching: false,
+                xlink: None,
+                base_urls: [],
+                segment: SegmentLayer {
+                    base: None,
+                    list: None,
+                    template: None,
+                },
+                request_params: [],
+                asset_identifier: None,
+                event_streams: [],
+                imported_mpd: None,
+                essential_properties: [],
+                supplemental_properties: [],
+                adaptation_sets: [
+                    AdaptationSet {
+                        id: Some(
+                            2,
+                        ),
+                        group: None,
+                        lang: Some(
+                            "en",
+                        ),
+                        content_type: Some(
+                            "audio",
+                        ),
+                        par: None,
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "audio/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:role:2011",
+                                value: Some(
+                                    "main",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: Some(
+                                                48000,
+                                            ),
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: Some(
+                                                false,
+                                            ),
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: None,
+                                        start_number: None,
+                                        end_number: None,
+                                        k: None,
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: Some(
+                                            SegmentTimeline {
+                                                patterns: [],
+                                                entries: [
+                                                    TimelineEntry {
+                                                        t: Some(
+                                                            86251525630976,
+                                                        ),
+                                                        n: None,
+                                                        d: Some(
+                                                            96256,
+                                                        ),
+                                                        r: 2,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            95232,
+                                                        ),
+                                                        r: 0,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            96256,
+                                                        ),
+                                                        r: 2,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            95232,
+                                                        ),
+                                                        r: 0,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            96256,
+                                                        ),
+                                                        r: 2,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            95232,
+                                                        ),
+                                                        r: 0,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            96256,
+                                                        ),
+                                                        r: 2,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            95232,
+                                                        ),
+                                                        r: 0,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            96256,
+                                                        ),
+                                                        r: 2,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            95232,
+                                                        ),
+                                                        r: 0,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            96256,
+                                                        ),
+                                                        r: 2,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            95232,
+                                                        ),
+                                                        r: 0,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            96256,
+                                                        ),
+                                                        r: 2,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            95232,
+                                                        ),
+                                                        r: 0,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                    TimelineEntry {
+                                                        t: None,
+                                                        n: None,
+                                                        d: Some(
+                                                            96256,
+                                                        ),
+                                                        r: 2,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                ],
+                                                unsupported: Some(
+                                                    SegmentSequence,
+                                                ),
+                                            },
+                                        ),
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Time$_$SubNumber$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [],
+                        supplemental_properties: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:adaptation-set-switching:2016",
+                                value: Some(
+                                    "1",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [],
+                        representations: [
+                            Representation {
+                                id: "A48",
+                                bandwidth: 48000,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: None,
+                                    height: None,
+                                    sar: None,
+                                    frame_rate: None,
+                                    audio_sampling_rate: Some(
+                                        "48000",
+                                    ),
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "mp4a.40.2",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [
+                                    Descriptor {
+                                        scheme_id_uri: "urn:mpeg:dash:23003:3:audio_channel_configuration:2011",
+                                        value: Some(
+                                            "2",
+                                        ),
+                                        id: None,
+                                        default_kid: None,
+                                        pssh: None,
+                                        url_query: None,
+                                    },
+                                ],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                    AdaptationSet {
+                        id: Some(
+                            1,
+                        ),
+                        group: None,
+                        lang: None,
+                        content_type: Some(
+                            "video",
+                        ),
+                        par: Some(
+                            "16:9",
+                        ),
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "video/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:role:2011",
+                                value: Some(
+                                    "main",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: Some(
+                                                90000,
+                                            ),
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: Some(
+                                                false,
+                                            ),
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: None,
+                                        start_number: None,
+                                        end_number: None,
+                                        k: None,
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: Some(
+                                            SegmentTimeline {
+                                                patterns: [],
+                                                entries: [
+                                                    TimelineEntry {
+                                                        t: Some(
+                                                            161721610560000,
+                                                        ),
+                                                        n: None,
+                                                        d: Some(
+                                                            180000,
+                                                        ),
+                                                        r: 30,
+                                                        k: Some(
+                                                            4,
+                                                        ),
+                                                        p: None,
+                                                        p_e: None,
+                                                        ssp: None,
+                                                    },
+                                                ],
+                                                unsupported: Some(
+                                                    SegmentSequence,
+                                                ),
+                                            },
+                                        ),
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Time$_$SubNumber$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:ssr:2023",
+                                value: Some(
+                                    "2",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        supplemental_properties: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:adaptation-set-switching:2016",
+                                value: Some(
+                                    "2",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [
+                            SegmentSequenceProperties {
+                                cadence: 2,
+                                sap_type: 1,
+                                event: true,
+                                alignment: [],
+                            },
+                        ],
+                        representations: [
+                            Representation {
+                                id: "V300",
+                                bandwidth: 300000,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: Some(
+                                        640,
+                                    ),
+                                    height: Some(
+                                        360,
+                                    ),
+                                    sar: Some(
+                                        "1:1",
+                                    ),
+                                    frame_rate: Some(
+                                        "60/2",
+                                    ),
+                                    audio_sampling_rate: None,
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "avc1.64001e",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                ],
+                preselections: [],
+                service_descriptions: [],
+            },
+        ],
+        features: MpdFeatures {
+            inband_event_stream: false,
+            service_description: false,
+            low_latency: true,
+            xlink_resolve_to_zero: false,
+        },
+    },
+)
+private/fixtures/dash/url-params/requestparam-2025-eventstream/livesim2-sgai-replace-requestparam.mpd
+Ok(
+    Mpd {
+        id: None,
+        profiles: [
+            "urn:mpeg:dash:profile:isoff-live:2011",
+            "http://dashif.org/guidelines/dash-if-simple",
+        ],
+        kind: Dynamic,
+        availability_start_time: Some(
+            1970-01-01T00:00:00Z,
+        ),
+        availability_end_time: None,
+        publish_time: Some(
+            1970-01-01T00:00:00Z,
+        ),
+        media_presentation_duration: None,
+        minimum_update_period: Some(
+            2s,
+        ),
+        min_buffer_time: Some(
+            2s,
+        ),
+        time_shift_buffer_depth: Some(
+            60s,
+        ),
+        suggested_presentation_delay: None,
+        max_segment_duration: Some(
+            2.006s,
+        ),
+        max_subsegment_duration: None,
+        base_urls: [],
+        locations: [],
+        request_params: [],
+        patch_locations: [],
+        service_descriptions: [],
+        utc_timings: [
+            UtcTiming {
+                scheme: HttpXsdate,
+                scheme_id_uri: "urn:mpeg:dash:utc:http-xsdate:2014",
+                value: "https://time.akamai.com/?iso&ms",
+                id: None,
+            },
+        ],
+        essential_properties: [
+            Descriptor {
+                scheme_id_uri: "urn:mpeg:dash:urlparam:2025",
+                value: None,
+                id: None,
+                default_kid: None,
+                pssh: None,
+                url_query: None,
+            },
+        ],
+        supplemental_properties: [],
+        content_steering: None,
+        periods: [
+            Period {
+                id: Some(
+                    "P0",
+                ),
+                start: Some(
+                    0ns,
+                ),
+                duration: None,
+                min_buffer_time: None,
+                bitstream_switching: false,
+                xlink: None,
+                base_urls: [],
+                segment: SegmentLayer {
+                    base: None,
+                    list: None,
+                    template: None,
+                },
+                request_params: [],
+                asset_identifier: None,
+                event_streams: [
+                    EventStream {
+                        xlink: None,
+                        scheme_id_uri: "urn:mpeg:dash:event:alternativeMPD:replace:2025",
+                        value: None,
+                        timescale: Some(
+                            90000,
+                        ),
+                        presentation_time_offset: None,
+                        events: [
+                            StreamEvent {
+                                presentation_time: 540000,
+                                duration: Some(
+                                    900000,
+                                ),
+                                id: Some(
+                                    1,
+                                ),
+                                status: None,
+                                message_data: None,
+                                text: "",
+                                supplemental_properties: [],
+                                essential_properties: [],
+                                service_descriptions: [],
+                                unsupported: Some(
+                                    EventXmlPayload,
+                                ),
+                            },
+                        ],
+                        base_urls: [],
+                        request_params: [
+                            RequestParam {
+                                query: UrlQueryInfo {
+                                    use_mpd_url_query: true,
+                                    query_string: None,
+                                    query_template: Some(
+                                        "prta=$urn:mpeg:dash:state:execution-delta#1$&$querypart$",
+                                    ),
+                                },
+                                xlink: None,
+                                include_in_requests: Some(
+                                    "altmpd",
+                                ),
+                                header_param_source: None,
+                                same_origin_only: None,
+                                header: None,
+                            },
+                        ],
+                        essential_properties: [],
+                        supplemental_properties: [],
+                    },
+                ],
+                imported_mpd: None,
+                essential_properties: [],
+                supplemental_properties: [],
+                adaptation_sets: [
+                    AdaptationSet {
+                        id: Some(
+                            2,
+                        ),
+                        group: None,
+                        lang: Some(
+                            "en",
+                        ),
+                        content_type: Some(
+                            "audio",
+                        ),
+                        par: None,
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "audio/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:role:2011",
+                                value: Some(
+                                    "main",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: None,
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: None,
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: Some(
+                                            2,
+                                        ),
+                                        start_number: Some(
+                                            0,
+                                        ),
+                                        end_number: None,
+                                        k: None,
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: None,
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Number$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [],
+                        supplemental_properties: [],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [],
+                        representations: [
+                            Representation {
+                                id: "A48",
+                                bandwidth: 48000,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: None,
+                                    height: None,
+                                    sar: None,
+                                    frame_rate: None,
+                                    audio_sampling_rate: Some(
+                                        "48000",
+                                    ),
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "mp4a.40.2",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [
+                                    Descriptor {
+                                        scheme_id_uri: "urn:mpeg:dash:23003:3:audio_channel_configuration:2011",
+                                        value: Some(
+                                            "2",
+                                        ),
+                                        id: None,
+                                        default_kid: None,
+                                        pssh: None,
+                                        url_query: None,
+                                    },
+                                ],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                    AdaptationSet {
+                        id: Some(
+                            1,
+                        ),
+                        group: None,
+                        lang: None,
+                        content_type: Some(
+                            "video",
+                        ),
+                        par: Some(
+                            "16:9",
+                        ),
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "video/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:role:2011",
+                                value: Some(
+                                    "main",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: None,
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: None,
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: Some(
+                                            2,
+                                        ),
+                                        start_number: Some(
+                                            0,
+                                        ),
+                                        end_number: None,
+                                        k: None,
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: None,
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Number$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [],
+                        supplemental_properties: [],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [],
+                        representations: [
+                            Representation {
+                                id: "V300",
+                                bandwidth: 300000,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: Some(
+                                        640,
+                                    ),
+                                    height: Some(
+                                        360,
+                                    ),
+                                    sar: Some(
+                                        "1:1",
+                                    ),
+                                    frame_rate: Some(
+                                        "60/2",
+                                    ),
+                                    audio_sampling_rate: None,
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "avc1.64001e",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                ],
+                preselections: [],
+                service_descriptions: [],
+            },
+        ],
+        features: MpdFeatures {
+            inband_event_stream: false,
+            service_description: false,
+            low_latency: false,
+            xlink_resolve_to_zero: false,
+        },
+    },
+)
+private/fixtures/dash/url-params/requestparam-2025-eventstream/shaka-callback-requestparam.mpd
+Ok(
+    Mpd {
+        id: None,
+        profiles: [
+            "urn:mpeg:dash:profile:isoff-live:2011",
+        ],
+        kind: Static,
+        availability_start_time: None,
+        availability_end_time: None,
+        publish_time: None,
+        media_presentation_duration: Some(
+            4s,
+        ),
+        minimum_update_period: None,
+        min_buffer_time: None,
+        time_shift_buffer_depth: None,
+        suggested_presentation_delay: None,
+        max_segment_duration: Some(
+            4s,
+        ),
+        max_subsegment_duration: None,
+        base_urls: [],
+        locations: [],
+        request_params: [],
+        patch_locations: [],
+        service_descriptions: [],
+        utc_timings: [],
+        essential_properties: [],
+        supplemental_properties: [],
+        content_steering: None,
+        periods: [
+            Period {
+                id: Some(
+                    "0",
+                ),
+                start: None,
+                duration: Some(
+                    4s,
+                ),
+                min_buffer_time: None,
+                bitstream_switching: false,
+                xlink: None,
+                base_urls: [],
+                segment: SegmentLayer {
+                    base: None,
+                    list: None,
+                    template: None,
+                },
+                request_params: [],
+                asset_identifier: None,
+                event_streams: [
+                    EventStream {
+                        xlink: None,
+                        scheme_id_uri: "urn:mpeg:dash:event:callback:2015",
+                        value: Some(
+                            "1",
+                        ),
+                        timescale: Some(
+                            1,
+                        ),
+                        presentation_time_offset: None,
+                        events: [
+                            StreamEvent {
+                                presentation_time: 0,
+                                duration: Some(
+                                    4,
+                                ),
+                                id: Some(
+                                    1,
+                                ),
+                                status: None,
+                                message_data: None,
+                                text: "https://example.com/beacon/impression",
+                                supplemental_properties: [],
+                                essential_properties: [],
+                                service_descriptions: [],
+                                unsupported: None,
+                            },
+                        ],
+                        base_urls: [],
+                        request_params: [
+                            RequestParam {
+                                query: UrlQueryInfo {
+                                    use_mpd_url_query: true,
+                                    query_string: None,
+                                    query_template: Some(
+                                        "tok=abc",
+                                    ),
+                                },
+                                xlink: None,
+                                include_in_requests: Some(
+                                    "callback",
+                                ),
+                                header_param_source: None,
+                                same_origin_only: None,
+                                header: None,
+                            },
+                        ],
+                        essential_properties: [],
+                        supplemental_properties: [],
+                    },
+                ],
+                imported_mpd: None,
+                essential_properties: [],
+                supplemental_properties: [],
+                adaptation_sets: [
+                    AdaptationSet {
+                        id: None,
+                        group: None,
+                        lang: Some(
+                            "und",
+                        ),
+                        content_type: None,
+                        par: None,
+                        segment_alignment: true,
+                        start_with_sap: None,
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: None,
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: Some(
+                                                24,
+                                            ),
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: None,
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: Some(
+                                            96,
+                                        ),
+                                        start_number: Some(
+                                            1,
+                                        ),
+                                        end_number: None,
+                                        k: None,
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: None,
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "../dash-svta-2053-2/$Number%04d$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "../dash-svta-2053-2/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [],
+                        supplemental_properties: [],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [],
+                        representations: [
+                            Representation {
+                                id: "1",
+                                bandwidth: 389802,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: Some(
+                                        512,
+                                    ),
+                                    height: Some(
+                                        288,
+                                    ),
+                                    sar: None,
+                                    frame_rate: None,
+                                    audio_sampling_rate: None,
+                                    mime_type: Some(
+                                        "video/mp4",
+                                    ),
+                                    codecs: Some(
+                                        "avc1.64001f",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                ],
+                preselections: [],
+                service_descriptions: [],
+            },
+        ],
+        features: MpdFeatures {
+            inband_event_stream: false,
+            service_description: false,
+            low_latency: false,
+            xlink_resolve_to_zero: false,
+        },
+    },
+)
+private/fixtures/dash/url-params/urlparam-2014-urlqueryinfo/Manifest.mpd
+Ok(
+    Mpd {
+        id: None,
+        profiles: [
+            "urn:mpeg:dash:profile:isoff-live:2011",
+            "http://dashif.org/guidelines/dash-if-simple",
+        ],
+        kind: Dynamic,
+        availability_start_time: Some(
+            1970-01-01T00:00:00Z,
+        ),
+        availability_end_time: None,
+        publish_time: Some(
+            1970-01-01T00:00:00Z,
+        ),
+        media_presentation_duration: None,
+        minimum_update_period: Some(
+            2s,
+        ),
+        min_buffer_time: Some(
+            2s,
+        ),
+        time_shift_buffer_depth: Some(
+            60s,
+        ),
+        suggested_presentation_delay: None,
+        max_segment_duration: Some(
+            2.006s,
+        ),
+        max_subsegment_duration: None,
+        base_urls: [],
+        locations: [],
+        request_params: [],
+        patch_locations: [],
+        service_descriptions: [],
+        utc_timings: [
+            UtcTiming {
+                scheme: HttpXsdate,
+                scheme_id_uri: "urn:mpeg:dash:utc:http-xsdate:2014",
+                value: "https://time.akamai.com/?iso&ms",
+                id: None,
+            },
+        ],
+        essential_properties: [],
+        supplemental_properties: [],
+        content_steering: None,
+        periods: [
+            Period {
+                id: Some(
+                    "P0",
+                ),
+                start: Some(
+                    0ns,
+                ),
+                duration: None,
+                min_buffer_time: None,
+                bitstream_switching: false,
+                xlink: None,
+                base_urls: [],
+                segment: SegmentLayer {
+                    base: None,
+                    list: None,
+                    template: None,
+                },
+                request_params: [],
+                asset_identifier: None,
+                event_streams: [],
+                imported_mpd: None,
+                essential_properties: [],
+                supplemental_properties: [],
+                adaptation_sets: [
+                    AdaptationSet {
+                        id: Some(
+                            2,
+                        ),
+                        group: None,
+                        lang: Some(
+                            "en",
+                        ),
+                        content_type: Some(
+                            "audio",
+                        ),
+                        par: None,
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "audio/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:role:2011",
+                                value: Some(
+                                    "main",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: None,
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: None,
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: Some(
+                                            2,
+                                        ),
+                                        start_number: Some(
+                                            0,
+                                        ),
+                                        end_number: None,
+                                        k: None,
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: None,
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Number$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [],
+                        supplemental_properties: [],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [],
+                        representations: [
+                            Representation {
+                                id: "A48",
+                                bandwidth: 48000,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: None,
+                                    height: None,
+                                    sar: None,
+                                    frame_rate: None,
+                                    audio_sampling_rate: Some(
+                                        "48000",
+                                    ),
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "mp4a.40.2",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [
+                                    Descriptor {
+                                        scheme_id_uri: "urn:mpeg:dash:23003:3:audio_channel_configuration:2011",
+                                        value: Some(
+                                            "2",
+                                        ),
+                                        id: None,
+                                        default_kid: None,
+                                        pssh: None,
+                                        url_query: None,
+                                    },
+                                ],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                    AdaptationSet {
+                        id: Some(
+                            1,
+                        ),
+                        group: None,
+                        lang: None,
+                        content_type: Some(
+                            "video",
+                        ),
+                        par: Some(
+                            "16:9",
+                        ),
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "video/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:role:2011",
+                                value: Some(
+                                    "main",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: None,
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: None,
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: Some(
+                                            2,
+                                        ),
+                                        start_number: Some(
+                                            0,
+                                        ),
+                                        end_number: None,
+                                        k: None,
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: None,
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Number$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:urlparam:2014",
+                                value: None,
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: Some(
+                                    UrlQueryInfo {
+                                        use_mpd_url_query: true,
+                                        query_string: None,
+                                        query_template: Some(
+                                            "$querypart$",
+                                        ),
+                                    },
+                                ),
+                            },
+                        ],
+                        supplemental_properties: [],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [],
+                        representations: [
+                            Representation {
+                                id: "V300",
+                                bandwidth: 300000,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: Some(
+                                        640,
+                                    ),
+                                    height: Some(
+                                        360,
+                                    ),
+                                    sar: Some(
+                                        "1:1",
+                                    ),
+                                    frame_rate: Some(
+                                        "60/2",
+                                    ),
+                                    audio_sampling_rate: None,
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "avc1.64001e",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                ],
+                preselections: [],
+                service_descriptions: [],
+            },
+        ],
+        features: MpdFeatures {
+            inband_event_stream: false,
+            service_description: false,
+            low_latency: false,
+            xlink_resolve_to_zero: false,
+        },
+    },
+)
+private/fixtures/dash/url-params/urlparam-2016-ext-url-query-info/urlparams.mpd
+Ok(
+    Mpd {
+        id: Some(
+            "1",
+        ),
+        profiles: [
+            "urn:mpeg:dash:profile:isoff-live:2011",
+            "http://dashif.org/guidelines/dash-if-simple",
+        ],
+        kind: Dynamic,
+        availability_start_time: Some(
+            1970-01-01T00:00:00Z,
+        ),
+        availability_end_time: None,
+        publish_time: Some(
+            1970-01-01T00:00:00Z,
+        ),
+        media_presentation_duration: None,
+        minimum_update_period: Some(
+            600s,
+        ),
+        min_buffer_time: Some(
+            2s,
+        ),
+        time_shift_buffer_depth: Some(
+            300s,
+        ),
+        suggested_presentation_delay: None,
+        max_segment_duration: Some(
+            2s,
+        ),
+        max_subsegment_duration: None,
+        base_urls: [
+            BaseUrl {
+                url: "https://livesim.dashif.org/livesim/sts_1679588477/sid_9c8db005/ato_inf/testpic_2s/",
+                service_location: None,
+                priority: None,
+                weight: None,
+                availability_time_offset: Some(
+                    inf,
+                ),
+                availability_time_complete: None,
+                time_shift_buffer_depth: None,
+                byte_range: None,
+                range_access: None,
+            },
+        ],
+        locations: [],
+        request_params: [],
+        patch_locations: [],
+        service_descriptions: [],
+        utc_timings: [],
+        essential_properties: [],
+        supplemental_properties: [],
+        content_steering: None,
+        periods: [
+            Period {
+                id: Some(
+                    "p0",
+                ),
+                start: Some(
+                    0ns,
+                ),
+                duration: None,
+                min_buffer_time: None,
+                bitstream_switching: false,
+                xlink: None,
+                base_urls: [],
+                segment: SegmentLayer {
+                    base: None,
+                    list: None,
+                    template: None,
+                },
+                request_params: [],
+                asset_identifier: None,
+                event_streams: [],
+                imported_mpd: None,
+                essential_properties: [],
+                supplemental_properties: [],
+                adaptation_sets: [
+                    AdaptationSet {
+                        id: None,
+                        group: None,
+                        lang: Some(
+                            "en",
+                        ),
+                        content_type: Some(
+                            "audio",
+                        ),
+                        par: None,
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "audio/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:role:2011",
+                                value: Some(
+                                    "main",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: None,
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: None,
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: Some(
+                                            2,
+                                        ),
+                                        start_number: Some(
+                                            0,
+                                        ),
+                                        end_number: None,
+                                        k: None,
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: None,
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Number$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:urlparam:2016",
+                                value: None,
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        supplemental_properties: [],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [],
+                        representations: [
+                            Representation {
+                                id: "A48",
+                                bandwidth: 48000,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: None,
+                                    height: None,
+                                    sar: None,
+                                    frame_rate: None,
+                                    audio_sampling_rate: Some(
+                                        "48000",
+                                    ),
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "mp4a.40.2",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [
+                                    Descriptor {
+                                        scheme_id_uri: "urn:mpeg:dash:23003:3:audio_channel_configuration:2011",
+                                        value: Some(
+                                            "2",
+                                        ),
+                                        id: None,
+                                        default_kid: None,
+                                        pssh: None,
+                                        url_query: None,
+                                    },
+                                ],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                    AdaptationSet {
+                        id: None,
+                        group: None,
+                        lang: None,
+                        content_type: Some(
+                            "video",
+                        ),
+                        par: Some(
+                            "16:9",
+                        ),
+                        segment_alignment: true,
+                        start_with_sap: Some(
+                            1,
+                        ),
+                        bitstream_switching: None,
+                        common: CommonAttributes {
+                            profiles: None,
+                            width: None,
+                            height: None,
+                            sar: None,
+                            frame_rate: None,
+                            audio_sampling_rate: None,
+                            mime_type: Some(
+                                "video/mp4",
+                            ),
+                            codecs: None,
+                            max_playout_rate: None,
+                            coding_dependency: None,
+                        },
+                        xlink: None,
+                        roles: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:role:2011",
+                                value: Some(
+                                    "main",
+                                ),
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: None,
+                            },
+                        ],
+                        accessibilities: [],
+                        labels: [],
+                        base_urls: [],
+                        segment: SegmentLayer {
+                            base: None,
+                            list: None,
+                            template: Some(
+                                SegmentTemplate {
+                                    multi: MultiInfo {
+                                        base: BaseInfo {
+                                            timescale: None,
+                                            presentation_time_offset: None,
+                                            ept_delta: None,
+                                            pd_delta: None,
+                                            presentation_duration: None,
+                                            time_shift_buffer_depth: None,
+                                            index_range: None,
+                                            index_range_exact: None,
+                                            availability_time_offset: None,
+                                            availability_time_complete: None,
+                                            initialization: None,
+                                            representation_index: None,
+                                        },
+                                        duration: Some(
+                                            2,
+                                        ),
+                                        start_number: Some(
+                                            0,
+                                        ),
+                                        end_number: None,
+                                        k: None,
+                                        end_sub_number: None,
+                                        tolerance: None,
+                                        timeline: None,
+                                        bitstream_switching: None,
+                                    },
+                                    media: Some(
+                                        "$RepresentationID$/$Number$.m4s",
+                                    ),
+                                    index: None,
+                                    initialization: Some(
+                                        "$RepresentationID$/init.mp4",
+                                    ),
+                                    bitstream_switching: None,
+                                },
+                            ),
+                        },
+                        request_params: [],
+                        content_protections: [],
+                        essential_properties: [
+                            Descriptor {
+                                scheme_id_uri: "urn:mpeg:dash:urlparam:2014",
+                                value: None,
+                                id: None,
+                                default_kid: None,
+                                pssh: None,
+                                url_query: Some(
+                                    UrlQueryInfo {
+                                        use_mpd_url_query: true,
+                                        query_string: None,
+                                        query_template: Some(
+                                            "$querypart$",
+                                        ),
+                                    },
+                                ),
+                            },
+                        ],
+                        supplemental_properties: [],
+                        audio_channel_configurations: [],
+                        inband_event_streams: [],
+                        producer_reference_times: [],
+                        resyncs: [],
+                        segment_sequence_properties: [],
+                        representations: [
+                            Representation {
+                                id: "V300",
+                                bandwidth: 300000,
+                                quality_ranking: None,
+                                dependency_ids: [],
+                                common: CommonAttributes {
+                                    profiles: None,
+                                    width: Some(
+                                        640,
+                                    ),
+                                    height: Some(
+                                        360,
+                                    ),
+                                    sar: Some(
+                                        "1:1",
+                                    ),
+                                    frame_rate: Some(
+                                        "60/2",
+                                    ),
+                                    audio_sampling_rate: None,
+                                    mime_type: None,
+                                    codecs: Some(
+                                        "avc1.64001e",
+                                    ),
+                                    max_playout_rate: None,
+                                    coding_dependency: None,
+                                },
+                                base_urls: [],
+                                segment: SegmentLayer {
+                                    base: None,
+                                    list: None,
+                                    template: None,
+                                },
+                                request_params: [],
+                                content_protections: [],
+                                essential_properties: [],
+                                supplemental_properties: [],
+                                audio_channel_configurations: [],
+                                inband_event_streams: [],
+                                producer_reference_times: [],
+                                resyncs: [],
+                                segment_sequence_properties: [],
+                            },
+                        ],
+                    },
+                ],
+                preselections: [],
+                service_descriptions: [],
+            },
+        ],
+        features: MpdFeatures {
+            inband_event_stream: false,
+            service_description: false,
+            low_latency: true,
             xlink_resolve_to_zero: false,
         },
     },
