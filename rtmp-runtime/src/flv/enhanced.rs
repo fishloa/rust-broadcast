@@ -529,6 +529,19 @@ impl MultichannelConfig {
         MULTICHANNEL_FIXED_LEN + self.order.layout_len()
     }
 
+    /// Whether the order and every mapped channel are their listed spelling.
+    fn is_canonical(&self) -> bool {
+        match &self.order {
+            ChannelOrder::Reserved(code) => {
+                !matches!(*code, ORDER_UNSPECIFIED | ORDER_NATIVE | ORDER_CUSTOM)
+            }
+            ChannelOrder::Custom(mapping) => mapping
+                .iter()
+                .all(|channel| AudioChannel::from_code(channel.to_code()) == *channel),
+            ChannelOrder::Unspecified | ChannelOrder::Native(_) => true,
+        }
+    }
+
     fn read(r: &mut Reader<'_>) -> ExResult<Self> {
         let order = r.u8("audioChannelOrder")?;
         let channel_count = r.u8("channelCount")?;
@@ -693,6 +706,18 @@ impl<'a> ModEx<'a> {
             "ModEx type",
         )?])
     }
+}
+
+/// Whether a video FourCC is its listed spelling.
+fn canonical_video(fourcc: VideoFourCc) -> bool {
+    VideoFourCc::from_bytes(fourcc.to_bytes()) == fourcc
+}
+
+/// Whether every `ModEx` type is its listed spelling.
+fn mod_ex_canonical(signals: &[ModEx<'_>]) -> bool {
+    signals
+        .iter()
+        .all(|m| ModExType::from_code(m.mod_ex_type.to_code()) == m.mod_ex_type)
 }
 
 /// Read the `ModEx` signals that precede a packet type, starting from the
@@ -1170,6 +1195,31 @@ impl<'a> ExVideoTag<'a> {
         }
     }
 
+    /// Refuse a value that would parse back as another: a reserved or
+    /// unknown spelling of a listed value.
+    fn require_canonical(&self) -> ExResult<()> {
+        let tracks_canonical = self.tracks().all(|t| canonical_video(t.fourcc));
+        let command_canonical = match self.body {
+            ExVideoBody::Command(command) => VideoCommand::from_code(command.to_code()) == command,
+            ExVideoBody::Tracks(ExTracks::Multitrack {
+                multitrack_type, ..
+            }) => AvMultitrackType::from_code(multitrack_type.to_code()) == multitrack_type,
+            ExVideoBody::Tracks(_) => true,
+        };
+        if tracks_canonical
+            && command_canonical
+            && FrameType::from_code(self.frame_type.to_code()) == self.frame_type
+            && VideoPacketType::from_code(self.packet_type.to_code()) == self.packet_type
+            && mod_ex_canonical(&self.mod_ex)
+        {
+            Ok(())
+        } else {
+            Err(RtmpError::malformed(
+                "E-RTMP value spelled as reserved or unknown although the specification lists it",
+            ))
+        }
+    }
+
     fn encode(&self, out: &mut dyn Sink) -> ExResult<()> {
         let body_form = match self.body {
             ExVideoBody::Command(_) => self.packet_type == VideoPacketType::ModEx,
@@ -1183,9 +1233,10 @@ impl<'a> ExVideoTag<'a> {
                 "E-RTMP video packet type is the body form, not the media",
             ));
         }
+        self.require_canonical()?;
         let is_command = matches!(self.body, ExVideoBody::Command(_));
         let command_frame = self.frame_type == FrameType::VideoInfo
-            && self.packet_type != VideoPacketType::Metadata;
+            && self.body_packet_type() != VideoPacketType::Metadata.to_code();
         if is_command != command_frame {
             return Err(RtmpError::malformed(
                 "E-RTMP command body without a command frame type, or the reverse",
@@ -1440,6 +1491,35 @@ impl<'a> ExAudioTag<'a> {
         self
     }
 
+    /// Refuse a value that would parse back as another (see
+    /// [`ExVideoTag`]'s check).
+    fn require_canonical(&self) -> ExResult<()> {
+        let tracks_canonical = self.tracks.iter().all(|track| {
+            AudioFourCc::from_bytes(track.fourcc.to_bytes()) == track.fourcc
+                && track
+                    .multichannel
+                    .as_ref()
+                    .is_none_or(MultichannelConfig::is_canonical)
+        });
+        let multitrack_canonical = match self.tracks {
+            ExTracks::Multitrack {
+                multitrack_type, ..
+            } => AvMultitrackType::from_code(multitrack_type.to_code()) == multitrack_type,
+            ExTracks::Single(_) => true,
+        };
+        if tracks_canonical
+            && multitrack_canonical
+            && AudioPacketType::from_code(self.packet_type.to_code()) == self.packet_type
+            && mod_ex_canonical(&self.mod_ex)
+        {
+            Ok(())
+        } else {
+            Err(RtmpError::malformed(
+                "E-RTMP value spelled as reserved or unknown although the specification lists it",
+            ))
+        }
+    }
+
     fn body_packet_type(&self) -> u8 {
         match self.tracks {
             ExTracks::Multitrack { .. } => AudioPacketType::Multitrack.to_code(),
@@ -1456,6 +1536,7 @@ impl<'a> ExAudioTag<'a> {
                 "E-RTMP audio packet type is the body form, not the media",
             ));
         }
+        self.require_canonical()?;
         let nibble = if self.mod_ex.is_empty() {
             self.body_packet_type()
         } else {
@@ -1762,7 +1843,36 @@ impl ColorInfo {
     /// The `colorInfo` name and object this value writes.
     #[must_use]
     pub fn to_values(&self) -> Vec<Amf0Value> {
-        Vec::new()
+        let numbers = |fields: &[(&str, Option<f64>)]| {
+            fields
+                .iter()
+                .filter_map(|(name, value)| {
+                    value.map(|v| (String::from(*name), Amf0Value::Number(v)))
+                })
+                .collect::<Vec<_>>()
+        };
+        let config = numbers(&[
+            ("bitDepth", self.bit_depth),
+            ("colorPrimaries", self.color_primaries),
+            ("transferCharacteristics", self.transfer_characteristics),
+            ("matrixCoefficients", self.matrix_coefficients),
+        ]);
+        let cll = numbers(&[("maxFall", self.max_fall), ("maxCLL", self.max_cll)]);
+        let mdcv: Vec<_> = self
+            .mdcv
+            .iter()
+            .map(|(name, value)| (name.clone(), Amf0Value::Number(*value)))
+            .collect();
+        let mut object = Vec::new();
+        for (name, pairs) in [("colorConfig", config), ("hdrCll", cll), ("hdrMdcv", mdcv)] {
+            if !pairs.is_empty() {
+                object.push((String::from(name), Amf0Value::Object(pairs)));
+            }
+        }
+        alloc::vec![
+            Amf0Value::String(String::from(COLOR_INFO)),
+            Amf0Value::Object(object),
+        ]
     }
 }
 
