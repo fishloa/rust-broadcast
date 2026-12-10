@@ -8,7 +8,9 @@
 //! each test lays them on an arrival schedule (1 ms per packet, the stream's
 //! packet time) with the skew, reordering and wraps it needs. Every merge
 //! here also checks that each sequence number between the first and the last
-//! delivered packet is delivered once or lost in exactly one reported run.
+//! delivered packet is delivered once or lost in exactly one reported run;
+//! `st2022_7_ground_truth.rs` checks synthetic streams against the source
+//! index each datagram carries.
 
 use std::process::Command;
 use std::time::Duration;
@@ -104,7 +106,7 @@ fn merge(bounds: MergeBounds, mut arrivals: Vec<Arrival>) -> Vec<MergeOutput<Vec
         }
         m.feed((PathId::new(path), d), now).unwrap();
         out.extend(std::iter::from_fn(|| m.poll()));
-        assert!(m.held() <= bounds.max_held.max(1 << 14) + 2);
+        assert!(m.held() <= bounds.max_waiting(paths));
     }
     m.finish().unwrap();
     out.extend(std::iter::from_fn(|| m.poll()));
@@ -509,30 +511,33 @@ fn in_order_without_duplicates(out: &[MergeOutput<Vec<u8>>]) -> Vec<u64> {
 
 #[test]
 fn video_frames_short_of_a_quarter_of_the_space_merge_exactly_across_a_wide_window() {
+    // 4 000 packets per frame: ST 2110-20 1080p.
     let out = video(4_000, 40_000, Profile::Server);
     assert_eq!(in_order_without_duplicates(&out).len(), 300_000);
     assert_eq!(reports(&out).0, Vec::new());
 }
 
-/// A frame of 40 000 packets: the timestamp cannot place a packet within a
-/// frame, so the window shrinks to a quarter of the space. Path B, 40 000 packets
-/// behind, can fill no hole; each of path A's losses is reported, nothing is
-/// duplicated or reordered, and B's stale copies are never emitted.
+/// A frame of 40 000 packets with path B 40 000 packets behind: the frame
+/// length plays no part, path B fills both of path A's holes.
 #[test]
-fn video_frames_of_a_quarter_of_the_space_merge_with_a_quarter_window() {
+fn video_frames_of_any_length_merge_exactly_across_a_wide_window() {
     let out = video(40_000, 40_000, Profile::Server);
-    let delivered = in_order_without_duplicates(&out);
-    assert_eq!(delivered.len(), 300_000 - 2);
-    assert_eq!(reports(&out).0, vec![(5, 1), (150_003u64 as u16, 1)]);
+    assert_eq!(in_order_without_duplicates(&out).len(), 300_000);
+    assert_eq!(reports(&out).0, Vec::new());
 }
 
-/// A path a whole frame behind whose copies alias into the window by
-/// sequence number: their timestamp marks them stale.
+/// Path B is 50 000 packets behind, further than the 40 500-packet window,
+/// and its sequence numbers read as 15 536 ahead: it is no part of the
+/// stream. Each of path A's losses is reported, nothing is duplicated or
+/// reordered, B's stale copies are never emitted, and B is reported.
 #[test]
-fn video_copies_a_frame_behind_are_stale_even_where_they_alias_into_the_window() {
+fn a_path_further_behind_than_the_window_is_reported_and_fills_no_hole() {
     let out = video(40_000, 50_000, Profile::Server);
     assert_eq!(in_order_without_duplicates(&out).len(), 300_000 - 2);
-    assert_eq!(reports(&out).0, vec![(5, 1), (150_003u64 as u16, 1)]);
+    let (losses, damage) = reports(&out);
+    assert_eq!(losses, vec![(5, 1), (150_003u64 as u16, 1)]);
+    assert!(!damage.is_empty());
+    assert!(damage.iter().all(|d| d.what() == "RTP path"), "{damage:?}");
 }
 
 #[test]
@@ -544,13 +549,13 @@ fn video_frames_longer_than_half_the_space_merge_while_the_lag_is_shorter() {
 
 /// Annex A: a window wider than half the sequence space. While a hole on
 /// path A waits 40 000 packets for path B, path A's packets more than 32768
-/// ahead of it look behind by sequence number alone, and path B's stale
-/// copies look ahead; the RTP timestamp places both. Each path also loses a
+/// ahead of it look behind by sequence number alone, and path B's copies
+/// look ahead; each path's own count places both. Each path also loses a
 /// packet only the other path carries, inside that ambiguous range; the
 /// sequence number and the timestamp both wrap, and the timestamp jumps
-/// forward mid-stream (RFC 3550 §5.1), after which the rate is re-learnt.
+/// forward mid-stream (RFC 3550 §5.1).
 #[test]
-fn a_window_wider_than_half_the_sequence_space_matches_by_timestamp() {
+fn a_window_wider_than_half_the_sequence_space_merges_exactly() {
     const PACKETS: u64 = 100_000;
     const LAG: u64 = 40_000;
     const JUMP_AT: u64 = 60_000;
@@ -589,9 +594,9 @@ fn a_window_wider_than_half_the_sequence_space_matches_by_timestamp() {
 }
 
 /// B-frame timestamp order (presentation order differs from sequence order)
-/// in the Annex A regime.
+/// with a window wider than half the sequence space.
 #[test]
-fn reordered_timestamps_in_the_annex_a_regime_merge_exactly() {
+fn reordered_timestamps_across_a_wide_window_merge_exactly() {
     let lag = 40_000u64;
     let b = MergeBounds::for_profile(Profile::Server, ReceiverClass::C, StreamClass::Hbr)
         .with_max_skew(Duration::from_micros(lag + 1));

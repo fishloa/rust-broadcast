@@ -492,8 +492,9 @@ fn a_window_wider_than_the_sequence_space_merges_exactly() {
     assert_eq!((out.lost.len(), out.resyncs), (0, 0));
 }
 
-/// One path loses a run just short of three quarters of the sequence space
-/// while the other is silent: the run is counted exactly.
+/// A run just short of three quarters of the sequence space is lost on
+/// every path: it is counted exactly (the part beyond the window at once,
+/// the rest when its wait expires).
 #[test]
 fn a_run_lost_on_every_path_is_counted_exactly_up_to_three_quarters_of_the_space() {
     let bounds = MergeBounds::for_profile(Profile::Device, ReceiverClass::A, StreamClass::Sbr);
@@ -505,7 +506,8 @@ fn a_run_lost_on_every_path_is_counted_exactly_up_to_three_quarters_of_the_space
         t += 100 * US;
     }
     let out = merge(1, bounds, arrivals, |i| i as u16);
-    assert_eq!(out.lost, vec![(300, run)]);
+    assert_eq!(out.lost.first().map(|l| l.0), Some(300));
+    assert_eq!(out.lost.iter().map(|l| l.1).sum::<u64>(), run);
     assert_eq!(out.delivered.len(), 600);
     assert_eq!(out.resyncs, 0);
 }

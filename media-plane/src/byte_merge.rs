@@ -303,7 +303,7 @@ impl ByteMerge {
         };
         let hitless = match &policy {
             MergePolicy::Hitless2022_7 { bounds } => {
-                let needed = bounds.max_waiting().saturating_add(1);
+                let needed = bounds.max_waiting(num_sources).saturating_add(1);
                 if max_queued < needed {
                     return Err(MergeConfigError::HitlessQueueTooSmall { needed, max_queued });
                 }
