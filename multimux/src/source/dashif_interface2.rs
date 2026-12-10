@@ -5,8 +5,24 @@
 //! a bounded body, hands them over, and writes the engine's status back. The
 //! same listener serves the held objects to players with GET and HEAD, since
 //! an Interface-2 presentation is served as received (DASH-IF Live Media
-//! Ingest v1.3 §7). Authentication, when configured, guards the writes
-//! (PUT, POST, DELETE) only.
+//! Ingest v1.3 §7).
+//!
+//! - Writes (PUT, POST, DELETE) are guarded by the input's `auth`. A request
+//!   with no credentials is challenged (`401` with `WWW-Authenticate`,
+//!   RFC 9110 §15.5.2), so a client can learn the scheme; one whose
+//!   credentials are refused is `403`, as §5.3 item 4 requires.
+//! - Reads (GET, HEAD) are guarded by the route's output auth
+//!   (`Config::output_auth`), like every other multimux output; key files
+//!   included.
+//! - Every answer carries `X-Content-Type-Options: nosniff`, and an object
+//!   is served with the engine's media type for its extension, never the
+//!   type a client sent.
+//! - Bodies in flight are charged to one byte budget per route, the
+//!   Interface-1 listener's (`dashif_ingest::read_limited`): over it is
+//!   `503`; over the object cap, a broken body or one that stalls past its
+//!   deadline is `400` (§5.3 item 5e).
+//! - A manifest is read (`ReceiverConfig::prepare`) before the store's lock
+//!   is taken, so reads never wait on a parse.
 
 use std::sync::Arc;
 
@@ -20,6 +36,9 @@ use dash_runtime::ingest::interface2::receiver::{
 };
 use parking_lot::Mutex;
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
+
+use crate::source::dashif_ingest::{ReadBodyError, read_limited};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::MultimuxError;
@@ -63,8 +82,10 @@ pub struct DashifInterface2Route {
     listen: String,
     prebound: Mutex<Option<TcpListener>>,
     receiver: ReceiverConfig,
-    auth: Option<Arc<broadcast_auth::Verifier>>,
+    write_auth: Option<Arc<broadcast_auth::Verifier>>,
+    read_auth: Option<Arc<broadcast_auth::Verifier>>,
     body_timeout: tokio::time::Duration,
+    in_flight_bytes: usize,
 }
 
 impl std::fmt::Debug for DashifInterface2Route {
@@ -74,25 +95,30 @@ impl std::fmt::Debug for DashifInterface2Route {
             .field("listen", &self.listen)
             .field("receiver", &self.receiver)
             .field("body_timeout", &self.body_timeout)
+            .field("in_flight_bytes", &self.in_flight_bytes)
             .finish()
     }
 }
 
 impl DashifInterface2Route {
-    /// A route bound to `listen` when it starts.
+    /// A route bound to `listen` when it starts, holding at most
+    /// `in_flight_bytes` of request bodies at once.
     pub fn new(
         name: impl Into<String>,
         listen: impl Into<String>,
         receiver: ReceiverConfig,
         body_timeout: tokio::time::Duration,
+        in_flight_bytes: usize,
     ) -> Self {
         Self {
             name: name.into(),
             listen: listen.into(),
             prebound: Mutex::new(None),
             receiver,
-            auth: None,
+            write_auth: None,
+            read_auth: None,
             body_timeout,
+            in_flight_bytes,
         }
     }
 
@@ -102,12 +128,13 @@ impl DashifInterface2Route {
         listener: TcpListener,
         receiver: ReceiverConfig,
         body_timeout: tokio::time::Duration,
+        in_flight_bytes: usize,
     ) -> Self {
         let listen = listener
             .local_addr()
             .map(|a| a.to_string())
             .unwrap_or_default();
-        let route = Self::new(name, listen, receiver, body_timeout);
+        let route = Self::new(name, listen, receiver, body_timeout, in_flight_bytes);
         *route.prebound.lock() = Some(listener);
         route
     }
@@ -115,7 +142,15 @@ impl DashifInterface2Route {
     /// Guard PUT, POST and DELETE with `auth`; `None` leaves them open.
     #[must_use]
     pub fn with_auth(mut self, auth: Option<Arc<broadcast_auth::Verifier>>) -> Self {
-        self.auth = auth;
+        self.write_auth = auth;
+        self
+    }
+
+    /// Guard GET and HEAD with the route's output `auth`; `None` leaves them
+    /// open.
+    #[must_use]
+    pub fn with_read_auth(mut self, auth: Option<Arc<broadcast_auth::Verifier>>) -> Self {
+        self.read_auth = auth;
         self
     }
 
@@ -131,9 +166,12 @@ impl DashifInterface2Route {
 
 #[derive(Clone)]
 struct HandlerState {
+    config: Arc<ReceiverConfig>,
     receiver: Arc<Mutex<Receiver>>,
-    auth: Option<Arc<broadcast_auth::Verifier>>,
+    write_auth: Option<Arc<broadcast_auth::Verifier>>,
+    read_auth: Option<Arc<broadcast_auth::Verifier>>,
     body_timeout: tokio::time::Duration,
+    budget: Arc<Semaphore>,
     route: Arc<str>,
 }
 
@@ -150,13 +188,19 @@ pub async fn run_dashif_interface2(
             };
         }
     };
-    let receiver = Arc::new(Mutex::new(Receiver::new(route.receiver.clone())));
-    let app = router(
-        receiver,
-        route.auth.clone(),
-        route.body_timeout,
-        &route.name,
-    );
+    let state = HandlerState {
+        config: Arc::new(route.receiver.clone()),
+        receiver: Arc::new(Mutex::new(Receiver::new(route.receiver.clone()))),
+        write_auth: route.write_auth.clone(),
+        read_auth: route.read_auth.clone(),
+        body_timeout: route.body_timeout,
+        budget: Arc::new(Semaphore::new(route.in_flight_bytes)),
+        route: Arc::from(route.name.as_str()),
+    };
+    let app = Router::new()
+        .fallback(handle)
+        .with_state(state)
+        .layer(tower_http::decompression::RequestDecompressionLayer::new());
     let result = crate::origin::serve_hyper_util(listener, app, cancel).await;
     MultimuxError::Connect {
         reason: match result {
@@ -166,32 +210,31 @@ pub async fn run_dashif_interface2(
     }
 }
 
-/// The listener's service over `receiver`: writes guarded by `auth`, each
-/// body read within `body_timeout`, log lines naming `route`.
-pub(crate) fn router(
-    receiver: Arc<Mutex<Receiver>>,
-    auth: Option<Arc<broadcast_auth::Verifier>>,
-    body_timeout: tokio::time::Duration,
-    route: &str,
-) -> Router {
-    let state = HandlerState {
-        receiver,
-        auth,
-        body_timeout,
-        route: Arc::from(route),
-    };
-    Router::new()
-        .fallback(handle)
-        .with_state(state)
-        .layer(tower_http::decompression::RequestDecompressionLayer::new())
+async fn handle(State(state): State<HandlerState>, req: Request<axum::body::Body>) -> Response {
+    let mut response = answer(&state, req).await;
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
 }
 
-async fn handle(State(state): State<HandlerState>, req: Request<axum::body::Body>) -> Response {
+async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Response {
     let writes = matches!(*req.method(), Method::PUT | Method::POST | Method::DELETE);
-    if writes
-        && let Some(verifier) = &state.auth
+    let verifier = if writes {
+        &state.write_auth
+    } else {
+        &state.read_auth
+    };
+    if let Some(verifier) = verifier
         && let Some(refusal) = crate::origin::check_output_auth(verifier, &req)
     {
+        let refused_credentials = writes && req.headers().contains_key(header::AUTHORIZATION);
+        let refusal = if refused_credentials {
+            StatusCode::FORBIDDEN.into_response()
+        } else {
+            refusal
+        };
         return drained(req, refusal).await;
     }
     let content_type = req
@@ -223,31 +266,35 @@ async fn handle(State(state): State<HandlerState>, req: Request<axum::body::Body
             drained(req, response).await
         }
         Ok(Admission::Store(ticket)) => {
-            let limit = state.receiver.lock().config().limits().max_object_bytes;
+            let limit = state.config.limits().max_object_bytes;
             let read = tokio::time::timeout(
                 state.body_timeout,
-                axum::body::to_bytes(req.into_body(), limit),
+                read_limited(req.into_body(), limit, &state.budget),
             )
             .await;
-            let body: Bytes = match read {
-                Ok(Ok(body)) => body,
-                Ok(Err(_)) => return StatusCode::BAD_REQUEST.into_response(),
-                Err(_) => return StatusCode::REQUEST_TIMEOUT.into_response(),
+            let (body, _hold) = match read {
+                Ok(Ok(held)) => held,
+                Ok(Err(ReadBodyError::OverBudget)) => {
+                    return (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        [(header::RETRY_AFTER, "1")],
+                        Bytes::new(),
+                    )
+                        .into_response();
+                }
+                Ok(Err(ReadBodyError::TooLarge | ReadBodyError::Broken)) | Err(_) => {
+                    return StatusCode::BAD_REQUEST.into_response();
+                }
             };
-            let outcome = state.receiver.lock().store(ticket.clone(), body);
+            let path = ticket.path().to_owned();
+            let prepared = match state.config.prepare(ticket, body) {
+                Ok(prepared) => prepared,
+                Err(refusal) => return refusal.status().into_response(),
+            };
+            let outcome = state.receiver.lock().commit(prepared);
             match outcome {
                 Ok(stored) => {
-                    if !stored.missing_references.is_empty() {
-                        tracing::warn!(
-                            route = %state.route,
-                            playlist = ticket.path(),
-                            missing = ?stored.missing_references,
-                            "dashif interface-2: playlist names objects not yet received (§7.3.4)"
-                        );
-                    }
-                    for path in &stored.evicted {
-                        tracing::info!(route = %state.route, path, "dashif interface-2: evicted");
-                    }
+                    log_stored(&state.route, &path, &stored);
                     stored.status().into_response()
                 }
                 Err(refusal) => refusal.status().into_response(),
@@ -262,27 +309,50 @@ async fn handle(State(state): State<HandlerState>, req: Request<axum::body::Body
                 .receiver
                 .lock()
                 .fetch(&path)
-                .map(|o| (o.bytes().clone(), Some(o.content_type().to_owned())));
+                .map(|o| (o.bytes().clone(), o.content_type()));
             match found {
                 Err(refusal) => refusal.status().into_response(),
                 Ok((bytes, content_type)) => {
                     let length = bytes.len();
-                    let mut response = if head_only {
-                        Response::new(axum::body::Body::empty())
+                    let body = if head_only {
+                        axum::body::Body::empty()
                     } else {
-                        Response::new(axum::body::Body::from(bytes))
+                        axum::body::Body::from(bytes)
                     };
-                    if let Some(value) = content_type.and_then(|t| HeaderValue::from_str(&t).ok()) {
-                        response.headers_mut().insert(header::CONTENT_TYPE, value);
-                    }
-                    response
-                        .headers_mut()
-                        .insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+                    let mut response = Response::new(body);
+                    let headers = response.headers_mut();
+                    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+                    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
                     response
                 }
             }
         }
         Ok(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+fn log_stored(
+    route: &str,
+    path: &str,
+    stored: &dash_runtime::ingest::interface2::receiver::Stored,
+) {
+    if !stored.missing_references.is_empty() {
+        tracing::warn!(
+            route,
+            playlist = path,
+            missing = ?stored.missing_references,
+            "dashif interface-2: playlist names objects not yet received (§7.3.4)"
+        );
+    }
+    if stored.manifest_unreadable {
+        tracing::warn!(
+            route,
+            manifest = path,
+            "dashif interface-2: manifest could not be read; it protects nothing from eviction"
+        );
+    }
+    for evicted in &stored.evicted {
+        tracing::info!(route, path = evicted, "dashif interface-2: evicted");
     }
 }
 

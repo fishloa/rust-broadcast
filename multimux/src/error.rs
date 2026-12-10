@@ -394,6 +394,8 @@ pub enum ConfigField {
     RoutesInputListen,
     /// The config field `routes.input.max_object_bytes` failed validation.
     RoutesInputMaxObjectBytes,
+    /// The config field `routes.input.max_in_flight_bytes` failed validation.
+    RoutesInputMaxInFlightBytes,
     /// The config field `routes.input.max_stored_objects` failed validation.
     RoutesInputMaxStoredObjects,
     /// The config field `routes.input.max_stored_bytes` failed validation.
@@ -493,6 +495,7 @@ impl ConfigField {
             Self::RoutesInputBodyTimeoutSecs => "routes.input.body_timeout_secs",
             Self::RoutesInputListen => "routes.input.listen",
             Self::RoutesInputMaxObjectBytes => "routes.input.max_object_bytes",
+            Self::RoutesInputMaxInFlightBytes => "routes.input.max_in_flight_bytes",
             Self::RoutesInputMaxStoredObjects => "routes.input.max_stored_objects",
             Self::RoutesInputMaxStoredBytes => "routes.input.max_stored_bytes",
             Self::RoutesInputMulticastGroup => "routes.input.multicast_group",

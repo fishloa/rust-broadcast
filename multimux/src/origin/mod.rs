@@ -2331,7 +2331,15 @@ fn spawn_ingest(
             max_stored_bytes,
             on_full,
             body_timeout_secs,
+            max_in_flight_bytes,
         } => {
+            let read_auth = config
+                .output_auth
+                .as_ref()
+                .map(|spec| resolve_verifier(spec, OUTPUT_AUTH_REALM, registry).map(Arc::new))
+                .transpose()?;
+            let in_flight = max_in_flight_bytes
+                .unwrap_or(crate::source::dashif_ingest::DEFAULT_BUFFERED_BUDGET_BYTES);
             let ingest_auth = auth
                 .as_ref()
                 .map(|spec| resolve_verifier(spec, "multimux-ingest", registry).map(Arc::new))
@@ -2354,6 +2362,7 @@ fn spawn_ingest(
                         listener,
                         receiver,
                         body_timeout,
+                        in_flight,
                     )
                 }
                 None => crate::source::dashif_interface2::DashifInterface2Route::new(
@@ -2361,9 +2370,11 @@ fn spawn_ingest(
                     listen.clone(),
                     receiver,
                     body_timeout,
+                    in_flight,
                 ),
             }
-            .with_auth(ingest_auth);
+            .with_auth(ingest_auth)
+            .with_read_auth(read_auth);
             spawn_supervised(
                 route_cfg,
                 ctx,

@@ -346,9 +346,14 @@ pub enum InputSpec {
         #[serde(default)]
         on_full: Interface2StoreFull,
         /// Total deadline, in seconds, to receive one object's body. `None`
-        /// keeps 30 s. Validated: finite and > 0.
+        /// keeps 30 s. Validated: finite, > 0 and within `Duration`'s range.
         #[serde(default)]
         body_timeout_secs: Option<f64>,
+        /// Bytes of request bodies the listener holds at once, across every
+        /// upload in flight; over it is `503`. `None` keeps 64 MiB, the
+        /// Interface-1 listener's budget. Validated: > 0.
+        #[serde(default)]
+        max_in_flight_bytes: Option<usize>,
     },
     /// Receive an SRT-carried MPEG-2 Transport Stream (issue #739), in
     /// either listener mode (`listen` set — binds and accepts inbound
@@ -1339,6 +1344,7 @@ impl std::fmt::Debug for InputSpec {
                 max_stored_bytes,
                 on_full,
                 body_timeout_secs,
+                max_in_flight_bytes,
             } => f
                 .debug_struct("DashifInterface2")
                 .field("listen", listen)
@@ -1349,6 +1355,7 @@ impl std::fmt::Debug for InputSpec {
                 .field("max_stored_bytes", max_stored_bytes)
                 .field("on_full", on_full)
                 .field("body_timeout_secs", body_timeout_secs)
+                .field("max_in_flight_bytes", max_in_flight_bytes)
                 .finish(),
             InputSpec::Srt {
                 listen,
@@ -1459,6 +1466,7 @@ impl InputSpec {
                 max_stored_objects,
                 max_stored_bytes,
                 body_timeout_secs,
+                max_in_flight_bytes,
                 ..
             } => {
                 validate_dashif_listener(
@@ -1471,6 +1479,12 @@ impl InputSpec {
                 if *max_stored_objects == Some(0) {
                     return Err(MultimuxError::ConfigInvalid {
                         field: ConfigField::RoutesInputMaxStoredObjects,
+                        reason: "must be greater than zero".into(),
+                    });
+                }
+                if *max_in_flight_bytes == Some(0) {
+                    return Err(MultimuxError::ConfigInvalid {
+                        field: ConfigField::RoutesInputMaxInFlightBytes,
                         reason: "must be greater than zero".into(),
                     });
                 }
@@ -1737,11 +1751,11 @@ fn validate_dashif_listener(
         }
     }
     if let Some(t) = body_timeout_secs
-        && (!t.is_finite() || t <= 0.0)
+        && (t <= 0.0 || Duration::try_from_secs_f64(t).is_err())
     {
         return Err(MultimuxError::ConfigInvalid {
             field: ConfigField::RoutesInputBodyTimeoutSecs,
-            reason: "must be finite and greater than zero".into(),
+            reason: "must be finite, greater than zero and within range".into(),
         });
     }
     Ok(())

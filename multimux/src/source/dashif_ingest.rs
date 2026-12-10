@@ -34,7 +34,7 @@ const CHANNEL_CAPACITY: usize = 64;
 /// Hard cap on one ingested object's body unless the route sets one.
 pub(crate) const DEFAULT_MAX_OBJECT_BYTES: usize = 64 * 1024 * 1024;
 const DEFAULT_MAX_BUFFERED_OBJECT_BYTES: usize = 8 * 1024 * 1024;
-const DEFAULT_BUFFERED_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const DEFAULT_BUFFERED_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 const DEFAULT_MAX_BUFFERED_SAMPLES: usize = 64;
 const DEFAULT_MAX_READ_BYTES: usize = 65_536;
 
@@ -327,7 +327,7 @@ impl IngestSession for TolerantSession {
 }
 
 /// Why reading a request body stopped.
-enum ReadBodyError {
+pub(crate) enum ReadBodyError {
     /// More than the cap.
     TooLarge,
     /// The route's buffered-bytes budget is spent by other requests.
@@ -376,7 +376,7 @@ where
 
 /// The buffered bytes a request holds against its route's budget; dropping it
 /// returns them.
-struct BudgetHold(Option<OwnedSemaphorePermit>);
+pub(crate) struct BudgetHold(Option<OwnedSemaphorePermit>);
 
 impl BudgetHold {
     /// Reserve `n` more bytes, or `false` when the route's budget is spent.
@@ -400,7 +400,7 @@ impl BudgetHold {
 /// and more than `budget` allows across this route's concurrent requests.
 /// The returned hold keeps the bytes reserved until it is dropped. A refused
 /// body is drained (bounded) first, so the refusal is not lost to a reset.
-async fn read_limited(
+pub(crate) async fn read_limited(
     body: axum::body::Body,
     max: usize,
     budget: &Arc<Semaphore>,

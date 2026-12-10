@@ -53,6 +53,7 @@ fn receiver_input(listen: SocketAddr, auth: Option<OutputAuthSpec>) -> InputSpec
         max_stored_bytes: None,
         on_full: Interface2StoreFull::EvictOldestMedia,
         body_timeout_secs: None,
+        max_in_flight_bytes: None,
     }
 }
 
