@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The H.222.0 §2.4.2 main-buffer model now leaks MBn -> EBn at Rbxn, drains Bsys at Rsys only, removes access units at coded DTS with PES-header bytes excluded, uses bit/byte units consistently, and keeps T-STD-only findings out of the TR 101 290 indicator counts (#4532).
+
+
 ### Added
 
 - `ConformanceMonitor` now drives the H.222.0 §2.4.2 main-buffer model from the PMT and PES headers: `Config::with_tstd_levels`, `with_tstd_reporting` and `with_tstd_transport_rate` supply the caller's level tables and opt in to typed T-STD events through `ConformanceEvent::tstd` (#4532). Existing TR 101 290 indicators and their timing are unchanged.
