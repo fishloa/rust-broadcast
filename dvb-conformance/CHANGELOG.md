@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `tstd_model`: a sans-IO H.222.0 §2.4.2 model of Bsys, Bn, MBn and EBn with typed T-STD events, leak and `vbv_delay` transfer methods, ADTS/MPEG-audio buffer sizes, and caller-supplied codec level tables (#4532). Values that H.222.0 does not carry are never guessed: streams missing them report `Event::Unmodelled`.
+
+
 ### Changed
 
 - `ConformanceMonitor::feed` skips presence and EIT P/F sweeps until an armed timer can expire and parses/CRC-validates each PAT, PMT and SI section once instead of up to four times; indicator events and timings are unchanged. On a 300-sub-table EIT load the measured median feed time fell 95.0% (66.3 ms to 3.33 ms on `france2.ts`) and 75.7% (266 ms to 64.6 ms on the SI-heavy France TNT capture).

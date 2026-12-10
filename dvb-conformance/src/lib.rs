@@ -10,8 +10,10 @@
 //! It is sans-IO and owns no clock: every presence and absence check runs on the
 //! [`Duration`] passed with each packet, so indicator 2.4
 //! (`PCR_accuracy_error`, which needs hardware timestamps) is never emitted.
-//! The T-STD buffer model behind indicators 3.3, 3.9 and 3.10 is partial. The
-//! crate is `no_std` + `alloc` without the `std` feature.
+//! The transport buffers behind indicators 3.3, 3.9 and 3.10 stay in the
+//! monitor; [`tstd_model`] adds a standalone H.222.0 §2.4.2 model of Bsys, Bn,
+//! MBn and EBn driven with caller-supplied stream parameters. The crate is
+//! `no_std` + `alloc` without the `std` feature.
 //!
 //! # Quickstart
 //!
@@ -71,7 +73,8 @@
 //! [`IndicatorCount`].
 //!
 //! Rules and tables: [`rules`] (the individual indicator rules, usable without
-//! the monitor), [`repetition`] (the TR 101 211 §4.4 section intervals).
+//! the monitor), [`repetition`] (the TR 101 211 §4.4 section intervals),
+//! [`tstd_model`] (H.222.0 §2.4.2 main buffers).
 //!
 //! # Choosing limits
 //!
@@ -116,6 +119,7 @@ struct ReadmeDoctests;
 
 mod preset_units;
 mod tstd;
+pub mod tstd_model;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
