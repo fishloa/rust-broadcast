@@ -54,8 +54,8 @@ const FRAME_TYPE_SHIFT: u32 = 4;
 const MAX_TIMESTAMP_OFFSET_NANOS: u32 = 999_999;
 /// Nanoseconds per millisecond, the stream clock's unit.
 const NANOS_PER_MILLI: u32 = 1_000_000;
-/// Half a millisecond: an offset at or past it rounds up.
-const HALF_MILLI_NANOS: u32 = 500_000;
+/// The offset at or past which a part millisecond rounds up.
+const ROUNDING_NANOS: u32 = 500_000;
 /// The `onMetaData` per-track maps ("Enhancing onMetaData").
 const VIDEO_TRACK_INFO_MAP: &str = "videoTrackIdInfoMap";
 /// The `width` property of the top level and of a per-track entry.
@@ -607,7 +607,7 @@ fn nano_offset_ms(mod_ex: &[ModEx<'_>], span: TagSpan, events: &mut VecDeque<Dem
             );
             continue;
         }
-        total += i64::from((nanos + HALF_MILLI_NANOS) / NANOS_PER_MILLI);
+        total += i64::from((nanos + ROUNDING_NANOS) / NANOS_PER_MILLI);
     }
     total
 }
