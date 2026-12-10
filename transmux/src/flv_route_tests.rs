@@ -353,3 +353,52 @@ fn strict_mode_reaches_enhanced_tracks() {
     let mut demux = StreamingFlvDemux::strict(LIMITS);
     assert!(demux.feed(&file.0).is_err(), "a rewind is refused");
 }
+
+/// A legacy AVC tag never feeds a track configured for another codec: the
+/// real HEVC sequence start followed by 75 real legacy AVC NALU tags gives
+/// an HEVC track with no samples and one dropped-unit report per AVC tag.
+#[test]
+fn legacy_frames_never_feed_a_track_of_another_codec() {
+    let Some(file) =
+        test_fixtures::require_bytes("rtmp/enhanced/mix-hevc-start-legacy-avc.flv", "flv_route")
+    else {
+        return;
+    };
+    let mut demux = StreamingFlvDemux::new(LIMITS);
+    demux.feed(&file).expect("feed");
+    let _ = demux.finish();
+    let mut events = Vec::new();
+    while let Some(event) = demux.poll_event() {
+        events.push(event);
+    }
+    assert_eq!(added(&events), [(1, "HEVC")]);
+    assert!(samples(&events).is_empty(), "no AVC frame in the HEVC track");
+    let dropped = damage(&events)
+        .into_iter()
+        .filter(|kind| *kind == DamageKind::MediaUnitDropped)
+        .count();
+    assert_eq!(dropped, 75);
+}
+
+/// The same for audio: a legacy AAC raw frame after an Opus sequence start
+/// is reported, not appended to the Opus track.
+#[test]
+fn legacy_aac_frames_never_feed_an_opus_track() {
+    let opus_head = [
+        b'O', b'p', b'u', b's', b'H', b'e', b'a', b'd', 0x01, 0x01, 0x38, 0x01, 0x80, 0xBB,
+        0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    let events = File::new()
+        .audio(
+            0,
+            &ExAudioTag::single(
+                AudioPacketType::SequenceStart,
+                ExAudioTrack::new(AudioFourCc::Opus, &opus_head),
+            ),
+        )
+        .tag(TagType::Audio, 20, &[0xAF, 0x01, 0x21, 0x10])
+        .events();
+    assert_eq!(added(&events), [(1, "Opus")]);
+    assert!(samples(&events).is_empty());
+    assert_eq!(damage(&events), [DamageKind::MediaUnitDropped]);
+}
