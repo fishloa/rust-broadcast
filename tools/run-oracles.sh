@@ -130,7 +130,7 @@ suite transmux -p transmux "${common[@]}" --test it -- "${nocap[@]}" \
   cenc_ ts_mux ts_hls audio_srat opus_isobmff vp8_isobmff ts_vvc_ac4_carriage \
   ffmpeg_oracle timeline_oracle cli_binary cli_discontinuity cli_matrix damage_matrix \
   display_demux display_mux paff_pairing progressive uuid_child_roundtrip \
-  dash_mpd fmp4_frag_layouts hdr10plus
+  dash_mpd fmp4_frag_layouts hdr10plus eflv_oracle
 suite isobmff -p isobmff "${common[@]}" --test it -- "${nocap[@]}" \
   ffprobe_agreement quicktime_write writer_fragmented container_child_order \
   nal_video_evidence schm_tenc_and_senc_fields
@@ -143,7 +143,7 @@ suite compliance-probe -p compliance-probe "${common[@]}" --tests -- "${nocap[@]
 suite srt-runtime -p srt-runtime "${common[@]}" --tests -- "${nocap[@]}" libsrt
 suite broadcast-client -p broadcast-client "${common[@]}" --test it -- "${nocap[@]}" \
   srt_wire rtsp_avsync
-suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish
+suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish ertmp_live
 suite caption-convert -p caption-convert "${common[@]}" --test it -- "${nocap[@]}" webvtt_cc_fixture
 suite multimux -p multimux "${common[@]}" --test it -- "${nocap[@]}" \
   emsg_mp4box dovi_route hdr10_route hdr10plus_route smooth_oracle smooth_output \

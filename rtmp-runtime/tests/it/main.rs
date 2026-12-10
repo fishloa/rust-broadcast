@@ -4,6 +4,7 @@ mod client_adapter;
 mod damage_report;
 mod enhanced_flv;
 mod error_variants;
+mod ertmp_live;
 mod ffmpeg_publish;
 mod flv_tags;
 mod golden_wire;

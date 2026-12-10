@@ -1,0 +1,254 @@
+//! Enhanced RTMP FLV (E-RTMP v2 "Enhanced Video", "Enhanced Audio") against
+//! `ffprobe` and `ffmpeg`, two readers this crate does not share code with.
+//!
+//! - The demuxer reads the real E-FLV files (`private/fixtures/rtmp/enhanced/`:
+//!   the spec authors' AV1 + Opus lab files and `ffmpeg` 8.1.2 HEVC, VP9 and
+//!   AV1 + Opus output) packet for packet as `ffprobe -show_packets` does:
+//!   codec, coded size, sample rate, channels, packet count, timestamps and
+//!   sizes.
+//! - The muxer's FLV of HEVC, AV1, VP9, Opus, FLAC and AC-3 inputs decodes
+//!   cleanly in `ffmpeg -v error -f null`, and `ffprobe` names the codecs and
+//!   counts the packets the input carries.
+//!
+//! Skips loudly without the tools; hard-fails under `REQUIRE_FFPROBE=1`,
+//! `REQUIRE_FFMPEG=1` or `REQUIRE_EXTERNAL_TOOLS=1`.
+#![cfg(feature = "cli")]
+
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+use serde_json::Value;
+use test_harness::cli_run::{Output, run_bytes};
+use test_harness::collect::{self, Collected};
+use transmux::CodecConfig;
+use transmux::cli::{Opts, OutputFormat};
+
+const TOOL_DEADLINE: Duration = Duration::from_secs(120);
+
+const EFLV: [&str; 5] = [
+    "rtmp/enhanced/testsrc.flv",
+    "rtmp/enhanced/mptestsrc.flv",
+    "rtmp/enhanced/gen-av1-opus.flv",
+    "rtmp/enhanced/gen-hevc-opus.flv",
+    "rtmp/enhanced/gen-vp9-opus.flv",
+];
+
+fn tools() -> bool {
+    let probe = test_fixtures::process::require_tool("ffprobe", "-version", "REQUIRE_FFPROBE");
+    let ffmpeg = test_fixtures::process::require_tool("ffmpeg", "-version", "REQUIRE_FFMPEG");
+    probe && ffmpeg
+}
+
+fn ffprobe(path: &Path) -> Value {
+    let out = test_fixtures::process::output_bounded(
+        Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_streams",
+                "-show_packets",
+                "-of",
+                "json",
+            ])
+            .arg(path),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffprobe");
+    assert!(out.status.success(), "ffprobe {}: {out:?}", path.display());
+    serde_json::from_slice(&out.stdout).expect("ffprobe JSON")
+}
+
+/// `ffmpeg -v error -i <path> -f null -`: the decode's own complaints.
+fn ffmpeg_decode_errors(path: &Path) -> String {
+    let out = test_fixtures::process::output_bounded(
+        Command::new(test_fixtures::process::tool("ffmpeg"))
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args(["-f", "null", "-"]),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffmpeg");
+    let mut text = String::from_utf8_lossy(&out.stderr).into_owned();
+    if !out.status.success() {
+        text.push_str(&format!("\nexit status {}", out.status));
+    }
+    text
+}
+
+fn ffprobe_name(config: &CodecConfig) -> &'static str {
+    match config {
+        CodecConfig::Avc { .. } => "h264",
+        CodecConfig::Hevc { .. } => "hevc",
+        CodecConfig::Av1 { .. } => "av1",
+        CodecConfig::Vp9 { .. } => "vp9",
+        CodecConfig::Aac { .. } => "aac",
+        CodecConfig::Opus { .. } => "opus",
+        CodecConfig::Flac { .. } => "flac",
+        CodecConfig::Ac3 { .. } => "ac3",
+        other => panic!("no ffprobe codec name for {}", other.name()),
+    }
+}
+
+fn streams(probe: &Value) -> &Vec<Value> {
+    probe["streams"].as_array().expect("streams")
+}
+
+fn number(value: &Value) -> i64 {
+    value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|s| s.parse().ok()))
+        .unwrap_or_else(|| panic!("not a number: {value}"))
+}
+
+/// Every stream `ffprobe` reports matches one of our tracks, and every packet
+/// of it one of that track's samples, in order. `ffmpeg` reports a sequence
+/// start that follows media as a zero-size packet with no timestamp (the new
+/// configuration as side data); it carries no coded frame, so it is not
+/// compared.
+fn agree(name: &str, media: &Collected, probe: &Value) {
+    assert_eq!(
+        media.tracks.len(),
+        streams(probe).len(),
+        "{name}: track count"
+    );
+    for stream in streams(probe) {
+        let index = number(&stream["index"]);
+        let codec = stream["codec_name"].as_str().expect("codec_name");
+        let track = media
+            .tracks
+            .iter()
+            .find(|t| ffprobe_name(&t.spec.config) == codec)
+            .unwrap_or_else(|| panic!("{name}: no {codec} track"));
+        let config = &track.spec.config;
+        if config.is_video() {
+            let (w, h) = (number(&stream["width"]), number(&stream["height"]));
+            let ours = match config {
+                CodecConfig::Hevc { width, height, .. }
+                | CodecConfig::Av1 { width, height, .. }
+                | CodecConfig::Vp9 { width, height, .. } => (i64::from(*width), i64::from(*height)),
+                _ => (w, h),
+            };
+            assert_eq!(ours, (w, h), "{name}: {codec} coded size");
+        } else {
+            assert_eq!(
+                config.audio_sample_rate().map(i64::from),
+                Some(number(&stream["sample_rate"])),
+                "{name}: {codec} sample rate"
+            );
+            let channels = match config {
+                CodecConfig::Opus { channel_count, .. } => i64::from(*channel_count),
+                _ => number(&stream["channels"]),
+            };
+            assert_eq!(channels, number(&stream["channels"]), "{name}: channels");
+        }
+        let packets: Vec<&Value> = probe["packets"]
+            .as_array()
+            .expect("packets")
+            .iter()
+            .filter(|p| number(&p["stream_index"]) == index)
+            .filter(|p| number(&p["size"]) > 0)
+            .collect();
+        assert_eq!(
+            packets.len(),
+            track.samples.len(),
+            "{name}: {codec} packet count"
+        );
+        for (packet, sample) in packets.iter().zip(&track.samples) {
+            let timing = sample.timing.expect("timed");
+            assert_eq!(
+                timing.dts(),
+                Some(number(&packet["dts"])),
+                "{name}: {codec} dts"
+            );
+            assert_eq!(
+                timing.pts(),
+                Some(number(&packet["pts"])),
+                "{name}: {codec} pts"
+            );
+            assert_eq!(
+                sample.data.len() as i64,
+                number(&packet["size"]),
+                "{name}: {codec} size at dts {:?}",
+                timing.dts()
+            );
+            let key = packet["flags"].as_str().unwrap_or("").starts_with('K');
+            assert_eq!(sample.flags.is_sync, key, "{name}: {codec} key flag");
+        }
+    }
+}
+
+#[test]
+fn eflv_oracle_demux_agrees_with_ffprobe() {
+    if !tools() {
+        return;
+    }
+    for name in EFLV {
+        let Some(path) = test_fixtures::require(name, "eflv_oracle") else {
+            return;
+        };
+        let bytes = std::fs::read(&path).expect("read fixture");
+        let media = collect::media_from_flv(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        agree(name, &media, &ffprobe(&path));
+        let errors = ffmpeg_decode_errors(&path);
+        assert!(errors.is_empty(), "{name}: ffmpeg decode: {errors}");
+    }
+}
+
+fn flv_of(input: &[u8]) -> Vec<u8> {
+    let opts = Opts {
+        format: OutputFormat::Flv,
+        ..Opts::default()
+    };
+    match run_bytes(input, &opts).expect("mux FLV") {
+        Output::Bytes(bytes) => bytes,
+        _ => panic!("FLV is one file"),
+    }
+}
+
+/// Our FLV of each input: our own demuxer reads back the same tracks, and
+/// `ffprobe` and `ffmpeg` read it the way they read our demuxer's view of it.
+fn check_muxed(name: &str, input: &[u8]) {
+    let flv = flv_of(input);
+    let back = collect::media_from_flv(&flv).unwrap_or_else(|e| panic!("{name}: read back {e}"));
+    let path = test_fixtures::process::scratch_file("eflv_oracle", "out.flv");
+    std::fs::write(&path, &flv).expect("write FLV");
+    agree(name, &back, &ffprobe(&path));
+    let errors = ffmpeg_decode_errors(&path);
+    assert!(
+        errors.is_empty(),
+        "{name}: ffmpeg decode of our FLV: {errors}"
+    );
+}
+
+#[test]
+fn eflv_oracle_muxed_enhanced_codecs_decode_cleanly() {
+    if !tools() {
+        return;
+    }
+    for name in [
+        "mp4/hevc-main.mp4",
+        "mp4/av1.mp4",
+        "mp4/frag/vp9.frag.mp4",
+        "mp4/opus.mp4",
+        "mp4/flac.mp4",
+        "ts/dolby/ac3.ts",
+        "mkv/vp9-opus.webm",
+    ] {
+        check_muxed(name, &test_fixtures::read(name));
+    }
+}
+
+/// The real E-FLV files remuxed through this crate's FLV writer.
+#[test]
+fn eflv_oracle_remuxed_fixtures_decode_cleanly() {
+    if !tools() {
+        return;
+    }
+    for name in EFLV {
+        let Some(bytes) = test_fixtures::require_bytes(name, "eflv_oracle") else {
+            return;
+        };
+        check_muxed(name, &bytes);
+    }
+}

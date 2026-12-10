@@ -110,7 +110,7 @@ impl Refusal {
         match self {
             Refusal::Ts(codec) => format!("{codec} has no MPEG-2 TS carriage"),
             Refusal::Mkv(codec) => format!("{codec} has no Matroska CodecID in this crate"),
-            Refusal::Flv(codec) => format!("FLV carries AVC and AAC only, not {codec}"),
+            Refusal::Flv(codec) => format!("FLV has no Annex E or E-RTMP carriage for {codec}"),
             Refusal::Smooth(codec) => {
                 format!("Smooth Streaming carries H.264, AAC-LC and stpp/wvtt only, not {codec}")
             }
@@ -158,36 +158,12 @@ const ROWS: &[Row] = &[
     Row {
         fixture: "ts/dolby/ac3.ts",
         container: Container::MpegTs,
-        cells: [
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            flv("AC-3"),
-            smooth("AC-3"),
-            OK,
-        ],
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, smooth("AC-3"), OK],
     },
     Row {
         fixture: "ts/hevc/main.ts",
         container: Container::MpegTs,
-        cells: [
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            flv("HEVC"),
-            smooth("HEVC"),
-            OK,
-        ],
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, smooth("HEVC"), OK],
     },
     Row {
         fixture: "ts/legacy/mpeg2-mp2.ts",
@@ -228,7 +204,7 @@ const ROWS: &[Row] = &[
             ts("VP9"),
             OK,
             OK,
-            flv("VP9"),
+            OK,
             smooth("VP9"),
             OK,
         ],
@@ -236,19 +212,7 @@ const ROWS: &[Row] = &[
     Row {
         fixture: "ps/h264-ac3.ps",
         container: Container::MpegPs,
-        cells: [
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            flv("AC-3"),
-            smooth("AC-3"),
-            OK,
-        ],
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, smooth("AC-3"), OK],
     },
     Row {
         fixture: "ps/ffmpeg-mpeg2video-mp2.ps",
@@ -284,10 +248,66 @@ const ROWS: &[Row] = &[
             ts("VP9"),
             OK,
             OK,
-            flv("VP9"),
+            OK,
             smooth("VP9"),
             OK,
         ],
+    },
+    Row {
+        fixture: "mp4/av1.mp4",
+        container: Container::Mp4,
+        cells: [
+            OK,
+            OK,
+            ts("AV1"),
+            OK,
+            OK,
+            ts("AV1"),
+            OK,
+            OK,
+            OK,
+            smooth("AV1"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "mp4/opus.mp4",
+        container: Container::Mp4,
+        cells: [
+            OK,
+            OK,
+            ts("Opus"),
+            OK,
+            OK,
+            ts("Opus"),
+            OK,
+            OK,
+            OK,
+            smooth("Opus"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "mp4/flac.mp4",
+        container: Container::Mp4,
+        cells: [
+            OK,
+            OK,
+            ts("FLAC"),
+            OK,
+            OK,
+            ts("FLAC"),
+            OK,
+            mkv("FLAC"),
+            OK,
+            smooth("FLAC"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "mp4/hevc-main.mp4",
+        container: Container::Mp4,
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, smooth("HEVC"), OK],
     },
     Row {
         fixture: "flv/av.flv",
@@ -299,7 +319,26 @@ const ROWS: &[Row] = &[
 /// Cells whose row says `Ok` but which are known to fail, with the issue.
 /// Each must stop verifying before its mark is removed
 /// (`cli_matrix_outside_tools_agree` fails on a mark that no longer bites).
-const DEFECTS: &[(&str, &str, u32, &str)] = &[];
+const DEFECTS: &[(&str, &str, u32, &str)] = &[
+    (
+        "mp4/av1.mp4",
+        "mkv",
+        4884,
+        "MatroskaDemux reads no V_AV1 track back",
+    ),
+    (
+        "mp4/flac.mp4",
+        "ts",
+        4885,
+        "FLAC is refused with InvalidInput, not UnsupportedTsCodec",
+    ),
+    (
+        "mp4/flac.mp4",
+        "ts-hls",
+        4885,
+        "FLAC is refused with InvalidInput, not UnsupportedTsCodec",
+    ),
+];
 
 fn read(fixture: &str) -> Vec<u8> {
     std::fs::read(test_fixtures::path(fixture))
