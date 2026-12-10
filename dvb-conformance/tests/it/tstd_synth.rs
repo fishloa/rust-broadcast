@@ -175,7 +175,7 @@ impl Synth {
         payload: usize,
         exact_length: bool,
     ) -> Vec<usize> {
-        let bytes = pes_bytes(stream_id, pts, payload, exact_length);
+        let bytes = pes_bytes(stream_id, pts, &vec![0xA5; payload], exact_length);
         let mut written = Vec::new();
         for (index, chunk) in bytes.chunks(PAYLOAD).enumerate() {
             written.push(self.packets.len());
@@ -192,7 +192,7 @@ impl Synth {
         pid: u16,
         stream_id: u8,
         pts: u64,
-        payload: usize,
+        payload: &[u8],
         first_packets: usize,
     ) -> Vec<Vec<u8>> {
         let bytes = pes_bytes(stream_id, pts, payload, true);
@@ -211,8 +211,8 @@ impl Synth {
     }
 }
 
-fn pes_bytes(stream_id: u8, pts: u64, payload: usize, exact_length: bool) -> Vec<u8> {
-    let length = if exact_length { 8 + payload } else { 0 };
+fn pes_bytes(stream_id: u8, pts: u64, payload: &[u8], exact_length: bool) -> Vec<u8> {
+    let length = if exact_length { 8 + payload.len() } else { 0 };
     let mut bytes = vec![
         0x00,
         0x00,
@@ -229,7 +229,7 @@ fn pes_bytes(stream_id: u8, pts: u64, payload: usize, exact_length: bool) -> Vec
         (pts >> 7) as u8,
         ((pts as u8) << 1) | 1,
     ];
-    bytes.extend(std::iter::repeat_n(0xA5, payload));
+    bytes.extend_from_slice(payload);
     bytes
 }
 
@@ -239,4 +239,13 @@ fn serialized<T: Serialize>(value: &T) -> Vec<u8> {
         .serialize_into(&mut bytes)
         .unwrap_or_else(|_| panic!("serialize section"));
     bytes
+}
+
+/// `count` MPEG-1 Layer II frames, 192 kbit/s at 48 kHz: header
+/// `FF FD A4 00` (ISO/IEC 11172-3 §2.4.1.3), 144 x 192 000 / 48 000 = 576
+/// bytes and 1152 samples (24 ms) each.
+pub fn mp2_frames(count: usize) -> Vec<u8> {
+    let mut frame = vec![0x00; 576];
+    frame[..4].copy_from_slice(&[0xFF, 0xFD, 0xA4, 0x00]);
+    frame.repeat(count)
 }

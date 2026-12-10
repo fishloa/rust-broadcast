@@ -118,7 +118,7 @@ fn removal_pairs_each_access_unit_with_its_own_decode_time() {
 #[test]
 fn late_bytes_underflow_at_the_decoding_time() {
     let mut synth = Synth::new(&[(StreamType::H264, VIDEO)]);
-    let rest = synth.pes_split(VIDEO, 0xE0, 1800, 1000, 1);
+    let rest = synth.pes_split(VIDEO, 0xE0, 1800, &[0xA5; 1000], 1);
     synth.idle_until(140);
     synth.continuation(VIDEO, &rest);
     synth.pes(VIDEO, 0xE0, 7200, 200, false);
@@ -219,5 +219,48 @@ fn other_audio_bn_overflow_is_reported() {
                 if *pid == Pid::from_const(AUDIO)
         ),
         "{overflows:?}"
+    );
+}
+
+// H.222.0 §2.4.2.4: "Decoding times tdn(j + 1), tdn(j + 2), ... of access
+// units without encoded DTS or PTS fields which directly follow access unit
+// j may be derived from information in the elementary stream." One MPEG-1
+// audio PES carries three 576-byte Layer II frames (24 ms each) with PTS
+// 2700 (30 ms): tdn = 30, 54 and 78 ms. Its 14 + 1728 bytes take 10 packets.
+// The first 4 (14 + 722 bytes, so frame 1 is whole) arrive at packet 9; the
+// other 6 arrive from packet `late` on. At packet 230 (43 427 µs) frame 2 is
+// in Bn before 54 ms: no underflow. At packet 300 (56 587 µs) frame 2 is
+// short at 54 ms by 2 x 576 - 722 = 430 bytes.
+fn audio_frames_arriving_from(late: usize) -> Vec<Event> {
+    let mut synth = Synth::new(&[(StreamType::Mpeg1Audio, AUDIO)]);
+    let rest = synth.pes_split(AUDIO, 0xC0, 2700, &crate::tstd_synth::mp2_frames(3), 4);
+    synth.idle_until(late);
+    synth.continuation(AUDIO, &rest);
+    synth.idle_until(late + 300);
+    run(&synth, |_, _| {})
+}
+
+#[test]
+fn audio_frames_in_one_pes_are_removed_at_their_own_decoding_times() {
+    let on_time = audio_frames_arriving_from(230);
+    assert!(
+        !on_time
+            .iter()
+            .any(|f| matches!(f, Event::Underflow { .. } | Event::Overflow { .. })),
+        "{on_time:?}"
+    );
+    let late = audio_frames_arriving_from(300);
+    let underflows: Vec<_> = late
+        .iter()
+        .filter(|f| matches!(f, Event::Underflow { .. }))
+        .collect();
+    assert_eq!(underflows.len(), 1, "{late:?}");
+    assert!(
+        matches!(
+            underflows[0],
+            Event::Underflow { buffer: Buffer::Bn, missing: Some(430), at, .. }
+                if *at == Duration::from_millis(54)
+        ),
+        "{underflows:?}"
     );
 }
