@@ -41,6 +41,7 @@
 //! (`src/origin/mod.rs`), and `crate::origin::admin` starts/stops those tasks
 //! as routes are added/removed at runtime.
 
+pub(crate) mod dashif;
 pub(crate) mod egress;
 pub mod rtmp;
 pub mod rtsp;

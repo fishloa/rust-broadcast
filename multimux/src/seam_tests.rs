@@ -93,6 +93,10 @@ pub mod dashif_ingest_e2e;
 
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod dashif_interface2_e2e;
+
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod dispatch_ingest;
 
 #[doc = "Test-only module."]

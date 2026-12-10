@@ -549,3 +549,16 @@ fn kind_of(path: &str) -> &'static str {
         "segment"
     }
 }
+
+#[test]
+fn the_session_url_adds_the_start_time_as_a_directory() {
+    let started = jiff::Timestamp::from_second(1_765_000_000).unwrap();
+    for point in ["http://h/live", "http://h/live/"] {
+        let url = SenderConfig::session_url_at(&Url::parse(point).unwrap(), started).unwrap();
+        assert_eq!(url.as_str(), "http://h/live/1765000000/");
+    }
+    assert_eq!(
+        SenderConfig::session_url_at(&Url::parse("rtmp://h/live").unwrap(), started).unwrap_err(),
+        SenderConfigError::InvalidSessionUrl
+    );
+}

@@ -297,6 +297,32 @@ impl SenderConfig {
         })
     }
 
+    /// The session URL of a live stream session that started at `started`,
+    /// under the configured `publishing_point`: the start time in whole
+    /// seconds since the Unix epoch, as one more directory (§7.1.2 item 3
+    /// suggests the start time; item 1 makes every object path unique
+    /// across sessions).
+    ///
+    /// # Errors
+    /// [`SenderConfigError::InvalidSessionUrl`] when `publishing_point` is
+    /// not an `http(s)` URL that can carry a path.
+    pub fn session_url_at(
+        publishing_point: &Url,
+        started: jiff::Timestamp,
+    ) -> Result<Url, SenderConfigError> {
+        let http = matches!(publishing_point.scheme(), "http" | "https");
+        if !http || publishing_point.cannot_be_a_base() {
+            return Err(SenderConfigError::InvalidSessionUrl);
+        }
+        let mut base = publishing_point.clone();
+        if !base.path().ends_with('/') {
+            let path = format!("{}/", base.path());
+            base.set_path(&path);
+        }
+        base.join(&format!("{}/", started.as_second()))
+            .map_err(|_| SenderConfigError::InvalidSessionUrl)
+    }
+
     /// The session URL objects are named under.
     #[must_use]
     pub fn session_url(&self) -> &Url {

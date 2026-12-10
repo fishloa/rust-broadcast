@@ -493,6 +493,11 @@ impl Receiver {
         self.objects.is_empty()
     }
 
+    /// The paths the store holds, in no particular order.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.objects.keys().map(String::as_str)
+    }
+
     /// How many bytes the store holds.
     #[must_use]
     pub fn stored_bytes(&self) -> u64 {

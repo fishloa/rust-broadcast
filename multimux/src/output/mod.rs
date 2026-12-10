@@ -137,6 +137,23 @@ pub enum OutputKind {
         /// Reconnect timing for a dropped RTSP push; omitted uses the route's policy.
         reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
     },
+    /// Push the route as an HLS presentation of its fMP4 segments to a
+    /// DASH-IF Live Media Ingest Interface-2 receiving entity (#4538), driven
+    /// by `dash_runtime::ingest::interface2::sender::Sender`. Each run
+    /// uploads under `<url>/<start time in Unix seconds>/` so object names
+    /// never repeat across sessions (§7.1.2). Needs an fMP4 route.
+    #[serde(rename = "dashif_push")]
+    DashifPush {
+        /// The publishing point URL (`http` or `https`).
+        url: String,
+        /// The media playlist's name without `.m3u8` (default `"media"`).
+        #[serde(default)]
+        playlist_name: Option<String>,
+        /// Seconds after a segment leaves the playlist window before it is
+        /// DELETEd (§7.1.1); omitted leaves uploaded segments in place.
+        #[serde(default)]
+        delete_after_secs: Option<f64>,
+    },
     /// External output scheme resolved at runtime via
     /// [`crate::registry::SchemeRegistry`]. `type_tag` selects the registered
     /// factory; `params` is passed opaquely to it. JSON (this variant is not
@@ -217,6 +234,16 @@ impl std::fmt::Debug for OutputKind {
                 .field("format", format)
                 .field("reconnect", reconnect)
                 .finish(),
+            OutputKind::DashifPush {
+                url,
+                playlist_name,
+                delete_after_secs,
+            } => f
+                .debug_struct("DashifPush")
+                .field("url", &crate::redact::redact_destination(url))
+                .field("playlist_name", playlist_name)
+                .field("delete_after_secs", delete_after_secs)
+                .finish(),
             OutputKind::Custom { type_tag, .. } => f
                 .debug_struct("Custom")
                 .field("type_tag", type_tag)
@@ -246,19 +273,23 @@ impl OutputKind {
             OutputKind::SrtPush { .. } => "srt_push",
             OutputKind::RtmpPush { .. } => "rtmp_push",
             OutputKind::RtspPush { .. } => "rtsp_push",
+            OutputKind::DashifPush { .. } => "dashif_push",
             OutputKind::Custom { type_tag, .. } => type_tag,
             #[cfg(feature = "whep")]
             OutputKind::Whep { .. } => "whep",
         }
     }
 
-    /// Whether this output is a push output (SRT/RTMP/RTSP push) rather than
-    /// an HTTP-served output — push outputs are driven by
-    /// [`crate::push::drive_push`], not built into an [`Output`] trait object.
+    /// Whether this output is a push output (SRT, RTMP, RTSP or DASH-IF
+    /// push) rather than an HTTP-served output — push outputs are driven by
+    /// [`crate::push::drive_push`] (DASH-IF: `crate::push::dashif`), not built into an [`Output`] trait object.
     pub fn is_push(&self) -> bool {
         matches!(
             self,
-            OutputKind::SrtPush { .. } | OutputKind::RtmpPush { .. } | OutputKind::RtspPush { .. }
+            OutputKind::SrtPush { .. }
+                | OutputKind::RtmpPush { .. }
+                | OutputKind::RtspPush { .. }
+                | OutputKind::DashifPush { .. }
         )
     }
 
@@ -313,7 +344,8 @@ impl OutputKind {
             OutputKind::Catchup => Ok(Arc::new(catchup::CatchupOutput)),
             OutputKind::SrtPush { .. }
             | OutputKind::RtmpPush { .. }
-            | OutputKind::RtspPush { .. } => Err(crate::MultimuxError::OutputNotBuildable {
+            | OutputKind::RtspPush { .. }
+            | OutputKind::DashifPush { .. } => Err(crate::MultimuxError::OutputNotBuildable {
                 kind: self.name().to_string(),
             }),
             OutputKind::Custom { .. } => Err(crate::MultimuxError::OutputNotBuildable {

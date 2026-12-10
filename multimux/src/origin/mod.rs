@@ -1849,6 +1849,37 @@ fn spawn_push_outputs(
                     }
                 }));
             }
+            crate::output::OutputKind::DashifPush {
+                url,
+                playlist_name,
+                delete_after_secs,
+            } => {
+                let (url, playlist_name, delete_after_secs) =
+                    (url.clone(), playlist_name.clone(), *delete_after_secs);
+                let store_push = Arc::clone(&store);
+                handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
+                    let store = Arc::clone(&store_push);
+                    let config = crate::push::dashif::sender_config(
+                        &url,
+                        playlist_name.as_deref(),
+                        delete_after_secs,
+                        jiff::Timestamp::now(),
+                    );
+                    async move {
+                        match config {
+                            Ok(config) => {
+                                crate::push::dashif::drive_dashif_push(
+                                    store, trunk, config, cancel,
+                                )
+                                .await;
+                            }
+                            Err((field, reason)) => {
+                                tracing::error!(%field, reason, "dashif push output skipped");
+                            }
+                        }
+                    }
+                }));
+            }
             _ => {}
         }
     }
@@ -2288,6 +2319,56 @@ fn spawn_ingest(
                         &handle,
                     )
                     .await)
+                },
+            )
+        }
+        crate::config::InputSpec::DashifInterface2 {
+            listen,
+            publishing_point,
+            auth,
+            max_object_bytes,
+            max_stored_objects,
+            max_stored_bytes,
+            on_full,
+            body_timeout_secs,
+        } => {
+            let ingest_auth = auth
+                .as_ref()
+                .map(|spec| resolve_verifier(spec, "multimux-ingest", registry).map(Arc::new))
+                .transpose()?;
+            let receiver = crate::source::dashif_interface2::receiver_config(
+                publishing_point,
+                *max_object_bytes,
+                *max_stored_objects,
+                *max_stored_bytes,
+                *on_full,
+            )?;
+            let body_timeout = body_timeout_secs.map_or(
+                crate::source::dashif_interface2::DEFAULT_BODY_TIMEOUT,
+                tokio::time::Duration::from_secs_f64,
+            );
+            let route_cfg = match config.prebound_tcp(listen) {
+                Some(listener) => {
+                    crate::source::dashif_interface2::DashifInterface2Route::with_listener(
+                        name,
+                        listener,
+                        receiver,
+                        body_timeout,
+                    )
+                }
+                None => crate::source::dashif_interface2::DashifInterface2Route::new(
+                    name,
+                    listen.clone(),
+                    receiver,
+                    body_timeout,
+                ),
+            }
+            .with_auth(ingest_auth);
+            spawn_supervised(
+                route_cfg,
+                ctx,
+                |cfg, _trunk_config, _handshake, _handle, cancel| async move {
+                    Err(crate::source::dashif_interface2::run_dashif_interface2(&cfg, cancel).await)
                 },
             )
         }
@@ -5010,6 +5091,7 @@ mod tests {
             #[cfg(feature = "whip")]
             crate::config::InputSpec::Whip { .. } => true,
             crate::config::InputSpec::DashifIngest { .. } => true,
+            crate::config::InputSpec::DashifInterface2 { .. } => true,
             crate::config::InputSpec::File { .. } => true,
             crate::config::InputSpec::Custom { .. } => true,
         }

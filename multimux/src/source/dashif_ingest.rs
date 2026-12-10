@@ -351,7 +351,7 @@ const REFUSED_DRAIN_TIME: tokio::time::Duration = tokio::time::Duration::from_se
 /// then never learns why it was refused. Draining first means the answer is
 /// followed by an orderly close. A client that keeps sending past either
 /// bound is cut off.
-async fn discard_refused_body<B>(mut body: std::pin::Pin<&mut B>)
+pub(crate) async fn discard_refused_body<B>(mut body: std::pin::Pin<&mut B>)
 where
     B: http_body::Body,
 {
