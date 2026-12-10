@@ -271,15 +271,19 @@ fn totals() -> Totals {
 /// The iPhone spatial photo `heif/iphone-spatial-photo.heic` adds 1 file,
 /// 123 items and 356 properties; the iPhone spatial video
 /// `mp4/quicktime/iphone-spatial-video.mov` adds 1 file, 5 tracks and 201 samples.
+/// The private fixtures added for the DASH segment-sequence, URL-parameter
+/// and list-MPD tests (47 init and media segments) and the AV1 CENC clips
+/// (4 files) add 51 files, 11 tracks and 328 samples; no existing file's
+/// result changed (isobmff itself is untouched by that change).
 const EXPECTED: Totals = Totals {
-    files: 526,
-    movie_reads: 526,
+    files: 577,
+    movie_reads: 577,
     item_reads: 27,
-    tracks: 453,
-    samples: 275_928,
+    tracks: 464,
+    samples: 276_256,
     items: 179,
     properties: 573,
-    digest: 906_934_185_871_294_205,
+    digest: 2_547_308_527_444_150_310,
 };
 
 #[test]
