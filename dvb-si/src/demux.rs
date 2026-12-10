@@ -592,27 +592,21 @@ impl SiDemux {
             crc: change_crc,
         };
 
-        let changed = match self.gate.get(&key) {
-            Some(prev) => *prev != entry,
-            None => true,
+        let (changed, is_new) = match self.gate.entry(key) {
+            alloc::collections::btree_map::Entry::Occupied(oe) => (*oe.get() != entry, false),
+            alloc::collections::btree_map::Entry::Vacant(_) => (true, true),
         };
 
         // Update the gate (per-PID FIFO eviction at capacity for newly-seen
         // keys).
-        let is_new = !self.gate.contains_key(&key);
         if is_new {
             if self.gate.len() >= self.cfg.gate_capacity {
                 self.evict_one(pid);
             }
             self.gate_order.entry(pid).or_default().push_back(key);
-        }
-        match self.gate.entry(key) {
-            alloc::collections::btree_map::Entry::Occupied(mut oe) => {
-                *oe.get_mut() = entry;
-            }
-            alloc::collections::btree_map::Entry::Vacant(ve) => {
-                ve.insert(entry);
-            }
+            self.gate.insert(key, entry);
+        } else if let Some(slot) = self.gate.get_mut(&key) {
+            *slot = entry;
         }
 
         if changed || self.cfg.emit_repeats {
