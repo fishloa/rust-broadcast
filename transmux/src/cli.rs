@@ -238,8 +238,8 @@ mod cli_error_display_tests {
                 "an HLS/DASH/Smooth manifest needs a file output path; its segments are written beside it",
             ),
             (
-                CliError::Flv(crate::flv::FlvError::UnsupportedCodec { codec: "AC-3" }),
-                "flv mux: codec AC-3 has no FLV carriage in this crate (only AVC + AAC)",
+                CliError::Flv(crate::flv::FlvError::UnsupportedCodec { codec: "Vorbis" }),
+                "flv mux: codec Vorbis has no FLV carriage",
             ),
             (
                 CliError::BadDataIdentity("4=ts".to_string()),
