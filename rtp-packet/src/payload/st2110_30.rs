@@ -890,6 +890,7 @@ mod tests {
     use alloc::string::ToString;
     use alloc::vec;
     use broadcast_core::Serialize;
+    use broadcast_core::damage::DamageKind;
 
     fn l24_stereo() -> PcmFormat {
         PcmFormat::new(PcmEncoding::L24, BASE_SAMPLE_RATE, 2).unwrap()
@@ -1116,8 +1117,16 @@ mod tests {
             vec![Some(ChannelGroup::Stereo), Some(ChannelGroup::Stereo), None]
         );
         assert_eq!(ChannelOrder::channel_groups(None, 2), vec![None, None]);
-        let wide = ChannelOrder::Smpte2110(vec![ChannelGroup::Surround51]);
-        assert_eq!(ChannelOrder::channel_groups(Some(&wide), 2).len(), 2);
+        let wide = ChannelOrder::Smpte2110(vec![ChannelGroup::Stereo, ChannelGroup::Surround51]);
+        assert_eq!(
+            ChannelOrder::channel_groups(Some(&wide), 4),
+            vec![
+                Some(ChannelGroup::Stereo),
+                Some(ChannelGroup::Stereo),
+                None,
+                None
+            ]
+        );
     }
 
     #[test]
@@ -1196,9 +1205,11 @@ mod tests {
         assert_eq!(starts, vec![100, 102, 200, 201]);
         assert_eq!(out.units[2].samples.len(), 2);
         let what: Vec<&str> = out.damage.iter().map(|d| d.what()).collect();
-        assert_eq!(what, vec![LOST_WHAT, TIMING_WHAT, PAYLOAD_WHAT]);
+        assert_eq!(what, vec![LOST_WHAT, PAYLOAD_WHAT]);
+        let kinds: Vec<DamageKind> = out.damage.iter().map(|d| d.kind()).collect();
+        assert_eq!(kinds, vec![DamageKind::MediaUnitDropped; 2]);
         let at: Vec<Option<u64>> = out.damage.iter().map(|d| d.location().ordinal()).collect();
-        assert_eq!(at, vec![Some(1), Some(2), Some(3)]);
+        assert_eq!(at, vec![Some(1), Some(3)]);
         assert!(depacketise(&f, &[vec![0x40]]).is_err());
     }
 }

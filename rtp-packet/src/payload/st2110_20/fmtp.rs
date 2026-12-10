@@ -715,6 +715,15 @@ mod tests {
         ] {
             assert!(VideoFmtp::parse(bad).is_err(), "{bad}");
         }
+        for bad in ["0", "32768", "65535"] {
+            let text = alloc::format!("sampling=RGB; width={bad}; height=1; depth=8");
+            assert!(VideoFmtp::parse(&text).is_err(), "width {bad}");
+            let text = alloc::format!("sampling=RGB; width=1; height={bad}; depth=8");
+            assert!(VideoFmtp::parse(&text).is_err(), "height {bad}");
+        }
+        let edge = VideoFmtp::parse("sampling=RGB; width=32767; height=32767; depth=8").unwrap();
+        assert_eq!((edge.width, edge.height), (32767, 32767));
+        assert!(VideoFmtp::parse("sampling=RGB; width=1; height=1; depth=8; interlace=7").is_err());
         let skipped = VideoFmtp::parse("sampling=RGB;width=2;height=3;depth=8;foo=bar;").unwrap();
         assert_eq!((skipped.width, skipped.height), (2, 3));
         assert!(PixelAspectRatio::new(1, 0).is_err());

@@ -511,3 +511,99 @@ fn placement_checks_the_geometry() {
     );
     assert_eq!(q.placement(&SrdSegment::new(false, 1, 0, &data)), None);
 }
+
+fn rgb_2x2() -> VideoFormat {
+    format(Sampling::Rgb, Depth::Bits8, 2, 2, Scan::Progressive)
+}
+
+fn one_packet(seq: u16, ts: u32, marker: bool, segments: Vec<SrdSegment<'_>>) -> Vec<u8> {
+    rtp(
+        seq,
+        ts,
+        marker,
+        &VideoPayload::new(0, segments).try_to_bytes().unwrap(),
+    )
+}
+
+/// Review P1: row 0 twice and row 1 never sent is not a complete picture.
+#[test]
+fn a_duplicated_row_does_not_stand_in_for_a_missing_one() {
+    let row = [1u8; 6];
+    let packets = vec![one_packet(
+        0,
+        1,
+        true,
+        vec![
+            SrdSegment::new(false, 0, 0, &row),
+            SrdSegment::new(false, 0, 0, &row),
+        ],
+    )];
+    let out = depacketise(&rgb_2x2(), &packets).unwrap();
+    assert!(out.units.is_empty());
+    assert_eq!(out.damage.len(), 1);
+}
+
+/// Review P12: the first half of row 1 twice leaves its second half missing.
+#[test]
+fn an_overlapping_segment_is_not_counted_twice() {
+    let row = [1u8; 6];
+    let half = [2u8; 3];
+    let packets = vec![one_packet(
+        0,
+        1,
+        true,
+        vec![
+            SrdSegment::new(false, 0, 0, &row),
+            SrdSegment::new(false, 1, 0, &half),
+            SrdSegment::new(false, 1, 0, &half),
+        ],
+    )];
+    let out = depacketise(&rgb_2x2(), &packets).unwrap();
+    assert!(out.units.is_empty());
+    assert_eq!(out.damage.len(), 1);
+}
+
+/// Review P3: losing picture 1's marker packet drops picture 1 only.
+#[test]
+fn a_lost_marker_packet_does_not_drop_the_next_picture() {
+    let row = [1u8; 6];
+    let packets = vec![
+        one_packet(0, 1, false, vec![SrdSegment::new(false, 0, 0, &row)]),
+        one_packet(2, 2, false, vec![SrdSegment::new(false, 0, 0, &row)]),
+        one_packet(3, 2, true, vec![SrdSegment::new(false, 1, 0, &row)]),
+    ];
+    let out = depacketise(&rgb_2x2(), &packets).unwrap();
+    assert_eq!(out.units.len(), 1);
+    assert_eq!(out.units[0].timestamp, 2);
+    let what: Vec<&str> = out.damage.iter().map(|d| d.what()).collect();
+    assert_eq!(what, vec![UNMARKED_WHAT]);
+}
+
+/// Review P2: F is 0 for progressive video (§6.1.4).
+#[test]
+fn progressive_video_carries_f_zero() {
+    let row = [1u8; 6];
+    let packets = vec![one_packet(
+        0,
+        1,
+        true,
+        vec![
+            SrdSegment::new(true, 0, 0, &row),
+            SrdSegment::new(true, 1, 0, &row),
+        ],
+    )];
+    let out = depacketise(&rgb_2x2(), &packets).unwrap();
+    assert!(out.units.is_empty());
+    assert_eq!(out.damage.len(), 1);
+    assert!(
+        packetise(
+            &rgb_2x2(),
+            true,
+            12,
+            Packing::General {
+                max_payload_len: 1400
+            }
+        )
+        .is_err()
+    );
+}
