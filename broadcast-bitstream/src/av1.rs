@@ -22,6 +22,8 @@
 
 // Named field widths and arithmetic constants (AV1 spec 1.0.0 Errata 1).
 const EXTENSION_RESERVED_BITS: u32 = 3;
+/// `SELECT_SCREEN_CONTENT_TOOLS` / `SELECT_INTEGER_MV` (AV1 §5.5.1).
+const SELECT_TOOLS: u8 = 2;
 const SPEC_BYTE_BITS: u32 = 8;
 const EXTENSION_FLAG_SHIFT: u8 = 2;
 const TEMPORAL_ID_SHIFT: u8 = 5;
@@ -696,7 +698,7 @@ impl SequenceHeader {
             } else {
                 reader.read_bits(1, "seq_force_screen_content_tools").map_err(BitError::into_error::<Error>)? as u8
             };
-            force_integer_mv = 2;
+            force_integer_mv = SELECT_TOOLS;
             if force_tools > 0 {
                 let choose_mv = reader.read_bool("seq_choose_integer_mv").map_err(BitError::into_error::<Error>)?;
                 if !choose_mv {
@@ -1183,12 +1185,12 @@ impl FrameHeader {
         let intra = frame_type == FrameType::Key || frame_type == FrameType::IntraOnly;
         error_resilient |= frame_type == FrameType::Switch || (frame_type == FrameType::Key && show_frame);
         reader.skip_bits(1, "disable_cdf_update").map_err(BitError::into_error::<Error>)?;
-        let allow_screen_tools = if seq.force_screen_content_tools == 2 {
+        let allow_screen_tools = if seq.force_screen_content_tools == SELECT_TOOLS {
             reader.read_bool("allow_screen_content_tools").map_err(BitError::into_error::<Error>)?
         } else {
             seq.force_screen_content_tools > 0
         };
-        let force_integer_mv = if allow_screen_tools && seq.force_integer_mv == 2 {
+        let force_integer_mv = if allow_screen_tools && seq.force_integer_mv == SELECT_TOOLS {
             reader.read_bool("force_integer_mv").map_err(BitError::into_error::<Error>)?
         } else {
             seq.force_integer_mv > 0 || intra
