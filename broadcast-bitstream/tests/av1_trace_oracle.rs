@@ -405,7 +405,14 @@ struct Tally {
     tile_groups: usize,
 }
 
-fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &mut Tally) {
+fn compare(
+    name: &str,
+    obus: &[Obu<'_>],
+    stream: &[u8],
+    trace: &Trace,
+    annex_b: bool,
+    tally: &mut Tally,
+) {
     let oracle = &trace.obus;
     assert_eq!(
         obus.len(),
@@ -448,7 +455,18 @@ fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &m
             obu.payload(),
             "{at} payload offset"
         );
-        let payload_start_bit = (obu.payload_offset() - obu.offset()) * 8;
+        let payload_start_bit = expected
+            .in_section(Section::Header)
+            .map(|e| e.bit + e.width)
+            .max()
+            .expect("OBU header fields");
+        if !annex_b {
+            assert_eq!(
+                payload_start_bit,
+                (obu.payload_offset() - obu.offset()) * 8,
+                "{at} payload offset vs traced header length"
+            );
+        }
         if expected.has(Section::Sequence) {
             let seq = SequenceHeader::parse(obu.payload(), &limits())
                 .unwrap_or_else(|e| panic!("{at} sequence header: {e:?}"));
@@ -713,7 +731,7 @@ fn run(name: &str, trace_path: &str, stream: &[u8], annex_b: bool, tally: &mut T
     };
     assert!(findings.is_empty(), "{name}: walk findings");
     let before = tally.frames;
-    compare(name, &obus, stream, &oracle, tally);
+    compare(name, &obus, stream, &oracle, annex_b, tally);
     assert!(tally.frames > before, "{name}: no frame compared");
     eprintln!("{name}: {} frames compared", tally.frames - before);
     true
