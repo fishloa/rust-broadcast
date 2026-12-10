@@ -600,8 +600,7 @@ fn a_public_function_taking_a_whole_input_is_caught() {
     assert!(!scan_text(other, true).is_empty());
     assert!(scan_text("fn private(source: &[u8]) {}\n", true).is_empty());
     assert!(scan_text("pub fn new(metadata_source: &[u8]) -> Self {}\n", true).is_empty());
-    let wrapped =
-        "pub fn run_all(\n    ts: &[u8],\n    diagnostics: &[&dyn Diagnostic],\n) {\n}\n";
+    let wrapped = "pub fn run_all(\n    ts: &[u8],\n    diagnostics: &[&dyn Diagnostic],\n) {\n}\n";
     assert_eq!(scan_text(wrapped, true).len(), 1, "wrapped signature");
 }
 

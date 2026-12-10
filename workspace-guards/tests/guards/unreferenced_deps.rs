@@ -116,7 +116,7 @@ const DELETED: &[(&str, &str, &str)] = &[
     (
         "media-plane",
         "serde",
-        "the serde feature's only user, TsHlsIdrFallback's Deserialize, was removed",
+        "the optional serde dependency is gone; the feature stays a no-op for epoch compatibility",
     ),
     (
         "test-harness",
@@ -145,7 +145,10 @@ fn deleted_dependency_entries_are_nonempty_and_name_live_members() {
         if *member == "differential-sweep" {
             continue; // detached helper crate, not in cargo metadata
         }
-        assert!(members.contains(member), "{member} is not a workspace member");
+        assert!(
+            members.contains(member),
+            "{member} is not a workspace member"
+        );
     }
 }
 
@@ -159,14 +162,11 @@ fn deleted_dependencies_stay_deleted() {
             if *name != member {
                 continue;
             }
-            let present = package["dependencies"]
-                .as_array()
-                .map_or(false, |deps| {
-                    deps.iter().any(|dep| {
-                        dep["name"].as_str() == Some(*name)
-                            || dep["rename"].as_str() == Some(*name)
-                    })
-                });
+            let present = package["dependencies"].as_array().is_some_and(|deps| {
+                deps.iter().any(|dep| {
+                    dep["name"].as_str() == Some(*name) || dep["rename"].as_str() == Some(*name)
+                })
+            });
             if present {
                 problems.push(format!("{member}: {name} ({reason})"));
             }
@@ -177,10 +177,9 @@ fn deleted_dependencies_stay_deleted() {
         "dependencies deleted as dead weight came back:\n{}",
         problems.join("\n")
     );
-    let sweep = std::fs::read_to_string(
-        workspace_root().join("tools/differential-sweep/Cargo.toml"),
-    )
-    .expect("read differential-sweep manifest");
+    let sweep =
+        std::fs::read_to_string(workspace_root().join("tools/differential-sweep/Cargo.toml"))
+            .expect("read differential-sweep manifest");
     assert!(
         !sweep.contains("dash-runtime"),
         "the differential sweep no longer uses dash-runtime"
