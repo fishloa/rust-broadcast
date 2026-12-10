@@ -372,7 +372,10 @@ fn legacy_frames_never_feed_a_track_of_another_codec() {
         events.push(event);
     }
     assert_eq!(added(&events), [(1, "HEVC")]);
-    assert!(samples(&events).is_empty(), "no AVC frame in the HEVC track");
+    assert!(
+        samples(&events).is_empty(),
+        "no AVC frame in the HEVC track"
+    );
     let dropped = damage(&events)
         .into_iter()
         .filter(|kind| *kind == DamageKind::MediaUnitDropped)
@@ -385,8 +388,8 @@ fn legacy_frames_never_feed_a_track_of_another_codec() {
 #[test]
 fn legacy_aac_frames_never_feed_an_opus_track() {
     let opus_head = [
-        b'O', b'p', b'u', b's', b'H', b'e', b'a', b'd', 0x01, 0x01, 0x38, 0x01, 0x80, 0xBB,
-        0x00, 0x00, 0x00, 0x00, 0x00,
+        b'O', b'p', b'u', b's', b'H', b'e', b'a', b'd', 0x01, 0x01, 0x38, 0x01, 0x80, 0xBB, 0x00,
+        0x00, 0x00, 0x00, 0x00,
     ];
     let events = File::new()
         .audio(
@@ -401,4 +404,136 @@ fn legacy_aac_frames_never_feed_an_opus_track() {
     assert_eq!(added(&events), [(1, "Opus")]);
     assert!(samples(&events).is_empty());
     assert_eq!(damage(&events), [DamageKind::MediaUnitDropped]);
+}
+
+/// A `ModEx` `TimestampOffsetNano` is applied at the millisecond clock
+/// (rounded to the nearest millisecond); one past 999 999 ns is reported and
+/// not applied.
+#[test]
+fn a_nanosecond_offset_moves_the_sample_to_the_nearest_millisecond() {
+    use rtmp_runtime::flv::{ModEx, ModExType};
+    let start = ExVideoTag::single(
+        FrameType::Keyframe,
+        VideoPacketType::SequenceStart,
+        av1_start(ExTrackId::DEFAULT),
+    );
+    let frame = |nanos: u32| {
+        ExVideoTag::single(
+            FrameType::Keyframe,
+            VideoPacketType::CodedFrames,
+            ExVideoTrack::new(VideoFourCc::Av1, &AV1_TU),
+        )
+        .with_mod_ex(vec![ModEx::new(
+            ModExType::TimestampOffsetNano,
+            Vec::leak(nanos.to_be_bytes()[1..].to_vec()),
+        )])
+    };
+    let events = File::new()
+        .video(0, &start)
+        .video(40, &frame(600_000))
+        .video(80, &frame(400_000))
+        .video(120, &frame(0xFF_FFFF))
+        .events();
+    assert_eq!(
+        samples(&events),
+        [(1, Some(41)), (1, Some(80)), (1, Some(120))]
+    );
+    assert_eq!(damage(&events), [DamageKind::MetadataUninterpreted]);
+}
+
+/// An AV1 sequence start in its MPEG-2 TS form configures no track and is
+/// reported.
+#[test]
+fn an_mpeg2ts_sequence_start_is_reported() {
+    let events = File::new()
+        .video(
+            0,
+            &ExVideoTag::single(
+                FrameType::Keyframe,
+                VideoPacketType::Mpeg2TsSequenceStart,
+                ExVideoTrack::new(VideoFourCc::Av1, &[0x80, 0x04, 0x01, 0x02]),
+            ),
+        )
+        .events();
+    assert!(added(&events).is_empty());
+    assert_eq!(damage(&events), [DamageKind::MetadataUninterpreted]);
+}
+
+/// A legacy MP3 tag (`SoundFormat` 2) is a track configured from its first
+/// frame header.
+#[test]
+fn legacy_mp3_is_carried() {
+    let mut frame = vec![0x2F, 0xFF, 0xFB, 0x90, 0x64];
+    frame.resize(1 + 417, 0);
+    let events = File::new()
+        .tag(TagType::Audio, 0, &frame)
+        .tag(TagType::Audio, 26, &frame)
+        .events();
+    assert_eq!(added(&events), [(1, "MPEG-1/2 Audio")]);
+    assert_eq!(samples(&events), [(1, Some(0)), (1, Some(26))]);
+}
+
+/// The caller's `max_tracks` bounds how many tracks one stream announces.
+#[test]
+fn the_track_count_is_the_callers() {
+    let starts: Vec<_> = (0..3u8).map(|id| av1_start(ExTrackId::new(id))).collect();
+    let file = File::new().video(0, &multitrack(VideoPacketType::SequenceStart, starts));
+    let mut demux = StreamingFlvDemux::new(LIMITS.with_max_tracks(NonZeroUsize::new(2).unwrap()));
+    let error = demux
+        .feed(&file.0)
+        .expect_err("a third track passes the limit");
+    assert!(
+        matches!(
+            error,
+            crate::flv::FlvError::Codec(crate::Error::LimitExceeded(ref e)) if e.limit == 2
+        ),
+        "{error:?}"
+    );
+}
+
+/// A non-default video track takes its size from `videoTrackIdInfoMap`.
+#[test]
+fn a_non_default_track_takes_its_info_map_size() {
+    let vp9 = [0x00u8, 0x14, 0x82, 0x02, 0x02, 0x02, 0x00, 0x00];
+    let mut script = Amf0Value::String("onMetaData".into())
+        .try_to_bytes()
+        .unwrap();
+    script.extend_from_slice(
+        &Amf0Value::EcmaArray(vec![(
+            "videoTrackIdInfoMap".into(),
+            Amf0Value::Object(vec![(
+                "1".into(),
+                Amf0Value::Object(vec![
+                    ("width".into(), Amf0Value::Number(1024.0)),
+                    ("height".into(), Amf0Value::Number(768.0)),
+                ]),
+            )]),
+        )])
+        .try_to_bytes()
+        .unwrap(),
+    );
+    let events = File::new()
+        .tag(TagType::Script, 0, &script)
+        .video(
+            0,
+            &ExVideoTag::new(
+                FrameType::Keyframe,
+                VideoPacketType::SequenceStart,
+                ExVideoBody::Tracks(ExTracks::Multitrack {
+                    multitrack_type: AvMultitrackType::OneTrack,
+                    tracks: vec![
+                        ExVideoTrack::new(VideoFourCc::Vp9, &vp9).with_track_id(ExTrackId::new(1)),
+                    ],
+                }),
+            ),
+        )
+        .events();
+    let size = events.iter().find_map(|e| match e {
+        DemuxEvent::TrackAdded(spec) => match &spec.config {
+            CodecConfig::Vp9 { width, height, .. } => Some((*width, *height)),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!(size, Some((1024, 768)));
 }

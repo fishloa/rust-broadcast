@@ -44,14 +44,6 @@ const OPUS_OUTPUT_SAMPLE_RATE: u32 = 48_000;
 /// The `vpcC` FullBox version and flags bytes (VP Codec ISO Media File
 /// Format Binding: `FullBox('vpcC', version = 1, 0)`).
 const VPCC_FULLBOX_PREFIX: [u8; 4] = [1, 0, 0, 0];
-/// Byte width of the fixed part of a `VPCodecConfigurationRecord` before
-/// its `codecInitializationData`.
-const VPCC_RECORD_FIXED: usize = 8;
-/// Offset of the `bitDepth`/`chromaSubsampling`/`videoFullRangeFlag` byte in
-/// the record (a bit depth is never zero).
-const VPCC_BIT_DEPTH_AT: usize = 2;
-/// Offset of `codecInitializationDataSize` in the record.
-const VPCC_INIT_SIZE_AT: usize = 6;
 /// The `fLaC` signature a FLAC sequence start opens with (E-RTMP v2
 /// "Enhanced Audio", `FlacSequenceHeader`).
 const FLAC_SIGNATURE: &[u8; 4] = b"fLaC";
@@ -141,14 +133,20 @@ pub(crate) fn video_config(
                 nal_length_size: Some(length),
             }
         }
-        VideoFourCc::Av1 => VideoCodec {
-            config: CodecConfig::Av1 {
-                config: Av1ConfigurationBox::parse(record).map_err(unreadable)?,
-                width,
-                height,
-            },
-            nal_length_size: None,
-        },
+        VideoFourCc::Av1 => {
+            let config = Av1ConfigurationBox::parse(record).map_err(unreadable)?;
+            let (width, height) = av1_dimensions(&config)
+                .map_err(ConfigError::Hard)?
+                .unwrap_or(fallback);
+            VideoCodec {
+                config: CodecConfig::Av1 {
+                    config,
+                    width,
+                    height,
+                },
+                nal_length_size: None,
+            }
+        }
         VideoFourCc::Vp9 => VideoCodec {
             config: CodecConfig::Vp9 {
                 config: vpcc(record)?,
@@ -191,28 +189,35 @@ fn hevc_dimensions(
     )))
 }
 
-/// A `vpcC` from a VP sequence start, in the specification's record form
-/// or `ffmpeg`'s FullBox form (version 1 and zero flags in front: a record's
-/// second to fourth bytes are its level and a non-zero bit depth, so the two
-/// do not collide).
+/// The coded size the sequence header in an `av1C`'s `configOBUs` states,
+/// when it carries one that reads.
+fn av1_dimensions(config: &Av1ConfigurationBox) -> Result<Option<(u16, u16)>, FlvError> {
+    let Ok(Some((width, height))) =
+        broadcast_bitstream::av1::av1_max_frame_size(&config.config_obus)
+    else {
+        return Ok(None);
+    };
+    let fit = |value: u32, what: &'static str| {
+        u16::try_from(value).map_err(|_| FlvError::Codec(Error::InvalidInput(what)))
+    };
+    Ok(Some((
+        fit(width, "FLV av1C width does not fit 16 bits")?,
+        fit(height, "FLV av1C height does not fit 16 bits")?,
+    )))
+}
+
+/// A `vpcC` from a VP sequence start, in the specification's record form or
+/// `ffmpeg`'s FullBox form (version 1 and zero flags in front). A record
+/// cannot start with those four bytes: its third byte packs a bit depth,
+/// which is never zero.
 fn vpcc(record: &[u8]) -> Result<Vp9ConfigurationBox, ConfigError> {
-    if record.starts_with(&VPCC_FULLBOX_PREFIX) && !record_form(record) {
+    if record.starts_with(&VPCC_FULLBOX_PREFIX) {
         return Vp9ConfigurationBox::parse(record).map_err(unreadable);
     }
     let mut boxed = Vec::with_capacity(VPCC_FULLBOX_PREFIX.len() + record.len());
     boxed.extend_from_slice(&VPCC_FULLBOX_PREFIX);
     boxed.extend_from_slice(record);
     Vp9ConfigurationBox::parse(&boxed).map_err(unreadable)
-}
-
-/// Whether `record` is exactly one `VPCodecConfigurationRecord` (its
-/// `codecInitializationDataSize` accounts for every byte).
-fn record_form(record: &[u8]) -> bool {
-    record
-        .get(VPCC_INIT_SIZE_AT..VPCC_RECORD_FIXED)
-        .map(|size| usize::from(u16::from_be_bytes([size[0], size[1]])))
-        .is_some_and(|size| VPCC_RECORD_FIXED + size == record.len())
-        && record.get(VPCC_BIT_DEPTH_AT) != Some(&0)
 }
 
 /// The audio configuration a `SequenceStart` of `fourcc` states, or `None`
@@ -285,6 +290,15 @@ fn flac_config(record: &[u8]) -> Result<CodecConfig, ConfigError> {
         sample_rate: u32::try_from(sample_rate).unwrap_or(u32::MAX),
         sample_size: narrow(bits_per_sample),
     })
+}
+
+/// Whether `fourcc`'s configuration is read from its frames (AC-3, E-AC-3
+/// and MP3 have no sequence start record).
+pub(crate) fn configured_by_frames(fourcc: AudioFourCc) -> bool {
+    matches!(
+        fourcc,
+        AudioFourCc::Ac3 | AudioFourCc::Eac3 | AudioFourCc::Mp3
+    )
 }
 
 /// The configuration a coded frame of `fourcc` states for the codecs whose

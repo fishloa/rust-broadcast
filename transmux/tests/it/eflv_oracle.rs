@@ -3,7 +3,8 @@
 //!
 //! - The demuxer reads the real E-FLV files (`private/fixtures/rtmp/enhanced/`:
 //!   the spec authors' AV1 + Opus lab files and `ffmpeg` 8.1.2 HEVC, VP9 and
-//!   AV1 + Opus output) packet for packet as `ffprobe -show_packets` does:
+//!   AV1 + Opus output, and its multitrack output: H.264 + AAC + Opus on
+//!   audio track 1, HEVC + AV1 on video track 1 + AC-3) packet for packet as `ffprobe -show_packets` does:
 //!   codec, coded size, sample rate, channels, packet count, timestamps and
 //!   sizes.
 //! - The muxer's FLV of HEVC, AV1, VP9, Opus, FLAC and AC-3 inputs decodes
@@ -26,12 +27,14 @@ use transmux::cli::{Opts, OutputFormat};
 
 const TOOL_DEADLINE: Duration = Duration::from_secs(120);
 
-const EFLV: [&str; 5] = [
+const EFLV: [&str; 7] = [
     "rtmp/enhanced/testsrc.flv",
     "rtmp/enhanced/mptestsrc.flv",
     "rtmp/enhanced/gen-av1-opus.flv",
     "rtmp/enhanced/gen-hevc-opus.flv",
     "rtmp/enhanced/gen-vp9-opus.flv",
+    "rtmp/enhanced/gen-h264-aac-opus-multitrack.flv",
+    "rtmp/enhanced/gen-hevc-av1-ac3-multitrack.flv",
 ];
 
 fn tools() -> bool {

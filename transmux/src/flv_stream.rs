@@ -350,6 +350,10 @@ pub struct FlvDemuxLimits {
     /// for a tag chain behind a damaged header. It limits the recovery scan
     /// only, never a header's accepted `DataOffset`.
     pub max_resync_bytes: NonZeroUsize,
+    /// Most tracks one stream may announce: E-RTMP multitrack messages name
+    /// up to 256 video and 256 audio track ids. Announcing one more is
+    /// [`broadcast_core::error::LimitExceeded`].
+    pub max_tracks: NonZeroUsize,
 }
 
 impl StreamingFlvDemux {
@@ -359,7 +363,7 @@ impl StreamingFlvDemux {
         Self {
             pending: Vec::new(),
             header_seen: false,
-            router: route::TagRouter::new(limits.amf0),
+            router: route::TagRouter::new(limits.amf0, limits.max_tracks),
             clock: TimestampUnroll::default(),
             events: VecDeque::new(),
             consumed: 0,
@@ -2331,6 +2335,15 @@ const FLV_DEMUX_MAX_RESYNC_BYTES_SERVER: core::num::NonZeroUsize =
 /// Headend: 1 MiB, the packager's resync window.
 const FLV_DEMUX_MAX_RESYNC_BYTES_HEADEND: core::num::NonZeroUsize =
     crate::units::non_zero(crate::units::BYTES_PER_MIB);
+/// Embedded: 4 tracks, one video and one audio rendition plus spares.
+const FLV_DEMUX_MAX_TRACKS_EMBEDDED: core::num::NonZeroUsize = crate::units::non_zero(4);
+/// Device: 16 tracks, an ABR ladder or several languages.
+const FLV_DEMUX_MAX_TRACKS_DEVICE: core::num::NonZeroUsize = crate::units::non_zero(16);
+/// Server: 64 tracks, an origin ingesting a multitrack ladder.
+const FLV_DEMUX_MAX_TRACKS_SERVER: core::num::NonZeroUsize = crate::units::non_zero(64);
+/// Headend: 512 tracks, every video and audio track id a multitrack
+/// message can name (two `UI8` spaces).
+const FLV_DEMUX_MAX_TRACKS_HEADEND: core::num::NonZeroUsize = crate::units::non_zero(512);
 
 impl FlvDemuxLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
@@ -2350,7 +2363,20 @@ impl FlvDemuxLimits {
                 FLV_DEMUX_MAX_RESYNC_BYTES_SERVER,
                 FLV_DEMUX_MAX_RESYNC_BYTES_HEADEND,
             ),
+            max_tracks: profile.select(
+                FLV_DEMUX_MAX_TRACKS_EMBEDDED,
+                FLV_DEMUX_MAX_TRACKS_DEVICE,
+                FLV_DEMUX_MAX_TRACKS_SERVER,
+                FLV_DEMUX_MAX_TRACKS_HEADEND,
+            ),
         }
+    }
+
+    /// Replace [`Self::max_tracks`].
+    #[must_use]
+    pub const fn with_max_tracks(mut self, max_tracks: core::num::NonZeroUsize) -> Self {
+        self.max_tracks = max_tracks;
+        self
     }
 
     /// Replace [`Self::amf0`].
@@ -2385,6 +2411,10 @@ mod flv_demux_limits_presets {
                 limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_EMBEDDED,
                 "max_resync_bytes"
             );
+            assert_eq!(
+                limits.max_tracks, FLV_DEMUX_MAX_TRACKS_EMBEDDED,
+                "max_tracks"
+            );
         }
         {
             let limits = FlvDemuxLimits::for_profile(Profile::Device);
@@ -2393,6 +2423,7 @@ mod flv_demux_limits_presets {
                 limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_DEVICE,
                 "max_resync_bytes"
             );
+            assert_eq!(limits.max_tracks, FLV_DEMUX_MAX_TRACKS_DEVICE, "max_tracks");
         }
         {
             let limits = FlvDemuxLimits::for_profile(Profile::Server);
@@ -2401,6 +2432,7 @@ mod flv_demux_limits_presets {
                 limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_SERVER,
                 "max_resync_bytes"
             );
+            assert_eq!(limits.max_tracks, FLV_DEMUX_MAX_TRACKS_SERVER, "max_tracks");
         }
         {
             let limits = FlvDemuxLimits::for_profile(Profile::Headend);
@@ -2409,11 +2441,17 @@ mod flv_demux_limits_presets {
                 limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_HEADEND,
                 "max_resync_bytes"
             );
+            assert_eq!(
+                limits.max_tracks, FLV_DEMUX_MAX_TRACKS_HEADEND,
+                "max_tracks"
+            );
         }
     }
 
     #[test]
     fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| FlvDemuxLimits::for_profile(p).max_tracks);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_tracks: {v:?}");
         let v = Profile::ALL.map(|p| FlvDemuxLimits::for_profile(p).amf0.max_depth);
         assert!(v.windows(2).all(|w| w[0] <= w[1]), "amf0.max_depth: {v:?}");
         let v = Profile::ALL.map(|p| FlvDemuxLimits::for_profile(p).amf0.max_values);
@@ -2445,6 +2483,18 @@ mod flv_demux_limits_presets {
             let changed = base.with_max_resync_bytes(value);
             assert_eq!(changed.max_resync_bytes, value);
             assert_eq!(changed.amf0, base.amf0, "amf0");
+            assert_eq!(changed.max_tracks, base.max_tracks, "max_tracks");
+        }
+        {
+            let base = FlvDemuxLimits::for_profile(Profile::Server);
+            let value = crate::units::non_zero(1);
+            let changed = base.with_max_tracks(value);
+            assert_eq!(changed.max_tracks, value);
+            assert_eq!(changed.amf0, base.amf0, "amf0");
+            assert_eq!(
+                changed.max_resync_bytes, base.max_resync_bytes,
+                "max_resync_bytes"
+            );
         }
     }
 }

@@ -216,6 +216,7 @@ pub mod ac3_syncframe;
 pub mod ac4_syncframe;
 pub mod annexb;
 pub mod au;
+pub mod av1;
 pub mod bitreader;
 #[cfg(feature = "isobmff")]
 pub mod codec_config_ext;

@@ -8,20 +8,32 @@
 //! "Enhanced Video", "Enhanced Audio", "Multitrack") address the same tracks:
 //! a legacy tag is track 0 of its media type, the default track an E-RTMP
 //! message without the multitrack signal also addresses. Each multitrack
-//! `trackId` is its own IR track, announced at its first sequence start.
+//! `trackId` is its own IR track, announced at its first sequence start, up to
+//! the caller's [`FlvDemuxLimits::max_tracks`](super::FlvDemuxLimits).
+//!
+//! A track takes frames of the codec it was configured for only: a frame of
+//! another codec, or before any configuration, is a dropped unit. A `ModEx`
+//! `TimestampOffsetNano` is applied at the stream's millisecond clock
+//! (rounded to the nearest millisecond). `MPEG2TSSequenceStart` and reserved
+//! packet types are reported; `SequenceEnd`, a `Metadata` frame and a
+//! `MultichannelConfig` carry nothing a sample or a track configuration holds
+//! (the channel count is the codec configuration's).
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 
 use broadcast_bitstream::annexb::normalise_nal_length_size;
 use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
+use broadcast_core::error::LimitExceeded;
 use broadcast_core::ids::TrackId;
 use broadcast_core::range::ByteRange;
 use rtmp_runtime::amf0::Amf0Limits;
+use rtmp_runtime::amf0::Amf0Value;
 use rtmp_runtime::flv::{
     AacPacketType, AudioFourCc, AudioPacketType, AudioTag, AvcPacketType, CodecId, ExAudioTag,
-    ExTrackId, ExVideoBody, ExVideoTag, FrameType, OnMetadata, SoundFormat, VideoFourCc,
+    ExTrackId, ExVideoBody, ExVideoTag, FrameType, ModEx, OnMetadata, SoundFormat, VideoFourCc,
     VideoPacketType, VideoTag,
 };
 
@@ -36,6 +48,17 @@ use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 const IS_EX_VIDEO_HEADER: u8 = 0x80;
 /// Shift of the legacy 4-bit `FrameType` in the first video byte (§E.4.3).
 const FRAME_TYPE_SHIFT: u32 = 4;
+/// The largest `TimestampOffsetNano` ("Enhanced Video": "storing values up
+/// to 999,999 ns").
+const MAX_TIMESTAMP_OFFSET_NANOS: u32 = 999_999;
+/// Nanoseconds per millisecond, the stream clock's unit.
+const NANOS_PER_MILLI: u32 = 1_000_000;
+/// The `onMetaData` per-track maps ("Enhancing onMetaData").
+const VIDEO_TRACK_INFO_MAP: &str = "videoTrackIdInfoMap";
+/// The `width` property of the top level and of a per-track entry.
+const META_WIDTH: &str = "width";
+/// The `height` property of the top level and of a per-track entry.
+const META_HEIGHT: &str = "height";
 
 /// One FLV track: its media type and multitrack id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,17 +83,20 @@ pub(super) struct TagRouter {
     on_metadata: Option<OnMetadata>,
     /// The caller's bounds on decoding an `onMetaData` body.
     amf0_limits: Amf0Limits,
+    /// The caller's bound on how many tracks one stream may announce.
+    max_tracks: NonZeroUsize,
     next_track_id: TrackId,
     announced: bool,
     strict: bool,
 }
 
 impl TagRouter {
-    pub(super) fn new(amf0_limits: Amf0Limits) -> Self {
+    pub(super) fn new(amf0_limits: Amf0Limits, max_tracks: NonZeroUsize) -> Self {
         Self {
             tracks: Vec::new(),
             on_metadata: None,
             amf0_limits,
+            max_tracks,
             next_track_id: TrackId::new(1),
             announced: false,
             strict: false,
@@ -136,7 +162,7 @@ impl TagRouter {
         };
         match tag {
             VideoTag::Legacy(header) => {
-                if header.frame_type == FrameType::VideoInfo || header.codec_id != CodecId::Avc {
+                if header.codec_id != CodecId::Avc {
                     return Ok(());
                 }
                 let key = TrackKey {
@@ -148,12 +174,14 @@ impl TagRouter {
                         self.configure_video(key, VideoFourCc::Avc, header.data, span, events)
                     }
                     Some(AvcPacketType::Nalu) => {
-                        let dts = timestamp;
-                        let pts = dts + i64::from(header.composition_time.unwrap_or(0));
+                        if !self.takes(key, Fourcc::Video(VideoFourCc::Avc), span, events) {
+                            return Ok(());
+                        }
+                        let pts = timestamp + i64::from(header.composition_time.unwrap_or(0));
                         self.sample(
                             key,
                             header.data,
-                            SampleTiming::timed(dts, pts),
+                            SampleTiming::timed(timestamp, pts),
                             header.frame_type.is_keyframe(),
                             span,
                             events,
@@ -177,6 +205,7 @@ impl TagRouter {
         if let ExVideoBody::Command(_) = tag.body {
             return Ok(());
         }
+        let timestamp = timestamp + nano_offset_ms(&tag.mod_ex, span, events);
         for track in tag.tracks() {
             let key = TrackKey {
                 video: true,
@@ -187,14 +216,7 @@ impl TagRouter {
                     self.configure_video(key, track.fourcc, track.data, span, events)?;
                 }
                 VideoPacketType::CodedFrames | VideoPacketType::CodedFramesX => {
-                    if self.state(key).fourcc != Some(Fourcc::Video(track.fourcc)) {
-                        report(
-                            events,
-                            span,
-                            DamageKind::MediaUnitDropped,
-                            Severity::Degraded,
-                            "E-RTMP video frames without a matching sequence start",
-                        );
+                    if !self.takes(key, Fourcc::Video(track.fourcc), span, events) {
                         continue;
                     }
                     let pts = timestamp + i64::from(track.composition_time.unwrap_or(0));
@@ -207,6 +229,13 @@ impl TagRouter {
                         events,
                     )?;
                 }
+                VideoPacketType::Mpeg2TsSequenceStart => report(
+                    events,
+                    span,
+                    DamageKind::MetadataUninterpreted,
+                    Severity::Degraded,
+                    "E-RTMP MPEG2TSSequenceStart (no track is configured from it)",
+                ),
                 VideoPacketType::Reserved(_) => report(
                     events,
                     span,
@@ -228,42 +257,34 @@ impl TagRouter {
         span: TagSpan,
         events: &mut VecDeque<DemuxEvent>,
     ) -> Result<(), FlvError> {
-        let tag = match AudioTag::parse(body) {
-            Ok(tag) => tag,
-            Err(_) => {
-                report(
-                    events,
-                    span,
-                    DamageKind::MediaUnitDropped,
-                    Severity::Degraded,
-                    "FLV audio tag body",
-                );
-                return Ok(());
-            }
+        let Ok(tag) = AudioTag::parse(body) else {
+            report(
+                events,
+                span,
+                DamageKind::MediaUnitDropped,
+                Severity::Degraded,
+                "FLV audio tag body",
+            );
+            return Ok(());
+        };
+        let key = TrackKey {
+            video: false,
+            id: ExTrackId::DEFAULT,
         };
         match tag {
-            AudioTag::Legacy(header) => {
-                if header.sound_format != SoundFormat::Aac {
-                    return Ok(());
-                }
-                let key = TrackKey {
-                    video: false,
-                    id: ExTrackId::DEFAULT,
-                };
+            AudioTag::Legacy(header) if header.sound_format == SoundFormat::Aac => {
                 match header.aac_packet_type {
                     Some(AacPacketType::SequenceHeader) if !header.data.is_empty() => {
                         self.configure_audio(key, AudioFourCc::Aac, header.data, span, events)
                     }
-                    Some(AacPacketType::Raw) => self.sample(
-                        key,
-                        header.data,
-                        SampleTiming::timed(timestamp, timestamp),
-                        true,
-                        span,
-                        events,
-                    ),
+                    Some(AacPacketType::Raw) => {
+                        self.frames(key, AudioFourCc::Aac, header.data, timestamp, span, events)
+                    }
                     _ => Ok(()),
                 }
+            }
+            AudioTag::Legacy(header) if header.sound_format == SoundFormat::Mp3 => {
+                self.frames(key, AudioFourCc::Mp3, header.data, timestamp, span, events)
             }
             AudioTag::Enhanced(tag) => self.enhanced_audio(&tag, timestamp, span, events),
             _ => Ok(()),
@@ -277,6 +298,7 @@ impl TagRouter {
         span: TagSpan,
         events: &mut VecDeque<DemuxEvent>,
     ) -> Result<(), FlvError> {
+        let timestamp = timestamp + nano_offset_ms(&tag.mod_ex, span, events);
         for track in tag.tracks.iter() {
             let key = TrackKey {
                 video: false,
@@ -287,20 +309,7 @@ impl TagRouter {
                     self.configure_audio(key, track.fourcc, track.data, span, events)?;
                 }
                 AudioPacketType::CodedFrames => {
-                    if self.state(key).fourcc != Some(Fourcc::Audio(track.fourcc)) {
-                        self.configure_from_frame(key, track.fourcc, track.data, span, events)?;
-                    }
-                    if self.state(key).fourcc != Some(Fourcc::Audio(track.fourcc)) {
-                        continue;
-                    }
-                    self.sample(
-                        key,
-                        track.data,
-                        SampleTiming::timed(timestamp, timestamp),
-                        true,
-                        span,
-                        events,
-                    )?;
+                    self.frames(key, track.fourcc, track.data, timestamp, span, events)?;
                 }
                 AudioPacketType::Reserved(_) => report(
                     events,
@@ -315,19 +324,72 @@ impl TagRouter {
         Ok(())
     }
 
-    fn state(&mut self, key: TrackKey) -> &mut TrackState {
-        let index = match self.tracks.iter().position(|(k, _)| *k == key) {
-            Some(index) => index,
-            None => {
-                let state = TrackState {
-                    strict: self.strict,
-                    ..TrackState::default()
-                };
-                self.tracks.push((key, state));
-                self.tracks.len() - 1
-            }
-        };
-        &mut self.tracks[index].1
+    /// One audio unit of `fourcc`: a codec whose configuration only its frames
+    /// carry (AC-3, E-AC-3, MP3) is configured from the first one.
+    fn frames(
+        &mut self,
+        key: TrackKey,
+        fourcc: AudioFourCc,
+        data: &[u8],
+        timestamp: i64,
+        span: TagSpan,
+        events: &mut VecDeque<DemuxEvent>,
+    ) -> Result<(), FlvError> {
+        let wanted = Fourcc::Audio(fourcc);
+        if self.find(key).and_then(|state| state.fourcc) != Some(wanted)
+            && flv_codec::configured_by_frames(fourcc)
+        {
+            self.configure_from_frame(key, fourcc, data, span, events)?;
+        }
+        if !self.takes(key, wanted, span, events) {
+            return Ok(());
+        }
+        self.sample(
+            key,
+            data,
+            SampleTiming::timed(timestamp, timestamp),
+            true,
+            span,
+            events,
+        )
+    }
+
+    fn find(&self, key: TrackKey) -> Option<&TrackState> {
+        self.tracks
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, state)| state)
+    }
+
+    fn find_mut(&mut self, key: TrackKey) -> Option<&mut TrackState> {
+        self.tracks
+            .iter_mut()
+            .find(|(k, _)| *k == key)
+            .map(|(_, state)| state)
+    }
+
+    /// Whether the track `key` was configured for `fourcc`; a frame for an
+    /// unconfigured track or one of another codec is reported as dropped.
+    fn takes(
+        &self,
+        key: TrackKey,
+        fourcc: Fourcc,
+        span: TagSpan,
+        events: &mut VecDeque<DemuxEvent>,
+    ) -> bool {
+        let fits = self
+            .find(key)
+            .is_some_and(|state| state.track_id.is_some() && state.fourcc == Some(fourcc));
+        if !fits {
+            report(
+                events,
+                span,
+                DamageKind::MediaUnitDropped,
+                Severity::Degraded,
+                "FLV frames without a sequence header of their codec",
+            );
+        }
+        fits
     }
 
     fn configure_video(
@@ -373,7 +435,9 @@ impl TagRouter {
                 self.announce(key, Fourcc::Audio(fourcc), config, record, None, events)
             }
             Ok(None) => {
-                unsupported(events, span, "E-RTMP audio FourCC");
+                if !flv_codec::configured_by_frames(fourcc) {
+                    unsupported(events, span, "E-RTMP audio FourCC");
+                }
                 Ok(())
             }
             Err(ConfigError::Unreadable) => {
@@ -398,16 +462,7 @@ impl TagRouter {
             Ok(Some(config)) => {
                 self.announce(key, Fourcc::Audio(fourcc), config, &[], None, events)
             }
-            Ok(None) => {
-                report(
-                    events,
-                    span,
-                    DamageKind::MediaUnitDropped,
-                    Severity::Degraded,
-                    "E-RTMP audio frames without a matching sequence start",
-                );
-                Ok(())
-            }
+            Ok(None) => Ok(()),
             Err(ConfigError::Unreadable) => {
                 skipped(events, span);
                 Ok(())
@@ -419,6 +474,10 @@ impl TagRouter {
     /// Add the track, or update it when a re-sent configuration differs
     /// from the one it was built from. An encoder that repeats its headers on
     /// every keyframe updates nothing.
+    ///
+    /// # Errors
+    /// [`LimitExceeded`] when a new track would pass the caller's
+    /// `max_tracks`.
     fn announce(
         &mut self,
         key: TrackKey,
@@ -428,8 +487,26 @@ impl TagRouter {
         nal_length_size: Option<usize>,
         events: &mut VecDeque<DemuxEvent>,
     ) -> Result<(), FlvError> {
+        if self.find(key).is_none() {
+            if self.tracks.len() >= self.max_tracks.get() {
+                return Err(FlvError::Codec(crate::Error::LimitExceeded(
+                    LimitExceeded::new(
+                        "FLV tracks",
+                        self.max_tracks.get() as u64,
+                        self.tracks.len() as u64 + 1,
+                    ),
+                )));
+            }
+            let state = TrackState {
+                strict: self.strict,
+                ..TrackState::default()
+            };
+            self.tracks.push((key, state));
+        }
         let next = self.next_track_id;
-        let state = self.state(key);
+        let Some(state) = self.find_mut(key) else {
+            return Ok(());
+        };
         let (track_id, added) = match state.track_id {
             Some(track_id) => {
                 if state.config_bytes == record && state.fourcc == Some(fourcc) {
@@ -456,10 +533,8 @@ impl TagRouter {
         Ok(())
     }
 
-    /// One coded unit of a configured track; dropped (not buffered) when the
-    /// track's configuration has not arrived (see the `flv_stream` module's
-    /// ordering note). Length-prefixed NAL units are rewritten to the crate's
-    /// 4-byte prefixes.
+    /// One coded unit of a configured track ([`Self::takes`] checked it).
+    /// Length-prefixed NAL units are rewritten to the crate's 4-byte prefixes.
     fn sample(
         &mut self,
         key: TrackKey,
@@ -469,7 +544,9 @@ impl TagRouter {
         span: TagSpan,
         events: &mut VecDeque<DemuxEvent>,
     ) -> Result<(), FlvError> {
-        let state = self.state(key);
+        let Some(state) = self.find_mut(key) else {
+            return Ok(());
+        };
         let Some(track_id) = state.track_id else {
             return Ok(());
         };
@@ -511,16 +588,60 @@ pub(super) enum Fourcc {
     Audio(AudioFourCc),
 }
 
-/// The coded size `onMetaData` states for the default video track, used for
-/// a codec whose configuration record carries none.
+/// The `TimestampOffsetNano` of a message's `ModEx` signals, at the stream's
+/// millisecond clock: rounded to the nearest millisecond. An offset past the
+/// specification's 999 999 ns is reported and not applied.
+fn nano_offset_ms(mod_ex: &[ModEx<'_>], span: TagSpan, events: &mut VecDeque<DemuxEvent>) -> i64 {
+    let mut total = 0i64;
+    for nanos in mod_ex.iter().filter_map(ModEx::timestamp_offset_nanos) {
+        if nanos > MAX_TIMESTAMP_OFFSET_NANOS {
+            report(
+                events,
+                span,
+                DamageKind::MetadataUninterpreted,
+                Severity::Informational,
+                "E-RTMP TimestampOffsetNano past 999 999 ns",
+            );
+            continue;
+        }
+        total += i64::from((nanos + NANOS_PER_MILLI / 2) / NANOS_PER_MILLI);
+    }
+    total
+}
+
+/// The coded size `onMetaData` states for a track: the top-level `width` and
+/// `height` for track 0, the `videoTrackIdInfoMap` entry for another, used
+/// for a codec whose configuration record carries none.
 fn metadata_size(metadata: Option<&OnMetadata>, key: TrackKey) -> (u16, u16) {
-    match metadata {
-        Some(metadata) if key.id == ExTrackId::DEFAULT => (
+    let Some(metadata) = metadata else {
+        return (0, 0);
+    };
+    if key.id == ExTrackId::DEFAULT {
+        return (
             metadata.width().unwrap_or(0),
             metadata.height().unwrap_or(0),
-        ),
-        _ => (0, 0),
+        );
     }
+    let entry = match metadata.property(VIDEO_TRACK_INFO_MAP) {
+        Some(Amf0Value::Object(pairs) | Amf0Value::EcmaArray(pairs)) => pairs
+            .iter()
+            .find(|(id, _)| id.parse::<u8>().ok() == Some(key.id.get()))
+            .and_then(|(_, value)| match value {
+                Amf0Value::Object(entry) | Amf0Value::EcmaArray(entry) => Some(entry),
+                _ => None,
+            }),
+        _ => None,
+    };
+    let dimension = |name: &str| {
+        entry
+            .and_then(|pairs| pairs.iter().find(|(k, _)| k == name))
+            .and_then(|(_, value)| match value {
+                Amf0Value::Number(n) if *n >= 0.0 && *n <= f64::from(u16::MAX) => Some(*n as u16),
+                _ => None,
+            })
+            .unwrap_or(0)
+    };
+    (dimension(META_WIDTH), dimension(META_HEIGHT))
 }
 
 /// Report a complete tag whose payload this demuxer cannot use, and carry on

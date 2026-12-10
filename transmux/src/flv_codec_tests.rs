@@ -82,27 +82,24 @@ fn vp9_reads_both_record_forms_and_writes_the_specification_one() {
 }
 
 #[test]
-fn a_record_with_a_zero_bit_depth_byte_is_the_fullbox_form() {
-    assert!(record_form(&VP9_RECORD));
-    let mut boxed = vec![1, 0, 0, 0];
-    boxed.extend_from_slice(&VP9_RECORD);
-    assert!(!record_form(&boxed));
-    assert!(!record_form(&[0x01, 0x00]));
-}
-
-#[test]
-fn av1_round_trips_its_record_and_takes_the_metadata_size() {
+fn av1_takes_its_size_from_the_sequence_header_else_the_metadata() {
     let codec = video(VideoFourCc::Av1, &AV1_RECORD);
-    let CodecConfig::Av1 { width, height, .. } = &codec.config else {
-        panic!("AV1");
-    };
-    assert_eq!((*width, *height), (640, 360));
+    assert_eq!(
+        video_shape(&codec.config),
+        (980, 540),
+        "the sequence header's size"
+    );
     assert_eq!(sequence_start_record(&codec.config).unwrap(), AV1_RECORD);
     assert_eq!(
         carriage(&codec.config),
         Some(Carriage::Video(VideoFourCc::Av1))
     );
-    assert_eq!(video_shape(&codec.config), (640, 360));
+    let bare = video(VideoFourCc::Av1, &AV1_RECORD[..4]);
+    assert_eq!(
+        video_shape(&bare.config),
+        (640, 360),
+        "no configOBUs: the metadata size"
+    );
     assert!(matches!(
         video_config(VideoFourCc::Av1, &[0x00], (0, 0)),
         Err(ConfigError::Unreadable)
