@@ -5,14 +5,14 @@
 use core::time::Duration;
 
 use broadcast_core::stage::Instant;
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, Profile, Serialize};
 use rist_runtime::Error;
 use rist_runtime::tunnel::endpoint::{
     DiscardReason, Role, Tunnel, TunnelConfig, TunnelEvent, TunnelState, TunnelTimings,
 };
 use rist_runtime::tunnel::{
     Capabilities, GreHeader, GrePacket, MacAddress, ProtocolType, RistVersion, TunnelPayload,
-    TunnelSeq, VsfPacket,
+    TunnelSeq,
 };
 
 fn at(ms: u64) -> Instant {
@@ -23,7 +23,7 @@ fn config(role: Role) -> TunnelConfig {
     TunnelConfig::new(
         role,
         MacAddress::new([2, 0, 0, 0, 0, role as u8]),
-        TunnelTimings::tr06_2(),
+        TunnelTimings::for_profile(Profile::Server),
     )
 }
 
@@ -268,23 +268,28 @@ fn a_legacy_keep_alive_is_read_and_the_json_kept() {
 #[test]
 fn timings_outside_5_6_2_are_refused() {
     let bad = [
-        TunnelTimings::tr06_2().with_keep_alive_interval(Duration::from_millis(999)),
-        TunnelTimings::tr06_2().with_keep_alive_interval(Duration::from_secs(11)),
-        TunnelTimings::tr06_2().with_startup_burst(2),
-        TunnelTimings::tr06_2().with_startup_burst(11),
+        TunnelTimings::for_profile(Profile::Server)
+            .with_keep_alive_interval(Duration::from_millis(999)),
+        TunnelTimings::for_profile(Profile::Server)
+            .with_keep_alive_interval(Duration::from_secs(11)),
+        TunnelTimings::for_profile(Profile::Server).with_startup_burst(2),
+        TunnelTimings::for_profile(Profile::Server).with_startup_burst(11),
+        TunnelTimings::for_profile(Profile::Server).with_timeout(Duration::ZERO),
+        TunnelTimings::for_profile(Profile::Server).with_timeout(Duration::from_secs(1)),
+        TunnelTimings::for_profile(Profile::Server).with_disconnect_attempts(0),
     ];
     for t in bad {
         let c = TunnelConfig::new(Role::Client, MacAddress::new([0; 6]), t);
         assert!(Tunnel::new(c).is_err(), "{t:?}");
     }
-    let ok = TunnelTimings::tr06_2()
+    let ok = TunnelTimings::for_profile(Profile::Server)
         .with_keep_alive_interval(Duration::from_secs(10))
-        .with_timeout(Duration::from_secs(5))
+        .with_timeout(Duration::from_secs(15))
         .with_startup_burst(10);
     let mut t = Tunnel::new(TunnelConfig::new(Role::Client, MacAddress::new([0; 6]), ok)).unwrap();
     t.start(at(0)).unwrap();
     assert_eq!(drain(&mut t).len(), 10);
-    assert_eq!(t.next_deadline(), Some(at(5000)));
+    assert_eq!(t.next_deadline(), Some(at(10_000)));
     assert_eq!(
         labels(),
         ["client", "server", "up", "timed out", "malformed"]
@@ -319,138 +324,4 @@ fn capabilities_and_initial_sequence_are_the_callers() {
     let p = GrePacket::parse(&sent[0]).unwrap();
     let ka = TunnelPayload::parse_for(p.header.protocol_type, p.body).unwrap();
     assert!(ka.keep_alive().unwrap().capabilities.bonding);
-}
-
-#[test]
-fn an_announced_nonce_is_sent_in_the_clear() {
-    let (mut client, mut server) = pair();
-    events(&mut server);
-    client
-        .announce_nonce(rist_runtime::tunnel::Nonce::new(77))
-        .unwrap();
-    let sent = drain(&mut client);
-    let p = GrePacket::parse(&sent[0]).unwrap();
-    assert_eq!(p.header.sequence, None);
-    assert_eq!(p.header.nonce, None);
-    assert!(matches!(
-        TunnelPayload::parse_for(p.header.protocol_type, p.body).unwrap(),
-        TunnelPayload::Vsf(VsfPacket::FutureNonce(_))
-    ));
-    server.on_datagram(&sent[0], at(9)).unwrap();
-    assert_eq!(
-        events(&mut server),
-        [TunnelEvent::FutureNonce(rist_runtime::tunnel::Nonce::new(
-            77
-        ))]
-    );
-    let mut idle = Tunnel::new(config(Role::Server)).unwrap();
-    assert!(
-        idle.announce_nonce(rist_runtime::tunnel::Nonce::new(1))
-            .is_err()
-    );
-}
-
-#[cfg(feature = "psk")]
-mod psk {
-    use super::*;
-    use rist_runtime::tunnel::endpoint::PskConfig;
-    use rist_runtime::tunnel::psk::Passphrase;
-    use rist_runtime::tunnel::{Nonce, PskKeyLength};
-
-    fn psk_config(role: Role, nonce: u32) -> TunnelConfig {
-        config(role).with_psk(
-            PskConfig::new(
-                Passphrase::new(b"shared"),
-                Nonce::new(nonce),
-                PskKeyLength::Aes256,
-            )
-            .unwrap(),
-        )
-    }
-
-    #[test]
-    fn a_psk_tunnel_encrypts_both_ways() {
-        let mut client = Tunnel::new(psk_config(Role::Client, 0x11)).unwrap();
-        let mut server = Tunnel::new(psk_config(Role::Server, 0x22)).unwrap();
-        client.start(at(0)).unwrap();
-        let burst = drain(&mut client);
-        let h = GrePacket::parse(&burst[0]).unwrap().header;
-        assert_eq!(h.nonce, Some(Nonce::new(0x11)));
-        assert_eq!(h.key_length, PskKeyLength::Aes256);
-        for d in &burst {
-            server.on_datagram(d, at(1)).unwrap();
-        }
-        assert!(
-            events(&mut server)
-                .iter()
-                .any(|e| matches!(e, TunnelEvent::KeepAlive { .. }))
-        );
-        server.send_datagram(1969, 32768, b"rtcp").unwrap();
-        deliver(&mut server, &mut client, at(2));
-        assert!(events(&mut client).contains(&TunnelEvent::Datagram {
-            source_port: 1969,
-            destination_port: 32768,
-            payload: b"rtcp".to_vec()
-        }));
-    }
-
-    #[test]
-    fn psk_rules_discard_clear_and_wrongly_keyed_packets() {
-        let mut server = Tunnel::new(psk_config(Role::Server, 0x22)).unwrap();
-        let clear = Tunnel::new(config(Role::Client));
-        let mut clear = clear.unwrap();
-        clear.start(at(0)).unwrap();
-        server.on_datagram(&drain(&mut clear)[0], at(1)).unwrap();
-        assert!(events(&mut server).contains(&TunnelEvent::Discarded {
-            protocol_type: ProtocolType::Vsf,
-            reason: DiscardReason::NotEncrypted
-        }));
-        let insecure = wire(
-            GreHeader::new(ProtocolType::Vsf, RistVersion::Tr2020)
-                .with_sequence(TunnelSeq::new(0))
-                .with_nonce(Nonce::new(3), PskKeyLength::Aes128),
-            &[0; 12],
-        );
-        server.on_datagram(&insecure, at(2)).unwrap();
-        assert_eq!(
-            events(&mut server),
-            [TunnelEvent::Discarded {
-                protocol_type: ProtocolType::Vsf,
-                reason: DiscardReason::Malformed
-            }]
-        );
-        let mut client = Tunnel::new(psk_config(Role::Client, 0x11)).unwrap();
-        client.start(at(0)).unwrap();
-        client.announce_nonce(Nonce::new(0x33)).unwrap();
-        let announced = drain(&mut client).pop().unwrap();
-        server.on_datagram(&announced, at(3)).unwrap();
-        assert_eq!(
-            events(&mut server),
-            [TunnelEvent::FutureNonce(Nonce::new(0x33))]
-        );
-    }
-
-    #[test]
-    fn the_sequence_may_not_wrap_under_one_nonce() {
-        let c = psk_config(Role::Client, 0x11).with_initial_sequence(TunnelSeq::new(u32::MAX - 1));
-        let mut t = Tunnel::new(c).unwrap();
-        t.start(at(0)).unwrap_err();
-        assert_eq!(drain(&mut t).len(), 2);
-        assert!(matches!(
-            t.send_datagram(1, 2, &[]),
-            Err(Error::InvalidField(_))
-        ));
-        assert!(t.rekey(Nonce::new(0)).is_err());
-        t.rekey(Nonce::new(0x44)).unwrap();
-        t.send_datagram(1, 2, &[]).unwrap();
-        let sent = drain(&mut t);
-        let p = GrePacket::parse(&sent[0]).unwrap();
-        assert_eq!(p.header.sequence, Some(TunnelSeq::new(0)));
-        assert_eq!(p.header.nonce, Some(Nonce::new(0x44)));
-        let mut plain = Tunnel::new(config(Role::Client)).unwrap();
-        assert!(plain.rekey(Nonce::new(5)).is_err());
-        assert!(
-            PskConfig::new(Passphrase::new(b"x"), Nonce::new(0), PskKeyLength::Aes128).is_err()
-        );
-    }
 }

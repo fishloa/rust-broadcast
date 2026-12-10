@@ -23,16 +23,17 @@ rtp-packet        = { path = "../rtp-packet",       version = "0.11.0", default-
 thiserror        = { version = "2", default-features = false }
 # TR-06-2 §7 PSK payload crypto (AES-CTR under a PBKDF2-HMAC-SHA-256 key),
 # behind the `psk` feature; the same RustCrypto generation srt-runtime uses.
-aes     = { version = "0.9",  default-features = false, optional = true }
+aes     = { version = "0.9",  default-features = false, features = ["zeroize"], optional = true }
 ctr     = { version = "0.10", default-features = false, optional = true }
-pbkdf2  = { version = "0.13", default-features = false, optional = true }
-hmac    = { version = "0.13", default-features = false, optional = true }
+pbkdf2  = { version = "0.13", default-features = false, features = ["hmac"], optional = true }
 sha2    = { version = "0.11", default-features = false, optional = true }
 zeroize = { version = "1",    default-features = false, features = ["alloc"], optional = true }
-subtle  = { version = "2",    default-features = false, optional = true }
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
+# The OS generator a PSK tunnel test draws its nonces from, as a real caller
+# would. Already in the workspace lock (srt-runtime).
+getrandom = { version = "0.4", default-features = false }
 
 [features]
 default = ["std"]
@@ -40,7 +41,7 @@ default = ["std"]
 # needs only `alloc`.
 std = ["broadcast-common/std", "broadcast-core/std", "rtp-packet/std", "thiserror/std"]
 # `psk` adds TR-06-2 §7 Pre-Shared Key payload encryption (`tunnel::psk`).
-psk = ["dep:aes", "dep:ctr", "dep:pbkdf2", "dep:hmac", "dep:sha2", "dep:zeroize", "dep:subtle"]
+psk = ["dep:aes", "dep:ctr", "dep:pbkdf2", "dep:sha2", "dep:zeroize"]
 
 [lints]
 workspace = true

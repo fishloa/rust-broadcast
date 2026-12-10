@@ -115,9 +115,9 @@ pub enum Error {
     #[error(transparent)]
     InvalidField(#[from] broadcast_core::error::InvalidField),
 
-    /// A caller-supplied limit or a protocol bound was exceeded.
+    /// A fixed-size message was followed by bytes it does not define.
     #[error(transparent)]
-    LimitExceeded(#[from] broadcast_core::error::LimitExceeded),
+    LengthMismatch(#[from] broadcast_core::error::LengthMismatch),
 }
 
 impl Error {

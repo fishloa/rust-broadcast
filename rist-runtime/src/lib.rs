@@ -14,8 +14,8 @@
 //! The Main Profile (VSF TR-06-2:2024) is the [`tunnel`] module: the GRE
 //! tunnel with its keep-alive, Reduced Overhead and full-datagram packets, a
 //! sans-IO [`tunnel::endpoint::Tunnel`], and Pre-Shared Key encryption behind
-//! the `psk` feature. [`bonding::Aggregator`] re-aggregates one stream from
-//! several connections (TR-06-1 §5.4). DTLS, EAP-SRP and null-packet deletion
+//! the `psk` feature. Bonding (TR-06-1 §5.4) needs no separate buffer: feed the
+//! packets of every connection of a stream to one [`arq::Receiver`]. DTLS, EAP-SRP and null-packet deletion
 //! are out of scope.
 //!
 //! # Quickstart
@@ -78,7 +78,8 @@
 //!   `examples/main_profile_tunnel.rs`.
 //! - Read or write a tunnel packet: [`tunnel::GrePacket`],
 //!   [`tunnel::TunnelPayload`].
-//! - Merge redundant or load-shared paths: [`bonding::Aggregator`].
+//! - Merge redundant or load-shared paths: feed every connection into one
+//!   [`arq::Receiver`] with [`arq::Receiver::feed_rtp`].
 //!
 //! # Modules
 //!
@@ -87,7 +88,6 @@
 //! - [`compound`]: the sender and receiver compound packets.
 //! - [`arq`]: the receiver and sender ARQ engines and the RTT estimate.
 //! - [`tunnel`]: the Main Profile tunnel, PSK and endpoint.
-//! - [`bonding`]: the multi-connection receive buffer.
 //! - [`error`]: the codec error type.
 //!
 //! # Feature flags
@@ -114,7 +114,6 @@ struct ReadmeDoctests;
 extern crate alloc;
 
 pub mod arq;
-pub mod bonding;
 pub mod compound;
 pub mod error;
 pub mod nack;

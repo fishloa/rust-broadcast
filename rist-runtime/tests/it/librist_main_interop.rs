@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant as StdInstant};
 
 use broadcast_core::stage::Instant;
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, Profile, Serialize};
 use rist_runtime::tunnel::endpoint::{Role, Tunnel, TunnelConfig, TunnelEvent, TunnelTimings};
 use rist_runtime::tunnel::{GrePacket, MacAddress, TunnelPayload};
 use rist_runtime::{ReportPart, RistReceiverCompound, RistSenderCompound};
@@ -34,8 +34,6 @@ const RTCP_EVERY: Duration = Duration::from_millis(100);
 const HANG_GUARD: Duration = Duration::from_secs(20);
 #[cfg(feature = "psk")]
 const PASSPHRASE: &str = "interop-passphrase";
-#[cfg(feature = "psk")]
-const NONCE: u32 = 0x1234_5678;
 
 fn librist_present() -> bool {
     let present = ["ristsender", "ristreceiver"]
@@ -90,28 +88,28 @@ fn psk_args(psk: bool) -> Vec<String> {
     Vec::new()
 }
 
-fn config(role: Role, psk: bool) -> TunnelConfig {
+fn tunnel(role: Role, psk: bool) -> Tunnel {
     let config = TunnelConfig::new(
         role,
         MacAddress::new([0x02, 0, 0, 0, 0, 0x2A]),
-        TunnelTimings::tr06_2(),
+        TunnelTimings::for_profile(Profile::Server),
     );
     if psk {
         #[cfg(feature = "psk")]
         {
-            use rist_runtime::tunnel::endpoint::PskConfig;
+            use rist_runtime::tunnel::PskKeyLength;
+            use rist_runtime::tunnel::endpoint::{PskConfig, PskLimits};
             use rist_runtime::tunnel::psk::Passphrase;
-            use rist_runtime::tunnel::{Nonce, PskKeyLength};
             let psk = PskConfig::new(
                 Passphrase::new(PASSPHRASE.as_bytes()),
-                Nonce::new(NONCE),
                 PskKeyLength::Aes128,
-            )
-            .unwrap();
-            return config.with_psk(psk);
+                PskLimits::for_profile(Profile::Server),
+            );
+            return Tunnel::with_psk(config, psk, Box::new(crate::support_nonces::OsRandom))
+                .unwrap();
         }
     }
-    config
+    Tunnel::new(config).unwrap()
 }
 
 struct Driver {
@@ -181,6 +179,7 @@ fn ours_to_ristreceiver(psk: bool) {
         return;
     }
     let Some(ts) = stream() else {
+        eprintln!("SKIP librist_main_interop: the Main Profile capture is not checked out");
         return;
     };
     let tunnel_port = free_udp_port();
@@ -202,7 +201,7 @@ fn ours_to_ristreceiver(psk: bool) {
     socket.set_nonblocking(true).unwrap();
     let mut d = Driver {
         socket,
-        tunnel: Tunnel::new(config(Role::Client, psk)).unwrap(),
+        tunnel: tunnel(Role::Client, psk),
         base: StdInstant::now(),
     };
     let start = d.now();
@@ -254,6 +253,7 @@ fn ristsender_to_ours(psk: bool) {
         return;
     }
     let Some(ts) = stream() else {
+        eprintln!("SKIP librist_main_interop: the Main Profile capture is not checked out");
         return;
     };
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -283,7 +283,7 @@ fn ristsender_to_ours(psk: bool) {
     socket.connect(peer).unwrap();
     let mut d = Driver {
         socket,
-        tunnel: Tunnel::new(config(Role::Server, psk)).unwrap(),
+        tunnel: tunnel(Role::Server, psk),
         base: StdInstant::now(),
     };
     let feed = UdpSocket::bind("127.0.0.1:0").unwrap();

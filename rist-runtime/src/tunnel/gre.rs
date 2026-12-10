@@ -32,6 +32,8 @@ const FLAG_S: u16 = 0x1000;
 const RESERVED0_MASK: u16 = 0x0F80;
 const RESERVED0_SHIFT: u32 = 7;
 const RESERVED0_BITS: u32 = 5;
+/// Bits 4 and 5 of the header: the top two of the five Reserved0 bits kept.
+const RESERVED0_RFC2784_DISCARD: u64 = 0b1_1000;
 const FLAG_H: u16 = 0x0040;
 const RV_MASK: u16 = 0x0038;
 const RV_SHIFT: u32 = 3;
@@ -55,7 +57,7 @@ const RV_2022: u8 = 0b010;
 const RV_HIGHEST_COMPATIBLE: u8 = 0b100;
 
 /// The `RV` field: which edition of TR-06-2 the sender follows (§5.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub enum RistVersion {
     /// `000`: TR-06-2:2020.
@@ -122,6 +124,20 @@ impl RistVersion {
 
 broadcast_core::impl_spec_display!(RistVersion, Reserved);
 
+impl PartialEq for RistVersion {
+    fn eq(&self, other: &Self) -> bool {
+        self.bits() == other.bits()
+    }
+}
+
+impl Eq for RistVersion {}
+
+impl core::hash::Hash for RistVersion {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.bits().hash(state);
+    }
+}
+
 /// The `H` bit: the AES key length of PSK operation (§5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
@@ -167,7 +183,7 @@ const ETHERTYPE_LEGACY_REDUCED_OVERHEAD: u16 = 0x88B6;
 const ETHERTYPE_VSF: u16 = 0xCCE0;
 
 /// The GRE Protocol Type: the EtherType of what the tunnel packet carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub enum ProtocolType {
     /// `0x0800`: a full IPv4 datagram (Full Datagram Mode, §5.3.1).
@@ -227,6 +243,20 @@ impl ProtocolType {
     }
 }
 
+impl PartialEq for ProtocolType {
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
+}
+
+impl Eq for ProtocolType {}
+
+impl core::hash::Hash for ProtocolType {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.get().hash(state);
+    }
+}
+
 impl core::fmt::Display for ProtocolType {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
@@ -243,7 +273,8 @@ impl core::fmt::Display for ProtocolType {
 pub struct Nonce(u32);
 
 impl Nonce {
-    const PASSPHRASE_BIT: u32 = 0x8000_0000;
+    /// The `B` bit: the nonce's most significant bit (§7.4, Figure 11).
+    pub const PASSPHRASE_BIT: u32 = 0x8000_0000;
 
     /// The nonce with this value.
     #[must_use]
@@ -375,6 +406,23 @@ impl GreHeader {
     pub const fn with_sequence(mut self, sequence: TunnelSeq) -> Self {
         self.sequence = Some(sequence);
         self
+    }
+
+    /// This header with the `H` bit for `key_length` and no Key/Nonce word
+    /// (the Future Nonce message of Figure 13).
+    #[must_use]
+    pub const fn with_key_length(mut self, key_length: PskKeyLength) -> Self {
+        self.key_length = key_length;
+        self
+    }
+
+    /// Whether RFC 2784 §2.5 has a receiver discard this header: any of
+    /// bits 1, 4 or 5 set (bits 2 and 3 are RFC 2890's `K` and `S`; §5.1 of
+    /// TR-06-2 ignores the remaining Reserved0 bits 6 to 8 "as per RFC
+    /// 2784").
+    #[must_use]
+    pub const fn discard_per_rfc2784(&self) -> bool {
+        self.reserved_bit1.get() != 0 || self.reserved0.get() & RESERVED0_RFC2784_DISCARD != 0
     }
 
     /// This header with the Key/Nonce word and the `H` bit for `key_length`.

@@ -972,11 +972,6 @@ pub const TABLE: &[Crate] = &[
 /// reason)`. Later phases of #4766 shrink the list; it never grows.
 pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
     (
-        "rist-runtime",
-        "TunnelTimings",
-        "protocol timings of VSF TR-06-2 §5.6.2, the same on every profile: one named preset `tr06_2()` (#4542)",
-    ),
-    (
         "dvb-ci-runtime",
         "DriverBounds",
         "device facts, not deployment sizes: named per-device constructors exempt it from Profile presets (#4766, #4560)",

@@ -9,8 +9,9 @@
 //! re-encrypts) to the same transport stream as the plain run; and the two
 //! paths of each multi-path run merge into one gapless RTP sequence.
 
-use broadcast_core::{Parse, Profile, Serialize};
-use rist_runtime::bonding::{Aggregator, BondingBounds, Fed};
+use broadcast_core::{Parse, Serialize};
+use core::time::Duration;
+use rist_runtime::arq::{ArqConfig, Receiver};
 use rist_runtime::tunnel::{GrePacket, ProtocolType, RistVersion, TunnelPayload, VsfPacket};
 use rtp_packet::RtpPacket;
 
@@ -161,7 +162,7 @@ fn every_clear_datagram_round_trips() {
 mod psk {
     use super::*;
     use rist_runtime::tunnel::PskKeyLength;
-    use rist_runtime::tunnel::psk::{Passphrase, PskCipher};
+    use rist_runtime::tunnel::psk::{Passphrase, PskDecryptor, PskKey};
 
     const PASSPHRASE: &[u8] = b"testpassphrase123";
 
@@ -170,27 +171,43 @@ mod psk {
         let Some(all) = capture("main-psk-aes128") else {
             return;
         };
-        let mut cipher = PskCipher::new(Passphrase::new(PASSPHRASE));
+        let mut ciphers = [
+            PskDecryptor::new(Passphrase::new(PASSPHRASE)),
+            PskDecryptor::new(Passphrase::new(PASSPHRASE)),
+        ];
+        let mut keys: Vec<(u32, PskKey)> = Vec::new();
         let mut census = Census::default();
         for (i, d) in all.iter().enumerate() {
             let packet = GrePacket::parse(&d.bytes).unwrap();
             assert_eq!(packet.try_to_bytes().unwrap(), d.bytes, "#{i}");
             let header = packet.header;
             assert_eq!(header.key_length, PskKeyLength::Aes128);
-            let clear = cipher.decrypt(&packet, PskKeyLength::Aes128).unwrap();
+            let clear = ciphers[usize::from(d.from_sender)]
+                .decrypt(&packet)
+                .unwrap();
             let payload = TunnelPayload::parse_for(header.protocol_type, &clear)
                 .unwrap_or_else(|e| panic!("#{i}: {e}"));
             classify(&mut census, &payload);
             let mut again = payload.try_to_bytes().unwrap();
             assert_eq!(again, clear, "#{i}");
-            cipher.encrypt(&header, &mut again).unwrap();
+            let nonce = header.nonce.unwrap();
+            if !keys.iter().any(|(n, _)| *n == nonce.get()) {
+                let key = PskKey::derive(&Passphrase::new(PASSPHRASE), nonce, header.key_length);
+                keys.push((nonce.get(), key));
+            }
+            let key = &keys.iter().find(|(n, _)| *n == nonce.get()).unwrap().1;
+            key.apply_keystream(header.sequence.unwrap(), &mut again);
             assert_eq!(again, packet.body, "#{i}: re-encryption");
         }
         assert_eq!(census.full_datagram, 1);
         assert!(census.reduced_overhead > 1200);
+        assert_eq!(keys.len(), 2, "one nonce per direction");
+        for c in &ciphers {
+            assert_eq!(c.derivations(), 1, "one key per direction, derived once");
+        }
 
-        let mut fresh = PskCipher::new(Passphrase::new(PASSPHRASE));
-        let decrypt = |p: &GrePacket<'_>| fresh.decrypt(p, PskKeyLength::Aes128).unwrap();
+        let mut fresh = PskDecryptor::new(Passphrase::new(PASSPHRASE));
+        let decrypt = |p: &GrePacket<'_>| fresh.decrypt(p).unwrap();
         let secret = concatenated(media("main-psk-aes128", decrypt).unwrap());
         let plain = concatenated(media("main-plain", |p| p.body.to_vec()).unwrap());
         assert_eq!(secret.len(), 1_181_956);
@@ -203,8 +220,8 @@ mod psk {
             return;
         };
         let packet = GrePacket::parse(&all[0].bytes).unwrap();
-        let mut wrong = PskCipher::new(Passphrase::new(b"not the passphrase"));
-        let clear = wrong.decrypt(&packet, PskKeyLength::Aes128).unwrap();
+        let mut wrong = PskDecryptor::new(Passphrase::new(b"not the passphrase"));
+        let clear = wrong.decrypt(&packet).unwrap();
         assert!(!matches!(
             TunnelPayload::parse_for(packet.header.protocol_type, &clear),
             Ok(TunnelPayload::Vsf(VsfPacket::KeepAlive(_)))
@@ -214,29 +231,49 @@ mod psk {
 
 type Numbered = Vec<(u16, Vec<u8>)>;
 
+/// The two paths of a multi-path run fed, alternately, to the one ARQ
+/// receive buffer (TR-06-1 §5.4: "re-aggregate the packets into one buffer,
+/// as described in section 5.3"). Returns what it delivered, in order, and
+/// how many arrivals were copies of a packet already delivered.
 fn merged(prefix: &str) -> Option<(Numbered, usize)> {
     let a = media(&format!("{prefix}-pathA"), |p| p.body.to_vec())?;
     let b = media(&format!("{prefix}-pathB"), |p| p.body.to_vec())?;
-    let mut agg = Aggregator::new(BondingBounds::for_profile(Profile::Device));
+    let mut rx = Receiver::new(ArqConfig::appendix_b_defaults());
+    let mut payloads = std::collections::BTreeMap::new();
+    let mut delivered = Vec::new();
     let mut duplicates = 0;
     let (mut ia, mut ib) = (a.into_iter(), b.into_iter());
+    let mut now = Duration::ZERO;
     loop {
         let (x, y) = (ia.next(), ib.next());
         if x.is_none() && y.is_none() {
             break;
         }
         for (seq, payload) in [x, y].into_iter().flatten() {
-            if matches!(agg.feed(seq, (seq, payload)), Fed::Duplicate | Fed::Stale) {
+            now += Duration::from_millis(1);
+            if payloads.contains_key(&seq) {
                 duplicates += 1;
+                assert!(
+                    rx.feed(seq, now).delivered.is_empty(),
+                    "{prefix}: {seq} twice"
+                );
+                continue;
             }
+            payloads.insert(seq, payload);
+            delivered.extend(rx.feed(seq, now).delivered);
         }
     }
-    while agg.held_len() > 0 {
-        agg.give_up();
-    }
-    assert_eq!(agg.take_skipped().count(), 0, "{prefix}: a hole");
+    let after = rx.tick(now + Duration::from_secs(10));
+    assert!(
+        after.due.is_empty() && after.given_up.is_empty(),
+        "{prefix}: a hole"
+    );
+    assert_eq!(rx.missing_count(), 0, "{prefix}");
     Some((
-        std::iter::from_fn(|| agg.next_output()).collect(),
+        delivered
+            .into_iter()
+            .map(|seq| (seq, payloads.remove(&seq).unwrap()))
+            .collect(),
         duplicates,
     ))
 }

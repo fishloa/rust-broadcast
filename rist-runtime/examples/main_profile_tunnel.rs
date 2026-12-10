@@ -2,6 +2,7 @@
 //! endpoints: the client's startup keep-alives bring the server up, one RTP
 //! datagram crosses in Reduced Overhead Mode, and a Disconnect closes both.
 
+use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
 use rist_runtime::tunnel::MacAddress;
 use rist_runtime::tunnel::endpoint::{Role, Tunnel, TunnelConfig, TunnelEvent, TunnelTimings};
@@ -14,7 +15,7 @@ fn carry(from: &mut Tunnel, to: &mut Tunnel, now: Instant) -> Result<(), rist_ru
 }
 
 fn main() -> Result<(), rist_runtime::Error> {
-    let timings = TunnelTimings::tr06_2();
+    let timings = TunnelTimings::for_profile(Profile::Server);
     let mut client = Tunnel::new(TunnelConfig::new(
         Role::Client,
         MacAddress::new([0x02, 0, 0, 0, 0, 0x01]),

@@ -63,7 +63,7 @@ pub struct Capabilities {
     /// `R`: willing to transmit and receive non-RIST traffic.
     pub routing: bool,
     /// `B`: supports bonding as specified in RIST Simple Profile
-    /// (TR-06-1 §5.4; see [`crate::bonding`]).
+    /// (TR-06-1 §5.4: every connection fed to one [`crate::arq::Receiver`]).
     pub bonding: bool,
     /// `A`: supports adaptive encoding.
     pub adaptive_encoding: bool,

@@ -10,6 +10,7 @@
 //! EtherType are carried as [`TunnelPayload::Unsupported`]: a receiver
 //! discards them but counts them as tunnel traffic (§5.1).
 
+use broadcast_core::error::LengthMismatch;
 use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
@@ -89,9 +90,14 @@ impl<'a> Parse<'a> for FutureNonce {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Ok(Self {
-            nonce: Nonce::new(Reader::new(bytes).u32("future_psk_nonce")?),
-        })
+        let mut r = Reader::new(bytes);
+        let nonce = Nonce::new(r.u32("future_psk_nonce")?);
+        if r.remaining() != 0 {
+            return Err(
+                LengthMismatch::new("future_psk_nonce", FUTURE_NONCE_LEN, bytes.len()).into(),
+            );
+        }
+        Ok(Self { nonce })
     }
 }
 
@@ -368,6 +374,14 @@ mod tests {
                 nonce: Nonce::new(0x5249_5354)
             }))
         );
+    }
+
+    #[test]
+    fn a_future_nonce_with_trailing_bytes_is_refused() {
+        assert!(matches!(
+            TunnelPayload::parse_for(ProtocolType::Vsf, &[0, 0, 0x80, 1, 0, 0, 0, 5, 0xAA, 0xBB]),
+            Err(Error::LengthMismatch(_))
+        ));
     }
 
     #[test]
