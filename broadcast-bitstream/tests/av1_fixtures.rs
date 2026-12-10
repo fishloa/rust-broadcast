@@ -5,11 +5,9 @@
 //! loads them through `test_fixtures`, so a missing private checkout skips
 //! loudly and a missing entry in a present checkout is a hard failure.
 
-use std::path::Path;
-
 use broadcast_bitstream::av1::{
-    Av1Limits, FrameHeader, FrameType, ObuHeader, ObuType, SequenceHeader, TileGroupLayout,
-    classify_temporal_units, read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
+    Av1Limits, DecoderState, FrameHeader, FrameType, ObuHeader, ObuType, SequenceHeader,
+    TileGroupLayout, classify_temporal_units, read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
 };
 
 fn limits() -> Av1Limits {
@@ -133,8 +131,7 @@ fn show_existing_frame_counts_from_provenance() {
         let bytes = fixture(name);
         let stream = ivf_payload(&bytes);
         let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
-        let seq = sequence(&obus);
-        let units = classify_temporal_units(&obus, &seq, &limits()).expect("temporal units");
+        let units = classify_temporal_units(&obus, &limits()).expect("temporal units");
         let count = units
             .iter()
             .filter(|facts| facts.show_existing_frame())
@@ -229,51 +226,96 @@ fn every_ivf_frame_walks_and_leb128_round_trips() {
 }
 
 #[test]
-fn frame_header_and_tile_group_on_real_frames() {
-    let bytes = fixture("av1/av1-1-b8-01-size-16x16.ivf");
-    let frames = ivf_frames(&bytes);
-    let obus = walk_low_overhead(frames[0], &limits(), &mut Default::default());
+fn frame_headers_thread_state_and_lay_out_tiles() {
+    let bytes = fixture("av1/av1-1-b8-22-svc-L1T2.ivf");
+    let stream = ivf_payload(&bytes);
+    let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
     let seq = sequence(&obus);
-    let frame = obus
-        .iter()
-        .find(|obu| {
-            matches!(
-                obu.header().obu_type(),
-                ObuType::Frame | ObuType::FrameHeader
-            )
-        })
-        .expect("a frame");
-    let header = FrameHeader::parse(
-        frame.payload(),
-        &seq,
-        &limits(),
-        &mut broadcast_bitstream::av1::DecoderState::new(),
-    )
-    .expect("frame header");
-    assert_eq!(header.frame_type(), Some(FrameType::Key));
-    assert!(header.show_frame());
-    assert_eq!((header.frame_width(), header.frame_height()), (16, 16));
-    assert!(header.tile_info().num_tiles() >= 1);
-    if frame.header().obu_type() == ObuType::Frame {
-        let tiles = TileGroupLayout::parse(
-            frame.payload(),
-            &header.tile_info(),
-            header.header_bits(),
-            &limits(),
-        )
-        .expect("tile group layout");
-        assert_eq!(tiles.tiles().len() as u32, header.tile_info().num_tiles());
+    let mut state = DecoderState::new();
+    let mut current = None;
+    let mut tile_groups = 0;
+    for obu in &obus {
+        match obu.header().obu_type() {
+            ObuType::FrameHeader | ObuType::Frame => {
+                let header =
+                    FrameHeader::parse(obu, &seq, &limits(), &mut state).expect("frame header");
+                assert!(header.header_bits().is_some(), "state suffices for every frame");
+                let refresh = header.refresh_frame_flags().expect("refresh flags");
+                for slot in 0..8 {
+                    if refresh >> slot & 1 == 1 {
+                        let saved = state.slot(slot).expect("refreshed slot");
+                        assert_eq!(Some(saved.frame_type()), header.frame_type());
+                        assert_eq!(Some(saved.order_hint()), header.order_hint());
+                        assert_eq!(saved.size(), header.frame_size());
+                    }
+                }
+                current = Some(header);
+            }
+            ObuType::TileGroup => {
+                let header = current.as_ref().expect("frame header first");
+                let tile_info = header.tile_info().expect("tile info");
+                assert_eq!(tile_info.num_tiles(), 3, "the svc vector has three tile columns");
+                let layout =
+                    TileGroupLayout::parse(obu.payload(), &tile_info, &limits()).expect("layout");
+                let mut at = layout.header_end();
+                for tile in layout.tiles() {
+                    if let Some(field) = tile.size_field_offset() {
+                        assert_eq!(field, at);
+                        at += tile_info.tile_size_bytes().unwrap() as usize;
+                    }
+                    assert_eq!(tile.offset(), at);
+                    at += tile.len();
+                }
+                assert_eq!(at, obu.payload().len(), "tiles fill the payload");
+                assert_eq!(layout.clear_prefix(), layout.tiles()[0].offset());
+                tile_groups += 1;
+            }
+            _ => {}
+        }
     }
+    assert_eq!(tile_groups, 24);
 }
 
 #[test]
-fn sizeup_stream_has_a_new_sequence_header() {
-    let bytes =
-        std::fs::read(test_fixtures::private("av1/av1-1-b8-03-sizeup.mkv").expect("fixture"))
-            .expect("read sizeup");
-    assert!(
-        bytes.windows(2).any(|pair| pair == [0xAE, 0x01]),
-        "Matroska AV1 CodecPrivate"
-    );
-    let _ = Path::new("av1");
+fn unknown_reference_state_is_none_not_guessed() {
+    let bytes = fixture("av1/av1-1-b8-05-mv.ivf");
+    let stream = ivf_payload(&bytes);
+    let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
+    let seq = sequence(&obus);
+    let mut state = DecoderState::new();
+    let mut frames = obus
+        .iter()
+        .filter(|obu| matches!(obu.header().obu_type(), ObuType::Frame | ObuType::FrameHeader));
+    let mut unknown = 0;
+    for obu in frames {
+        let mut fresh = DecoderState::new();
+        let blind = FrameHeader::parse(obu, &seq, &limits(), &mut fresh).expect("parses");
+        let seen = FrameHeader::parse(obu, &seq, &limits(), &mut state).expect("parses");
+        assert!(seen.header_bits().is_some(), "threaded state knows every slot");
+        if blind.show_existing_frame() {
+            assert_eq!(blind.frame_type(), None, "the shown slot is unknown");
+            assert_eq!(blind.header_bits(), seen.header_bits());
+            continue;
+        }
+        assert_eq!(blind.frame_type(), seen.frame_type());
+        match blind.header_bits() {
+            Some(bits) => assert_eq!(Some(bits), seen.header_bits()),
+            None => {
+                unknown += 1;
+                assert_eq!(blind.skip_mode_present(), None);
+                assert_eq!(blind.reduced_tx_set(), None);
+            }
+        }
+    }
+    assert!(unknown > 0, "some frame needs reference state");
+    let shown = obus
+        .iter()
+        .filter(|obu| obu.header().obu_type() == ObuType::FrameHeader)
+        .last()
+        .expect("show_existing_frame header");
+    let mut empty = DecoderState::new();
+    let existing = FrameHeader::parse(shown, &seq, &limits(), &mut empty).expect("parses");
+    assert!(existing.show_existing_frame());
+    assert_eq!(existing.frame_type(), None, "slot unknown, so frame_type is None");
+    assert_eq!(existing.refresh_frame_flags(), None);
 }

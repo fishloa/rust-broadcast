@@ -264,15 +264,14 @@ pub mod slice_header;
 pub mod sps;
 pub mod user_data;
 
-#[cfg(feature = "aac")]
 #[cfg(feature = "av1")]
 pub use av1::{
-    Av1Limits, ColorConfig, DecoderModelInfo, DecoderState, FrameHeader, FrameType, MetadataType,
-    Obu, ObuExtension, ObuHeader, ObuType, OperatingPoint, SequenceHeader, TemporalUnitFacts,
-    TileGroupLayout, TileInfo, TimingInfo, classify_temporal_units, read_leb128, walk_annex_b,
-    walk_low_overhead, write_leb128,
+    Av1Limits, ColorConfig, DecoderModelInfo, DecoderState, FrameHeader, FrameSize, FrameType,
+    MetadataType, Obu, ObuExtension, ObuHeader, ObuType, OperatingPoint, RefSlot, SequenceHeader,
+    TemporalUnitFacts, TileGroupLayout, TileInfo, TileSpan, TimingInfo, classify_temporal_units,
+    read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
 };
-
+#[cfg(feature = "aac")]
 pub use aac_asc::{
     AAC_CHANNEL_COUNT_UNKNOWN, ADTS_BLOCK_POSITION_SIZE, ADTS_CRC_SIZE, ADTS_HEADER_SIZE,
     AdtsHeader, AudioObjectType, AudioSpecificConfig, ChannelConfiguration, HeAacProfile,
