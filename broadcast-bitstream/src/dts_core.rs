@@ -149,17 +149,10 @@ fn dts_rate_bps(rate: u8) -> u32 {
 
 /// Find the byte offset of the [`DTS_CORE_SYNC_WORD`] in a buffer.
 fn find_dts_sync(data: &[u8]) -> Result<usize> {
-    for i in 0..data.len().saturating_sub(core::mem::size_of::<u32>() - 1) {
-        let Ok(word) = Reader::at(data, i).u32("DTS sync word") else {
-            break;
-        };
-        if word == DTS_CORE_SYNC_WORD {
-            return Ok(i);
-        }
-    }
-    Err(Error::InvalidInput(
-        "DTS core syncword (0x7FFE8001) not found in elementary stream",
-    ))
+    const SYNC_BYTES: [u8; core::mem::size_of::<u32>()] = DTS_CORE_SYNC_WORD.to_be_bytes();
+    memchr::memmem::find(data, &SYNC_BYTES).ok_or_else(|| {
+        Error::InvalidInput("DTS core syncword (0x7FFE8001) not found in elementary stream")
+    })
 }
 
 /// Fields parsed from a DTS core-substream frame header (ETSI TS 102 114
@@ -447,6 +440,44 @@ mod tests {
     #[cfg(feature = "isobmff")]
     use isobmff::dts::*;
     use test_fixtures::bits::BitWriter;
+
+    /// The per-offset `Reader::at(..).u32()` scan `find_dts_sync` replaced.
+    fn find_dts_sync_oracle(data: &[u8]) -> Option<usize> {
+        (0..data.len().saturating_sub(core::mem::size_of::<u32>() - 1)).find(|&i| {
+            Reader::at(data, i)
+                .u32("DTS sync word")
+                .is_ok_and(|word| word == DTS_CORE_SYNC_WORD)
+        })
+    }
+
+    #[test]
+    fn dts_sync_search_matches_byte_by_byte_oracle() {
+        let sync = DTS_CORE_SYNC_WORD.to_be_bytes();
+        let cases: [&[u8]; 5] = [
+            &[],
+            &sync,
+            &[0xFF, sync[0], sync[1], sync[2], sync[3]],
+            &[sync[0], sync[1], sync[2], sync[3], 0xFF],
+            &[
+                sync[0], sync[1], sync[2], sync[3], sync[0], sync[1], sync[2], sync[3],
+            ],
+        ];
+        for data in cases {
+            assert_eq!(find_dts_sync(data).ok(), find_dts_sync_oracle(data));
+        }
+        let fixture = test_fixtures::read("ps/ffmpeg-ac3-dts.ps");
+        assert_eq!(find_dts_sync(&fixture).ok(), find_dts_sync_oracle(&fixture));
+        let mut state = 0x5A5A5A5Au64;
+        for len in 0..512usize {
+            let mut data = alloc::vec::Vec::new();
+            for _ in 0..len {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let byte = (state >> 33) as u8;
+                data.push(if byte < 0x10 { sync[0] } else { byte });
+            }
+            assert_eq!(find_dts_sync(&data).ok(), find_dts_sync_oracle(&data));
+        }
+    }
 
     /// Spec-derived test vector: hand-computed from §E.2.2.3.1 field layout.
     ///

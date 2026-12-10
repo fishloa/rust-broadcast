@@ -1318,17 +1318,9 @@ fn skip_eac3_bits(es: &[u8], bit_pos: &mut usize, n: usize) -> Result<()> {
 /// # Errors
 /// [`Error::InvalidInput`] when the buffer holds no syncword.
 pub fn find_syncword(data: &[u8]) -> Result<usize> {
-    for i in 0..data.len().saturating_sub(1) {
-        if Reader::at(data, i)
-            .u16("AC-3 syncword")
-            .is_ok_and(|word| word == AC3_SYNCWORD)
-        {
-            return Ok(i);
-        }
-    }
-    Err(Error::InvalidInput(
-        "AC-3/E-AC-3 syncword (0x0B77) not found in elementary stream",
-    ))
+    memchr::memmem::find(data, &AC3_SYNCWORD_WIRE_BYTES).ok_or_else(|| {
+        Error::InvalidInput("AC-3/E-AC-3 syncword (0x0B77) not found in elementary stream")
+    })
 }
 
 /// Sample rate lookup for AC-3 fscod (Table 4.3).
@@ -1573,6 +1565,45 @@ mod tests {
     use broadcast_core::{Parse, Serialize};
     use test_fixtures::bits::BitWriter;
     use test_harness::ac3::{damaged_for_tests, eac3_bsi, seven_one_eac3_es, wire_chanmap};
+
+    /// The per-offset `Reader::at(..).u16()` scan `find_syncword` replaced.
+    fn find_syncword_oracle(data: &[u8]) -> Option<usize> {
+        (0..data.len().saturating_sub(1)).find(|&i| {
+            Reader::at(data, i)
+                .u16("AC-3 syncword")
+                .is_ok_and(|word| word == AC3_SYNCWORD)
+        })
+    }
+
+    #[test]
+    fn ac3_syncword_search_matches_byte_by_byte_oracle() {
+        let cases: [&[u8]; 5] = [
+            &[],
+            &[0x0B, 0x77],
+            &[0xFF, 0x0B, 0x77],
+            &[0x0B, 0x77, 0x0B, 0x77],
+            &[0x0B, 0x77, 0xAA, 0x0B, 0x77],
+        ];
+        for data in cases {
+            assert_eq!(find_syncword(data).ok(), find_syncword_oracle(data));
+        }
+        for data in [
+            test_fixtures::read("ps/ffmpeg-ac3-dts.a0.ac3"),
+            test_fixtures::read("ps/ffmpeg-ac3-dts-with-fake-ac3-sync.ps"),
+        ] {
+            assert_eq!(find_syncword(&data).ok(), find_syncword_oracle(&data));
+        }
+        let mut state = 0xA5A5A5A5u64;
+        for len in 0..512usize {
+            let mut data = alloc::vec::Vec::new();
+            for _ in 0..len {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let byte = (state >> 33) as u8;
+                data.push(if byte < 0x10 { 0x0B } else { byte });
+            }
+            assert_eq!(find_syncword(&data).ok(), find_syncword_oracle(&data));
+        }
+    }
 
     /// A hostile garbage payload costs one finding for the skipped run, never
     /// one per byte, and the walk stays linear in the bytes supplied.
