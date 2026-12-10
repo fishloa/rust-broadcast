@@ -68,7 +68,7 @@ pub(super) struct Live {
     last_forced_resync: Option<Instant>,
     pub(super) refresh: Refresh,
     pub(super) early: BTreeMap<ResourceId, Early>,
-    missing_seen: BTreeSet<RepId>,
+    pub(super) missing_seen: BTreeSet<RepId>,
     announced_clock: Option<ClockSource>,
     wake_utc: Option<i128>,
     mpd_exchange: Exchange,
@@ -975,6 +975,7 @@ impl DashClient {
     ) -> Candidate {
         let margin = span_micros(self.dash.availability_margin);
         for _ in 0..MAX_LANE_STEPS {
+            self.position_after_seek(pi, li);
             let lane = &self.periods[pi].lanes[li];
             let Some(rep) = lane.current() else {
                 return Candidate::Idle;
@@ -1677,24 +1678,7 @@ impl DashClient {
     }
 
     fn reset_presentation(&mut self, now: Instant) {
-        self.periods.clear();
-        self.issue = 0;
-        self.deliver = 0;
-        self.queue.clear();
-        self.reqs.clear();
-        self.inflight.clear();
-        self.parked.clear();
-        self.failures.clear_all();
-        self.done.clear();
-        self.remembered_done.clear();
-        self.outstanding = 0;
-        self.rep_loc.clear();
-        self.prev = None;
-        self.inits.clear();
-        if let Some(live) = self.live.as_mut() {
-            live.early.clear();
-            live.missing_seen.clear();
-        }
+        self.clear_requests();
         self.on_clock_ready(now);
     }
 }

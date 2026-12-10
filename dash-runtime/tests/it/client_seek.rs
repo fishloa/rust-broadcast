@@ -34,7 +34,8 @@ fn a_static_seek_plays_from_the_segment_holding_the_time() {
     let mut opts = Drive {
         hook: Some(Box::new(|c, step| {
             if step == 1 {
-                c.seek_to(Duration::from_millis(1500), now(0)).expect("in range");
+                c.seek_to(Duration::from_millis(1500), now(0))
+                    .expect("in range");
             }
         })),
         ..Drive::default()
@@ -55,7 +56,11 @@ fn a_static_seek_plays_from_the_segment_holding_the_time() {
     assert!(!segs.iter().any(|s| s.ends_with("-00001.m4s")), "{segs:?}");
     assert!(segs.contains(&"chunk-stream0-00002.m4s"), "{segs:?}");
     assert!(segs.contains(&"chunk-stream1-00002.m4s"), "{segs:?}");
-    assert!(run.outputs.iter().any(|o| matches!(o, Output::Discontinuity)));
+    assert!(
+        run.outputs
+            .iter()
+            .any(|o| matches!(o, Output::Discontinuity))
+    );
 }
 
 #[test]
@@ -64,11 +69,8 @@ fn a_static_seek_past_the_end_is_refused() {
     let Some(Action::FetchMpd { .. }) = c.poll(now(0)) else {
         panic!()
     };
-    c.on_mpd(
-        &test_fixtures::read("dash/manifest.mpd"),
-        now(0),
-    )
-    .unwrap();
+    c.on_mpd(&test_fixtures::read("dash/manifest.mpd"), now(0))
+        .unwrap();
     assert!(matches!(
         c.seek_to(Duration::from_secs(4), now(0)),
         Err(Error::SeekOutOfRange { .. })

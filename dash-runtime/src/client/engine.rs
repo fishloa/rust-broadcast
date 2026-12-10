@@ -118,6 +118,8 @@ struct RepState {
     set_pos: usize,
     rep_key: String,
     joined: bool,
+    /// Whether a seek target has been applied to `next_issue`.
+    positioned: bool,
     last_time: Option<u64>,
     demux: Option<SegmentStage>,
 }
@@ -188,6 +190,9 @@ struct PeriodRun {
     started: bool,
     issue_done: bool,
     finished: bool,
+    /// Where a seek put the playhead, from the Period start, in
+    /// microseconds; each Representation starts at the segment holding it.
+    seek_us: Option<i128>,
 }
 
 /// A Linked Period (5.3.2.6) whose imported MPD is not resolved yet.
@@ -1241,6 +1246,125 @@ impl DashClient {
         }
     }
 
+    /// Move a Representation that has not issued yet to the segment holding
+    /// the seek target of its Period.
+    pub(super) fn position_after_seek(&mut self, pi: usize, li: usize) {
+        let Some(seek) = self.periods[pi].seek_us else {
+            return;
+        };
+        let lane = &mut self.periods[pi].lanes[li];
+        let Some(ri) = lane.reps.len().checked_sub(1) else {
+            return;
+        };
+        let rep = &mut lane.reps[ri];
+        if rep.positioned || rep.dead || rep.next_issue != 0 {
+            return;
+        }
+        let Some(plan) = rep.plan.as_ref() else {
+            return;
+        };
+        let at = SignedDuration::from_micros(i64::try_from(seek).unwrap_or(i64::MAX));
+        let index = plan.index_at_or_before(at).ok().flatten().unwrap_or(0);
+        rep.last_time = index
+            .checked_sub(1)
+            .and_then(|i| plan.get(i).ok().flatten())
+            .map(|s| s.time_ticks);
+        rep.next_issue = index;
+        rep.joined = true;
+        rep.positioned = true;
+        let run = &mut self.periods[pi];
+        if run
+            .lanes
+            .iter()
+            .all(|l| l.current().is_none_or(|r| r.positioned))
+        {
+            run.seek_us = None;
+        }
+    }
+
+    /// Continue the presentation from `at` (from the presentation start):
+    /// everything requested so far is dropped, the Period holding `at` is
+    /// selected again and each Representation starts at the Media Segment
+    /// holding `at`, after a [`Output::Discontinuity`]. A static
+    /// presentation reaches its whole duration; a dynamic one the time-shift
+    /// window up to the live edge (5.3.9.5), measured on the client's UTC
+    /// clock at `now`.
+    ///
+    /// # Errors
+    /// [`Error::SeekOutOfRange`] before an MPD is held, past the end of a
+    /// static presentation or outside a dynamic one's window.
+    pub fn seek_to(&mut self, at: Duration, now: Instant) -> Result<()> {
+        let out_of_range = |earliest, latest| Error::SeekOutOfRange {
+            at,
+            earliest,
+            latest,
+        };
+        let Some(mpd) = self.mpd.as_ref().filter(|_| self.phase == Phase::Running) else {
+            return Err(out_of_range(None, None));
+        };
+        let (earliest, latest) = if mpd.kind == PresentationType::Dynamic {
+            let (Some(utc), Some(ast)) = (self.utc_now(now), mpd.availability_start_time) else {
+                return Err(out_of_range(None, None));
+            };
+            let edge = utc - i128::from(ast.as_microsecond());
+            let earliest = mpd
+                .time_shift_buffer_depth
+                .map(|d| (edge - duration_micros(d)).max(0));
+            (
+                earliest.and_then(|e| u64::try_from(e).ok().map(Duration::from_micros)),
+                u64::try_from(edge.max(0)).ok().map(Duration::from_micros),
+            )
+        } else {
+            (
+                Some(Duration::ZERO),
+                period_timings(mpd).last().and_then(|t| t.end),
+            )
+        };
+        let inside = earliest.is_none_or(|e| at >= e)
+            && latest.is_none_or(|l| at < l || (mpd.kind == PresentationType::Dynamic && at <= l));
+        if !inside {
+            return Err(out_of_range(earliest, latest));
+        }
+        let timings = period_timings(mpd);
+        let Some(index) = timings
+            .iter()
+            .rposition(|t| t.start.is_some_and(|s| s <= at))
+        else {
+            return Err(out_of_range(earliest, latest));
+        };
+        let start = timings[index].start.unwrap_or_default();
+        self.clear_requests();
+        self.activate(index);
+        if let Some(run) = self.periods.last_mut() {
+            run.seek_us = Some(duration_micros(at.saturating_sub(start)));
+        }
+        self.issued_us = duration_micros(at);
+        self.discontinuity();
+        Ok(())
+    }
+
+    /// Drop every Period run and request (a seek, a presentation reset).
+    pub(super) fn clear_requests(&mut self) {
+        self.periods.clear();
+        self.issue = 0;
+        self.deliver = 0;
+        self.queue.clear();
+        self.reqs.clear();
+        self.inflight.clear();
+        self.parked.clear();
+        self.failures.clear_all();
+        self.done.clear();
+        self.remembered_done.clear();
+        self.outstanding = 0;
+        self.rep_loc.clear();
+        self.prev = None;
+        self.inits.clear();
+        if let Some(live) = self.live.as_mut() {
+            live.early.clear();
+            live.missing_seen.clear();
+        }
+    }
+
     fn window_open(&self) -> bool {
         self.outstanding < self.cfg.window()
     }
@@ -1318,6 +1442,7 @@ impl DashClient {
         match utc {
             Some(utc) if self.is_live_mpd() => self.live_lane_candidate(pi, li, utc, now),
             _ => {
+                self.position_after_seek(pi, li);
                 let lane = &self.periods[pi].lanes[li];
                 let Some(rep) = lane.current() else {
                     return Candidate::Idle;
@@ -1758,6 +1883,7 @@ impl DashClient {
             damage,
             started: false,
             issue_done: false,
+            seek_us: None,
             finished: false,
         };
         let pi = self.periods.len();
@@ -1909,6 +2035,7 @@ impl DashClient {
             set_pos: at.set,
             rep_key: rep.id.clone(),
             joined: mpd.kind != PresentationType::Dynamic,
+            positioned: false,
             last_time: None,
             demux: None,
         };
