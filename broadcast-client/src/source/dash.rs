@@ -81,6 +81,9 @@ const FEATURE_EVENT_STREAM: &str = "event_stream";
 const FEATURE_LOW_LATENCY: &str = "low_latency";
 const FEATURE_UTC_SCHEME: &str = "utc_timing_scheme";
 const FEATURE_UTC_CROSS_ORIGIN: &str = "utc_cross_origin";
+const FEATURE_ALTERNATIVE_MPD: &str = "alternative_mpd";
+const FEATURE_NONLINEAR_PLAYBACK: &str = "nonlinear_playback";
+const FEATURE_SUPPLEMENTARY_VIDEO: &str = "supplementary_video";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Purpose {
@@ -1368,6 +1371,9 @@ impl DashSource {
                 self.ended = true;
                 self.events.push_back(Event::Status(Status::Ended));
             }
+            Output::AlternativeMpdEvent { .. } => self.report_feature(FEATURE_ALTERNATIVE_MPD),
+            Output::NonLinearSelection { .. } => self.report_feature(FEATURE_NONLINEAR_PLAYBACK),
+            Output::SupplementaryVideo { .. } => self.report_feature(FEATURE_SUPPLEMENTARY_VIDEO),
             _ => {}
         }
     }
@@ -1445,6 +1451,11 @@ impl DashSource {
             }
             _ => return,
         };
+        self.report_feature(feature);
+    }
+
+    /// A DASH feature this session leaves to the application, once.
+    fn report_feature(&mut self, feature: &'static str) {
         if self.features_reported.insert(feature) {
             self.events.push_back(Event::Error {
                 kind: ErrorKind::UnsupportedFeature { feature },
