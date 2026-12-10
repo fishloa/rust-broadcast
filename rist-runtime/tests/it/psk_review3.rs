@@ -270,3 +270,41 @@ fn a_disconnect_under_the_peers_previous_nonce_is_not_honoured() {
     s.on_datagram(&recorded, at(13_000)).unwrap();
     assert_eq!(s.state(), TunnelState::Up);
 }
+
+/// Round 3c m1: a spoofed packet with nothing to check, under a fresh
+/// nonce, displaced a legacy peer's key between its two keep-alives, and a
+/// flood that had spent the budget dropped that key at its first.
+#[test]
+fn a_legacy_peer_between_its_keep_alives_survives_a_spoof_and_a_spent_budget() {
+    let mut s = tunnel(Role::Server, Xs(95));
+    let mut rng = Xs(0x5eed_0007);
+    let keep_alive = [2, 0, 0, 0, 0, 7, 0x00, 0x20];
+    let data = [0x80, 0x01, 0x07, 0xd0, b'm'];
+    let junk = |s: &mut Tunnel, rng: &mut Xs, ms| {
+        for _ in 0..2 * limits().max_derivations {
+            let w = spoof(ProtocolType::Vsf, rng.next() | 1, rng.next(), &[0; 12]);
+            s.on_datagram(&w, at(ms)).unwrap();
+        }
+    };
+    let w = legacy_packet(ProtocolType::LegacyReducedOverhead, 0x6161, 1, &data);
+    s.on_datagram(&w, at(0)).unwrap();
+    junk(&mut s, &mut rng, 100);
+    let w = legacy_packet(ProtocolType::LegacyKeepAlive, 0x6161, 2, &keep_alive);
+    s.on_datagram(&w, at(500)).unwrap();
+    let before = s.receive_derivations();
+    for k in 0..4u32 {
+        let w = spoof(
+            ProtocolType::LegacyReducedOverhead,
+            rng.next() | 1,
+            k,
+            &[0; 12],
+        );
+        s.on_datagram(&w, at(1200)).unwrap();
+    }
+    junk(&mut s, &mut rng, 1300);
+    let w = legacy_packet(ProtocolType::LegacyKeepAlive, 0x6161, 3, &keep_alive);
+    s.on_datagram(&w, at(1500)).unwrap();
+    assert_eq!(s.state(), TunnelState::Up);
+    assert_eq!(s.peer_nonce(), Some(Nonce::new(0x6161)));
+    assert!(s.receive_derivations() > before, "the spoofs were tried");
+}
