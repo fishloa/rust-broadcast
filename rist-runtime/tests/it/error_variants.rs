@@ -99,3 +99,60 @@ fn an_oversized_cname_surfaces_the_rtcp_serializer_error() {
         other => panic!("expected Error::Rtcp, got {other:?}"),
     }
 }
+
+#[test]
+fn rtcp_errors_map_onto_the_crate_kinds() {
+    use broadcast_core::error::{InvalidValue, OutputBufferTooSmall, UnsupportedVersion};
+    use rtp_packet::rtcp::{Error as Rtcp, PaddingCountError};
+
+    assert_eq!(
+        Error::from(Rtcp::InvalidValue(InvalidValue::new(
+            "rtcp_version",
+            1,
+            "not 2"
+        ))),
+        Error::UnsupportedVersion(UnsupportedVersion::new("RTCP", 1))
+    );
+    let small = OutputBufferTooSmall::new(8, 4, "rtcp");
+    assert_eq!(
+        Error::from(Rtcp::OutputBufferTooSmall(small)),
+        Error::OutputBufferTooSmall(small)
+    );
+    assert_eq!(
+        Error::from(Rtcp::InvalidPaddingCount(PaddingCountError {
+            count: 9,
+            body: 4
+        })),
+        Error::invalid_padding_count(9, 4)
+    );
+    assert_eq!(
+        Error::from(Rtcp::InvalidValue(InvalidValue::new(
+            "rtcp_compound",
+            205,
+            "x"
+        ))),
+        Error::UnexpectedPacketType(205)
+    );
+    assert!(matches!(
+        Error::from(Rtcp::invalid_packet_type(204, 200)),
+        Error::InvalidPacketType {
+            expected: 204,
+            got: 200,
+            ..
+        }
+    ));
+    let wrong_fmt =
+        GenericNack::parse(&[0x82, 0xCD, 0x00, 0x02, 0, 0, 0, 1, 0, 0, 0, 2]).unwrap_err();
+    assert!(matches!(
+        Error::from(wrong_fmt),
+        Error::InvalidFmt {
+            expected: 1,
+            got: 2,
+            ..
+        }
+    ));
+    assert!(matches!(
+        Error::from(Rtcp::InvalidInput("empty")),
+        Error::Rtcp(Rtcp::InvalidInput("empty"))
+    ));
+}
