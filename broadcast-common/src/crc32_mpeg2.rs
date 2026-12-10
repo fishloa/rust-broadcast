@@ -15,11 +15,17 @@ pub const POLY: u32 = 0x04C1_1DB7;
 
 /// Width of the lookup table.
 const TABLE_ENTRIES: usize = 256;
+/// Bytes consumed per slicing-by-8 step.
+const SLICE_BYTES: usize = 8;
+/// Bytes of the register that can be folded directly into the first four table rows.
+const SLICE_HALF: usize = SLICE_BYTES / 2;
 /// Bit shifts of one table/compute step (MSB-first, no reflection).
 const CRC_HI_SHIFT: u32 = 24;
 const CRC_STEP_BITS: u32 = 8;
 /// Mask testing the shift register's most-significant bit.
 const CRC_MSB_MASK: u32 = 0x8000_0000;
+/// Canonical initial shift-register value, with which [`update`] starts.
+pub const INIT: u32 = CRC_INIT;
 /// Canonical initial shift-register value.
 const CRC_INIT: u32 = 0xFFFF_FFFF;
 
@@ -45,15 +51,76 @@ pub(crate) const TABLE: [u32; TABLE_ENTRIES] = {
     t
 };
 
+/// One byte-wise shift-register step: the byte-wise algorithm this module had
+/// before slicing-by-8, kept here for table construction and the test oracle.
+const fn step(crc: u32, byte: u8) -> u32 {
+    (crc << CRC_STEP_BITS) ^ TABLE[((crc >> CRC_HI_SHIFT) as u8 ^ byte) as usize]
+}
+
+/// Eight forward tables, generated at compile time. Row `n` is `n + 1`
+/// byte-wise steps applied to a byte at the top of the register and zero
+/// bytes after it, so a group of eight bytes can be folded in one XOR.
+const SLICE_TABLES: [[u32; TABLE_ENTRIES]; SLICE_BYTES] = {
+    let mut tables = [[0u32; TABLE_ENTRIES]; SLICE_BYTES];
+    let mut row = 0;
+    while row < SLICE_BYTES {
+        let mut byte = 0;
+        while byte < TABLE_ENTRIES {
+            tables[row][byte] = if row == 0 {
+                step(0, byte as u8)
+            } else {
+                step(tables[row - 1][byte], 0)
+            };
+            byte += 1;
+        }
+        row += 1;
+    }
+    tables
+};
+
+/// Continue a CRC-32 MPEG-2 register over `bytes` — the streaming form of
+/// [`compute`]. Start with [`INIT`], call this once per contiguous piece, then pass the result to
+/// [`finish`]. No byte is copied and the state is the same shift register
+/// the byte-wise algorithm carries.
+#[inline]
+pub fn update(mut state: u32, bytes: &[u8]) -> u32 {
+    let mut groups = bytes.chunks_exact(SLICE_BYTES);
+    for group in &mut groups {
+        let mut word = state;
+        for index in 0..SLICE_HALF {
+            word ^= u32::from(group[index])
+                << ((SLICE_HALF - 1 - index) as u32 * CRC_STEP_BITS);
+        }
+        let word_bytes = word.to_be_bytes();
+        let mut mixed = 0u32;
+        for index in 0..SLICE_BYTES {
+            let idx = if index < SLICE_HALF {
+                word_bytes[index]
+            } else {
+                group[index]
+            };
+            mixed ^= SLICE_TABLES[SLICE_BYTES - 1 - index][idx as usize];
+        }
+        state = mixed;
+    }
+    for &byte in groups.remainder() {
+        state = step(state, byte);
+    }
+    state
+}
+
+/// Finish a streaming CRC-32 MPEG-2 register. The wire CRC *is* the register:
+/// there is no final XOR, so this is the identity.
+#[must_use]
+pub const fn finish(state: u32) -> u32 {
+    state
+}
+
 /// Compute CRC-32 MPEG-2 over `bytes`. Initial shift-register value is the
 /// canonical `0xFFFF_FFFF`.
 #[inline]
 pub fn compute(bytes: &[u8]) -> u32 {
-    let mut crc: u32 = CRC_INIT;
-    for &b in bytes {
-        crc = (crc << CRC_STEP_BITS) ^ TABLE[((crc >> CRC_HI_SHIFT) as u8 ^ b) as usize];
-    }
-    crc
+    update(CRC_INIT, bytes)
 }
 
 /// Write the CRC-32 trailer of a structure: the CRC of `buf[..crc_pos]` goes,
@@ -149,5 +216,63 @@ mod tests {
     fn verify_checks_the_covered_bytes_against_the_carried_crc() {
         assert_eq!(verify(&SECTION, compute(&SECTION), "x"), Ok(()));
         assert!(verify(&SECTION, 0, "x").is_err());
+    }
+
+    /// The byte-wise table algorithm kept as the oracle for slicing-by-8.
+    fn byte_wise_crc(mut state: u32, bytes: &[u8]) -> u32 {
+        for &byte in bytes {
+            state = step(state, byte);
+        }
+        state
+    }
+
+    fn compare_with_oracle(bytes: &[u8]) {
+        let expected = byte_wise_crc(INIT, bytes);
+        assert_eq!(compute(bytes), expected, "whole-buffer CRC drifted");
+        assert_eq!(update(INIT, bytes), expected, "streaming CRC drifted");
+        assert_eq!(finish(update(INIT, bytes)), expected);
+        let every_split = (0..=bytes.len()).collect::<Vec<_>>();
+        let splits: &[usize] = if bytes.len() <= 64 {
+            &every_split
+        } else {
+            &[0, 1, bytes.len() / 2, bytes.len() - 1, bytes.len()]
+        };
+        for &split in splits {
+            let (head, tail) = bytes.split_at(split);
+            assert_eq!(
+                finish(update(update(INIT, head), tail)),
+                expected,
+                "split at {split} drifted"
+            );
+        }
+    }
+
+    #[test]
+    fn slicing_by_8_matches_the_byte_wise_oracle_on_edges_and_random_bytes() {
+        compare_with_oracle(&[]);
+        compare_with_oracle(&[0x47]);
+        compare_with_oracle(&[0; SLICE_BYTES - 1]);
+        compare_with_oracle(&[0xFF; SLICE_BYTES]);
+        compare_with_oracle(&[0x5A; SLICE_BYTES * 2 + 1]);
+        let mut seed = 0xD1B5_4A32_D192_ED03u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for size in [1usize, 7, 8, 9, 15, 16, 17, 64, 188, 4096] {
+            let bytes: Vec<u8> = (0..size).map(|_| next() as u8).collect();
+            compare_with_oracle(&bytes);
+        }
+    }
+
+    #[test]
+    fn slicing_by_8_matches_the_byte_wise_oracle_on_a_real_capture() {
+        let bytes = test_fixtures::read("ts/m6-single.ts");
+        compare_with_oracle(&bytes);
+        for window in bytes.chunks(188) {
+            compare_with_oracle(window);
+        }
     }
 }
