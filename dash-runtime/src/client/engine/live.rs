@@ -24,6 +24,7 @@ use crate::client::action::{MpdValidators, UtcId};
 use crate::client::config::DashClockPolicy;
 use crate::client::meta::UtcResponse;
 use crate::client::utc_sampler::{Step, UtcSampler};
+use crate::mpd::urls::REQUEST_MPD;
 use crate::timing::clock::{AdoptReason, Anchor, ClockSource, OfferOutcome, OfferPolicy};
 use crate::timing::live_edge::{join_index, oldest_in_window, presentation_delay};
 use crate::timing::period::duration_micros;
@@ -123,7 +124,7 @@ fn i128_from_i64(v: i64) -> i128 {
     i128::from(v)
 }
 
-fn timestamp_from_micros_i128(us: i128) -> Option<jiff::Timestamp> {
+pub(super) fn timestamp_from_micros_i128(us: i128) -> Option<jiff::Timestamp> {
     let us = i64::try_from(us.clamp(i128::from(i64::MIN), i128::from(i64::MAX))).ok()?;
     jiff::Timestamp::from_microsecond(us).ok()
 }
@@ -371,7 +372,7 @@ impl DashClient {
         let Some(mpd) = self.mpd.as_ref() else {
             return false;
         };
-        if next >= mpd.periods.len() {
+        if next >= mpd.periods.len() || self.awaiting_import(next) {
             return false;
         }
         mpd.kind == PresentationType::Static
@@ -527,7 +528,15 @@ impl DashClient {
         if let Some(u) = self.update_url() {
             url = u;
         }
-        Some(Action::FetchMpd { url, validators })
+        let (sent, headers, applied) = self.with_params(&url, REQUEST_MPD, |mpd, query| {
+            crate::mpd::urls::mpd_request_params(mpd, query)
+        });
+        self.mpd_sent = Some((url, sent.clone(), applied));
+        Some(Action::FetchMpd {
+            url: sent,
+            validators,
+            headers,
+        })
     }
 
     fn update_url(&self) -> Option<Url> {
@@ -592,7 +601,7 @@ impl DashClient {
             if let Some(l) = self.live.as_mut() {
                 l.refresh.redirect_url = Some(u.to_string());
             }
-            self.doc_url = Some(u);
+            self.adopt_final_url(u);
         }
         self.note_exchange(now, meta);
         if let Some(l) = self.live.as_mut() {
@@ -610,6 +619,12 @@ impl DashClient {
 
     fn note_exchange(&mut self, now: Instant, meta: &ResponseMeta<'_>) {
         let adopted = meta.final_url.and_then(|f| self.accept_final_url(f));
+        if let Some(u) = adopted {
+            if let Some(l) = self.live.as_mut() {
+                l.refresh.redirect_url = Some(u.to_string());
+            }
+            self.adopt_final_url(u);
+        }
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -619,10 +634,6 @@ impl DashClient {
         }
         if let Some(modified) = meta.last_modified.clone() {
             live.refresh.validators.last_modified = Some(modified);
-        }
-        if let Some(u) = adopted {
-            live.refresh.redirect_url = Some(u.to_string());
-            self.doc_url = Some(u);
         }
         if let Some(date) = meta.date {
             let exch = live.mpd_exchange;
