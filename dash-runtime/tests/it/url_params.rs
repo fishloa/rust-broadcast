@@ -18,94 +18,183 @@ fn query(mpd: &Mpd, url_query: Option<&str>) -> dash_runtime::mpd::urls::Request
     dash_runtime::mpd::urls::request_params(mpd, period, set, rep, url_query).unwrap()
 }
 
-#[test]
-fn livesim2_urlqueryinfo_copies_the_mpd_query_into_segment_requests() {
-    let rel = "dash/url-params/urlparam-2014-urlqueryinfo/Manifest.mpd";
-    let loaded = common::load_any(rel).expect("private fixture");
-    let mpd_bytes = std::fs::read(
-        test_fixtures::require(rel, "dash url params").expect("private fixture path"),
-    )
-    .expect("MPD bytes");
-    let doc = url::Url::parse(
-        "http://dash.test/dash/url-params/urlparam-2014-urlqueryinfo/Manifest.mpd?foo=bar&tok=1",
-    )
-    .unwrap();
+const URLPARAM_2014: &str = "dash/url-params/urlparam-2014-urlqueryinfo/Manifest.mpd";
+const URLPARAM_DOC: &str =
+    "http://dash.test/dash/url-params/urlparam-2014-urlqueryinfo/Manifest.mpd?foo=bar&tok=1";
+const URLPARAM_PATH: &str = "/dash/url-params/urlparam-2014-urlqueryinfo/";
+
+/// What the live client asked for while playing the 2014 snapshot.
+struct Played {
+    mpd_urls: Vec<(String, Vec<(String, String)>)>,
+    video: Vec<String>,
+    samples: usize,
+}
+
+/// Play `mpd_bytes` as the livesim2 2014 snapshot at wall clock 1 796 906
+/// 832.5 s against a test origin that serves the committed files (V300 init
+/// and Numbers 898 453 413 and 898 453 414) and answers 404 for any other
+/// path; every committed body must be accepted. The snapshot's audio
+/// AdaptationSet has no committed segment, so it is cut from the MPD text.
+fn play_urlparam(mpd_bytes: &[u8], rounds: u64) -> Played {
+    let text = String::from_utf8(mpd_bytes.to_vec()).unwrap();
+    let audio = text.find(r#"<AdaptationSet id="2""#).unwrap();
+    let audio_end =
+        audio + text[audio..].find("</AdaptationSet>").unwrap() + "</AdaptationSet>".len();
+    let video_only = format!("{}{}", &text[..audio], &text[audio_end..]);
+    let mpd_bytes = video_only.as_bytes();
+    let loaded = common::load_any(URLPARAM_2014).expect("private fixture");
+    let root = loaded.url.to_file_path().unwrap();
+    let root = root.parent().unwrap().to_owned();
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
-        doc,
+        url::Url::parse(URLPARAM_DOC).unwrap(),
         test_harness::dash::dash_config(),
         test_harness::dash::pull_limits(),
     ));
     let first = broadcast_core::stage::Instant::from_micros(5_000_000);
-    client.set_wall_clock(jiff::Timestamp::from_second(1_796_906_824).unwrap(), first);
-    let mut requested = Vec::new();
-    for round in 0..8 {
-        let now = broadcast_core::stage::Instant::from_micros(5_000_000 + round * 1_000_000);
+    client.set_wall_clock(
+        jiff::Timestamp::from_millisecond(1_796_906_832_500).unwrap(),
+        first,
+    );
+    let mut played = Played {
+        mpd_urls: Vec::new(),
+        video: Vec::new(),
+        samples: 0,
+    };
+    for round in 0..rounds {
+        let now = broadcast_core::stage::Instant::from_micros(5_000_000 + round * 500_000);
         while let Some(action) = client.poll(now) {
             match action {
-                Action::FetchMpd { .. } => {
+                Action::FetchMpd { url, headers, .. } => {
+                    played.mpd_urls.push((url.as_str().to_owned(), headers));
                     client
-                        .on_mpd_with(&mpd_bytes, &ResponseMeta::at(now), now)
+                        .on_mpd_with(mpd_bytes, &ResponseMeta::at(now), now)
                         .unwrap();
                 }
                 Action::FetchUtcTiming { id, .. } => client
                     .on_utc_failure(id, broadcast_net::failures::Failure::Status(404), now)
                     .unwrap(),
                 Action::FetchInit { id, url, .. } | Action::FetchSegment { id, url, .. } => {
-                    if matches!(id, dash_runtime::client::ResourceId::Segment { .. }) {
-                        requested.push(url.as_str().to_owned());
-                    }
-                    let root = loaded.url.to_file_path().unwrap();
                     let tail = url
                         .path()
-                        .rsplit_once("/url-params/urlparam-2014-urlqueryinfo/")
-                        .unwrap()
-                        .1;
-                    let bytes =
-                        std::fs::read(root.parent().unwrap().join(tail)).unwrap_or_default();
+                        .strip_prefix(URLPARAM_PATH)
+                        .unwrap_or_else(|| panic!("unexpected request {url}"))
+                        .to_owned();
+                    if tail.starts_with("V300/") {
+                        played.video.push(url.as_str().to_owned());
+                    }
+                    let path = root.join(&tail);
+                    if !path.is_file() {
+                        // The test origin holds only the committed files.
+                        let _ = client.on_failure(
+                            id,
+                            broadcast_net::failures::Failure::Status(404),
+                            now,
+                        );
+                        continue;
+                    }
+                    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{url}: {e}"));
                     match id {
                         dash_runtime::client::ResourceId::Init { .. } => {
-                            if let Err(error) = client.on_init(id, &bytes, now) {
-                                let _ = client.on_failure(
-                                    id,
-                                    broadcast_net::failures::Failure::Status(404),
-                                    now,
-                                );
-                                let _ = error;
-                            }
+                            client.on_init(id, &bytes, now).unwrap()
                         }
                         dash_runtime::client::ResourceId::Segment { .. } => {
-                            if let Err(error) = client.on_segment(id, &bytes, now) {
-                                let _ = client.on_failure(
-                                    id,
-                                    broadcast_net::failures::Failure::Status(404),
-                                    now,
-                                );
-                                let _ = error;
-                            }
+                            client.on_segment(id, &bytes, now).unwrap()
                         }
-                        _ => {}
+                        other => panic!("no {other:?} in this MPD"),
                     }
                 }
-                _ => {}
+                other => panic!("unexpected action {other:?}"),
             }
         }
-        while let Some(_output) = client.next_output() {}
-        if requested.len() >= 2 {
-            // A4: the removed build-time number heuristic no longer invents
-            // wall-clock numbers. Only the Annex I query is asserted here;
-            // a host needing livesim2's $Number$ values supplies its own base
-            // through PlanOptions::with_number_base.
-            assert!(
-                requested
-                    .iter()
-                    .filter(|u| u.contains("/V300/"))
-                    .all(|u| u.ends_with("?foo=bar&tok=1")),
-                "{requested:?}"
-            );
-            return;
+        while let Some(output) = client.next_output() {
+            if let dash_runtime::client::Output::Samples { samples, .. } = output {
+                played.samples += samples.len();
+            }
         }
     }
-    panic!("no matching segment requests: {requested:?}");
+    played
+}
+
+#[test]
+fn livesim2_urlqueryinfo_copies_the_mpd_query_into_segment_requests() {
+    // I.2.3.2: useMPDUrlQuery="true" makes initialQueryString the MPD URL's
+    // query, "foo=bar&tok=1"; I.2.3.3: queryTemplate="$querypart$" copies it
+    // whole; I.2.3.4: appended to each media Segment URL with "?". The
+    // Initialization Segment is not a media Segment and keeps no query.
+    // Join (DASH-IF IOP 4.3.3.2.2): delay max(4 s, 3 * 2.006 s) = 6.018 s,
+    // T_join = 832.5 - 6.018 = 826.482 s, inside Number 413 (826..828 s
+    // with @duration=2, startNumber=0, 5.3.9.5.3).
+    let mpd_bytes =
+        std::fs::read(test_fixtures::require(URLPARAM_2014, "dash url params").unwrap())
+            .expect("MPD bytes");
+    let played = play_urlparam(&mpd_bytes, 16);
+    let base = "http://dash.test/dash/url-params/urlparam-2014-urlqueryinfo/V300/";
+    assert_eq!(
+        played.video[..3],
+        [
+            format!("{base}init.mp4"),
+            format!("{base}898453413.m4s?foo=bar&tok=1"),
+            format!("{base}898453414.m4s?foo=bar&tok=1"),
+        ],
+        "{:?}",
+        played.video
+    );
+    assert!(played.samples > 0, "the committed segments play");
+}
+
+#[test]
+fn mpd_request_parameters_reach_every_mpd_fetch_without_growing() {
+    // Table I.4 "mpd": an MPD-level RequestParam with includeInRequests="mpd"
+    // and queryString="a=1" (I.3.4.2 case 3) is appended to the MPD request
+    // URL (I.3.5.2, "&" because the URL has a query); a second one with
+    // header="X-Param" and queryString="h=2&i=3" becomes the header value
+    // "h=2, i=3" (I.3.5.3). The refresh after minimumUpdatePeriod (2 s)
+    // carries the same URL: parameters are applied to the MPD URL the
+    // client holds, never to a URL that already carries them.
+    let mpd_bytes =
+        std::fs::read(test_fixtures::require(URLPARAM_2014, "dash url params").unwrap())
+            .expect("MPD bytes");
+    let text = String::from_utf8(mpd_bytes).unwrap().replacen(
+        "<Period ",
+        r#"<RequestParam queryString="a=1" includeInRequests="mpd"/><RequestParam queryString="h=2&amp;i=3" header="X-Param" includeInRequests="mpd"/><Period "#,
+        1,
+    );
+    let played = play_urlparam(text.as_bytes(), 16);
+    assert!(played.mpd_urls.len() >= 3, "{:?}", played.mpd_urls);
+    assert_eq!(
+        played.mpd_urls[0].0, URLPARAM_DOC,
+        "the first fetch has no MPD yet"
+    );
+    for (url, headers) in &played.mpd_urls[1..] {
+        assert_eq!(url, &format!("{URLPARAM_DOC}&a=1"));
+        assert_eq!(
+            headers,
+            &vec![("X-Param".to_owned(), "h=2, i=3".to_owned())]
+        );
+    }
+}
+
+#[test]
+fn urlparam_2014_descriptors_concatenate_representation_first() {
+    // I.2.3.3: "a concatenation of Representation-level query string with
+    // AdaptationSet-level string, Period-level query string and, lastly,
+    // MPD-level query string (in this order)".
+    let level = |q: &str| {
+        format!(
+            r#"<SupplementalProperty schemeIdUri="urn:mpeg:dash:urlparam:2014"><up:UrlQueryInfo queryString="{q}" queryTemplate="$querypart$"/></SupplementalProperty>"#
+        )
+    };
+    let xml = format!(
+        r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:up="urn:mpeg:dash:schema:urlparam:2014" type="static" mediaPresentationDuration="PT4S">{}<Period>{}<AdaptationSet mimeType="video/mp4">{}<SegmentTemplate timescale="1000" duration="2000" media="$Number$.m4s"/><Representation id="v" bandwidth="1">{}</Representation></AdaptationSet></Period></MPD>"#,
+        level("m=1"),
+        level("p=1"),
+        level("a=1"),
+        level("r=1"),
+    );
+    assert_eq!(
+        query(&parse(&xml), None).query(),
+        Some("r=1&a=1&p=1&m=1".to_owned())
+    );
 }
 
 const EXTENDED: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:up="urn:mpeg:dash:schema:urlparam:2016"
