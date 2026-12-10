@@ -23,151 +23,143 @@ pub fn importable(mpd: &Mpd) -> bool {
         && mpd.availability_end_time.is_none()
 }
 
+/// 5.3.2.6.3 step 3e: the imported MPD's MPD-level and Period-level
+/// BaseURLs resolved against the imported MPD's own URL (5.6), as absolute
+/// Period BaseURLs.
 fn absolute_bases(mpd: &Mpd, period: &Period, document: &Url) -> Vec<BaseUrl> {
-    let chain = |base: &str| -> String {
-        let mpd_base = mpd.base_urls.first().map(|b| b.url.as_str());
-        let absolute = mpd_base
-            .and_then(|root| Url::parse(root).ok())
-            .and_then(|root| root.join(base).ok())
-            .or_else(|| document.join(base).ok())
-            .unwrap_or_else(|| document.clone());
-        absolute.to_string()
-    };
-    let bases = if period.base_urls.is_empty() {
-        &mpd.base_urls
+    let roots: Vec<Url> = if mpd.base_urls.is_empty() {
+        vec![document.clone()]
     } else {
-        &period.base_urls
+        mpd.base_urls
+            .iter()
+            .filter_map(|b| document.join(&b.url).ok())
+            .collect()
     };
-    if bases.is_empty() {
-        let mut root = BaseUrl::default();
-        root.url = document.to_string();
-        return vec![root];
+    let root = roots.first().cloned().unwrap_or_else(|| document.clone());
+    let absolute = |base: &BaseUrl, url: Url| {
+        let mut out = base.clone();
+        out.url = url.to_string();
+        out
+    };
+    if period.base_urls.is_empty() {
+        if mpd.base_urls.is_empty() {
+            let mut only = BaseUrl::default();
+            only.url = document.to_string();
+            return vec![only];
+        }
+        return mpd
+            .base_urls
+            .iter()
+            .zip(roots)
+            .map(|(base, url)| absolute(base, url))
+            .collect();
     }
-    bases
+    period
+        .base_urls
         .iter()
-        .map(|base| {
-            let mut absolute = base.clone();
-            absolute.url = chain(&base.url);
-            absolute
-        })
+        .filter_map(|base| root.join(&base.url).ok().map(|url| absolute(base, url)))
         .collect()
 }
 
-fn descriptor_key(d: &Descriptor) -> (String, Option<String>) {
-    (d.scheme_id_uri.clone(), d.value.clone())
+fn descriptor_key(d: &Descriptor) -> (&str, Option<&str>) {
+    (d.scheme_id_uri.as_str(), d.value.as_deref())
 }
 
-fn merge_descriptors(base: &mut Vec<Descriptor>, imported: &[Descriptor]) {
-    for descriptor in imported {
-        let key = descriptor_key(descriptor);
-        if let Some(slot) = base.iter_mut().find(|d| descriptor_key(d) == key) {
-            *slot = descriptor.clone();
-        } else {
-            base.push(descriptor.clone());
+/// Step 3c: an imported element replaces its equivalent in place; the others
+/// are appended in document order.
+fn override_by<T: Clone, K: PartialEq>(base: &mut Vec<T>, imported: &[T], key: impl Fn(&T) -> K) {
+    for item in imported {
+        let k = key(item);
+        match base.iter_mut().find(|b| key(b) == k) {
+            Some(slot) => *slot = item.clone(),
+            None => base.push(item.clone()),
         }
     }
 }
 
-fn event_key(e: &broadcast_dash::EventStream) -> (String, Option<String>) {
-    (e.scheme_id_uri.clone(), e.value.clone())
-}
-
-/// Merge an imported MPD into the Linked Period at `period` (5.3.2.6.3).
-/// The caller has already checked [`importable`]. The merge is applied to a
-/// clone and committed only when the resulting Period is valid (step 5).
+/// Merge an imported MPD into the Linked Period at `period` (5.3.2.6.3
+/// step 3). The caller has already checked [`importable`]. The Linked
+/// Period keeps only what step 3b lists; everything else comes from the
+/// imported Period. Nothing in `target` changes unless the merged Period is
+/// valid (step 5), in which case `true` is returned.
 pub fn merge(target: &mut Mpd, period: usize, imported: &Mpd, document: &Url) -> bool {
-    let Some(source) = imported.periods.first() else {
+    let (Some(source), Some(linked)) = (imported.periods.first(), target.periods.get(period))
+    else {
         return false;
     };
-    let Some(linked) = target.periods.get(period) else {
-        return false;
-    };
-    let mut merged = linked.clone();
-    let id = merged.id.clone();
-    let start = merged.start;
-    let duration = merged.duration;
-    let merged_duration = match (duration, source.duration) {
+    let mut merged = source.clone();
+    merged.id = linked.id.clone().or_else(|| source.id.clone());
+    merged.start = linked.start.or(source.start);
+    merged.duration = match (linked.duration, source.duration) {
         (Some(left), Some(right)) => Some(left.min(right)),
         (left, right) => left.or(right),
     };
-    let bases = absolute_bases(imported, source, document);
+    merged.min_buffer_time = imported.min_buffer_time;
+    merged.base_urls = absolute_bases(imported, source, document);
+    merged.xlink = None;
+    merged.imported_mpd = None;
 
-    // 3b: everything on the Linked Period is removed except these fields.
-    merged.bitstream_switching = source.bitstream_switching;
-    merged.base_urls = bases;
-    merged.segment = source.segment.clone();
-    merged.adaptation_sets = source.adaptation_sets.clone();
-    merged.event_streams = source.event_streams.clone();
-    merged.request_params = source.request_params.clone();
-    merged.asset_identifier = source.asset_identifier.clone();
-    merged.preselections = source.preselections.clone();
-    // 3c: imported elements replace equivalent Linked Period elements.
-    for event in &source.event_streams {
-        let key = event_key(event);
-        if let Some(slot) = merged
-            .event_streams
-            .iter_mut()
-            .find(|e| event_key(e) == key)
-        {
-            *slot = event.clone();
-        } else {
-            merged.event_streams.push(event.clone());
-        }
-    }
-    for service in &source.service_descriptions {
-        let key = service.id;
-        let slot = merged.service_descriptions.iter_mut().find(|s| s.id == key);
-        if let Some(slot) = slot {
-            *slot = service.clone();
-        } else {
-            merged.service_descriptions.push(service.clone());
-        }
-    }
-    merge_descriptors(
-        &mut merged.supplemental_properties,
-        &source.supplemental_properties,
+    merged.service_descriptions = linked.service_descriptions.clone();
+    override_by(
+        &mut merged.service_descriptions,
+        &source.service_descriptions,
+        |s| s.id,
     );
-    merge_descriptors(
+    let mut supplemental = source.supplemental_properties.clone();
+    supplemental.extend(imported.supplemental_properties.iter().cloned());
+    merged.supplemental_properties = linked.supplemental_properties.clone();
+    override_by(&mut merged.supplemental_properties, &supplemental, |d| {
+        let (scheme, value) = descriptor_key(d);
+        (scheme.to_owned(), value.map(str::to_owned))
+    });
+    merged.essential_properties = linked.essential_properties.clone();
+    override_by(
         &mut merged.essential_properties,
         &source.essential_properties,
+        |d| {
+            let (scheme, value) = descriptor_key(d);
+            (scheme.to_owned(), value.map(str::to_owned))
+        },
     );
-    merged.imported_mpd = None;
-    merged.id = id;
-    merged.start = start;
-    merged.duration = merged_duration;
-    merged.min_buffer_time = imported.min_buffer_time;
+    merged.event_streams = linked.event_streams.clone();
+    override_by(&mut merged.event_streams, &source.event_streams, |e| {
+        (e.scheme_id_uri.clone(), e.value.clone())
+    });
+    merged.request_params = linked.request_params.clone();
+    merged
+        .request_params
+        .extend(source.request_params.iter().cloned());
+
+    if merged.adaptation_sets.is_empty() {
+        return false;
+    }
+    target.periods[period] = merged;
     for profile in &imported.profiles {
         if !target.profiles.contains(profile) {
             target.profiles.push(profile.clone());
         }
     }
-    if merged.adaptation_sets.is_empty() {
-        return false;
-    }
-    target.periods[period] = merged;
     true
 }
 
-/// A Linked Period's `@earliestResolutionTimeOffset` is not a finite,
-/// non-negative number of seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("invalid earliestResolutionTimeOffset")]
-#[non_exhaustive]
-pub struct InvalidResolutionOffset;
-
-/// The resolution time of a Linked Period: `PeriodStart` minus the caller's
-/// `@earliestResolutionTimeOffset` (default 60 s per the schema).
-pub fn earliest_resolution(period: &Period) -> Result<Duration, InvalidResolutionOffset> {
+/// The playhead position from which a Linked Period may be resolved:
+/// `PeriodStart - @earliestResolutionTimeOffset` (Table 5, default 60 s per
+/// the schema), never before the presentation start. `INF` (a valid
+/// `xs:double`) and any offset past `PeriodStart` resolve at once; a
+/// negative or NaN offset is read as 0, resolving at `PeriodStart`.
+#[must_use]
+pub fn earliest_resolution(period: &Period) -> Duration {
+    let start = period.start.unwrap_or_default();
     let offset = period
         .imported_mpd
         .as_ref()
         .and_then(|i| i.earliest_resolution_time_offset)
         .unwrap_or(DEFAULT_EARLIEST_RESOLUTION_SECONDS);
-    if !offset.is_finite() || offset < 0.0 {
-        return Err(InvalidResolutionOffset);
+    if offset.is_nan() || offset <= 0.0 {
+        return start;
     }
-    let offset = Duration::try_from_secs_f64(offset).map_err(|_| InvalidResolutionOffset)?;
-    Ok(period.start.unwrap_or_default().saturating_sub(offset))
+    let offset = Duration::try_from_secs_f64(offset).unwrap_or(Duration::MAX);
+    start.saturating_sub(offset)
 }
 
 /// The schema's default `@earliestResolutionTimeOffset` (5.3.2.6.2).

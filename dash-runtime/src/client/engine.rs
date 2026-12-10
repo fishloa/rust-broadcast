@@ -22,7 +22,7 @@ use super::meta::ResponseMeta;
 use super::output::{AudioRendition, DropCause, ManifestSelection, Notice, Output, VariantInfo};
 use crate::address::base_index;
 use crate::address::{AddressError, PlanError, PlanOptions, SegmentPlan, plan_representation};
-use crate::mpd::urls::{BaseCandidate, append_query, representation_candidates};
+use crate::mpd::urls::{BaseCandidate, REQUEST_MPD_LINK, append_query, representation_candidates};
 use crate::selection::{RepRef, Selection, SetClass, select};
 use crate::timing::clock::UtcClock;
 use crate::timing::period::{duration_micros, period_timings};
@@ -187,6 +187,16 @@ struct PeriodRun {
     finished: bool,
 }
 
+/// A Linked Period (5.3.2.6) whose imported MPD is not resolved yet.
+struct PendingImport {
+    id: u32,
+    period: usize,
+    url: Url,
+    /// Playhead position, in microseconds, from which it may be requested
+    /// (Table 5).
+    ready_us: i128,
+}
+
 struct PrevPeriod {
     id: Option<String>,
     lanes: Vec<(SetClass, Option<u64>, InitKey)>,
@@ -246,9 +256,12 @@ pub struct DashClient {
     want_mpd: bool,
     mpd_inflight: bool,
     mpd: Option<Mpd>,
-    pending_imports: Vec<(u32, usize, Url, Option<jiff::Timestamp>)>,
-    list_pending: bool,
+    /// Linked Periods awaiting their imported MPD, in document order.
+    pending_imports: Vec<PendingImport>,
     import_inflight: Option<u32>,
+    /// Presentation time, in microseconds, of the latest Media Segment start
+    /// requested: the playhead a Linked Period's resolution waits for.
+    issued_us: i128,
     /// The last MPD request: the MPD URL and the URL sent with its Annex I
     /// parameters.
     mpd_sent: Option<(Url, Url)>,
@@ -438,13 +451,6 @@ fn retain_current_boundaries(
     });
 }
 
-fn import_id(action: &Action) -> u32 {
-    match action {
-        Action::FetchImportedMpd { id, .. } => *id,
-        _ => 0,
-    }
-}
-
 impl DashClient {
     /// A client for the MPD in `config`. Performs no I/O.
     #[must_use]
@@ -469,8 +475,8 @@ impl DashClient {
             mpd_inflight: false,
             mpd: None,
             pending_imports: Vec::new(),
-            list_pending: false,
             import_inflight: None,
+            issued_us: 0,
             mpd_sent: None,
             periods: Vec::new(),
             issue: 0,
@@ -801,56 +807,104 @@ impl DashClient {
         Ok(())
     }
 
-    /// Queue the Linked Periods of a list MPD (5.3.2.6). A Period with an
-    /// unusable `ImportedMPD` URI falls back to a regular Period; exceeding
-    /// the caller's bound is a typed MPD error rather than a silent cap.
+    /// Queue the Linked Periods of a list MPD (5.3.2.6) and start playing the
+    /// Periods before the first of them. Each import is requested once the
+    /// playhead reaches its earliest resolution time (Table 5); exceeding the
+    /// caller's bound is a typed MPD error rather than a silent cap.
     fn prepare_list(&mut self, _now: Instant) -> std::result::Result<(), &'static str> {
         self.phase = Phase::Running;
-        let document = self.doc_url.clone().or_else(|| Some(self.mpd_url.clone()));
+        let document = self.doc_url.clone().unwrap_or_else(|| self.mpd_url.clone());
         let limit = self.dash.max_imported_mpds;
+        let mpd = self.mpd.as_ref().ok_or("no_mpd")?;
+        let timings = period_timings(mpd);
         let mut pending = Vec::new();
-        let mut next_id = 0u32;
-        let mut invalid_offset = false;
-        {
-            let mpd = self.mpd.as_mut().ok_or("no_mpd")?;
-            let mut linked = Vec::new();
-            for (index, period) in mpd.periods.iter().enumerate() {
-                if let Some(import) = &period.imported_mpd {
-                    linked.push((index, import.url.clone()));
-                }
-            }
-            if linked.len() > limit {
+        for (index, period) in mpd.periods.iter().enumerate() {
+            let Some(import) = &period.imported_mpd else {
+                continue;
+            };
+            if pending.len() == limit {
                 return Err("too_many_imported_mpds");
             }
-            for (index, reference) in linked {
-                let url = document
-                    .as_ref()
-                    .and_then(|base| base.join(&reference).ok())
-                    .ok_or("bad_imported_mpd_url")?;
-                let ready = mpd.availability_start_time.and_then(|ast| {
-                    let Ok(early) = crate::mpd::list::earliest_resolution(&mpd.periods[index])
-                    else {
-                        invalid_offset = true;
-                        return None;
-                    };
-                    let at = i128::from(ast.as_microsecond()) + early.as_micros() as i128;
-                    crate::client::engine::live::timestamp_from_micros_i128(at)
-                });
-                pending.push((next_id, index, url, ready));
-                next_id += 1;
-            }
-        }
-        if invalid_offset {
-            return Err("invalid_earliest_resolution_time_offset");
+            let url = document
+                .join(&import.url)
+                .map_err(|_| "bad_imported_mpd_url")?;
+            let earliest = crate::mpd::list::earliest_resolution(period);
+            let start = timings
+                .get(index)
+                .and_then(|t| t.start)
+                .map_or(0, duration_micros);
+            let ready_us = start.min(duration_micros(earliest));
+            let id = u32::try_from(pending.len()).map_err(|_| "too_many_imported_mpds")?;
+            pending.push(PendingImport {
+                id,
+                period: index,
+                url,
+                ready_us,
+            });
         }
         self.pending_imports = pending;
-        if self.pending_imports.is_empty() {
+        self.start_list_periods();
+        Ok(())
+    }
+
+    /// Activate the first Period once it is not waiting for its import.
+    fn start_list_periods(&mut self) {
+        if !self.periods.is_empty() || self.pending_imports.iter().any(|p| p.period == 0) {
+            return;
+        }
+        if self.mpd.as_ref().is_some_and(|m| !m.periods.is_empty()) {
             self.activate(0);
             self.issue = 0;
-        } else {
-            self.list_pending = true;
         }
-        Ok(())
+    }
+
+    /// The playhead of a list MPD: where the next request would start. The
+    /// start of the first Period before any request, the start of the next
+    /// Period once the current one has issued everything.
+    fn list_playhead_us(&self) -> i128 {
+        let Some(mpd) = self.mpd.as_ref() else {
+            return self.issued_us;
+        };
+        let timings = period_timings(mpd);
+        let start_of = |index: usize| {
+            timings
+                .get(index)
+                .and_then(|t| t.start)
+                .map_or(0, duration_micros)
+        };
+        match self.periods.get(self.issue) {
+            None => start_of(0).max(self.issued_us),
+            Some(run) if run.issue_done => start_of(run.index + 1).max(self.issued_us),
+            Some(run) => run.start_us.max(self.issued_us),
+        }
+    }
+
+    fn import_action(&mut self) -> Option<Action> {
+        if self.import_inflight.is_some() {
+            return None;
+        }
+        let playhead = self.list_playhead_us();
+        let at = self
+            .pending_imports
+            .iter()
+            .position(|p| p.ready_us <= playhead)?;
+        let (id, period, url) = {
+            let p = &self.pending_imports[at];
+            (p.id, p.period, p.url.clone())
+        };
+        let (url, headers) = self.with_params(&url, REQUEST_MPD_LINK, |mpd, query| {
+            match mpd.periods.get(period) {
+                Some(p) => crate::mpd::urls::period_request_params(mpd, p, query),
+                None => crate::mpd::urls::mpd_request_params(mpd, query),
+            }
+        });
+        self.import_inflight = Some(id);
+        Some(Action::FetchImportedMpd { id, url, headers })
+    }
+
+    /// Whether Period `index` still waits for its imported MPD.
+    pub(super) fn awaiting_import(&self, index: usize) -> bool {
+        self.pending_imports.iter().any(|p| p.period == index)
     }
 
     /// Deliver an imported MPD. A failed resolution leaves the Linked Period
@@ -873,40 +927,27 @@ impl DashClient {
         final_url: Option<&str>,
         now: Instant,
     ) -> std::result::Result<(), Error> {
-        let Some(at) = self
-            .pending_imports
-            .iter()
-            .position(|(i, _, _, _)| *i == id)
-        else {
+        let Some(at) = self.pending_imports.iter().position(|p| p.id == id) else {
             return Err(Error::UnrequestedImportedMpd { id });
         };
-        let (_, period_index, url, _) = self.pending_imports.remove(at);
-        let url = final_url.and_then(|f| Url::parse(f).ok()).unwrap_or(url);
-        let imported = match Mpd::parse_with(bytes, &self.cfg.limits) {
-            Ok(m) => m,
-            Err(_) => {
-                self.fallback_period(period_index);
-                return Ok(());
-            }
-        };
-        if !crate::mpd::list::importable(&imported) {
-            self.fallback_period(period_index);
-            return Ok(());
+        if self.import_inflight == Some(id) {
+            self.import_inflight = None;
         }
-        let merged = {
-            let Some(target) = self.mpd.as_mut() else {
-                return Ok(());
-            };
-            crate::mpd::list::merge(target, period_index, &imported, &url)
+        let pending = self.pending_imports.remove(at);
+        let url = final_url
+            .and_then(|f| Url::parse(f).ok())
+            .unwrap_or(pending.url);
+        let merged = match Mpd::parse_with(bytes, &self.cfg.limits) {
+            Ok(imported) if crate::mpd::list::importable(&imported) => match self.mpd.as_mut() {
+                Some(target) => crate::mpd::list::merge(target, pending.period, &imported, &url),
+                None => false,
+            },
+            _ => false,
         };
         if !merged {
-            self.fallback_period(period_index);
+            self.fallback_period(pending.period);
         }
-        if self.pending_imports.is_empty() {
-            self.list_pending = false;
-            self.activate(0);
-            self.issue = 0;
-        }
+        self.start_list_periods();
         let _ = now;
         Ok(())
     }
@@ -922,9 +963,9 @@ impl DashClient {
         if let Some(mpd) = self.mpd.as_mut() {
             if remove && index < mpd.periods.len() {
                 mpd.periods.remove(index);
-                for (_, period_index, _, _) in &mut self.pending_imports {
-                    if *period_index > index {
-                        *period_index -= 1;
+                for pending in &mut self.pending_imports {
+                    if pending.period > index {
+                        pending.period -= 1;
                     }
                 }
             } else if let Some(period) = mpd.periods.get_mut(index) {
@@ -943,18 +984,10 @@ impl DashClient {
         if self.import_inflight == Some(id) {
             self.import_inflight = None;
         }
-        let at = self
-            .pending_imports
-            .iter()
-            .position(|(i, _, _, _)| *i == id);
-        if let Some(at) = at {
-            let (_, index, _, _) = self.pending_imports.remove(at);
-            self.fallback_period(index);
-            if self.pending_imports.is_empty() {
-                self.list_pending = false;
-                self.activate(0);
-                self.issue = 0;
-            }
+        if let Some(at) = self.pending_imports.iter().position(|p| p.id == id) {
+            let pending = self.pending_imports.remove(at);
+            self.fallback_period(pending.period);
+            self.start_list_periods();
         }
         FailureClass::GiveUp
     }
@@ -999,31 +1032,8 @@ impl DashClient {
         if let Some(a) = self.mpd_action(now) {
             return Some(a);
         }
-        if self.list_pending {
-            if self.import_inflight.is_some() {
-                return None;
-            }
-            if self
-                .pending_imports
-                .first()
-                .and_then(|(_, _, _, ready)| *ready)
-                .is_some_and(|ready| {
-                    self.utc_now(now)
-                        .is_some_and(|utc| utc < i128::from(ready.as_microsecond()))
-                })
-            {
-                return None;
-            }
-            let action =
-                self.pending_imports
-                    .first()
-                    .map(|(id, _, url, _)| Action::FetchImportedMpd {
-                        id: *id,
-                        url: url.clone(),
-                        headers: Vec::new(),
-                    })?;
-            self.import_inflight = Some(import_id(&action));
-            return Some(action);
+        if let Some(a) = self.import_action() {
+            return Some(a);
         }
         if self.phase != Phase::Running {
             return None;
@@ -1142,6 +1152,8 @@ impl DashClient {
     }
 
     fn issue_segment(&mut self, pi: usize, li: usize) -> bool {
+        let period_start_us = self.periods[pi].start_us;
+        let issued_us = &mut self.issued_us;
         let lane = &mut self.periods[pi].lanes[li];
         let ri = lane.reps.len() - 1;
         let rep = &mut lane.reps[ri];
@@ -1172,6 +1184,7 @@ impl DashClient {
         let plan_index = rep.next_issue;
         rep.next_issue += 1;
         rep.last_time = Some(seg.time_ticks);
+        *issued_us = (*issued_us).max(period_start_us + seg.start.as_micros());
         let rep_id = rep.id;
         lane.queue.push_back(Slot {
             id: Some(id),

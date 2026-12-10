@@ -372,7 +372,7 @@ impl DashClient {
         let Some(mpd) = self.mpd.as_ref() else {
             return false;
         };
-        if next >= mpd.periods.len() {
+        if next >= mpd.periods.len() || self.awaiting_import(next) {
             return false;
         }
         mpd.kind == PresentationType::Static

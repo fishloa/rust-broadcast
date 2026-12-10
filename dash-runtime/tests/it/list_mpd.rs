@@ -487,3 +487,31 @@ fn a_rejected_merge_leaves_the_target_untouched() {
     ));
     assert_eq!(target, before);
 }
+
+#[test]
+fn mpdlink_parameters_reach_the_imported_mpd_request() {
+    // Table I.4 "mpdlink": an MPD-level RequestParam (queryString "t=1")
+    // and a Linked-Period-level one with header "X-Ad" (queryString
+    // "p=2&q=3") apply to the import request: the query is appended with
+    // "?" (I.3.5.2) and the header value is "p=2, q=3" (I.3.5.3).
+    let list = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S">
+      <RequestParam queryString="t=1" includeInRequests="mpdlink"/>
+      <Period id="p" start="PT0S" duration="PT6S">
+       <RequestParam queryString="p=2&amp;q=3" header="X-Ad" includeInRequests="mpdlink"/>
+       <ImportedMPD>imported/ad1/manifest.mpd</ImportedMPD>
+      </Period></MPD>"#;
+    let mut client = client();
+    let now = Instant::ZERO;
+    assert!(matches!(client.poll(now), Some(Action::FetchMpd { .. })));
+    client
+        .on_mpd_with(list.as_bytes(), &ResponseMeta::at(now), now)
+        .unwrap();
+    let Some(Action::FetchImportedMpd { url, headers, .. }) = client.poll(now) else {
+        panic!("the import is requested");
+    };
+    assert_eq!(
+        url.as_str(),
+        "http://dash.test/imported/ad1/manifest.mpd?t=1"
+    );
+    assert_eq!(headers, vec![("X-Ad".to_owned(), "p=2, q=3".to_owned())]);
+}
