@@ -1849,34 +1849,15 @@ fn spawn_push_outputs(
                     }
                 }));
             }
-            crate::output::OutputKind::DashifPush {
-                url,
-                playlist_name,
-                delete_after_secs,
-            } => {
-                let (url, playlist_name, delete_after_secs) =
-                    (url.clone(), playlist_name.clone(), *delete_after_secs);
+            crate::output::OutputKind::DashifPush(spec) => {
+                let spec = spec.clone();
                 let store_push = Arc::clone(&store);
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let store = Arc::clone(&store_push);
-                    let config = crate::push::dashif::sender_config(
-                        &url,
-                        playlist_name.as_deref(),
-                        delete_after_secs,
-                        jiff::Timestamp::now(),
-                    );
+                    let spec = spec.clone();
                     async move {
-                        match config {
-                            Ok(config) => {
-                                crate::push::dashif::drive_dashif_push(
-                                    store, trunk, config, cancel,
-                                )
-                                .await;
-                            }
-                            Err((field, reason)) => {
-                                tracing::error!(%field, reason, "dashif push output skipped");
-                            }
-                        }
+                        let init = move || store.init_bytes(crate::route::SPTS_PROGRAM_ID);
+                        crate::push::dashif::run_dashif_push(&spec, trunk, init, cancel).await;
                     }
                 }));
             }

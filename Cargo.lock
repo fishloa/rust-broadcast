@@ -2654,6 +2654,7 @@ dependencies = [
  "mpeg-ts",
  "parking_lot",
  "quick-xml",
+ "rcgen",
  "reqwest",
  "rtc-dtls",
  "rtc-stun",

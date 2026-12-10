@@ -430,6 +430,8 @@ pub enum ConfigField {
     RoutesOutputsReconnectBackoffSteps,
     /// The config field `routes.outputs[].url` failed validation.
     RoutesOutputsUrl,
+    /// The config field `routes.outputs[].client_certificate` failed validation.
+    RoutesOutputsClientCertificate,
     /// The config field `routes.outputs[].delete_after_secs` failed validation.
     RoutesOutputsDeleteAfterSecs,
     /// The config field `routes.outputs[].playlist_name` failed validation.
@@ -513,6 +515,7 @@ impl ConfigField {
             Self::RoutesOutputsReconnectBackoffCap => "routes.outputs[].reconnect.backoff.cap",
             Self::RoutesOutputsReconnectBackoffSteps => "routes.outputs[].reconnect.backoff.steps",
             Self::RoutesOutputsUrl => "routes.outputs[].url",
+            Self::RoutesOutputsClientCertificate => "routes.outputs[].client_certificate",
             Self::RoutesOutputsDeleteAfterSecs => "routes.outputs[].delete_after_secs",
             Self::RoutesOutputsPlaylistName => "routes.outputs[].playlist_name",
             Self::TargetDurationSecs => "target_duration_secs",

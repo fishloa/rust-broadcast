@@ -622,6 +622,79 @@ impl std::fmt::Debug for AuthSpec {
     }
 }
 
+/// A `dashif_push` output (#4538): the publishing point and how the
+/// sender authenticates there.
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq)]
+#[non_exhaustive]
+pub struct DashifPushSpec {
+    /// The publishing point URL (`http` or `https`). Userinfo in it is used
+    /// as Basic/Digest credentials, as `auth` would be.
+    pub url: String,
+    /// The media playlist's name without its extension (default `"media"`).
+    #[serde(default)]
+    pub playlist_name: Option<String>,
+    /// Seconds after a segment leaves the playlist window before it is
+    /// DELETEd (§7.1.1); omitted leaves uploaded segments in place.
+    #[serde(default)]
+    pub delete_after_secs: Option<f64>,
+    /// Credentials answering the receiver's challenge (DASH-IF ingest §5.2
+    /// items 6-7: Basic or Digest from a password, or a Bearer token).
+    /// Never written back out.
+    #[serde(default, skip_serializing)]
+    pub auth: Option<AuthSpec>,
+    /// A TLS client certificate for mutual authentication (§5.2 items 6-7).
+    #[serde(default)]
+    pub client_certificate: Option<ClientCertificateSpec>,
+}
+
+impl DashifPushSpec {
+    /// A push to `url` with every other setting at its default.
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            playlist_name: None,
+            delete_after_secs: None,
+            auth: None,
+            client_certificate: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for DashifPushSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DashifPushSpec")
+            .field("url", &crate::redact::redact_destination(&self.url))
+            .field("playlist_name", &self.playlist_name)
+            .field("delete_after_secs", &self.delete_after_secs)
+            .field("auth", &self.auth)
+            .field("client_certificate", &self.client_certificate)
+            .finish()
+    }
+}
+
+/// A TLS client certificate and its private key, each a PEM file.
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ClientCertificateSpec {
+    /// The PEM file holding the certificate chain, leaf first.
+    pub certificate_pem_file: String,
+    /// The PEM file holding the certificate's private key.
+    pub private_key_pem_file: String,
+}
+
+impl ClientCertificateSpec {
+    /// A certificate chain and key read from these two PEM files.
+    pub fn new(
+        certificate_pem_file: impl Into<String>,
+        private_key_pem_file: impl Into<String>,
+    ) -> Self {
+        Self {
+            certificate_pem_file: certificate_pem_file.into(),
+            private_key_pem_file: private_key_pem_file.into(),
+        }
+    }
+}
+
 impl AuthSpec {
     /// Converts to the scheme-agnostic [`Credentials`] the RTSP source /
     /// HTTP sources actually authenticate with.
@@ -2489,19 +2562,17 @@ impl Route {
         // configuration rules (#4538), so a bad URL or playlist name is a
         // config error rather than a push task that never starts.
         for kind in &self.outputs {
-            if let OutputKind::DashifPush {
-                url,
-                playlist_name,
-                delete_after_secs,
-            } = kind
-            {
-                crate::push::dashif::sender_config(
-                    url,
-                    playlist_name.as_deref(),
-                    *delete_after_secs,
-                    jiff::Timestamp::UNIX_EPOCH,
-                )
-                .map_err(|(field, reason)| MultimuxError::ConfigInvalid { field, reason })?;
+            if let OutputKind::DashifPush(spec) = kind {
+                crate::push::dashif::sender_config(spec, jiff::Timestamp::UNIX_EPOCH)
+                    .map_err(|(field, reason)| MultimuxError::ConfigInvalid { field, reason })?;
+                if let Some(identity) = &spec.client_certificate {
+                    crate::source::client_host::client_identity(identity).map_err(|reason| {
+                        MultimuxError::ConfigInvalid {
+                            field: ConfigField::RoutesOutputsClientCertificate,
+                            reason,
+                        }
+                    })?;
+                }
             }
         }
         // An `rtsp_push` URL is parsed/validated at config time too, so a URL

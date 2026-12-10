@@ -143,17 +143,7 @@ pub enum OutputKind {
     /// uploads under `<url>/<start time in Unix seconds>/` so object names
     /// never repeat across sessions (§7.1.2). Needs an fMP4 route.
     #[serde(rename = "dashif_push")]
-    DashifPush {
-        /// The publishing point URL (`http` or `https`).
-        url: String,
-        /// The media playlist's name without `.m3u8` (default `"media"`).
-        #[serde(default)]
-        playlist_name: Option<String>,
-        /// Seconds after a segment leaves the playlist window before it is
-        /// DELETEd (§7.1.1); omitted leaves uploaded segments in place.
-        #[serde(default)]
-        delete_after_secs: Option<f64>,
-    },
+    DashifPush(crate::config::DashifPushSpec),
     /// External output scheme resolved at runtime via
     /// [`crate::registry::SchemeRegistry`]. `type_tag` selects the registered
     /// factory; `params` is passed opaquely to it. JSON (this variant is not
@@ -234,16 +224,7 @@ impl std::fmt::Debug for OutputKind {
                 .field("format", format)
                 .field("reconnect", reconnect)
                 .finish(),
-            OutputKind::DashifPush {
-                url,
-                playlist_name,
-                delete_after_secs,
-            } => f
-                .debug_struct("DashifPush")
-                .field("url", &crate::redact::redact_destination(url))
-                .field("playlist_name", playlist_name)
-                .field("delete_after_secs", delete_after_secs)
-                .finish(),
+            OutputKind::DashifPush(spec) => f.debug_tuple("DashifPush").field(spec).finish(),
             OutputKind::Custom { type_tag, .. } => f
                 .debug_struct("Custom")
                 .field("type_tag", type_tag)
@@ -273,7 +254,7 @@ impl OutputKind {
             OutputKind::SrtPush { .. } => "srt_push",
             OutputKind::RtmpPush { .. } => "rtmp_push",
             OutputKind::RtspPush { .. } => "rtsp_push",
-            OutputKind::DashifPush { .. } => "dashif_push",
+            OutputKind::DashifPush(_) => "dashif_push",
             OutputKind::Custom { type_tag, .. } => type_tag,
             #[cfg(feature = "whep")]
             OutputKind::Whep { .. } => "whep",
@@ -289,7 +270,7 @@ impl OutputKind {
             OutputKind::SrtPush { .. }
                 | OutputKind::RtmpPush { .. }
                 | OutputKind::RtspPush { .. }
-                | OutputKind::DashifPush { .. }
+                | OutputKind::DashifPush(_)
         )
     }
 
@@ -345,7 +326,7 @@ impl OutputKind {
             OutputKind::SrtPush { .. }
             | OutputKind::RtmpPush { .. }
             | OutputKind::RtspPush { .. }
-            | OutputKind::DashifPush { .. } => Err(crate::MultimuxError::OutputNotBuildable {
+            | OutputKind::DashifPush(_) => Err(crate::MultimuxError::OutputNotBuildable {
                 kind: self.name().to_string(),
             }),
             OutputKind::Custom { .. } => Err(crate::MultimuxError::OutputNotBuildable {

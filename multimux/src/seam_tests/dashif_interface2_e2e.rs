@@ -373,11 +373,9 @@ async fn a_dashif_push_output_uploads_the_route_to_the_receiver() {
             },
             vec![
                 OutputKind::LlHls,
-                OutputKind::DashifPush {
-                    url: format!("http://{ingest}/live/cam"),
-                    playlist_name: None,
-                    delete_after_secs: None,
-                },
+                OutputKind::DashifPush(crate::config::DashifPushSpec::new(format!(
+                    "http://{ingest}/live/cam"
+                ))),
             ],
         )]
     });
@@ -629,4 +627,224 @@ async fn review_m9_bodies_in_flight_share_one_budget() {
         .send(reqwest::Method::PUT, "/live/c.m4s", &vec![0u8; HELD])
         .await;
     assert_eq!(third.status(), StatusCode::OK);
+}
+
+/// Review M7: a `dashif_push` output answers its receiver's challenge with
+/// the configured `auth` and uploads behind it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_m7_push_answers_the_receivers_challenge() {
+    let started = jiff::Timestamp::now().as_second();
+    let spec = OutputAuthSpec::Basic {
+        username: "enc".into(),
+        password: "pw".into(),
+    };
+    let rig = start(Some(spec), |ingest| {
+        let mut push = crate::config::DashifPushSpec::new(format!("http://{ingest}/live/cam"));
+        push.auth = Some(crate::config::AuthSpec::Password {
+            username: "enc".into(),
+            password: "pw".into(),
+        });
+        vec![route(
+            "cam",
+            InputSpec::File {
+                path: fixture_string("ts/h264-aac.ts"),
+                loop_file: true,
+            },
+            vec![OutputKind::LlHls, OutputKind::DashifPush(push)],
+        )]
+    });
+    let deadline = tokio::time::Instant::now() + PUSH_WAIT;
+    loop {
+        let mut found = false;
+        for secs in started..=jiff::Timestamp::now().as_second() {
+            let r = rig
+                .send(
+                    reqwest::Method::GET,
+                    &format!("/live/cam/{secs}/media.m3u8"),
+                    b"",
+                )
+                .await;
+            found |= r.status() == StatusCode::OK;
+        }
+        if found {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "nothing pushed behind auth"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// A receiver standing in for a misbehaving one: the first request fails
+/// with 500, the second is redirected to `/alt/...`, the third stalls past
+/// its upload deadline; every later one is stored.
+#[derive(Clone, Default)]
+struct Flaky {
+    seen: std::sync::Arc<parking_lot::Mutex<Vec<(String, String, Vec<u8>)>>>,
+}
+
+async fn flaky(
+    axum::extract::State(state): axum::extract::State<Flaky>,
+    req: axum::extract::Request,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let method = req.method().to_string();
+    let path = req.uri().path().to_owned();
+    let body = axum::body::to_bytes(req.into_body(), 1 << 20)
+        .await
+        .unwrap_or_default()
+        .to_vec();
+    let n = {
+        let mut seen = state.seen.lock();
+        seen.push((method, path.clone(), body));
+        seen.len()
+    };
+    match n {
+        1 => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        2 => (
+            StatusCode::TEMPORARY_REDIRECT,
+            [("location", format!("/alt{path}"))],
+        )
+            .into_response(),
+        3 => {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            StatusCode::OK.into_response()
+        }
+        _ => StatusCode::OK.into_response(),
+    }
+}
+
+fn publish(trunk: &std::sync::Arc<media_plane::trunk::Trunk>, count: u32) {
+    let writer = trunk.segment_writer().expect("segment writer");
+    for seq in 1..=count {
+        writer
+            .publish_segment(media_plane::trunk::SegmentEntry::new(
+                bytes::Bytes::from(vec![seq as u8; 16]),
+                media_plane::ids::SegmentSeq::new(seq),
+                Duration::from_millis(500),
+                broadcast_core::stage::Instant::from_millis(u64::from(seq) * 500),
+                false,
+            ))
+            .expect("published");
+    }
+}
+
+/// Review m3 and m10: the push driver survives a 5xx, a redirect and an
+/// upload that times out, names objects by their own names in the playlist,
+/// and ends the stream with `EXT-X-ENDLIST` when it stops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_m10_push_driver_failure_paths_and_end_of_stream() {
+    let state = Flaky::default();
+    let (addr, listener) = bind_tcp();
+    let app = axum::Router::new()
+        .fallback(flaky)
+        .with_state(state.clone());
+    let stop = tokio_util::sync::CancellationToken::new();
+    let server = tokio::spawn(crate::origin::serve_hyper_util(listener, app, stop.clone()));
+    let trunk = media_plane::trunk::Trunk::new(
+        crate::source::base_trunk_config().with_segment_capacity(test_harness::values::nz(64)),
+    );
+    let config = crate::push::dashif::sender_config(
+        &crate::config::DashifPushSpec::new(format!("http://{addr}/live")),
+        jiff::Timestamp::from_second(1_765_000_000).unwrap(),
+    )
+    .unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let client = crate::source::client_host::http_client().unwrap();
+    let push = {
+        let trunk = std::sync::Arc::clone(&trunk);
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            crate::push::dashif::drive_dashif_push(
+                &client,
+                trunk,
+                || Some(bytes::Bytes::from_static(b"init")),
+                config,
+                cancel,
+            )
+            .await;
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    publish(&trunk, 4);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let uploaded = state
+            .seen
+            .lock()
+            .iter()
+            .filter(|(_, p, _)| p.ends_with(".m4s"))
+            .count();
+        if uploaded >= 4 || tokio::time::Instant::now() > deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(20), push)
+        .await
+        .expect("push stops")
+        .unwrap();
+    stop.cancel();
+    let _ = server.await;
+    let seen = state.seen.lock().clone();
+    assert!(
+        seen.iter().any(|(_, p, _)| p.starts_with("/alt/live/")),
+        "{:?}",
+        paths(&seen)
+    );
+    let playlists: Vec<String> = seen
+        .iter()
+        .filter(|(_, p, _)| p.ends_with("media.m3u8"))
+        .map(|(_, _, b)| String::from_utf8_lossy(b).into_owned())
+        .collect();
+    let last = playlists.last().expect("a playlist went up");
+    assert!(last.contains("#EXT-X-ENDLIST"), "{last}");
+    assert!(!last.contains("/alt/") && !last.contains("http"), "{last}");
+}
+
+fn paths(seen: &[(String, String, Vec<u8>)]) -> Vec<String> {
+    seen.iter().map(|(m, p, _)| format!("{m} {p}")).collect()
+}
+
+/// Review M7: a TLS client certificate is read from PEM files, and an
+/// unreadable one is a config error naming its field.
+#[test]
+fn review_m7_client_certificates_load_from_pem_files() {
+    let cert = rcgen::generate_simple_self_signed(vec!["encoder.test".into()]).unwrap();
+    let dir = test_fixtures::process::scratch_dir("dashif-push-cert");
+    let cert_path = dir.path().join("cert.pem");
+    let key_path = dir.path().join("key.pem");
+    std::fs::write(&cert_path, cert.cert.pem()).unwrap();
+    std::fs::write(&key_path, cert.signing_key.serialize_pem()).unwrap();
+    let spec = crate::config::ClientCertificateSpec::new(
+        cert_path.to_string_lossy(),
+        key_path.to_string_lossy(),
+    );
+    let identity = crate::source::client_host::client_identity(&spec).expect("loads");
+    assert_eq!(identity.0.len(), 1);
+    assert!(crate::source::client_host::http_client_with(Some(identity), None).is_ok());
+
+    let mut push = crate::config::DashifPushSpec::new("https://rx/live");
+    push.client_certificate = Some(crate::config::ClientCertificateSpec::new(
+        cert_path.to_string_lossy(),
+        dir.path().join("missing.pem").to_string_lossy(),
+    ));
+    let mut config = Config::default().with_routes(vec![route(
+        "cam",
+        InputSpec::File {
+            path: fixture_string("ts/h264-aac.ts"),
+            loop_file: true,
+        },
+        vec![OutputKind::LlHls, OutputKind::DashifPush(push)],
+    )]);
+    config.window_segments = 8;
+    match config.validate() {
+        Err(crate::MultimuxError::ConfigInvalid { field, .. }) => {
+            assert_eq!(field, crate::ConfigField::RoutesOutputsClientCertificate);
+        }
+        other => panic!("expected ConfigInvalid, got {other:?}"),
+    }
 }
