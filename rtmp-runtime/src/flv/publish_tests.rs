@@ -267,3 +267,64 @@ fn an_enhanced_publish_states_fourcc_codec_ids_and_ex_sequence_starts() {
     assert_eq!((track.fourcc, track.data), (AudioFourCc::Opus, opus_head));
     assert!(publish_open(&[]).is_err(), "no track describes no stream");
 }
+
+/// A second track of a media type opens as an E-RTMP multitrack message
+/// (`OneTrack`, trackId 1, "Multitrack Streaming via Enhanced RTMP"): a
+/// legacy AAC track then uses the `mp4a` FourCC, and `onMetaData` describes
+/// it in `audioTrackIdInfoMap` ("Enhancing onMetaData").
+#[test]
+fn a_second_track_of_a_kind_opens_as_multitrack() {
+    use crate::flv::{
+        AudioFourCc, AudioPacketType, AudioTag, AvMultitrackType, ExTrackId, ExTracks,
+    };
+    use broadcast_core::Parse;
+    let tracks = alloc::vec![
+        PublishTrack::Audio {
+            sample_rate: 44_100,
+            channel_count: 1,
+            asc: Vec::from(ASC),
+        },
+        PublishTrack::Audio {
+            sample_rate: 48_000,
+            channel_count: 2,
+            asc: alloc::vec![0x11, 0x90],
+        },
+    ];
+    let plan = publish_open(&tracks).expect("two audio tracks");
+    assert_eq!(plan.len(), 3);
+    let PublishMessage::SequenceHeader { body, .. } = &plan[2] else {
+        panic!("the second sequence header");
+    };
+    let AudioTag::Enhanced(audio) = AudioTag::parse(body).expect("audio body") else {
+        panic!("an E-RTMP body");
+    };
+    assert_eq!(audio.packet_type, AudioPacketType::SequenceStart);
+    let ExTracks::Multitrack {
+        multitrack_type,
+        tracks,
+    } = &audio.tracks
+    else {
+        panic!("multitrack");
+    };
+    assert_eq!(*multitrack_type, AvMultitrackType::OneTrack);
+    assert_eq!(tracks[0].track_id, ExTrackId::new(1));
+    assert_eq!(tracks[0].fourcc, AudioFourCc::Aac);
+    assert_eq!(tracks[0].data, [0x11, 0x90]);
+    let PublishMessage::Metadata(body) = &plan[0] else {
+        panic!("metadata");
+    };
+    let metadata = OnMetadata::parse(body, TEST_AMF0_LIMITS).expect("onMetaData");
+    let Some(Amf0Value::Object(map)) = metadata.property("audioTrackIdInfoMap") else {
+        panic!("an audioTrackIdInfoMap");
+    };
+    assert_eq!(map[0].0, "1");
+    let Amf0Value::Object(entry) = &map[0].1 else {
+        panic!("a track entry");
+    };
+    assert!(entry.contains(&(
+        "audiocodecid".into(),
+        Amf0Value::Number(AudioFourCc::Aac.to_metadata_id())
+    )));
+    assert!(entry.contains(&("samplerate".into(), Amf0Value::Number(48_000.0))));
+    assert!(entry.contains(&("channels".into(), Amf0Value::Number(2.0))));
+}
