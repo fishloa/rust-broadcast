@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 - RBSP emulation-prevention unescape and escape copy clean spans between byte-pattern matches instead of pushing one byte at a time (64 KiB NAL: unescape 423 µs → 15.5 µs, −96%; escape 176 µs → 39.7 µs, −69%; byte-identical output).
 - AC-3 and DTS first-syncword searches use SIMD-backed byte-pattern matching instead of a bounds-checked read at every offset (no dedicated bench; one scan per buffer instead of one cursor construction per byte, byte-identical offsets).
 - Annex B NAL iteration is lazy and length-prefixed conversion can visit each NAL in the same scan, replacing a second position list and scan on the TS → CMAF video path (`h264-aac-40s.ts` conversion 144.9 → 78.7 µs, 45.7% faster; smaller fixtures within noise); trailing zero-byte stripping and every existing signature are unchanged.
+
 ### Added
 
 - `annexb::annexb_to_length_prefixed_with` converts an access unit to length-prefixed form and visits each NAL in the same scan, so a caller that also needs a per-access-unit flag does not walk the NALs twice.
