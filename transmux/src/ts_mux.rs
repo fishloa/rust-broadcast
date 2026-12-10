@@ -730,7 +730,7 @@ pub struct TsMuxStage {
     continuity: TsContinuity,
     /// Built packets awaiting release, ascending by interleave key with equal
     /// keys in insertion order (the stable-sort order the mux describes).
-    pending: Vec<TaggedPacket>,
+    pending: VecDeque<TaggedPacket>,
     /// Per-sample packetisation scratch, cleared for each sample so a feed does
     /// not allocate its packet run or its PES.
     scratch: Vec<TaggedPacket>,
@@ -848,7 +848,7 @@ impl TsMuxStage {
             pat: None,
             pmt: None,
             continuity: TsContinuity::new(),
-            pending: Vec::new(),
+            pending: VecDeque::new(),
             scratch: Vec::new(),
             pes_buf: Vec::new(),
             last_pcr_at: None,
@@ -957,7 +957,7 @@ impl TsMuxStage {
         if !self.started && self.pending.is_empty() {
             return;
         }
-        if self.pending.last().is_some_and(|held| held.psi) {
+        if self.pending.back().is_some_and(|held| held.psi) {
             return;
         }
         let key = self.last_fed_at.unwrap_or(0);
@@ -1230,7 +1230,7 @@ impl TsMuxStage {
         let limit = fed
             .saturating_sub(1)
             .min(previous.saturating_add(MAX_PCR_INTERVAL_TICKS));
-        let ready = self.pending.partition_point(|packet| packet.order <= limit);
+        let ready = insertion_point(&self.pending, (limit, TIELESS));
         self.emit(ready)
     }
 
@@ -1255,7 +1255,8 @@ impl TsMuxStage {
         let mut bytes: Vec<u8> =
             Vec::with_capacity(ready * TS_PACKET_SIZE + psi_room * TS_PACKET_SIZE);
         let mut pending = core::mem::take(&mut self.pending);
-        for tagged in pending.drain(..ready) {
+        for _ in 0..ready {
+            let tagged = pending.pop_front().expect("ready packets are held");
             let key = tagged.order;
             if tagged.psi {
                 if !(self.started && self.psi_fresh && self.pat.is_some()) {
@@ -1388,17 +1389,31 @@ pub(crate) fn mux_media_with(media: &Media, psi_interval: Option<Duration>) -> R
     Ok(bytes)
 }
 
+fn insertion_point(pending: &VecDeque<TaggedPacket>, key: (u64, u32)) -> usize {
+    let mut low = 0usize;
+    let mut high = pending.len();
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let held = &pending[middle];
+        if (held.order, held.track_index) <= key {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
 /// Insert `packet` into `pending` after every packet with the same or an
 /// earlier interleave key, keeping the sequence ordered by key with equal keys
 /// in insertion order (the stable order the batch mux produces).
 fn insert_packet(
-    pending: &mut Vec<TaggedPacket>,
+    pending: &mut VecDeque<TaggedPacket>,
     sort_key: u64,
     track_index: u32,
     packet: [u8; TS_PACKET_SIZE],
 ) {
-    let at =
-        pending.partition_point(|held| (held.order, held.track_index) <= (sort_key, track_index));
+    let at = insertion_point(pending, (sort_key, track_index));
     pending.insert(
         at,
         TaggedPacket {
@@ -1412,9 +1427,8 @@ fn insert_packet(
 
 /// Insert a PSI placeholder at `sort_key`, ordered among that key's packets by
 /// `track_index` like a packet of that track.
-fn insert_psi_marker(pending: &mut Vec<TaggedPacket>, sort_key: u64, track_index: u32) {
-    let at =
-        pending.partition_point(|held| (held.order, held.track_index) <= (sort_key, track_index));
+fn insert_psi_marker(pending: &mut VecDeque<TaggedPacket>, sort_key: u64, track_index: u32) {
+    let at = insertion_point(pending, (sort_key, track_index));
     pending.insert(
         at,
         TaggedPacket {
@@ -3960,5 +3974,109 @@ mod tests {
             )
             .expect_err("no elementary PID left");
         assert_eq!(format!("{err:?}"), "PidSpaceExhausted");
+    }
+
+    /// The Vec-based insertion/release the VecDeque replaced, kept as an
+    /// executable oracle: equal keys must keep insertion order in both.
+    fn oracle_insert(
+        pending: &mut Vec<TaggedPacket>,
+        sort_key: u64,
+        track_index: u32,
+        packet: [u8; TS_PACKET_SIZE],
+    ) {
+        let at = pending.partition_point(|held| {
+            (held.order, held.track_index) <= (sort_key, track_index)
+        });
+        pending.insert(
+            at,
+            TaggedPacket {
+                order: sort_key,
+                track_index,
+                packet,
+                psi: false,
+            },
+        );
+    }
+
+    fn oracle_release(pending: &mut Vec<TaggedPacket>, limit: u64, out: &mut Vec<Vec<u8>>) {
+        let ready = pending.partition_point(|held| held.order <= limit);
+        for held in pending.drain(..ready) {
+            out.push(held.packet.to_vec());
+        }
+    }
+
+    fn release_new(
+        pending: &mut VecDeque<TaggedPacket>,
+        limit: u64,
+        out: &mut Vec<Vec<u8>>,
+    ) {
+        let ready = insertion_point(pending, (limit, TIELESS));
+        for _ in 0..ready {
+            out.push(
+                pending
+                    .pop_front()
+                    .expect("ready packets are held")
+                    .packet
+                    .to_vec(),
+            );
+        }
+    }
+
+    #[test]
+    fn vecdeque_pending_matches_vec_oracle_with_stable_equal_keys() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            state
+        };
+        let mut work: Vec<(u64, u32, [u8; TS_PACKET_SIZE])> = Vec::new();
+        for _ in 0..512 {
+            let word = next();
+            let key = word % 23;
+            let track = (word >> 32) % 4;
+            let mut packet = [0u8; TS_PACKET_SIZE];
+            for byte in &mut packet {
+                *byte = (next() & 0xFF) as u8;
+            }
+            work.push((key, track as u32, packet));
+        }
+        let media = test_harness::collect::media_from_ts(
+            &test_fixtures::read("ts/h264-aac.ts"),
+        )
+        .expect("fixture demuxes");
+        for (track, collected) in media.tracks.iter().enumerate() {
+            for sample in &collected.samples {
+                let key = sample
+                    .timing
+                    .and_then(|timing| timing.dts())
+                    .unwrap_or_default()
+                    .unsigned_abs();
+                let mut packet = [0u8; TS_PACKET_SIZE];
+                packet[0] = sample.data.first().copied().unwrap_or_default();
+                work.push((key, track as u32, packet));
+            }
+        }
+        work.sort_by_key(|(key, _, _)| *key);
+
+        let mut old: Vec<TaggedPacket> = Vec::new();
+        let mut new: VecDeque<TaggedPacket> = VecDeque::new();
+        let mut old_out = Vec::new();
+        let mut new_out = Vec::new();
+        let mut limit = 0u64;
+        for (key, track, packet) in work {
+            oracle_insert(&mut old, key, track, packet);
+            insert_packet(&mut new, key, track, packet);
+            if key > limit && key % 7 == 0 {
+                limit = key;
+                oracle_release(&mut old, limit, &mut old_out);
+                release_new(&mut new, limit, &mut new_out);
+            }
+        }
+        oracle_release(&mut old, u64::MAX, &mut old_out);
+        release_new(&mut new, u64::MAX, &mut new_out);
+        assert_eq!(old_out.len(), new_out.len());
+        assert_eq!(old_out, new_out, "release order drifted from the Vec oracle");
     }
 }
