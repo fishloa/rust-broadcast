@@ -124,6 +124,9 @@ const IR_TICK_NS: i128 = 1_000_000;
 const CODEC_V_VP9: &str = "V_VP9";
 /// VP8 video CodecID.
 const CODEC_V_VP8: &str = "V_VP8";
+/// `CodecID` of AV1 video; its `CodecPrivate` is the `av1C` record
+/// (`private/specs-verified/mpeg/transmux/webm/ebml-matroska.md`, codec table).
+const CODEC_V_AV1: &str = "V_AV1";
 /// H.264/AVC video CodecID; `CodecPrivate` is the raw
 /// `AVCDecoderConfigurationRecord` (ISO/IEC 14496-15:2017 §5.3.3).
 const CODEC_V_AVC: &str = "V_MPEG4/ISO/AVC";
@@ -1510,6 +1513,8 @@ fn codec_config_for(
     let audio = info.track_type_value() == TRACK_TYPE_AUDIO;
     if video && codec == CODEC_V_VP9 {
         Ok(Some((vp9_config(info), None)))
+    } else if video && codec == CODEC_V_AV1 {
+        Ok(Some((av1_config(info)?, None)))
     } else if video && codec == CODEC_V_VP8 {
         Ok(Some((vp8_config(first_frame)?, None)))
     } else if video && codec == CODEC_V_AVC {
@@ -1715,6 +1720,16 @@ fn vorbis_id_header(cp: &[u8]) -> Result<&[u8]> {
             "Vorbis identification header body",
         )))?;
     Ok(&cp[id_start..id_end])
+}
+
+/// Build a [`CodecConfig::Av1`] from the `av1C` record `CodecPrivate`
+/// carries.
+fn av1_config(info: &TrackInfo) -> Result<CodecConfig> {
+    Ok(CodecConfig::Av1 {
+        config: isobmff::av1::Av1ConfigurationBox::parse(info.codec_private())?,
+        width: dimension(info.pixel_width()),
+        height: dimension(info.pixel_height()),
+    })
 }
 
 /// Build a [`CodecConfig::Vp9`] with WebM's documented profile-0 / 8-bit
