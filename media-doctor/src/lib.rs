@@ -139,6 +139,8 @@ mod container_codec;
 #[cfg(all(feature = "std", feature = "dash"))]
 mod dash_validator;
 mod diagnostics;
+#[cfg(all(feature = "std", feature = "dash"))]
+pub mod dvb_dash;
 mod hls_validator;
 #[cfg(feature = "net")]
 pub mod metrics_server;
@@ -173,6 +175,8 @@ pub use diagnostics::pcr_check::PcrCheck;
 pub use diagnostics::pts_check::PtsCheck;
 pub use diagnostics::scte35_check::Scte35Check;
 pub use diagnostics::sync_byte::SyncByteCheck;
+#[cfg(all(feature = "std", feature = "dash"))]
+pub use dvb_dash::DvbDashRule;
 pub use hls_validator::check_hls_playlist;
 #[cfg(feature = "std")]
 pub use mp4_stream::check_mp4_file;
