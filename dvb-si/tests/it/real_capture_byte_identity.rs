@@ -55,13 +55,26 @@ const TOLERATED: &[(&str, &str)] = &[
     // is random too (0 on sections that carry a CRC_32). SSI is a structural decoded bit, not a
     // reserved bit, so the serializer re-emits the table's fixed SSI; the reserved bits proper
     // (private_indicator, reserved(2), version-byte reserved(2), bodies) are byte-exact here.
-    // PAT/CAT sections in this capture declare an out-of-spec section_length
-    // and are now refused by the serializer, so they are count-only, not
-    // byte-mismatch, cases.
     ("test-062.", "CONTAINER (tid 0x75)"),
     ("test-062.", "MPE_IFEC (tid 0x7A)"),
     ("test-062.", "PROTECTION_MESSAGE (tid 0x7B)"),
     ("test-062.", "METADATA (tid 0x06)"),
+];
+
+/// Real sections the serializer refuses, `(capture prefix, survey key, reason)`.
+/// A refusal must be an out-of-spec section from the capture, never a regression:
+/// an unlisted refusal fails, and a listed one that never occurs is stale.
+const REFUSED: &[(&str, &str, &str)] = &[
+    (
+        "test-062.",
+        "PROGRAM_ASSOCIATION (tid 0x00)",
+        "declared section_length above the 1021-byte H.222.0 cap",
+    ),
+    (
+        "test-062.",
+        "CONDITIONAL_ACCESS (tid 0x01)",
+        "declared section_length above the 1021-byte H.222.0 cap",
+    ),
 ];
 
 /// `(stride, offset_of_188_packet_in_stride, first_sync)` or `None`.
@@ -82,6 +95,8 @@ struct Stat {
     total: u64,
     identical: u64,
     parse_err: u64,
+    /// file -> (count, example serializer error) for sections the serializer refused.
+    refused: BTreeMap<String, (u64, String)>,
     /// file -> (count, example)
     mismatch: BTreeMap<String, (u64, String)>,
 }
@@ -211,6 +226,43 @@ fn record(
     }
 }
 
+fn record_mismatch(st: &mut Stat, file: &str, orig: &[u8], re: &[u8]) {
+    let e = st.mismatch.entry(file.to_string()).or_insert_with(|| {
+        (
+            0,
+            format!(
+                "{} | orig={} re={}",
+                diff(orig, re),
+                test_fixtures::hex_upper(&orig[..orig.len().min(40)]),
+                test_fixtures::hex_upper(&re[..re.len().min(40)])
+            ),
+        )
+    });
+    e.0 += 1;
+}
+
+fn record_section(
+    map: &mut BTreeMap<String, Stat>,
+    key: String,
+    file: &str,
+    orig: &[u8],
+    re: Result<Vec<u8>, String>,
+) {
+    let st = map.entry(key).or_default();
+    st.total += 1;
+    match re {
+        Ok(v) if v == orig => st.identical += 1,
+        Ok(v) => record_mismatch(st, file, orig, &v),
+        Err(reason) => {
+            let e = st
+                .refused
+                .entry(file.to_string())
+                .or_insert_with(|| (0, reason.clone()));
+            e.0 += 1;
+        }
+    }
+}
+
 fn survey_loop(s: &mut Survey, file: &str, seen: &mut BTreeSet<Vec<u8>>, l: &DescriptorLoop<'_>) {
     for (tag, body) in l.raw_tags() {
         let mut raw = vec![tag, body.len() as u8];
@@ -289,7 +341,7 @@ fn survey_section(
         _ => {}
     }
     let key = format!("{} (tid 0x{:02X})", t.name(), original[0]);
-    record(&mut s.sections, key, file, original, Some(re));
+    record_section(&mut s.sections, key, file, original, re);
 
     // Descriptor loops.
     let mut loops: Vec<&DescriptorLoop<'_>> = Vec::new();
@@ -407,15 +459,19 @@ fn real_captures_reserialize_byte_identically() {
             s.files, s.files_with_si, s.bad_crc
         );
         for (title, m) in [("SECTIONS", &s.sections), ("DESCRIPTORS", &s.descs)] {
-            eprintln!("== {title}: key | total | identical | parse_err | mismatching");
+            eprintln!("== {title}: key | total | identical | parse_err | mismatching | refused");
             for (k, st) in m {
                 let mm: u64 = st.mismatch.values().map(|x| x.0).sum();
+                let refused: u64 = st.refused.values().map(|x| x.0).sum();
                 eprintln!(
-                    "{k} | {} | {} | {} | {mm}",
+                    "{k} | {} | {} | {} | {mm} | {refused}",
                     st.total, st.identical, st.parse_err
                 );
                 for (f, (n, ex)) in &st.mismatch {
                     eprintln!("    {f}: x{n}: {ex}");
+                }
+                for (f, (n, ex)) in &st.refused {
+                    eprintln!("    refused {f}: x{n}: {ex}");
                 }
             }
         }
@@ -438,19 +494,47 @@ fn real_captures_reserialize_byte_identically() {
         );
     }
     let tolerated = |f: &str, k: &str| TOLERATED.iter().any(|(p, tk)| f.starts_with(p) && *tk == k);
+    let refusal_allowed =
+        |f: &str, k: &str| REFUSED.iter().any(|(p, rk, _)| f.starts_with(p) && *rk == k);
     let mut failures = Vec::new();
+    let mut refusals = Vec::new();
     for (k, st) in s.sections.iter().chain(s.descs.iter()) {
         for (f, (n, ex)) in &st.mismatch {
             if !tolerated(f, k) {
                 failures.push(format!("{f}: {k} x{n}: {ex}"));
             }
         }
+        for (f, (n, ex)) in &st.refused {
+            if !refusal_allowed(f, k) {
+                refusals.push(format!("{f}: {k} x{n}: {ex}"));
+            }
+        }
     }
+    assert!(
+        refusals.is_empty(),
+        "real sections the serializer refused and that are not explicitly allowed:\n{}",
+        refusals.join("\n")
+    );
     assert!(
         failures.is_empty(),
         "real captures re-serialize differently (new deviation or serializer bug):\n{}",
         failures.join("\n")
     );
+    // The refusal allowlist must not go stale either.
+    for (p, k, reason) in REFUSED {
+        if !files.iter().any(|f| {
+            f.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(p))
+        }) {
+            continue; // that capture is not in this corpus (partial checkout)
+        }
+        let hit = s
+            .sections
+            .get(*k)
+            .into_iter()
+            .any(|st| st.refused.keys().any(|f| f.starts_with(p)));
+        assert!(hit, "stale REFUSED entry ({p}, {k}): {reason}");
+    }
     // The allowlist must not go stale: every tolerated pair must still occur.
     for (p, k) in TOLERATED {
         if !files.iter().any(|f| {
