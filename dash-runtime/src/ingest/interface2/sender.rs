@@ -726,6 +726,8 @@ pub enum SenderEvent {
         /// The new session URL.
         url: Url,
     },
+    /// The manifest could not be written; nothing was uploaded for it.
+    ManifestUnrenderable,
     /// The session stopped: an authentication failure (§5.2 item 8,
     /// §5.3 item 4). Nothing further is sent.
     Stopped {
@@ -979,7 +981,11 @@ impl Sender {
             None => (PLAYLIST_EXTENSION, MIME_M3U8),
         };
         let name = format!("{}.{extension}", self.config.playlist_name);
-        let body = Bytes::from(self.render_manifest().into_bytes());
+        let Some(text) = self.render_manifest() else {
+            self.events.push_back(SenderEvent::ManifestUnrenderable);
+            return;
+        };
+        let body = Bytes::from(text.into_bytes());
         let pending = self.pending(Job::Playlist, name, body, mime, now);
         if front {
             self.queue.push_front(pending);
@@ -989,61 +995,26 @@ impl Sender {
     }
 
     /// The manifest over the uploaded window: the DASH MPD when the session
-    /// uploads DASH, else the HLS media playlist.
+    /// uploads DASH, else the HLS media playlist; `None` when it cannot be
+    /// written.
     #[must_use]
-    pub fn render_manifest(&self) -> String {
+    pub fn render_manifest(&self) -> Option<String> {
         match &self.config.dash {
             Some(dash) => self.render_mpd(dash),
-            None => self.render_playlist(),
+            None => self.render_hls(),
         }
     }
 
     /// The DASH MPD over the uploaded window (ISO/IEC 23009-1 §5.3.9.3,
     /// §5.3.9.6).
-    fn render_mpd(&self, dash: &DashManifest) -> String {
+    fn render_mpd(&self, dash: &DashManifest) -> Option<String> {
         let ended = self.ended && self.held.is_empty();
-        let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or_default();
-        let mut timeline = SegmentTimeline::default();
-        let mut list = SegmentList::default();
-        let mut expected = None;
-        let mut longest = Duration::ZERO;
-        let mut bandwidth = 0;
-        for entry in &self.window {
-            longest = longest.max(entry.duration);
-            let mut s = TimelineEntry::new(millis(entry.duration));
-            if expected != Some(entry.start) {
-                s.t = Some(millis(entry.start));
-            }
-            expected = Some(entry.start.saturating_add(entry.duration));
-            timeline.entries.push(s);
-            let mut url = SegmentUrl::default();
-            url.media = Some(entry.name.clone());
-            list.urls.push(url);
-            let ms = millis(entry.duration).max(1);
-            let bits = (entry.bytes as u64).saturating_mul(BITS_PER_BYTE);
-            bandwidth = bandwidth.max(bits.saturating_mul(u64::from(DASH_TIMESCALE)) / ms);
-        }
-        list.multi.base.timescale = broadcast_core::timescale::Timescale::new(DASH_TIMESCALE);
-        list.multi.timeline = Some(timeline);
-        list.multi.base.initialization =
-            self.window.back().and_then(|e| e.map.clone()).map(|uri| {
-                let mut init = UrlType::default();
-                init.source_url = Some(uri);
-                init
-            });
-        let mut rep = Representation::default();
-        rep.id = DASH_ONLY_ID.to_owned();
-        rep.bandwidth = bandwidth;
-        rep.common.codecs = dash.codecs.clone();
-        rep.segment.list = Some(list);
-        let mut set = AdaptationSet::default();
-        set.common.mime_type = Some(dash.mime_type.clone());
-        set.segment_alignment = true;
-        set.representations.push(rep);
-        let mut period = Period::default();
-        period.id = Some(DASH_ONLY_ID.to_owned());
-        period.start = Some(Duration::ZERO);
-        period.adaptation_sets.push(set);
+        let longest = self
+            .window
+            .iter()
+            .map(|e| e.duration)
+            .max()
+            .unwrap_or(Duration::ZERO);
         let mut mpd = Mpd::default();
         mpd.profiles = vec![DASH_FULL_PROFILE.to_owned()];
         mpd.min_buffer_time = Some(longest);
@@ -1058,13 +1029,23 @@ impl Sender {
             mpd.time_shift_buffer_depth =
                 Some(self.window.iter().map(|e| e.duration).sum::<Duration>());
         }
-        mpd.periods.push(period);
-        mpd.to_xml().unwrap_or_default()
+        let entries: Vec<&WindowEntry> = self.window.iter().collect();
+        for run in entries.chunk_by(|a, b| a.map == b.map) {
+            mpd.periods.push(dash_period(dash, run));
+        }
+        if mpd.periods.is_empty() {
+            mpd.periods.push(dash_period(dash, &[]));
+        }
+        mpd.to_xml().ok()
     }
 
     /// The media playlist over the uploaded window (RFC 8216 §4.3).
     #[must_use]
     pub fn render_playlist(&self) -> String {
+        self.render_hls().unwrap_or_default()
+    }
+
+    fn render_hls(&self) -> Option<String> {
         let mut playlist = MediaPlaylist {
             msn: MediaSequence::new(self.media_sequence),
             discontinuity_sequence: self.discontinuity_sequence,
@@ -1087,7 +1068,7 @@ impl Sender {
             });
         }
         playlist.target_duration = whole_seconds_up(longest);
-        playlist.to_m3u8().unwrap_or_default()
+        playlist.to_m3u8().ok()
     }
 
     /// The next request to perform, when one is due and none is in flight.
@@ -1272,7 +1253,7 @@ impl Sender {
     }
 
     fn redirect(&mut self, mut pending: Pending, status: StatusCode, location: &str, now: Instant) {
-        let Ok(target) = pending.url.join(location) else {
+        let Some(target) = redirect_target(&pending.url, location) else {
             self.fail(pending, GiveUpCause::RedirectRefused);
             return;
         };
@@ -1519,6 +1500,56 @@ impl Sender {
     }
 }
 
+/// One Period of the pushed MPD: the window entries uploaded under one
+/// initialization segment (ISO/IEC 23009-1 §5.3.2: a new Period where the
+/// initialization changes), with `@start` and `@presentationTimeOffset` at
+/// the first one's media time so its `SegmentTimeline` keeps the session's
+/// media times.
+fn dash_period(dash: &DashManifest, run: &[&WindowEntry]) -> Period {
+    let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or_default();
+    let start = run.first().map_or(Duration::ZERO, |e| e.start);
+    let mut timeline = SegmentTimeline::default();
+    let mut list = SegmentList::default();
+    let mut expected = None;
+    let mut bandwidth = 0;
+    for entry in run {
+        let mut s = TimelineEntry::new(millis(entry.duration));
+        if expected != Some(entry.start) {
+            s.t = Some(millis(entry.start));
+        }
+        expected = Some(entry.start.saturating_add(entry.duration));
+        timeline.entries.push(s);
+        let mut url = SegmentUrl::default();
+        url.media = Some(entry.name.clone());
+        list.urls.push(url);
+        let ms = millis(entry.duration).max(1);
+        let bits = (entry.bytes as u64).saturating_mul(BITS_PER_BYTE);
+        bandwidth = bandwidth.max(bits.saturating_mul(u64::from(DASH_TIMESCALE)) / ms);
+    }
+    list.multi.base.timescale = broadcast_core::timescale::Timescale::new(DASH_TIMESCALE);
+    list.multi.base.presentation_time_offset = Some(millis(start));
+    list.multi.timeline = Some(timeline);
+    list.multi.base.initialization = run.first().and_then(|e| e.map.clone()).map(|uri| {
+        let mut init = UrlType::default();
+        init.source_url = Some(uri);
+        init
+    });
+    let mut rep = Representation::default();
+    rep.id = DASH_ONLY_ID.to_owned();
+    rep.bandwidth = bandwidth;
+    rep.common.codecs = dash.codecs.clone();
+    rep.segment.list = Some(list);
+    let mut set = AdaptationSet::default();
+    set.common.mime_type = Some(dash.mime_type.clone());
+    set.segment_alignment = true;
+    set.representations.push(rep);
+    let mut period = Period::default();
+    period.id = Some(format!("p{}", millis(start)));
+    period.start = Some(start);
+    period.adaptation_sets.push(set);
+    period
+}
+
 /// Whether an upload under `session` may follow a redirect to `target`: the
 /// session's origin, an `https` upgrade of its host, or an origin in
 /// `allowed`; never plain `http` from `https` (§5.2 item 1, §5.3 item 6).
@@ -1528,9 +1559,18 @@ pub(crate) fn may_redirect_to(session: &Url, target: &Url, allowed: &[url::Origi
         return false;
     }
     let origin = target.origin();
-    origin == session.origin()
-        || (target.scheme() == SECURE_SCHEME && target.host() == session.host())
-        || allowed.contains(&origin)
+    let upgrade = target.scheme() == SECURE_SCHEME
+        && target.host() == session.host()
+        && target.port().is_none()
+        && session.port().is_none();
+    origin == session.origin() || upgrade || allowed.contains(&origin)
+}
+
+/// `location` resolved against `base` without any userinfo it carries: a
+/// redirect never names the credentials a request is sent with.
+pub(crate) fn redirect_target(base: &Url, location: &str) -> Option<Url> {
+    let target = base.join(location).ok()?;
+    broadcast_auth::strip_userinfo(&target).ok()
 }
 
 /// `duration` in whole seconds, rounded up: `EXT-X-TARGETDURATION` (RFC 8216
