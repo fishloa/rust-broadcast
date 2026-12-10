@@ -144,7 +144,7 @@ fn field_width(size: u8, what: &'static str) -> Result<usize> {
 
 /// Read one `size`-byte big-endian field at `*cursor` (0 bytes reads 0).
 fn read_sized(bytes: &[u8], cursor: &mut usize, size: usize, what: &'static str) -> Result<u64> {
-    let width = field_width(size_byte(size), what)?;
+    let width = checked_width(size, what)?;
     let value = match width {
         0 => 0,
         U32_LEN => u64::from(Reader::at(bytes, *cursor).u32(what)?),
@@ -158,6 +158,15 @@ fn read_sized(bytes: &[u8], cursor: &mut usize, size: usize, what: &'static str)
 #[cfg(test)]
 mod sized_field_tests {
     use super::*;
+
+    #[test]
+    fn checked_width_accepts_only_the_wire_widths() {
+        assert_eq!(checked_width(0, "size").unwrap(), 0);
+        assert_eq!(checked_width(4, "size").unwrap(), 4);
+        assert_eq!(checked_width(8, "size").unwrap(), 8);
+        assert!(checked_width(3, "size").is_err());
+        assert!(checked_width(9, "size").is_err());
+    }
 
     #[test]
     fn read_sized_accepts_only_the_declared_widths() {
@@ -186,13 +195,16 @@ mod sized_field_tests {
     }
 }
 
-/// Narrow a validated width back to the nibble it came from.
-fn size_byte(size: usize) -> u8 {
+/// Validate a byte width already read as a `usize`, without round-tripping it
+/// through the on-wire nibble.
+fn checked_width(size: usize, what: &'static str) -> Result<usize> {
     match size {
-        0 => 0,
-        4 => 4,
-        8 => 8,
-        _ => u8::MAX,
+        0 | U32_LEN | U64_LEN => Ok(size),
+        _ => Err(Error::InvalidValue(InvalidValue::new(
+            what,
+            size as u64,
+            "field size shall be 0, 4 or 8",
+        ))),
     }
 }
 
@@ -204,7 +216,7 @@ fn write_sized(
     value: u64,
     what: &'static str,
 ) -> Result<()> {
-    let width = field_width(size_byte(size), what)?;
+    let width = checked_width(size, what)?;
     if width == 0 {
         if value != 0 {
             return Err(Error::InvalidInput(what));
