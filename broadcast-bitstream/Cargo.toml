@@ -119,6 +119,11 @@ path = "tests/av1_fixtures.rs"
 required-features = ["av1", "std"]
 
 [[test]]
+name = "av1_trace_oracle"
+path = "tests/av1_trace_oracle.rs"
+required-features = ["av1", "std"]
+
+[[test]]
 name = "au_copy_linear"
 path = "tests/au_copy_linear.rs"
 required-features = ["h264"]
