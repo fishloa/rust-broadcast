@@ -19,8 +19,7 @@ fn limits() -> Av1Limits {
 fn fixture(rel: &str) -> Vec<u8> {
     let path = test_fixtures::private(rel)
         .unwrap_or_else(|| panic!("private/av1 fixture {rel} must be checked out"));
-    std::fs::read(&path)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+    std::fs::read(&path).unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
 }
 
 fn ivf_frames(bytes: &[u8]) -> Vec<&[u8]> {
@@ -64,18 +63,37 @@ fn ivf_walk_and_sequence_header_facts() {
         let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
         assert!(!obus.is_empty(), "{name}: no OBUs");
         let seq = sequence(&obus);
-        for (index, obu) in obus.iter().filter(|obu| obu.header().obu_type() == ObuType::SequenceHeader).enumerate() {
+        for (index, obu) in obus
+            .iter()
+            .filter(|obu| obu.header().obu_type() == ObuType::SequenceHeader)
+            .enumerate()
+        {
             let parsed = SequenceHeader::parse(obu.payload(), &limits()).expect("seq in debug");
-            println!("{name} seq#{index}: {}x{} depth={} mono={}", parsed.max_frame_width(), parsed.max_frame_height(), parsed.color_config().bit_depth(), parsed.color_config().mono_chrome());
+            println!(
+                "{name} seq#{index}: {}x{} depth={} mono={}",
+                parsed.max_frame_width(),
+                parsed.max_frame_height(),
+                parsed.color_config().bit_depth(),
+                parsed.color_config().mono_chrome()
+            );
         }
-        assert_eq!((seq.max_frame_width(), seq.max_frame_height()), (width, height), "{name}");
+        assert_eq!(
+            (seq.max_frame_width(), seq.max_frame_height()),
+            (width, height),
+            "{name}"
+        );
         assert_eq!(seq.color_config().bit_depth(), depth, "{name}");
         assert_eq!(seq.color_config().mono_chrome(), monochrome, "{name}");
         for obu in &obus {
             let header_start = obu.offset();
             let mut encoded = vec![0u8; obu.header().serialized_len()];
-            obu.header().serialize_into(&mut encoded).expect("header serialization");
-            assert_eq!(encoded.as_slice(), &stream[header_start..header_start + encoded.len()]);
+            obu.header()
+                .serialize_into(&mut encoded)
+                .expect("header serialization");
+            assert_eq!(
+                encoded.as_slice(),
+                &stream[header_start..header_start + encoded.len()]
+            );
         }
     }
 }
@@ -92,17 +110,17 @@ fn show_existing_frame_counts_from_provenance() {
         let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
         let seq = sequence(&obus);
         let units = classify_temporal_units(&obus, &seq, &limits()).expect("temporal units");
-        let count = units.iter().filter(|facts| facts.show_existing_frame()).count();
+        let count = units
+            .iter()
+            .filter(|facts| facts.show_existing_frame())
+            .count();
         assert_eq!(count, expected, "{name}: show_existing_frame count");
     }
 }
 
 #[test]
 fn svc_extension_ids_and_annex_b_equality() {
-    for name in [
-        "av1/av1-1-b8-22-svc-L1T2",
-        "av1/av1-1-b8-23-film_grain-50",
-    ] {
+    for name in ["av1/av1-1-b8-22-svc-L1T2", "av1/av1-1-b8-23-film_grain-50"] {
         let ivf = fixture(&format!("{name}.ivf"));
         let annexb = fixture(&format!("{name}.annexb"));
         let ivf_payload = ivf_payload(&ivf);
@@ -110,20 +128,49 @@ fn svc_extension_ids_and_annex_b_equality() {
         let from_annexb = walk_annex_b(&annexb, &limits(), &mut Default::default());
         assert_eq!(from_ivf.len(), from_annexb.len(), "{name}: OBU count");
         for (index, (left, right)) in from_ivf.iter().zip(&from_annexb).enumerate() {
-            assert_eq!(left.header().obu_type(), right.header().obu_type(), "{name} OBU {index}");
-            assert_eq!(left.payload(), right.payload(), "{name} OBU {index} payload");
+            assert_eq!(
+                left.header().obu_type(),
+                right.header().obu_type(),
+                "{name} OBU {index}"
+            );
+            assert_eq!(
+                left.payload(),
+                right.payload(),
+                "{name} OBU {index} payload"
+            );
         }
         if name.ends_with("svc-L1T2") {
-            let with_extension: Vec<_> = from_ivf.iter().filter_map(|obu| obu.header().extension()).collect();
-            assert!(with_extension.iter().any(|extension| extension.temporal_id() == 1), "temporal_id 1");
-            assert!(with_extension.iter().all(|extension| extension.spatial_id() == 0), "one spatial layer");
+            let with_extension: Vec<_> = from_ivf
+                .iter()
+                .filter_map(|obu| obu.header().extension())
+                .collect();
+            assert!(
+                with_extension
+                    .iter()
+                    .any(|extension| extension.temporal_id() == 1),
+                "temporal_id 1"
+            );
+            assert!(
+                with_extension
+                    .iter()
+                    .all(|extension| extension.spatial_id() == 0),
+                "one spatial layer"
+            );
         }
     }
     let ivf = fixture("av1/av1-1-b8-22-svc-L2T2.ivf");
     let payload = ivf_payload(&ivf);
     let obus = walk_low_overhead(&payload, &limits(), &mut Default::default());
-    let extensions: Vec<_> = obus.iter().filter_map(|obu| obu.header().extension()).collect();
-    assert!(extensions.iter().any(|extension| extension.spatial_id() == 1), "spatial_id 1");
+    let extensions: Vec<_> = obus
+        .iter()
+        .filter_map(|obu| obu.header().extension())
+        .collect();
+    assert!(
+        extensions
+            .iter()
+            .any(|extension| extension.spatial_id() == 1),
+        "spatial_id 1"
+    );
 }
 
 #[test]
@@ -164,7 +211,12 @@ fn frame_header_and_tile_group_on_real_frames() {
     let seq = sequence(&obus);
     let frame = obus
         .iter()
-        .find(|obu| matches!(obu.header().obu_type(), ObuType::Frame | ObuType::FrameHeader))
+        .find(|obu| {
+            matches!(
+                obu.header().obu_type(),
+                ObuType::Frame | ObuType::FrameHeader
+            )
+        })
         .expect("a frame");
     let header = FrameHeader::parse(frame.payload(), &seq, &limits()).expect("frame header");
     assert_eq!(header.frame_type(), Some(FrameType::Key));
@@ -172,16 +224,25 @@ fn frame_header_and_tile_group_on_real_frames() {
     assert_eq!((header.frame_width(), header.frame_height()), (16, 16));
     assert!(header.tile_info().num_tiles() >= 1);
     if frame.header().obu_type() == ObuType::Frame {
-        let tiles = TileGroupLayout::parse(frame.payload(), &header.tile_info(), header.header_bits(), &limits())
-            .expect("tile group layout");
+        let tiles = TileGroupLayout::parse(
+            frame.payload(),
+            &header.tile_info(),
+            header.header_bits(),
+            &limits(),
+        )
+        .expect("tile group layout");
         assert_eq!(tiles.tiles().len() as u32, header.tile_info().num_tiles());
     }
 }
 
 #[test]
 fn sizeup_stream_has_a_new_sequence_header() {
-    let bytes = std::fs::read(test_fixtures::private("av1/av1-1-b8-03-sizeup.mkv").expect("fixture"))
-        .expect("read sizeup");
-    assert!(bytes.windows(2).any(|pair| pair == [0xAE, 0x01]), "Matroska AV1 CodecPrivate");
+    let bytes =
+        std::fs::read(test_fixtures::private("av1/av1-1-b8-03-sizeup.mkv").expect("fixture"))
+            .expect("read sizeup");
+    assert!(
+        bytes.windows(2).any(|pair| pair == [0xAE, 0x01]),
+        "Matroska AV1 CodecPrivate"
+    );
     let _ = Path::new("av1");
 }

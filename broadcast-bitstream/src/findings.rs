@@ -194,12 +194,10 @@ impl From<ParseFinding> for Damage {
                 "LAME tag",
             )
             .with_byte_range(at(offset)),
-            ParseFinding::Obu { offset } => Damage::new(
-                DamageKind::Resynchronised,
-                Severity::Degraded,
-                "AV1 OBU",
-            )
-            .with_byte_range(at(offset)),
+            ParseFinding::Obu { offset } => {
+                Damage::new(DamageKind::Resynchronised, Severity::Degraded, "AV1 OBU")
+                    .with_byte_range(at(offset))
+            }
         }
     }
 }

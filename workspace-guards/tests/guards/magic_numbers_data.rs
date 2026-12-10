@@ -51,6 +51,131 @@ pub const TABLE: &[Crate] = &[
         allow: &[
             (
                 "src/av1.rs",
+                "if self.extension.is_some() { 2 } else { 1 }",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                "LOOP_FILTER_BITS.saturating_mul(2) as usize,",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(7usize, \"loop_filter_ref_deltas\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(7usize, \"loop_filter_mode_deltas\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(6usize, \"cdef_y_pri_strength and y_sec\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(6usize, \"cdef_uv_pri_strength and uv_sec\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(2, \"lr_type\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(16, \"grain_seed\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(3, \"film_grain_params_ref_idx\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".read_bits(4, \"num_y_points\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                "num_y_points.saturating_mul(16),",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".read_bits(4, \"num_cb_points\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(cb.saturating_mul(16), \"point_cb_value and point_cb_scaling\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".read_bits(4, \"num_cr_points\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(cr.saturating_mul(16), \"point_cr_value and point_cr_scaling\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(2, \"grain_scaling_minus_8\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".read_bits(2, \"ar_coeff_lag\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(num_pos_luma.saturating_mul(8), \"ar_coeffs_y_plus_128\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(num_pos_chroma.saturating_mul(8), \"ar_coeffs_cb_plus_128\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(num_pos_chroma.saturating_mul(8), \"ar_coeffs_cr_plus_128\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(4, \"ar_coeff_shift_minus_6 and grain_scale_shift\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(25, \"cb_mult, cb_luma_mult, cb_offset\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(25, \"cr_mult, cr_luma_mult, cr_offset\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                ".skip_bits(2, \"overlap_flag and clip_to_restricted_range\")",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
+                "clear_prefix: reader.bits_read() / 8,",
+                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
+            ),
+            (
+                "src/av1.rs",
                 "const TWO_BITS: u32 = 2;",
                 "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
             ),
@@ -96,11 +221,6 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/av1.rs",
-                "2",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
                 "const BLOCK_SHIFT_64: u32 = SUPERBLOCK_SHIFT_64;",
                 "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
             ),
@@ -126,127 +246,12 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/av1.rs",
-                "reader.skip_bits(LOOP_FILTER_BITS.saturating_mul(2) as usize, \"loop_filter_level[2] and [3]\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(7usize, \"loop_filter_ref_deltas\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(7usize, \"loop_filter_mode_deltas\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(6usize, \"cdef_y_pri_strength and y_sec\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(6usize, \"cdef_uv_pri_strength and uv_sec\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
                 "for _ in 0..if seq.color_config.mono_chrome { 1 } else { 3 } {",
                 "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
             ),
             (
                 "src/av1.rs",
-                "reader.skip_bits(2, \"lr_type\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(16, \"grain_seed\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(3, \"film_grain_params_ref_idx\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "let num_y_points = reader.read_bits(4, \"num_y_points\").map_err(BitError::into_error::<Error>)? as usize;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(num_y_points.saturating_mul(16), \"point_y_value and point_y_scaling\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "let cb = reader.read_bits(4, \"num_cb_points\").map_err(BitError::into_error::<Error>)? as usize;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(cb.saturating_mul(16), \"point_cb_value and point_cb_scaling\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "let cr = reader.read_bits(4, \"num_cr_points\").map_err(BitError::into_error::<Error>)? as usize;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(cr.saturating_mul(16), \"point_cr_value and point_cr_scaling\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(2, \"grain_scaling_minus_8\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "let lag = reader.read_bits(2, \"ar_coeff_lag\").map_err(BitError::into_error::<Error>)? as usize;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
                 "let num_pos_luma = 2 * lag * (lag + 1);",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(num_pos_luma.saturating_mul(8), \"ar_coeffs_y_plus_128\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(num_pos_chroma.saturating_mul(8), \"ar_coeffs_cb_plus_128\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(num_pos_chroma.saturating_mul(8), \"ar_coeffs_cr_plus_128\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(4, \"ar_coeff_shift_minus_6 and grain_scale_shift\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(25, \"cb_mult, cb_luma_mult, cb_offset\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(25, \"cr_mult, cr_luma_mult, cr_offset\").map_err(BitError::into_error::<Error>)?;",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "reader.skip_bits(2, \"overlap_flag and clip_to_restricted_range\").map_err(BitError::into_error::<Error>)?;",
                 "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
             ),
             (
@@ -257,11 +262,6 @@ pub const TABLE: &[Crate] = &[
             (
                 "src/av1.rs",
                 "bytes |= usize::from(payload[cursor + offset]) << (offset * 8);",
-                "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
-            ),
-            (
-                "src/av1.rs",
-                "Ok(Self { clear_prefix: reader.bits_read() / 8, tiles })",
                 "AV1 Bitstream & Decoding Process Specification 1.0.0 with Errata 1: coded field width or spec constant",
             ),
             (

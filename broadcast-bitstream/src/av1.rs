@@ -19,7 +19,6 @@
 //! caller's: [`Av1Limits`] caps OBU counts, nesting-independent payload size,
 //! operating points and tile counts before anything is allocated.
 
-
 // Named field widths and arithmetic constants (AV1 spec 1.0.0 Errata 1).
 const EXTENSION_RESERVED_BITS: u32 = 3;
 /// `SELECT_SCREEN_CONTENT_TOOLS` / `SELECT_INTEGER_MV` (AV1 §5.5.1).
@@ -61,10 +60,8 @@ use broadcast_core::bits::{BitError, BitReader};
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 
 use crate::error::{Error, Result};
+use crate::facts::{ColourPrimaries, MatrixCoefficients, TransferCharacteristics};
 use crate::findings::{Findings, ParseFinding};
-use crate::facts::{
-    ColourPrimaries, MatrixCoefficients, TransferCharacteristics,
-};
 
 /// Most significant bit of the first OBU header byte (§5.3.2).
 const FORBIDDEN_BIT_SHIFT: u32 = 7;
@@ -341,16 +338,36 @@ impl ObuHeader {
     /// is the crate's rule. `extension_header_reserved_3bits` is preserved too.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut reader = BitReader::new(bytes);
-        let forbidden_bit = reader.read_bits(1, "obu_forbidden_bit").map_err(BitError::into_error::<Error>)? as u8;
-        let code = reader.read_bits(OBU_TYPE_BITS, "obu_type").map_err(BitError::into_error::<Error>)? as u8;
-        let extension_flag = reader.read_bool("obu_extension_flag").map_err(BitError::into_error::<Error>)?;
-        let has_size_field = reader.read_bool("obu_has_size_field").map_err(BitError::into_error::<Error>)?;
-        let reserved_bit = reader.read_bits(1, "obu_reserved_1bit").map_err(BitError::into_error::<Error>)? as u8;
+        let forbidden_bit = reader
+            .read_bits(1, "obu_forbidden_bit")
+            .map_err(BitError::into_error::<Error>)? as u8;
+        let code = reader
+            .read_bits(OBU_TYPE_BITS, "obu_type")
+            .map_err(BitError::into_error::<Error>)? as u8;
+        let extension_flag = reader
+            .read_bool("obu_extension_flag")
+            .map_err(BitError::into_error::<Error>)?;
+        let has_size_field = reader
+            .read_bool("obu_has_size_field")
+            .map_err(BitError::into_error::<Error>)?;
+        let reserved_bit = reader
+            .read_bits(1, "obu_reserved_1bit")
+            .map_err(BitError::into_error::<Error>)? as u8;
         let extension = if extension_flag {
-            let temporal_id = reader.read_bits(TEMPORAL_ID_BITS, "temporal_id").map_err(BitError::into_error::<Error>)? as u8;
-            let spatial_id = reader.read_bits(SPATIAL_ID_BITS, "spatial_id").map_err(BitError::into_error::<Error>)? as u8;
-            let reserved = reader.read_bits(EXTENSION_RESERVED_BITS, "extension_header_reserved_3bits").map_err(BitError::into_error::<Error>)? as u8;
-            Some(ObuExtension { temporal_id, spatial_id, reserved })
+            let temporal_id = reader
+                .read_bits(TEMPORAL_ID_BITS, "temporal_id")
+                .map_err(BitError::into_error::<Error>)? as u8;
+            let spatial_id = reader
+                .read_bits(SPATIAL_ID_BITS, "spatial_id")
+                .map_err(BitError::into_error::<Error>)? as u8;
+            let reserved = reader
+                .read_bits(EXTENSION_RESERVED_BITS, "extension_header_reserved_3bits")
+                .map_err(BitError::into_error::<Error>)? as u8;
+            Some(ObuExtension {
+                temporal_id,
+                spatial_id,
+                reserved,
+            })
         } else {
             None
         };
@@ -366,18 +383,18 @@ impl ObuHeader {
 
     /// Bytes the header occupies (one, plus one more with an extension).
     pub fn serialized_len(&self) -> usize {
-        if self.extension.is_some() {
-            2
-        } else {
-            1
-        }
+        if self.extension.is_some() { 2 } else { 1 }
     }
 
     /// Serialize the header into `buf`, byte-exact.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         if buf.len() < need {
-            return Err(Error::from(BufferTooShort::new(need, buf.len(), "obu_header")));
+            return Err(Error::from(BufferTooShort::new(
+                need,
+                buf.len(),
+                "obu_header",
+            )));
         }
         let mut first = self.forbidden_bit << FORBIDDEN_BIT_SHIFT;
         first |= self.obu_type.code() << OBU_TYPE_SHIFT;
@@ -569,7 +586,9 @@ const UVLC_ESCAPE: u32 = u32::MAX;
 fn read_uvlc(reader: &mut BitReader<'_>) -> Result<u32> {
     let mut leading_zeros = 0u32;
     loop {
-        let done = reader.read_bool("uvlc done").map_err(BitError::into_error::<Error>)?;
+        let done = reader
+            .read_bool("uvlc done")
+            .map_err(BitError::into_error::<Error>)?;
         if done {
             break;
         }
@@ -590,14 +609,22 @@ impl SequenceHeader {
     /// Parse a `sequence_header_obu()` payload (§5.5.1) bounded by `limits`.
     pub fn parse(bytes: &[u8], limits: &Av1Limits) -> Result<Self> {
         let mut reader = BitReader::new(bytes);
-        let seq_profile = reader.read_bits(SEQ_PROFILE_BITS, "seq_profile").map_err(BitError::into_error::<Error>)? as u8;
-        let still_picture = reader.read_bool("still_picture").map_err(BitError::into_error::<Error>)?;
-        let reduced = reader.read_bool("reduced_still_picture_header").map_err(BitError::into_error::<Error>)?;
+        let seq_profile = reader
+            .read_bits(SEQ_PROFILE_BITS, "seq_profile")
+            .map_err(BitError::into_error::<Error>)? as u8;
+        let still_picture = reader
+            .read_bool("still_picture")
+            .map_err(BitError::into_error::<Error>)?;
+        let reduced = reader
+            .read_bool("reduced_still_picture_header")
+            .map_err(BitError::into_error::<Error>)?;
         let (mut timing_info, mut decoder_model) = (None, None);
         let mut equal_picture_interval = false;
         let mut operating_points = Vec::new();
         if reduced {
-            let level = reader.read_bits(OPERATING_POINT_BITS, "seq_level_idx").map_err(BitError::into_error::<Error>)? as u8;
+            let level = reader
+                .read_bits(OPERATING_POINT_BITS, "seq_level_idx")
+                .map_err(BitError::into_error::<Error>)? as u8;
             operating_points.push(OperatingPoint {
                 idc: 0,
                 level_idx: level,
@@ -605,12 +632,22 @@ impl SequenceHeader {
                 initial_display_delay_minus_1: None,
             });
         } else {
-            let timing_present = reader.read_bool("timing_info_present_flag").map_err(BitError::into_error::<Error>)?;
+            let timing_present = reader
+                .read_bool("timing_info_present_flag")
+                .map_err(BitError::into_error::<Error>)?;
             let mut decoder_model_present = false;
             if timing_present {
-                let num_units_in_display_tick = reader.read_bits(u32::BITS, "num_units_in_display_tick").map_err(BitError::into_error::<Error>)? as u32;
-                let time_scale = reader.read_bits(u32::BITS, "time_scale").map_err(BitError::into_error::<Error>)? as u32;
-                equal_picture_interval = reader.read_bool("equal_picture_interval").map_err(BitError::into_error::<Error>)?;
+                let num_units_in_display_tick = reader
+                    .read_bits(u32::BITS, "num_units_in_display_tick")
+                    .map_err(BitError::into_error::<Error>)?
+                    as u32;
+                let time_scale = reader
+                    .read_bits(u32::BITS, "time_scale")
+                    .map_err(BitError::into_error::<Error>)?
+                    as u32;
+                equal_picture_interval = reader
+                    .read_bool("equal_picture_interval")
+                    .map_err(BitError::into_error::<Error>)?;
                 let num_ticks_per_picture_minus_1 = if equal_picture_interval {
                     Some(read_uvlc(&mut reader)?)
                 } else {
@@ -622,98 +659,208 @@ impl SequenceHeader {
                     equal_picture_interval,
                     num_ticks_per_picture_minus_1,
                 });
-                decoder_model_present = reader.read_bool("decoder_model_info_present_flag").map_err(BitError::into_error::<Error>)?;
+                decoder_model_present = reader
+                    .read_bool("decoder_model_info_present_flag")
+                    .map_err(BitError::into_error::<Error>)?;
             }
             if decoder_model_present {
                 decoder_model = Some(DecoderModelInfo {
-                    buffer_delay_length_minus_1: reader.read_bits(OPERATING_POINT_BITS, "buffer_delay_length_minus_1").map_err(BitError::into_error::<Error>)? as u8,
-                    num_units_in_decoding_tick: reader.read_bits(u32::BITS, "num_units_in_decoding_tick").map_err(BitError::into_error::<Error>)? as u32,
-                    buffer_removal_time_length_minus_1: reader.read_bits(OPERATING_POINT_BITS, "buffer_removal_time_length_minus_1").map_err(BitError::into_error::<Error>)? as u8,
-                    frame_presentation_time_length_minus_1: reader.read_bits(OPERATING_POINT_BITS, "frame_presentation_time_length_minus_1").map_err(BitError::into_error::<Error>)? as u8,
+                    buffer_delay_length_minus_1: reader
+                        .read_bits(OPERATING_POINT_BITS, "buffer_delay_length_minus_1")
+                        .map_err(BitError::into_error::<Error>)?
+                        as u8,
+                    num_units_in_decoding_tick: reader
+                        .read_bits(u32::BITS, "num_units_in_decoding_tick")
+                        .map_err(BitError::into_error::<Error>)?
+                        as u32,
+                    buffer_removal_time_length_minus_1: reader
+                        .read_bits(OPERATING_POINT_BITS, "buffer_removal_time_length_minus_1")
+                        .map_err(BitError::into_error::<Error>)?
+                        as u8,
+                    frame_presentation_time_length_minus_1: reader
+                        .read_bits(
+                            OPERATING_POINT_BITS,
+                            "frame_presentation_time_length_minus_1",
+                        )
+                        .map_err(BitError::into_error::<Error>)?
+                        as u8,
                 });
             }
-            let initial_delay_present = reader.read_bool("initial_display_delay_present_flag").map_err(BitError::into_error::<Error>)?;
-            let count_minus_1 = reader.read_bits(OPERATING_POINT_BITS, "operating_points_cnt_minus_1").map_err(BitError::into_error::<Error>)? as usize;
+            let initial_delay_present = reader
+                .read_bool("initial_display_delay_present_flag")
+                .map_err(BitError::into_error::<Error>)?;
+            let count_minus_1 = reader
+                .read_bits(OPERATING_POINT_BITS, "operating_points_cnt_minus_1")
+                .map_err(BitError::into_error::<Error>)? as usize;
             if count_minus_1 >= limits.max_operating_points {
-                return Err(Error::InvalidInput("operating_points_cnt_minus_1 exceeds caller limit"));
+                return Err(Error::InvalidInput(
+                    "operating_points_cnt_minus_1 exceeds caller limit",
+                ));
             }
             for _ in 0..=count_minus_1 {
-                let idc = reader.read_bits(OPERATING_POINT_IDC_BITS, "operating_point_idc").map_err(BitError::into_error::<Error>)? as u16;
-                let level_idx = reader.read_bits(OPERATING_POINT_BITS, "seq_level_idx").map_err(BitError::into_error::<Error>)? as u8;
+                let idc = reader
+                    .read_bits(OPERATING_POINT_IDC_BITS, "operating_point_idc")
+                    .map_err(BitError::into_error::<Error>)? as u16;
+                let level_idx = reader
+                    .read_bits(OPERATING_POINT_BITS, "seq_level_idx")
+                    .map_err(BitError::into_error::<Error>)? as u8;
                 let tier = if level_idx > TIER_LEVEL_MIN - 1 {
-                    reader.read_bits(1, "seq_tier").map_err(BitError::into_error::<Error>)? as u8
+                    reader
+                        .read_bits(1, "seq_tier")
+                        .map_err(BitError::into_error::<Error>)? as u8
                 } else {
                     0
                 };
                 if decoder_model.is_some() {
-                    let present = reader.read_bool("decoder_model_present_for_this_op").map_err(BitError::into_error::<Error>)?;
+                    let present = reader
+                        .read_bool("decoder_model_present_for_this_op")
+                        .map_err(BitError::into_error::<Error>)?;
                     if present {
                         let n = decoder_model
                             .ok_or(Error::InvalidInput("missing decoder model"))?
                             .buffer_delay_length_minus_1
                             .saturating_add(1);
-                        reader.skip_bits(n.saturating_mul(OPERATING_PARAM_FIELDS).saturating_add(1) as usize, "operating_parameters_info").map_err(BitError::into_error::<Error>)?;
+                        reader
+                            .skip_bits(
+                                n.saturating_mul(OPERATING_PARAM_FIELDS).saturating_add(1) as usize,
+                                "operating_parameters_info",
+                            )
+                            .map_err(BitError::into_error::<Error>)?;
                     }
                 }
-                let initial_display_delay_minus_1 = if initial_delay_present && reader.read_bool("initial_display_delay_present_for_this_op").map_err(BitError::into_error::<Error>)? {
-                    Some(reader.read_bits(OPERATING_POINT_BITS - 1, "initial_display_delay_minus_1").map_err(BitError::into_error::<Error>)? as u8)
+                let initial_display_delay_minus_1 = if initial_delay_present
+                    && reader
+                        .read_bool("initial_display_delay_present_for_this_op")
+                        .map_err(BitError::into_error::<Error>)?
+                {
+                    Some(
+                        reader
+                            .read_bits(OPERATING_POINT_BITS - 1, "initial_display_delay_minus_1")
+                            .map_err(BitError::into_error::<Error>)? as u8,
+                    )
                 } else {
                     None
                 };
-                operating_points.push(OperatingPoint { idc, level_idx, tier, initial_display_delay_minus_1 });
+                operating_points.push(OperatingPoint {
+                    idc,
+                    level_idx,
+                    tier,
+                    initial_display_delay_minus_1,
+                });
             }
         }
-        let width_bits = reader.read_bits(FRAME_SIZE_BITS, "frame_width_bits_minus_1").map_err(BitError::into_error::<Error>)? as u32 + 1;
-        let height_bits = reader.read_bits(FRAME_SIZE_BITS, "frame_height_bits_minus_1").map_err(BitError::into_error::<Error>)? as u32 + 1;
-        let max_frame_width = reader.read_bits(width_bits, "max_frame_width_minus_1").map_err(BitError::into_error::<Error>)? as u32 + 1;
-        let max_frame_height = reader.read_bits(height_bits, "max_frame_height_minus_1").map_err(BitError::into_error::<Error>)? as u32 + 1;
+        let width_bits = reader
+            .read_bits(FRAME_SIZE_BITS, "frame_width_bits_minus_1")
+            .map_err(BitError::into_error::<Error>)? as u32
+            + 1;
+        let height_bits = reader
+            .read_bits(FRAME_SIZE_BITS, "frame_height_bits_minus_1")
+            .map_err(BitError::into_error::<Error>)? as u32
+            + 1;
+        let max_frame_width = reader
+            .read_bits(width_bits, "max_frame_width_minus_1")
+            .map_err(BitError::into_error::<Error>)? as u32
+            + 1;
+        let max_frame_height = reader
+            .read_bits(height_bits, "max_frame_height_minus_1")
+            .map_err(BitError::into_error::<Error>)? as u32
+            + 1;
         let frame_id_numbers_present = if reduced {
             false
         } else {
-            reader.read_bool("frame_id_numbers_present_flag").map_err(BitError::into_error::<Error>)?
+            reader
+                .read_bool("frame_id_numbers_present_flag")
+                .map_err(BitError::into_error::<Error>)?
         };
         let mut id_bits = 0u32;
         if frame_id_numbers_present {
-            let delta = reader.read_bits(FOUR_BITS, "delta_frame_id_length_minus_2").map_err(BitError::into_error::<Error>)? as u32;
-            let additional = reader.read_bits(THREE_BITS, "additional_frame_id_length_minus_1").map_err(BitError::into_error::<Error>)? as u32;
+            let delta = reader
+                .read_bits(FOUR_BITS, "delta_frame_id_length_minus_2")
+                .map_err(BitError::into_error::<Error>)? as u32;
+            let additional = reader
+                .read_bits(THREE_BITS, "additional_frame_id_length_minus_1")
+                .map_err(BitError::into_error::<Error>)? as u32;
             id_bits = delta + additional + FRAME_ID_EXTRA_BITS;
         }
-        let use_128x128_superblock = reader.read_bool("use_128x128_superblock").map_err(BitError::into_error::<Error>)?;
-        reader.skip_bits(1, "enable_filter_intra").map_err(BitError::into_error::<Error>)?;
-        let enable_intra_edge_filter = reader.read_bool("enable_intra_edge_filter").map_err(BitError::into_error::<Error>)?;
-        let (mut order_hint_bits, mut enable_ref_frame_mvs, mut enable_warped_motion) = (0, false, false);
+        let use_128x128_superblock = reader
+            .read_bool("use_128x128_superblock")
+            .map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(1, "enable_filter_intra")
+            .map_err(BitError::into_error::<Error>)?;
+        let enable_intra_edge_filter = reader
+            .read_bool("enable_intra_edge_filter")
+            .map_err(BitError::into_error::<Error>)?;
+        let (mut order_hint_bits, mut enable_ref_frame_mvs, mut enable_warped_motion) =
+            (0, false, false);
         let (mut force_tools, mut force_integer_mv) = (0u8, 0u8);
         if !reduced {
-            reader.skip_bits(TWO_BITS as usize, "enable_interintra_compound and enable_masked_compound").map_err(BitError::into_error::<Error>)?;
-            enable_warped_motion = reader.read_bool("enable_warped_motion").map_err(BitError::into_error::<Error>)?;
-            reader.skip_bits(1, "enable_dual_filter").map_err(BitError::into_error::<Error>)?;
-            let order_hint = reader.read_bool("enable_order_hint").map_err(BitError::into_error::<Error>)?;
+            reader
+                .skip_bits(
+                    TWO_BITS as usize,
+                    "enable_interintra_compound and enable_masked_compound",
+                )
+                .map_err(BitError::into_error::<Error>)?;
+            enable_warped_motion = reader
+                .read_bool("enable_warped_motion")
+                .map_err(BitError::into_error::<Error>)?;
+            reader
+                .skip_bits(1, "enable_dual_filter")
+                .map_err(BitError::into_error::<Error>)?;
+            let order_hint = reader
+                .read_bool("enable_order_hint")
+                .map_err(BitError::into_error::<Error>)?;
             if order_hint {
-                reader.skip_bits(1, "enable_jnt_comp").map_err(BitError::into_error::<Error>)?;
-                enable_ref_frame_mvs = reader.read_bool("enable_ref_frame_mvs").map_err(BitError::into_error::<Error>)?;
+                reader
+                    .skip_bits(1, "enable_jnt_comp")
+                    .map_err(BitError::into_error::<Error>)?;
+                enable_ref_frame_mvs = reader
+                    .read_bool("enable_ref_frame_mvs")
+                    .map_err(BitError::into_error::<Error>)?;
             }
-            let choose_tools = reader.read_bool("seq_choose_screen_content_tools").map_err(BitError::into_error::<Error>)?;
+            let choose_tools = reader
+                .read_bool("seq_choose_screen_content_tools")
+                .map_err(BitError::into_error::<Error>)?;
             force_tools = if choose_tools {
                 1
             } else {
-                reader.read_bits(1, "seq_force_screen_content_tools").map_err(BitError::into_error::<Error>)? as u8
+                reader
+                    .read_bits(1, "seq_force_screen_content_tools")
+                    .map_err(BitError::into_error::<Error>)? as u8
             };
             force_integer_mv = SELECT_TOOLS;
             if force_tools > 0 {
-                let choose_mv = reader.read_bool("seq_choose_integer_mv").map_err(BitError::into_error::<Error>)?;
+                let choose_mv = reader
+                    .read_bool("seq_choose_integer_mv")
+                    .map_err(BitError::into_error::<Error>)?;
                 if !choose_mv {
-                    force_integer_mv = reader.read_bits(1, "seq_force_integer_mv").map_err(BitError::into_error::<Error>)? as u8;
+                    force_integer_mv = reader
+                        .read_bits(1, "seq_force_integer_mv")
+                        .map_err(BitError::into_error::<Error>)?
+                        as u8;
                 }
             }
             if order_hint {
-                order_hint_bits = reader.read_bits(THREE_BITS, "order_hint_bits_minus_1").map_err(BitError::into_error::<Error>)? as u32 + 1;
+                order_hint_bits = reader
+                    .read_bits(THREE_BITS, "order_hint_bits_minus_1")
+                    .map_err(BitError::into_error::<Error>)?
+                    as u32
+                    + 1;
             }
         }
-        let enable_superres = reader.read_bool("enable_superres").map_err(BitError::into_error::<Error>)?;
-        let enable_cdef = reader.read_bool("enable_cdef").map_err(BitError::into_error::<Error>)?;
-        let enable_restoration = reader.read_bool("enable_restoration").map_err(BitError::into_error::<Error>)?;
+        let enable_superres = reader
+            .read_bool("enable_superres")
+            .map_err(BitError::into_error::<Error>)?;
+        let enable_cdef = reader
+            .read_bool("enable_cdef")
+            .map_err(BitError::into_error::<Error>)?;
+        let enable_restoration = reader
+            .read_bool("enable_restoration")
+            .map_err(BitError::into_error::<Error>)?;
         let color_config = parse_color_config(&mut reader, seq_profile)?;
-        let film_grain_params_present = reader.read_bool("film_grain_params_present").map_err(BitError::into_error::<Error>)?;
+        let film_grain_params_present = reader
+            .read_bool("film_grain_params_present")
+            .map_err(BitError::into_error::<Error>)?;
         Ok(Self {
             seq_profile,
             still_picture,
@@ -747,25 +894,47 @@ impl SequenceHeader {
 }
 
 fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<ColorConfig> {
-    let high_bitdepth = reader.read_bool("high_bitdepth").map_err(BitError::into_error::<Error>)?;
+    let high_bitdepth = reader
+        .read_bool("high_bitdepth")
+        .map_err(BitError::into_error::<Error>)?;
     let bit_depth = if seq_profile == PROFILE_2 && high_bitdepth {
-        let twelve_bit = reader.read_bool("twelve_bit").map_err(BitError::into_error::<Error>)?;
-        if twelve_bit { BIT_DEPTH_TWELVE } else { BIT_DEPTH_TEN }
+        let twelve_bit = reader
+            .read_bool("twelve_bit")
+            .map_err(BitError::into_error::<Error>)?;
+        if twelve_bit {
+            BIT_DEPTH_TWELVE
+        } else {
+            BIT_DEPTH_TEN
+        }
     } else if seq_profile <= PROFILE_2 {
-        if high_bitdepth { BIT_DEPTH_TEN } else { BIT_DEPTH_EIGHT }
+        if high_bitdepth {
+            BIT_DEPTH_TEN
+        } else {
+            BIT_DEPTH_EIGHT
+        }
     } else {
         return Err(Error::Unsupported("seq_profile above 2"));
     };
     let mono_chrome = if seq_profile == PROFILE_1 {
         false
     } else {
-        reader.read_bool("mono_chrome").map_err(BitError::into_error::<Error>)?
+        reader
+            .read_bool("mono_chrome")
+            .map_err(BitError::into_error::<Error>)?
     };
-    let description_present = reader.read_bool("color_description_present_flag").map_err(BitError::into_error::<Error>)?;
+    let description_present = reader
+        .read_bool("color_description_present_flag")
+        .map_err(BitError::into_error::<Error>)?;
     let (color_primaries, transfer_characteristics, matrix_coefficients) = if description_present {
-        let primaries = reader.read_bits(COLOR_CODE_BITS, "color_primaries").map_err(BitError::into_error::<Error>)? as u8;
-        let transfer = reader.read_bits(COLOR_CODE_BITS, "transfer_characteristics").map_err(BitError::into_error::<Error>)? as u8;
-        let matrix = reader.read_bits(COLOR_CODE_BITS, "matrix_coefficients").map_err(BitError::into_error::<Error>)? as u8;
+        let primaries = reader
+            .read_bits(COLOR_CODE_BITS, "color_primaries")
+            .map_err(BitError::into_error::<Error>)? as u8;
+        let transfer = reader
+            .read_bits(COLOR_CODE_BITS, "transfer_characteristics")
+            .map_err(BitError::into_error::<Error>)? as u8;
+        let matrix = reader
+            .read_bits(COLOR_CODE_BITS, "matrix_coefficients")
+            .map_err(BitError::into_error::<Error>)? as u8;
         (
             ColourPrimaries::from_wire(primaries),
             TransferCharacteristics::from_wire(transfer),
@@ -779,7 +948,9 @@ fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<Col
         )
     };
     if mono_chrome {
-        let color_range = reader.read_bits(1, "color_range").map_err(BitError::into_error::<Error>)? as u8;
+        let color_range = reader
+            .read_bits(1, "color_range")
+            .map_err(BitError::into_error::<Error>)? as u8;
         return Ok(ColorConfig {
             bit_depth,
             mono_chrome,
@@ -799,7 +970,9 @@ fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<Col
     let color_range = if identity {
         COLOR_RANGE_FULL
     } else {
-        reader.read_bits(1, "color_range").map_err(BitError::into_error::<Error>)? as u8
+        reader
+            .read_bits(1, "color_range")
+            .map_err(BitError::into_error::<Error>)? as u8
     };
     let (subsampling_x, subsampling_y) = if identity {
         (0, 0)
@@ -808,9 +981,13 @@ fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<Col
     } else if seq_profile == PROFILE_1 {
         (0, 0)
     } else if bit_depth == BIT_DEPTH_TWELVE {
-        let x = reader.read_bits(1, "subsampling_x").map_err(BitError::into_error::<Error>)? as u8;
+        let x = reader
+            .read_bits(1, "subsampling_x")
+            .map_err(BitError::into_error::<Error>)? as u8;
         let y = if x == 1 {
-            reader.read_bits(1, "subsampling_y").map_err(BitError::into_error::<Error>)? as u8
+            reader
+                .read_bits(1, "subsampling_y")
+                .map_err(BitError::into_error::<Error>)? as u8
         } else {
             0
         };
@@ -819,11 +996,21 @@ fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<Col
         (1, 0)
     };
     let chroma_sample_position = if subsampling_x == 1 && subsampling_y == 1 && !identity {
-        Some(reader.read_bits(CHROMA_POSITION_BITS, "chroma_sample_position").map_err(BitError::into_error::<Error>)? as u8)
+        Some(
+            reader
+                .read_bits(CHROMA_POSITION_BITS, "chroma_sample_position")
+                .map_err(BitError::into_error::<Error>)? as u8,
+        )
     } else {
         None
     };
-    let separate_uv_delta_q = reader.read_bool("separate_uv_delta_q").map_err(|_| Error::from(InvalidValue::new("color_config bit position", reader.bits_read() as u64, "enough bits for separate_uv_delta_q")))?;
+    let separate_uv_delta_q = reader.read_bool("separate_uv_delta_q").map_err(|_| {
+        Error::from(InvalidValue::new(
+            "color_config bit position",
+            reader.bits_read() as u64,
+            "enough bits for separate_uv_delta_q",
+        ))
+    })?;
     Ok(ColorConfig {
         bit_depth,
         mono_chrome,
@@ -946,11 +1133,15 @@ fn read_ns(reader: &mut BitReader<'_>, n: u32) -> Result<u32> {
     }
     let w = u32::BITS - (n - 1).leading_zeros();
     let m = (1u32 << w) - n;
-    let v = reader.read_bits(w - 1, "ns value").map_err(BitError::into_error::<Error>)? as u32;
+    let v = reader
+        .read_bits(w - 1, "ns value")
+        .map_err(BitError::into_error::<Error>)? as u32;
     if v < m {
         return Ok(v);
     }
-    let extra = reader.read_bits(1, "ns extra bit").map_err(BitError::into_error::<Error>)? as u32;
+    let extra = reader
+        .read_bits(1, "ns extra bit")
+        .map_err(BitError::into_error::<Error>)? as u32;
     Ok((v << 1) - m + extra)
 }
 
@@ -967,7 +1158,13 @@ fn tile_log2(mut block_size: u32, target: u32) -> u32 {
     shift
 }
 
-fn parse_tile_info(reader: &mut BitReader<'_>, seq: &SequenceHeader, width: u32, height: u32, limits: &Av1Limits) -> Result<TileInfo> {
+fn parse_tile_info(
+    reader: &mut BitReader<'_>,
+    seq: &SequenceHeader,
+    width: u32,
+    height: u32,
+    limits: &Av1Limits,
+) -> Result<TileInfo> {
     const MAX_TILE_WIDTH: u32 = 4096;
     const MAX_TILE_AREA: u32 = 4096 * 2304;
     const MAX_TILE_COLS: u32 = 64;
@@ -975,7 +1172,11 @@ fn parse_tile_info(reader: &mut BitReader<'_>, seq: &SequenceHeader, width: u32,
     const BLOCK_SHIFT_64: u32 = SUPERBLOCK_SHIFT_64;
     const BLOCK_SHIFT_128: u32 = SUPERBLOCK_SHIFT_128;
     const BLOCK_EXTRA: u32 = 2;
-    let shift = if seq.use_128x128_superblock { BLOCK_SHIFT_128 } else { BLOCK_SHIFT_64 };
+    let shift = if seq.use_128x128_superblock {
+        BLOCK_SHIFT_128
+    } else {
+        BLOCK_SHIFT_64
+    };
     let sb_size = shift + BLOCK_EXTRA;
     let sb_cols = (width.saturating_add((1 << shift) - 1)) >> shift;
     let sb_rows = (height.saturating_add((1 << shift) - 1)) >> shift;
@@ -984,12 +1185,20 @@ fn parse_tile_info(reader: &mut BitReader<'_>, seq: &SequenceHeader, width: u32,
     let min_log2_tile_cols = tile_log2(max_tile_width_sb, sb_cols);
     let max_log2_tile_cols = tile_log2(1, sb_cols.min(MAX_TILE_COLS));
     let max_log2_tile_rows = tile_log2(1, sb_rows.min(MAX_TILE_ROWS));
-    let min_log2_tiles = min_log2_tile_cols.max(tile_log2(max_tile_area_sb, sb_rows.saturating_mul(sb_cols)));
-    let uniform = reader.read_bool("uniform_tile_spacing_flag").map_err(BitError::into_error::<Error>)?;
+    let min_log2_tiles =
+        min_log2_tile_cols.max(tile_log2(max_tile_area_sb, sb_rows.saturating_mul(sb_cols)));
+    let uniform = reader
+        .read_bool("uniform_tile_spacing_flag")
+        .map_err(BitError::into_error::<Error>)?;
     let (cols_log2, rows_log2, columns, rows) = if uniform {
         let mut cols_log2 = min_log2_tile_cols;
         while cols_log2 < max_log2_tile_cols {
-            if !reader.read_bool("increment_tile_cols_log2").map_err(BitError::into_error::<Error>)? { break; }
+            if !reader
+                .read_bool("increment_tile_cols_log2")
+                .map_err(BitError::into_error::<Error>)?
+            {
+                break;
+            }
             cols_log2 += 1;
         }
         let tile_width_sb = (sb_cols + (1 << cols_log2) - 1) >> cols_log2;
@@ -997,11 +1206,21 @@ fn parse_tile_info(reader: &mut BitReader<'_>, seq: &SequenceHeader, width: u32,
         let min_rows = min_log2_tiles.saturating_sub(cols_log2);
         let mut rows_log2 = min_rows;
         while rows_log2 < max_log2_tile_rows {
-            if !reader.read_bool("increment_tile_rows_log2").map_err(BitError::into_error::<Error>)? { break; }
+            if !reader
+                .read_bool("increment_tile_rows_log2")
+                .map_err(BitError::into_error::<Error>)?
+            {
+                break;
+            }
             rows_log2 += 1;
         }
         let tile_height_sb = (sb_rows + (1 << rows_log2) - 1) >> rows_log2;
-        (cols_log2, rows_log2, columns, sb_rows.div_ceil(tile_height_sb))
+        (
+            cols_log2,
+            rows_log2,
+            columns,
+            sb_rows.div_ceil(tile_height_sb),
+        )
     } else {
         let mut widest = 0u32;
         let mut start = 0u32;
@@ -1012,7 +1231,9 @@ fn parse_tile_info(reader: &mut BitReader<'_>, seq: &SequenceHeader, width: u32,
             widest = widest.max(width);
             start = start.saturating_add(width);
             columns += 1;
-            if columns as usize > limits.max_tiles { return Err(Error::InvalidInput("tile columns exceed caller limit")); }
+            if columns as usize > limits.max_tiles {
+                return Err(Error::InvalidInput("tile columns exceed caller limit"));
+            }
         }
         let cols_log2 = tile_log2(1, columns);
         let area = if min_log2_tiles > 0 {
@@ -1028,7 +1249,9 @@ fn parse_tile_info(reader: &mut BitReader<'_>, seq: &SequenceHeader, width: u32,
             let height = read_ns(reader, max)?.saturating_add(1);
             start = start.saturating_add(height);
             rows += 1;
-            if rows as usize > limits.max_tiles { return Err(Error::InvalidInput("tile rows exceed caller limit")); }
+            if rows as usize > limits.max_tiles {
+                return Err(Error::InvalidInput("tile rows exceed caller limit"));
+            }
         }
         let rows_log2 = tile_log2(1, rows);
         (cols_log2, rows_log2, columns, rows)
@@ -1038,11 +1261,30 @@ fn parse_tile_info(reader: &mut BitReader<'_>, seq: &SequenceHeader, width: u32,
     }
     if cols_log2 > 0 || rows_log2 > 0 {
         let bits = rows_log2 + cols_log2;
-        let context_update_tile_id = reader.read_bits(bits, "context_update_tile_id").map_err(BitError::into_error::<Error>)? as u32;
-        let tile_size_bytes = reader.read_bits(TWO_BITS, "tile_size_bytes_minus_1").map_err(BitError::into_error::<Error>)? as u32 + 1;
-        Ok(TileInfo { columns, rows, cols_log2, rows_log2, context_update_tile_id, tile_size_bytes: Some(tile_size_bytes) })
+        let context_update_tile_id = reader
+            .read_bits(bits, "context_update_tile_id")
+            .map_err(BitError::into_error::<Error>)? as u32;
+        let tile_size_bytes = reader
+            .read_bits(TWO_BITS, "tile_size_bytes_minus_1")
+            .map_err(BitError::into_error::<Error>)? as u32
+            + 1;
+        Ok(TileInfo {
+            columns,
+            rows,
+            cols_log2,
+            rows_log2,
+            context_update_tile_id,
+            tile_size_bytes: Some(tile_size_bytes),
+        })
     } else {
-        Ok(TileInfo { columns, rows, cols_log2, rows_log2, context_update_tile_id: 0, tile_size_bytes: None })
+        Ok(TileInfo {
+            columns,
+            rows,
+            cols_log2,
+            rows_log2,
+            context_update_tile_id: 0,
+            tile_size_bytes: None,
+        })
     }
 }
 
@@ -1057,11 +1299,16 @@ fn decode_subexp(reader: &mut BitReader<'_>, num_syms: u32) -> Result<u32> {
         if num_syms <= mk.saturating_add(TRIPLE * a) {
             return read_ns(reader, num_syms.saturating_sub(mk)).map(|v| v.saturating_add(mk));
         }
-        if reader.read_bool("subexp_more_bits").map_err(BitError::into_error::<Error>)? {
+        if reader
+            .read_bool("subexp_more_bits")
+            .map_err(BitError::into_error::<Error>)?
+        {
             index += 1;
             mk += a;
         } else {
-            let bits = reader.read_bits(b2, "subexp_bits").map_err(BitError::into_error::<Error>)? as u32;
+            let bits = reader
+                .read_bits(b2, "subexp_bits")
+                .map_err(BitError::into_error::<Error>)? as u32;
             return Ok(bits.saturating_add(mk));
         }
     }
@@ -1077,13 +1324,19 @@ fn inverse_recenter(reference: u32, value: u32) -> u32 {
     }
 }
 
-fn decode_unsigned_subexp_with_ref(reader: &mut BitReader<'_>, maximum: u32, reference: u32) -> Result<u32> {
+fn decode_unsigned_subexp_with_ref(
+    reader: &mut BitReader<'_>,
+    maximum: u32,
+    reference: u32,
+) -> Result<u32> {
     let value = decode_subexp(reader, maximum)?;
     if reference.saturating_mul(DOUBLE) <= maximum {
         Ok(inverse_recenter(reference, value))
     } else {
         let flipped = maximum.saturating_sub(1).saturating_sub(reference);
-        Ok(maximum.saturating_sub(1).saturating_sub(inverse_recenter(flipped, value)))
+        Ok(maximum
+            .saturating_sub(1)
+            .saturating_sub(inverse_recenter(flipped, value)))
     }
 }
 
@@ -1095,7 +1348,12 @@ const GM_TRANS_ONLY_PREC_BITS: u32 = 3;
 const GM_TRANS_PREC_BITS: u32 = 6;
 const WARPEDMODEL_PREC_BITS: u32 = 8;
 
-fn skip_global_param(reader: &mut BitReader<'_>, index: u32, kind: u32, allow_high_precision_mv: bool) -> Result<()> {
+fn skip_global_param(
+    reader: &mut BitReader<'_>,
+    index: u32,
+    kind: u32,
+    allow_high_precision_mv: bool,
+) -> Result<()> {
     let (mut abs_bits, mut prec_bits) = (GM_ABS_ALPHA_BITS, GM_ALPHA_PREC_BITS);
     if index < DOUBLE {
         if kind == 1 {
@@ -1108,7 +1366,11 @@ fn skip_global_param(reader: &mut BitReader<'_>, index: u32, kind: u32, allow_hi
         }
     }
     let _ = WARPEDMODEL_PREC_BITS - prec_bits;
-    let sub = if index % TRIPLE == GM_INDEX_TRANSITION { 1i64 << prec_bits } else { 0 };
+    let sub = if index % TRIPLE == GM_INDEX_TRANSITION {
+        1i64 << prec_bits
+    } else {
+        0
+    };
     let reference = (1i64 << abs_bits) - 1 - sub;
     let maximum = 1i64 << abs_bits;
     let low = -maximum;
@@ -1142,29 +1404,49 @@ impl FrameHeader {
         let mut reader = BitReader::new(bytes);
         let frame_id_bits = seq.frame_id_bits;
         let mut error_resilient = false;
-        let (show_existing_frame, frame_type, show_frame, frame_to_show_map_idx) = if seq.reduced_still_picture_header {
+        let (show_existing_frame, frame_type, show_frame, frame_to_show_map_idx) = if seq
+            .reduced_still_picture_header
+        {
             (false, Some(FrameType::Key), true, None)
         } else {
-            let show_existing = reader.read_bool("show_existing_frame").map_err(BitError::into_error::<Error>)?;
+            let show_existing = reader
+                .read_bool("show_existing_frame")
+                .map_err(BitError::into_error::<Error>)?;
             if show_existing {
-                let idx = reader.read_bits(REF_FRAME_INDEX_BITS, "frame_to_show_map_idx").map_err(BitError::into_error::<Error>)? as u8;
+                let idx = reader
+                    .read_bits(REF_FRAME_INDEX_BITS, "frame_to_show_map_idx")
+                    .map_err(BitError::into_error::<Error>)? as u8;
                 if seq.decoder_model_info_present && !seq.equal_picture_interval {
                     let n = seq.buffer_removal_time_length_minus_1.saturating_add(1);
-                    reader.skip_bits(n as usize, "frame_presentation_time").map_err(BitError::into_error::<Error>)?;
+                    reader
+                        .skip_bits(n as usize, "frame_presentation_time")
+                        .map_err(BitError::into_error::<Error>)?;
                 }
                 if frame_id_bits > 0 {
-                    reader.skip_bits(frame_id_bits as usize, "display_frame_id").map_err(BitError::into_error::<Error>)?;
+                    reader
+                        .skip_bits(frame_id_bits as usize, "display_frame_id")
+                        .map_err(BitError::into_error::<Error>)?;
                 }
                 (true, None, true, Some(idx))
             } else {
-                let frame_type = FrameType::from_wire(reader.read_bits(FRAME_TYPE_BITS, "frame_type").map_err(BitError::into_error::<Error>)? as u8);
-                let show_frame = reader.read_bool("show_frame").map_err(BitError::into_error::<Error>)?;
+                let frame_type = FrameType::from_wire(
+                    reader
+                        .read_bits(FRAME_TYPE_BITS, "frame_type")
+                        .map_err(BitError::into_error::<Error>)? as u8,
+                );
+                let show_frame = reader
+                    .read_bool("show_frame")
+                    .map_err(BitError::into_error::<Error>)?;
                 if !show_frame {
-                    reader.skip_bits(1, "showable_frame").map_err(BitError::into_error::<Error>)?;
+                    reader
+                        .skip_bits(1, "showable_frame")
+                        .map_err(BitError::into_error::<Error>)?;
                 }
                 error_resilient = frame_type == FrameType::Switch
                     || (frame_type == FrameType::Key && show_frame)
-                    || reader.read_bool("error_resilient_mode").map_err(BitError::into_error::<Error>)?;
+                    || reader
+                        .read_bool("error_resilient_mode")
+                        .map_err(BitError::into_error::<Error>)?;
                 (false, Some(frame_type), show_frame, None)
             }
         };
@@ -1177,70 +1459,110 @@ impl FrameHeader {
                 frame_width: seq.max_frame_width,
                 frame_height: seq.max_frame_height,
                 refresh_frame_flags: 0,
-                tile_info: TileInfo { columns: 1, rows: 1, cols_log2: 0, rows_log2: 0, context_update_tile_id: 0, tile_size_bytes: None },
+                tile_info: TileInfo {
+                    columns: 1,
+                    rows: 1,
+                    cols_log2: 0,
+                    rows_log2: 0,
+                    context_update_tile_id: 0,
+                    tile_size_bytes: None,
+                },
                 header_bits: reader.bits_read(),
             });
         }
         let frame_type = frame_type.ok_or(Error::InvalidInput("missing frame_type"))?;
         let intra = frame_type == FrameType::Key || frame_type == FrameType::IntraOnly;
-        error_resilient |= frame_type == FrameType::Switch || (frame_type == FrameType::Key && show_frame);
-        reader.skip_bits(1, "disable_cdf_update").map_err(BitError::into_error::<Error>)?;
+        error_resilient |=
+            frame_type == FrameType::Switch || (frame_type == FrameType::Key && show_frame);
+        reader
+            .skip_bits(1, "disable_cdf_update")
+            .map_err(BitError::into_error::<Error>)?;
         let allow_screen_tools = if seq.force_screen_content_tools == SELECT_TOOLS {
-            reader.read_bool("allow_screen_content_tools").map_err(BitError::into_error::<Error>)?
+            reader
+                .read_bool("allow_screen_content_tools")
+                .map_err(BitError::into_error::<Error>)?
         } else {
             seq.force_screen_content_tools > 0
         };
         let force_integer_mv = if allow_screen_tools && seq.force_integer_mv == SELECT_TOOLS {
-            reader.read_bool("force_integer_mv").map_err(BitError::into_error::<Error>)?
+            reader
+                .read_bool("force_integer_mv")
+                .map_err(BitError::into_error::<Error>)?
         } else {
             seq.force_integer_mv > 0 || intra
         };
         let force_integer_mv = intra || force_integer_mv;
         let _ = force_integer_mv;
         if frame_id_bits > 0 {
-            reader.skip_bits(frame_id_bits as usize, "current_frame_id").map_err(BitError::into_error::<Error>)?;
+            reader
+                .skip_bits(frame_id_bits as usize, "current_frame_id")
+                .map_err(BitError::into_error::<Error>)?;
         }
         let frame_size_override = if frame_type == FrameType::Switch {
             true
         } else if seq.reduced_still_picture_header {
             false
         } else {
-            reader.read_bool("frame_size_override_flag").map_err(BitError::into_error::<Error>)?
+            reader
+                .read_bool("frame_size_override_flag")
+                .map_err(BitError::into_error::<Error>)?
         };
-        reader.skip_bits(seq.order_hint_bits as usize, "order_hint").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(seq.order_hint_bits as usize, "order_hint")
+            .map_err(BitError::into_error::<Error>)?;
         let primary_ref_frame = if intra || error_resilient {
             PRIMARY_REF_NONE
         } else {
-            reader.read_bits(REF_FRAME_INDEX_BITS, "primary_ref_frame").map_err(BitError::into_error::<Error>)? as u8
+            reader
+                .read_bits(REF_FRAME_INDEX_BITS, "primary_ref_frame")
+                .map_err(BitError::into_error::<Error>)? as u8
         };
         if seq.decoder_model_info_present
-            && reader.read_bool("buffer_removal_time_present_flag").map_err(BitError::into_error::<Error>)?
+            && reader
+                .read_bool("buffer_removal_time_present_flag")
+                .map_err(BitError::into_error::<Error>)?
         {
             let n = seq.buffer_removal_time_length_minus_1.saturating_add(1);
-            reader.skip_bits(n as usize, "buffer_removal_time").map_err(BitError::into_error::<Error>)?;
+            reader
+                .skip_bits(n as usize, "buffer_removal_time")
+                .map_err(BitError::into_error::<Error>)?;
         }
-        let refresh_frame_flags = if frame_type == FrameType::Switch || (frame_type == FrameType::Key && show_frame) {
-            u8::MAX
-        } else {
-            reader.read_bits(REFRESH_FLAGS_BITS, "refresh_frame_flags").map_err(BitError::into_error::<Error>)? as u8
-        };
+        let refresh_frame_flags =
+            if frame_type == FrameType::Switch || (frame_type == FrameType::Key && show_frame) {
+                u8::MAX
+            } else {
+                reader
+                    .read_bits(REFRESH_FLAGS_BITS, "refresh_frame_flags")
+                    .map_err(BitError::into_error::<Error>)? as u8
+            };
         let _ = primary_ref_frame;
         if !intra {
             let short_signaling = if seq.order_hint_bits == 0 {
                 false
             } else {
-                reader.read_bool("frame_refs_short_signaling").map_err(BitError::into_error::<Error>)?
+                reader
+                    .read_bool("frame_refs_short_signaling")
+                    .map_err(BitError::into_error::<Error>)?
             };
             if short_signaling {
-                reader.skip_bits(REF_FRAME_INDEX_BITS.saturating_mul(DOUBLE) as usize, "last_frame_idx and gold_frame_idx").map_err(BitError::into_error::<Error>)?;
+                reader
+                    .skip_bits(
+                        REF_FRAME_INDEX_BITS.saturating_mul(DOUBLE) as usize,
+                        "last_frame_idx and gold_frame_idx",
+                    )
+                    .map_err(BitError::into_error::<Error>)?;
             }
             for _ in 0..REFS_PER_FRAME {
                 if !short_signaling {
-                    reader.skip_bits(REF_FRAME_INDEX_BITS as usize, "ref_frame_idx").map_err(BitError::into_error::<Error>)?;
+                    reader
+                        .skip_bits(REF_FRAME_INDEX_BITS as usize, "ref_frame_idx")
+                        .map_err(BitError::into_error::<Error>)?;
                 }
                 if frame_id_bits > 0 {
                     let delta = frame_id_bits.saturating_sub(FRAME_ID_DELTA_BITS);
-                    reader.skip_bits(delta as usize, "delta_frame_id_minus_1").map_err(BitError::into_error::<Error>)?;
+                    reader
+                        .skip_bits(delta as usize, "delta_frame_id_minus_1")
+                        .map_err(BitError::into_error::<Error>)?;
                 }
             }
         }
@@ -1249,7 +1571,10 @@ impl FrameHeader {
         } else if frame_size_override {
             let mut found = false;
             for _ in 0..REFS_PER_FRAME {
-                if reader.read_bool("found_ref").map_err(BitError::into_error::<Error>)? {
+                if reader
+                    .read_bool("found_ref")
+                    .map_err(BitError::into_error::<Error>)?
+                {
                     found = true;
                     break;
                 }
@@ -1265,27 +1590,56 @@ impl FrameHeader {
         };
         if intra {
             if allow_screen_tools && frame_width == seq.max_frame_width {
-                reader.skip_bits(1, "allow_intrabc").map_err(BitError::into_error::<Error>)?;
+                reader
+                    .skip_bits(1, "allow_intrabc")
+                    .map_err(BitError::into_error::<Error>)?;
             }
         } else {
-            reader.skip_bits(1, "allow_high_precision_mv").map_err(BitError::into_error::<Error>)?;
-            let switchable = reader.read_bool("is_filter_switchable").map_err(BitError::into_error::<Error>)?;
+            reader
+                .skip_bits(1, "allow_high_precision_mv")
+                .map_err(BitError::into_error::<Error>)?;
+            let switchable = reader
+                .read_bool("is_filter_switchable")
+                .map_err(BitError::into_error::<Error>)?;
             if !switchable {
-                reader.skip_bits(TWO_BITS as usize, "interpolation_filter").map_err(BitError::into_error::<Error>)?;
+                reader
+                    .skip_bits(TWO_BITS as usize, "interpolation_filter")
+                    .map_err(BitError::into_error::<Error>)?;
             }
-            reader.skip_bits(1, "is_motion_mode_switchable").map_err(BitError::into_error::<Error>)?;
+            reader
+                .skip_bits(1, "is_motion_mode_switchable")
+                .map_err(BitError::into_error::<Error>)?;
             if !error_resilient && seq.enable_ref_frame_mvs {
-                reader.skip_bits(1, "use_ref_frame_mvs").map_err(BitError::into_error::<Error>)?;
+                reader
+                    .skip_bits(1, "use_ref_frame_mvs")
+                    .map_err(BitError::into_error::<Error>)?;
             }
         }
         let tile_info = parse_tile_info(&mut reader, seq, frame_width, frame_height, limits)?;
         parse_quantization_and_segments(&mut reader, seq, intra)?;
         if !intra {
             for _ in 0..TOTAL_REFS_PER_FRAME {
-                if reader.read_bool("is_global").map_err(BitError::into_error::<Error>)? {
-                    let rot_zoom = reader.read_bool("is_rot_zoom").map_err(BitError::into_error::<Error>)?;
-                    let translation = if rot_zoom { false } else { reader.read_bool("is_translation").map_err(BitError::into_error::<Error>)? };
-                    let kind = if rot_zoom { GM_INDEX_ROTZOOM } else if translation { 1 } else { 0 };
+                if reader
+                    .read_bool("is_global")
+                    .map_err(BitError::into_error::<Error>)?
+                {
+                    let rot_zoom = reader
+                        .read_bool("is_rot_zoom")
+                        .map_err(BitError::into_error::<Error>)?;
+                    let translation = if rot_zoom {
+                        false
+                    } else {
+                        reader
+                            .read_bool("is_translation")
+                            .map_err(BitError::into_error::<Error>)?
+                    };
+                    let kind = if rot_zoom {
+                        GM_INDEX_ROTZOOM
+                    } else if translation {
+                        1
+                    } else {
+                        0
+                    };
                     if kind >= 1 {
                         skip_global_param(&mut reader, GM_INDEX_ALPHA_START, kind, false)?;
                         skip_global_param(&mut reader, 3, kind, false)?;
@@ -1316,87 +1670,154 @@ impl FrameHeader {
     }
 }
 
-fn parse_frame_size(reader: &mut BitReader<'_>, seq: &SequenceHeader, override_flag: bool) -> Result<(u32, u32)> {
+fn parse_frame_size(
+    reader: &mut BitReader<'_>,
+    seq: &SequenceHeader,
+    override_flag: bool,
+) -> Result<(u32, u32)> {
     let (width, height) = if override_flag {
-        let width_bits = reader.read_bits(FOUR_BITS, "frame_width_bits_minus_1").map_err(BitError::into_error::<Error>)? as u32 + 1;
-        let height_bits = reader.read_bits(FOUR_BITS, "frame_height_bits_minus_1").map_err(BitError::into_error::<Error>)? as u32 + 1;
+        let width_bits = reader
+            .read_bits(FOUR_BITS, "frame_width_bits_minus_1")
+            .map_err(BitError::into_error::<Error>)? as u32
+            + 1;
+        let height_bits = reader
+            .read_bits(FOUR_BITS, "frame_height_bits_minus_1")
+            .map_err(BitError::into_error::<Error>)? as u32
+            + 1;
         (
-            reader.read_bits(width_bits, "frame_width_minus_1").map_err(BitError::into_error::<Error>)? as u32 + 1,
-            reader.read_bits(height_bits, "frame_height_minus_1").map_err(BitError::into_error::<Error>)? as u32 + 1,
+            reader
+                .read_bits(width_bits, "frame_width_minus_1")
+                .map_err(BitError::into_error::<Error>)? as u32
+                + 1,
+            reader
+                .read_bits(height_bits, "frame_height_minus_1")
+                .map_err(BitError::into_error::<Error>)? as u32
+                + 1,
         )
     } else {
         (seq.max_frame_width, seq.max_frame_height)
     };
     parse_superres(reader, seq)?;
-    let render_different = reader.read_bool("render_and_frame_size_different").map_err(BitError::into_error::<Error>)?;
+    let render_different = reader
+        .read_bool("render_and_frame_size_different")
+        .map_err(BitError::into_error::<Error>)?;
     if render_different {
-        reader.skip_bits(RENDER_SIZE_BITS as usize, "render_width_minus_1 and render_height_minus_1").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(
+                RENDER_SIZE_BITS as usize,
+                "render_width_minus_1 and render_height_minus_1",
+            )
+            .map_err(BitError::into_error::<Error>)?;
     }
     Ok((width, height))
 }
 
 fn parse_superres(reader: &mut BitReader<'_>, seq: &SequenceHeader) -> Result<()> {
     let use_superres = if seq.enable_superres {
-        reader.read_bool("use_superres").map_err(BitError::into_error::<Error>)?
+        reader
+            .read_bool("use_superres")
+            .map_err(BitError::into_error::<Error>)?
     } else {
         false
     };
     if use_superres {
-        reader.skip_bits(SUPERRES_DENOM_BITS as usize, "coded_denom").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(SUPERRES_DENOM_BITS as usize, "coded_denom")
+            .map_err(BitError::into_error::<Error>)?;
     }
     Ok(())
 }
 
 fn read_delta_q(reader: &mut BitReader<'_>) -> Result<bool> {
-    if reader.read_bool("delta_coded").map_err(BitError::into_error::<Error>)? {
-        reader.skip_bits((DELTA_Q_BITS + 1) as usize, "delta_q").map_err(BitError::into_error::<Error>)?;
+    if reader
+        .read_bool("delta_coded")
+        .map_err(BitError::into_error::<Error>)?
+    {
+        reader
+            .skip_bits((DELTA_Q_BITS + 1) as usize, "delta_q")
+            .map_err(BitError::into_error::<Error>)?;
         Ok(true)
     } else {
         Ok(false)
     }
 }
 
-fn parse_quantization_and_segments(reader: &mut BitReader<'_>, seq: &SequenceHeader, intra: bool) -> Result<()> {
-    let base_q_idx = reader.read_bits(QINDEX_BITS, "base_q_idx").map_err(BitError::into_error::<Error>)? as u8;
+fn parse_quantization_and_segments(
+    reader: &mut BitReader<'_>,
+    seq: &SequenceHeader,
+    intra: bool,
+) -> Result<()> {
+    let base_q_idx = reader
+        .read_bits(QINDEX_BITS, "base_q_idx")
+        .map_err(BitError::into_error::<Error>)? as u8;
     let mut nonzero_delta = read_delta_q(reader)?;
     if !seq.color_config.mono_chrome {
         if seq.color_config.separate_uv_delta_q {
-            reader.skip_bits(1, "diff_uv_delta").map_err(BitError::into_error::<Error>)?;
+            reader
+                .skip_bits(1, "diff_uv_delta")
+                .map_err(BitError::into_error::<Error>)?;
         }
         nonzero_delta |= read_delta_q(reader)?;
         nonzero_delta |= read_delta_q(reader)?;
     }
-    let using_qmatrix = reader.read_bool("using_qmatrix").map_err(BitError::into_error::<Error>)?;
+    let using_qmatrix = reader
+        .read_bool("using_qmatrix")
+        .map_err(BitError::into_error::<Error>)?;
     if using_qmatrix {
-        reader.skip_bits(COLOR_CODE_BITS as usize, "qm_y and qm_u").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(COLOR_CODE_BITS as usize, "qm_y and qm_u")
+            .map_err(BitError::into_error::<Error>)?;
         if seq.color_config.separate_uv_delta_q {
-            reader.skip_bits(QM_BITS as usize, "qm_v").map_err(BitError::into_error::<Error>)?;
+            reader
+                .skip_bits(QM_BITS as usize, "qm_v")
+                .map_err(BitError::into_error::<Error>)?;
         }
     }
-    let segmentation_enabled = reader.read_bool("segmentation_enabled").map_err(BitError::into_error::<Error>)?;
+    let segmentation_enabled = reader
+        .read_bool("segmentation_enabled")
+        .map_err(BitError::into_error::<Error>)?;
     if segmentation_enabled {
         let mut update_data = true;
-        if reader.read_bool("segmentation_update_map").map_err(BitError::into_error::<Error>)? {
-            reader.skip_bits(1, "segmentation_temporal_update").map_err(BitError::into_error::<Error>)?;
-            update_data = reader.read_bool("segmentation_update_data").map_err(BitError::into_error::<Error>)?;
+        if reader
+            .read_bool("segmentation_update_map")
+            .map_err(BitError::into_error::<Error>)?
+        {
+            reader
+                .skip_bits(1, "segmentation_temporal_update")
+                .map_err(BitError::into_error::<Error>)?;
+            update_data = reader
+                .read_bool("segmentation_update_data")
+                .map_err(BitError::into_error::<Error>)?;
         }
         if update_data {
             const FEATURE_BITS: [u32; SEG_LVL_MAX] = [8, 6, 6, 6, 6, 3, 0, 0];
-            const FEATURE_SIGNED: [bool; SEG_LVL_MAX] = [true, true, true, true, true, false, false, false];
+            const FEATURE_SIGNED: [bool; SEG_LVL_MAX] =
+                [true, true, true, true, true, false, false, false];
             for _ in 0..MAX_SEGMENTS {
                 for feature in 0..SEG_LVL_MAX {
-                    if reader.read_bool("feature_enabled").map_err(BitError::into_error::<Error>)? && FEATURE_BITS[feature] > 0 {
+                    if reader
+                        .read_bool("feature_enabled")
+                        .map_err(BitError::into_error::<Error>)?
+                        && FEATURE_BITS[feature] > 0
+                    {
                         let bits = FEATURE_BITS[feature] + u32::from(FEATURE_SIGNED[feature]);
-                        reader.skip_bits(bits as usize, "segmentation feature value").map_err(BitError::into_error::<Error>)?;
+                        reader
+                            .skip_bits(bits as usize, "segmentation feature value")
+                            .map_err(BitError::into_error::<Error>)?;
                     }
                 }
             }
         }
         let _ = (SEG_LVL_REF_FRAME, SEG_LVL_SKIP, SEG_LVL_GLOBALMV);
     }
-    let delta_q_present = base_q_idx > 0 && reader.read_bool("delta_q_present").map_err(BitError::into_error::<Error>)?;
+    let delta_q_present = base_q_idx > 0
+        && reader
+            .read_bool("delta_q_present")
+            .map_err(BitError::into_error::<Error>)?;
     let delta_q_res = if delta_q_present {
-        reader.skip_bits(TWO_BITS as usize, "delta_q_res").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(TWO_BITS as usize, "delta_q_res")
+            .map_err(BitError::into_error::<Error>)?;
         true
     } else {
         false
@@ -1405,107 +1826,216 @@ fn parse_quantization_and_segments(reader: &mut BitReader<'_>, seq: &SequenceHea
     parse_post_quant(reader, seq, base_q_idx, intra, delta_q_present)
 }
 
-fn parse_post_quant(reader: &mut BitReader<'_>, seq: &SequenceHeader, base_q_idx: u8, intra: bool, delta_q_present: bool) -> Result<()> {
-    let delta_lf_present = delta_q_present && reader.read_bool("delta_lf_present").map_err(BitError::into_error::<Error>)?;
+fn parse_post_quant(
+    reader: &mut BitReader<'_>,
+    seq: &SequenceHeader,
+    base_q_idx: u8,
+    intra: bool,
+    delta_q_present: bool,
+) -> Result<()> {
+    let delta_lf_present = delta_q_present
+        && reader
+            .read_bool("delta_lf_present")
+            .map_err(BitError::into_error::<Error>)?;
     if delta_lf_present {
-        reader.skip_bits(DELTA_LF_FIELDS as usize, "delta_lf_res and delta_lf_multi").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(DELTA_LF_FIELDS as usize, "delta_lf_res and delta_lf_multi")
+            .map_err(BitError::into_error::<Error>)?;
     }
     let coded_lossless = base_q_idx == 0;
     if !coded_lossless {
-        let level0 = reader.read_bits(LOOP_FILTER_BITS, "loop_filter_level[0]").map_err(BitError::into_error::<Error>)? as u8;
-        let level1 = reader.read_bits(LOOP_FILTER_BITS, "loop_filter_level[1]").map_err(BitError::into_error::<Error>)? as u8;
+        let level0 = reader
+            .read_bits(LOOP_FILTER_BITS, "loop_filter_level[0]")
+            .map_err(BitError::into_error::<Error>)? as u8;
+        let level1 = reader
+            .read_bits(LOOP_FILTER_BITS, "loop_filter_level[1]")
+            .map_err(BitError::into_error::<Error>)? as u8;
         if !seq.color_config.mono_chrome && (level0 != 0 || level1 != 0) {
-            reader.skip_bits(LOOP_FILTER_BITS.saturating_mul(2) as usize, "loop_filter_level[2] and [3]").map_err(BitError::into_error::<Error>)?;
+            reader
+                .skip_bits(
+                    LOOP_FILTER_BITS.saturating_mul(2) as usize,
+                    "loop_filter_level[2] and [3]",
+                )
+                .map_err(BitError::into_error::<Error>)?;
         }
-        reader.skip_bits(SHARPNESS_BITS as usize, "loop_filter_sharpness").map_err(BitError::into_error::<Error>)?;
-        if reader.read_bool("loop_filter_delta_enabled").map_err(BitError::into_error::<Error>)? && reader.read_bool("loop_filter_delta_update").map_err(BitError::into_error::<Error>)? {
+        reader
+            .skip_bits(SHARPNESS_BITS as usize, "loop_filter_sharpness")
+            .map_err(BitError::into_error::<Error>)?;
+        if reader
+            .read_bool("loop_filter_delta_enabled")
+            .map_err(BitError::into_error::<Error>)?
+            && reader
+                .read_bool("loop_filter_delta_update")
+                .map_err(BitError::into_error::<Error>)?
+        {
             for _ in 0..TOTAL_REFS_PER_FRAME {
-                if reader.read_bool("update_ref_delta").map_err(BitError::into_error::<Error>)? {
-                    reader.skip_bits(7usize, "loop_filter_ref_deltas").map_err(BitError::into_error::<Error>)?;
+                if reader
+                    .read_bool("update_ref_delta")
+                    .map_err(BitError::into_error::<Error>)?
+                {
+                    reader
+                        .skip_bits(7usize, "loop_filter_ref_deltas")
+                        .map_err(BitError::into_error::<Error>)?;
                 }
             }
             for _ in 0..2 {
-                if reader.read_bool("update_mode_delta").map_err(BitError::into_error::<Error>)? {
-                    reader.skip_bits(7usize, "loop_filter_mode_deltas").map_err(BitError::into_error::<Error>)?;
+                if reader
+                    .read_bool("update_mode_delta")
+                    .map_err(BitError::into_error::<Error>)?
+                {
+                    reader
+                        .skip_bits(7usize, "loop_filter_mode_deltas")
+                        .map_err(BitError::into_error::<Error>)?;
                 }
             }
         }
     }
     if coded_lossless || !seq.enable_cdef {
-        reader.skip_bits(0, "cdef params").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(0, "cdef params")
+            .map_err(BitError::into_error::<Error>)?;
     } else {
-        reader.skip_bits(CDEF_DAMPING_BITS as usize, "cdef_damping_minus_3").map_err(BitError::into_error::<Error>)?;
-        let cdef_bits = reader.read_bits(CDEF_DAMPING_BITS, "cdef_bits").map_err(BitError::into_error::<Error>)? as u32;
+        reader
+            .skip_bits(CDEF_DAMPING_BITS as usize, "cdef_damping_minus_3")
+            .map_err(BitError::into_error::<Error>)?;
+        let cdef_bits = reader
+            .read_bits(CDEF_DAMPING_BITS, "cdef_bits")
+            .map_err(BitError::into_error::<Error>)? as u32;
         for _ in 0..(1 << cdef_bits) {
-            reader.skip_bits(6usize, "cdef_y_pri_strength and y_sec").map_err(BitError::into_error::<Error>)?;
+            reader
+                .skip_bits(6usize, "cdef_y_pri_strength and y_sec")
+                .map_err(BitError::into_error::<Error>)?;
             if !seq.color_config.mono_chrome {
-                reader.skip_bits(6usize, "cdef_uv_pri_strength and uv_sec").map_err(BitError::into_error::<Error>)?;
+                reader
+                    .skip_bits(6usize, "cdef_uv_pri_strength and uv_sec")
+                    .map_err(BitError::into_error::<Error>)?;
             }
         }
     }
     if !coded_lossless && seq.enable_restoration {
         for _ in 0..if seq.color_config.mono_chrome { 1 } else { 3 } {
-            reader.skip_bits(2, "lr_type").map_err(BitError::into_error::<Error>)?;
+            reader
+                .skip_bits(2, "lr_type")
+                .map_err(BitError::into_error::<Error>)?;
         }
     }
-    reader.skip_bits(1, "tx_mode_select").map_err(BitError::into_error::<Error>)?;
+    reader
+        .skip_bits(1, "tx_mode_select")
+        .map_err(BitError::into_error::<Error>)?;
     if !intra {
-        reader.skip_bits(1, "reference_select").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(1, "reference_select")
+            .map_err(BitError::into_error::<Error>)?;
     }
-    reader.skip_bits(1, "reduced_tx_set").map_err(BitError::into_error::<Error>)?;
+    reader
+        .skip_bits(1, "reduced_tx_set")
+        .map_err(BitError::into_error::<Error>)?;
     Ok(())
 }
 
-fn skip_film_grain(reader: &mut BitReader<'_>, seq: &SequenceHeader, frame_type: FrameType, _show_frame: bool) -> Result<()> {
+fn skip_film_grain(
+    reader: &mut BitReader<'_>,
+    seq: &SequenceHeader,
+    frame_type: FrameType,
+    _show_frame: bool,
+) -> Result<()> {
     if !seq.film_grain_params_present {
         return Ok(());
     }
-    if !reader.read_bool("apply_grain").map_err(BitError::into_error::<Error>)? {
+    if !reader
+        .read_bool("apply_grain")
+        .map_err(BitError::into_error::<Error>)?
+    {
         return Ok(());
     }
-    reader.skip_bits(16, "grain_seed").map_err(BitError::into_error::<Error>)?;
-    if frame_type == FrameType::Inter && !reader.read_bool("update_grain").map_err(BitError::into_error::<Error>)? {
-        reader.skip_bits(3, "film_grain_params_ref_idx").map_err(BitError::into_error::<Error>)?;
+    reader
+        .skip_bits(16, "grain_seed")
+        .map_err(BitError::into_error::<Error>)?;
+    if frame_type == FrameType::Inter
+        && !reader
+            .read_bool("update_grain")
+            .map_err(BitError::into_error::<Error>)?
+    {
+        reader
+            .skip_bits(3, "film_grain_params_ref_idx")
+            .map_err(BitError::into_error::<Error>)?;
         return Ok(());
     }
-    let num_y_points = reader.read_bits(4, "num_y_points").map_err(BitError::into_error::<Error>)? as usize;
-    reader.skip_bits(num_y_points.saturating_mul(16), "point_y_value and point_y_scaling").map_err(BitError::into_error::<Error>)?;
+    let num_y_points = reader
+        .read_bits(4, "num_y_points")
+        .map_err(BitError::into_error::<Error>)? as usize;
+    reader
+        .skip_bits(
+            num_y_points.saturating_mul(16),
+            "point_y_value and point_y_scaling",
+        )
+        .map_err(BitError::into_error::<Error>)?;
     let chroma_from_luma = if seq.color_config.mono_chrome {
         false
     } else {
-        reader.read_bool("chroma_scaling_from_luma").map_err(BitError::into_error::<Error>)?
+        reader
+            .read_bool("chroma_scaling_from_luma")
+            .map_err(BitError::into_error::<Error>)?
     };
     let (num_cb_points, num_cr_points) = if seq.color_config.mono_chrome
         || chroma_from_luma
-        || (seq.color_config.subsampling_x == 1 && seq.color_config.subsampling_y == 1 && num_y_points == 0)
+        || (seq.color_config.subsampling_x == 1
+            && seq.color_config.subsampling_y == 1
+            && num_y_points == 0)
     {
         (0, 0)
     } else {
-        let cb = reader.read_bits(4, "num_cb_points").map_err(BitError::into_error::<Error>)? as usize;
-        reader.skip_bits(cb.saturating_mul(16), "point_cb_value and point_cb_scaling").map_err(BitError::into_error::<Error>)?;
-        let cr = reader.read_bits(4, "num_cr_points").map_err(BitError::into_error::<Error>)? as usize;
-        reader.skip_bits(cr.saturating_mul(16), "point_cr_value and point_cr_scaling").map_err(BitError::into_error::<Error>)?;
+        let cb = reader
+            .read_bits(4, "num_cb_points")
+            .map_err(BitError::into_error::<Error>)? as usize;
+        reader
+            .skip_bits(cb.saturating_mul(16), "point_cb_value and point_cb_scaling")
+            .map_err(BitError::into_error::<Error>)?;
+        let cr = reader
+            .read_bits(4, "num_cr_points")
+            .map_err(BitError::into_error::<Error>)? as usize;
+        reader
+            .skip_bits(cr.saturating_mul(16), "point_cr_value and point_cr_scaling")
+            .map_err(BitError::into_error::<Error>)?;
         (cb, cr)
     };
-    reader.skip_bits(2, "grain_scaling_minus_8").map_err(BitError::into_error::<Error>)?;
-    let lag = reader.read_bits(2, "ar_coeff_lag").map_err(BitError::into_error::<Error>)? as usize;
+    reader
+        .skip_bits(2, "grain_scaling_minus_8")
+        .map_err(BitError::into_error::<Error>)?;
+    let lag = reader
+        .read_bits(2, "ar_coeff_lag")
+        .map_err(BitError::into_error::<Error>)? as usize;
     let num_pos_luma = 2 * lag * (lag + 1);
     let num_pos_chroma = num_pos_luma + usize::from(num_y_points > 0);
-    reader.skip_bits(num_pos_luma.saturating_mul(8), "ar_coeffs_y_plus_128").map_err(BitError::into_error::<Error>)?;
+    reader
+        .skip_bits(num_pos_luma.saturating_mul(8), "ar_coeffs_y_plus_128")
+        .map_err(BitError::into_error::<Error>)?;
     if chroma_from_luma || num_cb_points > 0 {
-        reader.skip_bits(num_pos_chroma.saturating_mul(8), "ar_coeffs_cb_plus_128").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(num_pos_chroma.saturating_mul(8), "ar_coeffs_cb_plus_128")
+            .map_err(BitError::into_error::<Error>)?;
     }
     if chroma_from_luma || num_cr_points > 0 {
-        reader.skip_bits(num_pos_chroma.saturating_mul(8), "ar_coeffs_cr_plus_128").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(num_pos_chroma.saturating_mul(8), "ar_coeffs_cr_plus_128")
+            .map_err(BitError::into_error::<Error>)?;
     }
-    reader.skip_bits(4, "ar_coeff_shift_minus_6 and grain_scale_shift").map_err(BitError::into_error::<Error>)?;
+    reader
+        .skip_bits(4, "ar_coeff_shift_minus_6 and grain_scale_shift")
+        .map_err(BitError::into_error::<Error>)?;
     if num_cb_points > 0 {
-        reader.skip_bits(25, "cb_mult, cb_luma_mult, cb_offset").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(25, "cb_mult, cb_luma_mult, cb_offset")
+            .map_err(BitError::into_error::<Error>)?;
     }
     if num_cr_points > 0 {
-        reader.skip_bits(25, "cr_mult, cr_luma_mult, cr_offset").map_err(BitError::into_error::<Error>)?;
+        reader
+            .skip_bits(25, "cr_mult, cr_luma_mult, cr_offset")
+            .map_err(BitError::into_error::<Error>)?;
     }
-    reader.skip_bits(2, "overlap_flag and clip_to_restricted_range").map_err(BitError::into_error::<Error>)?;
+    reader
+        .skip_bits(2, "overlap_flag and clip_to_restricted_range")
+        .map_err(BitError::into_error::<Error>)?;
     Ok(())
 }
 
@@ -1529,7 +2059,11 @@ pub struct Obu<'a> {
 
 /// Walk a low-overhead bitstream (§5.2): every OBU carries `obu_has_size_field
 /// = 1` and its size as `leb128()`.
-pub fn walk_low_overhead<'a>(bytes: &'a [u8], limits: &Av1Limits, findings: &mut Findings) -> Vec<Obu<'a>> {
+pub fn walk_low_overhead<'a>(
+    bytes: &'a [u8],
+    limits: &Av1Limits,
+    findings: &mut Findings,
+) -> Vec<Obu<'a>> {
     let mut out = Vec::new();
     let mut at = 0usize;
     let mut unit = 0usize;
@@ -1581,7 +2115,11 @@ pub fn walk_low_overhead<'a>(bytes: &'a [u8], limits: &Av1Limits, findings: &mut
 /// Walk an Annex B length-delimited bitstream (§B.2): temporal units, frame
 /// units and OBU lengths are `leb128()` values, and OBUs carry
 /// `obu_has_size_field = 0` by default.
-pub fn walk_annex_b<'a>(bytes: &'a [u8], limits: &Av1Limits, findings: &mut Findings) -> Vec<Obu<'a>> {
+pub fn walk_annex_b<'a>(
+    bytes: &'a [u8],
+    limits: &Av1Limits,
+    findings: &mut Findings,
+) -> Vec<Obu<'a>> {
     let mut out = Vec::new();
     let mut at = 0usize;
     let mut temporal = 0usize;
@@ -1619,7 +2157,10 @@ pub fn walk_annex_b<'a>(bytes: &'a [u8], limits: &Av1Limits, findings: &mut Find
                     break;
                 };
                 let obu_end = after_length.saturating_add(obu_length as usize);
-                if obu_end > frame_end || obu_length > limits.max_obu_bytes as u32 || out.len() >= limits.max_obus {
+                if obu_end > frame_end
+                    || obu_length > limits.max_obu_bytes as u32
+                    || out.len() >= limits.max_obus
+                {
                     findings.push(ParseFinding::obu(obu_at));
                     break;
                 }
@@ -1644,7 +2185,8 @@ pub fn walk_annex_b<'a>(bytes: &'a [u8], limits: &Av1Limits, findings: &mut Find
                     header.has_size_field = false;
                 }
                 let body_start = if header.has_size_field {
-                    let (_, _, after) = read_leb128(bytes, payload_start).unwrap_or((0, 0, payload_start));
+                    let (_, _, after) =
+                        read_leb128(bytes, payload_start).unwrap_or((0, 0, payload_start));
                     after
                 } else {
                     payload_start
@@ -1686,18 +2228,36 @@ impl TileGroupLayout {
     /// `payload` is an `OBU_TILE_GROUP` payload, or the bytes after the frame
     /// header of an `OBU_FRAME`; `header_bits` is the bit offset of the first
     /// tile-group bit when the two share a payload.
-    pub fn parse(payload: &[u8], tile_info: &TileInfo, header_bits: usize, limits: &Av1Limits) -> Result<Self> {
-        let mut reader = BitReader::starting_at(payload, header_bits).map_err(BitError::into_error::<Error>)?;
+    pub fn parse(
+        payload: &[u8],
+        tile_info: &TileInfo,
+        header_bits: usize,
+        limits: &Av1Limits,
+    ) -> Result<Self> {
+        let mut reader =
+            BitReader::starting_at(payload, header_bits).map_err(BitError::into_error::<Error>)?;
         let num_tiles = tile_info.num_tiles() as usize;
         if num_tiles == 0 || num_tiles > limits.max_tiles {
             return Err(Error::InvalidInput("tile count exceeds caller limit"));
         }
-        let (tg_start, tg_end) = if num_tiles > 1 && reader.read_bool("tile_start_and_end_present_flag").map_err(BitError::into_error::<Error>)? {
+        let (tg_start, tg_end) = if num_tiles > 1
+            && reader
+                .read_bool("tile_start_and_end_present_flag")
+                .map_err(BitError::into_error::<Error>)?
+        {
             let bits = tile_info.cols_log2 + tile_info.rows_log2;
-            let start = reader.read_bits(bits, "tg_start").map_err(BitError::into_error::<Error>)? as usize;
-            let end = reader.read_bits(bits, "tg_end").map_err(BitError::into_error::<Error>)? as usize;
+            let start = reader
+                .read_bits(bits, "tg_start")
+                .map_err(BitError::into_error::<Error>)? as usize;
+            let end = reader
+                .read_bits(bits, "tg_end")
+                .map_err(BitError::into_error::<Error>)? as usize;
             if end >= num_tiles || start > end {
-                return Err(Error::InvalidValue(InvalidValue::new("tg_end", end as u64, "a valid tile index")));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "tg_end",
+                    end as u64,
+                    "a valid tile index",
+                )));
             }
             (start, end)
         } else {
@@ -1711,9 +2271,16 @@ impl TileGroupLayout {
             let size = if last {
                 payload.len().saturating_sub(cursor)
             } else {
-                let width = tile_info.tile_size_bytes.ok_or(Error::InvalidInput("missing TileSizeBytes"))? as usize;
+                let width = tile_info
+                    .tile_size_bytes
+                    .ok_or(Error::InvalidInput("missing TileSizeBytes"))?
+                    as usize;
                 if cursor.saturating_add(width) > payload.len() {
-                    return Err(Error::from(BufferTooShort::new(width, payload.len().saturating_sub(cursor), "tile_size_minus_1")));
+                    return Err(Error::from(BufferTooShort::new(
+                        width,
+                        payload.len().saturating_sub(cursor),
+                        "tile_size_minus_1",
+                    )));
                 }
                 let mut bytes = 0usize;
                 for offset in 0..width {
@@ -1723,12 +2290,19 @@ impl TileGroupLayout {
                 bytes.saturating_add(1)
             };
             if cursor.saturating_add(size) > payload.len() {
-                return Err(Error::from(BufferTooShort::new(size, payload.len().saturating_sub(cursor), "decode_tile")));
+                return Err(Error::from(BufferTooShort::new(
+                    size,
+                    payload.len().saturating_sub(cursor),
+                    "decode_tile",
+                )));
             }
             tiles.push((cursor, size));
             cursor += size;
         }
-        Ok(Self { clear_prefix: reader.bits_read() / 8, tiles })
+        Ok(Self {
+            clear_prefix: reader.bits_read() / 8,
+            tiles,
+        })
     }
 }
 
@@ -1784,19 +2358,32 @@ pub fn classify_temporal_units(
             });
             seen_unit = Some(unit);
         }
-        let current = facts.last_mut().ok_or(Error::InvalidInput("empty temporal unit"))?;
+        let current = facts
+            .last_mut()
+            .ok_or(Error::InvalidInput("empty temporal unit"))?;
         match obu.header.obu_type {
             ObuType::TemporalDelimiter => current.has_temporal_delimiter = true,
             ObuType::FrameHeader | ObuType::RedundantFrameHeader | ObuType::Frame => {
                 current.has_frame = true;
                 let mut reader = BitReader::new(obu.payload);
-                let (show_existing, frame_type, show_frame) = if sequence.reduced_still_picture_header {
+                let (show_existing, frame_type, show_frame) = if sequence
+                    .reduced_still_picture_header
+                {
                     (false, Some(FrameType::Key), true)
-                } else if reader.read_bool("show_existing_frame").map_err(BitError::into_error::<Error>)? {
+                } else if reader
+                    .read_bool("show_existing_frame")
+                    .map_err(BitError::into_error::<Error>)?
+                {
                     (true, None, true)
                 } else {
-                    let kind = FrameType::from_wire(reader.read_bits(FRAME_TYPE_BITS, "frame_type").map_err(BitError::into_error::<Error>)? as u8);
-                    let shown = reader.read_bool("show_frame").map_err(BitError::into_error::<Error>)?;
+                    let kind = FrameType::from_wire(
+                        reader
+                            .read_bits(FRAME_TYPE_BITS, "frame_type")
+                            .map_err(BitError::into_error::<Error>)? as u8,
+                    );
+                    let shown = reader
+                        .read_bool("show_frame")
+                        .map_err(BitError::into_error::<Error>)?;
                     (false, Some(kind), shown)
                 };
                 if show_existing {
@@ -2201,7 +2788,9 @@ impl<'a> Obu<'a> {
     }
     /// Accessor for the `payload` field.
     #[must_use]
-    pub const fn payload(&self) -> &'a [u8] { self.payload }
+    pub const fn payload(&self) -> &'a [u8] {
+        self.payload
+    }
     /// Accessor for the `offset` field.
     #[must_use]
     pub const fn offset(&self) -> usize {

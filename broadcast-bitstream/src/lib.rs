@@ -212,14 +212,14 @@ struct ReadmeDoctests;
 
 #[cfg(feature = "aac")]
 pub mod aac_asc;
-#[cfg(feature = "av1")]
-pub mod av1;
 #[cfg(feature = "ac3")]
 pub mod ac3_syncframe;
 #[cfg(feature = "ac4")]
 pub mod ac4_syncframe;
 pub mod annexb;
 pub mod au;
+#[cfg(feature = "av1")]
+pub mod av1;
 pub mod bitreader;
 #[cfg(feature = "isobmff")]
 pub mod codec_config_ext;
