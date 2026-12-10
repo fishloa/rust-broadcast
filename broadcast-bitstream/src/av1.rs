@@ -3705,10 +3705,8 @@ impl FrameTracker {
                     self.forget();
                 }
             },
-            ObuType::RedundantFrameHeader => {
-                if !self.seen_frame_header {
-                    findings.push(ParseFinding::obu(obu.offset));
-                }
+            ObuType::RedundantFrameHeader if !self.seen_frame_header => {
+                findings.push(ParseFinding::obu(obu.offset));
             }
             ObuType::FrameHeader | ObuType::Frame => {
                 let seq = self.sequence.as_ref()?;
