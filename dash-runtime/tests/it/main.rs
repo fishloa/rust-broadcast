@@ -1,5 +1,6 @@
 mod address_fuzz_availability;
 mod address_rules;
+mod alt_mpd_model;
 mod availability;
 mod base_url;
 mod client_addressing;

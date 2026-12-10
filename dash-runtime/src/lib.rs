@@ -120,6 +120,7 @@
 struct ReadmeDoctests;
 
 pub mod address;
+pub mod alt_mpd;
 pub mod client;
 pub mod cmcd;
 pub mod error;

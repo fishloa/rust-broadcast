@@ -293,7 +293,7 @@ fn parse_initial(text: &str) -> Vec<(String, String)> {
 
 /// Substitute Table I.2 identifiers in a query template, taking the last
 /// value of a repeated parameter (I.2.3.3).
-fn substitute_template(template: &str, initial: &str) -> String {
+fn substitute_template(template: &str, initial: &str, state: &State<'_>) -> String {
     let pairs = parse_initial(initial);
     let lookup = |name: &str| {
         pairs
@@ -321,15 +321,26 @@ fn substitute_template(template: &str, initial: &str) -> String {
             return out;
         };
         let name = &tail[..end];
-        if let Some(param) = name.strip_prefix("query:") {
+        if name == QUERY_PART_TEMPLATE.trim_matches('$') {
+            out.push_str(initial);
+        } else if let Some(param) = name.strip_prefix("query:") {
             out.push_str(&lookup(param));
         } else if name.starts_with("urn:") {
-            out.push_str(SCHEME_UNKNOWN);
+            out.push_str(&state(name).unwrap_or_else(|| SCHEME_UNKNOWN.to_owned()));
         }
         rest = &tail[end + 1..];
     }
     out.push_str(rest);
     out
+}
+
+/// The values the client knows for Annex I.4 scheme identifiers
+/// (`urn:mpeg:dash:state:...`); `None` writes `<null>` (I.2.3.3).
+pub type State<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
+/// A [`State`] that knows nothing.
+pub fn no_state(_: &str) -> Option<String> {
+    None
 }
 
 /// Scheme-defined identifiers in `@queryString` that the client does not know
@@ -369,10 +380,10 @@ fn initial_query(info: &UrlQueryInfo, mpd_query: Option<&str>) -> String {
     parts.join(&PARAMETER_SEPARATOR.to_string())
 }
 
-fn final_query(info: &UrlQueryInfo, mpd_query: Option<&str>) -> String {
+fn final_query(info: &UrlQueryInfo, mpd_query: Option<&str>, state: &State<'_>) -> String {
     let initial = initial_query(info, mpd_query);
     match info.query_template.as_deref() {
-        Some(template) => substitute_template(template, &initial),
+        Some(template) => substitute_template(template, &initial, state),
         None => initial,
     }
 }
@@ -391,6 +402,7 @@ pub(crate) fn request_types(text: Option<&str>) -> Vec<String> {
 fn push_param(
     param: &RequestParam,
     mpd_query: Option<&str>,
+    state: &State<'_>,
     out: &mut RequestParams,
 ) -> Result<(), UrlQueryNotUnderstood> {
     if param
@@ -400,7 +412,7 @@ fn push_param(
     {
         return Err(UrlQueryNotUnderstood);
     }
-    let query = final_query(&param.query, mpd_query);
+    let query = final_query(&param.query, mpd_query, state);
     if query.is_empty() {
         return Ok(());
     }
@@ -439,15 +451,16 @@ impl<'a> Level<'a> {
 fn collect(
     levels: &[Level<'_>],
     mpd_query: Option<&str>,
+    state: &State<'_>,
 ) -> Result<RequestParams, UrlQueryNotUnderstood> {
     let mut out = RequestParams::default();
     for level in levels {
         for param in level.params {
-            push_param(param, mpd_query, &mut out)?;
+            push_param(param, mpd_query, state, &mut out)?;
         }
         for descriptor in level.descriptors() {
             for param in &descriptor.request_params {
-                push_param(param, mpd_query, &mut out)?;
+                push_param(param, mpd_query, state, &mut out)?;
             }
         }
     }
@@ -459,7 +472,7 @@ fn collect(
                 let mut param = RequestParam::default();
                 param.query = info.clone();
                 param.include_in_requests = Some(REQUEST_SEGMENT.to_owned());
-                push_param(&param, mpd_query, &mut out)?;
+                push_param(&param, mpd_query, state, &mut out)?;
             }
         }
     }
@@ -511,6 +524,7 @@ pub fn request_params(
             },
         ],
         mpd_query,
+        &no_state,
     )
 }
 
@@ -523,7 +537,7 @@ pub fn mpd_request_params(
     mpd: &Mpd,
     mpd_query: Option<&str>,
 ) -> Result<RequestParams, UrlQueryNotUnderstood> {
-    collect(&[mpd_level(mpd)], mpd_query)
+    collect(&[mpd_level(mpd)], mpd_query, &no_state)
 }
 
 /// The Annex I parameters whose end point is a Period: the request for the
@@ -536,7 +550,11 @@ pub fn period_request_params(
     period: &Period,
     mpd_query: Option<&str>,
 ) -> Result<RequestParams, UrlQueryNotUnderstood> {
-    collect(&[mpd_level(mpd), period_level(period)], mpd_query)
+    collect(
+        &[mpd_level(mpd), period_level(period)],
+        mpd_query,
+        &no_state,
+    )
 }
 
 /// The `finalQueryString` (I.3.5) of the first MPD-level `RequestParam` or
@@ -558,6 +576,36 @@ pub(crate) fn mpd_final_query_for(
                 .as_deref()
                 .is_some_and(|t| t.split_whitespace().any(|k| k == include))
         })
-        .map(|p| final_query(&p.query, mpd_query))
+        .map(|p| final_query(&p.query, mpd_query, &no_state))
         .filter(|q| !q.is_empty())
+}
+
+/// The Annex I parameters of a request for an alternative MPD (Table I.4
+/// `altmpd`, 5.16): the hierarchy ends at the `EventStream` that carries the
+/// Alternative MPD event, whose `RequestParam` children apply after the MPD
+/// and Period levels (I.3.4.3). `state` answers the `urn:mpeg:dash:state:`
+/// identifiers, such as `execution-delta#<id>` (I.4.2).
+///
+/// # Errors
+/// As [`request_params`].
+pub fn alternative_mpd_request_params(
+    mpd: &Mpd,
+    period: &Period,
+    stream: &broadcast_dash::EventStream,
+    mpd_query: Option<&str>,
+    state: &State<'_>,
+) -> Result<RequestParams, UrlQueryNotUnderstood> {
+    collect(
+        &[
+            mpd_level(mpd),
+            period_level(period),
+            Level {
+                params: &stream.request_params,
+                essential: &stream.essential_properties,
+                supplemental: &stream.supplemental_properties,
+            },
+        ],
+        mpd_query,
+        state,
+    )
 }
