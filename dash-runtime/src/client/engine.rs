@@ -248,6 +248,7 @@ pub struct DashClient {
     mpd: Option<Mpd>,
     pending_imports: Vec<(u32, usize, Url, Option<jiff::Timestamp>)>,
     list_pending: bool,
+    import_inflight: Option<u32>,
     periods: Vec<PeriodRun>,
     issue: usize,
     deliver: usize,
@@ -434,6 +435,13 @@ fn retain_current_boundaries(
     });
 }
 
+fn import_id(action: &Action) -> u32 {
+    match action {
+        Action::FetchImportedMpd { id, .. } => *id,
+        _ => 0,
+    }
+}
+
 impl DashClient {
     /// A client for the MPD in `config`. Performs no I/O.
     #[must_use]
@@ -459,6 +467,7 @@ impl DashClient {
             mpd: None,
             pending_imports: Vec::new(),
             list_pending: false,
+            import_inflight: None,
             periods: Vec::new(),
             issue: 0,
             deliver: 0,
@@ -794,6 +803,7 @@ impl DashClient {
         let limit = self.dash.max_imported_mpds;
         let mut pending = Vec::new();
         let mut next_id = 0u32;
+        let mut invalid_offset = false;
         {
             let mpd = self.mpd.as_mut().ok_or("no_mpd")?;
             let mut linked = Vec::new();
@@ -811,13 +821,20 @@ impl DashClient {
                     .and_then(|base| base.join(&reference).ok())
                     .ok_or("bad_imported_mpd_url")?;
                 let ready = mpd.availability_start_time.and_then(|ast| {
-                    let early = crate::mpd::list::earliest_resolution(&mpd.periods[index]);
+                    let Ok(early) = crate::mpd::list::earliest_resolution(&mpd.periods[index])
+                    else {
+                        invalid_offset = true;
+                        return None;
+                    };
                     let at = i128::from(ast.as_microsecond()) + early.as_micros() as i128;
                     crate::client::engine::live::timestamp_from_micros_i128(at)
                 });
                 pending.push((next_id, index, url, ready));
                 next_id += 1;
             }
+        }
+        if invalid_offset {
+            return Err("invalid_earliest_resolution_time_offset");
         }
         self.pending_imports = pending;
         if self.pending_imports.is_empty() {
@@ -923,6 +940,9 @@ impl DashClient {
             return Some(a);
         }
         if self.list_pending {
+            if self.import_inflight.is_some() {
+                return None;
+            }
             if self
                 .pending_imports
                 .first()
@@ -934,13 +954,15 @@ impl DashClient {
             {
                 return None;
             }
-            return self
-                .pending_imports
-                .first()
-                .map(|(id, _, url, _)| Action::FetchImportedMpd {
-                    id: *id,
-                    url: url.clone(),
-                });
+            let action =
+                self.pending_imports
+                    .first()
+                    .map(|(id, _, url, _)| Action::FetchImportedMpd {
+                        id: *id,
+                        url: url.clone(),
+                    })?;
+            self.import_inflight = Some(import_id(&action));
+            return Some(action);
         }
         if self.phase != Phase::Running {
             return None;

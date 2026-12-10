@@ -110,15 +110,17 @@ pub fn merge(target: &mut Mpd, period: usize, imported: &Mpd, document: &Url) ->
 
 /// The resolution time of a Linked Period: `PeriodStart` minus the caller's
 /// `@earliestResolutionTimeOffset` (default 60 s per the schema).
-#[must_use]
-pub fn earliest_resolution(period: &Period) -> Duration {
+pub fn earliest_resolution(period: &Period) -> Result<Duration, ()> {
     let offset = period
         .imported_mpd
         .as_ref()
         .and_then(|i| i.earliest_resolution_time_offset)
         .unwrap_or(DEFAULT_EARLIEST_RESOLUTION_SECONDS);
-    let offset = Duration::from_secs_f64(offset.max(0.0));
-    period.start.unwrap_or_default().saturating_sub(offset)
+    if !offset.is_finite() || offset < 0.0 {
+        return Err(());
+    }
+    let offset = Duration::try_from_secs_f64(offset).map_err(|_| ())?;
+    Ok(period.start.unwrap_or_default().saturating_sub(offset))
 }
 
 /// The schema's default `@earliestResolutionTimeOffset` (5.3.2.6.2).

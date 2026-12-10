@@ -91,6 +91,9 @@ struct SequenceStep {
     repeats: u64,
 }
 
+/// Table 25 permits one level of `P@ssp` reference.
+const SEQUENCE_PATTERN_DEPTH: u32 = 1;
+
 /// Flatten a Segment Sequence pattern (`S@ssp`, 5.3.9.7.1 cases 2 and 3).
 /// VERIFICATION.md section 4 records that case 3 names `Pattern.P@p`, absent
 /// from the schema; use `P@ssp` as the schema's reference to another Pattern.
@@ -98,10 +101,13 @@ fn sequence_steps(
     pattern: &Pattern,
     patterns: &[Pattern],
     depth: u32,
-    max_depth: u32,
+    _max_depth: u32,
 ) -> Result<Vec<SequenceStep>, AddressError> {
-    if depth > max_depth {
-        return Err(AddressError::Overflow);
+    // Table 25: `P@ssp` "shall not be present if the Pattern element is
+    // referenced from another Pattern element". The legal depth is exactly
+    // one; a deeper reference is a cycle/mis-nesting, never unbounded search.
+    if depth > SEQUENCE_PATTERN_DEPTH {
+        return Err(AddressError::PatternCycle { id: pattern.id });
     }
     let mut out = Vec::new();
     for run in &pattern.runs {
@@ -111,7 +117,10 @@ fn sequence_steps(
                 .iter()
                 .find(|p| p.id == id)
                 .ok_or(AddressError::UnknownPattern { id })?;
-            for step in sequence_steps(child, patterns, depth + 1, max_depth)? {
+            if child.runs.iter().any(|r| r.ssp.is_some()) {
+                return Err(AddressError::PatternCycle { id: child.id });
+            }
+            for step in sequence_steps(child, patterns, depth + 1, _max_depth)? {
                 out.push(SequenceStep {
                     k: step.k,
                     duration: step.duration,

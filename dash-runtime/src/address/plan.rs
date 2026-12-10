@@ -383,7 +383,9 @@ impl SegmentPlan {
                 - dynamic.availability_time_offset.as_micros();
             if elapsed > 0 {
                 let sequence_us = (i128::from(d) * MICROS) / i128::from(ts.get());
-                first_number = u64::try_from(elapsed / sequence_us).unwrap_or(first_number);
+                if sequence_us > 0 {
+                    first_number = u64::try_from(elapsed / sequence_us).unwrap_or(first_number);
+                }
             }
         }
         let (kind, end_number_len) = if let Some(tl) = &m.timeline {

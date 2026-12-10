@@ -236,13 +236,22 @@ fn annex_i_parameters_are_scoped_per_element() {
         Some("m=1&s=abc"),
         "MPD first; $query:token$ is filled from the MPD URL query"
     );
-    let init = query(&parse(&MULTI_PARAM.replace(r#"includeInRequests="segment"/>"#, r#"includeInRequests="init"/>"#)), Some("token=abc"));
+    let init = query(
+        &parse(&MULTI_PARAM.replace(
+            r#"includeInRequests="segment"/>"#,
+            r#"includeInRequests="init"/>"#,
+        )),
+        Some("token=abc"),
+    );
     assert_eq!(init.query.as_deref(), Some("m=1&s=abc&i=2"));
 }
 
 #[test]
 fn star_includes_all_request_types() {
-    let xml = MULTI_PARAM.replace(r#"includeInRequests="segment"/>"#, r#"includeInRequests="*"/>"#);
+    let xml = MULTI_PARAM.replace(
+        r#"includeInRequests="segment"/>"#,
+        r#"includeInRequests="*"/>"#,
+    );
     let params = query(&parse(&xml), Some("token=abc"));
     assert!(params.includes("segment"));
     assert!(params.includes("init"));

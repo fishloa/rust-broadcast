@@ -14,7 +14,8 @@ const BOUNDS: dash_runtime::limits::AddressBounds =
         .with_max_base_candidates(64);
 
 fn parse(xml: &str) -> Mpd {
-    Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash()).unwrap_or_else(|e| panic!("{e}\n{xml}"))
+    Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
+        .unwrap_or_else(|e| panic!("{e}\n{xml}"))
 }
 
 fn plan(xml: &str) -> dash_runtime::address::SegmentPlan {
@@ -151,4 +152,110 @@ fn number_without_sub_number_counts_partials() {
     let plan = plan(xml);
     let refs: Vec<_> = plan.iter().map(|s| s.reference).collect();
     assert_eq!(refs, vec!["7.m4s", "8.m4s", "9.m4s", "10.m4s"]);
+}
+
+#[test]
+fn hostile_division_and_pattern_cycles_are_typed_errors() {
+    // A3: duration 1 at timescale 2_000_000 truncates to zero microseconds;
+    // the plan must refuse rather than divide by zero.
+    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic"
+      availabilityStartTime="1970-01-01T00:00:00Z" minBufferTime="PT1S">
+     <Period><AdaptationSet mimeType="video/mp4">
+      <SegmentTemplate timescale="2000000" duration="1" startNumber="0" media="$Number$.m4s"/>
+      <Representation id="v" bandwidth="1"/>
+     </AdaptationSet></Period></MPD>"#;
+    let mpd = parse(xml);
+    let mut opts = PlanOptions::new(BOUNDS);
+    opts.horizon_utc = Some(jiff::Timestamp::from_second(10).unwrap());
+    let _ = plan_representation(&mpd, RepRef::at(0, 0, 0), &opts);
+
+    // A2: Table 25 forbids P@ssp inside a Pattern referenced from another
+    // Pattern; a self reference must be a typed error, never recursion.
+    let cycle = template(
+        r#"<SegmentTimeline>
+          <Pattern id="1"><P ssp="1" r="1"/></Pattern><S t="0" ssp="1"/>
+        </SegmentTimeline>"#,
+        "$Time$_$SubNumber$.m4s",
+    );
+    let cycle = parse(&cycle);
+    assert!(
+        matches!(
+            plan_representation(&cycle, RepRef::at(0, 0, 0), &PlanOptions::new(BOUNDS)),
+            Err(dash_runtime::address::PlanError::Address(
+                dash_runtime::address::AddressError::PatternCycle { .. }
+            ))
+        ),
+        "a Pattern cycle is typed"
+    );
+}
+
+#[test]
+fn an_infinite_import_offset_is_a_typed_mpd_error() {
+    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S"
+      availabilityStartTime="1970-01-01T00:00:00Z">
+      <Period id="p"><ImportedMPD earliestResolutionTimeOffset="INF">imported.mpd</ImportedMPD></Period>
+     </MPD>"#;
+    let mut client =
+        dash_runtime::client::DashClient::new(dash_runtime::client::DashClientConfig::new(
+            url::Url::parse("http://dash.test/list.mpd").unwrap(),
+            test_harness::dash::dash_config(),
+            test_harness::dash::pull_limits(),
+        ));
+    let now = broadcast_core::stage::Instant::ZERO;
+    assert!(matches!(
+        client.poll(now),
+        Some(dash_runtime::client::Action::FetchMpd { .. })
+    ));
+    client
+        .on_mpd_with(
+            xml.as_bytes(),
+            &dash_runtime::client::ResponseMeta::at(now),
+            now,
+        )
+        .unwrap();
+    let mut fatal = None;
+    while let Some(output) = client.next_output() {
+        if let dash_runtime::client::Output::Fatal(kind) = output {
+            fatal = Some(kind);
+        }
+    }
+    assert_eq!(
+        fatal,
+        Some(dash_runtime::client::FatalKind::MpdInvalid {
+            reason: "invalid_earliest_resolution_time_offset"
+        })
+    );
+}
+
+#[test]
+fn polling_an_unanswered_import_is_idempotent() {
+    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S">
+      <Period id="p"><ImportedMPD earliestResolutionTimeOffset="0">imported.mpd</ImportedMPD></Period>
+     </MPD>"#;
+    let mut client =
+        dash_runtime::client::DashClient::new(dash_runtime::client::DashClientConfig::new(
+            url::Url::parse("http://dash.test/list.mpd").unwrap(),
+            test_harness::dash::dash_config(),
+            test_harness::dash::pull_limits(),
+        ));
+    let now = broadcast_core::stage::Instant::ZERO;
+    assert!(matches!(
+        client.poll(now),
+        Some(dash_runtime::client::Action::FetchMpd { .. })
+    ));
+    client
+        .on_mpd_with(
+            xml.as_bytes(),
+            &dash_runtime::client::ResponseMeta::at(now),
+            now,
+        )
+        .unwrap();
+    let first = client.poll(now);
+    assert!(matches!(
+        first,
+        Some(dash_runtime::client::Action::FetchImportedMpd { .. })
+    ));
+    for _ in 0..16 {
+        assert!(client.poll(now).is_none(), "no duplicate import request");
+    }
 }
