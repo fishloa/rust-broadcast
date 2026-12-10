@@ -1,7 +1,9 @@
 //! Shared wire core of the descriptor-only long sections: the CAT
-//! (ISO/IEC 13818-1 §2.4.4.7) and TSDT (§2.4.4.13) both carry a 16-bit
+//! (ISO/IEC 13818-1 §2.4.4.7) and TSDT (§2.4.4.12) both carry a 16-bit
 //! `table_id_extension`, the version / section-number header, and one
 //! descriptor loop that runs from byte 8 to the CRC with no length field.
+//! Both are long PSI sections, so their `section_length` is capped at 1021
+//! (§2.4.4.6).
 
 use super::{CRC_LEN, SectionBits};
 use crate::descriptors::DescriptorLoop;
@@ -11,6 +13,8 @@ use broadcast_core::len::need_out;
 const MIN_HEADER_LEN: usize = 3;
 const EXTENSION_HEADER_LEN: usize = 5;
 const MIN_SECTION_LEN: usize = MIN_HEADER_LEN + EXTENSION_HEADER_LEN + CRC_LEN;
+const CAT_TABLE_ID: u8 = 0x01;
+const TSDT_TABLE_ID: u8 = 0x03;
 
 pub(super) struct Parsed<'a> {
     pub(super) table_id_extension: u16,
@@ -74,6 +78,9 @@ pub(super) fn serialized_len(descriptors: &DescriptorLoop<'_>) -> usize {
 
 pub(super) fn serialize_into(table_id: u8, view: &View<'_, '_>, buf: &mut [u8]) -> Result<usize> {
     let len = serialized_len(view.descriptors);
+    if matches!(table_id, CAT_TABLE_ID | TSDT_TABLE_ID) {
+        super::check_psi_section_length(len - MIN_HEADER_LEN)?;
+    }
     need_out(buf, len, "serialize_into")?;
     buf[0] = table_id;
     buf[1] = view.bits.b1()?;

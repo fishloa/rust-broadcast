@@ -190,6 +190,7 @@ impl Serialize for PatSection {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
+        super::check_psi_section_length(len - MIN_HEADER_LEN)?;
         need_out(buf, len, "PatSection")?;
 
         let section_length = EXTENSION_HEADER_LEN + self.entries.len() * ENTRY_LEN + CRC_LEN;
@@ -354,25 +355,10 @@ mod tests {
         assert_eq!(pat, reparsed);
     }
 
-    /// section_length is 12 bits (max 4095). 1021 entries is the largest
-    /// program loop that still fits (section_length 4093); 1022 pushes it to
-    /// 4097 and must be rejected, not silently wrapped.
+    /// A section at the H.222.0 §2.4.4.4 cap still re-serializes byte for byte.
     #[test]
-    fn serialize_rejects_program_loop_exceeding_section_length() {
-        let entries: Vec<PatEntry> = (0..1022u32)
-            .map(|i| PatEntry::new((i % u16::MAX as u32) as u16, Pid::from_const(0x0100)))
-            .collect();
-        let pat = PatSection::new(1, 0, true, 0, 0, entries);
-        let mut buf = vec![0u8; pat.serialized_len()];
-        assert!(matches!(
-            pat.serialize_into(&mut buf).unwrap_err(),
-            Error::FieldOverflow(_)
-        ));
-    }
-
-    #[test]
-    fn serialize_accepts_program_loop_at_section_length_boundary() {
-        let entries: Vec<PatEntry> = (0..1021u32)
+    fn serialize_round_trip_at_section_length_boundary() {
+        let entries: Vec<PatEntry> = (0..253u32)
             .map(|i| PatEntry::new((i % u16::MAX as u32) as u16, Pid::from_const(0x0100)))
             .collect();
         let pat = PatSection::new(1, 0, true, 0, 0, entries);
@@ -423,6 +409,35 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    /// ITU-T H.222.0 §2.4.4.4 / §2.4.4.6: section_length is a 10-bit count
+    /// starting at 1021. Entries are 4 bytes, so 253 entries reach 1021
+    /// exactly and 254 are the smallest PAT past the cap.
+    #[test]
+    fn serialize_enforces_psi_section_length_cap() {
+        let entries = (0..253)
+            .map(|n| PatEntry::new(n + 1, Pid::from_const(0x1000)))
+            .collect();
+        let pat = PatSection::new(1, 0, true, 0, 0, entries);
+        assert_eq!(pat.serialized_len() - MIN_HEADER_LEN, 1021);
+        let mut buf = vec![0u8; pat.serialized_len()];
+        pat.serialize_into(&mut buf).expect("boundary fits");
+
+        let entries = (0..254)
+            .map(|n| PatEntry::new(n + 1, Pid::from_const(0x1000)))
+            .collect();
+        let pat = PatSection::new(1, 0, true, 0, 0, entries);
+        let mut buf = vec![0u8; pat.serialized_len()];
+        assert_eq!(
+            pat.serialize_into(&mut buf).unwrap_err(),
+            Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                "PSI section_length",
+                1021,
+                1025,
+            ))
+        );
+        assert!(crate::tables::check_psi_section_length(1022).is_err());
     }
 
     /// The field is 3 bits wide, so a wider value is unrepresentable and cannot

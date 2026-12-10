@@ -17,6 +17,8 @@
 //! No existing public signatures change.
 
 use alloc::boxed::Box;
+use alloc::vec::Vec;
+use broadcast_core::damage::Damage;
 
 pub(crate) mod continuity;
 pub(crate) mod pcr_honor;
@@ -37,6 +39,8 @@ pub(crate) struct StreamModel {
     /// Timing context — 27 MHz clock, last PCR anchor, etc.
     /// Used by PCR restamp (v0.1) and will be reused by PTS/DTS-wrap (v0.2).
     pub(crate) timing: TimingContext,
+    /// Reports of content the engine could not carry, drained by the caller.
+    pub(crate) reports: Vec<Damage>,
     // Future tasks will add:
     //   pub(crate) pat: Option<...>,
     //   pub(crate) pmt: BTreeMap<u16, ...>,

@@ -10,6 +10,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use broadcast_core::error::LimitExceeded;
 use broadcast_core::{Parse, Serialize};
 use dvb_si::descriptors::any::DescriptorLoop;
 use dvb_si::descriptors::ca;
@@ -18,6 +19,9 @@ use dvb_si::tables::cat::CatSection;
 use dvb_si::tables::eit::EitSection;
 use dvb_si::tables::pat::{PatEntry, PatSection};
 use dvb_si::tables::pmt::PmtSection;
+use dvb_si::tables::psi_split::{
+    CAT_SECTION_FIXED_BYTES, PAT_ENTRY_BYTES, PAT_SECTION_FIXED_BYTES, split_psi_loop,
+};
 use dvb_si::tables::sdt::{SdtKind, SdtSection, SdtService};
 use mpeg_ts::descriptor_loop::DESCRIPTOR_HEADER_LEN;
 use mpeg_ts::pid::{Pid, well_known};
@@ -28,20 +32,16 @@ use crate::pidwalk::{Finding, walk};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Unbuildable;
 
+impl From<LimitExceeded> for Unbuildable {
+    fn from(_: LimitExceeded) -> Self {
+        Self
+    }
+}
+
 /// The longest PSI or SDT section on the wire: `section_length` is at most 1021 plus its three
 /// header bytes (ITU-T H.222.0 clause 2.4.4,
 /// `private/specs-verified/mpeg/mpeg-ts/tables/h222_0/psi_section.md`).
 pub(crate) const MAX_SECTION_BYTES: usize = 1024;
-
-/// Bytes of one PAT entry: `program_number` and the PID field.
-const PAT_ENTRY_BYTES: usize = 4;
-
-/// Bytes of a long-form section outside its body: the 8 header bytes and the CRC.
-const LONG_FORM_OVERHEAD: usize = 12;
-
-/// The most programmes one PAT section names.
-pub(crate) const MAX_PAT_ENTRIES: usize =
-    (MAX_SECTION_BYTES - LONG_FORM_OVERHEAD) / PAT_ENTRY_BYTES;
 
 pub(crate) type PidMap = BTreeMap<Pid, Pid>;
 
@@ -114,15 +114,29 @@ pub(crate) fn build_pat(
     version: u8,
     programmes: &[(u16, Pid)],
     network_pid: Option<Pid>,
-) -> Result<Vec<u8>, Unbuildable> {
+) -> Result<Vec<Vec<u8>>, Unbuildable> {
     let mut entries: Vec<PatEntry> = Vec::new();
     if let Some(nit) = network_pid {
         entries.push(PatEntry::new(0, nit));
     }
     entries.extend(programmes.iter().map(|(n, p)| PatEntry::new(*n, *p)));
-    PatSection::new(transport_stream_id, version, true, 0, 0, entries)
-        .try_to_bytes()
-        .map_err(|_| Unbuildable)
+    split_psi_loop(
+        &entries,
+        PAT_SECTION_FIXED_BYTES,
+        |_| PAT_ENTRY_BYTES,
+        |slice, number, last| {
+            PatSection::new(
+                transport_stream_id,
+                version,
+                true,
+                number,
+                last,
+                slice.to_vec(),
+            )
+            .try_to_bytes()
+            .map_err(|_| Unbuildable)
+        },
+    )
 }
 
 pub(crate) fn cat_pids(section: &[u8]) -> Vec<Pid> {
@@ -139,36 +153,56 @@ pub(crate) fn cat_pids(section: &[u8]) -> Vec<Pid> {
 }
 
 /// One CAT from the union of the descriptors of `parts` (each an input's CAT with its PID map),
-/// each descriptor once. `None` when no input has a CAT with a descriptor.
+/// each descriptor once. Split into in-cap sections when the union is long.
 pub(crate) fn build_cat(
-    parts: &[(&[u8], &PidMap)],
+    parts: &[(&[Vec<u8>], &PidMap)],
     version: u8,
-) -> Result<Option<Vec<u8>>, Unbuildable> {
-    let mut loop_bytes: Vec<u8> = Vec::new();
+) -> Result<Option<Vec<Vec<u8>>>, Unbuildable> {
+    let mut descriptors: Vec<Vec<u8>> = Vec::new();
     let mut seen: Vec<Vec<u8>> = Vec::new();
-    for (section, map) in parts {
-        let Ok(cat) = CatSection::parse(section) else {
-            continue;
-        };
-        let walked = walk(cat.descriptors.raw(), &mut |p| mapped(map, p));
-        for (tag, body) in DescriptorLoop::new(&walked.bytes).raw_tags() {
-            let mut one = Vec::with_capacity(body.len() + DESCRIPTOR_HEADER_LEN);
-            one.push(tag);
-            one.push(u8::try_from(body.len()).map_err(|_| Unbuildable)?);
-            one.extend_from_slice(body);
-            if tag == ca::TAG && !seen.contains(&one) {
-                loop_bytes.extend_from_slice(&one);
-                seen.push(one);
+    for (sections, map) in parts {
+        for section in *sections {
+            let Ok(cat) = CatSection::parse(section) else {
+                continue;
+            };
+            let walked = walk(cat.descriptors.raw(), &mut |p| mapped(map, p));
+            for (tag, body) in DescriptorLoop::new(&walked.bytes).raw_tags() {
+                let mut one = Vec::with_capacity(body.len() + DESCRIPTOR_HEADER_LEN);
+                one.push(tag);
+                one.push(u8::try_from(body.len()).map_err(|_| Unbuildable)?);
+                one.extend_from_slice(body);
+                if tag == ca::TAG && !seen.contains(&one) {
+                    descriptors.push(one.clone());
+                    seen.push(one);
+                }
             }
         }
     }
-    if loop_bytes.is_empty() {
+    if descriptors.is_empty() {
         return Ok(None);
     }
-    CatSection::new(version, true, 0, 0, DescriptorLoop::new(&loop_bytes))
-        .try_to_bytes()
-        .map(Some)
-        .map_err(|_| Unbuildable)
+    let views: Vec<&[u8]> = descriptors.iter().map(Vec::as_slice).collect();
+    let sections = split_psi_loop(
+        &views,
+        CAT_SECTION_FIXED_BYTES,
+        |descriptor| descriptor.len(),
+        |slice, number, last| {
+            let mut loop_bytes = Vec::new();
+            for descriptor in slice {
+                loop_bytes.extend_from_slice(descriptor);
+            }
+            CatSection::new(
+                version,
+                true,
+                number,
+                last,
+                DescriptorLoop::new(&loop_bytes),
+            )
+            .try_to_bytes()
+            .map_err(|_| Unbuildable)
+        },
+    )?;
+    Ok(Some(sections))
 }
 
 /// The services of an SDT section as `(original_network_id, services)`.
@@ -268,6 +302,7 @@ pub(crate) const TIME_PID: Pid = well_known::TDT_TOT;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
     use dvb_si::descriptors::ca::CaDescriptor;
     use dvb_si::tables::pmt::{PmtStream, StreamType};
 
@@ -323,8 +358,8 @@ mod tests {
         let programmes = [(1, Pid::from_const(0x0100))];
         let with = build_pat(5, 0, &programmes, Some(NIT_PID)).expect("pat");
         let without = build_pat(5, 0, &programmes, None).expect("pat");
-        assert_eq!(PatSection::parse(&with).expect("p").entries.len(), 2);
-        assert_eq!(PatSection::parse(&without).expect("p").entries.len(), 1);
+        assert_eq!(PatSection::parse(&with[0]).expect("p").entries.len(), 2);
+        assert_eq!(PatSection::parse(&without[0]).expect("p").entries.len(), 1);
     }
 
     #[test]
@@ -341,10 +376,18 @@ mod tests {
         map_a.insert(Pid::from_const(0x0A28), Pid::from_const(0x0400));
         let mut map_b = PidMap::new();
         map_b.insert(Pid::from_const(0x0A28), Pid::from_const(0x0401));
-        let merged = build_cat(&[(&one, &map_a), (&one, &map_b), (&one, &map_a)], 1)
-            .expect("built")
-            .expect("some");
-        let pids: Vec<u16> = CatSection::parse(&merged)
+        let sections = vec![one];
+        let merged = build_cat(
+            &[
+                (&sections, &map_a),
+                (&sections, &map_b),
+                (&sections, &map_a),
+            ],
+            1,
+        )
+        .expect("built")
+        .expect("some");
+        let pids: Vec<u16> = CatSection::parse(&merged[0])
             .expect("parses")
             .ca_descriptors()
             .expect("ca")
@@ -353,5 +396,27 @@ mod tests {
             .collect();
         assert_eq!(pids, alloc::vec![0x0400, 0x0401]);
         assert_eq!(build_cat(&[], 0), Ok(None));
+    }
+
+    #[test]
+    fn a_pat_with_more_than_one_sections_worth_of_programmes_is_split() {
+        let programmes: Vec<(u16, Pid)> = (1..=260u16)
+            .map(|n| (n, Pid::from_const(0x1000 + n)))
+            .collect();
+        let sections = build_pat(5, 0, &programmes, None).expect("pat");
+        assert_eq!(sections.len(), 2);
+        let parsed: Vec<PatSection> = sections
+            .iter()
+            .map(|bytes| PatSection::parse(bytes).expect("section"))
+            .collect();
+        assert_eq!(parsed[0].section_number, 0);
+        assert_eq!(parsed[0].last_section_number, 1);
+        assert_eq!(parsed[1].section_number, 1);
+        assert_eq!(parsed[1].last_section_number, 1);
+        let numbers: Vec<u16> = parsed
+            .iter()
+            .flat_map(|section| section.entries.iter().map(|entry| entry.program_number))
+            .collect();
+        assert_eq!(numbers, (1..=260u16).collect::<Vec<_>>());
     }
 }
