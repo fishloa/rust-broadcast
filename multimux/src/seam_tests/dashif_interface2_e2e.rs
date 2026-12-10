@@ -680,9 +680,12 @@ async fn review_m7_push_answers_the_receivers_challenge() {
 /// A receiver standing in for a misbehaving one: the first request fails
 /// with 500, the second is redirected to `/alt/...`, the third stalls past
 /// its upload deadline; every later one is stored.
+/// One request a stand-in receiver saw: method, path, body.
+type Seen = (String, String, Vec<u8>);
+
 #[derive(Clone, Default)]
 struct Flaky {
-    seen: std::sync::Arc<parking_lot::Mutex<Vec<(String, String, Vec<u8>)>>>,
+    seen: std::sync::Arc<parking_lot::Mutex<Vec<Seen>>>,
 }
 
 async fn flaky(
@@ -805,7 +808,7 @@ async fn review_m10_push_driver_failure_paths_and_end_of_stream() {
     assert!(!last.contains("/alt/") && !last.contains("http"), "{last}");
 }
 
-fn paths(seen: &[(String, String, Vec<u8>)]) -> Vec<String> {
+fn paths(seen: &[Seen]) -> Vec<String> {
     seen.iter().map(|(m, p, _)| format!("{m} {p}")).collect()
 }
 

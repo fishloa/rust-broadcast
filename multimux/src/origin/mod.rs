@@ -1849,6 +1849,16 @@ fn spawn_push_outputs(
                     }
                 }));
             }
+            crate::output::OutputKind::DashifCmafPush(spec) => {
+                let spec = spec.clone();
+                let target = store.target_duration();
+                handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
+                    let spec = spec.clone();
+                    async move {
+                        crate::push::cmaf::run_cmaf_push(&spec, trunk, target, cancel).await;
+                    }
+                }));
+            }
             crate::output::OutputKind::DashifPush(spec) => {
                 let spec = spec.clone();
                 let store_push = Arc::clone(&store);

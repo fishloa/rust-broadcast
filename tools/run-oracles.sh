@@ -161,6 +161,10 @@ if [ "$mode" = local ]; then
   suite hls-runtime-msv -p hls-runtime "${common[@]}" --test it -- "${nocap[@]}" \
     frame_rate origin_hardening
   suite dvr-runtime-msv -p dvr-runtime "${common[@]}" --test it -- "${nocap[@]}" hls_oracle
+  # livesim2's cmaf-ingest-receiver (go install
+  # github.com/Dash-Industry-Forum/livesim2/cmd/cmaf-ingest-receiver@latest)
+  # as the DASH-IF Interface-1 reference receiver for the dashif_cmaf_push output.
+  suite multimux-livesim2 -p multimux "${common[@]}" --lib -- "${nocap[@]}" dashif_cmaf_push_e2e
 fi
 
 if [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ]; then

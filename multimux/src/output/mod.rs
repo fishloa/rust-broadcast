@@ -144,6 +144,11 @@ pub enum OutputKind {
     /// never repeat across sessions (§7.1.2). Needs an fMP4 route.
     #[serde(rename = "dashif_push")]
     DashifPush(crate::config::DashifPushSpec),
+    /// Push the route's tracks as CMAF tracks to a DASH-IF Live Media
+    /// Ingest Interface-1 receiving entity (#4882), driven by
+    /// `dash_runtime::ingest::cmaf_sender::CmafSender`. Needs an fMP4 route.
+    #[serde(rename = "dashif_cmaf_push")]
+    DashifCmafPush(crate::config::DashifCmafPushSpec),
     /// External output scheme resolved at runtime via
     /// [`crate::registry::SchemeRegistry`]. `type_tag` selects the registered
     /// factory; `params` is passed opaquely to it. JSON (this variant is not
@@ -225,6 +230,9 @@ impl std::fmt::Debug for OutputKind {
                 .field("reconnect", reconnect)
                 .finish(),
             OutputKind::DashifPush(spec) => f.debug_tuple("DashifPush").field(spec).finish(),
+            OutputKind::DashifCmafPush(spec) => {
+                f.debug_tuple("DashifCmafPush").field(spec).finish()
+            }
             OutputKind::Custom { type_tag, .. } => f
                 .debug_struct("Custom")
                 .field("type_tag", type_tag)
@@ -255,6 +263,7 @@ impl OutputKind {
             OutputKind::RtmpPush { .. } => "rtmp_push",
             OutputKind::RtspPush { .. } => "rtsp_push",
             OutputKind::DashifPush(_) => "dashif_push",
+            OutputKind::DashifCmafPush(_) => "dashif_cmaf_push",
             OutputKind::Custom { type_tag, .. } => type_tag,
             #[cfg(feature = "whep")]
             OutputKind::Whep { .. } => "whep",
@@ -271,6 +280,7 @@ impl OutputKind {
                 | OutputKind::RtmpPush { .. }
                 | OutputKind::RtspPush { .. }
                 | OutputKind::DashifPush(_)
+                | OutputKind::DashifCmafPush(_)
         )
     }
 
@@ -326,7 +336,8 @@ impl OutputKind {
             OutputKind::SrtPush { .. }
             | OutputKind::RtmpPush { .. }
             | OutputKind::RtspPush { .. }
-            | OutputKind::DashifPush(_) => Err(crate::MultimuxError::OutputNotBuildable {
+            | OutputKind::DashifPush(_)
+            | OutputKind::DashifCmafPush(_) => Err(crate::MultimuxError::OutputNotBuildable {
                 kind: self.name().to_string(),
             }),
             OutputKind::Custom { .. } => Err(crate::MultimuxError::OutputNotBuildable {

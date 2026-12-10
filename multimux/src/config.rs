@@ -651,6 +651,74 @@ pub struct DashifPushSpec {
     pub manifest: PushManifest,
 }
 
+/// A `dashif_cmaf_push` output (#4882): the route's tracks uploaded as CMAF
+/// tracks to a DASH-IF Live Media Ingest Interface-1 receiving entity.
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq)]
+#[non_exhaustive]
+pub struct DashifCmafPushSpec {
+    /// The publishing point URL (`http` or `https`).
+    pub url: String,
+    /// `manifest` (the default: a DASH manifest names every object, §6.2
+    /// item 16) or `extensions` (no manifest; CMAF file extensions per
+    /// track).
+    #[serde(default)]
+    pub naming: CmafPushNaming,
+    /// Credentials answering the receiver's challenge. Never written back
+    /// out.
+    #[serde(default, skip_serializing)]
+    pub auth: Option<AuthSpec>,
+    /// A TLS client certificate for mutual authentication.
+    #[serde(default)]
+    pub client_certificate: Option<ClientCertificateSpec>,
+}
+
+impl DashifCmafPushSpec {
+    /// A push to `url` with every other setting at its default.
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            naming: CmafPushNaming::Manifest,
+            auth: None,
+            client_certificate: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for DashifCmafPushSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DashifCmafPushSpec")
+            .field("url", &crate::redact::redact_destination(&self.url))
+            .field("naming", &self.naming)
+            .field("auth", &self.auth)
+            .field("client_certificate", &self.client_certificate)
+            .finish()
+    }
+}
+
+/// How a `dashif_cmaf_push` output names its objects.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CmafPushNaming {
+    /// A DASH manifest and its templates.
+    #[default]
+    Manifest,
+    /// CMAF file extensions, no manifest.
+    Extensions,
+}
+
+impl CmafPushNaming {
+    /// The JSON token.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Manifest => "manifest",
+            Self::Extensions => "extensions",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(CmafPushNaming);
+
 /// The manifest a `dashif_push` output uploads (DASH-IF ingest §7.2, §7.3).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
@@ -2592,6 +2660,18 @@ impl Route {
         // configuration rules (#4538), so a bad URL or playlist name is a
         // config error rather than a push task that never starts.
         for kind in &self.outputs {
+            if let OutputKind::DashifCmafPush(spec) = kind {
+                crate::push::cmaf::sender_config(spec)
+                    .map_err(|(field, reason)| MultimuxError::ConfigInvalid { field, reason })?;
+                if let Some(identity) = &spec.client_certificate {
+                    crate::source::client_host::client_identity(identity).map_err(|reason| {
+                        MultimuxError::ConfigInvalid {
+                            field: ConfigField::RoutesOutputsClientCertificate,
+                            reason,
+                        }
+                    })?;
+                }
+            }
             if let OutputKind::DashifPush(spec) = kind {
                 crate::push::dashif::sender_config(spec, jiff::Timestamp::UNIX_EPOCH)
                     .map_err(|(field, reason)| MultimuxError::ConfigInvalid { field, reason })?;
