@@ -811,15 +811,8 @@ impl DashClient {
                     .and_then(|base| base.join(&reference).ok())
                     .ok_or("bad_imported_mpd_url")?;
                 let ready = mpd.availability_start_time.and_then(|ast| {
-                    let offset = mpd.periods[index]
-                        .imported_mpd
-                        .as_ref()
-                        .and_then(|i| i.earliest_resolution_time_offset)
-                        .unwrap_or(60.0)
-                        .max(0.0);
-                    let period_start = mpd.periods[index].start.unwrap_or_default();
-                    let at = i128::from(ast.as_microsecond()) + period_start.as_micros() as i128
-                        - (offset * 1_000_000.0) as i128;
+                    let early = crate::mpd::list::earliest_resolution(&mpd.periods[index]);
+                    let at = i128::from(ast.as_microsecond()) + early.as_micros() as i128;
                     crate::client::engine::live::timestamp_from_micros_i128(at)
                 });
                 pending.push((next_id, index, url, ready));

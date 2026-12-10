@@ -382,7 +382,7 @@ impl SegmentPlan {
                 - duration_micros(input.period_start)
                 - dynamic.availability_time_offset.as_micros();
             if elapsed > 0 {
-                let sequence_us = (i128::from(d) * 1_000_000) / i128::from(ts.get());
+                let sequence_us = (i128::from(d) * MICROS) / i128::from(ts.get());
                 first_number = u64::try_from(elapsed / sequence_us).unwrap_or(first_number);
             }
         }

@@ -207,7 +207,7 @@ fn segment_actions_carry_annex_i_header_parameters() {
                 seen = true;
             }
         }
-        while let Some(_) = client.next_output() {}
+        while client.next_output().is_some() {}
         if seen {
             return;
         }

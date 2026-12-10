@@ -98,8 +98,9 @@ fn sequence_steps(
     pattern: &Pattern,
     patterns: &[Pattern],
     depth: u32,
+    max_depth: u32,
 ) -> Result<Vec<SequenceStep>, AddressError> {
-    if depth > MAX_SEQUENCE_PATTERN_DEPTH {
+    if depth > max_depth {
         return Err(AddressError::Overflow);
     }
     let mut out = Vec::new();
@@ -110,7 +111,7 @@ fn sequence_steps(
                 .iter()
                 .find(|p| p.id == id)
                 .ok_or(AddressError::UnknownPattern { id })?;
-            for step in sequence_steps(child, patterns, depth + 1)? {
+            for step in sequence_steps(child, patterns, depth + 1, max_depth)? {
                 out.push(SequenceStep {
                     k: step.k,
                     duration: step.duration,
@@ -137,9 +138,6 @@ fn sequence_steps(
     }
     Ok(out)
 }
-/// Maximum nesting of `Pattern` references (`P@ssp`).
-const MAX_SEQUENCE_PATTERN_DEPTH: u32 = 8;
-
 #[derive(Debug, Clone, Copy)]
 struct Step {
     d: u64,
@@ -245,6 +243,7 @@ struct Expansion {
     number: u64,
     total: u64,
     max_segments: u64,
+    max_depth: u32,
     partial_base: u64,
 }
 
@@ -258,7 +257,7 @@ impl Expansion {
         next_t: Option<u64>,
         period_end_ticks: Option<u64>,
     ) -> Result<(), AddressError> {
-        for step in sequence_steps(pattern, patterns, 0)? {
+        for step in sequence_steps(pattern, patterns, 0, self.max_depth)? {
             let count = if s.r >= 0 {
                 times(step.repeats, s.r.unsigned_abs().saturating_add(1))?
             } else {
@@ -474,6 +473,7 @@ impl TimelineIndex {
                     number,
                     total,
                     max_segments,
+                    max_depth: u32::try_from(max_segments).unwrap_or(u32::MAX),
                     partial_base: start_number.saturating_add(total),
                 };
                 if s.ssp.is_some() {

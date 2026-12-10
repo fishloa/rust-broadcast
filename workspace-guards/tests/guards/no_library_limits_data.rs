@@ -624,6 +624,11 @@ pub const TABLE: &[Crate] = &[
                 ALGORITHMIC_BOUND,
             ),
             (
+                "src/mpd/list.rs",
+                "const DEFAULT_EARLIEST_RESOLUTION_SECONDS: f64 = 60.0;",
+                "ISO/IEC 23009-1:2026 5.3.2.6.2 defines this schema default; the MPD may override it.",
+            ),
+            (
                 "src/timing/live_edge.rs",
                 "const UNBOUNDED_COUNT: u64 = u64::MAX / 2;",
                 SENTINEL,

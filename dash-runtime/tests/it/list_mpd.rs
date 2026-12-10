@@ -118,7 +118,7 @@ fn a_failed_import_falls_back_to_a_regular_period() {
                 segment_requests += 1;
             }
         }
-        while let Some(_) = client.next_output() {}
+        while client.next_output().is_some() {}
     }
     assert_eq!(
         segment_requests, 0,
