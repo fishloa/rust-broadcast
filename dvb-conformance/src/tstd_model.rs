@@ -568,10 +568,10 @@ pub enum Event {
         buffer: Buffer,
         /// Elementary PID.
         pid: Pid,
-        /// Bytes of the access unit not yet in the buffer, or `None` when its
-        /// end is not yet known (an unbounded PES packet whose successor has
-        /// not started).
-        missing: Option<u64>,
+        /// Bytes of the access unit not in the buffer at its decoding time.
+        /// For an unbounded PES packet the verdict waits until the next PES
+        /// packet fixes the access unit's size.
+        missing: u64,
         /// The access unit's decoding time `tdn(j)`.
         at: Duration,
     },
@@ -1463,7 +1463,7 @@ fn judge(
         events.push(Event::Underflow {
             buffer,
             pid,
-            missing: Some(end - delivered.max(unit.start)),
+            missing: end - delivered.max(unit.start),
             at,
         });
     }

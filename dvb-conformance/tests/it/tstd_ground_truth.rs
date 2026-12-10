@@ -144,13 +144,7 @@ fn late_bytes_underflow_at_the_decoding_time() {
         "{underflows:?}"
     );
     assert!(
-        matches!(
-            underflows[0],
-            Event::Underflow {
-                missing: Some(830),
-                ..
-            }
-        ),
+        matches!(underflows[0], Event::Underflow { missing: 830, .. }),
         "{underflows:?}"
     );
     assert_eq!(last, Some(200));
@@ -260,7 +254,7 @@ fn audio_frames_in_one_pes_are_removed_at_their_own_decoding_times() {
     assert!(
         matches!(
             underflows[0],
-            Event::Underflow { buffer: Buffer::Bn, missing: Some(430), at, .. }
+            Event::Underflow { buffer: Buffer::Bn, missing: 430, at, .. }
                 if *at == Duration::from_millis(54)
         ),
         "{underflows:?}"
@@ -309,7 +303,7 @@ fn unbounded_pes_underflow_is_judged_once_its_size_is_known() {
     assert!(
         matches!(
             underflows[0],
-            Event::Underflow { buffer: Buffer::Ebn, missing: Some(830), at, .. }
+            Event::Underflow { buffer: Buffer::Ebn, missing: 830, at, .. }
                 if *at == Duration::from_millis(20)
         ),
         "{underflows:?}"
