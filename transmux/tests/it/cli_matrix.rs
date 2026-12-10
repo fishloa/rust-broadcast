@@ -319,20 +319,7 @@ const ROWS: &[Row] = &[
 /// Cells whose row says `Ok` but which are known to fail, with the issue.
 /// Each must stop verifying before its mark is removed
 /// (`cli_matrix_outside_tools_agree` fails on a mark that no longer bites).
-const DEFECTS: &[(&str, &str, u32, &str)] = &[
-    (
-        "mp4/flac.mp4",
-        "ts",
-        4885,
-        "FLAC is refused with InvalidInput, not UnsupportedTsCodec",
-    ),
-    (
-        "mp4/flac.mp4",
-        "ts-hls",
-        4885,
-        "FLAC is refused with InvalidInput, not UnsupportedTsCodec",
-    ),
-];
+const DEFECTS: &[(&str, &str, u32, &str)] = &[];
 
 fn read(fixture: &str) -> Vec<u8> {
     std::fs::read(test_fixtures::path(fixture))
