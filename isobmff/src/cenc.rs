@@ -88,6 +88,11 @@ fn fullbox_flags(full: &[u8]) -> u32 {
     u32::from_be_bytes(word)
 }
 
+/// Read the FullBox `version` and `flags` from a buffer starting at `version`.
+fn fullbox_version_flags(full: &[u8]) -> (u8, u32) {
+    (full[0], fullbox_flags(full))
+}
+
 #[cfg(test)]
 mod fullbox_header_tests {
     use super::*;
@@ -95,6 +100,14 @@ mod fullbox_header_tests {
     #[test]
     fn fullbox_flags_reads_the_three_flags_bytes_big_endian() {
         assert_eq!(fullbox_flags(&[0x01, 0xAB, 0xCD, 0xEF]), 0xAB_CD_EF);
+    }
+
+    #[test]
+    fn fullbox_version_flags_keeps_the_version_separate_from_the_flags() {
+        assert_eq!(
+            fullbox_version_flags(&[0x09, 0x01, 0x02, 0x03]),
+            (9, 0x01_02_03)
+        );
     }
 }
 
@@ -225,8 +238,7 @@ impl TrackEncryptionBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE,
             "tenc header",
         )?;
-        let version = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = fullbox_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
+        let (version, flags) = fullbox_version_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
         let mut parsed =
             Self::parse_body(&bytes[BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE..], version)?;
         if flags != 0 {
@@ -820,8 +832,7 @@ fn senc_header(bytes: &[u8]) -> Result<(alloc::borrow::Cow<'_, [u8]>, u8, u32)> 
         BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE,
         "senc header",
     )?;
-    let version = compact[FULLBOX_VERSION_OFFSET];
-    let flags = fullbox_flags(&compact[FULLBOX_VERSION_OFFSET..]);
+    let (version, flags) = fullbox_version_flags(&compact[FULLBOX_VERSION_OFFSET..]);
     Ok((compact, version, flags))
 }
 
@@ -1706,8 +1717,7 @@ fn fullbox_header<'a>(
     if compact[crate::box_types::BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE] != *fourcc {
         return Err(Error::InvalidInput(what));
     }
-    let version = compact[FULLBOX_VERSION_OFFSET];
-    let flags = fullbox_flags(&compact[FULLBOX_VERSION_OFFSET..]);
+    let (version, flags) = fullbox_version_flags(&compact[FULLBOX_VERSION_OFFSET..]);
     Ok((compact, version, flags))
 }
 
@@ -1964,8 +1974,7 @@ impl SampleAuxInfoSizesBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE,
             "saiz header",
         )?;
-        let version = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = fullbox_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
+        let (version, flags) = fullbox_version_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
         Self::parse_body(
             &bytes[BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE..],
             version,
@@ -2119,8 +2128,7 @@ impl SampleAuxInfoOffsetsBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE,
             "saio header",
         )?;
-        let version = bytes[FULLBOX_VERSION_OFFSET];
-        let flags = fullbox_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
+        let (version, flags) = fullbox_version_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
         Self::parse_body(
             &bytes[BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE..],
             version,
