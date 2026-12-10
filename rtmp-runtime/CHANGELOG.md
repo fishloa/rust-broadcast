@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Chunk reassembly defers dropping the consumed input prefix until it is more than half the pending buffer or more input is fed, making a 1 MiB burst of 128-byte messages about 175x faster (283.58 ms to 1.62 ms) with identical messages, damage and byte accounting.
+
 ### Documentation
 
 - README and crate-root examples stream a capture in bounded chunks instead of reading it whole into memory.

@@ -30,6 +30,11 @@ serde = ["dep:serde", "dvb-si/serde"]
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
 broadcast-common = { path = "../broadcast-common", version = "15.2.0" }
+criterion    = { workspace = true, features = ["html_reports"] }
+
+[[bench]]
+name    = "monitor"
+harness = false
 
 [lints]
 workspace = true

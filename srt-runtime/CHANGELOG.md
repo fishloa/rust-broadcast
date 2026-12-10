@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `CallerLink::link_mut` is test-only: production sends through the `Link` owned by the I/O driver, so no application path needed the mutable accessor (#4801).
+
 ### Documentation
 
 - README example reads its one small document through `broadcast_common::bounded` with an explicit limit instead of `std::fs::read`.

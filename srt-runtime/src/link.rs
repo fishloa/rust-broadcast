@@ -1988,7 +1988,9 @@ impl CallerLink {
         self.link.as_ref()
     }
 
-    /// The established link, for sending and polling.
+    /// The established link, for sending and polling. Test-only: production owns its
+    /// `Link` in the I/O driver, so no application path needs mutable access here.
+    #[cfg(test)]
     pub fn link_mut(&mut self) -> Option<&mut Link> {
         self.link.as_mut()
     }
