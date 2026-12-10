@@ -350,3 +350,25 @@ fn leb128_edge_encodings_follow_4_10_5() {
     );
     assert!(read_leb128(&[0x80], 0).is_err(), "truncated");
 }
+
+#[test]
+fn payload_offset_locates_the_payload_in_the_walked_bytes() {
+    for (name, annex_b) in [
+        ("av1/av1-1-b8-22-svc-L1T2.ivf", false),
+        ("av1/av1-1-b8-22-svc-L1T2.annexb", true),
+    ] {
+        let bytes = fixture(name);
+        let stream = if annex_b { bytes } else { ivf_payload(&bytes) };
+        let obus = if annex_b {
+            walk_annex_b(&stream, &limits(), &mut Default::default())
+        } else {
+            walk_low_overhead(&stream, &limits(), &mut Default::default())
+        };
+        assert!(!obus.is_empty());
+        for obu in &obus {
+            let start = obu.payload_offset();
+            assert!(start > obu.offset(), "{name}: payload after the header");
+            assert_eq!(&stream[start..start + obu.payload().len()], obu.payload(), "{name}");
+        }
+    }
+}

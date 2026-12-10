@@ -443,8 +443,12 @@ fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &m
                 "{at}"
             );
         }
-        let payload_start_bit =
-            (obu.payload().as_ptr() as usize - stream.as_ptr() as usize - obu.offset()) * 8;
+        assert_eq!(
+            &stream[obu.payload_offset()..obu.payload_offset() + obu.payload().len()],
+            obu.payload(),
+            "{at} payload offset"
+        );
+        let payload_start_bit = (obu.payload_offset() - obu.offset()) * 8;
         if expected.has(Section::Sequence) {
             let seq = SequenceHeader::parse(obu.payload(), &limits())
                 .unwrap_or_else(|e| panic!("{at} sequence header: {e:?}"));
