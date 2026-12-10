@@ -3590,10 +3590,11 @@ impl TemporalUnitFacts {
 }
 
 /// Follows the OBUs of a walk in order and reads each frame header once: the
-/// latest sequence header applies, every frame header goes through
-/// [`FrameHeader::parse`] with one [`DecoderState`], and `SeenFrameHeader`
-/// (§5.9.1) is tracked through the tile groups so a repeated or redundant
-/// frame header is not read twice.
+/// latest sequence header applies, and every `OBU_FRAME_HEADER` or
+/// `OBU_FRAME` goes through [`FrameHeader::parse`] with one [`DecoderState`].
+/// A second frame header while `SeenFrameHeader` is 1 is non-conforming
+/// (§5.9.1, §7.5), so each one starts a new frame; an
+/// `OBU_REDUNDANT_FRAME_HEADER` is a copy and is never read.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default)]
 pub struct FrameTracker {
@@ -3630,10 +3631,8 @@ impl FrameTracker {
             ObuType::SequenceHeader => {
                 self.sequence = Some(SequenceHeader::parse(obu.payload, limits)?);
             }
-            ObuType::FrameHeader | ObuType::RedundantFrameHeader | ObuType::Frame => {
-                if self.seen_frame_header {
-                    return Ok(None);
-                }
+            ObuType::RedundantFrameHeader => {}
+            ObuType::FrameHeader | ObuType::Frame => {
                 let Some(seq) = self.sequence.as_ref() else {
                     return Ok(None);
                 };
