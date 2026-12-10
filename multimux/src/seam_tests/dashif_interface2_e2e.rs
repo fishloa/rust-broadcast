@@ -70,6 +70,15 @@ impl Drop for Rig {
 
 /// A server with the receiver route `store` and, beside it, `extra` routes.
 fn start(auth: Option<OutputAuthSpec>, extra: impl FnOnce(SocketAddr) -> Vec<Route>) -> Rig {
+    start_with(auth, extra, |_| {})
+}
+
+/// [`start`] with a last change to the config.
+fn start_with(
+    auth: Option<OutputAuthSpec>,
+    extra: impl FnOnce(SocketAddr) -> Vec<Route>,
+    tweak: impl FnOnce(&mut Config),
+) -> Rig {
     let (bind_addr, bind_listener) = bind_tcp();
     let (ingest_addr, ingest_listener) = bind_tcp();
     let mut prebound = crate::config::PreboundBinds::default();
@@ -87,6 +96,7 @@ fn start(auth: Option<OutputAuthSpec>, extra: impl FnOnce(SocketAddr) -> Vec<Rou
         .with_window_segments(8)
         .with_routes(routes);
     config.prebound = prebound;
+    tweak(&mut config);
     config.validate().expect("valid config");
     let server = tokio::spawn(async move {
         let _ = crate::Server::new(
@@ -410,4 +420,153 @@ async fn a_dashif_push_output_uploads_the_route_to_the_receiver() {
     .await
     .unwrap();
     assert!(probe.contains(&"h264".to_owned()), "{probe:?}");
+}
+
+/// Review M4: every answer carries `X-Content-Type-Options: nosniff`, and a
+/// `.ts` is served as `video/mp2t`.
+#[tokio::test]
+async fn review_m4_reads_carry_nosniff_and_a_fixed_type() {
+    let rig = start(None, |_| Vec::new());
+    rig.send(reqwest::Method::PUT, "/live/x.ts", b"G").await;
+    let get = rig.send(reqwest::Method::GET, "/live/x.ts", b"").await;
+    assert_eq!(get.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(get.headers()["content-type"], "video/mp2t");
+    let html = rig
+        .client
+        .put(format!("{}/live/y.ts", rig.base))
+        .header("content-type", "text/html")
+        .body("<script>")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(html.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+/// Review M7: wrong write credentials are 403 (DASH-IF ingest §5.3 item 4);
+/// a request with none is still challenged (RFC 9110 §15.5.2), so a client
+/// can learn the scheme.
+#[tokio::test]
+async fn review_m7_wrong_write_credentials_are_403() {
+    let spec = OutputAuthSpec::Basic {
+        username: "u".into(),
+        password: "p".into(),
+    };
+    let rig = start(Some(spec), |_| Vec::new());
+    let none = rig.send(reqwest::Method::PUT, "/live/a.m4s", b"x").await;
+    assert_eq!(none.status(), StatusCode::UNAUTHORIZED);
+    assert!(none.headers().contains_key("www-authenticate"));
+    let wrong = rig
+        .client
+        .put(format!("{}/live/a.m4s", rig.base))
+        .basic_auth("u", Some("wrong"))
+        .body("x")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
+}
+
+/// Owner decision on review m8: reads go through the route's output auth,
+/// like every other multimux output (key files included).
+#[tokio::test]
+async fn review_m8_reads_go_through_the_output_auth() {
+    let rig = start_with(
+        None,
+        |_| Vec::new(),
+        |config| {
+            config.output_auth = Some(OutputAuthSpec::Bearer {
+                token: "viewer".into(),
+            });
+        },
+    );
+    let put = rig
+        .send(reqwest::Method::PUT, "/live/k.key", b"0123456789abcdef")
+        .await;
+    assert_eq!(put.status(), StatusCode::OK);
+    let anonymous = rig.send(reqwest::Method::GET, "/live/k.key", b"").await;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let viewer = rig
+        .client
+        .get(format!("{}/live/k.key", rig.base))
+        .bearer_auth("viewer")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(viewer.status(), StatusCode::OK);
+}
+
+/// Review m6: a body that stalls past its deadline is 400 (§5.3 item 5e),
+/// not 408.
+#[tokio::test]
+async fn review_m6_a_stalled_body_is_400() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let rig = start_with(
+        None,
+        |_| Vec::new(),
+        |config| {
+            if let InputSpec::DashifInterface2 {
+                body_timeout_secs, ..
+            } = &mut config.routes[0].input
+            {
+                *body_timeout_secs = Some(0.3);
+            }
+        },
+    );
+    let _ = rig.send(reqwest::Method::GET, "/live/warm.m4s", b"").await;
+    let addr = rig.base.trim_start_matches("http://").to_owned();
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(b"PUT /live/a.m4s HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n")
+        .await
+        .unwrap();
+    let mut answer = vec![0; 64];
+    let n = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut answer))
+        .await
+        .expect("answered")
+        .unwrap();
+    let head = String::from_utf8_lossy(&answer[..n]).into_owned();
+    assert!(head.starts_with("HTTP/1.1 400"), "{head}");
+}
+
+/// Review m10: a store refusal after the body was read is answered with
+/// its status.
+#[tokio::test]
+async fn review_m10_a_full_store_answers_507_after_the_body() {
+    let rig = start_with(
+        None,
+        |_| Vec::new(),
+        |config| {
+            if let InputSpec::DashifInterface2 {
+                max_stored_objects,
+                on_full,
+                ..
+            } = &mut config.routes[0].input
+            {
+                *max_stored_objects = Some(1);
+                *on_full = Interface2StoreFull::Refuse;
+            }
+        },
+    );
+    rig.send(reqwest::Method::PUT, "/live/a.m4s", b"x").await;
+    let second = rig.send(reqwest::Method::PUT, "/live/b.m4s", b"x").await;
+    assert_eq!(second.status(), StatusCode::INSUFFICIENT_STORAGE);
+}
+
+/// Review m10: a chunked body over the cap is 400 without a
+/// `Content-Length` to refuse it early.
+#[tokio::test]
+async fn review_m10_a_chunked_body_over_the_cap_is_400() {
+    let rig = start(None, |_| Vec::new());
+    let _ = rig.send(reqwest::Method::GET, "/live/warm.m4s", b"").await;
+    let chunks = (0..17).map(|_| Ok::<_, std::io::Error>(bytes::Bytes::from(vec![0u8; 64 << 10])));
+    let big = rig
+        .client
+        .put(format!("{}/live/big.m4s", rig.base))
+        .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
+            chunks,
+        )))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(big.status(), StatusCode::BAD_REQUEST);
 }

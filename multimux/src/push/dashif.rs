@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use dash_runtime::ingest::interface2::sender::{
-    DeletePolicy, OutboundRequest, OutgoingSegment, ResponseHead, Sender, SenderConfig, SenderEvent,
-    SenderLimits, SenderTimings, TransportFailure,
+    DeletePolicy, OutboundRequest, OutgoingSegment, ResponseHead, Sender, SenderConfig,
+    SenderEvent, SenderLimits, SenderTimings, TransportFailure,
 };
 use media_plane::trunk::{SegmentCursorItem, Trunk};
 use tokio_util::sync::CancellationToken;

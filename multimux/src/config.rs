@@ -6399,6 +6399,18 @@ mod tests {
         }
     }
 
+    /// Review m10: a body deadline `Duration` cannot hold is a config error,
+    /// not a panic when the route starts.
+    #[test]
+    fn dashif_body_timeout_out_of_duration_range_is_refused() {
+        match dashif_cfg(r#", "body_timeout_secs": 1e300"#) {
+            Err(MultimuxError::ConfigInvalid { field, .. }) => {
+                assert_eq!(field, ConfigField::RoutesInputBodyTimeoutSecs);
+            }
+            other => panic!("expected ConfigInvalid, got {other:?}"),
+        }
+    }
+
     /// Characterization (#4538): each malformed publishing point is refused
     /// naming the field.
     #[test]
