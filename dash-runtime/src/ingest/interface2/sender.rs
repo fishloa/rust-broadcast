@@ -728,7 +728,7 @@ impl Sender {
         let mut playlist = MediaPlaylist {
             msn: MediaSequence::new(self.media_sequence),
             discontinuity_sequence: self.discontinuity_sequence,
-            endlist: self.ended,
+            endlist: self.ended && self.held.is_empty(),
             ..MediaPlaylist::default()
         };
         let mut longest = Duration::ZERO;

@@ -1,6 +1,6 @@
 # DASH-IF Live Media Ingest — receiver design (Interface-1, CMAF ingest)
 
-Status: design, 2026-10-22. Spec: DASH-IF Live Media Ingest Protocol 1.3 (transcribed: `private/specs-md/dashif_live_media_ingest_v1.3.md`; §5 common, §6 Interface-1). Scope of v1 is the **receiver** side of **Interface-1**; sender (push output) and Interface-2 (DASH/HLS ingest) are later increments.
+Status: design, 2026-10-22. Spec: DASH-IF Live Media Ingest Protocol 1.3 (transcribed: `private/specs-md/dashif_live_media_ingest_v1.3.md`; §5 common, §6 Interface-1). Scope of v1 is the **receiver** side of **Interface-1**; the Interface-1 sender is a later increment. Interface-2 (DASH/HLS ingest), both ends, is section 7.
 
 ## 1. What is being built
 
@@ -64,3 +64,23 @@ After a TCP error the source reconnects and re-POSTs the **same POST_URL** (§5.
 * §6.4 switching-set signalling and §6.5/6.6 timed text/metadata track formats: transcribed; P1 only needs grouping, tracks of any kind are passed to the demuxer, but `emsg`/timed-metadata track handling must be checked against §6.6 before P3.
 * CMAF box constraints are referenced, not restated, by the DASH-IF text; the receiver only requires what `Mp4Demux` already parses. No claim of CMAF conformance validation beyond `transmux`'s fMP4/CMAF validator, whose rules rest on DASH-IF IOP v4.3, CTA-5001-E and what GPAC, FFmpeg and Bento4 write (the ISO/IEC 23000-19 text is not held).
 * `Streams(...)` keyword (deprecated, §6.2.9) exact syntax is not defined in the transcribed text; support it only if a real sender emits it (decision deferred to P1 with a fixture).
+
+## 7. Interface-2 (DASH and HLS ingest), #4538
+
+Spec: `private/specs-verified/dash/dashif-ingest/dashif-live-media-ingest-v1.3.md` §5, §7 (the §7.4 identifier still reads `http://dashif.org/ingest/v1.2/interface-2`).
+
+**Placement.** Both ends are sans-IO engines in `dash-runtime::ingest::interface2`, beside the Interface-1 core: the same specification, no I/O, no clock reads, and no `media-plane` dependency (Interface-2 needs no Trunk, so the module is outside the `server` feature). `multimux` holds two thin adapters and no protocol rule:
+
+| Piece | Where | Job |
+|---|---|---|
+| `object::Extension` | dash-runtime | Table 6 extensions, media types, object roles |
+| `receiver::Receiver` | dash-runtime | `admit` a request head (method, path, `Content-Type`, `Content-Length`) to `Store`/`Delete`/`Fetch` or a `Refusal` with its §5.3 status; `store`/`delete`/`fetch` the objects; the §7.3.4 order report; a bounded store (`ReceiverLimits`, `StoreFull::{Refuse, EvictOldestMedia}`) |
+| `sender::Sender` | dash-runtime | `on_init`/`on_segment`/`on_end` in, `poll` out one `OutboundRequest` at a time, `on_response`/`on_failure` back; renders the HLS playlist; retries, redirects, give-ups, discontinuities, deletes, the 403 stop |
+| `source::dashif_interface2` | multimux | axum listener: auth on writes, bounded body read, the engine's status back, GET/HEAD from the store |
+| `push::dashif` | multimux | Trunk segment cursor and init bytes into the sender, reqwest out |
+
+**Receiver decisions.** The order rules (§7.3.4) bind the source, and FFmpeg's DASH output sends the MPD before the segments it names, so the receiver never refuses on order: an HLS media playlist's unknown references are reported in `Stored::missing_references`. A DELETE of a path not held answers `200` (a source resends after a lost answer, §5.3 items 2-3). An oversized object is `400` (§5.3 5e, the catch-all), a full store `507` (§5.3 5d). The store is in memory; objects are held whole, so a chunked low-latency upload is served once complete.
+
+**Sender decisions.** HLS over CMAF only (the `.ts` media type is not in Table 6, and a DASH manifest renderer over the sender's own upload log is a later step). One request in flight (the §7.3.4 serial order). A playlist that fails while a segment waits behind it is superseded by the next playlist. A given-up segment goes to a bounded backlog and is sent again when idle; its playlist entry is not restored (the §7.1.3 note).
+
+**Oracles.** The receiver replays FFmpeg 8.1.2's recorded DASH and HLS Interface-2 sessions (`private/fixtures/dash/ingest-interface2/`) and must hold FFmpeg's bytes exactly; FFmpeg pushes live to multimux and ffprobe reads the result back; the sender is driven into the receiver with FFmpeg's own segments and must match FFmpeg's request shape.

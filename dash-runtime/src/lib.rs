@@ -65,6 +65,8 @@
 //! - Bound what the parser and planner may read: [`limits`],
 //!   `examples/list_segments.rs`.
 //! - Drive a DASH-IF ingest origin: [`ingest`], `examples/ingest_origin.rs`.
+//! - Receive or send a DASH-IF Interface-2 presentation:
+//!   [`ingest::interface2`], `examples/interface2_loopback.rs`.
 //! - Assemble a dynamic MPD from media-plane state: [`server::render_mpd_at`],
 //!   `examples/ingest_origin.rs`.
 //!
@@ -93,7 +95,8 @@
 //! Playback: [`client`] (state machine, actions, failures), [`selection`]
 //! (AdaptationSet and Representation choice).
 //!
-//! Origination: [`ingest`] (DASH-IF Interface-1 sans-IO core), [`server`]
+//! Origination: [`ingest`] (DASH-IF Interface-1 sans-IO core, and both ends
+//! of Interface-2 in [`ingest::interface2`]), [`server`]
 //! (feature `server`, the live-origin engine).
 //!
 //! Shared vocabulary: [`error`], [`ingest::IngestError`] (typed failures).

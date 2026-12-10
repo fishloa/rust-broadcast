@@ -48,7 +48,8 @@ CMAF output is the segments `transmux` writes: accepted by Apple's `mediastreamv
 | Adobe RTMP 1.0 | Vendored | RTMP publish ingest and RTMP push | Partial | Publish only; via `rtmp-runtime` |
 | SRT, `draft-sharabayko-srt-01` | -01 (vendored) | SRT caller and listener ingest, SRT push | Partial | No payload encryption in the adapter |
 | IETF RFC 9725 WHIP, `draft-ietf-wish-whep` | RFC 9725; WHEP draft -04 | Feature `whip` ingest (H.264 only), feature `whep` egress, session resources, Trickle ICE, ICE restart | Partial | RFC 8445/5764/3711 via `webrtc-runtime` |
-| DASH-IF Live Media Ingest 1.3 (Interface-1, CMAF ingest) | 1 Sep 2026 (transcribed) | `dashif_ingest` push input: HTTP/1.1 POST/PUT of MPD, CMAF headers and segments/chunks (incl. HTTP chunked, gzip request bodies, Basic/Digest/Bearer auth), §5.3 status codes | Partial | Receiver only: no TLS (terminate at a proxy), no Interface-2 (DASH/HLS ingest), no sender, no redundant-source failover; see [DASH-IF ingest](#dash-if-live-media-ingest) |
+| DASH-IF Live Media Ingest 1.3 (Interface-1, CMAF ingest) | 1 Sep 2026 (transcribed) | `dashif_ingest` push input: HTTP/1.1 POST/PUT of MPD, CMAF headers and segments/chunks (incl. HTTP chunked, gzip request bodies, Basic/Digest/Bearer auth), §5.3 status codes | Partial | Receiver only: no TLS (terminate at a proxy), no Interface-1 sender, no redundant-source failover; see [DASH-IF ingest](#dash-if-live-media-ingest) |
+| DASH-IF Live Media Ingest 1.3 (Interface-2, DASH and HLS ingest) | 1 Sep 2026 (transcribed) | `dashif_interface2` input: PUT/POST/DELETE of manifests and media objects held and served back as received, Table 6 extensions and media types, §5.3 status codes, §7.3.4 order report; `dashif_push` output: the route's fMP4 segments uploaded as an HLS presentation in the §7.3.4 order with the §7.1.3 retry rules | Partial | No TLS; the push output writes HLS only (no DASH manifest); see [Interface-2](#dash-if-interface-2) |
 | IETF RFC 3550 RTP, RFC 6184 | As numbered | Raw RTP/UDP ingest with SDP, low-delay H.264 and one-AAC-AU-per-packet depayload, in-order only | Partial | |
 | ISO/IEC 13818-1 MPEG-2 TS | 08/2023 (vendored) | TS over UDP, HTTP and SRT; TS output via `ts_hls` and push | Full for carriable codecs | |
 | IETF RFC 7617 / 7616 / 6750 / 7235 | Not vendored, unverified here | Pull-side client auth and output-side verify, via `broadcast-auth` | Full | Digest is MD5 `qop=auth` only |
@@ -74,10 +75,11 @@ Every input feeds one `Trunk` per program; every output reads from it, so any in
 | `rtmp` (FLV, AVC + AAC only) | yes | yes | yes | with DVR | yes | yes | H.264 |
 | `file` | yes | AVC + AAC | yes | with DVR | TS-carriable codecs | AVC + AAC | H.264 |
 | `dashif_ingest` | yes | AVC + AAC | yes | with DVR | TS-carriable codecs | AVC + AAC | H.264 |
+| `dashif_interface2` | no outputs: objects are served as received | | | | | | |
 | `whip` (H.264 only) | yes | video only | yes | with DVR | yes | video only | H.264 |
 | `custom` | per factory | per factory | per factory | with DVR | per factory | per factory | per factory |
 
-`ts_hls` cannot share a route with the fMP4 outputs in the first column or with `smooth`. `catchup` needs `dvr.enabled: true`. The TS-carriable codec set is that of `transmux::TsMuxStage`; the full input and output reference tables follow below.
+`ts_hls` cannot share a route with the fMP4 outputs in the first column or with `smooth`. `dashif_push` takes any fMP4 route. `catchup` needs `dvr.enabled: true`. The TS-carriable codec set is that of `transmux::TsMuxStage`; the full input and output reference tables follow below.
 
 ## Configuration examples
 
@@ -319,7 +321,32 @@ What an ingest source sends, and what it gets back (DASH-IF 1.3 §5.3):
 - **Auth** (`auth`): Basic, Digest, Bearer or any `OutputAuthSpec`; every request is authenticated before it is read. A challenge is `401` + `WWW-Authenticate` (RFC 9110), not the `403` §5.3.4 names. A non-loopback listener with no `auth` is refused unless `allow_open_ingest` is set.
 - **gzip**: request bodies with `Content-Encoding: gzip` are decompressed; the size cap applies to the decompressed bytes.
 - One bad request never affects the route: each error is answered to its own sender only.
-- **Not covered**: TLS (terminate at a reverse proxy), Interface-2 (DASH/HLS ingest), pushing *out* in this protocol, redundant ingest sources (§6.8/6.9), SCTE-35 splice conditioning checks (§6.7). The design and increment plan are in [`docs/dashif-ingest/DESIGN.md`](../docs/dashif-ingest/DESIGN.md).
+- **Not covered**: TLS (terminate at a reverse proxy), an Interface-1 sender, redundant ingest sources (§6.8/6.9), SCTE-35 splice conditioning checks (§6.7). The design and increment plan are in [`docs/dashif-ingest/DESIGN.md`](../docs/dashif-ingest/DESIGN.md). Interface-2 is [below](#dash-if-interface-2).
+
+### DASH-IF Interface-2
+
+`dashif_interface2` makes multimux the *receiving entity* of Interface-2 (DASH-IF 1.3 §7): the source sends a finished DASH or HLS presentation, manifests and media objects, and the listener holds them and serves them back with `GET`/`HEAD` on the same address, as received. Nothing is repackaged, so the route has `"outputs": []`.
+
+```json
+{ "routes": [{ "name": "store", "outputs": [],
+  "input": { "type": "dashif_interface2", "listen": "0.0.0.0:8082",
+             "publishing_point": "/live", "on_full": "evict_oldest_media" } }] }
+```
+
+| Request | Answer |
+|---|---|
+| `PUT`/`POST` of a Table 6 extension under `publishing_point` | `200`; the same path again overwrites (§7.1.2) |
+| `DELETE` | `200`, also for a path not held; the emptied folder goes too (§7.1.1) |
+| `GET`/`HEAD` | the object with its Table 6 type (or the type it was sent with); `404` when not held |
+| a path outside `publishing_point`, or with a dot or empty segment | `403` |
+| an extension Table 6 does not name, or a `Content-Type` it does not allow | `415` |
+| an object over `max_object_bytes` | `400` (§5.3 item 5e) |
+| a full store with `on_full: "refuse"` | `507` |
+| any other method | `405` with `Allow` |
+
+An HLS media playlist naming a segment, map or key not received yet is stored and logged (§7.3.4 binds the source). With `evict_oldest_media` (the default) a full store drops the oldest media object that no held manifest names. `auth` guards the writes; reads stay open for players.
+
+`dashif_push` is the sending side: `{ "dashif_push": { "url": "http://receiver/live", "delete_after_secs": 30 } }` uploads the route's fMP4 segments under `<url>/<session start in Unix seconds>/` as `init-N.init`, `segment-N.m4s` and `media.m3u8`, each segment then the playlist (§7.3.4). A failed segment is retried until its duration has passed, then left out with `EXT-X-DISCONTINUITY` and sent again later; a `403` stops the session; redirects are followed. ffmpeg 8 pushes to the receiver and ffprobe reads the result back in `seam_tests::dashif_interface2_e2e`, which also pushes a file route to it.
 
 ## WHIP / WHEP session resources
 

@@ -562,3 +562,39 @@ fn the_session_url_adds_the_start_time_as_a_directory() {
         SenderConfigError::InvalidSessionUrl
     );
 }
+
+#[test]
+fn the_end_of_the_stream_is_written_only_after_the_last_segment() {
+    let mut s = sender();
+    s.on_segment(seg(1), at(0));
+    s.on_segment(seg(2), at(0));
+    s.on_end(at(0));
+    let mut bodies = Vec::new();
+    while let Some(request) = s.poll(at(0)) {
+        if name(&request) == "live.m3u8" {
+            bodies.push(String::from_utf8(request.body.to_vec()).unwrap());
+        }
+        s.on_response(request.id, StatusCode::OK, None, at(0));
+    }
+    let (last, earlier) = bodies.split_last().unwrap();
+    assert!(last.contains("#EXT-X-ENDLIST"));
+    assert!(
+        earlier.iter().all(|b| !b.contains("#EXT-X-ENDLIST")),
+        "{earlier:?}"
+    );
+}
+
+#[test]
+fn the_receiver_lists_the_paths_it_holds() {
+    let limits = ReceiverLimits::for_profile(broadcast_core::Profile::Server);
+    let mut rx = Receiver::new(ReceiverConfig::new("/live", limits, StoreFull::Refuse).unwrap());
+    for path in ["/live/a.m4s", "/live/b.m4s"] {
+        let Ok(Admission::Store(ticket)) = rx.admit(&RequestHead::new(&Method::PUT, path)) else {
+            panic!()
+        };
+        rx.store(ticket, Bytes::from_static(b"x")).unwrap();
+    }
+    let mut paths: Vec<&str> = rx.paths().collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["/live/a.m4s", "/live/b.m4s"]);
+}

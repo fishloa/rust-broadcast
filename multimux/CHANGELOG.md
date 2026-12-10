@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- `dashif_interface2` input: the receiving entity of DASH-IF Live Media Ingest Interface-2 (#4538). It holds the DASH or HLS objects a source PUTs, POSTs and DELETEs under `publishing_point` and serves them back with GET and HEAD on the same listener; the route has `"outputs": []`. Every rule and status is `dash_runtime::ingest::interface2::receiver`'s; this crate reads the head and a bounded body and writes the answer. `on_full`, `max_stored_objects` and `max_stored_bytes` bound the store.
+- `dashif_push` output: uploads the route's fMP4 segments as an HLS presentation to an Interface-2 receiver through `dash_runtime::ingest::interface2::sender` (#4538).
+
+### Changed
+
+- The publishing point, auth, object cap and body deadline of both DASH-IF inputs are validated by one function.
+
 ## [0.23.0] - 2026-12-08
 ### Changed
 

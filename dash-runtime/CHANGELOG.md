@@ -4,6 +4,10 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `ingest::interface2`: DASH-IF Live Media Ingest Interface-2 (DASH and HLS ingest, v1.3 §7), both ends, sans-IO (#4538). `receiver::Receiver` admits a request from its head and answers a refusal with its §5.3 status (`403` outside the publishing path, `415` for an extension or `Content-Type` Table 6 does not permit, `400` over the object bound, `507` for a full store, `405` with `ALLOWED_METHODS`), holds and serves the objects (a re-sent path overwrites, DELETE answers `200` and reports the emptied folder), reports the objects an HLS media playlist names before they arrived (§7.3.4), and bounds its store under the caller's `ReceiverLimits` and `StoreFull` policy. `sender::Sender` uploads initialization segments and CMAF segments as an HLS presentation under a per-session URL (`SenderConfig::session_url_at`), one request at a time in the §7.3.4 order, with the §7.1.3 retry and give-up rules, `EXT-X-DISCONTINUITY` for a missed segment and its late re-upload, redirects (§5.3 item 6), the `403` stop (§5.2 item 8) and window deletes (`DeletePolicy`). `object::Extension` is the shared Table 6. Placement: here, beside the Interface-1 core, because Interface-2 needs no `media-plane` Trunk; `multimux` adapts both ends. Depends on `broadcast-hls` and `bytes`.
+
 ### Documentation
 
 - README, rustdoc and examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.
