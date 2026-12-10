@@ -558,3 +558,7 @@ fn unsupported(events: &mut VecDeque<DemuxEvent>, span: TagSpan, what: &'static 
         what,
     );
 }
+
+#[cfg(test)]
+#[path = "flv_route_tests.rs"]
+mod tests;
