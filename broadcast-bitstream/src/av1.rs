@@ -216,8 +216,9 @@ impl MetadataType {
 
 broadcast_core::impl_spec_display!(MetadataType, Reserved, UserPrivate);
 
-/// Caller-supplied bounds for an AV1 walk. No preset or `Default`: the caller
-/// names every cap it is willing to pay for.
+/// Caller-supplied bounds for an AV1 walk: [`for_profile`](Self::for_profile)
+/// gives the preset of a deployment profile and the `with_*` setters replace
+/// any cap. There is no `Default`.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Av1Limits {
@@ -239,9 +240,25 @@ const AV1_OBUS_EMBEDDED: usize = 256;
 const AV1_OBUS_DEVICE: usize = 1024;
 const AV1_OBUS_SERVER: usize = 4096;
 const AV1_OBUS_HEADEND: usize = 16384;
-/// Largest OBU payload accepted (bytes), same across profiles: §5.3.1's
-/// `leb128()` field is at most four bytes, the rest is the caller's cap.
-const AV1_OBU_BYTES: usize = 1 << 20;
+/// `MaxPicSize` of levels 4.0 and 4.1 (Annex A.3 level table), the Embedded preset.
+const MAX_PIC_SIZE_HD_LEVELS: usize = 2_359_296;
+/// `MaxPicSize` of levels 5.0 to 5.3 (Annex A.3 level table), the Device preset.
+const MAX_PIC_SIZE_UHD_LEVELS: usize = 8_912_896;
+/// `MaxPicSize` of levels 6.0 to 6.3 (Annex A.3 level table), the largest
+/// defined, for the Server and Headend presets.
+const MAX_PIC_SIZE_TOP_LEVELS: usize = 35_651_584;
+/// The largest `PicSizeProfileFactor`, the professional profile's (Annex A.3).
+const PIC_SIZE_PROFILE_FACTOR_LARGEST: usize = 36;
+/// `MinPicCompressRatio` is at least 0.8 (Annex A.3): its inverse as a fraction.
+const MIN_COMPRESS_RATIO_INVERSE: (usize, usize) = (5, 4);
+
+/// The largest conforming compressed frame at a level's `MaxPicSize`:
+/// `UnCompressedSize = MaxPicSize * PicSizeProfileFactor >> 3` divided by the
+/// smallest `MinPicCompressRatio` (Annex A.3). An OBU of one frame is no larger.
+const fn largest_frame_bytes(max_pic_size: usize) -> usize {
+    let (numerator, denominator) = MIN_COMPRESS_RATIO_INVERSE;
+    (max_pic_size * PIC_SIZE_PROFILE_FACTOR_LARGEST / AV1_BITS_PER_BYTE) * numerator / denominator
+}
 const AV1_OPERATING_POINTS: usize = 32;
 const AV1_TILES: usize = 4096;
 const AV1_TEMPORAL_UNITS_EMBEDDED: usize = 64;
@@ -260,7 +277,12 @@ impl Av1Limits {
                 AV1_OBUS_SERVER,
                 AV1_OBUS_HEADEND,
             ),
-            max_obu_bytes: AV1_OBU_BYTES,
+            max_obu_bytes: profile.select(
+                largest_frame_bytes(MAX_PIC_SIZE_HD_LEVELS),
+                largest_frame_bytes(MAX_PIC_SIZE_UHD_LEVELS),
+                largest_frame_bytes(MAX_PIC_SIZE_TOP_LEVELS),
+                largest_frame_bytes(MAX_PIC_SIZE_TOP_LEVELS),
+            ),
             max_operating_points: AV1_OPERATING_POINTS,
             max_tiles: AV1_TILES,
             max_temporal_units: profile.select(
@@ -3127,7 +3149,8 @@ pub struct Obu<'a> {
     offset: usize,
     /// Byte offset of the payload's first byte within the walked slice.
     payload_offset: usize,
-    /// Temporal unit ordinal; zero in a bare OBU walk.
+    /// Temporal unit ordinal, from zero (OBUs before the first temporal
+    /// delimiter of a low-overhead walk share unit zero with it).
     temporal_unit: usize,
     /// Frame unit ordinal; zero in a bare OBU walk.
     frame_unit: usize,
@@ -3142,12 +3165,10 @@ pub fn walk_low_overhead<'a>(
 ) -> Vec<Obu<'a>> {
     let mut out = Vec::new();
     let mut at = 0usize;
-    let mut unit = 0usize;
+    let mut units_started = 0usize;
     while at < bytes.len() {
-        if out.len() >= limits.max_obus || unit >= limits.max_temporal_units {
-            if at < bytes.len() {
-                findings.push(ParseFinding::obu(at));
-            }
+        if out.len() >= limits.max_obus {
+            findings.push(ParseFinding::obu(at));
             break;
         }
         let start = at;
@@ -3168,23 +3189,33 @@ pub fn walk_low_overhead<'a>(
             findings.push(ParseFinding::obu(start));
             break;
         };
-        if size > limits.max_obu_bytes || after_size.saturating_add(size) > bytes.len() {
+        let end = after_size.saturating_add(size);
+        if end > bytes.len() {
             findings.push(ParseFinding::obu(start));
             break;
         }
+        if size > limits.max_obu_bytes {
+            findings.push(ParseFinding::obu(start));
+            at = end;
+            continue;
+        }
         if header.obu_type == ObuType::TemporalDelimiter {
-            unit += 1;
+            if units_started >= limits.max_temporal_units {
+                findings.push(ParseFinding::obu(start));
+                break;
+            }
+            units_started += 1;
         }
         out.push(Obu {
             header,
             obu_size: size,
-            payload: &bytes[after_size..after_size.saturating_add(size)],
+            payload: &bytes[after_size..end],
             offset: start,
             payload_offset: after_size,
-            temporal_unit: unit,
+            temporal_unit: units_started.saturating_sub(1),
             frame_unit: 0,
         });
-        at = after_size.saturating_add(size);
+        at = end;
     }
     out
 }
@@ -3234,33 +3265,41 @@ pub fn walk_annex_b<'a>(
                     break;
                 };
                 let obu_end = after_length.saturating_add(obu_length as usize);
-                if obu_end > frame_end
-                    || obu_length > limits.max_obu_bytes as u32
-                    || out.len() >= limits.max_obus
-                {
+                if obu_end > frame_end || out.len() >= limits.max_obus {
                     findings.push(ParseFinding::obu(obu_at));
                     break;
+                }
+                if obu_length as usize > limits.max_obu_bytes {
+                    findings.push(ParseFinding::obu(obu_at));
+                    obu_at = obu_end;
+                    continue;
                 }
                 let Ok(header) = ObuHeader::parse(&bytes[after_length..obu_end]) else {
                     findings.push(ParseFinding::obu(obu_at));
                     break;
                 };
                 let payload_start = after_length.saturating_add(header.serialized_len());
-                let body_start = if header.has_size_field {
+                let (body_start, body_end) = if header.has_size_field {
                     match read_leb128(&bytes[..obu_end], payload_start) {
-                        Ok((_, _, after)) if after <= obu_end => after,
+                        Ok((size, _, after)) if after <= obu_end => {
+                            let declared = after.saturating_add(size as usize);
+                            if declared != obu_end {
+                                findings.push(ParseFinding::obu(obu_at));
+                            }
+                            (after, declared.min(obu_end))
+                        }
                         _ => {
                             findings.push(ParseFinding::obu(obu_at));
                             break;
                         }
                     }
                 } else {
-                    payload_start
+                    (payload_start, obu_end)
                 };
                 out.push(Obu {
                     header,
-                    obu_size: obu_end.saturating_sub(body_start),
-                    payload: &bytes[body_start..obu_end],
+                    obu_size: body_end.saturating_sub(body_start),
+                    payload: &bytes[body_start..body_end],
                     offset: after_length,
                     payload_offset: body_start,
                     temporal_unit: temporal,
