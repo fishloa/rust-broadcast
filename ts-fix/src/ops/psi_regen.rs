@@ -40,10 +40,10 @@
 //!
 //! The regenerated PAT replaces the original PAT **in position**:
 //!
-//! - Each incoming PAT repetition (starting at its section-0 PUSI) is replaced
-//!   by the regenerated PAT section set built from the PMT-derived mapping,
-//!   *once the mapping is known*. Continuation packets of that repetition do
-//!   not emit another set; a large PAT is not multiplied per input packet.
+//! - Each incoming PAT repetition is replaced by the regenerated PAT section
+//!   set built from the PMT-derived mapping, *once the mapping is known*. A
+//!   PUSI that clearly starts a later section does not emit another set; a
+//!   damaged first packet still does, so a bad slot cannot lose a repetition.
 //! - If the stream has **no** PAT packets at all (fully stripped), the
 //!   regenerated PAT is emitted once early — as soon as the mapping is first
 //!   resolved.
@@ -127,7 +127,7 @@ pub(crate) struct PsiRegenOp {
     /// Per-PID section reassemblers for candidate PMT PIDs.
     pmt_reasm: BTreeMap<Pid, SectionReassembler>,
     /// Per-PID cache of the last PMT content probed against the PSI cap.
-    pmt_probes: BTreeMap<Pid, PmtProbe>,
+    pmt_probes: BTreeMap<(Pid, u16), PmtProbe>,
     /// transport_stream_id hint, copied from the original PAT once a complete
     /// PAT section has parsed. Not derivable from PMTs. `None` means the
     /// original PAT has not (yet) been observed; see the module docs for what
@@ -207,12 +207,18 @@ impl PsiRegenOp {
         payload.get(1 + pointer).copied()
     }
 
-    /// True when this PUSI starts a PAT repetition, i.e. section number zero.
+    /// True unless this PUSI clearly starts a later section of a PAT set.
+    ///
+    /// A damaged first packet is still a repetition and must be replaced;
+    /// only an unmistakable `section_number != 0` means another packet in the
+    /// same set should follow.
     fn pat_repetition_starts(payload: &[u8]) -> bool {
         let pointer = payload.first().copied().unwrap_or(0) as usize;
         let start = 1 + pointer;
-        payload.get(start) == Some(&pat::TABLE_ID)
-            && payload.get(start + SECTION_NUMBER_OFFSET) == Some(&0)
+        if payload.get(start) != Some(&pat::TABLE_ID) {
+            return true;
+        }
+        payload.get(start + SECTION_NUMBER_OFFSET) == Some(&0)
     }
 
     /// Observe the original PAT only to capture hints not derivable from the
@@ -281,9 +287,10 @@ impl PsiRegenOp {
         let mut refused = None;
         while let Some(section) = reasm.pop_section() {
             if let Ok(p) = PmtSection::parse(&section) {
+                let probe_key = (pid, p.program_number);
                 let content_crc =
                     broadcast_common::crc32_mpeg2::compute(&section[..section.len() - PSI_CRC_LEN]);
-                let changed = self.pmt_probes.get(&pid).is_none_or(|probe| {
+                let changed = self.pmt_probes.get(&probe_key).is_none_or(|probe| {
                     probe.version != p.version_number || probe.content_crc != content_crc
                 });
                 if changed {
@@ -292,7 +299,7 @@ impl PsiRegenOp {
                         _ => None,
                     };
                     self.pmt_probes.insert(
-                        pid,
+                        probe_key,
                         PmtProbe {
                             version: p.version_number,
                             content_crc,
@@ -368,21 +375,22 @@ impl PsiRegenOp {
             None => return Ok(None),
         };
 
-        if self.last_entries.as_ref() != Some(&entries) {
-            if self.last_entries.is_some() {
-                self.version_number = (self.version_number + 1) % VERSION_NUMBER_WRAP;
-            }
-            self.last_entries = Some(entries.clone());
-        }
+        let version = if self.last_entries.as_ref() == Some(&entries) {
+            self.version_number
+        } else if self.last_entries.is_some() {
+            (self.version_number + 1) % VERSION_NUMBER_WRAP
+        } else {
+            self.version_number
+        };
 
-        split_psi_loop(
+        let sections = split_psi_loop(
             &entries,
             PAT_SECTION_FIXED_BYTES,
             |_| PAT_ENTRY_BYTES,
             |slice, number, last| {
                 PatSection::new(
                     transport_stream_id,
-                    self.version_number,
+                    version,
                     true,
                     number,
                     last,
@@ -390,8 +398,10 @@ impl PsiRegenOp {
                 )
                 .try_to_bytes()
             },
-        )
-        .map(Some)
+        )?;
+        self.version_number = version;
+        self.last_entries = Some(entries);
+        Ok(Some(sections))
     }
 
     /// Emit the regenerated PAT (packetised onto PID 0x0000), if a mapping
@@ -422,7 +432,11 @@ impl PsiRegenOp {
                 )
                 .with_cause(WireError::LimitExceeded(exceeded)),
             ),
-            Err(_) => {}
+            Err(_) => model.reports.push(Damage::new(
+                DamageKind::MetadataUninterpreted,
+                Severity::Informational,
+                "regenerated PAT could not be built: not emitted",
+            )),
         }
     }
 }
