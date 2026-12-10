@@ -4,10 +4,11 @@
 //!
 //! [`check_dash_mpd`](crate::check_dash_mpd) applies them to an MPD whose
 //! `@profiles` names `urn:dvb:dash:profile:dvb-dash:2014` or `:2017`
-//! (clause 4.1). A "shall" of the clause is an [`Severity::Error`]; a construct
-//! the clause lets a player ignore ("may be ignored", "can be ignored") or a
-//! "should" is a [`Severity::Warning`], because the MPD is still valid but a
-//! DVB player may skip that part of it.
+//! (clause 4.1). A "shall" or "It is mandatory" of the clause is an
+//! [`Severity::Error`]; a construct the clause excludes from the profile or
+//! lets a player ignore ("may be ignored", "can be ignored"), and a "should",
+//! is a [`Severity::Warning`], because a DVB player may skip that part of the
+//! MPD.
 //!
 //! | Rule | Severity | Clause |
 //! |---|---|---|
@@ -17,25 +18,41 @@
 //! | `dvb-dash-representation-count` | Error | 4.5: at most 16 Representations per AdaptationSet |
 //! | `dvb-dash-segment-duration-min` | Error | 4.5: a segment lasts at least 960 ms, the last of a Period excepted |
 //! | `dvb-dash-segment-duration-max` | Error | 4.5: a video or audio segment lasts at most 15 s where subsegments are not signalled |
-//! | `dvb-dash-segment-list` | Error | 4.1 (segment list addressing is excluded), 4.2.2 (`Period.SegmentList` shall not be present) |
+//! | `dvb-dash-period-segment-list` | Error | 4.2.2: `Period.SegmentList` shall not be present |
+//! | `dvb-dash-segment-list` | Warning | 4.1 (segment list addressing is excluded), 4.2.7, 4.2.8: an AdaptationSet or Representation SegmentList may be ignored |
 //! | `dvb-dash-video-main-role` | Error | 4.2.2: several video AdaptationSets need one with Role `main` |
-//! | `dvb-dash-xlink-on-request` | Warning | 4.1, 4.2.2: xlink with `@actuate="onRequest"` may be ignored |
+//! | `dvb-dash-xlink-on-request` | Warning | 4.1, 4.2.2: xlink with `@actuate="onRequest"` is excluded and may be ignored |
 //! | `dvb-dash-content-type` | Warning | 4.2.4, 4.2.7: an AdaptationSet without `@contentType` may be ignored |
 //! | `dvb-dash-switching` | Warning | 4.2.4: a multi-Representation live AdaptationSet needs `@segmentAlignment`, `@startWithSAP` 1 or 2, and `MPD@maxSegmentDuration` or a static MPD |
 //! | `dvb-dash-live-addressing` | Warning | 4.2.4: a live AdaptationSet needs a SegmentTemplate on itself or on every Representation |
+//! | `dvb-dash-on-demand-switching` | Warning | 4.2.7: a multi-Representation On Demand AdaptationSet needs `@subsegmentAlignment` true and `@subsegmentStartsWithSAP` 1 or 2 |
+//! | `dvb-dash-on-demand-addressing` | Warning | 4.2.7, 4.2.8: an On Demand Representation needs its own BaseURL and `SegmentBase@indexRange` |
 //! | `dvb-dash-mime-type` | Warning | 4.2.5, 4.2.8: `@mimeType` other than `video`/`audio`/`application`/`text` `/mp4` |
 //! | `dvb-dash-representation-profile` | Warning | 4.2.5, 4.2.8: the inferred `@profiles` lacks the `isoff-ext-live` / `isoff-ext-on-demand` URN |
-//! | `dvb-dash-absolute-base-url` | Warning | 4.2.4, 4.2.5: an AdaptationSet or Representation with an absolute BaseURL may be ignored |
+//! | `dvb-dash-absolute-base-url` | Warning | 4.2.4, 4.2.5: in a live Period, an AdaptationSet or Representation with an absolute BaseURL may be ignored |
 //! | `dvb-dash-availability-time-offset` | Error | 4.2.9: `SegmentTemplate@availabilityTimeOffset` exceeds the segment duration |
+//! | `dvb-dash-low-latency-service-description` | Warning | 4.2.9: low latency content should be described by a ServiceDescription with at most one Latency and one PlaybackRate |
 //! | `dvb-dash-video-representation-attributes` | Error | 4.4: a video Representation without `@width`/`@height`/`@frameRate` on itself or its AdaptationSet |
 //! | `dvb-dash-video-sar` | Warning | 4.4: a video Representation should have or inherit `@sar` |
 //! | `dvb-dash-video-adaptation-set-attributes` | Warning | 4.4: a video AdaptationSet should carry `@maxWidth`/`@maxHeight`/`@maxFrameRate` (or the common value) and `@par` |
 //! | `dvb-dash-utc-timing` | Warning | 4.7.2: a dynamic MPD, or one with `@availabilityStartTime`, should carry a UTCTiming of a listed scheme |
 //!
-//! A Period is read as live (clause 4.2.3) when a SegmentTemplate appears
-//! anywhere in it, and as On Demand (clause 4.2.6) otherwise.
-//! `@contentType="video"` and `"audio"` identify video and audio
-//! AdaptationSets, as clause 4.4 names them.
+//! Readings the clause leaves to the checker:
+//! - A Period is live (clause 4.2.3) when a SegmentTemplate appears anywhere
+//!   in it, and On Demand (clause 4.2.6) otherwise, so the 4.2.6 rule
+//!   "Period.SegmentTemplate shall not be present" cannot be broken.
+//! - `@contentType="video"` and `"audio"` identify video and audio
+//!   AdaptationSets, as clause 4.4 names them.
+//! - Subsegments are signalled (clause 4.5) by `MPD@maxSubsegmentDuration`,
+//!   `SegmentTemplate@index`, a `RepresentationIndex` or `SegmentBase@indexRange`.
+//!   A Segment Index carried only inside the segments is not visible in the
+//!   MPD, so a segment over 15 s without one of those is reported.
+//! - A segment is the last of its Period when it is the last `S` of a
+//!   SegmentTimeline without repeats, or the only `@duration` segment of a
+//!   Period no longer than it. A dynamic MPD's last `S` is its live edge, not
+//!   necessarily the Period's end; it is still exempted.
+//! - An AdaptationSet-level template is checked once for the AdaptationSet,
+//!   not once for every Representation that inherits it.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -47,8 +64,8 @@ use broadcast_dash::descriptors::SCHEME_ROLE;
 use broadcast_dash::inherit::{SegmentInfo, TemplateInfo, resolve_segment_info};
 use broadcast_dash::utc_timing::UtcScheme;
 use broadcast_dash::{
-    Actuate, AdaptationSet, BaseUrl, Mpd, Period, PresentationType, Representation, SegmentLayer,
-    Xlink,
+    Actuate, AdaptationSet, BaseUrl, Mpd, Period, PresentationType, Representation,
+    ServiceDescription, Xlink,
 };
 
 use crate::report::{Finding, Location, Report, Severity};
@@ -69,8 +86,12 @@ const MP4_MIME_TYPES: [&str; 4] = ["video/mp4", "audio/mp4", "application/mp4", 
 const CONTENT_TYPE_VIDEO: &str = "video";
 /// Clause 4.5: `@contentType` of an audio AdaptationSet.
 const CONTENT_TYPE_AUDIO: &str = "audio";
-/// Clause 4.2.4: the `@startWithSAP` values a switchable AdaptationSet has.
+/// Clauses 4.2.4 and 4.2.7: the SAP types a switchable AdaptationSet starts
+/// its segments or subsegments with.
 const SWITCHABLE_SAP_TYPES: [u8; 2] = [1, 2];
+/// Clause 4.2.9: a usable ServiceDescription has at most this many Latency
+/// and PlaybackRate elements each.
+const MAX_SERVICE_DESCRIPTION_ENTRIES: usize = 1;
 /// Clause 4.7.2: the UTCTiming schemes a dynamic DVB-DASH MPD should offer.
 const LISTED_UTC_SCHEMES: [UtcScheme; 5] = [
     UtcScheme::Ntp,
@@ -80,8 +101,9 @@ const LISTED_UTC_SCHEMES: [UtcScheme; 5] = [
     UtcScheme::HttpNtp,
 ];
 /// ETSI TS 103 285 V1.4.1 clause 4.5: "The MPD size ... shall not exceed 256
-/// Kbytes", read as 256 × 1024 bytes, the larger reading, so no MPD inside
-/// either reading is reported.
+/// Kbytes". Neither clause 4.5 nor the clause 3 definitions say whether a
+/// Kbyte is 1000 or 1024 bytes; 1024 is read, the larger, so an MPD that
+/// meets either reading is not reported.
 const MAX_MPD_BYTES: usize = 256 * 1024;
 /// ETSI TS 103 285 V1.4.1 clause 4.5: "a maximum of 64 periods".
 const MAX_PERIODS: usize = 64;
@@ -110,7 +132,9 @@ pub enum DvbDashRule {
     SegmentDurationMin,
     /// Clause 4.5: maximum video and audio segment duration.
     SegmentDurationMax,
-    /// Clauses 4.1 and 4.2.2: segment list addressing.
+    /// Clause 4.2.2: `Period.SegmentList`.
+    PeriodSegmentList,
+    /// Clauses 4.1, 4.2.7 and 4.2.8: AdaptationSet or Representation segment lists.
     SegmentList,
     /// Clause 4.2.2: Role `main` among several video AdaptationSets.
     VideoMainRole,
@@ -122,14 +146,20 @@ pub enum DvbDashRule {
     Switching,
     /// Clause 4.2.4: SegmentTemplate addressing of a live AdaptationSet.
     LiveAddressing,
+    /// Clause 4.2.7: switching across the Representations of an On Demand AdaptationSet.
+    OnDemandSwitching,
+    /// Clauses 4.2.7 and 4.2.8: BaseURL and index addressing of an On Demand Representation.
+    OnDemandAddressing,
     /// Clauses 4.2.5 and 4.2.8: `@mimeType`.
     MimeType,
     /// Clauses 4.2.5 and 4.2.8: the inferred Representation `@profiles`.
     RepresentationProfile,
-    /// Clauses 4.2.4 and 4.2.5: absolute BaseURLs.
+    /// Clauses 4.2.4 and 4.2.5: absolute BaseURLs in a live Period.
     AbsoluteBaseUrl,
     /// Clause 4.2.9: `SegmentTemplate@availabilityTimeOffset`.
     AvailabilityTimeOffset,
+    /// Clause 4.2.9: the ServiceDescription of low latency content.
+    LowLatencyServiceDescription,
     /// Clause 4.4: video Representation `@width`/`@height`/`@frameRate`.
     VideoRepresentationAttributes,
     /// Clause 4.4: video Representation `@sar`.
@@ -142,23 +172,27 @@ pub enum DvbDashRule {
 
 impl DvbDashRule {
     /// Every rule, in the order of the module table.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 24] = [
         Self::MpdSize,
         Self::PeriodCount,
         Self::AdaptationSetCount,
         Self::RepresentationCount,
         Self::SegmentDurationMin,
         Self::SegmentDurationMax,
+        Self::PeriodSegmentList,
         Self::SegmentList,
         Self::VideoMainRole,
         Self::XlinkOnRequest,
         Self::ContentType,
         Self::Switching,
         Self::LiveAddressing,
+        Self::OnDemandSwitching,
+        Self::OnDemandAddressing,
         Self::MimeType,
         Self::RepresentationProfile,
         Self::AbsoluteBaseUrl,
         Self::AvailabilityTimeOffset,
+        Self::LowLatencyServiceDescription,
         Self::VideoRepresentationAttributes,
         Self::VideoSar,
         Self::VideoAdaptationSetAttributes,
@@ -175,16 +209,20 @@ impl DvbDashRule {
             Self::RepresentationCount => "dvb-dash-representation-count",
             Self::SegmentDurationMin => "dvb-dash-segment-duration-min",
             Self::SegmentDurationMax => "dvb-dash-segment-duration-max",
+            Self::PeriodSegmentList => "dvb-dash-period-segment-list",
             Self::SegmentList => "dvb-dash-segment-list",
             Self::VideoMainRole => "dvb-dash-video-main-role",
             Self::XlinkOnRequest => "dvb-dash-xlink-on-request",
             Self::ContentType => "dvb-dash-content-type",
             Self::Switching => "dvb-dash-switching",
             Self::LiveAddressing => "dvb-dash-live-addressing",
+            Self::OnDemandSwitching => "dvb-dash-on-demand-switching",
+            Self::OnDemandAddressing => "dvb-dash-on-demand-addressing",
             Self::MimeType => "dvb-dash-mime-type",
             Self::RepresentationProfile => "dvb-dash-representation-profile",
             Self::AbsoluteBaseUrl => "dvb-dash-absolute-base-url",
             Self::AvailabilityTimeOffset => "dvb-dash-availability-time-offset",
+            Self::LowLatencyServiceDescription => "dvb-dash-low-latency-service-description",
             Self::VideoRepresentationAttributes => "dvb-dash-video-representation-attributes",
             Self::VideoSar => "dvb-dash-video-sar",
             Self::VideoAdaptationSetAttributes => "dvb-dash-video-adaptation-set-attributes",
@@ -202,13 +240,16 @@ impl DvbDashRule {
             | Self::RepresentationCount
             | Self::SegmentDurationMin
             | Self::SegmentDurationMax => "4.5",
-            Self::SegmentList | Self::XlinkOnRequest => "4.1, 4.2.2",
-            Self::VideoMainRole => "4.2.2",
+            Self::PeriodSegmentList | Self::VideoMainRole => "4.2.2",
+            Self::SegmentList => "4.1, 4.2.7, 4.2.8",
+            Self::XlinkOnRequest => "4.1, 4.2.2",
             Self::ContentType => "4.2.4, 4.2.7",
             Self::Switching | Self::LiveAddressing => "4.2.4",
+            Self::OnDemandSwitching => "4.2.7",
+            Self::OnDemandAddressing => "4.2.7, 4.2.8",
             Self::MimeType | Self::RepresentationProfile => "4.2.5, 4.2.8",
             Self::AbsoluteBaseUrl => "4.2.4, 4.2.5",
-            Self::AvailabilityTimeOffset => "4.2.9",
+            Self::AvailabilityTimeOffset | Self::LowLatencyServiceDescription => "4.2.9",
             Self::VideoRepresentationAttributes
             | Self::VideoSar
             | Self::VideoAdaptationSetAttributes => "4.4",
@@ -217,7 +258,7 @@ impl DvbDashRule {
     }
 
     /// [`Severity::Error`] for a "shall", [`Severity::Warning`] for a
-    /// "should" or for a construct a player may ignore.
+    /// "should", an exclusion, or a construct a player may ignore.
     #[must_use]
     pub fn severity(&self) -> Severity {
         match self {
@@ -227,17 +268,21 @@ impl DvbDashRule {
             | Self::RepresentationCount
             | Self::SegmentDurationMin
             | Self::SegmentDurationMax
-            | Self::SegmentList
+            | Self::PeriodSegmentList
             | Self::VideoMainRole
             | Self::AvailabilityTimeOffset
             | Self::VideoRepresentationAttributes => Severity::Error,
-            Self::XlinkOnRequest
+            Self::SegmentList
+            | Self::XlinkOnRequest
             | Self::ContentType
             | Self::Switching
             | Self::LiveAddressing
+            | Self::OnDemandSwitching
+            | Self::OnDemandAddressing
             | Self::MimeType
             | Self::RepresentationProfile
             | Self::AbsoluteBaseUrl
+            | Self::LowLatencyServiceDescription
             | Self::VideoSar
             | Self::VideoAdaptationSetAttributes
             | Self::UtcTiming => Severity::Warning,
@@ -310,31 +355,37 @@ fn check_utc_timing(mpd: &Mpd, sink: &mut Sink<'_>) {
     }
 }
 
+struct Scope<'a> {
+    mpd: &'a Mpd,
+    period: &'a Period,
+    aset: &'a AdaptationSet,
+    live: bool,
+    label: String,
+    at: usize,
+}
+
 fn check_period(mpd: &Mpd, period: &Period, at: usize, sink: &mut Sink<'_>) {
-    let name = period.id.as_deref().unwrap_or("(unnamed)");
+    let label = alloc::format!("Period '{}'", period.id.as_deref().unwrap_or("(unnamed)"));
     if period.adaptation_sets.len() > MAX_ADAPTATION_SETS {
         sink.push(
             DvbDashRule::AdaptationSetCount,
             at,
             alloc::format!(
-                "Period '{name}' has {} AdaptationSets, over {MAX_ADAPTATION_SETS}",
+                "{label} has {} AdaptationSets, over {MAX_ADAPTATION_SETS}",
                 period.adaptation_sets.len()
             ),
         );
     }
-    check_segment_list(
-        &period.segment,
-        &alloc::format!("Period '{name}'"),
-        at,
-        sink,
-    );
-    check_xlink(
-        period.xlink.as_ref(),
-        &alloc::format!("Period '{name}'"),
-        at,
-        sink,
-    );
-    check_video_main_role(period, name, at, sink);
+    if period.segment.list.is_some() {
+        sink.push(
+            DvbDashRule::PeriodSegmentList,
+            at,
+            alloc::format!("{label} declares a SegmentList"),
+        );
+    }
+    check_xlink(period.xlink.as_ref(), &label, at, sink);
+    check_video_main_role(period, &label, at, sink);
+    check_low_latency(mpd, period, &label, at, sink);
     let live = is_live(period);
     for (index, aset) in period.adaptation_sets.iter().enumerate() {
         let scope = Scope {
@@ -342,14 +393,14 @@ fn check_period(mpd: &Mpd, period: &Period, at: usize, sink: &mut Sink<'_>) {
             period,
             aset,
             live,
-            label: alloc::format!("Period '{name}' AdaptationSet {index}"),
+            label: alloc::format!("{label} AdaptationSet {index}"),
             at,
         };
         check_adaptation_set(&scope, sink);
     }
 }
 
-fn check_video_main_role(period: &Period, name: &str, at: usize, sink: &mut Sink<'_>) {
+fn check_video_main_role(period: &Period, label: &str, at: usize, sink: &mut Sink<'_>) {
     let videos: Vec<&AdaptationSet> = period
         .adaptation_sets
         .iter()
@@ -365,21 +416,50 @@ fn check_video_main_role(period: &Period, name: &str, at: usize, sink: &mut Sink
             DvbDashRule::VideoMainRole,
             at,
             alloc::format!(
-                "Period '{name}' has {} video AdaptationSets and none with Role {SCHEME_ROLE} '{ROLE_MAIN}'",
+                "{label} has {} video AdaptationSets and none with Role {SCHEME_ROLE} '{ROLE_MAIN}'",
                 videos.len()
             ),
         );
     }
 }
 
+/// Clause 4.2.9: chunked low latency content is signalled by a
+/// SegmentTemplate with `@availabilityTimeComplete="false"`.
+fn check_low_latency(mpd: &Mpd, period: &Period, label: &str, at: usize, sink: &mut Sink<'_>) {
+    let chunked = period_layers(period)
+        .filter_map(|layer| layer.template.as_ref())
+        .any(|t| t.multi.base.availability_time_complete == Some(false));
+    let described = mpd
+        .service_descriptions
+        .iter()
+        .chain(&period.service_descriptions)
+        .any(describes_low_latency);
+    if chunked && !described {
+        sink.push(
+            DvbDashRule::LowLatencyServiceDescription,
+            at,
+            alloc::format!(
+                "{label} carries chunked low latency segments but no MPD or Period ServiceDescription with at most one Latency and one PlaybackRate"
+            ),
+        );
+    }
+}
+
+fn describes_low_latency(description: &ServiceDescription) -> bool {
+    description.latencies.len() <= MAX_SERVICE_DESCRIPTION_ENTRIES
+        && description.playback_rates.len() <= MAX_SERVICE_DESCRIPTION_ENTRIES
+}
+
+/// The segment information of the Period, every AdaptationSet and every
+/// Representation in it.
+fn period_layers(period: &Period) -> impl Iterator<Item = &broadcast_dash::SegmentLayer> {
+    core::iter::once(&period.segment).chain(period.adaptation_sets.iter().flat_map(|a| {
+        core::iter::once(&a.segment).chain(a.representations.iter().map(|r| &r.segment))
+    }))
+}
+
 fn is_live(period: &Period) -> bool {
-    period.segment.template.is_some()
-        || period.adaptation_sets.iter().any(|a| {
-            a.segment.template.is_some()
-                || a.representations
-                    .iter()
-                    .any(|r| r.segment.template.is_some())
-        })
+    period_layers(period).any(|layer| layer.template.is_some())
 }
 
 fn is_video(aset: &AdaptationSet) -> bool {
@@ -388,15 +468,6 @@ fn is_video(aset: &AdaptationSet) -> bool {
 
 fn is_audio_or_video(aset: &AdaptationSet) -> bool {
     is_video(aset) || aset.content_type.as_deref() == Some(CONTENT_TYPE_AUDIO)
-}
-
-struct Scope<'a> {
-    mpd: &'a Mpd,
-    period: &'a Period,
-    aset: &'a AdaptationSet,
-    live: bool,
-    label: String,
-    at: usize,
 }
 
 fn check_adaptation_set(scope: &Scope<'_>, sink: &mut Sink<'_>) {
@@ -414,9 +485,14 @@ fn check_adaptation_set(scope: &Scope<'_>, sink: &mut Sink<'_>) {
             ),
         );
     }
-    check_segment_list(&aset.segment, label, at, sink);
+    if aset.segment.list.is_some() {
+        sink.push(
+            DvbDashRule::SegmentList,
+            at,
+            alloc::format!("{label} declares a SegmentList"),
+        );
+    }
     check_xlink(aset.xlink.as_ref(), label, at, sink);
-    check_base_urls(&aset.base_urls, label, at, sink);
     if aset.content_type.is_none() {
         sink.push(
             DvbDashRule::ContentType,
@@ -425,24 +501,25 @@ fn check_adaptation_set(scope: &Scope<'_>, sink: &mut Sink<'_>) {
         );
     }
     if scope.live {
+        check_base_urls(&aset.base_urls, label, at, sink);
         check_switching(scope, sink);
         check_live_addressing(scope, sink);
+    } else {
+        check_on_demand_switching(scope, sink);
     }
     if is_video(aset) {
         check_video_adaptation_set(aset, label, at, sink);
     }
+    let mut inherited_checked = false;
     for repr in &aset.representations {
-        check_representation(scope, repr, sink);
-    }
-}
-
-fn check_segment_list(layer: &SegmentLayer, label: &str, at: usize, sink: &mut Sink<'_>) {
-    if layer.list.is_some() {
-        sink.push(
-            DvbDashRule::SegmentList,
-            at,
-            alloc::format!("{label} declares a SegmentList"),
-        );
+        let repr_label = alloc::format!("{label} Representation '{}'", repr.id);
+        check_representation(scope, repr, &repr_label, sink);
+        if repr.segment.template.is_some() {
+            check_template(scope, repr, &repr_label, sink);
+        } else if !inherited_checked {
+            inherited_checked = true;
+            check_template(scope, repr, label, sink);
+        }
     }
 }
 
@@ -466,6 +543,10 @@ fn check_base_urls(urls: &[BaseUrl], label: &str, at: usize, sink: &mut Sink<'_>
     }
 }
 
+fn is_switchable_sap(sap: Option<u8>) -> bool {
+    sap.is_some_and(|sap| SWITCHABLE_SAP_TYPES.contains(&sap))
+}
+
 fn check_switching(scope: &Scope<'_>, sink: &mut Sink<'_>) {
     let aset = scope.aset;
     if aset.representations.len() <= 1 {
@@ -475,23 +556,39 @@ fn check_switching(scope: &Scope<'_>, sink: &mut Sink<'_>) {
     if !aset.segment_alignment {
         unmet.push("@segmentAlignment is not true");
     }
-    if !aset
-        .start_with_sap
-        .is_some_and(|sap| SWITCHABLE_SAP_TYPES.contains(&sap))
-    {
+    if !is_switchable_sap(aset.start_with_sap) {
         unmet.push("@startWithSAP is not 1 or 2");
     }
     if scope.mpd.kind != PresentationType::Static && scope.mpd.max_segment_duration.is_none() {
         unmet.push("the dynamic MPD has no @maxSegmentDuration");
     }
+    report_unmet(DvbDashRule::Switching, scope, &unmet, sink);
+}
+
+fn check_on_demand_switching(scope: &Scope<'_>, sink: &mut Sink<'_>) {
+    let aset = scope.aset;
+    if aset.representations.len() <= 1 {
+        return;
+    }
+    let mut unmet: Vec<&str> = Vec::new();
+    if !aset.subsegment_alignment {
+        unmet.push("@subsegmentAlignment is not true");
+    }
+    if !is_switchable_sap(aset.subsegment_starts_with_sap) {
+        unmet.push("@subsegmentStartsWithSAP is not 1 or 2");
+    }
+    report_unmet(DvbDashRule::OnDemandSwitching, scope, &unmet, sink);
+}
+
+fn report_unmet(rule: DvbDashRule, scope: &Scope<'_>, unmet: &[&str], sink: &mut Sink<'_>) {
     if !unmet.is_empty() {
         sink.push(
-            DvbDashRule::Switching,
+            rule,
             scope.at,
             alloc::format!(
                 "{} has {} Representations but {}",
                 scope.label,
-                aset.representations.len(),
+                scope.aset.representations.len(),
                 unmet.join(", ")
             ),
         );
@@ -540,26 +637,57 @@ fn check_video_adaptation_set(aset: &AdaptationSet, label: &str, at: usize, sink
     }
 }
 
-fn check_representation(scope: &Scope<'_>, repr: &Representation, sink: &mut Sink<'_>) {
+fn check_representation(
+    scope: &Scope<'_>,
+    repr: &Representation,
+    label: &str,
+    sink: &mut Sink<'_>,
+) {
     let aset = scope.aset;
     let at = scope.at;
-    let label = alloc::format!("{} Representation '{}'", scope.label, repr.id);
-    check_segment_list(&repr.segment, &label, at, sink);
-    check_base_urls(&repr.base_urls, &label, at, sink);
-    check_mime_type(aset, repr, &label, at, sink);
-    check_profile(scope, repr, &label, sink);
-    if is_video(aset) {
-        check_video_representation(aset, repr, &label, at, sink);
-    }
-    if let Ok(SegmentInfo::Template(info)) = resolve_segment_info(scope.period, aset, repr) {
-        check_segment_durations(
-            &info,
-            is_audio_or_video(aset) && scope.mpd.max_subsegment_duration.is_none(),
-            &label,
+    if repr.segment.list.is_some() {
+        sink.push(
+            DvbDashRule::SegmentList,
             at,
-            sink,
+            alloc::format!("{label} declares a SegmentList"),
         );
-        check_availability_time_offset(&info, &label, at, sink);
+    }
+    if scope.live {
+        check_base_urls(&repr.base_urls, label, at, sink);
+    } else {
+        check_on_demand_addressing(scope, repr, label, sink);
+    }
+    check_mime_type(aset, repr, label, at, sink);
+    check_profile(scope, repr, label, sink);
+    if is_video(aset) {
+        check_video_representation(aset, repr, label, at, sink);
+    }
+}
+
+fn check_on_demand_addressing(
+    scope: &Scope<'_>,
+    repr: &Representation,
+    label: &str,
+    sink: &mut Sink<'_>,
+) {
+    let mut missing: Vec<&str> = Vec::new();
+    if repr.base_urls.is_empty() {
+        missing.push("a BaseURL");
+    }
+    if let Ok(SegmentInfo::Base(base)) = resolve_segment_info(scope.period, scope.aset, repr)
+        && base.index_range.is_none()
+    {
+        missing.push("SegmentBase@indexRange");
+    }
+    if !missing.is_empty() {
+        sink.push(
+            DvbDashRule::OnDemandAddressing,
+            scope.at,
+            alloc::format!(
+                "{label} is in an On Demand Period but has no {}",
+                missing.join(" and no ")
+            ),
+        );
     }
 }
 
@@ -578,7 +706,11 @@ fn check_mime_type(
     else {
         return;
     };
-    if !MP4_MIME_TYPES.iter().any(|m| mime.starts_with(m)) {
+    let processed = MP4_MIME_TYPES.iter().any(|m| {
+        mime.get(..m.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(m))
+    });
+    if !processed {
         sink.push(
             DvbDashRule::MimeType,
             at,
@@ -649,9 +781,41 @@ fn check_video_representation(
     }
 }
 
-/// Every segment duration of a Representation, with whether it may be the
-/// last segment of its Period: `@duration`, or each `S@d` of the timeline.
-fn segment_durations(info: &TemplateInfo) -> Vec<(u64, bool)> {
+/// The template checks of the SegmentTemplate `repr` resolves to, reported
+/// under `label`.
+fn check_template(scope: &Scope<'_>, repr: &Representation, label: &str, sink: &mut Sink<'_>) {
+    let Ok(SegmentInfo::Template(info)) = resolve_segment_info(scope.period, scope.aset, repr)
+    else {
+        return;
+    };
+    let bounded_above = is_audio_or_video(scope.aset) && !subsegments_signalled(scope.mpd, &info);
+    let period = period_duration(scope.mpd, scope.period);
+    check_segment_durations(&info, period, bounded_above, label, scope.at, sink);
+    check_availability_time_offset(&info, label, scope.at, sink);
+}
+
+/// Clause 4.5: subsegments signalled in the MPD.
+fn subsegments_signalled(mpd: &Mpd, info: &TemplateInfo) -> bool {
+    let base = &info.multi.base;
+    mpd.max_subsegment_duration.is_some()
+        || info.index.is_some()
+        || base.representation_index.is_some()
+        || base.index_range.is_some()
+}
+
+/// The Period's duration, when the MPD states it: `Period@duration`, or the
+/// presentation duration of a single-Period MPD less the Period's start.
+fn period_duration(mpd: &Mpd, period: &Period) -> Option<Duration> {
+    period.duration.or_else(|| {
+        let single = mpd.periods.len() == 1;
+        let total = mpd.media_presentation_duration.filter(|_| single)?;
+        Some(total.saturating_sub(period.start.unwrap_or_default()))
+    })
+}
+
+/// Every segment duration of a template, with whether it may be the last
+/// segment of its Period.
+fn segment_durations(info: &TemplateInfo, period: Option<Duration>) -> Vec<(u64, bool)> {
     let multi = &info.multi;
     match &multi.timeline {
         Some(timeline) => {
@@ -663,19 +827,27 @@ fn segment_durations(info: &TemplateInfo) -> Vec<(u64, bool)> {
                 .filter_map(|(i, s)| Some((s.d?, i == last && s.r == 0)))
                 .collect()
         }
-        None => multi.duration.map(|d| (d, false)).into_iter().collect(),
+        None => multi
+            .duration
+            .map(|d| {
+                let segment = to_duration(d, multi.timescale, Rounding::Floor);
+                (d, period.is_some_and(|p| p <= segment))
+            })
+            .into_iter()
+            .collect(),
     }
 }
 
 fn check_segment_durations(
     info: &TemplateInfo,
+    period: Option<Duration>,
     bounded_above: bool,
     label: &str,
     at: usize,
     sink: &mut Sink<'_>,
 ) {
     let timescale = info.multi.timescale;
-    for (ticks, may_be_last) in segment_durations(info) {
+    for (ticks, may_be_last) in segment_durations(info, period) {
         let duration = to_duration(ticks, timescale, Rounding::Floor);
         if duration < MIN_SEGMENT_DURATION && !may_be_last {
             sink.push(
@@ -693,7 +865,7 @@ fn check_segment_durations(
                 DvbDashRule::SegmentDurationMax,
                 at,
                 alloc::format!(
-                    "{label} has a {} segment, over {} s",
+                    "{label} has a {} segment, over {} s, and the MPD signals no subsegments (MPD@maxSubsegmentDuration, SegmentTemplate@index, RepresentationIndex)",
                     seconds(ticks, timescale),
                     MAX_SEGMENT_DURATION.as_secs()
                 ),
@@ -714,11 +886,16 @@ fn check_availability_time_offset(
     };
     let segment = ticks as f64 / f64::from(multi.timescale.get());
     if offset > segment {
+        let offset = if offset.is_infinite() {
+            String::from("INF (valid in ISO/IEC 23009-1, never within a DVB-DASH segment)")
+        } else {
+            alloc::format!("{offset} s")
+        };
         sink.push(
             DvbDashRule::AvailabilityTimeOffset,
             at,
             alloc::format!(
-                "{label} has @availabilityTimeOffset {offset} s, over its {} segment",
+                "{label} has @availabilityTimeOffset {offset}, over its {} segment",
                 seconds(ticks, multi.timescale)
             ),
         );

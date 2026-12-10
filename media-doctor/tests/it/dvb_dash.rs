@@ -609,7 +609,7 @@ fn negative_cases() -> Vec<Case> {
                     r#"<Period id="precambrian" start="PT0S"><SegmentList duration="2"><SegmentURL media="p.m4s"/></SegmentList>"#,
                 )
             },
-            rule: "dvb-dash-period-segment-list",
+            rule: DvbDashRule::PeriodSegmentList.name(),
             severity: Severity::Error,
             schema_valid: true,
         },
@@ -634,7 +634,7 @@ fn negative_cases() -> Vec<Case> {
             name: "an On Demand AdaptationSet of two Representations without subsegment alignment",
             fixture: LIVESIM,
             edit: on_demand_two_videos,
-            rule: "dvb-dash-on-demand-switching",
+            rule: DvbDashRule::OnDemandSwitching.name(),
             severity: Severity::Warning,
             schema_valid: true,
         },
@@ -649,7 +649,7 @@ fn negative_cases() -> Vec<Case> {
                     r#"startWithSAP="1" subsegmentAlignment="true" subsegmentStartsWithSAP="3""#,
                 )
             },
-            rule: "dvb-dash-on-demand-switching",
+            rule: DvbDashRule::OnDemandSwitching.name(),
             severity: Severity::Warning,
             schema_valid: true,
         },
@@ -657,7 +657,7 @@ fn negative_cases() -> Vec<Case> {
             name: "an On Demand Representation without a BaseURL",
             fixture: LIVESIM,
             edit: |t| replace_once(&declared_on_demand(t), "<BaseURL>A48.mp4</BaseURL>", ""),
-            rule: "dvb-dash-on-demand-addressing",
+            rule: DvbDashRule::OnDemandAddressing.name(),
             severity: Severity::Warning,
             schema_valid: true,
         },
@@ -671,7 +671,7 @@ fn negative_cases() -> Vec<Case> {
                     "<BaseURL>A48.mp4</BaseURL>",
                 )
             },
-            rule: "dvb-dash-on-demand-addressing",
+            rule: DvbDashRule::OnDemandAddressing.name(),
             severity: Severity::Warning,
             schema_valid: true,
         },
@@ -682,7 +682,7 @@ fn negative_cases() -> Vec<Case> {
                 let range = block(t, "<ServiceDescription ", "</ServiceDescription>");
                 format!("{}{}", &t[..range.start], &t[range.end..])
             },
-            rule: "dvb-dash-low-latency-service-description",
+            rule: DvbDashRule::LowLatencyServiceDescription.name(),
             severity: Severity::Warning,
             schema_valid: true,
         },
@@ -696,7 +696,7 @@ fn negative_cases() -> Vec<Case> {
                     r#"<Latency target="3500" referenceId="0"/><Latency target="5000" referenceId="0"/>"#,
                 )
             },
-            rule: "dvb-dash-low-latency-service-description",
+            rule: DvbDashRule::LowLatencyServiceDescription.name(),
             severity: Severity::Warning,
             schema_valid: true,
         },
@@ -847,7 +847,7 @@ fn met_cases() -> Vec<Case> {
                     r#"startWithSAP="1" subsegmentAlignment="true" subsegmentStartsWithSAP="1""#,
                 )
             },
-            rule: "dvb-dash-on-demand-switching",
+            rule: DvbDashRule::OnDemandSwitching.name(),
             severity: Severity::Warning,
             schema_valid: true,
         },
