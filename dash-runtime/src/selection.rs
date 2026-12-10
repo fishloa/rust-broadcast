@@ -265,6 +265,10 @@ fn unknown_essential(descs: &[broadcast_dash::Descriptor]) -> bool {
     descs.iter().any(|d| !essential_understood(d))
 }
 
+/// 8.13: the Advanced Linear profile, which permits the 2025 Annex I
+/// signalling without a descriptor.
+const PROFILE_ADVANCED_LINEAR: &str = "urn:mpeg:dash:profile:advanced-linear:2025";
+
 fn segment_info_ok(mpd: &Mpd, period: &Period, set: &AdaptationSet, rep: &Representation) -> bool {
     let uses_2025 = !mpd.request_params.is_empty()
         || !period.request_params.is_empty()
@@ -273,7 +277,7 @@ fn segment_info_ok(mpd: &Mpd, period: &Period, set: &AdaptationSet, rep: &Repres
     let profile_allows_2025 = mpd
         .profiles
         .iter()
-        .any(|p| p.contains("advanced-linear") || p.contains("isoff-linear"));
+        .any(|p| p.trim() == PROFILE_ADVANCED_LINEAR);
     if uses_2025
         && !profile_allows_2025
         && !mpd
