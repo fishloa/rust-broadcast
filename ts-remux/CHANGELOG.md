@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Removed
+
+- Technically breaking: `ConfigError::Programmes(usize)` is removed. A large `max_programmes` is no longer a configuration error because regenerated PATs may span sections.
+
+### Fixed
+
+- A CAT whose bytes change without a version bump is accepted: the collector restarts for that section set instead of ignoring the conflicting section.
+- Multi-section input PATs are collected as complete section sets too: a version change swaps the programme map only when all sections arrive, so no programme is briefly removed or remapped.
+- Input CATs are collected as complete section sets before routing or regeneration, so a multi-section CAT keeps every descriptor/EMM PID and a repeated cycle no longer bumps the output version. When a split CAT disappears, every old section is removed.
+- Regenerated PATs and CATs longer than one section are split at program/descriptor boundaries, numbered as one sub-table and all scheduled; a `max_programmes` above 253 is no longer a configuration error. A PMT over the H.222.0 cap remains a typed `Unbuildable`.
+
 ## [0.2.0] - 2026-12-08
 ### Changed
 

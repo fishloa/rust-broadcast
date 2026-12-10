@@ -135,6 +135,15 @@ impl TsFix {
         self.engine.push(packet, out)
     }
 
+    /// Drain the damage reports accumulated so far.
+    ///
+    /// A PMT the dvb-si serializer refuses exceeds the H.222.0 PSI cap; it is
+    /// reported here instead of being dropped silently.
+    #[must_use]
+    pub fn take_damage(&mut self) -> alloc::vec::Vec<broadcast_core::damage::Damage> {
+        self.engine.take_damage()
+    }
+
     /// Flush any internally buffered state at end-of-stream.
     ///
     /// Must be called after the last [`push`](TsFix::push) to ensure that

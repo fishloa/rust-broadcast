@@ -113,19 +113,14 @@ fn each_mpd_parse_failure_names_its_reason() {
 }
 
 #[test]
-fn a_list_presentation_is_fatal_unsupported_addressing() {
+fn a_list_presentation_without_linked_periods_fetches_nothing() {
     let text = manifest_text().replacen("type=\"static\"", "type=\"list\"", 1);
     let sim = finished(text_sim(MANIFEST, text, test_harness::client::config()));
-    assert_eq!(
-        kinds(&sim),
-        vec![(
-            ErrorKind::UnsupportedAddressing {
-                reason: "presentation_type_list"
-            },
-            true
-        )]
+    assert!(
+        kinds(&sim).is_empty(),
+        "no typed fatal for an empty list MPD"
     );
-    assert_eq!(sim.log.len(), 1, "nothing is fetched after the refusal");
+    assert!(!sim.log.is_empty());
 }
 
 #[test]

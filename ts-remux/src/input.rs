@@ -5,6 +5,7 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
+use dvb_si::collect::SectionSetCollector;
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::tables::pat::PatSection;
 use mpeg_ts::pcr::PcrDiscDetector;
@@ -65,10 +66,12 @@ pub(crate) struct Input {
     profile: broadcast_core::Profile,
     pub(crate) max_report_keys: usize,
     pub(crate) pat: BTreeMap<u8, PatSection>,
+    pub(crate) pat_collector: SectionSetCollector,
     pub(crate) programmes: BTreeMap<u16, Pid>,
     pub(crate) network_pid: Option<Pid>,
     pub(crate) pmts: BTreeMap<u16, Vec<u8>>,
-    pub(crate) cat: Option<Vec<u8>>,
+    pub(crate) cat: Vec<Vec<u8>>,
+    pub(crate) cat_collector: SectionSetCollector,
     pub(crate) sdt: BTreeMap<u8, Vec<u8>>,
     pub(crate) routes: BTreeMap<Pid, Pid>,
     pub(crate) pcr_pids: BTreeSet<Pid>,
@@ -112,10 +115,12 @@ impl Input {
             gate,
             profile,
             pat: BTreeMap::new(),
+            pat_collector: SectionSetCollector::new(gate),
             programmes: BTreeMap::new(),
             network_pid: None,
             pmts: BTreeMap::new(),
-            cat: None,
+            cat: Vec::new(),
+            cat_collector: SectionSetCollector::new(gate),
             sdt: BTreeMap::new(),
             routes: BTreeMap::new(),
             pcr_pids: BTreeSet::new(),
@@ -137,6 +142,10 @@ impl Input {
 
     pub(crate) fn restart(&mut self) {
         self.demux = demux_for(self.gate, self.profile);
+        self.pat.clear();
+        self.pat_collector = SectionSetCollector::new(self.gate);
+        self.cat.clear();
+        self.cat_collector = SectionSetCollector::new(self.gate);
         self.pending.clear();
         self.timeline.restart(&self.pcr_pids);
         for state in self.cc.values_mut() {

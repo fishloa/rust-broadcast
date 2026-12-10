@@ -9,12 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `ts_demux` is split into a module directory: the demux core, its tests and its limits presets now live in files under `src/ts_demux/` instead of one 20k-line source file. Public paths, docs and behaviour are unchanged (#4574).
 - Program Stream AC-3 splitting tracks a read offset into its buffer and compacts once per feed instead of draining the buffer once per frame (one front memmove removed per frame; frame bytes, offsets and damage unchanged).
 - TS mux packet interleaving uses a stable deque instead of a sorted vector with mid-inserts and front drains (`ts/h264-aac.ts` bench 362.64 → 336.48 µs, 7.2% faster within noise), and the TS demux computes gap diagnostics lazily and avoids repeated per-access-unit allocations (whole-stream benches 8.7-17.3% faster); output bytes, event order and damage reports are unchanged.
 - CENC `cbcs` encryption/decryption and HLS Sample-AES now expand the AES-128 key once per sample or NAL instead of once per crypt run, and CBC decrypt uses the multi-block backend. In the 1 MiB four-subsample benchmark, `cbcs` 1:9 encrypt measured 653 us -> 273 us and decrypt 495 us -> 161 us; `cbcs` 5:5 decrypt 416 us -> 169 us; Sample-AES H.264 NALs measured 48.3 us -> 35.8 us (encrypt). Ciphertext and chain IVs are byte-identical. The 5:5 encrypt and sample-AES decrypt deltas are within the drift shown by the untouched CTR control on this shared host.
 
 ### Fixed
 
+- TS muxing now uses dvb-si's 10-bit PMT descriptor-loop maximum of 1023 bytes; the merge had used the 12-bit field's 4095-byte maximum. A loop past 1023 is refused by the merge instead of being accepted and then truncated. In practice the 1021-byte PMT `section_length` cap trips first, so no previously valid output changes.
+- The 1021-byte PSI `section_length` check now lives in dvb-si's PAT, CAT and PMT serializers; transmux maps the typed error back to the same `BufferCapExceeded` as before.
 - `StreamingTsDemux` no longer stamps PTS/DTS 0 on a data-track access unit whose PES carries no timestamp when no earlier PES on its PID did either (a `padding_stream` PES ahead of the first stamped one, or a private PES that is never stamped). There is nothing to derive a time from (ISO/IEC 13818-1 §2.4.2.6), so the sample is now delivered untimed, as a section-carried sample already is. The zero read as a time tens of thousands of seconds before the media on a live channel (broadcast-client #4859). Video and audio tracks are unchanged.
 
 ### Documentation

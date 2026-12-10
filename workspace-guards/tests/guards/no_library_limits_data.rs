@@ -511,7 +511,7 @@ pub const TABLE: &[Crate] = &[
                 SENTINEL,
             ),
             (
-                "src/ts_demux.rs",
+                "src/ts_demux/live.rs",
                 "broadcast_bitstream::nal::pps_pic_parameter_set_id(nal_codec_of(codec), nal).unwrap_or(u64::MAX)",
                 SENTINEL,
             ),
@@ -627,6 +627,11 @@ pub const TABLE: &[Crate] = &[
                 "src/client/engine/live.rs",
                 "const MAX_LANE_STEPS: usize = 8;",
                 ALGORITHMIC_BOUND,
+            ),
+            (
+                "src/mpd/list.rs",
+                "const DEFAULT_EARLIEST_RESOLUTION_SECONDS: f64 = 60.0;",
+                "ISO/IEC 23009-1:2026 5.3.2.6.2 defines this schema default; the MPD may override it.",
             ),
             (
                 "src/timing/live_edge.rs",

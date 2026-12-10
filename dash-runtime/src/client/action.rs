@@ -41,7 +41,9 @@ pub enum ResourceId {
     Segment {
         /// The Representation.
         rep: RepId,
-        /// Its `$Number$` (the 1-based position for a `sidx`).
+        /// Its `$Number$` (the 1-based position for a `sidx`); for a Partial
+        /// Segment the number counted per Partial (5.3.9.7.1 NOTE 3), so
+        /// the Partials of one Sequence stay distinct.
         number: u64,
     },
 }
@@ -115,6 +117,19 @@ pub enum Action {
         url: Url,
         /// Validators of the MPD held now.
         validators: MpdValidators,
+        /// Annex I request headers of request type `mpd` (Table I.4).
+        headers: Vec<(String, String)>,
+    },
+    /// Fetch an MPD imported by a Linked Period (5.3.2.6). Report with
+    /// [`super::DashClient::on_imported_mpd`].
+    FetchImportedMpd {
+        /// Correlates the answer; one per Linked Period.
+        id: u32,
+        /// The resolved `ImportedMPD` URI, with the Annex I query of request
+        /// type `mpdlink` (Table I.4).
+        url: Url,
+        /// Annex I request headers of request type `mpdlink`.
+        headers: Vec<(String, String)>,
     },
     /// Fetch the time from a `UTCTiming` server (23009-1 5.8.5.7). Report with
     /// [`super::DashClient::on_utc_response`] or
@@ -138,6 +153,8 @@ pub enum Action {
         url: Url,
         /// Byte-range request, if any.
         byte_range: Option<ByteRange>,
+        /// Annex I request headers.
+        headers: Vec<(String, String)>,
     },
     /// GET a `sidx` (SegmentBase index).
     FetchIndex {
@@ -147,6 +164,8 @@ pub enum Action {
         url: Url,
         /// Byte-range request, if any.
         byte_range: Option<ByteRange>,
+        /// Annex I request headers.
+        headers: Vec<(String, String)>,
     },
     /// GET a Media Segment.
     FetchSegment {
@@ -156,6 +175,8 @@ pub enum Action {
         url: Url,
         /// Byte-range request, if any.
         byte_range: Option<ByteRange>,
+        /// Annex I request headers.
+        headers: Vec<(String, String)>,
     },
 }
 
@@ -164,7 +185,9 @@ impl Action {
     #[must_use]
     pub fn id(&self) -> Option<ResourceId> {
         match self {
-            Self::FetchMpd { .. } | Self::FetchUtcTiming { .. } => None,
+            Self::FetchMpd { .. } | Self::FetchUtcTiming { .. } | Self::FetchImportedMpd { .. } => {
+                None
+            }
             Self::FetchInit { id, .. }
             | Self::FetchIndex { id, .. }
             | Self::FetchSegment { id, .. } => Some(*id),
@@ -176,6 +199,7 @@ impl Action {
     pub fn url(&self) -> &Url {
         match self {
             Self::FetchMpd { url, .. }
+            | Self::FetchImportedMpd { url, .. }
             | Self::FetchUtcTiming { url, .. }
             | Self::FetchInit { url, .. }
             | Self::FetchIndex { url, .. }
@@ -183,11 +207,24 @@ impl Action {
         }
     }
 
+    /// Annex I HTTP headers the host must send with this request.
+    #[must_use]
+    pub fn headers(&self) -> &[(String, String)] {
+        match self {
+            Self::FetchInit { headers, .. }
+            | Self::FetchIndex { headers, .. }
+            | Self::FetchSegment { headers, .. } => headers,
+            _ => &[],
+        }
+    }
+
     /// The byte range, if the request is ranged.
     #[must_use]
     pub fn byte_range(&self) -> Option<ByteRange> {
         match self {
-            Self::FetchMpd { .. } | Self::FetchUtcTiming { .. } => None,
+            Self::FetchMpd { .. } | Self::FetchUtcTiming { .. } | Self::FetchImportedMpd { .. } => {
+                None
+            }
             Self::FetchInit { byte_range, .. }
             | Self::FetchIndex { byte_range, .. }
             | Self::FetchSegment { byte_range, .. } => *byte_range,

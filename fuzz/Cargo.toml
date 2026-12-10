@@ -638,6 +638,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "dash_sequence"
+path = "fuzz_targets/dash_sequence.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "dash_client_static"
 path = "fuzz_targets/dash_client_static.rs"
 test = false
