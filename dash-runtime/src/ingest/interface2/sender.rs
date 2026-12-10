@@ -1,6 +1,18 @@
 //! The Interface-2 ingest source: uploads a live presentation of CMAF
 //! segments to a receiving entity, one object at a time, in the order §7.3.4
-//! sets, and answers each response as §5.3 and §7.1.3 direct.
+//! sets, and answers each response as §5.3 and §7.1.3 direct. The manifest
+//! is an HLS media playlist (§7.3) or a DASH MPD (§7.2,
+//! [`SenderConfig::with_dash`], #4880).
+//!
+//! The DASH MPD is a `dynamic` presentation of the full profile
+//! (ISO/IEC 23009-1 §8.2) with one Period and one Representation whose
+//! `SegmentList` names the uploaded window by the objects' own names, with
+//! an `Initialization@sourceURL` and a millisecond `SegmentTimeline`
+//! (§5.3.9.6); a segment given up leaves a gap in the timeline, an explicit
+//! `S@t` on the next one. When the stream ends the MPD becomes `static` with
+//! its `mediaPresentationDuration`. §7.2 sets no upload order for DASH; the
+//! sender keeps the §7.3.4 one (segment, then the manifest naming it), which
+//! a DASH receiver can rely on as well.
 //!
 //! DASH-IF Live Media Ingest v1.3
 //! (`private/specs-verified/dash/dashif-ingest/dashif-live-media-ingest-v1.3.md`):
@@ -55,12 +67,16 @@ use std::time::Duration;
 use broadcast_auth::{Authenticator, Credentials, RequestContext};
 use broadcast_core::impl_spec_display;
 use broadcast_core::stage::Instant;
+use broadcast_dash::{
+    AdaptationSet, Mpd, Period, PresentationType, Representation, SegmentList, SegmentTimeline,
+    SegmentUrl, TimelineEntry, UrlType,
+};
 use broadcast_hls::{DecimalSeconds, MapTag, MediaPlaylist, MediaSegment, MediaSequence};
 use bytes::Bytes;
 use http::{Method, StatusCode};
 use url::Url;
 
-use super::object::{MIME_ISO_SEGMENT, MIME_M3U8, MIME_VIDEO_MP4};
+use super::object::{MIME_ISO_SEGMENT, MIME_M3U8, MIME_MPD, MIME_VIDEO_MP4};
 
 /// Every profile: the bound on establishing the connection, §5.3 item 1
 /// ("in the order of a segment duration (e.g., 1-6 seconds)"), at the top
@@ -106,6 +122,16 @@ const INIT_EXTENSION: &str = "init";
 const SEGMENT_EXTENSION: &str = "m4s";
 /// The extension of the uploaded playlist (§7.3.1 item 1).
 const PLAYLIST_EXTENSION: &str = "m3u8";
+/// The extension of the uploaded MPD (§7.2.1 item 1).
+const MPD_EXTENSION: &str = "mpd";
+/// The MPD's timescale: milliseconds.
+const DASH_TIMESCALE: u32 = 1000;
+/// The full profile (ISO/IEC 23009-1 §8.2), which admits a `SegmentList`.
+const DASH_FULL_PROFILE: &str = "urn:mpeg:dash:profile:full:2011";
+/// The MPD's Period and Representation id.
+const DASH_ONLY_ID: &str = "0";
+/// Bits per byte, for `Representation@bandwidth`.
+const BITS_PER_BYTE: u64 = 8;
 /// The scheme a redirect may always move to (§5.2 item 1: HTTP over TLS).
 const SECURE_SCHEME: &str = "https";
 
@@ -278,11 +304,45 @@ pub enum SenderConfigError {
     DeleteWaitOutOfRange,
 }
 
+/// What a DASH MPD says about the uploaded Representation (#4880).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DashManifest {
+    /// `MPD@availabilityStartTime`: the wall-clock instant the session's
+    /// media time zero stands for.
+    pub availability_start: jiff::Timestamp,
+    /// `Representation@mimeType`.
+    pub mime_type: String,
+    /// `Representation@codecs`, when the host knows it.
+    pub codecs: Option<String>,
+}
+
+impl DashManifest {
+    /// A `video/mp4` Representation whose media time zero is
+    /// `availability_start`.
+    #[must_use]
+    pub fn new(availability_start: jiff::Timestamp) -> Self {
+        Self {
+            availability_start,
+            mime_type: MIME_VIDEO_MP4.to_owned(),
+            codecs: None,
+        }
+    }
+
+    /// Set `Representation@codecs`.
+    #[must_use]
+    pub fn with_codecs(mut self, codecs: impl Into<String>) -> Self {
+        self.codecs = Some(codecs.into());
+        self
+    }
+}
+
 /// An ingest source's configuration.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SenderConfig {
     session_url: Url,
+    dash: Option<DashManifest>,
     credentials: Option<Credentials>,
     redirect_origins: Vec<url::Origin>,
     playlist_name: String,
@@ -296,6 +356,7 @@ impl std::fmt::Debug for SenderConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SenderConfig")
             .field("session_url", &self.session_url.as_str())
+            .field("dash", &self.dash)
             .field("credentials", &self.credentials.as_ref().map(|_| "***"))
             .field("redirect_origins", &self.redirect_origins)
             .field("playlist_name", &self.playlist_name)
@@ -348,6 +409,7 @@ impl SenderConfig {
             .map_err(|_| SenderConfigError::InvalidSessionUrl)?;
         Ok(Self {
             session_url,
+            dash: None,
             credentials,
             redirect_origins: Vec::new(),
             playlist_name: playlist_name.to_owned(),
@@ -356,6 +418,14 @@ impl SenderConfig {
             limits,
             delete,
         })
+    }
+
+    /// Upload a DASH MPD named `<playlist_name>.mpd` instead of an HLS
+    /// playlist (§7.2).
+    #[must_use]
+    pub fn with_dash(mut self, dash: DashManifest) -> Self {
+        self.dash = Some(dash);
+        self
     }
 
     /// Answer the receiver's challenges with `credentials` (§5.2 items 6-7),
@@ -686,6 +756,8 @@ struct Pending {
 #[derive(Debug, Clone)]
 struct WindowEntry {
     name: String,
+    start: Duration,
+    bytes: usize,
     duration: Duration,
     discontinuous: bool,
     map: Option<String>,
@@ -700,6 +772,7 @@ struct InFlight {
 #[derive(Debug, Clone)]
 struct HeldSegment {
     index: u64,
+    start: Duration,
     duration: Duration,
     discontinuous: bool,
     map: Option<String>,
@@ -722,6 +795,7 @@ pub struct Sender {
     current_map: Option<String>,
     current_init: Option<Bytes>,
     latest_duration: Option<Duration>,
+    media_time: Duration,
     next_object: u64,
     next_request: u64,
     ended: bool,
@@ -754,6 +828,7 @@ impl Sender {
             current_map: None,
             current_init: None,
             latest_duration: None,
+            media_time: Duration::ZERO,
             next_object: 0,
             next_request: 0,
             ended: false,
@@ -848,8 +923,11 @@ impl Sender {
         let name = self.next_name("segment", SEGMENT_EXTENSION);
         let index = self.next_object;
         self.latest_duration = Some(segment.duration);
+        let start = self.media_time;
+        self.media_time = self.media_time.saturating_add(segment.duration);
         self.held.push(HeldSegment {
             index,
+            start,
             duration: segment.duration,
             discontinuous: segment.discontinuous,
             map: self.current_map.clone(),
@@ -892,14 +970,92 @@ impl Sender {
 
     fn queue_playlist(&mut self, now: Instant, front: bool) {
         self.queue.retain(|p| p.job != Job::Playlist);
-        let name = format!("{}.{PLAYLIST_EXTENSION}", self.config.playlist_name);
-        let body = Bytes::from(self.render_playlist().into_bytes());
-        let pending = self.pending(Job::Playlist, name, body, MIME_M3U8, now);
+        let (extension, mime) = match self.config.dash {
+            Some(_) => (MPD_EXTENSION, MIME_MPD),
+            None => (PLAYLIST_EXTENSION, MIME_M3U8),
+        };
+        let name = format!("{}.{extension}", self.config.playlist_name);
+        let body = Bytes::from(self.render_manifest().into_bytes());
+        let pending = self.pending(Job::Playlist, name, body, mime, now);
         if front {
             self.queue.push_front(pending);
         } else {
             self.queue.push_back(pending);
         }
+    }
+
+    /// The manifest over the uploaded window: the DASH MPD when the session
+    /// uploads DASH, else the HLS media playlist.
+    #[must_use]
+    pub fn render_manifest(&self) -> String {
+        match &self.config.dash {
+            Some(dash) => self.render_mpd(dash),
+            None => self.render_playlist(),
+        }
+    }
+
+    /// The DASH MPD over the uploaded window (ISO/IEC 23009-1 §5.3.9.3,
+    /// §5.3.9.6).
+    fn render_mpd(&self, dash: &DashManifest) -> String {
+        let ended = self.ended && self.held.is_empty();
+        let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or_default();
+        let mut timeline = SegmentTimeline::default();
+        let mut list = SegmentList::default();
+        let mut expected = None;
+        let mut longest = Duration::ZERO;
+        let mut bandwidth = 0;
+        for entry in &self.window {
+            longest = longest.max(entry.duration);
+            let mut s = TimelineEntry::new(millis(entry.duration));
+            if expected != Some(entry.start) {
+                s.t = Some(millis(entry.start));
+            }
+            expected = Some(entry.start.saturating_add(entry.duration));
+            timeline.entries.push(s);
+            let mut url = SegmentUrl::default();
+            url.media = Some(entry.name.clone());
+            list.urls.push(url);
+            let ms = millis(entry.duration).max(1);
+            let bits = (entry.bytes as u64).saturating_mul(BITS_PER_BYTE);
+            bandwidth = bandwidth.max(bits.saturating_mul(u64::from(DASH_TIMESCALE)) / ms);
+        }
+        list.multi.base.timescale = broadcast_core::timescale::Timescale::new(DASH_TIMESCALE);
+        list.multi.timeline = Some(timeline);
+        list.multi.base.initialization =
+            self.window.back().and_then(|e| e.map.clone()).map(|uri| {
+                let mut init = UrlType::default();
+                init.source_url = Some(uri);
+                init
+            });
+        let mut rep = Representation::default();
+        rep.id = DASH_ONLY_ID.to_owned();
+        rep.bandwidth = bandwidth;
+        rep.common.codecs = dash.codecs.clone();
+        rep.segment.list = Some(list);
+        let mut set = AdaptationSet::default();
+        set.common.mime_type = Some(dash.mime_type.clone());
+        set.segment_alignment = true;
+        set.representations.push(rep);
+        let mut period = Period::default();
+        period.id = Some(DASH_ONLY_ID.to_owned());
+        period.start = Some(Duration::ZERO);
+        period.adaptation_sets.push(set);
+        let mut mpd = Mpd::default();
+        mpd.profiles = vec![DASH_FULL_PROFILE.to_owned()];
+        mpd.min_buffer_time = Some(longest);
+        mpd.max_segment_duration = Some(longest);
+        if ended {
+            mpd.kind = PresentationType::Static;
+            mpd.media_presentation_duration = Some(self.media_time);
+        } else {
+            mpd.kind = PresentationType::Dynamic;
+            mpd.availability_start_time = Some(dash.availability_start);
+            mpd.minimum_update_period = Some(longest);
+            mpd.time_shift_buffer_depth =
+                Some(self.window.iter().map(|e| e.duration).sum::<Duration>());
+        }
+        mpd.periods.push(period);
+        mpd.to_xml().unwrap_or_default()
     }
 
     /// The media playlist over the uploaded window (RFC 8216 §4.3).
@@ -1305,6 +1461,8 @@ impl Sender {
                     let held = self.held.remove(position);
                     self.window.push_back(WindowEntry {
                         name: pending.name.clone(),
+                        start: held.start,
+                        bytes: pending.body.len(),
                         duration: held.duration,
                         discontinuous: held.discontinuous || self.break_pending,
                         map: held.map,
