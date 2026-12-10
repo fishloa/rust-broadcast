@@ -206,6 +206,13 @@ pub enum Error {
     /// [`super::DashClient::retry_mpd`].
     #[error("MPD rejected: {0}")]
     Mpd(MpdError),
+    /// An imported MPD was delivered for a Linked Period no longer waiting.
+    #[error("imported MPD {id} was not requested")]
+    #[non_exhaustive]
+    UnrequestedImportedMpd {
+        /// The imported MPD id.
+        id: u32,
+    },
     /// A `UTCTiming` answer for a request the client does not wait for
     /// (answered twice, abandoned after its timeout, or never made).
     #[error("UTC request {id:?} was not requested")]
