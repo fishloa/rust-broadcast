@@ -31,6 +31,12 @@ use memchr::memchr_iter;
 
 use crate::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
 
+/// Test-only count of fast-path sync-loss fallbacks, so the oracle test cannot
+/// pass without exercising that branch.
+#[cfg(test)]
+pub(crate) static FAST_LOSS_CALLS: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(0);
+
 /// Reed-Solomon-coded TS packet size: 188-byte payload + 16 parity bytes
 /// (DVB RS outer FEC, ISO/IEC 13818-1 §2.4.3.2 informative note).
 pub const RS_PACKET_SIZE: usize = 204;
@@ -429,6 +435,8 @@ impl TsResync {
         let mut pos = 0;
         while data.len() - pos >= need {
             if data[pos] != TS_SYNC_BYTE {
+                #[cfg(test)]
+                FAST_LOSS_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 self.consumed += pos as u64;
                 self.feed_into(&data[pos..], emitted);
                 return Some(emitted.len() - before);
@@ -1566,27 +1574,82 @@ mod tests {
         assert_eq!(a.tail, b.tail, "tail packets drifted");
     }
 
+    fn drive_chunks(data: &[u8], chunk_len: usize, config: ResyncConfig) {
+        let mut fast = TsResync::new(config);
+        let mut slow = TsResync::new(config);
+        for chunk in data.chunks(chunk_len) {
+            let mut fast_out = Vec::new();
+            let mut slow_out = Vec::new();
+            fast.feed_into(chunk, &mut fast_out);
+            old_feed_into(&mut slow, chunk, &mut slow_out);
+            assert_eq!(fast_out, slow_out, "emitted packets drifted");
+            assert_eq!(fast.take_losses(), slow.take_losses(), "losses drifted");
+            assert_same_state(&fast, &slow);
+        }
+        fast.finish();
+        slow.finish();
+        assert_eq!(fast.take_tail_packets(), slow.take_tail_packets());
+        assert_eq!(fast.take_losses(), slow.take_losses());
+        assert_same_state(&fast, &slow);
+    }
+
     #[test]
     fn aligned_fast_path_matches_the_buffered_oracle() {
         for config in [cfg(), two_ts_only()] {
             for fixture in ["ts/m6-single.ts", "ts/france2.ts", "ts/m2ts-192.m2ts"] {
                 let bytes = test_fixtures::read(fixture);
-                let mut fast = TsResync::new(config);
-                let mut slow = TsResync::new(config);
-                for chunk in bytes.chunks(188 * 3 + 7) {
-                    let mut fast_out = Vec::new();
-                    let mut slow_out = Vec::new();
-                    fast.feed_into(chunk, &mut fast_out);
-                    old_feed_into(&mut slow, chunk, &mut slow_out);
-                    assert_eq!(fast_out, slow_out, "emitted packets drifted");
-                    assert_eq!(fast.take_losses(), slow.take_losses(), "losses drifted");
-                    assert_same_state(&fast, &slow);
+                for chunk_len in [TS_PACKET_SIZE, TS_PACKET_SIZE * 7, TS_PACKET_SIZE * 64] {
+                    drive_chunks(&bytes, chunk_len, config);
                 }
-                fast.finish();
-                slow.finish();
-                assert_eq!(fast.take_tail_packets(), slow.take_tail_packets());
-                assert_eq!(fast.take_losses(), slow.take_losses());
-                assert_same_state(&fast, &slow);
+                drive_chunks(&bytes, bytes.len().max(1), config);
+
+                let stride_len = if fixture.ends_with(".m2ts") {
+                    M2TS_PACKET_SIZE
+                } else {
+                    TS_PACKET_SIZE
+                };
+                let stream_start = resync(&bytes[..bytes.len().min(1024)]).unwrap_or(0);
+                let stream = &bytes[stream_start..];
+                let packets = (stream.len() / stride_len).min(128);
+                let stream = &stream[..packets * stride_len];
+                let split = stride_len * 12;
+                FAST_LOSS_CALLS.store(0, core::sync::atomic::Ordering::Relaxed);
+                let junk = |len: usize| vec![0xAC; len];
+                let mut corrupt = stream.to_vec();
+                corrupt[split] = 0x00;
+                let mut insert = Vec::new();
+                insert.extend_from_slice(&stream[..split]);
+                insert.extend_from_slice(&junk(1));
+                insert.extend_from_slice(&stream[split..]);
+                let mut dropped = Vec::new();
+                dropped.extend_from_slice(&stream[..split]);
+                dropped.extend_from_slice(&stream[split + 1..]);
+                let mut truncated = Vec::new();
+                truncated.extend_from_slice(&stream[..split]);
+                truncated.extend_from_slice(&stream[split + stride_len / 2..]);
+
+                for damaged in [
+                    corrupt.as_slice(),
+                    insert.as_slice(),
+                    dropped.as_slice(),
+                    truncated.as_slice(),
+                ] {
+                    drive_chunks(damaged, stride_len * 7, config);
+                    drive_chunks(damaged, damaged.len().max(1), config);
+                }
+                for junk_len in 1..=187 {
+                    let mut with_junk = Vec::new();
+                    with_junk.extend_from_slice(&stream[..split]);
+                    with_junk.extend_from_slice(&junk(junk_len));
+                    with_junk.extend_from_slice(&stream[split..]);
+                    drive_chunks(&with_junk, stride_len * 7, config);
+                }
+                if config.strides().len() > 1 {
+                    assert!(
+                        FAST_LOSS_CALLS.load(core::sync::atomic::Ordering::Relaxed) > 0,
+                        "{fixture}: the fast-path sync-loss fallback was never exercised"
+                    );
+                }
             }
         }
     }
