@@ -241,12 +241,29 @@ fn descriptor(e: &Elem<Ns>) -> Result<Descriptor, MpdError> {
         .iter()
         .find(|c| c.ns == Ns::Cenc && c.name == "pssh")
         .map(|c| c.text.trim().to_owned());
+    let mut request_params = Vec::new();
+    for child in &e.children {
+        let header = match child.name.as_str() {
+            "ExtUrlQueryInfo" => None,
+            "ExtHttpHeaderInfo" => Some("MPEG-DASH-Param".to_owned()),
+            _ => continue,
+        };
+        request_params.push(RequestParam {
+            query: url_query_info(child)?,
+            xlink: None,
+            include_in_requests: opt_str(child, "includeInRequests"),
+            header_param_source: opt_str(child, "headerParamSource"),
+            same_origin_only: opt_bool(child, "sameOriginOnly")?,
+            header,
+        });
+    }
     Ok(Descriptor {
         scheme_id_uri,
         value: opt_str(e, "value"),
         id: opt_str(e, "id"),
         default_kid: e.attr_in(Ns::Cenc, "default_KID").map(str::to_owned),
         pssh,
+        request_params,
         url_query,
     })
 }
@@ -335,10 +352,10 @@ fn timeline(e: &Elem<Ns>, ctx: &Ctx<'_>) -> Result<SegmentTimeline, MpdError> {
     let mut out = SegmentTimeline::default();
     for pe in e.children_named("Pattern") {
         let pattern = pattern(pe)?;
-        if pattern
-            .runs
-            .iter()
-            .any(|r| r.k.is_some_and(|k| k > 1) || r.ssp.is_some())
+        if pattern.runs.iter().any(|r| r.ssp.is_some()) {
+            out.unsupported = Some(Unsupported::NestedSegmentSequencePattern);
+        } else if out.unsupported.is_none()
+            && pattern.runs.iter().any(|r| r.k.is_some_and(|k| k > 1))
         {
             out.unsupported = Some(Unsupported::SegmentSequence);
         }
@@ -363,7 +380,7 @@ fn timeline(e: &Elem<Ns>, ctx: &Ctx<'_>) -> Result<SegmentTimeline, MpdError> {
             return Err(invalid("S@d", "must be greater than zero"));
         }
         let k = opt_u64(s, "k")?;
-        if k.is_some_and(|k| k > 1) || ssp.is_some() {
+        if out.unsupported.is_none() && (k.is_some_and(|k| k > 1) || ssp.is_some()) {
             out.unsupported = Some(Unsupported::SegmentSequence);
         }
         out.entries.push(TimelineEntry {

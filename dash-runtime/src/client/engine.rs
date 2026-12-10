@@ -22,7 +22,7 @@ use super::meta::ResponseMeta;
 use super::output::{AudioRendition, DropCause, ManifestSelection, Notice, Output, VariantInfo};
 use crate::address::base_index;
 use crate::address::{AddressError, PlanError, PlanOptions, SegmentPlan, plan_representation};
-use crate::mpd::urls::{BaseCandidate, append_query, representation_candidates, segment_url_query};
+use crate::mpd::urls::{BaseCandidate, REQUEST_MPD_LINK, append_query, representation_candidates};
 use crate::selection::{RepRef, Selection, SetClass, select};
 use crate::timing::clock::UtcClock;
 use crate::timing::period::{duration_micros, period_timings};
@@ -104,6 +104,7 @@ struct RepState {
     cand: usize,
     cand_failures: u32,
     query: Option<String>,
+    params: crate::mpd::urls::RequestParams,
     plan: Option<SegmentPlan>,
     index: Option<IndexReq>,
     init_key: InitKey,
@@ -186,6 +187,16 @@ struct PeriodRun {
     finished: bool,
 }
 
+/// A Linked Period (5.3.2.6) whose imported MPD is not resolved yet.
+struct PendingImport {
+    id: u32,
+    period: usize,
+    url: Url,
+    /// Playhead position, in microseconds, from which it may be requested
+    /// (Table 5).
+    ready_us: i128,
+}
+
 struct PrevPeriod {
     id: Option<String>,
     lanes: Vec<(SetClass, Option<u64>, InitKey)>,
@@ -245,6 +256,15 @@ pub struct DashClient {
     want_mpd: bool,
     mpd_inflight: bool,
     mpd: Option<Mpd>,
+    /// Linked Periods awaiting their imported MPD, in document order.
+    pending_imports: Vec<PendingImport>,
+    import_inflight: Option<u32>,
+    /// Presentation time, in microseconds, of the latest Media Segment start
+    /// requested: the playhead a Linked Period's resolution waits for.
+    issued_us: i128,
+    /// The last MPD request: the MPD URL, the URL sent with its Annex I
+    /// parameters, and the query those parameters added.
+    mpd_sent: Option<(Url, Url, Option<String>)>,
     periods: Vec<PeriodRun>,
     issue: usize,
     deliver: usize,
@@ -431,6 +451,28 @@ fn retain_current_boundaries(
     });
 }
 
+/// `url` without a trailing `applied` query the client added itself: a
+/// redirect that keeps the query must not make the parameters part of the
+/// MPD URL, or the next request would carry them twice.
+fn without_query_suffix(mut url: Url, applied: &str) -> Url {
+    let kept = match url.query() {
+        Some(q) if q == applied => None,
+        Some(q) => match q
+            .strip_suffix(applied)
+            .and_then(|rest| rest.strip_suffix(PARAMETER_SEPARATOR))
+        {
+            Some(rest) => Some(rest.to_owned()),
+            None => return url,
+        },
+        None => return url,
+    };
+    url.set_query(kept.as_deref());
+    url
+}
+
+/// Annex I.3.5.2: the separator between parameters of a query.
+const PARAMETER_SEPARATOR: char = '&';
+
 impl DashClient {
     /// A client for the MPD in `config`. Performs no I/O.
     #[must_use]
@@ -454,6 +496,10 @@ impl DashClient {
             want_mpd: true,
             mpd_inflight: false,
             mpd: None,
+            pending_imports: Vec::new(),
+            import_inflight: None,
+            issued_us: 0,
+            mpd_sent: None,
             periods: Vec::new(),
             issue: 0,
             deliver: 0,
@@ -731,9 +777,13 @@ impl DashClient {
             return Ok(());
         }
         if mpd.kind == PresentationType::List {
-            // `@type="list"` (ISO/IEC 23009-1:2026 5.3.1.4) presents imported MPDs the
-            // client does not fetch: nothing here is playable as one stream.
-            self.go_fatal(FatalKind::Unsupported(Unsupported::PresentationTypeList));
+            if let Some(u) = meta.final_url.and_then(|f| self.accept_final_url(f)) {
+                self.adopt_final_url(u);
+            }
+            self.mpd = Some(mpd);
+            if let Err(reason) = self.prepare_list(now) {
+                self.go_fatal(FatalKind::MpdInvalid { reason });
+            }
             return Ok(());
         }
         if mpd.periods.is_empty() {
@@ -771,12 +821,199 @@ impl DashClient {
             self.start_live(now, bytes, meta);
         } else {
             if let Some(u) = meta.final_url.and_then(|f| self.accept_final_url(f)) {
-                self.doc_url = Some(u);
+                self.adopt_final_url(u);
             }
             self.activate(0);
             self.issue = 0;
         }
         Ok(())
+    }
+
+    /// Queue the Linked Periods of a list MPD (5.3.2.6) and start playing the
+    /// Periods before the first of them. Each import is requested once the
+    /// playhead reaches its earliest resolution time (Table 5); exceeding the
+    /// caller's bound is a typed MPD error rather than a silent cap.
+    fn prepare_list(&mut self, _now: Instant) -> std::result::Result<(), &'static str> {
+        self.phase = Phase::Running;
+        let document = self.doc_url.clone().unwrap_or_else(|| self.mpd_url.clone());
+        let limit = self.dash.max_imported_mpds;
+        let mpd = self.mpd.as_ref().ok_or("no_mpd")?;
+        let timings = period_timings(mpd);
+        let mut pending = Vec::new();
+        let mut coerced = false;
+        for (index, period) in mpd.periods.iter().enumerate() {
+            let Some(import) = &period.imported_mpd else {
+                continue;
+            };
+            if pending.len() == limit {
+                return Err("too_many_imported_mpds");
+            }
+            let url = document
+                .join(&import.url)
+                .map_err(|_| "bad_imported_mpd_url")?;
+            let start = timings.get(index).and_then(|t| t.start).unwrap_or_default();
+            let resolution = crate::mpd::list::earliest_resolution(period, start);
+            coerced |= resolution.coerced;
+            let ready_us = duration_micros(resolution.at);
+            let id = u32::try_from(pending.len()).map_err(|_| "too_many_imported_mpds")?;
+            pending.push(PendingImport {
+                id,
+                period: index,
+                url,
+                ready_us,
+            });
+        }
+        self.pending_imports = pending;
+        if coerced {
+            self.notice_once(Notice::ResolutionOffsetCoerced);
+        }
+        self.start_list_periods();
+        Ok(())
+    }
+
+    /// Activate the first Period once it is not waiting for its import.
+    fn start_list_periods(&mut self) {
+        if !self.periods.is_empty() || self.pending_imports.iter().any(|p| p.period == 0) {
+            return;
+        }
+        if self.mpd.as_ref().is_some_and(|m| !m.periods.is_empty()) {
+            self.activate(0);
+            self.issue = 0;
+        }
+    }
+
+    /// The playhead of a list MPD: where the next request would start. The
+    /// start of the first Period before any request, the start of the next
+    /// Period once the current one has issued everything.
+    fn list_playhead_us(&self) -> i128 {
+        let Some(mpd) = self.mpd.as_ref() else {
+            return self.issued_us;
+        };
+        let timings = period_timings(mpd);
+        let start_of = |index: usize| {
+            timings
+                .get(index)
+                .and_then(|t| t.start)
+                .map_or(0, duration_micros)
+        };
+        match self.periods.get(self.issue) {
+            None => start_of(0).max(self.issued_us),
+            Some(run) if run.issue_done => start_of(run.index + 1).max(self.issued_us),
+            Some(run) => run.start_us.max(self.issued_us),
+        }
+    }
+
+    fn import_action(&mut self) -> Option<Action> {
+        if self.import_inflight.is_some() {
+            return None;
+        }
+        let playhead = self.list_playhead_us();
+        let at = self
+            .pending_imports
+            .iter()
+            .position(|p| p.ready_us <= playhead)?;
+        let (id, period, url) = {
+            let p = &self.pending_imports[at];
+            (p.id, p.period, p.url.clone())
+        };
+        let (url, headers, _) = self.with_params(&url, REQUEST_MPD_LINK, |mpd, query| {
+            match mpd.periods.get(period) {
+                Some(p) => crate::mpd::urls::period_request_params(mpd, p, query),
+                None => crate::mpd::urls::mpd_request_params(mpd, query),
+            }
+        });
+        self.import_inflight = Some(id);
+        Some(Action::FetchImportedMpd { id, url, headers })
+    }
+
+    /// Whether Period `index` still waits for its imported MPD.
+    pub(super) fn awaiting_import(&self, index: usize) -> bool {
+        self.pending_imports.iter().any(|p| p.period == index)
+    }
+
+    /// Deliver an imported MPD. A failed resolution leaves the Linked Period
+    /// as a regular Period (5.3.2.6.3 step 2).
+    pub fn on_imported_mpd(
+        &mut self,
+        id: u32,
+        bytes: &[u8],
+        now: Instant,
+    ) -> std::result::Result<(), Error> {
+        self.on_imported_mpd_with(id, bytes, None, now)
+    }
+
+    /// Deliver an imported MPD with the URL that actually answered (a
+    /// redirect changes the BaseURL resolution anchor, 5.3.2.6.3 step 3e).
+    pub fn on_imported_mpd_with(
+        &mut self,
+        id: u32,
+        bytes: &[u8],
+        final_url: Option<&str>,
+        now: Instant,
+    ) -> std::result::Result<(), Error> {
+        let Some(at) = self.pending_imports.iter().position(|p| p.id == id) else {
+            return Err(Error::UnrequestedImportedMpd { id });
+        };
+        if self.import_inflight == Some(id) {
+            self.import_inflight = None;
+        }
+        let pending = self.pending_imports.remove(at);
+        let url = final_url
+            .and_then(|f| Url::parse(f).ok())
+            .unwrap_or(pending.url);
+        let merged = match Mpd::parse_with(bytes, &self.cfg.limits) {
+            Ok(imported) if crate::mpd::list::importable(&imported) => match self.mpd.as_mut() {
+                Some(target) => crate::mpd::list::merge(target, pending.period, &imported, &url),
+                None => false,
+            },
+            _ => false,
+        };
+        if !merged {
+            self.fallback_period(pending.period);
+        }
+        self.start_list_periods();
+        let _ = now;
+        Ok(())
+    }
+
+    fn fallback_period(&mut self, index: usize) {
+        let remove = self
+            .mpd
+            .as_ref()
+            .and_then(|m| m.periods.get(index))
+            .is_some_and(|p| {
+                p.adaptation_sets.is_empty() && p.duration != Some(std::time::Duration::ZERO)
+            });
+        if let Some(mpd) = self.mpd.as_mut() {
+            if remove && index < mpd.periods.len() {
+                mpd.periods.remove(index);
+                for pending in &mut self.pending_imports {
+                    if pending.period > index {
+                        pending.period -= 1;
+                    }
+                }
+            } else if let Some(period) = mpd.periods.get_mut(index) {
+                period.imported_mpd = None;
+            }
+        }
+    }
+
+    /// Fail an imported MPD fetch: the Linked Period falls back (step 2).
+    pub fn on_imported_mpd_failure(
+        &mut self,
+        id: u32,
+        _failure: Failure,
+        _now: Instant,
+    ) -> FailureClass {
+        if self.import_inflight == Some(id) {
+            self.import_inflight = None;
+        }
+        if let Some(at) = self.pending_imports.iter().position(|p| p.id == id) {
+            let pending = self.pending_imports.remove(at);
+            self.fallback_period(pending.period);
+            self.start_list_periods();
+        }
+        FailureClass::GiveUp
     }
 
     /// The MPD fetch failed; nothing is counted against the presentation, an
@@ -817,6 +1054,9 @@ impl DashClient {
             return None;
         }
         if let Some(a) = self.mpd_action(now) {
+            return Some(a);
+        }
+        if let Some(a) = self.import_action() {
             return Some(a);
         }
         if self.phase != Phase::Running {
@@ -936,6 +1176,8 @@ impl DashClient {
     }
 
     fn issue_segment(&mut self, pi: usize, li: usize) -> bool {
+        let period_start_us = self.periods[pi].start_us;
+        let issued_us = &mut self.issued_us;
         let lane = &mut self.periods[pi].lanes[li];
         let ri = lane.reps.len() - 1;
         let rep = &mut lane.reps[ri];
@@ -961,11 +1203,12 @@ impl DashClient {
         };
         let id = ResourceId::Segment {
             rep: rep.id,
-            number: seg.number,
+            number: seg.partial_number,
         };
         let plan_index = rep.next_issue;
         rep.next_issue += 1;
         rep.last_time = Some(seg.time_ticks);
+        *issued_us = (*issued_us).max(period_start_us + seg.start.as_micros());
         let rep_id = rep.id;
         lane.queue.push_back(Slot {
             id: Some(id),
@@ -1141,14 +1384,59 @@ impl DashClient {
         Ok(url)
     }
 
+    /// Adopt the URL that produced the 2xx MPD response. I.2.2.2 builds
+    /// `useMPDUrlQuery` from that URL, not from the originally requested one.
+    pub(super) fn adopt_final_url(&mut self, url: Url) {
+        self.mpd_query = url.query().map(str::to_owned);
+        self.doc_url = Some(url);
+    }
+
     pub(super) fn downgrades(&self, url: &Url) -> bool {
         !self.dash.allow_scheme_downgrade
             && url.scheme() == "http"
             && self.doc_url.as_ref().is_some_and(|d| d.scheme() == "https")
     }
 
+    /// `url` with the Annex I parameters of request type `kind` that
+    /// `params` computes from the MPD held now (I.3.5), and their headers.
+    pub(super) fn with_params(
+        &self,
+        url: &Url,
+        kind: &str,
+        params: impl Fn(
+            &Mpd,
+            Option<&str>,
+        ) -> std::result::Result<
+            crate::mpd::urls::RequestParams,
+            crate::mpd::urls::UrlQueryNotUnderstood,
+        >,
+    ) -> (Url, Vec<(String, String)>, Option<String>) {
+        let (Some(mpd), Some(document)) = (self.mpd.as_ref(), self.doc_url.as_ref()) else {
+            return (url.clone(), Vec::new(), None);
+        };
+        let Ok(all) = params(mpd, self.mpd_query.as_deref()) else {
+            return (url.clone(), Vec::new(), None);
+        };
+        let chosen = all.for_request(kind, url, document);
+        let query = chosen.query().filter(|q| !q.is_empty());
+        let joined = query
+            .as_deref()
+            .and_then(|q| Url::parse(&append_query(url.as_str(), q)).ok());
+        match joined {
+            Some(out) => (out, chosen.headers(), query),
+            None => (url.clone(), chosen.headers(), None),
+        }
+    }
+
     pub(super) fn accept_final_url(&self, final_url: &str) -> Option<Url> {
         let parsed = Url::parse(final_url).ok()?;
+        // The URL the client sent carries its Annex I parameters; holding it
+        // as the MPD URL would apply them again on the next request.
+        let parsed = match &self.mpd_sent {
+            Some((base, sent, _)) if *sent == parsed => base.clone(),
+            Some((_, _, Some(applied))) => without_query_suffix(parsed, applied),
+            _ => parsed,
+        };
         if !matches!(parsed.scheme(), "http" | "https") || self.downgrades(&parsed) {
             return None;
         }
@@ -1165,9 +1453,21 @@ impl DashClient {
             let info = self.reqs.get(&id)?;
             (info.rep, info.reference.clone(), info.range, info.kind)
         };
-        let url = {
+        let (url, param_headers) = {
             let rep = self.rep(rep_id)?;
-            match self.resolve(rep, &reference, kind == ReqKind::Segment) {
+            let request_kind = match kind {
+                ReqKind::Init => "init",
+                ReqKind::Index => "index",
+                ReqKind::Segment => "segment",
+            };
+            let applies = rep.params.includes(request_kind);
+            let mut url = match self.resolve_with(
+                &rep.candidates,
+                rep.cand,
+                None,
+                &reference,
+                kind == ReqKind::Segment,
+            ) {
                 Ok(u) => u,
                 Err(cause) => {
                     let reason = match cause {
@@ -1178,7 +1478,19 @@ impl DashClient {
                     self.go_fatal(FatalKind::UnsupportedAddressing { reason });
                     return None;
                 }
+            };
+            let mut headers = Vec::new();
+            if applies && let Some(document) = self.doc_url.as_ref() {
+                let params = rep.params.for_request(request_kind, &url, document);
+                if let Some(q) = params.query().as_deref().filter(|q| !q.is_empty()) {
+                    let text = append_query(url.as_str(), q);
+                    if let Ok(joined) = url::Url::parse(&text) {
+                        url = joined;
+                    }
+                }
+                headers = params.headers();
             }
+            (url, headers)
         };
         self.parked.remove(&id);
         self.inflight.insert(id);
@@ -1192,17 +1504,20 @@ impl DashClient {
                     id,
                     url,
                     byte_range: range,
+                    headers: param_headers.clone(),
                 })
             }
             ReqKind::Index => Some(Action::FetchIndex {
                 id,
                 url,
                 byte_range: range,
+                headers: param_headers,
             }),
             ReqKind::Segment => Some(Action::FetchSegment {
                 id,
                 url,
                 byte_range: range,
+                headers: param_headers,
             }),
         }
     }
@@ -1355,8 +1670,11 @@ impl DashClient {
         if candidates.is_empty() && !self.dash.cross_origin_urls {
             return Err(DropCause::CrossOrigin);
         }
-        let query = segment_url_query(mpd, period, set, rep, self.mpd_query.as_deref())
-            .map_err(|_| DropCause::UnusableUrl)?;
+        let params =
+            crate::mpd::urls::request_params(mpd, period, set, rep, self.mpd_query.as_deref())
+                .map_err(|_| DropCause::UnusableUrl)?;
+        let applies = params.includes("segment");
+        let query = applies.then(|| params.query()).flatten();
         let planned = plan_representation(mpd, at, &self.plan_options());
         let init = Self::init_reference(mpd, at, &planned)?.ok_or(DropCause::NoInitialization)?;
         let (plan, index) = match planned {
@@ -1394,6 +1712,7 @@ impl DashClient {
             cand: 0,
             cand_failures: 0,
             query,
+            params,
             plan,
             index,
             init_key: InitKey {

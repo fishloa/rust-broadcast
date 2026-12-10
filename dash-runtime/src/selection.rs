@@ -265,22 +265,42 @@ fn unknown_essential(descs: &[broadcast_dash::Descriptor]) -> bool {
     descs.iter().any(|d| !essential_understood(d))
 }
 
-fn segment_info_ok(period: &Period, set: &AdaptationSet, rep: &Representation) -> bool {
+/// 8.13: the Advanced Linear profile, which permits the 2025 Annex I
+/// signalling without a descriptor.
+const PROFILE_ADVANCED_LINEAR: &str = "urn:mpeg:dash:profile:advanced-linear:2025";
+
+fn segment_info_ok(mpd: &Mpd, period: &Period, set: &AdaptationSet, rep: &Representation) -> bool {
+    let uses_2025 = !mpd.request_params.is_empty()
+        || !period.request_params.is_empty()
+        || !set.request_params.is_empty()
+        || !rep.request_params.is_empty();
+    let profile_allows_2025 = mpd
+        .profiles
+        .iter()
+        .any(|p| p.trim() == PROFILE_ADVANCED_LINEAR);
+    if uses_2025
+        && !profile_allows_2025
+        && !mpd
+            .essential_properties
+            .iter()
+            .any(|d| d.scheme_id_uri == broadcast_dash::descriptors::SCHEME_URLPARAM_2025)
+    {
+        return false;
+    }
     match resolve_segment_info(period, set, rep) {
         Ok(SegmentInfo::Template(t)) => {
             let media_ok = t
                 .media
                 .as_deref()
-                .is_some_and(|m| template::scan_media(m).is_ok_and(|u| !u.sub_number));
+                .is_some_and(|m| template::scan_media(m).is_ok());
             let init_ok = t
                 .initialization
                 .as_deref()
-                .is_none_or(|i| template::scan_initialization(i).is_ok_and(|u| !u.sub_number));
-            let timeline_ok = t
-                .multi
-                .timeline
-                .as_ref()
-                .is_none_or(|tl| tl.unsupported.is_none());
+                .is_none_or(|i| template::scan_initialization(i).is_ok());
+            let timeline_ok = t.multi.timeline.as_ref().is_none_or(|tl| {
+                tl.unsupported
+                    .is_none_or(|u| u == broadcast_dash::error::Unsupported::SegmentSequence)
+            });
             media_ok && init_ok && timeline_ok
         }
         Ok(SegmentInfo::List(l)) => l
@@ -402,7 +422,7 @@ pub fn select(
                 Some(DropReason::UnknownEssentialProperty)
             } else if !rep.content_protections.is_empty() {
                 Some(DropReason::UnsupportedEncryption)
-            } else if !segment_info_ok(period, set, rep) {
+            } else if !segment_info_ok(mpd, period, set, rep) {
                 Some(DropReason::InvalidSegmentInfo)
             } else {
                 None
