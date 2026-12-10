@@ -81,6 +81,14 @@ const RECEIVER_MAX_STORED_BYTES_DEVICE: u64 = 256 << 20;
 const RECEIVER_MAX_STORED_BYTES_SERVER: u64 = 4 << 30;
 /// Headend: bytes held at once.
 const RECEIVER_MAX_STORED_BYTES_HEADEND: u64 = 16 << 30;
+/// Embedded: uploads in progress at once.
+const RECEIVER_MAX_UPLOADS_EMBEDDED: usize = 8;
+/// Device: uploads in progress at once.
+const RECEIVER_MAX_UPLOADS_DEVICE: usize = 16;
+/// Server: uploads in progress at once.
+const RECEIVER_MAX_UPLOADS_SERVER: usize = 64;
+/// Headend: uploads in progress at once.
+const RECEIVER_MAX_UPLOADS_HEADEND: usize = 256;
 
 /// The receiver's bounds: one object, and what the store holds at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +100,9 @@ pub struct ReceiverLimits {
     pub max_objects: usize,
     /// The most bytes held at once.
     pub max_stored_bytes: u64,
+    /// The most uploads in progress at once ([`Receiver::begin`]), each
+    /// growing to at most [`Self::max_object_bytes`].
+    pub max_uploads: usize,
     /// The bounds an HLS playlist is read under, to check its references.
     pub hls: broadcast_hls::limits::Limits,
     /// The bounds a DASH MPD is read under, to find its initialization
@@ -118,6 +129,12 @@ impl ReceiverLimits {
                 RECEIVER_MAX_STORED_BYTES_SERVER,
                 RECEIVER_MAX_STORED_BYTES_HEADEND,
             ),
+            max_uploads: profile.select(
+                RECEIVER_MAX_UPLOADS_EMBEDDED,
+                RECEIVER_MAX_UPLOADS_DEVICE,
+                RECEIVER_MAX_UPLOADS_SERVER,
+                RECEIVER_MAX_UPLOADS_HEADEND,
+            ),
             hls: broadcast_hls::limits::Limits::for_profile(profile),
             dash: broadcast_dash::limits::Limits::for_profile(profile),
         }
@@ -141,6 +158,13 @@ impl ReceiverLimits {
     #[must_use]
     pub const fn with_max_stored_bytes(mut self, max_stored_bytes: u64) -> Self {
         self.max_stored_bytes = max_stored_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_uploads`].
+    #[must_use]
+    pub const fn with_max_uploads(mut self, max_uploads: usize) -> Self {
+        self.max_uploads = max_uploads;
         self
     }
 
@@ -381,6 +405,10 @@ pub enum Refusal {
     /// A GET or HEAD of a path the store does not hold: 404.
     #[error("object not found")]
     NotFound,
+    /// More uploads in progress than [`ReceiverLimits::max_uploads`]: 503
+    /// (§5.3 item 5d).
+    #[error("too many uploads in progress (§5.3 item 5d)")]
+    TooManyUploads,
 }
 
 impl Refusal {
@@ -396,6 +424,7 @@ impl Refusal {
             Refusal::ObjectTooLarge(_) => StatusCode::BAD_REQUEST,
             Refusal::StoreFull => StatusCode::INSUFFICIENT_STORAGE,
             Refusal::NotFound => StatusCode::NOT_FOUND,
+            Refusal::TooManyUploads => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 }
@@ -530,6 +559,40 @@ impl Deleted {
     }
 }
 
+/// The identity of one upload in progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct UploadId(u64);
+
+#[derive(Debug, Clone)]
+struct Upload {
+    id: UploadId,
+    ticket: StoreTicket,
+    body: Vec<u8>,
+    finished: Option<Bytes>,
+}
+
+/// Where a read was served from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ReadSource {
+    /// A complete object: these are all its bytes from the offset.
+    Complete,
+    /// Upload `UploadId`, still in progress: more may follow.
+    Growing(UploadId),
+}
+
+/// The bytes of one read ([`Receiver::read_at`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReadAt {
+    /// The bytes from the offset to what has arrived.
+    pub bytes: Bytes,
+    /// The media type the object is served with.
+    pub content_type: &'static str,
+    /// A complete object or an upload in progress.
+    pub source: ReadSource,
+}
+
 #[derive(Debug, Clone)]
 struct Entry {
     object: StoredObject,
@@ -542,6 +605,8 @@ struct Entry {
 #[derive(Debug, Clone)]
 pub struct Receiver {
     config: ReceiverConfig,
+    uploads: HashMap<String, Upload>,
+    next_upload: u64,
     objects: HashMap<String, Entry>,
     order: BTreeMap<u64, String>,
     next_seq: u64,
@@ -555,6 +620,8 @@ impl Receiver {
     pub fn new(config: ReceiverConfig) -> Self {
         Self {
             config,
+            uploads: HashMap::new(),
+            next_upload: 0,
             objects: HashMap::new(),
             order: BTreeMap::new(),
             next_seq: 0,
@@ -658,6 +725,13 @@ impl Receiver {
             body,
             references,
         } = prepared;
+        if self
+            .uploads
+            .get(&ticket.path)
+            .is_some_and(|u| u.finished.is_some())
+        {
+            self.uploads.remove(&ticket.path);
+        }
         let manifest_unreadable = references.is_none();
         let references = references.unwrap_or_default();
         let incoming = body.len() as u64;
@@ -772,6 +846,108 @@ impl Receiver {
             existed,
             folder_removed,
         }
+    }
+
+    /// Start an upload whose body arrives in pieces ([`Self::append`]). Until
+    /// it finishes, a read of its path ([`Self::read_at`]) is served the
+    /// bytes received so far, unless the store holds a complete object there
+    /// (#4881). A second upload to the same path replaces the first.
+    ///
+    /// # Errors
+    /// [`Refusal::TooManyUploads`] past [`ReceiverLimits::max_uploads`].
+    pub fn begin(&mut self, ticket: StoreTicket) -> Result<UploadId, Refusal> {
+        if !self.uploads.contains_key(&ticket.path)
+            && self.uploads.len() >= self.config.limits.max_uploads
+        {
+            return Err(Refusal::TooManyUploads);
+        }
+        let id = UploadId(self.next_upload);
+        self.next_upload += 1;
+        self.uploads.insert(
+            ticket.path.clone(),
+            Upload {
+                id,
+                ticket,
+                body: Vec::new(),
+                finished: None,
+            },
+        );
+        Ok(id)
+    }
+
+    /// Add `bytes` to upload `id`.
+    ///
+    /// # Errors
+    /// [`Refusal::ObjectTooLarge`] past the object bound (the upload is
+    /// dropped), [`Refusal::NotFound`] for an upload that is gone.
+    pub fn append(&mut self, id: UploadId, bytes: &[u8]) -> Result<(), Refusal> {
+        let path = self.upload_path(id).ok_or(Refusal::NotFound)?;
+        let limits = self.config.limits;
+        let Some(upload) = self.uploads.get_mut(&path) else {
+            return Err(Refusal::NotFound);
+        };
+        let length = upload.body.len().saturating_add(bytes.len()) as u64;
+        if let Err(refusal) = check_object_size(&limits, length) {
+            self.uploads.remove(&path);
+            return Err(refusal);
+        }
+        upload.body.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    /// The body of upload `id`, complete, to [`ReceiverConfig::prepare`]
+    /// and [`Self::commit`]; readers keep being served it meanwhile.
+    ///
+    /// # Errors
+    /// [`Refusal::NotFound`] for an upload that is gone.
+    pub fn finish(&mut self, id: UploadId) -> Result<(StoreTicket, Bytes), Refusal> {
+        let path = self.upload_path(id).ok_or(Refusal::NotFound)?;
+        let upload = self.uploads.get_mut(&path).ok_or(Refusal::NotFound)?;
+        let body = Bytes::from(std::mem::take(&mut upload.body));
+        upload.finished = Some(body.clone());
+        Ok((upload.ticket.clone(), body))
+    }
+
+    /// Drop upload `id`: its partial body is never stored, and readers
+    /// following it are told it is gone.
+    pub fn abort(&mut self, id: UploadId) {
+        if let Some(path) = self.upload_path(id) {
+            self.uploads.remove(&path);
+        }
+    }
+
+    fn upload_path(&self, id: UploadId) -> Option<String> {
+        self.uploads
+            .iter()
+            .find(|(_, u)| u.id == id)
+            .map(|(p, _)| p.clone())
+    }
+
+    /// The bytes of `path` from `offset` on: the complete object when the
+    /// store holds one, else an upload in progress (#4881).
+    ///
+    /// # Errors
+    /// [`Refusal::NotFound`] when neither exists.
+    pub fn read_at(&self, path: &str, offset: usize) -> Result<ReadAt, Refusal> {
+        let canonical = canonical_path(path).ok_or(Refusal::NotFound)?;
+        if let Some(entry) = self.objects.get(&canonical) {
+            let bytes = &entry.object.bytes;
+            return Ok(ReadAt {
+                bytes: bytes.slice(offset.min(bytes.len())..),
+                content_type: entry.object.content_type,
+                source: ReadSource::Complete,
+            });
+        }
+        let upload = self.uploads.get(&canonical).ok_or(Refusal::NotFound)?;
+        let bytes = match &upload.finished {
+            Some(body) => body.slice(offset.min(body.len())..),
+            None => Bytes::copy_from_slice(upload.body.get(offset..).unwrap_or_default()),
+        };
+        Ok(ReadAt {
+            bytes,
+            content_type: upload.ticket.content_type,
+            source: ReadSource::Growing(upload.id),
+        })
     }
 
     /// The object stored under `path`.
