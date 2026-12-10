@@ -93,3 +93,29 @@ def test_publish_false_cannot_claim_crates_io(tmp_path: pathlib.Path) -> None:
     toml.write_text(text[:start] + block + text[block_end:])
     with pytest.raises(gen.IndexError_, match="publish = false"):
         gen.load(root)
+
+
+def test_status_label_comes_from_manifest_publish(tmp_path: pathlib.Path) -> None:
+    """Status labels must not come from editorial lifecycle text (#4875)."""
+    _, crates = gen.load(ROOT)
+    for name, crate in crates.items():
+        manifest = gen._load_toml(ROOT / crate.path / "Cargo.toml")["package"]
+        ws_package = gen._load_toml(ROOT / "Cargo.toml")["workspace"].get("package", {})
+        publish = gen._inherit(manifest.get("publish", True), ws_package, "publish")
+        publish = publish is not False and publish != []
+        assert crate.publish == publish, name
+        label = gen._status(crate)
+        if not publish:
+            assert label == "internal, `publish = false`", (name, label)
+        else:
+            assert "publish = false" not in label, (name, label)
+    assert crates["broadcast-bitstream"].publish is True
+    assert "publish = false" not in gen._status(crates["broadcast-bitstream"])
+
+    root = _copy_inputs(tmp_path)
+    manifest = root / "broadcast-bitstream" / "Cargo.toml"
+    text = manifest.read_text().replace('[package]', '[package]\npublish = false', 1)
+    manifest.write_text(text)
+    _, changed = gen.load(root)
+    assert changed["broadcast-bitstream"].publish is False
+    assert gen._status(changed["broadcast-bitstream"]) == "internal, `publish = false`"
