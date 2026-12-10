@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Changed
+
+- Annex B NAL iteration is lazy and length-prefixed conversion can visit each NAL in the same scan, replacing a second position list and scan on the TS → CMAF video path (benchmarks 43.6% and 48.3% faster on the two larger H.264 fixtures); trailing zero-byte stripping and every existing signature are unchanged.
+
 ## [0.2.0] - 2026-12-08
 
 ### Changed

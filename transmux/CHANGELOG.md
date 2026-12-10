@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- TS mux packet interleaving uses a stable deque instead of a sorted vector with mid-inserts and front drains (`ts/h264-aac.ts` bench 362.64 → 238.34 µs, 34.3% faster), and the TS demux indexes continuity state by PID, computes gap diagnostics lazily and avoids repeated per-access-unit allocations (whole-stream benches 6.1-7.8% faster); output bytes, event order and damage reports are unchanged.
+
 ### Fixed
 
 - `StreamingTsDemux` no longer stamps PTS/DTS 0 on a data-track access unit whose PES carries no timestamp when no earlier PES on its PID did either (a `padding_stream` PES ahead of the first stamped one, or a private PES that is never stamped). There is nothing to derive a time from (ISO/IEC 13818-1 §2.4.2.6), so the sample is now delivered untimed, as a section-carried sample already is. The zero read as a time tens of thousands of seconds before the media on a live channel (broadcast-client #4859). Video and audio tracks are unchanged.
