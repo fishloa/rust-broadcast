@@ -126,6 +126,9 @@ const BASIC_HEADER_3BYTE_MAX_CSID: u32 = 65599;
 /// Byte shift of a multi-byte field's second byte.
 const BYTE_SHIFT: u32 = 8;
 
+/// Drop the consumed prefix once it is more than this fraction of `pending`.
+const COMPACT_PREFIX_DIVISOR: usize = 2;
+
 /// Factor giving the not-yet-parsed `pending` budget its backstop.
 const PENDING_BUDGET_FACTOR: usize = 2;
 
@@ -662,15 +665,17 @@ struct CsidState {
 pub struct ChunkAssembler {
     chunk_size: ChunkSize,
     csids: BTreeMap<ChunkStreamId, CsidState>,
-    /// Bytes carried over from a previous `push` call that did not yet form
-    /// a complete chunk (partial basic header, message header, extended
-    /// timestamp, or payload slice).
+    /// Bytes carried over from input that did not yet form a complete
+    /// chunk (partial basic header, message header, extended timestamp, or
+    /// payload slice). The consumed prefix stays in place until
+    /// [`Self::compact`] drops it.
     pending: Vec<u8>,
     /// How many bytes at the front of `pending` have already been consumed
-    /// by chunks parsed earlier in the current [`Self::next_message`] call,
-    /// but not yet physically dropped. Dropping them is deferred to one
-    /// [`Self::compact`] per `next_message` return rather than done per
-    /// chunk — see `compact`'s doc for why that matters.
+    /// by chunks parsed by earlier [`Self::next_message`] calls but not yet
+    /// physically dropped. Dropping the prefix is deferred until it is at
+    /// least half of `pending` or input is fed again, so a burst of small
+    /// messages costs one memmove instead of one per message (see
+    /// [`Self::compact`]).
     cursor: usize,
     /// Total payload bytes currently reserved across all in-progress
     /// (incomplete) messages — #1108/RTMP-W1. A new message reserves its
@@ -856,6 +861,7 @@ impl ChunkAssembler {
     /// Nothing is parsed here, so this never fails: an incomplete chunk or
     /// message stays buffered until more bytes arrive.
     pub fn feed(&mut self, input: &[u8]) {
+        self.compact();
         self.pending.extend_from_slice(input);
     }
 
@@ -865,7 +871,7 @@ impl ChunkAssembler {
     /// much of that slice has been parsed.
     #[must_use]
     pub fn pending_len(&self) -> usize {
-        self.pending.len()
+        self.pending.len() - self.cursor
     }
 
     /// Replace the bytes [`feed`](Self::feed)ed so far with `now`, returning
@@ -891,13 +897,12 @@ impl ChunkAssembler {
     ///
     /// Each chunk's payload bytes are appended in place to that csid's own
     /// persistent `CsidState::payload` buffer (never cloned), and the
-    /// consumed prefix of `pending` is only physically dropped once, when
-    /// this call returns (see `Self::compact`) — not once per chunk. A
-    /// message split across many small chunks (e.g. an 8 MiB message at a
-    /// 1-byte chunk size) used to cost O(`message_length`^2 /
-    /// `chunk_size`) — clone the whole accumulated payload on every
-    /// continuation chunk, and shift the rest of `pending` down on every
-    /// chunk's drain — and now costs O(`message_length`).
+    /// consumed prefix of `pending` is only physically dropped once it is
+    /// more than half the buffer (or the next `feed` arrives), not once per
+    /// message. A burst of small messages in one buffer therefore costs one
+    /// memmove instead of one per message, while a message split across many
+    /// small chunks (e.g. an 8 MiB message at a 1-byte chunk size) costs
+    /// O(`message_length`) overall.
     ///
     /// Because each call stops at one message, the caller can apply that
     /// message's effect on the chunk stream (a Set Chunk Size, §5.4.1) with
@@ -980,9 +985,9 @@ impl ChunkAssembler {
             // Disjoint field borrows: the parse input is a slice of
             // `pending` while the commit target is `csids`, so `pending`
             // is briefly moved out to satisfy the borrow checker. Every
-            // return path below restores it (with the consumed prefix
-            // still in place — compaction happens in `compact`, once per
-            // return, not per chunk).
+            // return path below restores it with the cursor still in
+            // place; compaction is deferred until the caller has enough
+            // unconsumed bytes to make the memmove worthwhile.
             let pending = core::mem::take(&mut self.pending);
             let mut cursor = self.cursor;
             let outcome = loop {
@@ -1055,8 +1060,10 @@ impl ChunkAssembler {
             self.cursor = cursor;
             match outcome {
                 Ok(Some((msg, cursor))) => {
-                    self.cursor = 0;
-                    self.pending.drain(..cursor);
+                    self.cursor = cursor;
+                    if self.cursor > self.pending.len() / COMPACT_PREFIX_DIVISOR {
+                        self.compact();
+                    }
                     Ok(Some(msg))
                 }
                 Ok(None) => {
@@ -1078,13 +1085,12 @@ impl ChunkAssembler {
     }
 
     /// Physically drop the front `self.cursor` bytes of `pending` (the
-    /// prefix already consumed by chunks parsed earlier in this call) and
-    /// reset the cursor to 0. Called once per [`Self::next_message`]
-    /// return, never per chunk inside its loop: a `Vec::drain` from the
-    /// front is O(remaining length), so doing it once per *chunk* while a
-    /// single message was still being reassembled out of many small chunks
-    /// was, independently of the payload-clone cost, itself enough to make
-    /// reassembly quadratic in the chunk count.
+    /// prefix already consumed by chunks parsed by earlier calls) and
+    /// reset the cursor to 0. Once a message is returned, the caller may
+    /// defer this until the prefix is more than half the buffer or until
+    /// more input is fed, so a burst of small messages costs one memmove
+    /// instead of one per message. `next_message` still calls this when it
+    /// runs out of input or hits a framing error.
     ///
     /// A caller that switches chunk size between messages with
     /// [`set_chunk_size`](Self::set_chunk_size) calls this once first, so
@@ -3935,5 +3941,135 @@ mod invalid_csid_tests {
         assert_eq!(assembler.pending_len(), 3);
         assembler.feed(b"de");
         assert_eq!(assembler.pending_len(), 5);
+    }
+
+    /// Pre-fix compaction: drain the consumed prefix after every returned
+    /// message, before the next one is parsed. Kept as the oracle for the
+    /// deferred-compaction path.
+    struct OldCompaction {
+        inner: ChunkAssembler,
+    }
+
+    impl OldCompaction {
+        fn next_message(&mut self) -> Result<Option<Message>> {
+            let message = self.inner.next_message()?;
+            self.inner.compact();
+            Ok(message)
+        }
+    }
+
+    fn random_u64(state: &mut u64) -> u64 {
+        *state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        *state
+    }
+
+    fn generated_message(csid: u32, timestamp: u32, payload: Vec<u8>) -> Message {
+        Message {
+            chunk_stream_id: ChunkStreamId::new(csid),
+            timestamp: Timestamp::from_millis(timestamp),
+            message_type_id: MessageTypeId::Audio,
+            message_stream_id: MessageStreamId::new(1),
+            payload,
+        }
+    }
+
+    fn generated_wire(seed: u64, count: usize) -> Vec<u8> {
+        let mut state = seed;
+        let mut writer = ChunkWriter::new();
+        let mut wire = Vec::new();
+        for index in 0..count {
+            let length = (random_u64(&mut state) % 400) as usize;
+            let csid = 3 + (random_u64(&mut state) % 5) as u32;
+            let payload = (0..length).map(|_| random_u64(&mut state) as u8).collect();
+            wire.extend_from_slice(
+                &writer
+                    .write(&generated_message(csid, index as u32, payload))
+                    .unwrap(),
+            );
+        }
+        wire
+    }
+
+    fn compare_with_oracle(wire: &[u8], step: usize) {
+        let mut new = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+        let mut old = OldCompaction {
+            inner: ChunkAssembler::new(TEST_CHUNK_LIMITS),
+        };
+        let mut offset = 0usize;
+        while offset < wire.len() || new.pending_len() > 0 {
+            let take = step.min(wire.len() - offset);
+            new.feed(&wire[offset..offset + take]);
+            old.inner.feed(&wire[offset..offset + take]);
+            offset += take;
+            assert_eq!(new.pending_len(), old.inner.pending_len());
+            loop {
+                let got = format!("{:?}", new.next_message());
+                let want = format!("{:?}", old.next_message());
+                assert_eq!(got, want, "message mismatch at offset {offset}");
+                assert_eq!(new.pending_len(), old.inner.pending_len());
+                assert_eq!(new.take_damage(), old.inner.take_damage());
+                if got == "Ok(None)" || got.starts_with("Err(") {
+                    break;
+                }
+            }
+            if take == 0 {
+                break;
+            }
+        }
+    }
+
+    /// A message drained before the next `feed` leaves a deferred cursor in
+    /// place; both assemblers must still agree on pending bytes and the
+    /// messages that follow.
+    fn compare_with_oracle_midfeed(wire: &[u8]) {
+        let mut new = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+        let mut old = OldCompaction {
+            inner: ChunkAssembler::new(TEST_CHUNK_LIMITS),
+        };
+        let split = wire.len() / 2;
+        new.feed(&wire[..split]);
+        old.inner.feed(&wire[..split]);
+        assert_eq!(
+            format!("{:?}", new.next_message()),
+            format!("{:?}", old.next_message())
+        );
+        new.feed(&wire[split..]);
+        old.inner.feed(&wire[split..]);
+        assert_eq!(new.pending_len(), old.inner.pending_len());
+        loop {
+            let got = format!("{:?}", new.next_message());
+            let want = format!("{:?}", old.next_message());
+            assert_eq!(got, want);
+            assert_eq!(new.take_damage(), old.inner.take_damage());
+            if got == "Ok(None)" || got.starts_with("Err(") {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn deferred_compaction_matches_per_message_drain() {
+        let generated = generated_wire(0xC0FFEE, 64);
+        compare_with_oracle(&generated, generated.len());
+        compare_with_oracle(&generated, 1);
+        compare_with_oracle(&generated, 97);
+        compare_with_oracle_midfeed(&generated);
+
+        let fixture = test_fixtures::read("flv/av.flv");
+        let mut writer = ChunkWriter::new();
+        let mut wire = Vec::new();
+        for (index, chunk) in fixture.chunks(97).enumerate() {
+            wire.extend_from_slice(
+                &writer
+                    .write(&generated_message(6, index as u32, chunk.to_vec()))
+                    .unwrap(),
+            );
+        }
+        compare_with_oracle(&wire, wire.len());
+        compare_with_oracle(&wire, 1);
+        compare_with_oracle(&wire, 251);
+        compare_with_oracle_midfeed(&wire);
     }
 }
