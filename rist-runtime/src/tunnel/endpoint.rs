@@ -992,8 +992,9 @@ impl Tunnel {
     /// decrypted to a RIST message (the only check AES-CTR without
     /// authentication allows, §7.3), which also marks the current receive
     /// key as in use by the peer.
-    #[cfg_attr(not(feature = "psk"), allow(unused_variables))]
     fn authentic(&mut self, header: &GreHeader, payload: &TunnelPayload<'_>) -> bool {
+        #[cfg(not(feature = "psk"))]
+        let _ = (header, payload);
         #[cfg(feature = "psk")]
         if let Some(psk) = &mut self.psk {
             let recognised = header.nonce.is_some()
@@ -1016,8 +1017,10 @@ impl Tunnel {
     fn classify(
         &mut self,
         packet: &GrePacket<'_>,
-        #[cfg_attr(not(feature = "psk"), allow(unused_variables))] now: Instant,
+        now: Instant,
     ) -> core::result::Result<Vec<u8>, DiscardReason> {
+        #[cfg(not(feature = "psk"))]
+        let _ = now;
         if !packet.header.rist_version.is_processable() {
             return Err(DiscardReason::UnknownVersion);
         }
@@ -1095,9 +1098,11 @@ impl Tunnel {
     fn on_payload(
         &mut self,
         payload: &TunnelPayload<'_>,
-        #[cfg_attr(not(feature = "psk"), allow(unused_variables))] header: &GreHeader,
-        #[cfg_attr(not(feature = "psk"), allow(unused_variables))] now: Instant,
+        header: &GreHeader,
+        now: Instant,
     ) -> Result<()> {
+        #[cfg(not(feature = "psk"))]
+        let _ = (header, now);
         if let Some(datagram) = payload.reduced_overhead() {
             self.events.push_back(TunnelEvent::Datagram {
                 source_port: datagram.source_port,

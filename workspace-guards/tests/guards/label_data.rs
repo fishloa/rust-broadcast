@@ -1462,8 +1462,8 @@ pub const TABLE: &[Crate] = &[
     // `rist-runtime`'s spec/field enums: [`rist_runtime::RttEchoKind`]
     // (TR-06-1 §5.2.6), [`rist_runtime::ReportPart`] (the SR/RR that opens a
     // compound, RFC 3550 §6.1), the TR-06-2 tunnel fields (`RistVersion`,
-    // `PskKeyLength`, `ProtocolType`, `PassphraseSlot`) and the engine labels
-    // (`Role`, `TunnelState`, `DiscardReason`, `Fed`). [`rist_runtime::Error`]
+    // `PskKeyLength`, `ProtocolType`, `PassphraseSlot`, `PskHeaderError`) and
+    // the engine labels (`Role`, `TunnelState`, `DiscardReason`). [`rist_runtime::Error`]
     // is a structured error type; `TunnelPayload`, `VsfPacket` and
     // `TunnelEvent` are data-carrying ADTs (a decoded message or event), not
     // labels; all are skipped.
@@ -1474,9 +1474,9 @@ pub const TABLE: &[Crate] = &[
         skip: &["Error", "TunnelPayload", "VsfPacket", "TunnelEvent"],
         expected: Some(&[
             "DiscardReason",
-            "Fed",
             "PassphraseSlot",
             "ProtocolType",
+            "PskHeaderError",
             "PskKeyLength",
             "ReportPart",
             "RistVersion",

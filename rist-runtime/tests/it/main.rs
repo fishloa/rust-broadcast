@@ -13,6 +13,8 @@ mod rist_fixture_range_nack_pcap;
 mod round_trip;
 mod short_buffers;
 mod spec_vectors;
+#[cfg(feature = "psk")]
 mod support_nonces;
 mod tunnel_endpoint;
+#[cfg(feature = "psk")]
 mod tunnel_psk;

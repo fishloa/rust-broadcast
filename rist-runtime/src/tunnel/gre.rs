@@ -633,6 +633,24 @@ mod tests {
     }
 
     #[test]
+    fn rfc2784_discard_bits_are_1_4_and_5_only() {
+        for (byte0, discard) in [
+            (0x40, true),
+            (0x08, true),
+            (0x04, true),
+            (0x02, false),
+            (0x01, false),
+            (0x30, false),
+        ] {
+            let h = GreHeader::parse(&[byte0, 0x10, 0xCC, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+            assert_eq!(h.discard_per_rfc2784(), discard, "{byte0:#04x}");
+        }
+        let h = GreHeader::new(ProtocolType::Vsf, RistVersion::CURRENT)
+            .with_key_length(PskKeyLength::Aes256);
+        assert_eq!(h.try_to_bytes().unwrap(), [0x00, 0x50, 0xCC, 0xE0]);
+    }
+
+    #[test]
     fn a_truncated_optional_word_is_too_short() {
         assert!(matches!(
             GreHeader::parse(&[0x30, 0x10, 0xCC, 0xE0, 0, 0, 0, 1, 0, 0]),
@@ -664,6 +682,21 @@ mod tests {
             "other(0x86DD)"
         );
         assert_eq!(alloc::format!("{}", ProtocolType::Vsf), "VSF");
+        assert_eq!(
+            ProtocolType::Other(0xCCE0),
+            ProtocolType::Vsf,
+            "equality is by value"
+        );
+        assert_eq!(
+            RistVersion::Reserved(FieldValue::from_bits(2)),
+            RistVersion::Tr2022
+        );
+        let set: alloc::collections::BTreeSet<u16> =
+            [ProtocolType::Other(0x0800), ProtocolType::Ipv4]
+                .iter()
+                .map(|p| p.get())
+                .collect();
+        assert_eq!(set.len(), 1);
     }
 
     #[test]
