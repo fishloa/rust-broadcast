@@ -129,7 +129,8 @@ pub enum Unsupported {
     /// Segment Sequence of Segment Sequences): ISO/IEC 23009-1:2026
     /// 5.3.9.7.1 case 3 describes it with a `P@p` the schema does not have
     /// and an inner `P@k` that Table 25 forbids in a Pattern referenced from
-    /// another Pattern, so no layout can be derived from the edition.
+    /// another Pattern, so no layout can be derived from the edition. Open
+    /// upstream as <https://github.com/MPEGGroup/DASHSchema/issues/175>.
     NestedSegmentSequencePattern,
 }
 

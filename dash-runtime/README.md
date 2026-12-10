@@ -29,7 +29,7 @@ Use it to build a DASH player or repackager without taking a dependency on an HT
 - Demultiplex media, decrypt, or handle MPEG-2 TS / WebM segments, subtitles, trick modes, EventStream surfacing, MPD patch or xlink resolution (xlink `resolve-to-zero` is honoured, other remote elements are reported).
 - Implement `data:` addresses, open-ended byte ranges or hierarchical `sidx`: each is a typed `Unsupported` error that drops the Representation instead of misreading it.
 
-**Segment sequences (5.3.9.7) are supported.** Tested on real livesim2 snapshots: `SegmentTemplate@k` with `$SubNumber$`, `S@k` with `$Time$`, and `SegmentSequenceProperties`. Built from the published edition and marked **spec-only** (no real file exists): `S@ssp` with `Pattern`/`P@k`, and `@endSubNumber`. **Refused: spec contradiction**: a `Pattern` of Patterns (`P@ssp`, 5.3.9.7.1 case 3 against Table 25) is a typed `Unsupported` error that drops the Representation. See `docs/COVERAGE.md`.
+**Segment sequences (5.3.9.7) are supported.** Tested on real livesim2 snapshots: `SegmentTemplate@k` with `$SubNumber$`, `S@k` with `$Time$`, and `SegmentSequenceProperties`. Built from the published edition and marked **spec-only** (no real file exists): `S@ssp` with `Pattern`/`P@k`, and `@endSubNumber`. **Refused: spec contradiction**: a `Pattern` of Patterns (`P@ssp`, 5.3.9.7.1 case 3 against Table 25) is a typed `Unsupported` error that drops the Representation (open upstream as https://github.com/MPEGGroup/DASHSchema/issues/175). See `docs/COVERAGE.md`.
 
 ## Standards supported
 
