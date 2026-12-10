@@ -4662,7 +4662,6 @@ fn tstd_pmt_descriptors_are_applied() {
         .with_tstd_stream_rate_bps(8_000_000);
     let mut monitor = ConformanceMonitor::with_config(config);
     monitor.configure_main_tstd(&parsed, Duration::ZERO);
-    eprintln!("DBG events={:?}", monitor.events());
     assert_eq!(
         monitor
             .main_tstd()
