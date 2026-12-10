@@ -210,15 +210,7 @@ pub const TABLE: &[Crate] = &[
     plain!("container-probe"),
     plain!("broadcast-smooth"),
     plain!("smooth-runtime"),
-    Crate {
-        name: "dvr-runtime",
-        allow: &[],
-        type_allow: &[],
-        facade: &[(
-            "media_plane",
-            "with `fs`, the archive's segment sequence is the Trunk's own `SegmentSeq`, so a recorder hands items to the writer without a conversion; the facade disappears when `fs` is off",
-        )],
-    },
+    plain!("dvr-runtime"),
     plain!("isobmff"),
     plain!("isobmff-tokio"),
 ];

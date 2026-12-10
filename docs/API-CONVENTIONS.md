@@ -109,12 +109,6 @@ One type per concept:
 
 A publishable crate's public API (signatures, public fields, trait bounds, associated types, error variant payloads, `pub use`) names no type from a third-party crate, because that crate's next breaking release would force a breaking release of ours and of every crate that re-exposes it. Pre-1.0 dependencies (`rtsp-types`, `sdp-types`, `quick-xml`, `headers`, `rustls`) are the worst. Wrap the type (`broadcast_common::sdp::SdpMedia`, `rtsp_runtime::{Method, StatusCode}`) or take a plain value (`jiff::Timestamp`, `&str`), and use the library inside; an error keeps the library's error as a `dyn Error` source or its message, never as a payload type. A crate also does not re-export a sibling's type (`pub use other_crate::X`): callers import it from the owner. A `pub use` of a sibling stays only as a documented facade, recorded in the guard table with its reason.
 
-Documented sibling facades, each recorded in the guard table:
-
-| crate | sibling | why |
-|---|---|---|
-| `dvr-runtime` | `media_plane` | With `fs`, the archive's segment sequence is the Trunk's own `SegmentSeq`, so the recorder hands items to the writer without converting their numbers. |
-
 The exceptions, each with its reason, are the `GLOBAL_EXCEPTIONS` of `workspace-guards/tests/guards/foreign_types_data.rs`:
 
 | crate | why it may appear |
