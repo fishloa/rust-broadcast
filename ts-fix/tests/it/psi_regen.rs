@@ -9,12 +9,16 @@ use crate::support::{
     PAT_PID, PMT1_PID, PMT2_PID, build_two_program_ts_with_cycled_psi as build_two_program_ts,
     dummy_es_packet, null_packet, serialize_pat, serialize_pmt,
 };
+use broadcast_core::damage::{DamageKind, Severity};
 use broadcast_core::error::WireError;
 use broadcast_core::traits::{Parse, Serialize};
 use dvb_si::descriptors::DescriptorLoop;
 use dvb_si::tables::SectionVersion;
 use dvb_si::tables::pat::{PatEntry, PatSection};
 use dvb_si::tables::pmt::{self, PmtSection, PmtStream, StreamType};
+use dvb_si::tables::psi_split::{
+    PAT_ENTRY_BYTES, PAT_SECTION_FIXED_BYTES, split_psi_loop,
+};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{SectionReassembler, TsHeader, extract_ts_payload};
@@ -1569,11 +1573,24 @@ fn over_cap_pmt_bytes() -> Vec<u8> {
 fn regen_psi_reports_a_pmt_the_section_cap_refuses() {
     let mut engine = TsFix::builder().regen_psi().build().expect("engine");
     let section = over_cap_pmt_bytes();
-    for packet in SectionPacketiser::new(Pid::from_const(0x1000)).packetise(&[&section]) {
-        engine.push(&packet, |_| {}).expect("valid TS packet");
+    let packets = SectionPacketiser::new(Pid::from_const(0x1000)).packetise(&[&section]);
+    for _ in 0..2 {
+        for packet in &packets {
+            engine.push(packet, |_| {}).expect("valid TS packet");
+        }
     }
     let reports = engine.take_damage();
-    assert_eq!(reports.len(), 1, "the over-cap PMT is reported once");
+    assert_eq!(
+        reports.len(),
+        1,
+        "one report per PMT version/content, not per repetition"
+    );
+    assert_eq!(reports[0].kind(), DamageKind::MetadataUninterpreted);
+    assert_eq!(reports[0].severity(), Severity::Informational);
+    assert_eq!(
+        reports[0].what(),
+        "PMT section over the H.222.0 PSI cap: forwarded unchanged"
+    );
     assert!(
         matches!(
             reports[0].cause(),
@@ -1582,5 +1599,46 @@ fn regen_psi_reports_a_pmt_the_section_cap_refuses() {
         ),
         "report carries the typed cap cause, got {:?}",
         reports[0].cause()
+    );
+}
+
+#[test]
+fn regen_psi_emits_a_split_pat_once_per_input_repetition() {
+    let entries: Vec<PatEntry> = (1..=260u16)
+        .map(|n| PatEntry::new(n, Pid::from_const(0x1000 + n)))
+        .collect();
+    let original: Vec<Vec<u8>> = split_psi_loop(
+        &entries,
+        PAT_SECTION_FIXED_BYTES,
+        |_| PAT_ENTRY_BYTES,
+        |slice, number, last| {
+            PatSection::new(1, 0, true, number, last, slice.to_vec()).try_to_bytes()
+        },
+    )
+    .expect("original PAT splits");
+    let expected_pat_packets = {
+        let views: Vec<&[u8]> = original.iter().map(Vec::as_slice).collect();
+        SectionPacketiser::new(PAT_PID).packetise(&views).len()
+    };
+    assert!(expected_pat_packets > 2, "the fixture must span packets");
+
+    let mut input = Vec::new();
+    for program in 1..=260u16 {
+        input.extend(pmt_packets(program, Pid::from_const(0x1000 + program), Vec::new()));
+    }
+    let views: Vec<&[u8]> = original.iter().map(Vec::as_slice).collect();
+    for packet in SectionPacketiser::new(PAT_PID).packetise(&views) {
+        input.push(packet);
+    }
+
+    let input: Vec<u8> = input.into_iter().flatten().collect();
+    let output = run(&input, |b| b.regen_psi());
+    let emitted_pat_packets = output
+        .chunks_exact(188)
+        .filter(|packet| pid_from_packet(packet) == PAT_PID)
+        .count();
+    assert_eq!(
+        emitted_pat_packets, expected_pat_packets,
+        "one regenerated section set per PAT repetition, not one per input packet"
     );
 }

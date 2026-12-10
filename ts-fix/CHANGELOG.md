@@ -4,11 +4,11 @@
 
 ### Added
 
-- `TsFix::take_damage()` drains reports for content the engine could not carry. A PMT that exceeds the H.222.0 PSI section cap is reported with its typed cause.
+- `TsFix::take_damage()` drains conformance findings. An over-cap PMT is reported once per version/content as `MetadataUninterpreted` with the typed cap cause: the PMT is forwarded unchanged because it cannot be rebuilt in-cap.
 
 ### Fixed
 
-- `regen_psi` splits a PAT longer than one section at program boundaries and packetises every section, instead of dropping the PAT when the list passed 253 programs.
+- `regen_psi` splits a PAT longer than one section at program boundaries and packetises every section, instead of dropping the PAT when the list passed 253 programs. A split PAT is emitted once per input PAT repetition, not once per packet, so a k-section set is not multiplied by the input packet count.
 
 ### Documentation
 
