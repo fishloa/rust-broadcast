@@ -506,7 +506,7 @@ pub const TABLE: &[Crate] = &[
                 SENTINEL,
             ),
             (
-                "src/ts_demux.rs",
+                "src/ts_demux/parts/part2.rs",
                 "broadcast_bitstream::nal::pps_pic_parameter_set_id(nal_codec_of(codec), nal).unwrap_or(u64::MAX)",
                 SENTINEL,
             ),
