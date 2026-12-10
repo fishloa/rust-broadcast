@@ -87,19 +87,16 @@ pub fn update(mut state: u32, bytes: &[u8]) -> u32 {
     let mut groups = bytes.chunks_exact(SLICE_BYTES);
     for group in &mut groups {
         let mut word = state;
-        for index in 0..SLICE_HALF {
-            word ^= u32::from(group[index])
-                << ((SLICE_HALF - 1 - index) as u32 * CRC_STEP_BITS);
+        for (index, &byte) in group.iter().enumerate().take(SLICE_HALF) {
+            word ^= u32::from(byte) << ((SLICE_HALF - 1 - index) as u32 * CRC_STEP_BITS);
         }
         let word_bytes = word.to_be_bytes();
         let mut mixed = 0u32;
-        for index in 0..SLICE_BYTES {
-            let idx = if index < SLICE_HALF {
-                word_bytes[index]
-            } else {
-                group[index]
-            };
+        for (index, &idx) in word_bytes.iter().enumerate().take(SLICE_HALF) {
             mixed ^= SLICE_TABLES[SLICE_BYTES - 1 - index][idx as usize];
+        }
+        for (index, &byte) in group.iter().enumerate().skip(SLICE_HALF) {
+            mixed ^= SLICE_TABLES[SLICE_BYTES - 1 - index][byte as usize];
         }
         state = mixed;
     }
