@@ -74,7 +74,9 @@
 //! feature.
 
 use aes::cipher::array::Array;
-use aes::cipher::{Block, BlockModeDecrypt, BlockModeEncrypt, InnerIvInit, KeyInit, KeyIvInit, StreamCipher};
+use aes::cipher::{
+    Block, BlockModeDecrypt, BlockModeEncrypt, InnerIvInit, KeyInit, KeyIvInit, StreamCipher,
+};
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use bytes::{Bytes, BytesMut};
 
@@ -504,8 +506,7 @@ pub(crate) fn cbcs_pattern(
                 let (blocks, _) = Array::<u8, aes::cipher::consts::U16>::slice_as_chunks_mut(
                     &mut range[offset..offset + run_len],
                 );
-                let mut dec =
-                    Aes128CbcDec::inner_iv_init(cipher.clone(), &(*chain_iv).into());
+                let mut dec = Aes128CbcDec::inner_iv_init(cipher.clone(), &(*chain_iv).into());
                 dec.decrypt_blocks(blocks);
                 *chain_iv = next_chain;
             }
@@ -515,8 +516,7 @@ pub(crate) fn cbcs_pattern(
                 // only be read *after* the in-place encryption pass writes
                 // it (unlike decrypt, which already holds the ciphertext
                 // before touching the buffer).
-                let mut enc =
-                    Aes128CbcEnc::inner_iv_init(cipher.clone(), &(*chain_iv).into());
+                let mut enc = Aes128CbcEnc::inner_iv_init(cipher.clone(), &(*chain_iv).into());
                 for chunk in range[offset..offset + run_len].chunks_exact_mut(KEY_LEN) {
                     let block: &mut Block<aes::Aes128> = chunk
                         .try_into()
@@ -1245,7 +1245,8 @@ mod tests {
             match op {
                 CbcsOp::Decrypt => {
                     let mut next_chain = [0u8; KEY_LEN];
-                    next_chain.copy_from_slice(&range[offset + run_len - KEY_LEN..offset + run_len]);
+                    next_chain
+                        .copy_from_slice(&range[offset + run_len - KEY_LEN..offset + run_len]);
                     let mut dec = Aes128CbcDec::new(key.into(), (&*chain_iv).into());
                     for chunk in range[offset..offset + run_len].chunks_exact_mut(KEY_LEN) {
                         let block: &mut Block<aes::Aes128> = chunk
@@ -1308,11 +1309,13 @@ mod tests {
                         cbcs_pattern(&key, &mut fast_iv, crypt, skip, &mut fast, op);
                         cbcs_pattern_old(&key, &mut slow_iv, crypt, skip, &mut slow, op);
                         assert_eq!(fast, slow, "len {len} pattern {crypt}:{skip} {op:?}");
-                        assert_eq!(fast_iv, slow_iv, "chain IV len {len} pattern {crypt}:{skip}");
+                        assert_eq!(
+                            fast_iv, slow_iv,
+                            "chain IV len {len} pattern {crypt}:{skip}"
+                        );
                     }
                 }
             }
         }
     }
-
 }

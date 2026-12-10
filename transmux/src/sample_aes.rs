@@ -35,7 +35,9 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 
 use aes::cipher::array::Array;
-use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, InnerIvInit, KeyInit, KeyIvInit, block_padding::Pkcs7};
+use aes::cipher::{
+    BlockModeDecrypt, BlockModeEncrypt, InnerIvInit, KeyInit, KeyIvInit, block_padding::Pkcs7,
+};
 
 use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
@@ -95,11 +97,7 @@ fn cbc_encrypt_blocks_in_place(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], data: 
 
 /// Encrypt with a caller-owned expanded cipher, reused across every block and
 /// every pattern run in one sample.
-fn cbc_encrypt_blocks_with(
-    cipher: &aes::Aes128,
-    iv: &[u8; BLOCK_LEN],
-    data: &mut [u8],
-) {
+fn cbc_encrypt_blocks_with(cipher: &aes::Aes128, iv: &[u8; BLOCK_LEN], data: &mut [u8]) {
     if data.is_empty() {
         return;
     }
@@ -119,11 +117,7 @@ fn cbc_decrypt_blocks_in_place(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], data: 
 
 /// Decrypt with a caller-owned expanded cipher, using the CBC backend's
 /// multi-block path for runs longer than one block.
-fn cbc_decrypt_blocks_with(
-    cipher: &aes::Aes128,
-    iv: &[u8; BLOCK_LEN],
-    data: &mut [u8],
-) {
+fn cbc_decrypt_blocks_with(cipher: &aes::Aes128, iv: &[u8; BLOCK_LEN], data: &mut [u8]) {
     if data.is_empty() {
         return;
     }
@@ -1155,7 +1149,12 @@ mod tests {
     }
     /// Pre-optimisation Sample-AES CBC helpers, kept as a test oracle: a fresh
     /// `Aes128Cbc*::new(key, iv)` for every block/pattern run.
-    fn old_cbc_chained(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], data: &mut [u8], encrypt: bool) -> [u8; BLOCK_LEN] {
+    fn old_cbc_chained(
+        key: &[u8; KEY_LEN],
+        iv: &[u8; BLOCK_LEN],
+        data: &mut [u8],
+        encrypt: bool,
+    ) -> [u8; BLOCK_LEN] {
         let mut state = *iv;
         if data.is_empty() {
             return state;
@@ -1205,7 +1204,12 @@ mod tests {
         }
     }
 
-    fn old_h264_transform(key: &[u8; KEY_LEN], iv: &[u8; BLOCK_LEN], nal: &mut [u8], encrypt: bool) {
+    fn old_h264_transform(
+        key: &[u8; KEY_LEN],
+        iv: &[u8; BLOCK_LEN],
+        nal: &mut [u8],
+        encrypt: bool,
+    ) {
         let mut offset = H264_CLEAR_PREFIX_LEN;
         let mut chain = *iv;
         while offset < nal.len() {
@@ -1280,9 +1284,13 @@ mod tests {
                 let mut slow = nal.to_vec();
                 h264_transform_pattern(&key, &iv, &mut fast, encrypt);
                 old_h264_transform(&key, &iv, &mut slow, encrypt);
-                assert_eq!(fast, slow, "fixture NAL len {} encrypt {encrypt}", nal.len());
+                assert_eq!(
+                    fast,
+                    slow,
+                    "fixture NAL len {} encrypt {encrypt}",
+                    nal.len()
+                );
             }
         }
     }
-
 }
