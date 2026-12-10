@@ -471,6 +471,10 @@ pub enum SoundFormat {
     G711ALaw,
     /// 8: G.711 mu-law logarithmic PCM.
     G711MuLaw,
+    /// 9: `ExHeader`, the Enhanced RTMP audio header (E-RTMP v2 "Enhanced
+    /// Audio"): the low nibble is an `AudioPacketType` and a FourCC names
+    /// the codec ([`super::ExAudioTag`]).
+    ExHeader,
     /// 10: AAC, carried as `AACAUDIODATA` (§E.4.2.2).
     Aac,
     /// 11: Speex.
@@ -479,7 +483,7 @@ pub enum SoundFormat {
     Mp3_8Khz,
     /// 15: device-specific sound.
     DeviceSpecific,
-    /// 9: reserved by the specification.
+    /// Reserved by the specification (no code is, since E-RTMP assigned 9).
     Reserved(u8),
     /// 12, 13: outside the table, carried as written.
     Unknown(u8),
@@ -498,6 +502,7 @@ impl SoundFormat {
             Self::Nellymoser => 6,
             Self::G711ALaw => 7,
             Self::G711MuLaw => 8,
+            Self::ExHeader => 9,
             Self::Aac => 10,
             Self::Speex => 11,
             Self::Mp3_8Khz => 14,
@@ -518,6 +523,7 @@ impl SoundFormat {
             6 => Self::Nellymoser,
             7 => Self::G711ALaw,
             8 => Self::G711MuLaw,
+            9 => Self::ExHeader,
             10 => Self::Aac,
             11 => Self::Speex,
             14 => Self::Mp3_8Khz,
@@ -539,6 +545,7 @@ impl SoundFormat {
             Self::Nellymoser => "Nellymoser",
             Self::G711ALaw => "G.711 A-law",
             Self::G711MuLaw => "G.711 mu-law",
+            Self::ExHeader => "ExHeader",
             Self::Aac => "AAC",
             Self::Speex => "Speex",
             Self::Mp3_8Khz => "MP3 8 kHz",
@@ -1416,7 +1423,7 @@ fn find_property<'a>(properties: &'a [(String, Amf0Value)], name: &str) -> Optio
 /// The `f64` methods (`trunc`, `is_finite`) are `std`-only, so the core build
 /// (no `std`, no `target`/`tokio`) decides the same way through the
 /// `PartialOrd`/`PartialEq` comparisons the values themselves support.
-fn whole_number(value: f64) -> Option<u64> {
+pub(crate) fn whole_number(value: f64) -> Option<u64> {
     const LOWEST: f64 = 0.0;
     // A NaN fails the comparison, so it is ruled out with every other value
     // outside the range.

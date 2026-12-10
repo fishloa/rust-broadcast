@@ -565,7 +565,7 @@ fn every_header_code_round_trips_with_its_label() {
             6 => "Nellymoser",
             7 => "G.711 A-law",
             8 => "G.711 mu-law",
-            9 => "reserved",
+            9 => "ExHeader",
             10 => "AAC",
             11 => "Speex",
             14 => "MP3 8 kHz",
@@ -605,9 +605,10 @@ fn every_header_code_round_trips_with_its_label() {
             ["sequence header", "raw", "unknown", "unknown"][usize::from(code)]
         );
     }
+    assert_eq!(alloc::format!("{}", SoundFormat::from_code(9)), "ExHeader");
     assert_eq!(
-        alloc::format!("{}", SoundFormat::from_code(9)),
-        "reserved(0x09)"
+        alloc::format!("{}", SoundFormat::from_code(12)),
+        "unknown(0x0C)"
     );
     assert_eq!(alloc::format!("{}", CodecId::Avc), "AVC");
 }

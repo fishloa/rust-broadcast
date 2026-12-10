@@ -20,15 +20,24 @@
 //! Spec: `private/specs-verified/rtmp/rtmp-runtime/rtmp.md` sections 6.6 and 9.
 //!
 //! What a tag *body* is — `VideoTagHeader`+`AVCVIDEOPACKET` (§E.4.3),
-//! `AudioTagHeader`+`AACAUDIODATA` (§E.4.2) and the `onMetaData` script body
-//! (§E.4.1) — is defined beside this framing and re-exported here.
+//! `AudioTagHeader`+`AACAUDIODATA` (§E.4.2), the `onMetaData` script body
+//! (§E.4.1) and the Enhanced RTMP (E-RTMP v2) `ExVideoTagHeader` and
+//! `ExAudioTagHeader` bodies ([`VideoTag`], [`AudioTag`]) — is defined beside
+//! this framing and re-exported here.
 
+mod enhanced;
 mod publish;
 mod tag_body;
 
 #[cfg(test)]
 mod publish_tests;
 
+pub use enhanced::{
+    AudioChannel, AudioChannelMask, AudioFourCc, AudioPacketType, AudioTag, AvMultitrackType,
+    COLOR_INFO, ChannelOrder, ColorInfo, ExAudioTag, ExAudioTrack, ExTrackId, ExTracks,
+    ExVideoBody, ExVideoTag, ExVideoTrack, ModEx, ModExType, MultichannelConfig, VideoCommand,
+    VideoFourCc, VideoPacketType, VideoTag,
+};
 pub use publish::{PublishMessage, PublishTrack, publish_open};
 pub(crate) use tag_body::set_data_frame_body;
 pub use tag_body::{
