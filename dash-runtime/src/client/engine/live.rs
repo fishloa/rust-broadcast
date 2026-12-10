@@ -247,6 +247,9 @@ impl DashClient {
         response: &UtcResponse<'_>,
         now: Instant,
     ) -> Result<()> {
+        if let Some(child) = self.alt_child(id.get()) {
+            return child.on_utc_response(id, response, now);
+        }
         self.ensure_live()?;
         let dash = self.dash;
         let sample = {
@@ -272,6 +275,9 @@ impl DashClient {
     /// [`Error::UnrequestedUtc`] when `id` is not the request awaited;
     /// [`Error::Stopped`].
     pub fn on_utc_failure(&mut self, id: UtcId, failure: Failure, _now: Instant) -> Result<()> {
+        if let Some(child) = self.alt_child(id.get()) {
+            return child.on_utc_failure(id, failure, _now);
+        }
         self.ensure_live()?;
         let sampler = self
             .live

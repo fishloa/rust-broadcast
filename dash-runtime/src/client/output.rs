@@ -149,6 +149,9 @@ pub enum Notice {
     /// An Alternative MPD event without `@id` or its presentation element
     /// was not dispatched (5.16.3, 5.16.4).
     AlternativeMpdEventInvalid,
+    /// An alternative presentation could not be resolved, started or
+    /// returned from; the main presentation continued (5.16.2.2.6).
+    AlternativeMpdFailed,
     /// A non-linear playback event without a usable `SelectionInfo` was not
     /// dispatched (Annex L.3.4).
     NonLinearSelectionInvalid,
@@ -235,6 +238,11 @@ impl Notice {
                 Severity::Degraded,
                 "DASH Alternative MPD event",
             ),
+            Self::AlternativeMpdFailed => (
+                DamageKind::MetadataSkipped,
+                Severity::Degraded,
+                "DASH alternative presentation",
+            ),
             Self::NonLinearSelectionInvalid => (
                 DamageKind::MetadataSkipped,
                 Severity::Degraded,
@@ -261,6 +269,7 @@ impl Notice {
             Self::CmcdVersionUnsupported => "cmcd_version_unsupported",
             Self::AlternativeMpdUrlAttribute => "alternative_mpd_url_attribute",
             Self::AlternativeMpdEventInvalid => "alternative_mpd_event_invalid",
+            Self::AlternativeMpdFailed => "alternative_mpd_failed",
             Self::NonLinearSelectionInvalid => "non_linear_selection_invalid",
         }
     }
@@ -364,17 +373,35 @@ pub enum Output {
         /// Status of the last failure, when it was an HTTP status.
         status: Option<http::StatusCode>,
     },
-    /// An Alternative MPD event arrived or changed (5.16.2.2.4, on-receive):
-    /// feed it to a [`crate::alt_mpd::AltScheduler`], which says when to
-    /// fetch the alternative MPD, when to switch to it and where the main
-    /// presentation resumes.
-    AlternativeMpdEvent {
-        /// Period index.
+    /// An Alternative MPD event executed (5.16.2.2.6): the samples that
+    /// follow, up to [`Output::AlternativeEnded`], are the alternative
+    /// presentation's, after a [`Output::Discontinuity`] and its own
+    /// `Tracks`.
+    AlternativeStarted {
+        /// Period index of the event.
         period: usize,
-        /// The event, its times relative to the Period start.
-        event: crate::alt_mpd::AltEvent,
-        /// `Event@status`.
-        status: Option<broadcast_dash::EventStatus>,
+        /// `Event@id`.
+        id: u64,
+        /// Insertion or replacement.
+        kind: crate::alt_mpd::AltKind,
+        /// `@uri` as signalled.
+        uri: String,
+        /// PRTA: where in the main presentation the switch happened, from
+        /// the presentation start.
+        at: Duration,
+        /// ASO: where in the alternative presentation playback started.
+        start_offset: Duration,
+        /// APDA, when bounded.
+        duration: Option<Duration>,
+    },
+    /// The alternative presentation ended; the main presentation continues
+    /// from `resume_at` (RT of Table 57, from the presentation start) after
+    /// a [`Output::Discontinuity`].
+    AlternativeEnded {
+        /// `Event@id`.
+        id: u64,
+        /// Where the main presentation resumes.
+        resume_at: Duration,
     },
     /// A non-linear playback selection window (Annex L): the application
     /// chooses, and reports the choice at

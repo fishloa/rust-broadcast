@@ -78,6 +78,7 @@ impl Fault {
 #[derive(Default)]
 pub struct Origin {
     docs: BTreeMap<String, Vec<u8>>,
+    prefixed: Vec<(String, Vec<u8>)>,
     mounts: BTreeMap<String, String>,
     faults: Vec<Fault>,
 }
@@ -99,6 +100,13 @@ impl Origin {
         self
     }
 
+    /// Serve `bytes` for every URL starting with `prefix` (a URL whose query
+    /// the test cannot know in advance).
+    pub fn doc_prefix(mut self, prefix: &str, bytes: Vec<u8>) -> Self {
+        self.prefixed.push((prefix.to_owned(), bytes));
+        self
+    }
+
     pub fn fault(mut self, f: Fault) -> Self {
         self.faults.push(f);
         self
@@ -108,7 +116,20 @@ impl Origin {
         if let Some(b) = self.docs.get(url) {
             return Some(b.clone());
         }
-        let u = Url::parse(url).ok()?;
+        if let Some((_, b)) = self
+            .prefixed
+            .iter()
+            .find(|(p, _)| url.starts_with(p.as_str()))
+        {
+            return Some(b.clone());
+        }
+        let mut u = Url::parse(url).ok()?;
+        let query = u.query().map(str::to_owned);
+        u.set_query(None);
+        u.set_fragment(None);
+        if let Some(b) = self.docs.get(u.as_str()).filter(|_| query.is_some()) {
+            return Some(b.clone());
+        }
         let dir = self.mounts.get(u.host_str()?)?;
         let rel = u.path().trim_start_matches('/');
         let rel = if dir.is_empty() {
@@ -354,6 +375,37 @@ fn deliver(
     opts: &Drive,
 ) {
     let now = Instant::from_micros(now);
+    let body = match &answer {
+        Ok(r) if failure_of(r).is_none() => Some(r.body.clone()),
+        _ => None,
+    };
+    match action {
+        Action::FetchImportedMpd { id, .. } => {
+            match body {
+                Some(b) => {
+                    if let Err(e) = client.on_imported_mpd(*id, &b, now) {
+                        run.errors.push(e);
+                    }
+                }
+                None => {
+                    client.on_imported_mpd_failure(*id, Failure::Transport, now);
+                }
+            }
+            return;
+        }
+        Action::FetchAlternativeMpd { id, .. } => {
+            match body {
+                Some(b) => {
+                    if let Err(e) = client.on_alternative_mpd(*id, &b, now) {
+                        run.errors.push(e);
+                    }
+                }
+                None => client.on_alternative_mpd_failure(*id, Failure::Transport, now),
+            }
+            return;
+        }
+        _ => {}
+    }
     let Some(id) = action.id() else {
         match answer {
             Ok(r) if failure_of(&r).is_none() => {

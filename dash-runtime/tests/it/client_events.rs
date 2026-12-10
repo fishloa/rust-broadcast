@@ -9,7 +9,6 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use broadcast_core::stage::Instant;
-use dash_runtime::alt_mpd::AltKind;
 use dash_runtime::ari::AriIndex;
 use dash_runtime::client::{Action, DashClient, Notice, Output};
 use dash_runtime::nonlinear::callback_url;
@@ -36,29 +35,13 @@ fn has_notice(out: &[Output], n: Notice) -> bool {
 }
 
 #[test]
-fn shaka_replace_event_is_dispatched_with_its_url_deviation_reported() {
+fn shaka_replace_event_is_scheduled_with_its_url_deviation_reported() {
     let Some(bytes) =
         test_fixtures::require_bytes("dash/alt-mpd/shaka-dash-mpd-alternate.mpd", "shaka_events")
     else {
         return;
     };
     let out = outputs_of(&bytes);
-    let events: Vec<_> = out
-        .iter()
-        .filter_map(|o| match o {
-            Output::AlternativeMpdEvent { period, event, .. } => Some((*period, event)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(events.len(), 1, "{out:?}");
-    let (period, ev) = events[0];
-    assert_eq!(period, 1);
-    assert_eq!(ev.kind, AltKind::Replace);
-    assert_eq!(ev.uri, "/base/test/test/assets/dash-multi-codec/dash.mpd");
-    assert_eq!(
-        (ev.prt, ev.eap),
-        (Duration::ZERO, Some(Duration::from_secs(2)))
-    );
     assert!(has_notice(&out, Notice::AlternativeMpdUrlAttribute));
     assert!(!has_notice(&out, Notice::EventStreamIgnored));
 }

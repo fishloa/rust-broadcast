@@ -2,6 +2,7 @@
 //! presentations. The live half (clock ladder, refresh, join, availability)
 //! is in `live`.
 
+mod alt;
 mod live;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -309,8 +310,22 @@ pub struct DashClient {
     cmcd_session: Option<String>,
     /// CMCD values only the host knows.
     cmcd_host: crate::cmcd::CmcdPayload,
-    /// Alternative MPD events already dispatched, by `Event@id`.
-    alt_seen: BTreeMap<u64, crate::alt_mpd::AltEvent>,
+    /// Alternative MPD events: schedulers, resolutions, the presentation
+    /// playing (5.16).
+    alt: alt::AltState,
+    /// First id of this client's `RepId`, `UtcId` and imported-MPD ranges
+    /// (non-zero for the client playing an alternative presentation).
+    id_base: u32,
+    /// Presentation time no segment of this client may start at (the end
+    /// of an alternative presentation's APDA), microseconds.
+    stop_at_us: Option<i128>,
+    /// Whether a segment was held back at `stop_at_us`.
+    stop_reached: bool,
+    /// End of the latest Media Segment requested, presentation time in
+    /// microseconds.
+    issued_end_us: i128,
+    /// The `now` of the last call that had one.
+    last_now: Instant,
     /// Non-linear selections already dispatched.
     selections_seen: BTreeSet<(Option<String>, Option<u64>, core::time::Duration)>,
     /// Supplementary video Preselections already dispatched.
@@ -550,10 +565,22 @@ impl DashClient {
             remembered_done: VecDeque::new(),
             cmcd_session: None,
             cmcd_host: crate::cmcd::CmcdPayload::new(),
-            alt_seen: BTreeMap::new(),
+            alt: alt::AltState::default(),
+            id_base: 0,
+            stop_at_us: None,
+            stop_reached: false,
+            issued_end_us: 0,
+            last_now: Instant::ZERO,
             selections_seen: BTreeSet::new(),
             supplementary_seen: BTreeSet::new(),
         }
+    }
+
+    /// The playhead of this sans-IO client: the presentation time, from the
+    /// presentation start, of the latest Media Segment requested.
+    #[must_use]
+    pub fn playhead(&self) -> Duration {
+        Duration::from_micros(u64::try_from(self.issued_us.max(0)).unwrap_or(u64::MAX))
     }
 
     /// Set the CMCD session id (CTA-5004-B `sid`): the UUID the host
@@ -616,6 +643,7 @@ impl DashClient {
         let timings = period_timings(mpd);
         let mut out = Vec::new();
         let mut notices = Vec::new();
+        let mut received = Vec::new();
         let mut unhandled = mpd.features.inband_event_stream;
         for (index, period) in mpd.periods.iter().enumerate() {
             let length = timings
@@ -638,16 +666,7 @@ impl DashClient {
                             notices.push(Notice::AlternativeMpdUrlAttribute);
                         }
                         match alt {
-                            Ok(alt) => {
-                                if self.alt_seen.get(&alt.id) != Some(&alt) {
-                                    self.alt_seen.insert(alt.id, alt.clone());
-                                    out.push(Output::AlternativeMpdEvent {
-                                        period: index,
-                                        event: alt,
-                                        status: event.status,
-                                    });
-                                }
-                            }
+                            Ok(alt) => received.push((index, alt, event.status)),
                             Err(_) => notices.push(Notice::AlternativeMpdEventInvalid),
                         }
                     } else if let Some(sel) =
@@ -685,6 +704,9 @@ impl DashClient {
         }
         for n in notices {
             self.notice_once(n);
+        }
+        for (period, event, status) in received {
+            self.receive_alt_event(period, event, status);
         }
         for o in out {
             self.outputs.push_back(o);
@@ -754,11 +776,17 @@ impl DashClient {
     /// [`Error::UnrequestedResource`] either way.
     #[must_use]
     pub fn awaits(&self, id: ResourceId) -> bool {
+        if id.rep().get() >= alt::ALT_ID_BASE && self.id_base < alt::ALT_ID_BASE {
+            return self.alt.playing_child().is_some_and(|c| c.awaits(id));
+        }
         self.inflight.contains(&id)
     }
 
     /// The next drained output, if any.
     pub fn next_output(&mut self) -> Option<Output> {
+        if self.outputs.is_empty() && self.alt.playing.is_some() {
+            self.alt_drain(self.last_now);
+        }
         self.outputs.pop_front()
     }
 
@@ -1019,7 +1047,10 @@ impl DashClient {
             let resolution = crate::mpd::list::earliest_resolution(period, start);
             coerced |= resolution.coerced;
             let ready_us = duration_micros(resolution.at);
-            let id = u32::try_from(pending.len()).map_err(|_| "too_many_imported_mpds")?;
+            let id = u32::try_from(pending.len())
+                .ok()
+                .and_then(|n| self.id_base.checked_add(n))
+                .ok_or("too_many_imported_mpds")?;
             pending.push(PendingImport {
                 id,
                 period: index,
@@ -1115,6 +1146,11 @@ impl DashClient {
         final_url: Option<&str>,
         now: Instant,
     ) -> std::result::Result<(), Error> {
+        if let Some(child) = self.alt_child(id) {
+            let r = child.on_imported_mpd_with(id, bytes, final_url, now);
+            self.alt_drain(now);
+            return r;
+        }
         let Some(at) = self.pending_imports.iter().position(|p| p.id == id) else {
             return Err(Error::UnrequestedImportedMpd { id });
         };
@@ -1169,6 +1205,9 @@ impl DashClient {
         _failure: Failure,
         _now: Instant,
     ) -> FailureClass {
+        if let Some(child) = self.alt_child(id) {
+            return child.on_imported_mpd_failure(id, _failure, _now);
+        }
         if self.import_inflight == Some(id) {
             self.import_inflight = None;
         }
@@ -1229,6 +1268,19 @@ impl DashClient {
         if let Some(a) = self.utc_action(now) {
             return Some(a);
         }
+        self.last_now = now;
+        if self.alt.playing.is_some() {
+            if let Some(a) = self.alt_after_fill(now) {
+                return Some(a);
+            }
+            if self.alt.playing.is_some() {
+                return None;
+            }
+        }
+        if let Some(a) = self.alt_resolution_action() {
+            return Some(a);
+        }
+        let mut alt_checked = false;
         loop {
             if self.queue.is_empty() {
                 self.fill_queue(now);
@@ -1236,7 +1288,19 @@ impl DashClient {
                     self.drain();
                 }
             }
-            let id = self.queue.pop_front()?;
+            let Some(id) = self.queue.pop_front() else {
+                if alt_checked {
+                    return None;
+                }
+                alt_checked = true;
+                if let Some(a) = self.alt_after_fill(now) {
+                    return Some(a);
+                }
+                if self.alt.playing.is_some() {
+                    return None;
+                }
+                continue;
+            };
             if let Some(action) = self.emit(id) {
                 return Some(action);
             }
@@ -1294,6 +1358,26 @@ impl DashClient {
     /// [`Error::SeekOutOfRange`] before an MPD is held, past the end of a
     /// static presentation or outside a dynamic one's window.
     pub fn seek_to(&mut self, at: Duration, now: Instant) -> Result<()> {
+        let origin = self.alt_seek_origin();
+        let period = self.seek_core(at, now)?;
+        let start = self
+            .mpd
+            .as_ref()
+            .and_then(|m| period_timings(m).get(period).and_then(|t| t.start))
+            .unwrap_or_default();
+        let to = at.saturating_sub(start);
+        let from = match origin {
+            Some((p, php)) if p == period => php,
+            Some((p, _)) if p < period => Duration::ZERO,
+            _ => to,
+        };
+        self.alt_on_seek(period, from, to, now);
+        Ok(())
+    }
+
+    /// [`Self::seek_to`] without the Alternative MPD seek rules; returns the
+    /// Period index it landed in.
+    pub(super) fn seek_core(&mut self, at: Duration, now: Instant) -> Result<usize> {
         let out_of_range = |earliest, latest| Error::SeekOutOfRange {
             at,
             earliest,
@@ -1340,7 +1424,7 @@ impl DashClient {
         }
         self.issued_us = duration_micros(at);
         self.discontinuity();
-        Ok(())
+        Ok(index)
     }
 
     /// Drop every Period run and request (a seek, a presentation reset).
@@ -1398,8 +1482,14 @@ impl DashClient {
             }
             let utc = self.utc_now(now);
             let mut pick: Option<(usize, i128)> = None;
+            let gate = self.alt_gate_us(pi);
+            let stop = self.stop_at_us.map(|s| s - self.periods[pi].start_us);
             for li in 0..self.periods[pi].lanes.len() {
                 match self.lane_candidate(pi, li, utc, now) {
+                    Candidate::Ready(start_us) if gate.is_some_and(|g| start_us >= g) => {}
+                    Candidate::Ready(start_us) if stop.is_some_and(|s| start_us >= s) => {
+                        self.stop_reached = true;
+                    }
                     Candidate::Ready(start_us) => {
                         if pick.is_none_or(|(_, best)| start_us < best) {
                             pick = Some((li, start_us));
@@ -1493,6 +1583,8 @@ impl DashClient {
         rep.next_issue += 1;
         rep.last_time = Some(seg.time_ticks);
         *issued_us = (*issued_us).max(period_start_us + seg.start.as_micros());
+        let end_us = period_start_us + seg.start.as_micros() + duration_micros(seg.duration);
+        self.issued_end_us = self.issued_end_us.max(end_us);
         let rep_id = rep.id;
         lane.queue.push_back(Slot {
             id: Some(id),
@@ -2234,6 +2326,11 @@ impl DashClient {
     /// demuxer then refused; [`Error::UnrequestedResource`],
     /// [`Error::DuplicateResource`], [`Error::Stopped`].
     pub fn on_init(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            let r = child.on_init(id, bytes, now);
+            self.alt_drain(now);
+            return r;
+        }
         self.ensure_live()?;
         let ResourceId::Init { rep } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -2332,6 +2429,11 @@ impl DashClient {
     /// # Errors
     /// As [`DashClient::on_init`].
     pub fn on_index(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            let r = child.on_index(id, bytes, now);
+            self.alt_drain(now);
+            return r;
+        }
         self.ensure_live()?;
         let ResourceId::Index { rep } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -2387,6 +2489,11 @@ impl DashClient {
     /// As [`DashClient::on_init`]; a progressive MP4 additionally ends the
     /// presentation.
     pub fn on_segment(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            let r = child.on_segment(id, bytes, now);
+            self.alt_drain(now);
+            return r;
+        }
         self.ensure_live()?;
         let ResourceId::Segment { rep, .. } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -2455,6 +2562,11 @@ impl DashClient {
         failure: Failure,
         now: Instant,
     ) -> Result<FailureClass> {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            let r = child.on_failure(id, failure, now);
+            self.alt_drain(now);
+            return r;
+        }
         self.ensure_live()?;
         if !self.inflight.contains(&id) {
             return Err(Error::UnrequestedResource { id });
@@ -2511,6 +2623,9 @@ impl DashClient {
     /// rejection classified [`FailureClass::Retry`], after the caller's
     /// backoff. `false` when `id` is not waiting for a retry.
     pub fn retry(&mut self, id: ResourceId, _now: Instant) -> bool {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            return child.retry(id, _now);
+        }
         if self.stopped() || !self.parked.remove(&id) {
             return false;
         }
@@ -2522,6 +2637,9 @@ impl DashClient {
     /// [`Output::Discontinuity`] marks the gap. `false` when `id` is not a
     /// segment waiting for a retry.
     pub fn skip(&mut self, id: ResourceId, _now: Instant) -> bool {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            return child.skip(id, _now);
+        }
         if self.stopped() || !matches!(id, ResourceId::Segment { .. }) || !self.parked.remove(&id) {
             return false;
         }

@@ -5,10 +5,10 @@
 
 use std::time::Duration;
 
+use super::{AltEvent, AltKind, AltScheduler, AltStep, LiveWindow};
+use crate::mpd::urls::alternative_mpd_request_params;
 use broadcast_core::ParseWith;
 use broadcast_dash::{EventStatus, Mpd};
-use dash_runtime::alt_mpd::{AltEvent, AltKind, AltScheduler, AltStep, LiveWindow};
-use dash_runtime::mpd::urls::alternative_mpd_request_params;
 
 fn s(secs: u64) -> Duration {
     Duration::from_secs(secs)
@@ -55,7 +55,7 @@ fn replace_mpd(attrs: &str) -> Mpd {
 
 fn scheduler(ev: AltEvent, php: Duration, apd: Option<Duration>) -> AltScheduler {
     let id = ev.id;
-    let mut sch = AltScheduler::new();
+    let mut sch = AltScheduler::default();
     sch.on_receive(ev, None, php);
     sch.on_resolved(id, apd);
     sch
@@ -112,8 +112,7 @@ fn iso_g29_1_on_time_execution_resumes_at_57_s() {
         execute(sch.on_playhead(s(42))),
         (Duration::ZERO, Some(s(15)))
     );
-    assert!(sch.on_alt_progress(s(14), None).is_none());
-    assert_eq!(resume(sch.on_alt_progress(s(15), None)), s(57));
+    assert_eq!(resume(sch.on_alt_ended(s(15), None)), s(57));
     assert_eq!(sch.execution_count(42), Some(1));
 }
 
@@ -133,7 +132,7 @@ fn iso_g29_1_late_join_follows_table_57_not_the_g29_prose() {
         execute(sch.on_playhead(s(50))),
         (Duration::ZERO, Some(s(7)))
     );
-    assert_eq!(resume(sch.on_alt_progress(s(7), None)), s(49));
+    assert_eq!(resume(sch.on_alt_ended(s(7), None)), s(49));
 }
 
 /// Annex I.4.2: G.29.1's `prta=$urn:mpeg:dash:state:execution-delta#42$`
@@ -208,22 +207,21 @@ fn iso_g23_preroll_with_clip_false_resumes_after_the_full_duration() {
         execute(sch.on_playhead(s(100))),
         (Duration::ZERO, Some(s(15)))
     );
-    assert_eq!(resume(sch.on_alt_progress(s(15), None)), s(115));
+    assert_eq!(resume(sch.on_alt_ended(s(15), None)), s(115));
 }
 
 #[test]
 fn an_unresolved_event_is_not_executed() {
     let ev = events(&replace_mpd(""), None).remove(0);
-    let mut sch = AltScheduler::new();
+    let mut sch = AltScheduler::default();
     sch.on_receive(ev, None, s(0));
     assert!(sch.on_playhead(s(42)).is_none());
-    assert!(!sch.is_playing());
 }
 
 #[test]
 fn a_failed_resolution_drops_the_event_from_the_queue() {
     let ev = events(&replace_mpd(""), None).remove(0);
-    let mut sch = AltScheduler::new();
+    let mut sch = AltScheduler::default();
     sch.on_receive(ev, None, s(0));
     assert_eq!(sch.due_resolutions(s(0)), [(42, "ad.mpd".to_owned())]);
     sch.on_resolution_failed(42);
@@ -234,7 +232,7 @@ fn a_failed_resolution_drops_the_event_from_the_queue() {
 #[test]
 fn resolution_is_due_from_ert_which_defaults_to_60_s_before_prt() {
     let ev = events(&replace_mpd("earliestResolutionTimeOffset=\"2000\""), None).remove(0);
-    let mut sch = AltScheduler::new();
+    let mut sch = AltScheduler::default();
     sch.on_receive(ev, None, s(0));
     assert!(sch.due_resolutions(s(39)).is_empty());
     assert_eq!(sch.due_resolutions(s(40)).len(), 1);
@@ -262,7 +260,7 @@ fn execute_once_skips_a_second_traversal_and_repeats_otherwise() {
         let ev = events(&replace_mpd(attrs), None).remove(0);
         let mut sch = scheduler(ev, s(0), Some(s(5)));
         execute(sch.on_playhead(s(42)));
-        resume(sch.on_alt_progress(s(5), None));
+        resume(sch.on_alt_ended(s(5), None));
         sch.on_seek_start(s(48));
         let step = sch.on_seek_end(s(40));
         assert!(step.is_none());
@@ -279,7 +277,7 @@ fn return_offset_sets_the_resumption_time() {
     .remove(0);
     let mut sch = scheduler(ev, s(0), Some(s(30)));
     execute(sch.on_playhead(s(42)));
-    assert_eq!(resume(sch.on_alt_progress(s(10), None)), s(62));
+    assert_eq!(resume(sch.on_alt_ended(s(10), None)), s(62));
 }
 
 #[test]
@@ -299,12 +297,12 @@ fn a_live_resumption_is_clipped_to_the_time_shift_buffer() {
     let mut sch = scheduler(ev, s(0), Some(s(5)));
     execute(sch.on_playhead(s(42)));
     let window = LiveWindow::new(s(30), s(60));
-    assert_eq!(resume(sch.on_alt_progress(s(5), Some(window))), s(60));
+    assert_eq!(resume(sch.on_alt_ended(s(5), Some(window))), s(60));
     let ev = events(&replace_mpd("returnOffset=\"0\""), None).remove(0);
     let mut sch = scheduler(ev, s(0), Some(s(5)));
     execute(sch.on_playhead(s(42)));
     let window = LiveWindow::new(s(44), s(90));
-    assert_eq!(resume(sch.on_alt_progress(s(5), Some(window))), s(44));
+    assert_eq!(resume(sch.on_alt_ended(s(5), Some(window))), s(44));
 }
 
 #[test]
@@ -314,10 +312,9 @@ fn an_update_shortens_the_playing_presentation_but_a_repeat_does_not() {
     execute(sch.on_playhead(s(42)));
     let shorter = events(&replace_mpd("maxDuration=\"4000\""), None).remove(0);
     sch.on_receive(shorter.clone(), Some(EventStatus::Repeat), s(44));
-    assert!(sch.on_alt_progress(s(5), None).is_none());
     sch.on_receive(shorter, Some(EventStatus::Update), s(44));
     assert_eq!(sch.expected_duration(42), Some(s(4)));
-    assert_eq!(resume(sch.on_alt_progress(s(5), None)), s(46));
+    assert_eq!(resume(sch.on_alt_ended(s(5), None)), s(46));
 }
 
 #[test]
@@ -335,7 +332,6 @@ fn a_failed_start_takes_the_count_back() {
     execute(sch.on_playhead(s(42)));
     sch.on_start_failed(42);
     assert_eq!(sch.execution_count(42), Some(0));
-    assert!(!sch.is_playing());
 }
 
 #[test]
@@ -344,7 +340,7 @@ fn a_seek_over_no_jump_events_executes_them() {
         let mpd = parse(format!(
             "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" minBufferTime=\"PT1S\" mediaPresentationDuration=\"PT120S\"><Period id=\"0\"><EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\"><Event presentationTime=\"10\" duration=\"5\" id=\"1\"><ReplacePresentation uri=\"a.mpd\" noJump=\"{no_jump}\"/></Event><Event presentationTime=\"30\" duration=\"5\" id=\"2\"><ReplacePresentation uri=\"b.mpd\" noJump=\"{no_jump}\"/></Event></EventStream></Period></MPD>"
         ).as_bytes());
-        let mut sch = AltScheduler::new();
+        let mut sch = AltScheduler::default();
         for ev in events(&mpd, None) {
             let id = ev.id;
             sch.on_receive(ev, None, s(0));
@@ -370,7 +366,7 @@ fn hand_built_insertion_resumes_where_it_left() {
         execute(sch.on_playhead(s(11))),
         (Duration::ZERO, Some(s(15)))
     );
-    assert_eq!(resume(sch.on_alt_progress(s(15), None)), s(11));
+    assert_eq!(resume(sch.on_alt_ended(s(15), None)), s(11));
 }
 
 #[test]

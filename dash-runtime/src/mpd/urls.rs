@@ -245,6 +245,8 @@ const REQUEST_SEGMENT: &str = "segment";
 const REQUEST_INIT: &str = "init";
 /// Table I.4 `mpd`: every MPD request.
 pub const REQUEST_MPD: &str = "mpd";
+/// Table I.4 `altmpd`: every request for an alternative MPD (5.16).
+pub const REQUEST_ALT_MPD: &str = "altmpd";
 /// Table I.4 `mpdlink`: every request for an MPD a Linked Period imports.
 pub const REQUEST_MPD_LINK: &str = "mpdlink";
 const PARAMETER_SEPARATOR: char = '&';
@@ -262,7 +264,7 @@ const TABLE_I4_TYPES: &[&str] = &[
     "sbd",
     "steering",
     "mpdpatch",
-    "altmpd",
+    REQUEST_ALT_MPD,
     REQUEST_MPD_LINK,
 ];
 

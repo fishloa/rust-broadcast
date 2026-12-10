@@ -22,6 +22,11 @@
 //!
 //! Readings the code takes:
 //!
+//! * The resumption time RT can lie inside the event's own active interval
+//!   (always for an insertion, RT = PRTA). 5.16.2.2.5 step 1 resets the
+//!   queue at RT and step 2 would then execute the same event again, without
+//!   end. The event just returned from is held out of the queue until the
+//!   next seek; other events are unaffected.
 //! * Table 57 is followed as printed. For a delayed replacement with
 //!   `@clip` true and no `@returnOffset` that gives `RT = PRT + APDA`, an
 //!   earlier time than the playhead at the end of the alternative
@@ -47,14 +52,14 @@ use broadcast_core::impl_spec_display;
 use broadcast_dash::{EventPayload, EventStatus, EventStream, StreamEvent};
 
 /// 5.16.3: the Insertion event scheme.
-pub const SCHEME_INSERT: &str = "urn:mpeg:dash:event:alternativeMPD:insert:2025";
+pub(crate) const SCHEME_INSERT: &str = "urn:mpeg:dash:event:alternativeMPD:insert:2025";
 /// 5.16.4: the Replacement event scheme.
-pub const SCHEME_REPLACE: &str = "urn:mpeg:dash:event:alternativeMPD:replace:2025";
+pub(crate) const SCHEME_REPLACE: &str = "urn:mpeg:dash:event:alternativeMPD:replace:2025";
 /// ISO/IEC 23009-1:2026 §5.16.5 Table 63: `@earliestResolutionTimeOffset`
 /// defaults to 60 seconds.
-pub const DEFAULT_EARLIEST_RESOLUTION: Duration = Duration::from_secs(60);
+pub(crate) const DEFAULT_EARLIEST_RESOLUTION: Duration = Duration::from_secs(60);
 /// Annex I.4.2 prefix of the client state identifiers.
-pub const STATE_PREFIX: &str = "urn:mpeg:dash:state:";
+pub(crate) const STATE_PREFIX: &str = "urn:mpeg:dash:state:";
 const STATE_EXECUTION_DELTA: &str = "execution-delta#";
 const STATE_EXPECTED_DURATION: &str = "expected-duration#";
 const STATE_EXECUTION_COUNT: &str = "execution-count#";
@@ -94,7 +99,7 @@ impl_spec_display!(AltKind);
 /// Why an event of an Alternative MPD scheme cannot be scheduled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum AltEventError {
+pub(crate) enum AltEventError {
     /// `Event@id` is required (5.16.3, 5.16.4).
     #[error("Alternative MPD event without @id")]
     MissingId,
@@ -107,7 +112,7 @@ pub enum AltEventError {
 /// One Alternative MPD event, its Table 57 and Table 58 inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct AltEvent {
+pub(crate) struct AltEvent {
     /// `Event@id`.
     pub id: u64,
     /// The scheme.
@@ -217,7 +222,7 @@ impl AltEvent {
 /// PHPLE), to which a replacement's resumption time is clipped (5.16.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct LiveWindow {
+pub(crate) struct LiveWindow {
     /// TSBS: the earliest available media time.
     pub start: Duration,
     /// PHPLE: the live edge.
@@ -235,7 +240,7 @@ impl LiveWindow {
 /// What the host does next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum AltStep {
+pub(crate) enum AltStep {
     /// Switch to the alternative presentation (5.16.2.2.6).
     Execute {
         /// `Event@id`.
@@ -244,6 +249,8 @@ pub enum AltStep {
         kind: AltKind,
         /// The alternative MPD.
         uri: String,
+        /// PRTA, Period-relative.
+        prta: Duration,
         /// ASO: where in the alternative presentation playback starts.
         start_offset: Duration,
         /// APDA; `None` while unbounded.
@@ -290,11 +297,14 @@ struct Playing {
 
 /// The 5.16.2 processing model of one Alternative MPD event stream.
 #[derive(Debug, Clone, Default)]
-pub struct AltScheduler {
+pub(crate) struct AltScheduler {
     table: BTreeMap<u64, Entry>,
     queue: Vec<u64>,
     playing: Option<Playing>,
     seeking: Option<Duration>,
+    /// The event just returned from, held out of the queue until a seek or
+    /// an MPD update.
+    returned: Option<u64>,
 }
 
 fn apda(event: &AltEvent, apd: Option<Duration>, prta: Duration) -> Option<Duration> {
@@ -346,12 +356,6 @@ fn seconds(d: Duration) -> String {
 }
 
 impl AltScheduler {
-    /// An empty scheduler.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// 5.16.2.2.3: rebuild the queue from the table at `php`.
     fn reset_queue(&mut self, php: Duration) {
         let mut ids: Vec<(Duration, u64)> = self
@@ -359,6 +363,7 @@ impl AltScheduler {
             .values()
             .filter(|e| e.event.before_end(php))
             .filter(|e| !e.event.execute_once || e.count == 0)
+            .filter(|e| self.returned != Some(e.event.id))
             .map(|e| (e.event.prt, e.event.id))
             .collect();
         ids.sort_unstable();
@@ -422,6 +427,15 @@ impl AltScheduler {
         }
     }
 
+    /// The alternative MPD of `id` must be fetched again before its next
+    /// execution (5.16.2.2.6: it is resolved at each execution).
+    pub fn forget_resolution(&mut self, id: u64) {
+        if let Some(e) = self.table.get_mut(&id) {
+            e.resolved = false;
+            e.apd = None;
+        }
+    }
+
     /// The alternative MPD of `id` could not be fetched or is invalid: the
     /// event leaves the queue (5.16.2.2.1 step 2).
     pub fn on_resolution_failed(&mut self, id: u64) {
@@ -440,10 +454,19 @@ impl AltScheduler {
         }
     }
 
-    /// Whether an alternative presentation is playing.
+    /// PRT of the first queued event.
     #[must_use]
-    pub fn is_playing(&self) -> bool {
-        self.playing.is_some()
+    pub fn next_prt(&self) -> Option<Duration> {
+        self.queue
+            .first()
+            .and_then(|id| self.table.get(id))
+            .map(|e| e.event.prt)
+    }
+
+    /// `Event@id` of the first queued event.
+    #[must_use]
+    pub fn next_id(&self) -> Option<u64> {
+        self.queue.first().copied()
     }
 
     /// 5.16.2.2.5 step 2: the main playhead moved to `php`.
@@ -495,22 +518,10 @@ impl AltScheduler {
             id,
             kind: entry.event.kind,
             uri: entry.event.uri.clone(),
+            prta,
             start_offset,
             duration,
         })
-    }
-
-    /// 5.16.2.2.5 step 1: the alternative presentation has played for
-    /// `elapsed`; once that reaches APDA it ends and the main presentation
-    /// resumes. `window` is the live main presentation's time-shift buffer.
-    pub fn on_alt_progress(
-        &mut self,
-        elapsed: Duration,
-        window: Option<LiveWindow>,
-    ) -> Option<AltStep> {
-        let p = self.playing.as_ref()?;
-        let apda = p.apda?;
-        (elapsed >= apda).then(|| self.finish(apda, window))?
     }
 
     /// The alternative presentation ended after `played` (its end,
@@ -528,6 +539,7 @@ impl AltScheduler {
     fn finish(&mut self, played: Duration, window: Option<LiveWindow>) -> Option<AltStep> {
         let p = self.playing.take()?;
         let at = resumption(&p.event, p.prta, played, window);
+        self.returned = Some(p.event.id);
         self.reset_queue(at);
         Some(AltStep::Resume { id: p.event.id, at })
     }
@@ -535,6 +547,7 @@ impl AltScheduler {
     /// 5.16.2.2.7: a seek starts at `from`; the queue is emptied.
     pub fn on_seek_start(&mut self, from: Duration) {
         self.queue.clear();
+        self.returned = None;
         self.seeking = Some(from);
     }
 
@@ -571,13 +584,6 @@ impl AltScheduler {
     #[must_use]
     pub fn execution_count(&self, id: u64) -> Option<u32> {
         self.table.get(&id).map(|e| e.count)
-    }
-
-    /// PRTA - PRT of the last execution of `id`.
-    #[must_use]
-    pub fn execution_delta(&self, id: u64) -> Option<Duration> {
-        let e = self.table.get(&id)?;
-        e.prta.map(|p| p.saturating_sub(e.event.prt))
     }
 
     /// PRTA - PRT of `id` as known at playhead `php`: the last execution's,
@@ -645,3 +651,7 @@ impl AltScheduler {
         None
     }
 }
+
+#[cfg(test)]
+#[path = "alt_mpd_tests.rs"]
+mod tests;

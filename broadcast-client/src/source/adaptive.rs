@@ -166,6 +166,16 @@ impl Adaptive {
         matches!(self, Self::Hls(_))
     }
 
+    pub(crate) fn set_cmcd(
+        &mut self,
+        session: Option<String>,
+        values: Option<dash_runtime::cmcd::CmcdPayload>,
+    ) {
+        if let Self::Dash(s) = self {
+            s.set_cmcd(session, values);
+        }
+    }
+
     pub(crate) fn set_wall_clock(&mut self, now: Instant, unix: jiff::Timestamp) {
         match self {
             Self::Dash(s) => s.set_wall_clock(now, unix),

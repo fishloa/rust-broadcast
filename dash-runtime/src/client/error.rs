@@ -247,6 +247,14 @@ pub enum Error {
     /// being fetched.
     #[error("the Representation cannot be switched now")]
     NotSwitchable,
+    /// An alternative MPD was delivered for an event the client did not
+    /// request one for.
+    #[error("alternative MPD {id} was not requested")]
+    #[non_exhaustive]
+    UnrequestedAlternativeMpd {
+        /// `Event@id`.
+        id: u64,
+    },
     /// [`super::DashClient::seek_to`] outside the presentation: past its
     /// end, outside the time-shift window of a dynamic one, or before an
     /// MPD is held.
