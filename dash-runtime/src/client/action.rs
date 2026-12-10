@@ -117,14 +117,19 @@ pub enum Action {
         url: Url,
         /// Validators of the MPD held now.
         validators: MpdValidators,
+        /// Annex I request headers of request type `mpd` (Table I.4).
+        headers: Vec<(String, String)>,
     },
     /// Fetch an MPD imported by a Linked Period (5.3.2.6). Report with
     /// [`super::DashClient::on_imported_mpd`].
     FetchImportedMpd {
         /// Correlates the answer; one per Linked Period.
         id: u32,
-        /// The resolved `ImportedMPD` URI.
+        /// The resolved `ImportedMPD` URI, with the Annex I query of request
+        /// type `mpdlink` (Table I.4).
         url: Url,
+        /// Annex I request headers of request type `mpdlink`.
+        headers: Vec<(String, String)>,
     },
     /// Fetch the time from a `UTCTiming` server (23009-1 5.8.5.7). Report with
     /// [`super::DashClient::on_utc_response`] or

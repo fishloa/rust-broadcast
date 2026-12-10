@@ -11,7 +11,7 @@ use url::Url;
 
 use broadcast_dash::descriptors::SCHEME_URLPARAM;
 use broadcast_dash::{
-    AdaptationSet, BaseUrl, Mpd, Period, Representation, RequestParam, UrlQueryInfo,
+    AdaptationSet, BaseUrl, Descriptor, Mpd, Period, Representation, RequestParam, UrlQueryInfo,
 };
 
 /// ETSI TS 103 285 10.8.2.1: the `@dvb:priority` default.
@@ -243,6 +243,10 @@ fn origin(url: &Url) -> (String, String, Option<u16>) {
 /// Table I.4 types; `index` is a byte-range `segment` request.
 const REQUEST_SEGMENT: &str = "segment";
 const REQUEST_INIT: &str = "init";
+/// Table I.4 `mpd`: every MPD request.
+pub const REQUEST_MPD: &str = "mpd";
+/// Table I.4 `mpdlink`: every request for an MPD a Linked Period imports.
+pub const REQUEST_MPD_LINK: &str = "mpdlink";
 const PARAMETER_SEPARATOR: char = '&';
 const HEADER_SEPARATOR: &str = ", ";
 const DEFAULT_INCLUDE: &str = REQUEST_SEGMENT;
@@ -251,7 +255,7 @@ const TABLE_I4_TYPES: &[&str] = &[
     REQUEST_SEGMENT,
     REQUEST_INIT,
     "xlink",
-    "mpd",
+    REQUEST_MPD,
     "callback",
     "chaining",
     "fallback",
@@ -259,7 +263,7 @@ const TABLE_I4_TYPES: &[&str] = &[
     "steering",
     "mpdpatch",
     "altmpd",
-    "mpdlink",
+    REQUEST_MPD_LINK,
 ];
 
 fn request_applies(kinds: &[String], kind: &str) -> bool {
@@ -415,9 +419,71 @@ fn push_param(
     Ok(())
 }
 
-/// The Annex I parameters for one Representation. I.3.4.3 concatenates in
-/// hierarchical order: MPD, Period, AdaptationSet, Representation. The I.2
-/// baseline scheme uses the reverse order (I.2.3.3).
+/// One level of the MPD hierarchy that can carry Annex I signalling.
+struct Level<'a> {
+    params: &'a [RequestParam],
+    essential: &'a [Descriptor],
+    supplemental: &'a [Descriptor],
+}
+
+impl<'a> Level<'a> {
+    fn descriptors(&self) -> impl Iterator<Item = &'a Descriptor> {
+        self.essential.iter().chain(self.supplemental)
+    }
+}
+
+/// I.3.4.3: `RequestParam` elements and the 2016/2025 descriptors
+/// concatenate in hierarchical order (MPD first); I.2.3.3: the 2014
+/// `UrlQueryInfo` descriptors concatenate Representation level first and
+/// MPD level last.
+fn collect(
+    levels: &[Level<'_>],
+    mpd_query: Option<&str>,
+) -> Result<RequestParams, UrlQueryNotUnderstood> {
+    let mut out = RequestParams::default();
+    for level in levels {
+        for param in level.params {
+            push_param(param, mpd_query, &mut out)?;
+        }
+        for descriptor in level.descriptors() {
+            for param in &descriptor.request_params {
+                push_param(param, mpd_query, &mut out)?;
+            }
+        }
+    }
+    for level in levels.iter().rev() {
+        for descriptor in level.descriptors() {
+            if descriptor.scheme_id_uri == SCHEME_URLPARAM
+                && let Some(info) = descriptor.url_query.as_ref()
+            {
+                let mut param = RequestParam::default();
+                param.query = info.clone();
+                param.include_in_requests = Some(REQUEST_SEGMENT.to_owned());
+                push_param(&param, mpd_query, &mut out)?;
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn mpd_level(mpd: &Mpd) -> Level<'_> {
+    Level {
+        params: &mpd.request_params,
+        essential: &mpd.essential_properties,
+        supplemental: &mpd.supplemental_properties,
+    }
+}
+
+fn period_level(period: &Period) -> Level<'_> {
+    Level {
+        params: &period.request_params,
+        essential: &period.essential_properties,
+        supplemental: &period.supplemental_properties,
+    }
+}
+
+/// The Annex I parameters for one Representation, the end point of a
+/// Segment request (I.3.4.3).
 ///
 /// # Errors
 /// [`UrlQueryNotUnderstood`] for an unreadable template or a
@@ -429,38 +495,46 @@ pub fn request_params(
     rep: &Representation,
     mpd_query: Option<&str>,
 ) -> Result<RequestParams, UrlQueryNotUnderstood> {
-    let mut out = RequestParams::default();
-    for param in mpd
-        .request_params
-        .iter()
-        .chain(&period.request_params)
-        .chain(&set.request_params)
-        .chain(&rep.request_params)
-    {
-        push_param(param, mpd_query, &mut out)?;
-    }
-    for descriptor in mpd
-        .essential_properties
-        .iter()
-        .chain(&mpd.supplemental_properties)
-        .chain(&period.essential_properties)
-        .chain(&period.supplemental_properties)
-        .chain(&set.essential_properties)
-        .chain(&set.supplemental_properties)
-        .chain(&rep.essential_properties)
-        .chain(&rep.supplemental_properties)
-    {
-        if descriptor.scheme_id_uri == SCHEME_URLPARAM
-            && let Some(info) = descriptor.url_query.as_ref()
-        {
-            let mut param = RequestParam::default();
-            param.query = info.clone();
-            param.include_in_requests = Some(REQUEST_SEGMENT.to_owned());
-            push_param(&param, mpd_query, &mut out)?;
-        }
-        for param in &descriptor.request_params {
-            push_param(param, mpd_query, &mut out)?;
-        }
-    }
-    Ok(out)
+    collect(
+        &[
+            mpd_level(mpd),
+            period_level(period),
+            Level {
+                params: &set.request_params,
+                essential: &set.essential_properties,
+                supplemental: &set.supplemental_properties,
+            },
+            Level {
+                params: &rep.request_params,
+                essential: &rep.essential_properties,
+                supplemental: &rep.supplemental_properties,
+            },
+        ],
+        mpd_query,
+    )
+}
+
+/// The Annex I parameters whose end point is the MPD level: MPD requests
+/// (Table I.4 `mpd`), whose concatenation ends at the MPD (I.3.4.3).
+///
+/// # Errors
+/// As [`request_params`].
+pub fn mpd_request_params(
+    mpd: &Mpd,
+    mpd_query: Option<&str>,
+) -> Result<RequestParams, UrlQueryNotUnderstood> {
+    collect(&[mpd_level(mpd)], mpd_query)
+}
+
+/// The Annex I parameters whose end point is a Period: the request for the
+/// MPD a Linked Period imports (Table I.4 `mpdlink`).
+///
+/// # Errors
+/// As [`request_params`].
+pub fn period_request_params(
+    mpd: &Mpd,
+    period: &Period,
+    mpd_query: Option<&str>,
+) -> Result<RequestParams, UrlQueryNotUnderstood> {
+    collect(&[mpd_level(mpd), period_level(period)], mpd_query)
 }

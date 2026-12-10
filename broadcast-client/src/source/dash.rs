@@ -1091,8 +1091,12 @@ impl DashSource {
 
     fn issue(&mut self, action: DashAction, now: u64, auth: &mut AuthState) {
         let (purpose, method, url, byte_range, conditional) = match action {
-            DashAction::FetchMpd { url, validators } => {
-                let mut conditional = Vec::new();
+            DashAction::FetchMpd {
+                url,
+                validators,
+                headers: param_headers,
+            } => {
+                let mut conditional = param_headers;
                 if let Some(etag) = validators.etag {
                     conditional.push((HEADER_IF_NONE_MATCH.to_string(), etag));
                 }
@@ -1101,9 +1105,11 @@ impl DashSource {
                 }
                 (Purpose::Mpd, METHOD_GET, url, None, conditional)
             }
-            DashAction::FetchImportedMpd { id, url } => {
-                (Purpose::Imported(id), METHOD_GET, url, None, Vec::new())
-            }
+            DashAction::FetchImportedMpd {
+                id,
+                url,
+                headers: param_headers,
+            } => (Purpose::Imported(id), METHOD_GET, url, None, param_headers),
             DashAction::FetchUtcTiming {
                 id, url, method, ..
             } => {

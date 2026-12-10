@@ -249,6 +249,9 @@ pub struct DashClient {
     pending_imports: Vec<(u32, usize, Url, Option<jiff::Timestamp>)>,
     list_pending: bool,
     import_inflight: Option<u32>,
+    /// The last MPD request: the MPD URL and the URL sent with its Annex I
+    /// parameters.
+    mpd_sent: Option<(Url, Url)>,
     periods: Vec<PeriodRun>,
     issue: usize,
     deliver: usize,
@@ -468,6 +471,7 @@ impl DashClient {
             pending_imports: Vec::new(),
             list_pending: false,
             import_inflight: None,
+            mpd_sent: None,
             periods: Vec::new(),
             issue: 0,
             deliver: 0,
@@ -1016,6 +1020,7 @@ impl DashClient {
                     .map(|(id, _, url, _)| Action::FetchImportedMpd {
                         id: *id,
                         url: url.clone(),
+                        headers: Vec::new(),
                     })?;
             self.import_inflight = Some(import_id(&action));
             return Some(action);
@@ -1355,8 +1360,44 @@ impl DashClient {
             && self.doc_url.as_ref().is_some_and(|d| d.scheme() == "https")
     }
 
+    /// `url` with the Annex I parameters of request type `kind` that
+    /// `params` computes from the MPD held now (I.3.5), and their headers.
+    pub(super) fn with_params(
+        &self,
+        url: &Url,
+        kind: &str,
+        params: impl Fn(
+            &Mpd,
+            Option<&str>,
+        ) -> std::result::Result<
+            crate::mpd::urls::RequestParams,
+            crate::mpd::urls::UrlQueryNotUnderstood,
+        >,
+    ) -> (Url, Vec<(String, String)>) {
+        let (Some(mpd), Some(document)) = (self.mpd.as_ref(), self.doc_url.as_ref()) else {
+            return (url.clone(), Vec::new());
+        };
+        let Ok(all) = params(mpd, self.mpd_query.as_deref()) else {
+            return (url.clone(), Vec::new());
+        };
+        let chosen = all.for_request(kind, url, document);
+        let mut out = url.clone();
+        if let Some(q) = chosen.query().filter(|q| !q.is_empty())
+            && let Ok(joined) = Url::parse(&append_query(url.as_str(), &q))
+        {
+            out = joined;
+        }
+        (out, chosen.headers())
+    }
+
     pub(super) fn accept_final_url(&self, final_url: &str) -> Option<Url> {
         let parsed = Url::parse(final_url).ok()?;
+        // The URL the client sent carries its Annex I parameters; holding it
+        // as the MPD URL would apply them again on the next request.
+        let parsed = match &self.mpd_sent {
+            Some((base, sent)) if *sent == parsed => base.clone(),
+            _ => parsed,
+        };
         if !matches!(parsed.scheme(), "http" | "https") || self.downgrades(&parsed) {
             return None;
         }

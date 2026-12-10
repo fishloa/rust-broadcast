@@ -24,6 +24,7 @@ use crate::client::action::{MpdValidators, UtcId};
 use crate::client::config::DashClockPolicy;
 use crate::client::meta::UtcResponse;
 use crate::client::utc_sampler::{Step, UtcSampler};
+use crate::mpd::urls::REQUEST_MPD;
 use crate::timing::clock::{AdoptReason, Anchor, ClockSource, OfferOutcome, OfferPolicy};
 use crate::timing::live_edge::{join_index, oldest_in_window, presentation_delay};
 use crate::timing::period::duration_micros;
@@ -527,7 +528,15 @@ impl DashClient {
         if let Some(u) = self.update_url() {
             url = u;
         }
-        Some(Action::FetchMpd { url, validators })
+        let (sent, headers) = self.with_params(&url, REQUEST_MPD, |mpd, query| {
+            crate::mpd::urls::mpd_request_params(mpd, query)
+        });
+        self.mpd_sent = Some((url, sent.clone()));
+        Some(Action::FetchMpd {
+            url: sent,
+            validators,
+            headers,
+        })
     }
 
     fn update_url(&self) -> Option<Url> {
