@@ -174,29 +174,6 @@ fn ssp_counts_sequences_through_a_multi_p_pattern() {
 }
 
 #[test]
-fn nested_pattern_sequences_keep_the_inner_pattern_order() {
-    // Pattern 2 = P@ssp=1 r=1: the Sequences of Pattern 1 (A, B) twice:
-    // A B A B. S@ssp=2 r=3: four Sequences. A(800, k=2) at 0, B(400) at
-    // 800, A at 1200, B at 2000.
-    let xml = timeline(
-        "PT20S",
-        "$Time$_$SubNumber$.m4s",
-        r#"<Pattern id="1"><P d="800" k="2"/><P d="400" k="1"/></Pattern><Pattern id="2"><P ssp="1" r="1"/></Pattern><S t="0" ssp="2" r="3"/>"#,
-    );
-    assert_eq!(
-        rows(&planned(&xml)),
-        vec![
-            row("0_0.m4s", 0, 400),
-            row("0_1.m4s", 400, 400),
-            row("800_0.m4s", 800, 400),
-            row("1200_0.m4s", 1200, 400),
-            row("1200_1.m4s", 1600, 400),
-            row("2000_0.m4s", 2000, 400),
-        ]
-    );
-}
-
-#[test]
 fn ssp_with_a_late_t_is_followed_by_the_next_s() {
     // S t=1000 ssp=1 r=1: A at 1000 (Partials 1000, 1400), B at 1800
     // (Partial 1800); the run ends at 1800 + 400 = 2200. The next S has no
@@ -281,16 +258,6 @@ fn huge_repeat_counts_are_bounded_before_any_work() {
         try_plan(&xml),
         Err(PlanError::Address(AddressError::TimelineTooLong { .. }))
     ));
-    // A nested pattern: Pattern 2 repeats Pattern 1 (1 + 2 ticks) 10^12
-    // times, which is never materialised.
-    let xml = timeline(
-        "PT20S",
-        "$Time$_$SubNumber$.m4s",
-        r#"<Pattern id="1"><P d="1" k="1"/><P d="2" k="1"/></Pattern><Pattern id="2"><P ssp="1" r="999999999999"/></Pattern><S t="0" ssp="2" r="3"/>"#,
-    );
-    // Sequences 1, 2, 1, 2 ticks: $Time$ 0, 1, 3, 4.
-    let got: Vec<_> = planned(&xml).iter().map(|s| s.time_ticks).collect();
-    assert_eq!(got, vec![0, 1, 3, 4]);
 }
 
 #[test]
@@ -473,21 +440,55 @@ fn pattern_chain(len: u64) -> broadcast_dash::SegmentTimeline {
 }
 
 #[test]
-fn a_chain_of_pattern_references_is_refused_at_the_second_level() {
-    // Table 25: P@ssp "shall not be present if the Pattern element is
-    // referenced from another Pattern element". Pattern 2 references 1 (one
-    // level, allowed); Pattern 3 references 2, which itself references 1:
-    // two levels, refused with a typed error naming Pattern 3, however the
-    // chain was reached (here through Pattern 2 already built for S p=2).
-    assert!(TimelineIndex::build(&pattern_chain(2), 1, None, 1_000).is_ok());
+fn a_nested_segment_sequence_pattern_is_refused() {
+    // 5.3.9.7.1 case 3 (a Segment Sequence of Segment Sequences) names a
+    // `Pattern.P@p` the schema does not have and an inner `P@k` that Table 25
+    // forbids in a Pattern referenced from another Pattern (VERIFICATION.md
+    // section 4). A Pattern whose P carries @ssp is therefore refused with a
+    // typed error and the Representation dropped, never given a guessed
+    // layout. The parser marks the timeline so selection drops it too.
+    let xml = timeline(
+        "PT20S",
+        "$Time$_$SubNumber$.m4s",
+        r#"<Pattern id="1"><P d="800" k="2"/></Pattern><Pattern id="2"><P ssp="1" r="1"/></Pattern><S t="0" ssp="2"/>"#,
+    );
     assert!(matches!(
-        TimelineIndex::build(&pattern_chain(3), 1, None, 1_000),
-        Err(AddressError::PatternCycle { id: 3, .. })
+        try_plan(&xml),
+        Err(PlanError::Address(AddressError::Unsupported(
+            broadcast_dash::error::Unsupported::NestedSegmentSequencePattern
+        )))
     ));
-    // A chain long enough to exhaust the stack if it were nested is refused
-    // the same way, at the same Pattern.
-    assert!(matches!(
-        TimelineIndex::build(&pattern_chain(50_000), 1, None, 1_000_000),
-        Err(AddressError::PatternCycle { id: 3, .. })
-    ));
+    let m = parse(&xml);
+    let tl = m.periods[0].adaptation_sets[0]
+        .segment
+        .template
+        .as_ref()
+        .unwrap()
+        .multi
+        .timeline
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        tl.unsupported,
+        Some(broadcast_dash::error::Unsupported::NestedSegmentSequencePattern)
+    );
+    let selection = dash_runtime::selection::select(&m, 0, &Default::default(), None);
+    assert!(selection.variants.is_empty(), "{:?}", selection.dropped);
+}
+
+#[test]
+fn a_chain_of_pattern_references_is_refused_at_the_first_reference() {
+    // Pattern 2 is the first whose P carries @ssp; a chain long enough to
+    // exhaust the stack if it were nested is refused there without nesting.
+    for len in [2, 3, 50_000] {
+        assert!(
+            matches!(
+                TimelineIndex::build(&pattern_chain(len), 1, None, 1_000_000),
+                Err(AddressError::Unsupported(
+                    broadcast_dash::error::Unsupported::NestedSegmentSequencePattern
+                ))
+            ),
+            "chain of {len}"
+        );
+    }
 }

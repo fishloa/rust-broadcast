@@ -274,29 +274,6 @@ fn ssp_pattern_plans_the_partial_segments_of_each_sequence() {
 }
 
 #[test]
-fn p_ssp_pattern_of_patterns_plan_partial_segments() {
-    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static"
- mediaPresentationDuration="PT4S">
- <Period><AdaptationSet mimeType="video/mp4">
-  <SegmentTemplate timescale="1000" media="$RepresentationID$/$Number$_$SubNumber$.m4s">
-   <SegmentTimeline>
-    <Pattern id="1"><P d="800" k="2"/></Pattern>
-    <Pattern id="2"><P ssp="1" r="1"/></Pattern>
-    <S ssp="2" r="1"/>
-   </SegmentTimeline>
-  </SegmentTemplate>
-  <Representation id="v" bandwidth="1"/>
- </AdaptationSet></Period></MPD>"#;
-    let m = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash()).unwrap();
-    let plan = plan_representation(&m, RepRef::at(0, 0, 0), &PlanOptions::new(BOUNDS))
-        .unwrap()
-        .plan;
-    assert_eq!(plan.len(), Some(4));
-    let subs: Vec<_> = plan.iter().map(|s| s.sub_number).collect();
-    assert_eq!(subs, vec![0, 1, 0, 1]);
-}
-
-#[test]
 fn the_live_client_joins_the_number_snapshot_at_the_live_edge() {
     // Wall clock 1 796 906 810.2 s. Presentation delay (DASH-IF IOP 4.3.3.2.2,
     // no @suggestedPresentationDelay): max(4 s, 3 * 2.006 s) = 6.018 s, so

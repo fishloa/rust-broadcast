@@ -124,8 +124,9 @@ fn hostile_division_and_pattern_cycles_are_typed_errors() {
     opts.horizon_utc = Some(jiff::Timestamp::from_second(10).unwrap());
     let _ = plan_representation(&mpd, RepRef::at(0, 0, 0), &opts);
 
-    // A2: Table 25 forbids P@ssp inside a Pattern referenced from another
-    // Pattern; a self reference must be a typed error, never recursion.
+    // A2: a Pattern whose P carries @ssp (here referencing itself) is a
+    // nested Segment Sequence pattern, refused before any recursion
+    // (VERIFICATION.md section 4: 5.3.9.7.1 case 3 against Table 25).
     let cycle = template(
         r#"<SegmentTimeline>
           <Pattern id="1"><P ssp="1" r="1"/></Pattern><S t="0" ssp="1"/>
@@ -137,10 +138,12 @@ fn hostile_division_and_pattern_cycles_are_typed_errors() {
         matches!(
             plan_representation(&cycle, RepRef::at(0, 0, 0), &PlanOptions::new(BOUNDS)),
             Err(dash_runtime::address::PlanError::Address(
-                dash_runtime::address::AddressError::PatternCycle { .. }
+                dash_runtime::address::AddressError::Unsupported(
+                    broadcast_dash::error::Unsupported::NestedSegmentSequencePattern
+                )
             ))
         ),
-        "a Pattern cycle is typed"
+        "a nested Pattern is refused with a typed error"
     );
 }
 
