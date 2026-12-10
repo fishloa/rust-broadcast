@@ -1494,24 +1494,21 @@ fn parse_descriptor(bytes: &[u8]) -> Result<Descriptor> {
 
 /// Frame a `tag(8)` / size varint / body triple and read the body as a value.
 fn decode_config(bytes: &[u8]) -> Result<DecoderConfigDescriptor> {
-    let body = descriptor_body(bytes, TAG_DECODER_CONFIG)?;
-    let (size_width, _) = descriptor_header(bytes)?;
+    let (body, size_width) = descriptor_body_and_width(bytes, TAG_DECODER_CONFIG)?;
     let mut dc = DecoderConfigDescriptor::parse(body)?;
     dc.size_width = size_width;
     Ok(dc)
 }
 
 fn decode_specific(bytes: &[u8]) -> Result<DecoderSpecificInfo> {
-    let body = descriptor_body(bytes, TAG_DECODER_SPECIFIC_INFO)?;
-    let (size_width, _) = descriptor_header(bytes)?;
+    let (body, size_width) = descriptor_body_and_width(bytes, TAG_DECODER_SPECIFIC_INFO)?;
     let mut dsi = DecoderSpecificInfo::parse(body)?;
     dsi.size_width = size_width;
     Ok(dsi)
 }
 
 fn decode_sl_config(bytes: &[u8]) -> Result<SLConfigDescriptor> {
-    let body = descriptor_body(bytes, TAG_SL_CONFIG)?;
-    let (size_width, _) = descriptor_header(bytes)?;
+    let (body, size_width) = descriptor_body_and_width(bytes, TAG_SL_CONFIG)?;
     let mut sl = SLConfigDescriptor::parse(body)?;
     sl.size_width = size_width;
     Ok(sl)
@@ -1546,6 +1543,13 @@ fn descriptor_body(bytes: &[u8], expected: u8) -> Result<&[u8]> {
     Ok(cursor.bytes(size, "descriptor body")?)
 }
 
+/// The body and recorded size-varint width of an expected descriptor.
+fn descriptor_body_and_width(bytes: &[u8], expected: u8) -> Result<(&[u8], usize)> {
+    let body = descriptor_body(bytes, expected)?;
+    let (size_width, _) = descriptor_header(bytes)?;
+    Ok((body, size_width))
+}
+
 #[cfg(test)]
 mod descriptor_header_tests {
     use super::*;
@@ -1564,6 +1568,15 @@ mod descriptor_header_tests {
         let bytes = [TAG_DECODER_CONFIG, 3, 1, 2, 3];
         assert_eq!(descriptor_body(&bytes, TAG_DECODER_CONFIG).unwrap(), &[1, 2, 3]);
         assert!(descriptor_body(&bytes, TAG_SL_CONFIG).is_err());
+    }
+
+    #[test]
+    fn descriptor_body_and_width_keeps_the_varint_width_with_the_body() {
+        let bytes = [TAG_DECODER_CONFIG, 0x80, 0x01, 7];
+        assert_eq!(
+            descriptor_body_and_width(&bytes, TAG_DECODER_CONFIG).unwrap(),
+            (&[7][..], 2)
+        );
     }
 }
 
