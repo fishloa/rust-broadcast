@@ -25,8 +25,13 @@ serde  = ["dep:serde", "broadcast-common/serde", "broadcast-core/serde"]
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
 test-alloc = { path = "../test-alloc" }
+criterion = { workspace = true, features = ["html_reports"] }
 # Scheduler tests: `SiMux` lives in dvb-si, which depends on this crate.
 dvb-si = { path = "../dvb-si", default-features = false, features = ["ts"] }
+
+[[bench]]
+name    = "resync_reassemble"
+harness = false
 
 [package.metadata.docs.rs]
 all-features = true
