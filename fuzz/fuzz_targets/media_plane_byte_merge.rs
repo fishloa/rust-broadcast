@@ -31,17 +31,13 @@ fuzz_target!(|data: &[u8]| {
             silence_timeout: Duration::from_millis(data[3] as u64 + 1),
         },
         _ => {
-            let max_held = (data[3] % 8) as usize + 1;
-            max_queued += 2 * max_held + 3;
-            MergePolicy::Hitless2022_7 {
-                bounds: MergeBounds::for_profile(
-                    Profile::Embedded,
-                    ReceiverClass::A,
-                    StreamClass::Sbr,
-                )
-                .with_max_skew(Duration::from_micros(data[3] as u64 * 7))
-                .with_max_held(max_held),
-            }
+            let max_held = 1usize << (data[3] % 18);
+            let bounds =
+                MergeBounds::for_profile(Profile::Embedded, ReceiverClass::A, StreamClass::Sbr)
+                    .with_max_skew(Duration::from_micros(data[3] as u64 * 7))
+                    .with_max_held(max_held);
+            max_queued += bounds.max_waiting() + 1;
+            MergePolicy::Hitless2022_7 { bounds }
         }
     };
 

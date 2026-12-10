@@ -69,7 +69,7 @@
 //! - Walk the header extension's items: [`PayloadHeader::extension_items`],
 //!   [`ExtensionItem`], no example yet.
 //! - Merge two redundant ST 2022-7 paths into one RTP stream:
-//!   [`seamless::SeamlessMerger`], [`seamless::MergeBounds::for_profile`],
+//!   [`seamless::SeamlessMerger`], [`seamless::MergeBounds::for_stream`],
 //!   `examples/merge_2022_7.rs`.
 //!
 //! # Modules

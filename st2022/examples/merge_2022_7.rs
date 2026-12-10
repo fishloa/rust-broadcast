@@ -4,14 +4,13 @@
 //! A's hole from B, uses A's copy of everything else, and reports the one
 //! datagram both paths lost.
 
-use broadcast_core::profile::Profile;
 use broadcast_core::stage::{Instant, Stage};
 use st2022::seamless::{
     MergeBounds, MergeOutput, PathId, ReceiverClass, SeamlessMerger, StreamClass,
 };
 
 const PACKETS: u16 = 20;
-const WINDOW_PACKETS: usize = 64;
+const PACKETS_PER_SECOND: u64 = 1_000;
 const LOST_ON_A: u16 = 5;
 const LOST_ON_BOTH: u16 = 12;
 const PATH_B_DELAY_US: u64 = 4_000;
@@ -31,8 +30,7 @@ fn datagram(seq: u16) -> Vec<u8> {
 }
 
 fn main() {
-    let bounds = MergeBounds::for_profile(Profile::Device, ReceiverClass::A, StreamClass::Sbr)
-        .with_max_held(WINDOW_PACKETS);
+    let bounds = MergeBounds::for_stream(ReceiverClass::A, StreamClass::Sbr, PACKETS_PER_SECOND);
     let mut merger = SeamlessMerger::new(2, bounds).expect("two paths and a window");
 
     let mut arrivals = Vec::new();
