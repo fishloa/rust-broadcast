@@ -1624,6 +1624,7 @@ mod tests {
     use super::*;
     use crate::Remux;
     use crate::config::{Bitrate, Pacing, PidAllocator, RemuxConfig, RemuxLimits};
+    use alloc::vec;
 
     fn config() -> RemuxConfig {
         RemuxConfig::new(

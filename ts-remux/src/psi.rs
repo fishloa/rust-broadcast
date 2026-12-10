@@ -302,6 +302,7 @@ pub(crate) const TIME_PID: Pid = well_known::TDT_TOT;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
     use dvb_si::descriptors::ca::CaDescriptor;
     use dvb_si::tables::pmt::{PmtStream, StreamType};
 
