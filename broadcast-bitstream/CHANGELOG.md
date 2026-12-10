@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Changed
+
+- RBSP emulation-prevention unescape and escape copy clean spans between byte-pattern matches instead of pushing one byte at a time (64 KiB NAL: unescape 423 µs → 15.5 µs, −96%; escape 176 µs → 39.7 µs, −69%; byte-identical output).
+
 ## [0.2.0] - 2026-12-08
 
 ### Changed
