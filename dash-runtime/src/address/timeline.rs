@@ -242,14 +242,7 @@ impl SequenceCycle {
         let start = self.steps[..step]
             .iter()
             .fold(0u64, |sum, (duration, _)| sum.saturating_add(*duration));
-        (
-            cycle
-                .checked_mul(self.span)
-                .unwrap_or(u64::MAX)
-                .saturating_add(start),
-            d,
-            k,
-        )
+        (cycle.saturating_mul(self.span).saturating_add(start), d, k)
     }
 }
 
@@ -695,8 +688,8 @@ impl TimelineIndex {
         if let Some(id) = run.cycle
             && let Some(cycle) = self.cycles.get(id as usize)
         {
-            let position = run.entry.checked_add(ordinal).unwrap_or(u64::MAX);
-            let at = cycle.time_at(position).unwrap_or(u64::MAX);
+            let position = run.entry.saturating_add(ordinal);
+            let at = cycle.time_at(position).unwrap_or(0);
             let duration = cycle.duration_at(position).unwrap_or(run.d);
             return (at.saturating_sub(run.phase), duration, 1);
         }
@@ -704,7 +697,7 @@ impl TimelineIndex {
     }
 
     fn offset_in(&self, run: &Run, ordinal: u64) -> u64 {
-        let (offset, _, _) = self.sequence_at(&run, ordinal);
+        let (offset, _, _) = self.sequence_at(run, ordinal);
         offset
     }
 
@@ -743,18 +736,21 @@ impl TimelineIndex {
         let run = self.runs[at];
         let k_of = |ordinal: u64| self.sequence_at(&run, ordinal);
         let partial_offset = index - run.first_index;
-        let mut ordinal = 0u64;
-        let mut within = partial_offset;
-        // Partial counts per Sequence can vary with a Pattern, so find the
-        // Sequence by walking at most the run's Sequence count.
-        while ordinal < run.count {
-            let (_, _, k) = k_of(ordinal);
-            if within < k {
-                break;
+        let (ordinal, within) = if run.seq_cycle.is_none() && run.k <= 1 {
+            (partial_offset.min(run.count.saturating_sub(1)), 0u64)
+        } else {
+            let mut ordinal = 0u64;
+            let mut within = partial_offset;
+            while ordinal < run.count {
+                let (_, _, k) = k_of(ordinal);
+                if within < k {
+                    break;
+                }
+                within -= k;
+                ordinal += 1;
             }
-            within -= k;
-            ordinal += 1;
-        }
+            (ordinal, within)
+        };
         let (start_offset, sequence_duration, k) = k_of(ordinal);
         let sub = within.min(k.saturating_sub(1));
         let sequence_duration = if ordinal + 1 == run.count {
@@ -799,10 +795,16 @@ impl TimelineIndex {
             None => (time - run.time) / run.d,
         }
         .min(run.count - 1);
-        let mut offset = 0u64;
-        for previous in 0..ordinal {
-            let (_, _, k) = self.sequence_at(&run, previous);
-            offset = offset.saturating_add(k);
+        let mut offset = if run.seq_cycle.is_some() || run.k > 1 {
+            0
+        } else {
+            ordinal
+        };
+        if run.seq_cycle.is_some() || run.k > 1 {
+            for previous in 0..ordinal {
+                let (_, _, k) = self.sequence_at(&run, previous);
+                offset = offset.saturating_add(k);
+            }
         }
         let (_, _, k) = self.sequence_at(&run, ordinal);
         Some(run.first_index + offset + k - 1)
@@ -820,7 +822,7 @@ impl TimelineIndex {
             let fit = (max_number - run.number).saturating_add(1);
             let sequences = fit.min(run.count);
             for ordinal in 0..sequences {
-                let (_, _, k) = self.sequence_at(&run, ordinal);
+                let (_, _, k) = self.sequence_at(run, ordinal);
                 count = count.saturating_add(k);
             }
             if fit < run.count {

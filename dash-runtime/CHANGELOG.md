@@ -4,21 +4,26 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking
+
+- `Action::{FetchInit, FetchIndex, FetchSegment, FetchImportedMpd}` carry `headers: Vec<(String, String)>` with the Annex I request headers. A host that pattern-matches those actions must accept and apply the new field.
+- `client::DashClient::on_imported_mpd_failure(id, failure, now)` is the typed failure path for `Action::FetchImportedMpd`; `on_imported_mpd_with(id, bytes, final_url, now)` additionally takes the URL that produced the response. An empty body is no longer a failure signal and the returned failure class is no longer discarded by the built-in client adapter.
+- `address::PlanOptions::with_number_base(u64)` is how a caller supplies the first `$Number$` value of a wall-numbered live MPD. The former `startNumber=0` build-time heuristic is removed: it applied outside Segment Sequences and changed numbering with the build time. A host playing such a snapshot now gets plain `startNumber + index` unless it supplies the base explicitly.
+
 ### Added
 
 - Segment Sequences (5.3.9.7): `SegmentTemplate@k`, `S@k`, `S@ssp` and `Pattern` with `P@k`/`P@ssp`, `$SubNumber$` and `@endSubNumber` are addressed as ordered Partial Segments, with the Sequence's `$Time$` and per-Partial availability. `SegmentRef` gained `sub_number`, `partials_per_sequence`, `is_partial` and `sequence_time_ticks` (#4602).
+- `MPD@type="list"` Linked Periods are resolved through `Action::FetchImportedMpd` and delivered with `DashClient::on_imported_mpd` or `on_imported_mpd_with`, validated against the single-period constraints, merged per 5.3.2.6.3 and removed with the typed failure API on failure. An imported MPD without `BaseURL` resolves its Period against its own URL. `DashBounds::max_imported_mpds` is the caller's bound (#4601).
+- Annex I request parameters (I.2-I.4): `RequestParam`, `ExtUrlQueryInfo` and `ExtHttpHeaderInfo` keep their own `includeInRequests`, `headerParamSource` and `sameOriginOnly` scopes at MPD, Period, AdaptationSet and Representation level, are concatenated MPD-first, and use the query of the URL that returned the MPD. `urlparam:2016` extended query/header parameters and the `urlparam:2025` essential property are understood. `@headerParamSource` is refused with a typed error rather than silently sent as an empty value. Fetch actions now carry their Annex I headers (#4603).
 
-### Added
+### Fixed
 
-- `MPD@type="list"` Linked Periods are resolved through `Action::FetchImportedMpd` / `DashClient::on_imported_mpd`, validated against the single-period constraints, merged per 5.3.2.6.3 and fall back to a regular Period on failure. `DashBounds::max_imported_mpds` is the caller's bound (#4601).
-- Annex I request parameters (I.2-I.4): `RequestParam`, `ExtUrlQueryInfo` and `ExtHttpHeaderInfo` are folded into segment URLs and request headers in hierarchical order, with `includeInRequests`, `headerParamSource`, `sameOriginOnly` and the 2025 essential-scheme check. Fetch actions now carry their Annex I headers (#4603).
+- `poll()` emits each `FetchImportedMpd` once; a non-finite `earliestResolutionTimeOffset`, a zero internal duration and a cyclic `Pattern` reference are typed errors, never panics or unbounded recursion. Pattern references are limited to exactly one level as the spec allows.
+- `$Time$` without `$SubNumber$` on a Segment Sequence is refused; `SegmentList@k` divides each `SegmentURL` duration by `k`.
 
 ### Documentation
 
 - Segment Sequence support from real files and spec-only entries are distinguished in `README.md` and `docs/COVERAGE.md` (#4602).
-
-### Documentation
-
 - README, rustdoc and examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.
 
 ## [0.9.0] - 2026-12-08

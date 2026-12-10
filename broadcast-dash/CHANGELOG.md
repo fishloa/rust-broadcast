@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `template::substitute_sequence` renders `$SubNumber$` alongside `$Number$` or `$Time$` (5.3.9.7.2), and the `ssr:2023` essential-property scheme is understood (#4602).
-- `Descriptor::request_params` models the 2016 `ExtUrlQueryInfo` / `ExtHttpHeaderInfo` children, written back byte-faithfully; the 2016 and 2025 URL-parameter schemes are understood essential properties (#4603).
+- `Descriptor::request_params` models the 2016 `ExtUrlQueryInfo` / `ExtHttpHeaderInfo` children, written back under `urn:mpeg:dash:schema:urlparam:2016`; the 2016 and 2025 URL-parameter schemes are understood essential properties. `@headerParamSource` is parsed but is not implemented by `dash-runtime`, which refuses it with a typed error (#4603).
 
 ## [0.5.0] - 2026-12-08
 ### Changed

@@ -16,7 +16,7 @@
 | | | Annex A.2, A.7, A.11 | Client behaviour | FetchTime at the exchange midpoint; early/expired/missing classification with a clock re-sync and MPD refresh on the first in-window error (at most one re-sync per 30 s); `Location` over redirect over the original URL |
 | RFC 8470 | 2018 | 425 Too Early | Used | classified as not-yet-available for a live presentation |
 | | | Annex A.3 availability, Annex I.2 URL parameters | Full | `$querypart$` and `$query:<param>$`; livesim2 `urlparam-2014-urlqueryinfo` copies the MPD query into Request URLs |
-| | | Annex I.3/I.4 extended parameters | Spec-only | `RequestParam`, `ExtUrlQueryInfo`, `ExtHttpHeaderInfo`, `includeInRequests`, `headerParamSource`, `sameOriginOnly` and the 2025 scheme check: built from the published edition with constructed-MPD tests; no real file carries header output or the 2025 scheme |
+| | | Annex I.3/I.4 extended parameters | Spec-only | `RequestParam`, `ExtUrlQueryInfo`, `ExtHttpHeaderInfo`, `includeInRequests`, `sameOriginOnly` and the 2025 scheme check: built from the published edition with constructed-MPD tests; `headerParamSource` is parsed but refused as unsupported, no real file carries header output or the 2025 scheme |
 | DASH-IF IOP | v4.3 | 4.3.3.2 live timing, 4.7 UTC timing | Full | Table 10 worked example is a test; the last (short) segment follows 5.3.9.5.3, not the IOP's nominal duration |
 | ETSI TS 103 285 | 1.4.1 | 10.8.2 BaseURL `@dvb:priority` | Priority, rotation after 2 failures | `@weight` parsed, never used |
 | ISO/IEC 23009-1 | 2026 (6th ed.) | 5.3.2.4 continuity, A.9 playback across Periods | Continuity honoured, connectivity treated as a discontinuity | the client; spec notes in `private/specs-verified/dash/23009-1-2026/` |

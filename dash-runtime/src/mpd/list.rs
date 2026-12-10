@@ -115,7 +115,7 @@ pub fn merge(target: &mut Mpd, period: usize, imported: &Mpd, document: &Url) ->
         }
     }
     for service in &source.service_descriptions {
-        let key = service.id.clone();
+        let key = service.id;
         let slot = merged.service_descriptions.iter_mut().find(|s| s.id == key);
         if let Some(slot) = slot {
             *slot = service.clone();
@@ -148,18 +148,25 @@ pub fn merge(target: &mut Mpd, period: usize, imported: &Mpd, document: &Url) ->
     true
 }
 
+/// A Linked Period's `@earliestResolutionTimeOffset` is not a finite,
+/// non-negative number of seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("invalid earliestResolutionTimeOffset")]
+#[non_exhaustive]
+pub struct InvalidResolutionOffset;
+
 /// The resolution time of a Linked Period: `PeriodStart` minus the caller's
 /// `@earliestResolutionTimeOffset` (default 60 s per the schema).
-pub fn earliest_resolution(period: &Period) -> Result<Duration, ()> {
+pub fn earliest_resolution(period: &Period) -> Result<Duration, InvalidResolutionOffset> {
     let offset = period
         .imported_mpd
         .as_ref()
         .and_then(|i| i.earliest_resolution_time_offset)
         .unwrap_or(DEFAULT_EARLIEST_RESOLUTION_SECONDS);
     if !offset.is_finite() || offset < 0.0 {
-        return Err(());
+        return Err(InvalidResolutionOffset);
     }
-    let offset = Duration::try_from_secs_f64(offset).map_err(|_| ())?;
+    let offset = Duration::try_from_secs_f64(offset).map_err(|_| InvalidResolutionOffset)?;
     Ok(period.start.unwrap_or_default().saturating_sub(offset))
 }
 
