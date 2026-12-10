@@ -6,7 +6,10 @@
 //! workspace.
 //!
 //! The FFmpeg and ffprobe parts skip loudly without the tools and fail under
-//! `REQUIRE_EXTERNAL_TOOLS`.
+//! `REQUIRE_EXTERNAL_TOOLS`; `tools/run-oracles.sh` runs them with it set
+//! (suite `multimux-interface2`). The DASH read-back needs an ffprobe with the
+//! `dash` demuxer: `RUST_BROADCAST_FFPROBE_DASH` names one when the ffprobe on
+//! `PATH` lacks it.
 
 use std::net::SocketAddr;
 use std::process::Command;

@@ -149,6 +149,12 @@ suite multimux -p multimux "${common[@]}" --test it -- "${nocap[@]}" \
   emsg_mp4box dovi_route hdr10_route hdr10plus_route smooth_oracle smooth_output \
   ts_hls_oracle cold_playlist_hold rtp_ffmpeg_route whip_ffmpeg whep_mediamtx \
   webrtc_client_mediamtx rtsp_server_ffmpeg
+# The DASH-IF Interface-2 live oracles are lib tests (`seam_tests`): ffmpeg
+# pushes DASH and HLS to the receiver route and ffprobe reads them back; the
+# DASH read-back needs an ffprobe with the dash demuxer (RUST_BROADCAST_FFPROBE_DASH
+# names one when the PATH ffprobe lacks it, as Homebrew's default build does).
+suite multimux-interface2 -p multimux "${common[@]}" --lib -- "${nocap[@]}" \
+  dashif_interface2_e2e
 
 if [ "$mode" = local ]; then
   suite media-doctor-msv -p media-doctor "${common[@]}" --test mediastreamvalidator_oracle -- "${nocap[@]}"
