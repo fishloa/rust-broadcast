@@ -4,6 +4,11 @@
 
 ### Added
 
+- `ConformanceMonitor` now drives the H.222.0 §2.4.2 main-buffer model from the PMT and PES headers: `Config::with_tstd_levels`, `with_tstd_reporting` and `with_tstd_transport_rate` supply the caller's level tables and opt in to typed T-STD events through `ConformanceEvent::tstd` (#4532). Existing TR 101 290 indicators and their timing are unchanged.
+
+
+### Added
+
 - `tstd_model`: a sans-IO H.222.0 §2.4.2 model of Bsys, Bn, MBn and EBn with typed T-STD events, leak and `vbv_delay` transfer methods, ADTS/MPEG-audio buffer sizes, and caller-supplied codec level tables (#4532). Values that H.222.0 does not carry are never guessed: streams missing them report `Event::Unmodelled`.
 
 
