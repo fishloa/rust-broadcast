@@ -327,7 +327,8 @@ fn the_live_client_joins_the_number_snapshot_at_the_live_edge() {
     let mut requested: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     let mut sampled = std::collections::BTreeSet::new();
     let mut tracks = 0;
-    'rounds: for round in 0..16u64 {
+    let mut beyond = false;
+    for round in 0..16u64 {
         let now = broadcast_core::stage::Instant::from_micros(5_000_000 + round * 250_000);
         while let Some(action) = client.poll(now) {
             match action {
@@ -352,7 +353,8 @@ fn the_live_client_joins_the_number_snapshot_at_the_live_edge() {
                     if matches!(id, dash_runtime::client::ResourceId::Segment { .. }) {
                         let list = requested.entry(rep.to_owned()).or_default();
                         if list.len() == 8 {
-                            break 'rounds;
+                            beyond = true;
+                            break;
                         }
                         list.push(name.to_owned());
                     }
@@ -381,6 +383,9 @@ fn the_live_client_joins_the_number_snapshot_at_the_live_edge() {
                 dash_runtime::client::Output::Fatal(kind) => panic!("fatal {kind:?}"),
                 _ => {}
             }
+        }
+        if beyond {
+            break;
         }
     }
     let want: Vec<String> = (898_453_402u64..898_453_404)

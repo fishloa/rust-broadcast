@@ -41,7 +41,9 @@ pub enum ResourceId {
     Segment {
         /// The Representation.
         rep: RepId,
-        /// Its `$Number$` (the 1-based position for a `sidx`).
+        /// Its `$Number$` (the 1-based position for a `sidx`); for a Partial
+        /// Segment the number counted per Partial (5.3.9.7.1 NOTE 3), so
+        /// the Partials of one Sequence stay distinct.
         number: u64,
     },
 }

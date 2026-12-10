@@ -240,15 +240,27 @@ fn ssp_negative_r_counts_the_sequences_that_start_before_the_next_t() {
 
 #[test]
 fn huge_repeat_counts_are_bounded_before_any_work() {
-    // P@r = 2^64 - 2 Sequences in the Pattern, S@r=0: only the first
-    // Sequence (d=1, k=1) is addressed, 1 Partial.
+    // P@r = 2^64 - 2: 2^64 - 1 Sequences of one tick in the Pattern, a span
+    // of 2^64 - 1 ticks that still fits. S@r=0: only the first Sequence
+    // (d=1, k=1) is addressed, 1 Partial.
+    let xml = timeline(
+        "PT20S",
+        "$Time$_$SubNumber$.m4s",
+        r#"<Pattern id="1"><P d="1" k="1" r="18446744073709551614"/></Pattern><S t="0" ssp="1"/>"#,
+    );
+    let plan = planned(&xml);
+    assert_eq!(plan.len(), Some(1));
+    // A second P of 2 ticks takes the span to 2^64 + 1 ticks, which no
+    // `@timescale` tick count can hold: a typed overflow, not a wrap.
     let xml = timeline(
         "PT20S",
         "$Time$_$SubNumber$.m4s",
         r#"<Pattern id="1"><P d="1" k="1" r="18446744073709551614"/><P d="2" k="1"/></Pattern><S t="0" ssp="1"/>"#,
     );
-    let plan = planned(&xml);
-    assert_eq!(plan.len(), Some(1));
+    assert!(matches!(
+        try_plan(&xml),
+        Err(PlanError::Address(AddressError::Overflow))
+    ));
     // S@r = 2^63 - 2: far past the caller's 1 000 000 bound.
     let xml = timeline(
         "PT20S",
@@ -269,12 +281,12 @@ fn huge_repeat_counts_are_bounded_before_any_work() {
         try_plan(&xml),
         Err(PlanError::Address(AddressError::TimelineTooLong { .. }))
     ));
-    // The same for a nested pattern: Pattern 2 repeats Pattern 1 2^64 - 1
+    // A nested pattern: Pattern 2 repeats Pattern 1 (1 + 2 ticks) 10^12
     // times, which is never materialised.
     let xml = timeline(
         "PT20S",
         "$Time$_$SubNumber$.m4s",
-        r#"<Pattern id="1"><P d="1" k="1"/><P d="2" k="1"/></Pattern><Pattern id="2"><P ssp="1" r="18446744073709551614"/></Pattern><S t="0" ssp="2" r="3"/>"#,
+        r#"<Pattern id="1"><P d="1" k="1"/><P d="2" k="1"/></Pattern><Pattern id="2"><P ssp="1" r="999999999999"/></Pattern><S t="0" ssp="2" r="3"/>"#,
     );
     // Sequences 1, 2, 1, 2 ticks: $Time$ 0, 1, 3, 4.
     let got: Vec<_> = planned(&xml).iter().map(|s| s.time_ticks).collect();

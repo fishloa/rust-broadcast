@@ -1162,7 +1162,7 @@ impl DashClient {
         };
         let id = ResourceId::Segment {
             rep: rep.id,
-            number: seg.number,
+            number: seg.partial_number,
         };
         let plan_index = rep.next_issue;
         rep.next_issue += 1;

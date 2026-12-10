@@ -1,22 +1,36 @@
-//! `SegmentTimeline` as a lazy run table (ISO/IEC 23009-1 5.3.9.6).
+//! `SegmentTimeline` as a lazy run table (ISO/IEC 23009-1 5.3.9.6, 5.3.9.7).
 //!
 //! A timeline is never expanded into one entry per segment: each `S` becomes
-//! one run `(first time, first number, duration, count)` and a segment is
-//! found by binary search. A `@r` of four billion therefore costs one run, and
-//! so does an `S` that repeats a `Pattern` (5.3.9.6.5): the pattern's steps are
-//! kept once, as a cycle, and a position in the cycle is found by arithmetic.
-//! Memory is proportional to the `S` elements and pattern steps the MPD
-//! carries; the total segment count is bounded by the caller's `max_segments`
-//! so index arithmetic cannot overflow.
+//! one run over a *cycle* of Segment Sequences, and a segment is found by
+//! binary search over the runs and the cycle's steps. An `S@d` is a cycle of
+//! one Sequence; an `S@p` or `S@ssp` is the referenced Pattern, kept once
+//! with prefix sums, a `P@ssp` entry pointing at the inner Pattern's cycle.
+//! Every lookup, count and bound is closed-form arithmetic over those prefix
+//! sums, so a `@r` or `P@r` of four billion costs one step and is checked
+//! against the caller's `max_segments` before any per-segment work.
 //!
 //! Rules (5.3.9.6.1, restated in `private/specs-verified/dash/23009-1-2026/05-3-9-6-segment-timeline.md`):
 //! `@t` is absolute and never smaller than the previous run's end; absent, a
 //! run starts where the previous ended (the first at 0); `@n` restarts the
-//! numbering; `@r >= 0` gives `r + 1` segments; a negative `@r` repeats up to
-//! the next `S@t`, or for the last `S` to the Period end, as
-//! `ceil((end - time) / d)` (the spec prints no rounding rule; this is the
-//! reading the workspace's former second reader used, pinned by
-//! `vectors::timeline_numbers_gaps_negative_r_and_n`).
+//! numbering; `@r >= 0` gives `r + 1` Segments or Segment Sequences; a
+//! negative `@r` repeats up to the next `S@t`, or for the last `S` to the
+//! Period end, counting every Sequence that starts before that end
+//! (`ceil((end - time) / d)` for a single duration; the spec prints no
+//! rounding rule; this is the reading the workspace's former second reader
+//! used, pinned by `vectors::timeline_numbers_gaps_negative_r_and_n`).
+//!
+//! Segment Sequences (5.3.9.7, `.../05-3-9-7-segment-sequences.md`), as read
+//! here and recorded in `docs/dash-runtime/DESIGN.md` section 13:
+//! * a Sequence of duration `D` with `k` Partial Segments places Partial `s`
+//!   at `floor(s * D / k)` and ends it at `floor((s + 1) * D / k)`, so the
+//!   Partials tile the Sequence; a Sequence the next `S@t` cuts short keeps
+//!   those starts and holds only the Partials that start before the cut;
+//! * each `P` entry of a Pattern is one Segment or Segment Sequence of
+//!   duration `P@d` with `P@k` Partials (Table 25), a `P@ssp` entry is the
+//!   referenced Pattern's Sequences in order, and `S@r` counts Sequences,
+//!   cycling through the Pattern (5.3.9.6.5); `S@ssp` and `S@p` differ only
+//!   in that `S@pE` applies to `S@p` (Table 24);
+//! * a Partial shorter than one tick (`D < k`) is refused.
 
 use broadcast_dash::SegmentTimeline;
 
@@ -24,28 +38,68 @@ use broadcast_dash::{Pattern, TimelineEntry};
 
 use super::AddressError;
 
-/// One segment of a timeline.
+/// One Partial Segment (or Segment) of a timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TimelineSegment {
-    /// `$Number$`: the Segment Sequence number when `$SubNumber$` is used,
-    /// otherwise the number of the Partial Segment (5.3.9.7.2, note 3).
+    /// `$Number$` with `$SubNumber$`: the number of the Segment Sequence
+    /// (5.3.9.7.2).
     pub number: u64,
-    /// Start on the media timeline in `@timescale` ticks (`$Time$`). Every
-    /// Partial Segment of one Sequence carries the Sequence's start time.
+    /// Start of this Partial Segment on the media timeline in `@timescale`
+    /// ticks.
     pub time: u64,
-    /// Duration in ticks: a Partial Segment's share of the Sequence.
+    /// Duration of this Partial Segment in ticks.
     pub duration: u64,
-    /// Earliest presentation time of the Segment Sequence, which is the
-    /// `$Time$` value for every Partial Segment (5.3.9.7.2).
+    /// Earliest presentation time of the Segment Sequence, the `$Time$`
+    /// value for every Partial Segment of it (5.3.9.7.2).
     pub sequence_time: u64,
     /// `$SubNumber$`, zero for the first Partial Segment of a Sequence.
     pub sub_number: u64,
-    /// `$Number$` to use when the media template has no `$SubNumber$`.
+    /// `$Number$` when the media template has no `$SubNumber$`: one per
+    /// Partial Segment (5.3.9.7.1 NOTE 3).
     pub partial_number: u64,
-    /// Number of Partial Segments in this Segment Sequence (one for a regular
-    /// Segment).
+    /// Partial Segments this Sequence holds (one for a regular Segment).
     pub partials_per_sequence: u64,
+}
+
+/// What one pattern step repeats.
+#[derive(Debug, Clone, Copy)]
+enum Unit {
+    /// One Segment Sequence of `d` ticks and `k` Partials.
+    Leaf { d: u64, k: u64 },
+    /// The Sequences of another cycle (`P@ssp`), in order.
+    Nested(usize),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Step {
+    unit: Unit,
+    /// Repetitions of the unit (`P@r + 1`).
+    n: u64,
+    unit_seqs: u64,
+    unit_partials: u64,
+    unit_span: u64,
+    first_seq: u64,
+    first_partial: u64,
+    at: u64,
+}
+
+/// A Pattern (or a single `S@d`) as prefix sums over its steps.
+#[derive(Debug, Clone)]
+struct Cycle {
+    steps: Vec<Step>,
+    seqs: u64,
+    partials: u64,
+    span: u64,
+}
+
+/// One Sequence at a position of the infinite repetition of a cycle.
+#[derive(Debug, Clone, Copy)]
+struct SeqAt {
+    start: u64,
+    d: u64,
+    k: u64,
+    partials_before: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -53,198 +107,51 @@ struct Run {
     first_index: u64,
     time: u64,
     number: u64,
-    d: u64,
-    count: u64,
-    tail: u64,
-    cycle: Option<u32>,
-    seq_cycle: Option<u32>,
+    partial_number: u64,
+    cycle: usize,
     entry: u64,
     phase: u64,
-    /// Partial Segments in each Segment Sequence; 1 for a regular Segment.
-    k: u64,
-    /// Partial count before this run, for `$Number$` without `$SubNumber$`.
-    partial_base: u64,
+    entry_partials: u64,
+    count: u64,
+    partials: u64,
+    /// Duration of the last Sequence when the next `S@t` cut it short.
+    tail: Option<u64>,
 }
 
 /// Number of Partial Segments in a Segment Sequence: `@k` (default one).
 /// VERIFICATION.md section 4 records the contradiction between Table 19's
 /// "`@k` shall not be present with SegmentTemplate" and 5.3.9.7.1, which
 /// defines sequences by `@k` on `SegmentTemplate@duration`; follow 5.3.9.7.1.
-fn sequence_k(k: Option<u64>) -> u64 {
+pub(crate) fn sequence_k(k: Option<u64>) -> u64 {
     match k {
-        None | Some(0) | Some(1) => 1,
+        None | Some(0) => 1,
         Some(k) => k,
     }
 }
 
-fn times(a: u64, b: u64) -> Result<u64, AddressError> {
+fn mul(a: u64, b: u64) -> Result<u64, AddressError> {
     a.checked_mul(b).ok_or(AddressError::Overflow)
 }
 
-/// One kind of Segment Sequence, with the repeat count of that kind.
-#[derive(Debug, Clone, Copy)]
-struct SequenceStep {
-    /// Partial Segments in each sequence of this kind (`P@k`).
-    k: u64,
-    /// Sequence duration in `@timescale` ticks.
-    duration: u64,
-    /// How many sequences of this kind the pattern describes.
-    repeats: u64,
+fn add(a: u64, b: u64) -> Result<u64, AddressError> {
+    a.checked_add(b).ok_or(AddressError::Overflow)
+}
+
+/// `floor(sub * d / k)`: the start of Partial `sub` within its Sequence
+/// (5.3.9.7.1 case 1). Exact in `u128`, and below `d` for `sub < k`.
+pub(crate) fn partial_offset(sub: u64, d: u64, k: u64) -> u64 {
+    let wide = u128::from(sub) * u128::from(d) / u128::from(k.max(1));
+    u64::try_from(wide).unwrap_or(d)
+}
+
+/// How many of a Sequence's `k` Partials start before `limit` ticks into it.
+pub(crate) fn partials_starting_before(limit: u64, d: u64, k: u64) -> u64 {
+    let wide = (u128::from(limit) * u128::from(k)).div_ceil(u128::from(d.max(1)));
+    u64::try_from(wide).unwrap_or(k).min(k)
 }
 
 /// Table 25 permits one level of `P@ssp` reference.
-const SEQUENCE_PATTERN_DEPTH: u32 = 1;
-
-/// Flatten a Segment Sequence pattern (`S@ssp`, 5.3.9.7.1 cases 2 and 3).
-/// VERIFICATION.md section 4 records that case 3 names `Pattern.P@p`, absent
-/// from the schema; use `P@ssp` as the schema's reference to another Pattern.
-fn sequence_steps(
-    pattern: &Pattern,
-    patterns: &[Pattern],
-    depth: u32,
-    _max_depth: u32,
-) -> Result<Vec<SequenceStep>, AddressError> {
-    // Table 25: `P@ssp` "shall not be present if the Pattern element is
-    // referenced from another Pattern element". The legal depth is exactly
-    // one; a deeper reference is a cycle/mis-nesting, never unbounded search.
-    if depth > SEQUENCE_PATTERN_DEPTH {
-        return Err(AddressError::PatternCycle { id: pattern.id });
-    }
-    let mut out = Vec::new();
-    for run in &pattern.runs {
-        let repeats = run.r.saturating_add(1);
-        if let Some(id) = run.ssp {
-            let child = patterns
-                .iter()
-                .find(|p| p.id == id)
-                .ok_or(AddressError::UnknownPattern { id })?;
-            if child.runs.iter().any(|r| r.ssp.is_some()) {
-                return Err(AddressError::PatternCycle { id: child.id });
-            }
-            for step in sequence_steps(child, patterns, depth + 1, _max_depth)? {
-                out.push(SequenceStep {
-                    k: step.k,
-                    duration: step.duration,
-                    repeats: times(repeats, step.repeats)?,
-                });
-            }
-        } else {
-            let duration = run.d.ok_or(AddressError::ZeroSegmentDuration)?;
-            if duration == 0 {
-                return Err(AddressError::ZeroSegmentDuration);
-            }
-            out.push(SequenceStep {
-                k: sequence_k(run.k),
-                duration,
-                repeats,
-            });
-        }
-    }
-    if out
-        .iter()
-        .any(|s| s.k == 0 || times(s.k, s.duration).is_err())
-    {
-        return Err(AddressError::Overflow);
-    }
-    Ok(out)
-}
-#[derive(Debug, Clone, Copy)]
-struct Step {
-    d: u64,
-    n: u64,
-    first: u64,
-    at: u64,
-}
-
-/// A pattern's steps repeated indefinitely: position `p` is the `p`th segment
-/// of the infinite repetition.
-#[derive(Debug, Clone)]
-struct Cycle {
-    steps: Vec<Step>,
-    len: u64,
-    span: u64,
-}
-
-impl Cycle {
-    fn new(steps: &[(u64, u64)]) -> Result<Self, AddressError> {
-        let mut out = Vec::with_capacity(steps.len());
-        let (mut first, mut at) = (0u64, 0u64);
-        for &(d, n) in steps {
-            out.push(Step { d, n, first, at });
-            first = first.checked_add(n).ok_or(AddressError::Overflow)?;
-            let span = d.checked_mul(n).ok_or(AddressError::Overflow)?;
-            at = at.checked_add(span).ok_or(AddressError::Overflow)?;
-        }
-        Ok(Self {
-            steps: out,
-            len: first,
-            span: at,
-        })
-    }
-
-    fn step_of(&self, within: u64) -> Option<&Step> {
-        let at = self.steps.partition_point(|s| s.first <= within);
-        self.steps.get(at.checked_sub(1)?)
-    }
-
-    fn time_at(&self, pos: u64) -> Option<u64> {
-        let (q, r) = (pos / self.len, pos % self.len);
-        let step = self.step_of(r)?;
-        q.checked_mul(self.span)?
-            .checked_add(step.at)?
-            .checked_add((r - step.first).checked_mul(step.d)?)
-    }
-
-    fn duration_at(&self, pos: u64) -> Option<u64> {
-        self.step_of(pos % self.len).map(|s| s.d)
-    }
-
-    fn starts_before(&self, time: u64) -> Option<u64> {
-        let q = time / self.span;
-        let rem = time % self.span;
-        let mut within = 0u64;
-        for step in &self.steps {
-            if rem > step.at {
-                within += step.n.min((rem - step.at).div_ceil(step.d));
-            }
-        }
-        q.checked_mul(self.len)?.checked_add(within)
-    }
-}
-
-#[derive(Debug, Clone)]
-struct SequenceCycle {
-    /// Sequence duration and Partial count of each pattern step.
-    steps: Vec<(u64, u64)>,
-    /// Number of steps in one pattern cycle.
-    len: u64,
-    /// Total duration of one cycle in `@timescale` ticks.
-    span: u64,
-}
-
-impl SequenceCycle {
-    fn new(steps: Vec<(u64, u64)>) -> Result<Self, AddressError> {
-        let len = u64::try_from(steps.len()).map_err(|_| AddressError::Overflow)?;
-        let mut span = 0u64;
-        for (duration, _) in &steps {
-            span = span.checked_add(*duration).ok_or(AddressError::Overflow)?;
-        }
-        if len == 0 || span == 0 {
-            return Err(AddressError::ZeroSegmentDuration);
-        }
-        Ok(Self { steps, len, span })
-    }
-
-    fn at(&self, position: u64) -> (u64, u64, u64) {
-        let cycle = position / self.len;
-        let step = (position % self.len) as usize;
-        let (d, k) = self.steps[step];
-        let start = self.steps[..step]
-            .iter()
-            .fold(0u64, |sum, (duration, _)| sum.saturating_add(*duration));
-        (cycle.saturating_mul(self.span).saturating_add(start), d, k)
-    }
-}
+const MAX_PATTERN_NESTING: u32 = 1;
 
 /// A gap between two `S` runs of a `SegmentTimeline`: the second run starts
 /// later than the first one ends.
@@ -264,12 +171,15 @@ pub struct TimelineBoundary {
     pub ticks: u64,
 }
 
+/// The cycles of one timeline; a `Unit::Nested` names another by index.
+#[derive(Debug, Clone, Default)]
+struct Cycles(Vec<Cycle>);
+
 /// The lazily expanded timeline.
 #[derive(Debug, Clone, Default)]
 pub struct TimelineIndex {
     runs: Vec<Run>,
-    cycles: Vec<Cycle>,
-    sequence_cycles: Vec<SequenceCycle>,
+    cycles: Cycles,
     total: u64,
 }
 
@@ -283,209 +193,260 @@ const TIMELINE_T_TOLERANCE_TICKS: u64 = 1;
 /// Adjacent runs are compared in pairs: a break is between exactly two runs.
 const ADJACENT_RUNS: usize = 2;
 
-struct Expansion {
-    time: u64,
-    number: u64,
-    total: u64,
-    max_segments: u64,
-    max_depth: u32,
-    sequence_cycles: Vec<SequenceCycle>,
-    partial_base: u64,
+struct Builder<'a> {
+    patterns: &'a [Pattern],
+    cycles: Cycles,
+    by_pattern: Vec<(u64, usize)>,
 }
 
-impl Expansion {
-    fn sequence(
-        &mut self,
-        runs: &mut Vec<Run>,
-        s: &TimelineEntry,
-        pattern: &Pattern,
-        patterns: &[Pattern],
-        next_t: Option<u64>,
-        period_end_ticks: Option<u64>,
-    ) -> Result<(), AddressError> {
-        let steps = sequence_steps(pattern, patterns, 0, self.max_depth)?;
-        let mut expanded = Vec::new();
-        for step in &steps {
-            for _ in 0..step.repeats {
-                expanded.push((step.duration, step.k));
-            }
+impl Builder<'_> {
+    fn push(&mut self, steps: Vec<Step>) -> Result<usize, AddressError> {
+        let (mut seqs, mut partials, mut span) = (0u64, 0u64, 0u64);
+        let mut out = Vec::with_capacity(steps.len());
+        for mut step in steps {
+            step.first_seq = seqs;
+            step.first_partial = partials;
+            step.at = span;
+            seqs = add(seqs, mul(step.n, step.unit_seqs)?)?;
+            partials = add(partials, mul(step.n, step.unit_partials)?)?;
+            span = add(span, mul(step.n, step.unit_span)?)?;
+            out.push(step);
         }
-        let cycle = SequenceCycle::new(expanded)?;
-        let full_cycles = s.r.unsigned_abs().saturating_add(1);
-        let count = if s.r >= 0 {
-            cycle
-                .len
-                .checked_mul(full_cycles)
-                .ok_or(AddressError::Overflow)?
-        } else {
-            match next_t.or(period_end_ticks) {
-                Some(end) if end > self.time => {
-                    let mut span = 0u64;
-                    let mut n = 0u64;
-                    while span < end - self.time {
-                        let (_, duration, _) = cycle.at(n);
-                        span = span.saturating_add(duration);
-                        n += 1;
-                    }
-                    n
-                }
-                _ => cycle.len,
-            }
-        };
-        let mut total_partials = 0u64;
-        let mut span_total = 0u64;
-        for ordinal in 0..count {
-            let (_, duration, k) = cycle.at(ordinal);
-            total_partials = total_partials
-                .checked_add(k)
-                .ok_or(AddressError::Overflow)?;
-            span_total = span_total
-                .checked_add(duration)
-                .ok_or(AddressError::Overflow)?;
+        if seqs == 0 || span == 0 {
+            return Err(AddressError::ZeroSegmentDuration);
         }
-        if self.total.saturating_add(total_partials) > self.max_segments {
-            return Err(AddressError::TimelineTooLong {
-                count_hint: self.total.saturating_add(total_partials),
-            });
-        }
-        if count == 0 {
-            return Ok(());
-        }
-        let (last_start, _, _) = cycle.at(count - 1);
-        let sequence_end = self.time.saturating_add(span_total);
-        let tail_duration = match next_t {
-            Some(nt) if s.r < 0 && sequence_end > nt => nt
-                .saturating_sub(self.time.saturating_add(last_start))
-                .max(1),
-            _ => cycle.at(count - 1).1,
-        };
-        let cycle_id =
-            u32::try_from(self.sequence_cycles.len()).map_err(|_| AddressError::Overflow)?;
-        self.sequence_cycles.push(cycle);
-        runs.push(Run {
-            first_index: self.total,
-            time: self.time,
-            number: self.number,
-            d: 0,
-            count,
-            tail: tail_duration,
-            cycle: None,
-            seq_cycle: Some(cycle_id),
-            entry: 0,
-            phase: 0,
-            k: 1,
-            partial_base: self.partial_base,
+        self.cycles.0.push(Cycle {
+            steps: out,
+            seqs,
+            partials,
+            span,
         });
-        self.number = self
-            .number
-            .checked_add(count)
-            .ok_or(AddressError::Overflow)?;
-        self.total += total_partials;
-        self.partial_base = self.partial_base.saturating_add(total_partials);
-        self.time = self.time.saturating_add(sequence_end);
-        Ok(())
+        Ok(self.cycles.0.len() - 1)
     }
 
-    fn pattern_entry(
-        &mut self,
-        runs: &mut Vec<Run>,
-        cycles: &mut Vec<Cycle>,
+    fn leaf(d: u64, k: u64, n: u64) -> Result<Step, AddressError> {
+        if d == 0 || d < k {
+            return Err(AddressError::ZeroSegmentDuration);
+        }
+        Ok(Step {
+            unit: Unit::Leaf { d, k },
+            n,
+            unit_seqs: 1,
+            unit_partials: k,
+            unit_span: d,
+            first_seq: 0,
+            first_partial: 0,
+            at: 0,
+        })
+    }
+
+    fn single(&mut self, d: u64, k: u64) -> Result<usize, AddressError> {
+        let step = Self::leaf(d, k, 1)?;
+        self.push(vec![step])
+    }
+
+    fn pattern(&mut self, id: u64, depth: u32) -> Result<usize, AddressError> {
+        if let Some(&(_, at)) = self.by_pattern.iter().find(|(p, _)| *p == id) {
+            return Ok(at);
+        }
+        let pattern = self
+            .patterns
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or(AddressError::UnknownPattern { id })?;
+        let mut steps = Vec::with_capacity(pattern.runs.len());
+        for run in &pattern.runs {
+            let n = run.r.checked_add(1).ok_or(AddressError::Overflow)?;
+            match run.ssp {
+                Some(inner) => {
+                    // Table 25: `P@ssp` "shall not be present if the Pattern
+                    // element is referenced from another Pattern element".
+                    if depth >= MAX_PATTERN_NESTING || inner == id {
+                        return Err(AddressError::PatternCycle { id });
+                    }
+                    let at = self.pattern(inner, depth + 1)?;
+                    let c = &self.cycles.0[at];
+                    steps.push(Step {
+                        unit: Unit::Nested(at),
+                        n,
+                        unit_seqs: c.seqs,
+                        unit_partials: c.partials,
+                        unit_span: c.span,
+                        first_seq: 0,
+                        first_partial: 0,
+                        at: 0,
+                    });
+                }
+                None => {
+                    let d = run.d.ok_or(AddressError::ZeroSegmentDuration)?;
+                    steps.push(Self::leaf(d, sequence_k(run.k), n)?);
+                }
+            }
+        }
+        let at = self.push(steps)?;
+        self.by_pattern.push((id, at));
+        Ok(at)
+    }
+}
+
+impl Cycles {
+    fn seq_at(&self, cycle: usize, pos: u64) -> Option<SeqAt> {
+        let c = self.0.get(cycle)?;
+        let (q, r) = (pos / c.seqs, pos % c.seqs);
+        let at = c
+            .steps
+            .partition_point(|s| s.first_seq <= r)
+            .checked_sub(1)?;
+        let step = c.steps.get(at)?;
+        let within = r - step.first_seq;
+        let (rep, rest) = (within / step.unit_seqs, within % step.unit_seqs);
+        let start = q
+            .checked_mul(c.span)?
+            .checked_add(step.at)?
+            .checked_add(rep.checked_mul(step.unit_span)?)?;
+        let partials_before = q
+            .checked_mul(c.partials)?
+            .checked_add(step.first_partial)?
+            .checked_add(rep.checked_mul(step.unit_partials)?)?;
+        match step.unit {
+            Unit::Leaf { d, k } => Some(SeqAt {
+                start,
+                d,
+                k,
+                partials_before,
+            }),
+            Unit::Nested(inner) => {
+                let s = self.seq_at(inner, rest)?;
+                Some(SeqAt {
+                    start: start.checked_add(s.start)?,
+                    d: s.d,
+                    k: s.k,
+                    partials_before: partials_before.checked_add(s.partials_before)?,
+                })
+            }
+        }
+    }
+
+    /// The Sequence position holding Partial `p` of the infinite repetition,
+    /// and the Partial's sub-number in it.
+    fn seq_of_partial(&self, cycle: usize, p: u64) -> Option<(u64, u64)> {
+        let c = self.0.get(cycle)?;
+        let (q, r) = (p / c.partials, p % c.partials);
+        let at = c
+            .steps
+            .partition_point(|s| s.first_partial <= r)
+            .checked_sub(1)?;
+        let step = c.steps.get(at)?;
+        let within = r - step.first_partial;
+        let (rep, rest) = (within / step.unit_partials, within % step.unit_partials);
+        let pos = q
+            .checked_mul(c.seqs)?
+            .checked_add(step.first_seq)?
+            .checked_add(rep.checked_mul(step.unit_seqs)?)?;
+        match step.unit {
+            Unit::Leaf { .. } => Some((pos, rest)),
+            Unit::Nested(inner) => {
+                let (inner_pos, sub) = self.seq_of_partial(inner, rest)?;
+                Some((pos.checked_add(inner_pos)?, sub))
+            }
+        }
+    }
+
+    /// How many Sequences of the infinite repetition start before `t` ticks.
+    fn seqs_starting_before(&self, cycle: usize, t: u64) -> Option<u64> {
+        let c = self.0.get(cycle)?;
+        let (q, r) = (t / c.span, t % c.span);
+        let base = q.checked_mul(c.seqs)?;
+        if r == 0 {
+            return Some(base);
+        }
+        let at = c.steps.partition_point(|s| s.at < r).checked_sub(1)?;
+        let step = c.steps.get(at)?;
+        let within = r - step.at;
+        let (rep, rest) = (within / step.unit_span, within % step.unit_span);
+        let mut count = base
+            .checked_add(step.first_seq)?
+            .checked_add(rep.checked_mul(step.unit_seqs)?)?;
+        if rest > 0 {
+            count = count.checked_add(match step.unit {
+                Unit::Leaf { .. } => 1,
+                Unit::Nested(inner) => self.seqs_starting_before(inner, rest)?,
+            })?;
+        }
+        Some(count)
+    }
+
+    fn seq_in_run(&self, run: &Run, ordinal: u64) -> Option<SeqAt> {
+        let s = self.seq_at(run.cycle, run.entry.checked_add(ordinal)?)?;
+        Some(SeqAt {
+            start: s.start.checked_sub(run.phase)?,
+            d: s.d,
+            k: s.k,
+            partials_before: s.partials_before.checked_sub(run.entry_partials)?,
+        })
+    }
+
+    /// Lay one `S` out from `time`: its count of Sequences and Partials,
+    /// checked against `max_segments` from closed-form sums alone.
+    fn place(
+        &self,
         s: &TimelineEntry,
-        pattern: &Pattern,
+        cycle: usize,
+        entry: u64,
+        time: u64,
         next_t: Option<u64>,
         period_end_ticks: Option<u64>,
-    ) -> Result<(), AddressError> {
-        let mut steps: Vec<(u64, u64)> = Vec::with_capacity(pattern.runs.len());
-        let mut len: u64 = 0;
-        for r in &pattern.runs {
-            let d = r.d.ok_or(AddressError::ZeroSegmentDuration)?;
-            if d == 0 {
-                return Err(AddressError::ZeroSegmentDuration);
-            }
-            let n = r.r.checked_add(1).ok_or(AddressError::Overflow)?;
-            len = len.checked_add(n).ok_or(AddressError::Overflow)?;
-            steps.push((d, n));
-        }
-        let entry = s.p_e.unwrap_or(0);
-        if entry >= len {
-            return Err(AddressError::PatternEntryOutOfRange { entry, len });
-        }
-        let cycle = Cycle::new(&steps)?;
-        let phase = cycle.time_at(entry).ok_or(AddressError::Overflow)?;
-        let end = if s.r < 0 {
-            next_t.or(period_end_ticks)
-        } else {
-            None
-        };
+    ) -> Result<Option<Run>, AddressError> {
+        let first = self.seq_at(cycle, entry).ok_or(AddressError::Overflow)?;
+        let (phase, entry_partials) = (first.start, first.partials_before);
         let count = if s.r >= 0 {
-            s.r.unsigned_abs().saturating_add(1)
-        } else if let Some(end) = end {
-            if self.time >= end {
-                0
-            } else {
-                let until = phase
-                    .checked_add(end - self.time)
-                    .ok_or(AddressError::Overflow)?;
-                cycle
-                    .starts_before(until)
-                    .ok_or(AddressError::Overflow)?
-                    .saturating_sub(entry)
-            }
+            add(s.r.unsigned_abs(), 1)?
         } else {
-            1
+            match next_t.or(period_end_ticks) {
+                None => 1,
+                Some(end) if end <= time => 0,
+                Some(end) => self
+                    .seqs_starting_before(cycle, add(phase, end - time)?)
+                    .ok_or(AddressError::Overflow)?
+                    .saturating_sub(entry),
+            }
         };
         if count == 0 {
-            return Ok(());
+            return Ok(None);
         }
-        if self.total.saturating_add(count) > self.max_segments {
-            return Err(AddressError::TimelineTooLong {
-                count_hint: self.total.saturating_add(count),
-            });
-        }
-        let last_pos = entry.checked_add(count - 1).ok_or(AddressError::Overflow)?;
-        let end_pos = last_pos.checked_add(1).ok_or(AddressError::Overflow)?;
-        let span = cycle
-            .time_at(end_pos)
-            .ok_or(AddressError::Overflow)?
-            .checked_sub(phase)
-            .ok_or(AddressError::Overflow)?;
-        let last_start = self
-            .time
-            .checked_add(cycle.time_at(last_pos).ok_or(AddressError::Overflow)? - phase)
-            .ok_or(AddressError::Overflow)?;
-        let last_d = cycle.duration_at(last_pos).ok_or(AddressError::Overflow)?;
-        let cuts = end.is_some() && next_t.is_some();
-        let tail = match next_t {
-            Some(nt) if cuts && self.time.saturating_add(span) > nt => {
-                nt.saturating_sub(last_start).clamp(1, last_d)
-            }
-            _ => last_d,
-        };
-        let next_time = self.time.checked_add(span).ok_or(AddressError::Overflow)?;
-        let next_number = self
-            .number
-            .checked_add(count)
-            .ok_or(AddressError::Overflow)?;
-        let id = u32::try_from(cycles.len()).map_err(|_| AddressError::Overflow)?;
-        cycles.push(cycle);
-        runs.push(Run {
-            first_index: self.total,
-            time: self.time,
-            number: self.number,
-            d: last_d,
-            count,
-            tail,
-            cycle: Some(id),
-            seq_cycle: None,
+        let mut run = Run {
+            first_index: 0,
+            time,
+            number: 0,
+            partial_number: 0,
+            cycle,
             entry,
             phase,
-            k: 1,
-            partial_base: self.partial_base,
-        });
-        self.time = next_time;
-        self.number = next_number;
-        self.total += count;
-        Ok(())
+            entry_partials,
+            count,
+            partials: 0,
+            tail: None,
+        };
+        let last = self
+            .seq_in_run(&run, count - 1)
+            .ok_or(AddressError::Overflow)?;
+        let last_start = add(time, last.start)?;
+        let natural_end = last_start.saturating_add(last.d);
+        let mut last_partials = last.k;
+        if let Some(nt) = next_t.filter(|nt| s.r < 0 && natural_end > *nt) {
+            let tail = nt.saturating_sub(last_start).max(1);
+            run.tail = Some(tail);
+            last_partials = partials_starting_before(tail, last.d, last.k);
+        }
+        run.partials = add(last.partials_before, last_partials)?;
+        Ok(Some(run))
+    }
+
+    fn run_end(&self, run: &Run) -> Result<u64, AddressError> {
+        let last = self
+            .seq_in_run(run, run.count - 1)
+            .ok_or(AddressError::Overflow)?;
+        add(add(run.time, last.start)?, run.tail.unwrap_or(last.d))
     }
 }
 
@@ -494,11 +455,12 @@ impl TimelineIndex {
     ///
     /// `period_end_ticks` is on the media timeline (`PTO + (PEwc - PSwc)`),
     /// used by a trailing negative `@r`; `None` makes such a run a single
-    /// segment.
+    /// Segment or Segment Sequence.
     ///
     /// # Errors
     /// [`AddressError`] for a non-increasing `@t`/`@n`, an oversized or
-    /// overflowing timeline, or an unsupported feature.
+    /// overflowing timeline, a Pattern it cannot resolve, or a Partial
+    /// Segment shorter than one tick.
     pub fn build(
         timeline: &SegmentTimeline,
         start_number: u64,
@@ -506,79 +468,19 @@ impl TimelineIndex {
         max_segments: u64,
     ) -> Result<Self, AddressError> {
         let entries = &timeline.entries;
-        let mut runs = Vec::with_capacity(entries.len());
-        let mut cycles: Vec<Cycle> = Vec::new();
-        let mut sequence_cycles: Vec<SequenceCycle> = Vec::new();
+        let mut builder = Builder {
+            patterns: &timeline.patterns,
+            cycles: Cycles::default(),
+            by_pattern: Vec::new(),
+        };
+        let mut runs: Vec<Run> = Vec::with_capacity(entries.len());
         let mut time: u64 = 0;
         let mut number = start_number;
+        let mut partial_number = start_number;
         let mut total: u64 = 0;
         for (i, s) in entries.iter().enumerate() {
             let next_t = entries.get(i + 1).and_then(|n| n.t);
-            if s.d.is_none() {
-                let id = s.p.or(s.ssp).ok_or(AddressError::ZeroSegmentDuration)?;
-                let pattern = timeline
-                    .patterns
-                    .iter()
-                    .find(|p| p.id == id)
-                    .ok_or(AddressError::UnknownPattern { id })?;
-                if let Some(t) = s.t {
-                    if time.saturating_sub(t) > TIMELINE_T_TOLERANCE_TICKS {
-                        return Err(AddressError::TimelineNotIncreasing { t, floor: time });
-                    }
-                    time = t;
-                }
-                if let Some(n) = s.n {
-                    if n < number {
-                        return Err(AddressError::NumberNotIncreasing {
-                            n,
-                            expected: number,
-                        });
-                    }
-                    number = n;
-                }
-                let mut state = Expansion {
-                    time,
-                    number,
-                    total,
-                    max_segments,
-                    max_depth: u32::try_from(max_segments).unwrap_or(u32::MAX),
-                    sequence_cycles: Vec::new(),
-                    partial_base: start_number.saturating_add(total),
-                };
-                if s.ssp.is_some() {
-                    state.sequence(
-                        &mut runs,
-                        s,
-                        pattern,
-                        &timeline.patterns,
-                        next_t,
-                        period_end_ticks,
-                    )?;
-                } else {
-                    state.pattern_entry(
-                        &mut runs,
-                        &mut cycles,
-                        s,
-                        pattern,
-                        next_t,
-                        period_end_ticks,
-                    )?;
-                }
-                let last = i + 1 == entries.len();
-                time = if s.r < 0 && next_t.is_some() && !last {
-                    next_t.unwrap_or(state.time)
-                } else {
-                    state.time
-                };
-                number = state.number;
-                total = state.total;
-                sequence_cycles = state.sequence_cycles;
-                continue;
-            }
-            let d = s.d.unwrap_or_default();
-            if d == 0 {
-                return Err(AddressError::ZeroSegmentDuration);
-            }
+            let (cycle, entry) = Self::cycle_of(&mut builder, s)?;
             if let Some(t) = s.t {
                 if time.saturating_sub(t) > TIMELINE_T_TOLERANCE_TICKS {
                     return Err(AddressError::TimelineNotIncreasing { t, floor: time });
@@ -593,72 +495,57 @@ impl TimelineIndex {
                     });
                 }
                 number = n;
+                partial_number = n;
             }
-            let count = if s.r >= 0 {
-                s.r.unsigned_abs().saturating_add(1)
-            } else {
-                let next_t = entries.get(i + 1).and_then(|n| n.t);
-                if let Some(next_t) = next_t
-                    && time.saturating_sub(next_t) > TIMELINE_T_TOLERANCE_TICKS
-                {
-                    return Err(AddressError::TimelineNotIncreasing {
-                        t: next_t,
-                        floor: time,
-                    });
-                }
-                match next_t.or(period_end_ticks) {
-                    Some(end) => end.saturating_sub(time).div_ceil(d),
-                    None => 1,
-                }
+            let Some(mut run) =
+                builder
+                    .cycles
+                    .place(s, cycle, entry, time, next_t, period_end_ticks)?
+            else {
+                continue;
             };
-            let k = sequence_k(s.k);
-            let partials = times(count, k)?;
-            if partials > max_segments || total.saturating_add(partials) > max_segments {
+            run.first_index = total;
+            run.number = number;
+            run.partial_number = partial_number;
+            let reached = add(total, run.partials)?;
+            if reached > max_segments {
                 return Err(AddressError::TimelineTooLong {
-                    count_hint: total.saturating_add(partials),
+                    count_hint: reached,
                 });
             }
-            let cut_at_next = s.r < 0 && entries.get(i + 1).is_some_and(|n| n.t.is_some());
-            if count > 0 {
-                let last_start = time
-                    .checked_add((count - 1).checked_mul(d).ok_or(AddressError::Overflow)?)
-                    .ok_or(AddressError::Overflow)?;
-                let tail = match entries.get(i + 1).and_then(|n| n.t) {
-                    Some(next_t) if cut_at_next => next_t.saturating_sub(last_start).clamp(1, d),
-                    _ => d,
-                };
-                runs.push(Run {
-                    first_index: total,
-                    time,
-                    number,
-                    d,
-                    count,
-                    tail,
-                    cycle: None,
-                    seq_cycle: None,
-                    entry: 0,
-                    phase: 0,
-                    k,
-                    partial_base: start_number.saturating_add(total),
-                });
-            }
+            number = add(number, run.count)?;
+            partial_number = add(partial_number, run.partials)?;
+            total = reached;
             if i + 1 < entries.len() {
-                time = if cut_at_next {
-                    entries[i + 1].t.unwrap_or(time)
-                } else {
-                    let span = d.checked_mul(count).ok_or(AddressError::Overflow)?;
-                    time.checked_add(span).ok_or(AddressError::Overflow)?
-                };
+                time = builder.cycles.run_end(&run)?;
             }
-            number = number.checked_add(count).ok_or(AddressError::Overflow)?;
-            total += partials;
+            runs.push(run);
         }
         Ok(Self {
             runs,
-            cycles,
-            sequence_cycles,
+            cycles: builder.cycles,
             total,
         })
+    }
+
+    fn cycle_of(
+        builder: &mut Builder<'_>,
+        s: &TimelineEntry,
+    ) -> Result<(usize, u64), AddressError> {
+        if let Some(d) = s.d {
+            return Ok((builder.single(d, sequence_k(s.k))?, 0));
+        }
+        if let Some(id) = s.ssp {
+            return Ok((builder.pattern(id, 0)?, 0));
+        }
+        let id = s.p.ok_or(AddressError::ZeroSegmentDuration)?;
+        let cycle = builder.pattern(id, 0)?;
+        let entry = s.p_e.unwrap_or(0);
+        let len = builder.cycles.0[cycle].seqs;
+        if entry >= len {
+            return Err(AddressError::PatternEntryOutOfRange { entry, len });
+        }
+        Ok((cycle, entry))
     }
 
     /// Every gap between two runs, in plan order: media DASH declares but no
@@ -668,7 +555,9 @@ impl TimelineIndex {
         let mut out = Vec::new();
         for pair in self.runs.windows(ADJACENT_RUNS) {
             let (left, right) = (pair[0], pair[1]);
-            let end = self.run_end(&left);
+            let Ok(end) = self.cycles.run_end(&left) else {
+                continue;
+            };
             if right.time > end {
                 out.push(TimelineBoundary {
                     index: right.first_index,
@@ -679,42 +568,7 @@ impl TimelineIndex {
         out
     }
 
-    fn sequence_at(&self, run: &Run, ordinal: u64) -> (u64, u64, u64) {
-        if let Some(id) = run.seq_cycle
-            && let Some(cycle) = self.sequence_cycles.get(id as usize)
-        {
-            return cycle.at(ordinal);
-        }
-        if let Some(id) = run.cycle
-            && let Some(cycle) = self.cycles.get(id as usize)
-        {
-            let position = run.entry.saturating_add(ordinal);
-            let at = cycle.time_at(position).unwrap_or(0);
-            let duration = cycle.duration_at(position).unwrap_or(run.d);
-            return (at.saturating_sub(run.phase), duration, 1);
-        }
-        (ordinal.saturating_mul(run.d), run.d, run.k)
-    }
-
-    fn offset_in(&self, run: &Run, ordinal: u64) -> u64 {
-        let (offset, _, _) = self.sequence_at(run, ordinal);
-        offset
-    }
-
-    fn run_end(&self, run: &Run) -> u64 {
-        let (_, duration, _) = self.sequence_at(run, run.count - 1);
-        run.time
-            .saturating_add(self.offset_in(run, run.count - 1))
-            .saturating_add(if duration > 0 { duration } else { run.tail })
-    }
-
-    /// Whether this timeline uses Segment Sequences.
-    #[must_use]
-    pub fn has_sequences(&self) -> bool {
-        self.runs.iter().any(|r| r.k > 1 || r.seq_cycle.is_some())
-    }
-
-    /// Number of Partial Segments.
+    /// Number of Partial Segments (Segments outside a Segment Sequence).
     #[must_use]
     pub fn len(&self) -> u64 {
         self.total
@@ -732,46 +586,39 @@ impl TimelineIndex {
         if index >= self.total {
             return None;
         }
-        let at = self.runs.partition_point(|r| r.first_index <= index) - 1;
-        let run = self.runs[at];
-        let k_of = |ordinal: u64| self.sequence_at(&run, ordinal);
-        let partial_offset = index - run.first_index;
-        let (ordinal, within) = if run.seq_cycle.is_none() && run.k <= 1 {
-            (partial_offset.min(run.count.saturating_sub(1)), 0u64)
+        let run = *self.runs.get(
+            self.runs
+                .partition_point(|r| r.first_index <= index)
+                .checked_sub(1)?,
+        )?;
+        let offset = index - run.first_index;
+        let (pos, sub) = self
+            .cycles
+            .seq_of_partial(run.cycle, run.entry_partials.checked_add(offset)?)?;
+        let ordinal = pos.checked_sub(run.entry)?;
+        let seq = self.cycles.seq_in_run(&run, ordinal)?;
+        let last = ordinal + 1 == run.count;
+        let span = if last {
+            run.tail.unwrap_or(seq.d)
         } else {
-            let mut ordinal = 0u64;
-            let mut within = partial_offset;
-            while ordinal < run.count {
-                let (_, _, k) = k_of(ordinal);
-                if within < k {
-                    break;
-                }
-                within -= k;
-                ordinal += 1;
-            }
-            (ordinal, within)
+            seq.d
         };
-        let (start_offset, sequence_duration, k) = k_of(ordinal);
-        let sub = within.min(k.saturating_sub(1));
-        let sequence_duration = if ordinal + 1 == run.count {
-            run.tail
+        let held = if last {
+            run.partials - seq.partials_before
         } else {
-            sequence_duration
+            seq.k
         };
-        let start_sub = times(sub, sequence_duration).ok()?.checked_div(k)?;
-        let end_sub = times(sub.saturating_add(1), sequence_duration)
-            .ok()?
-            .checked_div(k)?;
-        let duration = end_sub.saturating_sub(start_sub);
-        let sequence_time = run.time.checked_add(start_offset)?;
+        let start = partial_offset(sub, seq.d, seq.k);
+        let end = partial_offset(sub + 1, seq.d, seq.k).min(span);
+        let sequence_time = run.time.checked_add(seq.start)?;
         Some(TimelineSegment {
             number: run.number.checked_add(ordinal)?,
-            time: sequence_time.checked_add(start_sub)?,
+            time: sequence_time.checked_add(start)?,
+            duration: end.checked_sub(start)?,
             sequence_time,
-            duration,
             sub_number: sub,
-            partial_number: run.partial_base.checked_add(partial_offset)?,
-            partials_per_sequence: k,
+            partial_number: run.partial_number.checked_add(offset)?,
+            partials_per_sequence: held,
         })
     }
 
@@ -780,38 +627,33 @@ impl TimelineIndex {
     #[must_use]
     pub fn index_at_or_before(&self, time: u64) -> Option<u64> {
         let at = self.runs.partition_point(|r| r.time <= time);
-        if at == 0 {
-            return None;
-        }
-        let run = self.runs[at - 1];
-        let ordinal = match run.cycle.and_then(|c| self.cycles.get(c as usize)) {
-            Some(cycle) => {
-                let target = run.phase.saturating_add(time - run.time).saturating_add(1);
-                match cycle.starts_before(target) {
-                    Some(positions) => positions.saturating_sub(run.entry).saturating_sub(1),
-                    None => run.count - 1,
-                }
-            }
-            None => (time - run.time) / run.d,
-        }
-        .min(run.count - 1);
-        let mut offset = if run.seq_cycle.is_some() || run.k > 1 {
-            0
+        let run = *self.runs.get(at.checked_sub(1)?)?;
+        let target = run.phase.saturating_add(time - run.time);
+        let started = self
+            .cycles
+            .seqs_starting_before(run.cycle, target.saturating_add(1))
+            .unwrap_or(u64::MAX);
+        let ordinal = started
+            .saturating_sub(run.entry)
+            .saturating_sub(1)
+            .min(run.count - 1);
+        let seq = self.cycles.seq_in_run(&run, ordinal)?;
+        let within = (time - run.time).saturating_sub(seq.start);
+        let held = if ordinal + 1 == run.count {
+            run.partials - seq.partials_before
         } else {
-            ordinal
+            seq.k
         };
-        if run.seq_cycle.is_some() || run.k > 1 {
-            for previous in 0..ordinal {
-                let (_, _, k) = self.sequence_at(&run, previous);
-                offset = offset.saturating_add(k);
-            }
-        }
-        let (_, _, k) = self.sequence_at(&run, ordinal);
-        Some(run.first_index + offset + k - 1)
+        let sub = partials_starting_before(within.saturating_add(1), seq.d, seq.k)
+            .min(held)
+            .max(1)
+            - 1;
+        Some(run.first_index + seq.partials_before + sub)
     }
 
-    /// How many segments have a sequence number at or below `max_number`
-    /// (`@endNumber`: a segment numbered above it is invalid, 5.3.9.5.3).
+    /// How many segments have a Sequence number at or below `max_number`
+    /// (`@endNumber` with `$SubNumber$`: a Sequence numbered above it is
+    /// invalid, 5.3.9.5.3).
     #[must_use]
     pub fn count_up_to_number(&self, max_number: u64) -> u64 {
         let mut count = 0u64;
@@ -820,12 +662,32 @@ impl TimelineIndex {
                 break;
             }
             let fit = (max_number - run.number).saturating_add(1);
-            let sequences = fit.min(run.count);
-            for ordinal in 0..sequences {
-                let (_, _, k) = self.sequence_at(run, ordinal);
-                count = count.saturating_add(k);
+            if fit >= run.count {
+                count = count.saturating_add(run.partials);
+                continue;
             }
-            if fit < run.count {
+            let before = self
+                .cycles
+                .seq_in_run(run, fit)
+                .map_or(run.partials, |s| s.partials_before);
+            return count.saturating_add(before);
+        }
+        count
+    }
+
+    /// How many segments have a Partial number at or below `max_number`
+    /// (`@endNumber` without `$SubNumber$`, where `$Number$` counts
+    /// Partials, 5.3.9.7.1 NOTE 3).
+    #[must_use]
+    pub fn count_up_to_partial_number(&self, max_number: u64) -> u64 {
+        let mut count = 0u64;
+        for run in &self.runs {
+            if run.partial_number > max_number {
+                break;
+            }
+            let fit = (max_number - run.partial_number).saturating_add(1);
+            count = count.saturating_add(fit.min(run.partials));
+            if fit < run.partials {
                 break;
             }
         }
