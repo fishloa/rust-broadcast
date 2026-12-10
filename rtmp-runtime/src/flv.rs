@@ -39,7 +39,6 @@ pub use enhanced::{
     VideoFourCc, VideoPacketType, VideoTag,
 };
 pub use publish::{PublishMessage, PublishTrack, publish_open};
-pub(crate) use tag_body::set_data_frame_body;
 pub use tag_body::{
     AAC_PACKET_DATA_OFFSET, AUDIO_TAG_HEADER_LEN, AVC_PACKET_DATA_OFFSET, AacPacketType,
     AudioTagHeader, AvcPacketType, COMPOSITION_TIME_MAX, COMPOSITION_TIME_MIN, CodecId, FrameType,
@@ -47,6 +46,7 @@ pub use tag_body::{
     SoundFormat, SoundRate, SoundSize, SoundType, VIDEO_TAG_HEADER_LEN, VideoTagHeader,
     strip_set_data_frame,
 };
+pub(crate) use tag_body::{set_data_frame_body, whole_number};
 
 use broadcast_core::error::OutputBufferTooSmall;
 use broadcast_core::len::{fit_u24, fit_u32, need_in, need_out};

@@ -1006,13 +1006,13 @@ impl OnMetadata {
     ///
     /// `duration` is the only property a caller decides: a file knows its own
     /// length, a live publisher does not and passes `None`, which omits the
-    /// key rather than claiming a length. At least one of `tracks` must be AVC
-    /// video or AAC audio for a body to be stated at all; every other track
-    /// contributes no property.
+    /// key rather than claiming a length. The first video and the first
+    /// audio track describe the stream; a FourCC codec (E-RTMP v2) states its
+    /// `videocodecid`/`audiocodecid` as the FourCC number ("Enhancing
+    /// onMetaData").
     ///
     /// # Errors
-    /// [`RtmpError::Malformed`] when `tracks` holds neither an AVC video nor
-    /// an AAC audio track, and [`RtmpError::FieldOverflow`] when a key exceeds
+    /// [`RtmpError::Malformed`] when `tracks` holds no track, and [`RtmpError::FieldOverflow`] when a key exceeds
     /// its AMF0 length prefix.
     pub fn new(tracks: &[PublishTrack], duration: Option<f64>) -> BodyResult<Self> {
         Self::with_session(tracks, duration, None, None)
@@ -1061,42 +1061,50 @@ impl OnMetadata {
     /// view.
     fn from_tracks(tracks: &[PublishTrack], duration: Option<f64>) -> BodyResult<Self> {
         let video = tracks.iter().find_map(|track| match track {
-            PublishTrack::Video { width, height, .. } => Some((*width, *height)),
-            PublishTrack::Audio { .. } => None,
+            PublishTrack::Video { width, height, .. } => {
+                Some((*width, *height, ON_METADATA_VIDEO_CODEC_ID_AVC))
+            }
+            PublishTrack::EnhancedVideo {
+                fourcc,
+                width,
+                height,
+                ..
+            } => Some((*width, *height, fourcc.to_metadata_id())),
+            _ => None,
         });
         let audio = tracks.iter().find_map(|track| match track {
             PublishTrack::Audio {
                 sample_rate,
                 channel_count,
                 ..
-            } => Some((*sample_rate, *channel_count)),
-            PublishTrack::Video { .. } => None,
+            } => Some((*sample_rate, *channel_count, ON_METADATA_AUDIO_CODEC_ID_AAC)),
+            PublishTrack::EnhancedAudio {
+                fourcc,
+                sample_rate,
+                channel_count,
+                ..
+            } => Some((*sample_rate, *channel_count, fourcc.to_metadata_id())),
+            _ => None,
         });
         if video.is_none() && audio.is_none() {
             return Err(RtmpError::Malformed {
-                what: "onMetaData without an AVC video or AAC audio track",
+                what: "onMetaData without a video or audio track",
             });
         }
         let mut properties: Vec<(String, Amf0Value)> = Vec::new();
         if let Some(duration) = duration {
             properties.push((META_DURATION.to_string(), Amf0Value::Number(duration)));
         }
-        if let Some((width, height)) = video {
+        if let Some((width, height, codec_id)) = video {
             properties.push((META_WIDTH.to_string(), Amf0Value::Number(f64::from(width))));
             properties.push((
                 META_HEIGHT.to_string(),
                 Amf0Value::Number(f64::from(height)),
             ));
-            properties.push((
-                META_VIDEO_CODEC_ID.to_string(),
-                Amf0Value::Number(ON_METADATA_VIDEO_CODEC_ID_AVC),
-            ));
+            properties.push((META_VIDEO_CODEC_ID.to_string(), Amf0Value::Number(codec_id)));
         }
-        if let Some((sample_rate, channel_count)) = audio {
-            properties.push((
-                META_AUDIO_CODEC_ID.to_string(),
-                Amf0Value::Number(ON_METADATA_AUDIO_CODEC_ID_AAC),
-            ));
+        if let Some((sample_rate, channel_count, codec_id)) = audio {
+            properties.push((META_AUDIO_CODEC_ID.to_string(), Amf0Value::Number(codec_id)));
             properties.push((
                 META_AUDIO_SAMPLE_RATE.to_string(),
                 Amf0Value::Number(f64::from(sample_rate)),

@@ -150,6 +150,7 @@ pub mod client;
 mod codec;
 mod damage;
 pub mod error;
+pub mod ertmp;
 pub mod flv;
 pub mod handshake;
 pub mod ids;

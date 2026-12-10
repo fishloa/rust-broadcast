@@ -14,11 +14,13 @@ use alloc::vec::Vec;
 use crate::RtmpError;
 use crate::chunk::Message;
 use crate::flv::{
-    AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FrameType, OnMetadata, SoundFormat,
-    SoundRate, SoundSize, VideoTagHeader,
+    AacPacketType, AudioFourCc, AudioPacketType, AudioTagHeader, AvcPacketType, CodecId,
+    ExAudioTag, ExAudioTrack, ExVideoTag, ExVideoTrack, FrameType, OnMetadata, SoundFormat,
+    SoundRate, SoundSize, VideoFourCc, VideoPacketType, VideoTagHeader,
 };
 use crate::ids::{ChunkStreamId, MessageStreamId, Timestamp};
 use crate::message::MessageTypeId;
+use broadcast_core::Serialize;
 
 /// One track a publish describes, as the opening messages state it.
 #[non_exhaustive]
@@ -44,11 +46,40 @@ pub enum PublishTrack {
         /// The raw `AudioSpecificConfig` bytes.
         asc: Vec<u8>,
     },
+    /// An Enhanced RTMP video track (E-RTMP v2 "Enhanced Video"): its codec
+    /// FourCC, coded size and the configuration record its `SequenceStart`
+    /// carries.
+    EnhancedVideo {
+        /// The codec.
+        fourcc: VideoFourCc,
+        /// Coded picture width in pixels.
+        width: u16,
+        /// Coded picture height in pixels.
+        height: u16,
+        /// The codec's configuration record (`hvcC`, `av1C`, `vpcC`, ...).
+        config: Vec<u8>,
+    },
+    /// An Enhanced RTMP audio track (E-RTMP v2 "Enhanced Audio"): its codec
+    /// FourCC, sample rate, channel count and the configuration its
+    /// `SequenceStart` carries (none for AC-3, E-AC-3 and MP3, whose frames
+    /// describe themselves).
+    EnhancedAudio {
+        /// The codec.
+        fourcc: AudioFourCc,
+        /// Sample rate in Hz.
+        sample_rate: u32,
+        /// Channel count.
+        channel_count: u16,
+        /// The codec's configuration (`OpusHead`, `fLaC` + STREAMINFO, the
+        /// AAC `AudioSpecificConfig`), empty when the codec has none.
+        config: Vec<u8>,
+    },
 }
 
 impl PublishTrack {
-    /// This track's decoder-configuration tag body at timestamp 0.
-    fn sequence_header(&self) -> Result<(MessageTypeId, Vec<u8>), RtmpError> {
+    /// This track's decoder-configuration tag body at timestamp 0, or none
+    /// for a codec whose frames carry their own configuration.
+    fn sequence_header(&self) -> Result<Option<(MessageTypeId, Vec<u8>)>, RtmpError> {
         match self {
             Self::Video { avc_config, .. } => {
                 let mut header = VideoTagHeader::new(
@@ -58,7 +89,7 @@ impl PublishTrack {
                     Some(0),
                 );
                 header.data = avc_config;
-                Ok((MessageTypeId::Video, header.to_bytes()?))
+                Ok(Some((MessageTypeId::Video, header.to_bytes()?)))
             }
             Self::Audio {
                 channel_count, asc, ..
@@ -71,7 +102,25 @@ impl PublishTrack {
                     Some(AacPacketType::SequenceHeader),
                 );
                 header.data = asc;
-                Ok((MessageTypeId::Audio, header.to_bytes()?))
+                Ok(Some((MessageTypeId::Audio, header.to_bytes()?)))
+            }
+            Self::EnhancedVideo { fourcc, config, .. } => {
+                let tag = ExVideoTag::single(
+                    FrameType::Keyframe,
+                    VideoPacketType::SequenceStart,
+                    ExVideoTrack::new(*fourcc, config),
+                );
+                Ok(Some((MessageTypeId::Video, tag.try_to_bytes()?)))
+            }
+            Self::EnhancedAudio { fourcc, config, .. } => {
+                if config.is_empty() {
+                    return Ok(None);
+                }
+                let tag = ExAudioTag::single(
+                    AudioPacketType::SequenceStart,
+                    ExAudioTrack::new(*fourcc, config),
+                );
+                Ok(Some((MessageTypeId::Audio, tag.try_to_bytes()?)))
             }
         }
     }
@@ -87,19 +136,19 @@ impl PublishTrack {
 /// no duration, because there is no length to claim.
 ///
 /// # Errors
-/// [`RtmpError::Malformed`] when `tracks` holds neither an AVC video nor an
-/// AAC audio track, and [`RtmpError::FieldOverflow`] when a property key
+/// [`RtmpError::Malformed`] when `tracks` holds no track, and [`RtmpError::FieldOverflow`] when a property key
 /// exceeds its AMF0 length prefix.
 pub fn publish_open(tracks: &[PublishTrack]) -> Result<Vec<PublishMessage>, RtmpError> {
     let metadata = OnMetadata::new(tracks, None)?;
     let mut plan = Vec::with_capacity(tracks.len() + 1);
     plan.push(PublishMessage::Metadata(metadata.publish_body()?));
     for track in tracks {
-        let (message_type_id, body) = track.sequence_header()?;
-        plan.push(PublishMessage::SequenceHeader {
-            message_type_id,
-            body,
-        });
+        if let Some((message_type_id, body)) = track.sequence_header()? {
+            plan.push(PublishMessage::SequenceHeader {
+                message_type_id,
+                body,
+            });
+        }
     }
     Ok(plan)
 }

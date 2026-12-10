@@ -108,6 +108,10 @@ type Result<T> = core::result::Result<T, RtmpError>;
 /// (control) channel, so allocation starts at 1.
 const FIRST_STREAM_ID: u32 = 1;
 
+/// The message stream id of the `NetConnection` (control) channel (§7.2.2),
+/// which a `NetConnection` `onStatus` travels on.
+const NET_CONNECTION_STREAM_ID: u32 = 0;
+
 /// Chunk stream id this session uses for its own outbound AMF0 command
 /// replies (`_result`/`onStatus`) — see the module doc's "Reply csid
 /// convention" section.
@@ -177,6 +181,10 @@ pub struct RtmpServerConfig {
     /// for everything) publishes it and keeps reading; `Fail` ends the
     /// session with [`RtmpError::Damage`] carrying the same report.
     pub damage_policy: broadcast_core::damage::DamagePolicy,
+    /// The Enhanced RTMP capabilities this server states in its `connect`
+    /// `_result` (E-RTMP v2 "Enhancing NetConnection connect Command"); none
+    /// stated when `None`.
+    pub enhanced: Option<crate::ertmp::EnhancedCaps>,
 }
 
 /// Manual `Debug`: the expected stream key is the ingest secret and never
@@ -193,6 +201,7 @@ impl core::fmt::Debug for RtmpServerConfig {
             )
             .field("limits", &self.limits)
             .field("damage_policy", &self.damage_policy)
+            .field("enhanced", &self.enhanced)
             .finish()
     }
 }
@@ -214,7 +223,15 @@ impl RtmpServerConfig {
             expected_stream_key: None,
             limits,
             damage_policy: broadcast_core::damage::DamagePolicy::default(),
+            enhanced: None,
         }
+    }
+
+    /// Set [`RtmpServerConfig::enhanced`].
+    #[must_use]
+    pub fn with_enhanced(mut self, enhanced: Option<crate::ertmp::EnhancedCaps>) -> Self {
+        self.enhanced = enhanced;
+        self
     }
 
     /// Set [`RtmpServerConfig::expected_stream_key`]. `#[non_exhaustive]` forbids
@@ -419,6 +436,8 @@ pub struct ServerSession {
     /// any other stream id belongs to no published stream and is reported
     /// rather than delivered.
     publish_stream_id: Option<u32>,
+    /// The Enhanced RTMP capabilities the client stated in `connect`.
+    peer_caps: crate::ertmp::EnhancedCaps,
 }
 
 /// Constant-time byte-slice equality for the `publish` stream-key check.
@@ -457,7 +476,50 @@ impl ServerSession {
             flv: FlvTagWriter::default(),
             failed_publish_attempts: 0,
             publish_stream_id: None,
+            peer_caps: crate::ertmp::EnhancedCaps::default(),
         }
+    }
+
+    /// The Enhanced RTMP capabilities the client stated in its `connect`
+    /// command object (E-RTMP v2 "Enhancing NetConnection connect Command");
+    /// none stated before `connect` or by a legacy client.
+    #[must_use]
+    pub fn peer_caps(&self) -> &crate::ertmp::EnhancedCaps {
+        &self.peer_caps
+    }
+
+    /// The bytes of an `onStatus` `NetConnection.Connect.ReconnectRequest`
+    /// (E-RTMP v2 "Reconnect Request"): transaction 0, a null command object
+    /// and the request's info object, on the `NetConnection` (message stream
+    /// 0). A client that stated [`crate::ertmp::CapsEx::RECONNECT`] in
+    /// [`Self::peer_caps`] reconnects at its next media boundary; the session
+    /// keeps processing what the client sends until it disconnects.
+    ///
+    /// # Errors
+    /// [`RtmpError::UnexpectedState`] before `connect` or after the session
+    /// closed, and the chunk writer's error.
+    pub fn reconnect_request(
+        &mut self,
+        request: &crate::ertmp::ReconnectRequest,
+    ) -> Result<Vec<u8>> {
+        if matches!(self.state, State::Init | State::Closed) {
+            return Err(RtmpError::UnexpectedState {
+                what: "reconnect request outside a connected session",
+            });
+        }
+        let status = Command {
+            name: "onStatus".to_string(),
+            transaction_id: 0.0,
+            arguments: vec![Amf0Value::Null, request.info_object()],
+        };
+        let message = Message {
+            chunk_stream_id: ChunkStreamId::new(COMMAND_CHUNK_STREAM_ID),
+            timestamp: Timestamp::ZERO,
+            message_type_id: MessageTypeId::CommandAmf0,
+            message_stream_id: MessageStreamId::new(NET_CONNECTION_STREAM_ID),
+            payload: status.to_body()?,
+        };
+        self.writer.write(&message)
     }
 
     /// Feed inbound bytes to the session. Returns `(bytes to write back,
@@ -820,6 +882,7 @@ impl ServerSession {
         };
 
         self.app = Some(app.clone());
+        self.peer_caps = crate::ertmp::EnhancedCaps::from_properties(pairs);
         self.state = State::Connected;
 
         let window_ack = ProtocolControl::WindowAckSize(self.config.window_ack_size).to_message();
@@ -841,13 +904,7 @@ impl ServerSession {
             name: "_result".to_string(),
             transaction_id: command.transaction_id,
             arguments: vec![
-                Amf0Value::Object(vec![
-                    (
-                        "fmsVer".to_string(),
-                        Amf0Value::String(FMS_VERSION.to_string()),
-                    ),
-                    ("capabilities".to_string(), Amf0Value::Number(CAPABILITIES)),
-                ]),
+                Amf0Value::Object(self.connect_result_properties()),
                 Amf0Value::Object(vec![
                     ("level".to_string(), Amf0Value::String("status".to_string())),
                     (
@@ -865,6 +922,22 @@ impl ServerSession {
 
         events.push(ServerEvent::Connected { app });
         Ok(())
+    }
+
+    /// The `_result` properties of `connect`: `fmsVer`, `capabilities` and
+    /// the configured E-RTMP capabilities.
+    fn connect_result_properties(&self) -> Vec<(String, Amf0Value)> {
+        let mut properties = vec![
+            (
+                "fmsVer".to_string(),
+                Amf0Value::String(FMS_VERSION.to_string()),
+            ),
+            ("capabilities".to_string(), Amf0Value::Number(CAPABILITIES)),
+        ];
+        if let Some(caps) = &self.config.enhanced {
+            properties.extend(caps.to_properties());
+        }
+        properties
     }
 
     /// `createStream` (§7.2.2, `NetConnection`): allocate a message stream
