@@ -536,6 +536,24 @@ impl Indicator {
         }
     }
 
+    /// The TR 101 290 v1.4.1 Table 5.0c indicator a T-STD main-buffer finding
+    /// is reported as: overflow and underflow of MBn, EBn, Bn or Bsys are 3.3
+    /// `Buffer_error`, MBn not emptied once per second under the leak method
+    /// is 3.9 `Empty_buffer_error`, data delay is 3.10 `Data_delay_error`.
+    /// A finding with no Table 5.0c row (an unmodelled stream, the PCR hold
+    /// limit) is `None`.
+    #[must_use]
+    pub fn for_tstd(finding: &tstd_model::Event) -> Option<Self> {
+        match finding {
+            tstd_model::Event::Overflow { .. } | tstd_model::Event::Underflow { .. } => {
+                Some(Self::BufferError)
+            }
+            tstd_model::Event::NotEmptied { .. } => Some(Self::EmptyBufferError),
+            tstd_model::Event::DataDelay { .. } => Some(Self::DataDelayError),
+            _ => None,
+        }
+    }
+
     /// Clause citation from the spec.
     #[must_use]
     pub fn clause(self) -> &'static str {
@@ -1630,15 +1648,7 @@ impl ConformanceMonitor {
     /// data delay are also emitted as TR 101 290 3.3, 3.9 and 3.10.
     fn collect_main_tstd_events(&mut self, t: Duration) {
         for finding in self.main_tstd.take_events() {
-            let indicator = match &finding {
-                tstd_model::Event::Overflow { .. } | tstd_model::Event::Underflow { .. } => {
-                    Some(Indicator::BufferError)
-                }
-                tstd_model::Event::NotEmptied { .. } => Some(Indicator::EmptyBufferError),
-                tstd_model::Event::DataDelay { .. } => Some(Indicator::DataDelayError),
-                _ => None,
-            };
-            if let Some(indicator) = indicator {
+            if let Some(indicator) = Indicator::for_tstd(&finding) {
                 self.emit(
                     indicator,
                     Some(finding.pid()),

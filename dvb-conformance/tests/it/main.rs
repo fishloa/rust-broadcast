@@ -7,4 +7,5 @@ mod tstd_ffmpeg;
 mod tstd_ground_truth;
 mod tstd_model;
 mod tstd_real_capture;
+mod tstd_spec;
 mod tstd_synth;
