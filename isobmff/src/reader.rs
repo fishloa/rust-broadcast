@@ -240,6 +240,49 @@ fn duration_derived(
     damage
 }
 
+#[cfg(test)]
+mod duration_damage_tests {
+    use super::*;
+
+    #[test]
+    fn duration_derived_carries_time_range_range_and_track() {
+        let damage = duration_derived(
+            *b"mdhd",
+            Some(ByteRange::new(16, 8)),
+            Some(TrackId::new(3)),
+            broadcast_core::timescale!(1000),
+            25,
+        );
+        assert_eq!(damage.what(), WHAT_DURATION_DERIVED);
+        assert_eq!(damage.fourcc(), Some(*b"mdhd"));
+        assert_eq!(damage.location().byte_range(), Some(ByteRange::new(16, 8)));
+        assert_eq!(damage.location().track(), Some(TrackId::new(3)));
+        assert_eq!(
+            damage.location().media_time(),
+            Some(broadcast_core::damage::MediaTimeRange::new(
+                broadcast_core::timescale!(1000),
+                0,
+                25,
+            ))
+        );
+    }
+
+    #[test]
+    fn duration_derived_omits_media_time_when_duration_overflows_i64() {
+        let damage = duration_derived(
+            *b"mvhd",
+            None,
+            None,
+            broadcast_core::timescale!(1),
+            u64::MAX,
+        );
+        assert_eq!(damage.what(), WHAT_DURATION_DERIVED);
+        assert_eq!(damage.location().media_time(), None);
+        assert_eq!(damage.location().byte_range(), None);
+        assert_eq!(damage.location().track(), None);
+    }
+}
+
 /// The report for samples a track's tables describe but the walk cannot
 /// address.
 /// Give a track whose header states no duration one derived from its samples.
