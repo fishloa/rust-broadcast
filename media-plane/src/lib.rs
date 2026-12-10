@@ -102,7 +102,6 @@
 //!   Without it only the byte layer and [`ids`] build.
 //! - `test-support`: `ts_session::test_support` builders for a host's TS transport tests;
 //!   meant for `[dev-dependencies]`.
-//! - `serde`: `Deserialize` for `segmenter::program::TsHlsIdrFallback`.
 //!
 //! # Spec citations
 //!

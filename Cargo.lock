@@ -875,7 +875,6 @@ dependencies = [
  "broadcast-core",
  "isobmff",
  "mpeg-pes",
- "mpeg-ps",
  "mpeg-ts",
  "st377-1",
  "test-alloc",
@@ -2419,6 +2418,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "transmux",
+ "url",
 ]
 
 [[package]]
@@ -2443,7 +2443,6 @@ dependencies = [
  "parking_lot",
  "rtmp-runtime",
  "scte35-splice",
- "serde",
  "test-alloc",
  "test-fixtures",
  "test-harness",
@@ -4232,7 +4231,6 @@ dependencies = [
  "bytes",
  "container-probe",
  "dash-runtime",
- "headers",
  "hls-runtime",
  "isobmff",
  "jiff",
@@ -5138,6 +5136,7 @@ dependencies = [
  "multimux",
  "proc-macro2",
  "rtmp-runtime",
+ "rtp-packet",
  "rtsp-runtime",
  "scte35-splice",
  "serde_json",

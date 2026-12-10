@@ -249,6 +249,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "rtp_st2110"
+path = "fuzz_targets/rtp_st2110.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "rtp_reorder"
 path = "fuzz_targets/rtp_reorder.rs"
 test = false
