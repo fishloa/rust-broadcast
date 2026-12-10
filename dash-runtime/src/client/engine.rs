@@ -91,6 +91,9 @@ struct ReqInfo {
     kind: ReqKind,
     avail_from: Option<WallTimestamp>,
     avail_until: Option<WallTimestamp>,
+    /// A Media Segment's position in its plan and its duration (CMCD `d`
+    /// and `nor`).
+    segment: Option<(u64, core::time::Duration)>,
 }
 
 struct IndexReq {
@@ -297,6 +300,10 @@ pub struct DashClient {
     next_utc_id: u32,
     last_was_discontinuity: bool,
     remembered_done: VecDeque<ResourceId>,
+    /// The session id the host generated for CMCD (Table K.8 step 2).
+    cmcd_session: Option<String>,
+    /// CMCD values only the host knows.
+    cmcd_host: crate::cmcd::CmcdPayload,
 }
 
 fn output_weight(output: &Output) -> usize {
@@ -530,6 +537,56 @@ impl DashClient {
             next_utc_id: 0,
             last_was_discontinuity: false,
             remembered_done: VecDeque::new(),
+            cmcd_session: None,
+            cmcd_host: crate::cmcd::CmcdPayload::new(),
+        }
+    }
+
+    /// Set the CMCD session id (CTA-5004-B `sid`): the UUID the host
+    /// generated for the session, used when the MPD names none (ISO/IEC
+    /// 23009-1:2026 Table K.8). The core has no random source, so without
+    /// it and without an MPD value no `sid` is reported.
+    pub fn set_cmcd_session(&mut self, session_id: String) {
+        self.cmcd_session = Some(session_id);
+    }
+
+    /// Set the CMCD values only the host knows (buffer length, measured
+    /// throughput, play state, ...). They are reported as given on every
+    /// request that reports CMCD, filtered by the MPD's `@keys`; the keys the
+    /// client derives itself (`ot`, `br`, `tb`, `lb`, `d`, `nor`, `sf`, `st`,
+    /// `sid`, `cid`, `v`) and the Event-mode keys are ignored here.
+    pub fn set_cmcd_values(&mut self, values: crate::cmcd::CmcdPayload) {
+        self.cmcd_host = values;
+    }
+
+    pub(super) fn cmcd_signalled(&self) -> super::cmcd::Signalled {
+        match self.mpd.as_ref() {
+            Some(mpd) => {
+                super::cmcd::plan(mpd, self.mpd_query.as_deref(), self.cmcd_session.as_deref())
+            }
+            None => super::cmcd::Signalled::None,
+        }
+    }
+
+    /// Attach CMCD to a request; returns the query argument it appended.
+    pub(super) fn cmcd_decorate(
+        &self,
+        req: &super::cmcd::CmcdRequest<'_>,
+        url: &mut Url,
+        headers: &mut Vec<(String, String)>,
+    ) -> Option<String> {
+        let super::cmcd::Signalled::Plan(plan) = self.cmcd_signalled() else {
+            return None;
+        };
+        let before = url.query().map(str::to_owned);
+        plan.decorate(req, &self.cmcd_host, url, headers);
+        let after = url.query()?;
+        match before {
+            Some(b) if b == after => None,
+            Some(b) => after
+                .strip_prefix(b.as_str())
+                .map(|s| s.trim_start_matches(PARAMETER_SEPARATOR).to_owned()),
+            None => Some(after.to_owned()),
         }
     }
 
@@ -805,6 +862,9 @@ impl DashClient {
         let patch_location = mpd.has_patch_location();
         self.mpd = Some(mpd);
         self.phase = Phase::Running;
+        if self.cmcd_signalled() == super::cmcd::Signalled::VersionUnsupported {
+            self.notice_once(Notice::CmcdVersionUnsupported);
+        }
         if event_streams {
             self.notice_once(Notice::EventStreamIgnored);
         }
@@ -1226,6 +1286,7 @@ impl DashClient {
                 kind: ReqKind::Segment,
                 avail_from: seg.available_from,
                 avail_until: seg.available_until,
+                segment: Some((plan_index, seg.duration)),
             },
         );
         self.queue.push_back(id);
@@ -1490,6 +1551,29 @@ impl DashClient {
                 }
                 headers = params.headers();
             }
+            let segment = self.reqs.get(&id).and_then(|r| r.segment);
+            let next = segment.and_then(|(index, _)| {
+                let next = rep.plan.as_ref()?.get(index + 1).ok()??;
+                self.resolve_with(&rep.candidates, rep.cand, None, &next.reference, true)
+                    .ok()
+            });
+            let set = self
+                .mpd
+                .as_ref()
+                .and_then(|m| rep.at.resolve(m))
+                .map(|(_, set, r)| (set, r.bandwidth));
+            let req = super::cmcd::CmcdRequest {
+                kind: request_kind,
+                set: set.map(|(s, _)| s),
+                bandwidth: set.map(|(_, b)| b),
+                service_location: rep
+                    .candidates
+                    .get(rep.cand)
+                    .and_then(|c| c.service_location.as_deref()),
+                duration: segment.map(|(_, d)| d),
+                next,
+            };
+            self.cmcd_decorate(&req, &mut url, &mut headers);
             (url, headers)
         };
         self.parked.remove(&id);
@@ -1786,6 +1870,7 @@ impl DashClient {
                     kind: ReqKind::Init,
                     avail_from: None,
                     avail_until: None,
+                    segment: None,
                 },
             );
             self.queue.push_back(init_id);
@@ -1801,6 +1886,7 @@ impl DashClient {
                     kind: ReqKind::Index,
                     avail_from: None,
                     avail_until: None,
+                    segment: None,
                 },
             );
             self.queue.push_back(index_id);

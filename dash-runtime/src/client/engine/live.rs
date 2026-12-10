@@ -528,9 +528,17 @@ impl DashClient {
         if let Some(u) = self.update_url() {
             url = u;
         }
-        let (sent, headers, applied) = self.with_params(&url, REQUEST_MPD, |mpd, query| {
+        let (mut sent, mut headers, applied) = self.with_params(&url, REQUEST_MPD, |mpd, query| {
             crate::mpd::urls::mpd_request_params(mpd, query)
         });
+        let cmcd = crate::client::cmcd::CmcdRequest {
+            kind: REQUEST_MPD,
+            ..Default::default()
+        };
+        let applied = match (applied, self.cmcd_decorate(&cmcd, &mut sent, &mut headers)) {
+            (Some(a), Some(c)) => Some(format!("{a}&{c}")),
+            (a, c) => a.or(c),
+        };
         self.mpd_sent = Some((url, sent.clone(), applied));
         Some(Action::FetchMpd {
             url: sent,
@@ -2450,6 +2458,7 @@ mod live_decision_tests {
                 kind: crate::client::engine::ReqKind::Segment,
                 avail_from: Some(from),
                 avail_until: Some(until),
+                segment: None,
             },
         );
         id

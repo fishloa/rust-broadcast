@@ -139,6 +139,10 @@ pub enum Notice {
     /// A negative or NaN `ImportedMPD@earliestResolutionTimeOffset` was read
     /// as 0: the Linked Period resolves at its PeriodStart.
     ResolutionOffsetCoerced,
+    /// CMCD is signalled only with `CMCDParameters@version` below 2 (the
+    /// default is 1); this client writes CMCD version 2 (CTA-5004-B) and
+    /// reports nothing (ISO/IEC 23009-1:2026 Table K.8).
+    CmcdVersionUnsupported,
 }
 
 impl Notice {
@@ -207,6 +211,11 @@ impl Notice {
                 Severity::Informational,
                 "DASH ImportedMPD@earliestResolutionTimeOffset",
             ),
+            Self::CmcdVersionUnsupported => (
+                DamageKind::MetadataUninterpreted,
+                Severity::Informational,
+                "DASH CMCDParameters@version",
+            ),
         };
         Damage::new(kind, severity, what)
     }
@@ -225,6 +234,7 @@ impl Notice {
             Self::UtcSchemeUnsupported => "utc_scheme_unsupported",
             Self::UtcCrossOrigin => "utc_cross_origin",
             Self::ResolutionOffsetCoerced => "resolution_offset_coerced",
+            Self::CmcdVersionUnsupported => "cmcd_version_unsupported",
         }
     }
 }

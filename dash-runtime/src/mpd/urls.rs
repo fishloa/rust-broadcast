@@ -266,7 +266,7 @@ const TABLE_I4_TYPES: &[&str] = &[
     REQUEST_MPD_LINK,
 ];
 
-fn request_applies(kinds: &[String], kind: &str) -> bool {
+pub(crate) fn request_applies(kinds: &[String], kind: &str) -> bool {
     kinds
         .iter()
         .any(|k| k == ALL_TYPES || k == kind || (k == REQUEST_SEGMENT && kind == "index"))
@@ -377,7 +377,7 @@ fn final_query(info: &UrlQueryInfo, mpd_query: Option<&str>) -> String {
     }
 }
 
-fn request_types(text: Option<&str>) -> Vec<String> {
+pub(crate) fn request_types(text: Option<&str>) -> Vec<String> {
     let text = text.unwrap_or(DEFAULT_INCLUDE);
     if text.split_whitespace().any(|k| k == ALL_TYPES) {
         return TABLE_I4_TYPES.iter().map(|s| (*s).to_owned()).collect();
@@ -537,4 +537,27 @@ pub fn period_request_params(
     mpd_query: Option<&str>,
 ) -> Result<RequestParams, UrlQueryNotUnderstood> {
     collect(&[mpd_level(mpd), period_level(period)], mpd_query)
+}
+
+/// The `finalQueryString` (I.3.5) of the first MPD-level `RequestParam` or
+/// `ExtUrlQueryInfo` whose `@includeInRequests` names `include`, a URN
+/// request type such as `urn:mpeg:dash:cmcd#sid` (Annex K Table K.8).
+#[must_use]
+pub(crate) fn mpd_final_query_for(
+    mpd: &Mpd,
+    include: &str,
+    mpd_query: Option<&str>,
+) -> Option<String> {
+    let level = mpd_level(mpd);
+    level
+        .params
+        .iter()
+        .chain(level.descriptors().flat_map(|d| d.request_params.iter()))
+        .find(|p| {
+            p.include_in_requests
+                .as_deref()
+                .is_some_and(|t| t.split_whitespace().any(|k| k == include))
+        })
+        .map(|p| final_query(&p.query, mpd_query))
+        .filter(|q| !q.is_empty())
 }
