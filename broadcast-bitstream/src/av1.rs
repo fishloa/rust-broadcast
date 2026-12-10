@@ -1260,7 +1260,7 @@ impl FrameHeader {
             }
         }
         let tile_info = parse_tile_info(&mut reader, seq, frame_width, frame_height, limits)?;
-        parse_quantization_and_segments(&mut reader, seq)?;
+        parse_quantization_and_segments(&mut reader, seq, intra)?;
         if !intra {
             for _ in 0..TOTAL_REFS_PER_FRAME {
                 if reader.read_bool("is_global").map_err(BitError::into_error::<Error>)? {
@@ -1337,7 +1337,7 @@ fn read_delta_q(reader: &mut BitReader<'_>) -> Result<bool> {
     }
 }
 
-fn parse_quantization_and_segments(reader: &mut BitReader<'_>, seq: &SequenceHeader) -> Result<()> {
+fn parse_quantization_and_segments(reader: &mut BitReader<'_>, seq: &SequenceHeader, intra: bool) -> Result<()> {
     let base_q_idx = reader.read_bits(QINDEX_BITS, "base_q_idx").map_err(BitError::into_error::<Error>)? as u8;
     let mut nonzero_delta = read_delta_q(reader)?;
     if !seq.color_config.mono_chrome {
@@ -1383,11 +1383,11 @@ fn parse_quantization_and_segments(reader: &mut BitReader<'_>, seq: &SequenceHea
         false
     };
     let _ = (nonzero_delta, delta_q_res, NUM_REF_FRAMES);
-    parse_post_quant(reader, seq, base_q_idx)
+    parse_post_quant(reader, seq, base_q_idx, intra, delta_q_present)
 }
 
-fn parse_post_quant(reader: &mut BitReader<'_>, seq: &SequenceHeader, base_q_idx: u8) -> Result<()> {
-    let delta_lf_present = reader.read_bool("delta_lf_present").map_err(BitError::into_error::<Error>)?;
+fn parse_post_quant(reader: &mut BitReader<'_>, seq: &SequenceHeader, base_q_idx: u8, intra: bool, delta_q_present: bool) -> Result<()> {
+    let delta_lf_present = delta_q_present && reader.read_bool("delta_lf_present").map_err(BitError::into_error::<Error>)?;
     if delta_lf_present {
         reader.skip_bits(DELTA_LF_FIELDS as usize, "delta_lf_res and delta_lf_multi").map_err(BitError::into_error::<Error>)?;
     }
@@ -1430,6 +1430,9 @@ fn parse_post_quant(reader: &mut BitReader<'_>, seq: &SequenceHeader, base_q_idx
         }
     }
     reader.skip_bits(1, "tx_mode_select").map_err(BitError::into_error::<Error>)?;
+    if !intra {
+        reader.skip_bits(1, "reference_select").map_err(BitError::into_error::<Error>)?;
+    }
     reader.skip_bits(1, "reduced_tx_set").map_err(BitError::into_error::<Error>)?;
     Ok(())
 }
