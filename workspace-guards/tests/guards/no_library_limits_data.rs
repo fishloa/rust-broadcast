@@ -85,11 +85,6 @@ pub const TABLE: &[Crate] = &[
         allow: &[
             (
                 "src/av1.rs",
-                "pub const fn new(",
-                "all five bounds are passed by the caller; AV1 has no deployment profile preset (#4543)",
-            ),
-            (
-                "src/av1.rs",
                 "const UVLC_ESCAPE: u32 = u32::MAX;",
                 "AV1 spec 4.10.3: uvlc() escape value (1 << 32) - 1, a coded constant",
             ),
@@ -1011,11 +1006,6 @@ pub const TABLE: &[Crate] = &[
 /// Limit structs that have no `for_profile` preset yet: `(crate, struct,
 /// reason)`. Later phases of #4766 shrink the list; it never grows.
 pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
-    (
-        "broadcast-bitstream",
-        "Av1Limits",
-        "every bound is a caller argument; no deployment profile exists for a pure bitstream walk (#4543)",
-    ),
     (
         "dvb-ci-runtime",
         "DriverBounds",

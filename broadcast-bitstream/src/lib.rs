@@ -267,8 +267,8 @@ pub mod user_data;
 #[cfg(feature = "aac")]
 #[cfg(feature = "av1")]
 pub use av1::{
-    Av1Limits, ColorConfig, DecoderModelInfo, FrameHeader, FrameType, MetadataType, Obu,
-    ObuExtension, ObuHeader, ObuType, OperatingPoint, SequenceHeader, TemporalUnitFacts,
+    Av1Limits, ColorConfig, DecoderModelInfo, DecoderState, FrameHeader, FrameType, MetadataType,
+    Obu, ObuExtension, ObuHeader, ObuType, OperatingPoint, SequenceHeader, TemporalUnitFacts,
     TileGroupLayout, TileInfo, TimingInfo, classify_temporal_units, read_leb128, walk_annex_b,
     walk_low_overhead, write_leb128,
 };

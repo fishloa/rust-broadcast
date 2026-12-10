@@ -13,7 +13,7 @@ use broadcast_bitstream::av1::{
 };
 
 fn limits() -> Av1Limits {
-    Av1Limits::new(4096, 1 << 22, 32, 4096, 256)
+    Av1Limits::for_profile(broadcast_core::Profile::Headend)
 }
 
 fn fixture(rel: &str) -> Vec<u8> {
@@ -47,6 +47,31 @@ fn sequence(obus: &[broadcast_bitstream::av1::Obu<'_>]) -> SequenceHeader {
         .find(|obu| obu.header().obu_type() == ObuType::SequenceHeader)
         .expect("a sequence header OBU");
     SequenceHeader::parse(obu.payload(), &limits()).expect("sequence header")
+}
+
+#[test]
+fn annex_b_walk_does_not_panic_on_out_of_unit_size_byte() {
+    let mut findings = Default::default();
+    let obus = broadcast_bitstream::av1::walk_annex_b(
+        &[0x03, 0x02, 0x01, 0x12, 0x00],
+        &limits(),
+        &mut findings,
+    );
+    assert!(obus.is_empty() || obus.iter().all(|obu| obu.payload().len() <= 5));
+}
+
+#[test]
+fn metadata_type_wire_table_is_from_spec_6_7_1() {
+    use broadcast_bitstream::av1::MetadataType;
+    assert_eq!(MetadataType::from_wire(0), MetadataType::Reserved(0));
+    assert_eq!(MetadataType::from_wire(1), MetadataType::HdrCll);
+    assert_eq!(MetadataType::from_wire(2), MetadataType::HdrMdcv);
+    assert_eq!(MetadataType::from_wire(3), MetadataType::Scalability);
+    assert_eq!(MetadataType::from_wire(4), MetadataType::ItutT35);
+    assert_eq!(MetadataType::from_wire(5), MetadataType::Timecode);
+    assert_eq!(MetadataType::from_wire(6), MetadataType::UserPrivate(6));
+    assert_eq!(MetadataType::from_wire(31), MetadataType::UserPrivate(31));
+    assert_eq!(MetadataType::from_wire(32), MetadataType::Reserved(32));
 }
 
 #[test]
@@ -218,7 +243,13 @@ fn frame_header_and_tile_group_on_real_frames() {
             )
         })
         .expect("a frame");
-    let header = FrameHeader::parse(frame.payload(), &seq, &limits()).expect("frame header");
+    let header = FrameHeader::parse(
+        frame.payload(),
+        &seq,
+        &limits(),
+        &mut broadcast_bitstream::av1::DecoderState::new(),
+    )
+    .expect("frame header");
     assert_eq!(header.frame_type(), Some(FrameType::Key));
     assert!(header.show_frame());
     assert_eq!((header.frame_width(), header.frame_height()), (16, 16));
