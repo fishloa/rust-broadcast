@@ -3519,6 +3519,7 @@ dependencies = [
  "broadcast-core",
  "broadcast-net",
  "bytes",
+ "criterion",
  "futures-util",
  "percent-encoding",
  "serde",
