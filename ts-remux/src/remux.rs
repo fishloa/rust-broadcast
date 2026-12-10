@@ -29,7 +29,7 @@ use crate::input::{Input, PcrMeta, Queued};
 use crate::out::{Event, Out, TableKind};
 use crate::pidmap::{Key, PidTable, ProgrammeTable, is_allocatable};
 use crate::pidwalk::Finding;
-use crate::psi::{self, CAT_PID, EIT_PID, MAX_PAT_ENTRIES, NIT_PID, PAT_PID, SDT_PID, TIME_PID};
+use crate::psi::{self, CAT_PID, EIT_PID, NIT_PID, PAT_PID, SDT_PID, TIME_PID};
 use crate::slot::SlotClock;
 use crate::timeline::{Step, interpolate};
 
@@ -162,9 +162,6 @@ impl Remux {
                     index,
                     reason: e.name(),
                 })?;
-        }
-        if config.limits.max_programmes.get() > MAX_PAT_ENTRIES - 1 {
-            return Err(ConfigError::Programmes(config.limits.max_programmes.get()));
         }
         if config.limits.pre_resolve_packets > config.limits.max_queued_packets_per_input.get() {
             return Err(ConfigError::PreResolve(config.limits.pre_resolve_packets));
@@ -1097,6 +1094,28 @@ impl Core {
         self.si_ops.insert((self.si_at, self.si_seq), op);
     }
 
+    /// Upsert every section of a regenerated table and remove any section the
+    /// new version no longer has.
+    fn schedule_table_sections(
+        &mut self,
+        pid: Pid,
+        table: u8,
+        old_count: usize,
+        sections: &[Vec<u8>],
+        interval: SectionInterval,
+    ) {
+        for number in sections.len()..old_count {
+            self.schedule_si(SiOp::Remove(SectionKey::new(pid, table, number as u8)));
+        }
+        for section in sections {
+            self.schedule_si(SiOp::Upsert {
+                pid,
+                section: section.clone(),
+                interval,
+            });
+        }
+    }
+
     fn apply_si_ops(&mut self, ticks: u64) {
         while let Some(entry) = self.si_ops.first_entry() {
             if entry.key().0 > ticks && !self.draining {
@@ -1197,17 +1216,18 @@ impl Core {
         }
         let network = (!self.cfg.nit.is_empty()).then_some(NIT_PID);
         let tsid = self.cfg.transport_stream_id;
-        let build = |v: u8| psi::build_pat(tsid, v, &programmes, network).map(|b| alloc::vec![b]);
+        let old_count = self.pat.bytes.len();
+        let build = |v: u8| psi::build_pat(tsid, v, &programmes, network);
         let Some((bytes, version)) = self.versioned_pat(&build) else {
             return;
         };
-        if let Some(section) = bytes.into_iter().next() {
-            self.schedule_si(SiOp::Upsert {
-                pid: PAT_PID,
-                section,
-                interval: dvb_si::mux::PAT_MAX_INTERVAL,
-            });
-        }
+        self.schedule_table_sections(
+            PAT_PID,
+            PAT_TABLE,
+            old_count,
+            &bytes,
+            dvb_si::mux::PAT_MAX_INTERVAL,
+        );
         self.event(Event::TableVersion {
             table: TableKind::Pat,
             version,
@@ -1244,23 +1264,24 @@ impl Core {
             .filter_map(|i| inputs.get(i))
             .filter_map(|i| i.cat.as_deref().map(|c| (c, &i.routes)))
             .collect();
-        let build = |v: u8| psi::build_cat(&parts, v).map(|o| o.into_iter().collect::<Vec<_>>());
+        let old_count = self.cat.bytes.len();
+        let build = |v: u8| psi::build_cat(&parts, v).map(|o| o.unwrap_or_default());
         let state = &self.cat;
         let step = version_step(state, &build);
-        let cat_key = SectionKey::new(CAT_PID, CAT_TABLE, 0);
         match step {
             Err(_) => self.unbuildable(),
             Ok(None) => {}
             Ok(Some((bytes, version))) => {
-                match bytes.first() {
-                    Some(section) => {
-                        self.schedule_si(SiOp::Upsert {
-                            pid: CAT_PID,
-                            section: section.clone(),
-                            interval: dvb_si::mux::PAT_MAX_INTERVAL,
-                        });
-                    }
-                    None => self.schedule_si(SiOp::Remove(cat_key)),
+                if bytes.is_empty() {
+                    self.schedule_si(SiOp::Remove(SectionKey::new(CAT_PID, CAT_TABLE, 0)));
+                } else {
+                    self.schedule_table_sections(
+                        CAT_PID,
+                        CAT_TABLE,
+                        old_count,
+                        &bytes,
+                        dvb_si::mux::PAT_MAX_INTERVAL,
+                    );
                 }
                 self.cat = TableState {
                     bytes,

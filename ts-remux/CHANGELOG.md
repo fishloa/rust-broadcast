@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Regenerated PATs and CATs longer than one section are split at program/descriptor boundaries, numbered as one sub-table and all scheduled; a `max_programmes` above 253 is no longer a configuration error. A PMT over the H.222.0 cap remains a typed `Unbuildable`.
+
 ## [0.2.0] - 2026-12-08
 ### Changed
 
