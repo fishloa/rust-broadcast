@@ -98,10 +98,12 @@ struct ReadmeDoctests;
 extern crate alloc;
 
 pub mod arq;
+pub mod bonding;
 pub mod compound;
 pub mod error;
 pub mod nack;
 pub mod rtt_echo;
+pub mod tunnel;
 
 // ---------------------------------------------------------------------------
 // Named constants — VSF TR-06-1:2020 + RFC 4585

@@ -21,6 +21,15 @@ broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-f
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 rtp-packet        = { path = "../rtp-packet",       version = "0.11.0", default-features = false }
 thiserror        = { version = "2", default-features = false }
+# TR-06-2 §7 PSK payload crypto (AES-CTR under a PBKDF2-HMAC-SHA-256 key),
+# behind the `psk` feature; the same RustCrypto generation srt-runtime uses.
+aes     = { version = "0.9",  default-features = false, optional = true }
+ctr     = { version = "0.10", default-features = false, optional = true }
+pbkdf2  = { version = "0.13", default-features = false, optional = true }
+hmac    = { version = "0.13", default-features = false, optional = true }
+sha2    = { version = "0.11", default-features = false, optional = true }
+zeroize = { version = "1",    default-features = false, features = ["alloc"], optional = true }
+subtle  = { version = "2",    default-features = false, optional = true }
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
@@ -30,6 +39,8 @@ default = ["std"]
 # `std` links the standard library. Without it the crate is `#![no_std]` and
 # needs only `alloc`.
 std = ["broadcast-common/std", "broadcast-core/std", "rtp-packet/std", "thiserror/std"]
+# `psk` adds TR-06-2 §7 Pre-Shared Key payload encryption (`tunnel::psk`).
+psk = ["dep:aes", "dep:ctr", "dep:pbkdf2", "dep:hmac", "dep:sha2", "dep:zeroize", "dep:subtle"]
 
 [lints]
 workspace = true

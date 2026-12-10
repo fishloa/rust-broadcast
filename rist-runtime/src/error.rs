@@ -109,6 +109,15 @@ pub enum Error {
     /// this is returned instead.
     #[error(transparent)]
     FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
+
+    /// A field held a value its position does not allow (a tunnel message's
+    /// text, a PSK packet without its Key or Sequence Number).
+    #[error(transparent)]
+    InvalidField(#[from] broadcast_core::error::InvalidField),
+
+    /// A caller-supplied limit or a protocol bound was exceeded.
+    #[error(transparent)]
+    LimitExceeded(#[from] broadcast_core::error::LimitExceeded),
 }
 
 impl Error {
