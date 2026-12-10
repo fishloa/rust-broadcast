@@ -1546,6 +1546,27 @@ fn descriptor_body(bytes: &[u8], expected: u8) -> Result<&[u8]> {
     Ok(cursor.bytes(size, "descriptor body")?)
 }
 
+#[cfg(test)]
+mod descriptor_header_tests {
+    use super::*;
+
+    #[test]
+    fn descriptor_header_reports_the_recorded_varint_width() {
+        assert_eq!(descriptor_header(&[TAG_DECODER_CONFIG, 0x81, 0x00]), Ok((2, 3)));
+        assert_eq!(
+            descriptor_header(&[TAG_SL_CONFIG, 0x80, 0x80, 0x80, 0x00]),
+            Ok((4, 5))
+        );
+    }
+
+    #[test]
+    fn descriptor_body_rejects_a_tag_other_than_the_one_expected() {
+        let bytes = [TAG_DECODER_CONFIG, 3, 1, 2, 3];
+        assert_eq!(descriptor_body(&bytes, TAG_DECODER_CONFIG).unwrap(), &[1, 2, 3]);
+        assert!(descriptor_body(&bytes, TAG_SL_CONFIG).is_err());
+    }
+}
+
 /// Carry a descriptor this crate does not model verbatim.
 fn carry_unknown(bytes: &[u8], tag: u8) -> Result<UnknownDescriptor> {
     let mut cursor = Reader::at(bytes, 1usize);
