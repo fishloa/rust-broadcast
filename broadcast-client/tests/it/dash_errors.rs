@@ -1115,3 +1115,28 @@ fn a_transport_error_before_the_body_ends_is_a_failure_not_a_sample() {
         sim.errors()
     );
 }
+
+/// ISO/IEC 23009-1:2026 5.16 and Annex L: the session does not switch to an
+/// alternative presentation or show a selection; it says so once each and
+/// plays the main content.
+#[test]
+fn alternative_mpd_and_nonlinear_events_are_reported_unsupported_once() {
+    let text = manifest_text().replacen(
+        "<Period id=\"0\" start=\"PT0.0S\">",
+        "<Period id=\"0\" start=\"PT0.0S\">\
+         <EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\"><Event presentationTime=\"0\" id=\"1\"><ReplacePresentation uri=\"ad.mpd\"/></Event></EventStream>\
+         <EventStream schemeIdUri=\"urn:mpeg:dash:nonlinearplayback:2020\"><Event presentationTime=\"1\"><SelectionInfo contactURL=\"http://c/\"><Selection parameter=\"a\"/></SelectionInfo></Event></EventStream>",
+        1,
+    );
+    let sim = finished(text_sim(MANIFEST, text, test_harness::client::config()));
+    assert!(sim.ended(), "{:?}", kinds(&sim));
+    let mut features: Vec<&str> = kinds(&sim)
+        .iter()
+        .filter_map(|(k, fatal)| match k {
+            ErrorKind::UnsupportedFeature { feature } if !fatal => Some(*feature),
+            _ => None,
+        })
+        .collect();
+    features.sort_unstable();
+    assert_eq!(features, ["alternative_mpd", "nonlinear_playback"]);
+}
