@@ -6,8 +6,8 @@
 //! loudly and a missing entry in a present checkout is a hard failure.
 
 use broadcast_bitstream::av1::{
-    Av1Limits, DecoderState, FrameHeader, ObuHeader, ObuType, SequenceHeader,
-    TileGroupLayout, classify_temporal_units, read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
+    Av1Limits, DecoderState, FrameHeader, ObuHeader, ObuType, SequenceHeader, TileGroupLayout,
+    classify_temporal_units, read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
 };
 
 fn limits() -> Av1Limits {
@@ -239,7 +239,10 @@ fn frame_headers_thread_state_and_lay_out_tiles() {
             ObuType::FrameHeader | ObuType::Frame => {
                 let header =
                     FrameHeader::parse(obu, &seq, &limits(), &mut state).expect("frame header");
-                assert!(header.header_bits().is_some(), "state suffices for every frame");
+                assert!(
+                    header.header_bits().is_some(),
+                    "state suffices for every frame"
+                );
                 let refresh = header.refresh_frame_flags().expect("refresh flags");
                 for slot in 0..8 {
                     if refresh >> slot & 1 == 1 {
@@ -254,7 +257,11 @@ fn frame_headers_thread_state_and_lay_out_tiles() {
             ObuType::TileGroup => {
                 let header = current.as_ref().expect("frame header first");
                 let tile_info = header.tile_info().expect("tile info");
-                assert_eq!(tile_info.num_tiles(), 3, "the svc vector has three tile columns");
+                assert_eq!(
+                    tile_info.num_tiles(),
+                    3,
+                    "the svc vector has three tile columns"
+                );
                 let layout =
                     TileGroupLayout::parse(obu.payload(), &tile_info, &limits()).expect("layout");
                 let mut at = layout.header_end();
@@ -283,15 +290,21 @@ fn unknown_reference_state_is_none_not_guessed() {
     let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
     let seq = sequence(&obus);
     let mut state = DecoderState::new();
-    let frames = obus
-        .iter()
-        .filter(|obu| matches!(obu.header().obu_type(), ObuType::Frame | ObuType::FrameHeader));
+    let frames = obus.iter().filter(|obu| {
+        matches!(
+            obu.header().obu_type(),
+            ObuType::Frame | ObuType::FrameHeader
+        )
+    });
     let mut unknown = 0;
     for obu in frames {
         let mut fresh = DecoderState::new();
         let blind = FrameHeader::parse(obu, &seq, &limits(), &mut fresh).expect("parses");
         let seen = FrameHeader::parse(obu, &seq, &limits(), &mut state).expect("parses");
-        assert!(seen.header_bits().is_some(), "threaded state knows every slot");
+        assert!(
+            seen.header_bits().is_some(),
+            "threaded state knows every slot"
+        );
         if blind.show_existing_frame() {
             assert_eq!(blind.frame_type(), None, "the shown slot is unknown");
             assert_eq!(blind.header_bits(), seen.header_bits());
@@ -310,13 +323,16 @@ fn unknown_reference_state_is_none_not_guessed() {
     assert!(unknown > 0, "some frame needs reference state");
     let shown = obus
         .iter()
-        .filter(|obu| obu.header().obu_type() == ObuType::FrameHeader)
-        .last()
+        .rfind(|obu| obu.header().obu_type() == ObuType::FrameHeader)
         .expect("show_existing_frame header");
     let mut empty = DecoderState::new();
     let existing = FrameHeader::parse(shown, &seq, &limits(), &mut empty).expect("parses");
     assert!(existing.show_existing_frame());
-    assert_eq!(existing.frame_type(), None, "slot unknown, so frame_type is None");
+    assert_eq!(
+        existing.frame_type(),
+        None,
+        "slot unknown, so frame_type is None"
+    );
     assert_eq!(existing.refresh_frame_flags(), None);
 }
 
@@ -328,6 +344,9 @@ fn leb128_edge_encodings_follow_4_10_5() {
         read_leb128(&eight, 0).expect("reading stops after eight bytes"),
         (1, 8, 8)
     );
-    assert!(read_leb128(&[0x80, 0x80, 0x80, 0x80, 0x10], 0).is_err(), "2^32");
+    assert!(
+        read_leb128(&[0x80, 0x80, 0x80, 0x80, 0x10], 0).is_err(),
+        "2^32"
+    );
     assert!(read_leb128(&[0x80], 0).is_err(), "truncated");
 }

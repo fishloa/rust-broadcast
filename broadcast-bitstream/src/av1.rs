@@ -979,9 +979,17 @@ fn parse_color_config(reader: &mut BitReader<'_>, seq_profile: u8) -> Result<Col
         let twelve_bit = reader
             .read_bool("twelve_bit")
             .map_err(BitError::into_error::<Error>)?;
-        if twelve_bit { DEPTH_EXTENDED } else { DEPTH_HIGH }
+        if twelve_bit {
+            DEPTH_EXTENDED
+        } else {
+            DEPTH_HIGH
+        }
     } else if seq_profile <= PROFILE_2 {
-        if high_bitdepth { DEPTH_HIGH } else { DEPTH_STANDARD }
+        if high_bitdepth {
+            DEPTH_HIGH
+        } else {
+            DEPTH_STANDARD
+        }
     } else {
         return Err(Error::Unsupported("seq_profile above 2"));
     };
@@ -1790,8 +1798,13 @@ fn decode_signed_subexp_with_ref(
     r: Option<i64>,
 ) -> Result<Option<i64>> {
     let mx = high - low;
-    let num_syms = u32::try_from(mx)
-        .map_err(|_| Error::from(InvalidValue::new("subexp range", mx as u64, "a 32-bit range")))?;
+    let num_syms = u32::try_from(mx).map_err(|_| {
+        Error::from(InvalidValue::new(
+            "subexp range",
+            mx as u64,
+            "a 32-bit range",
+        ))
+    })?;
     let v = i64::from(decode_subexp(reader, num_syms)?);
     Ok(r.map(|r| {
         let r = r - low;
@@ -1939,10 +1952,9 @@ impl FrameHeader {
         state: &mut DecoderState,
     ) -> Result<Self> {
         let mut reader = BitReader::new(obu.payload);
-        let (temporal_id, spatial_id) = obu
-            .header
-            .extension
-            .map_or((0, 0), |extension| (extension.temporal_id, extension.spatial_id));
+        let (temporal_id, spatial_id) = obu.header.extension.map_or((0, 0), |extension| {
+            (extension.temporal_id, extension.spatial_id)
+        });
         let mut frame = FrameReader {
             reader: &mut reader,
             seq,
@@ -2018,7 +2030,10 @@ impl FrameHeader {
                 .and_then(|index| state.slot(usize::from(index)));
             match (shown, self.frame_type) {
                 (Some(slot), Some(FrameType::Key)) => {
-                    let slot = RefSlot { valid: true, ..slot };
+                    let slot = RefSlot {
+                        valid: true,
+                        ..slot
+                    };
                     state.slots = [Some(slot); NUM_REF_FRAMES];
                     state.order_hints = slot.saved_order_hints;
                 }
@@ -2163,12 +2178,12 @@ impl FrameReader<'_, '_> {
         if seq.decoder_model_info_present {
             self.buffer_removal_times()?;
         }
-        let refresh = if frame_type == FrameType::Switch || (frame_type == FrameType::Key && show_frame)
-        {
-            ALL_FRAMES
-        } else {
-            self.field(REFRESH_FLAGS_BITS, "refresh_frame_flags")? as u8
-        };
+        let refresh =
+            if frame_type == FrameType::Switch || (frame_type == FrameType::Key && show_frame) {
+                ALL_FRAMES
+            } else {
+                self.field(REFRESH_FLAGS_BITS, "refresh_frame_flags")? as u8
+            };
         self.header.refresh_frame_flags = Some(refresh);
         if (!intra || refresh != ALL_FRAMES) && error_resilient && seq.order_hint_bits > 0 {
             for index in 0..NUM_REF_FRAMES {
@@ -2223,7 +2238,10 @@ impl FrameReader<'_, '_> {
                 !error_resilient && seq.enable_ref_frame_mvs && self.flag("use_ref_frame_mvs")?;
             self.header.coded.use_ref_frame_mvs = Some(use_ref_frame_mvs);
             for (hint, index) in self.order_hints.iter_mut().zip(ref_frame_idx) {
-                *hint = self.state.slot(usize::from(index)).map(|slot| slot.order_hint);
+                *hint = self
+                    .state
+                    .slot(usize::from(index))
+                    .map(|slot| slot.order_hint);
             }
             size
         };
@@ -2307,10 +2325,9 @@ impl FrameReader<'_, '_> {
 
     /// `temporal_point_info()` (§5.9.31).
     fn temporal_point_info(&mut self) -> Result<()> {
-        let width = self
-            .seq
-            .decoder_model
-            .map_or(0, |model| u32::from(model.frame_presentation_time_length_minus_1) + 1);
+        let width = self.seq.decoder_model.map_or(0, |model| {
+            u32::from(model.frame_presentation_time_length_minus_1) + 1
+        });
         self.field(width, "frame_presentation_time").map(drop)
     }
 
@@ -2479,7 +2496,8 @@ impl FrameReader<'_, '_> {
         for index in ref_frame_idx {
             if self.flag("found_ref")? {
                 let reference = known(self.slot(index).and_then(|slot| slot.size))?;
-                let size = self.superres_params(reference.upscaled_width, reference.frame_height)?;
+                let size =
+                    self.superres_params(reference.upscaled_width, reference.frame_height)?;
                 return Ok(FrameSize {
                     render_width: reference.render_width,
                     render_height: reference.render_height,
@@ -2580,7 +2598,8 @@ impl FrameReader<'_, '_> {
         if delta_q_present {
             self.field(DELTA_RES_BITS, "delta_q_res")?;
         }
-        let delta_lf_present = delta_q_present && !allow_intrabc && self.flag("delta_lf_present")?;
+        let delta_lf_present =
+            delta_q_present && !allow_intrabc && self.flag("delta_lf_present")?;
         self.header.coded.delta_lf_present = Some(delta_lf_present);
         if delta_lf_present {
             self.field(DELTA_RES_BITS, "delta_lf_res")?;
@@ -2776,8 +2795,8 @@ impl FrameReader<'_, '_> {
                 }
             }
             if gm_type >= GM_TRANSLATION {
-                for idx in 0..GM_TRANSLATION_ENTRIES {
-                    params[idx] = read(self.reader, idx)?;
+                for (idx, param) in params.iter_mut().enumerate().take(GM_TRANSLATION_ENTRIES) {
+                    *param = read(self.reader, idx)?;
                 }
             }
             let mut complete = [0i32; GM_PARAM_COUNT];
@@ -2869,10 +2888,18 @@ impl FrameReader<'_, '_> {
         self.field(GRAIN_PARAM_BITS, "ar_coeff_shift_minus_6")?;
         self.field(GRAIN_PARAM_BITS, "grain_scale_shift")?;
         if num_cb_points > 0 {
-            skip_field(self.reader, GRAIN_CHROMA_MULT_BITS, "cb_mult, cb_luma_mult, cb_offset")?;
+            skip_field(
+                self.reader,
+                GRAIN_CHROMA_MULT_BITS,
+                "cb_mult, cb_luma_mult, cb_offset",
+            )?;
         }
         if num_cr_points > 0 {
-            skip_field(self.reader, GRAIN_CHROMA_MULT_BITS, "cr_mult, cr_luma_mult, cr_offset")?;
+            skip_field(
+                self.reader,
+                GRAIN_CHROMA_MULT_BITS,
+                "cr_mult, cr_luma_mult, cr_offset",
+            )?;
         }
         self.flag("overlap_flag")?;
         self.flag("clip_to_restricted_range")?;
@@ -3081,7 +3108,8 @@ impl FrameHeader {
     /// `byte_alignment()` (§5.10): where its tile group starts.
     #[must_use]
     pub fn header_bytes(&self) -> Option<usize> {
-        self.header_bits.map(|bits| bits.div_ceil(AV1_BITS_PER_BYTE))
+        self.header_bits
+            .map(|bits| bits.div_ceil(AV1_BITS_PER_BYTE))
     }
 }
 
@@ -3432,7 +3460,9 @@ impl TileGroupLayout {
     /// `OBU_FRAME`), the tile-group header and the first tile's size field.
     #[must_use]
     pub fn clear_prefix(&self) -> usize {
-        self.tiles.first().map_or(self.header_end, |tile| tile.offset)
+        self.tiles
+            .first()
+            .map_or(self.header_end, |tile| tile.offset)
     }
     /// One span per `decode_tile()`, in tile order.
     #[must_use]
@@ -3620,8 +3650,9 @@ pub fn classify_temporal_units(
                     entry.has_key_frame |= header.frame_type == Some(FrameType::Key);
                     seen_frame_header = true;
                     if obu.header.obu_type == ObuType::Frame {
-                        seen_frame_header = TileGroupLayout::parse_frame(obu.payload, &header, limits)
-                            .is_ok_and(|layout| !layout.ends_frame());
+                        seen_frame_header =
+                            TileGroupLayout::parse_frame(obu.payload, &header, limits)
+                                .is_ok_and(|layout| !layout.ends_frame());
                     }
                 }
                 current_frame = Some(header);

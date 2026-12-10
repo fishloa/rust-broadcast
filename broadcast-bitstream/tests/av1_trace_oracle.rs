@@ -221,32 +221,80 @@ fn opt_bool(value: Option<bool>) -> Option<i64> {
 /// The frame-header facts by their FFmpeg trace names.
 fn frame_fields(header: &FrameHeader) -> Vec<(String, Option<i64>)> {
     let mut out: Vec<(String, Option<i64>)> = vec![
-        ("show_existing_frame".into(), Some(i64::from(header.show_existing_frame()))),
-        ("frame_to_show_map_idx".into(), header.frame_to_show_map_idx().map(i64::from)),
+        (
+            "show_existing_frame".into(),
+            Some(i64::from(header.show_existing_frame())),
+        ),
+        (
+            "frame_to_show_map_idx".into(),
+            header.frame_to_show_map_idx().map(i64::from),
+        ),
         ("show_frame".into(), Some(i64::from(header.show_frame()))),
         ("showable_frame".into(), opt_bool(header.showable_frame())),
-        ("error_resilient_mode".into(), opt_bool(header.error_resilient_mode())),
-        ("disable_cdf_update".into(), opt_bool(header.disable_cdf_update())),
-        ("allow_screen_content_tools".into(), opt_bool(header.allow_screen_content_tools())),
-        ("current_frame_id".into(), header.current_frame_id().map(i64::from)),
-        ("frame_size_override_flag".into(), opt_bool(header.frame_size_override_flag())),
+        (
+            "error_resilient_mode".into(),
+            opt_bool(header.error_resilient_mode()),
+        ),
+        (
+            "disable_cdf_update".into(),
+            opt_bool(header.disable_cdf_update()),
+        ),
+        (
+            "allow_screen_content_tools".into(),
+            opt_bool(header.allow_screen_content_tools()),
+        ),
+        (
+            "current_frame_id".into(),
+            header.current_frame_id().map(i64::from),
+        ),
+        (
+            "frame_size_override_flag".into(),
+            opt_bool(header.frame_size_override_flag()),
+        ),
         ("order_hint".into(), header.order_hint().map(i64::from)),
-        ("primary_ref_frame".into(), header.primary_ref_frame().map(i64::from)),
-        ("refresh_frame_flags".into(), header.refresh_frame_flags().map(i64::from)),
+        (
+            "primary_ref_frame".into(),
+            header.primary_ref_frame().map(i64::from),
+        ),
+        (
+            "refresh_frame_flags".into(),
+            header.refresh_frame_flags().map(i64::from),
+        ),
         ("allow_intrabc".into(), opt_bool(header.allow_intrabc())),
-        ("allow_high_precision_mv".into(), opt_bool(header.allow_high_precision_mv())),
-        ("use_ref_frame_mvs".into(), opt_bool(header.use_ref_frame_mvs())),
+        (
+            "allow_high_precision_mv".into(),
+            opt_bool(header.allow_high_precision_mv()),
+        ),
+        (
+            "use_ref_frame_mvs".into(),
+            opt_bool(header.use_ref_frame_mvs()),
+        ),
         (
             "disable_frame_end_update_cdf".into(),
             opt_bool(header.disable_frame_end_update_cdf()),
         ),
         ("base_q_idx".into(), header.base_q_idx().map(i64::from)),
-        ("segmentation_enabled".into(), opt_bool(header.segmentation_enabled())),
+        (
+            "segmentation_enabled".into(),
+            opt_bool(header.segmentation_enabled()),
+        ),
         ("delta_q_present".into(), opt_bool(header.delta_q_present())),
-        ("delta_lf_present".into(), opt_bool(header.delta_lf_present())),
-        ("reference_select".into(), opt_bool(header.reference_select())),
-        ("skip_mode_present".into(), opt_bool(header.skip_mode_present())),
-        ("allow_warped_motion".into(), opt_bool(header.allow_warped_motion())),
+        (
+            "delta_lf_present".into(),
+            opt_bool(header.delta_lf_present()),
+        ),
+        (
+            "reference_select".into(),
+            opt_bool(header.reference_select()),
+        ),
+        (
+            "skip_mode_present".into(),
+            opt_bool(header.skip_mode_present()),
+        ),
+        (
+            "allow_warped_motion".into(),
+            opt_bool(header.allow_warped_motion()),
+        ),
         ("reduced_tx_set".into(), opt_bool(header.reduced_tx_set())),
         ("apply_grain".into(), opt_bool(header.apply_grain())),
     ];
@@ -259,7 +307,10 @@ fn frame_fields(header: &FrameHeader) -> Vec<(String, Option<i64>)> {
         && frame_type.code() % 2 == 1
     {
         // An intra frame codes force_integer_mv and then infers 1 (5.9.2).
-        out.push(("force_integer_mv".into(), opt_bool(header.force_integer_mv())));
+        out.push((
+            "force_integer_mv".into(),
+            opt_bool(header.force_integer_mv()),
+        ));
     }
     if let Some(refs) = header.ref_frame_idx() {
         for (index, value) in refs.iter().enumerate() {
@@ -267,11 +318,25 @@ fn frame_fields(header: &FrameHeader) -> Vec<(String, Option<i64>)> {
         }
     }
     if let Some(size) = header.frame_size() {
-        out.push(("frame_width_minus_1".into(), Some(i64::from(size.upscaled_width()) - 1)));
-        out.push(("frame_height_minus_1".into(), Some(i64::from(size.frame_height()) - 1)));
-        if size.render_width() != size.upscaled_width() || size.render_height() != size.frame_height() {
-            out.push(("render_width_minus_1".into(), Some(i64::from(size.render_width()) - 1)));
-            out.push(("render_height_minus_1".into(), Some(i64::from(size.render_height()) - 1)));
+        out.push((
+            "frame_width_minus_1".into(),
+            Some(i64::from(size.upscaled_width()) - 1),
+        ));
+        out.push((
+            "frame_height_minus_1".into(),
+            Some(i64::from(size.frame_height()) - 1),
+        ));
+        if size.render_width() != size.upscaled_width()
+            || size.render_height() != size.frame_height()
+        {
+            out.push((
+                "render_width_minus_1".into(),
+                Some(i64::from(size.render_width()) - 1),
+            ));
+            out.push((
+                "render_height_minus_1".into(),
+                Some(i64::from(size.render_height()) - 1),
+            ));
         }
     }
     if let Some(tiles) = header.tile_info() {
@@ -279,7 +344,10 @@ fn frame_fields(header: &FrameHeader) -> Vec<(String, Option<i64>)> {
             "uniform_tile_spacing_flag".into(),
             Some(i64::from(tiles.uniform_tile_spacing())),
         ));
-        out.push(("context_update_tile_id".into(), Some(i64::from(tiles.context_update_tile_id()))));
+        out.push((
+            "context_update_tile_id".into(),
+            Some(i64::from(tiles.context_update_tile_id())),
+        ));
         if tiles.uniform_tile_spacing() {
             out.push(("tile_cols_log2".into(), Some(i64::from(tiles.cols_log2()))));
             out.push(("tile_rows_log2".into(), Some(i64::from(tiles.rows_log2()))));
@@ -297,7 +365,10 @@ fn frame_fields(header: &FrameHeader) -> Vec<(String, Option<i64>)> {
 /// (`primary_ref_frame == PRIMARY_REF_NONE`).
 fn gm_param_from_trace(v: i64, idx: usize, translation: bool, high_precision: bool) -> i64 {
     let (abs_bits, prec_bits) = match (idx < 2, translation) {
-        (true, true) => (9 - i64::from(!high_precision), 3 - i64::from(!high_precision)),
+        (true, true) => (
+            9 - i64::from(!high_precision),
+            3 - i64::from(!high_precision),
+        ),
         (true, false) => (12, 6),
         (false, _) => (12, 15),
     };
@@ -336,7 +407,11 @@ struct Tally {
 
 fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &mut Tally) {
     let oracle = &trace.obus;
-    assert_eq!(obus.len(), oracle.len(), "{name}: OBU count (code vs trace)");
+    assert_eq!(
+        obus.len(),
+        oracle.len(),
+        "{name}: OBU count (code vs trace)"
+    );
     let mut sequence: Option<SequenceHeader> = None;
     let mut state = DecoderState::new();
     let mut current: Option<FrameHeader> = None;
@@ -357,8 +432,16 @@ fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &m
             "{at} extension flag"
         );
         if let Some(extension) = obu.header().extension() {
-            assert_eq!(i64::from(extension.temporal_id()), header_fields["temporal_id"], "{at}");
-            assert_eq!(i64::from(extension.spatial_id()), header_fields["spatial_id"], "{at}");
+            assert_eq!(
+                i64::from(extension.temporal_id()),
+                header_fields["temporal_id"],
+                "{at}"
+            );
+            assert_eq!(
+                i64::from(extension.spatial_id()),
+                header_fields["spatial_id"],
+                "{at}"
+            );
         }
         let payload_start_bit =
             (obu.payload().as_ptr() as usize - stream.as_ptr() as usize - obu.offset()) * 8;
@@ -369,25 +452,64 @@ fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &m
             let checks: Vec<(&str, i64)> = vec![
                 ("seq_profile", i64::from(seq.seq_profile())),
                 ("still_picture", i64::from(seq.still_picture())),
-                ("reduced_still_picture_header", i64::from(seq.reduced_still_picture_header())),
-                ("max_frame_width_minus_1", i64::from(seq.max_frame_width()) - 1),
-                ("max_frame_height_minus_1", i64::from(seq.max_frame_height()) - 1),
-                ("frame_width_bits_minus_1", i64::from(seq.frame_width_bits()) - 1),
-                ("frame_height_bits_minus_1", i64::from(seq.frame_height_bits()) - 1),
-                ("frame_id_numbers_present_flag", i64::from(seq.frame_id_numbers_present())),
-                ("use_128x128_superblock", i64::from(seq.use_128x128_superblock())),
+                (
+                    "reduced_still_picture_header",
+                    i64::from(seq.reduced_still_picture_header()),
+                ),
+                (
+                    "max_frame_width_minus_1",
+                    i64::from(seq.max_frame_width()) - 1,
+                ),
+                (
+                    "max_frame_height_minus_1",
+                    i64::from(seq.max_frame_height()) - 1,
+                ),
+                (
+                    "frame_width_bits_minus_1",
+                    i64::from(seq.frame_width_bits()) - 1,
+                ),
+                (
+                    "frame_height_bits_minus_1",
+                    i64::from(seq.frame_height_bits()) - 1,
+                ),
+                (
+                    "frame_id_numbers_present_flag",
+                    i64::from(seq.frame_id_numbers_present()),
+                ),
+                (
+                    "use_128x128_superblock",
+                    i64::from(seq.use_128x128_superblock()),
+                ),
                 ("enable_order_hint", i64::from(seq.order_hint_bits() > 0)),
-                ("enable_ref_frame_mvs", i64::from(seq.enable_ref_frame_mvs())),
-                ("enable_warped_motion", i64::from(seq.enable_warped_motion())),
+                (
+                    "enable_ref_frame_mvs",
+                    i64::from(seq.enable_ref_frame_mvs()),
+                ),
+                (
+                    "enable_warped_motion",
+                    i64::from(seq.enable_warped_motion()),
+                ),
                 ("enable_superres", i64::from(seq.enable_superres())),
                 ("enable_cdef", i64::from(seq.enable_cdef())),
                 ("enable_restoration", i64::from(seq.enable_restoration())),
                 ("mono_chrome", i64::from(seq.color_config().mono_chrome())),
                 ("color_range", i64::from(seq.color_config().color_range())),
-                ("separate_uv_delta_q", i64::from(seq.color_config().separate_uv_delta_q())),
-                ("film_grain_params_present", i64::from(seq.film_grain_params_present())),
-                ("operating_points_cnt_minus_1", seq.operating_points().len() as i64 - 1),
-                ("timing_info_present_flag", i64::from(seq.timing_info().is_some())),
+                (
+                    "separate_uv_delta_q",
+                    i64::from(seq.color_config().separate_uv_delta_q()),
+                ),
+                (
+                    "film_grain_params_present",
+                    i64::from(seq.film_grain_params_present()),
+                ),
+                (
+                    "operating_points_cnt_minus_1",
+                    seq.operating_points().len() as i64 - 1,
+                ),
+                (
+                    "timing_info_present_flag",
+                    i64::from(seq.timing_info().is_some()),
+                ),
             ];
             for (field, value) in checks {
                 if let Some(oracle) = f.get(field) {
@@ -396,10 +518,18 @@ fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &m
                 }
             }
             if let Some(bits) = f.get("order_hint_bits_minus_1") {
-                assert_eq!(i64::from(seq.order_hint_bits()) - 1, *bits, "{at} order hint bits");
+                assert_eq!(
+                    i64::from(seq.order_hint_bits()) - 1,
+                    *bits,
+                    "{at} order hint bits"
+                );
             }
             if f.get("seq_choose_screen_content_tools") == Some(&1) {
-                assert_eq!(seq.force_screen_content_tools(), 2, "{at} SELECT_SCREEN_CONTENT_TOOLS");
+                assert_eq!(
+                    seq.force_screen_content_tools(),
+                    2,
+                    "{at} SELECT_SCREEN_CONTENT_TOOLS"
+                );
             }
             if f.get("seq_choose_integer_mv") == Some(&1) {
                 assert_eq!(seq.force_integer_mv(), 2, "{at} SELECT_INTEGER_MV");
@@ -418,11 +548,17 @@ fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &m
                 (_, 1, _) => 10,
                 _ => 8,
             };
-            assert_eq!(i64::from(seq.color_config().bit_depth()), depth, "{at} bit depth");
+            assert_eq!(
+                i64::from(seq.color_config().bit_depth()),
+                depth,
+                "{at} bit depth"
+            );
             sequence = Some(seq);
         }
         if expected.has(Section::Frame) {
-            let seq = sequence.as_ref().expect("a sequence header precedes the frame");
+            let seq = sequence
+                .as_ref()
+                .expect("a sequence header precedes the frame");
             let header = FrameHeader::parse(obu, seq, &limits(), &mut state)
                 .unwrap_or_else(|e| panic!("{at} frame header: {e:?}"));
             tally.frames += 1;
@@ -457,7 +593,11 @@ fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &m
             if let Some(line) = &expected.frame_line {
                 let size = header.frame_size().expect("frame size known");
                 assert_eq!(
-                    (size.frame_width(), size.frame_height(), size.upscaled_width()),
+                    (
+                        size.frame_width(),
+                        size.frame_height(),
+                        size.upscaled_width()
+                    ),
                     (line.width, line.height, line.upscaled),
                     "{at} frame size"
                 );
@@ -495,7 +635,9 @@ fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &m
             }
         }
         if matches!(obu.header().obu_type(), ObuType::Frame | ObuType::TileGroup) {
-            let frame = current.as_ref().expect("a frame header precedes the tile group");
+            let frame = current
+                .as_ref()
+                .expect("a frame header precedes the tile group");
             let layout = if obu.header().obu_type() == ObuType::Frame {
                 TileGroupLayout::parse_frame(obu.payload(), frame, &limits())
             } else {
@@ -505,7 +647,9 @@ fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &m
             let f = expected.fields(Section::TileGroup);
             assert_eq!(
                 i64::from(layout.tile_start_and_end_present()),
-                f.get("tile_start_and_end_present_flag").copied().unwrap_or(0),
+                f.get("tile_start_and_end_present_flag")
+                    .copied()
+                    .unwrap_or(0),
                 "{at} tile_start_and_end_present_flag"
             );
             if let Some(start) = f.get("tg_start") {
@@ -513,22 +657,36 @@ fn compare(name: &str, obus: &[Obu<'_>], stream: &[u8], trace: &Trace, tally: &m
                 assert_eq!(i64::from(layout.tg_end()), f["tg_end"], "{at} tg_end");
             }
             let tiles = layout.tiles();
-            assert_eq!(tiles.len() as u32, layout.tg_end() - layout.tg_start() + 1, "{at}");
+            assert_eq!(
+                tiles.len() as u32,
+                layout.tg_end() - layout.tg_start() + 1,
+                "{at}"
+            );
             let last = tiles.last().unwrap();
-            assert_eq!(last.offset() + last.len(), obu.payload().len(), "{at} tiles fill");
+            assert_eq!(
+                last.offset() + last.len(),
+                obu.payload().len(),
+                "{at} tiles fill"
+            );
             let header_end = match expected.in_section(Section::TileGroup).last() {
                 Some(entry) => (entry.bit + entry.width - payload_start_bit).div_ceil(8),
-                None if obu.header().obu_type() == ObuType::Frame => {
-                    frame.header_bytes().unwrap()
-                }
+                None if obu.header().obu_type() == ObuType::Frame => frame.header_bytes().unwrap(),
                 None => 0,
             };
-            assert_eq!(layout.header_end(), header_end, "{at} tile group header end");
+            assert_eq!(
+                layout.header_end(),
+                header_end,
+                "{at} tile group header end"
+            );
             tally.tile_groups += 1;
         }
     }
     let units = classify_temporal_units(obus, &limits()).expect("temporal units classify");
-    assert_eq!(units.len(), trace.key_packets.len(), "{name}: temporal units vs packets");
+    assert_eq!(
+        units.len(),
+        trace.key_packets.len(),
+        "{name}: temporal units vs packets"
+    );
     for (index, (unit, key)) in units.iter().zip(&trace.key_packets).enumerate() {
         assert_eq!(
             unit.is_random_access_point(),
@@ -601,7 +759,13 @@ fn ffmpeg_trace_headers_matches_av1_facts() {
         .expect("ffmpeg re-wrap");
     assert!(output.status.success(), "ffmpeg -f obu re-wrap of the MKV");
     let stream = std::fs::read(&obu_path).expect("read re-wrapped OBU stream");
-    run("av1/av1-1-b8-03-sizeup.mkv", &obu_path.to_string_lossy(), &stream, false, &mut tally);
+    run(
+        "av1/av1-1-b8-03-sizeup.mkv",
+        &obu_path.to_string_lossy(),
+        &stream,
+        false,
+        &mut tally,
+    );
     eprintln!(
         "oracle: {} frame headers, {} tile groups, {} field comparisons",
         tally.frames, tally.tile_groups, tally.fields

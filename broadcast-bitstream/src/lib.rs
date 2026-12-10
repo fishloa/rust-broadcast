@@ -264,13 +264,6 @@ pub mod slice_header;
 pub mod sps;
 pub mod user_data;
 
-#[cfg(feature = "av1")]
-pub use av1::{
-    Av1Limits, ColorConfig, DecoderModelInfo, DecoderState, FrameHeader, FrameSize, FrameType,
-    MetadataType, Obu, ObuExtension, ObuHeader, ObuType, OperatingPoint, RefSlot, SequenceHeader,
-    TemporalUnitFacts, TileGroupLayout, TileInfo, TileSpan, TimingInfo, classify_temporal_units,
-    read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
-};
 #[cfg(feature = "aac")]
 pub use aac_asc::{
     AAC_CHANNEL_COUNT_UNKNOWN, ADTS_BLOCK_POSITION_SIZE, ADTS_CRC_SIZE, ADTS_HEADER_SIZE,
@@ -296,6 +289,13 @@ pub use annexb::{
     parameter_sets,
 };
 pub use au::{AccessUnitSplitter, split_access_units};
+#[cfg(feature = "av1")]
+pub use av1::{
+    Av1Limits, ColorConfig, DecoderModelInfo, DecoderState, FrameHeader, FrameSize, FrameType,
+    MetadataType, Obu, ObuExtension, ObuHeader, ObuType, OperatingPoint, RefSlot, SequenceHeader,
+    TemporalUnitFacts, TileGroupLayout, TileInfo, TileSpan, TimingInfo, classify_temporal_units,
+    read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
+};
 #[cfg(all(feature = "aac", feature = "isobmff"))]
 pub use codec_config_ext::EsdsBoxCodecInfo;
 #[cfg(feature = "isobmff")]
