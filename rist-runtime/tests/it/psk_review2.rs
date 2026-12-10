@@ -48,11 +48,11 @@ impl NonceSource for Xs {
 const MAC: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const PASS: &[u8] = b"shared secret passphrase";
 
-fn at(ms: u64) -> Instant {
+pub(crate) fn at(ms: u64) -> Instant {
     Instant::from_millis(ms)
 }
 
-fn cfg(role: Role) -> TunnelConfig {
+pub(crate) fn cfg(role: Role) -> TunnelConfig {
     TunnelConfig::new(
         role,
         MacAddress::new(MAC),
@@ -60,28 +60,28 @@ fn cfg(role: Role) -> TunnelConfig {
     )
 }
 
-fn limits() -> PskLimits {
+pub(crate) fn limits() -> PskLimits {
     PskLimits::for_profile(Profile::Server)
 }
 
-fn psk(limits: PskLimits) -> PskConfig {
+pub(crate) fn psk(limits: PskLimits) -> PskConfig {
     PskConfig::new(Passphrase::new(PASS), PskKeyLength::Aes128, limits)
 }
 
-fn tunnel(role: Role, source: impl NonceSource + Send + 'static) -> Tunnel {
+pub(crate) fn tunnel(role: Role, source: impl NonceSource + Send + 'static) -> Tunnel {
     Tunnel::with_psk(cfg(role), psk(limits()), Box::new(source)).unwrap()
 }
 
-fn drain(t: &mut Tunnel) -> Vec<Vec<u8>> {
+pub(crate) fn drain(t: &mut Tunnel) -> Vec<Vec<u8>> {
     std::iter::from_fn(|| t.poll()).collect()
 }
 
-fn events(t: &mut Tunnel) -> Vec<TunnelEvent> {
+pub(crate) fn events(t: &mut Tunnel) -> Vec<TunnelEvent> {
     std::iter::from_fn(|| t.next_event()).collect()
 }
 
 /// (nonce, sequence number) of an encrypted datagram.
-fn words(d: &[u8]) -> (u32, u32) {
+pub(crate) fn words(d: &[u8]) -> (u32, u32) {
     let p = GrePacket::parse(d).unwrap();
     (
         p.header.nonce.unwrap().get(),
@@ -89,7 +89,7 @@ fn words(d: &[u8]) -> (u32, u32) {
     )
 }
 
-fn up_pair(seed: u64) -> (Tunnel, Tunnel) {
+pub(crate) fn up_pair(seed: u64) -> (Tunnel, Tunnel) {
     let mut c = tunnel(Role::Client, Xs(seed));
     let mut s = tunnel(Role::Server, Xs(seed ^ 0xdead_beef_1234));
     c.start(at(0)).unwrap();
@@ -106,7 +106,7 @@ fn up_pair(seed: u64) -> (Tunnel, Tunnel) {
     (c, s)
 }
 
-fn spoof(protocol: ProtocolType, nonce: u32, seq: u32, body: &[u8]) -> Vec<u8> {
+pub(crate) fn spoof(protocol: ProtocolType, nonce: u32, seq: u32, body: &[u8]) -> Vec<u8> {
     let mut w = GreHeader::new(protocol, RistVersion::CURRENT)
         .with_sequence(TunnelSeq::new(seq))
         .with_nonce(Nonce::new(nonce), PskKeyLength::Aes128)
@@ -131,7 +131,7 @@ fn clear_announcement(nonce: u32) -> Vec<u8> {
     w
 }
 
-fn datagrams(t: &mut Tunnel) -> Vec<Vec<u8>> {
+pub(crate) fn datagrams(t: &mut Tunnel) -> Vec<Vec<u8>> {
     events(t)
         .into_iter()
         .filter_map(|e| match e {
