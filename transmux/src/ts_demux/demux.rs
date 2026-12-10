@@ -1,3 +1,351 @@
+/// Event-driven, incremental MPEG-2 Transport Stream demuxer (issue #555) —
+/// the one demux core.
+///
+/// Feed TS bytes of any size/alignment with [`feed`](Self::feed) (backed by
+/// [`mpeg_ts::resync::TsResync`], so mid-packet chunk boundaries — down to a
+/// single byte at a time — and 204-byte RS-coded input are both handled
+/// transparently); drain [`DemuxEvent`]s with [`poll_event`](Self::poll_event);
+/// call [`finish`](Self::finish) once, at end of input, to flush trailing
+/// partial access units.
+///
+/// # Memory
+///
+/// Per-PID PES reassembly + PSI section-reassembly state, one pending
+/// (duration-incomplete) sample per live video/data track, and — until a
+/// track's codec config first becomes recoverable — a small backlog of that
+/// PID's buffered access units. Every one of these is bounded by the
+/// caller's [`TsDemuxLimits`]: the PES unit buffer by `max_pes_unit_bytes`,
+/// each PID's probe backlog by `max_probe_backlog_bytes` and all of them
+/// together by `max_probe_backlog_total_bytes` (a PID past either is
+/// abandoned and reported). In real broadcast streams parameter sets / frame
+/// headers appear in the first access unit or two, so the probe backlog is
+/// tiny in practice.
+///
+/// One more source has the same shape: a captured excerpt need not start at
+/// a clean PAT/PMT boundary, so a PID's own payload can arrive on the wire
+/// before its PMT registration has finished reassembling (observed in a
+/// committed real DVB capture). Those payloads are held in `unattributed`
+/// (keyed by PID) and replayed the instant that PID's PMT entry resolves —
+/// restoring the full-file view the old two-pass batch demuxer had "for
+/// free". A PID that never appears in any PMT (e.g. an unrelated service's
+/// traffic in a full-multiplex capture) is FIFO-evicted once the total
+/// buffered size exceeds a fixed byte cap (`MAX_UNATTRIBUTED_BYTES`), keeping
+/// this buffer bounded regardless of stream length; null packets (PID `0x1FFF`)
+/// are excluded from it entirely.
+///
+/// Track IDs / `TrackAdded` order follow PMT declaration order (codec tracks
+/// first, then data tracks, each group in PMT order — the old batch
+/// demuxer's invariant, see `TrackState`), tracked via `codec_order` /
+/// `data_order` / `resolved`; these hold one `u16` PID per known ES, not
+/// per-sample data, so they stay tiny regardless of stream length.
+///
+/// The one exception to strict PMT order is a *non-video* head PID whose probe
+/// has seen `PROBE_HEAD_BLOCK_AUS` (512) access units without resolving: the
+/// PIDs behind it are promoted past it (it gets a later id if it ever
+/// resolves). A *video* head is never stepped over — a long GOP legitimately
+/// takes that long, and a video PID must keep the lower track id (track 1 for
+/// a video-first PMT), which `ts_hls`/`multimux` rely on. A video that never
+/// resolves is bounded by the 4 MiB probe-backlog cap instead (it is then
+/// abandoned and the PIDs behind it proceed) — unless it is *silent*: a
+/// declared PID (of any codec) that has delivered no payload packet at all for
+/// while the PIDs behind it have parked `SILENT_HEAD_PARKED_BYTES` (2 MiB) in
+/// total is stepped over too, since nothing would ever grow toward the cap. A stepped-over PID counts
+/// toward [`DemuxEvent::TracksResolved`] and, if it resolves later, is promoted
+/// with a later track id and re-arms that signal.
+///
+/// # Chunk-size invariance
+///
+/// The event stream is a function of the input *bytes*, not of how they are
+/// split across [`feed`](Self::feed) calls: for any partition of the same
+/// input (1 byte at a time, 188-byte packets, 189, 64 KiB, random sizes) the
+/// complete sequence of [`DemuxEvent`]s — kinds, order, track ids,
+/// provenance, and every sample's `pts`/`dts`/`duration`/bytes — is identical,
+/// and so is the result of draining with [`poll_event`](Self::poll_event) after
+/// every `feed` versus only after [`finish`](Self::finish). Input need not
+/// start on a packet boundary (`TsResync` locks on `0x47`); an event is never
+/// withheld waiting for "the rest of a chunk". This is pinned by
+/// `tests/it/streaming_chunk_invariance.rs` (whole buffer vs 1, 7, 187, 188, 189,
+/// 1000, 65536 B and 32 fixed-seed random chunkings, over audio+video,
+/// multi-track, discontinuity and track-update captures). Only the *moment*
+/// (which `feed` call) an event becomes pollable depends on chunking, never
+/// its content or position in the sequence.
+///
+/// # Event semantics worth knowing
+///
+/// - **`TrackAdded`** fires once per track, once its codec config is
+///   recoverable (PMT order for codec tracks, then data tracks; see
+///   `TrackState`). The `track_id` is stable for the life of the PID.
+/// - **`TrackUpdated`** carries the track's full current [`TrackSpec`] on the
+///   *same* `track_id` and fires in two cases: (1) the PMT-derived metadata
+///   changed (its `es_info_descriptors`, e.g. a corrected language) with the
+///   codec config unchanged (#774); (2) the in-band AVC/HEVC parameter sets or
+///   the AAC ADTS header changed (SD↔HD switch, re-encode) so the config
+///   itself differs (r04-W51) — treat it as "rebuild the init segment /
+///   decoder". An unchanged repeat of a parameter set emits nothing.
+///   A whole-input collector folds these into the final track spec.
+/// - **`Discontinuity`** says the *timeline or data* is not continuous at this
+///   point, and carries a [`DiscontinuityKind`]: `Signalled` — an adaptation
+///   field `discontinuity_indicator` (§2.4.3.5) on any packet (`track` is the
+///   PID's track when already resolved, else `None`); when that packet's PID is
+///   a program's PCR_PID, that program's elementary streams are re-based so
+///   the first sample of the new time base continues one nominal frame period
+///   past the last emitted `dts` (sample timestamps stay monotonic across the
+///   seam; a forward step is left untouched). `TimelineReanchored` — one
+///   track's timeline was re-anchored and its timestamps *do* jump at this
+///   point: a live audio track's frame-exact clock drifted past a threshold
+///   (splice, encoder restart), or any track's decode timestamp stepped
+///   backwards. The event is per track (`track` names the one that stepped),
+///   so a multi-track break publishes one event per affected track, each with
+///   the packet that began the new time base, and a
+///   `DamageKind::TimelineRepaired` report beside it (issue #4196).
+///   `BudgetExceeded` — a caller-supplied PES unit cap or the
+///   probe backlog cap was hit and in-flight data was dropped. A consumer
+///   should flush/resync its decoder on `Discontinuity`;
+///   [`LiveJoin::rejoin`](crate::LiveJoin::rejoin) is the video-side helper.
+///   Transport errors (TEI) and continuity-counter gaps are **not**
+///   `Discontinuity`: they are [`DemuxEvent::InputDegraded`].
+/// - **`ClockReference`** is every PCR on a program's PMT-announced `PCR_PID` (issue #1354; see [`DemuxEvent::ClockReference`] for the pre-PMT policy), carrying `provenance.program_number`, with `discontinuous` set on the packet
+///   that carries the indicator.
+pub struct StreamingTsDemux {
+    resync: TsResync,
+    packet_index: u64,
+    /// Cap on queued [`DemuxEvent::InputDegraded`] events, the caller's
+    /// [`TsDemuxLimits::max_degraded_events`].
+    degraded_cap: usize,
+    /// `InputDegraded` events dropped because `degraded_cap` was reached.
+    degraded_dropped: u64,
+    /// Leading `events` entries already counted against `degraded_cap`.
+    queue_scanned: usize,
+    /// `InputDegraded` events among those `queue_scanned` entries.
+    degraded_queued: usize,
+    pat_reasm: SectionReassembler,
+    pmt_reasm: BTreeMap<Pid, PmtState>,
+    /// The PAT version being received, section by section.
+    pat_receiving: PatReceiving,
+    /// The PMT PIDs the last complete PAT listed: the baseline the next one
+    /// is diffed against.
+    pat_applied: BTreeSet<Pid>,
+    es_seen: BTreeSet<Pid>,
+    streams: BTreeMap<Pid, StreamState>,
+    /// One 33-bit unroll epoch per program (keyed by PMT PID), shared by all
+    /// of that program's elementary streams.
+    program_epochs: BTreeMap<Pid, ProgramEpoch>,
+    /// Payloads for a PID not yet classified as PAT/PMT/a known ES — a real
+    /// capture excerpt need not start at a clean PAT/PMT boundary, so an ES's
+    /// own packets can arrive before its PMT registration completes (see the
+    /// module-level `# Memory` note). Replayed into the new [`StreamState`]
+    /// the moment that PID is discovered in a PMT, restoring the same
+    /// full-file view the old two-pass batch demuxer had for free. FIFO-bounded
+    /// by [`TsDemuxLimits::max_unattributed_bytes`] (see `unattributed_order` /
+    /// `unattributed_bytes`).
+    unattributed: BTreeMap<Pid, VecDeque<PendingPacket>>,
+    /// ES PIDs whose declaration was withdrawn by an applied PMT diff, and
+    /// which no PMT has declared since. Payload arriving on such a PID is
+    /// dropped outright rather than buffered into `unattributed`: that buffer
+    /// is strictly a *pre*-registration replay window, and replaying
+    /// post-removal orphan traffic into a later re-registration would deliver
+    /// stale bytes as the re-added track's first samples and anchor its
+    /// `start_decode_time` in the past. Cleared per PID by
+    /// [`Self::register_new_es`]. Bounded by the 13-bit PID space.
+    removed_pids: BTreeSet<Pid>,
+    /// Which PMT PIDs currently declare each elementary PID — the refcount
+    /// behind PMT-diff removal. `streams`/`es_seen` are global but `applied_es`
+    /// is per-PMT, so without this a PID declared by two programs is torn down
+    /// the moment *either* program's PMT stops listing it.
+    es_declarers: BTreeMap<Pid, BTreeSet<Pid>>,
+    /// One entry per buffered `unattributed` payload, in insertion order — the
+    /// FIFO eviction queue backing [`TsDemuxLimits::max_unattributed_bytes`]. Stale entries
+    /// (for a PID already replayed into `streams`) are skipped harmlessly when
+    /// popped.
+    unattributed_order: VecDeque<u16>,
+    /// Running total of bytes held in `unattributed`, kept in sync on push,
+    /// eviction, and replay to enforce [`TsDemuxLimits::max_unattributed_bytes`].
+    unattributed_bytes: usize,
+    /// Entries of `unattributed_order` whose PID's buffer has since been
+    /// replayed or dropped; compacted away once they outnumber the live ones.
+    unattributed_stale: usize,
+    /// Codec-track PIDs, in PMT discovery order.
+    codec_order: Vec<Pid>,
+    /// Data-track (opaque PES, issue #557) PIDs, in PMT discovery order.
+    data_order: Vec<Pid>,
+    /// PIDs that have reached a final disposition: promoted to `Live` (a
+    /// track_id assigned and `TrackAdded` fired) or abandoned (config never
+    /// recoverable / no access units ever arrived, concluded at `finish()`).
+    resolved: BTreeSet<Pid>,
+    /// Unresolved `Probing` heads that [`PROBE_HEAD_BLOCK_AUS`] (or
+    /// half the backlog bound) stepped over. Disjoint from `resolved`.
+    /// They count toward [`DemuxEvent::TracksResolved`] (the declared set is
+    /// "stable enough": nothing more is being waited on) but are *not*
+    /// resolved: such a PID is still promoted, with a `TrackAdded` and its
+    /// whole backlog, if it later resolves, and that promotion re-arms
+    /// `TracksResolved` so a consumer learns of the late track.
+    skipped: BTreeSet<Pid>,
+    next_track_id: TrackId,
+    events: VecDeque<DemuxEvent>,
+    /// Monotonic track-set generation (issue #774): bumped exactly once per
+    /// *applied* PMT diff (add/update/remove), never per PID count. This is
+    /// the [`DemuxEvent::TracksResolved`] de-dup key — a PID count is not
+    /// reliable (a removal immediately followed by an addition can return the
+    /// count to a previously-seen value, which a count-keyed de-dup would
+    /// wrongly treat as "already signalled").
+    generation: u32,
+    /// The [`generation`](Self::generation) value at which
+    /// [`DemuxEvent::TracksResolved`] last fired, if ever — re-arms whenever
+    /// `generation` advances past this value (issue #624 original mechanism;
+    /// re-keyed off `generation` instead of a PID count by issue #774).
+    tracks_resolved_signalled_at: Option<u32>,
+    /// Per-PID continuity-counter state for `InputDegraded::ContinuityGap`
+    /// detection (issue #778). Only populated for payload-bearing, non-null
+    /// packets; non-payload-bearing packets (AFC `00`/`10`) are skipped and do
+    /// not create entries or advance the counter. Null PID (0x1FFF) is always
+    /// excluded. Removing a PID removes its state: a PMT that toggles an ES
+    /// PID must not leak one 188-byte packet record per flip.
+    cc_states: BTreeMap<Pid, CcState>,
+    afd_persistence: AfdPersistence,
+    strict_pmt_order: bool,
+    /// The input-packet index from which a promotion pass can change its
+    /// outcome without a packet on a waiting PID (a stepped-over head's
+    /// timeout); `None` when only such a packet can. Recomputed by every
+    /// pass, so a packet on a PID already `Live` costs no pass.
+    promote_deadline: Option<u64>,
+    /// Bytes allocated across every PID's in-progress PES buffer, the sum of
+    /// [`StreamState::pes_held`] against [`TsDemuxLimits::max_pes_total_bytes`].
+    pes_total: usize,
+    /// Whether a programme over [`TsDemuxLimits::max_programs`] has been
+    /// reported since the count last fell below it.
+    programs_over: bool,
+    /// As `programs_over`, for [`TsDemuxLimits::max_es_pids`].
+    es_over: bool,
+    /// The caller's memory bounds.
+    limits: TsDemuxLimits,
+    /// An upper bound on the bytes held across every PID's probe backlog:
+    /// raised as a backlog grows, recounted when it passes
+    /// [`TsDemuxLimits::max_probe_backlog_total_bytes`].
+    backlog_estimate: usize,
+    /// What each [`Damage`] this demuxer publishes means to the caller.
+    damage_policy: DamagePolicy,
+    /// The `stream_type` each declared PID's PMT entry last stated, for the
+    /// report of a stream that never yielded an intact unit.
+    es_stream_types: BTreeMap<Pid, u8>,
+}
+
+/// Per-PMT-PID reassembly + version-diffing state (issue #774): the
+/// `program_number` this PID was learned under from the PAT (a defensive
+/// cross-check against the PMT section's own `program_number`), the last
+/// **applied** `version_number` (so a carousel-repeated identical-version
+/// section — PMTs repeat several times a second on a real broadcast — is
+/// parsed but never re-diffed), and the ES PID set this PMT last applied (the
+/// diff baseline: only PIDs *this* PMT declared can be removed by it, never
+/// another program's).
+struct PmtState {
+    reasm: SectionReassembler,
+    program_number: u16,
+    /// The program's `PCR_PID` (§2.4.4.9 Table 2-33), or `None` until a PMT
+    /// has been applied. A system time-base discontinuity is signalled on this
+    /// PID (§2.4.3.5), and only this program's elementary streams are rebased
+    /// by it (r04-W50 review).
+    pcr_pid: Option<Pid>,
+    last_applied_version: Option<u8>,
+    applied_es: BTreeSet<Pid>,
+}
+
+/// The caller's memory bounds for [`StreamingTsDemux`]. There is no default:
+/// the caller states each one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct TsDemuxLimits {
+    /// Ceiling on one PID's in-progress PES buffer, or `None` for none. A PES
+    /// runs from one `payload_unit_start_indicator` to the next
+    /// ([`mpeg_pes::PesAssembler`]'s doc), and the unbounded-video case
+    /// (`PES_packet_length = 0`) has no in-band length, so a PID that never
+    /// sends another PUSI grows that buffer for the life of the stream: a
+    /// caller that treats its input as hostile sets a ceiling. A unit that
+    /// would grow past it is dropped (never emitted), a
+    /// [`DemuxEvent::Discontinuity`] with
+    /// [`DiscontinuityKind::BudgetExceeded`] is raised for the PID, and
+    /// reassembly resyncs at the next PUSI. Section buffering needs no
+    /// equivalent: [`mpeg_ts::ts::SectionReassembler`] is bounded by
+    /// `section_length`.
+    pub max_pes_unit_bytes: NonZeroUsize,
+    /// Bytes of access units one PID may hold while its codec config is
+    /// still unknown or its track waits its declaration-order turn. A PID
+    /// past it is abandoned ([`DemuxEvent::TrackAbandoned`] with
+    /// [`AbandonReason::BudgetExceeded`]); half of it is also where a silent
+    /// or unframeable video head stops holding the PIDs behind it. A silent
+    /// or sparse non-video head is bounded by
+    /// [`Self::max_step_over_bytes`] instead.
+    pub max_probe_backlog_bytes: usize,
+    /// Most input a silent or sparse non-video PID may hold the PIDs behind
+    /// it for, in bytes; a silent head is stepped over at half of it. Kept
+    /// apart from [`Self::max_probe_backlog_bytes`] because that bound is
+    /// sized for one 4K access unit, which says nothing about how long a
+    /// stalled head should keep later tracks waiting. The presets carry the
+    /// pre-#4809 per-PID backlog: 1 MiB on Embedded, 4 MiB elsewhere.
+    pub max_step_over_bytes: usize,
+    /// Bytes of access units all PIDs together may hold that way. A PMT
+    /// names the PIDs, so without this a hostile one multiplies
+    /// [`Self::max_probe_backlog_bytes`]; the PID whose backlog takes the
+    /// total past it is abandoned the same way.
+    pub max_probe_backlog_total_bytes: usize,
+    /// Bytes of payload held for PIDs no PMT has claimed yet (a capture that
+    /// starts before its PAT/PMT); past it the oldest payloads are evicted.
+    pub max_unattributed_bytes: usize,
+    /// [`DemuxEvent::InputDegraded`] events that may sit undrained in the
+    /// queue. Once this many are queued, further `InputDegraded` events are
+    /// dropped and counted in
+    /// [`StreamingTsDemux::degraded_events_dropped`] instead of growing the
+    /// queue; every other event kind is unaffected (their volume is bounded
+    /// by the input itself, and dropping a sample or track event would corrupt
+    /// the stream). The cap is enforced at the end of each `feed`/`finish`, so
+    /// one call may transiently queue more than this.
+    pub max_degraded_events: usize,
+    /// Programmes (PMT PIDs named by the PAT) tracked at once. A programme
+    /// past it is reported as [`DamageKind::LimitReached`] and not followed,
+    /// so a PAT naming thousands of them cannot grow the per-programme state.
+    pub max_programs: usize,
+    /// Elementary PIDs declared by the PMTs and tracked at once. A PID past
+    /// it is reported as [`DamageKind::LimitReached`] and not followed.
+    pub max_es_pids: usize,
+    /// Bytes the in-progress PES buffers of every PID may hold together,
+    /// counted by capacity (what is allocated, not what has arrived). The
+    /// PID whose buffer takes the total past it loses its unit, with a
+    /// [`DiscontinuityKind::BudgetExceeded`] and a
+    /// [`DamageKind::LimitReached`], and resynchronises at its next PUSI.
+    pub max_pes_total_bytes: usize,
+    /// What becomes of an elementary-stream unit that lost packets (a
+    /// continuity gap inside it) or ended short of its declared length, for
+    /// live packets and for packets held from before their PMT alike. Not a
+    /// bound: it rides in this struct because every consumer already passes
+    /// the struct down. [`UnitLossPolicy::Drop`] drops the unit and reports
+    /// the loss;
+    /// [`UnitLossPolicy::DeliverFlagged`] delivers it with
+    /// [`SampleFlags::damaged`] set and a [`DamageKind::MediaUnitDamaged`]
+    /// report. A scrambled packet is dropped and reported under both.
+    pub damaged_units: UnitLossPolicy,
+}
+
+impl TsDemuxLimits {
+    /// These limits with the damaged-unit policy set to `damaged_units`.
+    #[must_use]
+    pub const fn with_damaged_units(mut self, damaged_units: UnitLossPolicy) -> Self {
+        self.damaged_units = damaged_units;
+        self
+    }
+}
+
+/// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
+/// (the values `TsResync` always used).
+const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::standard()
+    .with_confirmations(
+        match core::num::NonZeroUsize::new(mpeg_ts::resync::LOCK_CONFIRMATIONS) {
+            Some(n) => n,
+            None => core::num::NonZeroUsize::MIN,
+        },
+    )
+    .with_strides(&mpeg_ts::resync::PacketStride::ALL)
+    .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
+
 impl StreamingTsDemux {
     /// Create a new streaming demuxer bounded by the caller's `limits`.
     pub fn new(limits: TsDemuxLimits) -> Self {
@@ -2117,245 +2465,6 @@ impl StreamingTsDemux {
             flush_stream_live_tail(pid, stream, &mut self.events)?;
         }
         Ok(())
-    }
-}
-
-/// A scrambled payload on a PES-carried PID is ciphertext: report it, drop it,
-/// and mark the unit in progress damaged. A scrambled `payload_unit_start`
-/// still ends the previous unit, which is judged by the usual intactness rule.
-fn drop_scrambled_payload(
-    stream: &mut StreamState,
-    pid: Pid,
-    pusi: bool,
-    packet_index: u64,
-    epoch: &mut ProgramEpoch,
-    policy: UnitLossPolicy,
-    events: &mut VecDeque<DemuxEvent>,
-) -> Result<()> {
-    let track = match &stream.track {
-        Some(TrackState::Live(live)) => Some(live.track_id),
-        _ => None,
-    };
-    report_degradation(
-        events,
-        track,
-        stream.media_time(),
-        InputDegradation::Scrambled,
-        EventProvenance {
-            pid: Some(pid),
-            packet_index: Some(packet_index),
-            program_number: None,
-        },
-    );
-    if let Carrier::Section(reasm) = &mut stream.carrier {
-        *reasm = SectionReassembler::default();
-    }
-    if pusi {
-        flush_stream_pes_tail(pid, stream, epoch, policy, events)?;
-        stream.unit_drop_counted = false;
-    } else if let Carrier::Pes(assembler) = &mut stream.carrier
-        && let Some(bytes) = assembler.flush()
-        && matches!(stream.codec, Codec::H264 | Codec::Hevc)
-    {
-        harvest_damaged_au(stream, pid, &bytes, events);
-    }
-    stream.pes_assembly = PesAssembly::Damaged;
-    stream.note_unit_dropped();
-    stream.last_payload_full = false;
-    clear_audio_carry(stream, events)?;
-    Ok(())
-}
-
-/// One report for a declared PID that never yielded an intact unit: it has
-/// dropped units and no track. A PID whose track resolved says nothing.
-fn report_never_intact(
-    pid: Pid,
-    stream_type: Option<u8>,
-    stream: &mut StreamState,
-    events: &mut VecDeque<DemuxEvent>,
-) {
-    let configured = matches!(stream.track, Some(TrackState::Live(_)));
-    if configured || stream.units_dropped == 0 || stream.never_intact_reported {
-        return;
-    }
-    stream.never_intact_reported = true;
-    report_degradation(
-        events,
-        None,
-        None,
-        InputDegradation::StreamNeverIntact {
-            stream_type,
-            units_dropped: stream.units_dropped,
-        },
-        EventProvenance {
-            pid: Some(pid),
-            packet_index: None,
-            program_number: None,
-        },
-    );
-}
-
-/// Complete one PID's buffered PES payload at end of a timeline.
-fn flush_stream_pes_tail(
-    pid: Pid,
-    stream: &mut StreamState,
-    epoch: &mut ProgramEpoch,
-    policy: UnitLossPolicy,
-    events: &mut VecDeque<DemuxEvent>,
-) -> Result<()> {
-    // Only a PES assembler has a trailing partial payload to flush; a trailing
-    // partial (incomplete) section is genuinely undecodable and is simply
-    // dropped by `SectionReassembler` itself.
-    let completed = match &mut stream.carrier {
-        Carrier::Pes(assembler) => assembler.flush(),
-        Carrier::Section(_) => None,
-    };
-    if let Some(completed) = completed {
-        // The same two-part intactness rule the mid-stream path uses
-        // (r04-W49): the CC mark, *and* — for a bounded PES — the declared
-        // length actually having arrived. A trailing PES that stopped short of
-        // what its own header declared is truncated, and flushing it at end of
-        // input would deliver that truncation as if it were complete.
-        let short_of_declared = stream.pes_declared_len > 0
-            && completed.len() < PES_LENGTH_FIELD_END + stream.pes_declared_len as usize;
-        let deliver = policy == UnitLossPolicy::DeliverFlagged;
-        let damaged_unit = stream.unit_lost || short_of_declared;
-        stream.unit_lost = false;
-        if matches!(stream.pes_assembly, PesAssembly::Whole) && (deliver || !damaged_unit) {
-            let unit_start = Some(ByteRange::new(stream.pes_start_offset, 0));
-            stream.unit_damaged = deliver && damaged_unit;
-            if stream.unit_damaged {
-                events.push_back(DemuxEvent::damage(stream.damage(
-                    DamageKind::MediaUnitDamaged,
-                    Severity::Degraded,
-                    "PES unit that lost packets or ended short of its declared length",
-                    unit_start,
-                )));
-            }
-            let delivered = on_completed_pes(
-                stream,
-                pid,
-                unit_start,
-                &bytes::Bytes::from(completed),
-                epoch,
-                events,
-            );
-            stream.unit_damaged = false;
-            delivered?;
-        } else {
-            let range = ByteRange::new(
-                stream.pes_start_offset,
-                u64::try_from(completed.len()).unwrap_or(u64::MAX),
-            );
-            events.push_back(DemuxEvent::damage(stream.damage(
-                DamageKind::MediaUnitDropped,
-                Severity::Degraded,
-                "PES packet",
-                Some(range),
-            )));
-            stream.note_unit_dropped();
-            if matches!(stream.codec, Codec::H264 | Codec::Hevc) {
-                harvest_damaged_au(stream, pid, &completed, events);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Emit one PID's one-behind pending sample and held audio carry.
-fn flush_stream_live_tail(
-    pid: Pid,
-    stream: &mut StreamState,
-    events: &mut VecDeque<DemuxEvent>,
-) -> Result<()> {
-    if let Some(TrackState::Live(live)) = &mut stream.track {
-        let provenance = EventProvenance {
-            pid: Some(pid),
-            packet_index: None,
-            program_number: None,
-        };
-        match &mut live.kind {
-            LiveKind::Video {
-                pending,
-                last_duration,
-                ..
-            } => {
-                flush_one_behind(pending, *last_duration, live.track_id, provenance, events);
-            }
-            LiveKind::Data {
-                pending,
-                last_duration,
-            }
-            | LiveKind::MpegH {
-                pending,
-                last_duration,
-            } => {
-                flush_one_behind(pending, *last_duration, live.track_id, provenance, events);
-            }
-            LiveKind::Audio { kind, anchor, .. } => {
-                flush_audio_carry(kind, anchor, live.track_id, events)?;
-            }
-            LiveKind::Section => {}
-        }
-    }
-    Ok(())
-}
-
-/// [`Stage`] adoption (media plane step 2e): a thin, honest delegation to the
-/// inherent [`feed`](StreamingTsDemux::feed)/[`poll_event`
-/// ](StreamingTsDemux::poll_event)/[`finish`](StreamingTsDemux::finish) —
-/// every existing inherent method keeps working unchanged; this trait impl is
-/// an additional, uniform way to drive the same engine, not a replacement.
-///
-/// `StreamingTsDemux` never needs deadline-driven work: it only ever produces
-/// output in reaction to `feed`/`finish`, so `next_deadline` is always `None`
-/// and `on_deadline` is a no-op.
-impl Stage for StreamingTsDemux {
-    type In<'a> = &'a [u8];
-    type Out = DemuxEvent;
-    /// Malformed TS never errors (it resynchronises on `0x47` and skips what it
-    /// cannot parse); the one error `feed`/`finish` can report is a sample
-    /// whose timing cannot be represented (`Error::InvalidInput` on a PTS
-    /// with no DTS), carried out instead of a fabricated value.
-    type Error = crate::Error;
-
-    fn feed(&mut self, input: &[u8], _now: Instant) -> core::result::Result<(), Self::Error> {
-        StreamingTsDemux::feed(self, input)
-    }
-
-    fn poll(&mut self) -> Option<Self::Out> {
-        self.poll_event()
-    }
-
-    fn finish(&mut self) -> core::result::Result<(), Self::Error> {
-        StreamingTsDemux::finish(self)
-    }
-
-    /// Honest against the one fixed bound this demuxer enforces end-to-end:
-    /// `MAX_UNATTRIBUTED_BYTES` (the never-claimed-PID replay buffer). That
-    /// buffer self-corrects (evicts) *within* the same `feed` call that trips
-    /// it, so `unattributed_bytes` is never observed sitting exactly at or over
-    /// the cap once `feed` returns; only, in the flooding steady state, within
-    /// one TS packet's payload of it. Reporting `saturated` only once that
-    /// exact byte count is reached would therefore be true in name only
-    /// (unreachable in practice); this instead predicts it one packet ahead:
-    /// `saturated` once the worst case (another full-size payload) would push
-    /// the buffer past the cap, which the eviction dynamics above make an
-    /// always-reachable, real signal in sustained-flood conditions, not a
-    /// fabricated one. The PES unit ceiling is the caller's
-    /// ([`TsDemuxLimits::max_pes_unit_bytes`]) and is not reported here.
-    fn demand(&self) -> Demand {
-        if self
-            .unattributed_bytes
-            .saturating_add(PendingPacket::cost_of(TS_MAX_PAYLOAD_BYTES))
-            > self.limits.max_unattributed_bytes
-        {
-            Demand::Saturated
-        } else {
-            Demand::Next {
-                hint: TS_PACKET_SIZE,
-            }
-        }
     }
 }
 

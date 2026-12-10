@@ -1,968 +1,3 @@
-impl StreamState {
-    /// This PID's live track id, once it has one.
-    fn live_track(&self) -> Option<TrackId> {
-        match &self.track {
-            Some(TrackState::Live(live)) => Some(live.track_id),
-            _ => None,
-        }
-    }
-
-    /// The media time of this PID's most recently delivered access unit, in
-    /// the 90 kHz PES clock, when it has one.
-    fn media_time(&self) -> Option<MediaTimeRange> {
-        if !self.has_any {
-            return None;
-        }
-        let pts = i64::try_from(self.fallback.0).ok()?;
-        Some(MediaTimeRange::at(VIDEO_TIMESCALE, pts))
-    }
-
-    /// Count the unit in progress as dropped, once.
-    fn note_unit_dropped(&mut self) {
-        if !self.unit_drop_counted {
-            self.unit_drop_counted = true;
-            self.units_dropped = self.units_dropped.saturating_add(1);
-        }
-    }
-
-    /// Report a degradation on this PID.
-    fn report(
-        &self,
-        events: &mut VecDeque<DemuxEvent>,
-        degradation: InputDegradation,
-        provenance: EventProvenance,
-    ) {
-        report_degradation(
-            events,
-            self.live_track(),
-            self.media_time(),
-            degradation,
-            provenance,
-        );
-    }
-
-    /// Count `payload` into the unit in progress and read the unit's declared
-    /// `PES_packet_length` once the first [`PES_LENGTH_FIELD_END`] bytes of
-    /// the PES have arrived, however many packets they were split across (a
-    /// long adaptation field leaves a PUSI packet with fewer).
-    fn note_pes_bytes(&mut self, pusi: bool, payload: &[u8]) -> Result<()> {
-        let before = if pusi {
-            self.pes_declared_len = 0;
-            0
-        } else {
-            self.pes_received
-        };
-        self.pes_received = if pusi {
-            payload.len()
-        } else {
-            self.pes_received.saturating_add(payload.len())
-        };
-        if before < PES_LENGTH_FIELD_END {
-            let take = (PES_LENGTH_FIELD_END - before).min(payload.len());
-            if let (Some(room), Some(bytes)) = (
-                self.pes_header.get_mut(before..before + take),
-                payload.get(..take),
-            ) {
-                room.copy_from_slice(bytes);
-            }
-            if before + take == PES_LENGTH_FIELD_END {
-                self.pes_declared_len = Reader::at(
-                    &self.pes_header,
-                    PES_LENGTH_FIELD_END - core::mem::size_of::<u16>(),
-                )
-                .u16("PES header")?;
-            }
-        }
-        Ok(())
-    }
-
-    /// A report about this PID's content, located at `range`, at this PID's
-    /// live track and its most recent media time.
-    fn damage(
-        &self,
-        kind: DamageKind,
-        severity: Severity,
-        what: &'static str,
-        range: Option<ByteRange>,
-    ) -> Damage {
-        let mut damage = Damage::new(kind, severity, what);
-        if let Some(range) = range {
-            damage = damage.with_byte_range(range);
-        }
-        if let Some(track) = self.live_track() {
-            damage = damage.with_track(track);
-        }
-        if let Some(media) = self.media_time() {
-            damage = damage.with_media_time(media);
-        }
-        damage
-    }
-
-    /// Forget this PID's old-timeline timing (see
-    /// [`StreamingTsDemux::restart_timeline`]); the resolved track stays.
-    fn restart_timeline(&mut self, max_pes_unit_bytes: NonZeroUsize) {
-        self.carrier = initial_carrier(self.codec, max_pes_unit_bytes);
-        self.fallback = (0, 0);
-        self.frame_period = None;
-        self.last_stamped_dts = None;
-        self.units_since_stamped = 0;
-        self.has_any = false;
-        self.wrap = WrapState::default();
-        self.last_frame_period = 0;
-        self.recent_steps.clear();
-        self.pending_rebase = false;
-        self.pes_assembly = PesAssembly::Whole;
-        self.last_payload_full = false;
-        self.pes_declared_len = 0;
-        self.pes_received = 0;
-        self.pes_start_offset = 0;
-        match &mut self.track {
-            Some(TrackState::Probing { backlog, .. }) => {
-                backlog.clear();
-                self.backlog_bytes = 0;
-                self.probe_tail.clear();
-            }
-            Some(TrackState::Live(live)) => match &mut live.kind {
-                LiveKind::Audio { anchor, .. } => {
-                    anchor.seed = None;
-                    anchor.carry.clear();
-                    anchor.carry_provenance = None;
-                }
-                LiveKind::Video { paff, .. } => paff.first_field = None,
-                LiveKind::Data { .. } | LiveKind::MpegH { .. } | LiveKind::Section => {}
-            },
-            _ => {}
-        }
-    }
-}
-
-/// One access unit entering a one-behind slot: the payload and sync flag of the
-/// sample it becomes, the timing it was given, and the display events it raised.
-struct OneBehindAu {
-    data: bytes::Bytes,
-    is_sync: bool,
-    damaged: bool,
-    pts_uw: i128,
-    dts_uw: i128,
-    dts_source: DtsSource,
-    display: Option<Arc<DisplayInfo>>,
-    pending_events: PendingDisplayEvents,
-}
-
-/// Advance a one-behind (video/data) pending slot with a newly-built sample,
-/// emitting the *previous* pending sample now that its duration is known
-/// (`duration_from_pts` selects the PTS delta for data tracks, DTS delta for
-/// video).
-///
-/// The display events an access unit raised travel **inside its slot**
-/// ([`PendingOneBehind::pending_events`]) and are pushed immediately before
-/// that slot's own `Sample`, with that sample's `dts`/`pts`/sync flag
-/// (`docs/display-geometry/DESIGN.md` §6.5): a consumer sees the last
-/// old-geometry sample, then `TrackUpdated` (if the codec config changed),
-/// then `DisplayChanged`, then the first new-geometry sample - exactly the
-/// order Phase 1a established for `TrackUpdated`.
-fn advance_one_behind(
-    pending: &mut Option<PendingOneBehind>,
-    last_duration: &mut u32,
-    au: OneBehindAu,
-    duration_from_pts: bool,
-    track_id: TrackId,
-    provenance: EventProvenance,
-    events: &mut VecDeque<DemuxEvent>,
-) {
-    let OneBehindAu {
-        data,
-        is_sync,
-        damaged,
-        pts_uw,
-        dts_uw,
-        dts_source,
-        display,
-        pending_events,
-    } = au;
-    // A decode timestamp that steps backwards between two wire observations is
-    // a timeline break in this track (issue #4196): the IR keeps samples in
-    // decode order with a non-decreasing absolute `dts`, so the reader
-    // re-derives the pending sample's span from zero. The report is published
-    // *after* that last old-base sample and before the first new-base one, per
-    // track, with the new time base and the packet that began it.
-    //
-    // An unstamped access unit gets a dts interpolated forward from the
-    // previous one (ISO/IEC 13818-1 §2.4.2.6), and that guess can overshoot
-    // the next real stamp — a `0xBE` padding PES between two sparse subtitle
-    // access units does exactly that on a real capture. The correction back to
-    // the wire value is then a backward step in the emitted samples, but the
-    // track's own timeline never stepped: only a wire value is evidence.
-    //
-    // A wire value that sits behind the program's still-running PCR is the
-    // other non-break: the track moved, the program clock did not, so the
-    // client's own jump detector owns that decision.
-    let last_wire_dts_uw = pending.as_ref().and_then(|prev| prev.last_wire_dts_uw);
-    let stepped_back_from =
-        last_wire_dts_uw.filter(|&last_wire| dts_source == DtsSource::Wire && dts_uw < last_wire);
-    if let Some(prev) = pending.take() {
-        let span = if duration_from_pts {
-            pts_uw.saturating_sub(prev.pts_uw)
-        } else {
-            dts_uw.saturating_sub(prev.dts_uw)
-        };
-        let duration = u32::try_from(span.max(0)).unwrap_or_else(|_| {
-            events.push_back(DemuxEvent::damage(
-                Damage::new(
-                    DamageKind::LimitReached,
-                    Severity::Degraded,
-                    "sample duration",
-                )
-                .with_track(track_id),
-            ));
-            SATURATED_SAMPLE_DURATION
-        });
-        *last_duration = duration;
-        let dts = to_ticks(prev.dts_uw);
-        let pts = to_ticks(prev.pts_uw);
-        if let Some(spec) = prev.pending_events.config {
-            events.push_back(DemuxEvent::TrackUpdated(spec));
-        }
-        if let Some((display, changed)) = prev.pending_events.display {
-            events.push_back(DemuxEvent::DisplayChanged {
-                track_id,
-                display,
-                changed,
-                dts: Some(dts),
-                pts: Some(pts),
-                random_access: prev.is_sync,
-                provenance,
-            });
-        }
-        events.push_back(DemuxEvent::Sample {
-            track_id,
-            sample: Sample {
-                data: prev.data,
-                timing: Some(crate::ir::SampleTiming::timed_with_duration(
-                    dts, pts, duration,
-                )),
-                flags: SampleFlags::new(prev.is_sync).with_damaged(prev.damaged),
-                provenance: Some(ts_provenance(dts, pts)),
-                display: prev.display,
-                protection: None,
-                trim: crate::ir::SampleTrim::NONE,
-            },
-        });
-    }
-    if let Some(last_wire) = stepped_back_from {
-        report_timeline_break(track_id, last_wire, dts_uw, provenance, events);
-    }
-    *pending = Some(PendingOneBehind {
-        data,
-        is_sync,
-        damaged,
-        pts_uw,
-        dts_uw,
-        last_wire_dts_uw: match dts_source {
-            DtsSource::Interpolated | DtsSource::Unanchored => last_wire_dts_uw,
-            DtsSource::TrackLocal | DtsSource::Wire => Some(dts_uw),
-        },
-        display,
-        pending_events: PendingDisplayEvents::default(),
-    });
-    if let Some(spec) = pending_events.config {
-        events.push_back(DemuxEvent::TrackUpdated(spec));
-    }
-    // `PendingOneBehind::pending_events`' doc claims a change parked here is
-    // released with this access unit's own sample; it was instead pushed
-    // before the *previous* sample (`docs/display-geometry/DESIGN.md` §6.5
-    // forbids that, and it labelled one picture early). The previous slot is
-    // already out, so the change belongs to the new `*pending` slot.
-    let pending_events = PendingDisplayEvents {
-        config: None,
-        display: pending_events.display,
-    };
-    if let Some((display, changed)) = pending_events.display {
-        events.push_back(DemuxEvent::DisplayChanged {
-            track_id,
-            display,
-            changed,
-            dts: Some(to_ticks(dts_uw)),
-            pts: Some(to_ticks(pts_uw)),
-            random_access: is_sync,
-            provenance,
-        });
-    }
-}
-
-/// Flush a trailing one-behind pending sample at end of stream, reusing the
-/// last-known duration (mirrors the batch tail rule: the final sample repeats
-/// the previous sample's duration, or `0` if there was only ever one sample),
-/// after the display events that access unit raised.
-fn flush_one_behind(
-    pending: &mut Option<PendingOneBehind>,
-    last_duration: u32,
-    track_id: TrackId,
-    provenance: EventProvenance,
-    events: &mut VecDeque<DemuxEvent>,
-) {
-    if let Some(p) = pending.take() {
-        let dts = to_ticks(p.dts_uw);
-        let pts = to_ticks(p.pts_uw);
-        if let Some(spec) = p.pending_events.config {
-            events.push_back(DemuxEvent::TrackUpdated(spec));
-        }
-        if let Some((display, changed)) = p.pending_events.display {
-            events.push_back(DemuxEvent::DisplayChanged {
-                track_id,
-                display,
-                changed,
-                dts: Some(dts),
-                pts: Some(pts),
-                random_access: p.is_sync,
-                provenance,
-            });
-        }
-        events.push_back(DemuxEvent::Sample {
-            track_id,
-            sample: Sample {
-                data: p.data,
-                timing: Some(crate::ir::SampleTiming::timed_with_duration(
-                    dts,
-                    pts,
-                    last_duration,
-                )),
-                flags: SampleFlags::new(p.is_sync).with_damaged(p.damaged),
-                provenance: Some(ts_provenance(dts, pts)),
-                display: p.display,
-                protection: None,
-                trim: crate::ir::SampleTrim::NONE,
-            },
-        });
-    }
-}
-
-/// [`annexb_to_length_prefixed`] without access unit delimiters (NAL type 9):
-/// a second field merged into the first field's sample must not introduce a
-/// second AUD into the access unit.
-fn annexb_to_length_prefixed_no_aud(annexb: &[u8]) -> Vec<u8> {
-    broadcast_bitstream::annexb::length_prefix(
-        annexb.len(),
-        iter_annexb_nals(annexb).filter(|nal| {
-            nal_unit_type(NalCodec::Avc, nal) != Some(broadcast_bitstream::nal::AVC_NAL_AUD)
-        }),
-    )
-}
-
-/// Build a video sample's coded bytes + sync flag from one Annex B (or raw
-/// MPEG-2) access unit.
-fn video_sample_bytes(codec: VideoCodec, au_data: &bytes::Bytes) -> (bytes::Bytes, bool) {
-    match codec {
-        VideoCodec::H264 => {
-            // Random-access anchor: IDR OR an open-GOP RAP signal (a
-            // recovery-point SEI, or pragmatically an SPS in the AU) —
-            // issue #595. Broadcast H.264 is frequently open-GOP and never
-            // codes an IDR at all, so IDR-only detection would never anchor
-            // a segment.
-            let is_rap = access_unit_is_rap(NalCodec::Avc, au_data, false);
-            (annexb_to_length_prefixed(au_data).into(), is_rap)
-        }
-        VideoCodec::Hevc => {
-            let mut irap = false;
-            let bytes = annexb_to_length_prefixed_with(au_data, |nal| {
-                irap |= is_keyframe_nal(NalCodec::Hevc, nal);
-            });
-            (bytes.into(), irap)
-        }
-        VideoCodec::Vvc => {
-            let mut irap = false;
-            let bytes = annexb_to_length_prefixed_with(au_data, |nal| {
-                irap |= is_keyframe_nal(NalCodec::Vvc, nal);
-            });
-            (bytes.into(), irap)
-        }
-        VideoCodec::Mpeg2 => (
-            au_data.clone(),
-            broadcast_bitstream::h262::mpeg2_is_sync(au_data),
-        ),
-    }
-}
-
-fn scale_plan_durations(plan: &mut Option<AudioPlan<'_>>, scale: u32) {
-    if scale > 1
-        && let Some(p) = plan
-    {
-        for f in &mut p.frames {
-            f.duration = f.duration.saturating_mul(scale);
-        }
-    }
-}
-
-/// One audio frame resolved by [`plan_audio_frames`].
-struct PlannedFrame<'a> {
-    /// Sample bytes to emit; `None` for a frame with no payload after its
-    /// header (still advances the cursor by its duration).
-    data: Option<alloc::borrow::Cow<'a, [u8]>>,
-    /// Intrinsic duration in track-timescale ticks (= samples).
-    duration: u32,
-    /// The frame *began* in the carried bytes, i.e. in the previous PES.
-    from_carry: bool,
-    /// Offset in the planned buffer where the frame (with any E-AC-3 dependent
-    /// substreams folded into it) starts.
-    start: usize,
-    /// Offset in the planned buffer one past the frame's last byte.
-    end: usize,
-}
-
-/// The frames cut from `carry ++ payload`, plus what to carry forward.
-struct AudioPlan<'a> {
-    frames: Vec<PlannedFrame<'a>>,
-    /// Unfinished tail to carry into the next PES payload.
-    tail: &'a [u8],
-    /// Some frame (or the start of the tail) *commenced* in this payload —
-    /// only then does this PES's wire PTS describe a frame boundary
-    /// (ISO/IEC 13818-1 §2.4.3.7: the PTS is of the first access unit that
-    /// *commences* in the PES packet).
-    commences: bool,
-    /// `false` when a non-empty carry did not join cleanly onto this payload
-    /// (the carried bytes were not really a frame start, or the frame they
-    /// began is not followed by another valid header): the caller drops the
-    /// carry and plans the payload alone.
-    carry_ok: bool,
-}
-
-fn plan_with<'a, F: FrameSync>(
-    data: &'a [u8],
-    carry_len: usize,
-    shape: impl Fn(&F::Hdr) -> (usize, u32),
-    findings: &mut broadcast_bitstream::Findings,
-) -> AudioPlan<'a> {
-    let split = split_frames_with_tail::<F>(data, findings);
-    let carry_ok = carry_len == 0
-        || match split.frames().first() {
-            // The carried frame must start at byte 0 and, when enough bytes
-            // follow to tell, be followed by another valid header — otherwise
-            // a false sync in the previous payload's last bytes would swallow
-            // real frames of this one. (An E-AC-3 access unit's dependent
-            // substreams are folded in, so what follows is the next AU.)
-            Some(&(0, f, _)) => {
-                data.len() == f.len() || !matches!(F::parse(&data[f.len()..]), SyncParse::NotSync)
-            }
-            Some(_) => false,
-            None => split.tail_start() == 0,
-        };
-    let frames: Vec<PlannedFrame<'a>> = split
-        .frames()
-        .iter()
-        .map(|&(start, f, ref h)| {
-            let (header_len, duration) = shape(h);
-            PlannedFrame {
-                data: F::payload(h, f, header_len),
-                duration,
-                from_carry: start < carry_len,
-                start,
-                end: start + f.len(),
-            }
-        })
-        .collect();
-    let tail = &data[split.tail_start()..];
-    let commences = frames.iter().any(|f| !f.from_carry)
-        || (!tail.is_empty() && split.tail_start() >= carry_len && F::tail_starts_new_unit(tail));
-    AudioPlan {
-        frames,
-        tail,
-        commences,
-        carry_ok,
-    }
-}
-
-/// Cut `data` (= carry ++ one PES payload; the first `carry_len` bytes are the
-/// carry) into frames for the two families whose frames can straddle a PES
-/// boundary. `None` for the other families.
-fn plan_audio_frames<'a>(
-    kind: &AudioKind,
-    data: &'a [u8],
-    carry_len: usize,
-    findings: &mut broadcast_bitstream::Findings,
-) -> Option<AudioPlan<'a>> {
-    match kind {
-        AudioKind::Aac => Some(plan_with::<AdtsSync>(
-            data,
-            carry_len,
-            |h| {
-                (
-                    adts_header_len(h),
-                    AAC_SAMPLES_PER_FRAME * (h.num_raw_data_blocks() as u32 + 1),
-                )
-            },
-            findings,
-        )),
-        AudioKind::MpegAudio { samples_per_frame } => {
-            let spf = *samples_per_frame;
-            Some(plan_with::<MpegAudioSync>(
-                data,
-                carry_len,
-                move |_| (0, spf),
-                findings,
-            ))
-        }
-        AudioKind::Ac3 => Some(plan_with::<Ac3Sync>(
-            data,
-            carry_len,
-            |_| (0, AC3_SAMPLES_PER_SYNCFRAME),
-            findings,
-        )),
-        AudioKind::Eac3 => Some(plan_with::<Eac3Sync>(
-            data,
-            carry_len,
-            |h| (0, h.samples_per_frame()),
-            findings,
-        )),
-        AudioKind::Dts => Some(plan_with::<DtsSync>(
-            data,
-            carry_len,
-            |h| (0, h.samples_per_frame()),
-            findings,
-        )),
-        AudioKind::Ac4 { sample_delta } => {
-            let delta = *sample_delta;
-            Some(plan_with::<Ac4Sync>(
-                data,
-                carry_len,
-                move |h| (h.header_len(), delta),
-                findings,
-            ))
-        }
-    }
-}
-
-/// How many leading bytes of `data` merely finish the ADTS frame held in the
-/// track's carry (0 when nothing is carried or the carry is not a frame start).
-/// Those bytes are mid-frame and must not be scanned for a codec-config header.
-fn carried_frame_remainder(live: &LiveTrack, data: &[u8]) -> usize {
-    let LiveKind::Audio {
-        kind: AudioKind::Aac,
-        anchor,
-        ..
-    } = &live.kind
-    else {
-        return 0;
-    };
-    if anchor.carry.is_empty() {
-        return 0;
-    }
-    let mut head = [0u8; ADTS_HEADER_SIZE];
-    let have = anchor.carry.len().min(ADTS_HEADER_SIZE);
-    head[..have].copy_from_slice(&anchor.carry[..have]);
-    let need = ADTS_HEADER_SIZE - have;
-    if need > data.len() {
-        // Header still incomplete after this payload: all of it is mid-frame.
-        return data.len();
-    }
-    head[have..].copy_from_slice(&data[..need]);
-    match AdtsSync::parse(&head) {
-        SyncParse::Frame(_, flen) => flen.saturating_sub(anchor.carry.len()).min(data.len()),
-        _ => 0,
-    }
-}
-
-/// Drop any held cross-PES carry on a live audio track (issue #1160): called
-/// when bytes were lost between two payloads (continuity gap, dropped or
-/// over-budget PES) or the codec config changed, so the held tail can no
-/// longer be joined to what follows.
-///
-/// An E-AC-3 track holding back its final access unit (issue #1186) holds a
-/// COMPLETE access unit received intact in an earlier PES alongside the
-/// partial tail: only the tail is damaged, so the whole held access unit is
-/// emitted ([`flush_audio_carry`]) before the carry is dropped.
-fn clear_audio_carry(stream: &mut StreamState, events: &mut VecDeque<DemuxEvent>) -> Result<()> {
-    if let Some(TrackState::Live(live)) = stream.track.as_mut()
-        && let LiveTrack {
-            track_id,
-            kind: LiveKind::Audio { kind, anchor, .. },
-            ..
-        } = live.as_mut()
-    {
-        if anchor.hold_final_au {
-            flush_audio_carry(kind, anchor, *track_id, events)?;
-        }
-        anchor.carry.clear();
-    }
-    Ok(())
-}
-
-/// `slice` as a view of `buffer` when it lies inside it (no copy), else a copy.
-fn view_of(buffer: &bytes::Bytes, slice: &[u8]) -> bytes::Bytes {
-    let start = buffer.as_ptr() as usize;
-    let at = slice.as_ptr() as usize;
-    let inside =
-        at >= start && at.saturating_add(slice.len()) <= start.saturating_add(buffer.len());
-    if inside {
-        buffer.slice_ref(slice)
-    } else {
-        bytes::Bytes::copy_from_slice(slice)
-    }
-}
-
-/// The bytes of one planned frame: a view of the buffer it was planned over
-/// (the joined carry and payload, or the payload alone after a failed join), a
-/// copy only when the planner rebuilt the frame.
-fn shared_frame(joined: &bytes::Bytes, payload: &bytes::Bytes, frame: &[u8]) -> bytes::Bytes {
-    let in_joined = view_of(joined, frame);
-    if core::ptr::eq(in_joined.as_ptr(), frame.as_ptr()) {
-        in_joined
-    } else {
-        view_of(payload, frame)
-    }
-}
-
-/// Split one access unit into its coded frames and emit each immediately
-/// (audio needs no lookahead: duration is intrinsic per split-frame family).
-///
-/// `anchor` carries the frame-exact running dts/pts cursor across access
-/// units (issue B5, media plane step-2 fix wave 1): this access unit's base
-/// track-tick position (`dts0`/`pts0`) is either that running cursor (the
-/// steady state — no dependency on the lossy 90 kHz wire stamp at all) or a
-/// fresh rescale of `dts_uw`/`pts_uw` on the very first access unit or a
-/// genuine discontinuity (see [`AudioAnchor`]); every frame split out of
-/// this AU then advances from that base by its own `elapsed` intrinsic
-/// samples, exactly as before.
-fn emit_audio_au(
-    kind: &AudioKind,
-    sample_rate: Timescale,
-    anchor: &mut AudioAnchor,
-    au_data: &bytes::Bytes,
-    pts_uw: i128,
-    dts_uw: i128,
-    track_id: TrackId,
-    provenance: EventProvenance,
-    events: &mut VecDeque<DemuxEvent>,
-) -> Result<TrackId> {
-    // Resolve this AU's track-tick base: reuse the running frame-exact
-    // cursor in the steady state, or (re-)anchor from the wire clock when
-    // there is no cursor yet or it has drifted beyond the discontinuity
-    // threshold — a genuine gap, not the ±1-tick rounding noise the old
-    // per-AU rescale mistook for one.
-    // Snapshot the (all-`Copy`) seed up front, so every later "is there a
-    // cursor?" decision reads the same value without needing a second
-    // borrow-and-`expect` of `anchor.seed` to restate an invariant the
-    // compiler cannot see.
-    //
-    // Cross-PES carry (issue #1160). For the MPEG-audio and ADTS families the
-    // unfinished tail of the previous PES payload (`anchor.carry`) is joined in
-    // front of this payload, so a frame straddling the boundary is recovered
-    // whole. It takes the cursor position — which is exactly the time of the
-    // PES in which it *started* (the PES's PTS, plus the intrinsic durations
-    // of the frames before it) — and every later frame follows from it by the
-    // usual frame-exact accumulation. This PES's own wire stamp refers to the
-    // first frame that *commences* in it, i.e. one carried-frame duration
-    // past the cursor, so the drift check below compares against
-    // `cursor + lead`. When the wire stamp instead re-anchors the track, the
-    // carried frame is placed `lead` before it. A carry that does not really
-    // continue (a genuine splice: the new payload does not follow the held
-    // tail with a valid header) is rejected by `plan_with`, never emitted.
-    let carry = core::mem::take(&mut anchor.carry);
-    let (shared, carry_len): (bytes::Bytes, usize) = if carry.is_empty() {
-        (au_data.clone(), 0)
-    } else {
-        (
-            bytes::Bytes::from([carry.as_slice(), &au_data[..]].concat()),
-            carry.len(),
-        )
-    };
-    let data: &[u8] = &shared;
-    let mut findings = broadcast_bitstream::Findings::new();
-    let mut plan = plan_audio_frames(kind, data, carry_len, &mut findings);
-    if carry_len > 0 && plan.as_ref().is_none_or(|p| !p.carry_ok) {
-        // The carried bytes did not join cleanly (a false sync at the end of
-        // the previous payload): resync on this payload alone.
-        plan = plan_audio_frames(kind, au_data, 0, &mut findings);
-    }
-    report_parse_findings(
-        events,
-        findings,
-        provenance
-            .packet_index
-            .unwrap_or(0)
-            .saturating_mul(TS_PACKET_BYTES),
-        Some(track_id),
-        Some(MediaTimeRange::at(VIDEO_TIMESCALE, to_ticks(dts_uw))),
-    );
-    scale_plan_durations(&mut plan, anchor.duration_scale);
-    let lead_ticks: i64 = plan.as_ref().map_or(0, |p| {
-        p.frames
-            .iter()
-            .filter(|f| f.from_carry)
-            .map(|f| f.duration as i64)
-            .sum()
-    });
-    let seed = anchor.seed;
-    let mut expected_dts_uw = None;
-    let mut fresh_anchor = match &seed {
-        None => true,
-        Some(seed) => {
-            let expected = seed.anchor_dts_uw
-                + ((seed.ticks_since_anchor + lead_ticks) as i128
-                    * i128::from(VIDEO_TIMESCALE.get()))
-                    / i128::from(sample_rate.get());
-            expected_dts_uw = Some(expected);
-            (dts_uw - expected).abs() > audio_discontinuity_threshold_90k(sample_rate)
-        }
-    };
-    // No frame commences in this payload (it only finishes the carried one):
-    // its wire stamp, if any, does not describe a frame boundary, so it is
-    // no evidence of a discontinuity.
-    if seed.is_some() && plan.as_ref().is_some_and(|p| !p.commences) {
-        fresh_anchor = false;
-    }
-    // A COMPLETE access unit held back from the previous PES (E-AC-3
-    // dependent-substream hold-back, #1186) belongs to the OLD timeline: it was
-    // received whole in that PES and only held for a possible dependent frame.
-    // When this PES re-anchors, those frames are emitted at the old cursor
-    // (where the hold-back left it) and only a frame that really straddles the
-    // PES boundary is placed `lead` before the new wire stamp. (When the PES
-    // continues the old timeline, cursor and wire agree and nothing differs.)
-    let mut held_done = 0usize;
-    let mut held_ticks = 0i64;
-    if fresh_anchor
-        && carry_len > 0
-        && let (Some(seed), Some(p)) = (&seed, &plan)
-    {
-        for f in p
-            .frames
-            .iter()
-            .take_while(|f| f.from_carry && f.end <= carry_len)
-        {
-            if let Some(payload) = &f.data {
-                let mut sample = Sample::from_raw(
-                    shared_frame(&shared, au_data, payload),
-                    Some(seed.next_dts + held_ticks),
-                    Some(seed.next_pts + held_ticks),
-                    Some(f.duration),
-                )?;
-                if let Some(prov) = anchor.carry_provenance {
-                    sample = sample.with_provenance(prov);
-                }
-                events.push_back(DemuxEvent::Sample { track_id, sample });
-            }
-            held_ticks += f.duration as i64;
-            held_done += 1;
-        }
-    }
-    let lead_ticks = lead_ticks - held_ticks;
-    // Only signal a discontinuity when re-anchoring an ALREADY-seeded track
-    // (the very first access unit establishes the anchor, it doesn't
-    // "discontinue" from anything). The re-anchor re-derives the track's
-    // decode timestamps from the wire clock, so it is reported per track and
-    // as a timeline repair (issue #4196).
-    if fresh_anchor && let Some(expected) = expected_dts_uw {
-        report_timeline_break(track_id, expected, dts_uw, provenance, events);
-    }
-    let (dts0, pts0) = match (fresh_anchor, &seed) {
-        (false, Some(seed)) => (seed.next_dts, seed.next_pts),
-        // (Re-)anchoring on the wire stamp: it describes the first frame that
-        // commences in this PES, which is `lead_ticks` after a carried frame.
-        _ => (
-            rescale_to_track(dts_uw, sample_rate) - lead_ticks,
-            rescale_to_track(pts_uw, sample_rate) - lead_ticks,
-        ),
-    };
-
-    // A live observation of a dependent substream (one folded into its access
-    // unit, ETSI TS 102 366 §E.1.3.1.2) turns the hold-back on even when the
-    // announced `dec3` carries none: a track promoted from an unverified or
-    // broken-chain first frame (a lossy capture) announces no dependent
-    // substream, yet a dependent frame can still begin a later PES. The
-    // `dec3` is not changed after announcement; this only stops later
-    // dependent frames being orphaned. A dependent frame that began a PES
-    // before any was observed is still lost (it has nothing to join).
-    if matches!(kind, AudioKind::Eac3)
-        && !anchor.hold_final_au
-        && let Some(p) = &plan
-        && p.frames.iter().any(|f| {
-            matches!(
-                Eac3Sync::parse(&data[f.start..f.end]),
-                SyncParse::Frame(_, first_len) if first_len < f.end - f.start
-            )
-        })
-    {
-        anchor.hold_final_au = true;
-    }
-
-    let mut elapsed = 0u64;
-    // E-AC-3 dependent-substream hold-back (issue #1186): the final whole
-    // access unit may still gain a dependent substream from the next PES, so it
-    // is carried instead of emitted — together with whatever partial tail
-    // follows it, provided the two are contiguous and fit the carry bound.
-    let carry_limit = audio_carry_limit(kind);
-    let held_from: Option<usize> = plan.as_ref().and_then(|p| {
-        let last = p.frames.last()?;
-        let tail_start = data.len() - p.tail.len();
-        (matches!(kind, AudioKind::Eac3)
-            && anchor.hold_final_au
-            && last.data.is_some()
-            && last.end == tail_start
-            && data.len() - last.start <= carry_limit)
-            .then_some(last.start)
-    });
-    // Every frame split out of this access unit came from the same PES packet,
-    // so they share that PES header's raw 90 kHz wire stamps — that, not the
-    // rescaled per-frame value, is what `Provenance` means (media plane step
-    // 2c: the source container's original stamps, pre-unwrap).
-    let au_provenance = ts_provenance(to_ticks(dts_uw), to_ticks(pts_uw));
-    // Build one audio Sample at `elapsed` samples into this access unit:
-    // `dts0`/`pts0` (the AU's resolved track-tick base) plus the per-frame
-    // `elapsed` intrinsic samples (issue #556 semantics preserved exactly —
-    // media plane step 2c stores them directly instead of discarding them
-    // into a write-only `SourceTiming`; issue B5: `dts0`/`pts0` are now
-    // frame-exact rather than re-derived from the lossy wire clock per AU).
-    let audio_sample = |data: bytes::Bytes, duration: u32, elapsed: u64| -> Result<Sample> {
-        let dts = dts0 + elapsed as i64;
-        let pts = pts0 + elapsed as i64;
-        Ok(
-            Sample::from_raw(data, Some(dts), Some(pts), Some(duration))?
-                .with_provenance(au_provenance),
-        )
-    };
-    match kind {
-        // AAC (ISO/IEC 13818-7 §6.2): the CRC (if present) is stripped with the
-        // header (C11, #1012) and duration scales with the raw data blocks the
-        // frame carries — both folded into `plan_audio_frames`.
-        AudioKind::Aac
-        | AudioKind::MpegAudio { .. }
-        | AudioKind::Ac3
-        | AudioKind::Eac3
-        | AudioKind::Dts
-        | AudioKind::Ac4 { .. } => {
-            if let Some(plan) = &plan {
-                for (i, f) in plan.frames.iter().enumerate().skip(held_done) {
-                    if held_from.is_some() && i + 1 == plan.frames.len() {
-                        // Held back in `anchor.carry` below: neither emitted
-                        // nor counted into the cursor.
-                        break;
-                    }
-                    if let Some(payload) = &f.data {
-                        events.push_back(DemuxEvent::Sample {
-                            track_id,
-                            sample: audio_sample(
-                                shared_frame(&shared, au_data, payload),
-                                f.duration,
-                                elapsed,
-                            )?,
-                        });
-                    }
-                    elapsed += f.duration as u64;
-                }
-            }
-        }
-    }
-
-    // Advance the persistent anchor by this AU's total intrinsic duration so
-    // the *next* AU continues the frame-exact cursor instead of re-deriving
-    // it from the wire clock (issue B5). `anchor_dts_uw`/`anchor_pts_uw`/
-    // `ticks_since_anchor` stay fixed at the point they were last
-    // (re-)established (this AU's own values, on a fresh anchor; carried
-    // forward otherwise) — they exist purely to predict the *next* AU's
-    // expected wire position for drift detection, never to derive a dts/pts.
-    let (anchor_dts_uw, anchor_pts_uw, ticks_since_anchor) = match (fresh_anchor, &seed) {
-        (false, Some(seed)) => (
-            seed.anchor_dts_uw,
-            seed.anchor_pts_uw,
-            seed.ticks_since_anchor,
-        ),
-        // The wire anchor sits `lead_ticks` past the cursor's start (the
-        // carried frame precedes it), so the cursor is already that far on.
-        _ => (dts_uw, pts_uw, -lead_ticks),
-    };
-    anchor.seed = Some(AudioAnchorSeed {
-        next_dts: dts0 + elapsed as i64,
-        next_pts: pts0 + elapsed as i64,
-        anchor_dts_uw,
-        anchor_pts_uw,
-        ticks_since_anchor: ticks_since_anchor + elapsed as i64,
-    });
-    // Hold the unfinished tail for the next PES of this PID — never more than
-    // one frame's worth (see [`audio_carry_limit`]).
-    if let Some(from) = held_from {
-        anchor.carry = data[from..].to_vec();
-        anchor.carry_provenance = Some(au_provenance);
-    } else if let Some(plan) = &plan {
-        if plan.tail.len() <= carry_limit {
-            anchor.carry = plan.tail.to_vec();
-            anchor.carry_provenance = Some(au_provenance);
-        } else {
-            events.push_back(DemuxEvent::damage(
-                Damage::new(
-                    DamageKind::MediaUnitDropped,
-                    Severity::Degraded,
-                    "audio frame tail",
-                )
-                .with_track(track_id),
-            ));
-        }
-    }
-    Ok(track_id)
-}
-
-/// Emit the whole frames still held in a live audio track's carry at end of
-/// input (issue #1186): the E-AC-3 final access unit held back for a possible
-/// dependent substream (see [`AudioAnchor::hold_final_au`]). A partial frame
-/// tail yields no whole frame and is dropped, as before.
-fn flush_audio_carry(
-    kind: &AudioKind,
-    anchor: &mut AudioAnchor,
-    track_id: TrackId,
-    events: &mut VecDeque<DemuxEvent>,
-) -> Result<()> {
-    let carry = core::mem::take(&mut anchor.carry);
-    let (Some(seed), false) = (anchor.seed, carry.is_empty()) else {
-        return Ok(());
-    };
-    let mut findings = broadcast_bitstream::Findings::new();
-    let mut plan = plan_audio_frames(kind, &carry, 0, &mut findings);
-    for finding in findings.into_vec() {
-        events.push_back(DemuxEvent::damage(
-            Damage::from(finding).with_track(track_id),
-        ));
-    }
-    scale_plan_durations(&mut plan, anchor.duration_scale);
-    let Some(plan) = plan else {
-        return Ok(());
-    };
-    let mut elapsed = 0i64;
-    for f in &plan.frames {
-        if let Some(payload) = &f.data {
-            let mut sample = Sample::from_raw(
-                payload.to_vec(),
-                Some(seed.next_dts + elapsed),
-                Some(seed.next_pts + elapsed),
-                Some(f.duration),
-            )?;
-            if let Some(p) = anchor.carry_provenance {
-                sample = sample.with_provenance(p);
-            }
-            events.push_back(DemuxEvent::Sample { track_id, sample });
-        }
-        elapsed += f.duration as i64;
-    }
-    // Advance the cursor past what was emitted: on a mid-stream flush (the
-    // carry is dropped after a loss) the next access unit must not be stamped
-    // on top of the one just flushed.
-    anchor.seed = Some(AudioAnchorSeed {
-        next_dts: seed.next_dts + elapsed,
-        next_pts: seed.next_pts + elapsed,
-        ticks_since_anchor: seed.ticks_since_anchor + elapsed,
-        ..seed
-    });
-    Ok(())
-}
-
-/// Does this E-AC-3 config carry dependent substreams (a `dec3` substream entry
-/// with `num_dep_sub > 0`, ETSI TS 102 366 §F.6.2.12, or a `chan_loc` built
-/// from a dependent frame's `chanmap`, §F.6.2.13)? Only then can a dependent
-/// frame begin a PES, so only then is the final access unit held back (see
-/// [`AudioAnchor::hold_final_au`]). `num_dep_sub` alone is not enough: it is
-/// the dependent frame's `substreamid`, which is 0 for the first one.
-fn eac3_has_dependent_substreams(config: &CodecConfig) -> bool {
-    matches!(config, CodecConfig::Eac3 { config, .. }
-        if config.substreams.iter().any(|s| s.num_dep_sub > 0 || s.chan_loc.is_some()))
-}
-
 /// Apply one access unit to an already-live track, emitting whatever
 /// [`DemuxEvent::Sample`]s it resolves.
 ///
@@ -1889,5 +924,340 @@ fn abandon_backlog(
         "elementary stream",
     )));
     TrackState::Abandoned
+}
+
+/// Advance a [`StreamState`]'s track lifecycle by one access unit: apply it
+/// directly if already live, append it to the backlog if parked, or feed the
+/// probe (transitioning `Probing` → `Parked` the moment config becomes
+/// recoverable) otherwise. Never assigns a track ID or emits
+/// [`DemuxEvent::TrackAdded`] itself — that is
+/// [`StreamingTsDemux::try_promote_ready`]'s job, since a `Parked` track must
+/// still wait for its PMT-declaration-order turn.
+///
+/// Every push to a `Probing`/`Parked` backlog counts against
+/// [`TsDemuxLimits::max_probe_backlog_bytes`] (issue B8); an access unit for an already
+/// [`TrackState::Abandoned`] PID is silently discarded (no further growth,
+/// no re-abandonment).
+fn advance_track(
+    stream: &mut StreamState,
+    pid: Pid,
+    data: &bytes::Bytes,
+    pts_uw: i128,
+    dts_uw: i128,
+    dts_source: DtsSource,
+    events: &mut VecDeque<DemuxEvent>,
+) -> Result<()> {
+    // `StreamState.track` is `None` only transiently, inside this function and
+    // `try_promote_ready` — never on entry. Degrade (drop this access unit)
+    // instead of panicking if that ever stops holding: this crate is
+    // `#![forbid(unsafe_code)]` and must not abort on remote input.
+    let Some(track) = stream.track.take() else {
+        return Ok(());
+    };
+    // Damaged input (issue #1171): count parameter-set NALs this access unit
+    // carries that were rejected (see [`parameter_set_is_valid`]), so a consumer
+    // can see the damage without the garbage ever reaching a config.
+    let track_id = match &track {
+        TrackState::Live(live) => Some(live.track_id),
+        _ => None,
+    };
+    for _ in 0..count_invalid_parameter_sets(stream.codec, data) {
+        report_degradation(
+            events,
+            track_id,
+            stream.media_time(),
+            InputDegradation::InvalidParameterSet,
+            EventProvenance {
+                pid: Some(pid),
+                packet_index: None,
+                program_number: None,
+            },
+        );
+    }
+    let new_track = match track {
+        TrackState::Live(mut live) => {
+            // A changed in-band codec-config header re-probes the track and
+            // reports the new config (r04-W51). The config used to be
+            // single-shot for the life of the stream, so a mid-stream SPS/PPS
+            // or AAC-config change (SD↔HD ad break, re-encode, multiplex
+            // reconfiguration) left the track labelled with the original
+            // `avcC`/`hvcC`/`esds` and the init segment describing a stream
+            // that was no longer being sent. An *unchanged* repeat emits
+            // nothing — encoders re-send their headers routinely.
+            //
+            // The first bytes of an ADTS payload that continues a carried frame
+            // are mid-frame (issue #1160): they are skipped, because a
+            // header-looking byte pair there (`aac_frame_length` bits and
+            // `adts_buffer_fullness` routinely read as a 12-bit `0xFFF`
+            // syncword) is not a header and would flap the config.
+            let mut findings = broadcast_bitstream::Findings::new();
+            let skip = carried_frame_remainder(&live, data);
+            let new_config = if live.skip_next_reprobe {
+                let changed =
+                    observe_parameter_sets(stream.codec, &data[skip..], &mut live.parameter_sets);
+                if changed || count_invalid_parameter_sets(stream.codec, &data[skip..]) > 0 {
+                    live.skip_next_reprobe = false;
+                }
+                None
+            } else {
+                reprobe_if_config_changed(stream, &mut live, &data[skip..], &mut findings)
+            };
+            // The display geometry the access unit activates (see
+            // [`LiveTrack::display`]); it must be decided before the access
+            // unit is applied, whether or not its codec config changed.
+            let display = live.display(data, &mut findings);
+            report_parse_findings(
+                events,
+                findings,
+                stream.pes_start_offset,
+                Some(live.track_id),
+                Some(MediaTimeRange::at(VIDEO_TIMESCALE, to_ticks(dts_uw))),
+            );
+            if live.suppress_next_display_change {
+                live.display = None;
+                live.suppress_next_display_change = false;
+            }
+            if live.damaged_promotion
+                && let Some((_, changed)) = &live.display
+                && changed.afd
+                && !changed.aspect_ratio
+                && !changed.output_rect
+                && !changed.default_display_rect
+                && !changed.video_signal
+                && !changed.overscan
+                && !changed.bar_data
+                && !changed.initial
+            {
+                live.display = None;
+            }
+            let provenance = EventProvenance {
+                pid: Some(pid),
+                packet_index: Some(stream.pes_start_offset / TS_PACKET_BYTES),
+                program_number: None,
+            };
+            live.damaged_au = stream.unit_damaged;
+            if let Some((config, timescale)) = new_config {
+                live.config = config;
+                live.timescale = timescale;
+                let updated = TrackSpec::new(live.track_id, live.timescale, live.config.clone())
+                    .with_source(pid, stream.descriptors.clone())
+                    .with_padding(live.kind.padding())
+                    .with_hdr10plus(live.hdr10plus);
+                // Video is emitted one access unit behind ([`advance_one_behind`]):
+                // an event raised while filling this access unit belongs to
+                // it and is released (after the previous access unit's
+                // sample) when this access unit's own slot is. So the event
+                // is parked on the slot the access unit goes into, never
+                // pushed immediately — pushing it first labelled the last
+                // old-config picture with the new config (Phase 1a fix).
+                // Audio emits an access unit's frames immediately, so the new
+                // config correctly precedes them.
+                if matches!(live.kind, LiveKind::Video { .. }) {
+                    // Parked on the video slot this access unit goes into, so
+                    // it is released immediately before that sample (§6.5).
+                    live.pending_config = Some(updated);
+                    push_live_au(
+                        &mut live, data, pts_uw, dts_uw, dts_source, provenance, display, events,
+                    )?;
+                } else {
+                    events.push_back(DemuxEvent::TrackUpdated(updated));
+                    push_live_au(
+                        &mut live, data, pts_uw, dts_uw, dts_source, provenance, display, events,
+                    )?;
+                }
+            } else {
+                push_live_au(
+                    &mut live, data, pts_uw, dts_uw, dts_source, provenance, display, events,
+                )?;
+            }
+            TrackState::Live(live)
+        }
+        TrackState::Abandoned => TrackState::Abandoned,
+        TrackState::Parked(boxed) => {
+            let mut parked = *boxed;
+            stream.backlog_bytes = stream.backlog_bytes.saturating_add(held_cost(data));
+            parked.backlog.push(BufferedAu {
+                data: retained_view(data),
+                pts_uw,
+                dts_uw,
+                dts_source,
+                pes_offset: stream.pes_start_offset,
+                damaged: stream.unit_damaged,
+            });
+            if stream.backlog_bytes > stream.max_backlog_bytes {
+                abandon_backlog(stream, pid, events)
+            } else {
+                TrackState::Parked(Box::new(parked))
+            }
+        }
+        TrackState::Probing {
+            mut probe,
+            mut backlog,
+        } => {
+            stream.backlog_bytes = stream.backlog_bytes.saturating_add(held_cost(data));
+            backlog.push(BufferedAu {
+                data: retained_view(data),
+                pts_uw,
+                dts_uw,
+                dts_source,
+                pes_offset: stream.pes_start_offset,
+                damaged: stream.unit_damaged,
+            });
+            // `backlog` is never empty here: the newest access unit was just
+            // pushed above. Degrade to "not resolvable yet" rather than
+            // panicking if that ever stops holding.
+            let Some(latest) = backlog.last() else {
+                return Ok(());
+            };
+            // E-AC-3 prefers the window that starts at the EARLIEST held
+            // independent frame, so the config describes the stream's first
+            // access unit (not whichever later one happens to complete inside
+            // the newest PES alone); issue #1186.
+            // The held tail joined to the newest payload, built ONCE per
+            // payload and shared by the three E-AC-3 users below (the
+            // early-window probe, the broken-chain fallback and the next held
+            // tail) instead of one allocation + copy each.
+            // Gate (see `EAC3_PROBE_FULL_WALKS`): after that many full walks a
+            // payload that grew the held window by less than an eighth is not
+            // re-walked; it is only appended. Never reached by a stream that
+            // resolves in a sane number of payloads.
+            let eac3_gated = stream.codec == Codec::Eac3
+                && stream.probe_walks >= EAC3_PROBE_FULL_WALKS
+                && !stream.probe_tail.is_empty()
+                && stream.probe_tail.len() + latest.data.len()
+                    < stream.probe_walked_len
+                        + Eac3Sync::MIN_FRAME_LEN
+                            .max(stream.probe_walked_len / EAC3_PROBE_GROWTH_DIVISOR);
+            let eac3_all: Option<Vec<u8>> = (stream.codec == Codec::Eac3 && !eac3_gated)
+                .then(|| [stream.probe_tail.as_slice(), &latest.data[..]].concat());
+            if let Some(all) = &eac3_all
+                && !stream.probe_tail.is_empty()
+            {
+                // A re-walk of held bytes (a payload walked alone is cheap and
+                // is not counted).
+                stream.probe_walks = stream.probe_walks.saturating_add(1);
+                stream.probe_walked_len = all.len();
+            }
+            let eac3_window: Option<&[u8]> = eac3_all
+                .as_deref()
+                .filter(|_| !stream.probe_tail.is_empty());
+            let mut probe_findings = broadcast_bitstream::Findings::new();
+            let mut resolved = match eac3_window {
+                Some(w) => finalize_probe(
+                    stream.codec,
+                    &stream.descriptors,
+                    &mut probe,
+                    w,
+                    &mut probe_findings,
+                ),
+                None => None,
+            };
+            if resolved.is_none() {
+                resolved = finalize_probe(
+                    stream.codec,
+                    &stream.descriptors,
+                    &mut probe,
+                    &latest.data,
+                    &mut probe_findings,
+                );
+            }
+            // Audio config recovery across PES boundaries (issue #1160): a PES
+            // may be shorter than a frame header, or a header may straddle two
+            // of them. When the newest access unit alone does not resolve, the
+            // probe is retried over a bounded window joining it to the held
+            // tail of the earlier ones. (Tried only after the plain probe
+            // fails, so a resolving stream pays nothing.)
+            if resolved.is_none()
+                && stream.codec != Codec::Eac3
+                && let Some(window) =
+                    audio_probe_window(stream.codec, &stream.probe_tail, &latest.data)
+            {
+                resolved = finalize_probe(
+                    stream.codec,
+                    &stream.descriptors,
+                    &mut probe,
+                    &window,
+                    &mut probe_findings,
+                );
+            }
+            report_parse_findings(events, probe_findings, stream.pes_start_offset, None, None);
+            stream.probe_aus = stream.probe_aus.saturating_add(1);
+            // Fallbacks for a first access unit that is never proven complete
+            // (a lossy capture), tried only after the chain-verified attempts
+            // above failed on this payload: accept one whose frame chain broke
+            // (a lossy capture's frames are isolated by lost packets, and
+            // waiting for a chain-verified one stalls the track, and in PMT
+            // order everything behind it, for as long as the loss lasts); and,
+            // after `EAC3_PROBE_MAX_FRAMES` chained frames, whatever the access
+            // unit holds (as `finish` does).
+            if resolved.is_none()
+                && let Some(window) = eac3_all.as_deref()
+                // A window shorter than one minimum syncframe cannot hold a
+                // whole frame, so no fallback can resolve (all need a first
+                // frame): skip the walk. Result-identical.
+                && window.len() >= Eac3Sync::MIN_FRAME_LEN
+            {
+                resolved = eac3_probe_result(window, Eac3Accept::BrokenChain);
+                // No CRC-valid access unit is held yet. Announce the track from
+                // the first (unverified) frame rather than wait for one: on a
+                // lossy capture intact frames can be minutes apart and every
+                // track behind this one in PMT order waits too. A verified frame
+                // is preferred whenever one is already held (the attempts
+                // above), and `bsmod` still comes from one when the window has
+                // it (`eac3_probe_result`).
+                if resolved.is_none() {
+                    resolved = eac3_probe_result(window, Eac3Accept::UnverifiedBrokenChain);
+                }
+                if resolved.is_none()
+                    && let Some(start) = first_eac3_independent_offset(window, false)
+                    && Ec3SyncframeInfo::from_es_all(&window[start..]).len()
+                        >= EAC3_PROBE_MAX_FRAMES
+                {
+                    resolved = eac3_probe_result(window, Eac3Accept::Anything);
+                }
+            }
+            stream.probe_tail = if resolved.is_some() {
+                Vec::new()
+            } else if eac3_gated {
+                // The held tail already starts at an independent header and
+                // only grows here.
+                let mut tail = core::mem::take(&mut stream.probe_tail);
+                tail.extend_from_slice(&latest.data);
+                if tail.len() > EAC3_PROBE_TAIL_MAX {
+                    tail.clear();
+                }
+                tail
+            } else if let Some(all) = eac3_all.as_deref() {
+                eac3_probe_tail(all)
+            } else {
+                audio_probe_next_tail(stream.codec, &stream.probe_tail, &latest.data)
+            };
+            // `probe_walked_len` describes the held window: it follows every
+            // clear or replacement of `probe_tail`, else a stale length above
+            // ~58 KiB made the gate demand growth past the tail cap, so the
+            // tail cleared first and the window was never re-walked in full.
+            stream.probe_walked_len = if eac3_gated && !stream.probe_tail.is_empty() {
+                stream.probe_walked_len
+            } else {
+                stream.probe_tail.len()
+            };
+            match resolved {
+                Some((config, timescale, kind)) => TrackState::Parked(Box::new(ParkedTrack {
+                    config,
+                    timescale,
+                    kind,
+                    backlog,
+                })),
+                None if stream.backlog_bytes > stream.max_backlog_bytes => {
+                    stream.probe_tail = Vec::new();
+                    stream.probe_walked_len = 0;
+                    abandon_backlog(stream, pid, events)
+                }
+                None => TrackState::Probing { probe, backlog },
+            }
+        }
+    };
+    stream.track = Some(new_track);
+    Ok(())
 }
 
