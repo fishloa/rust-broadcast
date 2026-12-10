@@ -49,6 +49,15 @@ whip_capable() {
   ! printf '%s\n' "$buildconf" | grep -q -- '--enable-gnutls'
 }
 
+# eflv_capable <ffmpeg>: version 7.1 or later (Enhanced RTMP audio, multitrack).
+eflv_capable() {
+  local version major minor
+  version="$("$1" -hide_banner -version 2>/dev/null | head -n 1 | sed -E 's/^ffmpeg version n?([0-9]+)\.([0-9]+).*/\1 \2/')" || return 1
+  read -r major minor <<<"$version"
+  [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
+  [ "$major" -gt 7 ] || { [ "$major" -eq 7 ] && [ "$minor" -ge 1 ]; }
+}
+
 dash_capable() {
   "$1" -hide_banner -demuxers 2>/dev/null | grep -qE '^ *D[A-Za-z. ]* +dash +'
 }
@@ -100,13 +109,14 @@ mkdir -p "$scratch_root"
 log_dir="$(mktemp -d "$scratch_root/run-oracles.XXXXXX")"
 failed=0
 skipped=0
+suite_env=()
 
 suite() {
   local name="$1"
   shift
   local log="$log_dir/$name.log"
   echo "::group::oracle suite $name"
-  if cargo test "$@" >"$log" 2>&1; then
+  if env "${suite_env[@]}" cargo test "$@" >"$log" 2>&1; then
     tail -n 3 "$log"
   else
     cat "$log"
@@ -130,7 +140,20 @@ suite transmux -p transmux "${common[@]}" --test it -- "${nocap[@]}" \
   cenc_ ts_mux ts_hls audio_srat opus_isobmff vp8_isobmff ts_vvc_ac4_carriage \
   ffmpeg_oracle timeline_oracle cli_binary cli_discontinuity cli_matrix damage_matrix \
   display_demux display_mux paff_pairing progressive uuid_child_roundtrip \
-  dash_mpd fmp4_frag_layouts hdr10plus eflv_oracle
+  dash_mpd fmp4_frag_layouts hdr10plus
+# Enhanced RTMP audio, multitrack and ModEx came to ffmpeg in 7.1 (Ubuntu 24.04
+# ships 6.1), so the E-RTMP suites run on the ffmpeg/ffprobe pair the WHIP
+# capability resolved above (CI: BtbN's pinned 8.1 build).
+eflv_bin="$(dirname "$RUST_BROADCAST_FFMPEG_WHIP")"
+if eflv_capable "$eflv_bin/ffmpeg" && [ -x "$eflv_bin/ffprobe" ]; then
+  suite_env=("RUST_BROADCAST_FFMPEG=$eflv_bin/ffmpeg" "RUST_BROADCAST_FFPROBE=$eflv_bin/ffprobe")
+  suite transmux-eflv -p transmux "${common[@]}" --test it -- "${nocap[@]}" eflv_oracle
+  suite rtmp-runtime-ertmp -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ertmp_live
+  suite_env=()
+else
+  echo "run-oracles: $eflv_bin has no ffmpeg >= 7.1 with ffprobe for the E-RTMP suites" >&2
+  failed=1
+fi
 suite isobmff -p isobmff "${common[@]}" --test it -- "${nocap[@]}" \
   ffprobe_agreement quicktime_write writer_fragmented container_child_order \
   nal_video_evidence schm_tenc_and_senc_fields
@@ -143,7 +166,7 @@ suite compliance-probe -p compliance-probe "${common[@]}" --tests -- "${nocap[@]
 suite srt-runtime -p srt-runtime "${common[@]}" --tests -- "${nocap[@]}" libsrt
 suite broadcast-client -p broadcast-client "${common[@]}" --test it -- "${nocap[@]}" \
   srt_wire rtsp_avsync
-suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish ertmp_live
+suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish
 suite caption-convert -p caption-convert "${common[@]}" --test it -- "${nocap[@]}" webvtt_cc_fixture
 suite multimux -p multimux "${common[@]}" --test it -- "${nocap[@]}" \
   emsg_mp4box dovi_route hdr10_route hdr10plus_route smooth_oracle smooth_output \
