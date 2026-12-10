@@ -211,23 +211,17 @@ fn duration_derived(
     timescale: Timescale,
     duration: u64,
 ) -> broadcast_core::damage::Damage {
-    let Some(end) = i64::try_from(duration).ok() else {
-        return broadcast_core::damage::Damage::new(
-            broadcast_core::damage::DamageKind::TimelineRepaired,
-            broadcast_core::damage::Severity::Informational,
-            WHAT_DURATION_DERIVED,
-        )
-        .with_fourcc(fourcc);
-    };
     let mut damage = broadcast_core::damage::Damage::new(
         broadcast_core::damage::DamageKind::TimelineRepaired,
         broadcast_core::damage::Severity::Informational,
         WHAT_DURATION_DERIVED,
     )
-    .with_fourcc(fourcc)
-    .with_media_time(broadcast_core::damage::MediaTimeRange::new(
-        timescale, 0, end,
-    ));
+    .with_fourcc(fourcc);
+    if let Some(end) = i64::try_from(duration).ok() {
+        damage = damage.with_media_time(broadcast_core::damage::MediaTimeRange::new(
+            timescale, 0, end,
+        ));
+    }
     if let Some(range) = range {
         damage = damage.with_byte_range(broadcast_core::range::ByteRange::new(
             range.offset(),
