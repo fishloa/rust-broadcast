@@ -506,7 +506,7 @@ impl CmafSender {
         let mut mpd = Mpd::default();
         mpd.kind = PresentationType::Dynamic;
         mpd.profiles = vec![DASH_FULL_PROFILE.to_owned()];
-        mpd.availability_start_time = Some(jiff::Timestamp::UNIX_EPOCH);
+        mpd.availability_start_time = jiff::Timestamp::from_second(0).ok();
         mpd.min_buffer_time = self.tracks.iter().map(|t| t.track.segment_duration).max();
         mpd.periods.push(period);
         mpd.to_xml().unwrap_or_default()
