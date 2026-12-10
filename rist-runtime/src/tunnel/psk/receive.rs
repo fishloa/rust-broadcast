@@ -14,10 +14,16 @@ use crate::tunnel::gre::{GrePacket, Nonce, PassphraseSlot, ProtocolType, PskKeyL
 use crate::tunnel::keep_alive::MacAddress;
 use crate::tunnel::payload::{TunnelPayload, VsfPacket};
 
-/// Verified packets a nonce must carry before its key is adopted: the
-/// fewest keep-alives a client sends back to back at startup (§5.6.2: "a
-/// minimum of 3"), so a peer's startup burst alone adopts its key.
-pub const ADOPTION_PACKETS: u32 = 3;
+/// Verified packets in a row, with none verified by the adopted key in
+/// between, that prove a key on trial: the fewest keep-alives a client
+/// sends back to back at startup (§5.6.2: "a minimum of 3"). A proven
+/// key's control messages are honoured, and it is adopted in place of the
+/// adopted key once that one has been quiet long enough.
+pub const PROVEN_PACKETS: u32 = 3;
+/// Verified packets that adopt a key when none is adopted: §5.6.2 has a
+/// server send "as soon as it receives the first message" and answer with
+/// one, so the first verified packet is the peer.
+const FIRST_PACKETS: u32 = 1;
 /// Keys held ahead for announced nonces: one for the peer's announcement
 /// and one more, so that a single spoofed announcement, before or after it,
 /// does not displace it.
@@ -29,8 +35,11 @@ const ANNOUNCED_KEYS: usize = 2;
 pub enum KeyStanding {
     /// The key of a nonce the peer is taken to be using.
     Adopted,
-    /// The key of a nonce on trial: fewer than [`ADOPTION_PACKETS`]
-    /// verified packets so far, or the adopted key has not gone quiet.
+    /// A key on trial that has verified [`PROVEN_PACKETS`] packets in a row
+    /// with none verified by the adopted key in between, waiting only for
+    /// that key to have been quiet long enough.
+    Proven,
+    /// A key on trial that has not.
     Trial,
 }
 
@@ -40,6 +49,7 @@ impl KeyStanding {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Adopted => "adopted",
+            Self::Proven => "proven",
             Self::Trial => "trial",
         }
     }
@@ -191,21 +201,20 @@ impl Held {
 struct Trial {
     derived: Derived,
     mac: Option<MacAddress>,
+    /// Verified packets so far.
     verified: u32,
+    /// Verified packets since the adopted key last verified one.
+    in_a_row: u32,
 }
 
 impl Trial {
     fn weigh(&mut self, reading: Reading) -> bool {
-        match reading {
+        let verified = match reading {
             Reading::Recognised(mac) => {
                 self.mac = mac.or(self.mac);
-                self.verified = self.verified.saturating_add(1);
                 true
             }
-            Reading::LegacyKeepAlive(mac) if self.mac == Some(mac) => {
-                self.verified = self.verified.saturating_add(1);
-                true
-            }
+            Reading::LegacyKeepAlive(mac) if self.mac == Some(mac) => true,
             Reading::LegacyKeepAlive(mac) => {
                 if self.verified == 0 {
                     self.mac = Some(mac);
@@ -213,7 +222,12 @@ impl Trial {
                 false
             }
             Reading::Nothing => false,
+        };
+        if verified {
+            self.verified = self.verified.saturating_add(1);
+            self.in_a_row = self.in_a_row.saturating_add(1);
         }
+        verified
     }
 }
 
@@ -281,26 +295,37 @@ impl Spending {
 ///   for unknown nonces. Its key is kept, on trial, only if the packet is
 ///   verified (or is a first legacy keep-alive and no trial has a verified
 ///   packet yet); otherwise the key is dropped and the packet refused. A
-///   verified packet under another nonce takes the trial over. So packets
-///   from a party without the passphrase change nothing, bar a key with no
-///   verified packet waiting on trial for its second keep-alive.
-/// - A trial key is adopted after [`ADOPTION_PACKETS`] verified packets,
-///   and, when a key is already adopted, only once that key has verified
-///   nothing for the longest keep-alive interval §5.6.2 allows (10 s). A
-///   sender uses one nonce at a time (§7.2) and sends a keep-alive at least
-///   that often, so an adopted key that is still verifying packets belongs
-///   to a peer that has not rotated, and no replay of an older nonce can
-///   displace it. Until adoption the trial key still decrypts, so the
-///   peer's traffic flows from the first packet after a rotation; a peer
-///   that rotates more often than every 10 s stays on trial.
+///   verified packet under another nonce takes the trial over.
+/// - Until a trial key has verified [`PROVEN_PACKETS`] packets, every
+///   packet under it that is not verified costs one unit of the same
+///   budget, and when the budget is spent the key is dropped. So each
+///   attempt to pass off a payload costs budget: a party without the
+///   passphrase gets at most `max_derivations + 1` attempts a window, each
+///   passing with probability under 3 in 2^32 (the VSF header; a legacy
+///   keep-alive's MAC match is rarer), whatever it sends.
+/// - With no key adopted, the first verified packet adopts its key (§5.6.2:
+///   a server sends "as soon as it receives the first message").
+/// - With a key adopted, a sender uses one nonce at a time (§7.2), so a
+///   peer that has rotated has stopped using the adopted key. A trial key
+///   is *proven* by [`PROVEN_PACKETS`] verified packets in a row with none
+///   verified by the adopted key in between: its control messages are then
+///   honoured like the adopted key's. It is adopted when proven and the
+///   adopted key has verified nothing for the longest keep-alive interval
+///   §5.6.2 allows (10 s; a peer still on that key would have sent one).
+///   So a replay of an older nonce cannot displace the key of a peer that
+///   is still there, and is not proven while that peer's packets keep
+///   arriving between its own. The trial key decrypts throughout, so the
+///   peer's data flows from the first packet after a rotation.
 /// - Adopted keys never cost a derivation again and are evicted only by a
 ///   later adoption (the older of the two) or a passphrase change of their
 ///   slot (§7.4).
 /// - An announcement is in the clear (Figure 13) and anyone can send one.
 ///   It only derives a key ahead, from its own budget, into one of two
-///   places, replacing the one announced longest ago; it never changes
-///   which key decrypts, and the key it prepared goes on trial like any
-///   other when its nonce first appears.
+///   places, replacing the one announced longest ago (so two spoofed
+///   announcements displace the peer's, whose rotation then costs a
+///   derivation like any other); it never changes which key decrypts, and
+///   the key it prepared goes on trial like any other when its nonce first
+///   appears.
 #[derive(Debug, Clone)]
 pub struct PskDecryptor {
     passphrases: Passphrases,
@@ -399,6 +424,7 @@ impl PskDecryptor {
             derived: h.derived,
             mac: h.mac,
             verified: 0,
+            in_a_row: 0,
         });
     }
 
@@ -471,25 +497,39 @@ impl PskDecryptor {
         let length = packet.header.key_length;
         let protocol = packet.header.protocol_type;
         let mut clear = packet.body.to_vec();
-        for held in [&mut self.current, &mut self.previous]
-            .into_iter()
-            .flatten()
+        if let Some(held) = &mut self.current
+            && held.derived.is(nonce, length)
         {
-            if held.derived.is(nonce, length) {
-                held.derived.key.apply_keystream(seq, &mut clear);
-                let verified = held.weigh(read(protocol, &clear), now);
-                return Ok(Opened {
-                    clear,
-                    standing: KeyStanding::Adopted,
-                    verified,
-                });
+            held.derived.key.apply_keystream(seq, &mut clear);
+            let verified = held.weigh(read(protocol, &clear), now);
+            if verified && let Some(trial) = &mut self.trial {
+                trial.in_a_row = 0;
             }
+            return Ok(Opened {
+                clear,
+                standing: KeyStanding::Adopted,
+                verified,
+            });
+        }
+        if let Some(held) = &mut self.previous
+            && held.derived.is(nonce, length)
+        {
+            held.derived.key.apply_keystream(seq, &mut clear);
+            let verified = held.weigh(read(protocol, &clear), now);
+            return Ok(Opened {
+                clear,
+                standing: KeyStanding::Adopted,
+                verified,
+            });
         }
         if let Some(trial) = &mut self.trial
             && trial.derived.is(nonce, length)
         {
             trial.derived.key.apply_keystream(seq, &mut clear);
             if !trial.weigh(read(protocol, &clear)) {
+                if trial.verified < PROVEN_PACKETS && !self.unknown_spent.spend(now, &self.limits) {
+                    self.trial = None;
+                }
                 return Err(PskRefusal::Unverified);
             }
             return Ok(self.settle(clear, now));
@@ -515,6 +555,7 @@ impl PskDecryptor {
             derived,
             mac: None,
             verified: 0,
+            in_a_row: 0,
         };
         let verified = fresh.weigh(read(protocol, &clear));
         let promising = fresh.mac.is_some() && self.trial.as_ref().is_none_or(|t| t.verified == 0);
@@ -537,15 +578,17 @@ impl PskDecryptor {
     /// Adopt the trial key if it has earned it; report the standing of the
     /// packet it just verified.
     fn settle(&mut self, clear: Vec<u8>, now: Instant) -> Opened {
-        let earned = self
-            .trial
-            .as_ref()
-            .is_some_and(|t| t.verified >= ADOPTION_PACKETS);
+        let verified = self.trial.as_ref().map_or(0, |t| t.in_a_row);
+        let needed = if self.current.is_some() {
+            PROVEN_PACKETS
+        } else {
+            FIRST_PACKETS
+        };
         let quiet = self.current.as_ref().is_none_or(|c| {
             now.saturating_duration_since(c.last_verified) >= KEEP_ALIVE_INTERVAL_MAX
         });
         let standing = match self.trial.take() {
-            Some(trial) if earned && quiet => {
+            Some(trial) if verified >= needed && quiet => {
                 self.previous = self.current.take();
                 self.current = Some(Held {
                     derived: trial.derived,
@@ -556,7 +599,11 @@ impl PskDecryptor {
             }
             other => {
                 self.trial = other;
-                KeyStanding::Trial
+                if verified >= PROVEN_PACKETS {
+                    KeyStanding::Proven
+                } else {
+                    KeyStanding::Trial
+                }
             }
         };
         Opened {
@@ -655,10 +702,10 @@ mod tests {
         rx.open(&GrePacket::parse(w).unwrap(), at(ms))
     }
 
+    /// Adopt `nonce` as the first key of an empty decryptor.
     fn adopt(rx: &mut PskDecryptor, nonce: u32, ms: u64) {
-        for seq in 0..ADOPTION_PACKETS {
-            open(rx, &data(PASS, nonce, seq, b"x"), ms).unwrap();
-        }
+        let o = open(rx, &data(PASS, nonce, 0, b"x"), ms).unwrap();
+        assert_eq!(o.standing(), KeyStanding::Adopted);
         assert_eq!(rx.adopted(), Some(Nonce::new(nonce)));
     }
 
@@ -684,7 +731,7 @@ mod tests {
             assert_ne!(&w[w.len() - 40..], [7u8; 40]);
             let opened = open(&mut rx(), &w, 0).unwrap();
             assert_eq!(opened.clear(), clear);
-            assert_eq!(opened.standing(), KeyStanding::Trial);
+            assert_eq!(opened.standing(), KeyStanding::Adopted);
             assert!(opened.verified());
             assert_eq!(opened.into_clear(), clear);
         }
@@ -724,6 +771,7 @@ mod tests {
         assert_eq!(PskRefusal::DerivationBudget.name(), "derivation budget");
         assert_eq!(PskRefusal::NoAdoptedKey.name(), "no adopted key");
         assert_eq!(alloc::format!("{}", KeyStanding::Adopted), "adopted");
+        assert_eq!(KeyStanding::Proven.name(), "proven");
         assert_eq!(KeyStanding::Trial.name(), "trial");
     }
 
@@ -736,18 +784,71 @@ mod tests {
     }
 
     #[test]
-    fn a_key_is_adopted_after_three_verified_packets() {
+    fn the_first_verified_packet_adopts_when_no_key_is_adopted() {
         let mut rx = rx();
-        for seq in 0..2 {
-            let o = open(&mut rx, &data(PASS, 0x10, seq, b"x"), 0).unwrap();
-            assert_eq!(o.standing(), KeyStanding::Trial);
-            assert_eq!(rx.adopted(), None);
-        }
-        let o = open(&mut rx, &data(PASS, 0x10, 2, b"x"), 0).unwrap();
+        assert_eq!(
+            open(&mut rx, &data(b"wrong", 0x10, 0, b"x"), 0),
+            Err(PskRefusal::Unverified)
+        );
+        assert_eq!(rx.adopted(), None);
+        let o = open(&mut rx, &data(PASS, 0x10, 1, b"x"), 0).unwrap();
         assert_eq!(o.standing(), KeyStanding::Adopted);
-        assert_eq!(rx.derivations(), 1);
+        assert_eq!(rx.derivations(), 2);
         assert!(rx.has_key(Nonce::new(0x10), PskKeyLength::Aes128));
         assert!(!rx.has_key(Nonce::new(0x10), PskKeyLength::Aes256));
+    }
+
+    #[test]
+    fn unverified_packets_under_a_trial_key_cost_budget_until_it_is_dropped() {
+        let mut rx =
+            PskDecryptor::new(Passphrase::new(PASS), limits().with_max_derivations(4)).unwrap();
+        adopt(&mut rx, 0x10, 0);
+        open(&mut rx, &data(PASS, 0x20, 0, b"x"), 5000).unwrap();
+        let junk = |seq| {
+            wire(
+                RistVersion::Tr2022,
+                ProtocolType::Vsf,
+                b"wrong",
+                0x20,
+                seq,
+                PskKeyLength::Aes128,
+                &[0; 8],
+            )
+        };
+        for seq in 1..=3 {
+            assert_eq!(open(&mut rx, &junk(seq), 5000), Err(PskRefusal::Unverified));
+            assert!(rx.holds(Nonce::new(0x20)), "paid for: {seq}");
+        }
+        assert_eq!(open(&mut rx, &junk(4), 5000), Err(PskRefusal::Unverified));
+        assert!(!rx.holds(Nonce::new(0x20)), "the budget is spent");
+        assert_eq!(
+            open(&mut rx, &junk(5), 5000),
+            Err(PskRefusal::DerivationBudget),
+            "no further attempt this window"
+        );
+        assert_eq!(rx.derivations(), 2);
+        for seq in 0..PROVEN_PACKETS {
+            open(&mut rx, &data(PASS, 0x30, seq, b"x"), 7000).unwrap();
+        }
+        for seq in 10..100 {
+            assert_eq!(
+                open(
+                    &mut rx,
+                    &wire(
+                        RistVersion::Tr2022,
+                        ProtocolType::Vsf,
+                        b"wrong",
+                        0x30,
+                        seq,
+                        PskKeyLength::Aes128,
+                        &[0; 8]
+                    ),
+                    7000
+                ),
+                Err(PskRefusal::Unverified)
+            );
+        }
+        assert!(rx.holds(Nonce::new(0x30)), "a proven key is not charged");
     }
 
     #[test]
@@ -793,12 +894,21 @@ mod tests {
         adopt(&mut rx, 0x10, 0);
         for seq in 0..10 {
             let o = open(&mut rx, &data(PASS, 0x20, seq, b"new"), 100).unwrap();
-            assert_eq!(o.standing(), KeyStanding::Trial, "the old key spoke at 0");
+            let expected = if seq + 1 < PROVEN_PACKETS {
+                KeyStanding::Trial
+            } else {
+                KeyStanding::Proven
+            };
+            assert_eq!(o.standing(), expected, "the old key spoke at 0");
         }
         let o = open(&mut rx, &data(PASS, 0x10, 50, b"late"), 200).unwrap();
         assert_eq!(o.standing(), KeyStanding::Adopted);
+        for seq in 20..22 {
+            let o = open(&mut rx, &data(PASS, 0x20, seq, b"new"), 5000).unwrap();
+            assert_eq!(o.standing(), KeyStanding::Trial, "the old key spoke again");
+        }
         let o = open(&mut rx, &data(PASS, 0x20, 11, b"new"), 10_100).unwrap();
-        assert_eq!(o.standing(), KeyStanding::Trial, "9.9 s after the old key");
+        assert_eq!(o.standing(), KeyStanding::Proven, "9.9 s after the old key");
         let o = open(&mut rx, &data(PASS, 0x20, 12, b"new"), 10_200).unwrap();
         assert_eq!(o.standing(), KeyStanding::Adopted);
         assert_eq!(rx.adopted(), Some(Nonce::new(0x20)));
@@ -815,7 +925,7 @@ mod tests {
             let ms = 1000 * (round + 1);
             for seq in 0..5 {
                 let o = open(&mut rx, &data(PASS, 0x666, seq, b"replay"), ms).unwrap();
-                assert_eq!(o.standing(), KeyStanding::Trial);
+                assert_ne!(o.standing(), KeyStanding::Adopted);
             }
             open(&mut rx, &data(PASS, 0x777, 0, b"replay"), ms + 1).unwrap();
             let o = open(&mut rx, &data(PASS, 0x10, round as u32 + 9, b"x"), ms + 500).unwrap();
@@ -827,6 +937,7 @@ mod tests {
     #[test]
     fn a_verified_packet_under_another_nonce_takes_over_the_trial() {
         let mut rx = rx();
+        adopt(&mut rx, 0x10, 0);
         open(&mut rx, &data(PASS, 0x30, 0, b"x"), 0).unwrap();
         open(&mut rx, &data(PASS, 0x31, 0, b"x"), 0).unwrap();
         assert!(!rx.holds(Nonce::new(0x30)));
@@ -843,22 +954,20 @@ mod tests {
             "the first only records its address"
         );
         assert!(rx.holds(Nonce::new(0x40)));
-        for seq in 1..=2 {
-            let o = open(&mut rx, &legacy_keep_alive(0x40, seq, mac), 0).unwrap();
-            assert_eq!(o.standing(), KeyStanding::Trial);
-        }
-        let o = open(&mut rx, &legacy_keep_alive(0x40, 3, mac), 0).unwrap();
-        assert_eq!(o.standing(), KeyStanding::Adopted);
+        let o = open(&mut rx, &legacy_keep_alive(0x40, 1, mac), 0).unwrap();
+        assert_eq!(o.standing(), KeyStanding::Adopted, "the second agrees");
         assert_eq!(
             open(&mut rx, &legacy_keep_alive(0x40, 4, [9; 6]), 0).map(|o| o.verified()),
             Ok(false),
             "another address under the adopted key"
         );
+        assert_eq!(rx.derivations(), 1);
     }
 
     #[test]
     fn an_unverified_first_legacy_keep_alive_does_not_displace_a_verified_trial() {
         let mut rx = rx();
+        adopt(&mut rx, 0x10, 0);
         open(&mut rx, &data(PASS, 0x50, 0, b"x"), 0).unwrap();
         let _ = open(&mut rx, &legacy_keep_alive(0x51, 0, [1; 6]), 0);
         assert!(rx.holds(Nonce::new(0x50)));
@@ -951,10 +1060,9 @@ mod tests {
         rx.end_session();
         assert_eq!(rx.adopted(), None);
         assert!(!rx.holds(Nonce::new(0x60)));
-        let o = open(&mut rx, &data(PASS, 0x10, 5, b"x"), 0).unwrap();
-        assert_eq!(o.standing(), KeyStanding::Trial);
+        assert!(rx.holds(Nonce::new(0x10)), "kept, on trial");
         adopt(&mut rx, 0x10, 0);
-        assert_eq!(rx.derivations(), 2);
+        assert_eq!(rx.derivations(), 2, "verified again at no derivation");
     }
 
     #[test]

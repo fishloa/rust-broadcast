@@ -28,15 +28,29 @@
 //!   dead tunnel looking alive, all without the passphrase;
 //! - a replay of traffic recorded under an earlier nonce is, to the
 //!   receiver, a sender holding the passphrase: it can bring an idle server
-//!   up, and while it lasts it competes with the peer's next nonce for the
-//!   one key on trial, which delays that nonce's adoption and, when the
-//!   derivation budget is also spent, the decryption of its packets;
+//!   up, have its recorded control messages (a Disconnect included)
+//!   honoured once three of its packets arrive with none of the peer's
+//!   between them, and while it lasts it competes with the
+//!   peer's next nonce for the one key on trial, which delays that nonce's
+//!   adoption and, when the derivation budget is also spent, the
+//!   decryption of its packets;
 //! - a flood of packets or announcements under fresh nonces, which needs
 //!   neither the passphrase nor sight of the traffic, spends the derivation
 //!   budget: the first packets under a nonce the peer has not used before
 //!   (at first contact, or after a rotation) are refused until one of them
 //!   finds the budget open, sooner the higher the peer's packet rate is
 //!   beside the flood's. The nonce in use is never affected;
+//! - the same blind flood is also a guess at a verified payload: under 3 in
+//!   2^32 for each unit of the budget, so on the Server preset (8 a
+//!   second) about one forged packet in six years of flooding. One such
+//!   packet injects a datagram of noise, and on an endpoint with no key
+//!   adopted it adopts the attacker's key: the tunnel comes up, and
+//!   unverified payloads under that key are then processed;
+//! - announcements are sent in the clear (§7.6, Figure 13), so anyone can
+//!   send one: two spoofed announcements displace the key prepared for the
+//!   peer's, whose rotation then costs a derivation like an unannounced
+//!   one, and an announcement reported by the endpoint may not be the
+//!   peer's;
 //! - two endpoints, or two runs of one endpoint, that share a passphrase and
 //!   draw the same 31 random nonce bits share a key (§7.2 gives the nonce 32
 //!   bits; §7.4 takes one). A random first sequence number shortens the
@@ -54,10 +68,11 @@
 //!   ([`Error::RekeyRequired`]).
 //! - **Receiving** ([`PskDecryptor`]): a party without the passphrase cannot
 //!   change which keys are held, bring a tunnel up or down, or keep it
-//!   alive, except with the probability that a wrong key decrypts to a
-//!   recognised message (at most 3 in 2^32 for each derivation the budget
-//!   allows); and the key the peer is using is never evicted while the peer
-//!   uses it. See [`PskDecryptor`] for the rules.
+//!   alive, except by a wrong key decrypting to a recognised message. Every
+//!   attempt at that costs a unit of the derivation budget, so there are at
+//!   most `max_derivations + 1` attempts a window, each passing with
+//!   probability under 3 in 2^32. And the key the peer is using is never
+//!   evicted while the peer uses it. See [`PskDecryptor`] for the rules.
 //!
 //! Key schedules, passphrases and the SHA-256 states of the key derivation
 //! are wiped when dropped and never printed. The `hmac` and `pbkdf2` crates
@@ -83,7 +98,7 @@ use super::gre::{
 };
 use crate::error::{Error, Result};
 
-pub use receive::{ADOPTION_PACKETS, KeyStanding, Opened, PskDecryptor, PskRefusal};
+pub use receive::{KeyStanding, Opened, PROVEN_PACKETS, PskDecryptor, PskRefusal};
 pub(crate) use send::SendKeys;
 
 /// Shortest time between a Future Nonce Announcement and the nonce's use

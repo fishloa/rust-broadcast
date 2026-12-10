@@ -221,8 +221,8 @@ mod psk {
         }
         assert_eq!(
             on_trial,
-            [2, 2],
-            "librist's three opening keep-alives adopt its key (§5.6.2)"
+            [0, 0],
+            "librist's first keep-alive adopts its key (§5.6.2)"
         );
 
         let mut fresh = decryptor(PASSPHRASE);

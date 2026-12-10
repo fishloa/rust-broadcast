@@ -19,53 +19,25 @@ fn deliver(from: &mut Tunnel, to: &mut Tunnel, ms: u64) {
     }
 }
 
-#[test]
-fn an_idle_server_comes_up_on_the_third_verified_packet_and_answers_with_three() {
-    let mut c = tunnel(Role::Client, Xs(1));
-    let mut s = tunnel(Role::Server, Xs(2));
-    c.start(at(0)).unwrap();
-    let burst = drain(&mut c);
-    assert_eq!(burst.len(), 3);
-    for d in &burst[..2] {
-        s.on_datagram(d, at(1)).unwrap();
-        assert_eq!(s.state(), TunnelState::Idle);
-        assert_eq!(events(&mut s), [], "a key on trial reports nothing");
-        assert_eq!(s.peer_nonce(), None);
-    }
-    s.on_datagram(&burst[2], at(1)).unwrap();
-    assert_eq!(s.state(), TunnelState::Up);
-    assert_eq!(s.peer_nonce(), c.psk_nonce());
-    let ev = events(&mut s);
-    assert_eq!(ev[0], TunnelEvent::Up);
-    assert!(matches!(ev[1], TunnelEvent::KeepAlive { .. }));
-    assert_eq!(s.receive_derivations(), 1);
-    let answer = drain(&mut s);
-    assert_eq!(answer.len(), 3, "enough for the client to adopt the key");
-    for d in &answer {
-        c.on_datagram(d, at(2)).unwrap();
-    }
-    assert_eq!(c.state(), TunnelState::Up);
-    assert_eq!(c.peer_nonce(), s.psk_nonce());
-}
-
 /// A second sender holding the passphrase (to the receiver, the same as a
-/// replay of recorded traffic) cannot disconnect a tunnel whose peer is
-/// still there, nor take its place.
+/// replay of recorded traffic) cannot disconnect a tunnel whose peer's
+/// packets keep arriving between its own, nor take its place.
 #[test]
-fn a_disconnect_under_a_key_on_trial_is_not_honoured() {
+fn a_disconnect_under_a_key_on_trial_is_not_honoured_while_the_peer_speaks() {
     let (mut c, mut s) = up_pair(31);
     let mut other = tunnel(Role::Client, Xs(77));
     other.start(at(100)).unwrap();
     other.send_datagram(5, 6, b"injected").unwrap();
     other.disconnect().unwrap();
+    let mut ms = 200;
     for round in 0..30u64 {
-        let ms = 200 + round * 1000;
-        c.send_datagram(1, 2, b"legit").unwrap();
-        deliver(&mut c, &mut s, ms);
+        other.on_deadline(at(200 + round * 1000)).unwrap();
         for d in drain(&mut other) {
+            ms += 100;
+            c.send_datagram(1, 2, b"legit").unwrap();
+            deliver(&mut c, &mut s, ms);
             s.on_datagram(&d, at(ms + 1)).unwrap();
         }
-        other.on_deadline(at(ms)).unwrap();
         s.on_deadline(at(ms)).unwrap();
     }
     assert_eq!(s.state(), TunnelState::Up);
@@ -162,11 +134,8 @@ fn a_peer_returning_after_a_restart_is_verified_again() {
     let before = s.receive_derivations();
     c.restart().unwrap();
     c.start(at(20)).unwrap();
-    let burst = drain(&mut c);
-    s.on_datagram(&burst[0], at(21)).unwrap();
-    assert_eq!(s.state(), TunnelState::Idle);
-    for d in &burst[1..] {
-        s.on_datagram(d, at(21)).unwrap();
+    for d in drain(&mut c) {
+        s.on_datagram(&d, at(21)).unwrap();
     }
     assert_eq!(s.state(), TunnelState::Up);
     assert_eq!(

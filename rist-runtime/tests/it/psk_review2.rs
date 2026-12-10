@@ -321,7 +321,10 @@ fn a_spoofed_announcement_does_not_block_the_peers() {
     for d in drain(&mut c) {
         s.on_datagram(&d, at(1001)).unwrap();
     }
-    assert_eq!(events(&mut s), [TunnelEvent::FutureNonce(announced)]);
+    assert_eq!(
+        events(&mut s),
+        [TunnelEvent::FutureNonceUnverified(announced)]
+    );
     let derived = s.receive_derivations();
     c.rekey(at(2100)).unwrap();
     assert_eq!(c.psk_nonce(), Some(announced));

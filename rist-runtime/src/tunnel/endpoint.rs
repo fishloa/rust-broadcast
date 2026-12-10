@@ -42,14 +42,19 @@
 //!   `TunnelEvent::RekeyRequired` is reported, until a draw succeeds. The
 //!   sequence number never restarts within one endpoint, and its first
 //!   value is drawn too unless the configuration gives one.
-//! - **A packet from a party without the passphrase changes nothing.** A
-//!   received packet acts on the tunnel only by the standing of the key
-//!   that decrypted it (`PskDecryptor`): under an adopted key it is
-//!   processed, and keeps the tunnel alive (§5.1); under a key on trial a
-//!   verified Reduced Overhead datagram is delivered and keeps an
-//!   established tunnel alive, and nothing else happens (no tunnel comes
-//!   up, no Disconnect is honoured, no keep-alive is reported); anything
-//!   else is discarded and does not count as tunnel traffic. A keep-alive
+//! - **A packet from a party without the passphrase changes nothing**,
+//!   short of guessing a verified payload, and every guess costs a unit of
+//!   the derivation budget (under 3 in 2^32 each). A received packet acts
+//!   on the tunnel only by the standing of the key that decrypted it
+//!   (`PskDecryptor`): under an adopted key it is processed, and keeps the
+//!   tunnel alive (§5.1); under a proven key on trial (three verified
+//!   packets in a row, none under the adopted key between them) a verified
+//!   packet is processed the same way; under a newer
+//!   key on trial a verified Reduced Overhead datagram is delivered and
+//!   keeps an established tunnel alive, and any other verified message is
+//!   discarded as `KeyOnTrial`; anything else is discarded and does not
+//!   count as tunnel traffic. With no key adopted the first verified
+//!   packet adopts its key and brings the tunnel up (§5.6.2). A keep-alive
 //!   in the legacy encapsulation is honoured only when it carries the MAC
 //!   address the peer's keep-alives have carried. A Future Nonce
 //!   Announcement, which §7.6 sends in the clear, only prepares a key.
@@ -86,8 +91,7 @@ use {
     super::gre::{Nonce, PassphraseSlot, PskKeyLength},
     super::payload::FutureNonce,
     super::psk::{
-        ADOPTION_PACKETS, KeyStanding, Passphrase, PskDecryptor, PskHeaderError, PskRefusal,
-        SendKeys, psk_words,
+        KeyStanding, Passphrase, PskDecryptor, PskHeaderError, PskRefusal, SendKeys, psk_words,
     },
     alloc::boxed::Box,
 };
@@ -394,10 +398,10 @@ pub enum TunnelEvent {
         json: String,
     },
     /// A Future Nonce Announcement arrived (§7.6) and the key of its nonce
-    /// is held ahead. The message is in the clear (Figure 13): it may not
-    /// be the remote endpoint's.
+    /// is held ahead. The message is in the clear (Figure 13) and nothing
+    /// verifies it: anyone can have sent it.
     #[cfg(feature = "psk")]
-    FutureNonce(Nonce),
+    FutureNonceUnverified(Nonce),
     /// The PSK sequence number wrapped and no fresh nonce could be drawn
     /// (§7.2): nothing is sent until a draw succeeds, on the next send or
     /// [`Tunnel::rekey`]. Reported once per wrap.
@@ -448,6 +452,9 @@ pub enum DiscardReason {
     /// under a key not adopted, or a legacy keep-alive that does not carry
     /// the peer's MAC address.
     Unverified,
+    /// A verified message other than a datagram under a key on trial that
+    /// is not yet proven: counted, not acted on.
+    KeyOnTrial,
     /// A Future Nonce Announcement not acted on: received before any key
     /// was adopted, or naming a zero nonce or one of this endpoint's own.
     AnnouncementIgnored,
@@ -470,6 +477,7 @@ impl DiscardReason {
             Self::OwnNonce => "own nonce",
             Self::DerivationBudget => "derivation budget",
             Self::Unverified => "unverified",
+            Self::KeyOnTrial => "key on trial",
             Self::AnnouncementIgnored => "announcement ignored",
             Self::Malformed => "malformed",
         }
@@ -493,7 +501,7 @@ enum Standing {
     /// Decrypted by an adopted key; whether the payload itself is verified.
     #[cfg(feature = "psk")]
     Adopted { verified: bool },
-    /// Decrypted, and verified, by a key on trial.
+    /// Decrypted, and verified, by a key on trial that is not yet proven.
     #[cfg(feature = "psk")]
     Trial,
     /// A Future Nonce Announcement in the clear on a PSK tunnel.
@@ -584,7 +592,9 @@ impl Tunnel {
     /// (§5.6.2); a server waits to hear from the client.
     ///
     /// # Errors
-    /// As [`send_datagram`](Self::send_datagram).
+    /// As [`send_datagram`](Self::send_datagram). The client is then
+    /// `Connecting` with whatever part of the burst was queued before the
+    /// error; its keep-alive timer goes on.
     pub fn start(&mut self, now: Instant) -> Result<()> {
         self.tick(now);
         if self.config.role == Role::Client && self.state == TunnelState::Idle {
@@ -879,8 +889,9 @@ impl Tunnel {
         match standing {
             #[cfg(feature = "psk")]
             Standing::Trial => {
-                if let Some(datagram) = payload.reduced_overhead() {
-                    self.deliver(datagram);
+                match payload.reduced_overhead() {
+                    Some(datagram) => self.deliver(datagram),
+                    None => self.discard(protocol_type, DiscardReason::KeyOnTrial),
                 }
                 Ok(())
             }
@@ -962,6 +973,7 @@ impl Tunnel {
             KeyStanding::Adopted => Standing::Adopted {
                 verified: opened.verified(),
             },
+            KeyStanding::Proven => Standing::Adopted { verified: true },
             _ => Standing::Trial,
         };
         Ok((opened.into_clear(), standing))
@@ -974,9 +986,7 @@ impl Tunnel {
                 self.state = TunnelState::Up;
                 self.events.push_back(TunnelEvent::Up);
                 self.next_keep_alive = now.checked_add(self.config.timings.keep_alive_interval);
-                for _ in 0..self.answering_keep_alives() {
-                    self.queue_keep_alive(false)?;
-                }
+                self.queue_keep_alive(false)?;
             }
             TunnelState::Connecting => {
                 self.state = TunnelState::Up;
@@ -1031,18 +1041,6 @@ impl Tunnel {
         });
     }
 
-    /// Keep-alives a tunnel sends on coming up from idle (§5.6.2: a server
-    /// "shall start sending messages … as soon as it receives the first
-    /// message"): one, or on a PSK tunnel as many as a peer applying the
-    /// same rule needs to adopt this end's key.
-    fn answering_keep_alives(&self) -> u32 {
-        #[cfg(feature = "psk")]
-        if self.psk.is_some() {
-            return ADOPTION_PACKETS;
-        }
-        1
-    }
-
     #[cfg(feature = "psk")]
     fn on_announcement(&mut self, nonce: Nonce, header: &GreHeader, now: Instant) {
         let protocol_type = header.protocol_type;
@@ -1064,7 +1062,9 @@ impl Tunnel {
             })
         };
         match prepared {
-            Ok(()) => self.events.push_back(TunnelEvent::FutureNonce(nonce)),
+            Ok(()) => self
+                .events
+                .push_back(TunnelEvent::FutureNonceUnverified(nonce)),
             Err(reason) => self.discard(protocol_type, reason),
         }
     }

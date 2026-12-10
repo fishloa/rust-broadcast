@@ -204,12 +204,15 @@ fn an_announcement_is_used_and_survives_a_spoof() {
         "the H bit names the coming key's length"
     );
     s.on_datagram(&wire[0], at(21)).unwrap();
-    assert_eq!(events(&mut s), [TunnelEvent::FutureNonce(announced)]);
+    assert_eq!(
+        events(&mut s),
+        [TunnelEvent::FutureNonceUnverified(announced)]
+    );
     s.on_datagram(&spoofed_announcement(0x7777), at(22))
         .unwrap();
     assert_eq!(
         events(&mut s),
-        [TunnelEvent::FutureNonce(Nonce::new(0x7777))],
+        [TunnelEvent::FutureNonceUnverified(Nonce::new(0x7777))],
         "held beside the first, which it does not displace"
     );
     let derived = s.receive_derivations();
