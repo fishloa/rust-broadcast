@@ -1078,12 +1078,15 @@ pub struct ConformanceMonitor {
     // EIT P/F pairing tracking per sub-table (3.6.c)
     eit_pf_pairs: BTreeMap<EitSubTableKey, EitPfPairState>,
 
+    // Earliest clock at which any armed, unreported timeout can expire. The
+    // sweeps run only at or after this deadline, and on a newly noted timer.
+    next_timeout_check: Duration,
+    timeout_sweep_due: bool,
+    #[cfg(test)]
+    use_oracle_sweeps: bool,
+
     // T-STD buffer model (3.3, 3.9, 3.10)
     tstd: TstdModel,
-}
-
-fn section_crc_valid(section_bytes: &[u8]) -> bool {
-    Section::parse(section_bytes).is_ok_and(|s| s.validate_crc().is_ok())
 }
 
 impl ConformanceMonitor {
@@ -1451,22 +1454,23 @@ impl ConformanceMonitor {
                 Vec::new()
             };
             for section_bytes in &sections {
-                self.check_crc_for_si(section_bytes, pid, t);
-                self.check_cat_table_id(section_bytes, pid, t);
-                self.check_nit_table_id(section_bytes, pid, t);
-                self.check_sdt_table_id(section_bytes, pid, t);
-                self.check_eit_table_id(section_bytes, pid, t);
-                self.check_rst_table_id(section_bytes, pid, t);
-                self.check_tdt_table_id(section_bytes, pid, t);
                 let Ok(section) = Section::parse(section_bytes) else {
                     continue;
                 };
-                if section.validate_crc().is_err() {
+                let crc = section.validate_crc();
+                self.check_crc_for_si(section.table_id, &crc, pid, t);
+                self.check_cat_table_id(&section, pid, t);
+                self.check_nit_table_id(&section, pid, t);
+                self.check_sdt_table_id(&section, pid, t);
+                self.check_eit_table_id(&section, pid, t);
+                self.check_rst_table_id(&section, pid, t);
+                self.check_tdt_table_id(&section, pid, t);
+                if crc.is_err() {
                     continue;
                 }
                 self.update_si_repetition(&section, t);
                 self.check_si_min_gap(&section, pid, t);
-                self.check_si_other_section(section_bytes, pid, t);
+                self.check_si_other_section(&section, pid, t);
                 self.track_eit_pf_pair(section_bytes, t);
             }
         }
@@ -1569,8 +1573,13 @@ impl ConformanceMonitor {
 
     /// CRC-check a completed section and, if on PID_PAT, process it.
     fn check_crc_and_process_pat(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
+        let Ok(section) = Section::parse(section_bytes) else {
+            return;
+        };
+        let crc = section.validate_crc();
         // 2.2: CRC check on PAT section.
-        self.check_crc_for_section(section_bytes, pid, t);
+        self.report_crc(section.table_id, &crc, pid, t);
+        let crc_valid = crc.is_ok();
 
         // 1.3.a (W-CONF-1, #1096): the presence timer is armed/refreshed only
         // by a *completed and CRC-valid* table_id 0x00 section. Sections that
@@ -1578,37 +1587,40 @@ impl ConformanceMonitor {
         // the condition the indicator is for — a decoder that cannot acquire
         // the PAT cannot decode the service at all — so they must leave the
         // timer counting.
-        if let Ok(section) = Section::parse(section_bytes)
-            && section.table_id == PAT_TABLE_ID
-            && section.validate_crc().is_ok()
-        {
+        if crc_valid && section.table_id == PAT_TABLE_ID {
             self.pat_timer.refresh(t);
+            self.note_timeout_at(t, self.config.pat_max_interval);
         }
 
-        if section_crc_valid(section_bytes) {
+        if crc_valid {
             self.process_pat_section(section_bytes, t);
         }
     }
 
     /// CRC-check a completed section and, if on a PMT PID, process it.
     fn check_crc_and_process_pmt(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
+        let Ok(section) = Section::parse(section_bytes) else {
+            return;
+        };
+        let crc = section.validate_crc();
         // 2.2: CRC check on PMT section.
-        self.check_crc_for_section(section_bytes, pid, t);
+        self.report_crc(section.table_id, &crc, pid, t);
+        let crc_valid = crc.is_ok();
 
         // 1.5.a (W-CONF-1, #1096): presence is a completed, CRC-valid
         // table_id 0x02 section. Sections that never complete, that fail CRC,
         // or that carry a different table_id on a program_map_PID must leave
         // the timer counting — otherwise 1.5.a never fires on a stream whose
         // PMT no decoder can actually acquire.
-        if let Ok(section) = Section::parse(section_bytes)
+        if crc_valid
             && section.table_id == dvb_si::tables::pmt::TABLE_ID
-            && section.validate_crc().is_ok()
             && let Some(tracking) = self.pmt_trackings.get_mut(&pid)
         {
             tracking.timer.refresh(t);
+            self.note_timeout_at(t, self.config.pmt_max_interval);
         }
 
-        if section_crc_valid(section_bytes) {
+        if crc_valid {
             self.process_pmt_section(section_bytes, pid, t);
         }
     }
@@ -1619,21 +1631,22 @@ impl ConformanceMonitor {
     /// mismatch, emit `CrcError`. TBsys `Buffer_error` tracking (indicator
     /// 3.3) is fed separately, per TS packet, not here — see
     /// [`feed_tbsys_bytes`](Self::feed_tbsys_bytes).
-    fn check_crc_for_section(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
-        let section = match Section::parse(section_bytes) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-
+    fn report_crc(
+        &mut self,
+        table_id: u8,
+        crc: &Result<(), mpeg_ts::error::Error>,
+        pid: Pid,
+        t: Duration,
+    ) {
         // validate_crc returns Ok for short-form sections (no CRC to check).
-        if let Err(mpeg_ts::error::Error::CrcMismatch(..)) = section.validate_crc() {
+        if let Err(mpeg_ts::error::Error::CrcMismatch(..)) = crc {
             self.emit(
                 Indicator::CrcError,
                 Some(pid),
                 t,
                 format!(
                     "CRC-32 mismatch on PID 0x{:04X} (table_id 0x{:02X})",
-                    pid, section.table_id
+                    pid, table_id
                 ),
             );
         }
@@ -1712,20 +1725,22 @@ impl ConformanceMonitor {
     }
 
     /// CRC-check for SI PIDs that are not PAT/PMT (handled via si_reassemblies).
-    fn check_crc_for_si(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
-        self.check_crc_for_section(section_bytes, pid, t);
+    fn check_crc_for_si(
+        &mut self,
+        table_id: u8,
+        crc: &Result<(), mpeg_ts::error::Error>,
+        pid: Pid,
+        t: Duration,
+    ) {
+        self.report_crc(table_id, crc, pid, t);
     }
 
     /// TR 101 290 v1.4.1 Table 5.0b indicator 2.6 — CAT_error, condition 1:
     /// section with `table_id != 0x01` on PID_CAT.
-    fn check_cat_table_id(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
+    fn check_cat_table_id(&mut self, section: &Section<'_>, pid: Pid, t: Duration) {
         if pid != PID_CAT {
             return;
         }
-        let section = match Section::parse(section_bytes) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
         if section.table_id == CAT_TABLE_ID {
             // Valid CAT section — mark as seen.
             self.cat_seen = true;
@@ -1751,14 +1766,10 @@ impl ConformanceMonitor {
     /// (0x72). The absence dimension (NIT_actual missing for the
     /// EN 300 468 §5.1.4 repetition interval) is raised from the shared 3.2
     /// SI timer in `check_presence_timeouts`.
-    fn check_nit_table_id(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
+    fn check_nit_table_id(&mut self, section: &Section<'_>, pid: Pid, t: Duration) {
         if pid != PID_NIT {
             return;
         }
-        let section = match Section::parse(section_bytes) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
         let allowed = section.table_id == NIT_ACTUAL_TABLE_ID
             || section.table_id == NIT_OTHER_TABLE_ID
             || section.table_id == STUFFING_TABLE_ID;
@@ -1780,14 +1791,10 @@ impl ConformanceMonitor {
     /// PID 0x0011 are SDT_actual (0x42), SDT_other (0x46), BAT (0x4A),
     /// stuffing/ST (0x72). The absence dimension (SDT_actual missing) is
     /// raised from the shared 3.2 SI timer in `check_presence_timeouts`.
-    fn check_sdt_table_id(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
+    fn check_sdt_table_id(&mut self, section: &Section<'_>, pid: Pid, t: Duration) {
         if pid != PID_SDT_BAT {
             return;
         }
-        let section = match Section::parse(section_bytes) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
         let allowed = section.table_id == SDT_ACTUAL_TABLE_ID
             || section.table_id == SDT_OTHER_TABLE_ID
             || section.table_id == BAT_TABLE_ID
@@ -1811,14 +1818,10 @@ impl ConformanceMonitor {
     /// schedule actual (0x50..=0x5F), EIT schedule other (0x60..=0x6F),
     /// stuffing/ST (0x72). The absence dimension (EIT P/F actual missing) is
     /// raised from the shared 3.2 SI timer in `check_presence_timeouts`.
-    fn check_eit_table_id(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
+    fn check_eit_table_id(&mut self, section: &Section<'_>, pid: Pid, t: Duration) {
         if pid != PID_EIT {
             return;
         }
-        let section = match Section::parse(section_bytes) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
         let table_id = section.table_id;
         let allowed = table_id == EIT_PF_ACTUAL_TABLE_ID
             || table_id == EIT_PF_OTHER_TABLE_ID
@@ -1845,14 +1848,10 @@ impl ConformanceMonitor {
     /// dimension. `private/specs-verified/dvb/dvb-conformance/tr_101_290.md` clause 3.7: allowed table_ids on
     /// PID 0x0013 are RST (0x71), stuffing/ST (0x72). RST has no documented
     /// absence threshold in Table 5.0c, so there is no presence dimension.
-    fn check_rst_table_id(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
+    fn check_rst_table_id(&mut self, section: &Section<'_>, pid: Pid, t: Duration) {
         if pid != PID_RST {
             return;
         }
-        let section = match Section::parse(section_bytes) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
         let allowed = section.table_id == RST_TABLE_ID || section.table_id == STUFFING_TABLE_ID;
         if !allowed {
             self.emit(
@@ -1872,14 +1871,10 @@ impl ConformanceMonitor {
     /// PID 0x0014 are TDT (0x70), stuffing/ST (0x72), TOT (0x73). The
     /// absence dimension (TDT missing) is raised from the shared 3.2 SI
     /// timer in `check_presence_timeouts`.
-    fn check_tdt_table_id(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
+    fn check_tdt_table_id(&mut self, section: &Section<'_>, pid: Pid, t: Duration) {
         if pid != PID_TDT_TOT {
             return;
         }
-        let section = match Section::parse(section_bytes) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
         let allowed = section.table_id == TDT_TABLE_ID
             || section.table_id == TOT_TABLE_ID
             || section.table_id == STUFFING_TABLE_ID;
@@ -2531,12 +2526,7 @@ impl ConformanceMonitor {
     /// Dispatch `_other` repetition tracking for completed SI sections on
     /// the well-known PIDs. Only sections with `table_id` NIT_other (0x41),
     /// SDT_other (0x46), or EIT P/F other (0x4F) are tracked.
-    fn check_si_other_section(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
-        let section = match Section::parse(section_bytes) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-
+    fn check_si_other_section(&mut self, section: &Section<'_>, pid: Pid, t: Duration) {
         let table_id = section.table_id;
         if table_id != NIT_OTHER_TABLE_ID
             && table_id != SDT_OTHER_TABLE_ID
@@ -2741,7 +2731,9 @@ impl ConformanceMonitor {
     fn recompute_next_timeout(&mut self) {
         let mut next = Duration::MAX;
         let mut consider = |base: Duration, limit: Duration| {
-            let deadline = base.saturating_add(limit).saturating_add(Duration::from_nanos(1));
+            let deadline = base
+                .saturating_add(limit)
+                .saturating_add(Duration::from_nanos(1));
             if deadline < next {
                 next = deadline;
             }
@@ -2778,10 +2770,10 @@ impl ConformanceMonitor {
             }
         }
         for state in self.eit_pf_pairs.values() {
-            if !state.reported {
-                if let Some(first_at) = state.first_incomplete_at {
-                    consider(first_at, self.config.si_eit_pf_interval);
-                }
+            if !state.reported
+                && let Some(first_at) = state.first_incomplete_at
+            {
+                consider(first_at, self.config.si_eit_pf_interval);
             }
         }
         for timer in self.unreferenced_pid_timers.values() {
@@ -2794,7 +2786,9 @@ impl ConformanceMonitor {
 
     /// Pull a newly armed or refreshed deadline into the next-sweep gate.
     fn note_timeout_at(&mut self, base: Duration, limit: Duration) {
-        let deadline = base.saturating_add(limit).saturating_add(Duration::from_nanos(1));
+        let deadline = base
+            .saturating_add(limit)
+            .saturating_add(Duration::from_nanos(1));
         if deadline < self.next_timeout_check {
             self.next_timeout_check = deadline;
         }

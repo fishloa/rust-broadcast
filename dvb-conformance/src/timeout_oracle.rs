@@ -1,12 +1,12 @@
+use crate::{
+    ConformanceMonitor, EIT_PF_ACTUAL_TABLE_ID, EIT_PF_SECTIONS, EitSubTableKey, Indicator,
+    NIT_ACTUAL_TABLE_ID, PID_EIT, PID_NIT, PID_PAT, PID_SDT_BAT, PID_TDT_TOT, SDT_ACTUAL_TABLE_ID,
+    TDT_TABLE_ID,
+};
 use alloc::format;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
 use core::time::Duration;
-use crate::{
-    ConformanceMonitor, EIT_PF_ACTUAL_TABLE_ID, EIT_PF_SECTIONS, EitSubTableKey, Indicator,
-    NIT_ACTUAL_TABLE_ID, PID_EIT, PID_NIT, PID_PAT, PID_SDT_BAT, PID_TDT_TOT,
-    SDT_ACTUAL_TABLE_ID, TDT_TABLE_ID,
-};
 
 impl ConformanceMonitor {
     pub(crate) fn set_oracle_sweeps(&mut self, enabled: bool) {
@@ -390,9 +390,9 @@ fn synthetic_stream() -> Vec<(Duration, [u8; TS_PACKET_SIZE])> {
     let mut steps: Vec<(Duration, [u8; TS_PACKET_SIZE])> = Vec::new();
     let mut packetisers: BTreeMap<u16, SectionPacketiser> = BTreeMap::new();
     let mut add = |steps: &mut Vec<_>, pid: u16, sections: Vec<Vec<u8>>, t: Duration| {
-        let packetiser = packetisers.entry(pid).or_insert_with(|| {
-            SectionPacketiser::new(Pid::from_wire_masked(pid))
-        });
+        let packetiser = packetisers
+            .entry(pid)
+            .or_insert_with(|| SectionPacketiser::new(Pid::from_wire_masked(pid)));
         let refs: Vec<&[u8]> = sections.iter().map(Vec::as_slice).collect();
         for packet in packetiser.packetise(&refs) {
             steps.push((t, packet));
@@ -413,13 +413,20 @@ fn synthetic_stream() -> Vec<(Duration, [u8; TS_PACKET_SIZE])> {
             50 => {
                 add(&mut steps, 0x0000, vec![pat_section()], t);
                 add(&mut steps, 0x0100, vec![pmt_section()], t);
-                add(&mut steps, 0x0012, vec![eit_section(0, 1), eit_section(0, 2)], t);
+                add(
+                    &mut steps,
+                    0x0012,
+                    vec![eit_section(0, 1), eit_section(0, 2)],
+                    t,
+                );
             }
             100 => add(&mut steps, 0x0000, vec![pat_section()], t),
             150 => add(&mut steps, 0x0012, vec![eit_section(1, 1)], t),
             _ => {}
         }
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let key = ((seed >> 32) as u16 & 0x3F).wrapping_add(1);
         let number = ((seed >> 48) & 1) as u8;
         add(&mut steps, 0x0012, vec![eit_section(number, key)], t);
@@ -434,7 +441,7 @@ fn synthetic_stream() -> Vec<(Duration, [u8; TS_PACKET_SIZE])> {
 }
 
 fn compare_streams(name: &str, steps: &[(Duration, [u8; TS_PACKET_SIZE])], cfg: crate::Config) {
-    let mut gated = ConformanceMonitor::with_config(cfg.clone());
+    let mut gated = ConformanceMonitor::with_config(cfg);
     let mut oracle = ConformanceMonitor::with_config(cfg);
     oracle.set_oracle_sweeps(true);
     let mut gated_events = Vec::new();
@@ -454,7 +461,10 @@ fn compare_streams(name: &str, steps: &[(Duration, [u8; TS_PACKET_SIZE])], cfg: 
         .into_iter()
         .map(|count| (count.indicator, count.count))
         .collect();
-    assert_eq!(gated_counts, oracle_counts, "{name}: indicator counts differ");
+    assert_eq!(
+        gated_counts, oracle_counts,
+        "{name}: indicator counts differ"
+    );
 }
 
 #[test]
@@ -541,7 +551,9 @@ fn single_parse_crc_matches_legacy_on_random_and_real_sections() {
         }
     }
     for _ in 0..256u64 {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let template = &sections[(seed as usize) % sections.len()];
         let mut bytes = template.clone();
         let offset = ((seed >> 32) as usize) % bytes.len();

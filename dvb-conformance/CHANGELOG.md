@@ -4,7 +4,7 @@
 
 ### Changed
 
-- `ConformanceMonitor::feed` runs presence and EIT P/F pairing sweeps only when an armed timer can expire, instead of walking every tracked PID and sub-table per packet; event timing is unchanged.
+- `ConformanceMonitor::feed` skips presence and EIT P/F sweeps until an armed timer can expire and parses/CRC-validates each PAT, PMT and SI section once instead of up to four times; indicator events and timings are unchanged. On a 300-sub-table EIT load the measured median feed time fell 95.0% (66.3 ms to 3.33 ms on `france2.ts`) and 75.7% (266 ms to 64.6 ms on the SI-heavy France TNT capture).
 
 ### Documentation
 
