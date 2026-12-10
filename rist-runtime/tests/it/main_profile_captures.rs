@@ -212,7 +212,9 @@ mod psk {
     }
 }
 
-fn merged(prefix: &str) -> Option<(Vec<(u16, Vec<u8>)>, usize)> {
+type Numbered = Vec<(u16, Vec<u8>)>;
+
+fn merged(prefix: &str) -> Option<(Numbered, usize)> {
     let a = media(&format!("{prefix}-pathA"), |p| p.body.to_vec())?;
     let b = media(&format!("{prefix}-pathB"), |p| p.body.to_vec())?;
     let mut agg = Aggregator::new(BondingBounds::for_profile(Profile::Device));

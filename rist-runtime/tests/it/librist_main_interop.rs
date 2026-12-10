@@ -122,7 +122,7 @@ struct Driver {
 
 impl Driver {
     fn now(&self) -> Instant {
-        Instant::from_instant(self.base, StdInstant::now())
+        Instant::after_epoch(self.base.elapsed())
     }
 
     fn pump(&mut self, events: &mut Vec<TunnelEvent>) {
@@ -215,7 +215,7 @@ fn ours_to_ristreceiver(psk: bool) {
     let begun = StdInstant::now();
     while received.len() < expected.len() && begun.elapsed() < HANG_GUARD {
         d.pump(&mut events);
-        let up = events.iter().any(|e| *e == TunnelEvent::Up);
+        let up = events.contains(&TunnelEvent::Up);
         if up && last_rtcp.elapsed() >= RTCP_EVERY {
             d.tunnel
                 .send_datagram(LOCAL_RTCP_PORT, RTCP_PORT, &sender_report())

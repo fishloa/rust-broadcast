@@ -180,7 +180,7 @@ impl TunnelTimings {
 
 /// PSK settings of a tunnel (§7).
 #[cfg(feature = "psk")]
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PskConfig {
     passphrase: Passphrase,
     nonce: Nonce,
@@ -201,6 +201,16 @@ impl PskConfig {
             nonce,
             key_length,
         })
+    }
+}
+
+#[cfg(feature = "psk")]
+impl core::fmt::Debug for PskConfig {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PskConfig")
+            .field("nonce", &self.nonce)
+            .field("key_length", &self.key_length)
+            .finish_non_exhaustive()
     }
 }
 
@@ -236,8 +246,10 @@ impl TunnelConfig {
     /// other capability, sequence numbers from 0.
     #[must_use]
     pub fn new(role: Role, mac: MacAddress, timings: TunnelTimings) -> Self {
-        let mut capabilities = Capabilities::default();
-        capabilities.reduced_overhead = true;
+        let capabilities = Capabilities {
+            reduced_overhead: true,
+            ..Capabilities::default()
+        };
         Self {
             role,
             mac,

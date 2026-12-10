@@ -25,8 +25,8 @@ use broadcast_core::{Parse, Serialize};
 use crate::error::{Error, Result};
 
 const FLAG_C: u16 = 0x8000;
-const RESERVED_BIT1: u16 = 0x4000;
-const RESERVED_BIT1_SHIFT: u32 = 14;
+const RESERVED_LEAD: u16 = 0x4000;
+const RESERVED_LEAD_SHIFT: u32 = 14;
 const FLAG_K: u16 = 0x2000;
 const FLAG_S: u16 = 0x1000;
 const RESERVED0_MASK: u16 = 0x0F80;
@@ -427,7 +427,7 @@ impl<'a> Parse<'a> for GreHeader {
             nonce,
             sequence,
             reserved_bit1: ReservedZero::from_bits(u64::from(
-                (flags & RESERVED_BIT1) >> RESERVED_BIT1_SHIFT,
+                (flags & RESERVED_LEAD) >> RESERVED_LEAD_SHIFT,
             )),
             reserved0: ReservedZero::from_bits(u64::from(
                 (flags & RESERVED0_MASK) >> RESERVED0_SHIFT,
@@ -448,7 +448,7 @@ impl GreHeader {
 
     fn flags(&self) -> u16 {
         let mut flags = (u16::from(self.rist_version.bits()) << RV_SHIFT)
-            | ((self.reserved_bit1.get() as u16) << RESERVED_BIT1_SHIFT)
+            | ((self.reserved_bit1.get() as u16) << RESERVED_LEAD_SHIFT)
             | ((self.reserved0.get() as u16) << RESERVED0_SHIFT)
             | GRE_VERSION;
         if self.checksum.is_some() {
