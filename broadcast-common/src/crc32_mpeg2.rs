@@ -18,7 +18,7 @@ const TABLE_ENTRIES: usize = 256;
 /// Bytes consumed per slicing-by-8 step.
 const SLICE_BYTES: usize = 8;
 /// Bytes of the register that can be folded directly into the first four table rows.
-const SLICE_HALF: usize = SLICE_BYTES / 2;
+const SLICE_FIRST_ROWS: usize = SLICE_BYTES / CRC_STEP_BITS as usize;
 /// Bit shifts of one table/compute step (MSB-first, no reflection).
 const CRC_HI_SHIFT: u32 = 24;
 const CRC_STEP_BITS: u32 = 8;
@@ -87,15 +87,15 @@ pub fn update(mut state: u32, bytes: &[u8]) -> u32 {
     let mut groups = bytes.chunks_exact(SLICE_BYTES);
     for group in &mut groups {
         let mut word = state;
-        for (index, &byte) in group.iter().enumerate().take(SLICE_HALF) {
-            word ^= u32::from(byte) << ((SLICE_HALF - 1 - index) as u32 * CRC_STEP_BITS);
+        for (index, &byte) in group.iter().enumerate().take(SLICE_FIRST_ROWS) {
+            word ^= u32::from(byte) << ((SLICE_FIRST_ROWS - 1 - index) as u32 * CRC_STEP_BITS);
         }
         let word_bytes = word.to_be_bytes();
         let mut mixed = 0u32;
-        for (index, &idx) in word_bytes.iter().enumerate().take(SLICE_HALF) {
+        for (index, &idx) in word_bytes.iter().enumerate().take(SLICE_FIRST_ROWS) {
             mixed ^= SLICE_TABLES[SLICE_BYTES - 1 - index][idx as usize];
         }
-        for (index, &byte) in group.iter().enumerate().skip(SLICE_HALF) {
+        for (index, &byte) in group.iter().enumerate().skip(SLICE_FIRST_ROWS) {
             mixed ^= SLICE_TABLES[SLICE_BYTES - 1 - index][byte as usize];
         }
         state = mixed;
