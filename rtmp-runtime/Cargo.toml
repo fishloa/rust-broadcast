@@ -47,6 +47,7 @@ name = "capture_publish"
 required-features = ["tokio"]
 
 [dev-dependencies]
+criterion  = { workspace = true }
 serde_json = { workspace = true }
 test-alloc = { path = "../test-alloc" }
 test-fixtures = { path = "../test-fixtures" }
@@ -58,3 +59,7 @@ workspace = true
 [[example]]
 name = "parse_target"
 required-features = ["target"]
+
+[[bench]]
+name    = "chunk"
+harness = false
