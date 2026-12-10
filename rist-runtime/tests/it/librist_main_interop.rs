@@ -2,7 +2,7 @@
 //! our tunnel client sends a stream that `ristreceiver -p 1` plays out, and
 //! `ristsender -p 1` sends a stream our tunnel server receives; each in the
 //! clear and with PSK AES-128. The transport stream is the plain capture's
-//! (`private/fixtures/rist-main/main-plain.dgrams`), and what comes out must
+//! (`private/fixtures/rist/main-profile/main-plain.dgrams`), and what comes out must
 //! be that stream, packet for packet.
 //!
 //! Skips loudly when the tools are not on `PATH`; `RIST_REQUIRE_LIBRIST=1`

@@ -1555,7 +1555,7 @@ def rtpdump_payloads(data: bytes) -> list[bytes]:
 
 
 def proxy_log_payloads(data: bytes) -> list[bytes]:
-    """The `.dgrams` proxy log of `private/fixtures/rist-main`: direction byte, 16-bit length, datagram."""
+    """The `.dgrams` proxy log of `private/fixtures/rist/main-profile`: direction byte, 16-bit length, datagram."""
     out = []
     off = 0
     while off + 3 <= len(data) and len(out) < UDP_PAYLOAD_LIMIT:

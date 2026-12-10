@@ -1,4 +1,4 @@
-//! The librist 0.2.18 Main Profile captures (`private/fixtures/rist-main/`,
+//! The librist 0.2.18 Main Profile captures (`private/fixtures/rist/main-profile/`,
 //! see its PROVENANCE.md): every UDP datagram both ways of a plain run, a
 //! PSK AES-128 run, a two-path redundant run and a two-path load-share run,
 //! recorded through a UDP proxy. Each record is a direction byte, a 16-bit
@@ -14,7 +14,7 @@ use rist_runtime::bonding::{Aggregator, BondingBounds, Fed};
 use rist_runtime::tunnel::{GrePacket, ProtocolType, RistVersion, TunnelPayload, VsfPacket};
 use rtp_packet::RtpPacket;
 
-const DIR: &str = "rist-main";
+const DIR: &str = "rist/main-profile";
 const SENDER_TO_RECEIVER: u8 = 0;
 const RECORD_HEADER: usize = 3;
 const PT_MP2T: u8 = 33;

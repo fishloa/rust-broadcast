@@ -46,7 +46,6 @@ const TOPIC_DIRS: &[&str] = &[
     "rtmp",
     "srt",
     "rist",
-    "rist-main",
     "webrtc",
     "flute",
     "ule",
