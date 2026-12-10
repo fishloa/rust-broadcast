@@ -66,6 +66,8 @@ struct Run {
     missing: Vec<String>,
     /// Sample decode times per track, split at each `PeriodChanged`.
     periods: Vec<BTreeMap<u32, Vec<i64>>>,
+    /// Notices, in order.
+    notices: Vec<dash_runtime::client::Notice>,
 }
 
 /// Drive `client` with `list` against an origin that holds `imports` (path
@@ -138,6 +140,7 @@ fn run(list: &str, imports: &[(&str, String)], media: &[&str]) -> Run {
                     );
                 }
                 Output::Fatal(kind) => panic!("fatal {kind:?}"),
+                Output::Notice(n) => out.notices.push(n),
                 _ => {}
             }
         }
@@ -536,4 +539,25 @@ fn mpdlink_parameters_reach_the_imported_mpd_request() {
         "http://dash.test/imported/ad1/manifest.mpd?t=1"
     );
     assert_eq!(headers, vec![("X-Ad".to_owned(), "p=2, q=3".to_owned())]);
+}
+
+#[test]
+fn a_negative_resolution_offset_is_read_as_zero_with_a_notice() {
+    // A negative offset would put resolution after PeriodStart, which the
+    // playhead cannot reach while the Period is unresolved; it is read as 0
+    // (resolve at PeriodStart, here 0 s, so at once) and reported.
+    let list = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S">
+      <Period id="p" duration="PT6S"><ImportedMPD earliestResolutionTimeOffset="-5">imported/ad1/manifest.mpd</ImportedMPD></Period>
+     </MPD>"#;
+    let run = run(
+        list,
+        &[("/imported/ad1/manifest.mpd", ad_mpd())],
+        &["/imported/ad1/"],
+    );
+    assert_eq!(run.requests[0], "import /imported/ad1/manifest.mpd");
+    assert_eq!(
+        run.notices,
+        [dash_runtime::client::Notice::ResolutionOffsetCoerced]
+    );
+    assert_eq!(run.periods.len(), 1);
 }

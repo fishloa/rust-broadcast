@@ -144,22 +144,40 @@ pub fn merge(target: &mut Mpd, period: usize, imported: &Mpd, document: &Url) ->
 
 /// The playhead position from which a Linked Period may be resolved:
 /// `PeriodStart - @earliestResolutionTimeOffset` (Table 5, default 60 s per
-/// the schema), never before the presentation start. `INF` (a valid
-/// `xs:double`) and any offset past `PeriodStart` resolve at once; a
-/// negative or NaN offset is read as 0, resolving at `PeriodStart`.
+/// the schema), never before the presentation start. `period_start` is the
+/// PeriodStart derived by 5.3.2.1, which a Period without `@start` still
+/// has. `INF` (a valid `xs:double`) and any offset past `PeriodStart`
+/// resolve at once.
 #[must_use]
-pub fn earliest_resolution(period: &Period) -> Duration {
-    let start = period.start.unwrap_or_default();
+pub fn earliest_resolution(period: &Period, period_start: Duration) -> Resolution {
     let offset = period
         .imported_mpd
         .as_ref()
         .and_then(|i| i.earliest_resolution_time_offset)
         .unwrap_or(DEFAULT_EARLIEST_RESOLUTION_SECONDS);
-    if offset.is_nan() || offset <= 0.0 {
-        return start;
+    if offset.is_nan() || offset < 0.0 {
+        return Resolution {
+            at: period_start,
+            coerced: true,
+        };
     }
     let offset = Duration::try_from_secs_f64(offset).unwrap_or(Duration::MAX);
-    start.saturating_sub(offset)
+    Resolution {
+        at: period_start.saturating_sub(offset),
+        coerced: false,
+    }
+}
+
+/// When a Linked Period may be resolved, from [`earliest_resolution`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Resolution {
+    /// The smallest playhead position, from the presentation start.
+    pub at: Duration,
+    /// The offset was negative or NaN and was read as 0, so the Linked
+    /// Period resolves at its PeriodStart: resolving after it would wait for
+    /// a playhead that cannot pass an unresolved Period.
+    pub coerced: bool,
 }
 
 /// The schema's default `@earliestResolutionTimeOffset` (5.3.2.6.2).

@@ -262,9 +262,9 @@ pub struct DashClient {
     /// Presentation time, in microseconds, of the latest Media Segment start
     /// requested: the playhead a Linked Period's resolution waits for.
     issued_us: i128,
-    /// The last MPD request: the MPD URL and the URL sent with its Annex I
-    /// parameters.
-    mpd_sent: Option<(Url, Url)>,
+    /// The last MPD request: the MPD URL, the URL sent with its Annex I
+    /// parameters, and the query those parameters added.
+    mpd_sent: Option<(Url, Url, Option<String>)>,
     periods: Vec<PeriodRun>,
     issue: usize,
     deliver: usize,
@@ -450,6 +450,28 @@ fn retain_current_boundaries(
         (key.0, key.1, key.2) != (at.period, at.set, at.rep) || current.contains(key)
     });
 }
+
+/// `url` without a trailing `applied` query the client added itself: a
+/// redirect that keeps the query must not make the parameters part of the
+/// MPD URL, or the next request would carry them twice.
+fn without_query_suffix(mut url: Url, applied: &str) -> Url {
+    let kept = match url.query() {
+        Some(q) if q == applied => None,
+        Some(q) => match q
+            .strip_suffix(applied)
+            .and_then(|rest| rest.strip_suffix(PARAMETER_SEPARATOR))
+        {
+            Some(rest) => Some(rest.to_owned()),
+            None => return url,
+        },
+        None => return url,
+    };
+    url.set_query(kept.as_deref());
+    url
+}
+
+/// Annex I.3.5.2: the separator between parameters of a query.
+const PARAMETER_SEPARATOR: char = '&';
 
 impl DashClient {
     /// A client for the MPD in `config`. Performs no I/O.
@@ -818,6 +840,7 @@ impl DashClient {
         let mpd = self.mpd.as_ref().ok_or("no_mpd")?;
         let timings = period_timings(mpd);
         let mut pending = Vec::new();
+        let mut coerced = false;
         for (index, period) in mpd.periods.iter().enumerate() {
             let Some(import) = &period.imported_mpd else {
                 continue;
@@ -828,12 +851,10 @@ impl DashClient {
             let url = document
                 .join(&import.url)
                 .map_err(|_| "bad_imported_mpd_url")?;
-            let earliest = crate::mpd::list::earliest_resolution(period);
-            let start = timings
-                .get(index)
-                .and_then(|t| t.start)
-                .map_or(0, duration_micros);
-            let ready_us = start.min(duration_micros(earliest));
+            let start = timings.get(index).and_then(|t| t.start).unwrap_or_default();
+            let resolution = crate::mpd::list::earliest_resolution(period, start);
+            coerced |= resolution.coerced;
+            let ready_us = duration_micros(resolution.at);
             let id = u32::try_from(pending.len()).map_err(|_| "too_many_imported_mpds")?;
             pending.push(PendingImport {
                 id,
@@ -843,6 +864,9 @@ impl DashClient {
             });
         }
         self.pending_imports = pending;
+        if coerced {
+            self.notice_once(Notice::ResolutionOffsetCoerced);
+        }
         self.start_list_periods();
         Ok(())
     }
@@ -892,7 +916,7 @@ impl DashClient {
             let p = &self.pending_imports[at];
             (p.id, p.period, p.url.clone())
         };
-        let (url, headers) = self.with_params(&url, REQUEST_MPD_LINK, |mpd, query| {
+        let (url, headers, _) = self.with_params(&url, REQUEST_MPD_LINK, |mpd, query| {
             match mpd.periods.get(period) {
                 Some(p) => crate::mpd::urls::period_request_params(mpd, p, query),
                 None => crate::mpd::urls::mpd_request_params(mpd, query),
@@ -1386,21 +1410,22 @@ impl DashClient {
             crate::mpd::urls::RequestParams,
             crate::mpd::urls::UrlQueryNotUnderstood,
         >,
-    ) -> (Url, Vec<(String, String)>) {
+    ) -> (Url, Vec<(String, String)>, Option<String>) {
         let (Some(mpd), Some(document)) = (self.mpd.as_ref(), self.doc_url.as_ref()) else {
-            return (url.clone(), Vec::new());
+            return (url.clone(), Vec::new(), None);
         };
         let Ok(all) = params(mpd, self.mpd_query.as_deref()) else {
-            return (url.clone(), Vec::new());
+            return (url.clone(), Vec::new(), None);
         };
         let chosen = all.for_request(kind, url, document);
-        let mut out = url.clone();
-        if let Some(q) = chosen.query().filter(|q| !q.is_empty())
-            && let Ok(joined) = Url::parse(&append_query(url.as_str(), &q))
-        {
-            out = joined;
+        let query = chosen.query().filter(|q| !q.is_empty());
+        let joined = query
+            .as_deref()
+            .and_then(|q| Url::parse(&append_query(url.as_str(), q)).ok());
+        match joined {
+            Some(out) => (out, chosen.headers(), query),
+            None => (url.clone(), chosen.headers(), None),
         }
-        (out, chosen.headers())
     }
 
     pub(super) fn accept_final_url(&self, final_url: &str) -> Option<Url> {
@@ -1408,7 +1433,8 @@ impl DashClient {
         // The URL the client sent carries its Annex I parameters; holding it
         // as the MPD URL would apply them again on the next request.
         let parsed = match &self.mpd_sent {
-            Some((base, sent)) if *sent == parsed => base.clone(),
+            Some((base, sent, _)) if *sent == parsed => base.clone(),
+            Some((_, _, Some(applied))) => without_query_suffix(parsed, applied),
             _ => parsed,
         };
         if !matches!(parsed.scheme(), "http" | "https") || self.downgrades(&parsed) {

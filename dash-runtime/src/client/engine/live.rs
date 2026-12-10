@@ -528,10 +528,10 @@ impl DashClient {
         if let Some(u) = self.update_url() {
             url = u;
         }
-        let (sent, headers) = self.with_params(&url, REQUEST_MPD, |mpd, query| {
+        let (sent, headers, applied) = self.with_params(&url, REQUEST_MPD, |mpd, query| {
             crate::mpd::urls::mpd_request_params(mpd, query)
         });
-        self.mpd_sent = Some((url, sent.clone()));
+        self.mpd_sent = Some((url, sent.clone(), applied));
         Some(Action::FetchMpd {
             url: sent,
             validators,
