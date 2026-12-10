@@ -1,5 +1,5 @@
 //! SMPTE ST 2110-20 and -30 payloads against `ffmpeg`-generated streams
-//! (`private/fixtures/st2110-video/`, `private/fixtures/st2110-audio/`, see
+//! (`private/fixtures/rtp/st2110-video/`, `private/fixtures/rtp/st2110-audio/`, see
 //! their `PROVENANCE.md`): every packet parses and writes back byte for byte,
 //! the reader returns exactly the samples `ffmpeg` encodes (regenerated with
 //! `ffmpeg` when it is installed), and the header fields agree with
@@ -126,8 +126,8 @@ fn tshark(packets: &[Vec<u8>], decode_as: &[&str], fields: &[&str]) -> Option<Ve
     )
 }
 
-const AUDIO: &str = "st2110-audio/l24-48k-st-2ch-1ms";
-const AUDIO_SDP: &str = "st2110-audio/l24.sdp";
+const AUDIO: &str = "rtp/st2110-audio/l24-48k-st-2ch-1ms";
+const AUDIO_SDP: &str = "rtp/st2110-audio/l24.sdp";
 const AUDIO_FRAMES: usize = 96_000;
 
 fn audio_format(sdp: &str) -> PcmFormat {
@@ -254,31 +254,31 @@ struct Video {
 
 const VIDEO: [Video; 4] = [
     Video {
-        rel: "st2110-video/ycbcr422-8-320x180",
+        rel: "rtp/st2110-video/ycbcr422-8-320x180",
         pix_fmt: "uyvy422",
         codec: "rawvideo",
         filter: None,
     },
     Video {
-        rel: "st2110-video/ycbcr422-10-320x180",
+        rel: "rtp/st2110-video/ycbcr422-10-320x180",
         pix_fmt: "yuv422p10",
         codec: "bitpacked",
         filter: None,
     },
     Video {
-        rel: "st2110-video/rgb-8-320x180",
+        rel: "rtp/st2110-video/rgb-8-320x180",
         pix_fmt: "rgb24",
         codec: "rawvideo",
         filter: None,
     },
     Video {
-        rel: "st2110-video/ycbcr422-8-320x180-tff",
+        rel: "rtp/st2110-video/ycbcr422-8-320x180-tff",
         pix_fmt: "uyvy422",
         codec: "rawvideo",
         filter: Some("setfield=tff"),
     },
 ];
-const RFC_4175_420: &str = "st2110-video/ycbcr420-8-320x180";
+const RFC_4175_420: &str = "rtp/st2110-video/ycbcr420-8-320x180";
 const FRAMES: usize = 2;
 /// The `pkt_size` the fixtures were made with (1400) less the 12-octet RTP
 /// header: ffmpeg's payload budget.
