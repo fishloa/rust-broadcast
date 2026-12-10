@@ -837,9 +837,12 @@ impl Serialize for PmtSection<'_> {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
-        check_descriptor_loop_len(self.program_info.len(), "PMT program_info_length")?;
+        check_descriptor_loop_len(
+            self.program_info.len(),
+            "PMT program_info descriptor loop",
+        )?;
         for stream in &self.streams {
-            check_descriptor_loop_len(stream.es_info.len(), "PMT ES_info_length")?;
+            check_descriptor_loop_len(stream.es_info.len(), "PMT ES_info descriptor loop")?;
         }
         super::check_psi_section_length(len - MIN_HEADER_LEN)?;
         need_out(buf, len, "PmtSection")?;
@@ -1135,7 +1138,7 @@ mod tests {
         assert_eq!(
             pmt.serialize_into(&mut buf).unwrap_err(),
             Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
-                "PMT program_info_length",
+                "PMT program_info descriptor loop",
                 MAX_DESCRIPTOR_LOOP_LEN as u64,
                 MAX_DESCRIPTOR_LOOP_LEN as u64 + 1,
             ))
@@ -1147,7 +1150,10 @@ mod tests {
     /// is checked on the loop rule itself (§2.4.4.9).
     #[test]
     fn descriptor_loop_len_accepts_1023_and_refuses_1024_for_both_loops() {
-        for what in ["PMT program_info_length", "PMT ES_info_length"] {
+        for what in [
+            "PMT program_info descriptor loop",
+            "PMT ES_info descriptor loop",
+        ] {
             check_descriptor_loop_len(MAX_DESCRIPTOR_LOOP_LEN, what).expect("boundary fits");
             assert_eq!(
                 check_descriptor_loop_len(MAX_DESCRIPTOR_LOOP_LEN + 1, what).unwrap_err(),
@@ -1178,7 +1184,7 @@ mod tests {
         assert_eq!(
             pmt.serialize_into(&mut buf).unwrap_err(),
             Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
-                "PMT ES_info_length",
+                "PMT ES_info descriptor loop",
                 MAX_DESCRIPTOR_LOOP_LEN as u64,
                 MAX_DESCRIPTOR_LOOP_LEN as u64 + 1,
             ))

@@ -2708,10 +2708,15 @@ fn first_hevc_nal_type(annexb: &[u8]) -> Option<u8> {
 /// the same `BufferCapExceeded` shape callers saw before the check moved.
 fn map_psi_serialize_error(what: &'static str, error: dvb_si::Error) -> Error {
     match error {
-        dvb_si::Error::LimitExceeded(exceeded) => Error::BufferCapExceeded {
-            what: exceeded.what,
-            cap: exceeded.limit as usize,
-        },
+        dvb_si::Error::LimitExceeded(exceeded) => {
+            let Ok(cap) = usize::try_from(exceeded.limit) else {
+                return Error::InvalidInput(what);
+            };
+            Error::BufferCapExceeded {
+                what: exceeded.what,
+                cap,
+            }
+        }
         _ => Error::InvalidInput(what),
     }
 }

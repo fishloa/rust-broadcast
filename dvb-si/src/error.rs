@@ -73,7 +73,9 @@ pub enum Error {
         available: usize,
     },
 
-    /// A whole document exceeded the named byte limit it was read under.
+    /// A whole document exceeded the named byte limit it was read under, such
+    /// as a decompressed carousel module. It is a read budget, not a wire
+    /// field's spec maximum: serializers use [`Self::LimitExceeded`] instead.
     #[error("{limit_name} exceeds the configured limit of {limit_bytes} bytes")]
     #[non_exhaustive]
     TooLarge {

@@ -445,7 +445,7 @@ pub(crate) fn check_loop_reaches_crc(
 
 /// Largest `section_length` a PSI section may declare: ITU-T H.222.0 §2.4.4.6
 /// (generic semantics, Table 2-30) caps the 12-bit field's first two bits to
-/// `'00'`, so the remaining 10 bytes count at most 1021 including the CRC.
+/// `'00'`, so the remaining 10 bits count at most 1021 including the CRC.
 /// Cited for PAT (§2.4.4.4), CAT (§2.4.4.7) and PMT (§2.4.4.9).
 pub const PSI_SECTION_LENGTH_MAX: usize = 0x3FD;
 
