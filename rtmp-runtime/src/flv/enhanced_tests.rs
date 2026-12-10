@@ -747,3 +747,71 @@ fn a_short_output_buffer_is_an_error() {
     let mut exact = vec![0u8; tag.serialized_len()];
     assert_eq!(tag.serialize_into(&mut exact).unwrap(), 7);
 }
+
+/// A constructed message serializes only to bytes that parse back to the
+/// same message: a non-canonical spelling of a listed value (an `Unknown`
+/// FourCC holding `avc1`, a `Reserved` code a variant names) is refused, and
+/// a multitrack `Metadata` message of `VideoFrameType` 5 is not read back as
+/// a command.
+#[test]
+fn constructed_messages_serialize_to_what_parses_back_equal() {
+    let unknown_avc = ExVideoTag::single(
+        FrameType::Inter,
+        VideoPacketType::CodedFrames,
+        ExVideoTrack::new(
+            VideoFourCc::Unknown(u32::from_be_bytes(*b"avc1")),
+            &[1, 2, 3, 4],
+        ),
+    );
+    if let Ok(bytes) = unknown_avc.try_to_bytes() {
+        assert_eq!(ExVideoTag::parse(&bytes).unwrap(), unknown_avc);
+    }
+    let reserved_listed = ExVideoTag::single(
+        FrameType::Keyframe,
+        VideoPacketType::Reserved(1),
+        ExVideoTrack::new(VideoFourCc::Av1, &[1]),
+    );
+    if let Ok(bytes) = reserved_listed.try_to_bytes() {
+        assert_eq!(ExVideoTag::parse(&bytes).unwrap(), reserved_listed);
+    }
+    let unknown_opus = ExAudioTag::single(
+        AudioPacketType::CodedFrames,
+        ExAudioTrack::new(AudioFourCc::Unknown(u32::from_be_bytes(*b"Opus")), &[1]),
+    );
+    if let Ok(bytes) = unknown_opus.try_to_bytes() {
+        assert_eq!(ExAudioTag::parse(&bytes).unwrap(), unknown_opus);
+    }
+    let metadata = ExVideoTag::new(
+        FrameType::VideoInfo,
+        VideoPacketType::Metadata,
+        ExVideoBody::Tracks(ExTracks::Multitrack {
+            multitrack_type: AvMultitrackType::OneTrack,
+            tracks: vec![ExVideoTrack::new(VideoFourCc::Av1, &[0x05])],
+        }),
+    );
+    if let Ok(bytes) = metadata.try_to_bytes() {
+        assert_eq!(ExVideoTag::parse(&bytes).unwrap(), metadata);
+    }
+}
+
+/// `colorInfo` writes back to the values it is read from ("Metadata Frame").
+#[test]
+fn color_info_round_trips_through_its_values() {
+    let info = ColorInfo {
+        bit_depth: Some(10.0),
+        color_primaries: Some(9.0),
+        transfer_characteristics: Some(16.0),
+        matrix_coefficients: Some(9.0),
+        max_fall: Some(400.0),
+        max_cll: Some(1000.0),
+        mdcv: vec![
+            ("redX".to_string(), 0.68),
+            ("maxLuminance".to_string(), 1000.0),
+        ],
+    };
+    let values = info.to_values();
+    assert_eq!(values[0], Amf0Value::String(COLOR_INFO.to_string()));
+    assert_eq!(ColorInfo::from_values(&values), Some(info));
+    let empty = ColorInfo::default();
+    assert_eq!(ColorInfo::from_values(&empty.to_values()), Some(empty));
+}

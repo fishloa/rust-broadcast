@@ -1758,6 +1758,14 @@ impl ColorInfo {
     }
 }
 
+impl ColorInfo {
+    /// The `colorInfo` name and object this value writes.
+    #[must_use]
+    pub fn to_values(&self) -> Vec<Amf0Value> {
+        Vec::new()
+    }
+}
+
 fn object_pairs(value: &Amf0Value) -> Option<&[(String, Amf0Value)]> {
     match value {
         Amf0Value::Object(pairs) | Amf0Value::EcmaArray(pairs) => Some(pairs),
