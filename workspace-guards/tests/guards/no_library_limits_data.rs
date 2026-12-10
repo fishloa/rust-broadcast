@@ -922,12 +922,12 @@ pub const TABLE: &[Crate] = &[
                 WIRE_FIELD,
             ),
             (
-                "src/mp4esds.rs",
+                "src/mp4esds/mod.rs",
                 "const MAX_DESCRIPTOR_SIZE: usize = 268_435_455;",
                 WIRE_FIELD,
             ),
             (
-                "src/mp4esds.rs",
+                "src/mp4esds/mod.rs",
                 "const MAX_VARINT_BYTES: usize = 4;",
                 WIRE_FIELD,
             ),
