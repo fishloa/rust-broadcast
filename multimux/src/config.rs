@@ -6096,6 +6096,21 @@ mod tests {
         dashif_cfg(r#", "max_object_bytes": 1073741824"#).expect("1 GiB allowed");
     }
 
+    /// Characterization (#4538): each malformed publishing point is refused
+    /// naming the field.
+    #[test]
+    fn dashif_ingest_publishing_point_is_validated() {
+        for point in ["live", "/live?x=1", "/a//b"] {
+            match dashif_cfg(&format!(r#", "publishing_point": "{point}""#)) {
+                Err(MultimuxError::ConfigInvalid { field, .. }) => {
+                    assert_eq!(field, ConfigField::RoutesInputPublishingPoint, "{point}");
+                }
+                other => panic!("{point}: expected ConfigInvalid, got {other:?}"),
+            }
+        }
+        dashif_cfg(r#", "publishing_point": "/live""#).expect("valid point");
+    }
+
     /// The route's `Debug` never prints an ingest credential.
     #[test]
     fn dashif_ingest_debug_redacts_the_auth_secret() {

@@ -457,6 +457,46 @@ mod tests {
         }
     }
 
+    /// Characterization (#4538): the label, `Debug` and `build` refusal of
+    /// every non-HTTP kind, pinned before a push kind is added.
+    #[test]
+    fn non_http_kinds_have_their_labels_and_are_not_buildable() {
+        let srt = OutputKind::SrtPush {
+            socket: crate::config::UdpSocketSpec::default(),
+            url: "srt://h:9000".into(),
+            format: None,
+            reconnect: None,
+        };
+        let rtmp = OutputKind::RtmpPush {
+            url: "rtmp://h/app/key".into(),
+            format: None,
+            reconnect: None,
+        };
+        let rtsp = OutputKind::RtspPush {
+            url: "rtsp://h/x".into(),
+            format: None,
+            reconnect: None,
+        };
+        let whep = OutputKind::Whep {
+            listen: "127.0.0.1:0".into(),
+        };
+        for (kind, label) in [
+            (&srt, "srt_push"),
+            (&rtmp, "rtmp_push"),
+            (&rtsp, "rtsp_push"),
+            (&whep, "whep"),
+        ] {
+            assert_eq!(kind.name(), label);
+            assert!(matches!(
+                kind.build(),
+                Err(crate::MultimuxError::OutputNotBuildable { kind }) if kind == label
+            ));
+        }
+        assert_eq!(format!("{:?}", OutputKind::Dash), "Dash");
+        assert_eq!(format!("{:?}", OutputKind::Catchup), "Catchup");
+        assert_eq!(format!("{whep:?}"), "Whep { listen: \"127.0.0.1:0\" }");
+    }
+
     /// Merging every output's manifest routes must not panic.
     ///
     /// `Router::merge` panics at runtime when both routers set a fallback, and
