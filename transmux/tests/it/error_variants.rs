@@ -71,17 +71,14 @@ fn flv_error_display_is_exact_for_every_variant() {
             FlvError::tag_overrun(13, 20, 4),
             "FLV tag at offset 13 overruns buffer: need 20, have 4",
         ),
-        (
-            FlvError::NoSupportedTrack,
-            "FLV carried no supported track (need AVC video or AAC audio)",
-        ),
+        (FlvError::NoSupportedTrack, "FLV carried no supported track"),
         (
             FlvError::header_too_large(99, 64),
             "FLV header DataOffset 99 exceeds the maximum accepted 64 bytes",
         ),
         (
             FlvError::unsupported_codec("HEVC"),
-            "codec HEVC has no FLV carriage in this crate (only AVC + AAC)",
+            "codec HEVC has no FLV carriage",
         ),
         (
             FlvError::Codec(Error::box_size_underflow(4, 8)),
@@ -117,7 +114,7 @@ fn rtmp_flv_error_display_is_exact_for_every_variant() {
     let cases = [
         (
             RtmpFlvError::Flv(FlvError::NoSupportedTrack),
-            "RTMP FLV routing: FLV carried no supported track (need AVC video or AAC audio)",
+            "RTMP FLV routing: FLV carried no supported track",
         ),
         (
             RtmpFlvError::chunk_size_too_large(0),

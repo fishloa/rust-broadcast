@@ -235,6 +235,8 @@ pub mod error;
 #[cfg(feature = "flv")]
 pub mod flv;
 #[cfg(feature = "flv")]
+mod flv_codec;
+#[cfg(feature = "flv")]
 pub mod flv_stream;
 pub mod interlace;
 mod interleave;

@@ -71,8 +71,9 @@ use broadcast_core::len::need_in;
 use rtmp_runtime::RtmpError;
 use rtmp_runtime::flv::FlvTag as RtmpFlvTag;
 use rtmp_runtime::flv::{
-    AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FlvHeader, FrameType, OnMetadata,
-    PublishTrack, SoundFormat, SoundRate, SoundSize, SoundType, TagType, VideoTagHeader,
+    AacPacketType, AudioPacketType, AudioTagHeader, AvcPacketType, CodecId, ExAudioTag,
+    ExAudioTrack, ExVideoTag, ExVideoTrack, FlvHeader, FrameType, OnMetadata, PublishTrack,
+    SoundFormat, SoundRate, SoundSize, SoundType, TagType, VideoPacketType, VideoTagHeader,
 };
 
 use broadcast_core::Serialize;
@@ -80,6 +81,7 @@ use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 
 use crate::error::{Error, Result};
+use crate::flv_codec::{self, Carriage};
 use crate::mux_stage::{MuxInput, MuxOutput};
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::rebase::BreakRebase;
@@ -188,8 +190,8 @@ pub enum FlvError {
         /// Bytes actually available.
         have: usize,
     },
-    /// The stream carried no supported track (no AVC video and no AAC audio).
-    #[error("FLV carried no supported track (need AVC video or AAC audio)")]
+    /// The stream carried no track this crate reads or writes.
+    #[error("FLV carried no supported track")]
     NoSupportedTrack,
     /// The FLV header's `DataOffset` (§E.2) exceeded this crate's maximum
     /// accepted header size — rejected before buffering to bound
@@ -203,8 +205,9 @@ pub enum FlvError {
         /// The maximum this crate accepts.
         max: usize,
     },
-    /// An IR track used a codec FLV cannot carry (only AVC + AAC).
-    #[error("codec {codec} has no FLV carriage in this crate (only AVC + AAC)")]
+    /// An IR track used a codec FLV cannot carry: neither the Annex E AVC
+    /// and AAC nor an Enhanced RTMP v2 FourCC.
+    #[error("codec {codec} has no FLV carriage")]
     #[non_exhaustive]
     UnsupportedCodec {
         /// The codec name.
@@ -822,11 +825,11 @@ impl Stage for FlvMuxStage {
     }
 }
 
-/// One announced FLV track: its spec and the tag kind it muxes into.
+/// One announced FLV track: its spec and how FLV carries it.
 #[derive(Debug, Clone)]
 struct FlvTrack {
     spec: TrackSpec,
-    kind: FlvPayloadKind,
+    carriage: Carriage,
 }
 
 /// The FLV tag pipeline [`FlvMuxStage`] drives and [`crate::rtmp::RtmpMuxStage`]
@@ -852,28 +855,28 @@ pub(crate) struct FlvTagStream {
 }
 
 impl FlvTagStream {
-    /// Announce a track. Only AVC video and AAC audio have an FLV tag kind.
+    /// Announce a track: a codec with no FLV carriage is refused.
     pub(crate) fn announce(&mut self, spec: TrackSpec) -> core::result::Result<(), FlvError> {
         if self.tracks.iter().any(|t| t.spec.track_id == spec.track_id) {
             return Err(FlvError::DuplicateTrack {
                 track: spec.track_id.value(),
             });
         }
-        let kind = flv_track_kind(&spec.config).ok_or(FlvError::UnsupportedCodec {
+        let carriage = flv_codec::carriage(&spec.config).ok_or(FlvError::UnsupportedCodec {
             codec: spec.config.name(),
         })?;
-        self.tracks.push(FlvTrack { spec, kind });
+        self.tracks.push(FlvTrack { spec, carriage });
         self.durations.push(0);
         self.last_duration_ms.push(0);
         Ok(())
     }
 
     pub(crate) fn has_video(&self) -> bool {
-        self.tracks.iter().any(|t| t.kind == FlvPayloadKind::Video)
+        self.tracks.iter().any(|t| t.carriage.is_video())
     }
 
     pub(crate) fn has_audio(&self) -> bool {
-        self.tracks.iter().any(|t| t.kind == FlvPayloadKind::Audio)
+        self.tracks.iter().any(|t| !t.carriage.is_video())
     }
 
     fn specs(&self) -> Vec<TrackSpec> {
@@ -888,7 +891,7 @@ impl FlvTagStream {
     }
 
     /// The tags a file writes before its first frame tag: `onMetaData`, then
-    /// the AVC and AAC sequence headers, each at timestamp 0.
+    /// the video and audio sequence headers, each at timestamp 0.
     pub(crate) fn opening_tags(
         &self,
         duration: Option<f64>,
@@ -999,30 +1002,23 @@ impl FlvTagStream {
     /// One sample's frame tag: a `VIDEODATA` (§E.4.3) or `AUDIODATA` (§E.4.2)
     /// tag body at the sample's own DTS.
     fn frame_tag(&self, index: usize, sample: &Sample) -> core::result::Result<OutTag, FlvError> {
-        let FlvTrack { spec, kind } = &self.tracks[index];
+        let FlvTrack { spec, carriage } = &self.tracks[index];
         let Some(timestamp) = self.sample_ms(index, sample)? else {
             return Err(FlvError::Codec(Error::InvalidInput(
                 "FLV frame tag needs a sample DTS",
             )));
         };
-        match kind {
-            FlvPayloadKind::Video => {
-                let comp = composition_time_ms(
-                    sample.composition_offset()?.map_or(0, i64::from),
-                    spec.timescale,
-                )?;
-                Ok(OutTag {
-                    tag_type: TagType::Video,
-                    timestamp,
-                    body: video_frame_body(sample.flags.is_sync, comp, &sample.data)?,
-                })
-            }
-            FlvPayloadKind::Audio => Ok(OutTag {
-                tag_type: TagType::Audio,
-                timestamp,
-                body: audio_frame_body(audio_sound_type(spec), &sample.data),
-            }),
-        }
+        let body = frame_body(spec, *carriage, sample)?;
+        let tag_type = if carriage.is_video() {
+            TagType::Video
+        } else {
+            TagType::Audio
+        };
+        Ok(OutTag {
+            tag_type,
+            timestamp,
+            body,
+        })
     }
 
     /// The longest track's total sample duration, in seconds.
@@ -1079,13 +1075,13 @@ impl OutTag {
 fn metadata_refusal(error: &RtmpError) -> &'static str {
     match error {
         RtmpError::Malformed { .. } => "FLV onMetaData body is not an onMetaData script tag",
-        _ => "FLV onMetaData without an AVC video or AAC audio track",
+        _ => "FLV onMetaData without a carried video or audio track",
     }
 }
 
 /// A header/body serialize error from the shared FLV codec: the field that did
 /// not fit, or any other structural refusal, reaches the caller typed.
-fn flv_codec(error: RtmpError) -> FlvError {
+fn flv_codec_error(error: RtmpError) -> FlvError {
     match error {
         RtmpError::FieldOverflow(overflow) => FlvError::Codec(Error::FieldOverflow(overflow)),
         other => FlvError::Tag(other),
@@ -1101,25 +1097,25 @@ fn field_overflow(error: RtmpError) -> broadcast_core::error::FieldOverflow {
     }
 }
 
-/// Locate the (at most one) AVC video and (at most one) AAC audio track among
-/// `tracks` — shared by the stage and the per-spec payload builders. Every
-/// other codec an FLV writer is handed is refused, because no FLV tag can
-/// represent it.
-fn locate_av_tracks(
+/// Locate the first video and the first audio track among `tracks` — shared
+/// by the stage and the per-spec payload builders. A codec FLV cannot carry
+/// is refused.
+fn locate_tracks(
     tracks: &[TrackSpec],
 ) -> core::result::Result<(Option<&TrackSpec>, Option<&TrackSpec>), FlvError> {
     let mut video: Option<&TrackSpec> = None;
     let mut audio: Option<&TrackSpec> = None;
     for t in tracks {
-        match &t.config {
-            CodecConfig::Avc { .. } if video.is_none() => video = Some(t),
-            CodecConfig::Aac { .. } if audio.is_none() => audio = Some(t),
-            CodecConfig::Avc { .. } | CodecConfig::Aac { .. } => {}
-            other => {
-                return Err(FlvError::UnsupportedCodec {
-                    codec: other.name(),
-                });
-            }
+        let carriage = flv_codec::carriage(&t.config).ok_or(FlvError::UnsupportedCodec {
+            codec: t.config.name(),
+        })?;
+        let slot = if carriage.is_video() {
+            &mut video
+        } else {
+            &mut audio
+        };
+        if slot.is_none() {
+            *slot = Some(t);
         }
     }
     if video.is_none() && audio.is_none() {
@@ -1128,22 +1124,59 @@ fn locate_av_tracks(
     Ok((video, audio))
 }
 
-/// Build the AVC sequence-header (`avcC`) tag body for `vt`, or `None` if
-/// `vt`'s config isn't [`CodecConfig::Avc`] (defensive; callers only pass a
-/// spec [`locate_av_tracks`] already classified as video).
-fn video_sequence_header_body(vt: &TrackSpec) -> core::result::Result<Option<Vec<u8>>, FlvError> {
-    let CodecConfig::Avc { config, .. } = &vt.config else {
+/// The sequence-header tag body a track opens with: the Annex E AVC or AAC
+/// sequence header, or the E-RTMP `SequenceStart` of its FourCC; none for a
+/// codec whose frames carry their own configuration (AC-3, E-AC-3, MP3).
+fn sequence_header_body(track: &TrackSpec) -> core::result::Result<Option<Vec<u8>>, FlvError> {
+    let Some(carriage) = flv_codec::carriage(&track.config) else {
         return Ok(None);
     };
-    let avcc = avc_config_bytes(config)?;
-    let mut header = VideoTagHeader::new(
-        FrameType::Keyframe,
-        CodecId::Avc,
-        Some(AvcPacketType::SequenceHeader),
-        Some(0),
-    );
-    header.data = &avcc;
-    Ok(Some(header.to_bytes().map_err(flv_codec)?))
+    match (carriage, &track.config) {
+        (Carriage::LegacyAvc, CodecConfig::Avc { config, .. }) => {
+            let avcc = avc_config_bytes(config)?;
+            let mut header = VideoTagHeader::new(
+                FrameType::Keyframe,
+                CodecId::Avc,
+                Some(AvcPacketType::SequenceHeader),
+                Some(0),
+            );
+            header.data = &avcc;
+            Ok(Some(header.to_bytes().map_err(flv_codec_error)?))
+        }
+        (Carriage::LegacyAac, CodecConfig::Aac { esds, .. }) => {
+            let asc = esds_asc_bytes(esds)?;
+            let mut header = AudioTagHeader::new(
+                SoundFormat::Aac,
+                SOUND_RATE_44K,
+                SOUND_SIZE_16BIT,
+                audio_sound_type(track),
+                Some(AacPacketType::SequenceHeader),
+            );
+            header.data = &asc;
+            Ok(Some(header.to_bytes().map_err(flv_codec_error)?))
+        }
+        (Carriage::Video(fourcc), config) => {
+            let record = flv_codec::sequence_start_record(config)?;
+            let tag = ExVideoTag::single(
+                FrameType::Keyframe,
+                VideoPacketType::SequenceStart,
+                ExVideoTrack::new(fourcc, &record),
+            );
+            Ok(Some(tag.try_to_bytes().map_err(flv_codec_error)?))
+        }
+        (Carriage::Audio(fourcc), config) => {
+            let record = flv_codec::sequence_start_record(config)?;
+            if record.is_empty() {
+                return Ok(None);
+            }
+            let tag = ExAudioTag::single(
+                AudioPacketType::SequenceStart,
+                ExAudioTrack::new(fourcc, &record),
+            );
+            Ok(Some(tag.try_to_bytes().map_err(flv_codec_error)?))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// This audio track's `SoundType` (mono/stereo, §E.4.2) from its channel
@@ -1157,46 +1190,65 @@ fn audio_sound_type(at: &TrackSpec) -> SoundType {
     }
 }
 
-/// Build the AAC sequence-header (`AudioSpecificConfig`) tag body for `at`,
-/// or `None` if `at`'s config isn't [`CodecConfig::Aac`] (defensive; callers
-/// only pass a spec [`locate_av_tracks`] already classified as audio).
-fn audio_sequence_header_body(at: &TrackSpec) -> core::result::Result<Option<Vec<u8>>, FlvError> {
-    let CodecConfig::Aac { esds, .. } = &at.config else {
-        return Ok(None);
-    };
-    let asc = esds_asc_bytes(esds)?;
-    let mut header = AudioTagHeader::new(
-        SoundFormat::Aac,
-        SOUND_RATE_44K,
-        SOUND_SIZE_16BIT,
-        audio_sound_type(at),
-        Some(AacPacketType::SequenceHeader),
-    );
-    header.data = &asc;
-    Ok(Some(header.to_bytes().map_err(flv_codec)?))
-}
-
-/// Build one AVC `VideoTagHeader`+`AVCVIDEOPACKET` frame body (§E.4.3):
-/// `FrameType`/`CodecID` nibble + `AVCPacketType::NALU` + `CompositionTime`
-/// (`SI24`, already in FLV's millisecond clock) + the coded NAL data.
-fn video_frame_body(
-    is_sync: bool,
-    composition_time_ms: i32,
-    data: &[u8],
+/// One sample's frame tag body: the Annex E `AVCVIDEOPACKET` (§E.4.3.2) or
+/// `AACAUDIODATA` (§E.4.2.2), or the E-RTMP coded frames of its FourCC
+/// (`CodedFrames`, or `CodedFramesX` when an AVC/HEVC/VVC `CompositionTime`
+/// is zero, "Enhanced Video").
+fn frame_body(
+    spec: &TrackSpec,
+    carriage: Carriage,
+    sample: &Sample,
 ) -> core::result::Result<Vec<u8>, FlvError> {
-    let frame_type = if is_sync {
+    let composition = || {
+        composition_time_ms(
+            sample.composition_offset()?.map_or(0, i64::from),
+            spec.timescale,
+        )
+    };
+    let frame_type = if sample.flags.is_sync {
         FrameType::Keyframe
     } else {
         FrameType::Inter
     };
-    let mut header = VideoTagHeader::new(
-        frame_type,
-        CodecId::Avc,
-        Some(AvcPacketType::Nalu),
-        Some(composition_time_ms),
-    );
-    header.data = data;
-    header.to_bytes().map_err(flv_codec)
+    match carriage {
+        Carriage::LegacyAvc => {
+            let mut header = VideoTagHeader::new(
+                frame_type,
+                CodecId::Avc,
+                Some(AvcPacketType::Nalu),
+                Some(composition()?),
+            );
+            header.data = &sample.data;
+            header.to_bytes().map_err(flv_codec_error)
+        }
+        Carriage::LegacyAac => Ok(audio_frame_body(audio_sound_type(spec), &sample.data)),
+        Carriage::Video(fourcc) => {
+            let comp = composition()?;
+            let mut track = ExVideoTrack::new(fourcc, &sample.data);
+            let packet_type = match (fourcc.has_composition_time(), comp) {
+                (true, 0) => VideoPacketType::CodedFramesX,
+                (true, _) => {
+                    track = track.with_composition_time(comp);
+                    VideoPacketType::CodedFrames
+                }
+                (false, 0) => VideoPacketType::CodedFrames,
+                (false, _) => {
+                    return Err(FlvError::Codec(Error::InvalidInput(
+                        "FLV E-RTMP codec without a CompositionTime given a reordered sample",
+                    )));
+                }
+            };
+            ExVideoTag::single(frame_type, packet_type, track)
+                .try_to_bytes()
+                .map_err(flv_codec_error)
+        }
+        Carriage::Audio(fourcc) => ExAudioTag::single(
+            AudioPacketType::CodedFrames,
+            ExAudioTrack::new(fourcc, &sample.data),
+        )
+        .try_to_bytes()
+        .map_err(flv_codec_error),
+    }
 }
 
 /// Build one AAC `AudioTagHeader`+`AACAUDIODATA` frame body (§E.4.2):
@@ -1317,10 +1369,10 @@ broadcast_core::impl_spec_display!(FlvPayloadKind);
 pub fn flv_sequence_header_payloads(
     tracks: &[TrackSpec],
 ) -> core::result::Result<Vec<FlvPayload>, FlvError> {
-    let (video, audio) = locate_av_tracks(tracks)?;
+    let (video, audio) = locate_tracks(tracks)?;
     let mut out = Vec::new();
     if let Some(vt) = video
-        && let Some(body) = video_sequence_header_body(vt)?
+        && let Some(body) = sequence_header_body(vt)?
     {
         out.push(FlvPayload {
             kind: FlvPayloadKind::Video,
@@ -1329,7 +1381,7 @@ pub fn flv_sequence_header_payloads(
         });
     }
     if let Some(at) = audio
-        && let Some(body) = audio_sequence_header_body(at)?
+        && let Some(body) = sequence_header_body(at)?
     {
         out.push(FlvPayload {
             kind: FlvPayloadKind::Audio,
@@ -1349,25 +1401,16 @@ pub fn flv_frame_payload(
     spec: &TrackSpec,
     sample: &Sample,
 ) -> core::result::Result<Option<FlvPayload>, FlvError> {
-    let Some(kind) = flv_track_kind(&spec.config) else {
+    let Some(carriage) = flv_codec::carriage(&spec.config) else {
         return Ok(None);
     };
     let Some(dts) = sample.timing.and_then(|t| t.dts()) else {
         return Ok(None);
     };
     let timestamp_ms = clamped_ms(dts, spec.timescale)?;
-    let body = match kind {
-        FlvPayloadKind::Video => {
-            let comp = composition_time_ms(
-                sample.composition_offset()?.map_or(0, i64::from),
-                spec.timescale,
-            )?;
-            video_frame_body(sample.flags.is_sync, comp, &sample.data)?
-        }
-        FlvPayloadKind::Audio => audio_frame_body(audio_sound_type(spec), &sample.data),
-    };
+    let body = frame_body(spec, carriage, sample)?;
     Ok(Some(FlvPayload {
-        kind,
+        kind: payload_kind(carriage),
         timestamp_ms,
         body,
     }))
@@ -1425,7 +1468,7 @@ pub fn on_metadata_body(
     source: Option<(&[u8], rtmp_runtime::amf0::Amf0Limits)>,
     file_size: Option<u64>,
 ) -> core::result::Result<Vec<u8>, FlvError> {
-    let (video, audio) = locate_av_tracks(tracks)?;
+    let (video, audio) = locate_tracks(tracks)?;
     let mut described = Vec::new();
     for track in [video, audio].into_iter().flatten() {
         described.extend(publish_track(track)?);
@@ -1435,7 +1478,7 @@ pub fn on_metadata_body(
     if source.is_some() {
         return Ok(metadata.raw_body().to_vec());
     }
-    metadata.try_to_bytes().map_err(flv_codec)
+    metadata.try_to_bytes().map_err(flv_codec_error)
 }
 
 /// The tracks of `tracks` an RTMP publish describes, as
@@ -1456,43 +1499,75 @@ pub fn publish_tracks(tracks: &[TrackSpec]) -> core::result::Result<Vec<PublishT
     Ok(out)
 }
 
-/// The one IR-to-FLV descriptor of `track`: its [`PublishTrack`] when it is
-/// AVC video or AAC audio, `None` for any other codec.
+/// The one IR-to-FLV descriptor of `track`: its [`PublishTrack`] when FLV
+/// carries its codec, `None` otherwise.
 fn publish_track(track: &TrackSpec) -> core::result::Result<Option<PublishTrack>, FlvError> {
-    Ok(match &track.config {
-        CodecConfig::Avc {
-            config,
-            width,
-            height,
-        } => Some(PublishTrack::Video {
+    let Some(carriage) = flv_codec::carriage(&track.config) else {
+        return Ok(None);
+    };
+    Ok(Some(match (carriage, &track.config) {
+        (
+            Carriage::LegacyAvc,
+            CodecConfig::Avc {
+                config,
+                width,
+                height,
+            },
+        ) => PublishTrack::Video {
             width: *width,
             height: *height,
             avc_config: avc_config_bytes(config)?,
-        }),
-        CodecConfig::Aac {
-            esds,
-            channel_count,
-            sample_rate,
-            ..
-        } => Some(PublishTrack::Audio {
+        },
+        (
+            Carriage::LegacyAac,
+            CodecConfig::Aac {
+                esds,
+                channel_count,
+                sample_rate,
+                ..
+            },
+        ) => PublishTrack::Audio {
             sample_rate: *sample_rate,
             channel_count: *channel_count,
             asc: esds_asc_bytes(esds)?,
-        }),
-        _ => None,
-    })
+        },
+        (Carriage::Video(fourcc), config) => {
+            let (width, height) = flv_codec::video_shape(config);
+            PublishTrack::EnhancedVideo {
+                fourcc,
+                width,
+                height,
+                config: flv_codec::sequence_start_record(config)?,
+            }
+        }
+        (Carriage::Audio(fourcc), config) => {
+            let (sample_rate, channel_count) = flv_codec::audio_shape(config);
+            PublishTrack::EnhancedAudio {
+                fourcc,
+                sample_rate,
+                channel_count,
+                config: flv_codec::sequence_start_record(config)?,
+            }
+        }
+        _ => return Ok(None),
+    }))
 }
 
-/// Whether FLV can carry `config`: AVC video or AAC audio, the two codecs of
-/// the FLV mainstream (Adobe FLV v10.1 §E.4.3.2 / §E.4.2.2). Every other
-/// codec — including the opaque [`CodecConfig::Data`] track a TS demux keeps
-/// — has no FLV tag, so a FLV or RTMP writer excludes it.
+/// Whether FLV can carry `config`: AVC video and AAC audio in the Annex E
+/// layout (Adobe FLV v10.1 §E.4.3.2 / §E.4.2.2), and HEVC, VVC, AV1, VP9,
+/// VP8, Opus, FLAC, AC-3, E-AC-3 and MP3 as Enhanced RTMP v2 FourCCs. Every
+/// other codec — including the opaque [`CodecConfig::Data`] track a TS demux
+/// keeps — has no FLV tag, so a FLV or RTMP writer excludes it.
 #[must_use]
 pub fn flv_track_kind(config: &CodecConfig) -> Option<FlvPayloadKind> {
-    match config {
-        CodecConfig::Avc { .. } => Some(FlvPayloadKind::Video),
-        CodecConfig::Aac { .. } => Some(FlvPayloadKind::Audio),
-        _ => None,
+    flv_codec::carriage(config).map(payload_kind)
+}
+
+fn payload_kind(carriage: Carriage) -> FlvPayloadKind {
+    if carriage.is_video() {
+        FlvPayloadKind::Video
+    } else {
+        FlvPayloadKind::Audio
     }
 }
 
@@ -1648,10 +1723,7 @@ mod tests {
                 },
                 "FLV tag at offset 10 overruns buffer: need 20, have 5",
             ),
-            (
-                FlvError::NoSupportedTrack,
-                "FLV carried no supported track (need AVC video or AAC audio)",
-            ),
+            (FlvError::NoSupportedTrack, "FLV carried no supported track"),
             (
                 FlvError::HeaderTooLarge {
                     declared: 2_000,
@@ -1661,7 +1733,7 @@ mod tests {
             ),
             (
                 FlvError::UnsupportedCodec { codec: "AV1" },
-                "codec AV1 has no FLV carriage in this crate (only AVC + AAC)",
+                "codec AV1 has no FLV carriage",
             ),
             (
                 FlvError::Codec(Error::InvalidInput("boom")),
