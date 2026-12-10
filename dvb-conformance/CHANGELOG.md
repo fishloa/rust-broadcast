@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `ConformanceMonitor::feed` runs presence and EIT P/F pairing sweeps only when an armed timer can expire, instead of walking every tracked PID and sub-table per packet; event timing is unchanged.
+
 ### Documentation
 
 - README and crate-root examples stream a capture in bounded chunks instead of reading it whole into memory.

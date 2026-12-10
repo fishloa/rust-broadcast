@@ -1138,6 +1138,10 @@ impl ConformanceMonitor {
             min_gap_timers: BTreeMap::new(),
             other_repetition_timers: BTreeMap::new(),
             eit_pf_pairs: BTreeMap::new(),
+            next_timeout_check: Duration::ZERO,
+            timeout_sweep_due: true,
+            #[cfg(test)]
+            use_oracle_sweeps: false,
             tstd: TstdModel::new(Duration::ZERO),
             tstd_anchored: false,
         }
@@ -1235,6 +1239,7 @@ impl ConformanceMonitor {
         // ── Step 9: PID_error — update last_seen for referenced PIDs ─────
         if let Some(tracking) = self.es_trackings.get_mut(&pid) {
             tracking.timer.refresh(t);
+            self.note_timeout_at(t, self.config.pid_error_period);
         }
 
         // ── 2.3a / 2.3b: PCR checks (Table 5.0b indicators 2.3a, 2.3b) ──
@@ -1271,10 +1276,16 @@ impl ConformanceMonitor {
         self.process_tstd(header, ts_packet, t);
 
         // ── Presence-timeout evaluation (1.3.a, 1.5.a, 1.6, 3.4) ────────
-        self.check_presence_timeouts(t);
-
         // ── EIT P/F pairing evaluation (3.6.c) ──────────────────────────
-        self.check_eit_pf_pairs(t);
+        #[cfg(test)]
+        if self.use_oracle_sweeps {
+            self.oracle_check_presence_timeouts(t);
+            self.oracle_check_eit_pf_pairs(t);
+        } else {
+            self.check_timeouts(t);
+        }
+        #[cfg(not(test))]
+        self.check_timeouts(t);
 
         &self.events
     }
@@ -1927,6 +1938,7 @@ impl ConformanceMonitor {
                 first_seen: t,
                 reported: false,
             });
+        self.note_timeout_at(t, self.config.unreferenced_pid_period);
     }
 
     /// Process a completed section on PID_PAT.
@@ -1987,10 +1999,12 @@ impl ConformanceMonitor {
                     first_seen: t,
                     reported: false,
                 });
+            self.note_timeout_at(t, self.config.unreferenced_pid_period);
         }
 
         for entry in pat.programmes() {
             let pmt_pid = entry.pid;
+            let is_new_pmt = !self.pmt_trackings.contains_key(&pmt_pid);
             self.pmt_trackings.entry(pmt_pid).or_insert_with(|| {
                 // 1.5.a's absence window for a freshly discovered
                 // program_map_PID runs from this discovery, not from zero
@@ -2002,6 +2016,9 @@ impl ConformanceMonitor {
                     reassembler: SectionReassembler::default(),
                 }
             });
+            if is_new_pmt {
+                self.note_timeout_at(t, self.config.pmt_max_interval);
+            }
             // 3.4: a program_map_PID is now referenced — it is no longer an
             // Unreferenced_PID candidate even if its own packets have not
             // been observed yet.
@@ -2064,6 +2081,7 @@ impl ConformanceMonitor {
                     first_seen: t,
                     reported: false,
                 });
+            self.note_timeout_at(t, self.config.unreferenced_pid_period);
         }
 
         for es_pid in referenced {
@@ -2075,6 +2093,7 @@ impl ConformanceMonitor {
             // a PMT version has only just started to reference gets this one
             // anchor point (W-CONF-4, #1096).
             timer.anchor(t);
+            self.note_timeout_at(t, self.config.pid_error_period);
             self.es_trackings.insert(es_pid, EsTracking { timer });
             // 3.4: an ES/PCR PID is now referenced by a PMT — no longer an
             // Unreferenced_PID candidate.
@@ -2248,6 +2267,14 @@ impl ConformanceMonitor {
         timer.last_seen = t;
         timer.reported = false;
         timer.armed = true;
+        let limit = match table_id {
+            NIT_ACTUAL_TABLE_ID => self.config.si_nit_interval,
+            SDT_ACTUAL_TABLE_ID => self.config.si_sdt_interval,
+            EIT_PF_ACTUAL_TABLE_ID => self.config.si_eit_pf_interval,
+            TDT_TABLE_ID => self.config.si_tdt_interval,
+            _ => Duration::ZERO,
+        };
+        self.note_timeout_at(t, limit);
 
         if table_id == EIT_PF_ACTUAL_TABLE_ID
             && let Some(timer) = self
@@ -2257,6 +2284,7 @@ impl ConformanceMonitor {
             timer.last_seen = t;
             timer.reported = false;
             timer.armed = true;
+            self.note_timeout_at(t, self.config.si_eit_pf_interval);
         }
     }
 
@@ -2440,12 +2468,17 @@ impl ConformanceMonitor {
             entry.has_section_1 = true;
         }
 
+        let mut new_incomplete = false;
         if entry.first_incomplete_at.is_none() && (entry.has_section_0 != entry.has_section_1) {
             entry.first_incomplete_at = Some(t);
+            new_incomplete = true;
         }
 
         if entry.has_section_0 && entry.has_section_1 {
             entry.first_incomplete_at = None;
+        }
+        if new_incomplete {
+            self.note_timeout_at(t, self.config.si_eit_pf_interval);
         }
     }
 
@@ -2692,6 +2725,81 @@ impl ConformanceMonitor {
         }
     }
 
+    /// Run the presence and pairing sweeps only when a timer can have expired.
+    fn check_timeouts(&mut self, t: Duration) {
+        if !self.timeout_sweep_due && t < self.next_timeout_check {
+            return;
+        }
+        self.timeout_sweep_due = false;
+        self.check_presence_timeouts(t);
+        self.check_eit_pf_pairs(t);
+        self.recompute_next_timeout();
+    }
+
+    /// Earliest instant at which a current timer's `>` comparison can first
+    /// become true, or `Duration::MAX` when nothing is armed to report.
+    fn recompute_next_timeout(&mut self) {
+        let mut next = Duration::MAX;
+        let mut consider = |base: Duration, limit: Duration| {
+            let deadline = base.saturating_add(limit).saturating_add(Duration::from_nanos(1));
+            if deadline < next {
+                next = deadline;
+            }
+        };
+        if self.pat_timer.armed && !self.pat_timer.reported {
+            consider(self.pat_timer.last_seen, self.config.pat_max_interval);
+        }
+        for tracking in self.pmt_trackings.values() {
+            if tracking.timer.armed && !tracking.timer.reported {
+                consider(tracking.timer.last_seen, self.config.pmt_max_interval);
+            }
+        }
+        for tracking in self.es_trackings.values() {
+            if tracking.timer.armed && !tracking.timer.reported {
+                consider(tracking.timer.last_seen, self.config.pid_error_period);
+            }
+        }
+        for (&table_id, timer) in &self.si_timers {
+            if !timer.armed || timer.reported {
+                continue;
+            }
+            let limit = match table_id {
+                NIT_ACTUAL_TABLE_ID => self.config.si_nit_interval,
+                SDT_ACTUAL_TABLE_ID => self.config.si_sdt_interval,
+                EIT_PF_ACTUAL_TABLE_ID => self.config.si_eit_pf_interval,
+                TDT_TABLE_ID => self.config.si_tdt_interval,
+                _ => continue,
+            };
+            consider(timer.last_seen, limit);
+        }
+        for timer in &self.eit_pf_section_timers {
+            if timer.armed && !timer.reported {
+                consider(timer.last_seen, self.config.si_eit_pf_interval);
+            }
+        }
+        for state in self.eit_pf_pairs.values() {
+            if !state.reported {
+                if let Some(first_at) = state.first_incomplete_at {
+                    consider(first_at, self.config.si_eit_pf_interval);
+                }
+            }
+        }
+        for timer in self.unreferenced_pid_timers.values() {
+            if !timer.reported {
+                consider(timer.first_seen, self.config.unreferenced_pid_period);
+            }
+        }
+        self.next_timeout_check = next;
+    }
+
+    /// Pull a newly armed or refreshed deadline into the next-sweep gate.
+    fn note_timeout_at(&mut self, base: Duration, limit: Duration) {
+        let deadline = base.saturating_add(limit).saturating_add(Duration::from_nanos(1));
+        if deadline < self.next_timeout_check {
+            self.next_timeout_check = deadline;
+        }
+    }
+
     /// Evaluate all presence/absence timeouts against the current time `t`.
     fn check_presence_timeouts(&mut self, t: Duration) {
         // 1.3.a: PAT presence timeout.
@@ -2916,3 +3024,5 @@ impl ConformanceMonitor {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timeout_oracle;
