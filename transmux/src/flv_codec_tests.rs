@@ -210,7 +210,11 @@ fn frame_configured_codecs_read_their_first_frame() {
         panic!("MP3 reads");
     };
     assert_eq!(audio_shape(&config), (44_100, 2));
-    assert_eq!(carriage(&config), Some(Carriage::Audio(AudioFourCc::Mp3)));
+    assert_eq!(
+        carriage(&config),
+        Some(Carriage::LegacyMp3),
+        "44.1 kHz MP3 keeps the Annex E SoundFormat 2 every reader knows"
+    );
     assert!(matches!(
         audio_config_from_frame(AudioFourCc::Mp3, &[0u8; 4]),
         Err(ConfigError::Unreadable)
