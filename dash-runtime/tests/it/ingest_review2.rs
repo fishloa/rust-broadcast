@@ -494,3 +494,84 @@ fn m1_a_follower_never_reads_another_uploads_object() {
     assert_eq!(rx.follow("/live/s.m4s", &mut cursor), Followed::Done);
     assert_eq!(rx.fetch("/live/s.m4s").unwrap().bytes().as_ref(), b"BBCC");
 }
+
+/// M4: every Representation of a pushed DASH MPD carries `@codecs`, read
+/// from the initialization segment it uses (ffmpeg's capture).
+#[test]
+fn m4_the_pushed_mpd_names_the_codecs_of_each_initialization() {
+    let who = "m4_the_pushed_mpd_names_the_codecs_of_each_initialization";
+    let Some(log) = test_fixtures::require("dash/ingest-interface2/cap-dash/requests.jsonl", who)
+    else {
+        return;
+    };
+    let base = log.parent().unwrap().to_path_buf();
+    let read = |name: &str| Bytes::from(std::fs::read(base.join(name)).expect(name));
+    let start = jiff::Timestamp::from_second(1_765_000_000).unwrap();
+    let mut s = Sender::new(
+        SenderConfig::new(
+            url::Url::parse("http://h/live/1/").unwrap(),
+            "live",
+            "ua",
+            timings(),
+            limits(),
+            DeletePolicy::Never,
+        )
+        .unwrap()
+        .with_dash(DashManifest::new(start)),
+    );
+    s.on_init(read("body-live__init-stream0.m4s"), at(0));
+    s.on_segment(
+        OutgoingSegment::new(read("body-live__chunk-stream0-00001.m4s"), SEG),
+        at(0),
+    );
+    s.on_init(read("body-live__init-stream1.m4s"), at(0));
+    s.on_segment(
+        OutgoingSegment::new(read("body-live__chunk-stream1-00001.m4s"), SEG),
+        at(0),
+    );
+    let mut last = Bytes::new();
+    while let Some(request) = s.poll(at(0)) {
+        if request.url.path().ends_with(".mpd") {
+            last = request.body.clone();
+        }
+        s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(0));
+    }
+    let mpd = Mpd::parse_with(&last, &mpd_limits()).unwrap();
+    let codecs: Vec<Option<String>> = mpd
+        .periods
+        .iter()
+        .flat_map(|p| &p.adaptation_sets)
+        .flat_map(|a| &a.representations)
+        .map(|r| r.common.codecs.clone())
+        .collect();
+    assert_eq!(
+        codecs,
+        [Some("avc1.42c00d".to_owned()), Some("mp4a.40.2".to_owned())]
+    );
+}
+
+/// M4: an Interface-1 track declared without codecs takes them from its
+/// CMAF header.
+#[test]
+fn m4_the_interface1_mpd_names_codecs_from_the_header() {
+    let who = "m4_the_interface1_mpd_names_codecs_from_the_header";
+    let Some(log) = test_fixtures::require("dash/ingest-interface2/cap-dash/requests.jsonl", who)
+    else {
+        return;
+    };
+    let base = log.parent().unwrap().to_path_buf();
+    let read = |name: &str| Bytes::from(std::fs::read(base.join(name)).expect(name));
+    let mut s = cmaf(CmafNaming::Manifest, vec![video()]);
+    s.on_header("v", read("body-live__init-stream0.m4s"), at(0));
+    s.on_segment("v", read("body-live__chunk-stream0-00001.m4s"), SEG, at(0));
+    let mut mpd = None;
+    while let Some(request) = s.poll(at(0)) {
+        if request.url.path().ends_with(".mpd") {
+            mpd = Some(request.body.clone());
+        }
+        s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(0));
+    }
+    let mpd = Mpd::parse_with(&mpd.expect("an MPD"), &mpd_limits()).unwrap();
+    let rep = &mpd.periods[0].adaptation_sets[0].representations[0];
+    assert_eq!(rep.common.codecs.as_deref(), Some("avc1.42c00d"));
+}
