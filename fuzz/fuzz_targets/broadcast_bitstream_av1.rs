@@ -1,7 +1,8 @@
 #![no_main]
 
+use broadcast_bitstream::findings::Findings;
 use broadcast_bitstream::av1::{
-    Av1Limits, Findings, ObuHeader, SequenceHeader, walk_annex_b, walk_low_overhead,
+    Av1Limits, ObuHeader, SequenceHeader, walk_annex_b, walk_low_overhead,
 };
 use libfuzzer_sys::fuzz_target;
 

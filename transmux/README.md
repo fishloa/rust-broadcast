@@ -9,6 +9,12 @@ Any-to-any media **container** muxing hub. Demux TS, fMP4/CMAF, progressive MP4,
 
 **Does:** parse containers into one streaming IR and write it into any other container, so every input composes with every output except the codecs a container has no published carriage for (Vorbis outside WebM/Matroska; AV1, VP9, Opus, FLAC and subtitles in TS; the [coverage matrix](docs/COVERAGE.md) lists each). Around that it provides streaming segmenters (CMAF, LL-HLS parts, TS-HLS, LL-DASH chunks), IR timeline transforms (rebase, offset, discontinuity gap, splice and concat for SSAI, trick-play track derivation), CENC (`cenc`, `cens`, `cbc1`, `cbcs`) decrypt and encrypt with DASH and HLS DRM signalling, HLS Sample-AES, RTP and RTCP packetising with SDP helpers, KLV metadata, and a structural fMP4/CMAF conformance validator. A `cli`-gated `transmux` binary wires it into a packager.
 
+AV1 subsample encryption is not implemented: the AV1 ISO Media binding
+v1.3.0 §4.1 requires per-tile clear/protected ranges, and `CencEncryptStage`
+currently refuses an AV1 track under `SubsamplePolicy::Video`; `cbcs` AV1 has
+no keyed reference clip and remains spec-only. Whole-sample protection is
+available.
+
 **Does not:** encode or decode media. It parses codec *config headers* (SPS/PPS/VPS, AAC `AudioSpecificConfig`, AC-3 BSI, EBML and box config — the bitstream parsers themselves live in `broadcast-bitstream`, including the AAC, AC-3/E-AC-3, DTS and MHAS ones) only far enough to build container boxes and derive metadata (dimensions, profile, sample rate, the `codecs=` string). Compressed samples are opaque `bytes::Bytes` copied through byte for byte. It also does not do ABR ladders, transcoding, DRM licence acquisition, or HLS/DASH delivery (see `hls-runtime` and `multimux`). HLS *playlist syntax* lives in `broadcast-hls`; transmux's `ts_hls` and `ll_hls` segmenters produce container bytes and playlist values and depend on it.
 
 **The exceptions to any-to-any:** WebM's Vorbis tracks have no published ISOBMFF carriage (the `esds` object type 0xDD layout some tools write is a de facto format with no specification, and is not implemented), so they cannot enter the fMP4/CMAF, progressive-MP4, DASH, HLS or Smooth mux path (`Error::UnsupportedCodec`); only `WebM -> WebM` or Matroska round-trips them. WebM's VP8 goes to MP4/CMAF/DASH/HLS as a `vp08` entry with `vpcC` (VP Codec ISO Media File Format Binding); a VP8 stream with hidden altref frames cannot be carried by that binding. Other limits per output are in the matrix below.
