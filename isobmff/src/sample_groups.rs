@@ -514,6 +514,34 @@ impl SgpdEntry {
 /// The typed form of one sample group entry body, when this module models the
 /// grouping type and the body is exactly the length (or, for a variable-length
 /// entry, the layout) it states.
+#[cfg(test)]
+mod typed_entry_tests {
+    use super::*;
+
+    #[test]
+    fn typed_entry_reads_fixed_layouts_at_their_declared_widths() {
+        assert_eq!(
+            typed_entry(GROUPING_TYPE_ROLL, &[0xFF, 0xFE]),
+            Some(SgpdEntry::Roll { roll_distance: -2 })
+        );
+        assert_eq!(
+            typed_entry(GROUPING_TYPE_EQIV, &[0xFF, 0xFF, 0x01, 0x00]),
+            Some(SgpdEntry::Eqiv {
+                time_offset: -1,
+                timescale_multiplier: 256,
+            })
+        );
+        assert_eq!(
+            typed_entry(GROUPING_TYPE_AEBR, &[0x01, 0x02]),
+            Some(SgpdEntry::Aebr {
+                exposure_step: 1,
+                exposure_numerator: 2,
+            })
+        );
+        assert_eq!(typed_entry(GROUPING_TYPE_ROLL, &[0]), None);
+    }
+}
+
 fn typed_entry(grouping_type: u32, bytes: &[u8]) -> Option<SgpdEntry> {
     match grouping_type {
         GROUPING_TYPE_ROLL if bytes.len() == ROLL_ENTRY_LEN => Some(SgpdEntry::Roll {
