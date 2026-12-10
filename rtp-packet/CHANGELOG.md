@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ReorderBuffer::get`: the item held for one extended count, so a caller can compare a later copy with the held one (#4536).
 - `seq::SEQ_SPACE`: the 16-bit sequence space as `broadcast_common::modular::Modulus`, shared by `ReorderBuffer` and the ST 2022-7 merger in `st2022` instead of a private copy in each (#4536).
 
 ### Documentation
