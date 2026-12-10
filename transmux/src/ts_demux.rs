@@ -241,7 +241,6 @@ use crate::ir::{
 };
 use crate::mpeg2_display::{Mpeg2DisplayTracker, Mpeg2Outcome};
 use alloc::boxed::Box;
-use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -278,7 +277,9 @@ use broadcast_bitstream::ac3_syncframe::{
     ec3_specific_box_from_syncframes,
 };
 use broadcast_bitstream::ac4_syncframe::Ac4FrameTiming;
-use broadcast_bitstream::annexb::{annexb_to_length_prefixed, iter_annexb_nals};
+use broadcast_bitstream::annexb::{
+    annexb_to_length_prefixed, annexb_to_length_prefixed_with, iter_annexb_nals,
+};
 use broadcast_bitstream::dts_core::DtsCoreFrameInfo;
 use broadcast_bitstream::frame::split_frames_with_tail;
 use broadcast_bitstream::frame::{
@@ -567,6 +568,49 @@ const FRAME_PERIOD_WINDOW: usize = 5;
 
 /// Divisor that indexes the middle element of a sorted window.
 const MEDIAN_INDEX_DIVISOR: usize = 2;
+
+/// Fixed-size window of plausible inter-access-unit steps: insertion drops
+/// the oldest in place, and the median sorts a stack copy rather than cloning
+/// and sorting a heap Vec on every stamped access unit.
+#[derive(Debug, Clone)]
+struct FramePeriodWindow {
+    slots: [u64; FRAME_PERIOD_WINDOW],
+    len: usize,
+}
+
+impl FramePeriodWindow {
+    fn new() -> Self {
+        Self {
+            slots: [0; FRAME_PERIOD_WINDOW],
+            len: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    fn push(&mut self, period: u64) {
+        if self.len == FRAME_PERIOD_WINDOW {
+            self.slots.copy_within(1.., 0);
+            self.len -= 1;
+        }
+        self.slots[self.len] = period;
+        self.len += 1;
+    }
+
+    fn median(&self) -> u64 {
+        let mut sorted = [0u64; FRAME_PERIOD_WINDOW];
+        sorted[..self.len].copy_from_slice(&self.slots[..self.len]);
+        sorted[..self.len].sort_unstable();
+        sorted[self.len / MEDIAN_INDEX_DIVISOR]
+    }
+
+    #[cfg(test)]
+    fn contains(&self, value: u64) -> bool {
+        self.slots[..self.len].contains(&value)
+    }
+}
 
 /// Codec class recovered from a PMT `stream_type` (used to pick the sample /
 /// config-recovery path). Data-carrying dispatch discriminant, not a spec label
@@ -1831,7 +1875,7 @@ struct StreamState {
     /// The last [`FRAME_PERIOD_WINDOW`] plausible inter-access-unit steps, from
     /// which the median — and so both the interpolation period and the rebase
     /// step — is taken (r04-W48/W50 review).
-    recent_steps: Vec<u64>,
+    recent_steps: FramePeriodWindow,
     /// A signalled time-base discontinuity was observed on this program and
     /// this PID has not yet seen the first access unit of the new base: the
     /// next `(pts, dts)` it resolves is fed to
@@ -2416,21 +2460,17 @@ fn video_sample_bytes(codec: VideoCodec, au_data: &bytes::Bytes) -> (bytes::Byte
         }
         VideoCodec::Hevc => {
             let mut irap = false;
-            for nal in iter_annexb_nals(au_data) {
-                if is_keyframe_nal(NalCodec::Hevc, nal) {
-                    irap = true;
-                }
-            }
-            (annexb_to_length_prefixed(au_data).into(), irap)
+            let bytes = annexb_to_length_prefixed_with(au_data, |nal| {
+                irap |= is_keyframe_nal(NalCodec::Hevc, nal);
+            });
+            (bytes.into(), irap)
         }
         VideoCodec::Vvc => {
             let mut irap = false;
-            for nal in iter_annexb_nals(au_data) {
-                if is_keyframe_nal(NalCodec::Vvc, nal) {
-                    irap = true;
-                }
-            }
-            (annexb_to_length_prefixed(au_data).into(), irap)
+            let bytes = annexb_to_length_prefixed_with(au_data, |nal| {
+                irap |= is_keyframe_nal(NalCodec::Vvc, nal);
+            });
+            (bytes.into(), irap)
         }
         VideoCodec::Mpeg2 => (
             au_data.clone(),
@@ -3070,8 +3110,10 @@ fn push_live_au(
                             config: p.pending_events.config.take().or(raised.config),
                             display: p.pending_events.display.take().or(raised.display),
                         };
-                        let mut merged = p.data.to_vec();
-                        merged.extend_from_slice(&annexb_to_length_prefixed_no_aud(data));
+                        let second = annexb_to_length_prefixed_no_aud(data);
+                        let mut merged = Vec::with_capacity(p.data.len() + second.len());
+                        merged.extend_from_slice(&p.data);
+                        merged.extend_from_slice(&second);
                         p.data = merged.into();
                         p.damaged |= live_damaged;
                         p.pending_events = raised;
@@ -4799,13 +4841,8 @@ fn on_completed_pes(
             // last-observation estimate did. An implausible step is not
             // evidence of cadence at all, so it is not recorded.
             if period > 0 && period <= MAX_FRAME_PERIOD_TICKS {
-                if stream.recent_steps.len() == FRAME_PERIOD_WINDOW {
-                    stream.recent_steps.remove(0);
-                }
                 stream.recent_steps.push(period);
-                let mut sorted = stream.recent_steps.clone();
-                sorted.sort_unstable();
-                let median = sorted[sorted.len() / MEDIAN_INDEX_DIVISOR];
+                let median = stream.recent_steps.median();
                 stream.frame_period = Some(median);
                 stream.last_frame_period = median as i128;
             }
@@ -4922,6 +4959,9 @@ pub use crate::ir::{
 /// the `clock_hz` [`DemuxEvent::ClockReference`] carries for every PCR this
 /// demuxer emits.
 const PCR_CLOCK_HZ: Timescale = broadcast_common::clock33::PCR_TIMESCALE;
+
+/// One continuity-counter slot per 13-bit PID (ISO/IEC 13818-1 §2.4.3.2).
+const CC_PID_SLOTS: usize = Pid::MASK as usize + 1;
 
 /// Per-PID continuity-counter state for [`StreamingTsDemux`] (issue #778).
 ///
@@ -5164,7 +5204,10 @@ pub struct StreamingTsDemux {
     /// packets; non-payload-bearing packets (AFC `00`/`10`) are skipped and do
     /// not create entries or advance the counter. Null PID (0x1FFF) is always
     /// excluded.
-    cc_states: BTreeMap<Pid, CcState>,
+    cc_states: Box<[Option<u32>; CC_PID_SLOTS]>,
+    /// The state itself, sparse: the PID-indexed table holds offsets into this
+    /// Vec, so an idle demux does not allocate 8192 full CC records.
+    cc_slots: Vec<CcState>,
     afd_persistence: AfdPersistence,
     strict_pmt_order: bool,
     /// The input-packet index from which a promotion pass can change its
@@ -5341,7 +5384,8 @@ impl StreamingTsDemux {
             events: VecDeque::new(),
             generation: 0,
             tracks_resolved_signalled_at: None,
-            cc_states: BTreeMap::new(),
+            cc_states: Box::new(core::array::from_fn(|_| None)),
+            cc_slots: Vec::new(),
             afd_persistence: AfdPersistence::UntilReplaced,
             strict_pmt_order: false,
             promote_deadline: None,
@@ -5650,19 +5694,11 @@ impl StreamingTsDemux {
                                 .last_pcr_90k = Some(pcr_base);
                         }
                     }
-                    let mut programs: Vec<u16> = self
-                        .pmt_reasm
-                        .values()
-                        .filter(|pmt| pmt.pcr_pid == Some(pkt.header.pid))
-                        .map(|pmt| pmt.program_number)
-                        .collect();
-                    programs.sort_unstable();
-                    programs.dedup();
                     let pmts_pending = self.pmt_reasm.is_empty()
                         || self.pmt_reasm.values().any(|pmt| pmt.pcr_pid.is_none());
-                    let mut emit = |program_number: Option<u16>| {
-                        let ticks = pcr.as_27mhz();
-                        self.events.push_back(DemuxEvent::ClockReference {
+                    let ticks = pcr.as_27mhz();
+                    let emit = |events: &mut VecDeque<DemuxEvent>, program_number: Option<u16>| {
+                        events.push_back(DemuxEvent::ClockReference {
                             ticks,
                             pcr: Some(pcr),
                             clock_hz: PCR_CLOCK_HZ,
@@ -5673,14 +5709,24 @@ impl StreamingTsDemux {
                             },
                         });
                     };
-                    if programs.is_empty() {
-                        if pmts_pending {
-                            emit(None);
-                        }
-                    } else {
-                        for program in programs {
-                            emit(Some(program));
-                        }
+                    // The distinct program numbers in ascending order, found
+                    // without collecting a Vec on every PCR: repeated PMT
+                    // versions share a program number and must emit one event.
+                    let mut after = None;
+                    let events = &mut self.events;
+                    while let Some(next) = self
+                        .pmt_reasm
+                        .values()
+                        .filter(|pmt| pmt.pcr_pid == Some(pkt.header.pid))
+                        .map(|pmt| pmt.program_number)
+                        .filter(|program| after.is_none_or(|previous| *program > previous))
+                        .min()
+                    {
+                        emit(events, Some(next));
+                        after = Some(next);
+                    }
+                    if after.is_none() && pmts_pending {
+                        emit(events, None);
                     }
                 }
             }
@@ -5836,28 +5882,30 @@ impl StreamingTsDemux {
 
             let scrambled = pkt.header.scrambling != ScramblingControl::NotScrambled;
             let mut grown = 0usize;
-            if self.streams.contains_key(&pid) {
-                grown = self.feed_es_packet(
-                    pid,
-                    EsPacket {
-                        pusi,
-                        scrambled,
-                        cc_verdict,
-                        index: idx,
-                        payload,
-                    },
-                )?;
-            } else if pid != NULL_PACKET_PID && !self.removed_pids.contains(&pid) {
-                self.hold_unattributed(
-                    pid,
-                    PendingPacket {
-                        pusi,
-                        scrambled,
-                        gap: cc_verdict == CcVerdict::Gap,
-                        index: idx,
-                        payload: payload.to_vec(),
-                    },
-                );
+            match self.feed_es_packet(
+                pid,
+                EsPacket {
+                    pusi,
+                    scrambled,
+                    cc_verdict,
+                    index: idx,
+                    payload,
+                },
+            )? {
+                Some(delta) => grown = delta,
+                None if pid != NULL_PACKET_PID && !self.removed_pids.contains(&pid) => {
+                    self.hold_unattributed(
+                        pid,
+                        PendingPacket {
+                            pusi,
+                            scrambled,
+                            gap: cc_verdict == CcVerdict::Gap,
+                            index: idx,
+                            payload: payload.to_vec(),
+                        },
+                    );
+                }
+                None => {}
             }
             self.bound_backlog_total(pid, grown);
             self.promote_if_due(pid)?;
@@ -5871,8 +5919,9 @@ impl StreamingTsDemux {
     /// bytes. A unit that lost packets or ended short of its declared length is
     /// dropped or delivered flagged by the caller's [`UnitLossPolicy`], the
     /// same for both arrivals; scrambled bytes are dropped under either.
-    /// Returns how far the PID's probe backlog grew.
-    fn feed_es_packet(&mut self, pid: Pid, packet: EsPacket<'_>) -> Result<usize> {
+    /// Returns how far the PID's probe backlog grew, or `None` when the PID
+    /// has no declared stream (the caller then buffers it before a PMT).
+    fn feed_es_packet(&mut self, pid: Pid, packet: EsPacket<'_>) -> Result<Option<usize>> {
         let EsPacket {
             pusi,
             scrambled,
@@ -5882,7 +5931,7 @@ impl StreamingTsDemux {
         } = packet;
         {
             let Some(stream) = self.streams.get_mut(&pid) else {
-                return Ok(0);
+                return Ok(None);
             };
             let backlog_before = stream.backlog_bytes;
             stream.payload_packets = stream.payload_packets.saturating_add(1);
@@ -5897,7 +5946,7 @@ impl StreamingTsDemux {
                     self.limits.damaged_units,
                     &mut self.events,
                 )?;
-                return Ok(0);
+                return Ok(Some(0));
             }
             let unit_start = Some(ByteRange::new(stream.pes_start_offset, 0));
             if pusi {
@@ -6070,7 +6119,9 @@ impl StreamingTsDemux {
             for s in sections {
                 on_completed_section(stream, pid, &s, &mut self.events)?;
             }
-            Ok(stream.backlog_bytes.saturating_sub(backlog_before))
+            Ok(Some(
+                stream.backlog_bytes.saturating_sub(backlog_before),
+            ))
         }
     }
 
@@ -6142,112 +6193,115 @@ impl StreamingTsDemux {
         discontinuity_signalled: bool,
         packet_index: u64,
     ) -> CcVerdict {
-        let track = self.live_track_id(pid);
-        let media = self.streams.get(&pid).and_then(StreamState::media_time);
-        match self.cc_states.entry(pid) {
-            Entry::Occupied(mut e) => {
-                let state = e.get_mut();
-                if !state.initialized {
-                    state.initialized = true;
-                    state.last_cc = cc;
+        let slot = usize::from(pid.value());
+        let Some(index) = self.cc_states[slot] else {
+            let index = u32::try_from(self.cc_slots.len()).expect("CC slots fit a u32");
+            self.cc_slots.push(CcState {
+                initialized: true,
+                last_cc: cc,
+                last_packet: Some(*raw),
+                dup_used_for_last: false,
+            });
+            self.cc_states[slot] = Some(index);
+            return CcVerdict::Deliver;
+        };
+        let state = &mut self.cc_slots[usize::try_from(index).expect("u32 fits usize")];
+        if !state.initialized {
+            state.initialized = true;
+            state.last_cc = cc;
+            state.last_packet = Some(*raw);
+            return CcVerdict::Deliver;
+        }
+        // §2.4.3.3: a legal duplicate repeats the previous packet
+        // byte-for-byte (PCR field excepted), same continuity_counter.
+        // The decoder shall discard it — it carries no new data, and
+        // feeding it to the reassembler duplicated 184 payload bytes
+        // into the access unit under construction (r04-W49).
+        //
+        // `pkt.payload` alone cannot decide this: a duplicate's PCR is
+        // legally re-encoded, so the comparison must cover the whole
+        // packet. `check_duplicate` also folds in the "two, and only
+        // two consecutive" rule — a third identical repeat is an error,
+        // not a duplicate.
+        if cc == state.last_cc
+            && let Some(prev) = state.last_packet
+        {
+            match mpeg_ts::ts_dup::check_duplicate(&prev, raw, state.dup_used_for_last) {
+                // §2.4.3.3's one legal repeat. `dup_used_for_last`
+                // records that this PID has now spent it.
+                mpeg_ts::ts_dup::DuplicateVerdict::Legal => {
+                    state.dup_used_for_last = true;
                     state.last_packet = Some(*raw);
-                    return CcVerdict::Deliver;
+                    return CcVerdict::Duplicate;
                 }
-                // §2.4.3.3: a legal duplicate repeats the previous packet
-                // byte-for-byte (PCR field excepted), same continuity_counter.
-                // The decoder shall discard it — it carries no new data, and
-                // feeding it to the reassembler duplicated 184 payload bytes
-                // into the access unit under construction (r04-W49).
-                //
-                // `pkt.payload` alone cannot decide this: a duplicate's PCR is
-                // legally re-encoded, so the comparison must cover the whole
-                // packet. `check_duplicate` also folds in the "two, and only
-                // two consecutive" rule — a third identical repeat is an error,
-                // not a duplicate.
-                if cc == state.last_cc
-                    && let Some(prev) = state.last_packet
-                {
-                    match mpeg_ts::ts_dup::check_duplicate(&prev, raw, state.dup_used_for_last) {
-                        // §2.4.3.3's one legal repeat. `dup_used_for_last`
-                        // records that this PID has now spent it.
-                        mpeg_ts::ts_dup::DuplicateVerdict::Legal => {
-                            state.dup_used_for_last = true;
-                            state.last_packet = Some(*raw);
-                            return CcVerdict::Duplicate;
-                        }
-                        // A third (or later) identical repeat: "two, and only
-                        // two" consecutive packets (§2.4.3.3; TR 101 290 1.4
-                        // "duplicate more than twice") makes it a continuity
-                        // fault, reported once PER excess packet. No packet
-                        // was lost - it is a redundant copy - so its payload
-                        // is discarded like a duplicate rather than dropping
-                        // the access unit under construction, and the run
-                        // stays "spent" (`dup_used_for_last` is NOT reset),
-                        // so a 5-packet run reports 3 faults, not an
-                        // alternating legal/illegal pattern.
-                        mpeg_ts::ts_dup::DuplicateVerdict::IllegalThirdRepeat => {
-                            if !discontinuity_signalled {
-                                report_degradation(
-                                    &mut self.events,
-                                    track,
-                                    media,
-                                    InputDegradation::ContinuityGap {
-                                        expected: state.last_cc.next().value(),
-                                        got: cc.value(),
-                                    },
-                                    EventProvenance {
-                                        pid: Some(pid),
-                                        packet_index: Some(packet_index),
-                                        program_number: None,
-                                    },
-                                );
-                            }
-                            state.last_packet = Some(*raw);
-                            return CcVerdict::Duplicate;
-                        }
-                        _ => {}
+                // A third (or later) identical repeat: "two, and only
+                // two" consecutive packets (§2.4.3.3; TR 101 290 1.4
+                // "duplicate more than twice") makes it a continuity
+                // fault, reported once PER excess packet. No packet
+                // was lost - it is a redundant copy - so its payload
+                // is discarded like a duplicate rather than dropping
+                // the access unit under construction, and the run
+                // stays "spent" (`dup_used_for_last` is NOT reset),
+                // so a 5-packet run reports 3 faults, not an
+                // alternating legal/illegal pattern.
+                mpeg_ts::ts_dup::DuplicateVerdict::IllegalThirdRepeat => {
+                    let expected = state.last_cc.next();
+                    state.last_packet = Some(*raw);
+                    if !discontinuity_signalled {
+                        self.report_cc_gap(pid, cc, packet_index, expected);
                     }
+                    return CcVerdict::Duplicate;
                 }
-                let expected = state.last_cc.next();
-                let mut verdict = CcVerdict::Deliver;
-                if !discontinuity_signalled && cc != expected {
-                    report_degradation(
-                        &mut self.events,
-                        track,
-                        media,
-                        InputDegradation::ContinuityGap {
-                            expected: expected.value(),
-                            got: cc.value(),
-                        },
-                        EventProvenance {
-                            pid: Some(pid),
-                            packet_index: Some(packet_index),
-                            program_number: None,
-                        },
-                    );
-                    // The gap lost at least one packet, so the access unit the
-                    // reassembler is part-way through is missing bytes. Let it
-                    // be delivered as if complete and it is corrupt — the
-                    // coarse timeline repair (`rebase`) cannot tell a complete
-                    // PES from a truncated one. Request the drop, matching
-                    // `rtp_stream`'s own response to loss.
-                    verdict = CcVerdict::Gap;
-                }
-                state.last_cc = cc;
-                state.last_packet = Some(*raw);
-                state.dup_used_for_last = false;
-                verdict
-            }
-            Entry::Vacant(e) => {
-                e.insert(CcState {
-                    initialized: true,
-                    last_cc: cc,
-                    last_packet: Some(*raw),
-                    dup_used_for_last: false,
-                });
-                CcVerdict::Deliver
+                _ => {}
             }
         }
+        let expected = state.last_cc.next();
+        let mut verdict = CcVerdict::Deliver;
+        if !discontinuity_signalled && cc != expected {
+            // The gap lost at least one packet, so the access unit the
+            // reassembler is part-way through is missing bytes. Let it
+            // be delivered as if complete and it is corrupt — the
+            // coarse timeline repair (`rebase`) cannot tell a complete
+            // PES from a truncated one. Request the drop, matching
+            // `rtp_stream`'s own response to loss.
+            verdict = CcVerdict::Gap;
+        }
+        state.last_cc = cc;
+        state.last_packet = Some(*raw);
+        state.dup_used_for_last = false;
+        if verdict == CcVerdict::Gap {
+            self.report_cc_gap(pid, cc, packet_index, expected);
+        }
+        verdict
+    }
+
+    /// Emit one continuity-gap degradation, looking up the PID's diagnostic
+    /// context only when a gap is actually reported (issue #778).
+    fn report_cc_gap(
+        &mut self,
+        pid: Pid,
+        cc: ContinuityCounter,
+        packet_index: u64,
+        expected: ContinuityCounter,
+    ) {
+        let (track, media) = match self.streams.get(&pid) {
+            Some(stream) => (stream.live_track(), stream.media_time()),
+            None => (None, None),
+        };
+        report_degradation(
+            &mut self.events,
+            track,
+            media,
+            InputDegradation::ContinuityGap {
+                expected: expected.value(),
+                got: cc.value(),
+            },
+            EventProvenance {
+                pid: Some(pid),
+                packet_index: Some(packet_index),
+                program_number: None,
+            },
+        );
     }
 
     /// Bind `pmt_pid` to the `program_number` a currently-applicable PAT
@@ -6392,7 +6446,7 @@ impl StreamingTsDemux {
         };
         self.programs_over = false;
         self.removed_pids.insert(pmt_pid);
-        self.cc_states.remove(&pmt_pid);
+        self.cc_states[usize::from(pmt_pid.value())] = None;
         self.apply_pmt_diff(pmt_pid, &state.applied_es, Vec::new())
     }
 
@@ -6471,7 +6525,7 @@ impl StreamingTsDemux {
             descriptors,
             carrier: initial_carrier(codec, self.limits.max_pes_unit_bytes),
             last_frame_period: 0,
-            recent_steps: Vec::new(),
+            recent_steps: FramePeriodWindow::new(),
             pending_rebase: false,
             pes_assembly: PesAssembly::Whole,
             last_payload_full: false,
@@ -6524,7 +6578,8 @@ impl StreamingTsDemux {
                     index: packet.index,
                     payload: &packet.payload,
                 },
-            )?;
+            )?
+            .expect("stream was just inserted");
             grown = grown.saturating_add(delta);
         }
         self.bound_backlog_total(es_pid, grown);
@@ -6583,7 +6638,7 @@ impl StreamingTsDemux {
         // (which the source is under no obligation to continue — r04-W49's
         // gap handling would otherwise drop that first, perfectly good access
         // unit as truncated).
-        self.cc_states.remove(&pid);
+        self.cc_states[usize::from(pid.value())] = None;
         if let Some(mut stream) = self.streams.remove(&pid) {
             self.pes_total = self.pes_total.saturating_sub(stream.pes_held);
             // Everything that arrived whole before the PMT change is still
@@ -7358,7 +7413,10 @@ impl StreamingTsDemux {
         for pmt in self.pmt_reasm.values_mut() {
             pmt.last_applied_version = None;
         }
-        self.cc_states.clear();
+        for slot in self.cc_states.iter_mut() {
+            *slot = None;
+        }
+        self.cc_slots.clear();
         self.program_epochs.clear();
         for stream in self.streams.values_mut() {
             stream.restart_timeline(self.limits.max_pes_unit_bytes);
@@ -17070,7 +17128,7 @@ pub(crate) mod tests {
         )
         .expect("second");
         assert!(
-            !stream.recent_steps.contains(&0),
+            !stream.recent_steps.contains(0),
             "a zero span is not evidence of cadence"
         );
         assert_eq!(stream.frame_period, None);
@@ -19913,6 +19971,168 @@ mod ts_demux_limits_presets {
             assert_eq!(changed.max_programs, base.max_programs, "max_programs");
             assert_eq!(changed.max_es_pids, base.max_es_pids, "max_es_pids");
             assert_eq!(changed.damaged_units, base.damaged_units, "damaged_units");
+        }
+    }
+
+    /// The Vec-based frame-period median the fixed window replaced, used as
+    /// an executable oracle over randomized and real capture steps.
+    #[test]
+    fn frame_period_window_matches_vec_oracle() {
+        let mut state = 0x243F_6A88_85A3_08D3u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            state
+        };
+        let mut steps: Vec<u64> = (0..256).map(|_| next() % 3_000_000).collect();
+        let media = test_harness::collect::media_from_ts(
+            &test_fixtures::read("ts/h264-aac.ts"),
+        )
+        .expect("fixture demuxes");
+        for track in &media.tracks {
+            let mut previous = None;
+            for sample in &track.samples {
+                let dts = sample
+                    .timing
+                    .and_then(|timing| timing.dts())
+                    .unwrap_or_default()
+                    .unsigned_abs();
+                if let Some(prev) = previous {
+                    steps.push(dts.wrapping_sub(prev));
+                }
+                previous = Some(dts);
+            }
+        }
+        let mut old: Vec<u64> = Vec::new();
+        let mut new = FramePeriodWindow::new();
+        for period in steps {
+            if old.len() == FRAME_PERIOD_WINDOW {
+                old.remove(0);
+            }
+            old.push(period);
+            new.push(period);
+            let mut sorted = old.clone();
+            sorted.sort_unstable();
+            assert_eq!(
+                new.median(),
+                sorted[sorted.len() / MEDIAN_INDEX_DIVISOR],
+                "median drifted from the Vec oracle"
+            );
+        }
+    }
+
+    fn oracle_cc(
+        states: &mut BTreeMap<Pid, CcState>,
+        pid: Pid,
+        cc: ContinuityCounter,
+        raw: &[u8; TS_PACKET_SIZE],
+        discontinuity_signalled: bool,
+    ) -> CcVerdict {
+        use alloc::collections::btree_map::Entry;
+
+        match states.entry(pid) {
+            Entry::Occupied(mut e) => {
+                let state = e.get_mut();
+                if !state.initialized {
+                    state.initialized = true;
+                    state.last_cc = cc;
+                    state.last_packet = Some(*raw);
+                    return CcVerdict::Deliver;
+                }
+                if cc == state.last_cc
+                    && let Some(prev) = state.last_packet.as_ref()
+                {
+                    match mpeg_ts::ts_dup::check_duplicate(prev, raw, state.dup_used_for_last) {
+                        mpeg_ts::ts_dup::DuplicateVerdict::Legal => {
+                            state.dup_used_for_last = true;
+                            state.last_packet = Some(*raw);
+                            return CcVerdict::Duplicate;
+                        }
+                        mpeg_ts::ts_dup::DuplicateVerdict::IllegalThirdRepeat => {
+                            if !discontinuity_signalled {
+                                state.last_packet = Some(*raw);
+                                return CcVerdict::Duplicate;
+                            }
+                            state.last_packet = Some(*raw);
+                            return CcVerdict::Duplicate;
+                        }
+                        _ => {}
+                    }
+                }
+                let expected = state.last_cc.next();
+                let verdict = if !discontinuity_signalled && cc != expected {
+                    CcVerdict::Gap
+                } else {
+                    CcVerdict::Deliver
+                };
+                state.last_cc = cc;
+                state.last_packet = Some(*raw);
+                state.dup_used_for_last = false;
+                verdict
+            }
+            Entry::Vacant(e) => {
+                e.insert(CcState {
+                    initialized: true,
+                    last_cc: cc,
+                    last_packet: Some(*raw),
+                    dup_used_for_last: false,
+                });
+                CcVerdict::Deliver
+            }
+        }
+    }
+
+    #[test]
+    fn pid_indexed_cc_matches_btreemap_oracle() {
+        let mut state = 0xA076_1D64_78BD_642Fu64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            state
+        };
+        let mut packets: Vec<(Pid, ContinuityCounter, [u8; TS_PACKET_SIZE], bool)> = Vec::new();
+        let mut templates: Vec<[u8; TS_PACKET_SIZE]> = Vec::new();
+        for _ in 0..512 {
+            let word = next();
+            let pid = Pid::from_wire_masked((word & 0x1FFF) as u16);
+            let cc = ContinuityCounter::from_wire_masked((word >> 16) as u8);
+            if templates.is_empty() || word % 3 == 0 {
+                let mut raw = [0u8; TS_PACKET_SIZE];
+                for byte in &mut raw {
+                    *byte = (next() & 0xFF) as u8;
+                }
+                templates.push(raw);
+            }
+            let template = templates[(word as usize) % templates.len()];
+            packets.push((pid, cc, template, word % 11 == 0));
+        }
+        let ts = test_fixtures::read("ts/h264-aac.ts");
+        for raw in ts.chunks_exact(TS_PACKET_SIZE) {
+            let raw: &[u8; TS_PACKET_SIZE] = raw.try_into().expect("188-byte packet");
+            if let Ok(pkt) = TsPacket::parse(raw) {
+                packets.push((
+                    pkt.header.pid,
+                    pkt.header.continuity_counter,
+                    *raw,
+                    false,
+                ));
+            }
+        }
+
+        let mut demux = StreamingTsDemux::new(test_limits());
+        let mut oracle: BTreeMap<Pid, CcState> = BTreeMap::new();
+        for (index, (pid, cc, raw, signalled)) in packets.into_iter().enumerate() {
+            let actual = demux.check_cc(pid, cc, &raw, signalled, index as u64);
+            let expected = oracle_cc(&mut oracle, pid, cc, &raw, signalled);
+            assert_eq!(actual, expected, "CC verdict drifted at packet {index}");
+            let index = demux.cc_states[usize::from(pid.value())].expect("state inserted");
+            let ours = &demux.cc_slots[usize::try_from(index).expect("u32 fits usize")];
+            let theirs = oracle.get(&pid).expect("state inserted");
+            assert_eq!(ours.last_cc, theirs.last_cc);
+            assert_eq!(ours.last_packet, theirs.last_packet);
+            assert_eq!(ours.dup_used_for_last, theirs.dup_used_for_last);
         }
     }
 }
