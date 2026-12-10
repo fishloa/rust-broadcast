@@ -1259,6 +1259,7 @@ version = "17.2.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "criterion",
  "dvb-si",
  "mpeg-pes",
  "mpeg-ts",
