@@ -67,7 +67,26 @@ impl Input<'_> {
     }
 }
 
+/// Patterns each referencing the previous through `P@ssp`, one `S@p` per
+/// Pattern: refused nesting (5.3.9.7.1 case 3), long enough to exhaust a
+/// stack if it were ever followed.
+fn pattern_chain(i: &mut Input<'_>) -> String {
+    let len = u32::from(i.u8()) * 118 + 3;
+    let mut out = String::from(r#"<SegmentTimeline><Pattern id="1"><P d="1"/></Pattern>"#);
+    for id in 2..=len {
+        out.push_str(&format!(r#"<Pattern id="{id}"><P ssp="{}"/></Pattern>"#, id - 1));
+    }
+    for id in 1..=len {
+        out.push_str(&format!(r#"<S p="{id}"/>"#));
+    }
+    out.push_str("</SegmentTimeline>");
+    out
+}
+
 fn timeline(i: &mut Input<'_>) -> String {
+    if i.u8() % 8 == 7 {
+        return pattern_chain(i);
+    }
     let mut out = String::from("<SegmentTimeline>");
     let patterns = i.u8() % 4;
     for id in 1..=patterns {

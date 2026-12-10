@@ -160,6 +160,7 @@ NO_SEEDS: dict[str, str] = {
     "dash_base_url": "URL strings; no capture of this kind",
     "dash_client_live": SCRIPTED,
     "dash_client_static": SCRIPTED,
+    "dash_sequence": SCRIPTED,
     "dash_session": SCRIPTED,
     "demux_damage": "seeds are compiled into the target",
     "isobmff_writer_roundtrip": "synthetic track parameters, not a capture",
