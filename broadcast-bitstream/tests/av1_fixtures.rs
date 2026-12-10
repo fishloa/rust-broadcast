@@ -131,7 +131,8 @@ fn show_existing_frame_counts_from_provenance() {
         let bytes = fixture(name);
         let stream = ivf_payload(&bytes);
         let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
-        let units = classify_temporal_units(&obus, &limits()).expect("temporal units");
+        let units = classify_temporal_units(&obus, &limits(), &mut Default::default())
+            .expect("temporal units");
         let count = units
             .iter()
             .filter(|facts| facts.show_existing_frame())
@@ -527,4 +528,52 @@ fn mid_stream_start_reports_none_never_a_guess() {
             }
         }
     }
+}
+
+/// A malformed sequence or frame header becomes a finding; the reference
+/// state is forgotten and the remaining temporal units are still classified.
+#[test]
+fn malformed_headers_are_findings_not_a_failed_walk() {
+    let bytes = fixture("av1/av1-1-b8-01-size-16x16.ivf");
+    let stream = ivf_payload(&bytes);
+    let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
+    let second_unit = obus
+        .iter()
+        .filter(|obu| obu.header().obu_type() == ObuType::TemporalDelimiter)
+        .nth(1)
+        .expect("two temporal units")
+        .offset();
+    let first_unit = &stream[..second_unit];
+    let seq = obus
+        .iter()
+        .find(|obu| obu.header().obu_type() == ObuType::SequenceHeader)
+        .expect("sequence header");
+    let seq_bytes = &stream[seq.offset()..seq.payload_offset() + seq.payload().len()];
+    let delimiter = [0x12, 0x00];
+    let truncated_frame = [0x32, 0x01, 0x00];
+    let mut reserved_profile = seq_bytes.to_vec();
+    reserved_profile[seq.payload_offset() - seq.offset()] |= 0xE0;
+    let mut damaged = first_unit.to_vec();
+    damaged.extend_from_slice(&delimiter);
+    damaged.extend_from_slice(seq_bytes);
+    damaged.extend_from_slice(&truncated_frame);
+    damaged.extend_from_slice(&delimiter);
+    damaged.extend_from_slice(&reserved_profile);
+    damaged.extend_from_slice(first_unit);
+    let mut findings = Default::default();
+    let walked = walk_low_overhead(&damaged, &limits(), &mut findings);
+    assert!(findings.is_empty(), "the framing itself is intact");
+    let units = classify_temporal_units(&walked, &limits(), &mut findings).expect("classification");
+    assert_eq!(units.len(), 4);
+    assert_eq!(findings.len(), 2, "one finding per malformed header");
+    assert!(units[0].is_random_access_point());
+    assert!(
+        !units[1].is_random_access_point(),
+        "the frame header did not parse"
+    );
+    assert!(!units[2].is_random_access_point());
+    assert!(
+        units[3].is_random_access_point(),
+        "classification continues"
+    );
 }

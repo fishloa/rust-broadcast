@@ -703,7 +703,8 @@ fn compare(
             tally.tile_groups += 1;
         }
     }
-    let units = classify_temporal_units(obus, &limits()).expect("temporal units classify");
+    let units = classify_temporal_units(obus, &limits(), &mut Default::default())
+        .expect("temporal units classify");
     assert_eq!(
         units.len(),
         trace.key_packets.len(),
