@@ -51,47 +51,6 @@ pub(super) fn rescale_to_track(
     ))
 }
 
-/// Counts one byte-offset probe of a codec-config sync scanner
-/// ([`find_sync`]).
-///
-/// Test-only instrumentation for the r04-W47 complexity bound: the codec probes
-/// must scan the *newest* access unit only, so the total probes a demux spends
-/// on a never-resolving PID must stay proportional to the input length, not to
-/// its square. The counter is read by
-/// `probe_sync_scan_work_is_linear_in_the_input_not_quadratic`, which asserts
-/// the bound, and is incremented where the scan really looks at a byte (the
-/// frame walk reports every offset it examines) rather than re-derived by the
-/// test, so the number it measures is the work the demux really did.
-/// Per-thread because the crate's own test suite runs in parallel: a
-/// process-wide counter would be summed across unrelated tests, so the bound
-/// would measure other tests' demux work instead of this one's.
-///
-/// Compiled only for the test build — the crate is `no_std`, where
-/// `thread_local!` is not available, and nothing outside a test reads it.
-#[cfg(test)]
-pub(crate) mod probe_counter {
-    thread_local! {
-        static SYNC_PROBES: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
-        static PROMOTE_VISITS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
-    }
-
-    pub(crate) fn record_promote_visit() {
-        PROMOTE_VISITS.with(|c| c.set(c.get().wrapping_add(1)));
-    }
-
-    pub(crate) fn promote_visits() -> u64 {
-        PROMOTE_VISITS.with(|c| c.get())
-    }
-
-    pub(crate) fn record() {
-        SYNC_PROBES.with(|c| c.set(c.get().wrapping_add(1)));
-    }
-
-    pub(crate) fn read() -> u64 {
-        SYNC_PROBES.with(|c| c.get())
-    }
-}
-
 /// Record one PID visited by [`StreamingTsDemux::try_promote_ready`] or by the
 /// parked-bytes sum it takes, so a per-packet cost that grows with the number
 /// of unresolved PIDs is measurable.
@@ -174,5 +133,46 @@ pub(super) fn audio_carry_limit(kind: &AudioKind) -> usize {
     match kind {
         AudioKind::Ac4 { .. } => AC4_CARRY_MAX_BYTES,
         _ => AUDIO_CARRY_MAX_BYTES,
+    }
+}
+
+/// Counts one byte-offset probe of a codec-config sync scanner
+/// ([`find_sync`]).
+///
+/// Test-only instrumentation for the r04-W47 complexity bound: the codec probes
+/// must scan the *newest* access unit only, so the total probes a demux spends
+/// on a never-resolving PID must stay proportional to the input length, not to
+/// its square. The counter is read by
+/// `probe_sync_scan_work_is_linear_in_the_input_not_quadratic`, which asserts
+/// the bound, and is incremented where the scan really looks at a byte (the
+/// frame walk reports every offset it examines) rather than re-derived by the
+/// test, so the number it measures is the work the demux really did.
+/// Per-thread because the crate's own test suite runs in parallel: a
+/// process-wide counter would be summed across unrelated tests, so the bound
+/// would measure other tests' demux work instead of this one's.
+///
+/// Compiled only for the test build — the crate is `no_std`, where
+/// `thread_local!` is not available, and nothing outside a test reads it.
+#[cfg(test)]
+pub(crate) mod probe_counter {
+    thread_local! {
+        static SYNC_PROBES: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+        static PROMOTE_VISITS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+    }
+
+    pub(crate) fn record_promote_visit() {
+        PROMOTE_VISITS.with(|c| c.set(c.get().wrapping_add(1)));
+    }
+
+    pub(crate) fn promote_visits() -> u64 {
+        PROMOTE_VISITS.with(|c| c.get())
+    }
+
+    pub(crate) fn record() {
+        SYNC_PROBES.with(|c| c.set(c.get().wrapping_add(1)));
+    }
+
+    pub(crate) fn read() -> u64 {
+        SYNC_PROBES.with(|c| c.get())
     }
 }
