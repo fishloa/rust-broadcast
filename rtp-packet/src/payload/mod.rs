@@ -5,6 +5,8 @@
 //! * [`aac`] — MPEG-4 generic AU headers, mode `AAC-hbr` (RFC 3640);
 //! * [`klv`] — SMPTE ST 336 KLV units (RFC 6597);
 //! * [`mp2t`] — MPEG-2 transport stream packets (RFC 2250 §2);
+//! * [`st2110_20`] — SMPTE ST 2110-20 uncompressed video (RFC 4175 based);
+//! * [`st2110_30`] — SMPTE ST 2110-30 PCM audio (`L16`/`L24`, RFC 3551/3190);
 //! * `av3a` (feature `av3a`) — AV3A-AATF audio (T/AI 109.7-2024 §10.1).
 //!
 //! Each module owns the payload layout only. The RTP fixed header (RFC 3550
@@ -17,6 +19,8 @@ pub mod av3a;
 pub mod h264;
 pub mod klv;
 pub mod mp2t;
+pub mod st2110_20;
+pub mod st2110_30;
 
 use alloc::vec::Vec;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
