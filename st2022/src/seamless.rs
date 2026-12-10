@@ -569,11 +569,13 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             return;
         };
         let ssrc = first.ssrc;
+        let from_first =
+            |seq: SeqNo| SEQ_MODULUS.signed(u64::from(first.seq.get()), u64::from(seq.get()));
         let earliest = pending
             .iter()
-            .filter(|held| held.ssrc == ssrc)
+            .filter(|held| held.ssrc == ssrc && from_first(held.seq).unsigned_abs() <= self.window)
             .map(|held| held.seq)
-            .min_by_key(|seq| SEQ_MODULUS.signed(u64::from(first.seq.get()), u64::from(seq.get())))
+            .min_by_key(|seq| from_first(*seq))
             .unwrap_or(first.seq);
         self.buffer.restart(earliest.get());
         self.ssrc = Some(ssrc);
@@ -826,6 +828,24 @@ mod tests {
         feed(&mut m, 0, 101, 0);
         feed(&mut m, 0, 100, 1);
         assert_eq!(drain(&mut m), [Seen::Packet(100, 0), Seen::Packet(101, 0)]);
+    }
+
+    #[test]
+    fn startup_ignores_a_packet_further_behind_than_the_window() {
+        let mut m = merger(1, bounds(4));
+        feed(&mut m, 0, 100, 0);
+        feed(&mut m, 0, 90, 1);
+        feed(&mut m, 0, 97, 2);
+        m.on_deadline(at(SKEW)).unwrap();
+        assert_eq!(
+            drain(&mut m),
+            [
+                DEPARTED,
+                Seen::Packet(97, 0),
+                Seen::Lost(98, 2),
+                Seen::Packet(100, 0)
+            ]
+        );
     }
 
     #[test]
