@@ -518,6 +518,10 @@ pub struct SequenceHeader {
     enable_intra_edge_filter: bool,
     /// `enable_superres` (§5.5.1).
     enable_superres: bool,
+    /// `seq_force_screen_content_tools` (§5.5.1); 2 selects the per-frame flag.
+    force_screen_content_tools: u8,
+    /// `seq_force_integer_mv` (§5.5.1); 2 selects the per-frame flag.
+    force_integer_mv: u8,
 }
 
 /// `decoder_model_info()` (§5.5.4).
@@ -676,6 +680,7 @@ impl SequenceHeader {
         reader.skip_bits(1, "enable_filter_intra").map_err(BitError::into_error::<Error>)?;
         let enable_intra_edge_filter = reader.read_bool("enable_intra_edge_filter").map_err(BitError::into_error::<Error>)?;
         let (mut order_hint_bits, mut enable_ref_frame_mvs, mut enable_warped_motion) = (0, false, false);
+        let (mut force_tools, mut force_integer_mv) = (0u8, 0u8);
         if !reduced {
             reader.skip_bits(TWO_BITS as usize, "enable_interintra_compound and enable_masked_compound").map_err(BitError::into_error::<Error>)?;
             enable_warped_motion = reader.read_bool("enable_warped_motion").map_err(BitError::into_error::<Error>)?;
@@ -686,15 +691,16 @@ impl SequenceHeader {
                 enable_ref_frame_mvs = reader.read_bool("enable_ref_frame_mvs").map_err(BitError::into_error::<Error>)?;
             }
             let choose_tools = reader.read_bool("seq_choose_screen_content_tools").map_err(BitError::into_error::<Error>)?;
-            let force_tools = if choose_tools {
+            force_tools = if choose_tools {
                 1
             } else {
                 reader.read_bits(1, "seq_force_screen_content_tools").map_err(BitError::into_error::<Error>)? as u8
             };
+            force_integer_mv = 2;
             if force_tools > 0 {
                 let choose_mv = reader.read_bool("seq_choose_integer_mv").map_err(BitError::into_error::<Error>)?;
                 if !choose_mv {
-                    reader.skip_bits(1, "seq_force_integer_mv").map_err(BitError::into_error::<Error>)?;
+                    force_integer_mv = reader.read_bits(1, "seq_force_integer_mv").map_err(BitError::into_error::<Error>)? as u8;
                 }
             }
             if order_hint {
@@ -732,6 +738,8 @@ impl SequenceHeader {
             frame_id_bits: id_bits,
             enable_intra_edge_filter,
             enable_superres,
+            force_screen_content_tools: force_tools,
+            force_integer_mv,
         })
     }
 }
@@ -1130,7 +1138,7 @@ impl FrameHeader {
     /// frame size or tiles; both stay at their inferred values.
     pub fn parse(bytes: &[u8], seq: &SequenceHeader, limits: &Av1Limits) -> Result<Self> {
         let mut reader = BitReader::new(bytes);
-        let frame_id_bits = seq.frame_id_bits as u32;
+        let frame_id_bits = seq.frame_id_bits;
         let mut error_resilient = false;
         let (show_existing_frame, frame_type, show_frame, frame_to_show_map_idx) = if seq.reduced_still_picture_header {
             (false, Some(FrameType::Key), true, None)
@@ -1175,9 +1183,18 @@ impl FrameHeader {
         let intra = frame_type == FrameType::Key || frame_type == FrameType::IntraOnly;
         error_resilient |= frame_type == FrameType::Switch || (frame_type == FrameType::Key && show_frame);
         reader.skip_bits(1, "disable_cdf_update").map_err(BitError::into_error::<Error>)?;
-        let allow_screen_tools = true;
-        let force_integer_mv = intra;
-        if !allow_screen_tools || force_integer_mv {}
+        let allow_screen_tools = if seq.force_screen_content_tools == 2 {
+            reader.read_bool("allow_screen_content_tools").map_err(BitError::into_error::<Error>)?
+        } else {
+            seq.force_screen_content_tools > 0
+        };
+        let force_integer_mv = if allow_screen_tools && seq.force_integer_mv == 2 {
+            reader.read_bool("force_integer_mv").map_err(BitError::into_error::<Error>)?
+        } else {
+            seq.force_integer_mv > 0 || intra
+        };
+        let force_integer_mv = intra || force_integer_mv;
+        let _ = force_integer_mv;
         if frame_id_bits > 0 {
             reader.skip_bits(frame_id_bits as usize, "current_frame_id").map_err(BitError::into_error::<Error>)?;
         }
@@ -1194,11 +1211,11 @@ impl FrameHeader {
         } else {
             reader.read_bits(REF_FRAME_INDEX_BITS, "primary_ref_frame").map_err(BitError::into_error::<Error>)? as u8
         };
-        if seq.decoder_model_info_present {
-            if reader.read_bool("buffer_removal_time_present_flag").map_err(BitError::into_error::<Error>)? {
-                let n = seq.buffer_removal_time_length_minus_1.saturating_add(1);
-                reader.skip_bits(n as usize, "buffer_removal_time").map_err(BitError::into_error::<Error>)?;
-            }
+        if seq.decoder_model_info_present
+            && reader.read_bool("buffer_removal_time_present_flag").map_err(BitError::into_error::<Error>)?
+        {
+            let n = seq.buffer_removal_time_length_minus_1.saturating_add(1);
+            reader.skip_bits(n as usize, "buffer_removal_time").map_err(BitError::into_error::<Error>)?;
         }
         let refresh_frame_flags = if frame_type == FrameType::Switch || (frame_type == FrameType::Key && show_frame) {
             u8::MAX
@@ -2266,5 +2283,19 @@ impl Av1Limits {
     #[must_use]
     pub const fn max_temporal_units(&self) -> usize {
         self.max_temporal_units
+    }
+}
+
+impl SequenceHeader {
+    /// `seq_force_screen_content_tools` (§5.5.1).
+    #[must_use]
+    pub const fn force_screen_content_tools(&self) -> u8 {
+        self.force_screen_content_tools
+    }
+
+    /// `seq_force_integer_mv` (§5.5.1).
+    #[must_use]
+    pub const fn force_integer_mv(&self) -> u8 {
+        self.force_integer_mv
     }
 }
