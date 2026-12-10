@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `TsFix::take_damage()` drains reports for content the engine could not carry. A PMT that exceeds the H.222.0 PSI section cap is reported with its typed cause.
+
+### Fixed
+
+- `regen_psi` splits a PAT longer than one section at program boundaries and packetises every section, instead of dropping the PAT when the list passed 253 programs.
+
 ### Documentation
 
 - README and crate-root examples stream a capture in bounded chunks instead of reading it whole into memory.

@@ -73,13 +73,18 @@
 //!
 //! ISO/IEC 13818-1 (= ITU-T H.222.0) §2.4.4.4 (PAT) / §2.4.4.9 (PMT).
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use mpeg_ts::pid::Pid;
 
+use broadcast_core::damage::{Damage, DamageKind, Severity};
+use broadcast_core::error::WireError;
 use broadcast_core::traits::{Parse, Serialize};
 use dvb_si::tables::pat::{PatEntry, PatSection};
 use dvb_si::tables::pmt::{self, PmtSection};
+use dvb_si::tables::psi_split::{
+    PAT_ENTRY_BYTES, PAT_SECTION_FIXED_BYTES, split_psi_loop,
+};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::ts::{SectionReassembler, TS_PACKET_SIZE, TsHeader, extract_ts_payload};
 
@@ -112,6 +117,9 @@ pub(crate) struct PsiRegenOp {
     pmt_programs: BTreeMap<u16, Pid>,
     /// Per-PID section reassemblers for candidate PMT PIDs.
     pmt_reasm: BTreeMap<Pid, SectionReassembler>,
+    /// PMT PIDs already reported as unencodable, so a repeated cycle does not
+    /// flood the caller's damage channel.
+    reported_pmt_refusals: BTreeSet<Pid>,
     /// transport_stream_id hint, copied from the original PAT once a complete
     /// PAT section has parsed. Not derivable from PMTs. `None` means the
     /// original PAT has not (yet) been observed; see the module docs for what
@@ -154,6 +162,7 @@ impl PsiRegenOp {
         Self {
             pmt_programs: BTreeMap::new(),
             pmt_reasm: BTreeMap::new(),
+            reported_pmt_refusals: BTreeSet::new(),
             transport_stream_id: None,
             pat_reasm: SectionReassembler::default(),
             network_pid: None,
@@ -214,12 +223,32 @@ impl PsiRegenOp {
         }
     }
 
+    fn report_pmt_refusal(
+        &mut self,
+        pid: Pid,
+        exceeded: broadcast_core::error::LimitExceeded,
+        model: &mut StreamModel,
+    ) {
+        if self.reported_pmt_refusals.insert(pid) {
+            model.reports.push(
+                Damage::new(DamageKind::MetadataSkipped, Severity::Degraded, "PMT section")
+                    .with_cause(WireError::LimitExceeded(exceeded)),
+            );
+        }
+    }
+
     /// Feed a candidate PID's payload into its reassembler and record any PMT.
     ///
     /// Returns `true` if a PMT was parsed for a `program_number` already in the
     /// map — i.e. the PMT cycle has wrapped, signalling that the mapping is
     /// complete (every program's PMT has been seen at least once).
-    fn scan_pmt(&mut self, pid: Pid, payload: &[u8], pusi: bool) -> bool {
+    fn scan_pmt(
+        &mut self,
+        pid: Pid,
+        payload: &[u8],
+        pusi: bool,
+        model: &mut StreamModel,
+    ) -> bool {
         // Only start tracking a PID once we see a section beginning with the PMT
         // table_id (bounds memory: we don't reassemble every PID in the mux).
         let reasm = match self.pmt_reasm.entry(pid) {
@@ -238,14 +267,21 @@ impl PsiRegenOp {
         reasm.feed(payload, pusi);
 
         let mut cycle_wrapped = false;
+        let mut refused = None;
         while let Some(section) = reasm.pop_section() {
             if let Ok(p) = PmtSection::parse(&section) {
+                if let Err(dvb_si::Error::LimitExceeded(exceeded)) = p.try_to_bytes() {
+                    refused = Some(exceeded);
+                }
                 // (program_number from the PMT body → the PID it arrived on).
                 let prev = self.pmt_programs.insert(p.program_number, pid);
                 if prev.is_some() {
                     cycle_wrapped = true;
                 }
             }
+        }
+        if let Some(exceeded) = refused {
+            self.report_pmt_refusal(pid, exceeded, model);
         }
         cycle_wrapped
     }
@@ -274,10 +310,10 @@ impl PsiRegenOp {
         Some(entries)
     }
 
-    /// Build a regenerated PAT section from the PMT-derived mapping, bumping
-    /// `version_number` (mod 32, ISO/IEC 13818-1 §2.4.4.4) only when the
-    /// entries actually differ from the last section built — not on every
-    /// re-emission of an unchanged mapping.
+    /// Build the regenerated PAT sections from the PMT-derived mapping,
+    /// splitting a program list too long for one section (§2.4.4.4). Bumps
+    /// `version_number` (mod 32) only when the entries actually differ from
+    /// the last mapping built — not on every re-emission.
     ///
     /// Returns `None` when there is nothing trustworthy to emit: no programs
     /// discovered yet (and `!allow_empty`), or the `transport_stream_id` is
@@ -287,7 +323,7 @@ impl PsiRegenOp {
     /// unobservable: no PAT slot at all (stripped), or `final_flush` with
     /// programs to list but a PAT that never parsed. A program-less PAT with an
     /// unknown `transport_stream_id` is never emitted.
-    fn rebuild_pat(&mut self, allow_empty: bool, final_flush: bool) -> Option<Vec<u8>> {
+    fn rebuild_pat(&mut self, allow_empty: bool, final_flush: bool) -> Option<Vec<Vec<u8>>> {
         let transport_stream_id = match self.transport_stream_id {
             Some(id) => id,
             None if self.seen_pat_slot && !final_flush => return None,
@@ -303,24 +339,33 @@ impl PsiRegenOp {
             self.last_entries = Some(entries.clone());
         }
 
-        let pat = PatSection::new(
-            transport_stream_id,
-            self.version_number,
-            true,
-            0,
-            0,
-            entries,
-        );
-
-        pat.try_to_bytes().ok()
+        split_psi_loop(
+            &entries,
+            PAT_SECTION_FIXED_BYTES,
+            |_| PAT_ENTRY_BYTES,
+            |slice, number, last| {
+                PatSection::new(
+                    transport_stream_id,
+                    self.version_number,
+                    true,
+                    number,
+                    last,
+                    slice.to_vec(),
+                )
+                .try_to_bytes()
+            },
+        )
+        .ok()
     }
 
-    /// Emit a regenerated PAT (packetised onto PID 0x0000), if a mapping
-    /// exists. Reuses `self.pat_packetiser` so `continuity_counter`
-    /// increments across every emission instead of restarting at 0.
+    /// Emit the regenerated PAT (packetised onto PID 0x0000), if a mapping
+    /// exists. Every section of a split PAT is carried. Reuses
+    /// `self.pat_packetiser` so `continuity_counter` increments across every
+    /// emission instead of restarting at 0.
     fn emit_regen_pat(&mut self, out: &mut dyn FnMut(&[u8]), allow_empty: bool, final_flush: bool) {
-        if let Some(section) = self.rebuild_pat(allow_empty, final_flush) {
-            for pkt in self.pat_packetiser.packetise(&[&section]) {
+        if let Some(sections) = self.rebuild_pat(allow_empty, final_flush) {
+            let views: alloc::vec::Vec<&[u8]> = sections.iter().map(Vec::as_slice).collect();
+            for pkt in self.pat_packetiser.packetise(&views) {
                 out(&pkt);
             }
             self.emitted_pat = true;
@@ -329,7 +374,7 @@ impl PsiRegenOp {
 }
 
 impl Op for PsiRegenOp {
-    fn process(&mut self, packet: &[u8], _model: &mut StreamModel, out: &mut dyn FnMut(&[u8])) {
+    fn process(&mut self, packet: &[u8], model: &mut StreamModel, out: &mut dyn FnMut(&[u8])) {
         if packet.len() != TS_PACKET_SIZE {
             // Should not happen (engine validated), but be safe.
             out(packet);
@@ -362,7 +407,7 @@ impl Op for PsiRegenOp {
 
         // Scan this PID for PMT sections (authoritative mapping source).
         if let Some((payload, pusi)) = Self::ts_payload_and_pusi(packet) {
-            let cycle_wrapped = self.scan_pmt(pid, payload, pusi);
+            let cycle_wrapped = self.scan_pmt(pid, payload, pusi, model);
             // Stripped-PAT early-emit: when the stream carries NO PAT slot to
             // replace, emit the regenerated PAT as soon as the PMT cycle wraps
             // (every program's PMT has been seen → mapping complete), before

@@ -11,11 +11,13 @@ use crate::support::{
 };
 use broadcast_core::traits::{Parse, Serialize};
 use dvb_si::descriptors::DescriptorLoop;
+use broadcast_core::error::WireError;
+use dvb_si::tables::SectionVersion;
 use dvb_si::tables::pat::{PatEntry, PatSection};
 use dvb_si::tables::pmt::{self, PmtSection, PmtStream, StreamType};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::Pid;
-use mpeg_ts::ts::{TsHeader, extract_ts_payload};
+use mpeg_ts::ts::{SectionReassembler, TsHeader, extract_ts_payload};
 use std::fs;
 use ts_fix::{PidFilter, Stuffing, TsFix};
 
@@ -1475,5 +1477,110 @@ fn regen_psi_flush_output_passes_through_every_later_op_once() {
         pids.last().copied(),
         Some(NULL_PID),
         "the trailing stuffing op pads the flushed PAT"
+    );
+}
+
+fn pmt_packets(program: u16, pid: Pid, descriptors: Vec<u8>) -> Vec<[u8; 188]> {
+    let pmt = PmtSection::new(
+        program,
+        SectionVersion::new(0, true, 0, 0),
+        Pid::from_const(0x1FFF),
+        DescriptorLoop::new(&[]),
+        vec![PmtStream::new(
+            StreamType::from_u8(0x06),
+            Pid::from_const(0x0300),
+            DescriptorLoop::new(&descriptors),
+        )],
+    )
+    .try_to_bytes()
+    .expect("PMT encodes");
+    SectionPacketiser::new(pid)
+        .packetise(&[&pmt])
+        .into_iter()
+        .map(|packet| {
+            let mut bytes = [0u8; 188];
+            bytes.copy_from_slice(&packet);
+            bytes
+        })
+        .collect()
+}
+
+#[test]
+fn regen_psi_emits_every_section_of_a_large_pat() {
+    let mut input = Vec::new();
+    for program in 1..=260u16 {
+        let pid = Pid::from_const(0x1000 + program);
+        input.extend(pmt_packets(program, pid, Vec::new()));
+    }
+    // A second cycle makes the op know the mapping is complete, so it emits
+    // the regenerated PAT before any PMT packet on that cycle.
+    for program in 1..=260u16 {
+        let pid = Pid::from_const(0x1000 + program);
+        input.extend(pmt_packets(program, pid, Vec::new()));
+    }
+
+    let input: Vec<u8> = input.into_iter().flatten().collect();
+    let output = run(&input, |b| b.regen_psi());
+    let mut reasm = SectionReassembler::default();
+    let mut sections = Vec::new();
+    for packet in output.chunks_exact(188) {
+        if pid_from_packet(packet) != PAT_PID {
+            continue;
+        }
+        let pusi = (packet[1] & 0x40) != 0;
+        let payload = extract_ts_payload(packet).expect("PAT has a payload");
+        reasm.feed(payload, pusi);
+        while let Some(section) = reasm.pop_section() {
+            sections.push(PatSection::parse(&section).expect("PAT parses"));
+        }
+    }
+    assert_eq!(sections.len(), 2, "260 programs need two PAT sections");
+    assert_eq!(sections[0].section_number, 0);
+    assert_eq!(sections[0].last_section_number, 1);
+    assert_eq!(sections[1].section_number, 1);
+    assert_eq!(sections[1].last_section_number, 1);
+    let programs: Vec<u16> = sections
+        .iter()
+        .flat_map(|section| section.entries.iter().map(|entry| entry.program_number))
+        .collect();
+    assert_eq!(programs, (1..=260u16).collect::<Vec<_>>());
+}
+
+fn over_cap_pmt_bytes() -> Vec<u8> {
+    let descriptor_bytes = 1004;
+    let body_len = 5 + 2 + 2 + 5 + descriptor_bytes + 4;
+    let mut bytes = vec![0u8; 3 + body_len];
+    bytes[0] = pmt::TABLE_ID;
+    bytes[1] = 0xB0 | (body_len >> 8) as u8;
+    bytes[2] = (body_len & 0xFF) as u8;
+    bytes[3..5].copy_from_slice(&1u16.to_be_bytes());
+    bytes[5] = 0xC1;
+    bytes[8..10].copy_from_slice(&[0xE1, 0xFF]);
+    bytes[10..12].copy_from_slice(&[0xF0, 0x00]);
+    bytes[12..17].copy_from_slice(&[0x06, 0xE1, 0x00, 0xF3, 0xEC]);
+    let crc = broadcast_common::crc32_mpeg2::compute(&bytes[..bytes.len() - 4]);
+    let crc_at = bytes.len() - 4;
+    bytes[crc_at..].copy_from_slice(&crc.to_be_bytes());
+    assert!(PmtSection::parse(&bytes).is_ok());
+    bytes
+}
+
+#[test]
+fn regen_psi_reports_a_pmt_the_section_cap_refuses() {
+    let mut engine = TsFix::builder().regen_psi().build().expect("engine");
+    let section = over_cap_pmt_bytes();
+    for packet in SectionPacketiser::new(Pid::from_const(0x1000)).packetise(&[&section]) {
+        engine.push(&packet, |_| {}).expect("valid TS packet");
+    }
+    let reports = engine.take_damage();
+    assert_eq!(reports.len(), 1, "the over-cap PMT is reported once");
+    assert!(
+        matches!(
+            reports[0].cause(),
+            Some(WireError::LimitExceeded(exceeded))
+                if exceeded.what == "PSI section_length" && exceeded.limit == 1021
+        ),
+        "report carries the typed cap cause, got {:?}",
+        reports[0].cause()
     );
 }
