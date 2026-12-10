@@ -144,10 +144,28 @@ fn read(protocol: ProtocolType, clear: &[u8]) -> Reading {
     }
 }
 
-#[derive(Debug, Clone)]
-struct Held {
+/// A nonce and the key derived from it.
+#[derive(Clone)]
+struct Derived {
     nonce: Nonce,
     key: PskKey,
+}
+
+impl core::fmt::Debug for Derived {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:?} ({})", self.nonce, self.key.length())
+    }
+}
+
+impl Derived {
+    fn is(&self, nonce: Nonce, length: PskKeyLength) -> bool {
+        self.nonce == nonce && self.key.length() == length
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Held {
+    derived: Derived,
     mac: Option<MacAddress>,
     last_verified: Instant,
 }
@@ -171,8 +189,7 @@ impl Held {
 
 #[derive(Debug, Clone)]
 struct Trial {
-    nonce: Nonce,
-    key: PskKey,
+    derived: Derived,
     mac: Option<MacAddress>,
     verified: u32,
 }
@@ -202,18 +219,25 @@ impl Trial {
 
 #[derive(Debug, Clone)]
 struct Ahead {
-    nonce: Nonce,
-    key: PskKey,
+    derived: Derived,
     announced: Instant,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct Budget {
+/// Derivations spent in the current window of one kind of nonce change.
+#[derive(Debug, Clone, Copy)]
+struct Spending {
     start: Option<Instant>,
     used: u32,
 }
 
-impl Budget {
+impl Spending {
+    const fn none() -> Self {
+        Self {
+            start: None,
+            used: 0,
+        }
+    }
+
     fn spend(&mut self, now: Instant, limits: &PskLimits) -> bool {
         let fresh = self
             .start
@@ -229,10 +253,6 @@ impl Budget {
         self.used += 1;
         true
     }
-}
-
-fn is(nonce: Nonce, length: PskKeyLength, held: Nonce, key: &PskKey) -> bool {
-    held == nonce && key.length() == length
 }
 
 /// The receiving side's keys and the rules that change them.
@@ -286,8 +306,8 @@ pub struct PskDecryptor {
     previous: Option<Held>,
     trial: Option<Trial>,
     announced: [Option<Ahead>; ANNOUNCED_KEYS],
-    unknown_budget: Budget,
-    announced_budget: Budget,
+    unknown_spent: Spending,
+    announced_spent: Spending,
     derivations: u64,
 }
 
@@ -307,8 +327,8 @@ impl PskDecryptor {
             previous: None,
             trial: None,
             announced: [None, None],
-            unknown_budget: Budget::default(),
-            announced_budget: Budget::default(),
+            unknown_spent: Spending::none(),
+            announced_spent: Spending::none(),
             derivations: 0,
         })
     }
@@ -316,29 +336,17 @@ impl PskDecryptor {
     /// Replace one passphrase (§7.4). Every key of that slot is dropped.
     pub fn set_passphrase(&mut self, slot: PassphraseSlot, passphrase: Passphrase) {
         self.passphrases.set(slot, passphrase);
-        if self
-            .current
-            .as_ref()
-            .is_some_and(|h| h.nonce.passphrase() == slot)
-        {
-            self.current = None;
+        let of_slot = |d: &Derived| d.nonce.passphrase() == slot;
+        for held in [&mut self.current, &mut self.previous] {
+            if held.as_ref().is_some_and(|h| of_slot(&h.derived)) {
+                *held = None;
+            }
         }
-        if self
-            .previous
-            .as_ref()
-            .is_some_and(|h| h.nonce.passphrase() == slot)
-        {
-            self.previous = None;
-        }
-        if self
-            .trial
-            .as_ref()
-            .is_some_and(|t| t.nonce.passphrase() == slot)
-        {
+        if self.trial.as_ref().is_some_and(|t| of_slot(&t.derived)) {
             self.trial = None;
         }
         for ahead in &mut self.announced {
-            if ahead.as_ref().is_some_and(|a| a.nonce.passphrase() == slot) {
+            if ahead.as_ref().is_some_and(|a| of_slot(&a.derived)) {
                 *ahead = None;
             }
         }
@@ -353,28 +361,28 @@ impl PskDecryptor {
     /// The nonce of the adopted key.
     #[must_use]
     pub fn adopted(&self) -> Option<Nonce> {
-        self.current.as_ref().map(|h| h.nonce)
+        self.current.as_ref().map(|h| h.derived.nonce)
     }
 
     /// Whether a packet under `nonce` and `length` decrypts without a new
     /// derivation.
     #[must_use]
     pub fn has_key(&self, nonce: Nonce, length: PskKeyLength) -> bool {
-        self.keys().any(|(n, k)| is(nonce, length, n, k))
+        self.keys().any(|d| d.is(nonce, length))
     }
 
     /// Whether any key is held for `nonce`, at either length.
     pub(crate) fn holds(&self, nonce: Nonce) -> bool {
-        self.keys().any(|(n, _)| n == nonce)
+        self.keys().any(|d| d.nonce == nonce)
     }
 
-    fn keys(&self) -> impl Iterator<Item = (Nonce, &PskKey)> {
+    fn keys(&self) -> impl Iterator<Item = &Derived> {
         let adopted = [&self.current, &self.previous]
             .into_iter()
             .flatten()
-            .map(|h| (h.nonce, &h.key));
-        let trial = self.trial.iter().map(|t| (t.nonce, &t.key));
-        let ahead = self.announced.iter().flatten().map(|a| (a.nonce, &a.key));
+            .map(|h| &h.derived);
+        let trial = self.trial.iter().map(|t| &t.derived);
+        let ahead = self.announced.iter().flatten().map(|a| &a.derived);
         adopted.chain(trial).chain(ahead)
     }
 
@@ -385,11 +393,16 @@ impl PskDecryptor {
         self.previous = None;
         self.announced = [None, None];
         self.trial = self.current.take().map(|h| Trial {
-            nonce: h.nonce,
-            key: h.key,
+            derived: h.derived,
             mac: h.mac,
             verified: 0,
         });
+    }
+
+    fn derive(&mut self, nonce: Nonce, length: PskKeyLength) -> Derived {
+        self.derivations = self.derivations.saturating_add(1);
+        let key = PskKey::derive(self.passphrases.get(nonce.passphrase()), nonce, length);
+        Derived { nonce, key }
     }
 
     /// Derive ahead the key of an announced nonce (§7.6), at `now`. A
@@ -414,7 +427,7 @@ impl PskDecryptor {
             .announced
             .iter_mut()
             .flatten()
-            .find(|a| is(nonce, length, a.nonce, &a.key))
+            .find(|a| a.derived.is(nonce, length))
         {
             ahead.announced = now;
             return Ok(());
@@ -422,25 +435,19 @@ impl PskDecryptor {
         if self.has_key(nonce, length) {
             return Ok(());
         }
-        if !self.announced_budget.spend(now, &self.limits) {
+        if !self.announced_spent.spend(now, &self.limits) {
             return Err(PskRefusal::DerivationBudget);
         }
-        self.derivations = self.derivations.saturating_add(1);
-        let key = PskKey::derive(self.passphrases.get(nonce.passphrase()), nonce, length);
         let ahead = Ahead {
-            nonce,
-            key,
+            derived: self.derive(nonce, length),
             announced: now,
         };
-        let place = self.announced.iter().position(Option::is_none).or_else(|| {
-            self.announced
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, a)| a.as_ref().map(|a| a.announced))
-                .map(|(i, _)| i)
-        });
-        if let Some(slot) = place.and_then(|i| self.announced.get_mut(i)) {
-            *slot = Some(ahead);
+        let oldest = self
+            .announced
+            .iter_mut()
+            .min_by_key(|a| a.as_ref().map(|a| a.announced));
+        if let Some(place) = oldest {
+            *place = Some(ahead);
         }
         Ok(())
     }
@@ -465,8 +472,8 @@ impl PskDecryptor {
             .into_iter()
             .flatten()
         {
-            if is(nonce, length, held.nonce, &held.key) {
-                held.key.apply_keystream(seq, &mut clear);
+            if held.derived.is(nonce, length) {
+                held.derived.key.apply_keystream(seq, &mut clear);
                 let verified = held.weigh(read(protocol, &clear), now);
                 return Ok(Opened {
                     clear,
@@ -476,36 +483,33 @@ impl PskDecryptor {
             }
         }
         if let Some(trial) = &mut self.trial
-            && is(nonce, length, trial.nonce, &trial.key)
+            && trial.derived.is(nonce, length)
         {
-            trial.key.apply_keystream(seq, &mut clear);
+            trial.derived.key.apply_keystream(seq, &mut clear);
             if !trial.weigh(read(protocol, &clear)) {
                 return Err(PskRefusal::Unverified);
             }
             return Ok(self.settle(clear, now));
         }
-        let prepared = self.announced.iter_mut().find(|a| {
-            a.as_ref()
-                .is_some_and(|a| is(nonce, length, a.nonce, &a.key))
-        });
-        let (key, restore) = match prepared {
-            Some(place) => match place.take() {
-                Some(ahead) => (ahead.key, Some((place, ahead.announced))),
-                None => return Err(PskRefusal::Unverified),
-            },
+        let prepared = self
+            .announced
+            .iter()
+            .position(|a| a.as_ref().is_some_and(|a| a.derived.is(nonce, length)));
+        let ahead = prepared
+            .and_then(|i| self.announced.get_mut(i))
+            .and_then(Option::take);
+        let (derived, announced) = match ahead {
+            Some(ahead) => (ahead.derived, Some(ahead.announced)),
             None => {
-                if !self.unknown_budget.spend(now, &self.limits) {
+                if !self.unknown_spent.spend(now, &self.limits) {
                     return Err(PskRefusal::DerivationBudget);
                 }
-                self.derivations = self.derivations.saturating_add(1);
-                let key = PskKey::derive(self.passphrases.get(nonce.passphrase()), nonce, length);
-                (key, None)
+                (self.derive(nonce, length), None)
             }
         };
-        key.apply_keystream(seq, &mut clear);
+        derived.key.apply_keystream(seq, &mut clear);
         let mut fresh = Trial {
-            nonce,
-            key,
+            derived,
             mac: None,
             verified: 0,
         };
@@ -513,10 +517,11 @@ impl PskDecryptor {
         let promising = fresh.mac.is_some() && self.trial.as_ref().is_none_or(|t| t.verified == 0);
         if verified || promising {
             self.trial = Some(fresh);
-        } else if let Some((place, announced)) = restore {
+        } else if let Some(announced) = announced
+            && let Some(place) = prepared.and_then(|i| self.announced.get_mut(i))
+        {
             *place = Some(Ahead {
-                nonce,
-                key: fresh.key,
+                derived: fresh.derived,
                 announced,
             });
         }
@@ -540,8 +545,7 @@ impl PskDecryptor {
             Some(trial) if earned && quiet => {
                 self.previous = self.current.take();
                 self.current = Some(Held {
-                    nonce: trial.nonce,
-                    key: trial.key,
+                    derived: trial.derived,
                     mac: trial.mac,
                     last_verified: now,
                 });

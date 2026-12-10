@@ -54,7 +54,7 @@ pub const TABLE: &[Crate] = &[
             (
                 "src/tunnel/endpoint.rs",
                 "Tunnel",
-                "its `psk` is a PskState, whose hand-written Debug prints no passphrase or key",
+                "its `psk` holds SendKeys and PskDecryptor, whose Debug prints no passphrase or key",
             ),
         ],
         ct_compare: false,

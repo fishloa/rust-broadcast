@@ -32,7 +32,11 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(packet) = GrePacket::parse(data) {
         assert_eq!(packet.try_to_bytes().unwrap(), data, "GRE packet");
         if packet.header.nonce.is_some() {
-            let _ = PskDecryptor::new(Passphrase::new(b"fuzz")).decrypt(&packet);
+            let limits = PskLimits::for_profile(Profile::Embedded);
+            if let Ok(mut keys) = PskDecryptor::new(Passphrase::new(b"fuzz"), limits) {
+                let _ = keys.open(&packet, Instant::from_millis(1));
+                let _ = keys.open(&packet, Instant::from_millis(2));
+            }
         }
     }
     for protocol in PROTOCOLS {
