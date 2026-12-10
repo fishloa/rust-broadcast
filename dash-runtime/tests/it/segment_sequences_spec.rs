@@ -261,3 +261,42 @@ fn polling_an_unanswered_import_is_idempotent() {
         assert!(client.poll(now).is_none(), "no duplicate import request");
     }
 }
+
+#[test]
+fn time_without_sub_number_on_a_sequence_is_refused() {
+    // 5.3.9.7.1 case 1: hierarchical sub-numbering is the only permitted
+    // $Time$ form on a Segment Sequence; $Time$ alone has no Partial index.
+    let xml = template(
+        r#"<SegmentTimeline><S t="0" d="10" k="2"/></SegmentTimeline>"#,
+        "$Time$.m4s",
+    );
+    assert!(
+        matches!(
+            plan_representation(&parse(&xml), RepRef::at(0, 0, 0), &PlanOptions::new(BOUNDS)),
+            Err(dash_runtime::address::PlanError::Address(
+                dash_runtime::address::AddressError::UnsupportedFeature
+            ))
+        ),
+        "$Time$ without $SubNumber$ must not be planned for a Sequence"
+    );
+}
+
+#[test]
+fn segment_list_k_divides_each_segment_duration() {
+    // 5.3.9.7.1 case 3: with SegmentList@k, each SegmentURL is a Sequence
+    // of k Partials of equal duration. d=9, k=2 -> ceil(9/2)=5 ticks each.
+    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT9S">
+ <Period><AdaptationSet mimeType="video/mp4">
+  <SegmentList timescale="1000" duration="9" k="2">
+   <Initialization sourceURL="init.mp4"/>
+   <SegmentURL media="a.m4s"/><SegmentURL media="b.m4s"/>
+  </SegmentList>
+  <Representation id="v" bandwidth="1"/>
+ </AdaptationSet></Period></MPD>"#;
+    let plan = plan(xml);
+    let got: Vec<_> = plan
+        .iter()
+        .map(|s| (s.reference.to_owned(), s.duration_ticks))
+        .collect();
+    assert_eq!(got, vec![("a.m4s".to_owned(), 5), ("b.m4s".to_owned(), 5)]);
+}

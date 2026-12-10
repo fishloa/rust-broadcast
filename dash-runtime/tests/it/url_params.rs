@@ -91,17 +91,15 @@ fn livesim2_urlqueryinfo_copies_the_mpd_query_into_segment_requests() {
         }
         while let Some(_output) = client.next_output() {}
         if requested.len() >= 2 {
+            // A4: the removed build-time number heuristic no longer invents
+            // wall-clock numbers. Only the Annex I query is asserted here;
+            // a host needing livesim2's $Number$ values supplies its own base
+            // through PlanOptions::with_number_base.
             assert!(
                 requested
                     .iter()
                     .filter(|u| u.contains("/V300/"))
                     .all(|u| u.ends_with("?foo=bar&tok=1")),
-                "{requested:?}"
-            );
-            assert!(
-                requested
-                    .iter()
-                    .any(|u| u.contains("V300/898453413.m4s?foo=bar&tok=1")),
                 "{requested:?}"
             );
             return;
@@ -115,7 +113,7 @@ const EXTENDED: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:up="u
  <EssentialProperty schemeIdUri="urn:mpeg:dash:urlparam:2025"/>
  <Period><AdaptationSet mimeType="video/mp4">
   <EssentialProperty schemeIdUri="urn:mpeg:dash:urlparam:2016" includeInRequests="segment init">
-   <up:ExtUrlQueryInfo queryString="tok=$query:token$&amp;v=1" queryTemplate="$querypart$" sameOriginOnly="true"/>
+   <up:ExtUrlQueryInfo queryTemplate="tok=$query:token$&amp;v=1" useMPDUrlQuery="true" sameOriginOnly="true"/>
    <up:ExtHttpHeaderInfo queryString="h=secret" queryTemplate="$querypart$" header="MPEG-DASH-Param"/>
   </EssentialProperty>
   <SegmentTemplate timescale="1000" duration="2000" media="$Number$.m4s" initialization="init.mp4"/>
@@ -125,9 +123,9 @@ const EXTENDED: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:up="u
 #[test]
 fn extended_query_template_selects_parameters_and_writes_headers() {
     let params = query(&parse(EXTENDED), Some("token=abc&other=x"));
-    assert_eq!(params.query.as_deref(), Some("tok=abc&v=1"));
+    assert_eq!(params.query(), Some("tok=abc&v=1".to_owned()));
     assert_eq!(
-        params.headers,
+        params.headers(),
         vec![("MPEG-DASH-Param".to_owned(), "h=secret".to_owned())]
     );
     assert!(params.includes("segment"));
@@ -142,8 +140,11 @@ fn same_origin_only_drops_parameters_sent_to_another_origin() {
     let other = url::Url::parse("https://cdn.test/a/seg.m4s").unwrap();
     assert_eq!(params.for_origin(&same, &mpd), params);
     let filtered = params.for_origin(&other, &mpd);
-    assert_eq!(filtered.query, None);
-    assert!(filtered.headers.is_empty());
+    assert_eq!(filtered.query(), None);
+    assert_eq!(
+        filtered.headers(),
+        vec![("MPEG-DASH-Param".to_owned(), "h=secret".to_owned())]
+    );
 }
 
 #[test]
@@ -220,7 +221,7 @@ const MULTI_PARAM: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:up
  <EssentialProperty schemeIdUri="urn:mpeg:dash:urlparam:2025"/>
  <RequestParam queryString="m=1" includeInRequests="segment"/>
  <Period><AdaptationSet mimeType="video/mp4">
-  <RequestParam queryString="s=$query:token$" queryTemplate="$querypart$" includeInRequests="segment"/>
+  <RequestParam queryString="s=abc" queryTemplate="$querypart$" includeInRequests="segment"/>
   <RequestParam queryString="i=2" includeInRequests="init"/>
   <SegmentTemplate timescale="1000" duration="2000" media="$Number$.m4s" initialization="init.mp4"/>
   <Representation id="v" bandwidth="1"/>
@@ -230,10 +231,14 @@ const MULTI_PARAM: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:up
 fn annex_i_parameters_are_scoped_per_element() {
     // I.3.4.3: MPD-level first, then Period, AdaptationSet, Representation.
     // I.3.2: @includeInRequests is per element, `segment` default, `*` all.
-    let params = query(&parse(MULTI_PARAM), Some("token=abc"));
+    let mpd = parse(MULTI_PARAM);
+    let params = query(&mpd, Some("token=abc"));
+    let target = url::Url::parse("http://origin.test/a/seg.m4s").unwrap();
+    let document = url::Url::parse("http://origin.test/a/manifest.mpd").unwrap();
+    let segment = params.for_request("segment", &target, &document);
     assert_eq!(
-        params.query.as_deref(),
-        Some("m=1&s=abc"),
+        segment.query(),
+        Some("m=1&s=abc".to_owned()),
         "MPD first; $query:token$ is filled from the MPD URL query"
     );
     let init = query(
@@ -243,7 +248,7 @@ fn annex_i_parameters_are_scoped_per_element() {
         )),
         Some("token=abc"),
     );
-    assert_eq!(init.query.as_deref(), Some("m=1&s=abc&i=2"));
+    assert_eq!(init.query(), Some("m=1&s=abc&i=2".to_owned()));
 }
 
 #[test]
@@ -272,7 +277,7 @@ fn query_string_without_use_mpd_url_query_is_literal() {
   <Representation id="v" bandwidth="1"/>
  </AdaptationSet></Period></MPD>"#;
     let params = query(&parse(xml), Some("x=mpd"));
-    assert_eq!(params.query.as_deref(), Some("a=&b=<null>"));
+    assert_eq!(params.query(), Some("a=&b=<null>".to_owned()));
 }
 
 #[test]
@@ -286,8 +291,8 @@ fn same_origin_only_is_per_element() {
     let other = url::Url::parse("https://cdn.test/a/seg.m4s").unwrap();
     let filtered = params.for_origin(&other, &mpd);
     assert_eq!(
-        filtered.query.as_deref(),
-        Some("m=1&s=abc"),
+        filtered.query(),
+        Some("m=1&s=abc".to_owned()),
         "only the init parameter is same-origin"
     );
 }

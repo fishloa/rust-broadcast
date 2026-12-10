@@ -137,6 +137,8 @@ pub struct PlanInput<'a> {
     pub index: Option<(&'a SegmentIndexBox, u64)>,
     /// The caller's bound on a `SegmentTimeline`'s expanded segment count.
     pub max_timeline_segments: u64,
+    /// Caller-supplied first number of a duration template.
+    pub number_base: Option<u64>,
 }
 
 impl<'a> PlanInput<'a> {
@@ -157,6 +159,7 @@ impl<'a> PlanInput<'a> {
             dynamic: None,
             index: None,
             max_timeline_segments,
+            number_base: None,
         }
     }
 }
@@ -357,6 +360,14 @@ impl SegmentPlan {
             }
         }
         let m = &t.multi;
+        let timeline_sequences = m.timeline.as_ref().is_some_and(|tl| {
+            tl.entries
+                .iter()
+                .any(|e| e.k.is_some_and(|k| k > 1) || e.ssp.is_some())
+        });
+        if (m.k.is_some_and(|k| k > 1) || timeline_sequences) && used.time && !used.sub_number {
+            return Err(AddressError::UnsupportedFeature);
+        }
         let k = match m.k {
             None | Some(0) | Some(1) => 1,
             Some(k) => k,
@@ -364,30 +375,7 @@ impl SegmentPlan {
         let ts = m.timescale;
         let pd_us = Self::period_duration_us(input);
         let pd_ticks = pd_us.map(|d| us_to_ticks_ceil(d, ts));
-        // livesim2 publishes `@startNumber="0"` with a wall-clock-numbered
-        // SSR (`SegmentTemplate@k`). A zero startNumber is not a usable first
-        // number for a dynamic open-ended template; derive it from the
-        // caller's horizon and `availabilityStartTime` (5.3.9.5.3's Number
-        // formula). The real fixture is evidence of this de facto layout.
-        let mut first_number = m.start_number;
-        if m.timeline.is_none()
-            && m.start_number == 0
-            && let Some(dynamic) = &input.dynamic
-            && let Some(horizon) = dynamic.horizon_utc
-            && let Some(d) = m.duration
-            && d > 0
-        {
-            let elapsed = i128::from(horizon.as_microsecond())
-                - i128::from(dynamic.availability_start.as_microsecond())
-                - duration_micros(input.period_start)
-                - dynamic.availability_time_offset.as_micros();
-            if elapsed > 0 {
-                let sequence_us = (i128::from(d) * MICROS) / i128::from(ts.get());
-                if sequence_us > 0 {
-                    first_number = u64::try_from(elapsed / sequence_us).unwrap_or(first_number);
-                }
-            }
-        }
+        let first_number = input.number_base.unwrap_or(m.start_number);
         let (kind, end_number_len) = if let Some(tl) = &m.timeline {
             let end = period_end_media_ticks(m, input, pd_ticks);
             let idx = TimelineIndex::build(tl, m.start_number, end, input.max_timeline_segments)?;
@@ -490,19 +478,28 @@ impl SegmentPlan {
         };
         let segs = list::expand(l, timeline.as_ref(), pd_ticks)?;
         let pto = i128::from(m.presentation_time_offset);
+        let list_k = match m.k {
+            None | Some(0) | Some(1) => 1,
+            Some(k) => k,
+        };
         let fixed = segs
             .into_iter()
-            .map(|s| Fixed {
-                number: s.number,
-                time: s.time,
-                start_ticks: if timeline.is_some() {
-                    i128::from(s.time) - pto
-                } else {
-                    i128::from(s.time)
-                },
-                duration: s.duration,
-                reference: s.reference,
-                range: s.range,
+            .map(|mut s| {
+                if list_k > 1 && s.duration > 0 {
+                    s.duration = s.duration.div_ceil(list_k);
+                }
+                Fixed {
+                    number: s.number,
+                    time: s.time,
+                    start_ticks: if timeline.is_some() {
+                        i128::from(s.time) - pto
+                    } else {
+                        i128::from(s.time)
+                    },
+                    duration: s.duration,
+                    reference: s.reference,
+                    range: s.range,
+                }
             })
             .collect();
         Ok(Self {

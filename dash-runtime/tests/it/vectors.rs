@@ -13,9 +13,7 @@ use broadcast_dash::{Mpd, SegmentTimeline, TimelineEntry};
 use dash_runtime::address::timeline::TimelineIndex;
 use dash_runtime::address::{AddressError, PlanError, PlanOptions, plan_representation};
 use dash_runtime::mpd::base_url::{ResolveError, ResolvedRef};
-use dash_runtime::mpd::urls::{
-    append_query, base_candidates, representation_candidates, segment_url_query,
-};
+use dash_runtime::mpd::urls::{append_query, base_candidates, representation_candidates};
 use dash_runtime::selection::RepRef;
 use dash_runtime::timing::live_edge::{
     join_time, newest_complete, oldest_in_window, presentation_delay,
@@ -709,47 +707,6 @@ fn base_candidates_are_capped() {
         candidates[0].chain,
         vec!["http://cdn0.example/".to_string()]
     );
-}
-
-#[test]
-fn url_query_info_minimal_form() {
-    let xml = |info: &str| {
-        mpd(
-            r#"type="static" mediaPresentationDuration="PT2S""#,
-            &format!(
-                r#"<Period><AdaptationSet mimeType="video/mp4">
-                   <SupplementalProperty schemeIdUri="urn:mpeg:dash:urlparam:2014" xmlns:up="urn:mpeg:dash:schema:urlparam:2014">
-                   <up:UrlQueryInfo {info}/></SupplementalProperty>
-                   <Representation id="r" bandwidth="1"><SegmentTemplate duration="2" timescale="1" media="$Number$.m4s"/></Representation>
-                   </AdaptationSet></Period>"#
-            ),
-        )
-    };
-    let get = |m: &Mpd, mpd_query: Option<&str>| {
-        let (p, s, r) = RepRef::at(0, 0, 0).resolve(m).unwrap();
-        segment_url_query(m, p, s, r, mpd_query)
-    };
-    let m = xml(r#"useMPDUrlQuery="true" queryTemplate="$querypart$""#);
-    assert_eq!(
-        get(&m, Some("token=1&ip=2")).unwrap().as_deref(),
-        Some("token=1&ip=2")
-    );
-    let m = xml(r#"queryString="a=1""#);
-    assert_eq!(get(&m, Some("token=1")).unwrap().as_deref(), Some("a=1"));
-    let m = xml(r#"useMPDUrlQuery="true" queryString="a=1""#);
-    assert_eq!(
-        get(&m, Some("token=1")).unwrap().as_deref(),
-        Some("token=1&a=1")
-    );
-    let m = xml(r#"useMPDUrlQuery="true" queryTemplate="token=$query:token$""#);
-    assert!(
-        get(&m, Some("token=1")).is_err(),
-        "other templates are not understood"
-    );
-    let none = mpd(r#"type="static""#, r#"<Period/>"#);
-    let m = xml(r#"useMPDUrlQuery="true""#);
-    let _ = none;
-    assert_eq!(get(&m, None).unwrap(), None);
 }
 
 #[test]

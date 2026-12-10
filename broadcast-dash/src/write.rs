@@ -24,6 +24,8 @@ const PREFIX_SEPARATOR: char = ':';
 const PREFIX_DVB: &str = "dvb";
 const PREFIX_XLINK: &str = "xlink";
 const PREFIX_URLPARAM: &str = "urlparam";
+const PREFIX_URLPARAM_2016: &str = "urlparam16";
+const NS_URLPARAM_2016: &str = "urn:mpeg:dash:schema:urlparam:2016";
 const PREFIX_CENC: &str = "cenc";
 const PREFIX_XMLNS: &str = "xmlns";
 const PREFIX_XML: &str = "xml";
@@ -33,6 +35,7 @@ struct Prefixes {
     dvb: bool,
     xlink: bool,
     urlparam: bool,
+    urlparam16: bool,
     cenc: bool,
 }
 
@@ -69,6 +72,7 @@ impl Prefixes {
             PREFIX_DVB => self.dvb = true,
             PREFIX_XLINK => self.xlink = true,
             PREFIX_URLPARAM => self.urlparam = true,
+            PREFIX_URLPARAM_2016 => self.urlparam16 = true,
             PREFIX_CENC => self.cenc = true,
             PREFIX_XMLNS | PREFIX_XML => {}
             other => {
@@ -129,6 +133,9 @@ impl Mpd {
         }
         if ns.urlparam {
             root.push_attribute(("xmlns:urlparam", NS_URLPARAM));
+        }
+        if ns.urlparam16 {
+            root.push_attribute(("xmlns:urlparam16", NS_URLPARAM_2016));
         }
         if !self.profiles.is_empty() {
             root.push_attribute(("profiles", self.profiles.join(",").as_str()));
@@ -1097,9 +1104,9 @@ fn write_descriptor(w: &mut Writer<Vec<u8>>, name: &str, d: &Descriptor) -> Resu
         w.write_event(Event::Start(e)).map_err(io_err)?;
         for param in &d.request_params {
             let name = if param.header.is_some() {
-                "urlparam:ExtHttpHeaderInfo"
+                "urlparam16:ExtHttpHeaderInfo"
             } else {
-                "urlparam:ExtUrlQueryInfo"
+                "urlparam16:ExtUrlQueryInfo"
             };
             let mut pe = BytesStart::new(name);
             if param.query.use_mpd_url_query {

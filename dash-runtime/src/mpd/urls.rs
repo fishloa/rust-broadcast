@@ -11,12 +11,11 @@ use url::Url;
 
 use broadcast_dash::descriptors::SCHEME_URLPARAM;
 use broadcast_dash::{
-    AdaptationSet, BaseUrl, Descriptor, Mpd, Period, Representation, RequestParam, UrlQueryInfo,
+    AdaptationSet, BaseUrl, Mpd, Period, Representation, RequestParam, UrlQueryInfo,
 };
 
 /// ETSI TS 103 285 10.8.2.1: the `@dvb:priority` default.
 pub const DEFAULT_BASE_PRIORITY: u32 = 1;
-const QUERY_SEPARATOR: char = '&';
 const QUERY_PART_TEMPLATE: &str = "$querypart$";
 
 /// One way of reaching the content: a chain of `BaseURL` texts, one per
@@ -120,90 +119,6 @@ pub fn representation_candidates(
 #[non_exhaustive]
 pub struct UrlQueryNotUnderstood;
 
-fn level_query(
-    descriptors: &[&[Descriptor]],
-    mpd_query: Option<&str>,
-    out: &mut Vec<String>,
-) -> Result<(), UrlQueryNotUnderstood> {
-    for list in descriptors {
-        for d in list.iter().filter(|d| d.scheme_id_uri == SCHEME_URLPARAM) {
-            let Some(info) = d.url_query.as_ref() else {
-                continue;
-            };
-            if let Some(t) = &info.query_template
-                && t != QUERY_PART_TEMPLATE
-            {
-                return Err(UrlQueryNotUnderstood);
-            }
-            push_query(info, mpd_query, out);
-        }
-    }
-    Ok(())
-}
-
-fn push_query(info: &UrlQueryInfo, mpd_query: Option<&str>, out: &mut Vec<String>) {
-    let mut parts: Vec<&str> = Vec::new();
-    if info.use_mpd_url_query
-        && let Some(q) = mpd_query.filter(|q| !q.is_empty())
-    {
-        parts.push(q);
-    }
-    if let Some(s) = info.query_string.as_deref().filter(|s| !s.is_empty()) {
-        parts.push(s);
-    }
-    if !parts.is_empty() {
-        out.push(parts.join(&QUERY_SEPARATOR.to_string()));
-    }
-}
-
-/// The query to append to every Media Segment URL of `rep` (Annex I.2.3):
-/// Representation level, then AdaptationSet, Period, MPD, joined with `&`.
-///
-/// `mpd_query` is the query of the MPD's own URL. `None` when no descriptor
-/// asks for one. An `urn:mpeg:dash:urlparam:2016` property is not understood
-/// (callers treat an essential one as dropping the Representation, a
-/// supplemental one as ignored).
-///
-/// # Errors
-/// [`UrlQueryNotUnderstood`] for a `@queryTemplate` other than `$querypart$`.
-pub fn segment_url_query(
-    mpd: &Mpd,
-    period: &Period,
-    set: &AdaptationSet,
-    rep: &Representation,
-    mpd_query: Option<&str>,
-) -> Result<Option<String>, UrlQueryNotUnderstood> {
-    let mut parts = Vec::new();
-    level_query(
-        &[&rep.essential_properties, &rep.supplemental_properties],
-        mpd_query,
-        &mut parts,
-    )?;
-    level_query(
-        &[&set.essential_properties, &set.supplemental_properties],
-        mpd_query,
-        &mut parts,
-    )?;
-    level_query(
-        &[
-            &period.essential_properties,
-            &period.supplemental_properties,
-        ],
-        mpd_query,
-        &mut parts,
-    )?;
-    level_query(
-        &[&mpd.essential_properties, &mpd.supplemental_properties],
-        mpd_query,
-        &mut parts,
-    )?;
-    if parts.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(parts.join(&QUERY_SEPARATOR.to_string())))
-    }
-}
-
 /// Append `query` to `url`: `?` when it has none, `&` when it has one
 /// (Annex I.2.3 step 4).
 #[must_use]
@@ -212,11 +127,7 @@ pub fn append_query(url: &str, query: &str) -> String {
         Some((b, f)) => (b, Some(f)),
         None => (url, None),
     };
-    let sep = if base.contains('?') {
-        QUERY_SEPARATOR
-    } else {
-        '?'
-    };
+    let sep = if base.contains('?') { '&' } else { '?' };
     let mut out = format!("{base}{sep}{query}");
     if let Some(f) = fragment {
         out.push('#');
@@ -225,34 +136,95 @@ pub fn append_query(url: &str, query: &str) -> String {
     out
 }
 
-/// Parameters Annex I attaches to a request (I.3.5).
+/// One instantiated Annex I parameter (I.3.4/I.3.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Param {
+    kinds: Vec<String>,
+    same_origin_only: bool,
+    output: ParamOutput,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ParamOutput {
+    Query(String),
+    Header(String, String),
+}
+
+/// Parameters Annex I attaches to a request (I.3.5). Each element keeps its
+/// own `@includeInRequests` and `@sameOriginOnly`; nothing is ORed globally.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct RequestParams {
-    /// The final query string, appended to the request URL.
-    pub query: Option<String>,
-    /// Header name/value pairs, in hierarchical order (I.3.5.3).
-    pub headers: Vec<(String, String)>,
-    /// Request types `@includeInRequests` names.
-    pub(crate) kinds: Vec<String>,
-    /// Whether `@sameOriginOnly` was set.
-    pub(crate) same_origin_only: bool,
+    entries: Vec<Param>,
 }
 
 impl RequestParams {
-    /// Whether these parameters apply to a request of `kind` (I.3.6).
-    #[must_use]
-    pub fn includes(&self, kind: &str) -> bool {
-        self.kinds.iter().any(|k| k == kind)
+    /// Add one parameter with its own scope (crate-internal).
+    fn push(&mut self, param: Param) {
+        self.entries.push(param);
     }
 
-    /// Drop parameters bound to another origin (`@sameOriginOnly`, I.3.2).
+    /// Whether at least one entry applies to `kind` (I.3.6).
+    #[must_use]
+    pub fn includes(&self, kind: &str) -> bool {
+        self.entries.iter().any(|p| request_applies(&p.kinds, kind))
+    }
+
+    /// The query string of the entries that survive origin filtering.
+    #[must_use]
+    pub fn query(&self) -> Option<String> {
+        let parts: Vec<&str> = self
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.output {
+                ParamOutput::Query(text) => Some(text.as_str()),
+                ParamOutput::Header(_, _) => None,
+            })
+            .collect();
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join(&PARAMETER_SEPARATOR.to_string()))
+        }
+    }
+
+    /// Header name/value pairs in hierarchical order (I.3.5.3).
+    #[must_use]
+    pub fn headers(&self) -> Vec<(String, String)> {
+        self.entries
+            .iter()
+            .filter_map(|entry| match &entry.output {
+                ParamOutput::Header(name, value) => Some((name.clone(), value.clone())),
+                ParamOutput::Query(_) => None,
+            })
+            .collect()
+    }
+
+    /// Filter by request kind and origin, returning only applicable entries.
+    #[must_use]
+    pub fn for_request(&self, kind: &str, target: &Url, mpd_url: &Url) -> Self {
+        let mut out = Self::default();
+        for entry in &self.entries {
+            if !request_applies(&entry.kinds, kind) {
+                continue;
+            }
+            if entry.same_origin_only && origin(target) != origin(mpd_url) {
+                continue;
+            }
+            out.entries.push(entry.clone());
+        }
+        out
+    }
+
+    /// Filter by origin alone (used by tests and callers with no kind).
     #[must_use]
     pub fn for_origin(&self, target: &Url, mpd_url: &Url) -> Self {
-        let mut out = self.clone();
-        if self.same_origin_only && origin(target) != origin(mpd_url) {
-            out.query = None;
-            out.headers.clear();
+        let mut out = Self::default();
+        for entry in &self.entries {
+            if entry.same_origin_only && origin(target) != origin(mpd_url) {
+                continue;
+            }
+            out.entries.push(entry.clone());
         }
         out
     }
@@ -267,13 +239,34 @@ fn origin(url: &Url) -> (String, String, Option<u16>) {
     )
 }
 
-/// Request types this core issues and therefore can parameterise (I.3.6).
+/// Table I.4 request types this core issues or can forward. `*` means all
+/// Table I.4 types; `index` is a byte-range `segment` request.
 const REQUEST_SEGMENT: &str = "segment";
 const REQUEST_INIT: &str = "init";
-const REQUEST_INDEX: &str = "index";
 const PARAMETER_SEPARATOR: char = '&';
 const HEADER_SEPARATOR: &str = ", ";
 const DEFAULT_INCLUDE: &str = REQUEST_SEGMENT;
+const ALL_TYPES: &str = "*";
+const TABLE_I4_TYPES: &[&str] = &[
+    REQUEST_SEGMENT,
+    REQUEST_INIT,
+    "xlink",
+    "mpd",
+    "callback",
+    "chaining",
+    "fallback",
+    "sbd",
+    "steering",
+    "mpdpatch",
+    "altmpd",
+    "mpdlink",
+];
+
+fn request_applies(kinds: &[String], kind: &str) -> bool {
+    kinds
+        .iter()
+        .any(|k| k == ALL_TYPES || k == kind || (k == REQUEST_SEGMENT && kind == "index"))
+}
 
 fn parse_initial(text: &str) -> Vec<(String, String)> {
     let mut pairs = Vec::new();
@@ -294,7 +287,7 @@ fn parse_initial(text: &str) -> Vec<(String, String)> {
     pairs
 }
 
-/// Substitute the Table I.2 identifiers of a query template, taking the last
+/// Substitute Table I.2 identifiers in a query template, taking the last
 /// value of a repeated parameter (I.2.3.3).
 fn substitute_template(template: &str, initial: &str) -> String {
     let pairs = parse_initial(initial);
@@ -326,16 +319,38 @@ fn substitute_template(template: &str, initial: &str) -> String {
         let name = &tail[..end];
         if let Some(param) = name.strip_prefix("query:") {
             out.push_str(&lookup(param));
-        } else if let Some(header) = name.strip_prefix("header:") {
-            out.push_str(&lookup(header));
-        } else {
-            // An unknown scheme is replaced with an empty string (I.2.3.3).
+        } else if name.starts_with("urn:") {
+            out.push_str(SCHEME_UNKNOWN);
         }
         rest = &tail[end + 1..];
     }
     out.push_str(rest);
     out
 }
+
+/// Scheme-defined identifiers in `@queryString` that the client does not know
+/// become `<null>` (I.2.3.3); `$query:x$` there is not an input selector.
+fn literal_schemes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at + 1..];
+        let Some(end) = tail.find('$') else {
+            out.push_str(rest);
+            return out;
+        };
+        let name = &tail[..end];
+        if name.starts_with("urn:") {
+            out.push_str(SCHEME_UNKNOWN);
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+const SCHEME_UNKNOWN: &str = "<null>";
 
 fn initial_query(info: &UrlQueryInfo, mpd_query: Option<&str>) -> String {
     let mut parts = Vec::new();
@@ -345,74 +360,68 @@ fn initial_query(info: &UrlQueryInfo, mpd_query: Option<&str>) -> String {
         parts.push(q.to_owned());
     }
     if let Some(q) = info.query_string.as_deref().filter(|q| !q.is_empty()) {
-        parts.push(q.to_owned());
+        parts.push(literal_schemes(q));
     }
     parts.join(&PARAMETER_SEPARATOR.to_string())
 }
 
 fn final_query(info: &UrlQueryInfo, mpd_query: Option<&str>) -> String {
     let initial = initial_query(info, mpd_query);
-    let computed = substitute_template(&initial, mpd_query.unwrap_or_default());
     match info.query_template.as_deref() {
-        Some(template) => substitute_template(template, &computed),
-        None => computed,
+        Some(template) => substitute_template(template, &initial),
+        None => initial,
     }
 }
 
 fn request_types(text: Option<&str>) -> Vec<String> {
-    text.unwrap_or(DEFAULT_INCLUDE)
-        .split_whitespace()
-        .filter(|k| {
-            matches!(
-                *k,
-                REQUEST_SEGMENT
-                    | REQUEST_INIT
-                    | REQUEST_INDEX
-                    | "xlink"
-                    | "mpd"
-                    | "callback"
-                    | "chaining"
-                    | "fallback"
-                    | "sbd"
-                    | "steering"
-                    | "mpdpatch"
-                    | "altmpd"
-                    | "mpdlink"
-            )
-        })
+    let text = text.unwrap_or(DEFAULT_INCLUDE);
+    if text.split_whitespace().any(|k| k == ALL_TYPES) {
+        return TABLE_I4_TYPES.iter().map(|s| (*s).to_owned()).collect();
+    }
+    text.split_whitespace()
+        .filter(|k| TABLE_I4_TYPES.contains(k))
         .map(str::to_owned)
         .collect()
 }
 
-fn from_param(
+fn push_param(
     param: &RequestParam,
     mpd_query: Option<&str>,
     out: &mut RequestParams,
 ) -> Result<(), UrlQueryNotUnderstood> {
+    if param
+        .header_param_source
+        .as_deref()
+        .is_some_and(|s| !s.is_empty())
+    {
+        return Err(UrlQueryNotUnderstood);
+    }
     let query = final_query(&param.query, mpd_query);
     if query.is_empty() {
         return Ok(());
     }
-    if let Some(name) = &param.header {
-        out.headers.push((
+    let output = match &param.header {
+        Some(name) => ParamOutput::Header(
             name.clone(),
             query.replace(PARAMETER_SEPARATOR, HEADER_SEPARATOR),
-        ));
-    } else {
-        out.query = Some(match out.query.take() {
-            Some(previous) => format!("{previous}{PARAMETER_SEPARATOR}{query}"),
-            None => query,
-        });
-    }
+        ),
+        None => ParamOutput::Query(query),
+    };
+    out.push(Param {
+        kinds: request_types(param.include_in_requests.as_deref()),
+        same_origin_only: param.same_origin_only.unwrap_or(false),
+        output,
+    });
     Ok(())
 }
 
-/// The Annex I parameters for one Representation (I.3.4.3: hierarchical
-/// order is Representation, AdaptationSet, Period, MPD; the MPD URL query is
-/// appended first at each level).
+/// The Annex I parameters for one Representation. I.3.4.3 concatenates in
+/// hierarchical order: MPD, Period, AdaptationSet, Representation. The I.2
+/// baseline scheme uses the reverse order (I.2.3.3).
 ///
 /// # Errors
-/// [`UrlQueryNotUnderstood`] for a `@queryTemplate` this core cannot read.
+/// [`UrlQueryNotUnderstood`] for an unreadable template or a
+/// `headerParamSource` this core does not implement.
 pub fn request_params(
     mpd: &Mpd,
     period: &Period,
@@ -420,48 +429,37 @@ pub fn request_params(
     rep: &Representation,
     mpd_query: Option<&str>,
 ) -> Result<RequestParams, UrlQueryNotUnderstood> {
-    let mut out = RequestParams {
-        kinds: request_types(None),
-        ..RequestParams::default()
-    };
-    for group in [
-        &rep.request_params[..],
-        &set.request_params[..],
-        &period.request_params[..],
-        &mpd.request_params[..],
-    ] {
-        for param in group {
-            if let Some(kinds) = Some(request_types(param.include_in_requests.as_deref())) {
-                out.kinds = kinds;
-            }
-            out.same_origin_only |= param.same_origin_only.unwrap_or(false);
-            from_param(param, mpd_query, &mut out)?;
-        }
+    let mut out = RequestParams::default();
+    for param in mpd
+        .request_params
+        .iter()
+        .chain(&period.request_params)
+        .chain(&set.request_params)
+        .chain(&rep.request_params)
+    {
+        push_param(param, mpd_query, &mut out)?;
     }
-    for group in [
-        &rep.essential_properties[..],
-        &rep.supplemental_properties[..],
-        &set.essential_properties[..],
-        &set.supplemental_properties[..],
-        &period.essential_properties[..],
-        &period.supplemental_properties[..],
-        &mpd.essential_properties[..],
-        &mpd.supplemental_properties[..],
-    ] {
-        for descriptor in group {
-            if descriptor.scheme_id_uri == SCHEME_URLPARAM
-                && let Some(info) = descriptor.url_query.as_ref()
-            {
-                let mut param = RequestParam::default();
-                param.query = info.clone();
-                out.kinds = request_types(None);
-                from_param(&param, mpd_query, &mut out)?;
-            }
-            for param in &descriptor.request_params {
-                out.kinds = request_types(param.include_in_requests.as_deref());
-                out.same_origin_only |= param.same_origin_only.unwrap_or(false);
-                from_param(param, mpd_query, &mut out)?;
-            }
+    for descriptor in mpd
+        .essential_properties
+        .iter()
+        .chain(&mpd.supplemental_properties)
+        .chain(&period.essential_properties)
+        .chain(&period.supplemental_properties)
+        .chain(&set.essential_properties)
+        .chain(&set.supplemental_properties)
+        .chain(&rep.essential_properties)
+        .chain(&rep.supplemental_properties)
+    {
+        if descriptor.scheme_id_uri == SCHEME_URLPARAM
+            && let Some(info) = descriptor.url_query.as_ref()
+        {
+            let mut param = RequestParam::default();
+            param.query = info.clone();
+            param.include_in_requests = Some(REQUEST_SEGMENT.to_owned());
+            push_param(&param, mpd_query, &mut out)?;
+        }
+        for param in &descriptor.request_params {
+            push_param(param, mpd_query, &mut out)?;
         }
     }
     Ok(out)

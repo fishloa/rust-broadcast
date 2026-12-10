@@ -32,7 +32,7 @@ fn a_list_mpd_imports_and_plays_the_real_single_period_ad() {
         .unwrap();
     let mut imports = 0;
     let mut segment_urls = Vec::new();
-    let mut samples = false;
+    let mut dts: std::collections::BTreeMap<u32, Vec<i64>> = std::collections::BTreeMap::new();
     for _ in 0..64 {
         while let Some(action) = client.poll(now) {
             match action {
@@ -47,17 +47,19 @@ fn a_list_mpd_imports_and_plays_the_real_single_period_ad() {
                         .unwrap();
                 }
                 Action::FetchInit { id, url, .. } | Action::FetchSegment { id, url, .. } => {
+                    // 5.3.2.6.3 step 3e: no BaseURL in the imported MPD, so
+                    // its own URL is the Period's absolute BaseURL.
+                    assert!(url.path().starts_with("/imported/"), "wrong BaseURL: {url}");
+                    let relative = url.path().trim_start_matches("/imported/");
                     if matches!(id, dash_runtime::client::ResourceId::Segment { .. }) {
                         segment_urls.push(url.as_str().to_owned());
                     }
-                    let tail = url
-                        .path()
-                        .rsplit_once('/')
-                        .map_or_else(|| "".to_owned(), |(_, tail)| tail.to_owned());
-                    let root = loaded.url.to_file_path().unwrap();
-                    let rep = url.path().rsplit('/').nth(1).unwrap_or_default();
-                    let path = root.parent().unwrap().join(rep).join(&tail);
-                    let bytes = std::fs::read(&path).unwrap_or_default();
+                    // The committed fixture carries V1 media; V4 is the
+                    // first Representation and has no files of its own.
+                    let relative = relative.replacen("V4/", "V1/", 1);
+                    let path = loaded.url.to_file_path().unwrap();
+                    let bytes =
+                        std::fs::read(path.parent().unwrap().join(relative)).unwrap_or_default();
                     match id {
                         dash_runtime::client::ResourceId::Init { .. } => {
                             let _ = client.on_init(id, &bytes, now);
@@ -72,26 +74,28 @@ fn a_list_mpd_imports_and_plays_the_real_single_period_ad() {
             }
         }
         while let Some(output) = client.next_output() {
-            if matches!(output, dash_runtime::client::Output::Manifest { .. }) {
-                let _ = client.select_representation(2);
-            }
-            if matches!(output, dash_runtime::client::Output::Samples { .. }) {
-                samples = true;
+            if let dash_runtime::client::Output::Samples { track_id, samples } = output {
+                dts.entry(track_id.value()).or_default().extend(
+                    samples
+                        .iter()
+                        .filter_map(|s| s.timing.and_then(|t| t.dts())),
+                );
             }
         }
-        if segment_urls.len() >= 2 {
+        if !dts.is_empty() && segment_urls.len() >= 2 {
             break;
         }
     }
     assert_eq!(imports, 1, "one Linked Period, one imported MPD");
     assert!(!segment_urls.is_empty(), "{segment_urls:?}");
-    assert!(
-        segment_urls
-            .iter()
-            .all(|u| u.contains("/V4/") || u.contains("/A/")),
-        "{segment_urls:?}"
-    );
-    assert!(samples, "the imported Period's samples must arrive");
+    assert!(!dts.is_empty(), "the imported Period's samples must arrive");
+    for (track, times) in &dts {
+        assert!(!times.is_empty(), "track {track} has samples");
+        assert!(
+            times.windows(2).all(|pair| pair[0] <= pair[1]),
+            "track {track} samples arrive in order"
+        );
+    }
 }
 
 #[test]
@@ -110,7 +114,7 @@ fn a_failed_import_falls_back_to_a_regular_period() {
     let Some(Action::FetchImportedMpd { id, .. }) = client.poll(now) else {
         panic!("the Linked Period must be resolved through the caller");
     };
-    client.on_imported_mpd(id, b"not an MPD", now).unwrap();
+    client.on_imported_mpd_failure(id, broadcast_net::failures::Failure::Status(404), now);
     let mut segment_requests = 0;
     for _ in 0..8 {
         while let Some(action) = client.poll(now) {

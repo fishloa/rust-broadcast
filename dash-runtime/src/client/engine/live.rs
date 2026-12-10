@@ -592,7 +592,7 @@ impl DashClient {
             if let Some(l) = self.live.as_mut() {
                 l.refresh.redirect_url = Some(u.to_string());
             }
-            self.doc_url = Some(u);
+            self.adopt_final_url(u);
         }
         self.note_exchange(now, meta);
         if let Some(l) = self.live.as_mut() {
@@ -610,6 +610,12 @@ impl DashClient {
 
     fn note_exchange(&mut self, now: Instant, meta: &ResponseMeta<'_>) {
         let adopted = meta.final_url.and_then(|f| self.accept_final_url(f));
+        if let Some(u) = adopted {
+            if let Some(l) = self.live.as_mut() {
+                l.refresh.redirect_url = Some(u.to_string());
+            }
+            self.adopt_final_url(u);
+        }
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -619,10 +625,6 @@ impl DashClient {
         }
         if let Some(modified) = meta.last_modified.clone() {
             live.refresh.validators.last_modified = Some(modified);
-        }
-        if let Some(u) = adopted {
-            live.refresh.redirect_url = Some(u.to_string());
-            self.doc_url = Some(u);
         }
         if let Some(date) = meta.date {
             let exch = live.mpd_exchange;

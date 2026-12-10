@@ -49,6 +49,10 @@ pub struct PlanOptions<'a> {
     pub horizon_utc: Option<jiff::Timestamp>,
     /// The parsed `sidx` and its anchor, for a SegmentBase Representation.
     pub index: Option<(&'a SegmentIndexBox, u64)>,
+    /// Number to use for index 0 of a duration template; needed when a live
+    /// origin numbers segments from its wall clock rather than from
+    /// `startNumber` (the caller knows the origin's numbering).
+    pub number_base: Option<u64>,
 }
 
 impl<'a> PlanOptions<'a> {
@@ -61,6 +65,7 @@ impl<'a> PlanOptions<'a> {
             use_availability_time_offset: false,
             horizon_utc: None,
             index: None,
+            number_base: None,
         }
     }
 
@@ -75,6 +80,13 @@ impl<'a> PlanOptions<'a> {
     #[must_use]
     pub fn with_horizon(mut self, horizon_utc: jiff::Timestamp) -> Self {
         self.horizon_utc = Some(horizon_utc);
+        self
+    }
+
+    /// Supply the first `$Number$` of an open-ended duration template.
+    #[must_use]
+    pub const fn with_number_base(mut self, number_base: u64) -> Self {
+        self.number_base = Some(number_base);
         self
     }
 
@@ -145,6 +157,7 @@ pub fn plan_representation(
     input.period_start = start;
     input.period_end = timing.end;
     input.index = opts.index;
+    input.number_base = opts.number_base;
     if mpd.kind == PresentationType::Dynamic {
         let ast = mpd
             .availability_start_time

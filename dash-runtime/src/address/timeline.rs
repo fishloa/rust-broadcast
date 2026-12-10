@@ -311,7 +311,13 @@ impl Expansion {
         period_end_ticks: Option<u64>,
     ) -> Result<(), AddressError> {
         let steps = sequence_steps(pattern, patterns, 0, self.max_depth)?;
-        let cycle = SequenceCycle::new(steps.iter().map(|s| (s.duration, s.k)).collect())?;
+        let mut expanded = Vec::new();
+        for step in &steps {
+            for _ in 0..step.repeats {
+                expanded.push((step.duration, step.k));
+            }
+        }
+        let cycle = SequenceCycle::new(expanded)?;
         let full_cycles = s.r.unsigned_abs().saturating_add(1);
         let count = if s.r >= 0 {
             cycle
@@ -352,13 +358,13 @@ impl Expansion {
         if count == 0 {
             return Ok(());
         }
-        let (last_start, _, last_k) = cycle.at(count - 1);
+        let (last_start, _, _) = cycle.at(count - 1);
         let sequence_end = self.time.saturating_add(span_total);
         let tail_duration = match next_t {
             Some(nt) if s.r < 0 && sequence_end > nt => nt
                 .saturating_sub(self.time.saturating_add(last_start))
                 .max(1),
-            _ => cycle.at(count - 1).1 / last_k.max(1),
+            _ => cycle.at(count - 1).1,
         };
         let cycle_id =
             u32::try_from(self.sequence_cycles.len()).map_err(|_| AddressError::Overflow)?;
@@ -707,6 +713,12 @@ impl TimelineIndex {
         run.time
             .saturating_add(self.offset_in(run, run.count - 1))
             .saturating_add(if duration > 0 { duration } else { run.tail })
+    }
+
+    /// Whether this timeline uses Segment Sequences.
+    #[must_use]
+    pub fn has_sequences(&self) -> bool {
+        self.runs.iter().any(|r| r.k > 1 || r.seq_cycle.is_some())
     }
 
     /// Number of Partial Segments.

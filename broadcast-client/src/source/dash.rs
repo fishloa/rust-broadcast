@@ -712,9 +712,19 @@ impl DashSource {
         match req.purpose {
             Purpose::Mpd => self.deliver_mpd(&req, now),
             Purpose::Imported(id) => {
-                let _ =
-                    self.client
-                        .on_imported_mpd(id, req.body.as_slice(), Instant::from_micros(now));
+                let final_url = req.url.as_str();
+                if self
+                    .client
+                    .on_imported_mpd_with(
+                        id,
+                        req.body.as_slice(),
+                        Some(final_url),
+                        Instant::from_micros(now),
+                    )
+                    .is_err()
+                {
+                    self.fail_purpose(Purpose::Imported(id), now, CoreFailure::Transport);
+                }
             }
             Purpose::Utc(id) => self.deliver_utc(id, &req, now),
             Purpose::Resource(id) => self.deliver_resource(id, req.body.as_slice(), now),
@@ -861,9 +871,12 @@ impl DashSource {
     fn fail_purpose(&mut self, purpose: Purpose, now: u64, failure: CoreFailure) {
         match purpose {
             Purpose::Imported(id) => {
-                let _ = self
-                    .client
-                    .on_imported_mpd(id, &[], Instant::from_micros(now));
+                let class =
+                    self.client
+                        .on_imported_mpd_failure(id, failure, Instant::from_micros(now));
+                if let FailureClass::Retry { attempt, .. } = class {
+                    self.schedule_mpd_retry(now, attempt);
+                }
             }
             Purpose::Mpd => {
                 let class = self

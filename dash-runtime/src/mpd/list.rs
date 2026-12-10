@@ -20,15 +20,41 @@ pub fn importable(mpd: &Mpd) -> bool {
             .essential_properties
             .iter()
             .all(broadcast_dash::descriptors::essential_understood)
-        && (mpd.profiles.is_empty()
-            || mpd
-                .profiles
-                .iter()
-                .any(|p| p.contains("single-period") || p.contains(":sps:")))
+        && mpd.availability_end_time.is_none()
 }
 
-fn descriptor_key(d: &Descriptor) -> (String, String) {
-    (d.scheme_id_uri.clone(), d.value.clone().unwrap_or_default())
+fn absolute_bases(mpd: &Mpd, period: &Period, document: &Url) -> Vec<BaseUrl> {
+    let chain = |base: &str| -> String {
+        let mpd_base = mpd.base_urls.first().map(|b| b.url.as_str());
+        let absolute = mpd_base
+            .and_then(|root| Url::parse(root).ok())
+            .and_then(|root| root.join(base).ok())
+            .or_else(|| document.join(base).ok())
+            .unwrap_or_else(|| document.clone());
+        absolute.to_string()
+    };
+    let bases = if period.base_urls.is_empty() {
+        &mpd.base_urls
+    } else {
+        &period.base_urls
+    };
+    if bases.is_empty() {
+        let mut root = BaseUrl::default();
+        root.url = document.to_string();
+        return vec![root];
+    }
+    bases
+        .iter()
+        .map(|base| {
+            let mut absolute = base.clone();
+            absolute.url = chain(&base.url);
+            absolute
+        })
+        .collect()
+}
+
+fn descriptor_key(d: &Descriptor) -> (String, Option<String>) {
+    (d.scheme_id_uri.clone(), d.value.clone())
 }
 
 fn merge_descriptors(base: &mut Vec<Descriptor>, imported: &[Descriptor]) {
@@ -42,70 +68,84 @@ fn merge_descriptors(base: &mut Vec<Descriptor>, imported: &[Descriptor]) {
     }
 }
 
-fn absolute_bases(mpd: &Mpd, period: &Period, document: &Url) -> Vec<BaseUrl> {
-    let bases = if period.base_urls.is_empty() {
-        &mpd.base_urls
-    } else {
-        &period.base_urls
-    };
-    bases
-        .iter()
-        .map(|base| {
-            let mut absolute = base.clone();
-            if let Ok(resolved) = document.join(&base.url) {
-                absolute.url = resolved.to_string();
-            }
-            absolute
-        })
-        .collect()
+fn event_key(e: &broadcast_dash::EventStream) -> (String, Option<String>) {
+    (e.scheme_id_uri.clone(), e.value.clone())
 }
 
 /// Merge an imported MPD into the Linked Period at `period` (5.3.2.6.3).
-///
-/// The caller has already checked [`importable`]. `false` means the resulting
-/// MPD would be invalid and the merge is reverted by the caller.
+/// The caller has already checked [`importable`]. The merge is applied to a
+/// clone and committed only when the resulting Period is valid (step 5).
 pub fn merge(target: &mut Mpd, period: usize, imported: &Mpd, document: &Url) -> bool {
     let Some(source) = imported.periods.first() else {
         return false;
     };
-    let Some(linked) = target.periods.get_mut(period) else {
+    let Some(linked) = target.periods.get(period) else {
         return false;
     };
-    let id = linked.id.clone();
-    let start = linked.start;
-    let duration = linked.duration;
-    let imported_duration = source.duration;
-    let merged_duration = match (duration, imported_duration) {
+    let mut merged = linked.clone();
+    let id = merged.id.clone();
+    let start = merged.start;
+    let duration = merged.duration;
+    let merged_duration = match (duration, source.duration) {
         (Some(left), Some(right)) => Some(left.min(right)),
         (left, right) => left.or(right),
     };
     let bases = absolute_bases(imported, source, document);
-    let mut service_descriptions = source.service_descriptions.clone();
-    let mut supplemental = linked.supplemental_properties.clone();
-    merge_descriptors(&mut supplemental, &source.supplemental_properties);
-    let mut essential = linked.essential_properties.clone();
-    merge_descriptors(&mut essential, &source.essential_properties);
 
-    linked.id = id;
-    linked.start = start;
-    linked.duration = merged_duration;
-    linked.min_buffer_time = imported.min_buffer_time;
-    linked.base_urls = bases;
-    linked.adaptation_sets = source.adaptation_sets.clone();
-    linked.event_streams = source.event_streams.clone();
-    linked
-        .service_descriptions
-        .append(&mut service_descriptions);
-    linked.supplemental_properties = supplemental;
-    linked.essential_properties = essential;
-    linked.request_params = source.request_params.clone();
-    linked.imported_mpd = None;
+    // 3b: everything on the Linked Period is removed except these fields.
+    merged.bitstream_switching = source.bitstream_switching;
+    merged.base_urls = bases;
+    merged.segment = source.segment.clone();
+    merged.adaptation_sets = source.adaptation_sets.clone();
+    merged.event_streams = source.event_streams.clone();
+    merged.request_params = source.request_params.clone();
+    merged.asset_identifier = source.asset_identifier.clone();
+    merged.preselections = source.preselections.clone();
+    // 3c: imported elements replace equivalent Linked Period elements.
+    for event in &source.event_streams {
+        let key = event_key(event);
+        if let Some(slot) = merged
+            .event_streams
+            .iter_mut()
+            .find(|e| event_key(e) == key)
+        {
+            *slot = event.clone();
+        } else {
+            merged.event_streams.push(event.clone());
+        }
+    }
+    for service in &source.service_descriptions {
+        let key = service.id.clone();
+        let slot = merged.service_descriptions.iter_mut().find(|s| s.id == key);
+        if let Some(slot) = slot {
+            *slot = service.clone();
+        } else {
+            merged.service_descriptions.push(service.clone());
+        }
+    }
+    merge_descriptors(
+        &mut merged.supplemental_properties,
+        &source.supplemental_properties,
+    );
+    merge_descriptors(
+        &mut merged.essential_properties,
+        &source.essential_properties,
+    );
+    merged.imported_mpd = None;
+    merged.id = id;
+    merged.start = start;
+    merged.duration = merged_duration;
+    merged.min_buffer_time = imported.min_buffer_time;
     for profile in &imported.profiles {
         if !target.profiles.contains(profile) {
             target.profiles.push(profile.clone());
         }
     }
-    !linked.adaptation_sets.is_empty()
+    if merged.adaptation_sets.is_empty() {
+        return false;
+    }
+    target.periods[period] = merged;
+    true
 }
 
 /// The resolution time of a Linked Period: `PeriodStart` minus the caller's

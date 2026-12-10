@@ -270,7 +270,12 @@ fn segment_info_ok(mpd: &Mpd, period: &Period, set: &AdaptationSet, rep: &Repres
         || !period.request_params.is_empty()
         || !set.request_params.is_empty()
         || !rep.request_params.is_empty();
+    let profile_allows_2025 = mpd
+        .profiles
+        .iter()
+        .any(|p| p.contains("advanced-linear") || p.contains("isoff-linear"));
     if uses_2025
+        && !profile_allows_2025
         && !mpd
             .essential_properties
             .iter()
