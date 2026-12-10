@@ -891,6 +891,26 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, MergeConfigError::FailoverOutOfRange { .. }));
+        assert_eq!(err.name(), "failover source out of range");
+    }
+
+    #[test]
+    fn first_arrival_needs_no_deadline_and_ignores_one() {
+        let mut merge = ByteMerge::new(MergePolicy::FirstArrival, 2, 4).unwrap();
+        merge
+            .feed(SourceId::new(1), Bytes::from_static(b"x"), Instant::ZERO)
+            .unwrap();
+        assert_eq!(merge.next_deadline(), None);
+        merge.on_deadline(Instant::from_nanos(u64::MAX));
+        assert_eq!(
+            merge.poll(),
+            Some((Bytes::from_static(b"x"), Instant::ZERO))
+        );
+    }
+
+    #[test]
+    fn a_source_id_reports_its_index() {
+        assert_eq!(SourceId::new(3).get(), 3);
     }
 
     /// A merge with a queued forwarded message is not empty; draining it
