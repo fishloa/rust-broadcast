@@ -683,9 +683,9 @@ mod tests {
         duplicates: Duplicates,
     ) -> Fed {
         let duplicate = !continuity.discontinuity
-            && old.as_ref().is_some_and(|last| {
-                last.counter == continuity.counter && last.bytes == payload
-            });
+            && old
+                .as_ref()
+                .is_some_and(|last| last.counter == continuity.counter && last.bytes == payload);
         *old = Some(OldLast {
             counter: continuity.counter,
             bytes: payload.to_vec(),
@@ -709,13 +709,13 @@ mod tests {
         assert_eq!(actual, expected, "duplicate decision drifted");
         let split = payload.len().min(MAX_TS_PAYLOAD_LEN);
         assert_eq!(
-            state
-                .last
-                .as_ref()
-                .map(|last| (last.counter, &last.inline[..last.inline_len], &last.tail[..])),
-            old.as_ref().map(|last| {
-                (last.counter, &last.bytes[..split], &last.bytes[split..])
-            }),
+            state.last.as_ref().map(|last| (
+                last.counter,
+                &last.inline[..last.inline_len],
+                &last.tail[..]
+            )),
+            old.as_ref()
+                .map(|last| { (last.counter, &last.bytes[..split], &last.bytes[split..]) }),
             "stored payload drifted"
         );
     }
@@ -735,7 +735,10 @@ mod tests {
             let len = (next() % 201) as usize;
             let payload: Vec<u8> = (0..len).map(|i| (next() ^ i as u64) as u8).collect();
             if step % 17 == 0 {
-                let previous = old.as_ref().map(|last| last.bytes.clone()).unwrap_or_default();
+                let previous = old
+                    .as_ref()
+                    .map(|last| last.bytes.clone())
+                    .unwrap_or_default();
                 let counter = old.as_ref().map_or(0, |last| last.counter.value());
                 compare_with_oracle(
                     &mut state,

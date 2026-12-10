@@ -309,7 +309,10 @@ impl<'a> Section<'a> {
         if computed == expected {
             Ok(())
         } else {
-            Err(broadcast_core::error::CrcMismatch::new(SECTION_CRC_WHAT, computed, expected).into())
+            Err(
+                broadcast_core::error::CrcMismatch::new(SECTION_CRC_WHAT, computed, expected)
+                    .into(),
+            )
         }
     }
 }
@@ -844,16 +847,19 @@ mod tests {
         let check = |payload: &[u8]| {
             let raw = make_long_section(0x42, 0x0001, 0, true, 0, 0, payload);
             let expected = concatenated_crc(&raw);
-            let actual = crc::finish(
-                crc::update(
-                    crc::update(crc::INIT, &raw[..MIN_HEADER_LEN]),
-                    &raw[MIN_HEADER_LEN..MIN_HEADER_LEN + LONG_FORM_EXTRA],
-                ),
-            );
+            let actual = crc::finish(crc::update(
+                crc::update(crc::INIT, &raw[..MIN_HEADER_LEN]),
+                &raw[MIN_HEADER_LEN..MIN_HEADER_LEN + LONG_FORM_EXTRA],
+            ));
             let actual = crc::update(actual, payload);
             assert_eq!(crc::finish(actual), expected, "CRC drifted");
             let section = Section::parse(&raw).unwrap();
-            assert_eq!(section.validate_crc(), Ok(()), "payload of {} bytes", payload.len());
+            assert_eq!(
+                section.validate_crc(),
+                Ok(()),
+                "payload of {} bytes",
+                payload.len()
+            );
             let mut damaged = raw.clone();
             *damaged.last_mut().expect("CRC byte") ^= 1;
             let damaged = Section::parse(&damaged).unwrap();

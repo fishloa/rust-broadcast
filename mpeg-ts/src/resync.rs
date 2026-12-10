@@ -639,20 +639,20 @@ fn first_possible_lock(buf: &[u8], config: &ResyncConfig) -> usize {
     memchr_iter(TS_SYNC_BYTE, buf)
         .find(|&o| {
             config.strides.iter().any(|stride| {
-                    let s = stride.packet_len();
-                    let mut open = false;
-                    for k in 1..confirmations {
-                        let pos = o + k * s;
-                        if pos >= buf.len() {
-                            open = true;
-                            break;
-                        }
-                        if buf[pos] != TS_SYNC_BYTE {
-                            return false;
-                        }
+                let s = stride.packet_len();
+                let mut open = false;
+                for k in 1..confirmations {
+                    let pos = o + k * s;
+                    if pos >= buf.len() {
+                        open = true;
+                        break;
                     }
-                    open
-                })
+                    if buf[pos] != TS_SYNC_BYTE {
+                        return false;
+                    }
+                }
+                open
+            })
         })
         .unwrap_or(buf.len())
 }
@@ -669,15 +669,14 @@ fn find_tail_sync(buf: &[u8], config: &ResyncConfig) -> Option<(usize, PacketStr
                 .take_while(|pos| pos + need <= buf.len())
                 .all(|pos| buf[pos] == TS_SYNC_BYTE)
     };
-    memchr_iter(TS_SYNC_BYTE, buf)
-        .find_map(|o| {
-            config
-                .strides
-                .iter()
-                .copied()
-                .find(|&stride| chain(o, stride))
-                .map(|stride| (o, stride))
-        })
+    memchr_iter(TS_SYNC_BYTE, buf).find_map(|o| {
+        config
+            .strides
+            .iter()
+            .copied()
+            .find(|&stride| chain(o, stride))
+            .map(|stride| (o, stride))
+    })
 }
 
 /// Bytes from a sync byte that complete one packet at `stride`: the 204-byte
@@ -1332,9 +1331,11 @@ mod tests {
             if buf[o] != TS_SYNC_BYTE {
                 continue;
             }
-            if let Some(stride) = config.strides.iter().copied().find(|stride| {
-                try_stride(buf, o, stride.packet_len(), config.confirmations.get())
-            }) {
+            if let Some(stride) =
+                config.strides.iter().copied().find(|stride| {
+                    try_stride(buf, o, stride.packet_len(), config.confirmations.get())
+                })
+            {
                 return Some((o, stride));
             }
         }
@@ -1431,7 +1432,8 @@ mod tests {
     }
 
     #[test]
-    fn memchr_scanners_match_the_byte_wise_oracle() {        let config = cfg();
+    fn memchr_scanners_match_the_byte_wise_oracle() {
+        let config = cfg();
         compare_scanners_with_oracle(&[], &config);
         compare_scanners_with_oracle(&[TS_SYNC_BYTE], &config);
         compare_scanners_with_oracle(&[0x00; TS_PACKET_SIZE - 1], &config);
@@ -1485,10 +1487,8 @@ mod tests {
                     } else {
                         match resync.config.unlocked {
                             Unlocked::DropUnalignable => {
-                                let keep_from = first_possible_lock(
-                                    &resync.buf[resync.head..],
-                                    &resync.config,
-                                );
+                                let keep_from =
+                                    first_possible_lock(&resync.buf[resync.head..], &resync.config);
                                 if keep_from > 0 {
                                     resync
                                         .open_loss
@@ -1542,7 +1542,9 @@ mod tests {
                     } else {
                         resync.stats.resyncs += 1;
                         resync.stats.dropped_bytes += 1;
-                        resync.open_loss.get_or_insert(resync.consumed + resync.head as u64);
+                        resync
+                            .open_loss
+                            .get_or_insert(resync.consumed + resync.head as u64);
                         resync.head += 1;
                         resync.stride = None;
                     }
