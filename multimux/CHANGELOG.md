@@ -5,7 +5,9 @@
 ### Added
 
 - `dashif_interface2` input: the receiving entity of DASH-IF Live Media Ingest Interface-2 (#4538). It holds the DASH or HLS objects a source PUTs, POSTs and DELETEs under `publishing_point` and serves them back with GET and HEAD on the same listener; the route has `"outputs": []`. Every rule and status is `dash_runtime::ingest::interface2::receiver`'s; this crate reads the head and a bounded body and writes the answer. `on_full`, `max_stored_objects` and `max_stored_bytes` bound the store.
-- `dashif_push` output: uploads the route's fMP4 segments as an HLS presentation to an Interface-2 receiver through `dash_runtime::ingest::interface2::sender` (#4538).
+- `dashif_push` output: uploads the route's fMP4 segments as an HLS presentation to an Interface-2 receiver through `dash_runtime::ingest::interface2::sender` (#4538); `"manifest": "dash"` uploads a DASH MPD instead (#4880); `auth` and `client_certificate` (PEM files) authenticate it (DASH-IF ingest §5.2 items 6-7), and a stopping output ends the stream and drains.
+- The `dashif_interface2` input answers wrong write credentials with `403` (§5.3 item 4), serves reads behind the route's `output_auth`, sends `X-Content-Type-Options: nosniff` and the engine's media type only, charges bodies in flight to `max_in_flight_bytes` (503 over it), answers a stalled body with `400`, and serves an object while its upload is still arriving (#4881).
+- `dashif_cmaf_push` output: the route's tracks as CMAF tracks to a DASH-IF Interface-1 receiver through `dash_runtime::ingest::cmaf_sender` (#4882), `"naming": "manifest"` or `"extensions"`.
 
 ### Changed
 
