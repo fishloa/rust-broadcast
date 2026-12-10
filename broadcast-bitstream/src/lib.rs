@@ -291,10 +291,10 @@ pub use annexb::{
 pub use au::{AccessUnitSplitter, split_access_units};
 #[cfg(feature = "av1")]
 pub use av1::{
-    Av1Limits, ColorConfig, DecoderModelInfo, DecoderState, FrameHeader, FrameSize, FrameType,
-    MetadataType, Obu, ObuExtension, ObuHeader, ObuType, OperatingPoint, RefSlot, SequenceHeader,
-    TemporalUnitFacts, TileGroupLayout, TileInfo, TileSpan, TimingInfo, classify_temporal_units,
-    read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
+    Av1Limits, ColorConfig, DecoderModelInfo, DecoderState, FrameHeader, FrameSize, FrameTracker,
+    FrameType, MetadataType, Obu, ObuExtension, ObuHeader, ObuType, OperatingPoint, RefSlot,
+    SequenceHeader, TemporalUnitFacts, TileGroupLayout, TileInfo, TileSpan, TimingInfo,
+    classify_temporal_units, read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
 };
 #[cfg(all(feature = "aac", feature = "isobmff"))]
 pub use codec_config_ext::EsdsBoxCodecInfo;

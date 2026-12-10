@@ -368,7 +368,11 @@ fn payload_offset_locates_the_payload_in_the_walked_bytes() {
         for obu in &obus {
             let start = obu.payload_offset();
             assert!(start > obu.offset(), "{name}: payload after the header");
-            assert_eq!(&stream[start..start + obu.payload().len()], obu.payload(), "{name}");
+            assert_eq!(
+                &stream[start..start + obu.payload().len()],
+                obu.payload(),
+                "{name}"
+            );
         }
     }
 }

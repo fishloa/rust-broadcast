@@ -3589,21 +3589,89 @@ impl TemporalUnitFacts {
     }
 }
 
-/// Classify the temporal units of a walk from its start (§7.5): the latest
-/// sequence header applies, every frame header goes through
+/// Follows the OBUs of a walk in order and reads each frame header once: the
+/// latest sequence header applies, every frame header goes through
 /// [`FrameHeader::parse`] with one [`DecoderState`], and `SeenFrameHeader`
 /// (§5.9.1) is tracked through the tile groups so a repeated or redundant
-/// frame header is not read twice. A frame header before any sequence header
-/// contributes only its presence.
+/// frame header is not read twice.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default)]
+pub struct FrameTracker {
+    sequence: Option<SequenceHeader>,
+    state: DecoderState,
+    current: Option<FrameHeader>,
+    seen_frame_header: bool,
+}
+
+impl FrameTracker {
+    /// Nothing seen yet: no sequence header and no known reference slot.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The sequence header in force.
+    #[must_use]
+    pub fn sequence(&self) -> Option<&SequenceHeader> {
+        self.sequence.as_ref()
+    }
+
+    /// The reference state after the OBUs pushed so far.
+    #[must_use]
+    pub fn state(&self) -> &DecoderState {
+        &self.state
+    }
+
+    /// Take one OBU. Returns the frame header when this OBU started a new
+    /// frame (a frame header before any sequence header is not read).
+    pub fn push(&mut self, obu: &Obu<'_>, limits: &Av1Limits) -> Result<Option<&FrameHeader>> {
+        match obu.header.obu_type {
+            ObuType::TemporalDelimiter => self.seen_frame_header = false,
+            ObuType::SequenceHeader => {
+                self.sequence = Some(SequenceHeader::parse(obu.payload, limits)?);
+            }
+            ObuType::FrameHeader | ObuType::RedundantFrameHeader | ObuType::Frame => {
+                if self.seen_frame_header {
+                    return Ok(None);
+                }
+                let Some(seq) = self.sequence.as_ref() else {
+                    return Ok(None);
+                };
+                let header = FrameHeader::parse(obu, seq, limits, &mut self.state)?;
+                self.seen_frame_header = if header.show_existing_frame {
+                    false
+                } else if obu.header.obu_type == ObuType::Frame {
+                    TileGroupLayout::parse_frame(obu.payload, &header, limits)
+                        .is_ok_and(|layout| !layout.ends_frame())
+                } else {
+                    true
+                };
+                self.current = Some(header);
+                return Ok(self.current.as_ref());
+            }
+            ObuType::TileGroup => {
+                let tile_info = self.current.as_ref().and_then(FrameHeader::tile_info);
+                if let Some(tile_info) = tile_info
+                    && TileGroupLayout::parse(obu.payload, &tile_info, limits)
+                        .is_ok_and(|layout| layout.ends_frame())
+                {
+                    self.seen_frame_header = false;
+                }
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+}
+
+/// Classify the temporal units of a walk from its start (§7.5), reading the
+/// frame headers through one [`FrameTracker`].
 pub fn classify_temporal_units(
     obus: &[Obu<'_>],
     limits: &Av1Limits,
 ) -> Result<Vec<TemporalUnitFacts>> {
     let mut facts: Vec<TemporalUnitFacts> = Vec::new();
-    let mut sequence: Option<SequenceHeader> = None;
-    let mut state = DecoderState::new();
-    let mut current_frame: Option<FrameHeader> = None;
-    let mut seen_frame_header = false;
+    let mut tracker = FrameTracker::new();
     let mut unit = None;
     for obu in obus {
         if unit != Some(obu.temporal_unit) {
@@ -3617,60 +3685,33 @@ pub fn classify_temporal_units(
             continue;
         };
         match obu.header.obu_type {
-            ObuType::TemporalDelimiter => {
-                entry.has_temporal_delimiter = true;
-                seen_frame_header = false;
-            }
-            ObuType::SequenceHeader => {
-                if !entry.has_frame {
-                    entry.sequence_header_first = true;
-                }
-                sequence = Some(SequenceHeader::parse(obu.payload, limits)?);
-            }
-            ObuType::FrameHeader | ObuType::RedundantFrameHeader | ObuType::Frame => {
-                let first = !entry.has_frame;
-                entry.has_frame = true;
-                if seen_frame_header {
-                    continue;
-                }
-                let Some(seq) = sequence.as_ref() else {
-                    continue;
-                };
-                let header = FrameHeader::parse(obu, seq, limits, &mut state)?;
-                if first {
-                    entry.first_frame_type = header.frame_type;
-                    entry.first_show_frame = header.show_frame;
-                    entry.first_show_existing_frame = header.show_existing_frame;
-                    entry.first_temporal_id = obu
-                        .header
-                        .extension
-                        .map_or(0, |extension| extension.temporal_id);
-                }
-                if header.show_existing_frame {
-                    entry.show_existing_frame = true;
-                    entry.shown_existing_frame_type = header.frame_type;
-                    seen_frame_header = false;
-                } else {
-                    entry.has_key_frame |= header.frame_type == Some(FrameType::Key);
-                    seen_frame_header = true;
-                    if obu.header.obu_type == ObuType::Frame {
-                        seen_frame_header =
-                            TileGroupLayout::parse_frame(obu.payload, &header, limits)
-                                .is_ok_and(|layout| !layout.ends_frame());
-                    }
-                }
-                current_frame = Some(header);
-            }
-            ObuType::TileGroup => {
-                let tile_info = current_frame.as_ref().and_then(FrameHeader::tile_info);
-                if let Some(tile_info) = tile_info
-                    && TileGroupLayout::parse(obu.payload, &tile_info, limits)
-                        .is_ok_and(|layout| layout.ends_frame())
-                {
-                    seen_frame_header = false;
-                }
-            }
+            ObuType::TemporalDelimiter => entry.has_temporal_delimiter = true,
+            ObuType::SequenceHeader if !entry.has_frame => entry.sequence_header_first = true,
             _ => {}
+        }
+        let is_frame = matches!(
+            obu.header.obu_type,
+            ObuType::FrameHeader | ObuType::RedundantFrameHeader | ObuType::Frame
+        );
+        let first = is_frame && !entry.has_frame;
+        entry.has_frame |= is_frame;
+        let Some(header) = tracker.push(obu, limits)? else {
+            continue;
+        };
+        if first {
+            entry.first_frame_type = header.frame_type;
+            entry.first_show_frame = header.show_frame;
+            entry.first_show_existing_frame = header.show_existing_frame;
+            entry.first_temporal_id = obu
+                .header
+                .extension
+                .map_or(0, |extension| extension.temporal_id);
+        }
+        if header.show_existing_frame {
+            entry.show_existing_frame = true;
+            entry.shown_existing_frame_type = header.frame_type;
+        } else {
+            entry.has_key_frame |= header.frame_type == Some(FrameType::Key);
         }
     }
     Ok(facts)
