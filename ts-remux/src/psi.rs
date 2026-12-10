@@ -155,24 +155,26 @@ pub(crate) fn cat_pids(section: &[u8]) -> Vec<Pid> {
 /// One CAT from the union of the descriptors of `parts` (each an input's CAT with its PID map),
 /// each descriptor once. Split into in-cap sections when the union is long.
 pub(crate) fn build_cat(
-    parts: &[(&[u8], &PidMap)],
+    parts: &[(&[Vec<u8>], &PidMap)],
     version: u8,
 ) -> Result<Option<Vec<Vec<u8>>>, Unbuildable> {
     let mut descriptors: Vec<Vec<u8>> = Vec::new();
     let mut seen: Vec<Vec<u8>> = Vec::new();
-    for (section, map) in parts {
-        let Ok(cat) = CatSection::parse(section) else {
-            continue;
-        };
-        let walked = walk(cat.descriptors.raw(), &mut |p| mapped(map, p));
-        for (tag, body) in DescriptorLoop::new(&walked.bytes).raw_tags() {
-            let mut one = Vec::with_capacity(body.len() + DESCRIPTOR_HEADER_LEN);
-            one.push(tag);
-            one.push(u8::try_from(body.len()).map_err(|_| Unbuildable)?);
-            one.extend_from_slice(body);
-            if tag == ca::TAG && !seen.contains(&one) {
-                descriptors.push(one.clone());
-                seen.push(one);
+    for (sections, map) in parts {
+        for section in *sections {
+            let Ok(cat) = CatSection::parse(section) else {
+                continue;
+            };
+            let walked = walk(cat.descriptors.raw(), &mut |p| mapped(map, p));
+            for (tag, body) in DescriptorLoop::new(&walked.bytes).raw_tags() {
+                let mut one = Vec::with_capacity(body.len() + DESCRIPTOR_HEADER_LEN);
+                one.push(tag);
+                one.push(u8::try_from(body.len()).map_err(|_| Unbuildable)?);
+                one.extend_from_slice(body);
+                if tag == ca::TAG && !seen.contains(&one) {
+                    descriptors.push(one.clone());
+                    seen.push(one);
+                }
             }
         }
     }
@@ -373,9 +375,17 @@ mod tests {
         map_a.insert(Pid::from_const(0x0A28), Pid::from_const(0x0400));
         let mut map_b = PidMap::new();
         map_b.insert(Pid::from_const(0x0A28), Pid::from_const(0x0401));
-        let merged = build_cat(&[(&one, &map_a), (&one, &map_b), (&one, &map_a)], 1)
-            .expect("built")
-            .expect("some");
+        let sections = vec![one];
+        let merged = build_cat(
+            &[
+                (&sections, &map_a),
+                (&sections, &map_b),
+                (&sections, &map_a),
+            ],
+            1,
+        )
+        .expect("built")
+        .expect("some");
         let pids: Vec<u16> = CatSection::parse(&merged[0])
             .expect("parses")
             .ca_descriptors()

@@ -731,37 +731,58 @@ impl Core {
         }
     }
 
+    fn on_pat_section(inp: &mut Input, bytes: &[u8]) -> bool {
+        let Ok(pat) = PatSection::parse(bytes) else {
+            return false;
+        };
+        if inp.pat_version != Some(pat.version_number) {
+            inp.pat.clear();
+            inp.pat_version = Some(pat.version_number);
+        }
+        inp.pat
+            .retain(|number, _| *number <= pat.last_section_number);
+        inp.pat.insert(pat.section_number, pat);
+        let mut programmes = BTreeMap::new();
+        let mut network = None;
+        for section in inp.pat.values() {
+            for entry in &section.entries {
+                if entry.program_number == 0 {
+                    network = Some(entry.pid);
+                } else {
+                    programmes.insert(entry.program_number, entry.pid);
+                }
+            }
+        }
+        let changed = programmes != inp.programmes || network != inp.network_pid;
+        inp.programmes = programmes;
+        inp.network_pid = network;
+        changed
+    }
+
+    fn on_cat_section(inp: &mut Input, bytes: &[u8]) -> bool {
+        let Ok(Some(complete)) = inp
+            .cat_collector
+            .push_section_with_pid(Some(CAT_PID), bytes)
+        else {
+            return false;
+        };
+        let sections: Vec<Vec<u8>> = complete.section_bytes().map(<[u8]>::to_vec).collect();
+        if sections == inp.cat {
+            return false;
+        }
+        inp.cat = sections;
+        true
+    }
+
     fn on_section(&mut self, inp: &mut Input, ev: &SectionEvent, tally: &mut Tally) -> bool {
         let pid = ev.pid();
         let table = ev.table_id();
         let bytes = ev.bytes().as_ref();
         if pid == PAT_PID && table == PAT_TABLE {
-            let Ok(pat) = PatSection::parse(bytes) else {
-                return false;
-            };
-            inp.pat.insert(pat.section_number, pat);
-            let mut programmes = BTreeMap::new();
-            let mut network = None;
-            for section in inp.pat.values() {
-                for entry in &section.entries {
-                    if entry.program_number == 0 {
-                        network = Some(entry.pid);
-                    } else {
-                        programmes.insert(entry.program_number, entry.pid);
-                    }
-                }
-            }
-            let changed = programmes != inp.programmes || network != inp.network_pid;
-            inp.programmes = programmes;
-            inp.network_pid = network;
-            return changed;
+            return Self::on_pat_section(inp, bytes);
         }
         if pid == CAT_PID && table == CAT_TABLE {
-            let changed = inp.cat.as_deref() != Some(bytes);
-            if changed {
-                inp.cat = Some(bytes.to_vec());
-            }
-            return changed;
+            return Self::on_cat_section(inp, bytes);
         }
         if pid == SDT_PID {
             if table == SDT_ACTUAL {
@@ -956,14 +977,14 @@ impl Core {
                 }
             }
         }
-        if !keep.is_empty()
-            && let Some(cat) = &inp.cat
-        {
-            needed.extend(
-                psi::cat_pids(cat)
-                    .into_iter()
-                    .filter(|p| is_allocatable(*p)),
-            );
+        if !keep.is_empty() && !inp.cat.is_empty() {
+            for section in &inp.cat {
+                needed.extend(
+                    psi::cat_pids(section)
+                        .into_iter()
+                        .filter(|p| is_allocatable(*p)),
+                );
+            }
         }
         for pid in &needed {
             let key = Key::Es(id, *pid);
@@ -1257,12 +1278,12 @@ impl Core {
 
     fn regen_cat(&mut self, inputs: &BTreeMap<InputId, Input>) {
         let with_programmes: BTreeSet<InputId> = self.out_progs.values().map(|o| o.input).collect();
-        let parts: Vec<(&[u8], &psi::PidMap)> = self
+        let parts: Vec<(&[Vec<u8>], &psi::PidMap)> = self
             .order
             .iter()
             .filter(|i| with_programmes.contains(i))
             .filter_map(|i| inputs.get(i))
-            .filter_map(|i| i.cat.as_deref().map(|c| (c, &i.routes)))
+            .filter_map(|i| (!i.cat.is_empty()).then_some((i.cat.as_slice(), &i.routes)))
             .collect();
         let old_count = self.cat.bytes.len();
         let build = |v: u8| psi::build_cat(&parts, v).map(|o| o.unwrap_or_default());
@@ -1273,7 +1294,13 @@ impl Core {
             Ok(None) => {}
             Ok(Some((bytes, version))) => {
                 if bytes.is_empty() {
-                    self.schedule_si(SiOp::Remove(SectionKey::new(CAT_PID, CAT_TABLE, 0)));
+                    self.schedule_table_sections(
+                        CAT_PID,
+                        CAT_TABLE,
+                        old_count,
+                        &[],
+                        dvb_si::mux::PAT_MAX_INTERVAL,
+                    );
                 } else {
                     self.schedule_table_sections(
                         CAT_PID,
@@ -1567,5 +1594,47 @@ fn finding_what(f: &Finding) -> &'static str {
     match f {
         Finding::Scoped { .. } => WHAT_SCOPED,
         _ => WHAT_UNPARSED,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Bitrate, Pacing, PidAllocator, RemuxConfig, RemuxLimits};
+    use crate::Remux;
+
+    fn config() -> RemuxConfig {
+        RemuxConfig::new(
+            0x0042,
+            Bitrate::bps(38_000_000).expect("bitrate"),
+            Pacing::Free,
+            PidAllocator::new(Pid::from_const(0x0100), Pid::from_const(0x1F00)).expect("range"),
+            RemuxLimits::for_profile(broadcast_core::Profile::Headend),
+        )
+    }
+
+    #[test]
+    fn removing_a_split_cat_removes_every_old_section() {
+        let mut remux = Remux::new(config()).expect("remux");
+        remux.core.cat.bytes = vec![vec![0x01], vec![0x02], vec![0x03]];
+        remux.core.schedule_table_sections(
+            CAT_PID,
+            CAT_TABLE,
+            3,
+            &[],
+            dvb_si::mux::PAT_MAX_INTERVAL,
+        );
+        let removed: Vec<u8> = remux
+            .core
+            .si_ops
+            .values()
+            .filter_map(|op| match op {
+                SiOp::Remove(key) if key.pid == CAT_PID && key.table_id == CAT_TABLE => {
+                    Some(key.section_number)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(removed, vec![0, 1, 2]);
     }
 }

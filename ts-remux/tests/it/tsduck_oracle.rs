@@ -91,6 +91,103 @@ fn tsduck_reads_a_two_input_multiplex_without_errors_at_the_stated_rate() {
     }
 }
 
+const SPLIT_DEADLINE: Duration = Duration::from_secs(60);
+
+fn split_binary_sections(binary: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos + 3 <= binary.len() {
+        let total = 3 + ((usize::from(binary[pos + 1] & 0x0F) << 8) | usize::from(binary[pos + 2]));
+        assert!(pos + total <= binary.len(), "truncated TSDuck section");
+        out.push(binary[pos..pos + total].to_vec());
+        pos += total;
+    }
+    assert_eq!(pos, binary.len(), "trailing TSDuck bytes");
+    out
+}
+
+fn tsduck_cat() -> Vec<Vec<u8>> {
+    let dir = scratch_dir("ts-remux-oracle-cat");
+    let source = dir.join("cat.xml");
+    let binary = dir.join("cat.bin");
+    let mut xml = String::from("<tsduck>\n  <CAT version=\"0\" current=\"true\">\n");
+    for program in 1..=260usize {
+        let pid = 0x1000 + program;
+        xml.push_str(&format!(
+            "    <CA_descriptor CA_system_ID=\"0x0B00\" CA_PID=\"0x{pid:04X}\"/>\n"
+        ));
+    }
+    xml.push_str("  </CAT>\n</tsduck>\n");
+    std::fs::write(&source, xml).expect("write CAT XML");
+    let mut command = Command::new("tstabcomp");
+    command.arg("-o").arg(&binary).arg(&source);
+    let result = output_bounded(&mut command, SPLIT_DEADLINE).expect("tstabcomp runs");
+    assert!(result.status.success(), "tstabcomp failed");
+    split_binary_sections(&std::fs::read(&binary).expect("read CAT binary"))
+}
+
+fn tstables_cat(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let dir = scratch_dir("ts-remux-oracle-cat-out");
+    let ts = dir.join("out.ts");
+    let binary = dir.join("sections.bin");
+    std::fs::write(&ts, bytes).expect("write TS");
+    let mut command = Command::new("tstables");
+    command
+        .arg("--pid")
+        .arg("1")
+        .arg("--all-sections")
+        .arg("--binary-output")
+        .arg(&binary)
+        .arg(&ts);
+    let result = output_bounded(&mut command, SPLIT_DEADLINE).expect("tstables runs");
+    assert!(result.status.success(), "tstables failed");
+    split_binary_sections(&std::fs::read(&binary).expect("read sections"))
+}
+
+#[test]
+fn tsduck_sees_a_multi_section_input_cat_round_trip_with_one_version() {
+    if !require_tool("tstabcomp", "--version", "REQUIRE_TSDUCK")
+        || !require_tool("tstables", "--version", "REQUIRE_TSDUCK")
+    {
+        return;
+    }
+    let expected = tsduck_cat();
+    assert!(expected.len() > 1, "TSDuck must split a 260-descriptor CAT");
+    let mut stream = fx::read("ts/gulli-opengop.ts");
+    let views: Vec<&[u8]> = expected.iter().map(Vec::as_slice).collect();
+    for _ in 0..2 {
+        for packet in mpeg_ts::mux::SectionPacketiser::new(mpeg_ts::pid::Pid::from_const(1))
+            .packetise(&views)
+        {
+            stream.extend_from_slice(&packet);
+        }
+    }
+    let run = run_free(
+        config(CBR),
+        vec![(InputId::new(0), input(Selection::All), stream)],
+    );
+    let versions: Vec<u8> = run
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            ts_remux::Event::TableVersion {
+                table: ts_remux::TableKind::Cat,
+                version,
+            } => Some(*version),
+            _ => None,
+        })
+        .collect();
+    assert!(!versions.is_empty(), "the CAT must be regenerated");
+    assert!(
+        versions.iter().all(|v| *v == versions[0]),
+        "repeated CAT cycles must not bump the output version: {versions:?}"
+    );
+    let seen = tstables_cat(&run.bytes);
+    assert_eq!(
+        seen, expected,
+        "TSDuck must see the same CAT section set TSDuck compiled"
+    );
+}
 #[test]
 fn tsduck_reads_a_subset_of_an_mpts_with_every_pcr_pid_clean() {
     let bytes = fx::read("ts/france-tnt-pcr.ts");
