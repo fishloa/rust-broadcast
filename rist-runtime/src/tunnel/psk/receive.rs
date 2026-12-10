@@ -280,8 +280,10 @@ impl Spending {
 /// - A packet under a nonce not held costs one derivation from the budget
 ///   for unknown nonces. Its key is kept, on trial, only if the packet is
 ///   verified (or is a first legacy keep-alive and no trial has a verified
-///   packet yet); otherwise the key is dropped and the packet refused. So
-///   packets from a party without the passphrase change nothing.
+///   packet yet); otherwise the key is dropped and the packet refused. A
+///   verified packet under another nonce takes the trial over. So packets
+///   from a party without the passphrase change nothing, bar a key with no
+///   verified packet waiting on trial for its second keep-alive.
 /// - A trial key is adopted after [`ADOPTION_PACKETS`] verified packets,
 ///   and, when a key is already adopted, only once that key has verified
 ///   nothing for the longest keep-alive interval §5.6.2 allows (10 s). A
@@ -289,7 +291,8 @@ impl Spending {
 ///   that often, so an adopted key that is still verifying packets belongs
 ///   to a peer that has not rotated, and no replay of an older nonce can
 ///   displace it. Until adoption the trial key still decrypts, so the
-///   peer's traffic flows from the first packet after a rotation.
+///   peer's traffic flows from the first packet after a rotation; a peer
+///   that rotates more often than every 10 s stays on trial.
 /// - Adopted keys never cost a derivation again and are evicted only by a
 ///   later adoption (the older of the two) or a passphrase change of their
 ///   slot (§7.4).

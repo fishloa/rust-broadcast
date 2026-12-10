@@ -28,11 +28,15 @@
 //!   dead tunnel looking alive, all without the passphrase;
 //! - a replay of traffic recorded under an earlier nonce is, to the
 //!   receiver, a sender holding the passphrase: it can bring an idle server
-//!   up, and while it lasts it can delay the adoption of the peer's next
-//!   nonce;
-//! - a flood of packets under fresh nonces uses up the derivation budget,
-//!   which delays the first use of a nonce the peer has not used before
-//!   (never the nonce in use);
+//!   up, and while it lasts it competes with the peer's next nonce for the
+//!   one key on trial, which delays that nonce's adoption and, when the
+//!   derivation budget is also spent, the decryption of its packets;
+//! - a flood of packets or announcements under fresh nonces, which needs
+//!   neither the passphrase nor sight of the traffic, spends the derivation
+//!   budget: the first packets under a nonce the peer has not used before
+//!   (at first contact, or after a rotation) are refused until one of them
+//!   finds the budget open, sooner the higher the peer's packet rate is
+//!   beside the flood's. The nonce in use is never affected;
 //! - two endpoints, or two runs of one endpoint, that share a passphrase and
 //!   draw the same 31 random nonce bits share a key (§7.2 gives the nonce 32
 //!   bits; §7.4 takes one). A random first sequence number shortens the

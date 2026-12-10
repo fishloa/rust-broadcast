@@ -97,8 +97,8 @@ TR-06-2 §7 encrypts without authenticating (the note closing §7.3: no origin a
 
 - Whoever is on the path can drop, delay, reorder, corrupt or repeat packets.
 - Whoever can read the traffic and send to the receiver can replay recorded packets and alter known plaintext without the passphrase: inject data, forge a Disconnect (the `D` bit of a recorded keep-alive), or keep a dead tunnel looking alive.
-- A replay of traffic recorded under an earlier nonce looks like a sender holding the passphrase: it can bring an idle server up, and while it lasts it can delay the adoption of the peer's next nonce.
-- A flood of packets under fresh nonces uses up the derivation budget and delays the first use of a nonce the peer has not used before (never the nonce in use).
+- A replay of traffic recorded under an earlier nonce looks like a sender holding the passphrase: it can bring an idle server up, and while it lasts it competes with the peer's next nonce for the one key on trial, which delays that nonce's adoption and, when the derivation budget is also spent, the decryption of its packets.
+- A flood of packets or announcements under fresh nonces needs neither the passphrase nor sight of the traffic. It spends the derivation budget, so the first packets under a nonce the peer has not used before (at first contact, or after a rotation) are refused until one of them finds the budget open. The nonce in use is never affected.
 - Two endpoints, or two runs of one, that share a passphrase and draw the same 31 random nonce bits share a key. The first sequence number is drawn too, which shortens the overlap.
 
 What the crate does guarantee: one endpoint never uses a key and counter block twice, whatever the caller does and however the nonce generator fails; and a party without the passphrase cannot change which keys a receiver holds, bring a tunnel up or down, or keep it alive, except with the probability that a wrong key decrypts to a recognised message (under 3 in 2^32 for each derivation the budget allows). Where authentication matters, use DTLS (§6, not implemented here) or protect the tunnel below it.
