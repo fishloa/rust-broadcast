@@ -9,7 +9,6 @@ use super::namespaces::*;
 /// the winner sat in the scope of the override, so re-pointing it keeps the
 /// re-parsed namespaces exactly as they resolved before. Iterative: span
 /// and unknown chains built via the struct API are unbounded (#1110/TT-W1).
-
 pub(crate) fn heal_last_wins(tt: &mut TtElement, prefix: &str, uri: &str) {
     enum Mut<'a> {
         Tt(&'a mut TtElement),
