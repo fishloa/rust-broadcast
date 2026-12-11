@@ -442,11 +442,12 @@ pub fn decode_avc_display_facts(sps_bytes: &[u8]) -> Result<SpsDisplayFacts> {
     decode_avc_sps_inner(sps_bytes).map(|(_, _, d, _, _)| d)
 }
 
-/// Decode the [`SpsDisplayFacts`] of an H.265 SPS NAL unit (2-byte NAL header
-/// included).
-#[cfg(feature = "hevc")]
-pub fn decode_hevc_display_facts(sps_bytes: &[u8]) -> Result<SpsDisplayFacts> {
-    decode_hevc_sps_inner(sps_bytes).map(|(_, _, d, _, _, _)| d)
+/// The `seq_parameter_set_id` of an H.264 SPS NAL unit (1-byte NAL header
+/// included), `None` when the NAL unit ends before it.
+#[cfg(feature = "h264")]
+pub(crate) fn peek_avc_sps_id(sps_bytes: &[u8]) -> Option<u8> {
+    let mut r = BitReader::with_unescape(sps_bytes.get(AVC_SPS_HEADER_LEN..)?, "H.264 SPS").ok()?;
+    u8::try_from(r.read_ue("seq_parameter_set_id").ok()?).ok()
 }
 
 #[cfg(feature = "h264")]
