@@ -444,7 +444,7 @@ fn object_url(config: &CmafSenderConfig, track: &CmafTrack, number: Option<u64>)
 }
 
 /// The `baseMediaDecodeTime` of a CMAF segment's first track fragment
-/// (ISO/IEC 14496-12 §8.8.12).
+/// (ISO/IEC 14496-12:2026 §8.8.12).
 fn first_decode_time(segment: &[u8]) -> Option<u64> {
     let moof = isobmff::BoxIter::new(segment)
         .filter_map(Result::ok)
