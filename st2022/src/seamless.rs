@@ -2430,6 +2430,27 @@ mod tests {
         );
     }
 
+    /// A copy whose datagram also matches one wrap away must not confirm a
+    /// path on the first reading: the next differing datagram has to decide.
+    #[test]
+    fn an_ambiguous_confirmation_is_reported_and_waits() {
+        let mut m = started_on_one_path(40_000);
+        let d = rtp(777, SSRC);
+        let print = (Fingerprint::of(&d), at(30));
+        m.delivered.insert(500, print);
+        m.delivered.insert(500 + WRAP, print);
+        m.feed((PathId::new(1), d), at(31)).unwrap();
+        assert_eq!(m.confirmed_paths(), [true, false], "the path stays on trial");
+        assert_eq!(
+            drain(&mut m),
+            [Seen::Damage(
+                DamageKind::MediaUnitDropped,
+                Severity::Informational,
+                "RTP copy ambiguous"
+            )]
+        );
+    }
+
     #[test]
     fn a_window_far_above_the_class_is_refused() {
         let huge = 1usize << 24;
