@@ -1,5 +1,4 @@
 use super::*;
-use broadcast_core::wire::Writer;
 
 /// One RTP constructor (`RTPconstructor`, §9.1.3.3). Every form is 16 bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]

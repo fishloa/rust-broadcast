@@ -49,7 +49,7 @@ impl Serialize for TimescaleEntryBox {
         let need = self.serialized_len();
         need_out(buf, need, "TimescaleEntryBox")?;
         let mut cursor = write_box_header(buf, &TIMS, need)?;
-        buf[cursor..cursor + U32_LEN].copy_from_slice(&self.timescale.to_be_bytes());
+        Writer::at(buf, cursor).u32(self.timescale, "timescale")?;
         cursor += U32_LEN;
         Ok(cursor)
     }
@@ -111,7 +111,7 @@ macro_rules! signed_offset_box {
                     let need = self.serialized_len();
                     need_out(buf, need, stringify!($ty))?;
                     let mut cursor = write_box_header(buf, &$fourcc, need)?;
-                    buf[cursor..cursor + U32_LEN].copy_from_slice(&self.offset.to_be_bytes());
+                    Writer::at(buf, cursor).u32(self.offset as u32, "offset")?;
                     cursor += U32_LEN;
                     Ok(cursor)
                 }
@@ -244,7 +244,7 @@ impl Serialize for ReceivedSsrcBox {
         let need = self.serialized_len();
         need_out(buf, need, "ReceivedSsrcBox")?;
         let mut cursor = write_box_header(buf, &RSSR, need)?;
-        buf[cursor..cursor + U32_LEN].copy_from_slice(&self.ssrc.to_be_bytes());
+        Writer::at(buf, cursor).u32(self.ssrc, "ssrc")?;
         cursor += U32_LEN;
         Ok(cursor)
     }
@@ -366,7 +366,7 @@ impl Serialize for ReceivedCsrcBox {
         need_out(buf, need, "ReceivedCsrcBox")?;
         let mut cursor = write_box_header(buf, &RCSR, need)?;
         for value in &self.csrc {
-            buf[cursor..cursor + U32_LEN].copy_from_slice(&value.to_be_bytes());
+            Writer::at(buf, cursor).u32(*value, "csrc")?;
             cursor += U32_LEN;
         }
         Ok(cursor)
@@ -586,7 +586,7 @@ impl Serialize for SrtpProcessBox {
             self.integrity_algorithm_rtp,
             self.integrity_algorithm_rtcp,
         ] {
-            buf[cursor..cursor + U32_LEN].copy_from_slice(&value.to_be_bytes());
+            Writer::at(buf, cursor).u32(value, "destination")?;
             cursor += U32_LEN;
         }
         for child in &self.children {
@@ -677,7 +677,7 @@ macro_rules! ts_section_box {
                     let word = (fit_mask(reserved, RESERVED3_MASK >> RESERVED3_SHIFT, "reserved")?
                         << RESERVED3_SHIFT)
                         | fit_mask(self.pid, PID_MASK, "PID")?;
-                    buf[cursor..cursor + U16_LEN].copy_from_slice(&word.to_be_bytes());
+                    Writer::at(buf, cursor).u16(word, "packet word")?;
                     cursor += U16_LEN;
                     buf[cursor..cursor + self.section_data.len()]
                         .copy_from_slice(&self.section_data);
@@ -761,7 +761,7 @@ impl Serialize for RtpoOffsetBox {
         let need = self.serialized_len();
         need_out(buf, need, "RtpoOffsetBox")?;
         let mut cursor = write_box_header(buf, &RTPO, need)?;
-        buf[cursor..cursor + U32_LEN].copy_from_slice(&self.offset.to_be_bytes());
+        Writer::at(buf, cursor).u32(self.offset as u32, "offset")?;
         cursor += U32_LEN;
         Ok(cursor)
     }
@@ -822,7 +822,7 @@ impl Serialize for RolloverCounterBox {
         let need = self.serialized_len();
         need_out(buf, need, "RolloverCounterBox")?;
         let mut cursor = write_box_header(buf, &SROC, need)?;
-        buf[cursor..cursor + U32_LEN].copy_from_slice(&self.rollover_counter.to_be_bytes());
+        Writer::at(buf, cursor).u32(self.rollover_counter, "rollover_counter")?;
         cursor += U32_LEN;
         Ok(cursor)
     }
@@ -914,7 +914,7 @@ impl Serialize for TsTimingBox {
                 "reserved",
             )? << TSTI_RESERVED_SHIFT)
             | fit_mask(self.pid, PID_MASK, "PID")?;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&word.to_be_bytes());
+        Writer::at(buf, cursor).u16(word, "packet word")?;
         cursor += U16_LEN;
         Ok(cursor)
     }
@@ -980,9 +980,9 @@ impl Serialize for InitialSampleTimeBox {
         let need = self.serialized_len();
         need_out(buf, need, "InitialSampleTimeBox")?;
         let mut cursor = write_box_header(buf, &ISTM, need)?;
-        buf[cursor..cursor + U32_LEN].copy_from_slice(&self.initial_sample_time.to_be_bytes());
+        Writer::at(buf, cursor).u32(self.initial_sample_time, "initial_sample_time")?;
         cursor += U32_LEN;
-        buf[cursor..cursor + U32_LEN].copy_from_slice(&self.reserved.to_be_bytes());
+        Writer::at(buf, cursor).u32(self.reserved, "reserved")?;
         cursor += U32_LEN;
         Ok(cursor)
     }
@@ -1156,13 +1156,13 @@ impl Serialize for ReceivedCryptoContextIdBox {
             ReceivedCryptoDestination::V4(value) => {
                 buf[cursor] = IP_VERSION_V4;
                 cursor += U8_LEN;
-                buf[cursor..cursor + U32_LEN].copy_from_slice(&value.to_be_bytes());
+                Writer::at(buf, cursor).u32(value, "destination")?;
                 cursor += U32_LEN;
             }
             ReceivedCryptoDestination::V6(value) => {
                 buf[cursor] = IP_VERSION_V6;
                 cursor += U8_LEN;
-                buf[cursor..cursor + U64_LEN].copy_from_slice(&value.to_be_bytes());
+                Writer::at(buf, cursor).u64(value, "destination")?;
                 cursor += U64_LEN;
             }
         }
