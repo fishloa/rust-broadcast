@@ -53,6 +53,9 @@ bytes            = { version = "1", default-features = false }
 # HLS (M3U8) playlist syntax (issue #878): the validator parses playlists
 # via this crate directly rather than reaching through `transmux` for it.
 broadcast-dash   = { path = "../broadcast-dash", version = "0.5.0", optional = true }
+# The DVB-DASH absolute-BaseURL rule (ETSI TS 103 285 clause 4.2.4) asks
+# `url::Url::parse` whether a BaseURL is an absolute URI.
+url              = { version = "2", default-features = false, optional = true }
 broadcast-hls    = { path = "../broadcast-hls", version = "0.11.0", default-features = false }
 # Container-format detection for the `check` CLI's input routing (issue #1112
 # / audit MD-W7): a file that is a TS but does not start on a packet boundary,
@@ -83,7 +86,7 @@ default = ["std"]
 std     = ["broadcast-common/std", "broadcast-net/std", "broadcast-core/std", "mpeg-ts/std", "transmux/std", "dvb-conformance/std", "broadcast-hls/std", "serde?/std", "serde_json?/std", "dash"]
 # The DASH MPD validator: it reads the MPD with `broadcast-dash` (issue
 # #2340), which is `std`-only, so this feature implies `std`.
-dash    = ["dep:broadcast-dash", "std"]
+dash    = ["dep:broadcast-dash", "dep:url", "std"]
 serde   = ["dep:serde", "dep:serde_json"]
 # Typed MISB ST 0601 reads through transmux's `Sample::misb()`, used by the
 # `st0601` payload plug-in.

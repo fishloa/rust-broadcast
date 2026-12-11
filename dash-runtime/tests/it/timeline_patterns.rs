@@ -116,8 +116,7 @@ fn a_pattern_longer_than_the_caller_bound_is_refused_not_truncated() {
 mod sequences {
     use broadcast_core::ParseWith;
     use broadcast_dash::Mpd;
-    use broadcast_dash::error::Unsupported;
-    use dash_runtime::address::{AddressError, PlanError, PlanOptions, plan_representation};
+    use dash_runtime::address::{PlanError, PlanOptions, plan_representation};
     use dash_runtime::limits::AddressBounds;
     use dash_runtime::selection::RepRef;
 
@@ -135,20 +134,15 @@ mod sequences {
     }
 
     #[test]
-    fn a_duration_with_k_above_one_is_a_segment_sequence_and_is_refused() {
+    fn a_duration_with_k_above_one_plans_all_partial_segments() {
         let template = |k: &str| {
             format!(
-                r#"<SegmentTemplate media="m$Number$.m4s" timescale="1000" duration="2000" {k}/>"#
+                r#"<SegmentTemplate media="m$Number$_$SubNumber$.m4s" timescale="1000" duration="2000" {k}/>"#
             )
         };
         assert_eq!(planned(&template("")).unwrap(), 4);
         assert_eq!(planned(&template(r#"k="1""#)).unwrap(), 4);
-        assert!(matches!(
-            planned(&template(r#"k="4""#)),
-            Err(PlanError::Address(AddressError::Unsupported(
-                Unsupported::SegmentSequence
-            )))
-        ));
+        assert_eq!(planned(&template(r#"k="4""#)).unwrap(), 16);
     }
 }
 

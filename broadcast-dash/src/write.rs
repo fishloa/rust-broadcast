@@ -24,6 +24,8 @@ const PREFIX_SEPARATOR: char = ':';
 const PREFIX_DVB: &str = "dvb";
 const PREFIX_XLINK: &str = "xlink";
 const PREFIX_URLPARAM: &str = "urlparam";
+const PREFIX_URLPARAM_2016: &str = "urlparam16";
+const NS_URLPARAM_2016: &str = "urn:mpeg:dash:schema:urlparam:2016";
 const PREFIX_CENC: &str = "cenc";
 const PREFIX_XMLNS: &str = "xmlns";
 const PREFIX_XML: &str = "xml";
@@ -33,6 +35,7 @@ struct Prefixes {
     dvb: bool,
     xlink: bool,
     urlparam: bool,
+    urlparam16: bool,
     cenc: bool,
 }
 
@@ -69,6 +72,7 @@ impl Prefixes {
             PREFIX_DVB => self.dvb = true,
             PREFIX_XLINK => self.xlink = true,
             PREFIX_URLPARAM => self.urlparam = true,
+            PREFIX_URLPARAM_2016 => self.urlparam16 = true,
             PREFIX_CENC => self.cenc = true,
             PREFIX_XMLNS | PREFIX_XML => {}
             other => {
@@ -129,6 +133,9 @@ impl Mpd {
         }
         if ns.urlparam {
             root.push_attribute(("xmlns:urlparam", NS_URLPARAM));
+        }
+        if ns.urlparam16 {
+            root.push_attribute(("xmlns:urlparam16", NS_URLPARAM_2016));
         }
         if !self.profiles.is_empty() {
             root.push_attribute(("profiles", self.profiles.join(",").as_str()));
@@ -1092,9 +1099,31 @@ fn write_descriptor(w: &mut Writer<Vec<u8>>, name: &str, d: &Descriptor) -> Resu
     if let Some(v) = &d.default_kid {
         e.push_attribute(("cenc:default_KID", v.as_str()));
     }
-    let has_children = d.url_query.is_some() || d.pssh.is_some();
+    let has_children = d.url_query.is_some() || d.pssh.is_some() || !d.request_params.is_empty();
     if has_children {
         w.write_event(Event::Start(e)).map_err(io_err)?;
+        for param in &d.request_params {
+            let name = if param.header.is_some() {
+                "urlparam16:ExtHttpHeaderInfo"
+            } else {
+                "urlparam16:ExtUrlQueryInfo"
+            };
+            let mut pe = BytesStart::new(name);
+            if param.query.use_mpd_url_query {
+                pe.push_attribute(("useMPDUrlQuery", "true"));
+            }
+            push_query_attrs(&mut pe, &param.query);
+            if let Some(v) = &param.include_in_requests {
+                pe.push_attribute(("includeInRequests", v.as_str()));
+            }
+            if let Some(v) = &param.header_param_source {
+                pe.push_attribute(("headerParamSource", v.as_str()));
+            }
+            if let Some(v) = param.same_origin_only {
+                pe.push_attribute(("sameOriginOnly", if v { "true" } else { "false" }));
+            }
+            w.write_event(Event::Empty(pe)).map_err(io_err)?;
+        }
         if let Some(p) = &d.pssh {
             w.write_event(Event::Start(BytesStart::new("cenc:pssh")))
                 .map_err(io_err)?;
@@ -1250,6 +1279,32 @@ fn write_adaptation_set(w: &mut Writer<Vec<u8>>, a: &AdaptationSet) -> Result<()
     }
     if let Some(v) = &a.par {
         e.push_attribute(("par", v.as_str()));
+    }
+    for (name, value) in [
+        ("minBandwidth", a.min_bandwidth),
+        ("maxBandwidth", a.max_bandwidth),
+        ("minWidth", a.min_width),
+        ("maxWidth", a.max_width),
+        ("minHeight", a.min_height),
+        ("maxHeight", a.max_height),
+    ] {
+        if let Some(v) = value {
+            e.push_attribute((name, v.to_string().as_str()));
+        }
+    }
+    for (name, value) in [
+        ("minFrameRate", &a.min_frame_rate),
+        ("maxFrameRate", &a.max_frame_rate),
+    ] {
+        if let Some(v) = value {
+            e.push_attribute((name, v.as_str()));
+        }
+    }
+    if a.subsegment_alignment {
+        e.push_attribute(("subsegmentAlignment", "true"));
+    }
+    if let Some(v) = a.subsegment_starts_with_sap {
+        e.push_attribute(("subsegmentStartsWithSAP", v.to_string().as_str()));
     }
     if let Some(v) = &a.lang {
         e.push_attribute(("lang", v.as_str()));

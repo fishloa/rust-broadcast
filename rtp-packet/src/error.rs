@@ -31,6 +31,10 @@ pub enum Error {
     /// reported through [`BitError`](broadcast_core::bits::BitError)).
     #[error(transparent)]
     FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
+    /// A caller-supplied limit was exceeded (a reader refuses before it
+    /// allocates).
+    #[error(transparent)]
+    LimitExceeded(#[from] broadcast_core::error::LimitExceeded),
     /// The padding region (RFC 3550 §5.1) was malformed: either the trailing
     /// count byte was zero, exceeded the bytes actually available, or (on
     /// serialize) a supplied padding slice's last byte did not equal its own

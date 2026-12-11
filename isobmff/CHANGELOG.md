@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `ItemWriter::add_item_from_range` takes its already-bounded in-memory file image as `file_bytes`; the error text now names the image instead of a source (#4560).
+
 ### Added
 
 - Spec-only typed boxes and sample entries from held final specifications: `ID32` (and its handler), the OMA DRM `ccid`/`cvru`/`lrcu`, the ISO SRTP `ccid`, ONVIF `suep`/`cstb`, ATSC `evti` and its delivery wrapper, ETSI `wmpi`, ITU-T G.719's `g719` and `d719`, Audio Vivid's `av3a`, AVS2's `avst`, and HDR Vivid's `cuvv`. Each parses and serializes from its syntax table and is marked spec-only because no real file containing it was available; the generated `SPEC_ONLY` list and MP4RA counts cover them.
