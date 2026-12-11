@@ -625,12 +625,12 @@ pub(crate) fn keep_or_note<T>(
 /// Walk a container's children, reporting an unwalkable tail to `notes`.
 pub(crate) fn open_container<'a>(
     bytes: &'a [u8],
-    mut notes: Option<&mut Notes<'_>>,
+    notes: Option<&mut Notes<'_>>,
 ) -> Result<Vec<crate::box_types::BoxItem<'a>>> {
     let parsed = crate::box_types::parse_box(bytes)?.0;
     let degrade = notes.as_deref().is_some_and(Notes::degrades);
     let (children, tail) = container_children(parsed.body, degrade)?;
-    if let (Some(tail), Some(notes)) = (tail, notes.as_deref_mut()) {
+    if let (Some(tail), Some(notes)) = (tail, notes) {
         notes.trailing(tail, tail.len());
     }
     Ok(children)
