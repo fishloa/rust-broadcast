@@ -642,21 +642,24 @@ pub(super) fn decode_avc_sps_inner(
     let width = coded_width.saturating_sub(total_h);
     let height = coded_height.saturating_sub(total_v);
 
-    let output_rect = if total_h > coded_width || total_v > coded_height {
+    let output_rect = crop_rect(
+        coded_width,
+        coded_height,
+        crop_unit_x,
+        crop_unit_y,
+        crop_left,
+        crop_right,
+        crop_top,
+        crop_bottom,
+    )
+    .unwrap_or_else(|| {
         PictureRect::new(
             0,
             0,
             u32::try_from(coded_width).unwrap_or(u32::MAX),
             u32::try_from(coded_height).unwrap_or(u32::MAX),
         )
-    } else {
-        PictureRect::new(
-            u32::try_from(crop_unit_x * crop_left).unwrap_or(0),
-            u32::try_from(crop_unit_y * crop_top).unwrap_or(0),
-            u32::try_from(coded_width - total_h).unwrap_or(0),
-            u32::try_from(coded_height - total_v).unwrap_or(0),
-        )
-    };
+    });
 
     // vui_parameters — ITU-T H.264 §E.1.1.  Walk in syntax order to reach
     // timing_info; stop reading after timing_info_present_flag.

@@ -239,9 +239,32 @@ fn ue_bit_depth(minus8: u64, spec_max: u64, field: &'static str) -> Result<u8> {
         )))
 }
 
+#[cfg(any(feature = "h264", feature = "hevc"))]
+fn crop_rect(
+    coded_width: u64,
+    coded_height: u64,
+    unit_x: u64,
+    unit_y: u64,
+    left: u64,
+    right: u64,
+    top: u64,
+    bottom: u64,
+) -> Option<PictureRect> {
+    let total_h = unit_x.saturating_mul(left.saturating_add(right));
+    let total_v = unit_y.saturating_mul(top.saturating_add(bottom));
+    (total_h <= coded_width && total_v <= coded_height).then(|| {
+        PictureRect::new(
+            u32::try_from(unit_x * left).unwrap_or(0),
+            u32::try_from(unit_y * top).unwrap_or(0),
+            u32::try_from(coded_width - total_h).unwrap_or(0),
+            u32::try_from(coded_height - total_v).unwrap_or(0),
+        )
+    })
+}
+
 /// Computed SubWidthC / SubHeightC from `chroma_format_idc`
 /// (ITU-T H.264 Table 6-1).
-#[cfg(feature = "h264")]
+#[cfg(any(feature = "h264", feature = "hevc"))]
 fn sub_width_c(chroma_format_idc: u8) -> u32 {
     match chroma_format_idc {
         0 => 1,
@@ -251,7 +274,7 @@ fn sub_width_c(chroma_format_idc: u8) -> u32 {
     }
 }
 
-#[cfg(feature = "h264")]
+#[cfg(any(feature = "h264", feature = "hevc"))]
 fn sub_height_c(chroma_format_idc: u8) -> u32 {
     match chroma_format_idc {
         0 => 1,

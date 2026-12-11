@@ -988,16 +988,8 @@ pub(super) fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
         "bit_depth_chroma_minus8",
     )?;
 
-    let sub_width_c = match chroma_format_idc {
-        1 | 2 => 2u64,
-        3 => 1u64,
-        _ => 1u64,
-    };
-    let sub_height_c = match chroma_format_idc {
-        1 => 2u64,
-        2 | 3 => 1u64,
-        _ => 1u64,
-    };
+    let sub_width_c = u64::from(sub_width_c(chroma_format_idc));
+    let sub_height_c = u64::from(sub_height_c(chroma_format_idc));
 
     let coded_width = pic_width_in_luma_samples;
     let coded_height = pic_height_in_luma_samples;
@@ -1008,21 +1000,24 @@ pub(super) fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
     let width = coded_width.saturating_sub(total_h);
     let height = coded_height.saturating_sub(total_v);
 
-    let output_rect = if total_h > coded_width || total_v > coded_height {
+    let output_rect = crop_rect(
+        coded_width,
+        coded_height,
+        sub_width_c,
+        sub_height_c,
+        conf_win_left,
+        conf_win_right,
+        conf_win_top,
+        conf_win_bottom,
+    )
+    .unwrap_or_else(|| {
         PictureRect::new(
             0,
             0,
             u32::try_from(coded_width).unwrap_or(u32::MAX),
             u32::try_from(coded_height).unwrap_or(u32::MAX),
         )
-    } else {
-        PictureRect::new(
-            u32::try_from(sub_width_c * conf_win_left).unwrap_or(0),
-            u32::try_from(sub_height_c * conf_win_top).unwrap_or(0),
-            u32::try_from(coded_width - total_h).unwrap_or(0),
-            u32::try_from(coded_height - total_v).unwrap_or(0),
-        )
-    };
+    });
 
     // log2_max_pic_order_cnt_lsb_minus4  ue(v), then the sub-layer ordering
     // info. A truncated tail leaves the mandatory fields above usable.
@@ -1078,27 +1073,20 @@ pub(super) fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
     let clamp_u32 = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
 
     // default display window: conformance offsets PLUS def_disp offsets (E-78..E-81)
-    let default_display_rect = match vui_colour.default_display_offsets {
-        Some((dl, dr, dt, db)) => {
-            let left_off = conf_win_left.saturating_add(dl);
-            let right_off = conf_win_right.saturating_add(dr);
-            let top_off = conf_win_top.saturating_add(dt);
-            let bottom_off = conf_win_bottom.saturating_add(db);
-            let total_h = sub_width_c.saturating_mul(left_off.saturating_add(right_off));
-            let total_v = sub_height_c.saturating_mul(top_off.saturating_add(bottom_off));
-            if total_h > coded_width || total_v > coded_height {
-                None
-            } else {
-                Some(PictureRect::new(
-                    u32::try_from(sub_width_c * left_off).unwrap_or(0),
-                    u32::try_from(sub_height_c * top_off).unwrap_or(0),
-                    u32::try_from(coded_width - total_h).unwrap_or(0),
-                    u32::try_from(coded_height - total_v).unwrap_or(0),
-                ))
-            }
-        }
-        None => None,
-    };
+    let default_display_rect = vui_colour
+        .default_display_offsets
+        .and_then(|(dl, dr, dt, db)| {
+            crop_rect(
+                coded_width,
+                coded_height,
+                sub_width_c,
+                sub_height_c,
+                conf_win_left.saturating_add(dl),
+                conf_win_right.saturating_add(dr),
+                conf_win_top.saturating_add(dt),
+                conf_win_bottom.saturating_add(db),
+            )
+        });
 
     let display = SpsDisplayFacts {
         coded_width: clamp_u32(coded_width),
