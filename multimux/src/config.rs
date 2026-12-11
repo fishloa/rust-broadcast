@@ -1332,11 +1332,7 @@ impl InputSpec {
             } => {
                 validate_udp_addr(addr)?;
                 validate_sdp(sdp)?;
-                socket.validate()?;
-                if let Some(group) = multicast_group {
-                    validate_multicast_group(group)?;
-                }
-                Ok(())
+                validate_udp_tail(multicast_group, socket)
             }
             InputSpec::TsUdp {
                 addr,
@@ -1344,25 +1340,12 @@ impl InputSpec {
                 socket,
             } => {
                 validate_udp_addr(addr)?;
-                socket.validate()?;
-                if let Some(group) = multicast_group {
-                    validate_multicast_group(group)?;
-                }
-                Ok(())
+                validate_udp_tail(multicast_group, socket)
             }
-            InputSpec::TsHttp { url, auth } => {
-                validate_http_url(url)?;
-                validate_auth(auth)
-            }
-            InputSpec::HlsPull { url, auth } => {
-                validate_http_url(url)?;
-                validate_auth(auth)
-            }
-            InputSpec::DashPull { url, auth, .. } => {
-                validate_http_url(url)?;
-                validate_auth(auth)
-            }
-            InputSpec::SmoothPull { url, auth } => {
+            InputSpec::TsHttp { url, auth }
+            | InputSpec::HlsPull { url, auth }
+            | InputSpec::DashPull { url, auth, .. }
+            | InputSpec::SmoothPull { url, auth } => {
                 validate_http_url(url)?;
                 validate_auth(auth)
             }
@@ -1377,24 +1360,7 @@ impl InputSpec {
                 body_timeout_secs,
             } => {
                 validate_listen_addr(listen)?;
-                if !publishing_point.starts_with('/') {
-                    return Err(invalid(
-                        ConfigField::RoutesInputPublishingPoint,
-                        "must start with '/'",
-                    ));
-                }
-                if publishing_point.contains('?') {
-                    return Err(invalid(
-                        ConfigField::RoutesInputPublishingPoint,
-                        "must not contain '?'",
-                    ));
-                }
-                if publishing_point.contains("//") {
-                    return Err(invalid(
-                        ConfigField::RoutesInputPublishingPoint,
-                        "must not contain '//''",
-                    ));
-                }
+                validate_publishing_point(publishing_point)?;
                 if let Some(spec) = auth {
                     spec.validate()?;
                 }
@@ -1535,6 +1501,36 @@ fn validate_http_url(url: &str) -> Result<()> {
             format!("scheme must be http or https, got {other:?}"),
         )),
     }
+}
+
+fn validate_udp_tail(group: &Option<String>, socket: &UdpSocketSpec) -> Result<()> {
+    socket.validate()?;
+    if let Some(group) = group {
+        validate_multicast_group(group)?;
+    }
+    Ok(())
+}
+
+fn validate_publishing_point(publishing_point: &str) -> Result<()> {
+    if !publishing_point.starts_with('/') {
+        return Err(invalid(
+            ConfigField::RoutesInputPublishingPoint,
+            "must start with '/'",
+        ));
+    }
+    if publishing_point.contains('?') {
+        return Err(invalid(
+            ConfigField::RoutesInputPublishingPoint,
+            "must not contain '?'",
+        ));
+    }
+    if publishing_point.contains("//") {
+        return Err(invalid(
+            ConfigField::RoutesInputPublishingPoint,
+            "must not contain '//''",
+        ));
+    }
+    Ok(())
 }
 
 /// An `rtsp_push` output URL: must parse, use the `rtsp`/`rtsps` scheme, and
