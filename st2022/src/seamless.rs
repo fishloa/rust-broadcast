@@ -2001,6 +2001,10 @@ mod tests {
         assert_eq!(m.held(), 2 + 1, "the hole's packets and the path's run");
         feed_stale(&mut m, 1, 105, 35);
         feed_stale(&mut m, 1, 106, 36);
+        assert!(
+            matches!(m.paths[1].standing, Standing::Rejected { retry } if retry == at(34 + SKEW)),
+            "not tried again before max_skew has passed"
+        );
         m.on_deadline(at(43)).unwrap();
         assert_eq!(
             drain(&mut m),
@@ -2012,6 +2016,7 @@ mod tests {
             "the stale 103 filled nothing"
         );
         feed_stale(&mut m, 1, 108, 44);
+        assert!(matches!(m.paths[1].standing, Standing::Joining(_)));
         feed(&mut m, 0, 106, 45);
         feed(&mut m, 0, 107, 45);
         feed(&mut m, 0, 108, 45);
@@ -2589,6 +2594,43 @@ mod tests {
             m.held(),
             3 + 1,
             "107 lies beyond the window and is not kept"
+        );
+    }
+
+    /// With a window wider than the sequence space a path has several
+    /// readings ahead of the stream, and its packets are wanted under one or
+    /// another for longer than a window: the trial still keeps one window.
+    #[test]
+    fn a_trial_with_several_readings_keeps_at_most_a_window() {
+        const WINDOW: usize = 70_000;
+        let mut m = started_on_one_path(WINDOW);
+        for i in 0..75_000u32 {
+            let seq = (u32::from(FIRST) + 60_000 + i) as u16;
+            m.feed((PathId::new(1), stale(seq)), at(31)).unwrap();
+        }
+        assert!(matches!(m.paths[1].standing, Standing::Joining(ref j) if j.open().count() == 2));
+        assert_eq!(m.held(), WINDOW + 1);
+        assert!(m.held() <= bounds(WINDOW).max_waiting(2));
+    }
+
+    /// The first path's collected packets are placed in sequence order: the
+    /// start, which arrived last, is delivered before the packets beyond the
+    /// window make room.
+    #[test]
+    fn startup_places_the_first_path_in_sequence_order() {
+        let mut m = merger(1, bounds(3));
+        feed(&mut m, 0, 100, 0);
+        feed(&mut m, 0, 101, 1);
+        feed(&mut m, 0, 97, 2);
+        m.finish().unwrap();
+        assert_eq!(
+            drain(&mut m),
+            [
+                Seen::Packet(97, 0),
+                Seen::Lost(98, 2),
+                Seen::Packet(100, 0),
+                Seen::Packet(101, 0)
+            ]
         );
     }
 
