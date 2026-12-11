@@ -923,7 +923,6 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         self.delivered.clear();
         self.recent.clear();
         self.recent_by_seq.clear();
-        self.emitted_print.clear();
         self.match_until = None;
         for path in &mut self.paths {
             path.stale_seen = false;
@@ -1549,6 +1548,21 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         let ssrc = held.ssrc;
         let first_seq = held.seq.get();
         let first_print = Fingerprint::of(held.datagram.as_ref());
+        if self
+            .emitted_print
+            .get(&first_seq)
+            .is_some_and(|prints| prints.contains(&first_print))
+        {
+            if !self.paths[index].excess_reported {
+                self.paths[index].excess_reported = true;
+                self.report(
+                    Severity::Informational,
+                    DamageKind::MediaUnitDropped,
+                    RTP_PATH,
+                );
+            }
+            return;
+        }
         if self.ssrc == Some(ssrc) {
             let label = self.label_from(self.edge - REORDER_SPAN, held.seq);
             let print = Fingerprint::of(held.datagram.as_ref());
