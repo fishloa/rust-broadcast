@@ -112,9 +112,9 @@ struct Run {
 }
 
 /// Number of Partial Segments in a Segment Sequence: `@k` (default one).
-/// VERIFICATION.md section 4 records the contradiction between Table 19's
-/// "`@k` shall not be present with SegmentTemplate" and 5.3.9.7.1, which
-/// defines sequences by `@k` on `SegmentTemplate@duration`; follow 5.3.9.7.1.
+/// VERIFICATION.md section 4 records the contradiction between Table 19,
+/// which excludes `@k` from SegmentTemplate, and 5.3.9.7.1, which defines
+/// sequences by `@k` on `SegmentTemplate@duration`; follow 5.3.9.7.1.
 pub(crate) fn sequence_k(k: Option<u64>) -> u64 {
     match k {
         None | Some(0) => 1,

@@ -683,6 +683,11 @@ pub const TABLE: &[Crate] = &[
         allow: &[
             (
                 "src/model.rs",
+                "pub max_duration: Option<u64>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
                 "pub max_playout_rate: Option<f64>,",
                 OPTIONAL_ATTRIBUTE,
             ),

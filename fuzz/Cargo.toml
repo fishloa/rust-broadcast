@@ -387,6 +387,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "isobmff_cmaf_ari"
+path = "fuzz_targets/isobmff_cmaf_ari.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "isobmff_tier5_boxes"
 path = "fuzz_targets/isobmff_tier5_boxes.rs"
 test = false

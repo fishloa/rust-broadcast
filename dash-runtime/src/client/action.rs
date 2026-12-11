@@ -145,6 +145,19 @@ pub enum Action {
         /// `GET` or `HEAD`.
         method: UtcMethod,
     },
+    /// Fetch the MPD of an alternative Media Presentation (ISO/IEC
+    /// 23009-1:2026 5.16), or refresh the one playing. Report with
+    /// [`super::DashClient::on_alternative_mpd`] or
+    /// [`super::DashClient::on_alternative_mpd_failure`].
+    FetchAlternativeMpd {
+        /// `Event@id` of the Alternative MPD event.
+        id: u64,
+        /// `@uri` resolved against the MPD URL, with the Annex I query of
+        /// request type `altmpd` (Table I.4).
+        url: Url,
+        /// Annex I request headers of request type `altmpd`.
+        headers: Vec<(String, String)>,
+    },
     /// GET an Initialization Segment.
     FetchInit {
         /// Correlates [`super::DashClient::on_init`].
@@ -185,9 +198,10 @@ impl Action {
     #[must_use]
     pub fn id(&self) -> Option<ResourceId> {
         match self {
-            Self::FetchMpd { .. } | Self::FetchUtcTiming { .. } | Self::FetchImportedMpd { .. } => {
-                None
-            }
+            Self::FetchMpd { .. }
+            | Self::FetchUtcTiming { .. }
+            | Self::FetchImportedMpd { .. }
+            | Self::FetchAlternativeMpd { .. } => None,
             Self::FetchInit { id, .. }
             | Self::FetchIndex { id, .. }
             | Self::FetchSegment { id, .. } => Some(*id),
@@ -200,6 +214,7 @@ impl Action {
         match self {
             Self::FetchMpd { url, .. }
             | Self::FetchImportedMpd { url, .. }
+            | Self::FetchAlternativeMpd { url, .. }
             | Self::FetchUtcTiming { url, .. }
             | Self::FetchInit { url, .. }
             | Self::FetchIndex { url, .. }
@@ -213,7 +228,10 @@ impl Action {
         match self {
             Self::FetchInit { headers, .. }
             | Self::FetchIndex { headers, .. }
-            | Self::FetchSegment { headers, .. } => headers,
+            | Self::FetchSegment { headers, .. }
+            | Self::FetchMpd { headers, .. }
+            | Self::FetchImportedMpd { headers, .. }
+            | Self::FetchAlternativeMpd { headers, .. } => headers,
             _ => &[],
         }
     }
@@ -222,9 +240,10 @@ impl Action {
     #[must_use]
     pub fn byte_range(&self) -> Option<ByteRange> {
         match self {
-            Self::FetchMpd { .. } | Self::FetchUtcTiming { .. } | Self::FetchImportedMpd { .. } => {
-                None
-            }
+            Self::FetchMpd { .. }
+            | Self::FetchUtcTiming { .. }
+            | Self::FetchImportedMpd { .. }
+            | Self::FetchAlternativeMpd { .. } => None,
             Self::FetchInit { byte_range, .. }
             | Self::FetchIndex { byte_range, .. }
             | Self::FetchSegment { byte_range, .. } => *byte_range,
