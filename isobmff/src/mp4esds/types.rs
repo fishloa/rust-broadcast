@@ -388,13 +388,7 @@ impl Serialize for DecoderConfigDescriptor {
         let mut cursor = 0usize;
         buf[cursor] = Self::TAG;
         cursor += 1;
-        let Some(body_size) = need.checked_sub(1 + self.size_width) else {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "DecoderConfigDescriptor.size_width",
-                self.size_width as u64,
-                "size width exceeds the serialized length",
-            )));
-        };
+        let body_size = need - 1 - self.size_width;
         write_varint_width(buf, &mut cursor, body_size, self.size_width)?;
         buf[cursor] = self.object_type_indication.0;
         cursor += 1;
@@ -691,13 +685,7 @@ impl Serialize for ESDescriptor {
             )));
         }
 
-        let Some(body_size) = need.checked_sub(1 + self.size_width) else {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "ESDescriptor.size_width",
-                self.size_width as u64,
-                "size width exceeds the serialized length",
-            )));
-        };
+        let body_size = need - 1 - self.size_width;
 
         write_varint_width(buf, &mut cursor, body_size, self.size_width)?;
 
