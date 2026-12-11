@@ -181,7 +181,7 @@ suite broadcast-client -p broadcast-client "${common[@]}" --test it -- "${nocap[
   srt_wire rtsp_avsync
 suite media-doctor-xsd -p media-doctor "${common[@]}" --test it -- "${nocap[@]}" \
   dvb_dash::xmllint_oracle
-suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish
+suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish::
 # The ST 2110 fixtures are ffmpeg 8.1 output and the suite regenerates their
 # frames and samples; the pinned 8.1 build (the WHIP one) makes the same bytes,
 # the distribution's 6.1 is not promised to.

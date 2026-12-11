@@ -525,8 +525,10 @@ jobs:
       # the WHIP publisher suite gets its own ffmpeg: BtbN's month-end
       # autobuild (OpenSSL, no GnuTLS, `whip` muxer; the month-end releases are
       # the ones the project keeps), checked against the SHA-256 in that
-      # release's own `checksums.sha256`. Only `RUST_BROADCAST_FFMPEG_WHIP`
-      # points at it; every other suite keeps the distribution's ffmpeg.
+      # release's own `checksums.sha256`. `RUST_BROADCAST_FFMPEG_WHIP` and
+      # `RUST_BROADCAST_FFMPEG_ERTMP` (6.1 cannot mux Opus into FLV, which the
+      # Enhanced RTMP publish test needs) point at it; every other suite keeps
+      # the distribution's ffmpeg.
       - name: Install ffmpeg with the whip muxer (pinned, checksum-verified)
         run: |
           set -euo pipefail
@@ -535,6 +537,7 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/ffmpeg-whip"
           tar -xJf "${RUNNER_TEMP}/${FFMPEG_WHIP_ARCHIVE}" -C "${RUNNER_TEMP}/ffmpeg-whip" --strip-components=1
           echo "RUST_BROADCAST_FFMPEG_WHIP=${RUNNER_TEMP}/ffmpeg-whip/bin/ffmpeg" >> "$GITHUB_ENV"
+          echo "RUST_BROADCAST_FFMPEG_ERTMP=${RUNNER_TEMP}/ffmpeg-whip/bin/ffmpeg" >> "$GITHUB_ENV"
       # bun runs the SVTA `@svta/cml-cmcd` CMCD oracle (dash-runtime
       # `cmcd_oracle`), installed with `bun install --frozen-lockfile` from
       # the committed dash-runtime/tests/oracle/cmcd/bun.lock.
