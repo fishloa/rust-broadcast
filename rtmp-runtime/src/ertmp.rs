@@ -366,7 +366,12 @@ impl EnhancedCaps {
     /// The first thing a publish of `tracks` would send that was not
     /// offered.
     pub fn check_publish(&self, tracks: &[crate::flv::PublishTrack]) -> Result<(), NotOffered> {
-        for (track, track_id) in tracks.iter().zip(crate::flv::track_ids(tracks)) {
+        let order = publish_order(tracks);
+        let sorted: Vec<crate::flv::PublishTrack> = order
+            .iter()
+            .map(|&index| tracks[index].clone())
+            .collect();
+        for (track, track_id) in sorted.iter().zip(crate::flv::track_ids(&sorted)) {
             if let Some(refusal) = self.refusal(track, track_id != crate::flv::ExTrackId::DEFAULT) {
                 return Err(refusal);
             }
@@ -376,16 +381,18 @@ impl EnhancedCaps {
 
     /// The tracks of `tracks` a publish may send under these server
     /// capabilities, and what each other one was not offered. Tracks are
-    /// taken in order and numbered among the kept ones
+    /// ordered legacy-first internally, whatever order the caller handed
+    /// them in, and numbered among the kept ones
     /// ([`crate::flv::track_ids`]), so a dropped track frees its slot: a
     /// server that states nothing keeps the first AVC and the first AAC (or
-    /// MP3) track, the legacy layout.
+    /// MP3) track, the legacy layout. The indices name tracks in `tracks`.
     #[must_use]
     pub fn select_publish(&self, tracks: &[crate::flv::PublishTrack]) -> PublishSelection {
         let mut selection = PublishSelection::default();
         let mut video = 0usize;
         let mut audio = 0usize;
-        for (index, track) in tracks.iter().enumerate() {
+        for index in publish_order(tracks) {
+            let track = &tracks[index];
             let slot = if track.is_video() {
                 &mut video
             } else {
@@ -455,6 +462,15 @@ impl PublishSelection {
     pub fn dropped(&self) -> &[(usize, NotOffered)] {
         &self.dropped
     }
+}
+
+/// Publish indices in the order the wire carries them: legacy AVC/AAC/MP3
+/// first, then the E-RTMP tracks. The sort is stable, so a caller's order is
+/// kept within each group.
+fn publish_order(tracks: &[crate::flv::PublishTrack]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tracks.len()).collect();
+    order.sort_by_key(|&index| !tracks[index].is_legacy());
+    order
 }
 
 fn lookup(map: Option<&[(CodecKey, FourCcInfo)]>, fourcc: [u8; FOURCC_LEN]) -> Option<FourCcInfo> {
@@ -723,7 +739,7 @@ mod tests {
             ])
             .with_caps_ex(CapsEx::MULTITRACK);
         let selection = caps.select_publish(&[hevc, avc, aac]);
-        assert_eq!(selection.kept(), &[1, 0, 2]);
+        assert_eq!(selection.kept(), &[1, 2, 0], "AVC and AAC precede E-RTMP");
         assert!(selection.dropped().is_empty());
     }
 
