@@ -697,7 +697,7 @@ mod tests {
             let caps = EnhancedCaps::new()
                 .with_video_fourcc_info(vec![(CodecKey::FourCc(*b"hvc1"), flags)]);
             assert_eq!(
-                caps.check_publish(&[track.clone()]),
+                caps.check_publish(std::slice::from_ref(&track)),
                 Err(NotOffered::Codec(*b"hvc1"))
             );
         }
