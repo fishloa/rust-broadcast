@@ -314,7 +314,6 @@ impl core::fmt::Debug for RtcpPadding {
 fn split_padding<'a>(
     body: &'a [u8],
     padding: Option<&RtcpPadding>,
-    _what: &'static str,
 ) -> Result<(&'a [u8], Option<RtcpPadding>)> {
     let Some(padding) = padding else {
         return Ok((body, None));
@@ -330,6 +329,39 @@ fn split_padding<'a>(
     }
     let unpadded = &body[..body.len() - padding.octets.len()];
     Ok((unpadded, Some(padding.clone())))
+}
+
+fn open_packet<'a>(
+    bytes: &'a [u8],
+    pt: u8,
+    expect: &'static str,
+    what: &'static str,
+    padding_what: &'static str,
+) -> Result<(CommonHeader, &'a [u8], Option<RtcpPadding>)> {
+    let hdr = CommonHeader::parse(bytes)?;
+    if hdr.packet_type != pt {
+        return Err(Error::InvalidValue(
+            broadcast_core::error::InvalidValue::new("rtcp_pt", hdr.packet_type as u64, expect),
+        ));
+    }
+    let total = hdr.total_len();
+    need_in(bytes, total, what)?;
+    let wire = &bytes[RTCP_HEADER_LEN..total];
+    let padding = RtcpPadding::from_wire(wire, hdr.padding, padding_what)?;
+    let (body, padding) = split_padding(wire, padding.as_ref())?;
+    Ok((hdr, body, padding))
+}
+
+fn write_packet_header(buf: &mut [u8], count: u8, pt: u8, len: usize, padded: bool) -> Result<()> {
+    let mut hdr = CommonHeader::new(count, pt, length_words_minus_one(len)?);
+    hdr.padding = padded;
+    hdr.write(&mut buf[0..RTCP_HEADER_LEN])
+}
+
+fn write_padding_tail(buf: &mut [u8], off: usize, padding: &Option<RtcpPadding>) {
+    if let Some(padding) = padding {
+        buf[off..off + padding.octets().len()].copy_from_slice(padding.octets());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -732,26 +764,11 @@ impl<'a> Parse<'a> for SenderReport {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let hdr = CommonHeader::parse(bytes)?;
-        if hdr.packet_type != PT_SENDER_REPORT {
-            return Err(Error::InvalidValue(
-                broadcast_core::error::InvalidValue::new(
-                    "rtcp_pt",
-                    hdr.packet_type as u64,
-                    "expected SR (200)",
-                ),
-            ));
-        }
-        let total = hdr.total_len();
-        need_in(bytes, total, "RTCP SR")?;
-        let padding = RtcpPadding::from_wire(
-            &bytes[RTCP_HEADER_LEN..total],
-            hdr.padding,
-            "RTCP SR padding",
-        )?;
-        let (body, padding) = split_padding(
-            &bytes[RTCP_HEADER_LEN..total],
-            padding.as_ref(),
+        let (hdr, body, padding) = open_packet(
+            bytes,
+            PT_SENDER_REPORT,
+            "expected SR (200)",
+            "RTCP SR",
             "RTCP SR padding",
         )?;
         need_in(body, WORD_LEN + SR_SENDER_INFO_LEN, "RTCP SR sender info")?;
@@ -805,9 +822,7 @@ impl Serialize for SenderReport {
         if self.padding.is_none() {
             check_profile_extensions(&self.profile_extensions)?;
         }
-        let mut hdr = CommonHeader::new(rc, PT_SENDER_REPORT, length_words_minus_one(len)?);
-        hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[0..RTCP_HEADER_LEN])?;
+        write_packet_header(buf, rc, PT_SENDER_REPORT, len, self.padding.is_some())?;
         let mut off = RTCP_HEADER_LEN;
         buf[off + SR_SSRC_OFFSET..off + SR_NTP_MSW_OFFSET]
             .copy_from_slice(&self.ssrc.get().to_be_bytes());
@@ -828,9 +843,7 @@ impl Serialize for SenderReport {
         }
         buf[off..off + self.profile_extensions.len()].copy_from_slice(&self.profile_extensions);
         off += self.profile_extensions.len();
-        if let Some(padding) = &self.padding {
-            buf[off..off + padding.octets().len()].copy_from_slice(padding.octets());
-        }
+        write_padding_tail(buf, off, &self.padding);
         Ok(len)
     }
 }
@@ -886,26 +899,11 @@ impl<'a> Parse<'a> for ReceiverReport {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let hdr = CommonHeader::parse(bytes)?;
-        if hdr.packet_type != PT_RECEIVER_REPORT {
-            return Err(Error::InvalidValue(
-                broadcast_core::error::InvalidValue::new(
-                    "rtcp_pt",
-                    hdr.packet_type as u64,
-                    "expected RR (201)",
-                ),
-            ));
-        }
-        let total = hdr.total_len();
-        need_in(bytes, total, "RTCP RR")?;
-        let padding = RtcpPadding::from_wire(
-            &bytes[RTCP_HEADER_LEN..total],
-            hdr.padding,
-            "RTCP RR padding",
-        )?;
-        let (body, padding) = split_padding(
-            &bytes[RTCP_HEADER_LEN..total],
-            padding.as_ref(),
+        let (hdr, body, padding) = open_packet(
+            bytes,
+            PT_RECEIVER_REPORT,
+            "expected RR (201)",
+            "RTCP RR",
             "RTCP RR padding",
         )?;
         let ssrc = Ssrc::new(broadcast_core::wire::Reader::at(body, 0).u32("RR ssrc")?);
@@ -940,9 +938,7 @@ impl Serialize for ReceiverReport {
         if self.padding.is_none() {
             check_profile_extensions(&self.profile_extensions)?;
         }
-        let mut hdr = CommonHeader::new(rc, PT_RECEIVER_REPORT, length_words_minus_one(len)?);
-        hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[0..RTCP_HEADER_LEN])?;
+        write_packet_header(buf, rc, PT_RECEIVER_REPORT, len, self.padding.is_some())?;
         let mut off = RTCP_HEADER_LEN;
         buf[off..off + WORD_LEN].copy_from_slice(&self.ssrc.get().to_be_bytes());
         off += WORD_LEN;
@@ -952,9 +948,7 @@ impl Serialize for ReceiverReport {
         }
         buf[off..off + self.profile_extensions.len()].copy_from_slice(&self.profile_extensions);
         off += self.profile_extensions.len();
-        if let Some(padding) = &self.padding {
-            buf[off..off + padding.octets().len()].copy_from_slice(padding.octets());
-        }
+        write_padding_tail(buf, off, &self.padding);
         Ok(len)
     }
 }
@@ -1135,26 +1129,11 @@ impl<'a> Parse<'a> for SourceDescription {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let hdr = CommonHeader::parse(bytes)?;
-        if hdr.packet_type != PT_SOURCE_DESCRIPTION {
-            return Err(Error::InvalidValue(
-                broadcast_core::error::InvalidValue::new(
-                    "rtcp_pt",
-                    hdr.packet_type as u64,
-                    "expected SDES (202)",
-                ),
-            ));
-        }
-        let total = hdr.total_len();
-        need_in(bytes, total, "RTCP SDES")?;
-        let padding = RtcpPadding::from_wire(
-            &bytes[RTCP_HEADER_LEN..total],
-            hdr.padding,
-            "RTCP SDES padding",
-        )?;
-        let (body, padding) = split_padding(
-            &bytes[RTCP_HEADER_LEN..total],
-            padding.as_ref(),
+        let (hdr, body, padding) = open_packet(
+            bytes,
+            PT_SOURCE_DESCRIPTION,
+            "expected SDES (202)",
+            "RTCP SDES",
             "RTCP SDES padding",
         )?;
         let mut chunks = Vec::with_capacity(hdr.count as usize);
@@ -1240,13 +1219,13 @@ impl Serialize for SourceDescription {
                 ),
             ));
         }
-        let mut hdr = CommonHeader::new(
+        write_packet_header(
+            &mut *buf,
             self.chunks.len() as u8,
             PT_SOURCE_DESCRIPTION,
-            length_words_minus_one(len)?,
-        );
-        hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[0..RTCP_HEADER_LEN])?;
+            len,
+            self.padding.is_some(),
+        )?;
         let mut off = RTCP_HEADER_LEN;
         for chunk in &self.chunks {
             let padded = chunk.padded_len();
@@ -1276,9 +1255,7 @@ impl Serialize for SourceDescription {
             // buf[io] terminator (already zeroed); remaining padding zeroed.
             off += padded;
         }
-        if let Some(padding) = &self.padding {
-            buf[off..off + padding.octets().len()].copy_from_slice(padding.octets());
-        }
+        write_padding_tail(buf, off, &self.padding);
         Ok(len)
     }
 }
@@ -1314,28 +1291,14 @@ impl<'a> Parse<'a> for Bye {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let hdr = CommonHeader::parse(bytes)?;
-        if hdr.packet_type != PT_BYE {
-            return Err(Error::InvalidValue(
-                broadcast_core::error::InvalidValue::new(
-                    "rtcp_pt",
-                    hdr.packet_type as u64,
-                    "expected BYE (203)",
-                ),
-            ));
-        }
+        let (hdr, body, padding) = open_packet(
+            bytes,
+            PT_BYE,
+            "expected BYE (203)",
+            "RTCP BYE",
+            "RTCP BYE padding",
+        )?;
         let total = hdr.total_len();
-        need_in(bytes, total, "RTCP BYE")?;
-        let padding = RtcpPadding::from_wire(
-            &bytes[RTCP_HEADER_LEN..total],
-            hdr.padding,
-            "RTCP BYE padding",
-        )?;
-        let (body, padding) = split_padding(
-            &bytes[RTCP_HEADER_LEN..total],
-            padding.as_ref(),
-            "RTCP BYE padding",
-        )?;
         let sc = hdr.count as usize;
         need_in(body, sc * WORD_LEN, "RTCP BYE sources")?;
         let mut sources = Vec::with_capacity(sc);
@@ -1423,13 +1386,13 @@ impl Serialize for Bye {
         for b in buf[..len].iter_mut() {
             *b = 0;
         }
-        let mut hdr = CommonHeader::new(
+        write_packet_header(
+            &mut *buf,
             self.sources.len() as u8,
             PT_BYE,
-            length_words_minus_one(len)?,
-        );
-        hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[0..RTCP_HEADER_LEN])?;
+            len,
+            self.padding.is_some(),
+        )?;
         let mut off = RTCP_HEADER_LEN;
         for src in &self.sources {
             buf[off..off + WORD_LEN].copy_from_slice(&src.to_be_bytes());
@@ -1441,9 +1404,7 @@ impl Serialize for Bye {
             buf[off..off + r.len()].copy_from_slice(r.as_bytes());
             off += r.len();
         }
-        if let Some(padding) = &self.padding {
-            buf[off..off + padding.octets().len()].copy_from_slice(padding.octets());
-        }
+        write_padding_tail(buf, off, &self.padding);
         Ok(len)
     }
 }
@@ -1483,26 +1444,11 @@ impl<'a> Parse<'a> for App {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let hdr = CommonHeader::parse(bytes)?;
-        if hdr.packet_type != PT_APP {
-            return Err(Error::InvalidValue(
-                broadcast_core::error::InvalidValue::new(
-                    "rtcp_pt",
-                    hdr.packet_type as u64,
-                    "expected APP (204)",
-                ),
-            ));
-        }
-        let total = hdr.total_len();
-        need_in(bytes, total, "RTCP APP")?;
-        let padding = RtcpPadding::from_wire(
-            &bytes[RTCP_HEADER_LEN..total],
-            hdr.padding,
-            "RTCP APP padding",
-        )?;
-        let (body, padding) = split_padding(
-            &bytes[RTCP_HEADER_LEN..total],
-            padding.as_ref(),
+        let (hdr, body, padding) = open_packet(
+            bytes,
+            PT_APP,
+            "expected APP (204)",
+            "RTCP APP",
             "RTCP APP padding",
         )?;
         need_in(body, WORD_LEN + APP_NAME_LEN, "RTCP APP ssrc+name")?;
@@ -1552,9 +1498,7 @@ impl Serialize for App {
                 ),
             ));
         }
-        let mut hdr = CommonHeader::new(self.subtype, PT_APP, length_words_minus_one(len)?);
-        hdr.padding = self.padding.is_some();
-        hdr.write(&mut buf[0..RTCP_HEADER_LEN])?;
+        write_packet_header(buf, self.subtype, PT_APP, len, self.padding.is_some())?;
         let mut off = RTCP_HEADER_LEN;
         buf[off..off + WORD_LEN].copy_from_slice(&self.ssrc.get().to_be_bytes());
         off += WORD_LEN;
@@ -1562,9 +1506,7 @@ impl Serialize for App {
         off += APP_NAME_LEN;
         buf[off..off + self.data.len()].copy_from_slice(&self.data);
         off += self.data.len();
-        if let Some(padding) = &self.padding {
-            buf[off..off + padding.octets().len()].copy_from_slice(padding.octets());
-        }
+        write_padding_tail(buf, off, &self.padding);
         Ok(len)
     }
 }
@@ -1864,9 +1806,7 @@ impl Serialize for GenericNack {
                 .copy_from_slice(&entry.blp.to_be_bytes());
             off += NACK_FCI_LEN;
         }
-        if let Some(padding) = &self.padding {
-            buf[off..off + padding.octets().len()].copy_from_slice(padding.octets());
-        }
+        write_padding_tail(buf, off, &self.padding);
         Ok(len)
     }
 }
@@ -1967,9 +1907,7 @@ impl Serialize for OtherFeedback {
         let mut off = GENERIC_NACK_FIXED_LEN;
         buf[off..off + self.fci.len()].copy_from_slice(&self.fci);
         off += self.fci.len();
-        if let Some(padding) = &self.padding {
-            buf[off..off + padding.octets().len()].copy_from_slice(padding.octets());
-        }
+        write_padding_tail(buf, off, &self.padding);
         Ok(len)
     }
 }
