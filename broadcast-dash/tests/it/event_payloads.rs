@@ -219,3 +219,41 @@ fn hand_built_supplementary_video_descriptor_round_trips() {
     );
     round_trips(&mpd);
 }
+
+/// One malformed Event body must not refuse the whole MPD (a live refresh
+/// would fail for good): the Event is kept, its payload marked unsupported.
+#[test]
+fn a_malformed_event_payload_is_kept_as_unsupported_not_refused() {
+    for body in [
+        "<ReplacePresentation/>",
+        "<ReplacePresentation uri=\"a.mpd\" noJump=\"x\"/>",
+        "<SelectionInfo contactURL=\"http://c/\"><Selection parameter=\"a\" dataEncoding=\"hex\"/></SelectionInfo>",
+        "<SelectionInfo><Selection parameter=\"a\"/></SelectionInfo>",
+    ] {
+        let xml = format!(
+            "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" minBufferTime=\"PT1S\"><Period id=\"0\"><EventStream schemeIdUri=\"urn:example:other\"><Event id=\"1\">{body}</Event></EventStream></Period></MPD>"
+        );
+        let mpd = Mpd::parse_with(xml.as_bytes(), &crate::support::limits())
+            .unwrap_or_else(|e| panic!("{body}: {e}"));
+        let ev = only_event(&mpd);
+        assert_eq!(ev.payload, None, "{body}");
+        assert_eq!(
+            ev.unsupported,
+            Some(broadcast_dash::Unsupported::EventPayloadInvalid),
+            "{body}"
+        );
+    }
+}
+
+/// `DescriptorType` children are `##other` only, so a schema-valid MPD
+/// carries `SupVideoInfo` in another namespace; it is read by local name.
+#[test]
+fn sup_video_info_is_read_in_any_namespace() {
+    let xml = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:x="urn:example:x" type="static" minBufferTime="PT1S"><Period id="0"><AdaptationSet id="1" mimeType="video/mp4"><Representation id="m" bandwidth="1"/></AdaptationSet><Preselection id="9" preselectionComponents="1"><SupplementalProperty schemeIdUri="urn:mpeg:dash:supv:2022"><x:SupVideoInfo processingInfo="1 3"/></SupplementalProperty></Preselection></Period></MPD>"#;
+    let mpd = parse(xml);
+    let d = &mpd.periods[0].preselections[0].supplemental_properties[0];
+    assert_eq!(
+        d.sup_video_info.as_ref().and_then(|s| s.processing_info.as_deref()),
+        Some("1 3")
+    );
+}

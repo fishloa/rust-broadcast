@@ -182,3 +182,22 @@ fn a_quality_identifier_without_its_nul_is_refused() {
     unterminated[3] -= 1;
     assert!(CmafAriConfigurationBox::parse(&unterminated).is_err());
 }
+
+/// A `carc` of another version is refused rather than rewritten as version
+/// 0 (M.2.2 defines version 0 only).
+#[test]
+fn a_carc_of_another_version_is_refused() {
+    let mut v1 = CARC.to_vec();
+    v1[8] = 1;
+    assert!(CmafAriConfigurationBox::parse(&v1).is_err());
+    let mut flagged = CARC.to_vec();
+    flagged[11] = 1;
+    assert!(CmafAriConfigurationBox::parse(&flagged).is_err());
+}
+
+#[test]
+fn a_sample_is_parsed_against_its_configuration() {
+    let carc = CmafAriConfigurationBox::parse(CARC).unwrap();
+    let sample = CmafAriSample::parse_sample(SAMPLE, &carc).unwrap();
+    assert_eq!(sample.chunks().len(), 2);
+}
