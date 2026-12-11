@@ -450,6 +450,70 @@ pub(crate) fn peek_avc_sps_id(sps_bytes: &[u8]) -> Option<u8> {
     u8::try_from(r.read_ue("seq_parameter_set_id").ok()?).ok()
 }
 
+fn skip_avc_scaling_matrix(r: &mut BitReader, chroma_format_idc: u8) -> Result<()> {
+    let list_count = if chroma_format_idc != CHROMA_FORMAT_IDC_MAX {
+        SCALING_LIST_COUNT
+    } else {
+        SCALING_LIST_COUNT_SEPARATE_COLOUR_PLANE
+    };
+    for index in 0..list_count {
+        if !r.read_flag("seq_scaling_list_present_flag[i]")? {
+            continue;
+        }
+        let size: usize = if index < SCALING_LIST_LARGE_START_INDEX {
+            SCALING_LIST_SMALL_LEN
+        } else {
+            SCALING_LIST_LEN
+        };
+        let mut last_scale: i64 = DEFAULT_SCALING_VALUE;
+        let mut next_scale: i64 = DEFAULT_SCALING_VALUE;
+        for _ in 0..size {
+            if next_scale != 0 {
+                let delta_scale = r.read_se("delta_scale")?;
+                next_scale = (last_scale + delta_scale + SCALING_MODULUS) % SCALING_MODULUS;
+            }
+            if next_scale != 0 {
+                last_scale = next_scale;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "h264")]
+fn read_avc_high_profile_fields(r: &mut BitReader) -> Result<(u8, bool, u8, u8)> {
+    let chroma_format_idc = ue_to_u8(
+        r.read_ue("chroma_format_idc")?,
+        u64::from(CHROMA_FORMAT_IDC_MAX),
+        "chroma_format_idc",
+    )?;
+    let separate_colour_plane = if chroma_format_idc == CHROMA_FORMAT_IDC_MAX {
+        r.read_flag("separate_colour_plane_flag")?
+    } else {
+        false
+    };
+    let bit_depth_luma = ue_bit_depth(
+        r.read_ue("bit_depth_luma_minus8")?,
+        H264_BIT_DEPTH_MINUS8_MAX,
+        "bit_depth_luma_minus8",
+    )?;
+    let bit_depth_chroma = ue_bit_depth(
+        r.read_ue("bit_depth_chroma_minus8")?,
+        H264_BIT_DEPTH_MINUS8_MAX,
+        "bit_depth_chroma_minus8",
+    )?;
+    let _ = r.read_flag("qpprime_y_zero_transform_bypass_flag")?;
+    if r.read_flag("seq_scaling_matrix_present_flag")? {
+        skip_avc_scaling_matrix(r, chroma_format_idc)?;
+    }
+    Ok((
+        chroma_format_idc,
+        separate_colour_plane,
+        bit_depth_luma,
+        bit_depth_chroma,
+    ))
+}
+
 #[cfg(feature = "h264")]
 pub(super) fn decode_avc_sps_inner(
     sps_bytes: &[u8],
@@ -475,71 +539,9 @@ pub(super) fn decode_avc_sps_inner(
     // Saturating (not validated): `decode_avc_sps` never rejected these.
     let sps_id = r.read_ue("seq_parameter_set_id")?.min(u8::MAX as u64) as u8;
 
-    // High-profile branch
     let (chroma_format_idc, separate_colour_plane, bit_depth_luma, bit_depth_chroma) =
         if is_high_profile(profile_idc) {
-            // H.264 §7.4.2.1: chroma_format_idc shall be 0..=3.
-            let chroma_format_idc = ue_to_u8(
-                r.read_ue("chroma_format_idc")?,
-                u64::from(CHROMA_FORMAT_IDC_MAX),
-                "chroma_format_idc",
-            )?;
-            let separate_colour_plane = if chroma_format_idc == CHROMA_FORMAT_IDC_MAX {
-                r.read_flag("separate_colour_plane_flag")?
-            } else {
-                false
-            };
-            // H.264 §7.4.2.1: bit_depth_luma_minus8 / bit_depth_chroma_minus8
-            // shall be 0..=6 (max bit depth 14).
-            let bit_depth_luma = ue_bit_depth(
-                r.read_ue("bit_depth_luma_minus8")?,
-                H264_BIT_DEPTH_MINUS8_MAX,
-                "bit_depth_luma_minus8",
-            )?;
-            let bit_depth_chroma = ue_bit_depth(
-                r.read_ue("bit_depth_chroma_minus8")?,
-                H264_BIT_DEPTH_MINUS8_MAX,
-                "bit_depth_chroma_minus8",
-            )?;
-            let _ = r.read_flag("qpprime_y_zero_transform_bypass_flag")?;
-            let scaling_matrix_present = r.read_flag("seq_scaling_matrix_present_flag")?;
-            if scaling_matrix_present {
-                let list_count = if chroma_format_idc != CHROMA_FORMAT_IDC_MAX {
-                    SCALING_LIST_COUNT
-                } else {
-                    SCALING_LIST_COUNT_SEPARATE_COLOUR_PLANE
-                };
-                for _i in 0..list_count {
-                    let list_present = r.read_flag("seq_scaling_list_present_flag[i]")?;
-                    if list_present {
-                        let size: usize = if _i < SCALING_LIST_LARGE_START_INDEX {
-                            SCALING_LIST_SMALL_LEN
-                        } else {
-                            SCALING_LIST_LEN
-                        };
-                        let mut last_scale: i64 = DEFAULT_SCALING_VALUE;
-                        let mut next_scale: i64 = DEFAULT_SCALING_VALUE;
-                        for _j in 0..size {
-                            if next_scale != 0 {
-                                let delta_scale = r.read_se("delta_scale")?;
-                                next_scale =
-                                    (last_scale + delta_scale + SCALING_MODULUS) % SCALING_MODULUS;
-                            }
-                            if next_scale == 0 {
-                                // use default; don't change last_scale
-                            } else {
-                                last_scale = next_scale;
-                            }
-                        }
-                    }
-                }
-            }
-            (
-                chroma_format_idc,
-                separate_colour_plane,
-                bit_depth_luma,
-                bit_depth_chroma,
-            )
+            read_avc_high_profile_fields(&mut r)?
         } else {
             (
                 DEFAULT_CHROMA_FORMAT_IDC,
