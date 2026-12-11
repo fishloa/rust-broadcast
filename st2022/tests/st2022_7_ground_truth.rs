@@ -238,6 +238,44 @@ fn a_start_inside_a_frame_merges_exactly() {
     }
 }
 
+/// rev-te3 M2: every path is silent for one second at 270 kpps. The
+/// sequence number may have wrapped many times, so the merger must either
+/// resynchronise or report the true lost count, for every preset.
+#[test]
+fn an_all_path_outage_of_one_second_is_resynchronised_for_every_preset() {
+    let pps = 270_000u64;
+    let gap = 1_000_000_000 / pps;
+    let down = pps;
+    for profile in [
+        Profile::Embedded,
+        Profile::Device,
+        Profile::Server,
+        Profile::Headend,
+    ] {
+        let bounds = MergeBounds::for_profile(profile, ReceiverClass::A, StreamClass::Hbr);
+        let mut arrivals = Vec::new();
+        let mut t = 0u64;
+        for i in 0..200u64 + down {
+            if (100..100 + down).contains(&i) {
+                t += gap;
+                continue;
+            }
+            let d = packet(i as u16, (i as u32) * 48, SSRC, i);
+            for path in 0..2 {
+                arrivals.push((t + path as u64 * 100, path, d.clone()));
+            }
+            t += gap;
+        }
+        let out = merge(2, bounds, arrivals, |i| i as u16);
+        let lost = out.lost.iter().map(|(_, count)| *count).sum::<u64>();
+        assert!(
+            out.resyncs == 1 || lost >= down,
+            "{profile}: resyncs={} lost={lost}",
+            out.resyncs
+        );
+    }
+}
+
 /// rev-te3 M1: a bursty sender (a frame at line rate, then idle) with path B
 /// 12 ms late, outside class A. The sender's idle between frames is not an
 /// outage: B's copies are excess, never output, and no stream is adopted.
