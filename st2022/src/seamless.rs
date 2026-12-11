@@ -2604,39 +2604,52 @@ mod tests {
     #[test]
     fn join_rejects_an_unreachable_path() {
         let mut m = started_on_one_path(4);
-        feed_stale(&mut m, 1, FIRST - 20, 31);
+        let expected = m.expected();
+        m.paths[1].standing = Standing::Joining(Joining {
+            next: expected - 1000,
+            first: 0,
+            last: 0,
+            refuted: BTreeSet::new(),
+            trial: BTreeMap::new(),
+            ambiguous: false,
+        });
+        m.paths[1].in_stream = true;
+        let seq = SeqNo::new(FIRST + 500);
+        let held = Held {
+            datagram: rtp(seq.get(), SSRC),
+            path: PathId::new(1),
+            seq,
+            ssrc: Ssrc::new(SSRC),
+            arrived: at(31),
+        };
+        m.join(held);
         assert!(
             matches!(m.paths[1].standing, Standing::Rejected { .. }),
             "{:?}",
             m.paths[1].standing
         );
-        assert!(
-            drain(&mut m).len() >= 2,
-            "the trial and the unreachable path are both reported"
-        );
+        assert_eq!(drain(&mut m), [DEPARTED]);
     }
 
-    /// A rejected path cycling back on trial cannot grow the trial or the
-    /// delivered fingerprint map without bound.
+    /// A path repeatedly on trial with packets the stream then refutes must
+    /// not grow the trial or the delivered fingerprint map: `settle` prunes
+    /// the trial and `match_trials` prunes delivered every cycle.
     #[test]
     fn rejected_retries_keep_the_trial_and_delivered_maps_bounded() {
         let mut m = started_on_one_path(4);
         for cycle in 0..40u64 {
-            let seq = FIRST.wrapping_sub(20 + cycle as u16);
-            feed_stale(&mut m, 1, seq, 31 + cycle * 20);
-            m.on_deadline(at(31 + cycle * 20 + SKEW)).unwrap();
+            let seq = FIRST + 1 + cycle as u16;
+            let at_ns = 31 + cycle * 20;
+            feed_stale(&mut m, 1, seq, at_ns);
+            feed(&mut m, 0, seq, at_ns + 1);
             drain(&mut m);
         }
-        let window = m.bounds().max_held;
+        assert_eq!(m.joining_trial_len(1), 0, "refuted trial packets are pruned");
         assert!(
-            m.joining_trial_len(1) <= window + 1,
-            "trial len {} exceeds the window",
-            m.joining_trial_len(1)
-        );
-        assert!(
-            m.delivered_len() <= window,
-            "delivered len {} exceeds the window",
-            m.delivered_len()
+            m.delivered_len() <= m.bounds().max_held,
+            "delivered len {} exceeds the window {}",
+            m.delivered_len(),
+            m.bounds().max_held
         );
     }
 
