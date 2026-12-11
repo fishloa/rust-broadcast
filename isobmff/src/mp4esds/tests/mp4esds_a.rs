@@ -546,3 +546,23 @@ fn test_skip_unknown_descriptor() {
     let body2 = &bytes[cursor..cursor + size2];
     assert_eq!(body2, &[0x02]);
 }
+
+#[test]
+fn an_esds_child_parses_from_its_payload_without_rebuilding_a_header() {
+    let esds = EsdsBox::for_stream(
+        AUDIO_ES_ID,
+        OTI_MPEG4_AUDIO,
+        STREAM_TYPE_AUDIO,
+        0,
+        0,
+        Some(alloc::vec![0x12, 0x08]),
+    );
+    let bytes = esds.try_to_bytes().expect("serialize");
+    let child = crate::box_support::OpaqueBox {
+        box_type: *b"esds",
+        data: bytes[BOX_HEADER_MIN_SIZE..].to_vec(),
+        to_end: false,
+        largesize: false,
+    };
+    assert_eq!(esds_from_child(&child), Some(esds));
+}
