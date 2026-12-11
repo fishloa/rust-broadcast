@@ -688,3 +688,66 @@ fn color_info_is_the_tracks_hdr_metadata() {
         .expect("the track is updated");
     assert_eq!(updated, Some(hdr10_static()));
 }
+
+/// A `colorInfo` that states only one HDR part merges with what the track's
+/// codec already carries; an out-of-range part is refused with damage.
+#[test]
+fn color_info_merges_its_hdr_parts_with_the_tracks_metadata() {
+    use alloc::collections::VecDeque;
+    use alloc::string::ToString;
+    use broadcast_bitstream::hdr::HdrStaticMetadata;
+    use rtmp_runtime::flv::COLOR_INFO;
+
+    let cll = |max_cll: f64| {
+        rtmp_runtime::flv::ColorInfo::from_values(&[
+            Amf0Value::String(COLOR_INFO.to_string()),
+            Amf0Value::Object(vec![(
+                "hdrCll".to_string(),
+                Amf0Value::Object(vec![
+                    ("maxCLL".to_string(), Amf0Value::Number(max_cll)),
+                    ("maxFall".to_string(), Amf0Value::Number(400.0)),
+                ]),
+            )]),
+        ])
+        .expect("a colorInfo")
+    };
+
+    let start = ExVideoTag::single(
+        FrameType::Keyframe,
+        VideoPacketType::SequenceStart,
+        av1_start(ExTrackId::DEFAULT),
+    );
+    let events = File::new().video(0, &start).events();
+    let mut base = events
+        .iter()
+        .find_map(|event| match event {
+            DemuxEvent::TrackAdded(spec) => Some(spec.clone()),
+            _ => None,
+        })
+        .expect("the track");
+    let expected = hdr10_static();
+    let mdcv = *expected.mastering_display().expect("the mastering display");
+    base.hdr = Some(HdrStaticMetadata::new(Some(mdcv), None));
+    let span = super::TagSpan { offset: 0, len: 0 };
+
+    let cll_only = cll(1000.0);
+    let mut reports = VecDeque::new();
+    let merged = super::with_color(&base, Some(&cll_only), span, &mut reports);
+    let hdr = merged.hdr.expect("HDR metadata");
+    assert_eq!(hdr.mastering_display(), Some(&mdcv), "keep the codec's MDCV");
+    assert_eq!(hdr.content_light_level(), expected.content_light_level());
+    assert!(reports.is_empty(), "valid values are not damage");
+
+    let out_of_range = cll(1e9);
+    let mut reports = VecDeque::new();
+    let merged = super::with_color(&base, Some(&out_of_range), span, &mut reports);
+    assert_eq!(
+        merged.hdr.expect("HDR metadata").mastering_display(),
+        Some(&mdcv)
+    );
+    let reports: Vec<_> = reports.into_iter().collect();
+    assert!(
+        damage(&reports).contains(&DamageKind::MetadataUninterpreted),
+        "a refused HDR value is reported"
+    );
+}
