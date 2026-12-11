@@ -398,8 +398,7 @@ fn typed_media_header<T: Serialize<Error = Error>>(
                 notes.unrepresentable(child.bytes, &err);
                 None
             }
-            Some(_) => return Err(err),
-            None => return Err(err),
+            _ => return Err(err),
         },
     }
     .filter(|header| {
