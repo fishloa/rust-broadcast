@@ -732,7 +732,7 @@ impl<'a> Parse<'a> for RegionTrackConfigBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        crate::image::expect_type(bytes, &RGA_CONFIG, "rgaC")?;
+        crate::box_types::expect_type(bytes, &RGA_CONFIG, "rgaC")?;
         need_in(bytes, BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE, "rgaC")?;
         let body = crate::box_types::box_body(bytes, FULLBOX_EXTRA_SIZE, "rgaC")?;
         let version = body[0];
@@ -873,7 +873,7 @@ impl<'a> Parse<'a> for RegionSampleEntry {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        crate::image::expect_type(bytes, &RGAN, "rgan")?;
+        crate::box_types::expect_type(bytes, &RGAN, "rgan")?;
         Self::parse_box(bytes)
     }
 }

@@ -36,6 +36,7 @@
 use crate::box_support::bounded_entry_count;
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK,
+    typed_body_checked as parse_typed_body,
 };
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
@@ -45,25 +46,6 @@ use broadcast_core::len::{fit_mask, need_in, need_out};
 use broadcast_core::wire::{Reader, Writer};
 
 use broadcast_core::{Parse, Serialize};
-
-fn parse_typed_body<'a>(
-    bytes: &'a [u8],
-    expected: u32,
-    min_body: usize,
-    short_what: &'static str,
-    expected_what: &'static str,
-) -> Result<&'a [u8]> {
-    need_in(bytes, min_body, short_what)?;
-    let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
-    if ty != expected {
-        return Err(Error::InvalidValue(InvalidValue::new(
-            "box_type",
-            ty as u64,
-            expected_what,
-        )));
-    }
-    Ok(crate::box_types::parse_box(bytes)?.0.body)
-}
 
 // ---------------------------------------------------------------------------
 // Wire-layout constants

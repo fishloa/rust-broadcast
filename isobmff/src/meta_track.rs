@@ -32,13 +32,14 @@
 
 use alloc::vec::Vec;
 
+use crate::box_types::expect_type;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, take_c_string, write_c_string};
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK,
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK,
     box_len, parse_box, write_box_header, write_full_box_header,
 };
 use crate::error::{Error, Result};
@@ -110,14 +111,6 @@ fn serialize_string_full_box(
     let mut cursor = write_full_box_header(buf, fourcc, need, version, flags, false)?;
     cursor += write_c_string(buf, cursor, value)?;
     Ok(cursor)
-}
-
-fn expect_type(bytes: &[u8], fourcc: &[u8; BOX_TYPE_SIZE], what: &'static str) -> Result<()> {
-    need_in(bytes, BOX_HEADER_MIN_SIZE, what)?;
-    if &bytes[BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE] != fourcc {
-        return Err(Error::InvalidInput(what));
-    }
-    Ok(())
 }
 
 /// Parse a FullBox body that is one `utf8string`, returning

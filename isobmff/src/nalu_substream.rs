@@ -16,6 +16,7 @@
 //! Every reserved field is carried as read, and a group entry type this
 //! module does not model keeps its bytes, so a rewritten box is byte-identical.
 
+pub(crate) use crate::box_types::typed_body_allow_extended as body_of;
 use alloc::vec::Vec;
 use broadcast_core::bits::{BitReader, BitWriter};
 use broadcast_core::len::{fit_mask, need_in, need_out};
@@ -24,7 +25,7 @@ use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box, write_box_header,
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, write_box_header,
 };
 use crate::error::{Error, Result};
 
@@ -122,17 +123,6 @@ fn invalid_input<E>(what: &'static str) -> impl FnOnce(E) -> Error {
 }
 
 /// Parse a box's body after checking its type.
-pub(crate) fn body_of<'a>(
-    bytes: &'a [u8],
-    fourcc: &[u8; BOX_TYPE_SIZE],
-    what: &'static str,
-) -> Result<&'a [u8]> {
-    let item = parse_box(bytes)?.0;
-    if !item.four_cc().eq(fourcc) {
-        return Err(Error::InvalidInput(what));
-    }
-    Ok(item.body)
-}
 
 /// Write a box header and then the body through `body`.
 pub(crate) fn emit(
