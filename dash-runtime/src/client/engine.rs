@@ -2912,6 +2912,21 @@ impl DashClient {
         }
     }
 
+    fn announce_rep_init(&mut self, pi: usize, li: usize, rep_idx: usize) {
+        if self.periods[pi].lanes[li].announced_rep == Some(rep_idx) {
+            return;
+        }
+        let key = self.periods[pi].lanes[li].reps[rep_idx].init_key.clone();
+        if self.periods[pi].lanes[li].announced_init.as_ref() != Some(&key) {
+            if let Some(bytes) = self.inits.get(&key).and_then(|e| e.bytes.as_ref()) {
+                self.outputs.push_back(Output::Init(bytes.as_ref().clone()));
+            }
+            self.periods[pi].lanes[li].announced_init = Some(key);
+        }
+        self.periods[pi].lanes[li].announced_rep = Some(rep_idx);
+        self.announce_tracks(pi);
+    }
+
     fn emit_staged(
         &mut self,
         pi: usize,
@@ -2920,17 +2935,7 @@ impl DashClient {
         id: Option<ResourceId>,
         staged: Staged,
     ) {
-        if self.periods[pi].lanes[li].announced_rep != Some(rep_idx) {
-            let key = self.periods[pi].lanes[li].reps[rep_idx].init_key.clone();
-            if self.periods[pi].lanes[li].announced_init.as_ref() != Some(&key) {
-                if let Some(bytes) = self.inits.get(&key).and_then(|e| e.bytes.as_ref()) {
-                    self.outputs.push_back(Output::Init(bytes.as_ref().clone()));
-                }
-                self.periods[pi].lanes[li].announced_init = Some(key);
-            }
-            self.periods[pi].lanes[li].announced_rep = Some(rep_idx);
-            self.announce_tracks(pi);
-        }
+        self.announce_rep_init(pi, li, rep_idx);
         let lane = &self.periods[pi].lanes[li];
         let key = &lane.reps[rep_idx].init_key;
         let locals: Vec<u32> = self
