@@ -731,6 +731,7 @@ pub struct SeamlessMerger<D> {
     emitted_print: BTreeMap<u16, BTreeSet<Fingerprint>>,
     match_until: Option<Instant>,
     resync_at: Option<Instant>,
+    resync_same_ssrc: bool,
     out: VecDeque<MergeOutput<D>>,
 }
 
@@ -801,6 +802,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             emitted_print: BTreeMap::new(),
             match_until: None,
             resync_at: None,
+            resync_same_ssrc: false,
             out: VecDeque::new(),
         })
     }
@@ -1596,13 +1598,15 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         }
         adopted.sort_by_key(|held| held.arrived);
         self.flush();
-        let recently = self
-            .resync_at
-            .is_some_and(|at| now.saturating_duration_since(at) <= GAP_DECAY_PERIOD);
+        let recently = self.resync_same_ssrc
+            && self
+                .resync_at
+                .is_some_and(|at| now.saturating_duration_since(at) <= GAP_DECAY_PERIOD);
         if !recently {
             self.report(Severity::Degraded, DamageKind::Resynchronised, RTP_SEQUENCE);
         }
         self.resync_at = Some(now);
+        self.resync_same_ssrc = self.ssrc == Some(ssrc);
         self.begin_startup(adopted);
     }
 
