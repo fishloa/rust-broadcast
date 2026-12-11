@@ -426,9 +426,27 @@ fn eflv_oracle_hdr_metadata_is_written_as_color_info() {
     assert_eq!(light["max_content"], 1000, "{light}");
     assert_eq!(light["max_average"], 400, "{light}");
     let mastering = of("Mastering display metadata");
-    assert_eq!(mastering["red_x"], "34000/50000", "{mastering}");
-    assert_eq!(mastering["green_y"], "34500/50000", "{mastering}");
-    assert_eq!(mastering["white_point_x"], "15635/50000", "{mastering}");
-    assert_eq!(mastering["max_luminance"], "10000000/10000", "{mastering}");
-    assert_eq!(mastering["min_luminance"], "50/10000", "{mastering}");
+    let ratio = |name: &str| {
+        let text = mastering[name].as_str().expect("a rational");
+        let (num, den) = text.split_once('/').expect("num/den");
+        num.parse::<f64>().expect("num") / den.parse::<f64>().expect("den")
+    };
+    for (name, expected) in [
+        ("red_x", 0.68),
+        ("red_y", 0.32),
+        ("green_x", 0.265),
+        ("green_y", 0.69),
+        ("blue_x", 0.15),
+        ("blue_y", 0.06),
+        ("white_point_x", 0.3127),
+        ("white_point_y", 0.329),
+        ("max_luminance", 1000.0),
+        ("min_luminance", 0.005),
+    ] {
+        assert!(
+            (ratio(name) - expected).abs() < 1e-6,
+            "{name}: {} against {expected}",
+            ratio(name)
+        );
+    }
 }

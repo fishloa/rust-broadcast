@@ -186,6 +186,12 @@ struct TrackState {
     strict: bool,
     /// The codec the track was configured for.
     fourcc: Option<route::Fourcc>,
+    /// The track as its codec configuration states it, before any
+    /// `colorInfo` is applied.
+    base: Option<crate::ir::TrackSpec>,
+    /// The `colorInfo` in force ("Metadata Frame": each one replaces the
+    /// last).
+    color: Option<rtmp_runtime::flv::ColorInfo>,
 }
 
 impl Default for TrackState {
@@ -198,6 +204,8 @@ impl Default for TrackState {
             nal_length_size: None,
             strict: false,
             fourcc: None,
+            base: None,
+            color: None,
         }
     }
 }

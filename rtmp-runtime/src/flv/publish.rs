@@ -131,6 +131,36 @@ impl PublishTrack {
     /// carry their own configuration. Track 0 is the single-track form; any
     /// other is an E-RTMP `OneTrack` multitrack message ("Multitrack
     /// Streaming via Enhanced RTMP").
+    /// The `Metadata` video message carrying `info` for this track as track
+    /// `track_id` ("Metadata Frame"), `None` for an audio track.
+    fn color_info_message(
+        &self,
+        track_id: ExTrackId,
+        info: &crate::flv::ColorInfo,
+    ) -> Result<Option<Vec<u8>>, RtmpError> {
+        let (Ok(fourcc), _) = self.fourcc_and_record() else {
+            return Ok(None);
+        };
+        let mut body = Vec::new();
+        for value in info.to_values() {
+            body.extend_from_slice(&value.try_to_bytes()?);
+        }
+        let track = ExVideoTrack::new(fourcc, &body).with_track_id(track_id);
+        let tag = if track_id == ExTrackId::DEFAULT {
+            ExVideoTag::single(FrameType::VideoInfo, VideoPacketType::Metadata, track)
+        } else {
+            ExVideoTag::new(
+                FrameType::VideoInfo,
+                VideoPacketType::Metadata,
+                ExVideoBody::Tracks(ExTracks::Multitrack {
+                    multitrack_type: AvMultitrackType::OneTrack,
+                    tracks: alloc::vec![track],
+                }),
+            )
+        };
+        Ok(Some(tag.try_to_bytes()?))
+    }
+
     fn sequence_header(
         &self,
         track_id: ExTrackId,
@@ -227,13 +257,37 @@ impl PublishTrack {
 /// [`RtmpError::FieldOverflow`] when a property key
 /// exceeds its AMF0 length prefix.
 pub fn publish_open(tracks: &[PublishTrack]) -> Result<Vec<PublishMessage>, RtmpError> {
+    publish_open_with_color(tracks, &[])
+}
+
+/// [`publish_open`], each video track followed by the `Metadata` frame of
+/// its `colorInfo` when `colors` (indexed like `tracks`; a missing entry is
+/// none) states one: "the metadata MUST be sent prior to the video sequence
+/// [...] that it affects" ("Metadata Frame"), so it goes out before the
+/// first frame. The message is a [`PublishMessage::SequenceHeader`] of the
+/// video type, the one shape a message before the first frame takes.
+///
+/// # Errors
+/// As [`publish_open`].
+pub fn publish_open_with_color(
+    tracks: &[PublishTrack],
+    colors: &[Option<crate::flv::ColorInfo>],
+) -> Result<Vec<PublishMessage>, RtmpError> {
     let metadata = OnMetadata::new(tracks, None)?;
     let mut plan = Vec::with_capacity(tracks.len() + 1);
     plan.push(PublishMessage::Metadata(metadata.publish_body()?));
-    for (track, track_id) in tracks.iter().zip(track_ids(tracks)) {
+    for (index, (track, track_id)) in tracks.iter().zip(track_ids(tracks)).enumerate() {
         if let Some((message_type_id, body)) = track.sequence_header(track_id)? {
             plan.push(PublishMessage::SequenceHeader {
                 message_type_id,
+                body,
+            });
+        }
+        if let Some(Some(info)) = colors.get(index)
+            && let Some(body) = track.color_info_message(track_id, info)?
+        {
+            plan.push(PublishMessage::SequenceHeader {
+                message_type_id: MessageTypeId::Video,
                 body,
             });
         }

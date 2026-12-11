@@ -1427,8 +1427,9 @@ broadcast_core::impl_spec_display!(FlvPayloadKind);
 pub fn flv_sequence_header_payloads(
     tracks: &[TrackSpec],
 ) -> core::result::Result<Vec<FlvPayload>, FlvError> {
-    let described = publish_tracks(carried_tracks(tracks)?)?;
-    let plan = rtmp_runtime::flv::publish_open(&described).map_err(flv_codec_error)?;
+    let (described, colors) = described_with_color(carried_tracks(tracks)?)?;
+    let plan =
+        rtmp_runtime::flv::publish_open_with_color(&described, &colors).map_err(flv_codec_error)?;
     Ok(plan
         .into_iter()
         .filter_map(|message| match message {
@@ -1548,12 +1549,24 @@ pub fn on_metadata_body(
 /// serialised, or an AAC track's `esds` carries no DecoderSpecificInfo: a
 /// publish never opens with an empty decoder configuration.
 pub fn publish_tracks(tracks: &[TrackSpec]) -> core::result::Result<Vec<PublishTrack>, FlvError> {
+    Ok(described_with_color(tracks)?.0)
+}
+
+/// Publish descriptions and, index for index, each one's `colorInfo`.
+type DescribedWithColor = (Vec<PublishTrack>, Vec<Option<rtmp_runtime::flv::ColorInfo>>);
+
+/// [`publish_tracks`], with each one's `colorInfo` ([`crate::flv_color_info`]).
+fn described_with_color(
+    tracks: &[TrackSpec],
+) -> core::result::Result<DescribedWithColor, FlvError> {
     let mut out = Vec::new();
     for track in tracks {
-        out.extend(publish_track(track)?);
+        if let Some(described) = publish_track(track)? {
+            out.push((described, crate::flv_color::flv_color_info(track)));
+        }
     }
-    out.sort_by_key(|track| !track.is_legacy());
-    Ok(out)
+    out.sort_by_key(|(track, _)| !track.is_legacy());
+    Ok(out.into_iter().unzip())
 }
 
 /// The one IR-to-FLV descriptor of `track`: its [`PublishTrack`] when FLV

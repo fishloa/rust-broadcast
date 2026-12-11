@@ -59,6 +59,13 @@ fn walk(name: &str, bytes: &[u8]) -> Seen {
                     if ex.packet_type == VideoPacketType::Metadata {
                         let values = track.metadata(LIMITS).expect("AMF0 metadata");
                         seen.color_info = ColorInfo::from_values(&values);
+                        if let Some(info) = &seen.color_info {
+                            assert_eq!(
+                                ColorInfo::from_values(&info.to_values()).as_ref(),
+                                Some(info),
+                                "{name}: the real colorInfo survives a write and read"
+                            );
+                        }
                     }
                 }
                 parsed.try_to_bytes().unwrap()

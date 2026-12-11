@@ -237,6 +237,8 @@ pub mod flv;
 #[cfg(feature = "flv")]
 mod flv_codec;
 #[cfg(feature = "flv")]
+mod flv_color;
+#[cfg(feature = "flv")]
 pub mod flv_stream;
 pub mod interlace;
 mod interleave;
@@ -329,6 +331,8 @@ pub use flv::{
     flv_publisher_caps, flv_sequence_header_payloads, flv_track_kind, on_metadata_body,
     publish_tracks,
 };
+#[cfg(feature = "flv")]
+pub use flv_color::flv_color_info;
 #[cfg(feature = "flv")]
 pub use flv_stream::{FlvDemuxLimits, StreamingFlvDemux};
 pub use interlace::{video_picture_facts, video_scan};

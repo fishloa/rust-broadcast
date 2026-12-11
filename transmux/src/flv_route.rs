@@ -31,9 +31,9 @@ use broadcast_core::range::ByteRange;
 use rtmp_runtime::amf0::Amf0Limits;
 use rtmp_runtime::amf0::Amf0Value;
 use rtmp_runtime::flv::{
-    AacPacketType, AudioFourCc, AudioPacketType, AudioTag, AvcPacketType, CodecId, ExAudioTag,
-    ExTrackId, ExVideoBody, ExVideoTag, FrameType, ModEx, OnMetadata, SoundFormat, VideoFourCc,
-    VideoPacketType, VideoTag,
+    AacPacketType, AudioFourCc, AudioPacketType, AudioTag, AvcPacketType, COLOR_INFO, CodecId,
+    ColorInfo, ExAudioTag, ExTrackId, ExVideoBody, ExVideoTag, ExVideoTrack, FrameType, ModEx,
+    OnMetadata, SoundFormat, VideoFourCc, VideoPacketType, VideoTag,
 };
 
 use super::TrackState;
@@ -90,6 +90,9 @@ pub(super) struct TagRouter {
     next_track_id: TrackId,
     announced: bool,
     strict: bool,
+    /// A `colorInfo` sent before its track's sequence start ("the metadata
+    /// MUST be sent prior to the video sequence [...] that it affects").
+    pending_color: Vec<(TrackKey, Option<ColorInfo>)>,
 }
 
 impl TagRouter {
@@ -102,6 +105,7 @@ impl TagRouter {
             next_track_id: TrackId::new(1),
             announced: false,
             strict: false,
+            pending_color: Vec::new(),
         }
     }
 
@@ -231,6 +235,7 @@ impl TagRouter {
                         events,
                     )?;
                 }
+                VideoPacketType::Metadata => self.metadata(key, &track, span, events),
                 VideoPacketType::Mpeg2TsSequenceStart => report(
                     events,
                     span,
@@ -532,7 +537,18 @@ impl TagRouter {
         state.config_bytes.clear();
         state.config_bytes.extend_from_slice(record);
         state.nal_length_size = nal_length_size;
-        let spec = TrackSpec::new(track_id, FLV_TIMESCALE, config);
+        let base = TrackSpec::new(track_id, FLV_TIMESCALE, config);
+        if added && let Some(at) = self.pending_color.iter().position(|(k, _)| *k == key) {
+            let (_, color) = self.pending_color.swap_remove(at);
+            if let Some(state) = self.find_mut(key) {
+                state.color = color;
+            }
+        }
+        let Some(state) = self.find_mut(key) else {
+            return Ok(());
+        };
+        let spec = with_color(&base, state.color.as_ref(), span, events);
+        state.base = Some(base);
         if added {
             self.next_track_id = crate::ir::following_track_id(track_id)
                 .map_err(|e| FlvError::Codec(crate::Error::FieldOverflow(e)))?;
@@ -542,6 +558,58 @@ impl TagRouter {
             events.push_back(DemuxEvent::TrackUpdated(spec));
         }
         Ok(())
+    }
+
+    /// A `Metadata` frame ("Metadata Frame"): `colorInfo` replaces the
+    /// track's colour metadata (an `Undefined` or empty one resets it) and
+    /// re-announces a configured track whose spec it changes; any other
+    /// name is reported.
+    fn metadata(
+        &mut self,
+        key: TrackKey,
+        track: &ExVideoTrack<'_>,
+        span: TagSpan,
+        events: &mut VecDeque<DemuxEvent>,
+    ) {
+        let Ok(values) = track.metadata(self.amf0_limits) else {
+            report(
+                events,
+                span,
+                DamageKind::MetadataUninterpreted,
+                Severity::Degraded,
+                "E-RTMP Metadata frame body",
+            );
+            return;
+        };
+        if !values
+            .iter()
+            .any(|v| matches!(v, Amf0Value::String(name) if name == COLOR_INFO))
+        {
+            report(
+                events,
+                span,
+                DamageKind::MetadataUninterpreted,
+                Severity::Informational,
+                "E-RTMP Metadata frame without colorInfo",
+            );
+            return;
+        }
+        let color = ColorInfo::from_values(&values).filter(|info| *info != ColorInfo::default());
+        let Some(state) = self.find_mut(key) else {
+            match self.pending_color.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, pending)) => *pending = color,
+                None => self.pending_color.push((key, color)),
+            }
+            return;
+        };
+        if state.color == color {
+            return;
+        }
+        state.color = color;
+        if let Some(base) = state.base.as_ref() {
+            let spec = with_color(base, state.color.as_ref(), span, events);
+            events.push_back(DemuxEvent::TrackUpdated(spec));
+        }
     }
 
     /// One coded unit of a configured track ([`Self::takes`] checked it).
@@ -597,6 +665,38 @@ impl TagRouter {
 pub(super) enum Fourcc {
     Video(VideoFourCc),
     Audio(AudioFourCc),
+}
+
+/// `base` with `color` applied ([`crate::flv_color`]): its HDR static
+/// metadata, and its colour description where the codec signalled none.
+/// A colour description the IR cannot hold for this track (no display
+/// geometry, an incomplete `colorConfig`, or one the codec contradicts) is
+/// reported.
+fn with_color(
+    base: &TrackSpec,
+    color: Option<&ColorInfo>,
+    span: TagSpan,
+    events: &mut VecDeque<DemuxEvent>,
+) -> TrackSpec {
+    let mut spec = base.clone();
+    let Some(info) = color else {
+        return spec;
+    };
+    if let Some(hdr) = crate::flv_color::hdr_of(info) {
+        spec.hdr = Some(hdr);
+    }
+    let applied = crate::flv_color::colour_of(info)
+        .is_some_and(|colour| crate::flv_color::apply_colour(&mut spec, colour));
+    if !applied && crate::flv_color::states_colour(info) {
+        report(
+            events,
+            span,
+            DamageKind::MetadataUninterpreted,
+            Severity::Informational,
+            "E-RTMP colorInfo colorConfig the track's colour description cannot hold",
+        );
+    }
+    spec
 }
 
 /// The `TimestampOffsetNano` of a message's `ModEx` signals, at the stream's
