@@ -263,6 +263,26 @@ fn an_out_of_class_path_does_not_replay_after_the_good_path_ends() {
     assert!(out.informational >= 1, "the out-of-class path is reported");
 }
 
+/// rev-te4 m4: an out-of-class path more than a whole sequence space behind
+/// must not replay the source after the live path ends.
+#[test]
+fn a_path_more_than_a_wrap_late_does_not_replay_the_source() {
+    let bounds = MergeBounds::for_stream(ReceiverClass::A, StreamClass::Hbr, 4_100_000);
+    let gap = 1_000_000_000 / 4_100_000;
+    let n = 200_000u64;
+    let lag = 1_000_000_000u64;
+    let mut arrivals = Vec::new();
+    for i in 0..n {
+        let d = packet(i as u16, ((i / 5_000) as u32) * 1500, SSRC, i);
+        arrivals.push((i * gap, 0, d.clone()));
+        arrivals.push((i * gap + lag, 1, d));
+    }
+    let out = merge(2, bounds, arrivals, |i| i as u16);
+    assert_eq!(out.delivered, whole(n), "no already-emitted packet replays");
+    assert_eq!((out.lost.len(), out.resyncs), (0, 0));
+    assert!(out.informational >= 1, "the stale path is reported");
+}
+
 /// rev-te3 M2: every path is silent for one second at 270 kpps. The
 /// sequence number may have wrapped many times, so the merger must either
 /// resynchronise or report the true lost count, for every preset.
