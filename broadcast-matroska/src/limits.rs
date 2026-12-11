@@ -22,6 +22,9 @@ const MKV_MAX_DEPTH: u32 = 32;
 /// Every profile: the shared 4K unit ceiling for one Block (#4809), the same
 /// bound as `isobmff::Limits::max_sample_bytes`.
 const MKV_MAX_ELEMENT_BYTES: u64 = UNIT_BYTES_4K as u64;
+/// File-pipeline preset: a whole program file may carry a frame larger than
+/// the 4 KiB network unit, bounded here by the caller's file budget.
+const MKV_MAX_FILE_ELEMENT_BYTES: u64 = 256 * MIB;
 /// Every profile: 16 MiB for one buffered `SeekHead`, `Info`, `Tracks` or
 /// `Cues`, the value every caller used.
 const MKV_MAX_MASTER_BYTES: u64 = 16 * MIB;
@@ -148,6 +151,16 @@ impl Limits {
                 MKV_MAX_RESYNC_BYTES_HEADEND,
             ),
         }
+    }
+
+    /// The one preset for file pipelines (multimux file input, the transmux
+    /// CLI and the test-harness collector): each cap is the larger of the
+    /// headend profile's and the file reader's former local bound.
+    #[must_use]
+    pub const fn for_file_pipeline(profile: Profile) -> Self {
+        let mut limits = Self::for_profile(profile);
+        limits.max_element_bytes = MKV_MAX_FILE_ELEMENT_BYTES;
+        limits
     }
 
     /// Set the maximum element-tree depth.

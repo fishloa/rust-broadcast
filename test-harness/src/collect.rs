@@ -2146,20 +2146,9 @@ mod equality_tests {
     }
 }
 
-/// The Matroska caps the test rig reads under: generous, stated here.
+/// The shared file-pipeline Matroska caps used by the test rig.
 pub fn matroska_limits() -> broadcast_matroska::Limits {
-    broadcast_matroska::Limits::for_profile(broadcast_core::Profile::Headend)
-        .with_max_depth(32)
-        .with_max_element_bytes(256 << 20)
-        .with_max_children(1_000_000)
-        .with_max_master_bytes(16 << 20)
-        .with_max_tracks(256)
-        .with_max_lace_frames(256)
-        .with_max_cues(1_000_000)
-        .with_max_clusters(1_000_000)
-        .with_max_block_header_bytes(64 << 10)
-        .with_max_read_bytes(1 << 20)
-        .with_max_resync_bytes(1 << 20)
+    broadcast_matroska::Limits::for_file_pipeline(broadcast_core::Profile::Headend)
 }
 
 /// The result of a `Repackage` run: the CMAF initialization segment and the
