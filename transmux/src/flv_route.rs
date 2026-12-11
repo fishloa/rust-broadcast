@@ -667,10 +667,11 @@ pub(super) enum Fourcc {
     Audio(AudioFourCc),
 }
 
-/// `base` with `color` applied ([`crate::flv_color`]): its HDR static
-/// metadata, and its colour description where the codec signalled none.
-/// A colour description the IR cannot hold for this track (no display
-/// geometry, an incomplete `colorConfig`, or one the codec contradicts) is
+/// `base` with `color` applied ([`crate::flv_color`]): each stated HDR part
+/// merges into the track's metadata, leaving the codec's other part alone,
+/// and the colour description is used where the codec signalled none. A
+/// colour description or HDR value the IR cannot hold (no display geometry,
+/// an incomplete or out-of-range value, or one the codec contradicts) is
 /// reported.
 fn with_color(
     base: &TrackSpec,
@@ -682,8 +683,16 @@ fn with_color(
     let Some(info) = color else {
         return spec;
     };
-    if let Some(hdr) = crate::flv_color::hdr_of(info) {
-        spec.hdr = Some(hdr);
+    let merged = crate::flv_color::merged_hdr_of(info, spec.hdr.as_ref());
+    spec.hdr = merged;
+    if crate::flv_color::hdr_refused(info) {
+        report(
+            events,
+            span,
+            DamageKind::MetadataUninterpreted,
+            Severity::Informational,
+            "E-RTMP colorInfo HDR value out of range or incomplete",
+        );
     }
     let applied = crate::flv_color::colour_of(info)
         .is_some_and(|colour| crate::flv_color::apply_colour(&mut spec, colour));

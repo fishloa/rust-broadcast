@@ -87,12 +87,33 @@ fn content_light_level(info: &ColorInfo) -> Option<ContentLightLevel> {
     })
 }
 
-/// The HDR static metadata `info` states: a complete `hdrMdcv` (all ten
-/// values) and a complete `hdrCll`, each in range; `None` when it states
-/// neither.
-pub(crate) fn hdr_of(info: &ColorInfo) -> Option<HdrStaticMetadata> {
-    let hdr = HdrStaticMetadata::new(mastering_display(info), content_light_level(info));
+/// The HDR static metadata `info` states, merged with `base`: a stated
+/// `hdrMdcv` or `hdrCll` replaces that part, and the other part stays from
+/// the codec. A part that was stated but does not read in range is left as
+/// the base had it.
+pub(crate) fn merged_hdr_of(
+    info: &ColorInfo,
+    base: Option<&HdrStaticMetadata>,
+) -> Option<HdrStaticMetadata> {
+    let mdcv = (!info.mdcv.is_empty())
+        .then(|| mastering_display(info))
+        .flatten()
+        .or_else(|| base.and_then(|hdr| hdr.mastering_display().copied()));
+    let cll = (info.max_cll.is_some() || info.max_fall.is_some())
+        .then(|| content_light_level(info))
+        .flatten()
+        .or_else(|| base.and_then(|hdr| hdr.content_light_level().copied()));
+    let hdr = HdrStaticMetadata::new(mdcv, cll);
     (!hdr.is_empty()).then_some(hdr)
+}
+
+/// Whether `info` states HDR values that cannot be held: a stated part that
+/// is incomplete or out of range. Values the codec already carries are not
+/// lost, but the caller reports the refusal.
+pub(crate) fn hdr_refused(info: &ColorInfo) -> bool {
+    (!info.mdcv.is_empty() && mastering_display(info).is_none())
+        || ((info.max_cll.is_some() || info.max_fall.is_some())
+            && content_light_level(info).is_none())
 }
 
 fn index(value: Option<f64>) -> Option<u8> {
