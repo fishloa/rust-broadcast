@@ -660,9 +660,10 @@ fn an_update_during_the_ad_ends_it_early() {
     let Some(main) = private("dash/iso-23009-1-ed6-examples/example_G23.mpd") else {
         return;
     };
-    let text = String::from_utf8(main)
-        .unwrap()
-        .replace("minimumUpdatePeriod=\"PT5M\"", "minimumUpdatePeriod=\"PT1S\"");
+    let text = String::from_utf8(main).unwrap().replace(
+        "minimumUpdatePeriod=\"PT5M\"",
+        "minimumUpdatePeriod=\"PT1S\"",
+    );
     let main = text.clone().into_bytes();
     let updated = text
         .replace(
@@ -714,12 +715,29 @@ fn an_update_during_the_ad_ends_it_early() {
         back[0] < prta + Duration::from_secs(3),
         "the update to a 0.5 s maximum ended the ad early: {back:?} {prta:?}"
     );
+    assert_eq!(
+        back[0],
+        prta + Duration::from_millis(500),
+        "clip=\"false\": RT = PRTA + the updated APDA (0.5 s)"
+    );
+    let mut in_ad = false;
+    let mut ad_latest = 0f64;
+    for o in &run.outputs {
+        match o {
+            Output::AlternativeStarted { .. } => in_ad = true,
+            Output::AlternativeEnded { .. } => in_ad = false,
+            _ if in_ad => {
+                for (track, _, pts) in dts_of(o) {
+                    let ts = if track == 1 { 90_000.0 } else { 44_100.0 };
+                    ad_latest = ad_latest.max(pts as f64 / ts);
+                }
+            }
+            _ => {}
+        }
+    }
     assert!(
-        !files(&run)
-            .iter()
-            .any(|u| u == "http://ads.test/chunk-stream0-00003.m4s"),
-        "the ad stopped where the update put its end: {:?}",
-        files(&run)
+        ad_latest < 2.1,
+        "the ad ended when the update arrived, not at its old end: {ad_latest}"
     );
 }
 
