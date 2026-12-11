@@ -564,5 +564,5 @@ fn an_esds_child_parses_from_its_payload_without_rebuilding_a_header() {
         to_end: false,
         largesize: false,
     };
-    assert_eq!(esds_from_child(&child), Some(esds));
+    assert_eq!(EsdsBox::parse_body(&child.data).ok(), Some(esds));
 }

@@ -254,7 +254,7 @@ impl Reader {
             .map(|mvex| mvex.trex.clone())
             .unwrap_or_default();
         self.level_assignment = movie.mvex.as_ref().and_then(|mvex| mvex.leva.clone());
-        let mut movie_metadata = match self.movie_metadata(&movie) {
+        let mut movie_metadata = match movie.metadata(&self.config.limits) {
             Ok(metadata) => metadata,
             // The parse-time notes already named the atom that would not
             // parse; losing the metadata view is all that costs.
@@ -332,13 +332,6 @@ impl Reader {
     ) -> Result<MovieBox> {
         let mut sink = crate::box_support::Notes::new(source, offset, self.tolerated(), notes);
         MovieBox::parse_notes(source, Some(&mut sink), &self.config.limits)
-    }
-
-    pub(super) fn movie_metadata(
-        &self,
-        movie: &MovieBox,
-    ) -> Result<Option<crate::metadata::Metadata>> {
-        movie.metadata(&self.config.limits)
     }
 
     /// Resolve the pending fragment's samples into [`Reader::ready`].
