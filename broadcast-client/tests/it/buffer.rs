@@ -411,6 +411,51 @@ fn gap_capture_buffer_events_follow_the_start_pause_resume_pause_sequence() {
     assert_eq!(*resume_at, *first_hold, "resume holds the paused position");
     assert!(resume.0 > pauses[0].0 && resume.0 < pauses[1].0);
 
+    let video_expect = video_expectations(&host);
+    let audio_ts = host.timescales()[&AUDIO];
+    let mut audio_end = 0u64;
+    let mut audio_expect: Vec<Option<u64>> = (0..host.chunk_marks.len()).map(|_| None).collect();
+    for (i, track, sample, _) in host.samples() {
+        if track.value() != AUDIO || i < join_idx {
+            continue;
+        }
+        let pts = sample.timing.and_then(|t| t.pts()).unwrap();
+        let dur = i64::from(sample.timing.and_then(|t| t.duration()).unwrap());
+        audio_end = audio_end.max(pts27(pts + dur, audio_ts));
+        audio_expect[host.chunk_of_event(i)] = Some(audio_end);
+    }
+    let join_27 = pts27(join_pts, host.timescales()[&VIDEO]);
+    let mut first_video = true;
+    let mut video_reports = 0;
+    let mut audio_reports = 0;
+    for (chunk, track, end) in media_reports(host.log()) {
+        if track == VIDEO {
+            if first_video {
+                first_video = false;
+                assert_eq!(end, join_27, "the first video end is the join point");
+                video_reports += 1;
+                continue;
+            }
+            assert_eq!(
+                Some(end),
+                video_expect[chunk].expected_end,
+                "video end at chunk {chunk} must follow the fixture run"
+            );
+            video_reports += 1;
+        } else if track == AUDIO {
+            assert_eq!(
+                Some(end),
+                audio_expect[chunk],
+                "audio end at chunk {chunk} must be PTS+duration in the audio timescale"
+            );
+            audio_reports += 1;
+        }
+    }
+    assert!(
+        video_reports > 0 && audio_reports > 0,
+        "both tracks must be reported"
+    );
+
     let controller_inputs: Vec<_> = host
         .log()
         .iter()
