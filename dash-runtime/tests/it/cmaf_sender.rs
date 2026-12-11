@@ -143,7 +143,7 @@ fn an_error_on_a_track_resends_its_header() {
         let now = at(step * 1000);
         while let Some(request) = s.poll(now) {
             let path = request.url.path().to_owned();
-            let status = if path.ends_with("/1.m4s") && !failed {
+            let status = if path.ends_with("/1.cmfv") && !failed {
                 failed = true;
                 StatusCode::INTERNAL_SERVER_ERROR
             } else {
@@ -158,11 +158,11 @@ fn an_error_on_a_track_resends_its_header() {
         [
             "/pp/",
             "/pp/manifest.mpd",
-            "/pp/v/init.mp4",
-            "/pp/v/1.m4s",
-            "/pp/v/init.mp4",
-            "/pp/v/1.m4s",
-            "/pp/v/2.m4s",
+            "/pp/v/init.cmfv",
+            "/pp/v/1.cmfv",
+            "/pp/v/init.cmfv",
+            "/pp/v/1.cmfv",
+            "/pp/v/2.cmfv",
         ]
     );
 }
@@ -178,7 +178,7 @@ fn a_failing_segment_is_left_behind_after_three_durations() {
     for step in 0..20 {
         let now = at(step * 1000);
         while let Some(request) = s.poll(now) {
-            let status = if request.url.path().ends_with(".m4s") {
+            let status = if request.url.path().ends_with("/1.cmfv") {
                 attempts += 1;
                 StatusCode::SERVICE_UNAVAILABLE
             } else {
@@ -255,4 +255,174 @@ fn an_authentication_failure_stops_the_session() {
         assert!(s.is_stopped(), "{status}");
         assert!(s.poll(at(1)).is_none());
     }
+}
+
+/// Every request `s` makes at `now`, each answered by `status_of(path)`.
+fn answer(s: &mut CmafSender, now: Instant, status_of: impl Fn(&str) -> StatusCode) -> Vec<String> {
+    let mut paths = Vec::new();
+    while let Some(request) = s.poll(now) {
+        let path = request.url.path().to_owned();
+        s.on_response(request.id, &ResponseHead::new(status_of(&path)), now);
+        paths.push(path);
+    }
+    paths
+}
+
+fn events(s: &mut CmafSender) -> Vec<CmafSenderEvent> {
+    std::iter::from_fn(|| s.next_event()).collect()
+}
+
+/// Review 3 M4: with a manifest every object is named
+/// `<track>/<segment>.cmf?` with the CMAF file extension of the track's
+/// media, which is the name the DASH-IF reference receiver takes, and the
+/// manifest's templates give those names (§6.2 item 16a).
+#[test]
+fn manifest_naming_uses_the_cmaf_file_extensions() {
+    use broadcast_core::ParseWith;
+    let mut s = CmafSender::new(config(CmafNaming::Manifest), tracks(), at(0));
+    s.on_header("v", Bytes::from_static(b"hv"), at(0));
+    s.on_header("a", Bytes::from_static(b"ha"), at(0));
+    s.on_segment("v", Bytes::from_static(b"s"), SEG, at(0));
+    s.on_segment("a", Bytes::from_static(b"s"), SEG, at(0));
+    let mut mpd = None;
+    let mut paths = Vec::new();
+    while let Some(request) = s.poll(at(0)) {
+        if request.url.path().ends_with(".mpd") {
+            mpd = Some(request.body.clone());
+        }
+        paths.push(request.url.path().to_owned());
+        s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(0));
+    }
+    paths.sort();
+    assert_eq!(
+        paths,
+        [
+            "/pp/",
+            "/pp/a/1.cmfa",
+            "/pp/a/init.cmfa",
+            "/pp/manifest.mpd",
+            "/pp/v/1.cmfv",
+            "/pp/v/init.cmfv",
+        ]
+    );
+    let limits = broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Server);
+    let mpd = broadcast_dash::Mpd::parse_with(&mpd.unwrap(), &limits).unwrap();
+    let templates: Vec<(String, String)> = mpd.periods[0]
+        .adaptation_sets
+        .iter()
+        .map(|set| {
+            let t = set.representations[0].segment.template.clone().unwrap();
+            (t.initialization.unwrap(), t.media.unwrap())
+        })
+        .collect();
+    assert_eq!(
+        templates,
+        [
+            (
+                "$RepresentationID$/init.cmfv".to_owned(),
+                "$RepresentationID$/$Number$.cmfv".to_owned()
+            ),
+            (
+                "$RepresentationID$/init.cmfa".to_owned(),
+                "$RepresentationID$/$Number$.cmfa".to_owned()
+            ),
+        ]
+    );
+}
+
+/// Review 3 m6: a CMAF header the receiver refuses fails the track with a
+/// typed event, once; the header is tried again with the next segment, and
+/// once it is taken the track goes on.
+#[test]
+fn a_refused_header_fails_the_track_and_is_tried_again() {
+    let mut s = CmafSender::new(config(CmafNaming::Streams), tracks(), at(0));
+    s.on_header("v", Bytes::from_static(b"hv"), at(0));
+    s.on_header("a", Bytes::from_static(b"ha"), at(0));
+    s.on_segment("v", Bytes::from_static(b"v1"), SEG, at(0));
+    s.on_segment("a", Bytes::from_static(b"a1"), SEG, at(0));
+    let refuse_video = |path: &str| {
+        if path.contains("Streams(v.") {
+            StatusCode::BAD_REQUEST
+        } else {
+            StatusCode::OK
+        }
+    };
+    let mut paths = Vec::new();
+    for step in 0..4 {
+        paths.extend(answer(&mut s, at(step * 500), refuse_video));
+    }
+    let video = paths.iter().filter(|p| p.contains("Streams(v.")).count();
+    assert!(video <= 2, "no retry loop on a refused header: {paths:?}");
+    let audio = paths.iter().filter(|p| p.contains("Streams(a.")).count();
+    assert_eq!(audio, 2, "the other track goes on: {paths:?}");
+    let failed = |events: &[CmafSenderEvent]| {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(e, CmafSenderEvent::TrackFailed { track, status }
+                    if track == "v" && *status == Some(StatusCode::BAD_REQUEST))
+            })
+            .count()
+    };
+    assert_eq!(failed(&events(&mut s)), 1);
+    s.on_segment("v", Bytes::from_static(b"v2"), SEG, at(2000));
+    let again = answer(&mut s, at(2000), refuse_video);
+    assert_eq!(
+        again.len(),
+        1,
+        "the header again, with the segment: {again:?}"
+    );
+    assert_eq!(failed(&events(&mut s)), 0, "reported once");
+    s.on_segment("v", Bytes::from_static(b"v3"), SEG, at(4000));
+    let taken = answer(&mut s, at(4000), |_| StatusCode::OK);
+    assert_eq!(taken.len(), 2, "header and segment: {taken:?}");
+    assert!(s.is_idle());
+}
+
+/// Review 3 m5: a manifest the receiver refuses holds the tracks for its
+/// first answer only. Headers and segments go up while it is tried again,
+/// and after it is left behind it is sent again later.
+#[test]
+fn a_refused_manifest_does_not_hold_the_tracks() {
+    let mut s = CmafSender::new(config(CmafNaming::Manifest), tracks()[..1].to_vec(), at(0));
+    s.on_header("v", Bytes::from_static(b"head"), at(0));
+    s.on_segment("v", Bytes::from_static(b"s1"), SEG, at(0));
+    let refuse_manifest = |path: &str| {
+        if path.ends_with(".mpd") {
+            StatusCode::SERVICE_UNAVAILABLE
+        } else {
+            StatusCode::OK
+        }
+    };
+    let first = answer(&mut s, at(0), refuse_manifest);
+    assert_eq!(
+        first,
+        [
+            "/pp/",
+            "/pp/manifest.mpd",
+            "/pp/v/init.cmfv",
+            "/pp/v/1.cmfv"
+        ],
+        "the tracks follow the manifest's first answer"
+    );
+    let mut manifests = Vec::new();
+    for step in 1..40 {
+        let now = at(step * 1000);
+        for path in answer(&mut s, now, refuse_manifest) {
+            assert!(path.ends_with(".mpd"), "{path}");
+            manifests.push(step);
+        }
+    }
+    let gave_up = events(&mut s)
+        .iter()
+        .filter(|e| matches!(e, CmafSenderEvent::GaveUp { track: None, .. }))
+        .count();
+    assert!(gave_up >= 2, "left behind, then sent again: {gave_up}");
+    assert!(
+        manifests.iter().any(|at| *at > 12),
+        "sent again after the resend window: {manifests:?}"
+    );
+    s.on_segment("v", Bytes::from_static(b"s2"), SEG, at(40_000));
+    let later = answer(&mut s, at(40_000), |_| StatusCode::OK);
+    assert!(later.contains(&"/pp/v/2.cmfv".to_owned()), "{later:?}");
 }

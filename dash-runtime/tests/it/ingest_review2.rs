@@ -126,11 +126,11 @@ fn b1_a_redirected_header_follows_its_location() {
     s.on_response(
         header.id,
         &ResponseHead::new(StatusCode::TEMPORARY_REDIRECT)
-            .with_location("/pp/elsewhere/v/init.mp4"),
+            .with_location("/pp/elsewhere/v/init.cmfv"),
         at(0),
     );
     let moved = s.poll(at(0)).expect("the redirect is followed");
-    assert_eq!(moved.url.path(), "/pp/elsewhere/v/init.mp4");
+    assert_eq!(moved.url.path(), "/pp/elsewhere/v/init.cmfv");
     assert_eq!(moved.body, header.body);
 }
 
@@ -257,7 +257,7 @@ fn m4_the_interface1_mpd_follows_the_media() {
     let ticks = template.multi.duration.unwrap();
     let expected = crate::common::tfdt(&second) / ticks + 1;
     assert!(expected > 1, "the second segment is not numbered 1");
-    assert_eq!(segment_path, Some(format!("/pp/v/{expected}.m4s")));
+    assert_eq!(segment_path, Some(format!("/pp/v/{expected}.cmfv")));
     assert_eq!(rep.bandwidth, second.len() as u64 * 8 / 2);
 }
 
@@ -593,14 +593,14 @@ fn m8_a_redirected_segment_follows_its_location() {
     let segment = until_segment(&mut s, at(0));
     s.on_response(
         segment.id,
-        &ResponseHead::new(StatusCode::TEMPORARY_REDIRECT).with_location("/pp/moved/1.m4s"),
+        &ResponseHead::new(StatusCode::TEMPORARY_REDIRECT).with_location("/pp/moved/1.cmfv"),
         at(0),
     );
     let header = s.poll(at(0)).unwrap();
-    assert!(header.url.path().ends_with("init.mp4"), "{}", header.url);
+    assert!(header.url.path().ends_with("init.cmfv"), "{}", header.url);
     s.on_response(header.id, &ResponseHead::new(StatusCode::OK), at(0));
     let moved = s.poll(at(0)).unwrap();
-    assert_eq!(moved.url.path(), "/pp/moved/1.m4s");
+    assert_eq!(moved.url.path(), "/pp/moved/1.cmfv");
 }
 
 /// m8: a redirect off `https`, one without `Location`, and one past the
@@ -757,8 +757,8 @@ fn m8_streams_names_carry_each_cmaf_extension() {
     );
 }
 
-/// m8: a track added twice is refused; a removed track's waiting segments
-/// are given up and a late response for it is ignored.
+/// m8: a track added twice is refused; what was given for a removed track
+/// still goes up (review 3 m9), then the track is gone.
 #[test]
 fn m8_the_track_set_changes() {
     let mut s = started(CmafNaming::Streams);
@@ -771,7 +771,10 @@ fn m8_the_track_set_changes() {
     s.on_response(probe.id, &ResponseHead::new(StatusCode::OK), at(0));
     let header = s.poll(at(0)).unwrap();
     s.remove_track("v", at(0));
-    assert_eq!(gave_up(&mut s), [None]);
+    assert_eq!(gave_up(&mut s), []);
     s.on_response(header.id, &ResponseHead::new(StatusCode::OK), at(0));
+    let segment = s.poll(at(0)).expect("the waiting segment still goes up");
+    s.on_response(segment.id, &ResponseHead::new(StatusCode::OK), at(0));
+    s.on_segment("v", Bytes::from_static(b"late"), SEG, at(0));
     assert!(s.poll(at(0)).is_none());
 }
