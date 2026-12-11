@@ -2295,29 +2295,7 @@ impl DashClient {
         if let Some(rep) = self.rep_mut(id.rep()) {
             rep.cand_failures += 1;
             if rep.cand_failures >= rotate_after && rep.candidates.len() > 1 {
-                let len = rep.candidates.len();
-                let mut next = (rep.cand + 1) % len;
-                let mut found = false;
-                for _ in 0..len {
-                    let ok = cross
-                        || doc.as_ref().is_none_or(|d| {
-                            rep.candidates[next]
-                                .resolve(Some(d), "")
-                                .ok()
-                                .and_then(|r| match r {
-                                    crate::mpd::base_url::ResolvedRef::Absolute(u) => Some(u),
-                                    crate::mpd::base_url::ResolvedRef::Relative(_) => None,
-                                })
-                                .map(|p| url_ref::same_origin(d, &p))
-                                .unwrap_or(false)
-                        });
-                    if ok {
-                        found = true;
-                        break;
-                    }
-                    next = (next + 1) % len;
-                }
-                if found && next != rep.cand {
+                if let Some(next) = next_same_origin_candidate(rep, doc.as_ref(), cross) {
                     rep.cand = next;
                     rep.cand_failures = 0;
                     rotated = true;
@@ -3013,50 +2991,17 @@ impl DashClient {
                 .iter()
                 .find(|(t, _)| *t == local)
                 .map(|(_, ts)| *ts);
-            let mut present_from = None;
-            if let Some(ts) = ts {
-                let at = |s: &transmux::Sample| {
-                    s.timing
-                        .and_then(|t| t.pts())
-                        .and_then(|p| u64::try_from(p).ok())
-                        .map(|p| ticks_micros(p, ts) - offset_us)
-                };
-                if from.is_some() || until.is_some() {
-                    samples.retain(|s| at(s).is_some());
-                }
-                if let Some(f) = from {
-                    match samples.iter().position(|s| at(s).is_some_and(|p| p >= f)) {
-                        None => samples.clear(),
-                        Some(k) => {
-                            let head = samples[..=k]
-                                .iter()
-                                .rposition(|s| s.flags.is_sync)
-                                .unwrap_or(0);
-                            samples.drain(..head);
-                            if samples.iter().any(|s| at(s).is_some_and(|p| p < f)) {
-                                present_from = Some(micros_ticks(f + offset_us, ts));
-                            }
-                        }
-                    }
-                }
-                if let Some(u) = until
-                    && let Some(j) = samples.iter().position(|s| at(s).is_some_and(|p| p >= u))
-                {
-                    samples.truncate(j);
-                    self.periods[pi].cut_dropped = true;
-                }
-                let end = samples
-                    .iter()
-                    .filter_map(|s| {
-                        let d = s.timing.and_then(|t| t.duration()).unwrap_or(0);
-                        Some(at(s)? + ticks_micros(u64::from(d), ts))
-                    })
-                    .max();
-                if let Some(end) = end {
-                    let run = &mut self.periods[pi];
-                    run.emitted_until_us = run.emitted_until_us.max(end);
-                }
+            let trimmed = ts.map_or(Trimmed::default(), |ts| {
+                trim_to_window(&mut samples, ts, offset_us, from, until)
+            });
+            if trimmed.cut {
+                self.periods[pi].cut_dropped = true;
             }
+            if let Some(end) = trimmed.end_us {
+                let run = &mut self.periods[pi];
+                run.emitted_until_us = run.emitted_until_us.max(end);
+            }
+            let present_from = trimmed.present_from;
             if samples.is_empty() {
                 continue;
             }
@@ -3335,6 +3280,92 @@ impl DashClient {
         self.register_rep(pi, li, ri);
         Ok(())
     }
+}
+
+fn next_same_origin_candidate(
+    rep: &RepState,
+    doc: Option<&Url>,
+    cross: bool,
+) -> Option<usize> {
+    let len = rep.candidates.len();
+    if len <= 1 {
+        return None;
+    }
+    let mut next = (rep.cand + 1) % len;
+    for _ in 0..len {
+        let ok = cross
+            || doc.is_none_or(|d| {
+                rep.candidates[next]
+                    .resolve(Some(d), "")
+                    .ok()
+                    .and_then(|r| match r {
+                        crate::mpd::base_url::ResolvedRef::Absolute(u) => Some(u),
+                        crate::mpd::base_url::ResolvedRef::Relative(_) => None,
+                    })
+                    .map(|p| url_ref::same_origin(d, &p))
+                    .unwrap_or(false)
+            });
+        if ok && next != rep.cand {
+            return Some(next);
+        }
+        next = (next + 1) % len;
+    }
+    None
+}
+
+#[derive(Default)]
+struct Trimmed {
+    present_from: Option<i64>,
+    cut: bool,
+    end_us: Option<i128>,
+}
+
+fn trim_to_window(
+    samples: &mut Vec<transmux::Sample>,
+    ts: u32,
+    offset_us: i128,
+    from: Option<i128>,
+    until: Option<i128>,
+) -> Trimmed {
+    let mut result = Trimmed::default();
+    let at = |s: &transmux::Sample| {
+        s.timing
+            .and_then(|t| t.pts())
+            .and_then(|p| u64::try_from(p).ok())
+            .map(|p| ticks_micros(p, ts) - offset_us)
+    };
+    if from.is_some() || until.is_some() {
+        samples.retain(|s| at(s).is_some());
+    }
+    if let Some(f) = from {
+        match samples.iter().position(|s| at(s).is_some_and(|p| p >= f)) {
+            None => samples.clear(),
+            Some(k) => {
+                let head = samples[..=k]
+                    .iter()
+                    .rposition(|s| s.flags.is_sync)
+                    .unwrap_or(0);
+                samples.drain(..head);
+                if samples.iter().any(|s| at(s).is_some_and(|p| p < f)) {
+                    result.present_from = Some(micros_ticks(f + offset_us, ts));
+                }
+            }
+        }
+    }
+    if let Some(u) = until
+        && let Some(j) = samples.iter().position(|s| at(s).is_some_and(|p| p >= u))
+    {
+        samples.truncate(j);
+        result.cut = true;
+    }
+    result.end_us = samples
+        .iter()
+        .filter_map(|s| {
+            let d = s.timing.and_then(|t| t.duration()).unwrap_or(0);
+            Some(at(s)? + ticks_micros(u64::from(d), ts))
+        })
+        .max();
+    result
 }
 
 /// Microseconds as ticks of a `timescale` clock.
