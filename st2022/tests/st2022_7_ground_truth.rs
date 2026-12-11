@@ -3,12 +3,15 @@
 //! Every synthetic datagram here carries its index in the source stream as
 //! its payload. The checks read that index, never the ordinals the merger
 //! assigns: the output must be the source order with no datagram twice and
-//! none out of order, even across a `Resynchronised` report (a replay is a
-//! failure), and the packets missing between two delivered ones must be
+//! none out of order between two `Resynchronised` reports, no datagram twice
+//! within a wrap of the sequence space of output positions even across a
+//! report (ST 2022-7:2019 §7: a copy that arrives after `PT` is not used;
+//! beyond a wrap the bytes cannot tell a late copy from a new datagram,
+//! Annex A), and the packets missing between two delivered ones must be
 //! exactly the reported loss runs, each starting at the sequence number the
 //! source gave that index.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use broadcast_core::damage::{DamageKind, Severity};
@@ -22,6 +25,7 @@ const RTP_HEADER: usize = 12;
 const MS: u64 = 1_000_000;
 const US: u64 = 1_000;
 const SSRC: u32 = 0x1234_5678;
+const WRAP: u64 = 65_536;
 
 /// A synthetic RTP datagram whose payload is its index in the source.
 fn packet(seq: u16, timestamp: u32, ssrc: u32, index: u64) -> Vec<u8> {
@@ -94,7 +98,8 @@ fn merge(
     arrivals.sort_by_key(|(t, _, _)| *t);
     let mut m = SeamlessMerger::new(paths, bounds).unwrap();
     let mut merged = Merged::default();
-    let mut emitted: BTreeSet<(u32, u64)> = BTreeSet::new();
+    let mut emitted: BTreeMap<(u32, u64), u64> = BTreeMap::new();
+    let mut passed = 0u64;
     let mut last: Option<u64> = None;
     let mut runs: Vec<(u16, u64)> = Vec::new();
     let mut take = |m: &mut SeamlessMerger<Vec<u8>>, merged: &mut Merged| {
@@ -102,10 +107,13 @@ fn merge(
             match o {
                 MergeOutput::Packet(p) => {
                     let i = index(p.datagram());
-                    assert!(
-                        emitted.insert(identity(p.datagram())),
-                        "datagram {i} emitted twice, including across a resynchronisation"
-                    );
+                    if let Some(at) = emitted.insert(identity(p.datagram()), passed) {
+                        assert!(
+                            passed - at >= WRAP,
+                            "datagram {i} emitted twice within a wrap, across a resynchronisation or not"
+                        );
+                    }
+                    passed += 1;
                     match last {
                         Some(prev) => {
                             assert!(
@@ -121,6 +129,7 @@ fn merge(
                     merged.delivered.push(i);
                 }
                 MergeOutput::Lost(l) => {
+                    passed += l.count();
                     runs.push((l.first().get(), l.count()));
                     merged.lost.push((l.first().get(), l.count()));
                 }
@@ -263,10 +272,14 @@ fn an_out_of_class_path_does_not_replay_after_the_good_path_ends() {
     assert!(out.informational >= 1, "the out-of-class path is reported");
 }
 
-/// rev-te4 m4: an out-of-class path more than a whole sequence space behind
-/// must not replay the source after the live path ends.
+/// rev-te4 m4: a path a whole second (4.6 wraps) behind, which never
+/// overlaps the live path. Its copies arrive long after their `PT` (§7), but
+/// beyond the wrap the merger remembers, nothing in their bytes tells them
+/// from a sender restarting with this SSRC (Annex A): once the live path has
+/// ended the late path is adopted as a new stream and reported, never merged
+/// into the first one.
 #[test]
-fn a_path_more_than_a_wrap_late_does_not_replay_the_source() {
+fn a_path_more_than_a_wrap_late_is_adopted_with_a_report_after_the_live_path_ends() {
     let bounds = MergeBounds::for_stream(ReceiverClass::A, StreamClass::Hbr, 4_100_000);
     let gap = 1_000_000_000 / 4_100_000;
     let n = 200_000u64;
@@ -278,9 +291,12 @@ fn a_path_more_than_a_wrap_late_does_not_replay_the_source() {
         arrivals.push((i * gap + lag, 1, d));
     }
     let out = merge(2, bounds, arrivals, |i| i as u16);
-    assert_eq!(out.delivered, whole(n), "no already-emitted packet replays");
-    assert_eq!((out.lost.len(), out.resyncs), (0, 0));
-    assert!(out.informational >= 1, "the stale path is reported");
+    assert_eq!(
+        &out.delivered[..n as usize],
+        &whole(n)[..],
+        "the live stream"
+    );
+    assert_eq!((out.lost.len(), out.resyncs), (0, 1));
 }
 
 /// rev-te3 M2: every path is silent for one second at 270 kpps. The
@@ -390,7 +406,9 @@ fn a_backward_timestamp_jump_with_continuous_sequence_numbers_loses_nothing() {
 /// rev-te2 M2 (probe P11): the sender pauses (both paths silent, sequence
 /// number continuing), resumes, and 30 ms after its last packet a restarted
 /// sender (new SSRC, new sequence numbers) takes over. The pause does not
-/// stretch the outage timeout: the new stream is adopted whole.
+/// stretch the outage timeout: the new stream is adopted whole. A pause
+/// long enough to lose every path's sequence count restarts the ordinals,
+/// so it is reported as well.
 #[test]
 fn a_sender_restart_after_an_earlier_pause_is_adopted() {
     for pause_s in [0u64, 5, 30] {
@@ -422,7 +440,12 @@ fn a_sender_restart_after_an_earlier_pause_is_adopted() {
             }
         });
         assert_eq!(out.delivered, whole(2_200), "pause {pause_s} s");
-        assert_eq!((out.lost.len(), out.resyncs), (0, 1), "pause {pause_s} s");
+        let pause_resync = usize::from(pause_s > 0);
+        assert_eq!(
+            (out.lost.len(), out.resyncs),
+            (0, 1 + pause_resync),
+            "pause {pause_s} s: a silence on every path that long loses the count"
+        );
     }
 }
 

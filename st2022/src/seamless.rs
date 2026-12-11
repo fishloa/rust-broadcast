@@ -239,12 +239,11 @@ const OUTAGE_COUNT_GAPS: u32 = 4;
 /// 16-bit sequence space, far above every Table 1 class at its listed rate
 /// (class C HBR at 4.1 Mpps needs about 615 000).
 const MAX_HELD: usize = 1 << 24;
-/// Independent validating copies needed to accept a restart that reuses a
-/// sequence number the stream already emitted.
-const MIN_RESTART_COPIES: usize = 2;
-/// How many different datagrams of one sequence number are remembered
-/// across wraps: the class-derived window divided by the sequence space.
-const MAX_WRAPS: usize = MAX_HELD / 65_536;
+/// How many positions of the output the datagrams it emitted are remembered
+/// for, across a resynchronisation: one wrap of the sequence space, inside
+/// which no two datagrams of one stream share a sequence number, so two
+/// equal fingerprints there are one datagram and its late copy.
+const EMITTED_SPAN: u64 = SEQ_SPACE.modulus();
 const RTP_DATAGRAM: &str = "RTP datagram";
 const RTCP_PACKET: &str = "RTCP packet";
 const RTP_SEQUENCE: &str = "RTP sequence";
@@ -601,7 +600,6 @@ struct Held<D> {
     seq: SeqNo,
     ssrc: Ssrc,
     arrived: Instant,
-    pre_resync: bool,
 }
 
 /// The arrivals collected while the merger establishes where the output
@@ -700,9 +698,7 @@ struct Path<D> {
     in_stream: bool,
     seen: Option<Instant>,
     edge_seen: i64,
-    pre_resync_seen: bool,
     excess_reported: bool,
-    stale_seen: bool,
 }
 
 /// The ST 2022-7 merger: redundant RTP paths in, one RTP stream out. See the
@@ -722,19 +718,13 @@ pub struct SeamlessMerger<D> {
     paths: Vec<Path<D>>,
     edge: i64,
     last_new: Option<Instant>,
-    last_feed: Option<Instant>,
-    feed_after_quiet: bool,
-    quiet_resume: bool,
     newest: Option<(i64, Instant)>,
     gap: Duration,
     delivered: BTreeMap<i64, (Fingerprint, Instant)>,
-    recent: VecDeque<(i64, Fingerprint)>,
-    recent_by_seq: BTreeMap<u16, Fingerprint>,
-    emitted_print: BTreeMap<u16, BTreeSet<Fingerprint>>,
+    emitted: VecDeque<(u64, Fingerprint)>,
+    emitted_prints: BTreeMap<Fingerprint, u64>,
+    passed_before: u64,
     match_until: Option<Instant>,
-    resync_at: Option<Instant>,
-    resync_same_ssrc: bool,
-    loss_since_resync: bool,
     out: VecDeque<MergeOutput<D>>,
 }
 
@@ -788,26 +778,18 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                     in_stream: true,
                     seen: None,
                     edge_seen: 0,
-                    pre_resync_seen: false,
                     excess_reported: false,
-                    stale_seen: false,
                 })
                 .collect(),
             edge: 0,
             last_new: None,
-            last_feed: None,
-            feed_after_quiet: false,
-            quiet_resume: false,
             newest: None,
             gap: Duration::ZERO,
             delivered: BTreeMap::new(),
-            recent: VecDeque::new(),
-            recent_by_seq: BTreeMap::new(),
-            emitted_print: BTreeMap::new(),
+            emitted: VecDeque::new(),
+            emitted_prints: BTreeMap::new(),
+            passed_before: 0,
             match_until: None,
-            resync_at: None,
-            resync_same_ssrc: false,
-            loss_since_resync: false,
             out: VecDeque::new(),
         })
     }
@@ -868,13 +850,6 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     }
 
     fn arrive(&mut self, path: PathId, datagram: D, now: Instant) -> Result<(), MergeError> {
-        self.feed_after_quiet = self
-            .last_feed
-            .is_some_and(|last| now.saturating_duration_since(last) <= GAP_DECAY_PERIOD);
-        if !self.feed_after_quiet && self.last_feed.is_some() {
-            self.quiet_resume = true;
-        }
-        self.last_feed = Some(now);
         if path.0 >= self.paths.len() {
             return Err(MergeError::UnknownPath {
                 path,
@@ -904,7 +879,6 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             datagram,
             path,
             arrived: now,
-            pre_resync: false,
         };
         if self.startup.is_some() {
             self.collect(held);
@@ -925,11 +899,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         self.newest = None;
         self.gap = Duration::ZERO;
         self.delivered.clear();
-        self.recent.clear();
-        self.recent_by_seq.clear();
         self.match_until = None;
         for path in &mut self.paths {
-            path.stale_seen = false;
             path.standing = Standing::Idle;
             path.run = None;
             path.seen = None;
@@ -949,6 +920,9 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     }
 
     fn collect(&mut self, held: Held<D>) {
+        if self.late_copy(&held, self.passed()) {
+            return;
+        }
         let Some(startup) = &mut self.startup else {
             return;
         };
@@ -1006,6 +980,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             .copied();
         let (start, origin) = start.unwrap_or((0, self.origin));
         self.origin = origin;
+        self.passed_before = self.passed();
         self.buffer.restart(self.origin.get());
         self.ssrc = Some(ssrc);
         self.edge = 0;
@@ -1080,7 +1055,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             || !(0..self.paths.len()).any(|index| self.is_live_member(index, now))
     }
 
-    fn place(&mut self, mut held: Held<D>) {
+    fn place(&mut self, held: Held<D>) {
         if self.ssrc != Some(held.ssrc) {
             self.outside(held, true);
             return;
@@ -1109,32 +1084,6 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                     path.run = None;
                 }
             }
-            let print = Fingerprint::of(held.datagram.as_ref());
-            if self.delivered.values().any(|(seen, _)| *seen == print) {
-                if self.paths[index].in_stream && !self.paths[index].excess_reported {
-                    self.paths[index].excess_reported = true;
-                    self.report(
-                        Severity::Informational,
-                        DamageKind::MediaUnitDropped,
-                        RTP_PATH,
-                    );
-                }
-                return;
-            }
-            if self.ssrc == Some(held.ssrc)
-                && !self.emitted_print.contains_key(&held.seq.get())
-                && self.feed_after_quiet
-                && !self.quiet_resume
-            {
-                let expected = self.expected();
-                let label = self.label_from(expected - REORDER_SPAN, held.seq);
-                if label > expected {
-                    if let Ok(target) = u64::try_from(label.saturating_add(1)) {
-                        self.skip_to(target);
-                    }
-                    return;
-                }
-            }
             self.outside(held, true);
             return;
         }
@@ -1157,14 +1106,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             }
             _ => {}
         }
-        self.paths[index].pre_resync_seen = self.paths[index]
-            .seen
-            .zip(self.resync_at)
-            .is_some_and(|(seen, at)| seen <= at && now >= at);
-        let pre_resync = self.paths[index].pre_resync_seen;
         self.paths[index].seen = Some(now);
         self.paths[index].edge_seen = self.edge;
-        held.pre_resync = pre_resync;
         match self.paths[index].standing {
             Standing::Member { next } => {
                 let label = self.label_from(next - REORDER_SPAN, held.seq);
@@ -1195,17 +1138,6 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     /// A packet of a confirmed path, at its position in the stream.
     fn member(&mut self, held: Held<D>, label: i64) {
         let index = held.path.0;
-        if held.pre_resync {
-            if !self.paths[index].excess_reported {
-                self.paths[index].excess_reported = true;
-                self.report(
-                    Severity::Informational,
-                    DamageKind::MediaUnitDropped,
-                    RTP_PATH,
-                );
-            }
-            return;
-        }
         let distance = label.saturating_sub(self.expected());
         if distance > self.window {
             self.beyond(held, label);
@@ -1215,15 +1147,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             // Far behind the window under this path's own count, so it is
             // content already passed, not a new stream with this SSRC. It
             // must not be validated into a replay when the live path ends.
-            if !self.paths[index].excess_reported {
-                self.paths[index].excess_reported = true;
-                self.paths[index].stale_seen = true;
-                self.report(
-                    Severity::Informational,
-                    DamageKind::MediaUnitDropped,
-                    RTP_PATH,
-                );
-            }
+            self.report_excess(index);
             return;
         }
         if let Standing::Member { next } = &mut self.paths[index].standing {
@@ -1244,20 +1168,17 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 .or_else(|| self.delivered.get(&label).map(|(_, at)| *at));
             if original
                 .is_some_and(|at| held.arrived.saturating_duration_since(at) > self.bounds.max_skew)
-                && !self.paths[index].excess_reported
             {
-                self.paths[index].excess_reported = true;
-                self.paths[index].stale_seen = true;
-                self.report(
-                    Severity::Informational,
-                    DamageKind::MediaUnitDropped,
-                    RTP_PATH,
-                );
+                self.report_excess(index);
             }
             return;
         }
         if copy && self.in_outage(held.arrived) {
             self.outside(held, true);
+            return;
+        }
+        if !copy && self.late_copy(&held, self.passed_before.saturating_add_signed(label)) {
+            self.report_excess(index);
             return;
         }
         self.paths[index].in_stream = true;
@@ -1272,24 +1193,10 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
 
     /// The first copy of the packet at `label`, inside the window.
     fn new_packet(&mut self, held: Held<D>, label: i64, distance: i64) {
-        self.quiet_resume = false;
         let now = held.arrived;
         self.last_new = self.last_new.max(Some(now));
         self.newest = Some((label, now));
         self.edge = self.edge.max(label);
-        let print = Fingerprint::of(held.datagram.as_ref());
-        self.recent_by_seq.insert(held.seq.get(), print);
-        let prints = self.emitted_print.entry(held.seq.get()).or_default();
-        prints.insert(print);
-        if prints.len() > MAX_WRAPS {
-            prints.clear();
-            prints.insert(print);
-        }
-        self.recent.push_back((label, print));
-        let oldest = self.expected().saturating_sub(WRAP);
-        while self.recent.front().is_some_and(|(at, _)| *at < oldest) {
-            self.recent.pop_front();
-        }
         let verdicts = self.match_trials(&held, label);
         if distance == 0 {
             self.release(held);
@@ -1505,20 +1412,6 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         }
         joining.prune(expected);
         if self.in_outage(now) {
-            let bytes = held.datagram.as_ref();
-            let print = Fingerprint::of(bytes);
-            if self.delivered.values().any(|(seen, _)| *seen == print) {
-                if !self.paths[index].excess_reported {
-                    self.paths[index].excess_reported = true;
-                    self.paths[index].stale_seen = true;
-                    self.report(
-                        Severity::Informational,
-                        DamageKind::MediaUnitDropped,
-                        RTP_PATH,
-                    );
-                }
-                return;
-            }
             self.outside(held, false);
             return;
         }
@@ -1565,77 +1458,12 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     /// adopted as the stream.
     fn outside(&mut self, held: Held<D>, departs: bool) {
         let index = held.path.0;
-        if held.pre_resync {
-            if !self.paths[index].excess_reported {
-                self.paths[index].excess_reported = true;
-                self.report(
-                    Severity::Informational,
-                    DamageKind::MediaUnitDropped,
-                    RTP_PATH,
-                );
-            }
+        if self.late_copy(&held, self.passed()) {
+            self.report_excess(index);
             return;
         }
         let now = held.arrived;
         let ssrc = held.ssrc;
-        let first_seq = held.seq.get();
-        let first_print = Fingerprint::of(held.datagram.as_ref());
-        if self
-            .emitted_print
-            .get(&first_seq)
-            .is_some_and(|prints| prints.contains(&first_print))
-        {
-            if !self.paths[index].excess_reported {
-                self.paths[index].excess_reported = true;
-                self.report(
-                    Severity::Informational,
-                    DamageKind::MediaUnitDropped,
-                    RTP_PATH,
-                );
-            }
-            return;
-        }
-        if self.ssrc == Some(ssrc)
-            && self.paths[index]
-                .seen
-                .zip(self.resync_at)
-                .is_some_and(|(seen, at)| seen < at && now >= at)
-        {
-            if !self.paths[index].excess_reported {
-                self.paths[index].excess_reported = true;
-                self.report(
-                    Severity::Informational,
-                    DamageKind::MediaUnitDropped,
-                    RTP_PATH,
-                );
-            }
-            return;
-        }
-        if self.ssrc == Some(ssrc) {
-            let label = self.label_from(self.edge - REORDER_SPAN, held.seq);
-            let print = Fingerprint::of(held.datagram.as_ref());
-            let is_copy = self.recent_by_seq.get(&held.seq.get()) == Some(&print)
-                || self.recent.iter().any(|(_, seen)| *seen == print);
-            if is_copy
-                || self.paths[index].stale_seen
-                || label <= self.edge.saturating_sub(self.window)
-            {
-                // A copy of content already emitted, even if it is the only
-                // source left: it is stale, never a new stream to adopt.
-                if !self.paths[index].excess_reported {
-                    self.paths[index].excess_reported = true;
-                    if is_copy {
-                        self.paths[index].stale_seen = true;
-                    }
-                    self.report(
-                        Severity::Informational,
-                        DamageKind::MediaUnitDropped,
-                        RTP_PATH,
-                    );
-                }
-                return;
-            }
-        }
         if departs {
             self.depart(index);
         }
@@ -1643,36 +1471,14 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             return;
         }
         let mut adopted: Vec<Held<D>> = Vec::new();
-        let mut copies = 0usize;
         for path in &mut self.paths {
             if path.run.as_ref().is_some_and(|run| run.ssrc == ssrc) {
-                copies += 1;
                 adopted.extend(path.run.take().into_iter().flat_map(|run| run.packets));
             }
         }
-        if self
-            .emitted_print
-            .get(&first_seq)
-            .is_some_and(|prints| prints.contains(&first_print))
-            && copies < MIN_RESTART_COPIES
-        {
-            // One path replaying sequence numbers the stream already emitted
-            // cannot prove a restart; two independent copies can.
-            return;
-        }
         adopted.sort_by_key(|held| held.arrived);
         self.flush();
-        let recently = self.resync_same_ssrc
-            && !self.loss_since_resync
-            && self
-                .resync_at
-                .is_some_and(|at| now.saturating_duration_since(at) <= GAP_DECAY_PERIOD);
-        if !recently {
-            self.report(Severity::Degraded, DamageKind::Resynchronised, RTP_SEQUENCE);
-            self.loss_since_resync = false;
-        }
-        self.resync_at = Some(now);
-        self.resync_same_ssrc = self.ssrc == Some(ssrc);
+        self.report(Severity::Degraded, DamageKind::Resynchronised, RTP_SEQUENCE);
         self.begin_startup(adopted);
     }
 
@@ -1747,27 +1553,78 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
 
     fn release(&mut self, held: Held<D>) {
         let ext = self.buffer.expected_ext();
-        Self::emit(&mut self.out, ext, held);
+        self.emit(ext, held);
         self.buffer.advance();
     }
 
     fn drain(&mut self) {
-        let Self { buffer, out, .. } = self;
-        let mut ext = buffer.expected_ext();
-        buffer.drain(|held| {
-            Self::emit(out, ext, held);
+        let mut ext = self.buffer.expected_ext();
+        let mut released = Vec::new();
+        self.buffer.drain(|held| released.push(held));
+        for held in released {
+            self.emit(ext, held);
             ext = ext.saturating_add(1);
-        });
+        }
     }
 
-    fn emit(out: &mut VecDeque<MergeOutput<D>>, ext: u64, held: Held<D>) {
-        out.push_back(MergeOutput::Packet(MergedPacket {
+    fn emit(&mut self, ext: u64, held: Held<D>) {
+        let at = self.passed_before.saturating_add(ext);
+        let print = Fingerprint::of(held.datagram.as_ref());
+        self.forget_emitted(at);
+        if self.emitted_prints.insert(print, at).is_none() {
+            self.emitted.push_back((at, print));
+        }
+        self.out.push_back(MergeOutput::Packet(MergedPacket {
             datagram: held.datagram,
             path: held.path,
             seq: held.seq,
             ordinal: ext,
             arrived: held.arrived,
         }));
+    }
+
+    /// Positions of the output passed since the merger started, across
+    /// every resynchronisation: each packet emitted or reported lost.
+    fn passed(&self) -> u64 {
+        self.passed_before
+            .saturating_add(self.buffer.expected_ext())
+    }
+
+    /// Forget the datagrams emitted a wrap of the sequence space or more
+    /// before the position `now`.
+    fn forget_emitted(&mut self, now: u64) {
+        while let Some(&(at, print)) = self.emitted.front()
+            && at.saturating_add(EMITTED_SPAN) <= now
+        {
+            self.emitted.pop_front();
+            self.emitted_prints.remove(&print);
+        }
+    }
+
+    /// Whether `held`, at the output position `at`, equals a datagram the
+    /// output emitted less than a wrap of the sequence space before it: a
+    /// copy arriving after that datagram's `PT` (ST 2022-7:2019 §7), which
+    /// no path may source again, before or after a resynchronisation (§6: a
+    /// copy is identical, header and payload).
+    fn late_copy(&mut self, held: &Held<D>, at: u64) -> bool {
+        self.forget_emitted(self.passed());
+        !self.emitted_prints.is_empty()
+            && self
+                .emitted_prints
+                .get(&Fingerprint::of(held.datagram.as_ref()))
+                .is_some_and(|emitted| emitted.saturating_add(EMITTED_SPAN) > at)
+    }
+
+    /// A path's copies arrive too late to be used: reported once each time
+    /// the path starts doing so.
+    fn report_excess(&mut self, index: usize) {
+        if !core::mem::replace(&mut self.paths[index].excess_reported, true) {
+            self.report(
+                Severity::Informational,
+                DamageKind::MediaUnitDropped,
+                RTP_PATH,
+            );
+        }
     }
 
     /// Give up the packets before the extended count `target`, reporting
@@ -1786,7 +1643,6 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 count: skipped.lost(),
                 ordinal: skipped.from_ext,
             }));
-            self.loss_since_resync = true;
         }
         self.drain();
     }
@@ -2843,7 +2699,6 @@ mod tests {
             seq,
             ssrc: Ssrc::new(SSRC),
             arrived: at(31),
-            pre_resync: false,
         };
         m.join(held);
         assert!(
@@ -2897,7 +2752,6 @@ mod tests {
                 seq: SeqNo::new(key as u16),
                 ssrc: Ssrc::new(SSRC),
                 arrived: at(31),
-                pre_resync: false,
             };
             joining.trial.insert(key, held);
         }
