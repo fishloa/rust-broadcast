@@ -260,15 +260,7 @@ async fn mediamtx_takes_the_legacy_tracks_of_a_broadcast_source() {
         let wanted = format!(
             "[path live/{path}] stream is available and online, 2 tracks (H264, MPEG-4 Audio)"
         );
-        let deadline = std::time::Instant::now() + GUARD;
-        while !server.log().contains(&wanted) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "mediamtx never published {path} with the two legacy tracks:\n{}",
-                server.log()
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        server.wait_for_log(&wanted, GUARD);
         transport.close();
     }
 }

@@ -387,7 +387,7 @@ fn eflv_oracle_hdr_metadata_is_written_as_color_info() {
         .iter_mut()
         .find(|t| t.spec.config.is_video())
         .expect("the HEVC track");
-    video.spec.hdr = Some(hdr.clone());
+    video.spec.hdr = Some(hdr);
     let mut stage = transmux::FlvMuxStage::new();
     let flv = crate::mux_bytes::mux_result(&mut stage, &input).expect("mux FLV");
     let back = collect::media_from_flv(&flv).expect("read back");

@@ -235,7 +235,7 @@ impl TagRouter {
                         events,
                     )?;
                 }
-                VideoPacketType::Metadata => self.metadata(key, &track, span, events),
+                VideoPacketType::Metadata => self.metadata(key, track, span, events),
                 VideoPacketType::Mpeg2TsSequenceStart => report(
                     events,
                     span,

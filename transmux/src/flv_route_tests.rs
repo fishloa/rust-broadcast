@@ -668,7 +668,7 @@ fn color_info_is_the_tracks_hdr_metadata() {
     let announced = before
         .iter()
         .find_map(|e| match e {
-            DemuxEvent::TrackAdded(spec) => Some(spec.hdr.clone()),
+            DemuxEvent::TrackAdded(spec) => Some(spec.hdr),
             _ => None,
         })
         .expect("the track");
@@ -682,7 +682,7 @@ fn color_info_is_the_tracks_hdr_metadata() {
     let updated = after
         .iter()
         .find_map(|e| match e {
-            DemuxEvent::TrackUpdated(spec) => Some(spec.hdr.clone()),
+            DemuxEvent::TrackUpdated(spec) => Some(spec.hdr),
             _ => None,
         })
         .expect("the track is updated");

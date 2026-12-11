@@ -117,6 +117,19 @@ impl Mediamtx {
         }
     }
 
+    /// Wait until the log holds `needle`; panics with the log after `limit`.
+    pub fn wait_for_log(&self, needle: &str, limit: Duration) {
+        let deadline = std::time::Instant::now() + limit;
+        while !self.log().contains(needle) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "mediamtx never logged {needle:?}\n{}",
+                self.log()
+            );
+            std::thread::sleep(READY_POLL);
+        }
+    }
+
     #[doc = "Test-only item."]
     pub fn pid(&self) -> u32 {
         self.server.pid
