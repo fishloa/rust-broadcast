@@ -3,8 +3,9 @@
 //! truth, never the merger's ordinals. Between two `Resynchronised` reports
 //! the output is one stream in source order with every index between two
 //! delivered packets reported lost, starting at its source sequence number;
-//! no datagram comes out twice within a wrap of output positions even across
-//! a report (ST 2022-7:2019 §7 and Annex A); the merger never holds more than
+//! no datagram comes out twice within a wrap of output positions and four
+//! times `max_skew + max_gap` of arrival time, even across a report (ST
+//! 2022-7:2019 §7 and Annex A); the merger never holds more than
 //! `max_waiting`.
 
 use std::collections::BTreeMap;
@@ -20,6 +21,7 @@ use st2022::seamless::{
 const HEADER: usize = 12;
 const START: u64 = 4 * 65_536;
 const WRAP: u64 = 65_536;
+const COUNT_LOST_GAPS: u32 = 4;
 
 const ARTIFACTS: &[(&str, &[u8])] = &[
     (
@@ -447,7 +449,8 @@ fn identity(d: &[u8]) -> (u32, u64) {
 struct Truth {
     first_seqs: Vec<u16>,
     last: Option<(u32, u64)>,
-    emitted: BTreeMap<(u32, u64), u64>,
+    emitted: BTreeMap<(u32, u64), (u64, Instant)>,
+    horizon: Duration,
     passed: u64,
     runs: Vec<(u16, u64)>,
     next_ordinal: Option<u64>,
@@ -478,9 +481,13 @@ impl Truth {
         match output {
             MergeOutput::Packet(packet) => {
                 let (stream, index) = identity(packet.datagram());
-                if let Some(at) = self.emitted.insert((stream, index), self.passed) {
+                let arrived = packet.arrived();
+                if let Some((at, first)) =
+                    self.emitted.insert((stream, index), (self.passed, arrived))
+                {
                     assert!(
-                        self.passed - at >= WRAP,
+                        self.passed - at >= WRAP
+                            || arrived.saturating_duration_since(first) > self.horizon,
                         "datagram {index} of stream {stream} emitted twice within a wrap"
                     );
                 }
@@ -533,6 +540,7 @@ fn replay(data: &[u8]) {
     let mut merger = SeamlessMerger::new(paths, bounds).unwrap();
     let mut truth = Truth {
         first_seqs: vec![u16::from_be_bytes([data[2], data[1]])],
+        horizon: (bounds.max_skew + bounds.max_gap) * COUNT_LOST_GAPS,
         ..Truth::default()
     };
     let mut cursors: Vec<Path> = (0..paths)

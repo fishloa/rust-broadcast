@@ -4,10 +4,11 @@
 //! its payload. The checks read that index, never the ordinals the merger
 //! assigns: the output must be the source order with no datagram twice and
 //! none out of order between two `Resynchronised` reports, no datagram twice
-//! within a wrap of the sequence space of output positions even across a
-//! report (ST 2022-7:2019 §7: a copy that arrives after `PT` is not used;
-//! beyond a wrap the bytes cannot tell a late copy from a new datagram,
-//! Annex A), and the packets missing between two delivered ones must be
+//! within a wrap of the sequence space of output positions and four times
+//! `max_skew + max_gap` of arrival time, even across a report (ST
+//! 2022-7:2019 §7: a copy that arrives after `PT` is not used; beyond either
+//! bound the bytes cannot tell a late copy from a sender replaying, Annex
+//! A), and the packets missing between two delivered ones must be
 //! exactly the reported loss runs, each starting at the sequence number the
 //! source gave that index.
 
@@ -26,6 +27,7 @@ const MS: u64 = 1_000_000;
 const US: u64 = 1_000;
 const SSRC: u32 = 0x1234_5678;
 const WRAP: u64 = 65_536;
+const COUNT_LOST_GAPS: u32 = 4;
 
 /// A synthetic RTP datagram whose payload is its index in the source.
 fn packet(seq: u16, timestamp: u32, ssrc: u32, index: u64) -> Vec<u8> {
@@ -98,7 +100,8 @@ fn merge(
     arrivals.sort_by_key(|(t, _, _)| *t);
     let mut m = SeamlessMerger::new(paths, bounds).unwrap();
     let mut merged = Merged::default();
-    let mut emitted: BTreeMap<(u32, u64), u64> = BTreeMap::new();
+    let mut emitted: BTreeMap<(u32, u64), (u64, Instant)> = BTreeMap::new();
+    let horizon = (bounds.max_skew + bounds.max_gap) * COUNT_LOST_GAPS;
     let mut passed = 0u64;
     let mut last: Option<u64> = None;
     let mut runs: Vec<(u16, u64)> = Vec::new();
@@ -107,9 +110,12 @@ fn merge(
             match o {
                 MergeOutput::Packet(p) => {
                     let i = index(p.datagram());
-                    if let Some(at) = emitted.insert(identity(p.datagram()), passed) {
+                    if let Some((at, first)) =
+                        emitted.insert(identity(p.datagram()), (passed, p.arrived()))
+                    {
                         assert!(
-                            passed - at >= WRAP,
+                            passed - at >= WRAP
+                                || p.arrived().saturating_duration_since(first) > horizon,
                             "datagram {i} emitted twice within a wrap, across a resynchronisation or not"
                         );
                     }
@@ -247,29 +253,36 @@ fn a_start_inside_a_frame_merges_exactly() {
     }
 }
 
-/// rev-te3 m4: a path delayed far outside the class must not replay what
-/// the in-class path already delivered when that path ends.
+/// rev-te3 m4: a path delayed far outside the class does not replay what the
+/// in-class path delivered once that path ends, while its copies arrive
+/// within four times `max_skew + max_gap` (80 ms here) of the originals.
+/// Later than that (370 ms) a silence on every path would have lost the
+/// count, and an identical datagram is a sender replaying: the late path is
+/// adopted as a new stream and reported, never merged into the first.
 #[test]
 fn an_out_of_class_path_does_not_replay_after_the_good_path_ends() {
     let bounds = MergeBounds::for_profile(Profile::Server, ReceiverClass::A, StreamClass::Hbr);
     let pps = 270_000u64;
     let gap = 1_000_000_000 / pps;
     let n = 20_000u64;
-    let lag = 100_000u64;
-    let mut arrivals = Vec::new();
-    for i in 0..n {
-        let d = packet(i as u16, (i as u32) * 48, SSRC, i);
-        arrivals.push((i * gap, 0, d.clone()));
-        arrivals.push(((i + lag) * gap, 1, d));
+    for (lag, resyncs) in [(15_000u64, 0usize), (100_000, 1)] {
+        let mut arrivals = Vec::new();
+        for i in 0..n {
+            let d = packet(i as u16, (i as u32) * 48, SSRC, i);
+            arrivals.push((i * gap, 0, d.clone()));
+            arrivals.push(((i + lag) * gap, 1, d));
+        }
+        let out = merge(2, bounds, arrivals, |i| i as u16);
+        assert_eq!(&out.delivered[..n as usize], &whole(n)[..], "lag {lag}");
+        assert_eq!((out.lost.len(), out.resyncs), (0, resyncs), "lag {lag}");
+        if resyncs == 0 {
+            assert_eq!(out.delivered.len() as u64, n, "lag {lag}: no replay");
+        }
+        assert!(
+            out.informational >= 1,
+            "lag {lag}: the late path is reported"
+        );
     }
-    let out = merge(2, bounds, arrivals, |i| i as u16);
-    assert_eq!(
-        out.delivered,
-        whole(n),
-        "no already-delivered packet replays"
-    );
-    assert_eq!((out.lost.len(), out.resyncs), (0, 0));
-    assert!(out.informational >= 1, "the out-of-class path is reported");
 }
 
 /// rev-te4 m4: a path a whole second (4.6 wraps) behind, which never

@@ -25,9 +25,10 @@ use std::time::Duration;
 // assigns: between two Resynchronised reports the output is one stream's
 // source order (no datagram twice, nothing out of order), and no datagram
 // comes out twice within a wrap of the sequence space of output positions
-// (each packet emitted or reported lost), even across a report: a copy that
-// arrives after its PT is not used (ST 2022-7:2019 §7), and beyond a wrap
-// its bytes cannot tell it from a new datagram (Annex A). The indices missing between two delivered packets are exactly the
+// (each packet emitted or reported lost) and four times max_skew + max_gap
+// of arrival time, even across a report: a copy that arrives after its PT is
+// not used (ST 2022-7:2019 §7), and beyond either bound its bytes cannot tell
+// it from a sender replaying (Annex A). The indices missing between two delivered packets are exactly the
 // reported loss runs, each starting at the sequence number the source gave
 // that index. The ordinals must agree with it, and the merger never holds
 // more than `max_waiting`.
@@ -37,6 +38,7 @@ use std::collections::BTreeMap;
 const HEADER: usize = 12;
 const START: u64 = 4 * 65_536;
 const WRAP: u64 = 65_536;
+const COUNT_LOST_GAPS: u32 = 4;
 
 struct Path {
     stream: u32,
@@ -64,7 +66,8 @@ fn identity(d: &[u8]) -> (u32, u64) {
 struct Truth {
     first_seqs: Vec<u16>,
     last: Option<(u32, u64)>,
-    emitted: BTreeMap<(u32, u64), u64>,
+    emitted: BTreeMap<(u32, u64), (u64, Instant)>,
+    horizon: Duration,
     passed: u64,
     runs: Vec<(u16, u64)>,
     next_ordinal: Option<u64>,
@@ -95,9 +98,11 @@ impl Truth {
         match output {
             MergeOutput::Packet(p) => {
                 let (stream, index) = identity(p.datagram());
-                if let Some(at) = self.emitted.insert((stream, index), self.passed) {
+                let arrived = p.arrived();
+                if let Some((at, first)) = self.emitted.insert((stream, index), (self.passed, arrived)) {
                     assert!(
-                        self.passed - at >= WRAP,
+                        self.passed - at >= WRAP
+                            || arrived.saturating_duration_since(first) > self.horizon,
                         "datagram {index} of stream {stream} emitted twice within a wrap"
                     );
                 }
@@ -153,6 +158,7 @@ fuzz_target!(|data: &[u8]| {
     let mut merger = SeamlessMerger::new(paths, bounds).expect("bounds are valid");
     let mut truth = Truth {
         first_seqs: vec![u16::from_be_bytes([data[2], data[1]])],
+        horizon: (bounds.max_skew + bounds.max_gap) * COUNT_LOST_GAPS,
         ..Truth::default()
     };
     // Each path starts up to three wraps of the sequence space behind, to

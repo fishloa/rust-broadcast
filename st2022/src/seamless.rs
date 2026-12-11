@@ -97,16 +97,27 @@
 //! # Late copies
 //!
 //! A copy that arrives after its datagram's `PT` cannot be used (§7). The
-//! merger remembers the datagrams it emitted (two CRC-32s each, as above)
-//! for one wrap of output positions, every packet emitted or reported lost
-//! counting one, across resynchronisations: inside a wrap no two datagrams
-//! of one stream share a sequence number, so a datagram equal to one of
-//! them is that datagram again (§6). Such a copy is never used again, from
-//! any path, before or after a resynchronisation, and its path is reported.
-//! A copy of something emitted longer ago carries nothing that tells it from
-//! a new datagram (Annex A: the sequence number places nothing beyond a
-//! wrap): a path that late is adopted only as a new stream, after the
-//! stream it copies has ended, and reported as below.
+//! merger remembers the datagrams it emitted (two CRC-32s each, as above),
+//! across resynchronisations, for one wrap of output positions (every
+//! packet emitted or reported lost counting one) and for four times
+//! `max_skew + max_gap` of arrival time, the silence on every path after
+//! which the counts are dropped (above). Inside both bounds no two
+//! datagrams of one stream share a sequence number, and no silence can have
+//! restarted the stream, so a datagram equal to one of them is that
+//! datagram again (§6): it is never used again, from any path, before or
+//! after a resynchronisation, and its path is reported. Beyond either bound
+//! an identical datagram carries nothing that tells it from a sender
+//! replaying or restarting with the same sequence numbers and timestamps
+//! (Annex A: the sequence number places nothing beyond a wrap): it is
+//! adopted only as a new stream, during an outage, and reported as below.
+//!
+//! The two CRC-32s are linear codes, not a cryptographic hash: two different
+//! datagrams share both by accident about once in 2^64, but whoever controls
+//! a datagram's payload can build one whose fingerprints equal a remembered
+//! datagram's, and the merger then drops it as a late copy, fresh content
+//! included. The merger holds no key to prevent that, so it is a stated
+//! limit: every path is trusted to carry the one sender's stream (§6). A
+//! held datagram (one not yet emitted) is compared byte for byte.
 //!
 //! # Adopting a new stream
 //!
@@ -737,7 +748,7 @@ pub struct SeamlessMerger<D> {
     gap: Duration,
     delivered: BTreeMap<i64, (Fingerprint, Instant)>,
     emitted: VecDeque<(u64, Fingerprint)>,
-    emitted_prints: BTreeMap<Fingerprint, u64>,
+    emitted_prints: BTreeMap<Fingerprint, (u64, Instant)>,
     passed_before: u64,
     match_until: Option<Instant>,
     out: VecDeque<MergeOutput<D>>,
@@ -1056,6 +1067,15 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         now.saturating_duration_since(seen) <= allowance
     }
 
+    /// How long a silence on every path loses every count: the sequence
+    /// number can have moved past the window meanwhile.
+    fn count_lost_after(&self) -> Duration {
+        self.bounds
+            .max_skew
+            .saturating_add(self.bounds.max_gap)
+            .saturating_mul(OUTAGE_COUNT_GAPS)
+    }
+
     fn is_live_member(&self, index: usize, now: Instant) -> bool {
         matches!(self.paths[index].standing, Standing::Member { .. })
             && self.paths[index].seen.is_some()
@@ -1077,14 +1097,9 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         }
         let index = held.path.0;
         let now = held.arrived;
-        let allowance = self
-            .bounds
-            .max_skew
-            .saturating_add(self.bounds.max_gap)
-            .saturating_mul(OUTAGE_COUNT_GAPS);
         if self
             .last_new
-            .is_some_and(|last| now.saturating_duration_since(last) > allowance)
+            .is_some_and(|last| now.saturating_duration_since(last) > self.count_lost_after())
         {
             // Every path was silent past the sender's stated gap. Nothing
             // received since then carries a count across it: the next
@@ -1583,9 +1598,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         let at = self.passed_before.saturating_add(ext);
         let print = Fingerprint::of(held.datagram.as_ref());
         self.forget_emitted(at);
-        if self.emitted_prints.insert(print, at).is_none() {
-            self.emitted.push_back((at, print));
-        }
+        self.emitted_prints.insert(print, (at, held.arrived));
+        self.emitted.push_back((at, print));
         self.out.push_back(MergeOutput::Packet(MergedPacket {
             datagram: held.datagram,
             path: held.path,
@@ -1609,22 +1623,35 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             && at.saturating_add(EMITTED_SPAN) <= now
         {
             self.emitted.pop_front();
-            self.emitted_prints.remove(&print);
+            if self
+                .emitted_prints
+                .get(&print)
+                .is_some_and(|(stored, _)| *stored == at)
+            {
+                self.emitted_prints.remove(&print);
+            }
         }
     }
 
     /// Whether `held`, at the output position `at`, equals a datagram the
-    /// output emitted less than a wrap of the sequence space before it: a
-    /// copy arriving after that datagram's `PT` (ST 2022-7:2019 §7), which
-    /// no path may source again, before or after a resynchronisation (§6: a
-    /// copy is identical, header and payload).
+    /// output emitted less than a wrap of the sequence space before it and
+    /// arrives no later than [`Self::count_lost_after`] after it: a copy
+    /// arriving after that datagram's `PT` (ST 2022-7:2019 §7), which no path
+    /// may source again, before or after a resynchronisation (§6: a copy is
+    /// identical, header and payload). Later than that, a silence on every
+    /// path would have lost the count, so an identical datagram is a sender
+    /// replaying or restarting, not a copy.
     fn late_copy(&mut self, held: &Held<D>, at: u64) -> bool {
         self.forget_emitted(self.passed());
+        let horizon = self.count_lost_after();
         !self.emitted_prints.is_empty()
             && self
                 .emitted_prints
                 .get(&Fingerprint::of(held.datagram.as_ref()))
-                .is_some_and(|emitted| emitted.saturating_add(EMITTED_SPAN) > at)
+                .is_some_and(|(emitted, arrived)| {
+                    emitted.saturating_add(EMITTED_SPAN) > at
+                        && held.arrived.saturating_duration_since(*arrived) <= horizon
+                })
     }
 
     /// Whether a datagram emitted before the current stream was adopted is
