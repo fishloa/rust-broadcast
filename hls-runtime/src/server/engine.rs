@@ -5038,6 +5038,24 @@ mod tests {
     }
 
     #[test]
+    fn iframe_cold_hold_wins_over_part_without_msn() {
+        let (_trunk, origin, writer) = make_cold_origin(true);
+        part(&writer, 1, 0, true);
+        let response = origin.resolve(
+            iframe_playlist_request(BlockingQuery {
+                hls_part: Some(0),
+                ..BlockingQuery::default()
+            }),
+            stage::Instant::ZERO,
+            AwaitPolicy::new(stage::Instant::from_nanos(COLD_HOLD_DEADLINE_NS)),
+        );
+        assert!(
+            matches!(response, EgressResponse::Await { .. }),
+            "today's iframe resolver checks the cold hold first"
+        );
+    }
+
+    #[test]
     fn cold_iframe_playlist_request_is_answered_once_a_segment_closes() {
         let trunk = Trunk::new(
             test_harness::plane::trunk_config()
