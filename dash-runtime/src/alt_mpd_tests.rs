@@ -206,7 +206,7 @@ fn no_jump_2_runs_only_the_latest_skipped_event() {
 /// the Period still execute.
 #[test]
 fn a_seek_during_an_alternative_presentation_does_not_stick() {
-    let mpd = two_events("maxDuration=\"10\"", "maxDuration=\"10\"");
+    let mpd = two_events("maxDuration=\"10\" clip=\"false\"", "maxDuration=\"10\"");
     let mut sch = loaded(&mpd, true);
     execute(sch.on_playhead(s(0)));
     sch.on_seek_start(s(5));

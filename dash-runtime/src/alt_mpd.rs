@@ -20,17 +20,18 @@
 //!
 //! Readings the code takes:
 //!
-//! * The resumption time RT can lie inside the event's own active interval
-//!   (always for an insertion, RT = PRTA). 5.16.2.2.5 step 1 resets the
-//!   queue at RT and step 2 would then execute the same event again, without
-//!   end. The event just returned from is held out of the queue until the
-//!   next seek; other events are unaffected.
-//! * Table 57 is followed as printed. For a delayed replacement with
-//!   `@clip` true and no `@returnOffset` that gives `RT = PRT + APDA`, an
-//!   earlier time than the playhead at the end of the alternative
-//!   presentation. Annex G.29.1 (informative) instead says such an event
-//!   resumes "at 57 s, no matter what", which is `PRTA + APDA`; the
-//!   normative table is kept and the conflict is pinned by a test.
+//! * An event executes when the playhead enters its active interval
+//!   (5.16.2.2.1: a join, a seek, or reaching PRT). The resumption time RT
+//!   can lie inside the interval of the event just played (always for an
+//!   insertion) or of an event around it; returning there is not an entry,
+//!   so each event executed in the current traversal of its interval stays
+//!   out of the queue until the playhead leaves the interval or seeks.
+//! * A replacement without `@returnOffset` resumes at `PRTA + APDA`, as
+//!   Table 62 (`@returnOffset`, with its NOTE 1: the playhead of the main
+//!   presentation when the alternative ended), the 5.16.4 introduction and
+//!   G.29.1 say. Table 57's `@clip` line (`PRT + APDA`) disagrees with all
+//!   three and would rewind a late execution by `PRTA - PRT`; it is not
+//!   followed (recorded in `docs/dash-runtime/DESIGN.md` section 14).
 //! * An absent `Event@duration` makes the event active until the end of its
 //!   Period (5.16.3, 5.16.4); the caller passes that end, `None` when the
 //!   Period is open-ended.
@@ -41,7 +42,7 @@
 //!   start takes the count back (5.16.2.2.6 NOTE 3).
 //! * `execution-delta` is written in seconds with up to six decimals.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 use broadcast_core::impl_spec_display;
@@ -298,9 +299,12 @@ pub(crate) struct AltScheduler {
     queue: Vec<u64>,
     playing: Option<Playing>,
     seeking: Option<Duration>,
-    /// The event just returned from, held out of the queue until a seek or
-    /// an MPD update.
-    returned: Option<u64>,
+    /// Events executed during the current traversal of their active
+    /// interval: a return into the interval is not an entry (5.16.2.2.1).
+    entered: BTreeSet<u64>,
+    /// No-jump events a forward seek skipped, to execute in order once
+    /// resolved (5.16.2.2.7).
+    pending_no_jump: VecDeque<u64>,
 }
 
 fn apda(event: &AltEvent, apd: Option<Duration>, prta: Duration) -> Option<Duration> {
@@ -336,8 +340,7 @@ fn resumption(
     let rt = match (event.kind, event.return_offset) {
         (AltKind::Insert, _) => prta,
         (AltKind::Replace, Some(ro)) => event.prt.saturating_add(ro),
-        (AltKind::Replace, None) if !event.clip => prta.saturating_add(apda),
-        (AltKind::Replace, None) => event.prt.saturating_add(apda),
+        (AltKind::Replace, None) => prta.saturating_add(apda),
     };
     match (event.kind, window) {
         (AltKind::Replace, Some(w)) => rt.clamp(w.start, w.live_edge.max(w.start)),
@@ -359,7 +362,7 @@ impl AltScheduler {
             .values()
             .filter(|e| e.event.before_end(php))
             .filter(|e| !e.event.execute_once || e.count == 0)
-            .filter(|e| self.returned != Some(e.event.id))
+            .filter(|e| !self.entered.contains(&e.event.id))
             .map(|e| (e.event.prt, e.event.id))
             .collect();
         ids.sort_unstable();
@@ -406,10 +409,18 @@ impl AltScheduler {
     /// unresolved (a late join), as `(id, uri)`.
     #[must_use]
     pub fn due_resolutions(&self, php: Duration) -> Vec<(u64, String)> {
-        self.queue
+        let skipped = self
+            .pending_no_jump
             .iter()
             .filter_map(|id| self.table.get(id))
-            .filter(|e| !e.resolved && e.event.ert <= php && e.event.before_end(php))
+            .filter(|e| !e.resolved);
+        let queued = self
+            .queue
+            .iter()
+            .filter_map(|id| self.table.get(id))
+            .filter(|e| !e.resolved && e.event.ert <= php && e.event.before_end(php));
+        skipped
+            .chain(queued)
             .map(|e| (e.event.id, e.event.uri.clone()))
             .collect()
     }
@@ -436,6 +447,7 @@ impl AltScheduler {
     /// event leaves the queue (5.16.2.2.1 step 2).
     pub fn on_resolution_failed(&mut self, id: u64) {
         self.queue.retain(|q| *q != id);
+        self.pending_no_jump.retain(|q| *q != id);
     }
 
     /// The host could not start the presentation of the last
@@ -453,6 +465,9 @@ impl AltScheduler {
     /// PRT of the first queued event.
     #[must_use]
     pub fn next_prt(&self) -> Option<Duration> {
+        if !self.pending_no_jump.is_empty() {
+            return Some(Duration::ZERO);
+        }
         self.queue
             .first()
             .and_then(|id| self.table.get(id))
@@ -462,13 +477,28 @@ impl AltScheduler {
     /// `Event@id` of the first queued event.
     #[must_use]
     pub fn next_id(&self) -> Option<u64> {
-        self.queue.first().copied()
+        self.pending_no_jump
+            .front()
+            .or_else(|| self.queue.first())
+            .copied()
     }
 
     /// 5.16.2.2.5 step 2: the main playhead moved to `php`.
     pub fn on_playhead(&mut self, php: Duration) -> Option<AltStep> {
         if self.playing.is_some() || self.seeking.is_some() {
             return None;
+        }
+        let table = &self.table;
+        self.entered
+            .retain(|id| table.get(id).is_some_and(|e| e.event.before_end(php)));
+        while let Some(&id) = self.pending_no_jump.front() {
+            if !self.table.get(&id).is_some_and(|e| e.resolved) {
+                return None;
+            }
+            self.pending_no_jump.pop_front();
+            if let Some(step) = self.execute(id, php) {
+                return Some(step);
+            }
         }
         while let Some(&id) = self.queue.first() {
             let entry = self.table.get(&id)?;
@@ -497,6 +527,7 @@ impl AltScheduler {
         }
         entry.count += 1;
         entry.prta = Some(prta);
+        self.entered.insert(id);
         let late = prta.saturating_sub(entry.event.prt);
         let start_offset = if entry.event.kind == AltKind::Replace && entry.event.start_with_offset
         {
@@ -535,44 +566,43 @@ impl AltScheduler {
     fn finish(&mut self, played: Duration, window: Option<LiveWindow>) -> Option<AltStep> {
         let p = self.playing.take()?;
         let at = resumption(&p.event, p.prta, played, window);
-        self.returned = Some(p.event.id);
         self.reset_queue(at);
         Some(AltStep::Resume { id: p.event.id, at })
     }
 
-    /// 5.16.2.2.7: a seek starts at `from`; the queue is emptied.
+    /// 5.16.2.2.7: a seek starts at `from`; the queue is emptied, an
+    /// alternative presentation playing is abandoned, and the playhead will
+    /// enter whatever interval it lands in anew.
     pub fn on_seek_start(&mut self, from: Duration) {
         self.queue.clear();
-        self.returned = None;
+        self.entered.clear();
+        self.pending_no_jump.clear();
+        self.playing = None;
         self.seeking = Some(from);
     }
 
-    /// 5.16.2.2.7: the seek ended at `to`. A no-jump event skipped by a
-    /// forward seek is executed: with `@noJump` 1 the earliest such event
-    /// first (the next ones run at later playhead calls), with 2 only the
-    /// latest. Then the queue is reset and the playhead processed.
+    /// 5.16.2.2.7: the seek ended at `to`. The no-jump events a forward
+    /// seek skipped (`from <= PRT` and `EAP <= to`) are executed at `to`:
+    /// with `@noJump` 1 every one, in PRT order, one after the other; with 2
+    /// only the latest. One that is not resolved yet waits for its
+    /// alternative MPD ([`Self::due_resolutions`] names it). Then the queue
+    /// is reset and the playhead processed.
     pub fn on_seek_end(&mut self, to: Duration) -> Option<AltStep> {
         let from = self.seeking.take()?;
         let mut skipped: Vec<(Duration, u64, i64)> = self
             .table
             .values()
-            .filter(|e| e.event.no_jump != 0)
+            .filter(|e| matches!(e.event.no_jump, NO_JUMP_ALL | NO_JUMP_LATEST))
             .filter(|e| from <= e.event.prt && e.event.eap.is_some_and(|eap| eap <= to))
+            .filter(|e| !e.event.execute_once || e.count == 0)
             .map(|e| (e.event.prt, e.event.id, e.event.no_jump))
             .collect();
         skipped.sort_unstable();
         if skipped.iter().any(|s| s.2 == NO_JUMP_LATEST) {
             skipped = skipped.split_off(skipped.len() - 1);
         }
+        self.pending_no_jump = skipped.into_iter().map(|(_, id, _)| id).collect();
         self.reset_queue(to);
-        for (_, id, mode) in skipped {
-            if mode != NO_JUMP_ALL && mode != NO_JUMP_LATEST {
-                continue;
-            }
-            if let Some(step) = self.execute(id, to) {
-                return Some(step);
-            }
-        }
         self.on_playhead(to)
     }
 
