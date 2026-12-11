@@ -242,6 +242,9 @@ const MAX_HELD: usize = 1 << 24;
 /// Independent validating copies needed to accept a restart that reuses a
 /// sequence number the stream already emitted.
 const MIN_RESTART_COPIES: usize = 2;
+/// How many different datagrams of one sequence number are remembered
+/// across wraps: the class-derived window divided by the sequence space.
+const MAX_WRAPS: usize = MAX_HELD / 65_536;
 const RTP_DATAGRAM: &str = "RTP datagram";
 const RTCP_PACKET: &str = "RTCP packet";
 const RTP_SEQUENCE: &str = "RTP sequence";
@@ -614,7 +617,7 @@ struct Startup<D> {
 /// against: its CRC-32 read forwards and read backwards. Two different
 /// datagrams share one CRC about once in 2^32; the two readings are
 /// different codes, so they share both about once in 2^64.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Fingerprint {
     forward: u32,
     backward: u32,
@@ -722,7 +725,7 @@ pub struct SeamlessMerger<D> {
     delivered: BTreeMap<i64, (Fingerprint, Instant)>,
     recent: VecDeque<(i64, Fingerprint)>,
     recent_by_seq: BTreeMap<u16, Fingerprint>,
-    emitted_seq: BTreeSet<u16>,
+    emitted_print: BTreeMap<u16, BTreeSet<Fingerprint>>,
     match_until: Option<Instant>,
     resync_at: Option<Instant>,
     out: VecDeque<MergeOutput<D>>,
@@ -789,7 +792,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             delivered: BTreeMap::new(),
             recent: VecDeque::new(),
             recent_by_seq: BTreeMap::new(),
-            emitted_seq: BTreeSet::new(),
+            emitted_print: BTreeMap::new(),
             match_until: None,
             resync_at: None,
             out: VecDeque::new(),
@@ -903,7 +906,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         self.delivered.clear();
         self.recent.clear();
         self.recent_by_seq.clear();
-        self.emitted_seq.clear();
+        self.emitted_print.clear();
         self.match_until = None;
         for path in &mut self.paths {
             path.stale_seen = false;
@@ -1224,7 +1227,12 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         self.edge = self.edge.max(label);
         let print = Fingerprint::of(held.datagram.as_ref());
         self.recent_by_seq.insert(held.seq.get(), print);
-        self.emitted_seq.insert(held.seq.get());
+        let prints = self.emitted_print.entry(held.seq.get()).or_default();
+        prints.insert(print);
+        if prints.len() > MAX_WRAPS {
+            prints.clear();
+            prints.insert(print);
+        }
         self.recent.push_back((label, print));
         let oldest = self.expected().saturating_sub(WRAP);
         while self.recent.front().is_some_and(|(at, _)| *at < oldest) {
@@ -1508,6 +1516,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         let now = held.arrived;
         let ssrc = held.ssrc;
         let first_seq = held.seq.get();
+        let first_print = Fingerprint::of(held.datagram.as_ref());
         if self.ssrc == Some(ssrc) {
             let label = self.label_from(self.edge - REORDER_SPAN, held.seq);
             let print = Fingerprint::of(held.datagram.as_ref());
@@ -1547,7 +1556,12 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 adopted.extend(path.run.take().into_iter().flat_map(|run| run.packets));
             }
         }
-        if self.emitted_seq.contains(&first_seq) && copies < MIN_RESTART_COPIES {
+        if self
+            .emitted_print
+            .get(&first_seq)
+            .is_some_and(|prints| prints.contains(&first_print))
+            && copies < MIN_RESTART_COPIES
+        {
             // One path replaying sequence numbers the stream already emitted
             // cannot prove a restart; two independent copies can.
             return;
