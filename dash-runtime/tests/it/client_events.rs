@@ -242,12 +242,16 @@ fn the_callback_escapes_the_period_id_as_one_segment() {
         ("x?y", "http://c.test/n/x%3Fy/selection?parameter=p"),
         ("x#y", "http://c.test/n/x%23y/selection?parameter=p"),
         ("a/b", "http://c.test/n/a%2Fb/selection?parameter=p"),
-        ("..", "http://c.test/n/%2E%2E/selection?parameter=p"),
     ] {
         assert_eq!(
-            callback_url(&base, "http://c.test/n/", id, "p").unwrap().as_str(),
+            callback_url(&base, "http://c.test/n/", id, "p")
+                .unwrap()
+                .as_str(),
             want,
             "{id}"
         );
+    }
+    for dots in [".", ".."] {
+        assert!(callback_url(&base, "http://c.test/n/", dots, "p").is_err());
     }
 }

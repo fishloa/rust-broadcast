@@ -12,7 +12,8 @@
 //!
 //! Readings the code takes:
 //!
-//! * The callback URL is `@contactURL` joined with `<Period@id>/selection`,
+//! * The callback URL is `@contactURL` with the path segments `<Period@id>`
+//!   (one segment, escaped) and `selection` appended,
 //!   with the query `parameter=<Selection@parameter>`: the only form L.3.3
 //!   gives, in all three of its examples; the text names the query key
 //!   `parameter` and its value the chosen `@parameter`.
@@ -80,6 +81,10 @@ pub enum NonLinearError {
     /// `@contactURL` with the Period id does not form a URL.
     #[error("SelectionInfo@contactURL does not form a URL")]
     InvalidContactUrl,
+    /// A `Period@id` of `.` or `..` cannot be one URL path segment: URL
+    /// parsing (RFC 3986 section 5.2.4, WHATWG) removes it, escaped or not.
+    #[error("Period@id is a dot segment and cannot be a callback path segment")]
+    UnrepresentablePeriodId,
 }
 
 impl NonLinearError {
@@ -90,6 +95,7 @@ impl NonLinearError {
             Self::MissingSelectionInfo => "missing_selection_info",
             Self::InvalidData => "invalid_data",
             Self::InvalidContactUrl => "invalid_contact_url",
+            Self::UnrepresentablePeriodId => "unrepresentable_period_id",
         }
     }
 }
@@ -173,16 +179,17 @@ pub fn callback_url(
     period_id: &str,
     parameter: &str,
 ) -> Result<Url, NonLinearError> {
-    let mut contact = base
+    let mut url = base
         .join(contact_url)
         .map_err(|_| NonLinearError::InvalidContactUrl)?;
-    if !contact.path().ends_with('/') {
-        let path = format!("{}/", contact.path());
-        contact.set_path(&path);
+    if matches!(period_id, "." | "..") {
+        return Err(NonLinearError::UnrepresentablePeriodId);
     }
-    let mut url = contact
-        .join(&format!("{period_id}/{SELECTION_PATH}"))
-        .map_err(|_| NonLinearError::InvalidContactUrl)?;
+    url.path_segments_mut()
+        .map_err(|()| NonLinearError::InvalidContactUrl)?
+        .pop_if_empty()
+        .push(period_id)
+        .push(SELECTION_PATH);
     url.query_pairs_mut()
         .clear()
         .append_pair(SELECTION_KEY, parameter);
