@@ -239,6 +239,9 @@ const OUTAGE_COUNT_GAPS: u32 = 4;
 /// 16-bit sequence space, far above every Table 1 class at its listed rate
 /// (class C HBR at 4.1 Mpps needs about 615 000).
 const MAX_HELD: usize = 1 << 24;
+/// Independent validating copies needed to accept a restart that reuses a
+/// sequence number the stream already emitted.
+const MIN_RESTART_COPIES: usize = 2;
 const RTP_DATAGRAM: &str = "RTP datagram";
 const RTCP_PACKET: &str = "RTCP packet";
 const RTP_SEQUENCE: &str = "RTP sequence";
@@ -1544,7 +1547,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 adopted.extend(path.run.take().into_iter().flat_map(|run| run.packets));
             }
         }
-        if self.emitted_seq.contains(&first_seq) && copies < 2 {
+        if self.emitted_seq.contains(&first_seq) && copies < MIN_RESTART_COPIES {
             // One path replaying sequence numbers the stream already emitted
             // cannot prove a restart; two independent copies can.
             return;
