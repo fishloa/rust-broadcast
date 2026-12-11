@@ -260,6 +260,20 @@ fn timeout_or_default(timeout: Duration, fallback: Duration) -> Duration {
 /// or pipeline call that doesn't itself observe shutdown mid-flight.
 const SUPERVISOR_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
+pub(crate) async fn join_supervisor(handle: tokio::task::JoinHandle<()>, label: &str) {
+    let abort_handle = handle.abort_handle();
+    if tokio::time::timeout(SUPERVISOR_SHUTDOWN_GRACE, handle)
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            %label,
+            "task did not exit within the shutdown grace period; aborting"
+        );
+        abort_handle.abort();
+    }
+}
+
 /// One stream's shared store plus the `Output`s configured to serve it.
 pub type StreamRoute = (Arc<RouteHandle>, Vec<Arc<dyn Output>>);
 
@@ -1578,17 +1592,7 @@ async fn serve_with_registry_impl(
     // route's supervisor task in orderly fashion, aborting any stragglers
     // rather than leaving them running detached past `serve`'s return.
     for (name, handle) in supervisor_handles {
-        let abort_handle = handle.abort_handle();
-        if tokio::time::timeout(SUPERVISOR_SHUTDOWN_GRACE, handle)
-            .await
-            .is_err()
-        {
-            tracing::warn!(
-                route = %name,
-                "supervisor task did not exit within the shutdown grace period; aborting"
-            );
-            abort_handle.abort();
-        }
+        join_supervisor(handle, &name).await;
     }
 
     for store in stores {

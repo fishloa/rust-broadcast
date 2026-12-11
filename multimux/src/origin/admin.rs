@@ -1044,28 +1044,9 @@ impl TestHooks {
 /// lock across it (see this module's own "Concurrency" docs).
 async fn drain_route(runtime: RouteRuntime) {
     runtime.cancel.cancel();
-    let abort_handle = runtime.handle.abort_handle();
-    if tokio::time::timeout(SUPERVISOR_SHUTDOWN_GRACE, runtime.handle)
-        .await
-        .is_err()
-    {
-        tracing::warn!(
-            "admin: route supervisor task did not exit within the shutdown grace period; \
-             aborting"
-        );
-        abort_handle.abort();
-    }
+    super::join_supervisor(runtime.handle, "admin: route supervisor").await;
     for h in runtime.push_handles {
-        let abort_handle = h.abort_handle();
-        if tokio::time::timeout(SUPERVISOR_SHUTDOWN_GRACE, h)
-            .await
-            .is_err()
-        {
-            tracing::warn!(
-                "admin: push task did not exit within the shutdown grace period; aborting"
-            );
-            abort_handle.abort();
-        }
+        super::join_supervisor(h, "admin: push task").await;
     }
 }
 
