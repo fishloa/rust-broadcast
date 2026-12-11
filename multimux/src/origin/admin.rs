@@ -1679,6 +1679,27 @@ mod tests {
         let _routes = registry.list_routes();
     }
 
+    /// A route added through admin must carry the base config's warm limit and
+    /// blocking wait, and name its input kind for damage metrics.
+    #[tokio::test]
+    async fn add_route_carries_the_base_config_route_settings() {
+        let ctx = RegistryContext {
+            base_config: Config::default()
+                .with_blocking_wait_timeout(std::time::Duration::from_secs(11))
+                .with_max_concurrent_warms_per_route(3),
+            ..ctx_for_tests()
+        };
+        let registry = RouteRegistry::new(ctx, None);
+        registry
+            .add_route(rtsp_route("cam", "rtsp://127.0.0.1:554/s"))
+            .await
+            .expect("add");
+        let store = Arc::clone(&registry.inner.read().get("cam").expect("route").store);
+        assert_eq!(store.blocking_wait(), std::time::Duration::from_secs(11));
+        assert_eq!(store.warm_permits(), 3);
+        assert_eq!(store.input_kind(), "rtsp");
+    }
+
     /// Lets every spawned task run until it is blocked. On the current-thread test runtime this
     /// is exact (no timers are involved), so a "has not finished yet" check after it cannot
     /// pass merely because a loaded machine had not scheduled the task.

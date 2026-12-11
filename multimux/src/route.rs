@@ -2233,6 +2233,11 @@ impl RouteHandle {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn warm_permits(&self) -> usize {
+        self.warms.available_permits()
+    }
+
     /// Retire every parked archive predecessor ([`Self::continue_from`], or
     /// a program displaced by a reconnect) that no program of this route has
     /// taken over: archive what it closed, release its recorder (and the
