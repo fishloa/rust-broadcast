@@ -9,6 +9,7 @@
 //! `crate::source::advance_route` were never called (the exact failure mode
 //! that call exists to prevent — a route that ingests but serves nothing).
 
+use crate::seam_tests::support::get_non_empty;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -152,22 +153,6 @@ async fn a_damaged_file_reaches_the_route_damage_metric() {
         seen,
         "a continuity gap in a played file must reach the route's damage metric"
     );
-}
-
-/// Fetches `url`, asserting `200 OK` and a non-empty body.
-async fn get_non_empty(client: &reqwest::Client, url: &str) -> bytes::Bytes {
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .unwrap_or_else(|e| panic!("GET {url} failed: {e}"));
-    assert_eq!(resp.status(), reqwest::StatusCode::OK, "GET {url}");
-    let body = resp
-        .bytes()
-        .await
-        .unwrap_or_else(|e| panic!("reading body of {url} failed: {e}"));
-    assert!(!body.is_empty(), "GET {url}: body must be non-empty");
-    body
 }
 
 /// Extract the `seg-*.m4s` URIs referenced by a rendered media playlist.

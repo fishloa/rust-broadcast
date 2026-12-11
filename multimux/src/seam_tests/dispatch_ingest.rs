@@ -63,6 +63,7 @@
 //! caught here too for the `Custom` dispatch path specifically, not just by
 //! every built-in source's own loopback tests.
 
+use crate::seam_tests::support::get_non_empty;
 use broadcast_core::ids::TrackId;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -137,23 +138,6 @@ fn first_segment_uri(playlist: &str) -> &str {
         .unwrap_or_else(|| panic!("no .m4s in playlist: {playlist}"))
         + ".m4s".len();
     &rest[..end]
-}
-
-/// Fetches `url`, asserting `200 OK` and a non-empty body -- returns the
-/// bytes so a caller can assert further (e.g. structural conformance).
-async fn get_non_empty(client: &reqwest::Client, url: &str) -> bytes::Bytes {
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .unwrap_or_else(|e| panic!("GET {url} failed: {e}"));
-    assert_eq!(resp.status(), reqwest::StatusCode::OK, "GET {url}");
-    let body = resp
-        .bytes()
-        .await
-        .unwrap_or_else(|e| panic!("reading body of {url} failed: {e}"));
-    assert!(!body.is_empty(), "GET {url}: body must be non-empty");
-    body
 }
 
 /// Real fixture bytes in through `InputSpec::TsUdp` (a real UDP socket

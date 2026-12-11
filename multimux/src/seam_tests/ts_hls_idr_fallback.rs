@@ -11,6 +11,7 @@ use crate::config::{
 use crate::dvr::DvrConfig;
 use crate::output::OutputKind;
 use crate::registry::SchemeRegistry;
+use crate::seam_tests::support::mux_ts;
 use broadcast_bitstream::{NalCodec, access_unit_is_idr};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -20,24 +21,6 @@ use transmux::pipeline::{CodecConfig, Sample};
 
 use crate::support::listener;
 use listener::bind_tcp;
-
-/// Mux a whole `Media` through one TS muxer stage.
-fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
-    let mut stage = transmux::TsMuxStage::new(
-        Some(transmux::DEFAULT_PSI_INTERVAL),
-        u64::MAX,
-        test_harness::limits::ts_max_pcr_fill(),
-    );
-    let out = test_harness::collect::drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
-        .expect("mux to TS");
-    let mut bytes = Vec::new();
-    for output in out {
-        if let transmux::mux_stage::MuxOutput::Bytes(chunk) = output {
-            bytes.extend_from_slice(&chunk);
-        }
-    }
-    bytes
-}
 
 const ADMIN_TOKEN: &str = "ts-hls-idr-fallback-admin";
 const HANG_GUARD: Duration = Duration::from_secs(60);

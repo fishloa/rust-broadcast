@@ -8,6 +8,7 @@
 //! The browser-driven WHIP test (`whip_ingest.rs`) is separate and skips
 //! without Node/Chromium; nothing in this file needs either.
 
+use crate::seam_tests::support::wait_until;
 use std::time::Duration;
 
 use crate::test_support::raw_http::{Resp, http};
@@ -67,18 +68,6 @@ fn etag_of(resp: &Resp) -> String {
     resp.header("etag")
         .expect("201 carries an ETag")
         .to_string()
-}
-
-/// Bounded condition wait (not a sleep).
-async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while !cond() {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "timed out waiting for: {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
 }
 
 fn fragment(ufrag: &str, candidate: &str) -> String {
