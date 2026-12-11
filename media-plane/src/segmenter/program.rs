@@ -816,6 +816,39 @@ impl AnySegmenter {
 
 /// One program's segmenting state: a [`SampleCursor`] on its driver-minted
 /// [`Trunk`], an [`LlHlsSegmenter`] fed from it, and the *same* `Trunk`'s own
+fn build_fmp4_segmenter(
+    config: &SegmenterConfig,
+    muxable: Vec<TrackSpec>,
+    next_seq: u32,
+    current_seg: u32,
+) -> transmux::Result<LlHlsSegmenter> {
+    LlHlsSegmenter::with_part_target_at(
+        muxable,
+        transmux::VIDEO_CLOCK_TIMESCALE,
+        config.target_duration,
+        config.part_target,
+        next_seq,
+        current_seg,
+        config.limits.pending,
+    )
+}
+
+fn build_ts_segmenter(
+    config: &SegmenterConfig,
+    tracks: Vec<TrackSpec>,
+    next_seq: u32,
+    target_duration: Duration,
+) -> transmux::Result<StreamingTsHlsSegmenter> {
+    StreamingTsHlsSegmenter::with_start_sequence(
+        tracks,
+        target_duration,
+        ts_segmenter_window(config),
+        u64::from(next_seq.saturating_sub(1)),
+        config.limits.pending,
+        config.limits.ts,
+    )
+}
+
 /// [`SegmentWriter`] the resulting parts/segments are published back
 /// through.
 ///
@@ -1089,6 +1122,20 @@ fn round_secs_u32(duration: Duration) -> u32 {
 }
 
 impl ProgramSegmenter {
+    fn rearm_start_gate(&mut self, fmp4: bool) {
+        self.start_gate_open = false;
+        self.start_gate_dropped = 0;
+        self.start_gate_video_dropped = 0;
+        self.start_gate_opened_logged = false;
+        if fmp4 {
+            self.gate_video_only = true;
+        } else {
+            self.idr_wait = transmux::IdrWait::new(self.idr_wait.bound());
+            self.idr_hold.clear();
+            self.idr_hold_bytes = 0;
+        }
+    }
+
     /// Start this run's media timeline where `route_handle` says `program`'s
     /// serving begins it (a no-op for the first run on a route): call once,
     /// right after [`Self::try_new`] and the program's publication, before
@@ -1183,14 +1230,11 @@ impl ProgramSegmenter {
                 if muxable.is_empty() {
                     return (None, Vec::new());
                 }
-                match LlHlsSegmenter::with_part_target_at(
+                match build_fmp4_segmenter(
+                    &config,
                     muxable,
-                    transmux::VIDEO_CLOCK_TIMESCALE,
-                    target_duration,
-                    part_target,
                     next_seq.value(),
                     next_seq.value(),
-                    config.limits.pending,
                 ) {
                     Ok(seg) => AnySegmenter::Fmp4(seg),
                     Err(e) => {
@@ -1222,13 +1266,11 @@ impl ProgramSegmenter {
                 {
                     return (None, events);
                 }
-                match StreamingTsHlsSegmenter::with_start_sequence(
+                match build_ts_segmenter(
+                    &config,
                     tracks.to_vec(),
+                    next_seq.value(),
                     core::time::Duration::from_secs(u64::from(target_secs)),
-                    ts_segmenter_window(&config),
-                    u64::from(next_seq.value().saturating_sub(1)),
-                    config.limits.pending,
-                    config.limits.ts,
                 ) {
                     Ok(seg) => AnySegmenter::Ts(seg.with_cut_policy(config.ts_cut_policy)),
                     Err(e) => {
@@ -1993,15 +2035,7 @@ impl ProgramSegmenter {
                         SegmentSeq::new(last_queued.unwrap_or(0)).saturating_next();
                     first_segment = Some(new_init_first_segment);
 
-                    match LlHlsSegmenter::with_part_target_at(
-                        muxable,
-                        transmux::VIDEO_CLOCK_TIMESCALE,
-                        self.config.target_duration,
-                        self.config.part_target,
-                        next_seq,
-                        current_seg,
-                        self.config.limits.pending,
-                    ) {
+                    match build_fmp4_segmenter(&self.config, muxable, next_seq, current_seg) {
                         Ok(seg) => {
                             if let Ok(init) = seg.init_segment() {
                                 events.push(SegmenterEvent::InitFrom {
@@ -2025,14 +2059,7 @@ impl ProgramSegmenter {
                             if !self.followers.is_empty() || !self.subtitle_followers.is_empty() {
                                 self.seg.record_part_cuts();
                             }
-                            // Re-arm the start-gate for the rebuilt track set
-                            // (issue #1425): a fresh segmenter must not emit a
-                            // segment until the first video sync sample again.
-                            self.start_gate_open = false;
-                            self.gate_video_only = true;
-                            self.start_gate_dropped = 0;
-                            self.start_gate_video_dropped = 0;
-                            self.start_gate_opened_logged = false;
+                            self.rearm_start_gate(true);
                             tracing::info!(
                                 "fMP4 segmenter rebuilt with updated track set for \
                                  mid-stream addition (resuming seq={next_seq} seg={current_seg})"
@@ -2062,13 +2089,11 @@ impl ProgramSegmenter {
                     if let Some(gap) = self.gap {
                         next_seq = next_seq.max(gap.resume_segment);
                     }
-                    match StreamingTsHlsSegmenter::with_start_sequence(
+                    match build_ts_segmenter(
+                        &self.config,
                         new_tracks.to_vec(),
+                        next_seq.value(),
                         self.config.target_duration,
-                        ts_segmenter_window(&self.config),
-                        u64::from(next_seq.value().saturating_sub(1)),
-                        self.config.limits.pending,
-                        self.config.limits.ts,
                     ) {
                         Ok(seg) => {
                             let mut seg = seg.with_cut_policy(self.config.ts_cut_policy);
@@ -2089,15 +2114,7 @@ impl ProgramSegmenter {
                                 }
                                 self.publish_in_stream_order(Vec::new(), segments);
                             }
-                            // Re-arm the start-gate for the rebuilt track set
-                            // (issue #1425).
-                            self.start_gate_open = false;
-                            self.start_gate_dropped = 0;
-                            self.start_gate_video_dropped = 0;
-                            self.start_gate_opened_logged = false;
-                            self.idr_wait = transmux::IdrWait::new(self.idr_wait.bound());
-                            self.idr_hold.clear();
-                            self.idr_hold_bytes = 0;
+                            self.rearm_start_gate(false);
                             tracing::info!(
                                 "TS segmenter rebuilt with updated track set for \
                                  mid-stream addition"
