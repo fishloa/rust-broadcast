@@ -169,10 +169,16 @@ suite multimux-interface2 -p multimux "${common[@]}" --lib -- "${nocap[@]}" \
   dashif_interface2_e2e
 # Every MPD the DASH-IF ingest sources push, through xmllint and the ed6 schema.
 suite dash-runtime-xsd -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" pushed_mpd_xsd
+# What the DASH-IF Interface-1 producer pushes, decoded by FFmpeg: a mid-GOP
+# start, lost media filled or left as a gap, the last segment
+# (REQUIRE_FFMPEG / REQUIRE_FFPROBE, set above, make a missing tool a failure).
+suite dash-runtime-cmaf-decode -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" cmaf_source
 # livesim2's cmaf-ingest-receiver (go install
 # github.com/Dash-Industry-Forum/livesim2/cmd/cmaf-ingest-receiver@v1.15.3, the
-# version the CI oracles job pins) is the DASH-IF Interface-1 reference
-# receiver of the dashif_cmaf_push output; our own receiver takes it too.
+# version, module hash and Go toolchain the CI oracles job pins) is the DASH-IF
+# Interface-1 reference receiver of the dashif_cmaf_push output: both namings
+# are pushed to it, its log is read for errors and FFmpeg decodes what it
+# stored; our own receiver takes the push too.
 suite multimux-livesim2 -p multimux "${common[@]}" --lib -- "${nocap[@]}" dashif_cmaf_push_e2e
 
 if [ "$mode" = local ]; then
