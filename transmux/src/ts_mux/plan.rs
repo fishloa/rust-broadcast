@@ -729,7 +729,9 @@ pub(super) fn emit_psi_pair(
 ) {
     for (pid, section, cc) in [(PAT_PID, pat, pat_cc), (PMT_PID, pmt, pmt_cc)] {
         for packet in packetise_section(pid, section, *cc) {
-            *cc = (packet[CC_OFFSET] & CC_MASK).wrapping_add(1) & CC_MASK;
+            *cc = ContinuityCounter::from_wire_masked(packet[CC_OFFSET])
+                .next()
+                .value();
             out.extend_from_slice(&packet);
         }
     }

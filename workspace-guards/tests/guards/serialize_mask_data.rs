@@ -593,11 +593,6 @@ pub const TABLE: &[Crate] = &[
                 "tp.packet[CC_OFFSET] & CC_MASK",
                 "extracts the continuity counter of a built packet: nothing is written",
             ),
-            (
-                "ts_mux/plan.rs",
-                "*cc = (packet[CC_OFFSET] & CC_MASK).wrapping_add(1) & CC_MASK;",
-                "reads back the continuity counter of a packet just built; the next value is masked to the wire field",
-            ),
         ],
     },
     Crate {
