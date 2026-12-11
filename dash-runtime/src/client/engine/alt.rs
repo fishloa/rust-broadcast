@@ -4,18 +4,25 @@
 //! their own range, and returns to the main presentation with
 //! [`DashClient::seek_to`].
 //!
-//! The playhead (PHP of Table 57) is the start of the next Media Segment the
-//! main presentation would request: segments at or past the PRT of a queued
-//! event are held back, and the event executes once everything before it is
-//! delivered, so the host receives one stream with a
-//! [`Output::Discontinuity`] at each switch.
+//! Main segments that start at or past the PRT of a queued event are held
+//! back. Once the event's alternative MPD is resolved, main samples whose
+//! presentation time reaches PRT are cut from the output, so the event
+//! executes at PRT (PRTA = PRT) or, for a join or seek inside its active
+//! interval, at the entry point; the return lands on the segment holding RT
+//! and the samples before RT are cut, so the host receives one stream with
+//! no repeated media and a [`Output::Discontinuity`] at each switch.
+//!
+//! Schedulers are keyed by Period identity (`Period@id`, else PeriodStart),
+//! which survives live MPD updates that renumber Periods.
 //!
 //! The alternative MPD URL is `@uri` resolved against the MPD URL, with the
 //! Annex I `altmpd` parameters of the MPD, Period and `EventStream` levels;
 //! the `urn:mpeg:dash:state:` identifiers are the scheduler's (I.4.2). The
 //! alternative presentation's duration APD is `@mediaPresentationDuration`
 //! (else the end of its last Period) for a static MPD and unbounded for a
-//! dynamic one; MPD anchors (C.4) in `@uri` are not applied.
+//! dynamic one; MPD anchors (C.4) in `@uri` are not applied. An MPD update
+//! during the alternative presentation that changes its APDA moves its end,
+//! and ends it at once when the new end has passed (5.16.2.2.4 NOTE 1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,26 +35,50 @@ use crate::mpd::urls::{REQUEST_ALT_MPD, alternative_mpd_request_params};
 /// routes each answer by its id alone.
 pub(crate) const ALT_ID_BASE: u32 = 1 << (u32::BITS - 2);
 
+/// A Period's identity across MPD updates.
+pub(super) type PeriodKey = String;
+
+const KEY_ID: &str = "id:";
+const KEY_START: &str = "start:";
+
+/// `Period@id`, else its PeriodStart in microseconds.
+pub(super) fn period_key(mpd: &Mpd, index: usize) -> Option<PeriodKey> {
+    let period = mpd.periods.get(index)?;
+    match &period.id {
+        Some(id) => Some(format!("{KEY_ID}{id}")),
+        None => period_timings(mpd)
+            .get(index)?
+            .start
+            .map(|s| format!("{KEY_START}{}", duration_micros(s))),
+    }
+}
+
+fn period_index(mpd: &Mpd, key: &str) -> Option<usize> {
+    (0..mpd.periods.len()).find(|&i| period_key(mpd, i).as_deref() == Some(key))
+}
+
 /// The alternative presentation being played.
 pub(super) struct Playing {
     pub(super) id: u64,
-    period: usize,
+    key: PeriodKey,
     pub(super) child: Box<DashClient>,
     /// ASO, microseconds into the alternative presentation.
     start_us: i128,
     /// APDA, when bounded.
     duration_us: Option<i128>,
+    /// An MPD update moved the end behind the playhead.
+    terminate: bool,
 }
 
 /// Alternative MPD state of the main client.
 #[derive(Default)]
 pub(super) struct AltState {
-    /// One scheduler per Period index holding Alternative MPD events.
-    schedulers: BTreeMap<usize, AltScheduler>,
+    /// One scheduler per Period holding Alternative MPD events.
+    schedulers: BTreeMap<PeriodKey, AltScheduler>,
     /// Resolved alternative MPDs, by event id: the URL and the document.
     resolved: BTreeMap<u64, (Url, Vec<u8>)>,
     /// Requests in flight, by event id: the Period and the URL sent.
-    fetching: BTreeMap<u64, (usize, Url)>,
+    fetching: BTreeMap<u64, (PeriodKey, Url)>,
     /// Event ids whose resolution failed for this execution.
     failed: BTreeSet<u64>,
     pub(super) playing: Option<Playing>,
@@ -69,6 +100,10 @@ fn duration_of(us: i128) -> Duration {
 }
 
 impl DashClient {
+    fn key_of(&self, index: usize) -> Option<PeriodKey> {
+        period_key(self.mpd.as_ref()?, index)
+    }
+
     /// Feed the Alternative MPD event `event` of Period `period` to its
     /// scheduler (5.16.2.2.4).
     pub(super) fn receive_alt_event(
@@ -77,10 +112,13 @@ impl DashClient {
         event: AltEvent,
         status: Option<broadcast_dash::EventStatus>,
     ) {
+        let Some(key) = self.key_of(period) else {
+            return;
+        };
         let php = self.alt_playhead(period).unwrap_or_default();
         self.alt
             .schedulers
-            .entry(period)
+            .entry(key)
             .or_default()
             .on_receive(event, status, php);
     }
@@ -107,11 +145,25 @@ impl DashClient {
         best.map(duration_of)
     }
 
+    fn scheduler_of_run(&self, pi: usize) -> Option<&AltScheduler> {
+        let key = self.key_of(self.periods.get(pi)?.index)?;
+        self.alt.schedulers.get(&key)
+    }
+
     /// The Period-relative time main segments must not reach in run `pi`:
-    /// the PRT of the first queued event of its Period.
-    pub(super) fn alt_gate_us(&self, pi: usize) -> Option<i128> {
-        let index = self.periods.get(pi)?.index;
-        self.alt.schedulers.get(&index)?.next_prt().map(micros)
+    /// the PRT of the first queued event of its Period. Once that event is
+    /// resolved, the run's samples from PRT on are cut from the output.
+    pub(super) fn alt_gate_us(&mut self, pi: usize) -> Option<i128> {
+        let sched = self.scheduler_of_run(pi)?;
+        let gate = sched.next_prt().map(micros)?;
+        if sched
+            .next_id()
+            .is_some_and(|id| self.alt.resolved.contains_key(&id))
+        {
+            let run = &mut self.periods[pi];
+            run.trim_until_us = Some(gate.max(run.entry_us.unwrap_or(0)));
+        }
+        Some(gate)
     }
 
     /// Whether an alternative presentation is playing.
@@ -129,8 +181,12 @@ impl DashClient {
         let mpd = self.mpd.as_ref()?;
         let document = self.doc_url.as_ref()?;
         let mut found = None;
-        'periods: for (&period, sched) in &self.alt.schedulers {
-            let Some(php) = self.alt_playhead(period) else {
+        let mut unusable = Vec::new();
+        'periods: for (key, sched) in &self.alt.schedulers {
+            let Some(index) = period_index(mpd, key) else {
+                continue;
+            };
+            let Some(php) = self.alt_playhead(index) else {
                 continue;
             };
             for (id, uri) in sched.due_resolutions(php) {
@@ -141,11 +197,10 @@ impl DashClient {
                     continue;
                 }
                 let Ok(base) = document.join(&uri) else {
+                    unusable.push((key.clone(), id));
                     continue;
                 };
-                let Some(p) = mpd.periods.get(period) else {
-                    continue;
-                };
+                let p = &mpd.periods[index];
                 let stream = p.event_streams.iter().find(|s| {
                     matches!(s.scheme_id_uri.as_str(), SCHEME_INSERT | SCHEME_REPLACE)
                         && s.events.iter().any(|e| e.id == Some(id))
@@ -167,13 +222,24 @@ impl DashClient {
                     }
                     None => (base, Vec::new()),
                 };
-                found = Some((period, id, url, headers));
+                found = Some((key.clone(), id, url, headers));
                 break 'periods;
             }
         }
-        let (period, id, url, headers) = found?;
-        self.alt.fetching.insert(id, (period, url.clone()));
+        for (key, id) in unusable {
+            self.alt_resolution_failed(&key, id);
+        }
+        let (key, id, url, headers) = found?;
+        self.alt.fetching.insert(id, (key, url.clone()));
         Some(Action::FetchAlternativeMpd { id, url, headers })
+    }
+
+    fn alt_resolution_failed(&mut self, key: &str, id: u64) {
+        if let Some(s) = self.alt.schedulers.get_mut(key) {
+            s.on_resolution_failed(id);
+        }
+        self.alt.failed.insert(id);
+        self.notice_once(Notice::AlternativeMpdFailed);
     }
 
     /// After the main queue ran dry: request a due alternative MPD, execute
@@ -209,10 +275,9 @@ impl DashClient {
             self.alt_drain(now);
             return r;
         }
-        let Some((period, url)) = self.alt.fetching.remove(&id) else {
+        let Some((key, url)) = self.alt.fetching.remove(&id) else {
             return Err(Error::UnrequestedAlternativeMpd { id });
         };
-        let sched = self.alt.schedulers.entry(period).or_default();
         match Mpd::parse_with(bytes, &self.cfg.limits) {
             Ok(alt) => {
                 let apd = match alt.kind {
@@ -221,14 +286,14 @@ impl DashClient {
                         .media_presentation_duration
                         .or_else(|| period_timings(&alt).last().and_then(|t| t.end)),
                 };
-                sched.on_resolved(id, apd);
+                self.alt
+                    .schedulers
+                    .entry(key)
+                    .or_default()
+                    .on_resolved(id, apd);
                 self.alt.resolved.insert(id, (url, bytes.to_vec()));
             }
-            Err(_) => {
-                sched.on_resolution_failed(id);
-                self.alt.failed.insert(id);
-                self.notice_once(Notice::AlternativeMpdFailed);
-            }
+            Err(_) => self.alt_resolution_failed(&key, id),
         }
         Ok(())
     }
@@ -241,12 +306,8 @@ impl DashClient {
             p.child.retry_mpd(now);
             return;
         }
-        if let Some((period, _)) = self.alt.fetching.remove(&id) {
-            if let Some(s) = self.alt.schedulers.get_mut(&period) {
-                s.on_resolution_failed(id);
-            }
-            self.alt.failed.insert(id);
-            self.notice_once(Notice::AlternativeMpdFailed);
+        if let Some((key, _)) = self.alt.fetching.remove(&id) {
+            self.alt_resolution_failed(&key, id);
         }
     }
 
@@ -260,10 +321,13 @@ impl DashClient {
             return;
         };
         let period = self.periods[pi].index;
+        let Some(key) = self.key_of(period) else {
+            return;
+        };
         let Some(php) = self.alt_playhead(period) else {
             return;
         };
-        let Some(sched) = self.alt.schedulers.get(&period) else {
+        let Some(sched) = self.alt.schedulers.get(&key) else {
             return;
         };
         let Some(prt) = sched.next_prt() else {
@@ -278,16 +342,24 @@ impl DashClient {
         {
             return;
         }
+        let run = &self.periods[pi];
+        let entry = duration_of(run.entry_us.unwrap_or(0));
+        let prta = if run.trim_until_us.is_some() {
+            prt.max(entry)
+        } else {
+            prt.max(entry)
+                .max(duration_of(run.emitted_until_us).min(php))
+        };
         let step = self
             .alt
             .schedulers
-            .get_mut(&period)
-            .and_then(|s| s.on_playhead(php));
-        self.alt_start(period, step, now);
+            .get_mut(&key)
+            .and_then(|s| s.on_playhead(prta));
+        self.alt_start(key, step, now);
     }
 
     /// Start playing the alternative presentation `step` names.
-    fn alt_start(&mut self, period: usize, step: Option<AltStep>, now: Instant) {
+    fn alt_start(&mut self, key: PeriodKey, step: Option<AltStep>, now: Instant) {
         let Some(AltStep::Execute {
             id,
             start_offset,
@@ -300,7 +372,7 @@ impl DashClient {
             return;
         };
         let failed = |this: &mut Self| {
-            if let Some(s) = this.alt.schedulers.get_mut(&period) {
+            if let Some(s) = this.alt.schedulers.get_mut(&key) {
                 s.on_start_failed(id);
             }
             this.notice_once(Notice::AlternativeMpdFailed);
@@ -331,13 +403,13 @@ impl DashClient {
         let duration_us = duration.map(micros);
         child.stop_at_us = duration_us.map(|d| start_us.saturating_add(d));
         self.discontinuity();
-        let period_start = self
-            .mpd
-            .as_ref()
-            .and_then(|m| period_timings(m).get(period).and_then(|t| t.start))
+        let mpd = self.mpd.as_ref();
+        let index = mpd.and_then(|m| period_index(m, &key)).unwrap_or_default();
+        let period_start = mpd
+            .and_then(|m| period_timings(m).get(index).and_then(|t| t.start))
             .unwrap_or_default();
         self.outputs.push_back(Output::AlternativeStarted {
-            period,
+            period: index,
             id,
             kind,
             uri,
@@ -347,11 +419,35 @@ impl DashClient {
         });
         self.alt.playing = Some(Playing {
             id,
-            period,
+            key,
             child: Box::new(child),
             start_us,
             duration_us,
+            terminate: false,
         });
+        self.alt_drain(now);
+    }
+
+    /// After an MPD update: apply a changed APDA of the playing event
+    /// (5.16.2.2.4 step 2), moving the alternative presentation's end, or
+    /// ending it at once when that end is already behind (NOTE 1).
+    pub(super) fn alt_apply_update(&mut self, now: Instant) {
+        let Some(p) = self.alt.playing.as_mut() else {
+            return;
+        };
+        let Some(sched) = self.alt.schedulers.get(&p.key) else {
+            return;
+        };
+        let apda = sched.expected_duration(p.id).map(micros);
+        if apda == p.duration_us {
+            return;
+        }
+        p.duration_us = apda;
+        p.child.stop_at_us = apda.map(|d| p.start_us.saturating_add(d));
+        let elapsed = p.child.issued_us - p.start_us;
+        if apda.is_some_and(|d| elapsed >= d) {
+            p.terminate = true;
+        }
         self.alt_drain(now);
     }
 
@@ -375,38 +471,51 @@ impl DashClient {
         let child = &p.child;
         let ended = child.presentation_ended() || child.stopped();
         let at_stop = child.stop_reached && child.outstanding == 0 && child.queue.is_empty();
-        if !(ended || at_stop || failed) {
+        if !(ended || at_stop || failed || p.terminate) {
             return;
         }
         let played = (child.issued_end_us - p.start_us).max(0);
         let played = p.duration_us.map_or(played, |d| played.min(d));
-        let (id, period) = (p.id, p.period);
+        let (id, key) = (p.id, p.key.clone());
         self.alt.playing = None;
         self.alt.resolved.remove(&id);
-        if let Some(s) = self.alt.schedulers.get_mut(&period) {
+        if let Some(s) = self.alt.schedulers.get_mut(&key) {
             s.forget_resolution(id);
         }
         if failed {
             self.notice_once(Notice::AlternativeMpdFailed);
         }
-        let window = self.alt_live_window(period, now);
+        let Some(index) = self.mpd.as_ref().and_then(|m| period_index(m, &key)) else {
+            return;
+        };
+        let window = self.alt_live_window(index, now);
         let Some(AltStep::Resume { at, .. }) = self
             .alt
             .schedulers
-            .get_mut(&period)
+            .get_mut(&key)
             .and_then(|s| s.on_alt_ended(duration_of(played), window))
         else {
             return;
         };
-        let start = period_timings(self.mpd.as_ref().expect("held while playing"))
-            .get(period)
-            .and_then(|t| t.start)
+        let start = self
+            .mpd
+            .as_ref()
+            .and_then(|m| period_timings(m).get(index).and_then(|t| t.start))
             .unwrap_or_default();
         let resume_at = start.saturating_add(at);
         self.outputs
             .push_back(Output::AlternativeEnded { id, resume_at });
         self.announced_tracks = None;
-        self.alt_seek(resume_at, now);
+        match self.seek_core(resume_at, now) {
+            Ok(_) => {}
+            Err(Error::SeekOutOfRange {
+                latest: Some(end), ..
+            }) if resume_at >= end && !self.is_live_mpd() => {
+                self.outputs.push_back(Output::EndOfStream);
+                self.phase = Phase::Ended;
+            }
+            Err(_) => self.notice_once(Notice::AlternativeMpdFailed),
+        }
     }
 
     /// The live main presentation's time-shift window, Period-relative.
@@ -426,15 +535,6 @@ impl DashClient {
         Some(LiveWindow::new(duration_of(earliest), duration_of(edge)))
     }
 
-    /// Seek the main presentation to `at` without the scheduler's seek
-    /// handling (a return from an alternative presentation is not a user
-    /// seek, 5.16.2.2.5).
-    fn alt_seek(&mut self, at: Duration, now: Instant) {
-        if self.seek_core(at, now).is_err() {
-            self.notice_once(Notice::AlternativeMpdFailed);
-        }
-    }
-
     /// Route a resource answer to the alternative client when its id is in
     /// that client's range.
     pub(super) fn alt_child(&mut self, rep: u32) -> Option<&mut DashClient> {
@@ -444,9 +544,9 @@ impl DashClient {
         self.alt.playing.as_mut().map(|p| p.child.as_mut())
     }
 
-    /// The scheduler side of a user seek (5.16.2.2.7): the queue empties at
-    /// `from` and a no-jump event the seek passed executes at `to` (both
-    /// Period-relative).
+    /// The scheduler side of a user seek (5.16.2.2.7): an alternative
+    /// presentation playing is abandoned, the queue empties at `from`, and
+    /// the no-jump events the seek passed run at `to` (both Period-relative).
     pub(super) fn alt_on_seek(
         &mut self,
         period: usize,
@@ -454,14 +554,23 @@ impl DashClient {
         to: Duration,
         now: Instant,
     ) {
-        self.alt.playing = None;
+        if let Some(p) = self.alt.playing.take() {
+            self.alt.resolved.remove(&p.id);
+            if let Some(s) = self.alt.schedulers.get_mut(&p.key) {
+                s.forget_resolution(p.id);
+                s.on_seek_start(from);
+            }
+        }
         self.alt.failed.clear();
-        let Some(sched) = self.alt.schedulers.get_mut(&period) else {
+        let Some(key) = self.key_of(period) else {
+            return;
+        };
+        let Some(sched) = self.alt.schedulers.get_mut(&key) else {
             return;
         };
         sched.on_seek_start(from);
         let step = sched.on_seek_end(to);
-        self.alt_start(period, step, now);
+        self.alt_start(key, step, now);
     }
 
     /// Where a user seek starts: the Period and the Period-relative start

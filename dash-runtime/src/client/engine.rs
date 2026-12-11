@@ -194,6 +194,17 @@ struct PeriodRun {
     /// Where a seek put the playhead, from the Period start, in
     /// microseconds; each Representation starts at the segment holding it.
     seek_us: Option<i128>,
+    /// Samples presented before this Period-relative time are cut (a seek
+    /// or a return lands inside a segment).
+    trim_from_us: Option<i128>,
+    /// Samples presented from this Period-relative time on are cut (an
+    /// Alternative MPD event executes there).
+    trim_until_us: Option<i128>,
+    /// Where playback of this run started (a seek target or a live join),
+    /// Period-relative.
+    entry_us: Option<i128>,
+    /// End of the latest sample output, Period-relative.
+    emitted_until_us: i128,
 }
 
 /// A Linked Period (5.3.2.6) whose imported MPD is not resolved yet.
@@ -708,6 +719,7 @@ impl DashClient {
         for (period, event, status) in received {
             self.receive_alt_event(period, event, status);
         }
+        self.alt_apply_update(self.last_now);
         for o in out {
             self.outputs.push_back(o);
         }
@@ -1390,7 +1402,9 @@ impl DashClient {
             let (Some(utc), Some(ast)) = (self.utc_now(now), mpd.availability_start_time) else {
                 return Err(out_of_range(None, None));
             };
-            let edge = utc - i128::from(ast.as_microsecond());
+            let edge = utc
+                - i128::from(ast.as_microsecond())
+                - mpd.max_segment_duration.map_or(0, duration_micros);
             let earliest = mpd
                 .time_shift_buffer_depth
                 .map(|d| (edge - duration_micros(d)).max(0));
@@ -1420,7 +1434,10 @@ impl DashClient {
         self.clear_requests();
         self.activate(index);
         if let Some(run) = self.periods.last_mut() {
-            run.seek_us = Some(duration_micros(at.saturating_sub(start)));
+            let target = duration_micros(at.saturating_sub(start));
+            run.seek_us = Some(target);
+            run.trim_from_us = Some(target);
+            run.entry_us = Some(target);
         }
         self.issued_us = duration_micros(at);
         self.discontinuity();
@@ -1440,6 +1457,7 @@ impl DashClient {
         self.done.clear();
         self.remembered_done.clear();
         self.outstanding = 0;
+        self.issued_end_us = 0;
         self.rep_loc.clear();
         self.prev = None;
         self.inits.clear();
@@ -1976,6 +1994,10 @@ impl DashClient {
             started: false,
             issue_done: false,
             seek_us: None,
+            trim_from_us: None,
+            trim_until_us: None,
+            entry_us: None,
+            emitted_until_us: 0,
             finished: false,
         };
         let pi = self.periods.len();
@@ -2962,7 +2984,51 @@ impl DashClient {
                 });
             }
         }
-        for (local, samples) in staged.tracks {
+        let rep = &self.periods[pi].lanes[li].reps[rep_idx];
+        let offset_us = rep.plan.as_ref().map_or(0, |plan| {
+            ticks_micros(plan.presentation_time_offset(), plan.timescale().get())
+        });
+        let timescales: Vec<(u32, u32)> = self
+            .inits
+            .get(&rep.init_key)
+            .map(|e| {
+                e.specs
+                    .iter()
+                    .map(|s| (s.track_id.value(), s.timescale.get()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (from, until) = (
+            self.periods[pi].trim_from_us,
+            self.periods[pi].trim_until_us,
+        );
+        for (local, mut samples) in staged.tracks {
+            let ts = timescales
+                .iter()
+                .find(|(t, _)| *t == local)
+                .map(|(_, ts)| *ts);
+            if let Some(ts) = ts {
+                let at = |s: &transmux::Sample| {
+                    s.timing
+                        .and_then(|t| t.pts())
+                        .and_then(|p| u64::try_from(p).ok())
+                        .map(|p| ticks_micros(p, ts) - offset_us)
+                };
+                samples.retain(|s| {
+                    at(s).is_none_or(|p| from.is_none_or(|f| p >= f) && until.is_none_or(|u| p < u))
+                });
+                let end = samples
+                    .iter()
+                    .filter_map(|s| {
+                        let d = s.timing.and_then(|t| t.duration()).unwrap_or(0);
+                        Some(at(s)? + ticks_micros(u64::from(d), ts))
+                    })
+                    .max();
+                if let Some(end) = end {
+                    let run = &mut self.periods[pi];
+                    run.emitted_until_us = run.emitted_until_us.max(end);
+                }
+            }
             if samples.is_empty() {
                 continue;
             }
@@ -3238,6 +3304,13 @@ impl DashClient {
         Ok(())
     }
 }
+
+/// `ticks` of a `timescale` clock in microseconds.
+fn ticks_micros(ticks: u64, timescale: u32) -> i128 {
+    i128::from(ticks) * i128::from(MICROS_PER_SECOND) / i128::from(timescale.max(1))
+}
+
+const MICROS_PER_SECOND: u32 = 1_000_000;
 
 fn ranges_overlap(a_base: u32, a_len: u32, b_base: u32, b_len: u32) -> bool {
     let a_end = a_base.saturating_add(a_len);

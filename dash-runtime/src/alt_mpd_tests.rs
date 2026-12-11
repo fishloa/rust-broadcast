@@ -163,13 +163,22 @@ fn a_return_into_an_outer_event_does_not_execute_it_again() {
     assert_eq!(resume(sch.on_alt_ended(s(10), None)), s(10));
     assert!(sch.on_playhead(s(50)).is_none());
     sch.on_resolved(2, Some(s(10)));
-    assert!(matches!(sch.on_playhead(s(100)), Some(AltStep::Execute { id: 2, .. })));
+    assert!(matches!(
+        sch.on_playhead(s(100)),
+        Some(AltStep::Execute { id: 2, .. })
+    ));
     assert_eq!(resume(sch.on_alt_ended(s(10), None)), s(110));
     sch.on_resolved(1, Some(s(10)));
-    assert!(sch.on_playhead(s(130)).is_none(), "the outer event is not re-entered");
+    assert!(
+        sch.on_playhead(s(130)).is_none(),
+        "the outer event is not re-entered"
+    );
     assert!(sch.on_playhead(s(600)).is_none());
     sch.on_seek_start(s(600));
-    assert!(matches!(sch.on_seek_end(s(0)), Some(AltStep::Execute { id: 1, .. })), "a seek is an entry");
+    assert!(
+        matches!(sch.on_seek_end(s(0)), Some(AltStep::Execute { id: 1, .. })),
+        "a seek is an entry"
+    );
 }
 
 /// 5.16.2.2.7: a forward seek over a no-jump event that was never resolved
@@ -180,14 +189,24 @@ fn an_unresolved_no_jump_event_is_resolved_and_executed_after_a_seek() {
     let mut sch = loaded(&mpd, false);
     sch.on_seek_start(s(0));
     assert!(sch.on_seek_end(s(700)).is_none(), "nothing resolved yet");
-    let due: Vec<u64> = sch.due_resolutions(s(700)).into_iter().map(|(id, _)| id).collect();
+    let due: Vec<u64> = sch
+        .due_resolutions(s(700))
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
     assert_eq!(due, [1, 2]);
     sch.on_resolved(1, Some(s(5)));
     sch.on_resolved(2, Some(s(5)));
-    assert!(matches!(sch.on_playhead(s(700)), Some(AltStep::Execute { id: 1, .. })));
+    assert!(matches!(
+        sch.on_playhead(s(700)),
+        Some(AltStep::Execute { id: 1, .. })
+    ));
     resume(sch.on_alt_ended(s(5), None));
     assert!(
-        matches!(sch.on_playhead(s(700)), Some(AltStep::Execute { id: 2, .. })),
+        matches!(
+            sch.on_playhead(s(700)),
+            Some(AltStep::Execute { id: 2, .. })
+        ),
         "every skipped noJump=1 event runs, in order"
     );
 }
@@ -197,7 +216,10 @@ fn no_jump_2_runs_only_the_latest_skipped_event() {
     let mpd = two_events("noJump=\"2\"", "noJump=\"2\"");
     let mut sch = loaded(&mpd, true);
     sch.on_seek_start(s(0));
-    assert!(matches!(sch.on_seek_end(s(700)), Some(AltStep::Execute { id: 2, .. })));
+    assert!(matches!(
+        sch.on_seek_end(s(700)),
+        Some(AltStep::Execute { id: 2, .. })
+    ));
     resume(sch.on_alt_ended(s(5), None));
     assert!(sch.on_playhead(s(700)).is_none());
 }
@@ -210,7 +232,10 @@ fn a_seek_during_an_alternative_presentation_does_not_stick() {
     let mut sch = loaded(&mpd, true);
     execute(sch.on_playhead(s(0)));
     sch.on_seek_start(s(5));
-    assert!(sch.on_alt_ended(s(1), None).is_none(), "the seek abandoned it");
+    assert!(
+        sch.on_alt_ended(s(1), None).is_none(),
+        "the seek abandoned it"
+    );
     assert!(
         matches!(sch.on_seek_end(s(99)), Some(AltStep::Execute { id: 1, .. })),
         "landing inside event 1 is an entry"

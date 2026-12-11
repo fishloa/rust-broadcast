@@ -38,6 +38,10 @@
 //! * `@maxDuration` absent is infinity (Table 63), so `APDmax` is
 //!   `Option<Duration>` with `None` unbounded; a live alternative
 //!   presentation has no APD either, and its `APDA` is then `APDmax`.
+//! * The client holds the main presentation at PRT while the event's
+//!   alternative MPD is being resolved, so an active event that is not
+//!   resolved yet waits (5.16.2.2.6 lets resolution run up to PRTA, and
+//!   PRTA is when the switch happens); a failed resolution drops it.
 //! * Execution counts as successful when the switch is made; a failed
 //!   start takes the count back (5.16.2.2.6 NOTE 3).
 //! * `execution-delta` is written in seconds with up to six decimals.
@@ -503,6 +507,9 @@ impl AltScheduler {
         while let Some(&id) = self.queue.first() {
             let entry = self.table.get(&id)?;
             if entry.event.prt > php {
+                return None;
+            }
+            if entry.event.active_at(php) && !entry.resolved {
                 return None;
             }
             self.queue.remove(0);

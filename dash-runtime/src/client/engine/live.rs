@@ -1006,7 +1006,12 @@ impl DashClient {
                             Ok(s) => s.map(|s| s.time_ticks),
                             Err(e) => return Candidate::Unaddressable(address_name(&e)),
                         };
-                        let lane = &mut self.periods[pi].lanes[li];
+                        let entry = plan.get(idx).ok().flatten().map(|s| s.start.as_micros());
+                        let run = &mut self.periods[pi];
+                        if run.entry_us.is_none() {
+                            run.entry_us = entry;
+                        }
+                        let lane = &mut run.lanes[li];
                         let ri = lane.reps.len() - 1;
                         let rep = &mut lane.reps[ri];
                         rep.next_issue = idx;
