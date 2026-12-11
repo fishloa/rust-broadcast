@@ -2221,6 +2221,73 @@ fn read_at<R: Read + Seek>(reader: &mut R, offset: u64, want: usize) -> CliResul
 /// The event sink a demux driver calls as it produces events.
 type EventSink<'a> = dyn FnMut(DemuxEvent, Option<Timescale>) -> CliResult<()> + 'a;
 
+fn drive_ts<R: Read>(
+    reader: &mut R,
+    damaged_units: UnitLossPolicy,
+    sink: &mut EventSink<'_>,
+) -> CliResult<()> {
+    let mut buf = vec![0u8; READ_CHUNK_BYTES];
+    let mut demux = StreamingTsDemux::new(ts_demux_limits().with_damaged_units(damaged_units));
+    loop {
+        let read = reader.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        demux.feed(&buf[..read])?;
+        while let Some(event) = demux.poll_event() {
+            sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
+        }
+    }
+    demux.finish()?;
+    while let Some(event) = demux.poll_event() {
+        sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
+    }
+    Ok(())
+}
+
+fn drive_flv<R: Read>(reader: &mut R, sink: &mut EventSink<'_>) -> CliResult<()> {
+    let mut buf = vec![0u8; READ_CHUNK_BYTES];
+    let mut demux = StreamingFlvDemux::new(flv_limits());
+    loop {
+        let read = reader.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        demux
+            .feed(&buf[..read])
+            .map_err(|error| crate::Error::InvalidInput(flv_reason(error)))?;
+        while let Some(event) = demux.poll_event() {
+            sink(event, Some(crate::flv::FLV_TIMESCALE))?;
+        }
+    }
+    let finished = demux.finish();
+    while let Some(event) = demux.poll_event() {
+        sink(event, Some(crate::flv::FLV_TIMESCALE))?;
+    }
+    finished.map_err(|error| crate::Error::InvalidInput(flv_reason(error)))?;
+    Ok(())
+}
+
+fn drive_ps<R: Read>(reader: &mut R, sink: &mut EventSink<'_>) -> CliResult<()> {
+    let mut buf = vec![0u8; READ_CHUNK_BYTES];
+    let mut demux = StreamingPsDemux::new(ps_demux_limits());
+    loop {
+        let read = reader.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        demux.feed(&buf[..read], Instant::ZERO)?;
+        while let Some(event) = demux.poll() {
+            sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
+        }
+    }
+    demux.finish()?;
+    while let Some(event) = demux.poll() {
+        sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
+    }
+    Ok(())
+}
+
 /// Demux a seekable input to EOF, calling `sink` for each event.
 fn drive_seekable<R: Read + Seek>(
     reader: &mut R,
@@ -2229,48 +2296,9 @@ fn drive_seekable<R: Read + Seek>(
     damaged_units: UnitLossPolicy,
     sink: &mut EventSink<'_>,
 ) -> CliResult<()> {
-    let mut buf = vec![0u8; READ_CHUNK_BYTES];
     match container {
-        Container::MpegTs => {
-            let mut demux =
-                StreamingTsDemux::new(ts_demux_limits().with_damaged_units(damaged_units));
-            loop {
-                let read = reader.read(&mut buf)?;
-                if read == 0 {
-                    break;
-                }
-                demux.feed(&buf[..read])?;
-                while let Some(event) = demux.poll_event() {
-                    sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
-                }
-            }
-            demux.finish()?;
-            while let Some(event) = demux.poll_event() {
-                sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
-            }
-            Ok(())
-        }
-        Container::Flv => {
-            let mut demux = StreamingFlvDemux::new(flv_limits());
-            loop {
-                let read = reader.read(&mut buf)?;
-                if read == 0 {
-                    break;
-                }
-                demux
-                    .feed(&buf[..read])
-                    .map_err(|error| crate::Error::InvalidInput(flv_reason(error)))?;
-                while let Some(event) = demux.poll_event() {
-                    sink(event, Some(crate::flv::FLV_TIMESCALE))?;
-                }
-            }
-            let finished = demux.finish();
-            while let Some(event) = demux.poll_event() {
-                sink(event, Some(crate::flv::FLV_TIMESCALE))?;
-            }
-            finished.map_err(|error| crate::Error::InvalidInput(flv_reason(error)))?;
-            Ok(())
-        }
+        Container::MpegTs => drive_ts(reader, damaged_units, sink),
+        Container::Flv => drive_flv(reader, sink),
         Container::Mp4 => {
             let mut demux =
                 Mp4Demux::seekable(Mp4DemuxConfig::new(isobmff_limits()).with_total_len(total_len));
@@ -2281,24 +2309,7 @@ fn drive_seekable<R: Read + Seek>(
             )??;
             Ok(())
         }
-        Container::MpegPs => {
-            let mut demux = StreamingPsDemux::new(ps_demux_limits());
-            loop {
-                let read = reader.read(&mut buf)?;
-                if read == 0 {
-                    break;
-                }
-                demux.feed(&buf[..read], Instant::ZERO)?;
-                while let Some(event) = demux.poll() {
-                    sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
-                }
-            }
-            demux.finish()?;
-            while let Some(event) = demux.poll() {
-                sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
-            }
-            Ok(())
-        }
+        Container::MpegPs => drive_ps(reader, sink),
         Container::WebM => {
             let mut demux = MatroskaDemux::seekable(
                 MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
@@ -2342,46 +2353,8 @@ fn drive_forward<R: Read>(
 ) -> CliResult<()> {
     let mut buf = vec![0u8; READ_CHUNK_BYTES];
     match container {
-        Container::MpegTs => {
-            let mut demux =
-                StreamingTsDemux::new(ts_demux_limits().with_damaged_units(damaged_units));
-            loop {
-                let read = reader.read(&mut buf)?;
-                if read == 0 {
-                    break;
-                }
-                demux.feed(&buf[..read])?;
-                while let Some(event) = demux.poll_event() {
-                    sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
-                }
-            }
-            demux.finish()?;
-            while let Some(event) = demux.poll_event() {
-                sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
-            }
-            Ok(())
-        }
-        Container::Flv => {
-            let mut demux = StreamingFlvDemux::new(flv_limits());
-            loop {
-                let read = reader.read(&mut buf)?;
-                if read == 0 {
-                    break;
-                }
-                demux
-                    .feed(&buf[..read])
-                    .map_err(|error| crate::Error::InvalidInput(flv_reason(error)))?;
-                while let Some(event) = demux.poll_event() {
-                    sink(event, Some(crate::flv::FLV_TIMESCALE))?;
-                }
-            }
-            let finished = demux.finish();
-            while let Some(event) = demux.poll_event() {
-                sink(event, Some(crate::flv::FLV_TIMESCALE))?;
-            }
-            finished.map_err(|error| crate::Error::InvalidInput(flv_reason(error)))?;
-            Ok(())
-        }
+        Container::MpegTs => drive_ts(reader, damaged_units, sink),
+        Container::Flv => drive_flv(reader, sink),
         Container::Mp4 => {
             let mut demux = Mp4Demux::sequential(
                 Mp4DemuxConfig::new(isobmff_limits())
@@ -2412,24 +2385,7 @@ fn drive_forward<R: Read>(
             }
             Ok(())
         }
-        Container::MpegPs => {
-            let mut demux = StreamingPsDemux::new(ps_demux_limits());
-            loop {
-                let read = reader.read(&mut buf)?;
-                if read == 0 {
-                    break;
-                }
-                demux.feed(&buf[..read], Instant::ZERO)?;
-                while let Some(event) = demux.poll() {
-                    sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
-                }
-            }
-            demux.finish()?;
-            while let Some(event) = demux.poll() {
-                sink(event, Some(crate::rtp::VIDEO_CLOCK_TIMESCALE))?;
-            }
-            Ok(())
-        }
+        Container::MpegPs => drive_ps(reader, sink),
         Container::WebM => {
             let mut demux = MatroskaDemux::sequential(
                 MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
