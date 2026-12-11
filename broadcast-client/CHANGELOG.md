@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The RTMP play client states the Enhanced RTMP codecs the FLV demuxer reads, `Multitrack` and `ModEx` in `connect` (`transmux::flv_reader_caps`), so a server that gates E-RTMP tracks on the reader (mediamtx) serves them: a multitrack Opus track pulled from mediamtx reaches the demuxer (#4534).
 - The DASH source sends the Annex I request headers `dash-runtime` attaches to MPD, imported-MPD, init, index and segment requests, and answers `FetchImportedMpd` through `on_imported_mpd_with` and `on_imported_mpd_failure` (#4601, #4603).
 
 ## [0.10.1] - 2026-12-09
