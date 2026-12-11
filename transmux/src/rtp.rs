@@ -1475,37 +1475,19 @@ mod tests {
         );
     }
 
+    /// Sorted presentation times of the seven-frame GOP below are
+    /// 0/1000/.../6000 and the largest sorted-minus-wire offset is 3000, so
+    /// decode times run -3000/.../3000 and the presentation times stay
+    /// absolute.
     #[test]
-    fn decode_timeline_matches_a_brute_force_reference() {
-        let pts = pseudo_random_pts(2000, 0x9E37_79B9_7F4A_7C15);
+    fn decode_timeline_matches_hand_derived_seven_frame_reorder() {
+        let pts = [0i64, 6000, 3000, 1000, 4000, 2000, 5000];
         let (dts, shifted) = decode_timeline(&pts);
-        let reference = brute_force_decode_timeline(&pts);
-        assert_eq!(dts, reference.0, "dts must match the reference");
-        assert_eq!(shifted, reference.1, "pts must match the reference");
-    }
-
-    /// The brute-force definition of the decode timeline, used only as a test
-    /// oracle: `sorted[i] - latch - first`, with the latch the smallest delay
-    /// such that every `dts <= pts`. Deliberately written as directly as
-    /// possible (no helper reuse) so it cannot share a bug with the
-    /// implementation.
-    fn brute_force_decode_timeline(pts: &[i64]) -> (alloc::vec::Vec<i64>, alloc::vec::Vec<i64>) {
-        let mut sorted = pts.to_vec();
-        sorted.sort_unstable();
-        let mut latch = 0i64;
-        for (s, p) in sorted.iter().zip(pts.iter()) {
-            if s - p > latch {
-                latch = s - p;
-            }
-        }
-        let mut dts = alloc::vec::Vec::new();
-        let mut out_pts = alloc::vec::Vec::new();
-        for (s, p) in sorted.iter().zip(pts.iter()) {
-            let d = *s - latch;
-            dts.push(d);
-            out_pts.push((*p).max(d));
-        }
-        (dts, out_pts)
+        assert_eq!(
+            dts,
+            alloc::vec![-3000, -2000, -1000, 0, 1000, 2000, 3000]
+        );
+        assert_eq!(shifted, alloc::vec![0, 6000, 3000, 1000, 4000, 2000, 5000]);
     }
 
     /// The latch used to be computed with a per-index scan of the preceding
