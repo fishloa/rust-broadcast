@@ -126,11 +126,6 @@ impl PublishTrack {
         }
     }
 
-    /// This track's decoder-configuration tag body at timestamp 0 as the
-    /// track `track_id` of its media type, or none for a codec whose frames
-    /// carry their own configuration. Track 0 is the single-track form; any
-    /// other is an E-RTMP `OneTrack` multitrack message ("Multitrack
-    /// Streaming via Enhanced RTMP").
     /// The `Metadata` video message carrying `info` for this track as track
     /// `track_id` ("Metadata Frame"), `None` for an audio track.
     fn color_info_message(
@@ -161,6 +156,11 @@ impl PublishTrack {
         Ok(Some(tag.try_to_bytes()?))
     }
 
+    /// This track's decoder-configuration tag body at timestamp 0 as the
+    /// track `track_id` of its media type, or none for a codec whose frames
+    /// carry their own configuration. Track 0 is the single-track form; any
+    /// other is an E-RTMP `OneTrack` multitrack message ("Multitrack
+    /// Streaming via Enhanced RTMP").
     fn sequence_header(
         &self,
         track_id: ExTrackId,
