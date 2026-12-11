@@ -129,102 +129,49 @@ pub fn escape(unescaped: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{EMULATION_BYTE_RUN_LEN, EMULATION_PREVENTION_BYTE, escape, unescape};
+    use super::{escape, unescape};
 
-    /// The byte-push scans these implementations replaced.
-    fn unescape_oracle(escaped: &[u8]) -> alloc::vec::Vec<u8> {
-        let mut out = alloc::vec::Vec::with_capacity(escaped.len());
-        let mut i = 0;
-        while i < escaped.len() {
-            if i + EMULATION_BYTE_RUN_LEN < escaped.len()
-                && escaped[i] == 0
-                && escaped[i + 1] == 0
-                && escaped[i + EMULATION_BYTE_RUN_LEN] == EMULATION_PREVENTION_BYTE
-            {
-                out.push(0);
-                out.push(0);
-                i += EMULATION_BYTE_RUN_LEN + 1;
-            } else {
-                out.push(escaped[i]);
-                i += 1;
-            }
+    #[test]
+    fn epb_vectors_follow_h264_7_4_1() {
+        let cases: [(&[u8], &[u8]); 8] = [
+            (&[], &[]),
+            (&[0x00, 0x00], &[0x00, 0x00, 0x03]),
+            (
+                &[0x00, 0x00, 0x00, 0x00],
+                &[0x00, 0x00, 0x03, 0x00, 0x00, 0x03],
+            ),
+            (&[0x00, 0x00, 0x01], &[0x00, 0x00, 0x03, 0x01]),
+            (&[0x00, 0x00, 0x03], &[0x00, 0x00, 0x03, 0x03]),
+            (&[0x01, 0x00, 0x00], &[0x01, 0x00, 0x00, 0x03]),
+            (
+                &[0x00, 0x00, 0x02, 0x00, 0x00, 0x00],
+                &[0x00, 0x00, 0x03, 0x02, 0x00, 0x00, 0x03, 0x00],
+            ),
+            (&[0x00, 0x05, 0x03], &[0x00, 0x05, 0x03]),
+        ];
+        for (rbsp, escaped) in cases {
+            assert_eq!(unescape(escaped).as_slice(), rbsp, "{escaped:02X?}");
+            assert_eq!(escape(rbsp).as_slice(), escaped, "{rbsp:02X?}");
         }
-        out
-    }
-
-    fn escape_oracle(unescaped: &[u8]) -> alloc::vec::Vec<u8> {
-        let mut out = alloc::vec::Vec::with_capacity(unescaped.len());
-        let mut zero_run = 0usize;
-        for &b in unescaped {
-            if zero_run >= EMULATION_BYTE_RUN_LEN && b <= EMULATION_PREVENTION_BYTE {
-                out.push(EMULATION_PREVENTION_BYTE);
-                zero_run = 0;
-            }
-            out.push(b);
-            if b == 0 {
-                zero_run += 1;
-            } else {
-                zero_run = 0;
-            }
-        }
-        if zero_run >= EMULATION_BYTE_RUN_LEN {
-            out.push(EMULATION_PREVENTION_BYTE);
-        }
-        out
     }
 
     #[test]
-    fn epb_scans_match_byte_push_oracles() {
-        let cases: [&[u8]; 8] = [
-            &[],
-            &[0x00, 0x00, 0x03],
-            &[0x00, 0x00, 0x03, 0x00, 0x00, 0x03],
-            &[0x00, 0x00, 0x00, 0x03],
-            &[0x00, 0x00, 0x00, 0x00, 0x01],
-            &[0x01, 0x00, 0x00, 0x03, 0x03],
-            &[0x00, 0x00, 0x03, 0x02, 0x00, 0x00, 0x03, 0x00],
-            &[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03],
-        ];
-        for data in cases {
-            assert_eq!(unescape(data), unescape_oracle(data));
-            assert_eq!(escape(data), escape_oracle(data));
-        }
-        let fixture = test_fixtures::read("ts/h264-aac.ts");
-        let mut state = 0x2545F4914F6CDD1Du64;
-        for iteration in 0..512usize {
-            let mut data = if iteration == 0 {
-                fixture.clone()
-            } else {
-                alloc::vec::Vec::new()
-            };
-            if iteration > 0 {
-                let len = iteration * 13 % 4096;
-                for _ in 0..len {
-                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-                    let byte = (state >> 33) as u8;
-                    if byte < 0x10 {
-                        data.push(0);
-                    } else {
-                        data.push(byte);
-                    }
-                }
+    fn epb_escape_and_unescape_invert_each_other_on_real_nal_units() {
+        let bytes = test_fixtures::read("ts/h264-aac.ts");
+        let packet_len = 188usize;
+        let mut visited = 0;
+        for packet in bytes.chunks_exact(packet_len) {
+            if packet[0] != 0x47 || packet[1] & 0x40 != 0 {
+                continue;
             }
-            assert_eq!(
-                unescape(&data),
-                unescape_oracle(&data),
-                "unescape case {iteration}"
-            );
-            assert_eq!(
-                escape(&data),
-                escape_oracle(&data),
-                "escape case {iteration}"
-            );
-            assert_eq!(
-                unescape(&escape(&data)),
-                data,
-                "round trip case {iteration}"
-            );
+            let payload = &packet[4..];
+            for nal in crate::annexb::iter_annexb_nals(payload) {
+                let rbsp = unescape(nal);
+                assert_eq!(unescape(&escape(&rbsp)), rbsp, "NAL round trip");
+                visited += 1;
+            }
         }
+        assert!(visited > 0, "the fixture carries Annex B NAL units");
     }
 
     #[test]

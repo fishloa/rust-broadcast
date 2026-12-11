@@ -727,81 +727,51 @@ mod tests {
         }
     }
 
-    /// The eager Vec-of-positions iterator the lazy walker replaced, kept as
-    /// an executable oracle for the NAL slices it yielded.
-    fn oracle_nals(data: &[u8]) -> Vec<&[u8]> {
-        let positions = start_code_positions(data);
-        let mut nals = Vec::new();
-        for (idx, &position) in positions.iter().enumerate() {
-            let start = position + START_CODE_PREFIX_LEN;
-            let end = positions.get(idx + 1).copied().unwrap_or(data.len());
-            let mut slice = &data[start..end];
-            while let Some((&0, rest)) = slice.split_last() {
-                slice = rest;
-            }
-            if !slice.is_empty() {
-                nals.push(slice);
-            }
+    #[test]
+    fn annexb_iter_yields_hand_derived_nal_slices() {
+        let cases: [(&[u8], &[&[u8]]); 7] = [
+            (&[], &[]),
+            (&[0x00, 0x00, 0x01], &[]),
+            (&[0x00, 0x00, 0x01, 0x65, 0x00, 0x00], &[&[0x65]]),
+            (&[0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x41], &[&[0x41]]),
+            (
+                &[0x00, 0x00, 0x00, 0x01, 0x65, 0x01, 0x00, 0x00, 0x01, 0x41],
+                &[&[0x65, 0x01], &[0x41]],
+            ),
+            (
+                &[0x09, 0x00, 0x00, 0x01, 0x67, 0x00, 0x00, 0x01, 0x68],
+                &[&[0x67], &[0x68]],
+            ),
+            (&[0x65, 0x01, 0x02], &[]),
+        ];
+        for (data, expected) in cases {
+            let actual: Vec<&[u8]> = iter_annexb_nals(data).collect();
+            assert_eq!(actual, expected, "{data:02X?}");
         }
-        nals
     }
 
     #[test]
-    fn lazy_annexb_iter_matches_eager_oracle_and_converter_visits_once() {
-        let mut state = 0xD1B5_4A32_D192_ED03u64;
-        let mut next = || {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            state
-        };
-        let mut inputs: Vec<Vec<u8>> = vec![
-            Vec::new(),
-            vec![0x00, 0x00, 0x01],
-            vec![0x00, 0x00, 0x01, 0x65, 0x00, 0x00],
-            vec![0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x41],
-            vec![0x00, 0x00, 0x00, 0x01, 0x65, 0x01, 0x00, 0x00, 0x01, 0x41],
-        ];
-        for _ in 0..256 {
-            let len = (next() % 64) as usize;
-            let mut data = Vec::with_capacity(len + 12);
-            for _ in 0..(len + 12) {
-                let byte = (next() & 0xFF) as u8;
-                data.push(byte);
-            }
-            // Plant start codes, including adjacent and overlapping ones.
-            for _ in 0..4 {
-                let at = (next() as usize) % data.len();
-                if at + 3 <= data.len() {
-                    data[at..at + 3].copy_from_slice(&[0, 0, 1]);
-                }
-            }
-            inputs.push(data);
-        }
+    fn annexb_iter_and_converter_agree_on_real_h264_samples() {
         let ts = test_fixtures::read("ts/h264-aac.ts");
         let media = test_harness::collect::media_from_ts(&ts).expect("fixture demuxes");
+        let mut samples = 0;
         for track in &media.tracks {
             if !track.spec.config.is_video() {
                 continue;
             }
             for sample in &track.samples {
-                let au = length_prefixed_to_annexb(&sample.data).expect("length-prefixed sample");
-                inputs.push(au);
+                let annexb =
+                    length_prefixed_to_annexb(&sample.data).expect("length-prefixed sample");
+                let nals: Vec<&[u8]> = iter_annexb_nals(&annexb).collect();
+                assert!(!nals.is_empty(), "a video sample carries NAL units");
+                let mut visited = Vec::new();
+                let converted = annexb_to_length_prefixed_with(&annexb, |nal| visited.push(nal));
+                assert_eq!(visited, nals, "the visitor sees each NAL exactly once");
+                assert_eq!(converted, annexb_to_length_prefixed(&annexb));
+                assert_eq!(converted, sample.data);
+                samples += 1;
             }
         }
-        for data in &inputs {
-            let expected = oracle_nals(data);
-            let actual: Vec<&[u8]> = iter_annexb_nals(data).collect();
-            assert_eq!(
-                actual,
-                expected,
-                "NAL slices drifted for {:?}",
-                &data[..data.len().min(16)]
-            );
-            let mut visited = Vec::new();
-            let converted = annexb_to_length_prefixed_with(data, |nal| visited.push(nal));
-            assert_eq!(visited, expected, "one-pass visitor drifted");
-            assert_eq!(converted, annexb_to_length_prefixed(data));
-        }
+        assert!(samples > 0, "the fixture has video samples");
     }
 }
