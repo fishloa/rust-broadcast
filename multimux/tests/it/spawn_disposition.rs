@@ -188,12 +188,6 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
         "per-connection task on the listener's TaskTracker (serve_hyper_util reaps finished tasks)",
     ),
     (
-        "origin/mod.rs",
-        "serve_hyper_util_service",
-        1,
-        "per-connection task on the listener's TaskTracker (serve_hyper_util reaps finished tasks)",
-    ),
-    (
         "output/smooth.rs",
         "prepare",
         1,
