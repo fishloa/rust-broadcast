@@ -1852,21 +1852,71 @@ pub(super) fn parse_stbl_children_notes(
                 Ok(stsd) => StblChild::Stsd(stsd),
                 Err(_) => StblChild::Opaque(box_bytes.to_vec()),
             },
-            b"stts" => typed_or_opaque(box_bytes, crate::timing::TimeToSampleBox::parse(box_bytes), StblChild::Stts),
-            b"ctts" => typed_or_opaque(box_bytes, crate::timing::CompositionOffsetBox::parse(box_bytes), StblChild::Ctts),
-            b"stsc" => typed_or_opaque(box_bytes, SampleToChunkBox::parse(box_bytes), StblChild::Stsc),
+            b"stts" => typed_or_opaque(
+                box_bytes,
+                crate::timing::TimeToSampleBox::parse(box_bytes),
+                StblChild::Stts,
+            ),
+            b"ctts" => typed_or_opaque(
+                box_bytes,
+                crate::timing::CompositionOffsetBox::parse(box_bytes),
+                StblChild::Ctts,
+            ),
+            b"stsc" => typed_or_opaque(
+                box_bytes,
+                SampleToChunkBox::parse(box_bytes),
+                StblChild::Stsc,
+            ),
             b"stsz" => typed_or_opaque(box_bytes, SampleSizeBox::parse(box_bytes), StblChild::Stsz),
-            b"stz2" => typed_or_opaque(box_bytes, CompactSampleSizeBox::parse(box_bytes), StblChild::Stz2),
-            b"sdtp" => typed_or_opaque(box_bytes, SampleDependencyTypeBox::parse(box_bytes), StblChild::Sdtp),
-            b"stco" => typed_or_opaque(box_bytes, ChunkOffsetBox::parse(box_bytes), StblChild::Stco),
-            b"co64" => typed_or_opaque(box_bytes, ChunkLargeOffsetBox::parse(box_bytes), StblChild::Co64),
+            b"stz2" => typed_or_opaque(
+                box_bytes,
+                CompactSampleSizeBox::parse(box_bytes),
+                StblChild::Stz2,
+            ),
+            b"sdtp" => typed_or_opaque(
+                box_bytes,
+                SampleDependencyTypeBox::parse(box_bytes),
+                StblChild::Sdtp,
+            ),
+            b"stco" => {
+                typed_or_opaque(box_bytes, ChunkOffsetBox::parse(box_bytes), StblChild::Stco)
+            }
+            b"co64" => typed_or_opaque(
+                box_bytes,
+                ChunkLargeOffsetBox::parse(box_bytes),
+                StblChild::Co64,
+            ),
             b"stss" => typed_or_opaque(box_bytes, SyncSampleBox::parse(box_bytes), StblChild::Stss),
-            b"stps" => typed_or_opaque(box_bytes, PartialSyncSampleBox::parse(box_bytes), StblChild::Stps),
-            b"stdp" => typed_or_opaque(box_bytes, crate::sample_tables_extra::DegradationPriorityBox::parse(box_bytes), StblChild::Stdp),
-            b"padb" => typed_or_opaque(box_bytes, crate::sample_tables_extra::PaddingBitsBox::parse(box_bytes), StblChild::Padb),
-            b"csgp" => typed_or_opaque(box_bytes, crate::sample_groups::CompactSampleToGroupBox::parse(box_bytes), StblChild::Csgp),
-            b"dstg" => typed_or_opaque(box_bytes, crate::dvb_file::DvbSampleToGroupBox::parse(box_bytes), StblChild::Dstg),
-            b"dsgd" => typed_or_opaque(box_bytes, crate::dvb_file::DvbSampleGroupDescriptionBox::parse(box_bytes), StblChild::Dsgd),
+            b"stps" => typed_or_opaque(
+                box_bytes,
+                PartialSyncSampleBox::parse(box_bytes),
+                StblChild::Stps,
+            ),
+            b"stdp" => typed_or_opaque(
+                box_bytes,
+                crate::sample_tables_extra::DegradationPriorityBox::parse(box_bytes),
+                StblChild::Stdp,
+            ),
+            b"padb" => typed_or_opaque(
+                box_bytes,
+                crate::sample_tables_extra::PaddingBitsBox::parse(box_bytes),
+                StblChild::Padb,
+            ),
+            b"csgp" => typed_or_opaque(
+                box_bytes,
+                crate::sample_groups::CompactSampleToGroupBox::parse(box_bytes),
+                StblChild::Csgp,
+            ),
+            b"dstg" => typed_or_opaque(
+                box_bytes,
+                crate::dvb_file::DvbSampleToGroupBox::parse(box_bytes),
+                StblChild::Dstg,
+            ),
+            b"dsgd" => typed_or_opaque(
+                box_bytes,
+                crate::dvb_file::DvbSampleGroupDescriptionBox::parse(box_bytes),
+                StblChild::Dsgd,
+            ),
             _ => StblChild::Opaque(box_bytes.to_vec()),
         };
         if let Some(notes) = notes.as_deref_mut() {

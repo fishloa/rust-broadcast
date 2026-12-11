@@ -402,10 +402,10 @@ fn typed_media_header<T: Serialize<Error = Error>>(
             None => return Err(err),
         },
     }
-        .filter(|header| {
-            crate::box_types::compact_form(child.bytes)
-                .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
-        });
+    .filter(|header| {
+        crate::box_types::compact_form(child.bytes)
+            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
+    });
     Ok(order.keep_or_opaque(opaque, child, typed))
 }
 
@@ -702,9 +702,9 @@ impl MediaBox {
                         &mut opaque,
                         &child,
                         crate::box_support::keep_or_note(
-                    child.bytes,
-                    notes.as_deref_mut(),
-                    |bytes| crate::track_desc::ExtendedLanguageBox::parse(bytes),
+                            child.bytes,
+                            notes.as_deref_mut(),
+                            |bytes| crate::track_desc::ExtendedLanguageBox::parse(bytes),
                         )?,
                     );
                 }
@@ -1067,9 +1067,9 @@ impl TrackBox {
                         &mut opaque,
                         &child,
                         crate::box_support::keep_or_note(
-                    child.bytes,
-                    notes.as_deref_mut(),
-                    |bytes| crate::track_desc::TrackGroupBox::parse(bytes),
+                            child.bytes,
+                            notes.as_deref_mut(),
+                            |bytes| crate::track_desc::TrackGroupBox::parse(bytes),
                         )?,
                     );
                 }

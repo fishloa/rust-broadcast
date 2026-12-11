@@ -998,6 +998,46 @@ impl Reader {
         Ok(())
     }
 
+    fn carried_sidx(bytes: &[u8]) -> OpaqueBox {
+        OpaqueBox::new(
+            *b"sidx",
+            bytes
+                .get(crate::box_types::BOX_HEADER_MIN_SIZE..)
+                .unwrap_or_default()
+                .to_vec(),
+        )
+    }
+
+    fn segment_index_form(
+        index: &SegmentIndexBox,
+        timescale: Timescale,
+    ) -> crate::frag_layout::SegmentIndexForm {
+        crate::frag_layout::SegmentIndexForm {
+            version: index.version,
+            flags: index.flags,
+            reference_id: TrackId::new(index.reference_id),
+            timescale,
+            earliest_presentation_time: index.earliest_presentation_time,
+            reference_type: index.references.first().map_or(0, |r| r.reference_type),
+            sap_type: index.references.first().map_or(0, |r| r.sap_type),
+            reserved: index.reserved,
+            first_offset: index.first_offset,
+            references: index
+                .references
+                .iter()
+                .map(|reference| crate::frag_layout::SegmentIndexReference {
+                    reference_type: reference.reference_type,
+                    referenced_size: reference.referenced_size,
+                    duration: reference.subsegment_duration,
+                    starts_with_sap: reference.starts_with_sap,
+                    sap_type: reference.sap_type,
+                    sap_delta_time: reference.sap_delta_time,
+                })
+                .collect(),
+            fragments: index.references.len(),
+        }
+    }
+
     pub(super) fn accept_index(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
         let index = match SegmentIndexBox::parse(bytes) {
             Ok(index) => index,
@@ -1019,13 +1059,7 @@ impl Reader {
                 carried: u64::try_from(index.trailing().len()).unwrap_or(u64::MAX),
             });
         }
-        let carried = OpaqueBox::new(
-            *b"sidx",
-            bytes
-                .get(crate::box_types::BOX_HEADER_MIN_SIZE..)
-                .unwrap_or_default()
-                .to_vec(),
-        );
+        let carried = Self::carried_sidx(bytes);
         let repeated = self.seen_sidx_offsets.contains(&range.offset());
         self.seen_sidx_offsets.push(range.offset());
         let repeated = repeated
@@ -1078,30 +1112,7 @@ impl Reader {
         self.sidx_count = self.sidx_count.saturating_add(1);
         self.first_sidx = Some(carried);
         if self.index.sidx.is_none() {
-            self.index.sidx = Some(crate::frag_layout::SegmentIndexForm {
-                version: index.version,
-                flags: index.flags,
-                reference_id: TrackId::new(index.reference_id),
-                timescale,
-                earliest_presentation_time: index.earliest_presentation_time,
-                reference_type: index.references.first().map_or(0, |r| r.reference_type),
-                sap_type: index.references.first().map_or(0, |r| r.sap_type),
-                reserved: index.reserved,
-                first_offset: index.first_offset,
-                references: index
-                    .references
-                    .iter()
-                    .map(|reference| crate::frag_layout::SegmentIndexReference {
-                        reference_type: reference.reference_type,
-                        referenced_size: reference.referenced_size,
-                        duration: reference.subsegment_duration,
-                        starts_with_sap: reference.starts_with_sap,
-                        sap_type: reference.sap_type,
-                        sap_delta_time: reference.sap_delta_time,
-                    })
-                    .collect(),
-                fragments: index.references.len(),
-            });
+            self.index.sidx = Some(Self::segment_index_form(&index, timescale));
         }
         let current = SegmentIndex {
             index,

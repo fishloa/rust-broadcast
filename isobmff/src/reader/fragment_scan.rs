@@ -158,7 +158,6 @@ impl Reader {
         Ok(())
     }
 
-
     fn dispatch_box(
         &mut self,
         header: crate::box_types::BoxHeader,
@@ -167,19 +166,47 @@ impl Reader {
         end: u64,
     ) -> Result<()> {
         if header.box_type.is(b"ftyp") {
-            return self.queue_whole_box(offset, size, end, "ftyp size", self.config.limits.max_moov_bytes, Pending::Ftyp);
+            return self.queue_whole_box(
+                offset,
+                size,
+                end,
+                "ftyp size",
+                self.config.limits.max_moov_bytes,
+                Pending::Ftyp,
+            );
         }
         if header.box_type.is(b"moov") {
             if self.config.source == Source::ForwardOnly && self.saw_mdat {
                 return Err(Error::MoovAfterMdatForwardOnly);
             }
-            return self.queue_whole_box(offset, size, end, "moov size", self.config.limits.max_moov_bytes, Pending::Moov);
+            return self.queue_whole_box(
+                offset,
+                size,
+                end,
+                "moov size",
+                self.config.limits.max_moov_bytes,
+                Pending::Moov,
+            );
         }
         if header.box_type.is(b"ssix") {
-            return self.queue_whole_box(offset, size, end, "subsegment index size", self.config.limits.max_moov_bytes, Pending::Subsegment);
+            return self.queue_whole_box(
+                offset,
+                size,
+                end,
+                "subsegment index size",
+                self.config.limits.max_moov_bytes,
+                Pending::Subsegment,
+            );
         }
         if header.box_type.is(b"sidx") {
-            return self.queue_whole_box(offset, size, end, "index size", self.config.limits.max_moov_bytes, Pending::Index);
+            return self.queue_whole_box(
+                offset,
+                size,
+                end,
+                "index size",
+                self.config.limits.max_moov_bytes,
+                Pending::Index,
+            );
         }
         if header.box_type.is(b"moof") {
             if let Some(request) = self
@@ -255,7 +282,14 @@ impl Reader {
             self.saw_file_meta = true;
         }
         if header.box_type.is(b"mfra") && size <= self.config.limits.max_metadata_item_bytes {
-            return self.queue_whole_box(offset, size, end, "mfra size", self.config.limits.max_metadata_item_bytes, Pending::MfraForm);
+            return self.queue_whole_box(
+                offset,
+                size,
+                end,
+                "mfra size",
+                self.config.limits.max_metadata_item_bytes,
+                Pending::MfraForm,
+            );
         }
         if header.box_type.is(b"mdat") {
             self.saw_mdat = true;

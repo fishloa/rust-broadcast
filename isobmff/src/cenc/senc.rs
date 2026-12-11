@@ -126,11 +126,14 @@ impl SampleEncryptionBox {
         // override; reading the box as if the flag were clear would take those
         // 20 bytes as `sample_count` and the first entries and produce garbage
         // IVs — or a spurious length error. Reject explicitly (audit r05-W9).
-        refuse_override(flags, concat!(
-            "senc flag 0x000001 (override TrackEncryptionBox parameters, PIFF 1.1 / ",
-            "ISO/IEC 23001-7:2012 v0) is not supported: the track-wide tenc is the only ",
-            "encryption metadata this crate decrypts with",
-        ))?;
+        refuse_override(
+            flags,
+            concat!(
+                "senc flag 0x000001 (override TrackEncryptionBox parameters, PIFF 1.1 / ",
+                "ISO/IEC 23001-7:2012 v0) is not supported: the track-wide tenc is the only ",
+                "encryption metadata this crate decrypts with",
+            ),
+        )?;
         need_in(bytes, SENC_SAMPLE_COUNT_LEN, "senc sample_count")?;
         let sample_count = Reader::at(bytes, 0).u32("sample_count")? as usize;
         let offset = SENC_SAMPLE_COUNT_LEN;

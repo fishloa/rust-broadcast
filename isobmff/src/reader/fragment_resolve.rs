@@ -162,12 +162,7 @@ impl Reader {
                 );
             }
             if external {
-                self.report_with_dref(
-                    external_data(info.track_id),
-                    source,
-                    index,
-                    range.offset(),
-                );
+                self.report_with_dref(external_data(info.track_id), source, index, range.offset());
             }
             // Offsets of another file say nothing about this one's length.
             let file_len = if external {
@@ -519,7 +514,6 @@ impl Reader {
         self.clear_pending_fragment_meta();
         Ok(())
     }
-
 
     fn report_with_dref(
         &mut self,
