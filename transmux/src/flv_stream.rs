@@ -39,14 +39,11 @@
 //! makes its forward-delta duration knowable (or [`finish`
 //! ](StreamingFlvDemux::finish) flushes it at end of stream).
 //!
-//! # Non-AVC/AAC tracks
+//! # Codecs
 //!
-//! Unlike the TS demux (which
-//! carries every other `stream_type` as an opaque `Data` track so nothing is
-//! dropped), a video tag whose `CodecID` isn't AVC, or an audio tag whose
-//! `SoundFormat` isn't AAC, is **silently skipped** here too — no track, no
-//! error (see the `codec_id_avc()`/`SOUND_FORMAT_AAC` checks in the
-//! `process_video_tag`/`process_audio_tag` helpers).
+//! Legacy AVC and AAC tags and the Enhanced RTMP v2 FourCC codecs are routed
+//! to tracks by `flv_route`; a legacy tag of another `CodecID`/`SoundFormat`
+//! adds no track, and an E-RTMP message this crate cannot use is reported.
 //!
 //! # Ordering assumption (encoder conformance)
 //!
@@ -94,23 +91,17 @@ use broadcast_core::range::ByteRange;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use rtmp_runtime::RtmpError;
 use rtmp_runtime::amf0::Amf0Limits;
-use rtmp_runtime::flv::{
-    AacPacketType, AudioTagHeader, AvcPacketType, CodecId, OnMetadata, SoundFormat, TagType,
-    VideoTagHeader,
-};
+use rtmp_runtime::flv::{OnMetadata, TagType};
 
 use crate::demux_damage;
+
+#[path = "flv_route.rs"]
+mod route;
 use crate::flv::{
-    FLV_HEADER_LEN, FLV_TIMESCALE, FlvError, MAX_FLV_HEADER_LEN, PREV_TAG_SIZE_LEN, TAG_HEADER_LEN,
-    asc_rate_hz, avc_dimensions, build_aac_esds, tag_type,
+    FLV_HEADER_LEN, FlvError, MAX_FLV_HEADER_LEN, PREV_TAG_SIZE_LEN, TAG_HEADER_LEN, tag_type,
 };
-use crate::ir::{AUDIO_SAMPLE_SIZE_BITS, DemuxEvent, SampleTiming};
-use crate::pipeline::{CodecConfig, Sample, TrackSpec};
-use broadcast_bitstream::aac_asc::AudioSpecificConfig;
-use broadcast_bitstream::annexb::{
-    NAL_LENGTH_SIZE, NAL_LENGTH_SIZE_MINUS_ONE, normalise_nal_length_size,
-};
-use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+use crate::ir::{DemuxEvent, SampleTiming};
+use crate::pipeline::Sample;
 
 /// One track (video or audio)'s still-in-flight sample: buffered until the
 /// next same-kind tag's timestamp makes its forward-delta duration knowable,
@@ -131,11 +122,6 @@ struct PendingSample {
 
 /// Smallest span a sample can declare, used for a track's only sample.
 const MIN_SAMPLE_SPAN: NonZeroU32 = NonZeroU32::MIN;
-
-/// `FrameType` is the high nibble of the first `VIDEODATA` byte (FLV v10.1
-/// §E.4.3); value 5 is a video info/command frame, which carries no sample.
-const FRAME_TYPE_SHIFT: u32 = 4;
-const FRAME_TYPE_VIDEO_INFO: u8 = 5;
 
 /// Offsets of the `F`, `L`, `V` signature bytes in the FLV file header
 /// (FLV §E.4.1).
@@ -198,6 +184,14 @@ struct TrackState {
     nal_length_size: Option<usize>,
     /// Whether a timeline fault is refused rather than repaired and reported.
     strict: bool,
+    /// The codec the track was configured for.
+    fourcc: Option<route::Fourcc>,
+    /// The track as its codec configuration states it, before any
+    /// `colorInfo` is applied.
+    base: Option<crate::ir::TrackSpec>,
+    /// The `colorInfo` in force ("Metadata Frame": each one replaces the
+    /// last).
+    color: Option<rtmp_runtime::flv::ColorInfo>,
 }
 
 impl Default for TrackState {
@@ -209,6 +203,9 @@ impl Default for TrackState {
             config_bytes: Vec::new(),
             nal_length_size: None,
             strict: false,
+            fourcc: None,
+            base: None,
+            color: None,
         }
     }
 }
@@ -306,10 +303,9 @@ pub struct StreamingFlvDemux {
     /// in-progress tag (see the module `# Memory` note).
     pending: Vec<u8>,
     header_seen: bool,
-    video: TrackState,
-    audio: TrackState,
+    /// The tracks and the routing of the media tags into them.
+    router: route::TagRouter,
     clock: TimestampUnroll,
-    next_track_id: TrackId,
     /// Pending events, drained one at a time via
     /// [`poll_event`](Self::poll_event) — mirrors
     /// [`StreamingTsDemux`](crate::ts_demux::StreamingTsDemux)'s internal
@@ -321,9 +317,6 @@ pub struct StreamingFlvDemux {
     /// Whether any complete tag has been parsed (even one that carried no
     /// supported track), for the end-of-input diagnosis.
     tags_seen: bool,
-    /// Whether any track config was announced (`TrackAdded`), so
-    /// `finish` can report `NoSupportedTrack` rather than an empty success.
-    announced: bool,
     /// Whether a damaged span was reported; an input that is damaged but had
     /// no complete tag is still diagnosed, not silently accepted.
     damaged: bool,
@@ -336,11 +329,6 @@ pub struct StreamingFlvDemux {
     /// How many bytes a damaged header's rescue may examine before this feed
     /// stops looking for a tag chain.
     header_resync_window: NonZeroUsize,
-    /// The caller's bounds on decoding an `onMetaData` body.
-    amf0_limits: Amf0Limits,
-    /// The first `onMetaData` script tag's typed properties, once one has
-    /// been read; a later one never replaces it.
-    on_metadata: Option<OnMetadata>,
     /// Start and length of a damaged run not yet reported: consecutive skips
     /// (a resync candidate that later fails, then a further skip) are ONE
     /// reported span, not one per attempt.
@@ -364,12 +352,18 @@ pub struct StreamingFlvDemux {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FlvDemuxLimits {
+    /// The bounds an `av1C`'s `configOBUs` sequence header is read under.
+    pub av1: broadcast_bitstream::Av1Limits,
     /// The bounds an `onMetaData` body is decoded under.
     pub amf0: Amf0Limits,
     /// Most bytes examined per [`feed`](StreamingFlvDemux::feed) while looking
     /// for a tag chain behind a damaged header. It limits the recovery scan
     /// only, never a header's accepted `DataOffset`.
     pub max_resync_bytes: NonZeroUsize,
+    /// Most tracks one stream may announce: E-RTMP multitrack messages name
+    /// up to 256 video and 256 audio track ids. A further track is dropped
+    /// and reported as [`broadcast_core::damage::DamageKind::TrackDropped`].
+    pub max_tracks: NonZeroUsize,
 }
 
 impl StreamingFlvDemux {
@@ -379,20 +373,15 @@ impl StreamingFlvDemux {
         Self {
             pending: Vec::new(),
             header_seen: false,
-            video: TrackState::default(),
-            audio: TrackState::default(),
+            router: route::TagRouter::new(limits.amf0, limits.max_tracks, limits.av1),
             clock: TimestampUnroll::default(),
-            next_track_id: TrackId::new(1),
             events: VecDeque::new(),
             consumed: 0,
             tags_seen: false,
-            announced: false,
             damaged: false,
             strict: false,
             damage_policy: DamagePolicy::default(),
             header_resync_window: limits.max_resync_bytes,
-            amf0_limits: limits.amf0,
-            on_metadata: None,
             damage_start: None,
             damage_len: 0,
             ended_inside_a_tag: false,
@@ -408,8 +397,7 @@ impl StreamingFlvDemux {
     pub fn strict(limits: FlvDemuxLimits) -> Self {
         let mut demux = Self::new(limits);
         demux.strict = true;
-        demux.video.strict = true;
-        demux.audio.strict = true;
+        demux.router.set_strict();
         demux
     }
 
@@ -656,19 +644,17 @@ impl StreamingFlvDemux {
                 tag_type::VIDEO | tag_type::AUDIO => self.clock.unroll(timestamp),
                 _ => i64::from(timestamp),
             };
+            let span = route::TagSpan {
+                offset: tag_offset,
+                len: total,
+            };
             Self::process_tag(
-                &mut self.video,
-                &mut self.audio,
-                &mut self.next_track_id,
+                &mut self.router,
+                &mut self.events,
                 tag_type,
                 timestamp,
                 body,
-                tag_offset,
-                total,
-                &mut self.on_metadata,
-                self.amf0_limits,
-                &mut self.events,
-                &mut self.announced,
+                span,
             )?;
         }
         Ok(())
@@ -709,10 +695,9 @@ impl StreamingFlvDemux {
         self.flush_damage();
         result?;
         self.consume_final_body_complete_tag()?;
-        self.video.flush(&mut self.events);
-        self.audio.flush(&mut self.events);
+        self.router.flush(&mut self.events);
         self.diagnose_end()?;
-        if !self.announced {
+        if !self.router.announced() {
             return Err(FlvError::NoSupportedTrack);
         }
         demux_damage::admit_new(&self.events, &self.damage_policy, from)
@@ -736,7 +721,7 @@ impl StreamingFlvDemux {
     /// AMF0 leaves this `None` rather than failing the file.
     #[must_use]
     pub fn on_metadata(&self) -> Option<&OnMetadata> {
-        self.on_metadata.as_ref()
+        self.router.on_metadata()
     }
 
     /// Record `len` damaged bytes starting at `cursor` (relative to `pending`).
@@ -867,20 +852,17 @@ impl StreamingFlvDemux {
             tag_type::VIDEO | tag_type::AUDIO => self.clock.unroll(header.timestamp),
             _ => i64::from(header.timestamp),
         };
-        let offset = self.consumed;
+        let span = route::TagSpan {
+            offset: self.consumed,
+            len: header.total_len(),
+        };
         Self::process_tag(
-            &mut self.video,
-            &mut self.audio,
-            &mut self.next_track_id,
+            &mut self.router,
+            &mut self.events,
             tag_type,
             timestamp,
             tag.body,
-            offset,
-            header.total_len(),
-            &mut self.on_metadata,
-            self.amf0_limits,
-            &mut self.events,
-            &mut self.announced,
+            span,
         )?;
         self.tags_seen = true;
         self.consumed = self
@@ -937,352 +919,25 @@ impl StreamingFlvDemux {
         total.saturating_sub(have).max(1)
     }
 
-    /// Report a complete tag whose payload this demuxer cannot use, and carry
-    /// on with the following tags (the batch demuxer's behaviour).
-    fn report_tag_damage(
-        events: &mut VecDeque<DemuxEvent>,
-        offset: u64,
-        len: usize,
-        kind: DamageKind,
-        severity: Severity,
-        what: &'static str,
-    ) {
-        let len = u64::try_from(len).unwrap_or(u64::MAX);
-        events.push_back(DemuxEvent::damaged_span(offset, len));
-        events.push_back(DemuxEvent::damage(
-            Damage::new(kind, severity, what).with_byte_range(ByteRange::new(offset, len)),
-        ));
-    }
-
+    /// Route one complete tag: media to its track, the first `onMetaData`
+    /// script tag to [`Self::on_metadata`], any other type skipped.
     fn process_tag(
-        video: &mut TrackState,
-        audio: &mut TrackState,
-        next_track_id: &mut TrackId,
+        router: &mut route::TagRouter,
+        events: &mut VecDeque<DemuxEvent>,
         tag_type_byte: TagType,
         timestamp: i64,
         body: &[u8],
-        offset: u64,
-        tag_len: usize,
-        on_metadata: &mut Option<OnMetadata>,
-        amf0_limits: Amf0Limits,
-        events: &mut VecDeque<DemuxEvent>,
-        announced: &mut bool,
+        span: route::TagSpan,
     ) -> Result<(), FlvError> {
         match tag_type_byte {
-            tag_type::VIDEO => Self::process_video_tag(
-                video,
-                next_track_id,
-                timestamp,
-                body,
-                offset,
-                tag_len,
-                events,
-                announced,
-            ),
-            tag_type::AUDIO => Self::process_audio_tag(
-                audio,
-                next_track_id,
-                timestamp,
-                body,
-                offset,
-                tag_len,
-                events,
-                announced,
-            ),
+            tag_type::VIDEO => router.video(timestamp, body, span, events),
+            tag_type::AUDIO => router.audio(timestamp, body, span, events),
             tag_type::SCRIPT => {
-                if on_metadata.is_none() {
-                    *on_metadata = OnMetadata::parse_body(body, true, amf0_limits).ok();
-                }
+                router.script(body);
                 Ok(())
             }
-            _ => Ok(()), // unknown tag type — skipped leniently
+            _ => Ok(()),
         }
-    }
-
-    fn process_video_tag(
-        video: &mut TrackState,
-        next_track_id: &mut TrackId,
-        timestamp: i64,
-        body: &[u8],
-        offset: u64,
-        tag_len: usize,
-        events: &mut VecDeque<DemuxEvent>,
-        announced: &mut bool,
-    ) -> Result<(), FlvError> {
-        // A video info/command frame carries no media unit, whatever its
-        // body length: it is not a truncated AVC header.
-        if body
-            .first()
-            .is_some_and(|first| first >> FRAME_TYPE_SHIFT == FRAME_TYPE_VIDEO_INFO)
-        {
-            return Ok(());
-        }
-        // A body too short for its packet header is a dropped media unit in
-        // the AVC track; any video tag that is not AVC is out of scope.
-        let Ok(header) = VideoTagHeader::parse(body) else {
-            Self::report_tag_damage(
-                events,
-                offset,
-                tag_len,
-                DamageKind::MediaUnitDropped,
-                Severity::Degraded,
-                "FLV video tag body",
-            );
-            return Ok(());
-        };
-        if header.codec_id != CodecId::Avc {
-            return Ok(());
-        }
-        let data = header.data;
-        let composition_time = header.composition_time.unwrap_or(0);
-        match header.avc_packet_type {
-            Some(AvcPacketType::SequenceHeader) if !data.is_empty() => {
-                let Ok(mut record) = AVCDecoderConfigurationRecord::parse(data) else {
-                    Self::report_tag_damage(
-                        events,
-                        offset,
-                        tag_len,
-                        DamageKind::MetadataSkipped,
-                        Severity::Informational,
-                        "FLV sequence header",
-                    );
-                    return Ok(());
-                };
-                if record.require_sps().is_err() {
-                    Self::report_tag_damage(
-                        events,
-                        offset,
-                        tag_len,
-                        DamageKind::MetadataSkipped,
-                        Severity::Informational,
-                        "FLV sequence header",
-                    );
-                    return Ok(());
-                }
-                let length_size = usize::from(record.length_size_minus_one) + 1;
-                // The NALU samples are normalised to 4-byte NAL prefixes below,
-                // so the emitted `avcC` must declare that size (r04-W43).
-                record.length_size_minus_one = NAL_LENGTH_SIZE_MINUS_ONE;
-                let config = AVCConfigurationBox::new(record);
-                // A dimension too large for the IR's `u16` is rejected, never
-                // truncated (`crate::flv::avc_dimensions`).
-                let (width, height) = avc_dimensions(&config)?;
-                let codec = CodecConfig::Avc {
-                    config,
-                    width,
-                    height,
-                };
-                video.nal_length_size = Some(length_size);
-                match video.track_id {
-                    Some(track_id) => {
-                        // A *re-sent* sequence header is routine: OBS, ffmpeg
-                        // and every encoder that changes resolution, profile
-                        // or level mid-publish sends a fresh one. Ignoring it
-                        // left the track labelled with the stale avcC, so the
-                        // downstream init segment described the old stream and
-                        // players failed to decode. The track keeps its
-                        // identity (same `track_id`, so a consumer that
-                        // replaces its spec in place keeps its timeline) and
-                        // reports the new config.
-                        //
-                        // Only when the bytes actually differ, though: the same
-                        // encoders usually repeat the header on *every*
-                        // keyframe, and an unchanged config must not spam a
-                        // consumer with init-segment rebuilds.
-                        if video.config_bytes != data {
-                            video.config_bytes.clear();
-                            video.config_bytes.extend_from_slice(data);
-                            events.push_back(DemuxEvent::TrackUpdated(TrackSpec::new(
-                                track_id,
-                                FLV_TIMESCALE,
-                                codec,
-                            )));
-                        }
-                    }
-                    None => {
-                        let track_id = *next_track_id;
-                        *next_track_id = crate::ir::following_track_id(track_id)
-                            .map_err(|e| FlvError::Codec(crate::Error::FieldOverflow(e)))?;
-                        video.track_id = Some(track_id);
-                        video.config_bytes.clear();
-                        video.config_bytes.extend_from_slice(data);
-                        *announced = true;
-                        events.push_back(DemuxEvent::TrackAdded(TrackSpec::new(
-                            track_id,
-                            FLV_TIMESCALE,
-                            codec,
-                        )));
-                    }
-                }
-            }
-            // Dropped (not buffered) if the sequence header hasn't
-            // resolved the track yet — see the module `# Ordering
-            // assumption` note.
-            Some(AvcPacketType::Nalu) => {
-                // Absolute dts/pts (media plane step 2c): the FLV tag
-                // timestamp is already an absolute wire clock
-                // (milliseconds, `FLV_TIMESCALE`); `CompositionTime`
-                // (§E.4.3.2) folds directly into `pts`.
-                let dts_abs = timestamp;
-                let pts_abs = dts_abs + composition_time as i64;
-                // The NALU payload's NAL prefixes use the sequence header's
-                // `lengthSizeMinusOne` (§E.4.3.1); rewrite them to the crate's
-                // 4-byte form so the downstream pipeline reads them right
-                // (r04-W43).
-                let Ok(data) = normalise_nal_length_size(
-                    data,
-                    video.nal_length_size.unwrap_or(NAL_LENGTH_SIZE),
-                ) else {
-                    Self::report_tag_damage(
-                        events,
-                        offset,
-                        tag_len,
-                        DamageKind::MediaUnitDropped,
-                        Severity::Degraded,
-                        "FLV video payload",
-                    );
-                    return Ok(());
-                };
-                let sample = Sample {
-                    data: match data {
-                        alloc::borrow::Cow::Borrowed(tag_bytes) => {
-                            bytes::Bytes::copy_from_slice(tag_bytes)
-                        }
-                        alloc::borrow::Cow::Owned(rewritten) => rewritten.into(),
-                    },
-                    timing: Some(crate::ir::SampleTiming::timed(dts_abs, pts_abs)),
-                    flags: crate::ir::SampleFlags::new(header.frame_type.is_keyframe()),
-                    provenance: None,
-                    display: None,
-                    protection: None,
-                    trim: crate::ir::SampleTrim::NONE,
-                };
-                if let Some(track_id) = video.track_id {
-                    video.advance(
-                        track_id,
-                        sample,
-                        SampleTiming::timed(dts_abs, pts_abs),
-                        events,
-                    )?;
-                }
-            }
-            Some(AvcPacketType::EndOfSequence) => {}
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn process_audio_tag(
-        audio: &mut TrackState,
-        next_track_id: &mut TrackId,
-        timestamp: i64,
-        body: &[u8],
-        offset: u64,
-        tag_len: usize,
-        events: &mut VecDeque<DemuxEvent>,
-        announced: &mut bool,
-    ) -> Result<(), FlvError> {
-        // A body too short for its packet header is a dropped media unit in
-        // the AAC track; any audio tag that is not AAC is out of scope.
-        let Ok(header) = AudioTagHeader::parse(body) else {
-            Self::report_tag_damage(
-                events,
-                offset,
-                tag_len,
-                DamageKind::MediaUnitDropped,
-                Severity::Degraded,
-                "FLV audio tag body",
-            );
-            return Ok(());
-        };
-        if header.sound_format != SoundFormat::Aac {
-            return Ok(());
-        }
-        let data = header.data;
-        match header.aac_packet_type {
-            Some(AacPacketType::SequenceHeader) if !data.is_empty() => {
-                let Ok(asc) = AudioSpecificConfig::parse(data) else {
-                    Self::report_tag_damage(
-                        events,
-                        offset,
-                        tag_len,
-                        DamageKind::MetadataSkipped,
-                        Severity::Informational,
-                        "FLV sequence header",
-                    );
-                    return Ok(());
-                };
-                // ISO/IEC 14496-3 Table 1.19: the field is a configuration
-                // *index*, not the channel count. In-band (0) and the reserved
-                // values yield `AAC_CHANNEL_COUNT_UNKNOWN`, not a fabricated
-                // number.
-                let channels = broadcast_bitstream::aac_asc::aac_channel_count(&asc);
-                let rate = asc_rate_hz(&asc);
-                let esds = build_aac_esds(data.to_vec());
-                let codec = CodecConfig::Aac {
-                    esds,
-                    channel_count: channels,
-                    sample_rate: rate,
-                    sample_size: AUDIO_SAMPLE_SIZE_BITS,
-                };
-                match audio.track_id {
-                    Some(track_id) => {
-                        // A re-sent AAC sequence header (the sample rate,
-                        // channel count or object type changed mid-publish)
-                        // updates the existing track in place — see the
-                        // video path above for why this must not be ignored,
-                        // and for why an identical re-send emits nothing.
-                        if audio.config_bytes != data {
-                            audio.config_bytes.clear();
-                            audio.config_bytes.extend_from_slice(data);
-                            events.push_back(DemuxEvent::TrackUpdated(TrackSpec::new(
-                                track_id,
-                                FLV_TIMESCALE,
-                                codec,
-                            )));
-                        }
-                    }
-                    None => {
-                        let track_id = *next_track_id;
-                        *next_track_id = crate::ir::following_track_id(track_id)
-                            .map_err(|e| FlvError::Codec(crate::Error::FieldOverflow(e)))?;
-                        audio.track_id = Some(track_id);
-                        audio.config_bytes.clear();
-                        audio.config_bytes.extend_from_slice(data);
-                        *announced = true;
-                        events.push_back(DemuxEvent::TrackAdded(TrackSpec::new(
-                            track_id,
-                            FLV_TIMESCALE,
-                            codec,
-                        )));
-                    }
-                }
-            }
-            // Dropped (not buffered) if the sequence header hasn't resolved
-            // the track yet — see the module `# Ordering assumption` note.
-            Some(AacPacketType::Raw) => {
-                let dts_abs = timestamp;
-                let sample = Sample {
-                    data: data.to_vec().into(),
-                    timing: Some(crate::ir::SampleTiming::timed(dts_abs, dts_abs)),
-                    flags: crate::ir::SampleFlags::SYNC,
-                    provenance: None,
-                    display: None,
-                    protection: None,
-                    trim: crate::ir::SampleTrim::NONE,
-                };
-                if let Some(track_id) = audio.track_id {
-                    audio.advance(
-                        track_id,
-                        sample,
-                        SampleTiming::timed(dts_abs, dts_abs),
-                        events,
-                    )?;
-                }
-            }
-            _ => {}
-        }
-        Ok(())
     }
 }
 
@@ -1367,9 +1022,12 @@ mod tests {
         FlvDemuxLimits::for_profile(broadcast_core::Profile::Headend)
             .with_amf0(TEST_AMF0_LIMITS)
             .with_max_resync_bytes(NonZeroUsize::MAX);
+    use crate::pipeline::CodecConfig;
     use alloc::vec;
+    use broadcast_bitstream::annexb::NAL_LENGTH_SIZE_MINUS_ONE;
     use broadcast_core::Serialize;
     use bytes::Bytes;
+    use rtmp_runtime::flv::CodecId;
 
     // --- Synthetic FLV fixture builder (small + deterministic) --------------
     //
@@ -2554,23 +2212,27 @@ mod tests {
 
     /// An audio tag body too short for `AudioTagHeader`+`AACPacketType`
     /// (§E.4.2) is a dropped media unit; an AAC raw tag with no data still
-    /// counts as one.
+    /// counts as one. An empty audio message is the silence message (E-RTMP v2
+    /// "Enhanced Audio", `AudioPacketType`), not damage.
     #[test]
     fn short_audio_tag_bodies_are_reported_and_empty_raw_still_counts() {
-        for len in [0usize, 1] {
-            let mut out = flv_header();
-            write_tag(&mut out, tag_type::AUDIO, 0, &vec![0xAFu8; len]);
-            let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
-            let events = feed_and_drain(&mut demux, &out).expect("a short body is not fatal");
-            assert!(
-                events.iter().any(|ev| matches!(
-                    ev,
-                    DemuxEvent::Damage(damage)
-                        if damage.kind() == DamageKind::MediaUnitDropped
-                )),
-                "len {len} must report the dropped audio unit: {events:?}"
-            );
-        }
+        let mut out = flv_header();
+        write_tag(&mut out, tag_type::AUDIO, 0, &[]);
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let events = feed_and_drain(&mut demux, &out).expect("silence is legal");
+        assert!(events.is_empty(), "silence is not damage: {events:?}");
+        let mut out = flv_header();
+        write_tag(&mut out, tag_type::AUDIO, 0, &[0xAF]);
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let events = feed_and_drain(&mut demux, &out).expect("a short body is not fatal");
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                DemuxEvent::Damage(damage)
+                    if damage.kind() == DamageKind::MediaUnitDropped
+            )),
+            "a lone AAC header byte is a dropped audio unit: {events:?}"
+        );
 
         // A real sequence header, then an AAC raw tag with no payload.
         let mut out = flv_header();
@@ -2592,6 +2254,64 @@ mod tests {
             .filter(|e| matches!(e, DemuxEvent::Sample { .. }))
             .count();
         assert_eq!(samples, 1, "the empty access unit is still a sample");
+    }
+
+    /// An AAC sequence header whose `AudioSpecificConfig` does not parse is
+    /// skipped metadata, not a track and not an error.
+    #[test]
+    fn an_unreadable_aac_sequence_header_is_reported_metadata() {
+        let mut out = flv_header();
+        write_tag(
+            &mut out,
+            tag_type::AUDIO,
+            0,
+            &[0xAF, aac_packet_type::sequence_header(), 0xF8],
+        );
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let events = feed_and_drain(&mut demux, &out).expect("not fatal");
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                DemuxEvent::Damage(damage) if damage.kind() == DamageKind::MetadataSkipped
+            )),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, DemuxEvent::TrackAdded(_))),
+            "{events:?}"
+        );
+    }
+
+    /// An AVC end-of-sequence tag carries no media unit and is not damage.
+    #[test]
+    fn an_avc_end_of_sequence_is_silent() {
+        let mut out = synthetic_avc_flv(1, 40);
+        write_tag(&mut out, tag_type::VIDEO, 80, &[0x17, 0x02, 0, 0, 0]);
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let mut events = feed_and_drain(&mut demux, &out).expect("legal");
+        events.extend(finish_and_drain(&mut demux));
+        assert_eq!(video_samples(&events).len(), 1);
+        assert!(
+            !events.iter().any(|ev| matches!(ev, DemuxEvent::Damage(_))),
+            "{events:?}"
+        );
+    }
+
+    /// A legacy audio tag of a `SoundFormat` other than AAC adds no track.
+    #[test]
+    fn a_legacy_non_aac_audio_tag_adds_no_track() {
+        let mut out = flv_header();
+        write_tag(&mut out, tag_type::AUDIO, 0, &[0x2F, 0xFF, 0xFB]);
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let events = feed_and_drain(&mut demux, &out).expect("legal");
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, DemuxEvent::TrackAdded(_))),
+            "{events:?}"
+        );
     }
 }
 
@@ -2625,6 +2345,15 @@ const FLV_DEMUX_MAX_RESYNC_BYTES_SERVER: core::num::NonZeroUsize =
 /// Headend: 1 MiB, the packager's resync window.
 const FLV_DEMUX_MAX_RESYNC_BYTES_HEADEND: core::num::NonZeroUsize =
     crate::units::non_zero(crate::units::BYTES_PER_MIB);
+/// Embedded: 4 tracks, one video and one audio rendition plus spares.
+const FLV_DEMUX_MAX_TRACKS_EMBEDDED: core::num::NonZeroUsize = crate::units::non_zero(4);
+/// Device: 16 tracks, an ABR ladder or several languages.
+const FLV_DEMUX_MAX_TRACKS_DEVICE: core::num::NonZeroUsize = crate::units::non_zero(16);
+/// Server: 64 tracks, an origin ingesting a multitrack ladder.
+const FLV_DEMUX_MAX_TRACKS_SERVER: core::num::NonZeroUsize = crate::units::non_zero(64);
+/// Headend: 512 tracks, every video and audio track id a multitrack
+/// message can name (two `UI8` spaces).
+const FLV_DEMUX_MAX_TRACKS_HEADEND: core::num::NonZeroUsize = crate::units::non_zero(512);
 
 impl FlvDemuxLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
@@ -2632,6 +2361,7 @@ impl FlvDemuxLimits {
     #[must_use]
     pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
+            av1: broadcast_bitstream::Av1Limits::for_profile(profile),
             amf0: profile.select(
                 FLV_DEMUX_AMF0_EMBEDDED,
                 FLV_DEMUX_AMF0_DEVICE,
@@ -2644,7 +2374,27 @@ impl FlvDemuxLimits {
                 FLV_DEMUX_MAX_RESYNC_BYTES_SERVER,
                 FLV_DEMUX_MAX_RESYNC_BYTES_HEADEND,
             ),
+            max_tracks: profile.select(
+                FLV_DEMUX_MAX_TRACKS_EMBEDDED,
+                FLV_DEMUX_MAX_TRACKS_DEVICE,
+                FLV_DEMUX_MAX_TRACKS_SERVER,
+                FLV_DEMUX_MAX_TRACKS_HEADEND,
+            ),
         }
+    }
+
+    /// Replace [`Self::av1`].
+    #[must_use]
+    pub const fn with_av1(mut self, av1: broadcast_bitstream::Av1Limits) -> Self {
+        self.av1 = av1;
+        self
+    }
+
+    /// Replace [`Self::max_tracks`].
+    #[must_use]
+    pub const fn with_max_tracks(mut self, max_tracks: core::num::NonZeroUsize) -> Self {
+        self.max_tracks = max_tracks;
+        self
     }
 
     /// Replace [`Self::amf0`].
@@ -2679,6 +2429,10 @@ mod flv_demux_limits_presets {
                 limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_EMBEDDED,
                 "max_resync_bytes"
             );
+            assert_eq!(
+                limits.max_tracks, FLV_DEMUX_MAX_TRACKS_EMBEDDED,
+                "max_tracks"
+            );
         }
         {
             let limits = FlvDemuxLimits::for_profile(Profile::Device);
@@ -2687,6 +2441,7 @@ mod flv_demux_limits_presets {
                 limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_DEVICE,
                 "max_resync_bytes"
             );
+            assert_eq!(limits.max_tracks, FLV_DEMUX_MAX_TRACKS_DEVICE, "max_tracks");
         }
         {
             let limits = FlvDemuxLimits::for_profile(Profile::Server);
@@ -2695,6 +2450,7 @@ mod flv_demux_limits_presets {
                 limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_SERVER,
                 "max_resync_bytes"
             );
+            assert_eq!(limits.max_tracks, FLV_DEMUX_MAX_TRACKS_SERVER, "max_tracks");
         }
         {
             let limits = FlvDemuxLimits::for_profile(Profile::Headend);
@@ -2703,11 +2459,17 @@ mod flv_demux_limits_presets {
                 limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_HEADEND,
                 "max_resync_bytes"
             );
+            assert_eq!(
+                limits.max_tracks, FLV_DEMUX_MAX_TRACKS_HEADEND,
+                "max_tracks"
+            );
         }
     }
 
     #[test]
     fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| FlvDemuxLimits::for_profile(p).max_tracks);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_tracks: {v:?}");
         let v = Profile::ALL.map(|p| FlvDemuxLimits::for_profile(p).amf0.max_depth);
         assert!(v.windows(2).all(|w| w[0] <= w[1]), "amf0.max_depth: {v:?}");
         let v = Profile::ALL.map(|p| FlvDemuxLimits::for_profile(p).amf0.max_values);
@@ -2739,6 +2501,18 @@ mod flv_demux_limits_presets {
             let changed = base.with_max_resync_bytes(value);
             assert_eq!(changed.max_resync_bytes, value);
             assert_eq!(changed.amf0, base.amf0, "amf0");
+            assert_eq!(changed.max_tracks, base.max_tracks, "max_tracks");
+        }
+        {
+            let base = FlvDemuxLimits::for_profile(Profile::Server);
+            let value = crate::units::non_zero(1);
+            let changed = base.with_max_tracks(value);
+            assert_eq!(changed.max_tracks, value);
+            assert_eq!(changed.amf0, base.amf0, "amf0");
+            assert_eq!(
+                changed.max_resync_bytes, base.max_resync_bytes,
+                "max_resync_bytes"
+            );
         }
     }
 }

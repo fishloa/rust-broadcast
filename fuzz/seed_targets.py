@@ -107,6 +107,7 @@ TARGETS: dict[str, dict] = {
     "rmt_flute": {"recipes": (("bin", "flute"),)},
     "rtcp_packet": {"recipes": (("udp", "rtcp"),)},
     "rtmp_chunk_amf0": {"recipes": (("flv_tag", "script"),)},
+    "rtmp_ertmp_tags": {"recipes": (("flv_head", ""),)},
     "rtmp_flv_tags": {"recipes": (("flv_head", ""),)},
     "rtp_packet": {"recipes": (("udp", "rtp"),)},
     "rtp_payload": {"recipes": (("udp", "rtp_framed"),)},

@@ -23,6 +23,8 @@ pub struct Mediamtx {
     pub rtsp_port: u16,
     #[doc = "Test-only item."]
     pub webrtc_port: u16,
+    #[doc = "Test-only item."]
+    pub rtmp_port: u16,
     dir: test_fixtures::process::Scratch,
 }
 
@@ -30,7 +32,18 @@ impl Mediamtx {
     /// `paths` is the YAML body under `paths:` (two-space indented entries), `webrtc` turns on the
     /// WHIP/WHEP server.
     pub fn start(tag: &str, webrtc: bool, paths: &str) -> Self {
+        Self::launch(tag, webrtc, false, paths)
+    }
+
+    /// [`Self::start`] with the RTMP server on as well.
+    pub fn start_rtmp(tag: &str, paths: &str) -> Self {
+        Self::launch(tag, false, true, paths)
+    }
+
+    fn launch(tag: &str, webrtc: bool, rtmp: bool, paths: &str) -> Self {
         let rtsp_port = free_tcp_port();
+        let rtmp_port = free_tcp_port();
+        let rtmp_flag = if rtmp { "yes" } else { "no" };
         let webrtc_port = free_tcp_port();
         let webrtc_udp_port = free_udp_port();
         let dir = scratch_dir(&format!("mediamtx-{tag}"));
@@ -46,7 +59,9 @@ impl Mediamtx {
              rtspAddress: :{rtsp_port}\n\
              rtspTransports: [tcp]\n\
              rtspEncryption: \"no\"\n\
-             rtmp: no\n\
+             rtmp: {rtmp_flag}\n\
+             rtmpAddress: :{rtmp_port}\n\
+             rtmpEncryption: \"no\"\n\
              moq: no\n\
              hls: no\n\
              srt: no\n\
@@ -70,16 +85,20 @@ impl Mediamtx {
         let log = std::fs::File::create(dir.join("mediamtx.log")).expect("mediamtx log");
         let log_err = log.try_clone().expect("clone log handle");
         let mut command = Command::new(test_fixtures::process::tool("mediamtx"));
-        command.arg(&config_path);
+        command.arg(&config_path).current_dir(&dir);
         let server = spawn_tied_to_parent(&command, Stdio::from(log), Stdio::from(log_err))
             .expect("spawn mediamtx");
         let me = Self {
             server,
             rtsp_port,
             webrtc_port,
+            rtmp_port,
             dir,
         };
         me.wait_for_port(rtsp_port);
+        if rtmp {
+            me.wait_for_port(rtmp_port);
+        }
         if webrtc {
             me.wait_for_port(me.webrtc_port);
         }
@@ -98,6 +117,19 @@ impl Mediamtx {
         }
     }
 
+    /// Wait until the log holds `needle`; panics with the log after `limit`.
+    pub fn wait_for_log(&self, needle: &str, limit: Duration) {
+        let deadline = std::time::Instant::now() + limit;
+        while !self.log().contains(needle) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "mediamtx never logged {needle:?}\n{}",
+                self.log()
+            );
+            std::thread::sleep(READY_POLL);
+        }
+    }
+
     #[doc = "Test-only item."]
     pub fn pid(&self) -> u32 {
         self.server.pid
@@ -106,6 +138,11 @@ impl Mediamtx {
     #[doc = "Test-only item."]
     pub fn log(&self) -> String {
         std::fs::read_to_string(self.dir.join("mediamtx.log")).unwrap_or_default()
+    }
+
+    #[doc = "Test-only item."]
+    pub fn rtmp_url(&self, path: &str) -> String {
+        format!("rtmp://127.0.0.1:{}/{path}", self.rtmp_port)
     }
 
     #[doc = "Test-only item."]

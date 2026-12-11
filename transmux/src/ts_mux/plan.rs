@@ -144,6 +144,11 @@ pub(super) fn refused_codec(config: &CodecConfig) -> Option<(&'static str, &'sta
             "VP9",
             "no MPEG-2 transport stream carriage of VP9 is specified anywhere",
         )),
+        CodecConfig::Flac { .. } => Some((
+            "FLAC",
+            "no published specification assigns FLAC a stream_type or an MPEG-2 transport \
+             stream carriage",
+        )),
         _ => None,
     }
 }

@@ -6,7 +6,10 @@
 //! §E.4.2/§E.4.3) — **not** MPEG-2 TS (issue #934: the pre-fix defect muxed
 //! every push output, RTMP included, to MPEG-2 TS and shipped those TS bytes
 //! as a video message, which no RTMP server can decode). `PushTransport::setup`
-//! sends `onMetaData` plus the AVC/AAC sequence headers (`avcC`/ASC) once, then
+//! checks the tracks against the server's Enhanced RTMP capabilities, sends
+//! `onMetaData` plus every track's sequence header once (AVC/AAC in the
+//! Annex E layout, the E-RTMP FourCC codecs and further tracks as E-RTMP
+//! messages), then
 //! the connection's `RtmpMuxStage` frames every later sample as FLV-framed
 //! payloads (`transmux::flv_frame_payloads`) dispatched through
 //! `send_video`/`send_audio` — see `transmux::flv` for the tag-body layout this
@@ -15,7 +18,7 @@
 use crate::push::{MuxError, PushTransport, SendMediaError};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant as StageTimestamp, Stage};
-use rtmp_runtime::flv::{PublishMessage, publish_open};
+use rtmp_runtime::flv::{PublishMessage, publish_open_with_color};
 use rtmp_runtime::ids::Timestamp;
 use rtmp_runtime::target::RtmpTarget;
 use tokio::net::TcpStream;
@@ -77,6 +80,41 @@ pub struct RtmpTransport {
     /// The connection's sample muxer: FLV tag framing, the RTMP chunk stream
     /// and the tag order all live here, so they continue across samples.
     muxer: Option<RtmpPushMux>,
+    /// The tracks the last `setup` left out because the server did not offer
+    /// them.
+    dropped: Vec<DroppedTrack>,
+}
+
+/// A track an RTMP push leaves out because the server's `connect` `_result`
+/// did not offer its codec, or a further track of its media type (E-RTMP v2
+/// "Enhancing NetConnection connect Command").
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DroppedTrack {
+    /// The track left out.
+    pub track_id: TrackId,
+    /// What the server did not offer for it.
+    pub not_offered: rtmp_runtime::ertmp::NotOffered,
+}
+
+impl DroppedTrack {
+    /// `track_id` left out because the server did not offer `not_offered`.
+    #[must_use]
+    pub fn new(track_id: TrackId, not_offered: rtmp_runtime::ertmp::NotOffered) -> Self {
+        Self {
+            track_id,
+            not_offered,
+        }
+    }
+}
+
+impl RtmpTransport {
+    /// The tracks the last [`PushTransport::setup`] left out, each with what
+    /// the server did not offer; their samples are skipped.
+    #[must_use]
+    pub fn dropped_tracks(&self) -> &[DroppedTrack] {
+        &self.dropped
+    }
 }
 
 impl std::fmt::Debug for RtmpTransport {
@@ -128,10 +166,17 @@ fn drain(muxer: &mut RtmpMuxStage) -> Vec<bytes::Bytes> {
 struct RtmpPushMux {
     interleave: InterleaveStage,
     stage: RtmpMuxStage,
+    /// The tracks the stage carries; a dropped track's samples are skipped.
+    carried: Vec<TrackId>,
 }
 
 impl RtmpPushMux {
     fn feed(&mut self, input: MuxInput) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        if let MuxInput::Sample { track, .. } = &input
+            && !self.carried.contains(track)
+        {
+            return Ok(Vec::new());
+        }
         self.interleave
             .feed(input, StageTimestamp::ZERO)
             .map_err(|e| SendMediaError::Mux(MuxError::Package(e)))?;
@@ -201,7 +246,8 @@ impl PushTransport for RtmpTransport {
                 target,
                 rtmp_runtime::client::RtmpClientConfig::for_profile(
                     broadcast_core::Profile::Server,
-                ),
+                )
+                .with_enhanced(Some(transmux::flv_publisher_caps())),
                 config.timeouts,
             ))
             .await
@@ -214,6 +260,7 @@ impl PushTransport for RtmpTransport {
         Ok(Self {
             client: Some(client),
             muxer: None,
+            dropped: Vec::new(),
         })
     }
 
@@ -244,40 +291,93 @@ impl PushTransport for RtmpTransport {
             .map_err(RtmpPushError::Io)
     }
 
-    /// FLV's mainstream is AVC video + AAC audio only (issue #942) — see
-    /// `transmux::flv_track_kind`.
+    /// The codecs FLV carries: AVC and AAC, and the Enhanced RTMP FourCC
+    /// codecs — see `transmux::flv_track_kind`.
     fn supports_codec(&self, config: &CodecConfig) -> bool {
         flv_track_kind(config).is_some()
     }
 
-    /// Send `onMetaData` plus the AVC/AAC sequence headers (`avcC`/ASC) once,
-    /// before any frame data (issue #934) — a decoder cannot initialise
-    /// without them. Tracks this transport cannot carry over RTMP (anything
-    /// but AVC/AAC — see `transmux::flv_track_kind`) are excluded here.
+    /// Send `onMetaData` plus every track's sequence header once, before any
+    /// frame data (issue #934) — a decoder cannot initialise without them.
+    /// Tracks FLV cannot carry (`transmux::flv_track_kind`) are excluded. A
+    /// codec or further track the server's `connect` `_result` did not offer
+    /// is left out and recorded as a [`DroppedTrack`]
+    /// ([`RtmpTransport::dropped_tracks`]); a server that states no
+    /// capability is legacy only and gets the first AVC and AAC track. The
+    /// push fails with [`RtmpProtocolError::NotOffered`] only when nothing is
+    /// left to send.
     ///
     /// This is also where the connection's [`RtmpMuxStage`] is created and
     /// given its tracks: the stage frames every later message, so its chunk
     /// stream state (and the FLV tag order) continues across batches.
     async fn setup(&mut self, tracks: &[TrackSpec]) -> Result<(), Self::Error> {
-        let flv_tracks: Vec<TrackSpec> = tracks
+        let mut candidates = Vec::new();
+        for spec in tracks
             .iter()
             .filter(|t| flv_track_kind(&t.config).is_some())
-            .cloned()
-            .collect();
-        if flv_tracks.is_empty() {
+        {
+            let described = transmux::publish_tracks(std::slice::from_ref(spec))
+                .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Flv(e)))?;
+            candidates.extend(described.into_iter().map(|track| (spec.clone(), track)));
+        }
+        if candidates.is_empty() {
             return Err(RtmpPushError::Protocol(RtmpProtocolError::NoCarriableTrack));
         }
+        // The muxer numbers each media type's tracks legacy carriage first
+        // (`transmux::publish_tracks`), so the selection sees them in that
+        // order too.
+        candidates.sort_by_key(|(_, track)| !track.is_legacy());
+        let described: Vec<_> = candidates.iter().map(|(_, track)| track.clone()).collect();
+        let selection = self
+            .client
+            .as_mut()
+            .ok_or_else(|| RtmpPushError::Connect(RtmpConnectError::NotConnected))?
+            .server_caps()
+            .select_publish(&described);
+        self.dropped = selection
+            .dropped()
+            .iter()
+            .map(|(index, not_offered)| {
+                DroppedTrack::new(candidates[*index].0.track_id, *not_offered)
+            })
+            .collect();
+        for dropped in &self.dropped {
+            tracing::warn!(
+                track = dropped.track_id.value(),
+                not_offered = %dropped.not_offered,
+                "the RTMP server did not offer this track; it is left out of the push"
+            );
+        }
+        if selection.kept().is_empty() {
+            let first = self
+                .dropped
+                .first()
+                .map(|d| d.not_offered)
+                .ok_or(RtmpPushError::Protocol(RtmpProtocolError::NoCarriableTrack))?;
+            return Err(RtmpPushError::Protocol(RtmpProtocolError::NotOffered(
+                first,
+            )));
+        }
+        let flv_tracks: Vec<TrackSpec> = selection
+            .kept()
+            .iter()
+            .map(|index| candidates[*index].0.clone())
+            .collect();
+        let described: Vec<_> = selection
+            .kept()
+            .iter()
+            .map(|index| candidates[*index].1.clone())
+            .collect();
         // The publish client's own chunk streams carry the connection's
-        // opening messages: `@setDataFrame`/`onMetaData` and the AVC/AAC
-        // sequence headers, in the order `rtmp_runtime::flv::publish_open`
-        // plans them (the RTMP publisher's own sequence, RTMP 1.0 §7.1). The
-        // muxer then writes only the frame messages, on its own chunk streams,
-        // so one writer never inherits another's chunk-header state.
-        let plan = publish_open(
-            &transmux::publish_tracks(&flv_tracks)
-                .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Flv(e)))?,
-        )
-        .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Publish(e)))?;
+        // opening messages: `@setDataFrame`/`onMetaData` and the sequence
+        // headers, with each video track's `colorInfo`, in the order
+        // `rtmp_runtime::flv::publish_open_with_color` plans them
+        // (the RTMP publisher's own sequence, RTMP 1.0 §7.1). The muxer then
+        // writes only the frame messages, on its own chunk streams, so one
+        // writer never inherits another's chunk-header state.
+        let colors: Vec<_> = flv_tracks.iter().map(transmux::flv_color_info).collect();
+        let plan = publish_open_with_color(&described, &colors)
+            .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Publish(e)))?;
         for message in plan {
             let bytes = {
                 let client = self
@@ -316,6 +416,7 @@ impl PushTransport for RtmpTransport {
         self.muxer = Some(RtmpPushMux {
             interleave,
             stage: muxer,
+            carried: flv_tracks.iter().map(|t| t.track_id).collect(),
         });
         Ok(())
     }
@@ -368,8 +469,8 @@ pub enum RtmpConnectError {
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum RtmpProtocolError {
-    /// No track of the batch can be published over RTMP (not AVC/AAC).
-    #[error("no AVC video or AAC audio track to publish over RTMP")]
+    /// No track of the batch has an FLV carriage.
+    #[error("no track FLV can carry to publish over RTMP")]
     NoCarriableTrack,
     /// Building the FLV/onMetaData payload failed.
     #[error(transparent)]
@@ -390,6 +491,11 @@ pub enum RtmpProtocolError {
     /// Encoding a message failed.
     #[error(transparent)]
     Encode(#[from] std::io::Error),
+    /// The server's `connect` `_result` offered none of the push's tracks:
+    /// what it did not offer for the first (E-RTMP v2 "Enhancing
+    /// NetConnection connect Command").
+    #[error("the RTMP server did not offer it: {0}")]
+    NotOffered(rtmp_runtime::ertmp::NotOffered),
 }
 
 /// test hook: the `tcUrl` the shared URL parser gives the transport.
@@ -500,6 +606,7 @@ mod tests {
         let transport = RtmpTransport {
             client: None,
             muxer: None,
+            dropped: Vec::new(),
         };
         assert!(
             transport.supports_codec(&avc_config()),
@@ -517,6 +624,7 @@ mod tests {
         let transport = RtmpTransport {
             client: None,
             muxer: None,
+            dropped: Vec::new(),
         };
         let shown = format!("{transport:?}");
         assert!(shown.contains("RtmpTransport"), "{shown}");

@@ -135,6 +135,10 @@ pub struct RtmpClientConfig {
     /// for everything) publishes it and keeps reading; `Fail` ends the
     /// session with [`RtmpError::Damage`] carrying the same report.
     pub damage_policy: broadcast_core::damage::DamagePolicy,
+    /// The Enhanced RTMP capabilities this client states in its `connect`
+    /// command object (E-RTMP v2 "Enhancing NetConnection connect Command");
+    /// none stated when `None`.
+    pub enhanced: Option<crate::ertmp::EnhancedCaps>,
 }
 
 /// Manual `Debug`: the stream key is a publish secret and never renders
@@ -151,6 +155,7 @@ impl core::fmt::Debug for RtmpClientConfig {
             .field("tc_url", &self.tc_url)
             .field("limits", &self.limits)
             .field("damage_policy", &self.damage_policy)
+            .field("enhanced", &self.enhanced)
             .finish()
     }
 }
@@ -176,7 +181,15 @@ impl RtmpClientConfig {
             tc_url: None,
             limits,
             damage_policy: broadcast_core::damage::DamagePolicy::default(),
+            enhanced: None,
         }
+    }
+
+    /// Replace [`Self::enhanced`].
+    #[must_use]
+    pub fn with_enhanced(mut self, enhanced: Option<crate::ertmp::EnhancedCaps>) -> Self {
+        self.enhanced = enhanced;
+        self
     }
 
     /// Replace [`Self::limits`].
@@ -247,6 +260,11 @@ pub enum ClientEvent {
         /// Description.
         description: String,
     },
+    /// The server asked this client to reconnect (E-RTMP v2 "Reconnect
+    /// Request"): finish the current media up to the next boundary, connect
+    /// to the request's `tcUrl` (the current one when it states none) and
+    /// close this session.
+    ReconnectRequest(crate::ertmp::ReconnectRequest),
     /// Session closed.
     Closed,
     /// Content this session skipped or repaired — the one
@@ -377,6 +395,9 @@ pub struct ClientSession {
     advertised_window_ack_size: u32,
     flv: FlvTagWriter,
     stream_is_recorded: bool,
+    /// The Enhanced RTMP capabilities the server stated in `connect`'s
+    /// `_result`.
+    server_caps: crate::ertmp::EnhancedCaps,
 }
 
 impl ClientSession {
@@ -402,7 +423,16 @@ impl ClientSession {
             advertised_window_ack_size,
             flv: FlvTagWriter::default(),
             stream_is_recorded: false,
+            server_caps: crate::ertmp::EnhancedCaps::default(),
         }
+    }
+
+    /// The Enhanced RTMP capabilities the server stated in `connect`'s
+    /// `_result` (E-RTMP v2 "Enhancing NetConnection connect Command"); none
+    /// stated before the reply or by a legacy server.
+    #[must_use]
+    pub fn server_caps(&self) -> &crate::ertmp::EnhancedCaps {
+        &self.server_caps
     }
 
     /// Produce C0+C1 handshake bytes. Call once at session start.
@@ -603,6 +633,12 @@ impl ClientSession {
                 ),
             ])],
         };
+        let mut cmd = cmd;
+        if let (Some(caps), Some(Amf0Value::Object(pairs))) =
+            (&self.config.enhanced, cmd.arguments.first_mut())
+        {
+            pairs.extend(caps.to_properties());
+        }
 
         let mut out = Vec::new();
 
@@ -951,6 +987,7 @@ impl ClientSession {
                     Some(Amf0Value::Object(pairs)) => pairs.clone(),
                     _ => Vec::new(),
                 };
+                self.server_caps = crate::ertmp::EnhancedCaps::from_properties(&props);
                 events.push(ClientEvent::Connected { properties: props });
                 self.state = ClientState::Connected;
                 match self.config.mode {
@@ -981,6 +1018,14 @@ impl ClientSession {
     }
 
     fn handle_on_status(&mut self, cmd: &Command, events: &mut Vec<ClientEvent>) -> Result<()> {
+        if let Some(request) = cmd
+            .arguments
+            .iter()
+            .find_map(crate::ertmp::ReconnectRequest::from_info_object)
+        {
+            events.push(ClientEvent::ReconnectRequest(request));
+            return Ok(());
+        }
         let (code, desc) = extract_status(&cmd.arguments);
         if self.config.mode == ClientMode::Play {
             let is_error = extract_status_level(&cmd.arguments) == STATUS_LEVEL_ERROR
@@ -1267,6 +1312,52 @@ mod tests {
             "{err:?}"
         );
         assert!(!client.is_publishing());
+    }
+
+    /// E-RTMP v2 "Enhancing NetConnection connect Command": each side reads
+    /// the capabilities the other stated; "Reconnect Request": the server's
+    /// request reaches the client as one event with its `tcUrl`.
+    #[test]
+    fn enhanced_caps_are_exchanged_and_a_reconnect_request_arrives() {
+        use crate::ertmp::{CapsEx, CodecKey, EnhancedCaps, FourCcInfo, ReconnectRequest};
+        let client_caps = EnhancedCaps::new()
+            .with_fourcc_list(vec![CodecKey::FourCc(*b"hvc1"), CodecKey::FourCc(*b"Opus")])
+            .with_caps_ex(CapsEx::RECONNECT);
+        let server_caps = EnhancedCaps::new()
+            .with_video_fourcc_info(vec![(CodecKey::Any, FourCcInfo::CAN_FORWARD)])
+            .with_caps_ex(CapsEx::RECONNECT.union(CapsEx::MULTITRACK));
+        let config = RtmpClientConfig {
+            app: "live".to_string(),
+            stream_key: "k".to_string(),
+            ..RtmpClientConfig::default()
+        }
+        .with_enhanced(Some(client_caps.clone()));
+        let mut client = ClientSession::new(config);
+        let mut server = ServerSession::new(
+            RtmpServerConfig::default().with_enhanced(Some(server_caps.clone())),
+        );
+        assert!(
+            server.reconnect_request(&ReconnectRequest::new()).is_err(),
+            "no request before connect"
+        );
+        let (s0_s1_s2, _) = server.handle_data(&client.start()).unwrap();
+        let (client_out, _) = client.handle_data(&s0_s1_s2).unwrap();
+        let (server_reply, _) = server.handle_data(&client_out).unwrap();
+        assert_eq!(server.peer_caps(), &client_caps);
+        let (_, events) = client.handle_data(&server_reply).unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, ClientEvent::Connected { .. }))
+        );
+        assert_eq!(client.server_caps(), &server_caps);
+
+        let request = ReconnectRequest::new()
+            .with_tc_url("rtmp://127.0.0.1/realtimeapp".to_string())
+            .with_description("The streaming server is undergoing updates.".to_string());
+        let bytes = server.reconnect_request(&request).unwrap();
+        let (_, events) = client.handle_data(&bytes).unwrap();
+        assert_eq!(events, vec![ClientEvent::ReconnectRequest(request)]);
     }
 
     #[test]

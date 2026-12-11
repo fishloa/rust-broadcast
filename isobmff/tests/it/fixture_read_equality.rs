@@ -277,15 +277,17 @@ fn totals() -> Totals {
 /// result changed (isobmff itself is untouched by that change). The DASH-IF
 /// ingest Interface 2 captures (ffmpeg DASH and HLS PUT sessions) add 16
 /// files and 4 tracks; their media segments carry no samples in `moov`.
+/// The Enhanced RTMP two-audio source (H.264 + AAC + AC-3, ffmpeg 8.1.2) adds
+/// 1 file, 3 tracks and 311 samples.
 const EXPECTED: Totals = Totals {
-    files: 593,
-    movie_reads: 593,
+    files: 594,
+    movie_reads: 594,
     item_reads: 27,
-    tracks: 468,
-    samples: 276_256,
+    tracks: 471,
+    samples: 276_567,
     items: 179,
     properties: 573,
-    digest: 2_578_020_495_874_243_665,
+    digest: 1_289_088_303_837_558_615,
 };
 
 #[test]

@@ -361,20 +361,10 @@ fn an_unsupported_codec_is_named_in_the_mux_error() {
         TrackSpec::new(
             TrackId::new(1),
             timescale(1000),
-            CodecConfig::Ac3 {
-                config: isobmff::Ac3SpecificBox {
-                    fscod: 0,
-                    bsid: 8,
-                    bsmod: 0,
-                    acmod: 2,
-                    lfeon: false,
-                    bit_rate_code: 0,
-                    reserved: Default::default(),
-                    trailing: Vec::new(),
-                },
-                channel_count: 2,
+            CodecConfig::Vorbis {
+                codec_private: Vec::new(),
+                channels: 2,
                 sample_rate: 48_000,
-                sample_size: 16,
             },
         ),
         vec![Sample::new(vec![0u8; 4], Some(0), Some(0), Some(1000), true).unwrap()],
@@ -382,7 +372,7 @@ fn an_unsupported_codec_is_named_in_the_mux_error() {
     let media = Media::new(vec![track], timescale(1000));
     assert_eq!(
         crate::mux_bytes::mux_result(&mut FlvMuxStage::new(), &media).unwrap_err(),
-        FlvError::unsupported_codec("AC-3")
+        FlvError::unsupported_codec("Vorbis")
     );
 }
 

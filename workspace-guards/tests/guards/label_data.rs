@@ -1566,6 +1566,14 @@ pub const TABLE: &[Crate] = &[
             // What an incremental FLV caller should do with its buffer: a
             // control-flow answer, not a spec field with token labels.
             "ResyncDecision",
+            // Data-carrying ADTs of an E-RTMP v2 message body ("Enhanced Video",
+            // "Multitrack"): each variant holds the command or the tracks, and
+            // `ExTracks` is generic over the track type.
+            "ExTracks",
+            "ExVideoBody",
+            // E-RTMP v2 connect codec key: the wildcard or a FourCC the
+            // variant holds, written with `to_text`; not a fixed label set.
+            "CodecKey",
             // Data-carrying ADT (RTMP §7.1.4/§7.1.5, FLV §E.4.3.2/§E.4.2.2): each
             // variant holds that track's configuration (avcC, ASC, channel count).
             "PublishTrack",

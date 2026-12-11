@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- RTMP push states the Enhanced RTMP codecs it can send in `connect` and sends a codec, or a further track, only when the server's `_result` offered it: a server that states nothing (mediamtx among them) gets the legacy AVC and AAC tracks, each other track is left out and named by `RtmpTransport::dropped_tracks` (`DroppedTrack`) and a warning, and `RtmpProtocolError::NotOffered` fails the push only when no track is left. A video track's `colorInfo` goes out before its first frame. RTMP ingest states `*: CanForward`, `Multitrack`, `ModEx` and `TimestampNanoOffset` (#4534). The push and ingest do not act on a reconnect request, so neither states `Reconnect`.
+
+
 ## [0.23.0] - 2026-12-08
 ### Changed
 

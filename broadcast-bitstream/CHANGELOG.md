@@ -15,6 +15,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- AV1 coded-size lookups for FLV/RTMP `av1C` records (#4534): callers use the
+  sequence header facts in this crate's `av1` module instead of a separate
+  max-frame-size reader.
 - AV1 OBU and header facts (`av1`, default-on, #4543): bounded `leb128()`
   (stops after eight bytes, refuses values above `2^32 - 1`) and byte-exact
   OBU header round trips with `Obu::payload_offset`; low-overhead and Annex B

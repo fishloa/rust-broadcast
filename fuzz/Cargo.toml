@@ -345,6 +345,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "rtmp_ertmp_tags"
+path = "fuzz_targets/rtmp_ertmp_tags.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "smooth_client"
 path = "fuzz_targets/smooth_client.rs"
 test = false

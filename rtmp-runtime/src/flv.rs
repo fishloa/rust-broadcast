@@ -20,17 +20,25 @@
 //! Spec: `private/specs-verified/rtmp/rtmp-runtime/rtmp.md` sections 6.6 and 9.
 //!
 //! What a tag *body* is — `VideoTagHeader`+`AVCVIDEOPACKET` (§E.4.3),
-//! `AudioTagHeader`+`AACAUDIODATA` (§E.4.2) and the `onMetaData` script body
-//! (§E.4.1) — is defined beside this framing and re-exported here.
+//! `AudioTagHeader`+`AACAUDIODATA` (§E.4.2), the `onMetaData` script body
+//! (§E.4.1) and the Enhanced RTMP (E-RTMP v2) `ExVideoTagHeader` and
+//! `ExAudioTagHeader` bodies ([`VideoTag`], [`AudioTag`]) — is defined beside
+//! this framing and re-exported here.
 
+mod enhanced;
 mod publish;
 mod tag_body;
 
 #[cfg(test)]
 mod publish_tests;
 
-pub use publish::{PublishMessage, PublishTrack, publish_open};
-pub(crate) use tag_body::set_data_frame_body;
+pub use enhanced::{
+    AudioChannel, AudioChannelMask, AudioFourCc, AudioPacketType, AudioTag, AvMultitrackType,
+    COLOR_INFO, ChannelOrder, ColorInfo, ExAudioTag, ExAudioTrack, ExTrackId, ExTracks,
+    ExVideoBody, ExVideoTag, ExVideoTrack, ModEx, ModExType, MultichannelConfig, VideoCommand,
+    VideoFourCc, VideoPacketType, VideoTag,
+};
+pub use publish::{PublishMessage, PublishTrack, publish_open, publish_open_with_color, track_ids};
 pub use tag_body::{
     AAC_PACKET_DATA_OFFSET, AUDIO_TAG_HEADER_LEN, AVC_PACKET_DATA_OFFSET, AacPacketType,
     AudioTagHeader, AvcPacketType, COMPOSITION_TIME_MAX, COMPOSITION_TIME_MIN, CodecId, FrameType,
@@ -38,6 +46,7 @@ pub use tag_body::{
     SoundFormat, SoundRate, SoundSize, SoundType, VIDEO_TAG_HEADER_LEN, VideoTagHeader,
     strip_set_data_frame,
 };
+pub(crate) use tag_body::{set_data_frame_body, whole_number};
 
 use broadcast_core::error::OutputBufferTooSmall;
 use broadcast_core::len::{fit_u24, fit_u32, need_in, need_out};

@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Runs every external-oracle suite with each REQUIRE flag set and fails when a
 # suite skipped for want of a tool. An oracle that skips proves nothing, so a
 # `SKIP` line in the output is a failure here. The soak opt-ins are allowed in
@@ -12,6 +13,9 @@
 #   RUST_BROADCAST_FFPROBE_DASH  an ffprobe with the `dash` demuxer (libxml2)
 #   RUST_BROADCAST_FFMPEG_WHIP   an OpenSSL-only ffmpeg 7.1+ with the `whip` muxer
 #                                (a GnuTLS build publishes a P-224 DTLS certificate)
+#   RUST_BROADCAST_FFMPEG_EFLV   an ffmpeg 7.1+ with its ffprobe beside it, which
+#                                reads and writes Enhanced RTMP audio and
+#                                multitrack FLV (Ubuntu 24.04 ships 6.1)
 # This script keeps a value you set (and fails, naming it, when that build lacks
 # the capability), else discovers one from PATH, the Homebrew prefixes and the
 # generic RUST_BROADCAST_FFPROBE / RUST_BROADCAST_FFMPEG, exports it for the
@@ -49,6 +53,17 @@ whip_capable() {
   ! printf '%s\n' "$buildconf" | grep -q -- '--enable-gnutls'
 }
 
+# eflv_capable <ffmpeg>: version 7.1 or later (Enhanced RTMP audio, multitrack),
+# with an ffprobe of the same build beside it.
+eflv_capable() {
+  local version major minor
+  [ -x "$(dirname "$1")/ffprobe" ] || return 1
+  version="$("$1" -hide_banner -version 2>/dev/null | head -n 1 | sed -E 's/^ffmpeg version n?([0-9]+)\.([0-9]+).*/\1 \2/')" || return 1
+  read -r major minor <<<"$version"
+  [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
+  [ "$major" -gt 7 ] || { [ "$major" -eq 7 ] && [ "$minor" -ge 1 ]; }
+}
+
 dash_capable() {
   "$1" -hide_banner -demuxers 2>/dev/null | grep -qE '^ *D[A-Za-z. ]* +dash +'
 }
@@ -76,6 +91,9 @@ resolve_capability() {
 capability_failed=0
 resolve_capability RUST_BROADCAST_FFMPEG_WHIP ffmpeg whip_capable \
   /opt/homebrew/bin/ffmpeg /usr/local/bin/ffmpeg || capability_failed=1
+resolve_capability RUST_BROADCAST_FFMPEG_EFLV ffmpeg eflv_capable \
+  "$(dirname "${RUST_BROADCAST_FFMPEG_WHIP:-.}")/ffmpeg" /opt/homebrew/bin/ffmpeg \
+  /usr/local/bin/ffmpeg || capability_failed=1
 resolve_capability RUST_BROADCAST_FFPROBE_DASH ffprobe dash_capable \
   /opt/homebrew/opt/ffmpeg-full/bin/ffprobe /opt/homebrew/bin/ffprobe /usr/local/bin/ffprobe || capability_failed=1
 [ "$capability_failed" -eq 0 ] || exit 1
@@ -100,13 +118,14 @@ mkdir -p "$scratch_root"
 log_dir="$(mktemp -d "$scratch_root/run-oracles.XXXXXX")"
 failed=0
 skipped=0
+suite_env=()
 
 suite() {
   local name="$1"
   shift
   local log="$log_dir/$name.log"
   echo "::group::oracle suite $name"
-  if cargo test "$@" >"$log" 2>&1; then
+  if env ${suite_env[@]+"${suite_env[@]}"} cargo test "$@" >"$log" 2>&1; then
     tail -n 3 "$log"
   else
     cat "$log"
@@ -128,9 +147,20 @@ nocap=(--nocapture)
 
 suite transmux -p transmux "${common[@]}" --test it -- "${nocap[@]}" \
   cenc_ ts_mux ts_hls audio_srat opus_isobmff vp8_isobmff ts_vvc_ac4_carriage \
-  ffmpeg_oracle timeline_oracle cli_binary cli_discontinuity cli_matrix damage_matrix \
+  ffmpeg_oracle timeline_oracle cli_binary cli_discontinuity damage_matrix \
   display_demux display_mux paff_pairing progressive uuid_child_roundtrip \
   dash_mpd fmp4_frag_layouts hdr10plus
+# Every suite that writes or reads Enhanced RTMP FLV (E-RTMP audio, multitrack,
+# ModEx: ffmpeg 7.1 and later) runs on the RUST_BROADCAST_FFMPEG_EFLV build and
+# its ffprobe, never on a distro 6.1 (CI: BtbN's pinned 8.1 build). The
+# cli_matrix FLV cells are E-FLV outputs read back by ffprobe.
+eflv_bin="$(dirname "$RUST_BROADCAST_FFMPEG_EFLV")"
+suite_env=("RUST_BROADCAST_FFMPEG=$eflv_bin/ffmpeg" "RUST_BROADCAST_FFPROBE=$eflv_bin/ffprobe")
+suite transmux-eflv -p transmux "${common[@]}" --test it -- "${nocap[@]}" eflv_oracle cli_matrix
+suite rtmp-runtime-ertmp -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ertmp_live
+suite broadcast-client-ertmp -p broadcast-client "${common[@]}" --test it -- "${nocap[@]}" rtmp_mediamtx
+suite multimux-ertmp -p multimux "${common[@]}" --test it -- "${nocap[@]}" push_rtmp_ertmp
+suite_env=()
 suite isobmff -p isobmff "${common[@]}" --test it -- "${nocap[@]}" \
   ffprobe_agreement quicktime_write writer_fragmented container_child_order \
   nal_video_evidence schm_tenc_and_senc_fields

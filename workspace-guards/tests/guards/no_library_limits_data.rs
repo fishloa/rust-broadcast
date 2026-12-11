@@ -549,7 +549,27 @@ pub const TABLE: &[Crate] = &[
             ),
         ],
     },
-    library("rtmp-runtime"),
+    Crate {
+        name: "rtmp-runtime",
+        app_paths: &[],
+        allow: &[
+            (
+                "src/flv/enhanced.rs",
+                "pub fn new(channel_count: u8, order: ChannelOrder) -> Self {",
+                WIRE_FIELD,
+            ),
+            (
+                "src/flv/enhanced.rs",
+                "pub max_fall: Option<f64>,",
+                WIRE_FIELD,
+            ),
+            (
+                "src/flv/enhanced.rs",
+                "pub max_cll: Option<f64>,",
+                WIRE_FIELD,
+            ),
+        ],
+    },
     Crate {
         name: "srt-runtime",
         app_paths: &[],
