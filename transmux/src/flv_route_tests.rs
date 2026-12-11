@@ -441,6 +441,44 @@ fn a_nanosecond_offset_moves_the_sample_to_the_nearest_millisecond() {
     assert_eq!(damage(&events), [DamageKind::MetadataUninterpreted]);
 }
 
+/// A message carries one `TimestampOffsetNano`: a hostile tag repeating the
+/// signal does not move its sample by the sum (five signals would be 5 ms,
+/// past the next tag). The first is applied, each further one is reported.
+#[test]
+fn repeated_nanosecond_offsets_are_not_summed() {
+    use rtmp_runtime::flv::{ModEx, ModExType};
+    let start = ExVideoTag::single(
+        FrameType::Keyframe,
+        VideoPacketType::SequenceStart,
+        av1_start(ExTrackId::DEFAULT),
+    );
+    let offset = || {
+        ModEx::new(
+            ModExType::TimestampOffsetNano,
+            Vec::leak(600_000u32.to_be_bytes()[1..].to_vec()),
+        )
+    };
+    let frame = |signals: usize| {
+        ExVideoTag::single(
+            FrameType::Keyframe,
+            VideoPacketType::CodedFrames,
+            ExVideoTrack::new(VideoFourCc::Av1, &AV1_TU),
+        )
+        .with_mod_ex((0..signals).map(|_| offset()).collect())
+    };
+    let events = File::new()
+        .video(0, &start)
+        .video(40, &frame(5))
+        .video(42, &frame(0))
+        .events();
+    assert_eq!(samples(&events), [(1, Some(41)), (1, Some(42))]);
+    assert_eq!(
+        damage(&events),
+        [DamageKind::MetadataUninterpreted; 4],
+        "each repeated signal is reported"
+    );
+}
+
 /// An AV1 sequence start in its MPEG-2 TS form configures no track and is
 /// reported.
 #[test]
