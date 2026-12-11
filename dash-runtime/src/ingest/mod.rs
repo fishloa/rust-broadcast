@@ -358,16 +358,23 @@ impl ManifestGrouping {
             return Err(IngestError::MpdMissingSegmentTemplate);
         }
 
-        // Cross-template identity (§6.2.16b/c).
+        // Cross-template identity (§6.2.16b/c), up to the CMAF file
+        // extension: see `cmaf_stem`.
         let first_init = templates[0].1.initialization.clone();
         let first_media = templates[0].1.media.clone();
+        let same = |a: &Option<String>, b: &Option<String>| match (a, b) {
+            (Some(a), Some(b)) => {
+                a == b || (cmaf_stem(a).is_some() && cmaf_stem(a) == cmaf_stem(b))
+            }
+            (a, b) => a == b,
+        };
         for (_, t) in &templates {
-            if t.initialization != first_init {
+            if !same(&t.initialization, &first_init) {
                 return Err(IngestError::MpdTemplateMismatch {
                     attr: "initialization",
                 });
             }
-            if t.media != first_media {
+            if !same(&t.media, &first_media) {
                 return Err(IngestError::MpdTemplateMismatch { attr: "media" });
             }
         }
@@ -414,6 +421,41 @@ impl ManifestGrouping {
             availability_start_time: mpd.availability_start_time.map(|t| t.to_string()),
             period_start: period.start,
         })
+    }
+}
+
+/// The CMAF file extensions a per-media template may end in.
+const CMAF_EXTENSIONS: &[interface2::object::Extension] = &[
+    interface2::object::Extension::Cmfv,
+    interface2::object::Extension::Cmfa,
+    interface2::object::Extension::Cmft,
+    interface2::object::Extension::Cmfm,
+];
+
+/// `template` without the CMAF file extension it ends in (the `.` stays),
+/// or `None` when it ends in none.
+///
+/// §6.2 items 16b and 16c want one template for the whole manifest. The
+/// DASH-IF reference receiver and source (livesim2) name every object
+/// `<track>/<segment>.cmf?` and their own manifests give each AdaptationSet
+/// the template with its media's extension, so templates that differ in
+/// that extension alone are taken as the one template they are otherwise.
+fn cmaf_stem(template: &str) -> Option<&str> {
+    CMAF_EXTENSIONS.iter().find_map(|ext| {
+        let stem = template.strip_suffix(ext.name())?;
+        stem.ends_with('.').then_some(stem)
+    })
+}
+
+/// `template`, and when it ends in a CMAF file extension the same template
+/// under each of the others.
+fn cmaf_variants(template: &str) -> Vec<String> {
+    match cmaf_stem(template) {
+        Some(stem) => CMAF_EXTENSIONS
+            .iter()
+            .map(|ext| format!("{stem}{}", ext.name()))
+            .collect(),
+        None => vec![template.to_owned()],
     }
 }
 
@@ -464,17 +506,21 @@ pub fn classify(
         .map(|s| s.as_str())
         .collect();
 
-    if let Some(m) = match_url(&g.init_template, req.path, &known) {
-        return Ok(ObjectKind::Header {
-            representation_id: m.representation_id,
-        });
+    for template in cmaf_variants(&g.init_template) {
+        if let Some(m) = match_url(&template, req.path, &known) {
+            return Ok(ObjectKind::Header {
+                representation_id: m.representation_id,
+            });
+        }
     }
-    if let Some(m) = match_url(&g.media_template, req.path, &known) {
-        return Ok(ObjectKind::Segment {
-            representation_id: m.representation_id,
-            number: m.number,
-            time: m.time,
-        });
+    for template in cmaf_variants(&g.media_template) {
+        if let Some(m) = match_url(&template, req.path, &known) {
+            return Ok(ObjectKind::Segment {
+                representation_id: m.representation_id,
+                number: m.number,
+                time: m.time,
+            });
+        }
     }
 
     Err(IngestError::BadRequest)
