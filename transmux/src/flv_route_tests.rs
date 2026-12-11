@@ -195,16 +195,14 @@ fn the_callers_av1_limit_bounds_the_sequence_header_read() {
         .try_to_bytes()
         .unwrap(),
     );
-    let file = File::new()
-        .tag(TagType::Script, 0, &script)
-        .video(
-            0,
-            &ExVideoTag::single(
-                FrameType::Keyframe,
-                VideoPacketType::SequenceStart,
-                av1_start(ExTrackId::DEFAULT),
-            ),
-        );
+    let file = File::new().tag(TagType::Script, 0, &script).video(
+        0,
+        &ExVideoTag::single(
+            FrameType::Keyframe,
+            VideoPacketType::SequenceStart,
+            av1_start(ExTrackId::DEFAULT),
+        ),
+    );
     let limits = LIMITS.with_av1(
         broadcast_bitstream::Av1Limits::for_profile(broadcast_core::Profile::Headend)
             .with_max_obu_bytes(1),

@@ -85,6 +85,8 @@ pub(super) struct TagRouter {
     on_metadata: Option<OnMetadata>,
     /// The caller's bounds on decoding an `onMetaData` body.
     amf0_limits: Amf0Limits,
+    /// The caller's bounds on reading an AV1 sequence header.
+    av1_limits: broadcast_bitstream::Av1Limits,
     /// The caller's bound on how many tracks one stream may announce.
     max_tracks: NonZeroUsize,
     next_track_id: TrackId,
@@ -99,11 +101,16 @@ pub(super) struct TagRouter {
 }
 
 impl TagRouter {
-    pub(super) fn new(amf0_limits: Amf0Limits, max_tracks: NonZeroUsize) -> Self {
+    pub(super) fn new(
+        amf0_limits: Amf0Limits,
+        max_tracks: NonZeroUsize,
+        av1_limits: broadcast_bitstream::Av1Limits,
+    ) -> Self {
         Self {
             tracks: Vec::new(),
             on_metadata: None,
             amf0_limits,
+            av1_limits,
             max_tracks,
             next_track_id: TrackId::new(1),
             announced: false,
@@ -412,7 +419,13 @@ impl TagRouter {
         events: &mut VecDeque<DemuxEvent>,
     ) -> Result<(), FlvError> {
         let fallback = metadata_size(self.on_metadata.as_ref(), key);
-        match flv_codec::video_config(fourcc, record, fallback) {
+        let mut findings = broadcast_bitstream::Findings::new();
+        let config =
+            flv_codec::video_config(fourcc, record, fallback, &self.av1_limits, &mut findings);
+        for finding in findings.items() {
+            events.push_back(DemuxEvent::Damage(finding.clone().into()));
+        }
+        match config {
             Ok(Some(codec)) => self.announce(
                 key,
                 Fourcc::Video(fourcc),

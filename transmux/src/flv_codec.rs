@@ -80,6 +80,8 @@ pub(crate) fn video_config(
     fourcc: VideoFourCc,
     record: &[u8],
     fallback: (u16, u16),
+    av1_limits: &broadcast_bitstream::Av1Limits,
+    findings: &mut broadcast_bitstream::Findings,
 ) -> Result<Option<VideoCodec>, ConfigError> {
     let (width, height) = fallback;
     let codec = match fourcc {
@@ -135,7 +137,7 @@ pub(crate) fn video_config(
         }
         VideoFourCc::Av1 => {
             let config = Av1ConfigurationBox::parse(record).map_err(unreadable)?;
-            let (width, height) = av1_dimensions(&config)
+            let (width, height) = av1_dimensions(&config, av1_limits, findings)
                 .map_err(ConfigError::Hard)?
                 .unwrap_or(fallback);
             VideoCodec {
@@ -190,19 +192,21 @@ fn hevc_dimensions(
 }
 
 /// The coded size the sequence header in an `av1C`'s `configOBUs` states,
-/// when it carries one that reads.
-fn av1_dimensions(config: &Av1ConfigurationBox) -> Result<Option<(u16, u16)>, FlvError> {
-    let limits = broadcast_bitstream::Av1Limits::for_profile(broadcast_core::Profile::Headend)
-        .with_max_obus(config.config_obus.len());
-    let mut findings = broadcast_bitstream::Findings::new();
-    let obus = broadcast_bitstream::walk_low_overhead(&config.config_obus, &limits, &mut findings);
+/// when it carries one that reads under the caller's bounds. Structures the
+/// walk skips are recorded in `findings`.
+fn av1_dimensions(
+    config: &Av1ConfigurationBox,
+    limits: &broadcast_bitstream::Av1Limits,
+    findings: &mut broadcast_bitstream::Findings,
+) -> Result<Option<(u16, u16)>, FlvError> {
+    let obus = broadcast_bitstream::walk_low_overhead(&config.config_obus, limits, findings);
     let Some(sequence) = obus
         .iter()
         .find(|obu| obu.header().obu_type() == broadcast_bitstream::ObuType::SequenceHeader)
     else {
         return Ok(None);
     };
-    let Ok(sequence) = broadcast_bitstream::SequenceHeader::parse(sequence.payload(), &limits)
+    let Ok(sequence) = broadcast_bitstream::SequenceHeader::parse(sequence.payload(), limits)
     else {
         return Ok(None);
     };

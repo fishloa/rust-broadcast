@@ -352,6 +352,8 @@ pub struct StreamingFlvDemux {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FlvDemuxLimits {
+    /// The bounds an `av1C`'s `configOBUs` sequence header is read under.
+    pub av1: broadcast_bitstream::Av1Limits,
     /// The bounds an `onMetaData` body is decoded under.
     pub amf0: Amf0Limits,
     /// Most bytes examined per [`feed`](StreamingFlvDemux::feed) while looking
@@ -371,7 +373,7 @@ impl StreamingFlvDemux {
         Self {
             pending: Vec::new(),
             header_seen: false,
-            router: route::TagRouter::new(limits.amf0, limits.max_tracks),
+            router: route::TagRouter::new(limits.amf0, limits.max_tracks, limits.av1),
             clock: TimestampUnroll::default(),
             events: VecDeque::new(),
             consumed: 0,
@@ -2359,6 +2361,7 @@ impl FlvDemuxLimits {
     #[must_use]
     pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
+            av1: broadcast_bitstream::Av1Limits::for_profile(profile),
             amf0: profile.select(
                 FLV_DEMUX_AMF0_EMBEDDED,
                 FLV_DEMUX_AMF0_DEVICE,
@@ -2378,6 +2381,13 @@ impl FlvDemuxLimits {
                 FLV_DEMUX_MAX_TRACKS_HEADEND,
             ),
         }
+    }
+
+    /// Replace [`Self::av1`].
+    #[must_use]
+    pub const fn with_av1(mut self, av1: broadcast_bitstream::Av1Limits) -> Self {
+        self.av1 = av1;
+        self
     }
 
     /// Replace [`Self::max_tracks`].

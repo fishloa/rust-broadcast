@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Enhanced RTMP v2 in FLV and RTMP (#4534): `StreamingFlvDemux` reads HEVC, VVC, AV1, VP9, VP8, AVC, Opus, FLAC and AAC `SequenceStart` records, AC-3/E-AC-3/MP3 tracks configured from their first frame, and each multitrack `trackId` as its own track; `FlvMuxStage`, `RtmpMuxStage` and the FLV payload builders write HEVC, VVC, AV1, VP9, VP8, Opus, FLAC, AC-3, E-AC-3 and MP3 as E-RTMP bodies (AVC and AAC keep the Annex E layout). The CLI's `flv` output now carries those codecs; `ffprobe` and `ffmpeg` read the output (`tests/it/eflv_oracle.rs`, `cli_matrix`).
 - `MatroskaDemux` reads `V_AV1` tracks (#4884). TS refuses FLAC with `UnsupportedTsCodec` (#4885).
+- `FlvDemuxLimits::av1` lets the caller bound the `av1C` sequence-header read; the struct is `#[non_exhaustive]`, so this is additive and `for_profile` fills it from the caller's chosen profile. A skipped OBU is reported as damage.
 
 ### Changed
 

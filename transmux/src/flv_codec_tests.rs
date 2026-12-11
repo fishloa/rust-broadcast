@@ -37,8 +37,18 @@ fn flac_sequence_start() -> Vec<u8> {
     out
 }
 
+fn video_config_with(
+    fourcc: VideoFourCc,
+    record: &[u8],
+    fallback: (u16, u16),
+) -> Result<Option<VideoCodec>, ConfigError> {
+    let limits = broadcast_bitstream::Av1Limits::for_profile(broadcast_core::Profile::Headend);
+    let mut findings = broadcast_bitstream::Findings::new();
+    video_config(fourcc, record, fallback, &limits, &mut findings)
+}
+
 fn video(fourcc: VideoFourCc, record: &[u8]) -> VideoCodec {
-    match video_config(fourcc, record, (640, 360)) {
+    match video_config_with(fourcc, record, (640, 360)) {
         Ok(Some(codec)) => codec,
         _ => panic!("{fourcc} record reads"),
     }
@@ -76,7 +86,7 @@ fn vp9_reads_both_record_forms_and_writes_the_specification_one() {
         Some(Carriage::Video(VideoFourCc::Vp8))
     );
     assert!(matches!(
-        video_config(VideoFourCc::Vp9, &[0x00, 0x14], (0, 0)),
+        video_config_with(VideoFourCc::Vp9, &[0x00, 0x14], (0, 0)),
         Err(ConfigError::Unreadable)
     ));
 }
@@ -101,7 +111,7 @@ fn av1_takes_its_size_from_the_sequence_header_else_the_metadata() {
         "no configOBUs: the metadata size"
     );
     assert!(matches!(
-        video_config(VideoFourCc::Av1, &[0x00], (0, 0)),
+        video_config_with(VideoFourCc::Av1, &[0x00], (0, 0)),
         Err(ConfigError::Unreadable)
     ));
 }
@@ -109,7 +119,7 @@ fn av1_takes_its_size_from_the_sequence_header_else_the_metadata() {
 #[test]
 fn an_unmapped_fourcc_is_none() {
     assert!(matches!(
-        video_config(VideoFourCc::Unknown(7), &[1, 2, 3], (0, 0)),
+        video_config_with(VideoFourCc::Unknown(7), &[1, 2, 3], (0, 0)),
         Ok(None)
     ));
     assert!(matches!(audio_config(AudioFourCc::Ac3, &[1]), Ok(None)));
@@ -270,7 +280,7 @@ fn hevc_takes_its_size_from_the_sps() {
         "a 4-byte-length hvcC is written back unchanged"
     );
     assert!(matches!(
-        video_config(VideoFourCc::Hevc, &record[..10], (0, 0)),
+        video_config_with(VideoFourCc::Hevc, &record[..10], (0, 0)),
         Err(ConfigError::Unreadable)
     ));
 }
