@@ -5147,6 +5147,7 @@ dependencies = [
  "mpeg-ps",
  "multimux",
  "proc-macro2",
+ "rist-runtime",
  "rtmp-runtime",
  "rtsp-runtime",
  "scte35-splice",
