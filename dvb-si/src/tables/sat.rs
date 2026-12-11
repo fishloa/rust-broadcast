@@ -14,6 +14,7 @@
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_common::wire_enum;
+use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::reserved::ReservedZero;
@@ -148,6 +149,17 @@ const PLAN_FIELDS_BITS: usize = RESERVED_FUTURE_USE_BITS as usize
     + EXTENSION_BITS as usize;
 use super::CRC_LEN;
 use crate::bit_io::{BitReader, BitWriter};
+
+fn short(what: &'static str, need: usize, have: usize) -> Error {
+    Error::BufferTooShort(BufferTooShort::new(need, have, what))
+}
+
+fn write_words(w: &mut BitWriter<'_>, words: &[u32]) -> Result<()> {
+    for &word in words {
+        w.write_u(WORD_BITS, u64::from(word))?;
+    }
+    Ok(())
+}
 
 fn pad_to_byte(bits: usize) -> usize {
     (u8::BITS as usize - (bits % u8::BITS as usize)) % u8::BITS as usize
@@ -942,16 +954,21 @@ fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter<'_>) -> Result<()
                 w.write_u(1, 1)?;
                 w.write_u(YEAR_BITS, *epoch_year as u64)?;
                 w.write_u(DAY_OF_YEAR_BITS, *day_of_the_year as u64)?;
-                w.write_u(WORD_BITS, *day_fraction as u64)?;
-                w.write_u(WORD_BITS, *mean_motion_first_derivative as u64)?;
-                w.write_u(WORD_BITS, *mean_motion_second_derivative as u64)?;
-                w.write_u(WORD_BITS, *drag_term as u64)?;
-                w.write_u(WORD_BITS, *inclination as u64)?;
-                w.write_u(WORD_BITS, *right_ascension as u64)?;
-                w.write_u(WORD_BITS, *eccentricity as u64)?;
-                w.write_u(WORD_BITS, *argument_of_perigree as u64)?;
-                w.write_u(WORD_BITS, *mean_anomaly as u64)?;
-                w.write_u(WORD_BITS, *mean_motion as u64)?;
+                write_words(
+                    w,
+                    &[
+                        *day_fraction,
+                        *mean_motion_first_derivative,
+                        *mean_motion_second_derivative,
+                        *drag_term,
+                        *inclination,
+                        *right_ascension,
+                        *eccentricity,
+                        *argument_of_perigree,
+                        *mean_anomaly,
+                        *mean_motion,
+                    ],
+                )?;
             }
         }
     }
@@ -983,9 +1000,7 @@ fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Resul
             w.write_u(RESERVED_FIELD_BITS, frag.reserved_zero_future_use_4.get())?;
         }
         w.write_u(LOOP_COUNT_BITS, frag.delivery_system_ids.len() as u64)?;
-        for id in &frag.delivery_system_ids {
-            w.write_u(WORD_BITS, *id as u64)?;
-        }
+        write_words(w, &frag.delivery_system_ids)?;
         w.write_u(
             RESERVED_FUTURE_USE_BITS,
             frag.reserved_zero_future_use_new.get(),
@@ -1294,26 +1309,28 @@ fn write_ephemeris(w: &mut BitWriter<'_>, ed: &EphemerisData, accel_flag: bool) 
         ed.epoch_day,
         ed.epoch_day_fraction,
     )?;
-    for word in [
-        ed.ephemeris_x,
-        ed.ephemeris_y,
-        ed.ephemeris_z,
-        ed.ephemeris_x_dot,
-        ed.ephemeris_y_dot,
-        ed.ephemeris_z_dot,
-    ] {
-        w.write_u(WORD_BITS, word as u64)?;
-    }
+    write_words(
+        w,
+        &[
+            ed.ephemeris_x,
+            ed.ephemeris_y,
+            ed.ephemeris_z,
+            ed.ephemeris_x_dot,
+            ed.ephemeris_y_dot,
+            ed.ephemeris_z_dot,
+        ],
+    )?;
     if accel_flag {
         match &ed.acceleration {
             Some(acc) => {
-                for word in [
-                    acc.ephemeris_x_ddot,
-                    acc.ephemeris_y_ddot,
-                    acc.ephemeris_z_ddot,
-                ] {
-                    w.write_u(WORD_BITS, word as u64)?;
-                }
+                write_words(
+                    w,
+                    &[
+                        acc.ephemeris_x_ddot,
+                        acc.ephemeris_y_ddot,
+                        acc.ephemeris_z_ddot,
+                    ],
+                )?;
             }
             None => {
                 for _ in 0..EPHEMERIS_ACCEL_FIELDS {
@@ -1333,9 +1350,7 @@ fn write_covariance(w: &mut BitWriter<'_>, cov: &CovarianceData) -> Result<()> {
         cov.covariance_epoch_day,
         cov.covariance_epoch_day_fraction,
     )?;
-    for elem in &cov.covariance_elements {
-        w.write_u(WORD_BITS, *elem as u64)?;
-    }
+    write_words(w, &cov.covariance_elements)?;
     Ok(())
 }
 
@@ -1389,12 +1404,10 @@ fn sat_body_parse(sat_table_id: u8, data: &[u8]) -> Result<SatBody> {
     let body = sat_body_parse_entries(sat_table_id, data)?;
     let used = sat_body_serialized_len(&body);
     if used != data.len() {
-        return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort::new(
-                data.len().saturating_sub(used),
-                0,
-                "SatSection trailing body bytes after the last whole entry",
-            ),
+        return Err(short(
+            "SatSection trailing body bytes after the last whole entry",
+            data.len().saturating_sub(used),
+            0,
         ));
     }
     Ok(body)
@@ -1411,13 +1424,7 @@ fn sat_body_parse_entries(sat_table_id: u8, data: &[u8]) -> Result<SatBody> {
             }),
             3 => SatBody::BeamhoppingTimePlan(BeamhoppingTimePlanBody { plans: Vec::new() }),
             _ => {
-                return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort::new(
-                        1,
-                        0,
-                        "SatSection body (non-loop type requires data)",
-                    ),
-                ));
+                return Err(short("SatSection body (non-loop type requires data)", 1, 0));
             }
         });
     }
@@ -1704,21 +1711,17 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
         // re-reading part of this plan's own body as the next plan
         // (r02-W14) — reject it instead.
         if r.bits_consumed() > plan_end_bits {
-            return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    r.bits_consumed() - plan_end_bits,
-                    0,
-                    "SatSection Beamhopping plan_length shorter than plan fields",
-                ),
+            return Err(short(
+                "SatSection Beamhopping plan_length shorter than plan fields",
+                r.bits_consumed() - plan_end_bits,
+                0,
             ));
         }
         if !matches!(mode, BeamhoppingMode::Reserved(_)) && r.bits_consumed() < plan_end_bits {
-            return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    plan_end_bits - r.bits_consumed(),
-                    0,
-                    "SatSection Beamhopping plan_length longer than plan fields",
-                ),
+            return Err(short(
+                "SatSection Beamhopping plan_length longer than plan fields",
+                plan_end_bits - r.bits_consumed(),
+                0,
             ));
         }
         r.seek_forward(plan_end_bits);
@@ -1743,12 +1746,10 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
 
 fn need_bits(r: &BitReader<'_>, bits: usize, what: &'static str) -> Result<()> {
     if r.remaining_bits() < bits {
-        return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort::new(
-                bits.div_ceil(u8::BITS as usize),
-                r.remaining_bits() / u8::BITS as usize,
-                what,
-            ),
+        return Err(short(
+            what,
+            bits.div_ceil(u8::BITS as usize),
+            r.remaining_bits() / u8::BITS as usize,
         ));
     }
     Ok(())
