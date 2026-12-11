@@ -566,10 +566,7 @@ impl Reader {
                 .with_fourcc(defect.fourcc)
                 .with_track(info.track_id);
             if let Some(range) = table_range {
-                damage = damage.with_byte_range(broadcast_core::range::ByteRange::new(
-                    range.offset(),
-                    range.len(),
-                ));
+                damage = damage.with_byte_range(crate::reader::helpers::to_core_range(range));
             }
             if dropped > 0 {
                 damage = damage.with_ordinal(dropped);

@@ -128,13 +128,10 @@ impl Reader {
                     let located = stbl_range(source, index, &self.config.limits, range.offset())
                         .or_else(|| trak_range(source, index, &self.config.limits, range.offset()));
                     let mut report = track_dropped(located.map_or(0, |range| range.offset()));
-                    if let (Some(range), Some(tkhd)) = (located, Some(&trak.tkhd)) {
+                    if let Some(range) = located {
                         report = report
-                            .with_byte_range(broadcast_core::range::ByteRange::new(
-                                range.offset(),
-                                range.len(),
-                            ))
-                            .with_track(tkhd.track_id);
+                            .with_byte_range(crate::reader::helpers::to_core_range(range))
+                            .with_track(trak.tkhd.track_id);
                     }
                     self.reports.push_back(report);
                     dropped_tracks.push(index);
@@ -157,28 +154,20 @@ impl Reader {
             let bases = track_data_references(trak, &info.entries);
             let external = bases.contains(&DataReferenceBase::External);
             if uses_unknown_data_entry(trak, &info.entries) {
-                let mut report = unknown_data_entry(info.track_id);
-                if let Some(located) =
-                    dref_range(source, index, &self.config.limits, range.offset())
-                {
-                    report = report.with_byte_range(broadcast_core::range::ByteRange::new(
-                        located.offset(),
-                        located.len(),
-                    ));
-                }
-                self.reports.push_back(report);
+                self.report_with_dref(
+                    unknown_data_entry(info.track_id),
+                    source,
+                    index,
+                    range.offset(),
+                );
             }
             if external {
-                let mut report = external_data(info.track_id);
-                if let Some(located) =
-                    dref_range(source, index, &self.config.limits, range.offset())
-                {
-                    report = report.with_byte_range(broadcast_core::range::ByteRange::new(
-                        located.offset(),
-                        located.len(),
-                    ));
-                }
-                self.reports.push_back(report);
+                self.report_with_dref(
+                    external_data(info.track_id),
+                    source,
+                    index,
+                    range.offset(),
+                );
             }
             // Offsets of another file say nothing about this one's length.
             let file_len = if external {
@@ -529,6 +518,22 @@ impl Reader {
         }
         self.clear_pending_fragment_meta();
         Ok(())
+    }
+
+
+    fn report_with_dref(
+        &mut self,
+        report: broadcast_core::damage::Damage,
+        source: &[u8],
+        index: usize,
+        offset: u64,
+    ) {
+        let report = if let Some(located) = dref_range(source, index, &self.config.limits, offset) {
+            report.with_byte_range(crate::reader::helpers::to_core_range(located))
+        } else {
+            report
+        };
+        self.reports.push_back(report);
     }
 
     fn refs_for(&self, index: usize) -> &[DataReferenceBase] {

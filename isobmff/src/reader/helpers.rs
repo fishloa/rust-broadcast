@@ -58,6 +58,11 @@ pub(super) fn len_u64(bytes: &[u8]) -> u64 {
     u64::try_from(bytes.len()).unwrap_or(u64::MAX)
 }
 
+/// The damage report's resolved range for one reader range.
+pub(super) fn to_core_range(range: ByteRange) -> broadcast_core::range::ByteRange {
+    broadcast_core::range::ByteRange::new(range.offset(), range.len())
+}
+
 /// The `trun` samples one parsed `moof` holds.
 pub(super) fn decoded_samples(moof: &MovieFragmentBox) -> u64 {
     moof.traf
