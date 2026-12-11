@@ -1613,11 +1613,6 @@ impl Trunk {
     pub fn config(&self) -> &TrunkConfig {
         &self.config
     }
-
-    /// Alias for [`Self::config`].
-    pub fn trunk_config(&self) -> &TrunkConfig {
-        &self.config
-    }
     /// other thread while it held this lock cannot turn every later writer or
     /// reader into a panic, so no recovery wrapper is needed. (Every critical
     /// section here is a bounded push/pop or counter update with no foreign
@@ -8205,7 +8200,7 @@ mod tests {
         );
         assert_eq!(trunk.config().timed_capacity, nz(7));
         assert_eq!(trunk.config().segment_capacity, nz(5));
-        assert_eq!(trunk.trunk_config().part_capacity, nz(11));
+        assert_eq!(trunk.config().part_capacity, nz(11));
 
         let writer = trunk.segment_writer().unwrap();
         assert_eq!(trunk.time_anchor(), None);
