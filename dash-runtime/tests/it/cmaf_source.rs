@@ -9,7 +9,7 @@ use broadcast_core::stage::Instant;
 use broadcast_dash::Mpd;
 use bytes::Bytes;
 use dash_runtime::ingest::cmaf_sender::{CmafNaming, CmafSenderConfig};
-use dash_runtime::ingest::cmaf_source::{CmafSource, CmafSourceConfig, CmafSourceEvent};
+use dash_runtime::ingest::cmaf_source::{CmafSource, CmafSourceEvent};
 use dash_runtime::ingest::interface2::sender::{ResponseHead, SenderLimits, SenderTimings};
 use http::StatusCode;
 use test_harness::collect::{CollectMode, CollectedTrack, media_from_mp4};
@@ -55,13 +55,11 @@ fn source_with(specs: &[transmux::TrackSpec], naming: CmafNaming, fill: Duration
     )
     .unwrap();
     CmafSource::new(
-        CmafSourceConfig::new(
-            config,
-            TARGET,
-            fill,
-            isobmff::Limits::for_profile(broadcast_core::Profile::Server),
-        ),
+        config,
         specs,
+        TARGET,
+        fill,
+        isobmff::Limits::for_profile(broadcast_core::Profile::Server),
         jiff::Timestamp::from_second(WALL).unwrap(),
         at(0),
     )

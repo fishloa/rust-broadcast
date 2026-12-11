@@ -85,40 +85,6 @@ const STALLED_TARGETS: u64 = 2;
 /// Nanoseconds in a second, for the epoch offset.
 const NANOS_PER_SEC: i128 = broadcast_core::units::NANOS_PER_SEC as i128;
 
-/// What an Interface-1 producer is built from.
-#[derive(Debug, Clone)]
-#[non_exhaustive]
-pub struct CmafSourceConfig {
-    /// The sender's configuration.
-    pub sender: CmafSenderConfig,
-    /// The fragment (CMAF segment) duration to cut at.
-    pub target: Duration,
-    /// The longest run of lost video that is filled with replacement
-    /// content (§6.2 item 18); a longer one stays a gap. Zero fills nothing.
-    pub max_fill: Duration,
-    /// The bounds of each track's muxer.
-    pub limits: isobmff::Limits,
-}
-
-impl CmafSourceConfig {
-    /// A producer over `sender`, cutting fragments every `target`, filling
-    /// at most `max_fill` of lost video, each muxer bounded by `limits`.
-    #[must_use]
-    pub fn new(
-        sender: CmafSenderConfig,
-        target: Duration,
-        max_fill: Duration,
-        limits: isobmff::Limits,
-    ) -> Self {
-        Self {
-            sender,
-            target,
-            max_fill,
-            limits,
-        }
-    }
-}
-
 /// One track's muxer, the engine id its output goes to, and where its
 /// timeline stands.
 struct TrackMux {
@@ -326,27 +292,33 @@ fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant
 }
 
 impl CmafSource {
-    /// A session over `specs`. `wall` is the wall-clock time at `now`: the
+    /// A session over `specs`, cutting fragments every `target`, filling at
+    /// most `max_fill` of lost video with replacement content (§6.2 item
+    /// 18; zero fills nothing, a longer loss stays a gap), each muxer
+    /// bounded by `limits`. `wall` is the wall-clock time at `now`: the
     /// media timeline is anchored to the Unix epoch through it (§6.2 item
     /// 16e).
     #[must_use]
     pub fn new(
-        config: CmafSourceConfig,
+        config: CmafSenderConfig,
         specs: &[TrackSpec],
+        target: Duration,
+        max_fill: Duration,
+        limits: isobmff::Limits,
         wall: jiff::Timestamp,
         now: Instant,
     ) -> Self {
-        let max_cuts = config.sender.limits().max_queued.max(1);
+        let max_cuts = config.limits().max_queued.max(1);
         let mut source = Self {
-            sender: CmafSender::new(config.sender, Vec::new(), now),
+            sender: CmafSender::new(config, Vec::new(), now),
             muxes: HashMap::new(),
             skipped: HashSet::new(),
             gate: SyncGate::new(specs.iter().any(|s| s.config.is_video())),
             origin: None,
             max_cuts,
-            target: config.target,
-            max_fill: config.max_fill,
-            limits: config.limits,
+            target,
+            max_fill,
+            limits,
             wall: wall.as_nanosecond(),
             start: now,
             offset: None,
@@ -752,6 +724,7 @@ impl CmafSource {
     /// lost media.
     pub fn on_discontinuity(&mut self, now: Instant) {
         self.offset = None;
+        self.origin = None;
         for state in self.muxes.values_mut() {
             state.offset = None;
             state.rebase = true;

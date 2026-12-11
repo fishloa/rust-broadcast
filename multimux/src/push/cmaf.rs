@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dash_runtime::ingest::cmaf_sender::{CmafNaming, CmafSenderConfig, CmafSenderEvent};
-use dash_runtime::ingest::cmaf_source::{CmafSource, CmafSourceConfig};
+use dash_runtime::ingest::cmaf_source::CmafSource;
 use dash_runtime::ingest::interface2::sender::{
     OutboundRequest, ResponseHead, SenderLimits, SenderTimings, TransportFailure,
 };
@@ -132,13 +132,11 @@ pub(crate) async fn drive_cmaf_push(
         jiff::Timestamp::from_microsecond(i64::try_from(clock.unix_us()).unwrap_or(i64::MAX))
             .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
     let mut source = CmafSource::new(
-        CmafSourceConfig::new(
-            config,
-            target,
-            CMAF_PUSH_MAX_FILL,
-            isobmff::Limits::for_profile(broadcast_core::Profile::Server),
-        ),
+        config,
         &specs,
+        target,
+        CMAF_PUSH_MAX_FILL,
+        isobmff::Limits::for_profile(broadcast_core::Profile::Server),
         wall,
         now(),
     );
