@@ -1158,15 +1158,12 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             self.beyond(held, label);
             return;
         }
-        if distance < -self.window {
-            // Far behind the window under this path's own count, so it is
-            // content already passed, not a new stream with this SSRC. It
-            // must not be validated into a replay when the live path ends.
-            self.report_excess(index);
-            return;
-        }
         if let Standing::Member { next } = &mut self.paths[index].standing {
             *next = (*next).max(label.saturating_add(1));
+        }
+        if distance < -self.window {
+            self.report_excess(index);
+            return;
         }
         let copy = distance < 0 || self.held_at(label).is_some();
         if copy && distance < 0 && self.in_outage(held.arrived) {
