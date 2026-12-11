@@ -52,7 +52,7 @@ test-alloc   = { path = "../test-alloc" }
 # Builds real, valid (Parse/Serialize round-tripping) SCTE-35 splice_insert()
 # fixtures in-test, to drive `timed_metadata::Timeline`'s 33-bit PTS
 # wrap-unroll across a genuine wrap boundary — see the event-log wrap test in
-# `src/trunk.rs`. Test-only: the library itself depends only on `timed-metadata`.
+# `src/trunk/mod.rs`. Test-only: the library itself depends only on `timed-metadata`.
 scte35-splice = { path = "../scte35-splice", version = "9.2.0", default-features = false }
 criterion     = { workspace = true, features = ["html_reports"] }
 
