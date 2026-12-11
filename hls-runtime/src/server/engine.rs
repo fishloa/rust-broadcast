@@ -7034,3 +7034,44 @@ mod origin_presets {
         );
     }
 }
+
+#[cfg(test)]
+mod audio_rendition_validation_tests {
+    use super::*;
+
+    fn decl(group: &str, name: &str, language: &str, uri: &str) -> AudioRenditionDecl {
+        AudioRenditionDecl {
+            group_id: group.to_owned(),
+            name: name.to_owned(),
+            language: language.to_owned(),
+            uri: uri.to_owned(),
+            default: true,
+            autoselect: true,
+            channels: None,
+            characteristics: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn strict_reports_first_failing_field_in_declaration_order() {
+        let mut bad = decl("a", "n", "en", "u");
+        bad.name.clear();
+        bad.language.clear();
+        bad.uri.clear();
+        assert_eq!(
+            validate_audio_renditions(&[bad]),
+            Err(HlsOriginBuildError::EmptyAudioRenditionName)
+        );
+    }
+
+    #[test]
+    fn relaxed_allows_empty_name_language_and_keeps_structural_rules() {
+        let mut ok = decl("a", "", "", "u");
+        assert_eq!(validate_audio_renditions_relaxed(&[ok.clone()]), Ok(()));
+        ok.uri.clear();
+        assert_eq!(
+            validate_audio_renditions_relaxed(&[ok]),
+            Err(HlsOriginBuildError::EmptyAudioRenditionUri)
+        );
+    }
+}
