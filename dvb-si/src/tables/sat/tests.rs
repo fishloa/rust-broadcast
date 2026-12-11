@@ -1796,10 +1796,10 @@ fn position_v3_shortfall_labels() {
     let mut labels = alloc::collections::BTreeSet::new();
     for end in 0..body_bytes.len() {
         let mut reader = BitReader::new(&body_bytes[..end], "test");
-        if let Err(Error::BufferTooShort(short)) = sat_parse_position_v3(&mut reader) {
-            if short.what != "test" {
-                labels.insert(short.what);
-            }
+        if let Err(Error::BufferTooShort(short)) = sat_parse_position_v3(&mut reader)
+            && short.what != "test"
+        {
+            labels.insert(short.what);
         }
     }
     assert_eq!(

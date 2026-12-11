@@ -484,11 +484,12 @@ impl Serialize for RtpSample {
         let need = self.serialized_len();
         need_out(buf, need, "RtpSample")?;
         let packet_count = fit_u16(self.packets.len(), "RTP packetcount")?;
-        let mut writer = Writer::new(buf);
-        writer.u16(packet_count, "RTP packetcount")?;
-        writer.u16(self.reserved, "RTP sample reserved")?;
-        let mut cursor = writer.position();
-        drop(writer);
+        let mut cursor = {
+            let mut writer = Writer::new(buf);
+            writer.u16(packet_count, "RTP packetcount")?;
+            writer.u16(self.reserved, "RTP sample reserved")?;
+            writer.position()
+        };
         for packet in &self.packets {
             packet.serialize_into(buf, &mut cursor)?;
         }
