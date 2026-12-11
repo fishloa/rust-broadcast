@@ -429,6 +429,7 @@ pub const TYPED_UDTA_ATOMS: &[TypedRow] = &[
 
 /// The SampleEntry codes a held document defines and this crate types.
 pub const TYPED_SAMPLE_ENTRIES: &[TypedRow] = &[
+    TypedRow { code: "cari" },
     TypedRow { code: "3glo" },
     TypedRow { code: "3gor" },
     TypedRow { code: "3gvo" },
@@ -621,6 +622,7 @@ pub const TYPED_SAMPLE_ENTRIES: &[TypedRow] = &[
 
 /// The SampleEntryBox codes a held document defines and this crate types.
 pub const TYPED_SAMPLE_ENTRY_BOXES: &[TypedRow] = &[
+    TypedRow { code: "carc" },
     TypedRow { code: "3sib" },
     TypedRow { code: "CoLL" },
     TypedRow { code: "SmDm" },
@@ -1102,7 +1104,6 @@ pub const KNOWN_BRANDS: &[TypedRow] = &[
     TypedRow { code: "cafr" },
     TypedRow { code: "cama" },
     TypedRow { code: "camc" },
-    TypedRow { code: "cari" },
     TypedRow { code: "casu" },
     TypedRow { code: "ccea" },
     TypedRow { code: "ccff" },
@@ -1585,9 +1586,14 @@ pub const TYPED_NOT_REGISTERED: &[TypedNotRegistered] = &[
         reason: "ISO/IEC 23000-22:2019 Annex A HEVC extended high profile brand; not yet in MP4RA",
     },
     TypedNotRegistered {
-        kind: TypedKind::Brand,
+        kind: TypedKind::SampleEntry,
         code: "cari",
-        reason: "typed by the crate but absent from every MP4RA table",
+        reason: "ISO/IEC 23009-1:2026 M.2.1 CMAF Addressable Resource Index sample entry; absent from every MP4RA table",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::SampleEntryBox,
+        code: "carc",
+        reason: "ISO/IEC 23009-1:2026 M.2.2 CmafAriConfigurationBox inside cari; absent from every MP4RA table",
     },
     TypedNotRegistered {
         kind: TypedKind::Brand,
