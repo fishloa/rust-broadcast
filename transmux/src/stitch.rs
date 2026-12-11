@@ -153,7 +153,8 @@ mod tests {
 
     /// Rounding is nearest with halves away from zero: `us * timescale`
     /// divided by 1e6 after adding half the denominator (subtracting for
-    /// negative values), then clamped to the i64 range.
+    /// negative values), then clamped to the i64 range. A half at 1 Hz and
+    /// i128 extremes pin both the tie rule and the clamp.
     #[test]
     fn us_to_ticks_rounds_nearest_with_hand_derived_values() {
         let cases = [
@@ -170,6 +171,11 @@ mod tests {
             (-1_500, 90_000, -135),
             (1_000_000, 48_000, 48_000),
             (2_500, 48_000, 120),
+            (500_000, 1, 1),
+            (-500_000, 1, -1),
+            (1_500_000, 1, 2),
+            (i128::MAX, 48_000, i64::MAX),
+            (i128::MIN, 48_000, i64::MIN),
         ];
         for (us, timescale, expected) in cases {
             assert_eq!(
