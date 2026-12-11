@@ -231,3 +231,23 @@ fn hand_built_ari_index_answers_per_track_and_picks_a_switch_target() {
     assert!(index.best_switch_target(180_000, 500).is_none());
     assert!(index.push(270_000, &[0]).is_err());
 }
+
+/// A `Period@id` is one path segment of the callback, escaped, whatever it
+/// holds.
+#[test]
+fn the_callback_escapes_the_period_id_as_one_segment() {
+    let base = Url::parse("http://x/").unwrap();
+    for (id, want) in [
+        ("a:b", "http://c.test/n/a:b/selection?parameter=p"),
+        ("x?y", "http://c.test/n/x%3Fy/selection?parameter=p"),
+        ("x#y", "http://c.test/n/x%23y/selection?parameter=p"),
+        ("a/b", "http://c.test/n/a%2Fb/selection?parameter=p"),
+        ("..", "http://c.test/n/%2E%2E/selection?parameter=p"),
+    ] {
+        assert_eq!(
+            callback_url(&base, "http://c.test/n/", id, "p").unwrap().as_str(),
+            want,
+            "{id}"
+        );
+    }
+}
