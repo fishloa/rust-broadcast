@@ -718,13 +718,12 @@ pub(super) fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntry
         | SampleEntryVariant::Mha(_)
         | SampleEntryVariant::Dts(_)
         | SampleEntryVariant::Ac4(_)
+        | SampleEntryVariant::Mp4s(_)
+        | SampleEntryVariant::Mp4AudioEnhancement(_)
         | SampleEntryVariant::ThreeGppAudio(_)
         | SampleEntryVariant::ThreeGpp2Speech(_)
         | SampleEntryVariant::RestrictedAudio(_)
         | SampleEntryVariant::IncompleteAudio(_) => SampleEntryMediaKind::Audio,
-        SampleEntryVariant::Mp4s(_) | SampleEntryVariant::Mp4AudioEnhancement(_) => {
-            SampleEntryMediaKind::Audio
-        }
         SampleEntryVariant::AvcParameterSet(_)
         | SampleEntryVariant::Stpp(_)
         | SampleEntryVariant::Wvtt(_)
