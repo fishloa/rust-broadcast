@@ -653,6 +653,8 @@ pub const TABLE: &[Crate] = &[
             "SenderConfigError",
             "SenderEvent",
             "ReadSource",
+            "CmafSourceEvent",
+            "Followed",
             "CmafSenderConfigError",
             "CmafSenderEvent",
         ],
