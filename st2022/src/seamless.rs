@@ -225,6 +225,10 @@ const LAG_SWING: i64 = 2;
 /// decays in proportion to elapsed time over this period, so a sender's idle
 /// between frames is not lost after a few packets of the next burst.
 const GAP_DECAY_PERIOD: Duration = Duration::from_secs(1);
+/// How many stated gaps of global silence lose every path's count: a long
+/// all-path outage can carry the sequence number past the window, while a
+/// sender's ordinary idle fits in one stated gap.
+const OUTAGE_COUNT_GAPS: u32 = 4;
 const RTP_DATAGRAM: &str = "RTP datagram";
 const RTCP_PACKET: &str = "RTCP packet";
 const RTP_SEQUENCE: &str = "RTP sequence";
@@ -690,6 +694,7 @@ pub struct SeamlessMerger<D> {
     gap: Duration,
     delivered: BTreeMap<i64, (Fingerprint, Instant)>,
     match_until: Option<Instant>,
+    resync_at: Option<Instant>,
     out: VecDeque<MergeOutput<D>>,
 }
 
@@ -746,6 +751,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             gap: Duration::ZERO,
             delivered: BTreeMap::new(),
             match_until: None,
+            resync_at: None,
             out: VecDeque::new(),
         })
     }
@@ -991,6 +997,31 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         }
         let index = held.path.0;
         let now = held.arrived;
+        let allowance = self
+            .bounds
+            .max_skew
+            .saturating_add(self.bounds.max_gap)
+            .saturating_mul(OUTAGE_COUNT_GAPS);
+        if self
+            .last_new
+            .is_some_and(|last| now.saturating_duration_since(last) > allowance)
+        {
+            // Every path was silent past the sender's stated gap. Nothing
+            // received since then carries a count across it: the next
+            // packets join as a new stream (or report the whole loss).
+            if self
+                .paths
+                .iter()
+                .any(|path| matches!(path.standing, Standing::Member { .. }))
+            {
+                for path in &mut self.paths {
+                    path.standing = Standing::Idle;
+                    path.run = None;
+                }
+            }
+            self.outside(held, true);
+            return;
+        }
         match self.paths[index].standing {
             Standing::Rejected { retry } if now < retry => {
                 self.outside(held, false);
@@ -1339,7 +1370,13 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         }
         adopted.sort_by_key(|held| held.arrived);
         self.flush();
-        self.report(Severity::Degraded, DamageKind::Resynchronised, RTP_SEQUENCE);
+        let recently = self
+            .resync_at
+            .is_some_and(|at| now.saturating_duration_since(at) <= GAP_DECAY_PERIOD);
+        if !recently {
+            self.report(Severity::Degraded, DamageKind::Resynchronised, RTP_SEQUENCE);
+        }
+        self.resync_at = Some(now);
         self.begin_startup(adopted);
     }
 
