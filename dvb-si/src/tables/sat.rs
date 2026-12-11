@@ -1771,10 +1771,10 @@ fn read_date(r: &mut BitReader<'_>) -> Result<(u8, u8, u16, u32)> {
     ))
 }
 
-fn read_words(r: &mut BitReader<'_>, count: usize) -> Result<Vec<u32>> {
-    let mut words = Vec::with_capacity(count);
-    for _ in 0..count {
-        words.push(r.bits64(WORD_BITS)? as u32);
+fn read_words<const N: usize>(r: &mut BitReader<'_>) -> Result<[u32; N]> {
+    let mut words = [0u32; N];
+    for word in &mut words {
+        *word = r.bits64(WORD_BITS)? as u32;
     }
     Ok(words)
 }
@@ -1840,13 +1840,21 @@ fn parse_v3_ephemeris(
 ) -> Result<EphemerisData> {
     need_bits(r, entry_bits, "SatSection PositionV3 ephemeris_data entry")?;
     let (epoch_year, epoch_r, epoch_day, epoch_fraction) = read_date(r)?;
-    let words = read_words(r, EPHEMERIS_VECTOR_FIELDS)?;
+    let [
+        ephemeris_x,
+        ephemeris_y,
+        ephemeris_z,
+        ephemeris_x_dot,
+        ephemeris_y_dot,
+        ephemeris_z_dot,
+    ] = read_words::<EPHEMERIS_VECTOR_FIELDS>(r)?;
     let acceleration = if accel_flag {
-        let acc = read_words(r, EPHEMERIS_ACCEL_FIELDS)?;
+        let [ephemeris_x_ddot, ephemeris_y_ddot, ephemeris_z_ddot] =
+            read_words::<EPHEMERIS_ACCEL_FIELDS>(r)?;
         Some(EphemerisAccel {
-            ephemeris_x_ddot: acc[0],
-            ephemeris_y_ddot: acc[1],
-            ephemeris_z_ddot: acc[2],
+            ephemeris_x_ddot,
+            ephemeris_y_ddot,
+            ephemeris_z_ddot,
         })
     } else {
         None
@@ -1855,12 +1863,12 @@ fn parse_v3_ephemeris(
         epoch_year,
         epoch_day,
         epoch_day_fraction: epoch_fraction,
-        ephemeris_x: words[0],
-        ephemeris_y: words[1],
-        ephemeris_z: words[2],
-        ephemeris_x_dot: words[3],
-        ephemeris_y_dot: words[4],
-        ephemeris_z_dot: words[5],
+        ephemeris_x,
+        ephemeris_y,
+        ephemeris_z,
+        ephemeris_x_dot,
+        ephemeris_y_dot,
+        ephemeris_z_dot,
         acceleration,
         reserved_zero_future_use: ReservedZero::from_bits(u64::from(epoch_r)),
     })
