@@ -1144,6 +1144,191 @@ impl ProgramSegmenter {
         }
     }
 
+    fn drain_damage(&mut self, events: &mut Vec<SegmenterEvent>) {
+        if let Some(damage) = self.seg.take_damage() {
+            events.push(SegmenterEvent::Damage(damage));
+        }
+        for follower in &mut self.followers {
+            events.extend(
+                follower
+                    .take_damage()
+                    .into_iter()
+                    .map(SegmenterEvent::Damage),
+            );
+        }
+        for follower in &mut self.subtitle_followers {
+            events.extend(
+                follower
+                    .take_damage()
+                    .into_iter()
+                    .map(SegmenterEvent::Damage),
+            );
+        }
+        for report in self.extra_damage.lock().drain(..) {
+            events.push(SegmenterEvent::Damage(report));
+        }
+        if self.captions_unreported {
+            let languages = self
+                .captions_seen
+                .iter()
+                .filter_map(|caption| {
+                    let iso = caption.declared_language(&self.captions_declared)?;
+                    Some((caption.instream_id(), bcp47_language(&iso)?))
+                })
+                .collect();
+            let detected_vec: Vec<InstreamId> = self
+                .captions_seen
+                .iter()
+                .map(DetectedCaption::instream_id)
+                .collect();
+            events.push(SegmenterEvent::ClosedCaptions {
+                detected: detected_vec,
+                languages,
+            });
+            self.captions_unreported = false;
+        }
+    }
+
+    fn apply_published_track_change(
+        &mut self,
+        program: ProgramId,
+        trunk: &Trunk,
+        events: &mut Vec<SegmenterEvent>,
+        siblings: &dyn SiblingTrunks,
+        generation: u64,
+        tracks: Arc<[TrackSpec]>,
+        now: stage::Instant,
+    ) {
+        if generation > self.track_generation {
+            let previous_tracks = std::mem::replace(&mut self.published_tracks, tracks);
+            let previous_moves = self.timescale_moves.clone();
+            match self.apply_track_change(trunk, events, siblings, generation, now) {
+                TrackChange::Admitted => {
+                    events.push(SegmenterEvent::TrackSpecs(self.published_tracks.to_vec()));
+                    events.push(SegmenterEvent::TracksActive(true));
+                }
+                TrackChange::Rebuilt { first_segment } => {
+                    events.push(SegmenterEvent::BeginTrackSpecs {
+                        first_segment,
+                        specs: self.published_tracks.to_vec(),
+                    });
+                    events.push(SegmenterEvent::TracksActive(true));
+                }
+                TrackChange::NoMuxableMedia => {
+                    self.published_tracks = previous_tracks;
+                    self.timescale_moves = previous_moves;
+                    self.enter_gap(program, trunk, events, siblings);
+                }
+                TrackChange::Refused => {
+                    self.published_tracks = previous_tracks;
+                    self.timescale_moves = previous_moves;
+                }
+            }
+            self.track_generation = generation;
+            self.timeline.on_tracks(&self.published_tracks);
+            self.caption_detectors.clear();
+        }
+    }
+
+    fn start_gate(
+        &mut self,
+        program: ProgramId,
+        events: &mut Vec<SegmenterEvent>,
+        track_id: TrackId,
+        sample: Sample,
+    ) -> Option<Sample> {
+        // Start-gate (Apple authoring 7.4 MUST: segments start on a
+        // sync/IDR picture, issue #1425): for a program whose track set
+        // contains a video track, drop every timed sample until the
+        // first sync sample of a video track has been seen. Runs
+        // BEFORE the media-anchor block so dropped samples never pin
+        // timeline 0.
+        let tracks = Arc::clone(&self.published_tracks);
+        let has_video_track = tracks.iter().any(|t| t.config.is_video());
+        let track = tracks.iter().find(|t| t.track_id == track_id);
+        let passes_video_only_gate =
+            self.gate_video_only && !track.is_some_and(|t| t.config.is_video());
+        if has_video_track && !self.start_gate_open && !passes_video_only_gate {
+            let is_video_sample = track.is_some_and(|t| t.config.is_video());
+            let opens_gate = is_video_sample
+                && gate_opens_on(
+                    &self.config,
+                    track.map(|t| &t.config),
+                    &sample,
+                    self.idr_fallback_active,
+                );
+            // Safety valve: a video track that NEVER flags a sync
+            // sample (a broken or non-keyframe-signalling source)
+            // must not be dropped forever — after
+            // `SegmenterLimits::start_gate_max_video_dropped` video samples open the gate anyway, loudly, and let the
+            // segmenter's own cut rules apply as they did before the
+            // gate existed.
+            let valve = is_video_sample
+                && self.start_gate_video_dropped >= self.config.limits.start_gate_max_video_dropped;
+            if valve {
+                tracing::warn!(
+                    program = program.get(),
+                    dropped = self.start_gate_dropped,
+                    "start gate: no video sync sample after {} video samples; \
+                 opening the gate on a non-sync sample",
+                    self.config.limits.start_gate_max_video_dropped
+                );
+            } else if !opens_gate {
+                self.start_gate_dropped += 1;
+                if is_video_sample {
+                    self.start_gate_video_dropped += 1;
+                    // A track this program knows about always has a
+                    // non-zero `Timescale`; a track it does not know
+                    // has no clock at all, so there is nothing to
+                    // account to the IDR wait. The sample is still
+                    // gated away below, exactly as before.
+                    let timescale = track.map(|t| t.timescale);
+                    let tripped = self.idr_wait_applies()
+                        && timescale.is_some_and(|timescale| {
+                            self.idr_wait.observe_dropped(&sample, timescale)
+                        });
+                    if self.idr_wait_applies() && self.config.ts_idr_fallback.falls_back() {
+                        self.hold_for_fallback(is_video_sample, track_id, sample);
+                    }
+                    if tripped {
+                        self.idr_wait_ran_out(program, events);
+                        if !self.idr_hold.is_empty() {
+                            self.start_gate_open = true;
+                            tracing::info!(
+                                program = program.get(),
+                                dropped = self.start_gate_dropped,
+                                replayed = self.idr_hold.len(),
+                                "start gate opened on the first non-IDR sync sample after the IDR wait ran out"
+                            );
+                            self.start_gate_opened_logged = true;
+                            self.idr_hold_bytes = 0;
+                            for (held_track, held) in std::mem::take(&mut self.idr_hold) {
+                                self.ingest_sample(held_track, held);
+                            }
+                        }
+                    }
+                } else if self.idr_wait_applies() && self.config.ts_idr_fallback.falls_back() {
+                    self.hold_for_fallback(false, track_id, sample);
+                }
+                return None;
+            }
+            self.start_gate_open = true;
+            self.gate_video_only = false;
+            self.idr_hold.clear();
+            self.idr_hold_bytes = 0;
+            if !self.start_gate_opened_logged {
+                tracing::info!(
+                    program = program.get(),
+                    dropped = self.start_gate_dropped,
+                    video_dropped = self.start_gate_video_dropped,
+                    "start gate opened on first video sync sample"
+                );
+                self.start_gate_opened_logged = true;
+            }
+        }
+        Some(sample)
+    }
+
     fn rearm_start_gate(&mut self, fmp4: bool) {
         self.start_gate_open = false;
         self.start_gate_dropped = 0;
@@ -1495,35 +1680,9 @@ impl ProgramSegmenter {
                 generation, tracks, ..
             } = item
             {
-                if generation > self.track_generation {
-                    let previous_tracks = std::mem::replace(&mut self.published_tracks, tracks);
-                    let previous_moves = self.timescale_moves.clone();
-                    match self.apply_track_change(trunk, events, siblings, generation, now) {
-                        TrackChange::Admitted => {
-                            events.push(SegmenterEvent::TrackSpecs(self.published_tracks.to_vec()));
-                            events.push(SegmenterEvent::TracksActive(true));
-                        }
-                        TrackChange::Rebuilt { first_segment } => {
-                            events.push(SegmenterEvent::BeginTrackSpecs {
-                                first_segment,
-                                specs: self.published_tracks.to_vec(),
-                            });
-                            events.push(SegmenterEvent::TracksActive(true));
-                        }
-                        TrackChange::NoMuxableMedia => {
-                            self.published_tracks = previous_tracks;
-                            self.timescale_moves = previous_moves;
-                            self.enter_gap(program, trunk, events, siblings);
-                        }
-                        TrackChange::Refused => {
-                            self.published_tracks = previous_tracks;
-                            self.timescale_moves = previous_moves;
-                        }
-                    }
-                    self.track_generation = generation;
-                    self.timeline.on_tracks(&self.published_tracks);
-                    self.caption_detectors.clear();
-                }
+                self.apply_published_track_change(
+                    program, trunk, events, siblings, generation, tracks, now,
+                );
             } else if let SampleCursorItem::Timed { track_id, sample } = item {
                 if self.gap.is_some() {
                     continue;
@@ -1551,98 +1710,9 @@ impl ProgramSegmenter {
                         .into_iter()
                         .map(|finding| SegmenterEvent::Damage(finding.into())),
                 );
-                // Start-gate (Apple authoring 7.4 MUST: segments start on a
-                // sync/IDR picture, issue #1425): for a program whose track set
-                // contains a video track, drop every timed sample until the
-                // first sync sample of a video track has been seen. Runs
-                // BEFORE the media-anchor block so dropped samples never pin
-                // timeline 0.
-                let tracks = Arc::clone(&self.published_tracks);
-                let has_video_track = tracks.iter().any(|t| t.config.is_video());
-                let track = tracks.iter().find(|t| t.track_id == track_id);
-                let passes_video_only_gate =
-                    self.gate_video_only && !track.is_some_and(|t| t.config.is_video());
-                if has_video_track && !self.start_gate_open && !passes_video_only_gate {
-                    let is_video_sample = track.is_some_and(|t| t.config.is_video());
-                    let opens_gate = is_video_sample
-                        && gate_opens_on(
-                            &self.config,
-                            track.map(|t| &t.config),
-                            &sample,
-                            self.idr_fallback_active,
-                        );
-                    // Safety valve: a video track that NEVER flags a sync
-                    // sample (a broken or non-keyframe-signalling source)
-                    // must not be dropped forever — after
-                    // `SegmenterLimits::start_gate_max_video_dropped` video samples open the gate anyway, loudly, and let the
-                    // segmenter's own cut rules apply as they did before the
-                    // gate existed.
-                    let valve = is_video_sample
-                        && self.start_gate_video_dropped
-                            >= self.config.limits.start_gate_max_video_dropped;
-                    if valve {
-                        tracing::warn!(
-                            program = program.get(),
-                            dropped = self.start_gate_dropped,
-                            "start gate: no video sync sample after {} video samples; \
-                             opening the gate on a non-sync sample",
-                            self.config.limits.start_gate_max_video_dropped
-                        );
-                    } else if !opens_gate {
-                        self.start_gate_dropped += 1;
-                        if is_video_sample {
-                            self.start_gate_video_dropped += 1;
-                            // A track this program knows about always has a
-                            // non-zero `Timescale`; a track it does not know
-                            // has no clock at all, so there is nothing to
-                            // account to the IDR wait. The sample is still
-                            // gated away below, exactly as before.
-                            let timescale = track.map(|t| t.timescale);
-                            let tripped = self.idr_wait_applies()
-                                && timescale.is_some_and(|timescale| {
-                                    self.idr_wait.observe_dropped(&sample, timescale)
-                                });
-                            if self.idr_wait_applies() && self.config.ts_idr_fallback.falls_back() {
-                                self.hold_for_fallback(is_video_sample, track_id, sample);
-                            }
-                            if tripped {
-                                self.idr_wait_ran_out(program, events);
-                                if !self.idr_hold.is_empty() {
-                                    self.start_gate_open = true;
-                                    tracing::info!(
-                                        program = program.get(),
-                                        dropped = self.start_gate_dropped,
-                                        replayed = self.idr_hold.len(),
-                                        "start gate opened on the first non-IDR sync sample after the IDR wait ran out"
-                                    );
-                                    self.start_gate_opened_logged = true;
-                                    self.idr_hold_bytes = 0;
-                                    for (held_track, held) in std::mem::take(&mut self.idr_hold) {
-                                        self.ingest_sample(held_track, held);
-                                    }
-                                }
-                            }
-                        } else if self.idr_wait_applies()
-                            && self.config.ts_idr_fallback.falls_back()
-                        {
-                            self.hold_for_fallback(false, track_id, sample);
-                        }
-                        continue;
-                    }
-                    self.start_gate_open = true;
-                    self.gate_video_only = false;
-                    self.idr_hold.clear();
-                    self.idr_hold_bytes = 0;
-                    if !self.start_gate_opened_logged {
-                        tracing::info!(
-                            program = program.get(),
-                            dropped = self.start_gate_dropped,
-                            video_dropped = self.start_gate_video_dropped,
-                            "start gate opened on first video sync sample"
-                        );
-                        self.start_gate_opened_logged = true;
-                    }
-                }
+                let Some(sample) = self.start_gate(program, events, track_id, sample) else {
+                    continue;
+                };
                 self.ingest_sample(track_id, sample);
                 if self.timeline_reanchor_pending {
                     self.timeline_reanchor_pending = false;
@@ -1669,48 +1739,7 @@ impl ProgramSegmenter {
             // own reference test, which only ever matches
             // `SampleCursorItem::Timed`.
         }
-        if let Some(damage) = self.seg.take_damage() {
-            events.push(SegmenterEvent::Damage(damage));
-        }
-        for follower in &mut self.followers {
-            events.extend(
-                follower
-                    .take_damage()
-                    .into_iter()
-                    .map(SegmenterEvent::Damage),
-            );
-        }
-        for follower in &mut self.subtitle_followers {
-            events.extend(
-                follower
-                    .take_damage()
-                    .into_iter()
-                    .map(SegmenterEvent::Damage),
-            );
-        }
-        for report in self.extra_damage.lock().drain(..) {
-            events.push(SegmenterEvent::Damage(report));
-        }
-        if self.captions_unreported {
-            let languages = self
-                .captions_seen
-                .iter()
-                .filter_map(|caption| {
-                    let iso = caption.declared_language(&self.captions_declared)?;
-                    Some((caption.instream_id(), bcp47_language(&iso)?))
-                })
-                .collect();
-            let detected_vec: Vec<InstreamId> = self
-                .captions_seen
-                .iter()
-                .map(DetectedCaption::instream_id)
-                .collect();
-            events.push(SegmenterEvent::ClosedCaptions {
-                detected: detected_vec,
-                languages,
-            });
-            self.captions_unreported = false;
-        }
+        self.drain_damage(events);
         self.publish_part_target(events);
         let counts = self.publish_ready(now);
         self.parts_produced += counts.0;
