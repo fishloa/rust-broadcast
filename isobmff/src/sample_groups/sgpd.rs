@@ -503,20 +503,14 @@ impl SampleGroupDescriptionBox {
 impl<'a> Parse<'a> for SampleGroupDescriptionBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        need_in(
+        let body = parse_typed_body(
             bytes,
+            SGPD_TYPE,
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "sgpd box",
+            "expected sgpd",
         )?;
-        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
-        if ty != SGPD_TYPE {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "box_type",
-                ty as u64,
-                "expected sgpd",
-            )));
-        }
-        Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
+        Self::parse_body(body)
     }
 }
 

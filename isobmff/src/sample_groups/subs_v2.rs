@@ -331,20 +331,14 @@ impl SubSampleInformationBoxV2 {
 impl<'a> Parse<'a> for SubSampleInformationBoxV2 {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        need_in(
+        let body = parse_typed_body(
             bytes,
+            SUBS_TYPE,
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "subs box",
+            "expected subs",
         )?;
-        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
-        if ty != SUBS_TYPE {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "box_type",
-                ty as u64,
-                "expected subs",
-            )));
-        }
-        Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
+        Self::parse_body(body)
     }
 }
 
@@ -458,20 +452,13 @@ pub struct SubSampleReferenceTableBox {
 impl<'a> Parse<'a> for SubSampleReferenceTableBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        need_in(
+        let body = parse_typed_body(
             bytes,
+            SSRT_TYPE,
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + 1,
             "ssrt box",
+            "expected ssrt",
         )?;
-        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
-        if ty != SSRT_TYPE {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "box_type",
-                ty as u64,
-                "expected ssrt",
-            )));
-        }
-        let body = crate::box_types::parse_box(bytes)?.0.body;
         need_in(body, FULLBOX_EXTRA_SIZE + 1, "ssrt body")?;
         let version = body[0];
         let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;

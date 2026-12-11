@@ -46,6 +46,25 @@ use broadcast_core::wire::Reader;
 
 use broadcast_core::{Parse, Serialize};
 
+fn parse_typed_body<'a>(
+    bytes: &'a [u8],
+    expected: u32,
+    min_body: usize,
+    short_what: &'static str,
+    expected_what: &'static str,
+) -> Result<&'a [u8]> {
+    need_in(bytes, min_body, short_what)?;
+    let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
+    if ty != expected {
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "box_type",
+            ty as u64,
+            expected_what,
+        )));
+    }
+    Ok(crate::box_types::parse_box(bytes)?.0.body)
+}
+
 // ---------------------------------------------------------------------------
 // Wire-layout constants
 // ---------------------------------------------------------------------------
