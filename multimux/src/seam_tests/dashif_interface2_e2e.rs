@@ -987,3 +987,56 @@ async fn a_get_during_a_chunked_ffmpeg_upload_follows_it() {
     assert!(pieces > 1, "{pieces}");
     assert!(followed >= Duration::from_millis(500), "{followed:?}");
 }
+
+/// Review 3 m2: a reader following an upload that a second upload to the
+/// same path replaces is ended at the replacement, not left hanging until
+/// the body deadline.
+#[tokio::test]
+async fn review3_m2_a_replaced_upload_ends_its_reader_at_once() {
+    use tokio::io::AsyncWriteExt;
+    let rig = start(None, |_| Vec::new());
+    let _ = rig.send(reqwest::Method::GET, "/live/warm.m4s", b"").await;
+    let addr = rig.base.trim_start_matches("http://").to_owned();
+    let open_upload = |body: &'static [u8]| {
+        let addr = addr.clone();
+        async move {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let head = b"PUT /live/r.m4s HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n";
+            stream.write_all(head).await.unwrap();
+            stream.write_all(body).await.unwrap();
+            stream
+        }
+    };
+    let first = open_upload(b"8\r\nAAAAAAAA\r\n").await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let response = loop {
+        let r = rig.send(reqwest::Method::GET, "/live/r.m4s", b"").await;
+        if r.status() == StatusCode::OK {
+            break r;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "the upload never started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let mut body = response.bytes_stream();
+    let piece = body.next().await.expect("the bytes so far").unwrap();
+    assert_eq!(piece.as_ref(), b"AAAAAAAA");
+    let second = open_upload(b"8\r\nBBBBBBBB\r\n").await;
+    let started = tokio::time::Instant::now();
+    let mut rest = Vec::new();
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(piece) = body.next().await {
+            match piece {
+                Ok(bytes) => rest.extend_from_slice(&bytes),
+                Err(_) => break,
+            }
+        }
+    })
+    .await;
+    assert!(
+        ended.is_ok(),
+        "the reader of the replaced upload hung for {:?}",
+        started.elapsed()
+    );
+    assert!(rest.is_empty(), "no byte of the second upload: {rest:?}");
+    drop((first, second));
+}
