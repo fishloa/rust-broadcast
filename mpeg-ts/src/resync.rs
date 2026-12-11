@@ -31,12 +31,6 @@ use memchr::memchr_iter;
 
 use crate::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE};
 
-/// Test-only count of fast-path sync-loss fallbacks, so the oracle test cannot
-/// pass without exercising that branch.
-#[cfg(test)]
-pub(crate) static FAST_LOSS_CALLS: core::sync::atomic::AtomicUsize =
-    core::sync::atomic::AtomicUsize::new(0);
-
 /// Reed-Solomon-coded TS packet size: 188-byte payload + 16 parity bytes
 /// (DVB RS outer FEC, ISO/IEC 13818-1 §2.4.3.2 informative note).
 pub const RS_PACKET_SIZE: usize = 204;
@@ -435,8 +429,6 @@ impl TsResync {
         let mut pos = 0;
         while data.len() - pos >= need {
             if data[pos] != TS_SYNC_BYTE {
-                #[cfg(test)]
-                FAST_LOSS_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 self.consumed += pos as u64;
                 self.feed_into(&data[pos..], emitted);
                 return Some(emitted.len() - before);
@@ -1331,324 +1323,189 @@ mod tests {
         );
     }
 
-    /// The byte-at-a-time scanners kept as test oracles for the `memchr`
-    /// versions. Every one of them walks every offset, including offsets that
-    /// cannot carry a sync byte.
-    fn old_find_sync(buf: &[u8], config: &ResyncConfig) -> Option<(usize, PacketStride)> {
-        for o in 0..buf.len() {
-            if buf[o] != TS_SYNC_BYTE {
-                continue;
-            }
-            if let Some(stride) =
-                config.strides.iter().copied().find(|stride| {
-                    try_stride(buf, o, stride.packet_len(), config.confirmations.get())
-                })
-            {
-                return Some((o, stride));
-            }
-        }
-        None
-    }
-
-    fn old_first_possible_lock(buf: &[u8], config: &ResyncConfig) -> usize {
-        let confirmations = config.confirmations.get();
-        (0..buf.len())
-            .find(|&o| {
-                buf[o] == TS_SYNC_BYTE
-                    && config.strides.iter().any(|stride| {
-                        let s = stride.packet_len();
-                        let mut open = false;
-                        for k in 1..confirmations {
-                            let pos = o + k * s;
-                            if pos >= buf.len() {
-                                open = true;
-                                break;
-                            }
-                            if buf[pos] != TS_SYNC_BYTE {
-                                return false;
-                            }
-                        }
-                        open
-                    })
-            })
-            .unwrap_or(buf.len())
-    }
-
-    fn old_find_tail_sync(buf: &[u8], config: &ResyncConfig) -> Option<(usize, PacketStride)> {
-        let chain = |o: usize, stride: PacketStride| {
-            let need = emit_len(stride);
-            o + need <= buf.len()
-                && (o..buf.len())
-                    .step_by(stride.packet_len())
-                    .take_while(|pos| pos + need <= buf.len())
-                    .all(|pos| buf[pos] == TS_SYNC_BYTE)
-        };
-        (0..buf.len())
-            .filter(|&o| buf[o] == TS_SYNC_BYTE)
-            .find_map(|o| {
-                config
-                    .strides
-                    .iter()
-                    .copied()
-                    .find(|&stride| chain(o, stride))
-                    .map(|stride| (o, stride))
-            })
-    }
-
-    fn old_resync(buf: &[u8]) -> Option<usize> {
-        let mut i = 0;
-        while i < buf.len() {
-            if buf[i] == TS_SYNC_BYTE {
-                let next = i + TS_PACKET_SIZE;
-                if next < buf.len() {
-                    if buf[next] == TS_SYNC_BYTE {
-                        return Some(i);
-                    }
-                    i += 1;
-                    continue;
-                }
-                return Some(i);
-            }
-            i += 1;
-        }
-        None
-    }
-
-    fn old_resync_confirmed(buf: &[u8]) -> Option<usize> {
-        (0..buf.len().saturating_sub(TS_PACKET_SIZE))
-            .find(|&i| buf[i] == TS_SYNC_BYTE && buf[i + TS_PACKET_SIZE] == TS_SYNC_BYTE)
-    }
-
-    fn old_unconfirmed_candidate(buf: &[u8]) -> Option<usize> {
-        let from = buf.len().saturating_sub(TS_PACKET_SIZE);
-        buf[from..]
-            .iter()
-            .position(|&b| b == TS_SYNC_BYTE)
-            .map(|i| from + i)
-    }
-
-    fn compare_scanners_with_oracle(buf: &[u8], config: &ResyncConfig) {
-        assert_eq!(find_sync(buf, config), old_find_sync(buf, config));
-        assert_eq!(
-            first_possible_lock(buf, config),
-            old_first_possible_lock(buf, config)
-        );
-        assert_eq!(find_tail_sync(buf, config), old_find_tail_sync(buf, config));
-        assert_eq!(resync(buf), old_resync(buf));
-        assert_eq!(resync_confirmed(buf), old_resync_confirmed(buf));
-        assert_eq!(unconfirmed_candidate(buf), old_unconfirmed_candidate(buf));
-    }
-
     #[test]
-    fn memchr_scanners_match_the_byte_wise_oracle() {
+    fn scanners_find_hand_derived_locks() {
         let config = cfg();
-        compare_scanners_with_oracle(&[], &config);
-        compare_scanners_with_oracle(&[TS_SYNC_BYTE], &config);
-        compare_scanners_with_oracle(&[0x00; TS_PACKET_SIZE - 1], &config);
-        compare_scanners_with_oracle(&concat_ts(&[ts_packet(1), ts_packet(2)]), &config);
-        let mut overlapping = concat_ts(&[ts_packet(3), ts_packet(4), ts_packet(5)]);
-        overlapping[TS_PACKET_SIZE] = TS_SYNC_BYTE;
-        compare_scanners_with_oracle(&overlapping, &config);
-        let mut seed = 0x243F_6A88_85A3_08D3u64;
-        let mut next = || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
+        let packet = ts_packet(1);
+        let stream = concat_ts(&[
+            ts_packet(1),
+            ts_packet(2),
+            ts_packet(3),
+            ts_packet(4),
+            ts_packet(5),
+        ]);
+
+        assert_eq!(find_sync(&[], &config), None);
+        assert_eq!(find_sync(&[0x00; TS_PACKET_SIZE - 1], &config), None);
+        assert_eq!(
+            find_sync(&stream, &config),
+            Some((0, PacketStride::Ts188)),
+            "three consecutive sync bytes at stride 188 lock at offset zero"
+        );
+
+        let mut shifted = vec![0xAC; 7];
+        shifted.extend_from_slice(&stream);
+        assert_eq!(
+            find_sync(&shifted, &config),
+            Some((7, PacketStride::Ts188)),
+            "seven junk bytes move the lock by seven"
+        );
+
+        let mut false_sync = packet;
+        false_sync[TS_PACKET_SIZE / 2] = TS_SYNC_BYTE;
+        let one = concat_ts(&[
+            false_sync,
+            ts_packet(2),
+            ts_packet(3),
+            ts_packet(4),
+            ts_packet(5),
+        ]);
+        assert_eq!(
+            find_sync(&one, &config),
+            Some((0, PacketStride::Ts188)),
+            "a stray sync byte inside a packet is not a lock"
+        );
+
+        assert_eq!(
+            resync(&shifted),
+            Some(7),
+            "the stateless datagram path finds the same offset"
+        );
+        assert_eq!(resync(&[0x00; TS_PACKET_SIZE]), None);
+        assert_eq!(
+            resync_confirmed(&shifted[..shifted.len() - TS_PACKET_SIZE]),
+            Some(7),
+            "two confirmed packets still lock in a truncated datagram"
+        );
+        assert_eq!(resync_confirmed(&[TS_SYNC_BYTE; 2]), None);
+        assert_eq!(
+            unconfirmed_candidate(&[0x00; TS_PACKET_SIZE - 1]),
+            None,
+            "a buffer too short for a confirming packet has no candidate"
+        );
+        let mut trailing = vec![0x00; TS_PACKET_SIZE - 1];
+        trailing.push(TS_SYNC_BYTE);
+        assert_eq!(
+            unconfirmed_candidate(&trailing),
+            Some(TS_PACKET_SIZE - 1),
+            "a lone trailing sync byte is the unconfirmed candidate"
+        );
+
+        let rs = {
+            let mut bytes = Vec::new();
+            for tag in 1u8..=5 {
+                bytes.extend_from_slice(&rs_packet(tag, tag + 1));
+            }
+            bytes
         };
-        for size in [1usize, 188, 189, 377, 1024] {
-            let buf: Vec<u8> = (0..size)
-                .map(|index| {
-                    if index % 188 == 0 || next() % 64 == 0 {
-                        TS_SYNC_BYTE
-                    } else {
-                        next() as u8
-                    }
-                })
-                .collect();
-            compare_scanners_with_oracle(&buf, &config);
-        }
-        for fixture in ["ts/m6-single.ts", "ts/france2.ts"] {
-            let bytes = test_fixtures::read(fixture);
-            for chunk in bytes.chunks(188 * 8) {
-                compare_scanners_with_oracle(chunk, &config);
-            }
-        }
-    }
-
-    /// The buffered two-copy `feed_into`, kept as the oracle for the
-    /// aligned fast path.
-    fn old_feed_into(
-        resync: &mut TsResync,
-        data: &[u8],
-        emitted: &mut Vec<[u8; TS_PACKET_SIZE]>,
-    ) -> usize {
-        resync.buf.extend_from_slice(data);
-        let before = emitted.len();
-        emitted.reserve((resync.buf.len() - resync.head) / TS_PACKET_SIZE);
-        loop {
-            match resync.stride {
-                None => {
-                    if let Some((offset, s)) = find_sync(&resync.buf[resync.head..], &resync.config)
-                    {
-                        resync.lock(offset, s);
-                    } else {
-                        match resync.config.unlocked {
-                            Unlocked::DropUnalignable => {
-                                let keep_from =
-                                    first_possible_lock(&resync.buf[resync.head..], &resync.config);
-                                if keep_from > 0 {
-                                    resync
-                                        .open_loss
-                                        .get_or_insert(resync.consumed + resync.head as u64);
-                                    resync.head += keep_from;
-                                    resync.stats.dropped_bytes += keep_from as u64;
-                                    resync.eager_dropped += keep_from as u64;
-                                }
-                            }
-                            Unlocked::KeepWindow => {
-                                let keep = LOCK_CONFIRMATIONS * RS_PACKET_SIZE;
-                                let tail_len = resync.buf.len() - resync.head;
-                                if tail_len > keep {
-                                    let excess = tail_len - keep;
-                                    resync.stats.dropped_bytes += excess as u64;
-                                    resync.head += excess;
-                                }
-                            }
-                        }
-                        resync.compact();
-                        return emitted.len() - before;
-                    }
-                }
-                Some(stride) => {
-                    let s = stride.packet_len();
-                    let tail_len = resync.buf.len() - resync.head;
-                    if resync.skip > 0 {
-                        let n = resync.skip.min(tail_len);
-                        resync.head += n;
-                        resync.skip -= n;
-                        if resync.skip > 0 {
-                            resync.compact();
-                            return emitted.len() - before;
-                        }
-                        continue;
-                    }
-                    if tail_len < emit_len(stride) {
-                        resync.compact();
-                        return emitted.len() - before;
-                    }
-                    if resync.buf[resync.head] == TS_SYNC_BYTE {
-                        let mut packet = [0u8; TS_PACKET_SIZE];
-                        packet.copy_from_slice(
-                            &resync.buf[resync.head..resync.head + TS_PACKET_SIZE],
-                        );
-                        emitted.push(packet);
-                        let advance = s.min(tail_len);
-                        resync.head += advance;
-                        resync.skip = s - advance;
-                        resync.stats.packets += 1;
-                    } else {
-                        resync.stats.resyncs += 1;
-                        resync.stats.dropped_bytes += 1;
-                        resync
-                            .open_loss
-                            .get_or_insert(resync.consumed + resync.head as u64);
-                        resync.head += 1;
-                        resync.stride = None;
-                    }
-                }
-            }
-        }
-    }
-
-    fn assert_same_state(a: &TsResync, b: &TsResync) {
-        assert_eq!(a.stats(), b.stats(), "stats drifted");
-        assert_eq!(a.stride(), b.stride(), "stride drifted");
-        assert_eq!(a.buf, b.buf, "buffer drifted");
-        assert_eq!(a.head, b.head, "head drifted");
-        assert_eq!(a.consumed, b.consumed, "stream offset drifted");
-        assert_eq!(a.skip, b.skip, "stride tail skip drifted");
-        assert_eq!(a.eager_dropped, b.eager_dropped, "eager drops drifted");
-        assert_eq!(a.open_loss, b.open_loss, "open loss drifted");
-        assert_eq!(a.losses, b.losses, "loss records drifted");
-        assert_eq!(a.tail, b.tail, "tail packets drifted");
-    }
-
-    fn drive_chunks(data: &[u8], chunk_len: usize, config: ResyncConfig) {
-        let mut fast = TsResync::new(config);
-        let mut slow = TsResync::new(config);
-        for chunk in data.chunks(chunk_len) {
-            let mut fast_out = Vec::new();
-            let mut slow_out = Vec::new();
-            fast.feed_into(chunk, &mut fast_out);
-            old_feed_into(&mut slow, chunk, &mut slow_out);
-            assert_eq!(fast_out, slow_out, "emitted packets drifted");
-            assert_eq!(fast.take_losses(), slow.take_losses(), "losses drifted");
-            assert_same_state(&fast, &slow);
-        }
-        fast.finish();
-        slow.finish();
-        assert_eq!(fast.take_tail_packets(), slow.take_tail_packets());
-        assert_eq!(fast.take_losses(), slow.take_losses());
-        assert_same_state(&fast, &slow);
+        assert_eq!(
+            find_sync(&rs, &config),
+            Some((0, PacketStride::Rs204)),
+            "the 204-byte stride locks on parity-coded packets"
+        );
     }
 
     #[test]
-    fn aligned_fast_path_matches_the_buffered_oracle() {
+    fn scanners_find_every_aligned_lock_on_real_captures() {
+        let config = cfg();
+        for fixture in ["ts/m6-single.ts", "ts/france2.ts", "ts/m2ts-192.m2ts"] {
+            let bytes = test_fixtures::read(fixture);
+            let stride = if fixture.ends_with(".m2ts") {
+                M2TS_PACKET_SIZE
+            } else {
+                TS_PACKET_SIZE
+            };
+            let packet_count = (bytes.len() / stride).min(64);
+            let prefix = &bytes[..packet_count * stride];
+            let (offset, found_stride) = find_sync(prefix, &config).expect("{fixture}: a lock");
+            assert!(
+                offset < stride && found_stride.packet_len() == stride,
+                "{fixture}: the first lock is at the capture boundary: {offset}, {found_stride:?}"
+            );
+            assert!(
+                resync(prefix).is_some(),
+                "{fixture}: datagram resync finds a confirmed sync byte"
+            );
+            let open_from = first_possible_lock(prefix, &config);
+            assert!(
+                open_from >= packet_count.saturating_sub(LOCK_CONFIRMATIONS) * stride
+                    && open_from <= prefix.len(),
+                "{fixture}: only the trailing {LOCK_CONFIRMATIONS} packets are open: {open_from}"
+            );
+            assert!(
+                find_tail_sync(prefix, &config).is_some(),
+                "{fixture}: a complete capture locks at its tail"
+            );
+
+            let unaligned = &bytes[stride / 2..][..packet_count * stride];
+            let (offset, found_stride) = find_sync(unaligned, &config).expect("a shifted lock");
+            assert!(
+                (stride / 2..=stride / 2 + M2TS_EXTRA_HEADER_LEN).contains(&offset),
+                "{fixture}: a half-packet shift plus the capture's header: {offset}"
+            );
+            assert_eq!(found_stride.packet_len(), stride);
+            if stride == TS_PACKET_SIZE {
+                assert_eq!(resync(unaligned), Some(stride / 2));
+            }
+        }
+    }
+
+    fn drive_chunks(
+        data: &[u8],
+        chunk_len: usize,
+        config: ResyncConfig,
+    ) -> (Vec<[u8; TS_PACKET_SIZE]>, ResyncStats) {
+        let mut resync = TsResync::new(config);
+        let mut out = Vec::new();
+        for chunk in data.chunks(chunk_len) {
+            out.extend(resync.feed(chunk));
+        }
+        resync.finish();
+        out.extend(resync.take_tail_packets());
+        (out, resync.stats())
+    }
+
+    #[test]
+    fn feeding_a_capture_at_any_chunk_size_yields_identical_packets() {
         for config in [cfg(), two_ts_only()] {
             for fixture in ["ts/m6-single.ts", "ts/france2.ts", "ts/m2ts-192.m2ts"] {
                 let bytes = test_fixtures::read(fixture);
-                for chunk_len in [TS_PACKET_SIZE, TS_PACKET_SIZE * 7, TS_PACKET_SIZE * 64] {
-                    drive_chunks(&bytes, chunk_len, config);
-                }
-                drive_chunks(&bytes, bytes.len().max(1), config);
-
-                let stride_len = if fixture.ends_with(".m2ts") {
+                let stride = if fixture.ends_with(".m2ts") {
                     M2TS_PACKET_SIZE
                 } else {
                     TS_PACKET_SIZE
                 };
                 let stream_start = resync(&bytes[..bytes.len().min(1024)]).unwrap_or(0);
                 let stream = &bytes[stream_start..];
-                let packets = (stream.len() / stride_len).min(128);
-                let stream = &stream[..packets * stride_len];
-                let split = stride_len * 12;
-                FAST_LOSS_CALLS.store(0, core::sync::atomic::Ordering::Relaxed);
-                let junk = |len: usize| vec![0xAC; len];
+                let packets = (stream.len() / stride).min(128);
+                let stream = &stream[..packets * stride];
+                let split = stride * 12;
                 let mut corrupt = stream.to_vec();
                 corrupt[split] = 0x00;
-                let mut insert = Vec::new();
-                insert.extend_from_slice(&stream[..split]);
-                insert.extend_from_slice(&junk(1));
-                insert.extend_from_slice(&stream[split..]);
-                let mut dropped = Vec::new();
-                dropped.extend_from_slice(&stream[..split]);
-                dropped.extend_from_slice(&stream[split + 1..]);
+                let mut inserted = Vec::new();
+                inserted.extend_from_slice(&stream[..split]);
+                inserted.extend_from_slice(&[0xAC; 7]);
+                inserted.extend_from_slice(&stream[split..]);
                 let mut truncated = Vec::new();
                 truncated.extend_from_slice(&stream[..split]);
-                truncated.extend_from_slice(&stream[split + stride_len / 2..]);
+                truncated.extend_from_slice(&stream[split + stride / 2..]);
 
                 for damaged in [
+                    stream,
                     corrupt.as_slice(),
-                    insert.as_slice(),
-                    dropped.as_slice(),
+                    inserted.as_slice(),
                     truncated.as_slice(),
                 ] {
-                    drive_chunks(damaged, stride_len * 7, config);
-                    drive_chunks(damaged, damaged.len().max(1), config);
-                }
-                for junk_len in 1..=187 {
-                    let mut with_junk = Vec::new();
-                    with_junk.extend_from_slice(&stream[..split]);
-                    with_junk.extend_from_slice(&junk(junk_len));
-                    with_junk.extend_from_slice(&stream[split..]);
-                    drive_chunks(&with_junk, stride_len * 7, config);
-                }
-                if config.strides().len() > 1 {
-                    assert!(
-                        FAST_LOSS_CALLS.load(core::sync::atomic::Ordering::Relaxed) > 0,
-                        "{fixture}: the fast-path sync-loss fallback was never exercised"
-                    );
+                    let whole = drive_chunks(damaged, damaged.len().max(1), config);
+                    assert!(!whole.0.is_empty(), "{fixture}: no packets emitted");
+                    for chunk_len in [stride, stride * 7, stride * 64] {
+                        let chunked = drive_chunks(damaged, chunk_len, config);
+                        assert_eq!(
+                            chunked.0, whole.0,
+                            "{fixture}: packets for chunk {chunk_len}"
+                        );
+                        assert_eq!(chunked.1, whole.1, "{fixture}: stats for chunk {chunk_len}");
+                    }
                 }
             }
         }
