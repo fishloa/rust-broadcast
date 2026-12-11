@@ -388,16 +388,13 @@ impl Serialize for DecoderConfigDescriptor {
         let mut cursor = 0usize;
         buf[cursor] = Self::TAG;
         cursor += 1;
-        let body_size = DECODER_CONFIG_FIXED
-            + self
-                .decoder_specific_info
-                .as_ref()
-                .map_or(0, |dsi| dsi.serialized_len())
-            + self
-                .unknown_descriptors
-                .iter()
-                .map(UnknownDescriptor::serialized_len)
-                .sum::<usize>();
+        let Some(body_size) = need.checked_sub(1 + self.size_width) else {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "DecoderConfigDescriptor.size_width",
+                self.size_width as u64,
+                "size width exceeds the serialized length",
+            )));
+        };
         write_varint_width(buf, &mut cursor, body_size, self.size_width)?;
         buf[cursor] = self.object_type_indication.0;
         cursor += 1;
@@ -694,26 +691,13 @@ impl Serialize for ESDescriptor {
             )));
         }
 
-        let mut body_size = core::mem::size_of::<u16>() + ES_FLAGS_LEN;
-        if self.depends_on_es_id.is_some() {
-            body_size += core::mem::size_of::<u16>();
-        }
-        if let Some(u) = &self.url {
-            body_size += 1 + u.len();
-        }
-        if self.ocr_es_id.is_some() {
-            body_size += core::mem::size_of::<u16>();
-        }
-        body_size += self
-            .decoder_config
-            .as_ref()
-            .map_or(0, |dc| dc.serialized_len())
-            + self.sl_config.as_ref().map_or(0, |sl| sl.serialized_len())
-            + self
-                .unknown_descriptors
-                .iter()
-                .map(UnknownDescriptor::serialized_len)
-                .sum::<usize>();
+        let Some(body_size) = need.checked_sub(1 + self.size_width) else {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "ESDescriptor.size_width",
+                self.size_width as u64,
+                "size width exceeds the serialized length",
+            )));
+        };
 
         write_varint_width(buf, &mut cursor, body_size, self.size_width)?;
 
