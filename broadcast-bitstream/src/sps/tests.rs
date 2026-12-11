@@ -5,6 +5,12 @@ mod strings_tests {
     use crate::rfc6381::rfc6381_mp4a;
 
     #[test]
+    fn small_sps_field_helpers_refuse_out_of_range_values() {
+        assert!(super::super::ue_to_u8(100, 63, "profile_idc").is_err());
+        assert!(super::super::ue_bit_depth(255, 255, "bit_depth_luma_minus8").is_err());
+    }
+
+    #[test]
     fn rfc6381_mp4a_aac_lc() {
         assert_eq!(rfc6381_mp4a(2), "mp4a.40.2");
     }
