@@ -2580,6 +2580,71 @@ mod tests {
         );
     }
 
+    /// rev-te4 N1: a leading path whose payload repeats every frame has an
+    /// alias one wrap behind already in the stream. The alias alone must not
+    /// confirm the path or replay old frames.
+    #[test]
+    fn a_leading_path_with_a_frame_alias_waits_for_a_distinguishing_copy() {
+        let per_frame = 70_000u64;
+        let pps = 4_100_000u64;
+        let bounds = MergeBounds::for_stream(ReceiverClass::B, StreamClass::Hbr, pps);
+        let gap = 1_000_000_000 / pps;
+        let start = 136_000u64;
+        let lead = 500i64;
+        let n = start + 200_000;
+        let mut arrivals = Vec::new();
+        let mut dropped = 0u64;
+        for i in 0..n {
+            let frame = i / per_frame;
+            let mut d = vec![0x80, 97];
+            d.extend_from_slice(&(i as u16).to_be_bytes());
+            d.extend_from_slice(&((frame as u32) * 1500).to_be_bytes());
+            d.extend_from_slice(&SSRC.to_be_bytes());
+            d.extend_from_slice(&frame.to_be_bytes());
+            if i > start + 100_000 && i % 1000 == 7 {
+                dropped += 1;
+            } else {
+                arrivals.push((i * gap, 0, d.clone()));
+            }
+            if i >= start {
+                let t = ((i as i64 - lead) * gap as i64) as u64;
+                arrivals.push((t, 1, d));
+            }
+        }
+        arrivals.sort_by_key(|(t, _, _)| *t);
+        let mut m = merger(2, bounds);
+        let (mut out, mut lost, mut regress, mut last) = (0u64, 0u64, 0u64, None);
+        for (t, path, d) in arrivals {
+            let now = Instant::from_nanos(t);
+            while let Some(due) = m.next_deadline().filter(|due| *due <= now) {
+                m.on_deadline(due).unwrap();
+            }
+            m.feed((PathId::new(path), d), now).unwrap();
+            while let Some(output) = m.poll() {
+                match output {
+                    MergeOutput::Packet(packet) => {
+                        out += 1;
+                        let bytes: &[u8] = packet.datagram();
+                        let frame = u64::from_be_bytes(bytes[12..20].try_into().unwrap());
+                        if last.is_some_and(|previous| frame < previous) {
+                            regress += 1;
+                        }
+                        last = Some(frame);
+                    }
+                    MergeOutput::Lost(loss) => lost += loss.count(),
+                    _ => {}
+                }
+            }
+        }
+        m.finish().unwrap();
+        while let Some(MergeOutput::Lost(loss)) = m.poll() {
+            lost += loss.count();
+        }
+        assert_eq!(regress, 0, "no frame replay from the alias");
+        assert_eq!(lost, dropped, "only A's drops are reported lost");
+        assert_eq!(out, n - dropped, "every other source packet is emitted once");
+    }
+
     /// Every reading refuted by a stream packet is rejected by `settle`,
     /// with the path report and the retry delay that follows.
     #[test]
