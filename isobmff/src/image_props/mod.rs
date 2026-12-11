@@ -208,8 +208,6 @@ fn expect_version_zero(body: &[u8], what: &'static str) -> Result<()> {
 }
 
 /// Split exactly `count` null-terminated byte strings out of `body`.
-
-/// Split exactly `count` null-terminated byte strings out of `body`.
 pub(crate) fn split_cstrings(
     body: &[u8],
     count: usize,

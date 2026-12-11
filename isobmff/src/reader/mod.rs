@@ -217,7 +217,7 @@ fn duration_derived(
         WHAT_DURATION_DERIVED,
     )
     .with_fourcc(fourcc);
-    if let Some(end) = i64::try_from(duration).ok() {
+    if let Ok(end) = i64::try_from(duration) {
         damage = damage.with_media_time(broadcast_core::damage::MediaTimeRange::new(
             timescale, 0, end,
         ));

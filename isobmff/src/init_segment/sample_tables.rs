@@ -1057,8 +1057,6 @@ pub fn sampling_rate_override(config_boxes: &[OpaqueBox]) -> Option<u32> {
     Some(srat.sampling_rate)
 }
 
-/// Width of the `reserved[3]` block in an audio sample entry (§12.2.3.2).
-
 /// AAC audio sample entry (`mp4a`) — ISO/IEC 14496-12:2026 §12.2.3.
 ///
 /// Wire layout (32 bytes before optional config children):
