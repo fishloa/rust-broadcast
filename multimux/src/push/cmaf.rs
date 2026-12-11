@@ -301,7 +301,7 @@ mod tests {
     use dash_runtime::ingest::interface2::sender::ResponseHead;
 
     const WALL: i64 = 1_765_000_000;
-    const SCALE: u64 = 90_000;
+    const SCALE: u32 = 90_000;
 
     fn tfdt(segment: &[u8]) -> u64 {
         let child = |body: &[u8], kind: &[u8; 4]| {
@@ -331,7 +331,29 @@ mod tests {
             SampleCursorItem::HandoversLagged { skipped: 1 },
         ] {
             let track = broadcast_core::ids::TrackId::new(1);
-            let spec = crate::testutil::video_spec(track);
+            let spec = transmux::pipeline::TrackSpec::new(
+                track,
+                std::num::NonZeroU32::new(SCALE).expect("timescale"),
+                transmux::CodecConfig::Avc {
+                    config: isobmff::avc_config::AVCConfigurationBox::new(
+                        isobmff::avc_config::AVCDecoderConfigurationRecord {
+                            configuration_version: 1,
+                            profile_indication: 0,
+                            profile_compatibility: 0,
+                            level_indication: 0,
+                            length_size_minus_one: 3,
+                            sps: Vec::new(),
+                            pps: Vec::new(),
+                            chroma_format: None,
+                            bit_depth_luma_minus8: None,
+                            bit_depth_chroma_minus8: None,
+                            sps_ext: Vec::new(),
+                        },
+                    ),
+                    width: 16,
+                    height: 16,
+                },
+            );
             let mut point = DashifCmafPushSpec::new("http://h/pp/");
             point.naming = CmafPushNaming::Streams;
             let mut source = CmafSource::new(
@@ -368,9 +390,9 @@ mod tests {
             run(&mut source, Instant::from_millis(30_000));
             source.finish(Instant::from_millis(30_000));
             drain(&mut source, Instant::from_millis(30_000));
-            assert_eq!(starts[0], WALL as u64 * SCALE);
+            assert_eq!(starts[0], WALL as u64 * SCALE as u64);
             assert!(
-                starts.contains(&((WALL as u64 + 30) * SCALE)),
+                starts.contains(&((WALL as u64 + 30) * SCALE as u64)),
                 "anchored again at the hand-off: {starts:?}"
             );
             assert!(starts.windows(2).all(|w| w[0] < w[1]), "{starts:?}");
