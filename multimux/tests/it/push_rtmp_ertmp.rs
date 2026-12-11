@@ -107,7 +107,7 @@ fn with_second_aac(media: &test_harness::collect::Collected) -> test_harness::co
         .find(|t| matches!(t.spec.config, transmux::CodecConfig::Aac { .. }))
         .expect("an AAC track")
         .clone();
-    second.spec.track_id = transmux::TrackId::new(next);
+    second.spec.track_id = broadcast_core::ids::TrackId::new(next);
     out.tracks.push(second);
     out
 }
