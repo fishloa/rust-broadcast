@@ -178,3 +178,83 @@ fn a_publish_sends_only_what_the_server_offered() {
     let multitrack = forwards.with_caps_ex(CapsEx::MULTITRACK);
     assert_eq!(multitrack.check_publish(&[avc, hevc, aac, ac3]), Ok(()));
 }
+
+/// A second track of a legacy codec is still an E-RTMP multitrack message
+/// (`mp4a` on track 1), so it needs that FourCC offered like any other:
+/// listing `hvc1` alone does not offer it.
+#[test]
+fn a_second_legacy_track_needs_its_fourcc_offered() {
+    use rtmp_runtime::ertmp::{CapsEx, CodecKey, EnhancedCaps, NotOffered};
+    use rtmp_runtime::flv::PublishTrack;
+    let aac = PublishTrack::Audio {
+        sample_rate: 48_000,
+        channel_count: 2,
+        asc: vec![0x11, 0x90],
+    };
+    let hevc_only = EnhancedCaps::new()
+        .with_fourcc_list(vec![CodecKey::FourCc(*b"hvc1")])
+        .with_caps_ex(CapsEx::MULTITRACK);
+    assert_eq!(
+        hevc_only.check_publish(&[aac.clone(), aac.clone()]),
+        Err(NotOffered::Codec(*b"mp4a"))
+    );
+    let mp4a = EnhancedCaps::new()
+        .with_fourcc_list(vec![CodecKey::FourCc(*b"mp4a")])
+        .with_caps_ex(CapsEx::MULTITRACK);
+    assert_eq!(mp4a.check_publish(&[aac.clone(), aac]), Ok(()));
+}
+
+/// A publish keeps every track the server offered and drops the rest, each
+/// with what was not offered: a server that states nothing takes the legacy
+/// AVC and AAC track 0 only, and dropping a track renumbers the ones after
+/// it, so a later track of the same type can take its place.
+#[test]
+fn a_publish_keeps_what_was_offered_and_names_what_it_drops() {
+    use rtmp_runtime::ertmp::{CapsEx, CodecKey, EnhancedCaps, NotOffered};
+    use rtmp_runtime::flv::PublishTrack;
+    let avc = PublishTrack::Video {
+        width: 16,
+        height: 16,
+        avc_config: vec![1],
+    };
+    let aac = PublishTrack::Audio {
+        sample_rate: 48_000,
+        channel_count: 2,
+        asc: vec![0x11, 0x90],
+    };
+    let ac3 = PublishTrack::EnhancedAudio {
+        fourcc: AudioFourCc::Ac3,
+        sample_rate: 48_000,
+        channel_count: 2,
+        config: Vec::new(),
+    };
+    let opus = PublishTrack::EnhancedAudio {
+        fourcc: AudioFourCc::Opus,
+        sample_rate: 48_000,
+        channel_count: 2,
+        config: vec![1],
+    };
+    let silent = EnhancedCaps::new();
+    let selection = silent.select_publish(&[avc.clone(), aac.clone(), ac3.clone()]);
+    assert_eq!(selection.kept(), &[0, 1]);
+    assert_eq!(selection.dropped(), &[(2, NotOffered::Codec(*b"ac-3"))]);
+    let selection = silent.select_publish(&[avc.clone(), aac.clone(), aac.clone()]);
+    assert_eq!(selection.kept(), &[0, 1]);
+    assert_eq!(selection.dropped(), &[(2, NotOffered::Codec(*b"mp4a"))]);
+
+    let opus_single = EnhancedCaps::new().with_fourcc_list(vec![CodecKey::FourCc(*b"Opus")]);
+    let selection = opus_single.select_publish(&[ac3.clone(), opus.clone()]);
+    assert_eq!(selection.kept(), &[1], "the Opus takes the dropped AC-3's slot");
+    assert_eq!(selection.dropped(), &[(0, NotOffered::Codec(*b"ac-3"))]);
+
+    let no_multitrack = EnhancedCaps::new()
+        .with_fourcc_list(vec![CodecKey::FourCc(*b"Opus"), CodecKey::FourCc(*b"ac-3")]);
+    let selection = no_multitrack.select_publish(&[aac.clone(), opus.clone()]);
+    assert_eq!(selection.kept(), &[0]);
+    assert_eq!(selection.dropped(), &[(1, NotOffered::Multitrack)]);
+
+    let everything = no_multitrack.with_caps_ex(CapsEx::MULTITRACK);
+    let selection = everything.select_publish(&[avc, aac, ac3, opus]);
+    assert_eq!(selection.kept(), &[0, 1, 2, 3]);
+    assert!(selection.dropped().is_empty());
+}
