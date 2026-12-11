@@ -22,12 +22,14 @@ use std::time::Duration;
 // 2^17 packets, deadlines, garbage datagrams.
 //
 // Checked against that truth, never against the ordinals the merger
-// assigns: between resynchronisations the output is one stream's source
-// order (indices strictly increasing: nothing twice, nothing out of order)
-// and the indices missing between two delivered packets are exactly the
+// assigns: the output is one stream's source order (no datagram twice and
+// nothing out of order) even across resynchronisations: a replay is a
+// failure. The indices missing between two delivered packets are exactly the
 // reported loss runs, each starting at the sequence number the source gave
 // that index. The ordinals must agree with it, and the merger never holds
 // more than `max_waiting`.
+
+use std::collections::BTreeSet;
 
 const HEADER: usize = 12;
 const START: u64 = 4 * 65_536;
@@ -58,6 +60,7 @@ fn identity(d: &[u8]) -> (u32, u64) {
 struct Truth {
     first_seqs: Vec<u16>,
     last: Option<(u32, u64)>,
+    emitted: BTreeSet<(u32, u64)>,
     runs: Vec<(u16, u64)>,
     next_ordinal: Option<u64>,
 }
@@ -87,6 +90,10 @@ impl Truth {
         match output {
             MergeOutput::Packet(p) => {
                 let (stream, index) = identity(p.datagram());
+                assert!(
+                    self.emitted.insert((stream, index)),
+                    "datagram {index} of stream {stream} emitted twice, including across a resynchronisation"
+                );
                 if let Some((current, last)) = self.last {
                     assert_eq!(
                         stream, current,
@@ -94,7 +101,7 @@ impl Truth {
                     );
                     assert!(
                         index > last,
-                        "index {index} after {last}: twice or out of order"
+                        "index {index} after {last}: out of order"
                     );
                 }
                 self.check_runs(Some(index));

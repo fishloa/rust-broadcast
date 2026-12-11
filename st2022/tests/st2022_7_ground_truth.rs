@@ -2,11 +2,13 @@
 //!
 //! Every synthetic datagram here carries its index in the source stream as
 //! its payload. The checks read that index, never the ordinals the merger
-//! assigns: the output must be the source order with no index twice and none
-//! out of order, and the packets missing between two delivered ones must be
+//! assigns: the output must be the source order with no datagram twice and
+//! none out of order, even across a `Resynchronised` report (a replay is a
+//! failure), and the packets missing between two delivered ones must be
 //! exactly the reported loss runs, each starting at the sequence number the
-//! source gave that index. A `Resynchronised` report starts a new stretch.
+//! source gave that index.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use broadcast_core::damage::{DamageKind, Severity};
@@ -33,6 +35,15 @@ fn packet(seq: u16, timestamp: u32, ssrc: u32, index: u64) -> Vec<u8> {
 
 fn index(d: &[u8]) -> u64 {
     u64::from_be_bytes(d[RTP_HEADER..RTP_HEADER + 8].try_into().unwrap())
+}
+
+/// The sender and its index: a replay after a resynchronisation is still the
+/// same datagram, so the set of emitted identities never resets.
+fn identity(d: &[u8]) -> (u32, u64) {
+    (
+        u32::from_be_bytes(d[RTP_HEADER - 4..RTP_HEADER].try_into().unwrap()),
+        index(d),
+    )
 }
 
 /// One arrival: when (ns), on which path, which datagram.
@@ -83,6 +94,7 @@ fn merge(
     arrivals.sort_by_key(|(t, _, _)| *t);
     let mut m = SeamlessMerger::new(paths, bounds).unwrap();
     let mut merged = Merged::default();
+    let mut emitted: BTreeSet<(u32, u64)> = BTreeSet::new();
     let mut last: Option<u64> = None;
     let mut runs: Vec<(u16, u64)> = Vec::new();
     let mut take = |m: &mut SeamlessMerger<Vec<u8>>, merged: &mut Merged| {
@@ -90,6 +102,10 @@ fn merge(
             match o {
                 MergeOutput::Packet(p) => {
                     let i = index(p.datagram());
+                    assert!(
+                        emitted.insert(identity(p.datagram())),
+                        "datagram {i} emitted twice, including across a resynchronisation"
+                    );
                     match last {
                         Some(prev) => {
                             assert!(
@@ -219,6 +235,38 @@ fn a_start_inside_a_frame_merges_exactly() {
         let out = video(per_frame, 40_000, start, Profile::Headend);
         assert_eq!(out.delivered, (start..start + 300_000).collect::<Vec<_>>());
         assert_eq!(out.lost, Vec::new(), "{per_frame} per frame");
+    }
+}
+
+/// rev-te3 M1: a bursty sender (a frame at line rate, then idle) with path B
+/// 12 ms late, outside class A. The sender's idle between frames is not an
+/// outage: B's copies are excess, never output, and no stream is adopted.
+#[test]
+fn a_bursty_sender_does_not_make_an_out_of_class_path_replace_the_stream() {
+    for (delay_ms, max_gap) in [(12, None), (12, Some(17)), (15, None)] {
+        let mut bounds = MergeBounds::for_stream(ReceiverClass::A, StreamClass::Hbr, 4_100_000);
+        if let Some(ms) = max_gap {
+            bounds = bounds.with_max_gap(Duration::from_millis(ms));
+        }
+        let frame = 5_000u64;
+        let n = 10 * frame;
+        let frame_ns = 16_683_333;
+        let mut arrivals = Vec::new();
+        for i in 0..n {
+            let d = packet(i as u16, ((i / frame) as u32) * 1500, SSRC, i);
+            let at = (i / frame) * frame_ns + (i % frame) * 100;
+            arrivals.push((at, 0, d.clone()));
+            arrivals.push((at + delay_ms * MS, 1, d));
+        }
+        let out = merge(2, bounds, arrivals, |i| i as u16);
+        let case = format!("B {delay_ms} ms late, max_gap {max_gap:?}");
+        assert_eq!(out.delivered, whole(n), "{case}");
+        assert_eq!((out.lost.len(), out.resyncs), (0, 0), "{case}");
+        assert!(
+            out.informational >= 1,
+            "{case}: B's excess copies are reported"
+        );
+        assert_eq!(out.other_damage, Vec::<String>::new(), "{case}");
     }
 }
 
