@@ -600,3 +600,46 @@ impl PartLog {
 pub(crate) fn ring_offset(consumed: u64, base: u64) -> Option<usize> {
     usize::try_from(consumed.checked_sub(base)?).ok()
 }
+
+#[cfg(test)]
+mod bounded_log_tests {
+    use super::*;
+
+    fn part(byte: u8, segment: u32, index: u32) -> PartEntry {
+        PartEntry::new(
+            Bytes::from(vec![byte; 4]),
+            SegmentSeq::new(segment),
+            PartIndex::new(index),
+            Duration::from_millis(200),
+            index == 0,
+        )
+    }
+
+    #[test]
+    fn push_evicts_oldest_and_reports_it() {
+        let mut log = BoundedLog::new(2);
+        assert_eq!(log.push(10), None);
+        assert_eq!(log.push(20), None);
+        assert_eq!(log.push(30), Some(10));
+        assert_eq!(log.base, 1);
+        assert_eq!(log.published, 3);
+        assert_eq!(
+            log.entries.iter().copied().collect::<Vec<_>>(),
+            vec![20, 30]
+        );
+    }
+
+    #[test]
+    fn part_eviction_drops_the_oldest_index_position() {
+        let mut log = PartLog::new(2);
+        log.push(part(1, 1, 0));
+        log.push(part(2, 2, 0));
+        log.push(part(3, 1, 1));
+
+        let positions = log.by_segment.get(&SegmentSeq::new(1)).unwrap();
+        assert_eq!(positions.iter().copied().collect::<Vec<_>>(), vec![2]);
+        assert!(log.at(0).is_none());
+        assert_eq!(log.at(1).map(|entry| entry.bytes[0]), Some(2));
+        assert_eq!(log.at(2).map(|entry| entry.bytes[0]), Some(3));
+    }
+}
