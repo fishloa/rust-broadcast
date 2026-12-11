@@ -1376,15 +1376,17 @@ pub fn drive<E>(
 /// As [`drive`]; only `sink` can fail the outer result.
 pub fn drive_slice<E>(
     demux: &mut Mp4Demux,
-    image: &[u8],
+    bounded_image: &[u8],
     sink: impl FnMut(&Mp4Demux, DemuxEvent) -> core::result::Result<(), E>,
 ) -> core::result::Result<Result<()>, E> {
     drive(
         demux,
         |offset, want| {
             let start = usize::try_from(offset).unwrap_or(usize::MAX);
-            let end = start.saturating_add(want).min(image.len());
-            Ok(Bytes::copy_from_slice(image.get(start..end).unwrap_or(&[])))
+            let end = start.saturating_add(want).min(bounded_image.len());
+            Ok(Bytes::copy_from_slice(
+                bounded_image.get(start..end).unwrap_or(&[]),
+            ))
         },
         sink,
     )

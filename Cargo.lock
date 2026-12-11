@@ -38,6 +38,7 @@ dependencies = [
  "cipher 0.5.2",
  "cpubits",
  "cpufeatures 0.3.1",
+ "zeroize",
 ]
 
 [[package]]
@@ -347,6 +348,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
+ "zeroize",
 ]
 
 [[package]]
@@ -875,7 +877,6 @@ dependencies = [
  "broadcast-core",
  "isobmff",
  "mpeg-pes",
- "mpeg-ps",
  "mpeg-ts",
  "st377-1",
  "test-alloc",
@@ -1187,6 +1188,7 @@ dependencies = [
  "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
+ "zeroize",
 ]
 
 [[package]]
@@ -1258,6 +1260,7 @@ dependencies = [
 name = "dvb-conformance"
 version = "17.2.0"
 dependencies = [
+ "broadcast-bitstream",
  "broadcast-common",
  "broadcast-core",
  "criterion",
@@ -2420,6 +2423,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "transmux",
+ "url",
 ]
 
 [[package]]
@@ -2444,7 +2448,6 @@ dependencies = [
  "parking_lot",
  "rtmp-runtime",
  "scte35-splice",
- "serde",
  "test-alloc",
  "test-fixtures",
  "test-harness",
@@ -2871,6 +2874,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
 dependencies = [
  "digest 0.11.3",
+ "hmac 0.13.0",
 ]
 
 [[package]]
@@ -3324,11 +3328,17 @@ dependencies = [
 name = "rist-runtime"
 version = "0.11.0"
 dependencies = [
+ "aes 0.9.4",
  "broadcast-common",
  "broadcast-core",
+ "ctr 0.10.1",
+ "getrandom 0.4.3",
+ "pbkdf2",
  "rtp-packet",
+ "sha2 0.11.1",
  "test-fixtures",
  "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
@@ -4233,7 +4243,6 @@ dependencies = [
  "bytes",
  "container-probe",
  "dash-runtime",
- "headers",
  "hls-runtime",
  "isobmff",
  "jiff",
@@ -5115,6 +5124,7 @@ name = "workspace-guards"
 version = "0.1.0"
 dependencies = [
  "broadcast-auth",
+ "broadcast-bitstream",
  "broadcast-client",
  "broadcast-common",
  "broadcast-core",
@@ -5138,7 +5148,9 @@ dependencies = [
  "mpeg-ps",
  "multimux",
  "proc-macro2",
+ "rist-runtime",
  "rtmp-runtime",
+ "rtp-packet",
  "rtsp-runtime",
  "scte35-splice",
  "serde_json",

@@ -696,3 +696,33 @@ fn monotonic_timeline_message_prints_bare_ticks_at_unit_timescale() {
         hits[0].message
     );
 }
+
+/// The livesim2 live MPD as served is clean; the same document with its
+/// `@availabilityStartTime` removed is a dynamic MPD the base rules refuse.
+#[test]
+fn dynamic_mpd_without_availability_start_time_is_an_error() {
+    let Some(path) = test_fixtures::require(
+        "dash/dvb/livesim2-live-testpic_2s-Manifest_dvb.mpd",
+        "dynamic_mpd_without_availability_start_time_is_an_error",
+    ) else {
+        return;
+    };
+    let served = std::fs::read_to_string(path).expect("read livesim2 MPD");
+    let attribute = r#" availabilityStartTime="1970-01-01T00:00:00Z""#;
+    assert!(served.contains(attribute));
+    let mutated = served.replace(attribute, "");
+
+    let mut report = Report::with_cap(10_000);
+    check_dash_mpd(&served, &mut report, &test_harness::limits::dash());
+    assert!(
+        findings(&report, "dash-dynamic-mpd-no-availability-start").is_empty(),
+        "{:?}",
+        report.findings()
+    );
+
+    let mut report = Report::with_cap(10_000);
+    check_dash_mpd(&mutated, &mut report, &test_harness::limits::dash());
+    let hits = findings(&report, "dash-dynamic-mpd-no-availability-start");
+    assert_eq!(hits.len(), 1, "{:?}", report.findings());
+    assert_eq!(hits[0].severity, media_doctor::Severity::Error);
+}

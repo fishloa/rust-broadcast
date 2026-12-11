@@ -110,20 +110,21 @@ impl ItemWriter {
         id
     }
 
-    /// Add an item whose data is the bytes at `range` of `source` (copied).
+    /// Add an item whose data is the bytes at `range` of an in-memory file
+    /// image the caller has already bounded (copied).
     pub fn add_item_from_range(
         &mut self,
         info: ItemInfoEntry,
-        source: &[u8],
+        file_bytes: &[u8],
         range: ByteRange,
     ) -> Result<ItemId> {
         let start = usize::try_from(range.offset())
             .map_err(|_| Error::InvalidInput("item data range offset"))?;
         let len = usize::try_from(range.len())
             .map_err(|_| Error::InvalidInput("item data range length"))?;
-        let bytes = source
+        let bytes = file_bytes
             .get(start..start.saturating_add(len))
-            .ok_or(Error::InvalidInput("item data range outside the source"))?;
+            .ok_or(Error::InvalidInput("item data range outside the image"))?;
         Ok(self.add_item(info, bytes.to_vec()))
     }
 

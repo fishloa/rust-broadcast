@@ -14,6 +14,9 @@
 //! | `dash-static-mpd-missing-duration` | Error | Static MPD missing `mediaPresentationDuration` while neither `minimumUpdatePeriod` nor the last `Period@duration` is present | ISO/IEC 23009-1:2026 §5.3.1.2 Table 3 (`private/specs-verified/dash/23009-1/05-3-1-hierarchy.md`) |
 //! | `dash-dynamic-mpd-no-availability-start` | Error | Dynamic MPD missing `availabilityStartTime` | ISO/IEC 23009-1:2026 §5.3.1.2 Table 3 (CM — must be present for @type='dynamic') |
 //! | `dash-period-no-adaptation-sets` | Error | Period has no AdaptationSets | §5.3.2 |
+//!
+//! An MPD claiming a DVB DASH profile is also checked against ETSI TS 103 285
+//! clause 4; those rules are listed in [`crate::dvb_dash`].
 
 use crate::report::{Finding, Location, Report, Severity};
 use alloc::collections::BTreeMap;
@@ -114,6 +117,10 @@ pub fn check_dash_mpd(text: &str, report: &mut Report, limits: &broadcast_dash::
                 }
             }
         }
+    }
+
+    if crate::dvb_dash::claims_dvb_dash(&mpd) {
+        crate::dvb_dash::check_dvb_dash(text.len(), &mpd, report);
     }
 }
 

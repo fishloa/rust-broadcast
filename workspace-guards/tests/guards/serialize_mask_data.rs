@@ -20,7 +20,11 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "broadcast-bitstream",
         min_files: 1,
-        allow: &[],
+        allow: &[(
+            "src/av1.rs",
+            "let mut first = self.forbidden_bit << FORBIDDEN_BIT_SHIFT;",
+            "the one-bit forbidden flag is parsed from a byte and preserved; its width is a coded f(1) field (AV1 5.3.2)",
+        )],
     },
     Crate {
         name: "broadcast-client",
