@@ -489,14 +489,8 @@ fn object_url(config: &CmafSenderConfig, track: &CmafTrack, number: Option<u64>)
             } else {
                 INIT_TEMPLATE
             };
-            broadcast_dash::template::substitute(
-                template,
-                &track.id,
-                number,
-                None,
-                track.bandwidth,
-            )
-            .unwrap_or_default()
+            broadcast_dash::template::substitute(template, &track.id, number, None, track.bandwidth)
+                .unwrap_or_default()
         }
         CmafNaming::Streams => format!(
             "{STREAMS_KEYWORD}({}.{})",

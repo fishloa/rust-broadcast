@@ -367,10 +367,22 @@ mod tests {
             );
             let run = |source: &mut CmafSource, now: Instant| {
                 for n in 0..90_i64 {
-                    let sample =
-                        transmux::Sample::new(vec![0u8; 8], Some(n * 3000), Some(n * 3000), Some(3000), n % 30 == 0)
-                            .expect("sample");
-                    hand(source, SampleCursorItem::Timed { track_id: track, sample }, now);
+                    let sample = transmux::Sample::new(
+                        vec![0u8; 8],
+                        Some(n * 3000),
+                        Some(n * 3000),
+                        Some(3000),
+                        n % 30 == 0,
+                    )
+                    .expect("sample");
+                    hand(
+                        source,
+                        SampleCursorItem::Timed {
+                            track_id: track,
+                            sample,
+                        },
+                        now,
+                    );
                 }
             };
             let mut starts = Vec::new();
@@ -379,9 +391,11 @@ mod tests {
                     if request.body.windows(4).any(|w| w == b"moof") {
                         starts.push(tfdt(&request.body));
                     }
-                    source
-                        .sender()
-                        .on_response(request.id, &ResponseHead::new(http::StatusCode::OK), now);
+                    source.sender().on_response(
+                        request.id,
+                        &ResponseHead::new(http::StatusCode::OK),
+                        now,
+                    );
                 }
             };
             run(&mut source, Instant::from_millis(0));
