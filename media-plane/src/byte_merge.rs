@@ -199,7 +199,11 @@ pub enum MergeConfigError {
     #[error("ByteMerge max_queued must be > 0")]
     ZeroMaxQueued,
     /// `max_queued` cannot hold what a [`MergePolicy::Hitless2022_7`] merger
-    /// may release at once.
+    /// may release at once. The requirement is `(1 + 2 x paths) x window`
+    /// datagrams: the window behind a hole, plus per path a window on trial
+    /// and the opening slack. A large window multiplies by every path: class
+    /// C HBR at 4.1 Mpps with two paths needs about 3.1 M queue slots, several
+    /// gigabytes at 1 400 bytes per datagram. Size `max_queued` accordingly.
     #[error("hitless merge needs max_queued of at least {needed}, got {max_queued}")]
     #[non_exhaustive]
     HitlessQueueTooSmall {
@@ -273,7 +277,10 @@ impl ByteMerge {
     /// # Errors
     ///
     /// Returns [`MergeConfigError::ZeroSources`] when `num_sources` is zero
-    /// and [`MergeConfigError::ZeroMaxQueued`] when `max_queued` is zero
+    /// and [`MergeConfigError::ZeroMaxQueued`] when `max_queued` is zero.
+    /// For `Hitless2022_7`, `max_queued` must be at least
+    /// `(1 + 2 x paths) x max_held`; a large window with several paths needs
+    /// a very large queue.
     /// (both of which the former panicking constructor asserted), and
     /// [`MergeConfigError::FailoverOutOfRange`] when (for
     /// [`MergePolicy::Failover`]) `primary`/`secondary` are not both within
