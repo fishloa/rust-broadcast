@@ -3282,11 +3282,7 @@ impl DashClient {
     }
 }
 
-fn next_same_origin_candidate(
-    rep: &RepState,
-    doc: Option<&Url>,
-    cross: bool,
-) -> Option<usize> {
+fn next_same_origin_candidate(rep: &RepState, doc: Option<&Url>, cross: bool) -> Option<usize> {
     let len = rep.candidates.len();
     if len <= 1 {
         return None;

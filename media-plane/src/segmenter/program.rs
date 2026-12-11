@@ -1230,12 +1230,7 @@ impl ProgramSegmenter {
                 if muxable.is_empty() {
                     return (None, Vec::new());
                 }
-                match build_fmp4_segmenter(
-                    &config,
-                    muxable,
-                    next_seq.value(),
-                    next_seq.value(),
-                ) {
+                match build_fmp4_segmenter(&config, muxable, next_seq.value(), next_seq.value()) {
                     Ok(seg) => AnySegmenter::Fmp4(seg),
                     Err(e) => {
                         tracing::warn!(error = %e, "driver-backed fMP4 segmenter build failed");
@@ -1481,8 +1476,7 @@ impl ProgramSegmenter {
                 if generation > self.track_generation {
                     let previous_tracks = std::mem::replace(&mut self.published_tracks, tracks);
                     let previous_moves = self.timescale_moves.clone();
-                    match self.apply_track_change(trunk, events, siblings, generation, now)
-                    {
+                    match self.apply_track_change(trunk, events, siblings, generation, now) {
                         TrackChange::Admitted => {
                             events.push(SegmenterEvent::TrackSpecs(self.published_tracks.to_vec()));
                             events.push(SegmenterEvent::TracksActive(true));
@@ -1544,8 +1538,8 @@ impl ProgramSegmenter {
                 let tracks = Arc::clone(&self.published_tracks);
                 let has_video_track = tracks.iter().any(|t| t.config.is_video());
                 let track = tracks.iter().find(|t| t.track_id == track_id);
-                let passes_video_only_gate = self.gate_video_only
-                    && !track.is_some_and(|t| t.config.is_video());
+                let passes_video_only_gate =
+                    self.gate_video_only && !track.is_some_and(|t| t.config.is_video());
                 if has_video_track && !self.start_gate_open && !passes_video_only_gate {
                     let is_video_sample = track.is_some_and(|t| t.config.is_video());
                     let opens_gate = is_video_sample
@@ -2886,7 +2880,9 @@ mod segmenter_tests {
         segmenter.start_gate_dropped = 7;
         segmenter.start_gate_video_dropped = 7;
         segmenter.start_gate_opened_logged = true;
-        segmenter.idr_hold.push_back((TrackId::new(1), sample_at(0, true)));
+        segmenter
+            .idr_hold
+            .push_back((TrackId::new(1), sample_at(0, true)));
         segmenter.idr_hold_bytes = 1;
 
         let mut events = Vec::new();

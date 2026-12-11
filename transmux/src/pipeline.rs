@@ -32,7 +32,6 @@ mod samples_weight_tests {
     }
 }
 
-
 use crate::units::ROUNDING_DIVISOR;
 use alloc::boxed::Box;
 use alloc::vec;

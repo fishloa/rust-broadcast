@@ -2024,7 +2024,8 @@ impl Trunk {
             .segment_starts
             .get(chosen_idx + 1)
             .map(|&(_, s)| s.ticks_90khz());
-        log.log.entries
+        log.log
+            .entries
             .iter()
             .filter(|e| match e.anchor {
                 EventAnchor::Media(t) => {
@@ -5970,13 +5971,7 @@ mod tests {
         }
         assert_eq!(trunk.part_len(), ring);
 
-        let visits = || {
-            trunk
-                .lock_state()
-                .parts
-                .visits
-                .load(Ordering::Relaxed)
-        };
+        let visits = || trunk.lock_state().parts.visits.load(Ordering::Relaxed);
         let before = visits();
         let newest = SEGMENTS - 1;
         let parts = trunk.parts_in_segment(SegmentSeq::new(newest));
