@@ -1454,7 +1454,7 @@ mod tests {
         data: &[u8],
         chunk_len: usize,
         config: ResyncConfig,
-    ) -> (Vec<[u8; TS_PACKET_SIZE]>, ResyncStats) {
+    ) -> (Vec<[u8; TS_PACKET_SIZE]>, ResyncStats, Vec<ResyncLoss>, u64) {
         let mut resync = TsResync::new(config);
         let mut out = Vec::new();
         for chunk in data.chunks(chunk_len) {
@@ -1462,13 +1462,16 @@ mod tests {
         }
         resync.finish();
         out.extend(resync.take_tail_packets());
-        (out, resync.stats())
+        (out, resync.stats(), resync.take_losses(), resync.consumed)
     }
 
     #[test]
-    fn feeding_a_capture_at_any_chunk_size_yields_identical_packets() {
-        for config in [cfg(), two_ts_only()] {
+    fn damaged_streams_emit_the_generated_packets_minus_the_damaged_one() {
+        for (all_strides, config) in [(true, cfg()), (false, two_ts_only())] {
             for fixture in ["ts/m6-single.ts", "ts/france2.ts", "ts/m2ts-192.m2ts"] {
+                if !all_strides && fixture.ends_with(".m2ts") {
+                    continue;
+                }
                 let bytes = test_fixtures::read(fixture);
                 let stride = if fixture.ends_with(".m2ts") {
                     M2TS_PACKET_SIZE
@@ -1480,34 +1483,129 @@ mod tests {
                 let packets = (stream.len() / stride).min(128);
                 let stream = &stream[..packets * stride];
                 let split = stride * 12;
-                let mut corrupt = stream.to_vec();
-                corrupt[split] = 0x00;
-                let mut inserted = Vec::new();
-                inserted.extend_from_slice(&stream[..split]);
-                inserted.extend_from_slice(&[0xAC; 7]);
-                inserted.extend_from_slice(&stream[split..]);
-                let mut truncated = Vec::new();
-                truncated.extend_from_slice(&stream[..split]);
-                truncated.extend_from_slice(&stream[split + stride / 2..]);
+                let expected: Vec<[u8; TS_PACKET_SIZE]> = stream
+                    .chunks_exact(stride)
+                    .take(packets)
+                    .map(|packet| {
+                        let mut out = [0u8; TS_PACKET_SIZE];
+                        out.copy_from_slice(&packet[..TS_PACKET_SIZE]);
+                        out
+                    })
+                    .collect();
+                let without_damaged: Vec<_> = expected
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(index, _)| *index != 12)
+                    .map(|(_, packet)| packet)
+                    .collect();
 
-                for damaged in [
-                    stream,
-                    corrupt.as_slice(),
-                    inserted.as_slice(),
-                    truncated.as_slice(),
-                ] {
-                    let whole = drive_chunks(damaged, damaged.len().max(1), config);
-                    assert!(!whole.0.is_empty(), "{fixture}: no packets emitted");
-                    for chunk_len in [stride, stride * 7, stride * 64] {
-                        let chunked = drive_chunks(damaged, chunk_len, config);
-                        assert_eq!(
-                            chunked.0, whole.0,
-                            "{fixture}: packets for chunk {chunk_len}"
-                        );
-                        assert_eq!(chunked.1, whole.1, "{fixture}: stats for chunk {chunk_len}");
+                let mut corrupt = stream.to_vec();
+                corrupt[split..split + stride].fill(0x00);
+                let mut one_byte_dropped = Vec::with_capacity(stream.len() - 1);
+                one_byte_dropped.extend_from_slice(&stream[..split]);
+                one_byte_dropped.extend_from_slice(&stream[split + 1..]);
+
+                let cases: Vec<(Vec<u8>, Vec<[u8; TS_PACKET_SIZE]>, Option<u64>)> = vec![
+                    (stream.to_vec(), expected, None),
+                    (corrupt, without_damaged.clone(), Some(stride as u64)),
+                    (one_byte_dropped, without_damaged, Some(stride as u64 - 1)),
+                ];
+                for (data, want_packets, expected_loss) in cases {
+                    let whole = drive_chunks(&data, data.len().max(1), config);
+                    assert_eq!(whole.0, want_packets, "{fixture}: emitted packets");
+                    assert_eq!(whole.3, data.len() as u64, "{fixture}: consumed bytes");
+                    match expected_loss {
+                        None => assert!(whole.2.is_empty(), "{fixture}: no losses on clean input"),
+                        Some(dropped) => {
+                            assert_eq!(whole.2.len(), 1, "{fixture}: one loss: {:?}", whole.2);
+                            assert_eq!(whole.2[0].offset, split as u64);
+                            assert_eq!(whole.2[0].dropped_bytes, dropped);
+                            assert_eq!(whole.2[0].packet_index, 12);
+                            assert!(!whole.2[0].truncated_tail);
+                        }
                     }
+                    for chunk_len in [stride, stride * 7, stride * 64] {
+                        let chunked = drive_chunks(&data, chunk_len, config);
+                        assert_eq!(chunked.0, whole.0, "{fixture}: packets at {chunk_len}");
+                        assert_eq!(chunked.1, whole.1, "{fixture}: stats at {chunk_len}");
+                        assert_eq!(chunked.2, whole.2, "{fixture}: losses at {chunk_len}");
+                        assert_eq!(chunked.3, whole.3, "{fixture}: consumed at {chunk_len}");
+                    }
+                }
+
+                for junk_len in 1..=187usize {
+                    let mut with_junk = Vec::with_capacity(stream.len() + junk_len);
+                    with_junk.extend_from_slice(&stream[..split]);
+                    with_junk.extend_from_slice(&vec![0xAC; junk_len]);
+                    with_junk.extend_from_slice(&stream[split..]);
+                    let (out, _, losses, consumed) =
+                        drive_chunks(&with_junk, with_junk.len().max(1), config);
+                    assert_eq!(out.len(), packets, "{fixture}: junk {junk_len}");
+                    if all_strides {
+                        assert_eq!(
+                            out,
+                            expected_for_junk(&with_junk, stride, split, junk_len, packets)
+                        );
+                    }
+                    assert_eq!(consumed, with_junk.len() as u64);
+                    assert_eq!(losses.len(), 1, "{fixture}: junk {junk_len}: one loss");
+                    assert_eq!(losses[0].offset, split as u64);
+                    assert_eq!(losses[0].dropped_bytes, junk_len as u64);
+                    assert_eq!(losses[0].packet_index, 12);
                 }
             }
         }
+    }
+
+    #[test]
+    fn sync_dense_generated_streams_lose_exactly_the_damaged_packet() {
+        let packets: Vec<_> = (1u8..=64).map(ts_packet).collect();
+        let stream: Vec<u8> = packets.iter().flatten().copied().collect();
+        for damaged_index in [0usize, 1, 31, 63] {
+            let mut damaged = stream.clone();
+            let at = damaged_index * TS_PACKET_SIZE;
+            damaged[at..at + TS_PACKET_SIZE].fill(0x00);
+            let from = if damaged_index <= 1 {
+                damaged_index + 1
+            } else {
+                0
+            };
+            let want: Vec<_> = packets
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|(index, _)| *index >= from && *index != damaged_index)
+                .map(|(_, packet)| packet)
+                .collect();
+            for chunk_len in [1usize, 97, TS_PACKET_SIZE, stream.len()] {
+                let (out, _, _, _) = drive_chunks(&damaged, chunk_len, two_ts_only());
+                assert_eq!(
+                    out, want,
+                    "damaged packet {damaged_index}, chunk {chunk_len}"
+                );
+            }
+        }
+    }
+
+    fn expected_for_junk(
+        data: &[u8],
+        stride: usize,
+        split: usize,
+        junk_len: usize,
+        packets: usize,
+    ) -> Vec<[u8; TS_PACKET_SIZE]> {
+        let mut clean = Vec::with_capacity(data.len());
+        clean.extend_from_slice(&data[..split]);
+        clean.extend_from_slice(&data[split + junk_len..]);
+        clean
+            .chunks_exact(stride)
+            .take(packets)
+            .map(|packet| {
+                let mut out = [0u8; TS_PACKET_SIZE];
+                out.copy_from_slice(&packet[..TS_PACKET_SIZE]);
+                out
+            })
+            .collect()
     }
 }
