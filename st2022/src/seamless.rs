@@ -2352,6 +2352,17 @@ mod tests {
         assert_eq!(merger(2, bounds(8)).bounds(), bounds(8));
     }
 
+    /// A window far above the Table 1 classes must be refused: opening one
+    /// reading per wrap would make a join unbounded.
+    #[test]
+    fn a_window_far_above_the_class_is_refused() {
+        let huge = 1usize << 24;
+        assert!(
+            SeamlessMerger::<Vec<u8>>::new(2, bounds(huge + 1)).is_err(),
+            "a 16 M packet window is not a Table 1 class"
+        );
+    }
+
     #[test]
     fn a_path_outside_the_window_is_reported_once() {
         let mut m = started(2, 4);
