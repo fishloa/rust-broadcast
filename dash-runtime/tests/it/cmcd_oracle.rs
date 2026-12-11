@@ -7,7 +7,9 @@
 //! `REQUIRE_BUN=1` or `REQUIRE_EXTERNAL_TOOLS=1`. The package comes from
 //! `RUST_BROADCAST_CML_CMCD_DIR` (a directory holding
 //! `node_modules/@svta/cml-cmcd`) or is installed into a scratch directory
-//! with `bun add` (network).
+//! with `bun install --frozen-lockfile` from the committed
+//! `tests/oracle/cmcd/{package.json,bun.lock}`, whose integrity hashes pin
+//! the package and its two peers.
 
 use std::process::Command;
 use std::time::Duration;
