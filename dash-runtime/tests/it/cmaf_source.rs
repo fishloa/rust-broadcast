@@ -657,3 +657,70 @@ fn audio_segments_start_where_the_video_segments_do() {
     }
     assert_decodes(&format!("{who}-audio"), &audio_out, 0);
 }
+
+/// A source timeline that wraps mid-segment leaves a one-frame fragment
+/// open. Flushing it at the hand-off puts a second fragment in the same
+/// nominal segment: a receiver that numbers by decode time refuses the
+/// repeated number. Hold the sliver instead, so every fragment that goes
+/// up starts a new segment and `tfdt` stays continuous.
+#[test]
+fn a_wrap_mid_segment_does_not_emit_two_fragments_in_one_segment() {
+    let ts = test_fixtures::read("ts/h264-aac.ts");
+    let collected = test_harness::collect::media_from_ts(&ts).expect("demux");
+    let Some(audio) = collected.tracks.iter().find(|t| !t.spec.config.is_video()) else {
+        return;
+    };
+    let config = CmafSenderConfig::new(
+        url::Url::parse("http://h/pp/").unwrap(),
+        CmafNaming::Manifest,
+        "ua",
+        SenderTimings::for_profile(broadcast_core::Profile::Server),
+        SenderLimits::for_profile(broadcast_core::Profile::Server),
+    )
+    .unwrap();
+    let target = Duration::from_millis(500);
+    let mut s = CmafSource::new(
+        config,
+        std::slice::from_ref(&audio.spec),
+        target,
+        Duration::ZERO,
+        isobmff::Limits::for_profile(broadcast_core::Profile::Server),
+        jiff::Timestamp::from_second(0).unwrap(),
+        at(0),
+    );
+    let track_id = audio.spec.track_id;
+    let frame = 1024_i64;
+    let sample = |index: i64| {
+        Sample::new(
+            vec![0u8; 8],
+            Some(index * frame),
+            Some(index * frame),
+            Some(frame as u32),
+            false,
+        )
+        .expect("sample")
+    };
+    for index in 0..30 {
+        s.on_sample(track_id, sample(index), at((index as u64) * 21));
+    }
+    let (first, _) = drain(&mut s, at(630));
+    s.on_lost(at(630));
+    for index in 31..90 {
+        s.on_sample(track_id, sample(index), at((index as u64) * 21));
+    }
+    s.finish(at(1_890));
+    let (later, _) = drain(&mut s, at(1_890));
+    let sent: Vec<_> = first.into_iter().chain(later).collect();
+    let ticks = u64::from(audio.spec.timescale.get());
+    let out = pushed(&sent, "audio2");
+    let starts: Vec<u64> = out.segments.iter().map(|(_, b)| tfdt(b)).collect();
+    let numbers: Vec<u64> = starts.iter().map(|start| start / ticks + 1).collect();
+    assert!(
+        numbers.windows(2).all(|w| w[0] < w[1]),
+        "one segment per nominal number: {numbers:?}"
+    );
+    assert!(
+        starts.windows(2).all(|w| w[1] - w[0] >= 1024),
+        "no one-frame segment: {starts:?}"
+    );
+}
