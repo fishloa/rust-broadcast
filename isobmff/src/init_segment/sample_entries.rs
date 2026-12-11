@@ -1832,6 +1832,10 @@ pub enum StblChild {
     Opaque(Vec<u8>),
 }
 
+fn typed_or_opaque<T>(bytes: &[u8], parsed: Result<T>, wrap: fn(T) -> StblChild) -> StblChild {
+    parsed.map_or_else(|_| StblChild::Opaque(bytes.to_vec()), wrap)
+}
+
 pub(super) fn parse_stbl_children_notes(
     body: &[u8],
     mut notes: Option<&mut crate::box_support::Notes<'_>>,
@@ -1842,91 +1846,27 @@ pub(super) fn parse_stbl_children_notes(
         let box_bytes = child.bytes;
         let boxtype = child.four_cc();
         let parsed = match &boxtype {
-            // A `stsd` that fails to parse (e.g. an `avcC` with a malformed
-            // trailer) is kept as raw bytes rather than defaulted to an empty
-            // box — an empty `entries: Vec::new()` would later present to
-            // `track_spec_from_trak` as "no stsd entry" and discard the real
-            // parse error, hiding *why* the whole track is about to be
-            // dropped (issue #952). The moov as a whole must still parse
-            // (media-plane "lenient but loud": one broken optional field
-            // costs that field, not the file), so `track_spec_from_trak`
-            // re-parses these raw bytes to recover the real error for
-            // `Media::skipped`.
+            // A box that fails to parse is kept as raw bytes, not defaulted
+            // to an empty typed box: issue #952 and audit finding #3.
             b"stsd" => match SampleDescriptionBox::parse(box_bytes) {
                 Ok(stsd) => StblChild::Stsd(stsd),
                 Err(_) => StblChild::Opaque(box_bytes.to_vec()),
             },
-            // Same treatment as the `stsd` arm above (issue #952): a box that
-            // fails to parse is kept as raw bytes, not defaulted to an empty
-            // typed box. `TimeToSampleBox { entries: Vec::new(), .. }` for a
-            // malformed `stts` used to claim (falsely) that the track has
-            // *zero* sample durations — every real duration silently
-            // discarded, with nothing surfacing in `Media::skipped` — rather
-            // than the truth, which is "this box didn't parse". Consumers
-            // (`progressive_demux::find_stbl_child`) re-parse `Opaque` bytes
-            // whose four-CC matches what they're looking for, recovering the
-            // real error instead of silently treating a corrupt table as
-            // absent or empty (audit finding #3).
-            b"stts" => match crate::timing::TimeToSampleBox::parse(box_bytes) {
-                Ok(b) => StblChild::Stts(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"ctts" => match crate::timing::CompositionOffsetBox::parse(box_bytes) {
-                Ok(b) => StblChild::Ctts(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"stsc" => match SampleToChunkBox::parse(box_bytes) {
-                Ok(b) => StblChild::Stsc(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"stsz" => match SampleSizeBox::parse(box_bytes) {
-                Ok(b) => StblChild::Stsz(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"stz2" => match CompactSampleSizeBox::parse(box_bytes) {
-                Ok(b) => StblChild::Stz2(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"sdtp" => match SampleDependencyTypeBox::parse(box_bytes) {
-                Ok(b) => StblChild::Sdtp(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"stco" => match ChunkOffsetBox::parse(box_bytes) {
-                Ok(b) => StblChild::Stco(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"co64" => match ChunkLargeOffsetBox::parse(box_bytes) {
-                Ok(b) => StblChild::Co64(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"stss" => match SyncSampleBox::parse(box_bytes) {
-                Ok(b) => StblChild::Stss(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"stps" => match PartialSyncSampleBox::parse(box_bytes) {
-                Ok(b) => StblChild::Stps(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"stdp" => match crate::sample_tables_extra::DegradationPriorityBox::parse(box_bytes) {
-                Ok(b) => StblChild::Stdp(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"padb" => match crate::sample_tables_extra::PaddingBitsBox::parse(box_bytes) {
-                Ok(b) => StblChild::Padb(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"csgp" => match crate::sample_groups::CompactSampleToGroupBox::parse(box_bytes) {
-                Ok(b) => StblChild::Csgp(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"dstg" => match crate::dvb_file::DvbSampleToGroupBox::parse(box_bytes) {
-                Ok(b) => StblChild::Dstg(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
-            b"dsgd" => match crate::dvb_file::DvbSampleGroupDescriptionBox::parse(box_bytes) {
-                Ok(b) => StblChild::Dsgd(b),
-                Err(_) => StblChild::Opaque(box_bytes.to_vec()),
-            },
+            b"stts" => typed_or_opaque(box_bytes, crate::timing::TimeToSampleBox::parse(box_bytes), StblChild::Stts),
+            b"ctts" => typed_or_opaque(box_bytes, crate::timing::CompositionOffsetBox::parse(box_bytes), StblChild::Ctts),
+            b"stsc" => typed_or_opaque(box_bytes, SampleToChunkBox::parse(box_bytes), StblChild::Stsc),
+            b"stsz" => typed_or_opaque(box_bytes, SampleSizeBox::parse(box_bytes), StblChild::Stsz),
+            b"stz2" => typed_or_opaque(box_bytes, CompactSampleSizeBox::parse(box_bytes), StblChild::Stz2),
+            b"sdtp" => typed_or_opaque(box_bytes, SampleDependencyTypeBox::parse(box_bytes), StblChild::Sdtp),
+            b"stco" => typed_or_opaque(box_bytes, ChunkOffsetBox::parse(box_bytes), StblChild::Stco),
+            b"co64" => typed_or_opaque(box_bytes, ChunkLargeOffsetBox::parse(box_bytes), StblChild::Co64),
+            b"stss" => typed_or_opaque(box_bytes, SyncSampleBox::parse(box_bytes), StblChild::Stss),
+            b"stps" => typed_or_opaque(box_bytes, PartialSyncSampleBox::parse(box_bytes), StblChild::Stps),
+            b"stdp" => typed_or_opaque(box_bytes, crate::sample_tables_extra::DegradationPriorityBox::parse(box_bytes), StblChild::Stdp),
+            b"padb" => typed_or_opaque(box_bytes, crate::sample_tables_extra::PaddingBitsBox::parse(box_bytes), StblChild::Padb),
+            b"csgp" => typed_or_opaque(box_bytes, crate::sample_groups::CompactSampleToGroupBox::parse(box_bytes), StblChild::Csgp),
+            b"dstg" => typed_or_opaque(box_bytes, crate::dvb_file::DvbSampleToGroupBox::parse(box_bytes), StblChild::Dstg),
+            b"dsgd" => typed_or_opaque(box_bytes, crate::dvb_file::DvbSampleGroupDescriptionBox::parse(box_bytes), StblChild::Dsgd),
             _ => StblChild::Opaque(box_bytes.to_vec()),
         };
         if let Some(notes) = notes.as_deref_mut() {
