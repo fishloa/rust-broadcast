@@ -2376,6 +2376,27 @@ mod tests {
 
     /// A window far above the Table 1 classes must be refused: opening one
     /// reading per wrap would make a join unbounded.
+    /// A path that arrives after startup is on trial until a copy confirms
+    /// it; a monitor must be able to tell that from two protected paths.
+    #[test]
+    fn a_path_on_trial_is_reported() {
+        let mut m = merger(2, bounds(16));
+        feed(&mut m, 0, FIRST, 0);
+        m.on_deadline(at(SKEW)).unwrap();
+        assert_eq!(drain(&mut m), [Seen::Packet(FIRST, 0)]);
+        feed(&mut m, 0, FIRST + 1, 30);
+        assert_eq!(drain(&mut m), [Seen::Packet(FIRST + 1, 0)]);
+        feed(&mut m, 1, FIRST + 2, 31);
+        assert_eq!(
+            drain(&mut m),
+            [Seen::Damage(
+                DamageKind::MediaUnitDropped,
+                Severity::Informational,
+                "RTP path trial"
+            )]
+        );
+    }
+
     #[test]
     fn a_window_far_above_the_class_is_refused() {
         let huge = 1usize << 24;
