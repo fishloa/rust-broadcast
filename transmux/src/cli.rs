@@ -1121,6 +1121,52 @@ struct CliStream {
     decrypt: Option<crate::cenc_decrypt::CencDecryptStage>,
 }
 
+fn announce_tracks<S>(stage: &mut S, specs: &[TrackSpec]) -> CliResult<()>
+where
+    S: for<'a> Stage<In<'a> = MuxInput>,
+    S::Error: Into<CliError>,
+{
+    for spec in specs {
+        stage
+            .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
+            .map_err(Into::into)?;
+    }
+    Ok(())
+}
+
+fn place_starts<E: Into<CliError>>(
+    specs: &[TrackSpec],
+    offsets: &[u64],
+    mut set: impl FnMut(TrackId, u64) -> Result<(), E>,
+) -> CliResult<()> {
+    for (spec, base) in specs.iter().zip(offsets) {
+        set(spec.track_id, *base).map_err(Into::into)?;
+    }
+    Ok(())
+}
+
+fn emit_hls_init(emit: &mut dyn Emit, bytes: Vec<u8>, specs: &[TrackSpec]) -> CliResult<()> {
+    emit.side(HLS_INIT_FILE, &protect_init(bytes, specs)?)
+}
+
+#[cfg(feature = "cenc")]
+fn decrypt_stage(
+    keys: crate::cenc_decrypt::KeyMap,
+    specs: Vec<TrackSpec>,
+) -> CliResult<(crate::cenc_decrypt::CencDecryptStage, Vec<TrackSpec>)> {
+    let mut stage =
+        crate::cenc_decrypt::CencDecryptStage::new(keys, isobmff_limits().max_need_bytes());
+    announce_tracks(&mut stage, &specs)?;
+    let clear = specs
+        .into_iter()
+        .map(|mut spec| {
+            spec.protection = None;
+            spec
+        })
+        .collect();
+    Ok((stage, clear))
+}
+
 impl CliStream {
     fn start(
         specs: Vec<TrackSpec>,
@@ -1135,21 +1181,8 @@ impl CliStream {
         #[cfg(feature = "cenc")]
         let (decrypt, specs) = match keys {
             Some(keys) => {
-                let mut stage = crate::cenc_decrypt::CencDecryptStage::new(
-                    keys,
-                    isobmff_limits().max_need_bytes(),
-                );
-                for spec in &specs {
-                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
-                }
-                let clear = specs
-                    .into_iter()
-                    .map(|mut spec| {
-                        spec.protection = None;
-                        spec
-                    })
-                    .collect();
-                (Some(stage), clear)
+                let (stage, specs) = decrypt_stage(keys, specs)?;
+                (Some(stage), specs)
             }
             None => (None, specs),
         };
@@ -1169,9 +1202,7 @@ impl CliStream {
                     Err(_) => FragmentCut::OnFlush,
                 };
                 let mut stage = CmafMuxStage::new(movie_timescale, cut, 1, isobmff_limits());
-                for spec in &specs {
-                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
-                }
+                announce_tracks(&mut stage, &specs)?;
                 Kind::Cmaf(Box::new(stage))
             }
             OutputFormat::Ts => {
@@ -1180,22 +1211,17 @@ impl CliStream {
                     TS_MUX_HELD_LIMIT_BYTES,
                     ts_hls_timings().max_pcr_fill,
                 );
-                for spec in &specs {
-                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
-                }
+                announce_tracks(&mut stage, &specs)?;
                 Kind::Ts(Box::new(stage))
             }
             OutputFormat::Hls => {
                 let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
                 let mut segmenter =
                     Segmenter::new(specs.clone(), movie_timescale, target, pending_limits())?;
-                for (spec, base) in specs.iter().zip(&offsets) {
-                    segmenter.set_start_decode_time(spec.track_id, *base)?;
-                }
-                emit.side(
-                    HLS_INIT_FILE,
-                    &protect_init(segmenter.init_segment()?, &specs)?,
-                )?;
+                place_starts(&specs, &offsets, |track, base| {
+                    segmenter.set_start_decode_time(track, base)
+                })?;
+                emit_hls_init(emit, segmenter.init_segment()?, &specs)?;
                 Kind::Hls {
                     segmenter,
                     measured: Vec::new(),
@@ -1209,9 +1235,9 @@ impl CliStream {
                     pending_limits(),
                     ts_hls_timings(),
                 )?;
-                for (spec, base) in specs.iter().zip(&offsets) {
-                    segmenter.set_start_decode_time(spec.track_id, *base)?;
-                }
+                place_starts(&specs, &offsets, |track, base| {
+                    segmenter.set_start_decode_time(track, base)
+                })?;
                 Kind::TsHls(Box::new(segmenter))
             }
             OutputFormat::Dash => Kind::Dash(Box::new(DashStream::new(
@@ -1222,16 +1248,12 @@ impl CliStream {
             )?)),
             OutputFormat::Mkv => {
                 let mut stage = MkvMuxStage::new(MKV_CLUSTER_SPAN);
-                for spec in &specs {
-                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
-                }
+                announce_tracks(&mut stage, &specs)?;
                 Kind::Mkv(Box::new(stage))
             }
             OutputFormat::Flv => {
                 let mut stage = FlvMuxStage::new();
-                for spec in &specs {
-                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
-                }
+                announce_tracks(&mut stage, &specs)?;
                 Kind::Flv(Box::new(stage))
             }
             OutputFormat::Smooth => Kind::Smooth(Box::new(SmoothStream::new(
@@ -1249,13 +1271,10 @@ impl CliStream {
                     part_target,
                     pending_limits(),
                 )?;
-                for (spec, base) in specs.iter().zip(&offsets) {
-                    segmenter.set_start_decode_time(spec.track_id, *base)?;
-                }
-                emit.side(
-                    HLS_INIT_FILE,
-                    &protect_init(segmenter.init_segment()?, &specs)?,
-                )?;
+                place_starts(&specs, &offsets, |track, base| {
+                    segmenter.set_start_decode_time(track, base)
+                })?;
+                emit_hls_init(emit, segmenter.init_segment()?, &specs)?;
                 Kind::LlHls(Box::new(LlHlsStream {
                     segmenter,
                     part_target,
@@ -1274,9 +1293,7 @@ impl CliStream {
                 );
                 let movie = isobmff::writer::MovieHeader::new(movie_timescale);
                 let mut stage = ProgressiveMuxStage::new(plan, layout, movie, isobmff_limits());
-                for spec in &specs {
-                    stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
-                }
+                announce_tracks(&mut stage, &specs)?;
                 Kind::Progressive(Box::new(stage))
             }
         };
@@ -1288,9 +1305,7 @@ impl CliStream {
                 InterleaveOrder::Arrival
             },
         );
-        for spec in &specs {
-            interleave.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
-        }
+        announce_tracks(&mut interleave, &specs)?;
         while interleave.poll().is_some() {}
         let origin = starts.origin(&specs);
         let rebase =
