@@ -1244,7 +1244,11 @@ mod tests {
             );
             assert_eq!(&encrypted[..KEY_LEN], &CIPHERTEXT, "pattern {crypt}:{skip}");
             if padded {
-                assert_eq!(&encrypted[KEY_LEN..], &[0u8; KEY_LEN], "skipped block clear");
+                assert_eq!(
+                    &encrypted[KEY_LEN..],
+                    &[0u8; KEY_LEN],
+                    "skipped block clear"
+                );
             }
             assert_eq!(chain, CIPHERTEXT, "pattern {crypt}:{skip} chain IV");
 
@@ -1259,7 +1263,11 @@ mod tests {
             );
             assert_eq!(&encrypted[..KEY_LEN], &PLAINTEXT, "pattern {crypt}:{skip}");
             if padded {
-                assert_eq!(&encrypted[KEY_LEN..], &[0u8; KEY_LEN], "skipped block clear");
+                assert_eq!(
+                    &encrypted[KEY_LEN..],
+                    &[0u8; KEY_LEN],
+                    "skipped block clear"
+                );
             }
             assert_eq!(chain, CIPHERTEXT, "pattern {crypt}:{skip} decrypt chain IV");
         }

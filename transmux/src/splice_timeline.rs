@@ -366,14 +366,26 @@ mod tests {
             assert_eq!(timeline.index_at_absolute_dts(0, cut), want, "cut {cut}");
         }
         for (at, want) in [(25, (10, 0)), (35, (30, 2)), (45, (30, 2))] {
-            assert_eq!(timeline.snap_to_preceding_sync(0, at), Some(want), "at {at}");
+            assert_eq!(
+                timeline.snap_to_preceding_sync(0, at),
+                Some(want),
+                "at {at}"
+            );
         }
 
-        let untimed = [sample(None, 10, true), sample(None, 10, true), sample(None, 10, true)];
+        let untimed = [
+            sample(None, 10, true),
+            sample(None, 10, true),
+            sample(None, 10, true),
+        ];
         let timeline = build(&untimed, true);
         assert_eq!(timeline.index_at_absolute_dts(100, 115), 2);
         for (at, want) in [(100, (100, 0)), (115, (110, 1)), (130, (120, 2))] {
-            assert_eq!(timeline.snap_to_preceding_sync(100, at), Some(want), "at {at}");
+            assert_eq!(
+                timeline.snap_to_preceding_sync(100, at),
+                Some(want),
+                "at {at}"
+            );
         }
     }
 

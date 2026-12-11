@@ -46,7 +46,9 @@ fn program_pcr_pids(data: &[u8]) -> ProgramPcrPids {
         if pid == PAT_PID {
             pat.feed(payload, pkt.header.pusi);
             while let Some(s) = pat.pop_section() {
-                let Ok(table) = PatSection::parse(s.as_ref()) else { continue };
+                let Ok(table) = PatSection::parse(s.as_ref()) else {
+                    continue;
+                };
                 for entry in table.programmes() {
                     let pid = entry.pid.value();
                     pmt_pids.insert(entry.program_number, pid);
@@ -56,7 +58,9 @@ fn program_pcr_pids(data: &[u8]) -> ProgramPcrPids {
         } else if let Some(r) = pmt_reasm.get_mut(&pid) {
             r.feed(payload, pkt.header.pusi);
             while let Some(s) = r.pop_section() {
-                let Ok(table) = PmtSection::parse(s.as_ref()) else { continue };
+                let Ok(table) = PmtSection::parse(s.as_ref()) else {
+                    continue;
+                };
                 let pcr = table.pcr_pid.value();
                 if pcr_pid.insert(table.program_number, pcr).is_none()
                     && pcr_pid.len() == pmt_pids.len()

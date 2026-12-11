@@ -691,9 +691,7 @@ mod ts_demux_limits_presets {
                         kind: InputDegradation::ContinuityGap { expected, got },
                         provenance,
                         ..
-                    } if provenance.packet_index == Some(index as u64) => {
-                        Some((*expected, *got))
-                    }
+                    } if provenance.packet_index == Some(index as u64) => Some((*expected, *got)),
                     _ => None,
                 })
                 .collect();

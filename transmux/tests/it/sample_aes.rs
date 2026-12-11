@@ -124,7 +124,11 @@ fn ac3_frame_encrypt_matches_nist_cbc_vector() {
     frame.extend_from_slice(&PT);
     let enc = ac3_encrypt_frame(&KEY, &IV, &frame);
     assert_eq!(&enc[..16], &frame[..16], "leader clear");
-    assert_eq!(&enc[16..], &CT, "protected body must be the NIST ciphertext");
+    assert_eq!(
+        &enc[16..],
+        &CT,
+        "protected body must be the NIST ciphertext"
+    );
     assert_eq!(ac3_decrypt_frame(&KEY, &IV, &enc), frame);
 }
 
@@ -137,7 +141,11 @@ fn aac_frame_encrypt_matches_nist_cbc_vector() {
     frame.extend_from_slice(&PT);
     let enc = aac_encrypt_frame(&KEY, &IV, &frame).unwrap();
     assert_eq!(&enc[..23], &frame[..23], "header and leader clear");
-    assert_eq!(&enc[23..], &CT, "protected body must be the NIST ciphertext");
+    assert_eq!(
+        &enc[23..],
+        &CT,
+        "protected body must be the NIST ciphertext"
+    );
     assert_eq!(aac_decrypt_frame(&KEY, &IV, &enc).unwrap(), frame);
 }
 

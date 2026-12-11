@@ -1483,10 +1483,7 @@ mod tests {
     fn decode_timeline_matches_hand_derived_seven_frame_reorder() {
         let pts = [0i64, 6000, 3000, 1000, 4000, 2000, 5000];
         let (dts, shifted) = decode_timeline(&pts);
-        assert_eq!(
-            dts,
-            alloc::vec![-3000, -2000, -1000, 0, 1000, 2000, 3000]
-        );
+        assert_eq!(dts, alloc::vec![-3000, -2000, -1000, 0, 1000, 2000, 3000]);
         assert_eq!(shifted, alloc::vec![0, 6000, 3000, 1000, 4000, 2000, 5000]);
     }
 
