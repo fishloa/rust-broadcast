@@ -473,22 +473,23 @@ fn legacy_mp3_is_carried() {
     assert_eq!(samples(&events), [(1, Some(0)), (1, Some(26))]);
 }
 
-/// The caller's `max_tracks` bounds how many tracks one stream announces.
+/// The caller's `max_tracks` bounds how many tracks one stream announces: a
+/// further track is dropped and reported, and the stream goes on.
 #[test]
 fn the_track_count_is_the_callers() {
     let starts: Vec<_> = (0..3u8).map(|id| av1_start(ExTrackId::new(id))).collect();
     let file = File::new().video(0, &multitrack(VideoPacketType::SequenceStart, starts));
     let mut demux = StreamingFlvDemux::new(LIMITS.with_max_tracks(NonZeroUsize::new(2).unwrap()));
-    let error = demux
+    demux
         .feed(&file.0)
-        .expect_err("a third track passes the limit");
-    assert!(
-        matches!(
-            error,
-            crate::flv::FlvError::Codec(crate::Error::LimitExceeded(ref e)) if e.limit == 2
-        ),
-        "{error:?}"
-    );
+        .expect("a track past the limit is dropped, the stream goes on");
+    let _ = demux.finish();
+    let mut events = Vec::new();
+    while let Some(event) = demux.poll_event() {
+        events.push(event);
+    }
+    assert_eq!(added(&events).len(), 2, "the two tracks within the limit");
+    assert_eq!(damage(&events), [DamageKind::TrackDropped]);
 }
 
 /// A non-default video track takes its size from `videoTrackIdInfoMap`.
