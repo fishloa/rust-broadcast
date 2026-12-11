@@ -98,7 +98,7 @@ resolve_capability RUST_BROADCAST_FFPROBE_DASH ffprobe dash_capable \
   /opt/homebrew/opt/ffmpeg-full/bin/ffprobe /opt/homebrew/bin/ffprobe /usr/local/bin/ffprobe || capability_failed=1
 [ "$capability_failed" -eq 0 ] || exit 1
 
-tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit ristsender ristreceiver xmllint mediamtx tshark text2pcap bun)
+tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit ristsender ristreceiver xmllint mediamtx tshark text2pcap bun cmaf-ingest-receiver)
 [ "$mode" = local ] && tools+=(mediastreamvalidator)
 missing=()
 for t in "${tools[@]}"; do
@@ -181,7 +181,7 @@ suite broadcast-client -p broadcast-client "${common[@]}" --test it -- "${nocap[
   srt_wire rtsp_avsync
 suite media-doctor-xsd -p media-doctor "${common[@]}" --test it -- "${nocap[@]}" \
   dvb_dash::xmllint_oracle
-suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish
+suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish::
 # The ST 2110 fixtures are ffmpeg 8.1 output and the suite regenerates their
 # frames and samples; the pinned 8.1 build (the WHIP one) makes the same bytes,
 # the distribution's 6.1 is not promised to.
@@ -193,6 +193,25 @@ suite multimux -p multimux "${common[@]}" --test it -- "${nocap[@]}" \
   emsg_mp4box dovi_route hdr10_route hdr10plus_route smooth_oracle smooth_output \
   ts_hls_oracle cold_playlist_hold rtp_ffmpeg_route whip_ffmpeg whep_mediamtx \
   webrtc_client_mediamtx rtsp_server_ffmpeg
+# The DASH-IF Interface-2 live oracles are lib tests (`seam_tests`): ffmpeg
+# pushes DASH and HLS to the receiver route and ffprobe reads them back; the
+# DASH read-back needs an ffprobe with the dash demuxer (RUST_BROADCAST_FFPROBE_DASH
+# names one when the PATH ffprobe lacks it, as Homebrew's default build does).
+suite multimux-interface2 -p multimux "${common[@]}" --lib -- "${nocap[@]}" \
+  dashif_interface2_e2e
+# Every MPD the DASH-IF ingest sources push, through xmllint and the ed6 schema.
+suite dash-runtime-xsd -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" pushed_mpd_xsd
+# What the DASH-IF Interface-1 producer pushes, decoded by FFmpeg: a mid-GOP
+# start, lost media filled or left as a gap, the last segment
+# (REQUIRE_FFMPEG / REQUIRE_FFPROBE, set above, make a missing tool a failure).
+suite dash-runtime-cmaf-decode -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" cmaf_source
+# livesim2's cmaf-ingest-receiver (go install
+# github.com/Dash-Industry-Forum/livesim2/cmd/cmaf-ingest-receiver@v1.15.3, the
+# version, module hash and Go toolchain the CI oracles job pins) is the DASH-IF
+# Interface-1 reference receiver of the dashif_cmaf_push output: both namings
+# are pushed to it, its log is read for errors and FFmpeg decodes what it
+# stored; our own receiver takes the push too.
+suite multimux-livesim2 -p multimux "${common[@]}" --lib -- "${nocap[@]}" dashif_cmaf_push_e2e
 
 if [ "$mode" = local ]; then
   suite media-doctor-msv -p media-doctor "${common[@]}" --test mediastreamvalidator_oracle -- "${nocap[@]}"

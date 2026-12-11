@@ -303,6 +303,12 @@ fn check_runtimes(run: &mut Run) {
         |l| l.max_buffered_object_bytes,
     );
     run.all(dash_runtime::limits::AddressBounds::for_profile);
+    let receiver = run.all(dash_runtime::ingest::interface2::receiver::ReceiverLimits::for_profile);
+    run.media("ReceiverLimits::max_object_bytes", &receiver, |l| {
+        l.max_object_bytes
+    });
+    run.all(dash_runtime::ingest::interface2::sender::SenderLimits::for_profile);
+    run.all(dash_runtime::ingest::interface2::sender::SenderTimings::for_profile);
 
     let cache = run.all(dvr_runtime::fs::CacheLimits::for_profile);
     run.non_media("CacheLimits::playlist.max_playlist_bytes", &cache, |l| {
