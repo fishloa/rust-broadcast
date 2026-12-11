@@ -81,8 +81,19 @@ const SENC_SUBSAMPLE_LEN: usize = SENC_SUBSAMPLE_CLEAR_LEN + SENC_SUBSAMPLE_PROT
 /// `schm`/`csch` flag: `scheme_uri` is present (§13.4.6.2, §13.5.5.2).
 pub const SCHM_FLAG_HAS_SCHEME_URI: u32 = 0x000001;
 
+/// A compact FullBox and its `version`/`flags`, with one shortfall check.
+pub(super) fn fullbox_compact<'a>(
+    bytes: &'a [u8],
+    what: &'static str,
+) -> Result<(alloc::borrow::Cow<'a, [u8]>, u8, u32)> {
+    let compact = crate::box_types::compact_form(bytes)?;
+    need_in(&compact, BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE, what)?;
+    let (version, flags) = fullbox_version_flags(&compact[FULLBOX_VERSION_OFFSET..]);
+    Ok((compact, version, flags))
+}
+
 /// A FullBox's 24-bit `flags`, from a buffer starting at its `version` byte.
-fn fullbox_flags(full: &[u8]) -> u32 {
+pub(crate) fn fullbox_flags(full: &[u8]) -> u32 {
     let mut word = [0u8; core::mem::size_of::<u32>()];
     word[FULLBOX_FLAGS_OFFSET..].copy_from_slice(&full[FULLBOX_FLAGS_OFFSET..FULLBOX_EXTRA_SIZE]);
     u32::from_be_bytes(word)

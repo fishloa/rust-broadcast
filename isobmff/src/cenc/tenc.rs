@@ -121,12 +121,8 @@ impl TrackEncryptionBox {
 
     /// Parse a `tenc` box from a full box buffer (includes 8-byte box header + FullBox).
     pub fn parse_box(bytes: &[u8]) -> Result<Self> {
-        need_in(
-            bytes,
-            BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE,
-            "tenc header",
-        )?;
-        let (version, flags) = fullbox_version_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
+        let (compact, version, flags) = super::fullbox_compact(bytes, "tenc header")?;
+        let bytes: &[u8] = &compact;
         let mut parsed =
             Self::parse_body(&bytes[BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE..], version)?;
         if flags != 0 {
