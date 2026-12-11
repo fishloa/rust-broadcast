@@ -36,7 +36,7 @@ fuzz_target!(|data: &[u8]| {
                 MergeBounds::for_profile(Profile::Embedded, ReceiverClass::A, StreamClass::Sbr)
                     .with_max_skew(Duration::from_micros(data[3] as u64 * 7))
                     .with_max_held(max_held);
-            max_queued += bounds.max_waiting() + 1;
+            max_queued += bounds.max_waiting(num_sources) + 1;
             MergePolicy::Hitless2022_7 { bounds }
         }
     };
