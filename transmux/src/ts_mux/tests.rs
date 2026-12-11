@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn bounded_damage_helpers_share_the_same_location_shape() {
+    let track = TrackId::new(7);
+    let gap = super::pcr_gap_damage(track, 3);
+    let clamped = super::clamped_damage(track, 5);
+    assert_eq!(gap.kind(), DamageKind::LimitReached);
+    assert_eq!(clamped.kind(), DamageKind::TimelineRepaired);
+    assert_eq!(gap.severity(), Severity::Degraded);
+    assert_eq!(clamped.severity(), Severity::Degraded);
+    assert!(format!("{gap:?}").contains("track"));
+    assert!(format!("{clamped:?}").contains("track"));
+}
+
+#[test]
 fn psi_sections_keep_their_wire_header_shape() {
     let pat = super::psi::build_pat_section(Pid::from_const(0x1000)).unwrap();
     assert_eq!(

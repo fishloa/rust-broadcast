@@ -2217,6 +2217,13 @@ fn version_row11_define_queryparam_triggers_v11_multivariant() {
 }
 
 #[test]
+fn sub_millisecond_seconds_keep_their_exact_decimal_render() {
+    let v = DecimalSeconds::new(2.00004).unwrap();
+    assert_eq!(super::format_secs(v), "2.00004");
+    assert_eq!(super::format_extinf(v), "2.00004");
+}
+
+#[test]
 fn version_row12_req_scan_sees_session_data_extra_attrs() {
     let attrs = vec![("REQ-FUTURE".to_string(), AttrValue::bare("1").unwrap())];
     let sd = [SessionData {

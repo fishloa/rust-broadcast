@@ -769,6 +769,17 @@ pub(super) fn parse_iv(s: &str) -> Result<[u8; KEY_MATERIAL_LEN]> {
     Ok(out)
 }
 
+/// Keep a compact decimal when it re-parses bit-identically; otherwise fall
+/// back to the shortest exactly-round-tripping decimal, never scientific
+/// notation (RFC 8216bis §4.2). Shared by the generic and EXTINF formatters.
+pub(super) fn exact_decimal(v: f64, preferred: String) -> String {
+    if preferred.parse::<f64>() == Ok(v) {
+        preferred
+    } else {
+        format!("{v}")
+    }
+}
+
 /// Format a possibly-negative seconds value (RFC 8216bis §4.2
 /// signed-decimal-floating-point — `#EXT-X-START`'s `TIME-OFFSET`), reusing
 /// [`format_secs`] for the magnitude. Infallible: [`SignedDecimalSeconds`]
@@ -816,10 +827,7 @@ pub(crate) fn format_secs(v: DecimalSeconds) -> String {
         }
         format!("{whole}.{f}")
     };
-    if compact.parse::<f64>() == Ok(v) {
-        return compact;
-    }
-    format!("{v}")
+    exact_decimal(v, compact)
 }
 
 /// Format an `#EXTINF` duration losslessly (RFC 8216bis §4.4.4.1).
@@ -857,10 +865,7 @@ pub(super) fn format_extinf(v: DecimalSeconds) -> String {
         return format!("{whole}");
     }
     let three = format!("{v:.3}");
-    if three.parse::<f64>() == Ok(v) {
-        return three;
-    }
-    format!("{v}")
+    exact_decimal(v, three)
 }
 
 /// `Some(n)` if `v` is exactly the whole number of seconds `n`, else `None`.

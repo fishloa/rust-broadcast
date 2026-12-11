@@ -30,3 +30,4 @@ mod write;
 use parse::*;
 pub use types::*;
 use write::*;
+pub(crate) use write::{W, collect_namespaces, emit, put_nl, serialize_tt_element};
