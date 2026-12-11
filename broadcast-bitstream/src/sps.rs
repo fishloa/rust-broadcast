@@ -241,15 +241,13 @@ fn ue_bit_depth(minus8: u64, spec_max: u64, field: &'static str) -> Result<u8> {
 
 #[cfg(any(feature = "h264", feature = "hevc"))]
 fn crop_rect(
-    coded_width: u64,
-    coded_height: u64,
-    unit_x: u64,
-    unit_y: u64,
-    left: u64,
-    right: u64,
-    top: u64,
-    bottom: u64,
+    coded: (u64, u64),
+    units: (u64, u64),
+    offsets: (u64, u64, u64, u64),
 ) -> Option<PictureRect> {
+    let (coded_width, coded_height) = coded;
+    let (unit_x, unit_y) = units;
+    let (left, right, top, bottom) = offsets;
     let total_h = unit_x.saturating_mul(left.saturating_add(right));
     let total_v = unit_y.saturating_mul(top.saturating_add(bottom));
     (total_h <= coded_width && total_v <= coded_height).then(|| {

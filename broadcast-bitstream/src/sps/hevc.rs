@@ -1000,14 +1000,9 @@ pub(super) fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
     let height = coded_height.saturating_sub(total_v);
 
     let output_rect = crop_rect(
-        coded_width,
-        coded_height,
-        sub_width_c,
-        sub_height_c,
-        conf_win_left,
-        conf_win_right,
-        conf_win_top,
-        conf_win_bottom,
+        (coded_width, coded_height),
+        (sub_width_c, sub_height_c),
+        (conf_win_left, conf_win_right, conf_win_top, conf_win_bottom),
     )
     .unwrap_or_else(|| {
         PictureRect::new(
@@ -1076,14 +1071,14 @@ pub(super) fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
         .default_display_offsets
         .and_then(|(dl, dr, dt, db)| {
             crop_rect(
-                coded_width,
-                coded_height,
-                sub_width_c,
-                sub_height_c,
-                conf_win_left.saturating_add(dl),
-                conf_win_right.saturating_add(dr),
-                conf_win_top.saturating_add(dt),
-                conf_win_bottom.saturating_add(db),
+                (coded_width, coded_height),
+                (sub_width_c, sub_height_c),
+                (
+                    conf_win_left.saturating_add(dl),
+                    conf_win_right.saturating_add(dr),
+                    conf_win_top.saturating_add(dt),
+                    conf_win_bottom.saturating_add(db),
+                ),
             )
         });
 

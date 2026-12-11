@@ -644,14 +644,9 @@ pub(super) fn decode_avc_sps_inner(
     let height = coded_height.saturating_sub(total_v);
 
     let output_rect = crop_rect(
-        coded_width,
-        coded_height,
-        crop_unit_x,
-        crop_unit_y,
-        crop_left,
-        crop_right,
-        crop_top,
-        crop_bottom,
+        (coded_width, coded_height),
+        (crop_unit_x, crop_unit_y),
+        (crop_left, crop_right, crop_top, crop_bottom),
     )
     .unwrap_or_else(|| {
         PictureRect::new(

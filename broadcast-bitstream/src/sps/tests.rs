@@ -17,12 +17,12 @@ mod strings_tests {
     #[test]
     #[cfg(any(feature = "h264", feature = "hevc"))]
     fn crop_rect_accepts_a_crop_that_leaves_zero_width() {
-        let rect = super::super::crop_rect(64, 64, 2, 2, 32, 0, 0, 0).expect("equal crop");
+        let rect = super::super::crop_rect((64, 64), (2, 2), (32, 0, 0, 0)).expect("equal crop");
         assert_eq!(
             (rect.left(), rect.top(), rect.width(), rect.height()),
             (64, 0, 0, 64)
         );
-        assert!(super::super::crop_rect(64, 64, 2, 2, 33, 0, 0, 0).is_none());
+        assert!(super::super::crop_rect((64, 64), (2, 2), (33, 0, 0, 0)).is_none());
     }
 
     #[test]
