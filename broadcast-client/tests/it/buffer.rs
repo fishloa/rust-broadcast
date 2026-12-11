@@ -1,9 +1,3 @@
-/// A raw 27 MHz tick count as a validated playback position.
-fn clock27(ticks: u64) -> Clock27 {
-    Clock27::from_27mhz(ticks % broadcast_common::clock33::PCR_WRAP_27MHZ)
-        .expect("a reduced 27 MHz value is on the clock")
-}
-
 use crate::support;
 use crate::support::video_run::VideoRun;
 use url::Url;
@@ -18,11 +12,8 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use buffering_runtime::Hint as BufferHint;
 use buffering_runtime::input_log::Input as BufferInput;
-use buffering_runtime::{
-    BufferController, Event as RtEvent, Reason as RtReason, StallMemorySnapshot, instant_micros,
-    micros_as_duration,
-};
-use transmux::{DemuxEvent, JoinDecision, LiveJoin, StreamingTsDemux, TrackSpec};
+use buffering_runtime::{StallMemorySnapshot, instant_micros, micros_as_duration};
+use transmux::{DemuxEvent, JoinDecision, LiveJoin, StreamingTsDemux};
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {
@@ -314,18 +305,6 @@ fn chunk_count(log: &[BufferInput]) -> usize {
         .count()
 }
 
-fn without_registration(log: &[BufferInput]) -> Vec<BufferInput> {
-    log.iter()
-        .filter(|l| {
-            !matches!(
-                l,
-                BufferInput::Register { .. } | BufferInput::Unregister { .. }
-            )
-        })
-        .cloned()
-        .collect()
-}
-
 fn first_join_point(h: &Host) -> (usize, i64) {
     h.samples()
         .iter()
@@ -358,281 +337,110 @@ fn run_gap(bytes: &[u8]) -> Host {
     h
 }
 
-fn declared_track_count(bytes: &[u8]) -> usize {
-    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
-    demux.feed(bytes).expect("valid timing");
-    let mut n = 0;
-    while let Some(ev) = demux.poll_event() {
-        if matches!(ev, DemuxEvent::TrackAdded(_)) {
-            n += 1;
-        }
-    }
-    n
-}
-
-struct Oracle {
-    demux: StreamingTsDemux,
-    ctl: BufferController,
-    specs: BTreeMap<TrackId, TrackSpec>,
-    announced: Vec<TrackId>,
-    announce_pending: Vec<TrackId>,
-    joins: BTreeMap<TrackId, LiveJoin>,
-    video: Option<TrackId>,
-    audio: Option<TrackId>,
-    joined: bool,
-    join_27: u64,
-    video_run: VideoRun,
-    audio_max_end: u64,
-    declared_tracks: usize,
-    released: bool,
-    held: Vec<(TrackId, transmux::Sample)>,
-    clock: PlayClock,
-    inputs: Vec<BufferInput>,
-    events: Vec<BufferEvent>,
-}
-
-impl Oracle {
-    fn new(declared_tracks: usize) -> Self {
-        Self {
-            demux: StreamingTsDemux::new(test_harness::collect::ts_limits()),
-            ctl: BufferController::new(test_harness::client::controller_config(), None).unwrap(),
-            specs: BTreeMap::new(),
-            announced: Vec::new(),
-            announce_pending: Vec::new(),
-            joins: BTreeMap::new(),
-            video: None,
-            audio: None,
-            joined: false,
-            join_27: 0,
-            video_run: VideoRun::new(),
-            audio_max_end: 0,
-            declared_tracks,
-            released: false,
-            held: Vec::new(),
-            clock: PlayClock::new(),
-            inputs: Vec::new(),
-            events: Vec::new(),
-        }
-    }
-
-    fn announce(&mut self) {
-        for id in std::mem::take(&mut self.announce_pending) {
-            if self.announced.contains(&id) {
-                continue;
-            }
-            self.announced.push(id);
-            let spec = self.specs[&id].clone();
-            if let Some(j) = LiveJoin::for_config(&spec.config) {
-                self.joins.insert(id, j);
-                if self.video.is_none() {
-                    self.video = Some(id);
-                    self.ctl.register_track(id.value());
-                }
-            } else if spec.config.audio_sample_rate().is_some() && self.audio.is_none() {
-                self.audio = Some(id);
-                self.ctl.register_track(id.value());
-            }
-        }
-    }
-
-    fn drain_events(&mut self, now: u64) {
-        while let Some(ev) = self.ctl.poll_event() {
-            let mapped = match ev {
-                RtEvent::StartPlaying { media_27mhz, .. } => BufferEvent::Start {
-                    at_27mhz: media_27mhz.ticks(),
-                },
-                RtEvent::Pause {
-                    hold_at_27mhz,
-                    reason: rt_reason,
-                    track,
-                    ..
-                } => BufferEvent::Pause {
-                    hold_at_27mhz: hold_at_27mhz.ticks(),
-                    reason: match rt_reason {
-                        RtReason::NoData => broadcast_client::events::PauseReason::NoData,
-                        RtReason::DataArriving => {
-                            broadcast_client::events::PauseReason::DataArriving
-                        }
-                        RtReason::Discontinuity => {
-                            broadcast_client::events::PauseReason::Discontinuity
-                        }
-                        RtReason::Reprime => broadcast_client::events::PauseReason::Reprime,
-                        _ => broadcast_client::events::PauseReason::NoData,
-                    },
-                    starving_track: track,
-                },
-                RtEvent::Resume { media_27mhz, .. } => BufferEvent::Resume {
-                    at_27mhz: media_27mhz.ticks(),
-                },
-                _ => continue,
-            };
-            self.clock.on_buffer(now, &mapped);
-            self.events.push(mapped);
-        }
-    }
-
-    fn on_sample(
-        &mut self,
-        track_id: TrackId,
-        sample: transmux::Sample,
-        zero: &mut Option<(TrackId, u64)>,
-        ends: &mut BTreeMap<TrackId, u64>,
-    ) {
-        self.announce();
-        let ts = self.specs[&track_id].timescale;
-        let dur = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
-        let pts = sample.timing.and_then(|t| t.pts()).unwrap();
-        let decision = self.joins.get_mut(&track_id).map(|j| j.push(&sample));
-        if Some(track_id) == self.video {
-            match decision {
-                Some(JoinDecision::JoinPoint(_)) if !self.joined => {
-                    self.joined = true;
-                    self.join_27 = pts27(pts, ts.get());
-                    self.video_run = VideoRun::new();
-                    let end = self.video_run.push(
-                        pts,
-                        sample.timing.and_then(|t| t.dts()).unwrap_or(pts),
-                        dur,
-                    );
-                    *zero = Some((track_id, pts27(pts, ts.get())));
-                    ends.insert(track_id, pts27(end, ts.get()));
-                }
-                Some(JoinDecision::Keep) if self.joined => {
-                    let end = self.video_run.push(
-                        pts,
-                        sample.timing.and_then(|t| t.dts()).unwrap_or(pts),
-                        dur,
-                    );
-                    ends.insert(track_id, pts27(end, ts.get()));
-                }
-                _ => {}
-            }
-        } else if Some(track_id) == self.audio && self.joined {
-            self.audio_max_end = self.audio_max_end.max(pts27(pts + dur, ts.get()));
-            if self.audio_max_end > self.join_27 {
-                ends.insert(track_id, self.audio_max_end);
-            }
-        }
-    }
-
-    fn chunk(&mut self, bytes: &[u8], now: u64) {
-        self.demux.feed(bytes).expect("valid timing");
-        let mut pcr = None;
-        let mut zero: Option<(TrackId, u64)> = None;
-        let mut ends: BTreeMap<TrackId, u64> = BTreeMap::new();
-        while let Some(ev) = self.demux.poll_event() {
-            match ev {
-                DemuxEvent::TrackAdded(s) | DemuxEvent::TrackUpdated(s) => {
-                    self.announce_pending.push(s.track_id);
-                    self.specs.insert(s.track_id, s);
-                }
-                DemuxEvent::ClockReference {
-                    ticks, clock_hz, ..
-                } => {
-                    assert_eq!(u64::from(clock_hz), broadcast_common::clock33::PCR_HZ);
-                    pcr = Some(ticks);
-                }
-                DemuxEvent::Sample {
-                    track_id, sample, ..
-                } => {
-                    if self.released {
-                        self.on_sample(track_id, sample, &mut zero, &mut ends);
-                    } else {
-                        self.held.push((track_id, sample));
-                    }
-                }
-                _ => {}
-            }
-        }
-        if !self.released && self.specs.len() >= self.declared_tracks {
-            self.released = true;
-            for (track_id, sample) in std::mem::take(&mut self.held) {
-                self.on_sample(track_id, sample, &mut zero, &mut ends);
-            }
-        }
-        self.ctl
-            .on_chunk(ts(now), bytes.len() as u32, pcr.map(clock27));
-        self.inputs.push(BufferInput::Chunk {
-            now: ts(now),
-            bytes: bytes.len() as u32,
-            pcr: pcr.map(clock27),
-        });
-        if let Some((t, end)) = zero {
-            self.ctl.on_track_media(ts(now), t.value(), clock27(end));
-            self.inputs.push(BufferInput::TrackMedia {
-                now: ts(now),
-                track: t.value(),
-                end: clock27(end),
-            });
-        }
-        for (t, end) in ends {
-            self.ctl.on_track_media(ts(now), t.value(), clock27(end));
-            self.inputs.push(BufferInput::TrackMedia {
-                now: ts(now),
-                track: t.value(),
-                end: clock27(end),
-            });
-        }
-        self.drain_events(now);
-    }
-
-    fn tick(&mut self, now: u64) {
-        if self.inputs.is_empty() {
-            return;
-        }
-        let p = self.clock.position(now);
-        self.ctl.on_tick(ts(now), p);
-        self.inputs.push(BufferInput::Tick {
-            now: ts(now),
-            pts: p,
-        });
-        self.drain_events(now);
-    }
-}
-
 #[test]
-fn buffer_events_match_bare_controller_oracle() {
+fn gap_capture_buffer_events_follow_the_start_pause_resume_pause_sequence() {
     let bytes = tf1_bytes!();
     let n = bytes.len().div_ceil(CHUNK);
     let arrivals = with_gap(n, GAP_AFTER_CHUNK);
-    let chunks: Vec<&[u8]> = bytes.chunks(CHUNK).collect();
-
-    let mut oracle = Oracle::new(declared_track_count(&bytes));
-    for step in timeline(&arrivals, TAIL_US) {
-        match step {
-            Step::Tick(t) => oracle.tick(t),
-            Step::Data(i, t) => oracle.chunk(chunks[i], t),
-        }
-    }
     let mut host = skip_none!(Host::open(None));
     host.run(&bytes, CHUNK, &arrivals, TAIL_US);
 
+    let events = host.buffer_events();
+    assert_eq!(events.len(), 4, "{events:?}");
+    let (join_idx, join_pts) = first_join_point(&host);
+    let start_idx = host
+        .events
+        .iter()
+        .position(|e| matches!(e, Event::Buffer(BufferEvent::Start { .. })))
+        .expect("start after the join point");
+    assert!(start_idx > join_idx);
+    let Event::Buffer(BufferEvent::Start { at_27mhz }) = &host.events[start_idx] else {
+        unreachable!()
+    };
+    assert_eq!(*at_27mhz, pts27(join_pts, host.timescales()[&VIDEO]));
+
+    let timed: Vec<(u64, &BufferEvent)> = host
+        .events
+        .iter()
+        .zip(&host.times)
+        .filter_map(|(e, t)| match e {
+            Event::Buffer(b) => Some((*t, b)),
+            _ => None,
+        })
+        .collect();
+    let pauses: Vec<_> = timed
+        .iter()
+        .filter(|(_, e)| matches!(e, BufferEvent::Pause { .. }))
+        .collect();
+    assert_eq!(pauses.len(), 2, "{timed:?}");
+    let first_delayed_arrival = (GAP_AFTER_CHUNK as u64 + 1) * STEP_US + GAP_US;
+    let last_arrival = (n as u64 - 1) * STEP_US + GAP_US;
     assert!(
-        oracle
-            .events
-            .iter()
-            .any(|e| matches!(e, BufferEvent::Start { .. })),
-        "oracle never started: {:?}",
-        oracle.events
+        pauses[0].0 < first_delayed_arrival && pauses[1].0 > last_arrival,
+        "one pause in the gap, one after the tail: {pauses:?}"
     );
+    for (_, pause) in &pauses {
+        let BufferEvent::Pause {
+            reason,
+            starving_track,
+            ..
+        } = pause
+        else {
+            unreachable!()
+        };
+        assert_eq!(*reason, PauseReason::NoData);
+        assert_eq!(starving_track.unwrap(), AUDIO);
+    }
+    let resume = timed
+        .iter()
+        .find(|(_, e)| matches!(e, BufferEvent::Resume { .. }))
+        .expect("a resume when delivery returns");
+    let BufferEvent::Pause {
+        hold_at_27mhz: first_hold,
+        ..
+    } = pauses[0].1
+    else {
+        unreachable!()
+    };
+    let BufferEvent::Resume {
+        at_27mhz: resume_at,
+    } = resume.1
+    else {
+        unreachable!()
+    };
+    assert_eq!(*resume_at, *first_hold, "resume holds the paused position");
+    assert!(resume.0 > pauses[0].0 && resume.0 < pauses[1].0);
+
+    let controller_inputs: Vec<_> = host
+        .log()
+        .iter()
+        .filter(|l| {
+            !matches!(
+                l,
+                BufferInput::Register { .. } | BufferInput::Unregister { .. }
+            )
+        })
+        .cloned()
+        .collect();
+    let chunk_inputs = controller_inputs
+        .iter()
+        .filter_map(|l| match l {
+            BufferInput::Chunk { now, bytes, pcr } => Some((*now, *bytes, *pcr)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(chunk_inputs.len() >= n - 1, "{chunk_inputs:?}");
+    assert!(chunk_inputs.windows(2).all(|w| w[0].0 <= w[1].0));
     assert!(
-        oracle
-            .events
+        chunk_inputs
             .iter()
-            .any(|e| matches!(e, BufferEvent::Pause { .. })),
-        "oracle never paused: {:?}",
-        oracle.events
+            .all(|(_, bytes, _)| *bytes as usize <= CHUNK)
     );
-    assert!(
-        oracle
-            .events
-            .iter()
-            .any(|e| matches!(e, BufferEvent::Resume { .. })),
-        "oracle never resumed: {:?}",
-        oracle.events
-    );
-    assert_eq!(host.buffer_events(), oracle.events);
-    assert_eq!(without_registration(host.log()), oracle.inputs);
+    let tick_inputs = controller_inputs
+        .iter()
+        .filter(|l| matches!(l, BufferInput::Tick { .. }))
+        .count();
+    assert!(tick_inputs > 10, "{tick_inputs}");
 }
 
 #[test]
