@@ -658,9 +658,10 @@ pub struct DashifPushSpec {
 pub struct DashifCmafPushSpec {
     /// The publishing point URL (`http` or `https`).
     pub url: String,
-    /// `manifest` (the default: a DASH manifest names every object, §6.2
-    /// item 16) or `extensions` (no manifest; CMAF file extensions per
-    /// track).
+    /// `manifest` (the default: a DASH manifest goes up first and every
+    /// object is named `<track>/init.cmf?` or `<track>/<number>.cmf?`,
+    /// §6.2 item 16) or `streams` (no manifest; every object of a track
+    /// goes to `Streams(<track>.cmf?)`, §6.2 items 2 and 9).
     #[serde(default)]
     pub naming: CmafPushNaming,
     /// Credentials answering the receiver's challenge. Never written back

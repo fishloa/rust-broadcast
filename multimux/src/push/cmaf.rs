@@ -2,15 +2,18 @@
 //! tracks muxed one CMAF track each and uploaded to a receiving entity.
 //!
 //! [`dash_runtime::ingest::cmaf_source::CmafSource`] muxes the tracks and
-//! decides every request, its order and every retry; this driver hands it
-//! the `Trunk`'s samples, losses and track set, and performs the requests it
-//! asks for, one in flight per track, as the Interface-2 push does.
+//! decides every request, its order and every retry, where a track starts
+//! and what lost media becomes; this driver hands it the `Trunk`'s samples,
+//! losses, discontinuities and track set and the wall clock, and performs
+//! the requests it asks for, one in flight per track, as the Interface-2
+//! push does. When the output stops it lets the source send each track's
+//! last segment.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use dash_runtime::ingest::cmaf_sender::{CmafNaming, CmafSenderConfig, CmafSenderEvent};
-use dash_runtime::ingest::cmaf_source::CmafSource;
+use dash_runtime::ingest::cmaf_source::{CmafSource, CmafSourceConfig};
 use dash_runtime::ingest::interface2::sender::{
     OutboundRequest, ResponseHead, SenderLimits, SenderTimings, TransportFailure,
 };
@@ -19,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::clock::{HostClock, SystemHostClock};
 use crate::config::{CmafPushNaming, DashifCmafPushSpec};
-use crate::defaults::TRUNK_WAKE_CAP;
+use crate::defaults::{CMAF_PUSH_MAX_FILL, TRUNK_WAKE_CAP};
 
 /// The `User-Agent` every request carries (§5.1).
 const USER_AGENT: &str = concat!("multimux/", env!("CARGO_PKG_VERSION"));
@@ -54,7 +57,8 @@ pub(crate) fn sender_config(
     })
 }
 
-/// Run one `dashif_cmaf_push` output over `trunk` until `cancel` fires or an
+/// Run one `dashif_cmaf_push` output over `trunk` until `cancel` fires (each
+/// track's last segment then goes up, for at most one more `target`) or an
 /// authentication failure stops it, cutting fragments every `target`.
 pub(crate) async fn run_cmaf_push(
     spec: &DashifCmafPushSpec,
@@ -124,26 +128,46 @@ pub(crate) async fn drive_cmaf_push(
         tracks = specs.len(),
         "dashif cmaf push starting"
     );
+    let wall = jiff::Timestamp::from_microsecond(i64::try_from(clock.unix_us()).unwrap_or(i64::MAX))
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
     let mut source = CmafSource::new(
-        config,
+        CmafSourceConfig::new(
+            config,
+            target,
+            CMAF_PUSH_MAX_FILL,
+            isobmff::Limits::for_profile(broadcast_core::Profile::Server),
+        ),
         &specs,
-        target,
-        isobmff::Limits::for_profile(broadcast_core::Profile::Server),
+        wall,
         now(),
     );
     let mut in_flight = tokio::task::JoinSet::new();
+    let mut closing: Option<broadcast_core::stage::Instant> = None;
     loop {
-        if source.sender().is_stopped() || cancel.is_cancelled() {
+        if source.sender().is_stopped() {
             return;
         }
-        source.on_tracks(&trunk.tracks(), now());
-        while let Some(item) = cursor.poll() {
-            match item {
-                SampleCursorItem::Timed { track_id, sample } => {
-                    source.on_sample(track_id, sample, now());
+        if closing.is_none() && cancel.is_cancelled() {
+            source.finish(now());
+            closing = now().checked_add(target);
+        }
+        if let Some(until) = closing
+            && (source.sender().is_idle() || until <= now())
+        {
+            log_events(&mut source);
+            return;
+        }
+        if closing.is_none() {
+            source.on_tracks(&trunk.tracks(), now());
+            while let Some(item) = cursor.poll() {
+                match item {
+                    SampleCursorItem::Timed { track_id, sample } => {
+                        source.on_sample(track_id, sample, now());
+                    }
+                    SampleCursorItem::Lagged { .. } => source.on_lost(now()),
+                    SampleCursorItem::Discontinuity => source.on_discontinuity(now()),
+                    _ => {}
                 }
-                SampleCursorItem::Lagged { .. } => source.on_lost(now()),
-                _ => {}
             }
         }
         while let Some(request) = source.sender().poll(now()) {
@@ -160,7 +184,7 @@ pub(crate) async fn drive_cmaf_push(
             .unwrap_or(TRUNK_WAKE_CAP)
             .min(TRUNK_WAKE_CAP);
         tokio::select! {
-            () = cancel.cancelled() => {}
+            () = cancel.cancelled(), if closing.is_none() => {}
             () = tokio::time::sleep(wait) => {}
             Some(done) = in_flight.join_next(), if !in_flight.is_empty() => {
                 if let Ok((id, outcome)) = done {
@@ -185,7 +209,7 @@ pub(crate) async fn drive_cmaf_push(
                 } else {
                     std::future::pending::<()>().await;
                 }
-            } => {}
+            }, if closing.is_none() => {}
         }
     }
 }
@@ -250,6 +274,13 @@ fn log_events(source: &mut CmafSource) {
             CmafSenderEvent::Uploaded { .. } => tracing::debug!(?event, "dashif cmaf push"),
             CmafSenderEvent::Stopped { status } => {
                 tracing::error!(%status, "dashif cmaf push stopped: the receiver refused the credentials");
+            }
+            CmafSenderEvent::TrackFailed { track, status } => {
+                tracing::error!(
+                    track,
+                    status = status.map(|s| s.as_u16()),
+                    "dashif cmaf push: the receiver refused the track's CMAF header; nothing of the track goes up until it takes one"
+                );
             }
             other => tracing::warn!(event = ?other, "dashif cmaf push"),
         }
