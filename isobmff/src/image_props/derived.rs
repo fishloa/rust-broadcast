@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// Constrained Extents Grid property (`cexg`) — ISO/IEC 23008-12:2025
 /// Amd 1 6.5.41.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -182,7 +181,12 @@ impl Serialize for ConstrainedExtentsGridProperty {
 }
 
 /// Read a 16- or 32-bit unsigned field.
-pub(super) fn read_unsigned(body: &[u8], offset: usize, width: usize, what: &'static str) -> Result<u32> {
+pub(super) fn read_unsigned(
+    body: &[u8],
+    offset: usize,
+    width: usize,
+    what: &'static str,
+) -> Result<u32> {
     if width == U32_LEN {
         Ok(Reader::at(body, offset).u32(what)?)
     } else {
@@ -191,7 +195,12 @@ pub(super) fn read_unsigned(body: &[u8], offset: usize, width: usize, what: &'st
 }
 
 /// Write a 16- or 32-bit unsigned field.
-pub(super) fn write_unsigned(buf: &mut [u8], offset: usize, value: u32, width: usize) -> Result<()> {
+pub(super) fn write_unsigned(
+    buf: &mut [u8],
+    offset: usize,
+    value: u32,
+    width: usize,
+) -> Result<()> {
     if width == U32_LEN {
         need_out(buf, offset + U32_LEN, "write_unsigned")?;
         buf[offset..offset + U32_LEN].copy_from_slice(&value.to_be_bytes());

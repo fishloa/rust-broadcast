@@ -10,8 +10,10 @@
 //! It is sans-IO and owns no clock: every presence and absence check runs on the
 //! [`Duration`] passed with each packet, so indicator 2.4
 //! (`PCR_accuracy_error`, which needs hardware timestamps) is never emitted.
-//! The T-STD buffer model behind indicators 3.3, 3.9 and 3.10 is partial. The
-//! crate is `no_std` + `alloc` without the `std` feature.
+//! Indicators 3.3, 3.9 and 3.10 come from the transport buffers TBn/TBsys
+//! and, with [`Config::with_tstd_reporting`], from [`tstd_model`], the
+//! H.222.0 §2.4.2 main buffers (Bsys, Bn, MBn, EBn) of one program timed by
+//! its PCR. The crate is `no_std` + `alloc` without the `std` feature.
 //!
 //! # Quickstart
 //!
@@ -71,7 +73,8 @@
 //! [`IndicatorCount`].
 //!
 //! Rules and tables: [`rules`] (the individual indicator rules, usable without
-//! the monitor), [`repetition`] (the TR 101 211 §4.4 section intervals).
+//! the monitor), [`repetition`] (the TR 101 211 §4.4 section intervals),
+//! [`tstd_model`] (H.222.0 §2.4.2 main buffers).
 //!
 //! # Choosing limits
 //!
@@ -116,6 +119,8 @@ struct ReadmeDoctests;
 
 mod preset_units;
 mod tstd;
+mod tstd_drive;
+pub mod tstd_model;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -125,6 +130,8 @@ use core::num::NonZeroUsize;
 use core::time::Duration;
 
 use tstd::TstdModel;
+use tstd_drive::MainTstdDriver;
+use tstd_model::LevelValues;
 
 pub mod repetition;
 pub mod rules;
@@ -529,6 +536,24 @@ impl Indicator {
         }
     }
 
+    /// The TR 101 290 v1.4.1 Table 5.0c indicator a T-STD main-buffer finding
+    /// is reported as: overflow and underflow of MBn, EBn, Bn or Bsys are 3.3
+    /// `Buffer_error`, MBn not emptied once per second under the leak method
+    /// is 3.9 `Empty_buffer_error`, data delay is 3.10 `Data_delay_error`.
+    /// A finding with no Table 5.0c row (an unmodelled stream, the PCR hold
+    /// limit) is `None`.
+    #[must_use]
+    pub fn for_tstd(finding: &tstd_model::Event) -> Option<Self> {
+        match finding {
+            tstd_model::Event::Overflow { .. } | tstd_model::Event::Underflow { .. } => {
+                Some(Self::BufferError)
+            }
+            tstd_model::Event::NotEmptied { .. } => Some(Self::EmptyBufferError),
+            tstd_model::Event::DataDelay { .. } => Some(Self::DataDelayError),
+            _ => None,
+        }
+    }
+
     /// Clause citation from the spec.
     #[must_use]
     pub fn clause(self) -> &'static str {
@@ -583,6 +608,10 @@ pub struct ConformanceEvent {
     pub at: Duration,
     /// Human-readable specifics (e.g. "expected cc=5, got 7").
     pub detail: String,
+    /// The H.222.0 §2.4.2 main-buffer finding behind a 3.3, 3.9 or 3.10
+    /// event, when [`Config::with_tstd_reporting`] is on.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub tstd: Option<tstd_model::Event>,
 }
 
 /// Diagnostic counters.
@@ -671,7 +700,33 @@ pub struct Config {
     /// stream needs a finite value: [`Config::for_profile`] sizes it for the
     /// deployment class and `with_max_tracked_si_keys` replaces it.
     pub max_tracked_si_keys: NonZeroUsize,
+    /// Caller-supplied codec level values for the H.222.0 §2.4.2 main-buffer
+    /// model. No value is chosen by the library: a stream needing a missing
+    /// value is reported as [`tstd_model::Event::Unmodelled`].
+    pub tstd_levels: LevelValues,
+    /// Run the H.222.0 §2.4.2 main-buffer model and report its overflow and
+    /// underflow as 3.3, its MBn empty rule as 3.9 and its data delay as 3.10.
+    /// Off by default, leaving the indicator stream unchanged.
+    pub tstd_reporting: bool,
+    /// The program the main-buffer model decodes (H.222.0 §2.4.2.3: one
+    /// program at a time); `None` takes the first program whose PMT arrives.
+    pub tstd_program: Option<u16>,
+    /// Packets of the decoded program the main-buffer model may hold while
+    /// it waits for the next PCR (equation 2-5 needs it). Past this bound
+    /// the held packets are timed at the last PCR rate, or dropped when the
+    /// program has given no rate yet, and
+    /// [`tstd_model::Event::HoldLimit`] is reported.
+    pub tstd_max_held_packets: NonZeroUsize,
 }
+
+/// Embedded: 1024 held packets, about 40 ms of a 38 Mbit/s multiplex.
+/// Provisional until measured (#4834).
+const TSTD_HELD_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(1024);
+/// Device: 4096 held packets, about 100 ms (the 2.3a PCR interval) of a
+/// 60 Mbit/s multiplex.
+const TSTD_HELD_DEVICE: NonZeroUsize = crate::preset_units::non_zero(4096);
+/// Server and Headend: 16 384 held packets, 100 ms of a 245 Mbit/s input.
+const TSTD_HELD_SERVER: NonZeroUsize = crate::preset_units::non_zero(16_384);
 
 /// Embedded: 32 tracked SI keys on one program. Provisional until measured (#4834): a conformance monitor run would exercise it.
 const TRACKED_KEYS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(32);
@@ -688,18 +743,55 @@ impl Config {
     /// the caller's key cap is sized by the profile.
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
-        Self::new(profile.select(
+        let mut config = Self::new(profile.select(
             TRACKED_KEYS_EMBEDDED,
             TRACKED_KEYS_DEVICE,
             TRACKED_KEYS_SERVER,
             TRACKED_KEYS_HEADEND,
-        ))
+        ));
+        config.tstd_max_held_packets = profile.select(
+            TSTD_HELD_EMBEDDED,
+            TSTD_HELD_DEVICE,
+            TSTD_HELD_SERVER,
+            TSTD_HELD_SERVER,
+        );
+        config
+    }
+
+    /// Replace the bound on packets held for PCR timing
+    /// ([`tstd_max_held_packets`](Self::tstd_max_held_packets)).
+    #[must_use]
+    pub const fn with_tstd_max_held_packets(mut self, value: NonZeroUsize) -> Self {
+        self.tstd_max_held_packets = value;
+        self
     }
 
     /// Replace the tracked-key cap.
     #[must_use]
     pub fn with_max_tracked_si_keys(mut self, value: NonZeroUsize) -> Self {
         self.max_tracked_si_keys = value;
+        self
+    }
+
+    /// Supply the codec level tables used by the main T-STD buffer model.
+    #[must_use]
+    pub const fn with_tstd_levels(mut self, levels: LevelValues) -> Self {
+        self.tstd_levels = levels;
+        self
+    }
+
+    /// Run the main-buffer model and report its findings (see
+    /// [`Config::tstd_reporting`]).
+    #[must_use]
+    pub const fn with_tstd_reporting(mut self) -> Self {
+        self.tstd_reporting = true;
+        self
+    }
+
+    /// Select the program the main-buffer model decodes.
+    #[must_use]
+    pub const fn with_tstd_program(mut self, program_number: u16) -> Self {
+        self.tstd_program = Some(program_number);
         self
     }
 
@@ -829,6 +921,10 @@ impl Config {
             si_min_gap: Duration::from_millis(DEFAULT_SI_MIN_GAP_MS),
             si_other_interval: Duration::from_secs(DEFAULT_SI_OTHER_INTERVAL_SECS),
             max_tracked_si_keys,
+            tstd_levels: LevelValues::unknown(),
+            tstd_reporting: false,
+            tstd_program: None,
+            tstd_max_held_packets: TSTD_HELD_EMBEDDED,
         }
     }
 }
@@ -1087,6 +1183,9 @@ pub struct ConformanceMonitor {
 
     // T-STD buffer model (3.3, 3.9, 3.10)
     tstd: TstdModel,
+    // H.222.0 §2.4.2 main-buffer model (Bsys, Bn, MBn, EBn).
+    main_tstd: MainTstdDriver,
+    tstd_findings: Vec<tstd_model::Event>,
 }
 
 impl ConformanceMonitor {
@@ -1103,6 +1202,8 @@ impl ConformanceMonitor {
 
     /// Create a monitor with the given configuration.
     pub fn with_config(config: Config) -> Self {
+        let config_tstd_program = config.tstd_program;
+        let config_tstd_held = config.tstd_max_held_packets;
         let mut si_reassemblies = BTreeMap::new();
         for &pid in &SI_PIDS {
             si_reassemblies.insert(
@@ -1147,7 +1248,31 @@ impl ConformanceMonitor {
             use_oracle_sweeps: false,
             tstd: TstdModel::new(Duration::ZERO),
             tstd_anchored: false,
+            main_tstd: MainTstdDriver::new(config_tstd_program, config_tstd_held),
+            tstd_findings: Vec::new(),
         }
+    }
+
+    /// Events raised by the most recent [`Self::feed`] call (or by a direct
+    /// model event collection in tests).
+    #[must_use]
+    pub fn events(&self) -> &[ConformanceEvent] {
+        &self.events
+    }
+
+    /// The H.222.0 §2.4.2 main-buffer model of the selected program. It is
+    /// driven only when [`Config::with_tstd_reporting`] is on.
+    #[must_use]
+    pub const fn main_tstd(&self) -> &tstd_model::Tstd {
+        self.main_tstd.model()
+    }
+
+    /// Every main-buffer finding raised by the most recent [`Self::feed`],
+    /// including [`tstd_model::Event::Unmodelled`], which has no TR 101 290
+    /// indicator.
+    #[must_use]
+    pub fn tstd_findings(&self) -> &[tstd_model::Event] {
+        &self.tstd_findings
     }
 
     /// Feed ONE TS packet (any length; 188 expected) with its caller-supplied
@@ -1157,6 +1282,7 @@ impl ConformanceMonitor {
     /// enforced). Returns the events raised by this packet.
     pub fn feed(&mut self, ts_packet: &[u8], t: Duration) -> &[ConformanceEvent] {
         self.events.clear();
+        self.tstd_findings.clear();
         self.stats.packets += 1;
 
         // ── Step 2: Sync byte check (1.2) ─────────────────────────────────
@@ -1194,6 +1320,7 @@ impl ConformanceMonitor {
 
         // ── Step 5: Continuity_count_error (1.4) ─────────────────────────
         let mut duplicate = false;
+        let mut lost = false;
         if pid != PID_NULL {
             // W-CONF-5 (#1096): the discontinuity indicator is taken from the
             // adaptation field `TsPacket::parse` already decoded, so the
@@ -1203,7 +1330,7 @@ impl ConformanceMonitor {
                 .adaptation_field()
                 .and_then(|af| af.ok())
                 .is_some_and(|af| af.discontinuity_indicator);
-            duplicate = self.check_cc(
+            (duplicate, lost) = self.check_cc(
                 pid,
                 header.continuity_counter,
                 header.has_payload(),
@@ -1277,6 +1404,16 @@ impl ConformanceMonitor {
         // ── T-STD buffer model (3.3, 3.9, 3.10) ─────────────────────────
         // ts_packet is a raw 188-byte (or larger) TS packet.
         self.process_tstd(header, ts_packet, t);
+        if self.config.tstd_reporting {
+            self.main_tstd.on_packet(
+                &packet,
+                ts_packet.len(),
+                tstd_drive::Delivery { duplicate, lost },
+                self.config.pcr_discontinuity_limit,
+                t,
+            );
+            self.collect_main_tstd_events(t);
+        }
 
         // ── Presence-timeout evaluation (1.3.a, 1.5.a, 1.6, 3.4) ────────
         // ── EIT P/F pairing evaluation (3.6.c) ──────────────────────────
@@ -1506,6 +1643,26 @@ impl ConformanceMonitor {
             .any(|&declared| declared == pid)
     }
 
+    /// Surface the main-buffer model's findings: each is kept in
+    /// [`Self::tstd_findings`], and overflow/underflow, the MBn empty rule and
+    /// data delay are also emitted as TR 101 290 3.3, 3.9 and 3.10.
+    fn collect_main_tstd_events(&mut self, t: Duration) {
+        for finding in self.main_tstd.take_events() {
+            if let Some(indicator) = Indicator::for_tstd(&finding) {
+                self.emit(
+                    indicator,
+                    Some(finding.pid()),
+                    t,
+                    format!("H.222.0 T-STD {finding}: {finding:?}"),
+                );
+                if let Some(event) = self.events.last_mut() {
+                    event.tstd = Some(finding.clone());
+                }
+            }
+            self.tstd_findings.push(finding);
+        }
+    }
+
     // ── Internal helpers ──────────────────────────────────────────────────
 
     fn emit(
@@ -1521,6 +1678,7 @@ impl ConformanceMonitor {
             pid,
             at,
             detail: detail.into(),
+            tstd: None,
         };
         self.stats.events += 1;
         self.events.push(event);
@@ -1545,13 +1703,14 @@ impl ConformanceMonitor {
         t: Duration,
         raw: &[u8],
         discontinuity: bool,
-    ) -> bool {
+    ) -> (bool, bool) {
         use rules::CcVerdict;
 
         let verdict = self.cc_tracker.observe(
             pid,
             rules::CcObservation::new(cc.value(), has_payload, discontinuity, raw),
         );
+        let lost = matches!(verdict, CcVerdict::CountMismatch { .. });
         let (error, duplicate) = match verdict {
             CcVerdict::CountAdvanced => (false, false),
             CcVerdict::CountDuplicate => (false, true),
@@ -1568,7 +1727,7 @@ impl ConformanceMonitor {
                 format!("continuity counter fault on PID 0x{pid:04X} ({verdict})"),
             );
         }
-        duplicate
+        (duplicate, lost)
     }
 
     /// CRC-check a completed section and, if on PID_PAT, process it.
@@ -2042,6 +2201,10 @@ impl ConformanceMonitor {
             Ok(p) => p,
             Err(_) => return,
         };
+        if self.config.tstd_reporting {
+            self.main_tstd.on_pmt(pid, &pmt, self.config.tstd_levels);
+            self.collect_main_tstd_events(t);
+        }
 
         // The referenced PID set is *rebuilt* from every new PMT version
         // (W-CONF-2, #1096): a version that drops or moves an ES PID must stop

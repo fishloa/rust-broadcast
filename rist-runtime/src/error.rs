@@ -109,6 +109,23 @@ pub enum Error {
     /// this is returned instead.
     #[error(transparent)]
     FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
+
+    /// A field held a value its position does not allow (a tunnel message's
+    /// text, a PSK packet without its Key or Sequence Number).
+    #[error(transparent)]
+    InvalidField(#[from] broadcast_core::error::InvalidField),
+
+    /// A PSK tunnel's sequence number wrapped and no fresh nonce could be
+    /// drawn (VSF TR-06-2:2024 §7.2: a new nonce "at least every time the
+    /// sequence counter … wraps to zero"). Nothing is sent, keep-alives
+    /// included, until a nonce is drawn: every send tries again, and so
+    /// does `Tunnel::rekey`.
+    #[error("the PSK sequence number wrapped and no fresh nonce could be drawn (TR-06-2 §7.2)")]
+    RekeyRequired,
+
+    /// A fixed-size message was followed by bytes it does not define.
+    #[error(transparent)]
+    LengthMismatch(#[from] broadcast_core::error::LengthMismatch),
 }
 
 impl Error {

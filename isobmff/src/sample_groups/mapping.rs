@@ -469,4 +469,3 @@ pub(super) fn write_csgp_bits(
         .write_bits(value, width, "value")
         .map_err(|_| Error::InvalidInput(what))
 }
-

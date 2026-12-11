@@ -28,8 +28,10 @@ serde      = { version = "1", default-features = false, features = ["derive", "a
 isobmff    = { path = "../isobmff", version = "0.2.0", default-features = false, optional = true }
 
 [features]
-default = ["std", "h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio"]
+default = ["std", "av1", "h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio"]
 std    = ["broadcast-core/std", "thiserror/std", "serde?/std", "isobmff?/std"]
+# AV1 OBU headers, OBU walkers and sequence/frame header facts.
+av1    = []
 # The H.264 parameter-set, slice-header and coded-fact layer, and
 # `annexb_from_nals`. Also turned on by `isobmff`.
 h264   = []
@@ -110,6 +112,16 @@ mpeg-pes = { path = "../mpeg-pes", default-features = false }
 [[bench]]
 name = "rbsp"
 harness = false
+
+[[test]]
+name = "av1_fixtures"
+path = "tests/av1_fixtures.rs"
+required-features = ["av1", "std"]
+
+[[test]]
+name = "av1_trace_oracle"
+path = "tests/av1_trace_oracle.rs"
+required-features = ["av1", "std"]
 
 [[test]]
 name = "au_copy_linear"

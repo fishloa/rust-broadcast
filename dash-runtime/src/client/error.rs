@@ -206,6 +206,13 @@ pub enum Error {
     /// [`super::DashClient::retry_mpd`].
     #[error("MPD rejected: {0}")]
     Mpd(MpdError),
+    /// An imported MPD was delivered for a Linked Period no longer waiting.
+    #[error("imported MPD {id} was not requested")]
+    #[non_exhaustive]
+    UnrequestedImportedMpd {
+        /// The imported MPD id.
+        id: u32,
+    },
     /// A `UTCTiming` answer for a request the client does not wait for
     /// (answered twice, abandoned after its timeout, or never made).
     #[error("UTC request {id:?} was not requested")]
@@ -240,6 +247,27 @@ pub enum Error {
     /// being fetched.
     #[error("the Representation cannot be switched now")]
     NotSwitchable,
+    /// An alternative MPD was delivered for an event the client did not
+    /// request one for.
+    #[error("alternative MPD {id} was not requested")]
+    #[non_exhaustive]
+    UnrequestedAlternativeMpd {
+        /// `Event@id`.
+        id: u64,
+    },
+    /// [`super::DashClient::seek_to`] outside the presentation: past its
+    /// end, outside the time-shift window of a dynamic one, or before an
+    /// MPD is held.
+    #[error("seek to {at:?} is outside {earliest:?}..={latest:?}")]
+    #[non_exhaustive]
+    SeekOutOfRange {
+        /// The requested presentation time.
+        at: core::time::Duration,
+        /// The earliest reachable time, when known.
+        earliest: Option<core::time::Duration>,
+        /// The latest reachable time, when known.
+        latest: Option<core::time::Duration>,
+    },
 }
 
 impl Error {

@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// One item extent: a contiguous run of bytes of an item's data (§8.11.3.2.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

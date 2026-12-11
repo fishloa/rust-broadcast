@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// A child of an RTP/SRTP/reception hint sample entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

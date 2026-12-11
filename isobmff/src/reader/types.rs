@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// One identified media data box (`imda`, §8.1.4) the walk has passed.
 ///
 /// A `DataEntryImdaBox` (`imdt`) or `DataEntrySeqNumImdaBox` (`snim`) data
@@ -10,8 +9,8 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct IdentifiedMediaData {
-    pub(super)     identifier: u32,
-    pub(super)     payload: ByteRange,
+    pub(super) identifier: u32,
+    pub(super) payload: ByteRange,
 }
 
 impl IdentifiedMediaData {
@@ -136,7 +135,10 @@ pub(super) fn uses_unknown_data_entry(
 }
 
 /// Which file holds the data of a sample with this description index.
-pub(super) fn data_reference_location(bases: &[DataReferenceBase], description_index: u32) -> SampleLocation {
+pub(super) fn data_reference_location(
+    bases: &[DataReferenceBase],
+    description_index: u32,
+) -> SampleLocation {
     let external = description_index
         .checked_sub(1)
         .and_then(|index| usize::try_from(index).ok())
@@ -215,13 +217,13 @@ pub enum Mode {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ReaderConfig {
-    pub(super)     limits: Limits,
-    pub(super)     total_len: Option<u64>,
-    pub(super)     order: SampleOrder,
-    pub(super)     source: Source,
-    pub(super)     mode: Mode,
-    pub(super)     damage_policy: broadcast_core::damage::DamagePolicy,
-    pub(super)     registry: Option<crate::registry::BoxRegistry>,
+    pub(super) limits: Limits,
+    pub(super) total_len: Option<u64>,
+    pub(super) order: SampleOrder,
+    pub(super) source: Source,
+    pub(super) mode: Mode,
+    pub(super) damage_policy: broadcast_core::damage::DamagePolicy,
+    pub(super) registry: Option<crate::registry::BoxRegistry>,
 }
 
 impl ReaderConfig {

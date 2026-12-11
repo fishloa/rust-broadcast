@@ -155,7 +155,6 @@ fn read_sized(bytes: &[u8], cursor: &mut usize, size: usize, what: &'static str)
     Ok(value)
 }
 
-
 /// Validate a byte width already read as a `usize`, without round-tripping it
 /// through the on-wire nibble.
 fn checked_width(size: usize, what: &'static str) -> Result<usize> {
@@ -198,17 +197,17 @@ fn write_sized(
     Ok(())
 }
 
-mod ids;
-mod location;
-mod info;
-mod reference;
 mod groups;
+mod ids;
+mod info;
+mod location;
 mod properties;
-pub use ids::*;
-pub use location::*;
-pub use info::*;
-pub use reference::*;
+mod reference;
 pub use groups::*;
+pub use ids::*;
+pub use info::*;
+pub use location::*;
 pub use properties::*;
+pub use reference::*;
 #[cfg(test)]
 mod tests;

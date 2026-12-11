@@ -633,7 +633,11 @@ impl Reader {
 
     /// Keep one top-level box outside `ftyp`/`moov`/`mdat` so a rewrite can
     /// reproduce it in place.
-    pub(super) fn tag_imda(&mut self, head_offset: u64, (identifier, payload_offset): (u32, usize)) {
+    pub(super) fn tag_imda(
+        &mut self,
+        head_offset: u64,
+        (identifier, payload_offset): (u32, usize),
+    ) {
         let start = head_offset.saturating_add(payload_offset as u64);
         let tag = |range: &mut MdatRange| {
             if range.start() == start {
@@ -915,6 +919,4 @@ impl Reader {
             Err(err) => Err(err),
         }
     }
-
-
 }

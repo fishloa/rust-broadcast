@@ -359,4 +359,3 @@ impl Serialize for ObjectDescriptorBox {
         Ok(cursor)
     }
 }
-

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `payload::st2110_20`: SMPTE ST 2110-20:2022 uncompressed video (on RFC 4175): `VideoPayload` (Extended Sequence Number, SRD headers, segments and padding, byte-exact parse/serialize; more than three headers are read, as RFC 4175 allows), `pgroup` (Tables 1 to 4), `VideoFormat`, `packetise` (General and Block Packing Modes, `PacketPlan` ranges into the picture), `depacketise` (pictures checked for exact coverage in row and offset order, held as they arrive under the caller's `DepacketiseLimits`, with a `Damage` for each dropped one) and `fmtp::VideoFmtp` with the §7 value enums, `Dimension`, kept unknown entries (`FmtpParam`) and `conformance_findings` (#4540).
+- `Error::LimitExceeded` (a caller-supplied limit, checked before allocating).
+- `payload::st2110_30`: SMPTE ST 2110-30:2025 PCM audio: `PcmFormat`, `decode_samples`/`encode_samples` (L16, L24), `frames_per_packet`/`packet_time`/`packet_frames`, `ConformanceLevel` with the §7 sender and receiver tables, `AudioFmtp` (unknown entries kept)/`ChannelOrder`/`ChannelGroup` (§6.2.2 `channel-order`) and `depacketise` (#4540).
+
 ### Documentation
 
 - README example reads its one small document through `broadcast_common::bounded` with an explicit limit instead of `std::fs::read`.

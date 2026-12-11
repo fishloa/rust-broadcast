@@ -334,7 +334,10 @@ impl Reader {
         MovieBox::parse_notes(source, Some(&mut sink), &self.config.limits)
     }
 
-    pub(super) fn movie_metadata(&self, movie: &MovieBox) -> Result<Option<crate::metadata::Metadata>> {
+    pub(super) fn movie_metadata(
+        &self,
+        movie: &MovieBox,
+    ) -> Result<Option<crate::metadata::Metadata>> {
         movie.metadata(&self.config.limits)
     }
 
@@ -934,4 +937,3 @@ impl Reader {
         Ok(Some(sample))
     }
 }
-

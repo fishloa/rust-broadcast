@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// Total order over two heads: the configured primary key, ties broken by
 /// `moov` track order.
 pub(super) fn compare_samples(
@@ -168,16 +167,16 @@ pub(super) fn fragment_aux(
 /// `udta`, gathered once so both track-info builders agree.
 #[derive(Default)]
 pub(super) struct TrackDescription {
-    pub(super)     extended_language: Option<crate::track_desc::ExtendedLanguageBox>,
-    pub(super)     track_groups: Option<crate::track_desc::TrackGroupBox>,
-    pub(super)     kinds: Vec<crate::track_desc::KindBox>,
-    pub(super)     labels: Vec<crate::audio_boxes::LabelBox>,
-    pub(super)     loudness: Option<crate::audio_boxes::LoudnessBox>,
-    pub(super)     track_selection: Option<crate::track_desc::TrackSelectionBox>,
-    pub(super)     media_header: Option<crate::init_segment::MediaInformationHeader>,
-    pub(super)     subtracks: Vec<crate::track_desc::SubTrackBox>,
-    pub(super)     hint_information: Option<crate::hint::HintInformationBox>,
-    pub(super)     hint_statistics: Option<crate::hint::HintStatisticsBox>,
+    pub(super) extended_language: Option<crate::track_desc::ExtendedLanguageBox>,
+    pub(super) track_groups: Option<crate::track_desc::TrackGroupBox>,
+    pub(super) kinds: Vec<crate::track_desc::KindBox>,
+    pub(super) labels: Vec<crate::audio_boxes::LabelBox>,
+    pub(super) loudness: Option<crate::audio_boxes::LoudnessBox>,
+    pub(super) track_selection: Option<crate::track_desc::TrackSelectionBox>,
+    pub(super) media_header: Option<crate::init_segment::MediaInformationHeader>,
+    pub(super) subtracks: Vec<crate::track_desc::SubTrackBox>,
+    pub(super) hint_information: Option<crate::hint::HintInformationBox>,
+    pub(super) hint_statistics: Option<crate::hint::HintStatisticsBox>,
 }
 
 /// The track's decoder pre-roll from its `roll`/`prol` sample group (§10.1).
@@ -396,12 +395,20 @@ pub(super) fn build_track_info(
 }
 
 /// One track's `stbl` box, from the supplied `moov` bytes.
-pub(super) fn track_stbl<'a>(moov: &'a [u8], track_index: usize, limits: &Limits) -> Result<Option<&'a [u8]>> {
+pub(super) fn track_stbl<'a>(
+    moov: &'a [u8],
+    track_index: usize,
+    limits: &Limits,
+) -> Result<Option<&'a [u8]>> {
     track_minf_child(moov, track_index, b"stbl", limits)
 }
 
 /// One track's `dref` box (`minf`/`dinf`/`dref`), bytes in `moov`.
-pub(super) fn track_dref<'a>(moov: &'a [u8], track_index: usize, limits: &Limits) -> Result<Option<&'a [u8]>> {
+pub(super) fn track_dref<'a>(
+    moov: &'a [u8],
+    track_index: usize,
+    limits: &Limits,
+) -> Result<Option<&'a [u8]>> {
     let Some(dinf) = track_minf_child(moov, track_index, b"dinf", limits)? else {
         return Ok(None);
     };

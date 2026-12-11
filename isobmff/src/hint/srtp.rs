@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// The timescale of an RTP hint track (`tims`, §9.1.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// The `item_type` four-CC of an [`ItemInfoEntry`] (§8.11.6.3).
 ///
 /// The coded-image, derived-image and metadata types are the ones ISO/IEC

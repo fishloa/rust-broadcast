@@ -276,15 +276,15 @@ pub const ALTT: [u8; BOX_TYPE_SIZE] = *b"altt";
 
 mod basic;
 mod camera;
-mod transitions;
-mod matrices;
 mod derived;
+mod matrices;
+mod transitions;
 
 pub use basic::*;
 pub use camera::*;
-pub use transitions::*;
-pub use matrices::*;
 pub use derived::*;
+pub use matrices::*;
+pub use transitions::*;
 
 #[cfg(test)]
 mod tests;

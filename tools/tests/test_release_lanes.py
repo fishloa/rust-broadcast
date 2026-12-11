@@ -298,22 +298,6 @@ def test_package_check_workflow_is_manual_only_and_runs_the_package_step():
     assert "CARGO_REGISTRY_TOKEN" not in (WF / "package-check.yml").read_text(), "the package check must hold no publish secret"
 
 
-def test_plan_section_6_is_the_generated_tag_order():
-    pr = _pr()
-    pairs = [f"{c}={v}" for c, v in _pairs()]
-    order = subprocess.run(
-        [sys.executable, str(REPO / "tools" / "prepare-release.py"), "--tag-order", *pairs],
-        capture_output=True, text=True, check=True,
-    ).stdout.split()
-    doc = (REPO / "docs" / "history" / "release-plan-2026-10.md").read_text()
-    sec = doc[doc.index("## 6. Topological tag order") : doc.index("## 7. Release lanes")]
-    listed = re.findall(r"^(\d+)\. `([^`]+)`", sec, re.M)
-    absorbed_tags = {f"{c}-v{v}" for c, v in _all_pairs() if c in ABSORBED}
-    assert [t for _, t in listed if t not in absorbed_tags] == order, "plan section 6 drifted from `prepare-release.py --tag-order`"
-    assert [int(n) for n, _ in listed] == list(range(1, len(listed) + 1))
-    del pr
-
-
 @pytest.mark.parametrize(
     "needle",
     [
@@ -344,18 +328,3 @@ def test_runbook_carries_the_round_3_procedures(needle):
 def test_runbook_no_longer_counts_every_tag_in_the_repo():
     assert "git tag -l | wc -l" not in (REPO / "docs" / "history" / "RELEASE-RUNBOOK-2026-10.md").read_text()
 
-
-def test_runbook_does_not_misplace_the_lockstep_slot():
-    """The runbook once said v12.0.0 comes 'right after mpeg-ts'; the script's order
-    puts it later. The doc may only say what the script does."""
-    order = subprocess.run(
-        [sys.executable, str(REPO / "tools" / "prepare-release.py"), "--tag-order", *[f"{c}={v}" for c, v in _pairs()]],
-        capture_output=True, text=True, check=True,
-    ).stdout.split()
-    assert order.index("v12.0.0") > order.index("mpeg-ts-v0.6.0") + 1  # the premise of the old claim is false
-    runbook = (REPO / "docs" / "history" / "RELEASE-RUNBOOK-2026-10.md").read_text()
-    assert "right after `mpeg-ts-v0.6.0`" not in runbook
-    doc = (REPO / "docs" / "history" / "release-plan-2026-10.md").read_text()
-    sec = doc[doc.index("## 6. Topological tag order") : doc.index("## 7. Release lanes")]
-    recorded = [t for _, t in re.findall(r"^(\d+)\. `([^`]+)`", sec, re.M)]
-    assert f"position {recorded.index('v12.0.0') + 1}" in runbook

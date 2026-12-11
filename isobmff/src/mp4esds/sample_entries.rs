@@ -266,4 +266,3 @@ impl Serialize for Mp4sSampleEntry {
         Ok(cursor)
     }
 }
-

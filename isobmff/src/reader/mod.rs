@@ -384,20 +384,20 @@ fn need_step<'a>(range: ByteRange) -> Result<Step<'a>> {
     Ok(Step::Need(range))
 }
 
-mod types;
-mod state;
-mod scan;
 mod helpers;
+mod scan;
+mod state;
+mod types;
 use helpers::*;
-mod fragment_scan;
 mod fragment_resolve;
+mod fragment_scan;
 mod track;
 use track::*;
 mod sanitize;
 use sanitize::*;
 
-pub use types::*;
 pub use state::*;
+pub use types::*;
 
 #[cfg(test)]
 mod tests;

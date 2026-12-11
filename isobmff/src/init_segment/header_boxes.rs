@@ -1,6 +1,5 @@
-use super::*;
 use super::support::*;
-
+use super::*;
 
 // ---------------------------------------------------------------------------
 // MovieHeaderBox — mvhd (ISO/IEC 14496-12:2026 §8.2.2)
@@ -47,18 +46,24 @@ pub(super) const MVHD_V1_LEN: usize = 120;
 /// Reserved bytes between `volume` and `matrix` (§8.2.2.2).
 pub(super) const MVHD_RESERVED_LEN: usize = 10;
 /// `mvhd` v0 reserved-bytes offset, right after `volume` (§8.2.2.2).
-pub(super) const MVHD_V0_RESERVED_OFFSET: usize = MVHD_V0_VOLUME_OFFSET + core::mem::size_of::<u16>();
+pub(super) const MVHD_V0_RESERVED_OFFSET: usize =
+    MVHD_V0_VOLUME_OFFSET + core::mem::size_of::<u16>();
 /// `mvhd` v0 `pre_defined` offset, right after the matrix (§8.2.2.2).
 pub(super) const MVHD_V0_PRE_DEFINED_OFFSET: usize = MVHD_V0_MATRIX_OFFSET + MATRIX_WIRE_LEN;
 /// `mvhd` v1 reserved-bytes offset, right after `volume` (§8.2.2.2).
-pub(super) const MVHD_V1_RESERVED_OFFSET: usize = MVHD_V1_VOLUME_OFFSET + core::mem::size_of::<u16>();
+pub(super) const MVHD_V1_RESERVED_OFFSET: usize =
+    MVHD_V1_VOLUME_OFFSET + core::mem::size_of::<u16>();
 /// `mvhd` v1 `pre_defined` offset, right after the matrix (§8.2.2.2).
 pub(super) const MVHD_V1_PRE_DEFINED_OFFSET: usize = MVHD_V1_MATRIX_OFFSET + MATRIX_WIRE_LEN;
 /// `pre_defined` bytes at the end of `mvhd` (§8.2.2.2).
 pub(super) const MVHD_PRE_DEFINED_LEN: usize = 24;
 
 /// A fixed run of reserved bytes at `offset`, carried verbatim.
-pub(super) fn bytes_for<const N: usize>(bytes: &[u8], offset: usize, what: &'static str) -> Result<[u8; N]> {
+pub(super) fn bytes_for<const N: usize>(
+    bytes: &[u8],
+    offset: usize,
+    what: &'static str,
+) -> Result<[u8; N]> {
     need_in(bytes, offset + N, what)?;
     let mut out = [0u8; N];
     out.copy_from_slice(&bytes[offset..offset + N]);
@@ -366,17 +371,23 @@ pub(super) const TKHD_RESERVED_PAIR_LEN: usize = 8;
 /// The reserved field after `volume` in `tkhd` (§8.3.2.2).
 pub(super) const TKHD_TRAILING_RESERVED_LEN: usize = 2;
 /// `tkhd` v0 reserved-word offset, right after `track_ID` (§8.3.2.2).
-pub(super) const TKHD_V0_RESERVED_OFFSET: usize = TKHD_V0_TRACK_ID_OFFSET + core::mem::size_of::<u32>();
+pub(super) const TKHD_V0_RESERVED_OFFSET: usize =
+    TKHD_V0_TRACK_ID_OFFSET + core::mem::size_of::<u32>();
 /// `tkhd` v0 reserved-pair offset, right after `duration` (§8.3.2.2).
-pub(super) const TKHD_V0_RESERVED_PAIR_OFFSET: usize = TKHD_V0_DURATION_OFFSET + core::mem::size_of::<u32>();
+pub(super) const TKHD_V0_RESERVED_PAIR_OFFSET: usize =
+    TKHD_V0_DURATION_OFFSET + core::mem::size_of::<u32>();
 /// `tkhd` v0 trailing-reserved offset, right after `volume` (§8.3.2.2).
-pub(super) const TKHD_V0_TRAILING_RESERVED_OFFSET: usize = TKHD_V0_VOLUME_OFFSET + core::mem::size_of::<i16>();
+pub(super) const TKHD_V0_TRAILING_RESERVED_OFFSET: usize =
+    TKHD_V0_VOLUME_OFFSET + core::mem::size_of::<i16>();
 /// `tkhd` v1 reserved-word offset, right after `track_ID` (§8.3.2.2).
-pub(super) const TKHD_V1_RESERVED_OFFSET: usize = TKHD_V1_TRACK_ID_OFFSET + core::mem::size_of::<u32>();
+pub(super) const TKHD_V1_RESERVED_OFFSET: usize =
+    TKHD_V1_TRACK_ID_OFFSET + core::mem::size_of::<u32>();
 /// `tkhd` v1 reserved-pair offset, right after `duration` (§8.3.2.2).
-pub(super) const TKHD_V1_RESERVED_PAIR_OFFSET: usize = TKHD_V1_DURATION_OFFSET + core::mem::size_of::<u64>();
+pub(super) const TKHD_V1_RESERVED_PAIR_OFFSET: usize =
+    TKHD_V1_DURATION_OFFSET + core::mem::size_of::<u64>();
 /// `tkhd` v1 trailing-reserved offset, right after `volume` (§8.3.2.2).
-pub(super) const TKHD_V1_TRAILING_RESERVED_OFFSET: usize = TKHD_V1_VOLUME_OFFSET + core::mem::size_of::<i16>();
+pub(super) const TKHD_V1_TRAILING_RESERVED_OFFSET: usize =
+    TKHD_V1_VOLUME_OFFSET + core::mem::size_of::<i16>();
 
 /// Four-CC of the Track Header Box (`tkhd`, ISO/IEC 14496-12:2026 §8.3.2).
 pub const TKHD: [u8; 4] = *b"tkhd";
@@ -636,7 +647,8 @@ pub(super) const MDHD_V0_LANGUAGE_OFFSET: usize = 28;
 /// `mdhd` v0 box length (§8.4.2.2).
 pub(super) const MDHD_V0_LEN: usize = 32;
 /// `mdhd` v0 `quality` offset, right after `language` (§8.4.2.2).
-pub(super) const MDHD_V0_QUALITY_OFFSET: usize = MDHD_V0_LANGUAGE_OFFSET + core::mem::size_of::<u16>();
+pub(super) const MDHD_V0_QUALITY_OFFSET: usize =
+    MDHD_V0_LANGUAGE_OFFSET + core::mem::size_of::<u16>();
 /// `mdhd` v1 creation_time offset (§8.4.2.2).
 pub(super) const MDHD_V1_CREATION_TIME_OFFSET: usize = 12;
 /// `mdhd` v1 modification_time offset (§8.4.2.2).
@@ -650,7 +662,8 @@ pub(super) const MDHD_V1_LANGUAGE_OFFSET: usize = 40;
 /// `mdhd` v1 box length (§8.4.2.2).
 pub(super) const MDHD_V1_LEN: usize = 44;
 /// `mdhd` v1 `quality` offset, right after `language` (§8.4.2.2).
-pub(super) const MDHD_V1_QUALITY_OFFSET: usize = MDHD_V1_LANGUAGE_OFFSET + core::mem::size_of::<u16>();
+pub(super) const MDHD_V1_QUALITY_OFFSET: usize =
+    MDHD_V1_LANGUAGE_OFFSET + core::mem::size_of::<u16>();
 /// `quality` and reserved fields after `language` (§8.4.2.2).
 pub(super) const MDHD_QUALITY_RESERVED_LEN: usize = 2;
 
@@ -1105,9 +1118,11 @@ pub(super) const HMHD_BODY_LEN: usize = 16;
 /// Body offset of `maxbitrate`, after the two 16-bit PDU sizes (§12.4.3.1).
 pub(super) const HMHD_MAX_BITRATE_OFFSET: usize = 2 * core::mem::size_of::<u16>();
 /// Body offset of `avgbitrate` (§12.4.3.1).
-pub(super) const HMHD_AVG_BITRATE_OFFSET: usize = HMHD_MAX_BITRATE_OFFSET + core::mem::size_of::<u32>();
+pub(super) const HMHD_AVG_BITRATE_OFFSET: usize =
+    HMHD_MAX_BITRATE_OFFSET + core::mem::size_of::<u32>();
 /// Body offset of the trailing reserved word (§12.4.3.1).
-pub(super) const HMHD_RESERVED_OFFSET: usize = HMHD_AVG_BITRATE_OFFSET + core::mem::size_of::<u32>();
+pub(super) const HMHD_RESERVED_OFFSET: usize =
+    HMHD_AVG_BITRATE_OFFSET + core::mem::size_of::<u32>();
 
 /// Null Media Header Box (`nmhd`) — ISO/IEC 14496-12:2026 §8.4.5.2.
 ///

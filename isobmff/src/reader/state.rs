@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// Where a resynchronisation scan has reached.
 ///
 /// After a top-level box declares a size the input cannot hold, the walk looks
@@ -8,9 +7,9 @@ use super::*;
 /// next byte to examine, and the bound the caller set.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Scan {
-    pub(super)     damaged: u64,
-    pub(super)     cursor: u64,
-    pub(super)     limit: u64,
+    pub(super) damaged: u64,
+    pub(super) cursor: u64,
+    pub(super) limit: u64,
 }
 
 /// The outstanding byte demand.
@@ -52,15 +51,15 @@ impl Pending {
 /// One track's cursor and the `moov` track index it was built from.
 #[derive(Debug, Clone)]
 pub(super) struct CursorSlot {
-    pub(super)     track_index: usize,
-    pub(super)     state: CursorState,
+    pub(super) track_index: usize,
+    pub(super) state: CursorState,
 }
 
 /// A raw `stsd` entry taken from the supplied `moov` bytes.
 pub(super) struct RawEntry {
-    pub(super)     fourcc: [u8; BOX_TYPE_SIZE],
-    pub(super)     body: Vec<u8>,
-    pub(super)     offset: u64,
+    pub(super) fourcc: [u8; BOX_TYPE_SIZE],
+    pub(super) body: Vec<u8>,
+    pub(super) offset: u64,
 }
 
 /// One protected track's `tenc` defaults, resolved from the `sinf` of its
@@ -68,8 +67,8 @@ pub(super) struct RawEntry {
 /// that replace them per run of samples.
 #[derive(Debug, Clone)]
 pub(super) struct TrackCrypto {
-    pub(super)     tenc: Option<TrackEncryptionBox>,
-    pub(super)     groups: Option<crate::seig::KeyGroups>,
+    pub(super) tenc: Option<TrackEncryptionBox>,
+    pub(super) groups: Option<crate::seig::KeyGroups>,
 }
 
 impl TrackCrypto {
@@ -91,16 +90,16 @@ impl TrackCrypto {
 /// fragment's own following `mdat` has arrived stays a separate question.
 #[derive(Debug)]
 pub(super) struct FragmentState {
-    pub(super)     offset: u64,
-    pub(super)     range: ByteRange,
-    pub(super)     moof: Option<MovieFragmentBox>,
-    pub(super)     mdats: Vec<MdatRange>,
-    pub(super)     preceding: usize,
-    pub(super)     tried_preceding: bool,
-    pub(super)     tried_mdats: usize,
-    pub(super)     before: Vec<crate::box_support::OpaqueBox>,
-    pub(super)     before_split: usize,
-    pub(super)     layout: Option<crate::frag_layout::FragmentLayout>,
+    pub(super) offset: u64,
+    pub(super) range: ByteRange,
+    pub(super) moof: Option<MovieFragmentBox>,
+    pub(super) mdats: Vec<MdatRange>,
+    pub(super) preceding: usize,
+    pub(super) tried_preceding: bool,
+    pub(super) tried_mdats: usize,
+    pub(super) before: Vec<crate::box_support::OpaqueBox>,
+    pub(super) before_split: usize,
+    pub(super) layout: Option<crate::frag_layout::FragmentLayout>,
 }
 
 impl FragmentState {
@@ -128,8 +127,8 @@ impl FragmentState {
 /// measured from (the first byte after the box, §8.14.3).
 #[derive(Debug)]
 pub(super) struct SegmentIndex {
-    pub(super)     index: SegmentIndexBox,
-    pub(super)     anchor: u64,
+    pub(super) index: SegmentIndexBox,
+    pub(super) anchor: u64,
 }
 
 /// Where a fragmented seek is in its byte-driven search for an index.
@@ -146,28 +145,28 @@ pub(super) enum SeekPhase {
 /// A seek that needs index bytes before it can move the walk.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SeekRequest {
-    pub(super)     track: TrackId,
-    pub(super)     decode_time: u64,
-    pub(super)     phase: SeekPhase,
+    pub(super) track: TrackId,
+    pub(super) decode_time: u64,
+    pub(super) phase: SeekPhase,
     /// A nested index is followed only to an offset at or past this one, so a
     /// reference loop cannot hold the walk.
-    pub(super)     floor: u64,
+    pub(super) floor: u64,
     /// The end of the farthest-reaching index of the track seen so far: where
     /// the next index starts when a fragment is met inside the indexed span.
-    pub(super)     resume: Option<u64>,
+    pub(super) resume: Option<u64>,
     /// The last reference of the latest index of the track seen: where the
     /// seek lands when the time lies past everything indexed.
-    pub(super)     tail: Option<IndexEntry>,
+    pub(super) tail: Option<IndexEntry>,
     /// Take the last reference of an index the time lies past.
-    pub(super)     clamp: bool,
+    pub(super) clamp: bool,
 }
 
 /// One reference of a `sidx`: the box it names and whether that box is a
 /// nested index (`reference_type` 1) rather than a `moof`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct IndexEntry {
-    pub(super)     offset: u64,
-    pub(super)     nested: bool,
+    pub(super) offset: u64,
+    pub(super) nested: bool,
 }
 
 /// Where a time falls among one index's references.
@@ -191,19 +190,19 @@ pub(super) enum FragmentStep {
 /// the reader's per-track cursors are advanced.
 #[derive(Debug)]
 pub(super) struct ResolvedFragment {
-    pub(super)     info: FragmentInfo,
-    pub(super)     samples: Vec<SampleRef>,
-    pub(super)     truncated: bool,
+    pub(super) info: FragmentInfo,
+    pub(super) samples: Vec<SampleRef>,
+    pub(super) truncated: bool,
     /// A `senc` with multi-key entries matched neither key index width.
-    pub(super)     key_index_width_unsettled: bool,
+    pub(super) key_index_width_unsettled: bool,
     /// Per track: the `moov` track index, the decode time after the fragment
     /// and the sample count after it.
-    pub(super)     cursors: Vec<(usize, u64, u32)>,
+    pub(super) cursors: Vec<(usize, u64, u32)>,
     /// A `tfdt` that states a time before the track's running time: the
     /// track, the stated time and the running time.
-    pub(super)     regressions: Vec<(TrackId, u64, u64)>,
+    pub(super) regressions: Vec<(TrackId, u64, u64)>,
     /// Tracks the `moof` carries more than one `traf` for.
-    pub(super)     repeated: Vec<TrackId>,
+    pub(super) repeated: Vec<TrackId>,
 }
 
 /// What the walk does with a fragment whose runs do not all resolve inside the
@@ -221,11 +220,11 @@ pub(super) enum Unresolved {
 /// A fragment whose samples are resolved and waiting to be handed out.
 #[derive(Debug)]
 pub(super) struct ReadyFragment {
-    pub(super)     info: FragmentInfo,
-    pub(super)     prelude: Vec<FragmentPrelude>,
-    pub(super)     samples: Vec<SampleRef>,
-    pub(super)     next: usize,
-    pub(super)     emitted: bool,
+    pub(super) info: FragmentInfo,
+    pub(super) prelude: Vec<FragmentPrelude>,
+    pub(super) samples: Vec<SampleRef>,
+    pub(super) next: usize,
+    pub(super) emitted: bool,
 }
 
 /// The sans-IO MP4 reader. See the [module docs](self).
@@ -288,76 +287,76 @@ pub(super) struct ReadyFragment {
 /// instead, for a validator.
 #[derive(Debug)]
 pub struct Reader {
-    pub(super)     config: ReaderConfig,
-    pub(super)     pending: Option<Pending>,
-    pub(super)     pos: u64,
-    pub(super)     highest_requested: u64,
-    pub(super)     saw_mdat: bool,
-    pub(super)     saw_moof: bool,
-    pub(super)     saw_file_meta: bool,
-    pub(super)     movie: Option<MovieBox>,
-    pub(super)     brand: Option<FileTypeBox>,
-    pub(super)     extended_type: Option<crate::segments::ExtendedTypeBox>,
-    pub(super)     original_type: Option<crate::segments::OriginalFileTypeBox>,
-    pub(super)     bootstrap_info: Option<crate::adobe::BootstrapInfoBox>,
-    pub(super)     fragment_random_access: Option<crate::adobe::FragmentRandomAccessBox>,
-    pub(super)     pending_prelude: Vec<FragmentPrelude>,
-    pub(super)     identified_media: Vec<IdentifiedMediaData>,
-    pub(super)     sample_references: Vec<Vec<DataReferenceBase>>,
-    pub(super)     warnings: Vec<Warning>,
-    pub(super)     reports: VecDeque<broadcast_core::damage::Damage>,
-    pub(super)     deferred_warning: Option<Warning>,
-    pub(super)     scan: Option<Scan>,
-    pub(super)     mdat_truncation_reported: bool,
-    pub(super)     fragment_truncation_reported: bool,
-    pub(super)     tracks: Vec<TrackInfo>,
-    pub(super)     cursors: Vec<CursorSlot>,
-    pub(super)     emitted_tracks: bool,
-    pub(super)     metadata: Option<MovieMetadata>,
-    pub(super)     emitted_metadata: bool,
-    pub(super)     done: bool,
-    pub(super)     fragmented: bool,
-    pub(super)     trex: Vec<TrackExtendsBox>,
-    pub(super)     crypto: Vec<Option<TrackCrypto>>,
-    pub(super)     progressive_iv_sizes: Vec<Option<u8>>,
-    pub(super)     decode_times: Vec<u64>,
+    pub(super) config: ReaderConfig,
+    pub(super) pending: Option<Pending>,
+    pub(super) pos: u64,
+    pub(super) highest_requested: u64,
+    pub(super) saw_mdat: bool,
+    pub(super) saw_moof: bool,
+    pub(super) saw_file_meta: bool,
+    pub(super) movie: Option<MovieBox>,
+    pub(super) brand: Option<FileTypeBox>,
+    pub(super) extended_type: Option<crate::segments::ExtendedTypeBox>,
+    pub(super) original_type: Option<crate::segments::OriginalFileTypeBox>,
+    pub(super) bootstrap_info: Option<crate::adobe::BootstrapInfoBox>,
+    pub(super) fragment_random_access: Option<crate::adobe::FragmentRandomAccessBox>,
+    pub(super) pending_prelude: Vec<FragmentPrelude>,
+    pub(super) identified_media: Vec<IdentifiedMediaData>,
+    pub(super) sample_references: Vec<Vec<DataReferenceBase>>,
+    pub(super) warnings: Vec<Warning>,
+    pub(super) reports: VecDeque<broadcast_core::damage::Damage>,
+    pub(super) deferred_warning: Option<Warning>,
+    pub(super) scan: Option<Scan>,
+    pub(super) mdat_truncation_reported: bool,
+    pub(super) fragment_truncation_reported: bool,
+    pub(super) tracks: Vec<TrackInfo>,
+    pub(super) cursors: Vec<CursorSlot>,
+    pub(super) emitted_tracks: bool,
+    pub(super) metadata: Option<MovieMetadata>,
+    pub(super) emitted_metadata: bool,
+    pub(super) done: bool,
+    pub(super) fragmented: bool,
+    pub(super) trex: Vec<TrackExtendsBox>,
+    pub(super) crypto: Vec<Option<TrackCrypto>>,
+    pub(super) progressive_iv_sizes: Vec<Option<u8>>,
+    pub(super) decode_times: Vec<u64>,
     /// Per track: whether a fragment has played since the walk was last
     /// repositioned, so its running decode time means something.
-    pub(super)     played: Vec<bool>,
-    pub(super)     sample_counts: Vec<u32>,
-    pub(super)     fragments: VecDeque<FragmentState>,
-    pub(super)     top_level: Vec<TopLevelBox>,
-    pub(super)     carried_bytes: u64,
-    pub(super)     ready: Option<ReadyFragment>,
-    pub(super)     ready_queue: alloc::collections::VecDeque<ReadyFragment>,
-    pub(super)     last_fragment: Option<(u64, Vec<SampleRef>)>,
-    pub(super)     open_box: Option<ByteRange>,
-    pub(super)     indexes: Vec<SegmentIndex>,
-    pub(super)     index: crate::frag_layout::FragmentIndex,
-    pub(super)     sidx_count: usize,
-    pub(super)     first_sidx: Option<OpaqueBox>,
-    pub(super)     first_ssix: Option<OpaqueBox>,
-    pub(super)     last_ssix_offset: Option<u64>,
-    pub(super)     seen_sidx_times: Vec<u64>,
-    pub(super)     seen_sidx_offsets: Vec<u64>,
-    pub(super)     between: Vec<crate::box_support::OpaqueBox>,
-    pub(super)     pre_moov_between: usize,
-    pub(super)     between_at_mdat: usize,
-    pub(super)     media_lead: Option<ByteRange>,
-    pub(super)     leading_mdats: Option<ByteRange>,
-    pub(super)     first_chunk: Option<u64>,
-    pub(super)     mdat_header: crate::plan::MdatHeaderForm,
-    pub(super)     mdats: Vec<crate::plan::MdatSpan>,
-    pub(super)     mdat_layout_warned: bool,
-    pub(super)     track_fragments: Vec<u64>,
-    pub(super)     last_mdat: Option<MdatRange>,
-    pub(super)     earlier_mdats: alloc::collections::VecDeque<MdatRange>,
-    pub(super)     behind_claimed: u64,
-    pub(super)     subsegment_index: Option<crate::index_boxes::SubsegmentIndexBox>,
-    pub(super)     level_assignment: Option<crate::index_boxes::LevelAssignmentBox>,
-    pub(super)     seek: Option<SeekRequest>,
+    pub(super) played: Vec<bool>,
+    pub(super) sample_counts: Vec<u32>,
+    pub(super) fragments: VecDeque<FragmentState>,
+    pub(super) top_level: Vec<TopLevelBox>,
+    pub(super) carried_bytes: u64,
+    pub(super) ready: Option<ReadyFragment>,
+    pub(super) ready_queue: alloc::collections::VecDeque<ReadyFragment>,
+    pub(super) last_fragment: Option<(u64, Vec<SampleRef>)>,
+    pub(super) open_box: Option<ByteRange>,
+    pub(super) indexes: Vec<SegmentIndex>,
+    pub(super) index: crate::frag_layout::FragmentIndex,
+    pub(super) sidx_count: usize,
+    pub(super) first_sidx: Option<OpaqueBox>,
+    pub(super) first_ssix: Option<OpaqueBox>,
+    pub(super) last_ssix_offset: Option<u64>,
+    pub(super) seen_sidx_times: Vec<u64>,
+    pub(super) seen_sidx_offsets: Vec<u64>,
+    pub(super) between: Vec<crate::box_support::OpaqueBox>,
+    pub(super) pre_moov_between: usize,
+    pub(super) between_at_mdat: usize,
+    pub(super) media_lead: Option<ByteRange>,
+    pub(super) leading_mdats: Option<ByteRange>,
+    pub(super) first_chunk: Option<u64>,
+    pub(super) mdat_header: crate::plan::MdatHeaderForm,
+    pub(super) mdats: Vec<crate::plan::MdatSpan>,
+    pub(super) mdat_layout_warned: bool,
+    pub(super) track_fragments: Vec<u64>,
+    pub(super) last_mdat: Option<MdatRange>,
+    pub(super) earlier_mdats: alloc::collections::VecDeque<MdatRange>,
+    pub(super) behind_claimed: u64,
+    pub(super) subsegment_index: Option<crate::index_boxes::SubsegmentIndexBox>,
+    pub(super) level_assignment: Option<crate::index_boxes::LevelAssignmentBox>,
+    pub(super) seek: Option<SeekRequest>,
     #[cfg(feature = "scan-counters")]
-    pub(super)     bytes_requested: u64,
+    pub(super) bytes_requested: u64,
     #[cfg(feature = "scan-counters")]
-    pub(super)     fragment_resolutions: usize,
+    pub(super) fragment_resolutions: usize,
 }

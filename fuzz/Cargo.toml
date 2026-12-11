@@ -19,7 +19,7 @@ broadcast-common = { path = "../broadcast-common" }
 dvb-si     = { path = "../dvb-si" }
 
 [dependencies]
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["av1", "h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio", "isobmff"] }
 broadcast-common   = { path = "../broadcast-common" }
 broadcast-net      = { path = "../broadcast-net", features = ["http-date", "url"] }
 broadcast-core = { path = "../broadcast-core" }
@@ -58,7 +58,7 @@ broadcast-client     = { path = "../broadcast-client" }
 dvb-csa        = { path = "../dvb-csa" }
 dvb-mabr       = { path = "../dvb-mabr" }
 st2022         = { path = "../st2022" }
-rist-runtime   = { path = "../rist-runtime" }
+rist-runtime   = { path = "../rist-runtime", features = ["psk"] }
 webrtc-runtime = { path = "../webrtc-runtime" }
 atsc3-route    = { path = "../atsc3-route" }
 rmt-flute      = { path = "../rmt-flute" }
@@ -249,6 +249,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "rtp_st2110"
+path = "fuzz_targets/rtp_st2110.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "rtp_reorder"
 path = "fuzz_targets/rtp_reorder.rs"
 test = false
@@ -377,6 +383,12 @@ doc  = false
 [[bin]]
 name = "isobmff_tier34_boxes"
 path = "fuzz_targets/isobmff_tier34_boxes.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "isobmff_cmaf_ari"
+path = "fuzz_targets/isobmff_cmaf_ari.rs"
 test = false
 doc  = false
 
@@ -566,6 +578,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "rist_tunnel"
+path = "fuzz_targets/rist_tunnel.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "webrtc_ice_fragment"
 path = "fuzz_targets/webrtc_ice_fragment.rs"
 test = false
@@ -634,6 +652,12 @@ doc  = false
 [[bin]]
 name = "dash_address"
 path = "fuzz_targets/dash_address.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "dash_sequence"
+path = "fuzz_targets/dash_sequence.rs"
 test = false
 doc  = false
 
@@ -760,6 +784,12 @@ doc  = false
 [[bin]]
 name = "matroska_reader"
 path = "fuzz_targets/matroska_reader.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "broadcast_bitstream_av1"
+path = "fuzz_targets/broadcast_bitstream_av1.rs"
 test = false
 doc  = false
 

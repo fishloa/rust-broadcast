@@ -161,17 +161,17 @@ const SECOND_U16_OFFSET: usize = core::mem::size_of::<u16>();
 
 // ---------------------------------------------------------------------------
 
+mod mapping;
 mod prft;
-mod sgpd;
 mod sbgp;
+mod sgpd;
 mod subs;
 mod subs_v2;
-mod mapping;
+pub use mapping::*;
 pub use prft::*;
-pub use sgpd::*;
 pub use sbgp::*;
+pub use sgpd::*;
 pub use subs::*;
 pub use subs_v2::*;
-pub use mapping::*;
 #[cfg(test)]
 mod tests;

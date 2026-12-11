@@ -42,6 +42,7 @@ TARGETS: dict[str, dict] = {
     "broadcast_bitstream_ac3": {"recipes": (("es", "ac3"), ("es", "eac3"), ("frames", "ac3"))},
     "broadcast_bitstream_ac4_syncframe": {"recipes": (("es", "ac4"), ("frames", "ac4"))},
     "broadcast_bitstream_adts": {"recipes": (("frames", "adts"), ("es", "adts"))},
+    "broadcast_bitstream_av1": {"recipes": (("file_head", ""),)},
     "broadcast_bitstream_avc_slice_header_len": {"recipes": (("es", "avc"),), **SMALL_CAP},
     "broadcast_bitstream_hevc_slice_header_len": {"recipes": (("es", "hevc"),), **SMALL_CAP},
     "broadcast_bitstream_dts_core": {"recipes": (("es", "dts"), ("frames", "dts"))},
@@ -102,6 +103,7 @@ TARGETS: dict[str, dict] = {
     "mpeg_ts_descriptor_loop": {"recipes": (("ts_desc", "loops", (bytes(8),)),)},
     "pes": {"recipes": (("ts_pes", ""), ("ps_pes", ""))},
     "rist_runtime": {"recipes": (("udp", "rtcp"),)},
+    "rist_tunnel": {"recipes": (("udp", "any"),)},
     "rmt_flute": {"recipes": (("bin", "flute"),)},
     "rtcp_packet": {"recipes": (("udp", "rtcp"),)},
     "rtmp_chunk_amf0": {"recipes": (("flv_tag", "script"),)},
@@ -144,6 +146,7 @@ SCRIPTED = "scripted scenario seeds from seed-corpus.py; no capture feeds it"
 STATE = "state-machine or parameter input derived from a header byte block; no capture of this kind"
 
 NO_SEEDS: dict[str, str] = {
+    "isobmff_cmaf_ari": "no ARI track (ISO/IEC 23009-1 Annex M) exists in any public or private fixture",
     "atsc3_route": "ATSC A/331 ROUTE is abandoned; no capture exists",
     "auth_challenge": "HTTP authentication header text; no capture of this kind",
     "auth_digest_header": "HTTP authentication header text; no capture of this kind",
@@ -160,6 +163,7 @@ NO_SEEDS: dict[str, str] = {
     "dash_base_url": "URL strings; no capture of this kind",
     "dash_client_live": SCRIPTED,
     "dash_client_static": SCRIPTED,
+    "dash_sequence": SCRIPTED,
     "dash_session": SCRIPTED,
     "demux_damage": "seeds are compiled into the target",
     "isobmff_writer_roundtrip": "synthetic track parameters, not a capture",
@@ -169,6 +173,7 @@ NO_SEEDS: dict[str, str] = {
     "rdd29": "no Dolby Atmos capture exists",
     "rtmp_client_session": "handshake and command scripts; no capture of this kind",
     "rtmp_server_session": "handshake and command scripts; no capture of this kind",
+    "rtp_st2110": "ST 2110 payloads, fmtp text and L24 samples; the st2110 fixtures are length-prefixed datagram files no extractor reads",
     "rtsp_headers": "RTSP header text; no capture of this kind",
     "rtsp_server_codec": "RTSP framing text; no capture of this kind",
     "smooth_client": "manifest and fragments are compiled into the target",

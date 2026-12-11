@@ -57,6 +57,20 @@ pub enum ParseFinding {
         /// given.
         offset: usize,
     },
+    /// An AV1 OBU was malformed or truncated, so the walker skipped it.
+    Obu {
+        /// Offset of the broken OBU within the bytes the walker was given.
+        offset: usize,
+    },
+    /// An AV1 stream broke a bitstream conformance requirement the reader can
+    /// check without decoding (for example the tile-group order of §6.10.1);
+    /// the reader went on.
+    Av1Conformance {
+        /// Offset of the OBU that broke it within the bytes walked.
+        offset: usize,
+        /// The requirement, in the specification's terms.
+        requirement: &'static str,
+    },
     /// A LAME (Xing/Info) tag did not parse.
     LameTag {
         /// Offset of the tag within the bytes the parser was given.
@@ -104,6 +118,21 @@ impl ParseFinding {
         Self::AudioFrameHeader { offset }
     }
 
+    /// The finding a malformed AV1 OBU produces.
+    #[must_use]
+    pub const fn obu(offset: usize) -> Self {
+        Self::Obu { offset }
+    }
+
+    /// The finding an AV1 conformance break produces.
+    #[must_use]
+    pub const fn av1_conformance(offset: usize, requirement: &'static str) -> Self {
+        Self::Av1Conformance {
+            offset,
+            requirement,
+        }
+    }
+
     /// The finding an unparsable LAME tag produces.
     #[must_use]
     pub const fn lame_tag(offset: usize) -> Self {
@@ -120,6 +149,8 @@ impl ParseFinding {
             Self::AccessUnit { .. } => "access unit",
             Self::AudioFrameHeader { .. } => "audio frame header",
             Self::LameTag { .. } => "LAME tag",
+            Self::Obu { .. } => "AV1 OBU",
+            Self::Av1Conformance { .. } => "AV1 conformance",
         }
     }
 
@@ -133,7 +164,9 @@ impl ParseFinding {
             | Self::HdrMetadata { offset }
             | Self::AccessUnit { offset }
             | Self::AudioFrameHeader { offset }
-            | Self::LameTag { offset } => Some(*offset),
+            | Self::LameTag { offset }
+            | Self::Obu { offset }
+            | Self::Av1Conformance { offset, .. } => Some(*offset),
         }
     }
 }
@@ -181,6 +214,19 @@ impl From<ParseFinding> for Damage {
                 "LAME tag",
             )
             .with_byte_range(at(offset)),
+            ParseFinding::Obu { offset } => {
+                Damage::new(DamageKind::Resynchronised, Severity::Degraded, "AV1 OBU")
+                    .with_byte_range(at(offset))
+            }
+            ParseFinding::Av1Conformance {
+                offset,
+                requirement,
+            } => Damage::new(
+                DamageKind::MediaUnitDamaged,
+                Severity::Degraded,
+                requirement,
+            )
+            .with_byte_range(at(offset)),
         }
     }
 }
@@ -193,7 +239,12 @@ impl fmt::Display for ParseFinding {
             | Self::HdrMetadata { offset }
             | Self::AccessUnit { offset }
             | Self::AudioFrameHeader { offset }
-            | Self::LameTag { offset } => write!(f, "{} at byte {offset}", self.name()),
+            | Self::LameTag { offset }
+            | Self::Obu { offset } => write!(f, "{} at byte {offset}", self.name()),
+            Self::Av1Conformance {
+                offset,
+                requirement,
+            } => write!(f, "{} at byte {offset}: {requirement}", self.name()),
         }
     }
 }

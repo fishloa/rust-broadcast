@@ -673,4 +673,3 @@ impl Serialize for ProtectionSchemeInfoBox {
         Ok(c)
     }
 }
-

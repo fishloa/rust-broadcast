@@ -1,6 +1,5 @@
 use super::*;
 
-
 impl Reader {
     pub(super) fn check_opaque_stsd(&mut self, trak: &TrackBox, raw: &[RawEntry]) -> Result<()> {
         let Some(stbl) = sample_table(trak) else {

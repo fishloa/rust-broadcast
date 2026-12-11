@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// Primary Item Box (`pitm`) — ISO/IEC 14496-12:2026 §8.11.4.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

@@ -410,7 +410,6 @@ pub(super) fn descriptor_body_and_width(bytes: &[u8], expected: u8) -> Result<(&
     Ok((body, size_width))
 }
 
-
 /// Carry a descriptor this crate does not model verbatim.
 pub(super) fn carry_unknown(bytes: &[u8], tag: u8) -> Result<UnknownDescriptor> {
     let mut cursor = Reader::at(bytes, 1usize);

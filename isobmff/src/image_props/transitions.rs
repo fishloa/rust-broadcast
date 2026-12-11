@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// Target Output Layer Set property (`tols`) — ISO/IEC 23008-12:2025 6.5.29.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

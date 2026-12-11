@@ -123,20 +123,19 @@ fn typed_box<'a>(
     Ok(item)
 }
 
-
 // ---------------------------------------------------------------------------
 
-mod hnti;
-mod hinf;
-mod srtp;
 mod entries;
+mod hinf;
+mod hnti;
 mod rtp;
+mod srtp;
 
-pub use hnti::*;
-pub use hinf::*;
-pub use srtp::*;
 pub use entries::*;
+pub use hinf::*;
+pub use hnti::*;
 pub use rtp::*;
+pub use srtp::*;
 
 #[cfg(test)]
 mod tests;

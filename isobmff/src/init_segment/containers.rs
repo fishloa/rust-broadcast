@@ -1,5 +1,7 @@
+use super::sample_entries::{
+    parse_stbl_children_notes, serialize_stbl_children, stbl_children_len,
+};
 use super::*;
-use super::sample_entries::{parse_stbl_children_notes, serialize_stbl_children, stbl_children_len};
 
 // SampleTableBox — stbl (container)
 // ---------------------------------------------------------------------------

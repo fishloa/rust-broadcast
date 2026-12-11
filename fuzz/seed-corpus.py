@@ -371,6 +371,23 @@ def seed_dash_client_live(check_only: bool) -> int:
     return len(blobs)
 
 
+# `dash_sequence`: structured bytes (see the target). The seed routes to a timeline
+# (seconds 6, timescale 100, $Number$_$SubNumber$), to its Pattern-chain shape with
+# 118 * 255 + 3 = 30 093 Patterns, each P@ssp-referencing the previous (refused nesting;
+# under the harness limits of 100 000 elements and 4 MiB), and to a segment
+# bound of 2^20 so the chain is laid out rather than stopped by the bound.
+DASH_SEQUENCE_PATTERN_CHAIN = bytes([2, 6, 2, 100, 0, 0, 1, 0, 7, 255, 1, 0, 0, 0, 0, 0, 0x10, 0, 0])
+
+
+def seed_dash_sequence(check_only: bool) -> int:
+    if check_only:
+        return 0
+    out = CORPUS_ROOT / "dash_sequence"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "scenario_pattern_chain").write_bytes(DASH_SEQUENCE_PATTERN_CHAIN)
+    return 1
+
+
 # `dash_session`: 8-byte header (b0: 0 = the fuzz bytes are the MPD, 1..=10 = a compiled-in MPD:
 # four live, two livesim2 pairs, then the static ffmpeg, multi-Period, SegmentList and sidx
 # presentations; b1/b2: length of an arbitrary MPD; b3: window row in bits 0-1, failure cap row in
@@ -725,6 +742,7 @@ def legacy(check_only: bool) -> list[str]:
         ("dash_client_static", seed_dash_client),
         ("dash_client_live", seed_dash_client_live),
         ("dash_session", seed_dash_session),
+        ("dash_sequence", seed_dash_sequence),
     ):
         count = fn(check_only)
         if not check_only:

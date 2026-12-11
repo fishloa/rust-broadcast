@@ -255,4 +255,3 @@ mod compact_size_and_dependency_tests {
         assert_eq!(out, whole);
     }
 }
-

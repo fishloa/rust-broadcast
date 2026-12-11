@@ -1,5 +1,5 @@
-use super::*;
 use super::containers::metadata_of_opaque;
+use super::*;
 
 // MovieBox — moov (container: mvhd, trak*, …) — THE TOP-LEVEL TYPE
 // ---------------------------------------------------------------------------
@@ -737,6 +737,7 @@ pub(super) fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntry
         | SampleEntryVariant::Metx(_)
         | SampleEntryVariant::Text(_)
         | SampleEntryVariant::Urim(_)
+        | SampleEntryVariant::Cari(_)
         | SampleEntryVariant::Mebx(_)
         | SampleEntryVariant::Rgan(_)
         | SampleEntryVariant::QuickTimeSound(_)

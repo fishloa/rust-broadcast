@@ -1,5 +1,5 @@
-use super::*;
 use super::support::*;
+use super::*;
 
 // Ac3SampleEntry (ac-3) — ETSI TS 102 366 §F.3
 // ---------------------------------------------------------------------------
@@ -840,7 +840,11 @@ pub(crate) fn serialize_audio_sample_entry(
 
 /// Write the 12 bytes of ISO `AudioSampleEntry` fields that precede the
 /// version 1 extension or the children of a version 0 entry (§12.2.3).
-pub(super) fn write_audio_fixed_fields(buf: &mut [u8], c: &mut usize, f: &AudioSampleEntryFields<'_>) {
+pub(super) fn write_audio_fixed_fields(
+    buf: &mut [u8],
+    c: &mut usize,
+    f: &AudioSampleEntryFields<'_>,
+) {
     let u16_len = core::mem::size_of::<u16>();
     let u32_len = core::mem::size_of::<u32>();
     buf[*c..*c + u16_len].copy_from_slice(&f.channelcount.to_be_bytes());
@@ -998,6 +1002,9 @@ pub enum SampleEntryVariant {
     Text(Box<crate::meta_track::TextMetaDataSampleEntry>),
     /// URI metadata sample entry (`urim`) — §12.3.3.
     Urim(Box<crate::meta_track::UriMetaDataSampleEntry>),
+    /// CMAF Addressable Resource Index sample entry (`cari`) — ISO/IEC
+    /// 23009-1:2026 M.2.
+    Cari(Box<crate::cmaf_ari::CmafAriMetaDataSampleEntry>),
     /// Boxed metadata sample entry (`mebx`) — §12.8.4.1.
     Mebx(Box<crate::meta_track::BoxedMetaDataSampleEntry>),
     /// Region-track sample entry (`rgan`) —
@@ -1166,6 +1173,7 @@ impl SampleEntryVariant {
             Self::Wvtt(_)
             | Self::ClosedCaption(_)
             | Self::Urim(_)
+            | Self::Cari(_)
             | Self::Mebx(_)
             | Self::Rgan(_)
             | Self::ThreeGppMetadata(_)
@@ -1317,6 +1325,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Rgan(e) => e.serialized_len(),
             SampleEntryVariant::Text(e) => e.serialized_len(),
             SampleEntryVariant::Urim(e) => e.serialized_len(),
+            SampleEntryVariant::Cari(e) => e.serialized_len(),
             SampleEntryVariant::Mebx(e) => e.serialized_len(),
             SampleEntryVariant::QuickTimeSound(e) => e.serialized_len(),
             SampleEntryVariant::QuickTimeVideo(e) => e.serialized_len(),
@@ -1379,6 +1388,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Rgan(e) => e.serialize_into(buf),
             SampleEntryVariant::Text(e) => e.serialize_into(buf),
             SampleEntryVariant::Urim(e) => e.serialize_into(buf),
+            SampleEntryVariant::Cari(e) => e.serialize_into(buf),
             SampleEntryVariant::Mebx(e) => e.serialize_into(buf),
             SampleEntryVariant::QuickTimeSound(e) => e.serialize_into(buf),
             SampleEntryVariant::QuickTimeVideo(e) => e.serialize_into(buf),
@@ -1617,6 +1627,11 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         )),
         b"urim" => SampleEntryVariant::Urim(Box::new(
             crate::meta_track::UriMetaDataSampleEntry::parse_box(box_bytes)?,
+        )),
+        b"cari" => SampleEntryVariant::Cari(Box::new(
+            <crate::cmaf_ari::CmafAriMetaDataSampleEntry as broadcast_core::Parse>::parse(
+                box_bytes,
+            )?,
         )),
         b"mebx" => SampleEntryVariant::Mebx(Box::new(
             crate::meta_track::BoxedMetaDataSampleEntry::parse_box(box_bytes)?,
@@ -1926,7 +1941,11 @@ pub(super) fn parse_stbl_children_notes(
     Ok(children)
 }
 
-pub(super) fn serialize_stbl_children(children: &[StblChild], buf: &mut [u8], off: &mut usize) -> Result<()> {
+pub(super) fn serialize_stbl_children(
+    children: &[StblChild],
+    buf: &mut [u8],
+    off: &mut usize,
+) -> Result<()> {
     for child in children {
         match child {
             StblChild::Stsd(b) => *off += b.serialize_into(&mut buf[*off..])?,

@@ -352,15 +352,15 @@ impl UnknownDescriptor {
 
 // ---------------------------------------------------------------------------
 
-mod types;
-mod object_descriptors;
 mod boxes;
+mod object_descriptors;
 mod sample_entries;
+mod types;
 
-pub use types::*;
-pub use object_descriptors::*;
 pub use boxes::*;
+pub use object_descriptors::*;
 pub use sample_entries::*;
+pub use types::*;
 
 #[cfg(test)]
 mod tests;

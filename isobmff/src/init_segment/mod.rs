@@ -43,18 +43,18 @@ const MATRIX_WIRE_LEN: usize = MATRIX_VALUES * MATRIX_VALUE_LEN;
 /// Reserved bytes in the fixed part of an audio sample entry.
 pub const AUDIO_SAMPLE_ENTRY_RESERVED_LEN: usize = 6;
 
-mod support;
-mod header_boxes;
-mod sample_tables;
-mod sample_entries;
 mod containers;
+mod header_boxes;
 mod movie;
+mod sample_entries;
+mod sample_tables;
+mod support;
 
-pub use header_boxes::*;
-pub use sample_tables::*;
-pub use sample_entries::*;
 pub use containers::*;
+pub use header_boxes::*;
 pub use movie::*;
+pub use sample_entries::*;
+pub use sample_tables::*;
 
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// A grouping type of an [`EntityToGroupBox`] (§8.15.3.1, ISO/IEC 23008-12:2025
 /// 9.4.3.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

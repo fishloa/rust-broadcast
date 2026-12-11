@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// Single Stream property (`sstr`) — ISO/IEC 23008-12:2025 6.5.38.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -321,7 +320,12 @@ impl Serialize for CameraExtrinsicMatrixProperty {
 }
 
 /// Read a 16- or 32-bit signed field.
-pub(super) fn read_signed(body: &[u8], offset: usize, width: usize, what: &'static str) -> Result<i32> {
+pub(super) fn read_signed(
+    body: &[u8],
+    offset: usize,
+    width: usize,
+    what: &'static str,
+) -> Result<i32> {
     need_in(body, offset + width, what)?;
     if width == U32_LEN {
         Ok(Reader::at(body, offset).i32("i32 field")?)

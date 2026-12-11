@@ -1,3 +1,3 @@
 use super::*;
-mod typed_box_tests;
 mod hint_tests;
+mod typed_box_tests;

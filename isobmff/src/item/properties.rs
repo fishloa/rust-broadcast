@@ -1,6 +1,5 @@
 use super::*;
 
-
 /// Brand Property (`brnd`) — ISO/IEC 14496-12:2026 §8.11.15.
 ///
 /// A descriptive item property whose payload is a `GeneralTypeBox`, the same
@@ -500,7 +499,12 @@ impl DegradedChild {
 /// The report for one child the typed parse refused, at its absolute offset:
 /// `bytes` is the container the child was sliced from and `base` that
 /// container's own absolute offset.
-pub(super) fn child_report(container: &[u8], child: &[u8], base: u64, error: &Error) -> Result<DegradedChild> {
+pub(super) fn child_report(
+    container: &[u8],
+    child: &[u8],
+    base: u64,
+    error: &Error,
+) -> Result<DegradedChild> {
     let delta = (child.as_ptr() as usize).saturating_sub(container.as_ptr() as usize);
     Ok(DegradedChild {
         box_type: Reader::at(child, BOX_TYPE_OFFSET).fourcc("child box type")?,

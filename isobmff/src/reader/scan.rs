@@ -1,6 +1,5 @@
 use super::*;
 
-
 impl Reader {
     /// Create a reader. It issues its first [`Step::Need`] from the first
     /// [`Reader::step`].
@@ -1271,4 +1270,3 @@ impl Reader {
         self.reposition(offset)
     }
 }
-

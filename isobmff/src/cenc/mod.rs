@@ -113,19 +113,19 @@ mod fullbox_header_tests {
 
 // ---------------------------------------------------------------------------
 
-mod tenc;
-mod seig;
-mod senc;
 mod ienc_pssh;
 mod saiz_saio;
+mod seig;
+mod senc;
 mod sinf;
+mod tenc;
 
-pub use tenc::*;
-pub use seig::*;
-pub use senc::*;
 pub use ienc_pssh::*;
 pub use saiz_saio::*;
+pub use seig::*;
+pub use senc::*;
 pub use sinf::*;
+pub use tenc::*;
 
 #[cfg(test)]
 mod tests;

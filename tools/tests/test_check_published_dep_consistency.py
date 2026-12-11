@@ -1027,3 +1027,75 @@ class TestCratesReleasedAtHead:
 
     def test_version_mismatch_excluded(self) -> None:
         assert dut.crates_released_at_head(self.MEMBERS, {"v15.0.0", "dvb-ci-runtime-v0.20.0"}) == set()
+
+
+class TestNewSiblingDependency:
+    """A published crate gains a path+version dependency on another
+    workspace crate (dvb-conformance -> broadcast-bitstream 0.2.0, #4532).
+
+    The requirement must resolve against a published version (in-tree
+    satisfiability), every published version it admits must be built against
+    the in-tree epochs (check 1), and adding a dependency is not an epoch
+    change of the consumer (check 2).
+    """
+
+    IN_TREE = {
+        ("dvb-conformance", "broadcast-bitstream"): ("0.2.0", "normal"),
+        ("dvb-conformance", "broadcast-core"): ("0.1.1", "normal"),
+        ("broadcast-bitstream", "broadcast-core"): ("0.1.1", "normal"),
+    }
+    MEMBERS = {
+        "dvb-conformance": "17.2.0",
+        "broadcast-bitstream": "0.2.0",
+        "broadcast-core": "0.1.1",
+    }
+    NORMAL = {
+        "dvb-conformance": {"broadcast-bitstream", "broadcast-core"},
+        "broadcast-bitstream": {"broadcast-core"},
+    }
+
+    def _check1(self, bitstream_core_req: str) -> list[str]:
+        def pub_deps(crate: str, version: str) -> dict[str, str]:
+            if crate == "broadcast-bitstream" and version == "0.2.0":
+                return {"broadcast-core": bitstream_core_req}
+            return {}
+
+        dut._crate_versions_cache["broadcast-bitstream"] = ["0.1.0", "0.2.0"]
+        try:
+            with patch.object(dut, "_published_sibling_deps", pub_deps):
+                return dut._check1_bucket_homogeneity(self.IN_TREE, self.MEMBERS, self.NORMAL)
+        finally:
+            dut._crate_versions_cache.pop("broadcast-bitstream", None)
+
+    def test_new_dependency_on_the_in_tree_epoch_is_clean(self) -> None:
+        assert self._check1("0.1.1") == []
+
+    def test_new_dependency_admitting_a_stale_epoch_is_flagged(self) -> None:
+        violations = self._check1("0.0.9")
+        assert len(violations) == 1
+        assert "dvb-conformance requires broadcast-bitstream 0.2.0" in violations[0]
+        assert "broadcast-core 0.0.9" in violations[0]
+
+    def test_adding_a_dependency_is_not_an_epoch_change(self) -> None:
+        def latest(crate: str) -> str | None:
+            return "17.2.0" if crate == "dvb-conformance" else None
+
+        def pub_deps(crate: str, version: str) -> dict[str, str]:
+            if crate == "dvb-conformance":
+                return {"broadcast-core": "0.1.1"}
+            return {}
+
+        with (
+            patch.object(dut, "latest_published_version", latest),
+            patch.object(dut, "_published_sibling_deps", pub_deps),
+        ):
+            assert dut._check2_bump_class(self.IN_TREE, self.MEMBERS) == []
+
+    def test_requirement_published_sibling_satisfies_is_ok(self) -> None:
+        assert dut.classify_in_tree_satisfiability(True, True, "0.2.0", "0.2.0") == "ok"
+
+    def test_requirement_ahead_of_published_and_in_tree_is_unpublishable(self) -> None:
+        assert (
+            dut.classify_in_tree_satisfiability(False, False, "0.2.0", "0.2.0")
+            == "unpublishable"
+        )
