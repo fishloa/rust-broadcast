@@ -628,7 +628,7 @@ mod ts_demux_limits_presets {
         }
     }
 
-    /// Median of the last five steps, hand-derived: the fifth element of the
+    /// Median of the last five steps, hand-derived: the third element of the
     /// five-element window after sorting (upper median for an even window).
     #[test]
     fn frame_period_window_median_matches_hand_derived_steps() {

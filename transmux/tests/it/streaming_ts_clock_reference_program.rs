@@ -33,7 +33,7 @@ struct ProgramPcrPids {
 
 fn program_pcr_pids(data: &[u8]) -> ProgramPcrPids {
     let mut pat = SectionReassembler::default();
-    let mut pmt_pids: BTreeMap<u16, u16> = BTreeMap::new(); // pmt pid -> program
+    let mut pmt_pids: BTreeMap<u16, u16> = BTreeMap::new(); // program -> pmt pid
     let mut pmt_reasm: BTreeMap<u16, SectionReassembler> = BTreeMap::new();
     let mut pcr_pid = BTreeMap::new();
     let mut all_known_at = 0u64;
