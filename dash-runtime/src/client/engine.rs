@@ -3693,3 +3693,27 @@ mod boundary_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod trim_window_tests {
+    use super::*;
+
+    fn sample(pts: u64, sync: bool) -> transmux::Sample {
+        let pts = i64::try_from(pts).unwrap();
+        transmux::Sample::new(vec![0; 4], Some(pts), Some(pts), Some(1000), sync).unwrap()
+    }
+
+    #[test]
+    fn trim_keeps_the_sync_sample_before_the_window_start() {
+        let mut samples = vec![sample(0, false), sample(2_000, true), sample(4_000, false)];
+        let trimmed = trim_to_window(&mut samples, 1_000, 0, Some(2_500_000), None);
+
+        let times = samples
+            .iter()
+            .map(|s| s.timing.unwrap().pts().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(times, vec![2_000, 4_000]);
+        assert_eq!(trimmed.present_from, Some(2_500));
+        assert!(!trimmed.cut);
+    }
+}
