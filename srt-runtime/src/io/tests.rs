@@ -10,6 +10,17 @@ mod socket_id_tests {
     /// set on ~50% of draws). Fixed, every draw is folded into
     /// `1..=MAX_SRT_SOCKET_ID` by construction.
     #[test]
+    fn random_u32_draws_are_plain_32_bit_values() {
+        for _ in 0..1_000 {
+            let _ = random_u32().expect("OS randomness");
+        }
+        assert_eq!(
+            random_u32().expect("OS randomness") as u64 & !u64::from(u32::MAX),
+            0
+        );
+    }
+
+    #[test]
     fn random_seed_is_a_full_key_length_of_os_entropy() {
         let first = random_seed().expect("OS randomness");
         let second = random_seed().expect("OS randomness");

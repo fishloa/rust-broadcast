@@ -48,7 +48,7 @@ pub(super) fn random_u128() -> Result<u128> {
 
 /// The low 32 bits of a fresh random `u64`.
 pub(super) fn random_u32() -> Result<u32> {
-    Ok(u32::try_from(random_u64()? & u64::from(u32::MAX)).unwrap_or(0))
+    Ok(random_u64()? as u32)
 }
 
 /// The largest SRT Socket ID this adapter will ever generate.

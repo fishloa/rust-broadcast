@@ -780,7 +780,15 @@ fn conclusion_with_extension_flags(
     buf
 }
 
-#[path = "adapter_part1.rs"]
-mod adapter_part1;
-#[path = "adapter_part2.rs"]
-mod adapter_part2;
+#[path = "adapter_backpressure.rs"]
+mod adapter_backpressure;
+#[path = "adapter_config.rs"]
+mod adapter_config;
+#[path = "adapter_crypto.rs"]
+mod adapter_crypto;
+#[path = "adapter_deadlines.rs"]
+mod adapter_deadlines;
+#[path = "adapter_delivery.rs"]
+mod adapter_delivery;
+#[path = "adapter_handshake.rs"]
+mod adapter_handshake;
