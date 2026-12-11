@@ -53,7 +53,7 @@ pub fn read_leb128(
     bytes: &[u8],
     offset: usize,
     what: &'static str,
-) -> Result<(u64, usize, usize, bool), BufferTooShort> {
+) -> Result<(u64, usize, bool), BufferTooShort> {
     let available = bytes.len().saturating_sub(offset);
     let mut value = 0u64;
     let mut continued = false;
@@ -72,7 +72,7 @@ pub fn read_leb128(
             break;
         }
     }
-    Ok((value, width, offset.saturating_add(width), continued))
+    Ok((value, width, continued))
 }
 
 /// Shortest encoded width of `value` (`1` for zero).
@@ -82,19 +82,25 @@ pub fn leb128_width(value: u64) -> usize {
     usize::try_from(bits.div_ceil(LEB128_CHUNK_BITS).max(1)).unwrap_or(LEB128_MAX_LEN)
 }
 
-/// Encode `value` as LEB128 bytes. A zero `width` selects the shortest form;
-/// any other width must be between one and eight bytes and large enough
-/// to hold the value.
+/// Encode `value` in its shortest LEB128 form.
 ///
 /// Returns the bytes and their count; unused bytes of the array are zero.
-/// `None` for an unusable width.
 #[must_use]
-pub fn write_leb128(value: u64, width: usize) -> Option<([u8; LEB128_MAX_LEN], usize)> {
-    let shortest = leb128_width(value);
-    let width = if width == 0 { shortest } else { width };
-    if width > LEB128_MAX_LEN || width < shortest {
-        return None;
-    }
+pub fn write_leb128(value: u64) -> ([u8; LEB128_MAX_LEN], usize) {
+    leb128_bytes(value, leb128_width(value))
+}
+
+/// Encode `value` as LEB128 bytes in exactly `width` bytes.
+///
+/// Returns the bytes and their count; unused bytes of the array are zero.
+/// `None` when `width` is zero, too large or too small for `value`.
+#[must_use]
+pub fn write_leb128_padded(value: u64, width: usize) -> Option<([u8; LEB128_MAX_LEN], usize)> {
+    (width != 0 && width <= LEB128_MAX_LEN && width >= leb128_width(value))
+        .then(|| leb128_bytes(value, width))
+}
+
+fn leb128_bytes(value: u64, width: usize) -> ([u8; LEB128_MAX_LEN], usize) {
     let mut bytes = [0u8; LEB128_MAX_LEN];
     let mut rest = value;
     for (index, byte) in bytes.iter_mut().take(width).enumerate() {
@@ -104,7 +110,7 @@ pub fn write_leb128(value: u64, width: usize) -> Option<([u8; LEB128_MAX_LEN], u
             *byte |= LEB128_MORE;
         }
     }
-    Some((bytes, width))
+    (bytes, width)
 }
 
 /// Take the next `n` bytes at `*cursor`, advancing it. `BufferTooShort` (with the
@@ -697,49 +703,51 @@ mod tests {
 
     #[test]
     fn leb128_read_write_share_one_encoding() {
-        for (bytes, value, width) in [
-            (&[0x00][..], 0, 1),
-            (&[0x7F], 127, 1),
-            (&[0x80, 0x01], 128, 2),
-            (&[0xE5, 0x8E, 0x26], 624_485, 3),
-            (&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F], u64::from(u32::MAX), 5),
-            (&[0x80, 0x00], 0, 2),
+        for (bytes, value, width, padded) in [
+            (&[0x00][..], 0, 1, false),
+            (&[0x7F], 127, 1, false),
+            (&[0x80, 0x01], 128, 2, false),
+            (&[0xE5, 0x8E, 0x26], 624_485, 3, false),
+            (
+                &[0xFF, 0xFF, 0xFF, 0xFF, 0x0F],
+                u64::from(u32::MAX),
+                5,
+                false,
+            ),
+            (&[0x80, 0x00], 0, 2, true),
             (
                 &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00],
                 0,
                 LEB128_MAX_LEN,
+                true,
             ),
         ] {
-            let (read, read_width, end, continued) =
+            let (read, read_width, continued) =
                 read_leb128(bytes, 0, "leb128").expect("encoding fits");
             assert_eq!(
-                (read, read_width, end, continued),
+                (read, read_width, continued),
                 (
                     value,
                     width,
-                    bytes.len(),
                     bytes.last().is_some_and(|b| b & LEB128_MORE != 0)
                 )
             );
-            let (written, count) = write_leb128(
-                value,
-                if bytes.len() == width && width > leb128_width(value) {
-                    width
-                } else {
-                    0
-                },
-            )
-            .expect("write");
+            let (written, count) = if padded {
+                write_leb128_padded(value, width).expect("write")
+            } else {
+                write_leb128(value)
+            };
             assert_eq!(&written[..count], bytes);
         }
         assert_eq!(
             read_leb128(&[0x80; LEB128_MAX_LEN], 0, "leb128"),
-            Ok((0, LEB128_MAX_LEN, LEB128_MAX_LEN, true))
+            Ok((0, LEB128_MAX_LEN, true))
         );
         assert!(read_leb128(&[0x80], 0, "leb128").is_err());
         assert_eq!(leb128_width(128), 2);
-        assert!(write_leb128(128, 1).is_none());
-        assert!(write_leb128(0, LEB128_MAX_LEN + 1).is_none());
+        assert!(write_leb128_padded(128, 1).is_none());
+        assert!(write_leb128_padded(0, 0).is_none());
+        assert!(write_leb128_padded(0, LEB128_MAX_LEN + 1).is_none());
     }
 
     #[test]

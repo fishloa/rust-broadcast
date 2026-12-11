@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::len::need_out;
 use broadcast_core::wire::Reader;
-use broadcast_core::wire::{leb128_width, read_leb128, write_leb128};
+use broadcast_core::wire::{leb128_width, read_leb128, write_leb128_padded};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, put};
@@ -90,7 +90,7 @@ impl<'a> Parse<'a> for IaConfigurationBox {
         let body = item.body;
         let mut c = Reader::new(body);
         let configuration_version = c.u8(what)?;
-        let (size, size_width, _end, continued) = read_leb128(body, c.position(), what)?;
+        let (size, size_width, continued) = read_leb128(body, c.position(), what)?;
         if continued {
             return Err(Error::InvalidInput(what));
         }
@@ -127,7 +127,7 @@ impl Serialize for IaConfigurationBox {
         put(buf, &mut c, &[self.configuration_version]);
         let size = u64::try_from(self.config_obus.len()).map_err(|_| Error::InvalidInput(what))?;
         let (bytes, width) =
-            write_leb128(size, self.size_width).ok_or(Error::InvalidInput(what))?;
+            write_leb128_padded(size, self.size_width).ok_or(Error::InvalidInput(what))?;
         put(buf, &mut c, &bytes[..width]);
         put(buf, &mut c, &self.config_obus);
         put(buf, &mut c, &self.trailing);

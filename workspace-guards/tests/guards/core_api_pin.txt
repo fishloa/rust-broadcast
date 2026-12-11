@@ -466,5 +466,6 @@ wire::field | pub fn field<'a, const N: usize>(bytes: &'a [u8], off: usize, what
 wire::impl | impl<'a> Reader<'a>
 wire::impl | impl<'a> Writer<'a>
 wire::leb128_width | #[must_use] pub fn leb128_width(value: u64) -> usize
-wire::read_leb128 | pub fn read_leb128(bytes: &[u8], offset: usize, what: &'static str) -> Result<(u64, usize, usize, bool), BufferTooShort>
-wire::write_leb128 | #[must_use] pub fn write_leb128(value: u64, width: usize) -> Option<([u8; LEB128_MAX_LEN], usize)>
+wire::read_leb128 | pub fn read_leb128(bytes: &[u8], offset: usize, what: &'static str) -> Result<(u64, usize, bool), BufferTooShort>
+wire::write_leb128 | #[must_use] pub fn write_leb128(value: u64) -> ([u8; LEB128_MAX_LEN], usize)
+wire::write_leb128_padded | #[must_use] pub fn write_leb128_padded(value: u64, width: usize) -> Option<([u8; LEB128_MAX_LEN], usize)>

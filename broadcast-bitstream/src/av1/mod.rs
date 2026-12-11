@@ -320,7 +320,7 @@ impl Av1Limits {
 /// Reading stops after eight bytes whatever the eighth byte's continuation
 /// bit (§4.10.5); a value above `2^32-1` is a typed error, never a panic.
 pub fn read_leb128(bytes: &[u8], offset: usize) -> Result<(u32, usize, usize)> {
-    let (value, count, end, _) =
+    let (value, count, _) =
         broadcast_core::wire::read_leb128(bytes, offset, "leb128 byte").map_err(Error::from)?;
     let value = u32::try_from(value).map_err(|_| {
         Error::from(InvalidValue::new(
@@ -329,14 +329,13 @@ pub fn read_leb128(bytes: &[u8], offset: usize) -> Result<(u32, usize, usize)> {
             "less than or equal to 0xFFFF_FFFF",
         ))
     })?;
-    Ok((value, count, end))
+    Ok((value, count, offset.saturating_add(count)))
 }
 
 /// Append the canonical `leb128()` encoding of `value` (§4.10.5).
 pub fn write_leb128(out: &mut Vec<u8>, value: u32) {
-    if let Some((bytes, count)) = broadcast_core::wire::write_leb128(u64::from(value), 0) {
-        out.extend_from_slice(&bytes[..count]);
-    }
+    let (bytes, count) = broadcast_core::wire::write_leb128(u64::from(value));
+    out.extend_from_slice(&bytes[..count]);
 }
 
 /// `obu_extension_header()` (§5.3.3): temporal and spatial layer identity.
