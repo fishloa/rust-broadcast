@@ -83,39 +83,90 @@ fn hint_statistics_are_plain_boxes() {
 
 #[test]
 fn hint_statistics_keep_trailing_bytes() {
-    for (fourcc, body) in [
-        (*b"trpy", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
-        (*b"nump", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
-        (*b"tpyl", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
-        (*b"dmed", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
-        (*b"dimm", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
-        (*b"drep", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
-        (*b"totl", 0x0102_0304_u32.to_be_bytes().to_vec()),
-        (*b"npck", 0x0102_0304_u32.to_be_bytes().to_vec()),
-        (*b"tpay", 0x0102_0304_u32.to_be_bytes().to_vec()),
-        (*b"pmax", 0x0102_0304_u32.to_be_bytes().to_vec()),
-        (*b"dmax", 0x0102_0304_u32.to_be_bytes().to_vec()),
-        (*b"tmin", (-7_i32).to_be_bytes().to_vec()),
-        (*b"tmax", (-7_i32).to_be_bytes().to_vec()),
-    ] {
-        let mut with_trailing = body.clone();
+    let cases: [(&[u8; 4], Vec<u8>, i64, fn(&[u8]) -> i64); 13] = [
+        (
+            b"trpy",
+            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
+            0x0102_0304_0506_0708,
+            |wire| round_trip::<TrpyBox>(wire).bytes_sent() as i64,
+        ),
+        (
+            b"nump",
+            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
+            0x0102_0304_0506_0708,
+            |wire| round_trip::<NumpBox>(wire).packets_sent() as i64,
+        ),
+        (
+            b"tpyl",
+            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
+            0x0102_0304_0506_0708,
+            |wire| round_trip::<isobmff::hint::TpylBox>(wire).bytes_sent() as i64,
+        ),
+        (
+            b"dmed",
+            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
+            0x0102_0304_0506_0708,
+            |wire| round_trip::<isobmff::hint::DmedBox>(wire).bytes_sent() as i64,
+        ),
+        (
+            b"dimm",
+            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
+            0x0102_0304_0506_0708,
+            |wire| round_trip::<isobmff::hint::DimmBox>(wire).bytes_sent() as i64,
+        ),
+        (
+            b"drep",
+            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
+            0x0102_0304_0506_0708,
+            |wire| round_trip::<isobmff::hint::DrepBox>(wire).bytes_sent() as i64,
+        ),
+        (
+            b"totl",
+            0x0102_0304_u32.to_be_bytes().to_vec(),
+            0x0102_0304,
+            |wire| round_trip::<TotlBox>(wire).bytes_sent() as i64,
+        ),
+        (
+            b"npck",
+            0x0102_0304_u32.to_be_bytes().to_vec(),
+            0x0102_0304,
+            |wire| round_trip::<NpckBox>(wire).packets_sent() as i64,
+        ),
+        (
+            b"tpay",
+            0x0102_0304_u32.to_be_bytes().to_vec(),
+            0x0102_0304,
+            |wire| round_trip::<isobmff::hint::TpayBox>(wire).bytes_sent() as i64,
+        ),
+        (
+            b"pmax",
+            0x0102_0304_u32.to_be_bytes().to_vec(),
+            0x0102_0304,
+            |wire| round_trip::<isobmff::hint::PmaxBox>(wire).bytes() as i64,
+        ),
+        (
+            b"dmax",
+            0x0102_0304_u32.to_be_bytes().to_vec(),
+            0x0102_0304,
+            |wire| round_trip::<DmaxBox>(wire).time() as i64,
+        ),
+        (b"tmin", (-7_i32).to_be_bytes().to_vec(), -7, |wire| {
+            round_trip::<TminBox>(wire).time() as i64
+        }),
+        (b"tmax", (-7_i32).to_be_bytes().to_vec(), -7, |wire| {
+            round_trip::<isobmff::hint::TmaxBox>(wire).time() as i64
+        }),
+    ];
+    for (fourcc, body, expected, check) in cases {
+        let mut with_trailing = body;
         with_trailing.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
-        let wire = plain(&fourcc, &with_trailing);
-        match &fourcc {
-            b"trpy" => drop(round_trip::<TrpyBox>(&wire)),
-            b"nump" => drop(round_trip::<NumpBox>(&wire)),
-            b"tpyl" => drop(round_trip::<isobmff::hint::TpylBox>(&wire)),
-            b"dmed" => drop(round_trip::<isobmff::hint::DmedBox>(&wire)),
-            b"dimm" => drop(round_trip::<isobmff::hint::DimmBox>(&wire)),
-            b"drep" => drop(round_trip::<isobmff::hint::DrepBox>(&wire)),
-            b"totl" => drop(round_trip::<TotlBox>(&wire)),
-            b"npck" => drop(round_trip::<NpckBox>(&wire)),
-            b"tpay" => drop(round_trip::<isobmff::hint::TpayBox>(&wire)),
-            b"pmax" => drop(round_trip::<isobmff::hint::PmaxBox>(&wire)),
-            b"dmax" => drop(round_trip::<DmaxBox>(&wire)),
-            b"tmin" => drop(round_trip::<TminBox>(&wire)),
-            _ => drop(round_trip::<isobmff::hint::TmaxBox>(&wire)),
-        }
+        let wire = plain(fourcc, &with_trailing);
+        assert_eq!(
+            check(&wire),
+            expected,
+            "{}",
+            core::str::from_utf8(fourcc).unwrap()
+        );
     }
 }
 
