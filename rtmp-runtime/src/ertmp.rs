@@ -404,6 +404,8 @@ impl EnhancedCaps {
 
     /// What a server with these capabilities did not offer for `track`,
     /// sent as track 0 of its media type or (`multitrack`) a further one.
+    /// An info-map entry offers a codec for publishing only with `CanDecode`
+    /// or `CanForward`; `CanEncode` alone says the server can send it to us.
     fn refusal(&self, track: &crate::flv::PublishTrack, multitrack: bool) -> Option<NotOffered> {
         if track.is_legacy() && !multitrack {
             return None;
@@ -414,7 +416,11 @@ impl EnhancedCaps {
         } else {
             self.audio_info(fourcc)
         };
-        if !self.lists(fourcc) && mapped.is_none() {
+        let offered = mapped.map_or_else(
+            || self.lists(fourcc),
+            |info| info.contains(FourCcInfo::CAN_DECODE) || info.contains(FourCcInfo::CAN_FORWARD),
+        );
+        if !offered {
             return Some(NotOffered::Codec(fourcc));
         }
         if multitrack
