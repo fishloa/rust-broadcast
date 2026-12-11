@@ -5484,7 +5484,7 @@ mod tests {
         let state = trunk.lock_state();
         let indexed: usize = state.parts.by_segment.values().map(|v| v.len()).sum();
         assert_eq!(indexed, 5, "index holds exactly the resident entries");
-        assert_eq!(state.parts.log.entries.iter().count(), 5);
+        assert_eq!(state.parts.log.entries.len(), 5);
         assert_eq!(state.parts.by_segment.len(), 2, "emptied keys are removed");
     }
 
