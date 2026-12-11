@@ -644,5 +644,5 @@ fn a_path_joining_late_beyond_half_the_space_is_confirmed_within_its_lag() {
     }
     let out = merge(2, bounds, arrivals, |i| i as u16);
     assert_eq!(out.delivered, whole(n));
-    assert_eq!((out.lost.len(), out.resyncs, out.informational), (0, 0, 0));
+    assert_eq!((out.lost.len(), out.resyncs, out.informational), (0, 0, 1));
 }

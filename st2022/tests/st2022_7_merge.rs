@@ -538,7 +538,12 @@ fn a_path_further_behind_than_the_window_is_reported_and_fills_no_hole() {
     let (losses, damage) = reports(&out);
     assert_eq!(losses, vec![(5, 1), (150_003u64 as u16, 1)]);
     assert!(!damage.is_empty());
-    assert!(damage.iter().all(|d| d.what() == "RTP path"), "{damage:?}");
+    assert!(
+        damage
+            .iter()
+            .all(|d| d.what() == "RTP path" || d.what() == "RTP path trial"),
+        "{damage:?}"
+    );
 }
 
 #[test]

@@ -81,7 +81,7 @@ assert_eq!(header.try_to_bytes().unwrap(), bytes);
 ### What the merger reports
 
 - `MergeOutput::Lost`: a run of packets no path delivered within the skew wait, before a packet beyond the window needed the room, or by `finish`; one report per run with its count; it converts into a `Degraded` `MediaUnitDropped` `Damage` carrying the run's ordinal and count.
-- `MergeOutput::Damage`, `Informational`: a datagram that is not RTP, an RTCP packet sharing the port (RFC 5761), a packet beyond the window that no second packet followed, and (named `RTP path`, once each time the path leaves the stream) a path whose datagrams carry another SSRC, lie further behind than the window, or are not copies of the stream within the window.
+- `MergeOutput::Damage`, `Informational`: a datagram that is not RTP, an RTCP packet sharing the port (RFC 5761), a packet beyond the window that no second packet followed, and (named `RTP path`, once each time the path leaves the stream) a path whose datagrams carry another SSRC, lie further behind than the window, or are not copies of the stream within the window; a path entering trial after startup is reported as `RTP path trial`, and `confirmed_paths()` says which paths are confirmed copies.
 - `MergeOutput::Damage`, `Degraded` `Resynchronised`: another stream (new SSRC, sender restart, or this SSRC from a path that is no confirmed copy) passed RFC 3550 §A.1 validation during an outage (no new packet for `outage_after`, or no path left that kept its count); the merger gives up what it held and starts again, and the ordinals restart.
 - A datagram for a path the merger was not built with is a `MergeError`, not a report.
 

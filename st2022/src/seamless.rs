@@ -122,7 +122,9 @@
 //!   second packet followed, and (named `RTP path`) a path that left the
 //!   stream: its datagrams carry another SSRC, lie further behind than the
 //!   window, or are not copies of the stream within the window. Once each
-//!   time the path leaves.
+//!   time the path leaves. A path entering trial after startup is reported
+//!   (named `RTP path trial`); [`SeamlessMerger::confirmed_paths`] says which
+//!   paths are confirmed copies.
 //! - [`MergeOutput::Damage`], `Degraded`, `Resynchronised`: the merger
 //!   adopted another stream after an outage and started again; what it held
 //!   was given up first. Ordinals restart.
@@ -237,6 +239,7 @@ const RTP_DATAGRAM: &str = "RTP datagram";
 const RTCP_PACKET: &str = "RTCP packet";
 const RTP_SEQUENCE: &str = "RTP sequence";
 const RTP_PATH: &str = "RTP path";
+const RTP_PATH_TRIAL: &str = "RTP path trial";
 const MARKER_BIT: u8 = 0x80;
 
 /// A receiver classification by the path differential it absorbs (ST
@@ -792,6 +795,16 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             + self.paths.iter().map(waiting).sum::<usize>()
     }
 
+    /// Which paths are confirmed copies of the stream, in path order: a
+    /// `false` is a path on trial, rejected, or not seen.
+    #[must_use]
+    pub fn confirmed_paths(&self) -> Vec<bool> {
+        self.paths
+            .iter()
+            .map(|path| matches!(path.standing, Standing::Member { .. }))
+            .collect()
+    }
+
     /// The bounds the merger was built with.
     #[must_use]
     pub fn bounds(&self) -> MergeBounds {
@@ -1278,7 +1291,9 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             expected.saturating_sub(self.window),
             expected.saturating_add(self.window),
         );
-        if !matches!(self.paths[index].standing, Standing::Joining(_)) {
+        let entering = !matches!(self.paths[index].standing, Standing::Joining(_));
+        let late = self.match_until.is_none_or(|until| now >= until);
+        if entering {
             let nearest = self.label_from(expected - NEAREST_SPAN, held.seq);
             self.paths[index].standing = Standing::Joining(Joining {
                 next: nearest,
@@ -1287,6 +1302,13 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 refuted: BTreeSet::new(),
                 trial: BTreeMap::new(),
             });
+        }
+        if entering && late {
+            self.report(
+                Severity::Informational,
+                DamageKind::MediaUnitDropped,
+                RTP_PATH_TRIAL,
+            );
         }
         let Standing::Joining(joining) = &self.paths[index].standing else {
             return;
@@ -1643,6 +1665,11 @@ mod tests {
         RTP_DATAGRAM,
     );
     const RESYNC: Seen = Seen::Damage(DamageKind::Resynchronised, Severity::Degraded, RTP_SEQUENCE);
+    const TRIAL: Seen = Seen::Damage(
+        DamageKind::MediaUnitDropped,
+        Severity::Informational,
+        RTP_PATH_TRIAL,
+    );
 
     fn drain(m: &mut SeamlessMerger<Vec<u8>>) -> Vec<Seen> {
         let mut seen = Vec::new();
@@ -2037,7 +2064,7 @@ mod tests {
         feed(&mut m, 1, 103, 34);
         assert_eq!(
             drain(&mut m),
-            [Seen::Packet(102, 0)],
+            [TRIAL, Seen::Packet(102, 0)],
             "nothing of path 1 has matched: its 103 waits"
         );
         assert_eq!(m.held(), 2);
@@ -2063,6 +2090,7 @@ mod tests {
         assert_eq!(
             drain(&mut m),
             [
+                TRIAL,
                 Seen::Packet(102, 0),
                 Seen::Packet(103, 1),
                 Seen::Packet(104, 0)
@@ -2077,7 +2105,7 @@ mod tests {
         let mut m = started_on_one_path(8);
         feed(&mut m, 1, 103, 31);
         feed(&mut m, 1, 104, 32);
-        assert_eq!(drain(&mut m), []);
+        assert_eq!(drain(&mut m), [TRIAL]);
         assert_eq!(m.held(), 2);
         assert_eq!(m.next_deadline(), None, "a trial sets no deadline");
         feed(&mut m, 0, 102, 33);
@@ -2101,7 +2129,7 @@ mod tests {
         feed(&mut m, 0, 102, 32);
         feed(&mut m, 0, 104, 33);
         feed(&mut m, 0, 105, 33);
-        assert_eq!(drain(&mut m), [Seen::Packet(102, 0)]);
+        assert_eq!(drain(&mut m), [TRIAL, Seen::Packet(102, 0)]);
         feed_stale(&mut m, 1, 104, 34);
         assert_eq!(
             drain(&mut m),
@@ -2133,11 +2161,12 @@ mod tests {
         assert_eq!(
             drain(&mut m),
             [
+                TRIAL,
                 Seen::Packet(106, 0),
                 Seen::Packet(107, 0),
                 Seen::Packet(108, 0)
             ],
-            "tried again after max_skew and refuted again, without a second report"
+            "tried again after max_skew and refuted again"
         );
         assert_eq!(m.held(), 0);
     }
@@ -2148,7 +2177,7 @@ mod tests {
         let mut m = started_on_one_path(8);
         feed(&mut m, 0, 103, 31);
         feed(&mut m, 1, 102, 32);
-        assert_eq!(drain(&mut m), []);
+        assert_eq!(drain(&mut m), [TRIAL]);
         m.on_deadline(at(41)).unwrap();
         assert_eq!(drain(&mut m), [Seen::Lost(102, 1), Seen::Packet(103, 0)]);
     }
@@ -2213,13 +2242,16 @@ mod tests {
         for i in matched + 1..hole + LAG + 10 {
             step(&mut m, i, i == hole);
         }
-        assert!(out.iter().all(|seen| matches!(seen, Seen::Packet(..))));
+        assert!(
+            out.iter()
+                .all(|seen| matches!(seen, Seen::Packet(..)) || *seen == TRIAL)
+        );
         let filled = out
             .iter()
             .filter(|seen| matches!(seen, Seen::Packet(_, 1)))
             .count();
         assert_eq!(filled, 1, "path 1 filled the hole");
-        assert_eq!(out.len() as u64, hole + LAG + 10);
+        assert_eq!(out.len() as u64, hole + LAG + 11);
     }
 
     /// A confirmed path keeps its count across a silence only while the
@@ -2260,6 +2292,7 @@ mod tests {
                 ]
             } else {
                 vec![
+                    TRIAL,
                     Seen::Lost(seq(advance + 2), 1),
                     Seen::Packet(seq(advance + 3), 0),
                 ]
