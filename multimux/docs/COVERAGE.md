@@ -321,7 +321,7 @@ What an ingest source sends, and what it gets back (DASH-IF 1.3 §5.3):
 - **Auth** (`auth`): Basic, Digest, Bearer or any `OutputAuthSpec`; every request is authenticated before it is read. A challenge is `401` + `WWW-Authenticate` (RFC 9110), not the `403` §5.3.4 names. A non-loopback listener with no `auth` is refused unless `allow_open_ingest` is set.
 - **gzip**: request bodies with `Content-Encoding: gzip` are decompressed; the size cap applies to the decompressed bytes.
 - One bad request never affects the route: each error is answered to its own sender only.
-- **Sending** (`dashif_cmaf_push`, #4882): the route's tracks, one CMAF track each, go to an Interface-1 receiver: the empty probe, a §6.2 item 16 manifest (or, with `"naming": "extensions"`, CMAF file extensions and no manifest), every track's header before any segment, one numbered segment per body; checked against this crate's `dashif_ingest` and livesim2's `cmaf-ingest-receiver`.
+- **Sending** (`dashif_cmaf_push`, #4882): the route's tracks, one CMAF track each, go to an Interface-1 receiver: the empty probe, a §6.2 item 16 manifest (or, with `"naming": "streams"`, no manifest and every object of a track to `Streams(<id>.<ext>)`, items 2 and 9), each track's header before its segments, one numbered segment per body; checked against this crate's `dashif_ingest` and, in CI, livesim2's `cmaf-ingest-receiver` (pinned v1.15.3).
 - **Not covered**: TLS (terminate at a reverse proxy), redundant ingest sources (§6.8/6.9), SCTE-35 splice conditioning checks (§6.7). The design and increment plan are in [`docs/dashif-ingest/DESIGN.md`](../docs/dashif-ingest/DESIGN.md). Interface-2 is [below](#dash-if-interface-2).
 
 ### DASH-IF Interface-2

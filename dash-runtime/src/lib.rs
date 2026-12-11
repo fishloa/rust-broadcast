@@ -95,8 +95,9 @@
 //! Playback: [`client`] (state machine, actions, failures), [`selection`]
 //! (AdaptationSet and Representation choice).
 //!
-//! Origination: [`ingest`] (DASH-IF Interface-1 sans-IO core, and both ends
-//! of Interface-2 in [`ingest::interface2`]), [`server`]
+//! Origination: [`ingest`] (DASH-IF Interface-1 sans-IO core and source in
+//! [`ingest::cmaf_source`], and both ends of Interface-2 in
+//! [`ingest::interface2`]), [`server`]
 //! (feature `server`, the live-origin engine).
 //!
 //! Shared vocabulary: [`error`], [`ingest::IngestError`] (typed failures).
