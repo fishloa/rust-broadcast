@@ -4,7 +4,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 macro_rules! stat_box {
-    ($( $ty:ident , $fourcc:expr , $value:ty , $accessor:ident , $read:ident , $doc:literal ),* $(,)?) => {
+    ($( $ty:ident , $fourcc:expr , $value:ty , $accessor:ident , $doc:literal ),* $(,)?) => {
         $(
             #[doc = $doc]
             #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -41,7 +41,11 @@ macro_rules! stat_box {
                     need_in(body, len, stringify!($ty))?;
                     Ok(Self {
                         trailing: body[len..].into(),
-                        value: Reader::at(body, 0).$read(stringify!($ty))? as $value,
+                        value: if core::mem::size_of::<$value>() == core::mem::size_of::<u64>() {
+                            Reader::at(body, 0).u64(stringify!($ty))? as $value
+                        } else {
+                            Reader::at(body, 0).u32(stringify!($ty))? as $value
+                        },
                     })
                 }
             }
@@ -78,19 +82,19 @@ macro_rules! stat_box {
 }
 
 stat_box! {
-    TrpyBox, *b"trpy", u64, bytes_sent, u64, "Total bytes sent including the 12-byte RTP headers (`trpy`, §9.1.5).",
-    NumpBox, *b"nump", u64, packets_sent, u64, "Total packets sent (`nump`, §9.1.5).",
-    TpylBox, *b"tpyl", u64, bytes_sent, u64, "Total bytes sent excluding the RTP headers (`tpyl`, §9.1.5).",
-    DmedBox, *b"dmed", u64, bytes_sent, u64, "Total bytes sent from media tracks (`dmed`, §9.1.5).",
-    DimmBox, *b"dimm", u64, bytes_sent, u64, "Total bytes sent in immediate mode (`dimm`, §9.1.5).",
-    DrepBox, *b"drep", u64, bytes_sent, u64, "Total bytes in repeated packets (`drep`, §9.1.5).",
-    TotlBox, *b"totl", u32, bytes_sent, u32, "Total bytes sent including the RTP headers as a 32-bit count (`totl`, §9.1.5).",
-    NpckBox, *b"npck", u32, packets_sent, u32, "Total packets sent as a 32-bit count (`npck`, §9.1.5).",
-    TpayBox, *b"tpay", u32, bytes_sent, u32, "Total bytes sent excluding the RTP headers as a 32-bit count (`tpay`, §9.1.5).",
-    PmaxBox, *b"pmax", u32, bytes, u32, "Largest packet sent including the RTP header (`pmax`, §9.1.5).",
-    DmaxBox, *b"dmax", u32, time, u32, "Longest packet duration in milliseconds (`dmax`, §9.1.5).",
-    TminBox, *b"tmin", i32, time, u32, "Smallest relative transmission time in milliseconds (`tmin`, §9.1.5).",
-    TmaxBox, *b"tmax", i32, time, u32, "Largest relative transmission time in milliseconds (`tmax`, §9.1.5).",
+    TrpyBox, *b"trpy", u64, bytes_sent, "Total bytes sent including the 12-byte RTP headers (`trpy`, §9.1.5).",
+    NumpBox, *b"nump", u64, packets_sent, "Total packets sent (`nump`, §9.1.5).",
+    TpylBox, *b"tpyl", u64, bytes_sent, "Total bytes sent excluding the RTP headers (`tpyl`, §9.1.5).",
+    DmedBox, *b"dmed", u64, bytes_sent, "Total bytes sent from media tracks (`dmed`, §9.1.5).",
+    DimmBox, *b"dimm", u64, bytes_sent, "Total bytes sent in immediate mode (`dimm`, §9.1.5).",
+    DrepBox, *b"drep", u64, bytes_sent, "Total bytes in repeated packets (`drep`, §9.1.5).",
+    TotlBox, *b"totl", u32, bytes_sent, "Total bytes sent including the RTP headers as a 32-bit count (`totl`, §9.1.5).",
+    NpckBox, *b"npck", u32, packets_sent, "Total packets sent as a 32-bit count (`npck`, §9.1.5).",
+    TpayBox, *b"tpay", u32, bytes_sent, "Total bytes sent excluding the RTP headers as a 32-bit count (`tpay`, §9.1.5).",
+    PmaxBox, *b"pmax", u32, bytes, "Largest packet sent including the RTP header (`pmax`, §9.1.5).",
+    DmaxBox, *b"dmax", u32, time, "Longest packet duration in milliseconds (`dmax`, §9.1.5).",
+    TminBox, *b"tmin", i32, time, "Smallest relative transmission time in milliseconds (`tmin`, §9.1.5).",
+    TmaxBox, *b"tmax", i32, time, "Largest relative transmission time in milliseconds (`tmax`, §9.1.5).",
 }
 
 /// Maximum data rate over a period (`maxr`, §9.1.5).
