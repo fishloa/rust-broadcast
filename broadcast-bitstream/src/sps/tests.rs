@@ -5,6 +5,16 @@ mod strings_tests {
     use crate::rfc6381::rfc6381_mp4a;
 
     #[test]
+    fn chroma_sampling_factors_follow_table_6_1() {
+        assert_eq!(super::super::sub_width_c(0), 1);
+        assert_eq!(super::super::sub_width_c(1), 2);
+        assert_eq!(super::super::sub_width_c(2), 2);
+        assert_eq!(super::super::sub_height_c(0), 1);
+        assert_eq!(super::super::sub_height_c(1), 2);
+        assert_eq!(super::super::sub_height_c(2), 1);
+    }
+
+    #[test]
     fn small_sps_field_helpers_refuse_out_of_range_values() {
         assert!(super::super::ue_to_u8(100, 63, "profile_idc").is_err());
         assert!(super::super::ue_bit_depth(255, 255, "bit_depth_luma_minus8").is_err());
