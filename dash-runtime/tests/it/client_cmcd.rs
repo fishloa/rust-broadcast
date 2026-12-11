@@ -183,3 +183,12 @@ fn an_mpd_session_id_wins_over_the_hosts() {
         Some("sid=\"from-mpd\"")
     );
 }
+
+/// CTA-5004-B section 4.1 rule 9: `v` is required from version 2, so it is
+/// sent even when `@keys` leaves it out (as the Annex K.6.4 example's lists
+/// do).
+#[test]
+fn the_version_is_sent_even_when_keys_omit_it() {
+    let r = run(mpd_with(&reporting("version=\"2\" keys=\"ot\"", "")));
+    assert_eq!(cmcd_of(&r, "chunk-stream0-00002.m4s").as_deref(), Some("ot=v,v=2"));
+}

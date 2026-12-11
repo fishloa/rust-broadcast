@@ -187,3 +187,21 @@ fn a_repeated_key_keeps_its_place_and_takes_the_last_value() {
     let p = CmcdPayload::parse("v=1,cid=\"a\",v=2").unwrap();
     assert_eq!(p.to_string(), "v=2,cid=\"a\"");
 }
+
+/// RFC 8941 sections 3.3.1-3.3.4: a value outside its type's grammar would
+/// make the whole payload invalid, so it is refused and the key left out.
+#[test]
+fn values_outside_the_structured_field_grammar_are_refused() {
+    let mut p = CmcdPayload::new();
+    assert!(!p.insert(CmcdKey::Cid, CmcdValue::string("caf\u{e9}")));
+    assert!(!p.insert(CmcdKey::Cid, CmcdValue::string("a\u{1}b")));
+    assert!(!p.insert(CmcdKey::Ot, CmcdValue::token("9v")));
+    assert!(!p.insert(CmcdKey::Ot, CmcdValue::token("v v")));
+    assert!(!p.insert(CmcdKey::D, CmcdValue::integer(1_000_000_000_000_000)));
+    assert!(!p.insert(CmcdKey::Br, CmcdValue::list(vec![(i64::MAX, Some("v"))])));
+    assert!(!p.insert(CmcdKey::Br, CmcdValue::list(vec![(1, Some("V"))])));
+    assert!(!p.insert(CmcdKey::Pr, CmcdValue::decimal_thousandths(1_000_000_000_000_000)));
+    assert!(p.is_empty(), "{p}");
+    assert!(p.insert(CmcdKey::D, CmcdValue::integer(999_999_999_999_999)));
+    assert!(p.insert(CmcdKey::Ot, CmcdValue::token("*a:b/c")));
+}
