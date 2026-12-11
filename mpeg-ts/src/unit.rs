@@ -698,6 +698,19 @@ mod tests {
                             expected,
                             "{duplicates:?} pusi={pusi} discont={discontinuity} same={same_bytes}"
                         );
+
+                        let mut next =
+                            reasm(AfterContinuation::DiscardRest, PointerCheck::Authoritative);
+                        let _ = next.feed(&[0, 3, 1], true, first);
+                        assert_eq!(
+                            next.feed(
+                                &[0, 3, 1],
+                                false,
+                                Some(Continuity::new(cc(1).unwrap().counter, false))
+                            ),
+                            Fed::Accepted,
+                            "identical bytes under a different counter are new data"
+                        );
                     }
                 }
             }
