@@ -69,10 +69,10 @@
 //! its stale datagrams carry the live stream's sequence numbers and nothing
 //! in the RTP header of one packet tells them apart.
 //!
-//! Annex A (informative) proposes the RTP timestamp for the window wider
-//! than half the sequence space: the timestamps "could be used to match up
-//! the packets between the two streams", or the sequence numbers "can be
-//! augmented with a function of the difference between the timestamps". The
+//! Annex A (informative, its fifth paragraph) proposes the RTP timestamp
+//! for the window wider than half the sequence space: either matching the
+//! packets of two paths by their timestamps, or extending the sequence
+//! number by the timestamp difference between the paths. The
 //! merger does not read the timestamp, for any window. The timestamp cannot
 //! separate two readings one wrap apart inside one video frame (every packet
 //! of a frame shares it): an 8K 60p ST 2110-20 stream sends about 69 000
@@ -192,8 +192,8 @@ pub const PACKET_RATE_DEVICE: u64 =
     HBR_MIN_PAYLOAD_BITS_PER_SECOND.div_ceil(TS_OVER_RTP_PAYLOAD as u64 * BITS_PER_BYTE as u64);
 
 /// [`Profile::Server`]'s packet rate: 270 000 packets per second, the 3 Gbit/s
-/// 1080p60 ST 2022-6 stream of ST 2022-7:2019 Annex A ("270 packets
-/// (approximately) each millisecond").
+/// 1080p60 ST 2022-6 stream of ST 2022-7:2019 Annex A (its second
+/// paragraph gives the rate per millisecond).
 pub const PACKET_RATE_SERVER: u64 = 270_000;
 
 /// [`Profile::Headend`]'s packet rate: the Annex A stream as for
