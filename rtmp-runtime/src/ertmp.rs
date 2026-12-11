@@ -696,6 +696,37 @@ mod tests {
         assert_eq!(decoding.check_publish(&[track]), Ok(()));
     }
 
+    /// A direct caller may hand tracks in any order: legacy tracks still get
+    /// track 0 of their media type, whatever the caller's order.
+    #[test]
+    fn select_publish_orders_legacy_tracks_first() {
+        let hevc = crate::flv::PublishTrack::EnhancedVideo {
+            fourcc: crate::flv::VideoFourCc::Hevc,
+            width: 1920,
+            height: 1080,
+            config: vec![],
+        };
+        let avc = crate::flv::PublishTrack::Video {
+            width: 1280,
+            height: 720,
+            avc_config: vec![],
+        };
+        let aac = crate::flv::PublishTrack::Audio {
+            sample_rate: 48_000,
+            channel_count: 2,
+            asc: vec![],
+        };
+        let caps = EnhancedCaps::new()
+            .with_fourcc_list(vec![
+                CodecKey::FourCc(*b"hvc1"),
+                CodecKey::FourCc(*b"avc1"),
+            ])
+            .with_caps_ex(CapsEx::MULTITRACK);
+        let selection = caps.select_publish(&[hevc, avc, aac]);
+        assert_eq!(selection.kept(), &[1, 0, 2]);
+        assert!(selection.dropped().is_empty());
+    }
+
     #[test]
     fn codec_keys_and_flags() {
         assert_eq!(CodecKey::from_text("*"), Some(CodecKey::Any));
