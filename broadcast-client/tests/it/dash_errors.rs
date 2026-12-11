@@ -1198,6 +1198,30 @@ fn an_alternative_presentation_and_cmcd_go_through_the_session() {
     )));
 }
 
+/// The return from the alternative presentation starts the main video at the
+/// sync sample before RT; the session says which of those samples are
+/// decoded but not shown.
+#[test]
+fn the_session_reports_where_shown_video_starts_after_the_return() {
+    let event = "<EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:insert:2025\" timescale=\"1000\"><Event presentationTime=\"1000\" duration=\"2000\" id=\"7\"><InsertPresentation uri=\"http://ads.test/ad.mpd\" maxDuration=\"2000\"/></Event></EventStream>";
+    let (origin, url) = with_ad(event);
+    let mut sim = DashSim::new(
+        &url,
+        test_harness::client::config(),
+        World::new(AST_US),
+        Box::new(StaticBackend(origin)),
+    );
+    sim.run_to_terminal(900 * SEC);
+    assert!(sim.ended(), "{:?}", kinds(&sim));
+    assert!(
+        sim.events.iter().any(|e| matches!(
+            e,
+            broadcast_client::Event::PresentFrom { track, pts } if track.value() == 1 && *pts == 90_000
+        )),
+        "no PresentFrom"
+    );
+}
+
 #[test]
 fn cmcd_is_carried_on_the_session_s_requests() {
     let text = manifest_text().replacen(
