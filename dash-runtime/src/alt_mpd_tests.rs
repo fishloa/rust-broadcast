@@ -210,10 +210,11 @@ fn a_seek_during_an_alternative_presentation_does_not_stick() {
     let mut sch = loaded(&mpd, true);
     execute(sch.on_playhead(s(0)));
     sch.on_seek_start(s(5));
-    assert!(sch.on_seek_end(s(99)).is_some(), "seeking re-enters event 1");
-    sch.on_seek_start(s(99));
-    sch.on_seek_end(s(99));
-    assert!(sch.on_alt_ended(s(1), None).is_none(), "nothing is playing");
+    assert!(sch.on_alt_ended(s(1), None).is_none(), "the seek abandoned it");
+    assert!(
+        matches!(sch.on_seek_end(s(99)), Some(AltStep::Execute { id: 1, .. })),
+        "landing inside event 1 is an entry"
+    );
 }
 
 /// Annex I.4.2: G.29.1's `prta=$urn:mpeg:dash:state:execution-delta#42$`
