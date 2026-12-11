@@ -614,6 +614,7 @@ impl<D: CaDevice> Driver<D> {
             while let Some(write) = pending.next() {
                 match self.device.write(&write) {
                     Ok(()) => {}
+                    // EINVAL here means the slot is not RUNNING yet, so retry the write later.
                     Err(e)
                         if e.kind() == io::ErrorKind::InvalidInput
                             && self.slot_ready_deadline.is_some_and(|d| now < d) =>
