@@ -16,6 +16,8 @@ use crate::support::listener::bind_tcp;
 use crate::support::shared_it::{fixture_string, poll_until_extinf};
 
 const PUSH_WAIT: Duration = Duration::from_secs(60);
+/// How many stored segments of each track are decoded.
+const STORED_SEGMENTS: usize = 4;
 
 fn route(name: &str, input: InputSpec, outputs: Vec<OutputKind>) -> Route {
     Route {
@@ -102,15 +104,99 @@ async fn a_cmaf_push_feeds_our_interface1_receiver() {
     server.abort();
 }
 
-/// The DASH-IF reference receiver (livesim2 `cmaf-ingest-receiver`) takes
-/// the push named by CMAF extensions and writes each track's init and
-/// segments, and its own MPD over them.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn livesim2_cmaf_ingest_receiver_takes_the_push() {
-    if !require_tool("cmaf-ingest-receiver", "-version", REQUIRE_EXTERNAL_TOOLS) {
+/// What livesim2 stored for one track: `init.cmf?` and the numbered
+/// segments in order, or `None` until it holds the init and `segments` of
+/// them.
+fn stored_track(channel: &std::path::Path, media: &str, segments: usize) -> Option<Vec<u8>> {
+    let dir = std::fs::read_dir(channel)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(media))
+        })?;
+    let mut numbered: Vec<(u64, std::path::PathBuf)> = std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter_map(|p| {
+            let number = p.file_stem()?.to_string_lossy().parse().ok()?;
+            Some((number, p))
+        })
+        .collect();
+    numbered.sort();
+    let init = std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.file_stem().is_some_and(|n| n == "init"))?;
+    if numbered.len() < segments {
+        return None;
+    }
+    let mut image = std::fs::read(init).ok()?;
+    for (_, path) in &numbered[..segments] {
+        image.extend(std::fs::read(path).ok()?);
+    }
+    Some(image)
+}
+
+/// Decode `image` with FFmpeg: no error, and at least `frames` frames.
+fn assert_decodes(scratch: &std::path::Path, name: &str, image: &[u8], frames: usize) {
+    use test_fixtures::process::{output_bounded, tool};
+    let file = scratch.join(format!("{name}.mp4"));
+    std::fs::write(&file, image).expect("write the stored track");
+    let decode = output_bounded(
+        std::process::Command::new(tool("ffmpeg"))
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(&file)
+            .args(["-f", "null", "-"]),
+        PUSH_WAIT,
+    )
+    .expect("ffmpeg runs");
+    assert!(decode.status.success(), "{name}: {decode:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&decode.stderr),
+        "",
+        "{name}: FFmpeg reported errors"
+    );
+    let probe = output_bounded(
+        std::process::Command::new(tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-count_frames",
+                "-show_entries",
+                "stream=nb_read_frames",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&file),
+        PUSH_WAIT,
+    )
+    .expect("ffprobe runs");
+    let count: usize = String::from_utf8_lossy(&probe.stdout)
+        .trim()
+        .trim_end_matches(',')
+        .parse()
+        .unwrap_or_else(|_| panic!("{name}: ffprobe said {probe:?}"));
+    assert!(count >= frames, "{name}: {count} frames decoded");
+}
+
+/// Push a file route to livesim2 `cmaf-ingest-receiver` under `naming`:
+/// it stores both tracks' init and segments, FFmpeg decodes what it stored
+/// without an error, and its log has no error line.
+async fn livesim2_takes_the_push(naming: CmafPushNaming) {
+    if !require_tool("cmaf-ingest-receiver", "-version", REQUIRE_EXTERNAL_TOOLS)
+        || !require_tool("ffmpeg", "-version", REQUIRE_EXTERNAL_TOOLS)
+        || !require_tool("ffprobe", "-version", REQUIRE_EXTERNAL_TOOLS)
+    {
         return;
     }
     let storage = test_fixtures::process::scratch_dir("livesim2-cmaf-ingest");
+    let log_path = storage.path().join("receiver.log");
+    let log = std::fs::File::create(&log_path).expect("receiver log");
     let port = test_fixtures::process::free_tcp_port();
     let mut receiver =
         std::process::Command::new(test_fixtures::process::tool("cmaf-ingest-receiver"));
@@ -118,8 +204,8 @@ async fn livesim2_cmaf_ingest_receiver_takes_the_push() {
         .args(["-port", &port.to_string(), "-prefix", "/upload", "-storage"])
         .arg(storage.path())
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+        .stdout(log.try_clone().expect("receiver log"))
+        .stderr(log);
     let receiver = test_fixtures::process::KillOnDrop(receiver.spawn().expect("receiver starts"));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while tokio::net::TcpStream::connect(("127.0.0.1", port))
@@ -133,37 +219,20 @@ async fn livesim2_cmaf_ingest_receiver_takes_the_push() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let mut spec = DashifCmafPushSpec::new(format!("http://127.0.0.1:{port}/upload/chan/"));
-    spec.naming = CmafPushNaming::Streams;
+    spec.naming = naming;
     let (_, server) = serve(
         vec![file_route_pushing(spec)],
         crate::config::PreboundBinds::default(),
     );
     let channel = storage.path().join("chan");
     let deadline = tokio::time::Instant::now() + PUSH_WAIT;
-    let found = loop {
-        let video = std::fs::read_dir(&channel)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .find(|p| {
-                p.file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with("video"))
-            });
-        if let Some(dir) = video {
-            let files: Vec<String> = std::fs::read_dir(&dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect();
-            let segments = files
-                .iter()
-                .filter(|f| !f.starts_with("init") && f.ends_with(".cmfv"))
-                .count();
-            if files.iter().any(|f| f == "init.cmfv") && segments >= 2 {
-                break Some(files);
-            }
+    let stored = loop {
+        let tracks = (
+            stored_track(&channel, "video", STORED_SEGMENTS),
+            stored_track(&channel, "audio", STORED_SEGMENTS),
+        );
+        if let (Some(video), Some(audio)) = tracks {
+            break Some((video, audio));
         }
         if tokio::time::Instant::now() > deadline {
             break None;
@@ -172,6 +241,37 @@ async fn livesim2_cmaf_ingest_receiver_takes_the_push() {
     };
     server.abort();
     drop(receiver);
-    let files = found.expect("livesim2 stored the video track's init and segments");
-    assert!(channel.join("manifest.mpd").exists(), "{files:?}");
+    let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+    let errors: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("ERROR") || line.contains("ERR "))
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "livesim2 logged errors:\n{}",
+        errors.join("\n")
+    );
+    let (video, audio) =
+        stored.unwrap_or_else(|| panic!("livesim2 stored both tracks' init and segments:\n{log}"));
+    assert!(channel.join("manifest.mpd").exists(), "livesim2's own MPD");
+    assert_eq!(
+        channel.join("received.mpd").exists(),
+        naming == CmafPushNaming::Manifest,
+        "the pushed manifest"
+    );
+    assert_decodes(storage.path(), "video", &video, STORED_SEGMENTS);
+    assert_decodes(storage.path(), "audio", &audio, STORED_SEGMENTS);
+}
+
+/// The DASH-IF reference receiver takes the default naming: the manifest
+/// first, then each object as `<track>/<segment>.cmf?`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn livesim2_cmaf_ingest_receiver_takes_the_manifest_naming() {
+    livesim2_takes_the_push(CmafPushNaming::Manifest).await;
+}
+
+/// The DASH-IF reference receiver takes the push named by `Streams()`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn livesim2_cmaf_ingest_receiver_takes_the_streams_naming() {
+    livesim2_takes_the_push(CmafPushNaming::Streams).await;
 }

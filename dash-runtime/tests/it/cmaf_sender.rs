@@ -44,8 +44,9 @@ fn tracks() -> Vec<CmafTrack> {
 
 /// The oracle: every request the sender makes is accepted by the
 /// Interface-1 receiving core, which publishes both tracks' samples; the
-/// requests follow §6.2: the empty probe, the manifest, each track's header
-/// before its segments, one segment per body numbered from one up.
+/// requests follow §6.2: a CMAF header alone first (item 1), the manifest,
+/// each track's header before its segments, one segment per body numbered
+/// from one up.
 #[test]
 fn cmaf_push_into_our_interface1_receiver_with_ffmpegs_tracks() {
     let who = "cmaf_push_into_our_interface1_receiver_with_ffmpegs_tracks";
@@ -82,7 +83,9 @@ fn cmaf_push_into_our_interface1_receiver_with_ffmpegs_tracks() {
             rest.to_owned()
         };
         let empty = request.body.is_empty();
-        let meta = RequestMeta::new(IngestMethod::Put, &path).with_body_empty(empty);
+        let meta = RequestMeta::new(IngestMethod::Put, &path)
+            .with_body_empty(empty)
+            .with_body(&request.body);
         let kind = classify(&meta, session.grouping().as_ref()).expect("classified");
         sequence.push((kind.clone(), path.clone()));
         session
@@ -97,6 +100,7 @@ fn cmaf_push_into_our_interface1_receiver_with_ffmpegs_tracks() {
         s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(0));
     }
     assert!(matches!(sequence[0].0, ObjectKind::Probe));
+    assert_eq!(sequence[0].1, "v/init.cmfv", "the first header starts it");
     assert!(matches!(sequence[1].0, ObjectKind::Manifest(_)));
     assert_eq!(sequence[1].1, "manifest.mpd");
     for rep in ["v", "a"] {
@@ -156,7 +160,7 @@ fn an_error_on_a_track_resends_its_header() {
     assert_eq!(
         paths,
         [
-            "/pp/",
+            "/pp/v/init.cmfv",
             "/pp/manifest.mpd",
             "/pp/v/init.cmfv",
             "/pp/v/1.cmfv",
@@ -214,7 +218,6 @@ fn extension_naming_sends_no_manifest() {
     assert_eq!(
         paths,
         [
-            "/pp/",
             "/pp/Streams(a.cmfa)",
             "/pp/Streams(a.cmfa)",
             "/pp/Streams(v.cmfv)",
@@ -231,14 +234,13 @@ fn tracks_upload_in_parallel() {
     s.on_header("a", Bytes::from_static(b"ha"), at(0));
     s.on_segment("v", Bytes::from_static(b"s"), SEG, at(0));
     s.on_segment("a", Bytes::from_static(b"s"), SEG, at(0));
-    let probe = s.poll(at(0)).unwrap();
-    assert!(s.poll(at(0)).is_none(), "the probe goes first, alone");
-    s.on_response(probe.id, &ResponseHead::new(StatusCode::OK), at(0));
-    for _ in 0..2 {
-        let header = s.poll(at(0)).unwrap();
-        assert!(header.body.starts_with(b"h"), "{}", header.url);
-        s.on_response(header.id, &ResponseHead::new(StatusCode::OK), at(0));
-    }
+    let first = s.poll(at(0)).unwrap();
+    assert_eq!(first.body.as_ref(), b"hv", "the first header");
+    assert!(s.poll(at(0)).is_none(), "the first request goes alone");
+    s.on_response(first.id, &ResponseHead::new(StatusCode::OK), at(0));
+    let header = s.poll(at(0)).unwrap();
+    assert_eq!(header.body.as_ref(), b"ha", "{}", header.url);
+    s.on_response(header.id, &ResponseHead::new(StatusCode::OK), at(0));
     let first = s.poll(at(0)).unwrap();
     let second = s.poll(at(0)).unwrap();
     assert_ne!(first.url.path(), second.url.path());
@@ -250,6 +252,8 @@ fn tracks_upload_in_parallel() {
 fn an_authentication_failure_stops_the_session() {
     for status in [StatusCode::FORBIDDEN, StatusCode::UNAUTHORIZED] {
         let mut s = CmafSender::new(config(CmafNaming::Streams), tracks(), at(0));
+        assert!(s.poll(at(0)).is_none(), "nothing to start with yet");
+        s.on_header("v", Bytes::from_static(b"hv"), at(0));
         let probe = s.poll(at(0)).unwrap();
         s.on_response(probe.id, &ResponseHead::new(status), at(0));
         assert!(s.is_stopped(), "{status}");
@@ -297,11 +301,11 @@ fn manifest_naming_uses_the_cmaf_file_extensions() {
     assert_eq!(
         paths,
         [
-            "/pp/",
             "/pp/a/1.cmfa",
             "/pp/a/init.cmfa",
             "/pp/manifest.mpd",
             "/pp/v/1.cmfv",
+            "/pp/v/init.cmfv",
             "/pp/v/init.cmfv",
         ]
     );
@@ -398,7 +402,7 @@ fn a_refused_manifest_does_not_hold_the_tracks() {
     assert_eq!(
         first,
         [
-            "/pp/",
+            "/pp/v/init.cmfv",
             "/pp/manifest.mpd",
             "/pp/v/init.cmfv",
             "/pp/v/1.cmfv"

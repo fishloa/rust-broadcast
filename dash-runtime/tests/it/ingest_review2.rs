@@ -50,12 +50,15 @@ fn video() -> CmafTrack {
     CmafTrack::new("v", CmafMedia::Video, 12_800, SEG, 1_000_000)
 }
 
-/// Answer everything 200 until the first request for a CMAF header, which
-/// is returned unanswered.
+/// Answer the session's first request (§6.2 item 1) and then everything
+/// else 200 until the track's own request for its CMAF header, which is
+/// returned unanswered.
 fn until_header(
     s: &mut CmafSender,
     now: Instant,
 ) -> dash_runtime::ingest::interface2::sender::OutboundRequest {
+    let first = s.poll(now).expect("the session's first request");
+    s.on_response(first.id, &ResponseHead::new(StatusCode::OK), now);
     for _ in 0..10 {
         let request = s.poll(now).expect("a request is due");
         if request.url.path().contains("init") {
@@ -105,6 +108,14 @@ fn b1_a_refused_header_is_given_up() {
         events
             .iter()
             .any(|e| matches!(e, CmafSenderEvent::GaveUp { .. })),
+        "{events:?}"
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            CmafSenderEvent::TrackFailed { track, status }
+                if track == "v" && *status == Some(StatusCode::BAD_REQUEST)
+        )),
         "{events:?}"
     );
     for ms in [0, 1_000, 5_000] {
@@ -200,10 +211,7 @@ fn m3_without_a_manifest_objects_use_the_streams_keyword() {
         paths.push(request.url.path().to_owned());
         s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(0));
     }
-    assert_eq!(
-        paths,
-        ["/pp/", "/pp/Streams(v.cmfv)", "/pp/Streams(v.cmfv)"]
-    );
+    assert_eq!(paths, ["/pp/Streams(v.cmfv)", "/pp/Streams(v.cmfv)"]);
 }
 
 /// n3: a track id never leaves the publishing point.
@@ -749,7 +757,6 @@ fn m8_streams_names_carry_each_cmaf_extension() {
     assert_eq!(
         paths,
         [
-            "/pp/",
             "/pp/Streams(a.cmfa)",
             "/pp/Streams(t.cmft)",
             "/pp/Streams(m.cmfm)"
@@ -767,8 +774,6 @@ fn m8_the_track_set_changes() {
         s.next_event(),
         Some(CmafSenderEvent::TrackRefused { .. })
     ));
-    let probe = s.poll(at(0)).unwrap();
-    s.on_response(probe.id, &ResponseHead::new(StatusCode::OK), at(0));
     let header = s.poll(at(0)).unwrap();
     s.remove_track("v", at(0));
     assert_eq!(gave_up(&mut s), []);

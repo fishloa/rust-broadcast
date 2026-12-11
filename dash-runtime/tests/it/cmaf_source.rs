@@ -601,3 +601,61 @@ fn the_open_fragment_goes_up_as_the_last_segment() {
         );
     }
 }
+
+/// §6.9: one segment duration for every track, the boundaries together.
+/// With video and audio interleaved as a live source delivers them, from
+/// the middle of a GOP, the audio track starts where the video does and
+/// each audio segment starts at the first audio frame from a video
+/// boundary on (the DASH-IF reference receiver numbers a track's segments
+/// by those times and refuses two that fall in one interval).
+#[test]
+fn audio_segments_start_where_the_video_segments_do() {
+    let who = "audio_segments_start_where_the_video_segments_do";
+    let (Some(video), Some(mut audio)) = (track(0, who), track(1, who)) else {
+        return;
+    };
+    audio.spec.track_id = broadcast_core::ids::TrackId::new(2);
+    let specs = [video.spec.clone(), audio.spec.clone()];
+    let mut s = source(&specs);
+    let (vs, as_) = (
+        i128::from(video.spec.timescale.get()),
+        i128::from(audio.spec.timescale.get()),
+    );
+    let mut order: Vec<(i128, bool, &Sample)> = video.samples[20..]
+        .iter()
+        .map(|x| (i128::from(dts(x)) * as_, true, x))
+        .chain(
+            audio
+                .samples
+                .iter()
+                .map(|x| (i128::from(dts(x)) * vs, false, x)),
+        )
+        .collect();
+    order.sort_by_key(|(at, video, _)| (*at, !*video));
+    for (_, is_video, sample) in order {
+        let id = if is_video {
+            video.spec.track_id
+        } else {
+            audio.spec.track_id
+        };
+        s.on_sample(id, sample.clone(), at(0));
+    }
+    s.finish(at(0));
+    let (sent, _) = drain(&mut s, at(0));
+    let seconds = |out: &Pushed, scale: i128| -> Vec<f64> {
+        out.segments
+            .iter()
+            .map(|(_, b)| (i128::from(tfdt(b)) - i128::from(WALL) * scale) as f64 / scale as f64)
+            .collect()
+    };
+    let video_starts = seconds(&pushed(&sent, "video1"), vs);
+    let audio_out = pushed(&sent, "audio2");
+    let audio_starts = seconds(&audio_out, as_);
+    assert_eq!(video_starts.len(), 3, "{video_starts:?}");
+    assert_eq!(audio_starts.len(), video_starts.len(), "{audio_starts:?}");
+    let frame = 1024.0 / as_ as f64;
+    for (v, a) in video_starts.iter().zip(&audio_starts) {
+        assert!(*a >= *v && *a < *v + frame, "audio {a} against video {v}");
+    }
+    assert_decodes(&format!("{who}-audio"), &audio_out, 0);
+}
