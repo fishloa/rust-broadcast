@@ -146,15 +146,30 @@ fn header_mode_leaves_the_url_alone() {
     assert!(cmcd_of(&r, "chunk-stream0-00001.m4s").is_none());
 }
 
+/// Owner decision 2026-12-11: `@version` 1 (the schema default) is answered
+/// with version 2 data carrying `v=2` (CTA-5004-B mixed-version support),
+/// and a Notice says so. The parameters are those of the Annex K.6.4
+/// example (header mode, no `@version`).
 #[test]
-fn version_1_is_not_acted_on_and_says_so() {
-    let r = run(mpd_with(&reporting(KEYS, "")));
-    assert!(cmcd_of(&r, "chunk-stream0-00001.m4s").is_none());
+fn version_1_parameters_get_version_2_data_with_a_notice() {
+    let r = run(mpd_with(&reporting(
+        "mode=\"header\" includeInRequests=\"segment\" keys=\"br bl cid dl mtp nor ot sf v\"",
+        "",
+    )));
     assert!(
         r.outputs
             .iter()
-            .any(|o| matches!(o, Output::Notice(Notice::CmcdVersionUnsupported)))
+            .any(|o| matches!(o, Output::Notice(Notice::CmcdVersion1AnsweredWithVersion2)))
     );
+    let q = run(mpd_with(&reporting(KEYS, "")));
+    assert!(cmcd_of(&q, "chunk-stream0-00001.m4s").is_some_and(|c| c.ends_with(",v=2")));
+}
+
+/// A payload of `v` alone says nothing: the request goes out bare.
+#[test]
+fn a_payload_of_only_the_version_is_not_sent() {
+    let r = run(mpd_with(&reporting("version=\"2\" keys=\"rtp\"", "")));
+    assert!(cmcd_of(&r, "chunk-stream0-00002.m4s").is_none());
 }
 
 #[test]

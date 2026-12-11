@@ -208,3 +208,20 @@ fn values_outside_the_structured_field_grammar_are_refused() {
     assert!(p.insert(CmcdKey::D, CmcdValue::integer(999_999_999_999_999)));
     assert!(p.insert(CmcdKey::Ot, CmcdValue::token("*a:b/c")));
 }
+
+/// CTA-5004-B Table 1: `sid` holds at most 64 characters, `cid` at most 128.
+#[test]
+fn over_long_session_and_content_ids_are_refused() {
+    let mut p = CmcdPayload::new();
+    assert!(!p.insert(CmcdKey::Sid, CmcdValue::string(&"s".repeat(65))));
+    assert!(p.insert(CmcdKey::Sid, CmcdValue::string(&"s".repeat(64))));
+    assert!(!p.insert(CmcdKey::Cid, CmcdValue::string(&"c".repeat(129))));
+    assert!(p.insert(CmcdKey::Cid, CmcdValue::string(&"c".repeat(128))));
+}
+
+/// RFC 8941 section 4.2.2: optional whitespace may follow the comma.
+#[test]
+fn whitespace_after_a_member_separator_is_accepted() {
+    let p = CmcdPayload::parse("cid=\"a\",  v=2").unwrap();
+    assert_eq!(p.to_string(), "cid=\"a\",v=2");
+}

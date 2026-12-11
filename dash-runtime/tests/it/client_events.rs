@@ -255,3 +255,15 @@ fn the_callback_escapes_the_period_id_as_one_segment() {
         assert!(callback_url(&base, "http://c.test/n/", dots, "p").is_err());
     }
 }
+
+/// A query already in `@contactURL` (a session token) is kept.
+#[test]
+fn the_callback_keeps_the_contact_url_query() {
+    let base = Url::parse("http://x/").unwrap();
+    assert_eq!(
+        callback_url(&base, "http://c.test/n/?token=t1", "4", "blue")
+            .unwrap()
+            .as_str(),
+        "http://c.test/n/4/selection?token=t1&parameter=blue"
+    );
+}

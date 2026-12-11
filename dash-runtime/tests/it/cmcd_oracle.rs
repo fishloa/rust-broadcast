@@ -131,3 +131,22 @@ fn cml_cmcd_agrees_with_every_example_and_client_payload() {
         payloads.len()
     );
 }
+
+/// The oracle installs exactly the committed lockfile: every package pinned
+/// with an integrity hash, and the install refuses to resolve anything else.
+#[test]
+fn the_oracle_installs_from_the_committed_lockfile() {
+    assert_eq!(INSTALL_ARGS, ["install", "--frozen-lockfile"]);
+    let lock = std::fs::read_to_string(pinned_dir().join("bun.lock")).expect("bun.lock");
+    for package in [
+        "@svta/cml-cmcd@2.8.4",
+        "@svta/cml-structured-field-values@",
+        "@svta/cml-utils@",
+    ] {
+        let line = lock
+            .lines()
+            .find(|l| l.contains(&format!("[\"{package}")))
+            .unwrap_or_else(|| panic!("{package} not pinned"));
+        assert!(line.contains("sha512-"), "{package} has no integrity hash");
+    }
+}
