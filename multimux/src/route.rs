@@ -2233,7 +2233,7 @@ impl RouteHandle {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn warm_permits(&self) -> usize {
         self.warms.available_permits()
     }
