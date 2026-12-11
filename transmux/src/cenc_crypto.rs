@@ -1218,21 +1218,81 @@ mod tests {
             "the rewriting handle's own view must reflect the mutation"
         );
     }
-    /// NIST SP 800-38A F.2.5 CBC-AES128: one plaintext block maps to the
-    /// published ciphertext block; a 1:1 pattern leaves the skipped block
-    /// byte-for-byte clear and leaves the chain IV at the encrypted block.
+    /// NIST SP 800-38A F.2.1 CBC-AES128 blocks 1-4: both directions must
+    /// reproduce the published ciphertext and carry the last ciphertext
+    /// block out as the chain IV, across one long run, a 1:1 pattern and a
+    /// trailing partial block.
     #[test]
-    fn cbcs_pattern_matches_nist_cbc_vector() {
+    fn cbcs_pattern_matches_nist_cbc_vectors() {
         use test_fixtures::vectors::{
-            NIST_AES128_KEY, NIST_CBC_CIPHERTEXT_BLOCK_1 as CIPHERTEXT, NIST_CBC_IV,
-            NIST_CBC_PLAINTEXT_BLOCK_1 as PLAINTEXT,
+            NIST_AES128_KEY, NIST_CBC_CIPHERTEXT_BLOCK_1 as C1, NIST_CBC_CIPHERTEXT_BLOCK_2 as C2,
+            NIST_CBC_CIPHERTEXT_BLOCK_3 as C3, NIST_CBC_CIPHERTEXT_BLOCK_4 as C4, NIST_CBC_IV,
+            NIST_CBC_PLAINTEXT_BLOCK_1 as P1, NIST_CBC_PLAINTEXT_BLOCK_2 as P2,
+            NIST_CBC_PLAINTEXT_BLOCK_3 as P3, NIST_CBC_PLAINTEXT_BLOCK_4 as P4,
         };
 
-        for (crypt, skip, padded) in [(1u8, 9u8, false), (1, 1, true), (0, 0, false)] {
-            let mut encrypted = PLAINTEXT.to_vec();
-            if padded {
-                encrypted.extend_from_slice(&[0u8; KEY_LEN]);
-            }
+        let mut plaintext = Vec::new();
+        for block in [P1, P2, P3, P4] {
+            plaintext.extend_from_slice(&block);
+        }
+        let mut ciphertext = Vec::new();
+        for block in [C1, C2, C3, C4] {
+            ciphertext.extend_from_slice(&block);
+        }
+        let zero = [0u8; KEY_LEN];
+        let mut patterned_plaintext = Vec::new();
+        let mut patterned_ciphertext = Vec::new();
+        for (plain, cipher) in [(P1, C1), (P2, C2), (P3, C3), (P4, C4)] {
+            patterned_plaintext.extend_from_slice(&plain);
+            patterned_plaintext.extend_from_slice(&zero);
+            patterned_ciphertext.extend_from_slice(&cipher);
+            patterned_ciphertext.extend_from_slice(&zero);
+        }
+        let mut tailed_plaintext = plaintext.clone();
+        let mut tailed_ciphertext = ciphertext.clone();
+        tailed_plaintext.extend_from_slice(&[0x55; 8]);
+        tailed_ciphertext.extend_from_slice(&[0x55; 8]);
+
+        struct Case {
+            crypt: u8,
+            skip: u8,
+            clear: Vec<u8>,
+            expected: Vec<u8>,
+        }
+        let cases = [
+            Case {
+                crypt: 4,
+                skip: 0,
+                clear: plaintext.clone(),
+                expected: ciphertext.clone(),
+            },
+            Case {
+                crypt: 0,
+                skip: 0,
+                clear: plaintext,
+                expected: ciphertext,
+            },
+            Case {
+                crypt: 1,
+                skip: 1,
+                clear: patterned_plaintext,
+                expected: patterned_ciphertext,
+            },
+            Case {
+                crypt: 4,
+                skip: 0,
+                clear: tailed_plaintext,
+                expected: tailed_ciphertext,
+            },
+        ];
+        for Case {
+            crypt,
+            skip,
+            clear,
+            expected,
+        } in cases
+        {
+            let mut encrypted = clear.clone();
             let mut chain = NIST_CBC_IV;
             cbcs_pattern(
                 &NIST_AES128_KEY,
@@ -1242,15 +1302,8 @@ mod tests {
                 &mut encrypted,
                 CbcsOp::Encrypt,
             );
-            assert_eq!(&encrypted[..KEY_LEN], &CIPHERTEXT, "pattern {crypt}:{skip}");
-            if padded {
-                assert_eq!(
-                    &encrypted[KEY_LEN..],
-                    &[0u8; KEY_LEN],
-                    "skipped block clear"
-                );
-            }
-            assert_eq!(chain, CIPHERTEXT, "pattern {crypt}:{skip} chain IV");
+            assert_eq!(encrypted, expected, "encrypt pattern {crypt}:{skip}");
+            assert_eq!(chain, C4, "encrypt chain pattern {crypt}:{skip}");
 
             let mut chain = NIST_CBC_IV;
             cbcs_pattern(
@@ -1261,15 +1314,8 @@ mod tests {
                 &mut encrypted,
                 CbcsOp::Decrypt,
             );
-            assert_eq!(&encrypted[..KEY_LEN], &PLAINTEXT, "pattern {crypt}:{skip}");
-            if padded {
-                assert_eq!(
-                    &encrypted[KEY_LEN..],
-                    &[0u8; KEY_LEN],
-                    "skipped block clear"
-                );
-            }
-            assert_eq!(chain, CIPHERTEXT, "pattern {crypt}:{skip} decrypt chain IV");
+            assert_eq!(encrypted, clear, "decrypt pattern {crypt}:{skip}");
+            assert_eq!(chain, C4, "decrypt chain pattern {crypt}:{skip}");
         }
     }
 }
