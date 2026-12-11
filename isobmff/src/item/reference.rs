@@ -81,10 +81,10 @@ impl Serialize for PrimaryItemBox {
         if self.version == 0 {
             let id = u16::try_from(self.item_id.get())
                 .map_err(|_| Error::InvalidInput("pitm item_ID exceeds u16"))?;
-            buf[cursor..cursor + U16_LEN].copy_from_slice(&id.to_be_bytes());
+            Writer::at(buf, cursor).u16(id, "pitm item_ID")?;
             cursor += U16_LEN;
         } else {
-            buf[cursor..cursor + U32_LEN].copy_from_slice(&self.item_id.get().to_be_bytes());
+            Writer::at(buf, cursor).u32(self.item_id.get(), "pitm item_ID")?;
             cursor += U32_LEN;
         }
         Ok(cursor)
@@ -273,12 +273,12 @@ impl ItemReferenceBox {
 
     fn write_id(&self, buf: &mut [u8], cursor: &mut usize, id: ItemId) -> Result<()> {
         if self.version >= IREF_VERSION_WIDE_ID {
-            buf[*cursor..*cursor + U32_LEN].copy_from_slice(&id.get().to_be_bytes());
+            Writer::at(buf, *cursor).u32(id.get(), "iref item_ID")?;
             *cursor += U32_LEN;
         } else {
             let value = u16::try_from(id.get())
                 .map_err(|_| Error::InvalidInput("iref item_ID exceeds u16"))?;
-            buf[*cursor..*cursor + U16_LEN].copy_from_slice(&value.to_be_bytes());
+            Writer::at(buf, *cursor).u16(value, "iref item_ID")?;
             *cursor += U16_LEN;
         }
         Ok(())
@@ -336,7 +336,7 @@ impl Serialize for ItemReferenceBox {
             self.write_id(buf, &mut at, reference.from)?;
             let count = u16::try_from(reference.to.len())
                 .map_err(|_| Error::InvalidInput("iref reference_count exceeds u16"))?;
-            buf[at..at + U16_LEN].copy_from_slice(&count.to_be_bytes());
+            Writer::at(buf, at).u16(count, "iref reference_count")?;
             at += U16_LEN;
             for id in &reference.to {
                 self.write_id(buf, &mut at, *id)?;
@@ -591,7 +591,7 @@ impl Serialize for ItemProtectionBox {
         let mut cursor = write_full_box_header(buf, &IPRO, need, self.version, self.flags, false)?;
         let count = u16::try_from(self.protections.len())
             .map_err(|_| Error::InvalidInput("ipro protection_count exceeds u16"))?;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&count.to_be_bytes());
+        Writer::at(buf, cursor).u16(count, "iref reference_count")?;
         cursor += U16_LEN;
         for protection in &self.protections {
             cursor += protection.serialize_into(&mut buf[cursor..])?;

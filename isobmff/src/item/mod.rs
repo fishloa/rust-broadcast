@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{fit_mask, fit_u32, need_in, need_out};
-use broadcast_core::wire::Reader;
+use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
@@ -188,9 +188,9 @@ fn write_sized(
     match width {
         U32_LEN => {
             let narrow = u32::try_from(value).map_err(|_| Error::InvalidInput(what))?;
-            buf[*cursor..*cursor + U32_LEN].copy_from_slice(&narrow.to_be_bytes());
+            Writer::at(buf, *cursor).u32(narrow, "write_sized")?;
         }
-        U64_LEN => buf[*cursor..*cursor + U64_LEN].copy_from_slice(&value.to_be_bytes()),
+        U64_LEN => Writer::at(buf, *cursor).u64(value, "write_sized")?,
         _ => {}
     }
     *cursor += width;
