@@ -15,7 +15,7 @@
 //!   sent again), a track removed is dropped, a changed one is replaced.
 //!
 //! The host reads the samples and performs the requests the sender asks
-//! for ([`Self::sender`]).
+//! for ([`CmafSource::sender`]).
 
 use std::collections::HashMap;
 use std::time::Duration;
