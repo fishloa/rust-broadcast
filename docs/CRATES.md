@@ -628,7 +628,7 @@ Spec-complete parse and serialize of the RTP packet header and its extension and
 Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `rtcp` module, compound-packet builders that enforce the §5.2.1 structure, and a sans-IO sender/receiver ARQ engine (§5.3). TR-06-1 leaves most ARQ timing to the implementer, so several of the engine's numbers are this crate's own design choice, documented in the `arq` module. No socket adapter.
 
 - **Standards:** VSF TR-06-1:2020 (RIST Simple Profile); RFC 4585 §6.2.1
-- **Cargo description:** RIST Simple Profile (VSF TR-06-1:2020) RTCP codecs (Range NACK, RTT Echo, compounds built on rtp-packet's Generic NACK) and a sans-IO NACK/ARQ recovery engine; no_std.
+- **Cargo description:** RIST Simple Profile (VSF TR-06-1:2020) RTCP codecs and sans-IO NACK/ARQ engine, plus the Main Profile (VSF TR-06-2:2024) GRE tunnel, PSK encryption and bonding; no_std.
 - **Version (in-tree):** 0.11.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`rtp-packet`](#rtp-packet)
 - **Used by (workspace):** none
