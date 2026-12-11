@@ -337,18 +337,32 @@ fn an_all_path_outage_of_one_second_is_resynchronised_for_every_preset() {
     }
 }
 
-/// rev-te3 M1: a bursty sender (a frame at line rate, then idle) with path B
-/// 12 ms late, outside class A. The sender's idle between frames is not an
-/// outage: B's copies are excess, never output, and no stream is adopted.
+/// rev-te3 M1 (probe N10): a bursty sender (a frame at line rate, then
+/// idle) with path B 12 or 15 ms late, outside class A, under the Server
+/// preset the review used (a 2 700-packet window, shorter than a frame) and
+/// a 4.1 Mpps stream. The sender's idle between frames is not an outage: B's
+/// copies are excess, never output, and no stream is adopted, whatever
+/// `max_gap` says.
 #[test]
 fn a_bursty_sender_does_not_make_an_out_of_class_path_replace_the_stream() {
-    for (delay_ms, max_gap) in [(12, None), (12, Some(17)), (15, None)] {
-        let mut bounds = MergeBounds::for_stream(ReceiverClass::A, StreamClass::Hbr, 4_100_000);
-        if let Some(ms) = max_gap {
-            bounds = bounds.with_max_gap(Duration::from_millis(ms));
-        }
+    let server = MergeBounds::for_profile(Profile::Server, ReceiverClass::A, StreamClass::Hbr);
+    let uhd = MergeBounds::for_stream(ReceiverClass::A, StreamClass::Hbr, 4_100_000);
+    let cases = [
+        ("Server", server, 12, None),
+        ("Server", server, 15, None),
+        ("Server", server, 12, Some(17)),
+        ("Server", server, 12, Some(100)),
+        ("4.1 Mpps", uhd, 12, None),
+        ("4.1 Mpps", uhd, 12, Some(17)),
+        ("4.1 Mpps", uhd, 15, None),
+    ];
+    for (preset, bounds, delay_ms, max_gap) in cases {
+        let bounds = match max_gap {
+            Some(ms) => bounds.with_max_gap(Duration::from_millis(ms)),
+            None => bounds,
+        };
         let frame = 5_000u64;
-        let n = 10 * frame;
+        let n = 20 * frame;
         let frame_ns = 16_683_333;
         let mut arrivals = Vec::new();
         for i in 0..n {
@@ -358,7 +372,7 @@ fn a_bursty_sender_does_not_make_an_out_of_class_path_replace_the_stream() {
             arrivals.push((at + delay_ms * MS, 1, d));
         }
         let out = merge(2, bounds, arrivals, |i| i as u16);
-        let case = format!("B {delay_ms} ms late, max_gap {max_gap:?}");
+        let case = format!("{preset}, B {delay_ms} ms late, max_gap {max_gap:?}");
         assert_eq!(out.delivered, whole(n), "{case}");
         assert_eq!((out.lost.len(), out.resyncs), (0, 0), "{case}");
         assert!(

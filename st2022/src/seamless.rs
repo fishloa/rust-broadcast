@@ -94,6 +94,20 @@
 //! path that kept its count, and a stream that resumes after every path lost
 //! its count is adopted as a new stream (below).
 //!
+//! # Late copies
+//!
+//! A copy that arrives after its datagram's `PT` cannot be used (§7). The
+//! merger remembers the datagrams it emitted (two CRC-32s each, as above)
+//! for one wrap of output positions, every packet emitted or reported lost
+//! counting one, across resynchronisations: inside a wrap no two datagrams
+//! of one stream share a sequence number, so a datagram equal to one of
+//! them is that datagram again (§6). Such a copy is never used again, from
+//! any path, before or after a resynchronisation, and its path is reported.
+//! A copy of something emitted longer ago carries nothing that tells it from
+//! a new datagram (Annex A: the sequence number places nothing beyond a
+//! wrap): a path that late is adopted only as a new stream, after the
+//! stream it copies has ended, and reported as below.
+//!
 //! # Adopting a new stream
 //!
 //! A packet of another SSRC is not a copy. The merger adopts another stream
@@ -131,7 +145,8 @@
 //!   paths are confirmed copies.
 //! - [`MergeOutput::Damage`], `Degraded`, `Resynchronised`: the merger
 //!   adopted another stream after an outage and started again; what it held
-//!   was given up first. Ordinals restart.
+//!   was given up first. Ordinals restart, and every restart is reported:
+//!   output on either side of one is in source order, never across it.
 //! - A datagram fed for a path the merger was not built with is an error,
 //!   not a report: that is the caller's mistake, not the input's.
 //!
@@ -1155,9 +1170,6 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         }
         let copy = distance < 0 || self.held_at(label).is_some();
         if copy && distance < 0 && self.in_outage(held.arrived) {
-            // Under the old count this run lies behind what the output
-            // already emitted: it is stale content, not a restart. Never
-            // validate it into a new stream.
             self.depart(index);
             return;
         }
