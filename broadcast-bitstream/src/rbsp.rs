@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn epb_vectors_follow_h264_7_4_1() {
-        let cases: [(&[u8], &[u8]); 8] = [
+        let cases: [(&[u8], &[u8]); 10] = [
             (&[], &[]),
             (&[0x00, 0x00], &[0x00, 0x00, 0x03]),
             (
@@ -148,10 +148,46 @@ mod tests {
                 &[0x00, 0x00, 0x03, 0x02, 0x00, 0x00, 0x03, 0x00],
             ),
             (&[0x00, 0x05, 0x03], &[0x00, 0x05, 0x03]),
+            (&[0x00; 5], &[0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00]),
+            (
+                &[0x00; 6],
+                &[0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03],
+            ),
         ];
         for (rbsp, escaped) in cases {
             assert_eq!(unescape(escaped).as_slice(), rbsp, "{escaped:02X?}");
             assert_eq!(escape(rbsp).as_slice(), escaped, "{rbsp:02X?}");
+        }
+    }
+
+    #[test]
+    fn escaping_zero_dense_input_never_leaves_a_forbidden_sequence() {
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for len in 0..512usize {
+            let rbsp: alloc::vec::Vec<u8> = (0..len)
+                .map(|_| {
+                    if next() % 4 == 0 {
+                        0
+                    } else {
+                        (next() & 3) as u8
+                    }
+                })
+                .collect();
+            let escaped = escape(&rbsp);
+            assert!(
+                !escaped
+                    .windows(3)
+                    .any(|w| w[0] == 0 && w[1] == 0 && w[2] <= 0x02),
+                "len {len}: escaped output has a start-code-like sequence"
+            );
+            assert!(!escaped.ends_with(&[0, 0]), "len {len}: trailing zero pair");
+            assert_eq!(unescape(&escaped), rbsp, "len {len}: round trip");
         }
     }
 
