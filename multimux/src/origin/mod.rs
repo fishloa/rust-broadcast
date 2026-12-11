@@ -608,15 +608,16 @@ impl ServeOptions {
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-pub(crate) fn default_accept_source() -> impl Fn(
-    Arc<tokio::net::TcpListener>,
-) -> std::pin::Pin<
+type AcceptFuture = std::pin::Pin<
     Box<
         dyn std::future::Future<
                 Output = std::io::Result<(tokio::net::TcpStream, std::net::SocketAddr)>,
             > + Send,
     >,
-> {
+>;
+
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn default_accept_source() -> impl Fn(Arc<tokio::net::TcpListener>) -> AcceptFuture {
     |listener: Arc<tokio::net::TcpListener>| Box::pin(async move { listener.accept().await })
 }
 
