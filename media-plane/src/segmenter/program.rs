@@ -1122,6 +1122,28 @@ fn round_secs_u32(duration: Duration) -> u32 {
 }
 
 impl ProgramSegmenter {
+    fn rebuild_followers(
+        &mut self,
+        trunk: &Trunk,
+        siblings: &dyn SiblingTrunks,
+        mapped: &[(usize, TrackSpec)],
+        tracks: &[TrackSpec],
+    ) {
+        self.followers.clear();
+        self.followers = siblings.build_audio_followers(
+            trunk,
+            mapped,
+            self.config.target_duration,
+            self.config.part_target,
+            self.now,
+        );
+        self.subtitle_followers.clear();
+        self.subtitle_followers = siblings.build_subtitle_followers(trunk, tracks, self.now);
+        if !self.followers.is_empty() || !self.subtitle_followers.is_empty() {
+            self.seg.record_part_cuts();
+        }
+    }
+
     fn rearm_start_gate(&mut self, fmp4: bool) {
         self.start_gate_open = false;
         self.start_gate_dropped = 0;
@@ -2024,20 +2046,7 @@ impl ProgramSegmenter {
                             }
                             self.seg = AnySegmenter::Fmp4(seg);
                             self.part_target_published = None;
-                            self.followers.clear();
-                            self.followers = siblings.build_audio_followers(
-                                trunk,
-                                &mapped,
-                                self.config.target_duration,
-                                self.config.part_target,
-                                self.now,
-                            );
-                            self.subtitle_followers.clear();
-                            self.subtitle_followers =
-                                siblings.build_subtitle_followers(trunk, &new_tracks, self.now);
-                            if !self.followers.is_empty() || !self.subtitle_followers.is_empty() {
-                                self.seg.record_part_cuts();
-                            }
+                            self.rebuild_followers(trunk, siblings, &mapped, &new_tracks);
                             self.rearm_start_gate(true);
                             tracing::info!(
                                 "fMP4 segmenter rebuilt with updated track set for \
@@ -2900,6 +2909,14 @@ mod segmenter_tests {
         assert!(!segmenter.start_gate_opened_logged);
         assert!(segmenter.idr_hold.is_empty());
         assert_eq!(segmenter.idr_hold_bytes, 0);
+    }
+
+    #[test]
+    fn build_fmp4_segmenter_uses_the_caller_sequence_numbers() {
+        let config = fmp4_config();
+        let seg = build_fmp4_segmenter(&config, vec![track_spec(TrackId::new(1))], 9, 8)
+            .expect("fMP4 builder succeeds with one video track");
+        assert_eq!(seg.next_sequence_numbers(), (9, 8));
     }
 
     /// **Review item 1's rebuild arm.** A rebuilt TS segmenter's first cut
