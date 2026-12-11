@@ -2893,6 +2893,132 @@ mod tests {
         assert_eq!(drain(&mut m), [DEPARTED, Seen::Packet(101, 0)]);
     }
 
+    /// rev-te5 F1: a sender that replays byte-identical datagrams (a looped
+    /// capture, a restart with fixed sequence numbers and timestamps) after
+    /// a silence on every path long enough to lose the count is a new
+    /// stream: adopted and reported, never dropped as late copies.
+    #[test]
+    fn identical_datagrams_after_a_silence_that_loses_the_count_are_a_new_stream() {
+        let mut m = merger(1, bounds(16));
+        for (i, seq) in (FIRST..FIRST + 300).enumerate() {
+            feed(&mut m, 0, seq, i as u64);
+        }
+        m.on_deadline(at(400)).unwrap();
+        let first = drain(&mut m);
+        assert_eq!(first.len(), 300);
+        let resume = 10_000;
+        for (i, seq) in (FIRST..FIRST + 300).enumerate() {
+            feed(&mut m, 0, seq, resume + i as u64);
+        }
+        m.finish().unwrap();
+        let second = drain(&mut m);
+        let packets: Vec<u16> = second
+            .iter()
+            .filter_map(|seen| match seen {
+                Seen::Packet(seq, _) => Some(*seq),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(packets, (FIRST..FIRST + 300).collect::<Vec<_>>());
+        assert_eq!(second.iter().filter(|seen| **seen == RESYNC).count(), 1);
+    }
+
+    /// The late-copy memory is one wrap of output positions wide: a datagram
+    /// emitted 65 535 positions earlier is a late copy, one emitted 65 536
+    /// positions earlier is not.
+    #[test]
+    fn the_late_copy_memory_spans_exactly_one_wrap_of_positions() {
+        let mut m = merger(1, bounds(16));
+        let held = |seq: u16| Held {
+            datagram: rtp(seq, SSRC),
+            path: PathId::new(0),
+            seq: SeqNo::new(seq),
+            ssrc: Ssrc::new(SSRC),
+            arrived: at(0),
+        };
+        m.emit(0, held(FIRST));
+        assert!(m.late_copy(&held(FIRST), 65_535));
+        assert!(!m.late_copy(&held(FIRST), 65_536));
+        assert!(!m.late_copy(&held(FIRST + 1), 1));
+    }
+
+    /// rev-te5 F5: a datagram emitted again (after a resynchronisation) is
+    /// remembered from its newer position; the older entry's expiry does not
+    /// forget it.
+    #[test]
+    fn a_datagram_emitted_twice_is_remembered_from_its_newer_position() {
+        let mut m = merger(1, bounds(16));
+        let held = || Held {
+            datagram: rtp(FIRST, SSRC),
+            path: PathId::new(0),
+            seq: SeqNo::new(FIRST),
+            ssrc: Ssrc::new(SSRC),
+            arrived: at(0),
+        };
+        m.emit(0, held());
+        m.emit(10, held());
+        m.passed_before = 65_536;
+        assert!(m.late_copy(&held(), 65_540));
+    }
+
+    /// A late copy of the old stream's datagrams on another path, while the
+    /// adopted stream is in an outage, is dropped and reported, never
+    /// validated into a second adoption.
+    #[test]
+    fn a_late_copy_of_an_earlier_stream_is_not_adopted() {
+        let mut m = merger(2, bounds(16));
+        for (i, seq) in (FIRST..FIRST + 4).enumerate() {
+            feed(&mut m, 0, seq, i as u64);
+        }
+        m.on_deadline(at(SKEW + 3)).unwrap();
+        assert_eq!(drain(&mut m).len(), 4);
+        let other = SSRC + 1;
+        for (i, seq) in (5_000u16..5_004).enumerate() {
+            m.feed((PathId::new(0), rtp(seq, other)), at(30 + i as u64))
+                .unwrap();
+        }
+        m.on_deadline(at(50)).unwrap();
+        let adopted = drain(&mut m);
+        assert_eq!(adopted.iter().filter(|seen| **seen == RESYNC).count(), 1);
+        m.feed((PathId::new(1), rtp(FIRST + 1, SSRC)), at(70))
+            .unwrap();
+        m.feed((PathId::new(1), rtp(FIRST + 2, SSRC)), at(70))
+            .unwrap();
+        m.on_deadline(at(75)).unwrap();
+        assert_eq!(drain(&mut m), [DEPARTED]);
+    }
+
+    /// A confirmed path's packets behind the window still carry its own
+    /// count forward: its next packets, half the space on, are placed there
+    /// and not a wrap short.
+    #[test]
+    fn a_path_behind_the_window_keeps_its_own_count() {
+        let mut m = started(2, 1);
+        feed(&mut m, 1, 30_100, 20);
+        feed(&mut m, 1, 30_101, 20);
+        assert_eq!(
+            drain(&mut m),
+            [
+                Seen::Lost(101, 29_999),
+                Seen::Packet(30_100, 1),
+                Seen::Packet(30_101, 1)
+            ]
+        );
+        feed(&mut m, 0, 30_098, 21);
+        feed(&mut m, 0, 30_099, 21);
+        drain(&mut m);
+        feed(&mut m, 0, 60_100, 22);
+        feed(&mut m, 0, 60_101, 22);
+        assert_eq!(
+            drain(&mut m),
+            [
+                Seen::Lost(30_102, 29_998),
+                Seen::Packet(60_100, 0),
+                Seen::Packet(60_101, 0)
+            ]
+        );
+    }
+
     /// This SSRC resuming at a sequence number just behind the output reads
     /// as stale content: it is reported and dropped, never adopted during an
     /// outage. A restart whose count is ahead is still adopted (below).
