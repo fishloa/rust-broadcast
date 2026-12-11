@@ -255,6 +255,9 @@ fn check_transmux(run: &mut Run) {
         l.max_picture_octets
     });
 
+    let av1 = run.all(broadcast_bitstream::av1::Av1Limits::for_profile);
+    run.media("Av1Limits::max_obu_bytes", &av1, |l| l.max_obu_bytes());
+
     let pending = run.all(transmux::segmenter::PendingLimits::for_profile);
     run.media("PendingLimits::max_bytes", &pending, |l| l.max_bytes);
 

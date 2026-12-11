@@ -194,6 +194,9 @@ pub const TABLE: &[Crate] = &[
         ],
         expected: Some(&[
             "ActiveFormatDescription",
+            "FrameType",
+            "MetadataType",
+            "ObuType",
             "AfdSignal",
             "AspectRatioIdc",
             "AudioObjectType",
@@ -216,7 +219,7 @@ pub const TABLE: &[Crate] = &[
             "VideoFormat",
             "VideoScan",
         ]),
-        min_enums: Some(22),
+        min_enums: Some(25),
     },
     Crate {
         name: "broadcast-codec",
