@@ -1535,6 +1535,37 @@ pub(crate) struct PreboundListeners {
     pub admin: Option<tokio::net::TcpListener>,
 }
 
+pub(crate) fn route_handle_for(
+    route: &crate::config::Route,
+    config: &crate::config::Config,
+    archive_floors: crate::dvr::ArchiveFloors,
+) -> Arc<RouteHandle> {
+    let route_config = RouteConfig::default()
+        .with_target_duration(config.target_duration)
+        .with_part_target(config.part_target)
+        .with_window_segments(config.window_segments)
+        .with_container(route_container(route))
+        .with_ts_cut_policy(route.ts_hls_cut.into())
+        .with_ts_idr_fallback(route.ts_hls_idr_fallback)
+        .with_program_date_time(config.program_date_time)
+        .with_hold_cold_playlist(config.hold_cold_playlist)
+        .with_max_concurrent_warms(config.max_concurrent_warms_per_route)
+        .with_blocking_wait(config.blocking_wait)
+        .with_declared_bandwidth_bps(route.declared_bandwidth_bps)
+        .with_audio_renditions(route.audio_renditions.clone())
+        .with_closed_caption_overrides(route.closed_caption_overrides.clone())
+        .with_audio_rendition_sources(route.audio_rendition_sources.clone())
+        .with_audio_profiles(route.audio_profiles.clone())
+        .with_subtitles(route.subtitles);
+    Arc::new(
+        RouteHandle::new(route_config)
+            .with_archive_floors(archive_floors)
+            .with_name(route.name.clone())
+            .with_input_kind(admin::input_kind_name(&route.input))
+            .with_dvr(route.dvr.clone()),
+    )
+}
+
 async fn serve_with_registry_impl(
     config: crate::config::Config,
     registry: SchemeRegistry,
@@ -1555,8 +1586,6 @@ async fn serve_with_registry_impl(
     );
 
     let mut streams: HashMap<String, StreamRoute> = HashMap::new();
-    let target_duration = config.target_duration;
-    let part_target = config.part_target;
     let cancel = tokio_util::sync::CancellationToken::new();
     let mut supervisor_handles: Vec<(String, tokio::task::JoinHandle<()>)> = Vec::new();
     let mut stores: Vec<Arc<RouteHandle>> = Vec::new();
@@ -1577,35 +1606,7 @@ async fn serve_with_registry_impl(
         // (a previous process's), or the archive and any HTTP cache would
         // see numbers reused for different media (audit r07-C5, #1083).
         let archive_floor = admin::archive_floor_of(route).await?;
-        let route_config = RouteConfig::default()
-            .with_target_duration(target_duration)
-            .with_part_target(part_target)
-            .with_window_segments(config.window_segments)
-            .with_container(route_container(route))
-            .with_ts_cut_policy(route.ts_hls_cut.into())
-            .with_ts_idr_fallback(route.ts_hls_idr_fallback)
-            .with_program_date_time(config.program_date_time)
-            .with_hold_cold_playlist(config.hold_cold_playlist)
-            .with_max_concurrent_warms(config.max_concurrent_warms_per_route)
-            .with_blocking_wait(config.blocking_wait)
-            .with_declared_bandwidth_bps(route.declared_bandwidth_bps)
-            .with_audio_renditions(route.audio_renditions.clone())
-            .with_closed_caption_overrides(route.closed_caption_overrides.clone())
-            .with_audio_rendition_sources(route.audio_rendition_sources.clone())
-            .with_audio_profiles(route.audio_profiles.clone())
-            .with_subtitles(route.subtitles);
-        // Issue #900: without this, `route.dvr` was validated
-        // (`Route::validate_dvr`) but never actually reached the
-        // `RouteHandle` that `ProgramServing::new` builds a DVR recorder
-        // from — DVR recording configured via `Config`/JSON silently never
-        // ran outside this crate's own `with_dvr`-calling unit tests.
-        let store = Arc::new(
-            RouteHandle::new(route_config)
-                .with_archive_floors(archive_floor)
-                .with_name(route.name.clone())
-                .with_input_kind(crate::origin::admin::input_kind_name(&route.input))
-                .with_dvr(route.dvr.clone()),
-        );
+        let store = route_handle_for(route, &config, archive_floor);
         let outputs: Vec<Arc<dyn Output>> = route
             .outputs
             .iter()

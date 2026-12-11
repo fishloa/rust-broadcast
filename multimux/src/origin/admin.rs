@@ -78,7 +78,6 @@
 //! ingest supervisor is told to stop. This is a graceful drain, not an
 //! abrupt disconnect: no in-flight response is ever cut off mid-body.
 
-use crate::route::RouteConfig;
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -472,30 +471,7 @@ impl RouteRegistry {
                 )
             })
             .collect::<crate::Result<Vec<_>>>()?;
-        let route_config = RouteConfig::default()
-            .with_target_duration(self.ctx.base_config.target_duration)
-            .with_part_target(self.ctx.base_config.part_target)
-            .with_window_segments(self.ctx.base_config.window_segments)
-            .with_container(super::route_container(route))
-            .with_ts_cut_policy(route.ts_hls_cut.into())
-            .with_ts_idr_fallback(route.ts_hls_idr_fallback)
-            .with_program_date_time(self.ctx.base_config.program_date_time)
-            .with_hold_cold_playlist(self.ctx.base_config.hold_cold_playlist)
-            .with_declared_bandwidth_bps(route.declared_bandwidth_bps)
-            .with_audio_renditions(route.audio_renditions.clone())
-            .with_closed_caption_overrides(route.closed_caption_overrides.clone())
-            .with_audio_rendition_sources(route.audio_rendition_sources.clone())
-            .with_audio_profiles(route.audio_profiles.clone())
-            .with_subtitles(route.subtitles);
-        // Issue #900 — see the identical fix (and its own doc) in
-        // `super::serve_with_registry_impl`'s per-route loop; this is the
-        // admin-API (`POST /admin/routes`/reload) equivalent.
-        let store = Arc::new(
-            RouteHandle::new(route_config)
-                .with_archive_floors(archive_floors)
-                .with_name(route.name.clone())
-                .with_dvr(route.dvr.clone()),
-        );
+        let store = super::route_handle_for(route, &self.ctx.base_config, archive_floors);
         if let Some(old) = continues {
             store.continue_from(old);
         }
@@ -1636,6 +1612,7 @@ mod tests {
     use super::*;
     use crate::config::InputSpec;
     use crate::dvr::DvrConfig;
+    use crate::route::RouteConfig;
 
     fn ctx_for_tests() -> RegistryContext {
         let http_limits = HttpLimits::default();
