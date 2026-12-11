@@ -2741,15 +2741,6 @@ impl ConformanceMonitor {
         // is the packet's contribution to buffer occupancy).
         let packet_bytes = ts_packet.len() as u64;
 
-        if is_si_pid && header.has_payload() {
-            // TBsys is fed per TS packet, at reassembly time in `feed`'s
-            // sections 6/6b/6c (see `feed_tbsys_bytes`, issue #1035) — as
-            // each packet's payload physically arrives, not once with a
-            // whole section's length when it finishes reassembling. This
-            // branch is a no-op: the drain above already keeps TBsys current
-            // for the empty/delay checks performed inside `feed_tbsys_bytes`.
-        }
-
         // ── TBn: per-PID buffers for all non-SI, non-null PIDs ──────────
         if pid == PID_NULL || is_si_pid {
             return;
@@ -2759,7 +2750,6 @@ impl ConformanceMonitor {
         // across any self.emit() calls. We collect the events to emit, then
         // emit them after releasing the borrow.
         struct TstdCheck {
-            buffer_overflow: bool,
             empty_interval: bool,
             delay_exceeded: bool,
         }
@@ -2799,18 +2789,7 @@ impl ConformanceMonitor {
             // arrival instant of this packet, before the packet data enters).
             entry.tb.drain_to(t);
 
-            let buffer_overflow = {
-                // Drain, then feed (for occupancy tracking). We do NOT flag
-                // TBn overflow as BufferError — accurate overflow detection
-                // requires the coded bitrate Rxn from descriptors
-                // (multiplex_buffer_descriptor). Without that, the
-                // estimated leak rate is approximate and produces false
-                // positives on clean streams. TBn occupancy is still
-                // tracked for empty-interval and data-delay checks.
-                entry.tb.drain_to(t);
-                let _overflow = entry.tb.feed(packet_bytes, t);
-                false
-            };
+            entry.tb.feed(packet_bytes, t);
             let empty_interval = entry.tb.check_empty_interval(t) && !entry.empty_reported;
             let delay_exceeded = if let Some(delay) = entry.tb.delay_secs(t) {
                 delay > tstd::DATA_DELAY_LIMIT_SECS as f64 && !entry.delay_reported
@@ -2827,23 +2806,10 @@ impl ConformanceMonitor {
             entry.last_packet_time = t;
 
             TstdCheck {
-                buffer_overflow,
                 empty_interval,
                 delay_exceeded,
             }
         };
-
-        if check.buffer_overflow {
-            self.emit(
-                Indicator::BufferError,
-                Some(pid),
-                t,
-                format!(
-                    "TBn overflow on PID 0x{pid:04X}: {} byte capacity exceeded",
-                    tstd::TB_SIZE,
-                ),
-            );
-        }
 
         if check.empty_interval {
             self.emit(
