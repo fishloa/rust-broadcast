@@ -2863,6 +2863,48 @@ mod segmenter_tests {
         );
     }
 
+    #[test]
+    fn apply_track_change_ts_rebuild_rearms_the_start_gate() {
+        let trunk = Trunk::new(
+            TrunkConfig::for_test()
+                .with_timed_capacity(nz(64))
+                .with_sparse_capacity(nz(64))
+                .with_segment_capacity(nz(16))
+                .with_event_capacity(nz(8))
+                .with_part_capacity(nz(8)),
+        );
+        trunk
+            .writer()
+            .expect("first take succeeds")
+            .set_tracks(vec![track_spec(TrackId::new(1))]);
+        let mut segmenter = bare_segmenter(&trunk);
+        segmenter.config = ts_config();
+        segmenter.published_tracks = trunk.tracks();
+        segmenter.start_gate_open = true;
+        segmenter.start_gate_dropped = 7;
+        segmenter.start_gate_video_dropped = 7;
+        segmenter.start_gate_opened_logged = true;
+        segmenter.idr_hold.push_back((TrackId::new(1), sample_at(0, true)));
+        segmenter.idr_hold_bytes = 1;
+
+        let mut events = Vec::new();
+        segmenter.apply_track_change(
+            ProgramId::new(0),
+            &trunk,
+            &mut events,
+            &NO_SIBLINGS,
+            trunk.track_generation(),
+            stage::Instant::ZERO,
+        );
+
+        assert!(!segmenter.start_gate_open);
+        assert_eq!(segmenter.start_gate_dropped, 0);
+        assert_eq!(segmenter.start_gate_video_dropped, 0);
+        assert!(!segmenter.start_gate_opened_logged);
+        assert!(segmenter.idr_hold.is_empty());
+        assert_eq!(segmenter.idr_hold_bytes, 0);
+    }
+
     /// **Review item 1's rebuild arm.** A rebuilt TS segmenter's first cut
     /// segment must resume from `next_sequence_number()`, not renumber from 1.
     #[test]
