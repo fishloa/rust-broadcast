@@ -326,7 +326,8 @@ impl RtmpSource {
             .with_limits(self.play.limits)
             .with_chunk_size(self.play.chunk_size)
             .with_window_ack_size(self.play.window_ack_size)
-            .with_play_buffer(self.play.play_buffer);
+            .with_play_buffer(self.play.play_buffer)
+            .with_enhanced(Some(transmux::flv_reader_caps()));
         config.mode = ClientMode::Play;
         config.app.clone_from(&self.target.app);
         config.stream_key.clone_from(&self.target.stream);

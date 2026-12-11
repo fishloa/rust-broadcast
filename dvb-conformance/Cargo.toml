@@ -14,6 +14,7 @@ rust-version.workspace = true
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["aac", "ac3", "dts", "mpeg-audio"] }
 broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 dvb-si      = { path = "../dvb-si", version = "17.2.0", default-features = false, features = ["ts"] }
@@ -23,7 +24,7 @@ serde       = { version = "1", default-features = false, optional = true, featur
 
 [features]
 default = ["std"]
-std     = ["broadcast-common/std", "broadcast-core/std", "dvb-si/std", "mpeg-pes/std", "mpeg-ts/std", "serde?/std"]
+std     = ["broadcast-bitstream/std", "broadcast-common/std", "broadcast-core/std", "dvb-si/std", "mpeg-pes/std", "mpeg-ts/std", "serde?/std"]
 
 serde = ["dep:serde", "dvb-si/serde"]
 

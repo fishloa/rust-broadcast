@@ -137,7 +137,36 @@ pub const TABLE: &[Crate] = &[
     plain("rdd29"),
     plain("rist-runtime"),
     plain("rmt-flute"),
-    plain("rtmp-runtime"),
+    Crate {
+        name: "rtmp-runtime",
+        allow: &[
+            (
+                "src/flv/enhanced.rs",
+                r#"Av1 = b"av01" => "av01","#,
+                "an E-RTMP v2 VideoFourCc/AudioFourCc table row: the codec FourCC the FLV tag body carries, not an ISO BMFF box type",
+            ),
+            (
+                "src/flv/enhanced.rs",
+                r#"Avc = b"avc1" => "avc1","#,
+                "an E-RTMP v2 VideoFourCc/AudioFourCc table row: the codec FourCC the FLV tag body carries, not an ISO BMFF box type",
+            ),
+            (
+                "src/flv/enhanced.rs",
+                r#"Hevc = b"hvc1" => "hvc1","#,
+                "an E-RTMP v2 VideoFourCc/AudioFourCc table row: the codec FourCC the FLV tag body carries, not an ISO BMFF box type",
+            ),
+            (
+                "src/flv/enhanced.rs",
+                r#"Vvc = b"vvc1" => "vvc1","#,
+                "an E-RTMP v2 VideoFourCc/AudioFourCc table row: the codec FourCC the FLV tag body carries, not an ISO BMFF box type",
+            ),
+            (
+                "src/flv/enhanced.rs",
+                r#"Aac = b"mp4a" => "mp4a","#,
+                "an E-RTMP v2 VideoFourCc/AudioFourCc table row: the codec FourCC the FLV tag body carries, not an ISO BMFF box type",
+            ),
+        ],
+    },
     plain("rtp-packet"),
     plain("rtsp-runtime"),
     plain("scte104"),

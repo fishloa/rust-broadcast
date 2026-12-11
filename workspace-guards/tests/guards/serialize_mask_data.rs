@@ -20,7 +20,11 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "broadcast-bitstream",
         min_files: 1,
-        allow: &[],
+        allow: &[(
+            "src/av1.rs",
+            "let mut first = self.forbidden_bit << FORBIDDEN_BIT_SHIFT;",
+            "the one-bit forbidden flag is parsed from a byte and preserved; its width is a coded f(1) field (AV1 5.3.2)",
+        )],
     },
     Crate {
         name: "broadcast-client",
@@ -585,7 +589,7 @@ pub const TABLE: &[Crate] = &[
                 "4-bit continuity-counter modular decrement",
             ),
             (
-                "ts_mux.rs",
+                "ts_mux/pacing.rs",
                 "tp.packet[CC_OFFSET] & CC_MASK",
                 "extracts the continuity counter of a built packet: nothing is written",
             ),

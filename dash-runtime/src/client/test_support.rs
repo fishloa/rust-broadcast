@@ -27,6 +27,8 @@ pub(crate) fn dash_config() -> DashConfig {
                 max_base_candidates: 64,
             },
             utc_max_body_bytes: 4096,
+            max_imported_mpds: 4,
+            alternative_mpd_attempts: 3,
         },
     )
 }

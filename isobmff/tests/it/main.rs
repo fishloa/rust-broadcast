@@ -5,6 +5,7 @@ mod box_walk_untrusted_sizes;
 mod caller_limits;
 mod captions;
 mod cenc;
+mod cmaf_ari;
 mod codec_config_boxes;
 mod codecs_4258;
 mod config_trailing;

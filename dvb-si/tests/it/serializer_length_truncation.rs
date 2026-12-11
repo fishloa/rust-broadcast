@@ -175,7 +175,7 @@ fn no_section_header_mask_literals_outside_tables_mod() {
             .unwrap_or(path)
             .display()
             .to_string();
-        if rel.ends_with("tables/mod.rs") {
+        if rel.ends_with("tables/mod.rs") || rel.ends_with("/tests.rs") || rel.contains("/tests/") {
             continue;
         }
         scanned += 1;

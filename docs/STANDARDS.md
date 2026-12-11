@@ -109,7 +109,9 @@ paths; every one of them is private-only now.
 | SMPTE ST 291-1 | Ancillary data packet and space formatting | 2011 | `st291` | Full (packet) | `private/specs-verified/smpte/st291/anc_packet_291.md` | |
 | SMPTE ST 2038 | ANC data in MPEG-2 TS | 2021 | `st291` (`ts`) | Full | `private/specs-verified/smpte/st291/st_2038.md` | |
 | SMPTE ST 2110-40 / RFC 8331 | ANC data over RTP | ST 2110-40:2023 / RFC 8331 (2018) | `st291` (`rtp`) | Full | `private/specs-verified/smpte/st291/anc_rtp_8331.md` | |
-| SMPTE ST 2110-10 / -20 / -21 / -30 | Professional media over IP | 2022 | — | Not implemented | — | No transcription is held. |
+| SMPTE ST 2110-20 / RFC 4175 | Uncompressed active video over RTP | ST 2110-20:2022 / RFC 4175 (2005) | `rtp-packet` (`payload::st2110_20`) | Implemented | `private/specs-verified/smpte/st2110/st2110-20-video.md` | Payload header, pgroups, GPM/BPM, `a=fmtp`. Oracles: ffmpeg's RFC 4175 sender (no permissive capture exists) and tshark's dissector; 4:2:0, interlace/PsF and Key are checked against the spec tables only. |
+| SMPTE ST 2110-30 / RFC 3190 | PCM audio over RTP | ST 2110-30:2025 / RFC 3190 (2002) | `rtp-packet` (`payload::st2110_30`) | Implemented | `private/specs-verified/smpte/st2110/st2110-30-audio.md` | L16/L24 framing, conformance levels, `channel-order`. AES67 is not held. |
+| SMPTE ST 2110-10 / -21 | System timing; traffic shaping | 2022 | — | Not implemented | `private/specs-verified/smpte/st2110/` | Transcriptions held; no code. |
 | SMPTE ST 2110-31 | AES3 transparent transport | 2022 | — | Reference | — | Context for `st337` over RTP. |
 | SMPTE ST 12-1 | Time and control code (LTC) | 2014 §9 | `st12-1` | Full (codeword) | `private/specs-verified/smpte/st12-1/st12-1.md` | ST 12-2 / 12-3 vendored for context only. |
 | SMPTE ST 337 | Non-PCM audio and data in AES3 | 2015 | `st337` | Full (burst framing; payload opaque) | `private/specs-verified/smpte/st337/st337.md` | |

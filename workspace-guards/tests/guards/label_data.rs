@@ -194,6 +194,9 @@ pub const TABLE: &[Crate] = &[
         ],
         expected: Some(&[
             "ActiveFormatDescription",
+            "FrameType",
+            "MetadataType",
+            "ObuType",
             "AfdSignal",
             "AspectRatioIdc",
             "AudioObjectType",
@@ -216,7 +219,7 @@ pub const TABLE: &[Crate] = &[
             "VideoFormat",
             "VideoScan",
         ]),
-        min_enums: Some(22),
+        min_enums: Some(25),
     },
     Crate {
         name: "broadcast-codec",
@@ -624,6 +627,11 @@ pub const TABLE: &[Crate] = &[
         scope: Scope::Crate,
         matcher: Matcher::Dash,
         skip: &[
+            "AltEventError",
+            "CmcdError",
+            "CmcdKeyName",
+            "NonLinearError",
+            "ProcessingInfoError",
             "EpochError",
             "MpdError",
             "IngestError",
@@ -1459,16 +1467,34 @@ pub const TABLE: &[Crate] = &[
     // `broadcast_core::impl_spec_display!(Name)` nor a hand-written
     // `Display` impl.
     //
-    // `rist-runtime` has two spec/field enums: [`rist_runtime::RttEchoKind`]
-    // (TR-06-1 §5.2.6) and [`rist_runtime::ReportPart`] (the SR/RR that opens a
-    // compound, RFC 3550 §6.1). [`rist_runtime::Error`] is a structured error
-    // type and is skipped.
+    // `rist-runtime`'s spec/field enums: [`rist_runtime::RttEchoKind`]
+    // (TR-06-1 §5.2.6), [`rist_runtime::ReportPart`] (the SR/RR that opens a
+    // compound, RFC 3550 §6.1), the TR-06-2 tunnel fields (`RistVersion`,
+    // `PskKeyLength`, `ProtocolType`, `PassphraseSlot`, `PskHeaderError`) and
+    // the engine labels (`Role`, `TunnelState`, `DiscardReason`,
+    // `KeyStanding`, `PskRefusal`). [`rist_runtime::Error`]
+    // is a structured error type; `TunnelPayload`, `VsfPacket` and
+    // `TunnelEvent` are data-carrying ADTs (a decoded message or event), not
+    // labels; all are skipped.
     Crate {
         name: "rist-runtime",
         scope: Scope::Crate,
         matcher: Matcher::Loose,
-        skip: &["Error"],
-        expected: Some(&["ReportPart", "RttEchoKind"]),
+        skip: &["Error", "TunnelPayload", "VsfPacket", "TunnelEvent"],
+        expected: Some(&[
+            "DiscardReason",
+            "KeyStanding",
+            "PassphraseSlot",
+            "ProtocolType",
+            "PskHeaderError",
+            "PskKeyLength",
+            "PskRefusal",
+            "ReportPart",
+            "RistVersion",
+            "Role",
+            "RttEchoKind",
+            "TunnelState",
+        ]),
         min_enums: None,
     },
     // Drift-guard for the spec/field-enum label convention (issue #204).
@@ -1540,6 +1566,14 @@ pub const TABLE: &[Crate] = &[
             // What an incremental FLV caller should do with its buffer: a
             // control-flow answer, not a spec field with token labels.
             "ResyncDecision",
+            // Data-carrying ADTs of an E-RTMP v2 message body ("Enhanced Video",
+            // "Multitrack"): each variant holds the command or the tracks, and
+            // `ExTracks` is generic over the track type.
+            "ExTracks",
+            "ExVideoBody",
+            // E-RTMP v2 connect codec key: the wildcard or a FourCC the
+            // variant holds, written with `to_text`; not a fixed label set.
+            "CodecKey",
             // Data-carrying ADT (RTMP §7.1.4/§7.1.5, FLV §E.4.3.2/§E.4.2.2): each
             // variant holds that track's configuration (avcC, ASC, channel count).
             "PublishTrack",
@@ -1599,7 +1633,10 @@ pub const TABLE: &[Crate] = &[
         // the RFC 8285 one-byte/two-byte forms) belong here. The `rtcp` module's
         // `RtcpPacketType`, `SdesItemType` and `RtcpPacket` enums all carry
         // `impl_spec_display!`; its `Error` is skipped by the same name.
-        skip: &["Error", "ExtensionElements"],
+        // `payload::st2110_20::Packing` is the packetiser's argument (General
+        // carries the caller's payload budget), not a spec label; the §6.3
+        // `PM` token is `fmtp::PackingMode`, which is labelled.
+        skip: &["Error", "ExtensionElements", "Packing"],
         expected: None,
         min_enums: None,
     },

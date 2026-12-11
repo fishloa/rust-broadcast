@@ -35,7 +35,10 @@ fn every_parsed_fixture_round_trips_through_the_writer() {
         count += 1;
     }
     assert!(count >= 20, "round-tripped only {count} fixtures");
-    assert!(refused > 0, "no fixture carries an XML Event payload");
+    assert!(
+        refused < count,
+        "the DASH-defined Event payloads must round-trip, {refused} refused"
+    );
 }
 
 #[test]
@@ -197,6 +200,16 @@ fn a_model_with_every_field_set_round_trips() {
     aset.lang = Some("en".to_string());
     aset.content_type = Some("video".to_string());
     aset.par = Some("16:9".to_string());
+    aset.min_bandwidth = Some(500_000);
+    aset.max_bandwidth = Some(8_000_000);
+    aset.min_width = Some(640);
+    aset.max_width = Some(1920);
+    aset.min_height = Some(360);
+    aset.max_height = Some(1080);
+    aset.min_frame_rate = Some("25".to_string());
+    aset.max_frame_rate = Some("50".to_string());
+    aset.subsegment_alignment = true;
+    aset.subsegment_starts_with_sap = Some(1);
     aset.segment_alignment = true;
     aset.start_with_sap = Some(1);
     aset.bitstream_switching = Some(true);
@@ -441,7 +454,7 @@ fn event_streams_preselections_producer_times_and_resyncs_round_trip() {
 
 #[test]
 fn an_event_with_an_xml_payload_is_flagged_and_refused_on_write() {
-    let xml = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><EventStream schemeIdUri="urn:e"><Event presentationTime="1"><ReplacePresentation uri="http://x"/></Event></EventStream></Period></MPD>"#;
+    let xml = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><EventStream schemeIdUri="urn:e"><Event presentationTime="1"><Signal xmlns="urn:scte:scte35:2013:xml"/></Event></EventStream></Period></MPD>"#;
     let mpd = Mpd::parse_with(xml, &crate::support::limits()).unwrap();
     let event = &mpd.periods[0].event_streams[0].events[0];
     assert_eq!(event.unsupported, Some(Unsupported::EventXmlPayload));
@@ -782,5 +795,38 @@ fn an_over_precise_fraction_is_truncated_once_and_survives_the_writer() {
         &crate::support::limits(),
     )
     .expect("reparses");
+    assert_eq!(again, mpd);
+}
+
+/// The DVB-DASH livesim MPD carries the video AdaptationSet's minimum and
+/// maximum picture size and maximum frame rate (ISO/IEC 23009-1:2026 5.3.3.2 Table 6); the
+/// model reads them and the writer gives them back.
+#[test]
+fn adaptation_set_ranges_are_read_and_written() {
+    let Some(path) = test_fixtures::require(
+        "dash/dvb/livesim-content-testpic_2s-Manifest_dvb.mpd",
+        "adaptation_set_ranges_are_read_and_written",
+    ) else {
+        return;
+    };
+    let bytes = std::fs::read(path).expect("read the livesim MPD");
+    let mpd = Mpd::parse_with(&bytes, &crate::support::limits()).expect("the MPD parses");
+    let video = &mpd.periods[0].adaptation_sets[1];
+    assert_eq!(video.min_width, Some(640));
+    assert_eq!(video.max_width, Some(640));
+    assert_eq!(video.min_height, Some(360));
+    assert_eq!(video.max_height, Some(360));
+    assert_eq!(video.max_frame_rate.as_deref(), Some("60/2"));
+    let xml = mpd.to_xml().expect("the model writes");
+    for attribute in [
+        r#"minWidth="640""#,
+        r#"maxWidth="640""#,
+        r#"minHeight="360""#,
+        r#"maxHeight="360""#,
+        r#"maxFrameRate="60/2""#,
+    ] {
+        assert!(xml.contains(attribute), "{attribute} lost on write:\n{xml}");
+    }
+    let again = Mpd::parse_with(xml.as_bytes(), &crate::support::limits()).expect("reparses");
     assert_eq!(again, mpd);
 }

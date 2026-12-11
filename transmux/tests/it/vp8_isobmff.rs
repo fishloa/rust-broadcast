@@ -176,7 +176,7 @@ fn ffprobe_reads_the_produced_mp4s_vp8_track() {
 }
 
 #[test]
-fn carriages_without_a_vp8_mapping_refuse_with_a_typed_error() {
+fn carriages_without_a_vp8_mapping_refuse_with_a_typed_error_and_flv_carries_it() {
     let source = webm(VP8_FIXTURE);
     let video_only = Media::new(
         vec![source.tracks[VP8_TRACK].clone()],
@@ -187,7 +187,20 @@ fn carriages_without_a_vp8_mapping_refuse_with_a_typed_error() {
         "TS has no registered VP8 stream_type"
     );
     let mut flv = transmux::FlvMuxStage::new();
-    assert!(crate::mux_bytes::mux_result(&mut flv, &video_only).is_err());
+    let flv = crate::mux_bytes::mux_result(&mut flv, &video_only)
+        .expect("E-RTMP v2 carries VP8 as the vp08 FourCC");
+    let back = test_harness::collect::media_from_flv(&flv).expect("read the FLV back");
+    assert!(
+        matches!(
+            back.tracks[0].spec.config,
+            transmux::CodecConfig::Vp8 { .. }
+        ),
+        "VP8 reads back as VP8"
+    );
+    assert_eq!(
+        back.tracks[0].samples.len(),
+        video_only.tracks[0].samples.len()
+    );
     let smooth = crate::packagers::smooth(&transmux::SmoothPackager, &video_only);
     assert!(
         matches!(

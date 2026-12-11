@@ -9,8 +9,14 @@
 //! Nothing here opens a socket or reads a clock: [`arq::Receiver`] and
 //! [`arq::Sender`] take the caller's `now` as a `Duration`, and the caller
 //! moves the bytes, typically over its own UDP sockets with `rtp-packet` for
-//! the media packets. GRE tunnelling, encryption (the Main Profile), bonding
-//! and null-packet deletion are out of scope.
+//! the media packets.
+//!
+//! The Main Profile (VSF TR-06-2:2024) is the [`tunnel`] module: the GRE
+//! tunnel with its keep-alive, Reduced Overhead and full-datagram packets, a
+//! sans-IO [`tunnel::endpoint::Tunnel`], and Pre-Shared Key encryption behind
+//! the `psk` feature. Bonding (TR-06-1 §5.4) needs no separate buffer: feed the
+//! packets of every connection of a stream to one [`arq::Receiver`]. DTLS, EAP-SRP and null-packet deletion
+//! are out of scope.
 //!
 //! # Quickstart
 //!
@@ -68,6 +74,12 @@
 //!   `examples/build_rtt_echo.rs`.
 //! - Build or check a compound RTCP packet: [`RistReceiverCompound`],
 //!   [`RistSenderCompound`]; no example yet.
+//! - Run a Main Profile tunnel: [`tunnel::endpoint::Tunnel`],
+//!   `examples/main_profile_tunnel.rs`.
+//! - Read or write a tunnel packet: [`tunnel::GrePacket`],
+//!   [`tunnel::TunnelPayload`].
+//! - Merge redundant or load-shared paths: feed every connection into one
+//!   [`arq::Receiver`] with [`arq::Receiver::feed_rtp`].
 //!
 //! # Modules
 //!
@@ -75,18 +87,22 @@
 //! - [`rtt_echo`]: RTT Echo request and response.
 //! - [`compound`]: the sender and receiver compound packets.
 //! - [`arq`]: the receiver and sender ARQ engines and the RTT estimate.
+//! - [`tunnel`]: the Main Profile tunnel, PSK and endpoint.
 //! - [`error`]: the codec error type.
 //!
 //! # Feature flags
 //!
 //! - `std` (default): the standard library; without it the crate is `no_std`,
 //!   needing only `alloc`.
+//! - `psk`: TR-06-2 §7 Pre-Shared Key encryption (`tunnel::psk`).
 //!
 //! # Spec citations
 //!
 //! VSF TR-06-1:2020 §5.2.1 (compound structure), §5.2.6 (RTT Echo), §5.3.2.1
 //! (bitmask NACK), §5.3.2.2 (range NACK), §5.3.3 (retransmitted packets),
-//! §5.3.4 (burst control); RFC 4585 §6.1 and §6.2.1; RFC 3550 §6.4.1 (padding).
+//! §5.3.4 (burst control), §5.4 (bonding); VSF TR-06-2:2024 §5.1 to §5.6,
+//! §7, Annex B; RFC 4585 §6.1 and §6.2.1; RFC 3550 §6.4.1 (padding);
+//! RFC 8086, RFC 2784, RFC 2890 (GRE); RFC 8018 §5.2; RFC 3686 §2.1.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
@@ -102,6 +118,7 @@ pub mod compound;
 pub mod error;
 pub mod nack;
 pub mod rtt_echo;
+pub mod tunnel;
 
 // ---------------------------------------------------------------------------
 // Named constants — VSF TR-06-1:2020 + RFC 4585

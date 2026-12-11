@@ -251,7 +251,7 @@ enum RtmpAcceptor {
     Server(Arc<AsyncRtmpServer>),
     Listener {
         listener: Arc<tokio::net::TcpListener>,
-        config: RtmpServerConfig,
+        config: Box<RtmpServerConfig>,
     },
 }
 
@@ -262,7 +262,7 @@ impl RtmpAcceptor {
             RtmpAcceptor::Listener { listener, config } => {
                 let (stream, peer) = listener.accept().await?;
                 Ok(AcceptedRtmpConnection::new(
-                    RtmpConnection::from_stream(stream, config.clone()),
+                    RtmpConnection::from_stream(stream, (**config).clone()),
                     peer,
                 ))
             }
@@ -419,13 +419,14 @@ impl RtmpRoute {
         )
         .with_session(
             rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Server)
-                .with_expected_stream_key(self.stream_key.clone()),
+                .with_expected_stream_key(self.stream_key.clone())
+                .with_enhanced(Some(transmux::flv_ingest_caps())),
         );
         let prebound = self.prebound.lock().take();
         let acceptor = match prebound {
             Some(listener) => RtmpAcceptor::Listener {
                 listener: Arc::new(listener),
-                config,
+                config: Box::new(config),
             },
             None => RtmpAcceptor::Server(Arc::new(
                 AsyncRtmpServer::bind(self.listen.as_str(), config)

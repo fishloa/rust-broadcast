@@ -505,6 +505,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
             .map_err(io_err)
     }
 
+    /// The Enhanced RTMP capabilities the server stated in `connect`'s
+    /// `_result` (empty before the reply or from a legacy server); check a
+    /// publish against them with
+    /// [`EnhancedCaps::check_publish`](crate::ertmp::EnhancedCaps::check_publish).
+    #[must_use]
+    pub fn server_caps(&mut self) -> &crate::ertmp::EnhancedCaps {
+        self.driver.framed.codec_mut().session_mut().server_caps()
+    }
+
     /// Writes one already-framed message verbatim (the async half of the
     /// `encode_*` methods above), bounded by [`Timeouts::write`].
     pub async fn write_frame(&mut self, bytes: Vec<u8>) -> io::Result<()> {

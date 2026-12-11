@@ -1,0 +1,18 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "dependencies": {
+        "@svta/cml-cmcd": "2.8.4",
+      },
+    },
+  },
+  "packages": {
+    "@svta/cml-cmcd": ["@svta/cml-cmcd@2.8.4", "", { "peerDependencies": { "@svta/cml-structured-field-values": "^1.1.7", "@svta/cml-utils": "^1.7.0" } }, "sha512-HDK9QoZ1RwAiZ43TYBf2NzUg7+JGdg2p0q+XFqZka/l1gWJWmgWCaj961u4Yb1bHVS+wjWNRaASdPfc2UWhnrA=="],
+
+    "@svta/cml-structured-field-values": ["@svta/cml-structured-field-values@1.1.8", "", { "peerDependencies": { "@svta/cml-utils": "^1.7.1" } }, "sha512-mIk9Qnqm2AlpRsTVZoGpsm0RehDPgbZmsrwspg8n5w8BKlu6cH9kTUz32m5cV1/93rmpWbZVaGFwCVOCi21dOg=="],
+
+    "@svta/cml-utils": ["@svta/cml-utils@1.9.0", "", {}, "sha512-8X7rEyDr1OMm7m69M8LAkoqzvztu3Ys2P/WMIwx9DtRASoYA2qjrr8Oix1ZlL3l8Mqim2pmZGem9+ugydfVjHg=="],
+  }
+}

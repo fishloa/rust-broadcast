@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The unused `mpeg-ps` dev-dependency is gone; the PS drift guard pins `mpeg-pes::PACKET_START_CODE_PREFIX` instead (#4566).
+
 ### Documentation
 
 - README example reads only the probe-budget prefix of the capture instead of the whole file.

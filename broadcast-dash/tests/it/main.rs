@@ -4,6 +4,7 @@ mod corpus;
 mod dash_duration;
 mod descriptors;
 mod edition6;
+mod event_payloads;
 mod features_round_trip;
 mod inherit;
 mod limits;

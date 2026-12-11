@@ -189,3 +189,142 @@ fn the_metadata_message_goes_out_as_the_data_message_it_is() {
 fn a_publish_without_a_carriable_track_is_refused() {
     assert!(publish_open(&[]).is_err());
 }
+
+/// An E-RTMP publish (v2 "Enhancing onMetaData", "Enhanced Video",
+/// "Enhanced Audio"): the codec ids are FourCC numbers, each sequence start
+/// is an `ExVideoTagHeader`/`ExAudioTagHeader` body, and a codec without a
+/// configuration (AC-3) sends none.
+#[test]
+fn an_enhanced_publish_states_fourcc_codec_ids_and_ex_sequence_starts() {
+    use crate::flv::{
+        AudioFourCc, AudioPacketType, AudioTag, ExTracks, VideoFourCc, VideoPacketType, VideoTag,
+    };
+    use broadcast_core::Parse;
+    let hvcc: &[u8] = &[0x01, 0x01, 0x60];
+    let opus_head: &[u8] = b"OpusHead\x01\x02\x38\x01\x80\xbb\x00\x00\x00\x00\x00";
+    let tracks = alloc::vec![
+        PublishTrack::EnhancedVideo {
+            fourcc: VideoFourCc::Hevc,
+            width: 320,
+            height: 240,
+            config: Vec::from(hvcc),
+        },
+        PublishTrack::EnhancedAudio {
+            fourcc: AudioFourCc::Opus,
+            sample_rate: 48_000,
+            channel_count: 2,
+            config: Vec::from(opus_head),
+        },
+        PublishTrack::EnhancedAudio {
+            fourcc: AudioFourCc::Ac3,
+            sample_rate: 48_000,
+            channel_count: 6,
+            config: Vec::new(),
+        },
+    ];
+    let plan = publish_open(&tracks).expect("an enhanced publish");
+    assert_eq!(
+        plan.len(),
+        3,
+        "metadata, the HEVC and the Opus sequence starts"
+    );
+    let PublishMessage::Metadata(body) = &plan[0] else {
+        panic!("metadata first");
+    };
+    let metadata = OnMetadata::parse(body, TEST_AMF0_LIMITS).expect("onMetaData");
+    assert_eq!(
+        metadata.video_codec_id(),
+        Some(VideoFourCc::Hevc.to_metadata_id())
+    );
+    assert_eq!(
+        metadata.audio_codec_id(),
+        Some(AudioFourCc::Opus.to_metadata_id())
+    );
+    assert_eq!(metadata.stereo(), Some(true));
+    let PublishMessage::SequenceHeader { body, .. } = &plan[1] else {
+        panic!("video sequence start");
+    };
+    let VideoTag::Enhanced(video) = VideoTag::parse(body).expect("video body") else {
+        panic!("enhanced");
+    };
+    assert_eq!(video.packet_type, VideoPacketType::SequenceStart);
+    assert_eq!(video.tracks().next().map(|t| t.data), Some(hvcc));
+    let PublishMessage::SequenceHeader {
+        body,
+        message_type_id,
+    } = &plan[2]
+    else {
+        panic!("audio sequence start");
+    };
+    assert_eq!(*message_type_id, MessageTypeId::Audio);
+    let AudioTag::Enhanced(audio) = AudioTag::parse(body).expect("audio body") else {
+        panic!("enhanced");
+    };
+    assert_eq!(audio.packet_type, AudioPacketType::SequenceStart);
+    let ExTracks::Single(track) = &audio.tracks else {
+        panic!("single");
+    };
+    assert_eq!((track.fourcc, track.data), (AudioFourCc::Opus, opus_head));
+    assert!(publish_open(&[]).is_err(), "no track describes no stream");
+}
+
+/// A second track of a media type opens as an E-RTMP multitrack message
+/// (`OneTrack`, trackId 1, "Multitrack Streaming via Enhanced RTMP"): a
+/// legacy AAC track then uses the `mp4a` FourCC, and `onMetaData` describes
+/// it in `audioTrackIdInfoMap` ("Enhancing onMetaData").
+#[test]
+fn a_second_track_of_a_kind_opens_as_multitrack() {
+    use crate::flv::{
+        AudioFourCc, AudioPacketType, AudioTag, AvMultitrackType, ExTrackId, ExTracks,
+    };
+    use broadcast_core::Parse;
+    let tracks = alloc::vec![
+        PublishTrack::Audio {
+            sample_rate: 44_100,
+            channel_count: 1,
+            asc: Vec::from(ASC),
+        },
+        PublishTrack::Audio {
+            sample_rate: 48_000,
+            channel_count: 2,
+            asc: alloc::vec![0x11, 0x90],
+        },
+    ];
+    let plan = publish_open(&tracks).expect("two audio tracks");
+    assert_eq!(plan.len(), 3);
+    let PublishMessage::SequenceHeader { body, .. } = &plan[2] else {
+        panic!("the second sequence header");
+    };
+    let AudioTag::Enhanced(audio) = AudioTag::parse(body).expect("audio body") else {
+        panic!("an E-RTMP body");
+    };
+    assert_eq!(audio.packet_type, AudioPacketType::SequenceStart);
+    let ExTracks::Multitrack {
+        multitrack_type,
+        tracks,
+    } = &audio.tracks
+    else {
+        panic!("multitrack");
+    };
+    assert_eq!(*multitrack_type, AvMultitrackType::OneTrack);
+    assert_eq!(tracks[0].track_id, ExTrackId::new(1));
+    assert_eq!(tracks[0].fourcc, AudioFourCc::Aac);
+    assert_eq!(tracks[0].data, [0x11, 0x90]);
+    let PublishMessage::Metadata(body) = &plan[0] else {
+        panic!("metadata");
+    };
+    let metadata = OnMetadata::parse(body, TEST_AMF0_LIMITS).expect("onMetaData");
+    let Some(Amf0Value::Object(map)) = metadata.property("audioTrackIdInfoMap") else {
+        panic!("an audioTrackIdInfoMap");
+    };
+    assert_eq!(map[0].0, "1");
+    let Amf0Value::Object(entry) = &map[0].1 else {
+        panic!("a track entry");
+    };
+    assert!(entry.contains(&(
+        "audiocodecid".into(),
+        Amf0Value::Number(AudioFourCc::Aac.to_metadata_id())
+    )));
+    assert!(entry.contains(&("samplerate".into(), Amf0Value::Number(48_000.0))));
+    assert!(entry.contains(&("channels".into(), Amf0Value::Number(2.0))));
+}

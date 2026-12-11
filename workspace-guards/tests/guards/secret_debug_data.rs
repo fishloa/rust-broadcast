@@ -45,7 +45,18 @@ pub const TABLE: &[Crate] = &[
     },
     Crate {
         name: "rist-runtime",
-        allow: &[],
+        allow: &[
+            (
+                "src/tunnel/keep_alive.rs",
+                "Capabilities",
+                "`passphrase_change` is the TR-06-2 F capability flag, a bool, not a passphrase",
+            ),
+            (
+                "src/tunnel/endpoint.rs",
+                "Tunnel",
+                "its `psk` holds SendKeys and PskDecryptor, whose Debug prints no passphrase or key",
+            ),
+        ],
         ct_compare: false,
     },
     Crate {

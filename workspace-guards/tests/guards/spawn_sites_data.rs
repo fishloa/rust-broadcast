@@ -34,7 +34,7 @@ pub const TABLE: &[Crate] = &[
         name: "srt-runtime",
         sites: &[
             (
-                "src/io.rs",
+                "src/io/socket.rs",
                 "spawn",
                 1,
                 "connection driver task; its JoinHandle is stored in SrtSocket and aborted in Drop",
@@ -46,13 +46,13 @@ pub const TABLE: &[Crate] = &[
                 "listener-side forwarder; owned by a TaskGuard that aborts it on drop",
             ),
             (
-                "src/io.rs",
+                "src/io/listener.rs",
                 "bind",
                 1,
                 "listener routing pump on the listener's TaskTracker; cancelled with the listener's CancellationToken when the handle and every accepted socket drop",
             ),
             (
-                "src/io.rs",
+                "src/io/listener.rs",
                 "bind",
                 2,
                 "listener core on the listener's TaskTracker; cancelled with the listener's CancellationToken when the handle and every accepted socket drop",

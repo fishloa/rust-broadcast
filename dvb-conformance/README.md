@@ -34,7 +34,7 @@ models only part of the T-STD (see below).
 | Standard | Edition | Scope | Status | Notes |
 |---|---|---|---|---|
 | ETSI TR 101 290, *Measurement guidelines for DVB systems* | V1.4.1 (2020-06) (vendored; verified) | §5.2.1 Table 5.0a (1.1 to 1.6), §5.2.2 Table 5.0b (2.1 to 2.3b, 2.5, 2.6), §5.2.3 Table 5.0c (3.1 to 3.10) | Partial: 27 of 28 indicator variants are emitted | 2.4 `PCR_accuracy_error` is not computable; 3.3/3.9/3.10 are partial (see "T-STD buffer model"). Transcription: `private/specs-verified/dvb/dvb-conformance/tr_101_290.md`. |
-| ITU-T H.222.0 / ISO/IEC 13818-1 | H.222.0 v9 (08/2023) (vendored; verified) | §2.4.3.3 continuity_counter and legal duplicate packets (shared with `ts-fix` and `media-doctor` via `mpeg_ts::ts_dup`), §2.4.2.2 clocks, §2.4.2.4 T-STD transport buffer TBn/TBsys | Partial | Transcription of the buffer clauses: `private/specs-verified/dvb/dvb-conformance/h222_0-tstd-buffer-model.md`. |
+| ITU-T H.222.0 / ISO/IEC 13818-1 | H.222.0 v9 (08/2023) (vendored; verified) | §2.4.3.3 continuity_counter and legal duplicate packets (shared with `ts-fix` and `media-doctor` via `mpeg_ts::ts_dup`), §2.4.2.2 clocks, §2.4.2.3 byte timing from PCR (equations 2-4, 2-5), §2.4.2.4 T-STD buffers TBn/TBsys and (opt-in) Bsys, Bn, MBn/EBn, §2.4.2.7 buffer management, §2.14.3.1 / §2.17.2 / §2.23.2 H.264/H.265/H.266 extensions | Partial (see "T-STD buffer model") | Transcriptions: `private/specs-verified/dvb/dvb-conformance/h222_0-tstd-buffer-model.md`, `private/specs-verified/itu/h222/h222-0-2023-08-2.4.2-tstd.md`. |
 | ETSI TR 101 211 | V1.9.1, vendored (`etsi_tr_101_211_v01.09.01_dvb_si_guidelines`; §4.4 "Minimum repetition rates") | §4.4 section interval per sub-table, the clause Table 5.0c cites for the 25 ms minimum gap | Used for `SiMinGapError` keying | |
 | ETSI EN 300 468 | via `dvb-si` (V1.19.1 / V1.20.1 vendored) | Table-id sets on the well-known SI PIDs; PAT/PMT/EIT section parsing | Used, not owned | Section parsing is delegated to `dvb-si`. |
 
@@ -158,12 +158,55 @@ indicator (`clean_real_captures_raise_no_priority_one_or_two_indicator`).
 ### T-STD buffer model (3.3, 3.9, 3.10)
 
 `src/tstd.rs` models TBn (per PID, 512 B) and TBsys (512 B, 1 Mbit/s drain,
-fed per packet by PSI only). TBn overflow, MBn/EBn/Bn/Bsys and the 60 s
-still-picture data-delay threshold are **deferred**: they need the coded
-bitrate and buffer sizes from `multiplex_buffer_descriptor` /
-`smoothing_buffer_descriptor`, which the monitor does not parse. Constants
-cite H.222.0 §2.4.2.4 (TB size 512 bytes, TBsys `Rxn` 1x10^6 bit/s, Bsys 1536
-bytes, deferred).
+fed per packet by PSI only); its constants cite H.222.0 §2.4.2.4.
+
+`tstd_model` adds the main buffers of H.222.0 §2.4.2 for one program
+(`Config::with_tstd_program`, otherwise the first program whose PMT arrives),
+run only with `Config::with_tstd_reporting`:
+
+- Bytes are timed from the program's PCR (equations 2-4 and 2-5, so a
+  program's packets are held until its next PCR) and each access unit leaves
+  EBn or Bn at its own decoding time, from the DTS/PTS carried wrap-safely
+  onto that clock. Late bytes are an underflow at `tdn(j)`.
+- Video: MBn -> EBn by the leak method at Rbxn, PES headers discarded; one
+  access unit per PES packet. MPEG-2 also gets the one-second MBn empty rule.
+- Audio: Bn for MPEG-1/2 audio ("other audio", 3584 bytes), DVB AC-3 and
+  Enhanced AC-3 (5696 bytes) and DTS (9088 bytes); the two DVB sizes are
+  what ETSI TS 101 154 §4.1.6.11 *recommends*, so an overflow against them
+  breaches a DVB guideline, not an H.222.0 requirement. One access unit per
+  coded frame, an E-AC-3 dependent substream sharing its independent frame's
+  decoding time; ADTS and ISO/IEC 14496-3 by channel count.
+- Bsys: PAT, CAT and the program's PMT, drained at Rsys (equation 2-7).
+- Overflow and underflow are reported as 3.3, MBn not emptied as 3.9 and
+  data delay as 3.10, each with the typed finding in `ConformanceEvent::tstd`.
+  The 3.9 rule applies to MPEG-2 video only, which the monitor cannot size,
+  so through the monitor 3.9 never fires; it is reachable through the direct
+  `Tstd` API. For 3.10 the limit is H.222.0's: 10 s for H.264/H.265/H.266
+  and ISO/IEC 14496 data, where TR 101 290 states 1 s.
+- An access unit of a PES packet with `PES_packet_length` 0 is judged only
+  once the next PES packet fixes its size; the verdict is dated `tdn(j)`.
+- The packets held for PCR timing are bounded by the caller
+  (`Config::with_tstd_max_held_packets`, sized by `for_profile`); past the
+  bound they are timed at the last PCR rate, or dropped when there is none,
+  and `tstd_model::Event::HoldLimit` is reported.
+
+The codec level tables (Rmax, VBVmax, MaxBR, MaxCPB, the NAL factors) are not
+in H.222.0 and are the caller's (`Config::with_tstd_levels`). The monitor
+reads neither the stream's level nor its NAL HRD `cpb_size`, so every H.264,
+H.265 and H.266 stream of the program is sized from that one table at the
+level maximum (EBSn = NAL MaxCPB, MBSn = BSmux + BSoh): a stream that signals
+a smaller `cpb_size` gets a larger EBn and a smaller MBn than §2.14.3.1
+gives it. What the monitor
+cannot know is reported as `tstd_model::Event::Unmodelled` through
+`ConformanceMonitor::tstd_findings`, never as an indicator: MPEG-2 video
+(`vbv_buffer_size` is in the sequence header, which is not parsed), ADTS and
+LATM audio (channel count), the `vbv_delay` method, HRD-managed transfer,
+scrambled PES packets and trick mode. A PES packet without a PTS or DTS, or
+an unreadable audio frame header, is reported once and modelling continues:
+the untimed bytes leave with the next timed access unit. A continuity gap
+marks the access unit damaged rather than an underflow. TBn
+and TBsys -> MBn/Bn/Bsys transfers are instantaneous at packet end, and the
+low-delay flags are honoured only through the direct `Tstd` API.
 
 ### Known limitations
 

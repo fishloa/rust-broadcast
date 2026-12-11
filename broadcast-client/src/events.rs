@@ -1101,6 +1101,16 @@ pub enum Event {
     /// other tracks deliver nothing until their first sample lies on the new timeline
     /// (see `Session::stale_samples_dropped`).
     Discontinuity,
+    /// The samples of `track` that follow, up to the next `PresentFrom` or
+    /// `Discontinuity`, are decoded but shown only from presentation time
+    /// `pts` (the track's timescale): a cut inside a GOP starts decoding at
+    /// the sync sample before it.
+    PresentFrom {
+        /// Track id.
+        track: TrackId,
+        /// First presentation time to show.
+        pts: i64,
+    },
     /// Finite resource expected byte count (VOD).
     Finite {
         /// Expected bytes.

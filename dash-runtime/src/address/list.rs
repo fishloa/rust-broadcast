@@ -1,7 +1,12 @@
 //! `SegmentList` entries (ISO/IEC 23009-1 5.3.9.3, Table 21).
+//!
+//! With `@k` above one each `SegmentURL` is one Partial Segment (5.3.9.7.1:
+//! "each Partial Segment is explicitly signalled in the MPD by a SegmentURL
+//! element"): entry `i` is Partial `i % k` of Sequence `i / k`, placed like
+//! the Partials of a template (`super::timeline`), and numbered on its own.
 
 use super::AddressError;
-use super::timeline::TimelineIndex;
+use super::timeline::{TimelineIndex, partial_offset, sequence_k};
 use broadcast_dash::inherit::ListInfo;
 use broadcast_dash::{ByteRangeSpec, SegmentUrl};
 
@@ -52,14 +57,28 @@ pub fn expand(
         }
         let idx = i as u64;
         let (number, time, duration) = match timeline.and_then(|t| t.segment(idx)) {
-            Some(seg) => (seg.number, seg.time, seg.duration),
+            Some(seg) => (seg.partial_number, seg.time, seg.duration),
             None => {
                 let d = multi.duration.unwrap_or(period_duration_ticks.unwrap_or(0));
-                let start = idx.checked_mul(d).ok_or(AddressError::Overflow)?;
+                let k = if multi.duration.is_some() {
+                    sequence_k(multi.k)
+                } else {
+                    1
+                };
+                if k > 1 && d < k {
+                    return Err(AddressError::ZeroSegmentDuration);
+                }
+                let (sequence, sub) = (idx / k, idx % k);
+                let offset = partial_offset(sub, d, k);
+                let start = sequence
+                    .checked_mul(d)
+                    .and_then(|t| t.checked_add(offset))
+                    .ok_or(AddressError::Overflow)?;
+                let nominal = partial_offset(sub + 1, d, k) - offset;
                 let last = i + 1 == urls.len();
                 let dur = match (last, multi.duration, period_duration_ticks) {
-                    (true, Some(nominal), Some(total)) => total.saturating_sub(start).min(nominal),
-                    _ => d,
+                    (true, Some(_), Some(total)) => total.saturating_sub(start).min(nominal),
+                    _ => nominal,
                 };
                 (multi.start_number.saturating_add(idx), start, dur)
             }
