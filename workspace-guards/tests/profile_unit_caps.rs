@@ -162,6 +162,8 @@ fn check_wire_and_manifest_crates(run: &mut Run) {
 
     run.all(broadcast_net::backoff::RetrySchedule::for_profile);
     run.all(broadcast_net::timeouts::Timeouts::for_profile);
+    run.all(rist_runtime::tunnel::psk::PskLimits::for_profile);
+    run.all(rist_runtime::tunnel::endpoint::TunnelTimings::for_profile);
     run.all(broadcast_net::backoff::ReconnectPolicy::for_profile);
 
     let carousel = run.all(dvb_si::carousel::ReassemblerLimits::for_profile);

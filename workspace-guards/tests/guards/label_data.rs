@@ -1462,16 +1462,34 @@ pub const TABLE: &[Crate] = &[
     // `broadcast_core::impl_spec_display!(Name)` nor a hand-written
     // `Display` impl.
     //
-    // `rist-runtime` has two spec/field enums: [`rist_runtime::RttEchoKind`]
-    // (TR-06-1 §5.2.6) and [`rist_runtime::ReportPart`] (the SR/RR that opens a
-    // compound, RFC 3550 §6.1). [`rist_runtime::Error`] is a structured error
-    // type and is skipped.
+    // `rist-runtime`'s spec/field enums: [`rist_runtime::RttEchoKind`]
+    // (TR-06-1 §5.2.6), [`rist_runtime::ReportPart`] (the SR/RR that opens a
+    // compound, RFC 3550 §6.1), the TR-06-2 tunnel fields (`RistVersion`,
+    // `PskKeyLength`, `ProtocolType`, `PassphraseSlot`, `PskHeaderError`) and
+    // the engine labels (`Role`, `TunnelState`, `DiscardReason`,
+    // `KeyStanding`, `PskRefusal`). [`rist_runtime::Error`]
+    // is a structured error type; `TunnelPayload`, `VsfPacket` and
+    // `TunnelEvent` are data-carrying ADTs (a decoded message or event), not
+    // labels; all are skipped.
     Crate {
         name: "rist-runtime",
         scope: Scope::Crate,
         matcher: Matcher::Loose,
-        skip: &["Error"],
-        expected: Some(&["ReportPart", "RttEchoKind"]),
+        skip: &["Error", "TunnelPayload", "VsfPacket", "TunnelEvent"],
+        expected: Some(&[
+            "DiscardReason",
+            "KeyStanding",
+            "PassphraseSlot",
+            "ProtocolType",
+            "PskHeaderError",
+            "PskKeyLength",
+            "PskRefusal",
+            "ReportPart",
+            "RistVersion",
+            "Role",
+            "RttEchoKind",
+            "TunnelState",
+        ]),
         min_enums: None,
     },
     // Drift-guard for the spec/field-enum label convention (issue #204).
