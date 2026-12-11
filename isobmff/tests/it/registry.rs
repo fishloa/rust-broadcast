@@ -489,5 +489,8 @@ fn cari_is_a_typed_sample_entry_not_a_brand() {
     use isobmff::coverage::mp4ra::TYPED_SAMPLE_ENTRIES;
     use isobmff::registered::Brand;
     assert_eq!(Brand::from_fourcc(*b"cari"), Brand::Other(*b"cari"));
-    assert!(TYPED_SAMPLE_ENTRIES.iter().any(|r| r.code == "cari"));
+    // `cari` is defined by ISO/IEC 23009-1:2026 Annex M, not registered with
+    // the MP4RA, so the MP4RA coverage table does not list it.
+    assert!(!TYPED_SAMPLE_ENTRIES.iter().any(|r| r.code == "cari"));
+    assert_eq!(isobmff::cmaf_ari::CARI, *b"cari");
 }
