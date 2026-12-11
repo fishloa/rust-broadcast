@@ -683,7 +683,7 @@ impl MasterPlaylist {
         // attributes of `EXT-X-MEDIA` or of tags this crate still does not
         // model, so `extra_tags` remains the substrate. Row 12 on *unmodeled*
         // tags is handled here; row 12 on modeled tags is checked below.
-        let mut v = scan_tag_lines_for_version(&self.extra_tags);
+        let mut v = scan_tag_lines_for_version(self.extra_tags.iter().map(String::as_str));
 
         // Typed EXT-X-MEDIA renditions (issue #1428): drive the same §8
         // version floor the verbatim scanner did when these lines sat in
@@ -700,11 +700,7 @@ impl MasterPlaylist {
         // Row 11: EXT-X-DEFINE with a QUERYPARAM attribute — typed since
         // issue #872 (see `MediaPlaylist::computed_version` for why the
         // string scan can no longer see this tag).
-        if self
-            .defines
-            .iter()
-            .any(|d| matches!(d, Define::QueryParam { .. }))
-        {
+        if defines_use_queryparam(&self.defines) {
             bump_version(&mut v, VERSION_DEFINE_QUERYPARAM);
         }
 
