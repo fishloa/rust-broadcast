@@ -1121,7 +1121,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             {
                 let expected = self.expected();
                 let label = self.label_from(expected - REORDER_SPAN, held.seq);
-                if label >= expected && label <= expected.saturating_add(self.window) {
+                if label > expected {
                     if let Ok(target) = u64::try_from(label.saturating_add(1)) {
                         self.skip_to(target);
                     }
