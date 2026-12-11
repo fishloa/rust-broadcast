@@ -5,6 +5,13 @@
 //! ([`ManifestGrouping::from_mpd`]), the §5.3 status mapping ([`IngestError::status`]),
 //! and the per-track header/segment state machine ([`IngestState`]).
 //!
+//! Items 16b-c require one identical `SegmentTemplate@media` and one
+//! `@initialization` across the whole MPD: a difference in a CMAF file
+//! extension alone is a refusal. livesim2 `cmaf-ingest-receiver` v1.15.3
+//! reads the media type from that extension and so does not accept that
+//! manifest form with video and audio; its input is the `Streams(<id>.<ext>)`
+//! naming of §6.2 items 2 and 9.
+//!
 //! No sockets, no tokio, no axum: inputs are plain Rust values. Cited against
 //! `private/specs-md/dashif_live_media_ingest_v1.3.md` §5.2, §5.3, §6.2
 //! (items 1, 11, 18, 16 a-h, 17 a-e, 19) and ISO/IEC 23009-1 §5.3.9.4.4
