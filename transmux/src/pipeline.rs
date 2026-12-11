@@ -13,6 +13,25 @@
 //! resolve against the `default-base-is-moof` base.
 
 mod stsd;
+/// Weight of a sample batch for caller-owned bounded output queues: one unit
+/// for the batch plus one per payload byte.
+#[must_use]
+pub fn samples_weight(samples: &[Sample]) -> usize {
+    samples
+        .iter()
+        .fold(1usize, |sum, sample| sum.saturating_add(sample.data.len()))
+}
+
+#[cfg(test)]
+mod samples_weight_tests {
+    use super::*;
+
+    #[test]
+    fn empty_batch_weights_one() {
+        assert_eq!(samples_weight(&[]), 1);
+    }
+}
+
 
 use crate::units::ROUNDING_DIVISOR;
 use alloc::boxed::Box;

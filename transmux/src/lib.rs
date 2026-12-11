@@ -359,7 +359,7 @@ pub use nal_params::{avc_access_unit_dimensions, avc_sps_dimensions, complete_av
 pub use pipeline::{
     CodecConfig, FragmentTrackData, FrameRateBasis, Provenance, Sample, SampleFlags, TrackSpec,
     build_init_segment, build_media_segment, build_media_segment_with_events, nominal_frame_rate,
-    nominal_frame_rate_millihertz, presentation_size,
+    nominal_frame_rate_millihertz, presentation_size, samples_weight,
 };
 pub use plan_pass::PlanPass;
 pub use progressive::ProgressiveMuxStage;

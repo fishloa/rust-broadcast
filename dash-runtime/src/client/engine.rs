@@ -347,9 +347,7 @@ pub struct DashClient {
 
 fn output_weight(output: &Output) -> usize {
     match output {
-        Output::Samples { samples, .. } => samples
-            .iter()
-            .fold(1usize, |sum, s| sum.saturating_add(s.data.len())),
+        Output::Samples { samples, .. } => transmux::samples_weight(samples),
         _ => 1,
     }
 }
