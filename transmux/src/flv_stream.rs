@@ -351,8 +351,8 @@ pub struct FlvDemuxLimits {
     /// only, never a header's accepted `DataOffset`.
     pub max_resync_bytes: NonZeroUsize,
     /// Most tracks one stream may announce: E-RTMP multitrack messages name
-    /// up to 256 video and 256 audio track ids. Announcing one more is
-    /// [`broadcast_core::error::LimitExceeded`].
+    /// up to 256 video and 256 audio track ids. A further track is dropped
+    /// and reported as [`DamageKind::TrackDropped`](broadcast_core::damage::DamageKind::TrackDropped).
     pub max_tracks: NonZeroUsize,
 }
 

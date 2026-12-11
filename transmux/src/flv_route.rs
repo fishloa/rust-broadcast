@@ -26,7 +26,6 @@ use core::num::NonZeroUsize;
 use broadcast_bitstream::annexb::normalise_nal_length_size;
 use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
-use broadcast_core::error::LimitExceeded;
 use broadcast_core::ids::TrackId;
 use broadcast_core::range::ByteRange;
 use rtmp_runtime::amf0::Amf0Limits;
@@ -411,6 +410,7 @@ impl TagRouter {
                 codec.config,
                 record,
                 codec.nal_length_size,
+                span,
                 events,
             ),
             Ok(None) => {
@@ -434,9 +434,15 @@ impl TagRouter {
         events: &mut VecDeque<DemuxEvent>,
     ) -> Result<(), FlvError> {
         match flv_codec::audio_config(fourcc, record) {
-            Ok(Some(config)) => {
-                self.announce(key, Fourcc::Audio(fourcc), config, record, None, events)
-            }
+            Ok(Some(config)) => self.announce(
+                key,
+                Fourcc::Audio(fourcc),
+                config,
+                record,
+                None,
+                span,
+                events,
+            ),
             Ok(None) => {
                 if !flv_codec::configured_by_frames(fourcc) {
                     unsupported(events, span, "E-RTMP audio FourCC");
@@ -463,7 +469,7 @@ impl TagRouter {
     ) -> Result<(), FlvError> {
         match flv_codec::audio_config_from_frame(fourcc, frame) {
             Ok(Some(config)) => {
-                self.announce(key, Fourcc::Audio(fourcc), config, &[], None, events)
+                self.announce(key, Fourcc::Audio(fourcc), config, &[], None, span, events)
             }
             Ok(None) => Ok(()),
             Err(ConfigError::Unreadable) => {
@@ -478,9 +484,9 @@ impl TagRouter {
     /// from the one it was built from. An encoder that repeats its headers on
     /// every keyframe updates nothing.
     ///
-    /// # Errors
-    /// [`LimitExceeded`] when a new track would pass the caller's
-    /// `max_tracks`.
+    /// A new track past the caller's `max_tracks` is dropped and reported
+    /// ([`DamageKind::TrackDropped`]); its frames are then reported as
+    /// dropped units, and the stream goes on.
     fn announce(
         &mut self,
         key: TrackKey,
@@ -488,17 +494,19 @@ impl TagRouter {
         config: CodecConfig,
         record: &[u8],
         nal_length_size: Option<usize>,
+        span: TagSpan,
         events: &mut VecDeque<DemuxEvent>,
     ) -> Result<(), FlvError> {
         if self.find(key).is_none() {
             if self.tracks.len() >= self.max_tracks.get() {
-                return Err(FlvError::Codec(crate::Error::LimitExceeded(
-                    LimitExceeded::new(
-                        "FLV tracks",
-                        self.max_tracks.get() as u64,
-                        self.tracks.len() as u64 + 1,
-                    ),
-                )));
+                report(
+                    events,
+                    span,
+                    DamageKind::TrackDropped,
+                    Severity::Degraded,
+                    "FLV track past the caller's max_tracks",
+                );
+                return Ok(());
             }
             let state = TrackState {
                 strict: self.strict,
