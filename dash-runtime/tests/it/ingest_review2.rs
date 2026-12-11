@@ -137,11 +137,11 @@ fn b1_a_redirected_header_follows_its_location() {
     s.on_response(
         header.id,
         &ResponseHead::new(StatusCode::TEMPORARY_REDIRECT)
-            .with_location("/pp/elsewhere/v/init.cmfv"),
+            .with_location("/pp/elsewhere/v/init.mp4"),
         at(0),
     );
     let moved = s.poll(at(0)).expect("the redirect is followed");
-    assert_eq!(moved.url.path(), "/pp/elsewhere/v/init.cmfv");
+    assert_eq!(moved.url.path(), "/pp/elsewhere/v/init.mp4");
     assert_eq!(moved.body, header.body);
 }
 
@@ -265,7 +265,7 @@ fn m4_the_interface1_mpd_follows_the_media() {
     let ticks = template.multi.duration.unwrap();
     let expected = crate::common::tfdt(&second) / ticks + 1;
     assert!(expected > 1, "the second segment is not numbered 1");
-    assert_eq!(segment_path, Some(format!("/pp/v/{expected}.cmfv")));
+    assert_eq!(segment_path, Some(format!("/pp/v/{expected}.m4s")));
     assert_eq!(rep.bandwidth, second.len() as u64 * 8 / 2);
 }
 
@@ -601,14 +601,14 @@ fn m8_a_redirected_segment_follows_its_location() {
     let segment = until_segment(&mut s, at(0));
     s.on_response(
         segment.id,
-        &ResponseHead::new(StatusCode::TEMPORARY_REDIRECT).with_location("/pp/moved/1.cmfv"),
+        &ResponseHead::new(StatusCode::TEMPORARY_REDIRECT).with_location("/pp/moved/1.m4s"),
         at(0),
     );
     let header = s.poll(at(0)).unwrap();
-    assert!(header.url.path().ends_with("init.cmfv"), "{}", header.url);
+    assert!(header.url.path().ends_with("init.mp4"), "{}", header.url);
     s.on_response(header.id, &ResponseHead::new(StatusCode::OK), at(0));
     let moved = s.poll(at(0)).unwrap();
-    assert_eq!(moved.url.path(), "/pp/moved/1.cmfv");
+    assert_eq!(moved.url.path(), "/pp/moved/1.m4s");
 }
 
 /// m8: a redirect off `https`, one without `Location`, and one past the

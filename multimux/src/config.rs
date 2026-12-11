@@ -658,10 +658,11 @@ pub struct DashifPushSpec {
 pub struct DashifCmafPushSpec {
     /// The publishing point URL (`http` or `https`).
     pub url: String,
-    /// `manifest` (the default: a DASH manifest goes up first and every
-    /// object is named `<track>/init.cmf?` or `<track>/<number>.cmf?`,
-    /// §6.2 item 16) or `streams` (no manifest; every object of a track
-    /// goes to `Streams(<track>.cmf?)`, §6.2 items 2 and 9).
+    /// `streams` (the default: no manifest; every object of a track goes to
+    /// `Streams(<track>.cmf?)`, §6.2 items 2 and 9; the naming the DASH-IF
+    /// reference receiver takes) or `manifest` (a DASH manifest goes up and
+    /// every object is named by its one pair of templates,
+    /// `<track>/init.mp4` and `<track>/<number>.m4s`, §6.2 item 16).
     #[serde(default)]
     pub naming: CmafPushNaming,
     /// Credentials answering the receiver's challenge. Never written back
@@ -678,7 +679,7 @@ impl DashifCmafPushSpec {
     pub fn new(url: impl Into<String>) -> Self {
         Self {
             url: url.into(),
-            naming: CmafPushNaming::Manifest,
+            naming: CmafPushNaming::Streams,
             auth: None,
             client_certificate: None,
         }
@@ -701,11 +702,12 @@ impl std::fmt::Debug for DashifCmafPushSpec {
 #[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CmafPushNaming {
-    /// A DASH manifest and its templates.
-    #[default]
+    /// A DASH manifest and its one pair of templates (DASH-IF ingest §6.2
+    /// item 16).
     Manifest,
     /// No manifest: each track's objects go to `Streams(<id>.<ext>)`
     /// (DASH-IF ingest §6.2 items 2 and 9).
+    #[default]
     Streams,
 }
 

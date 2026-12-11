@@ -40,8 +40,8 @@ pub(crate) fn sender_config(
         point.set_path(&path);
     }
     let naming = match spec.naming {
-        CmafPushNaming::Streams => CmafNaming::Streams,
-        _ => CmafNaming::Manifest,
+        CmafPushNaming::Manifest => CmafNaming::Manifest,
+        _ => CmafNaming::Streams,
     };
     let config = CmafSenderConfig::new(
         point,
@@ -159,14 +159,7 @@ pub(crate) async fn drive_cmaf_push(
         if closing.is_none() {
             source.on_tracks(&trunk.tracks(), now());
             while let Some(item) = cursor.poll() {
-                match item {
-                    SampleCursorItem::Timed { track_id, sample } => {
-                        source.on_sample(track_id, sample, now());
-                    }
-                    SampleCursorItem::Lagged { .. } => source.on_lost(now()),
-                    SampleCursorItem::Discontinuity => source.on_discontinuity(now()),
-                    _ => {}
-                }
+                hand(&mut source, item, now());
             }
         }
         while let Some(request) = source.sender().poll(now()) {
@@ -210,6 +203,21 @@ pub(crate) async fn drive_cmaf_push(
                 }
             }, if closing.is_none() => {}
         }
+    }
+}
+
+/// Hand one item of the Trunk's sample stream to the source: a sample, lost
+/// samples, or a writer hand-off (the next writer's decode times do not
+/// continue the last one's), also when the hand-off markers themselves
+/// were lost.
+fn hand(source: &mut CmafSource, item: SampleCursorItem, now: broadcast_core::stage::Instant) {
+    match item {
+        SampleCursorItem::Timed { track_id, sample } => source.on_sample(track_id, sample, now),
+        SampleCursorItem::Lagged { .. } => source.on_lost(now),
+        SampleCursorItem::Discontinuity | SampleCursorItem::HandoversLagged { .. } => {
+            source.on_discontinuity(now);
+        }
+        _ => {}
     }
 }
 
@@ -282,6 +290,90 @@ fn log_events(source: &mut CmafSource) {
                 );
             }
             other => tracing::warn!(event = ?other, "dashif cmaf push"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use broadcast_core::stage::Instant;
+    use dash_runtime::ingest::interface2::sender::ResponseHead;
+
+    const WALL: i64 = 1_765_000_000;
+    const SCALE: u64 = 90_000;
+
+    fn tfdt(segment: &[u8]) -> u64 {
+        let child = |body: &[u8], kind: &[u8; 4]| {
+            isobmff::BoxIter::new(body)
+                .filter_map(Result::ok)
+                .find(|b| b.header.box_type.is(kind))
+                .map(|b| b.body.to_vec())
+                .expect("box")
+        };
+        let moof = child(segment, &isobmff::segments::MOOF);
+        let traf = child(&moof, &isobmff::movie_fragment::TRAF);
+        let body = child(&traf, &isobmff::movie_fragment::TFDT);
+        isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(&body)
+            .expect("tfdt")
+            .base_media_decode_time()
+    }
+
+    /// Review 3 m7: a writer hand-off in the Trunk's sample stream (a source
+    /// reconnect whose decode times start again) reaches the producer as a
+    /// discontinuity: the media after it is anchored to the wall clock
+    /// again instead of being run on from the old timeline, and lost
+    /// hand-off markers count the same.
+    #[test]
+    fn a_writer_handoff_reaches_the_producer_as_a_discontinuity() {
+        for handoff in [
+            SampleCursorItem::Discontinuity,
+            SampleCursorItem::HandoversLagged { skipped: 1 },
+        ] {
+            let track = broadcast_core::ids::TrackId::new(1);
+            let spec = crate::testutil::video_spec(track);
+            let mut point = DashifCmafPushSpec::new("http://h/pp/");
+            point.naming = CmafPushNaming::Streams;
+            let mut source = CmafSource::new(
+                sender_config(&point).expect("config"),
+                std::slice::from_ref(&spec),
+                Duration::from_secs(1),
+                Duration::ZERO,
+                isobmff::Limits::for_profile(broadcast_core::Profile::Server),
+                jiff::Timestamp::from_second(WALL).expect("wall"),
+                Instant::from_millis(0),
+            );
+            let run = |source: &mut CmafSource, now: Instant| {
+                for n in 0..90_i64 {
+                    let sample =
+                        transmux::Sample::new(vec![0u8; 8], Some(n * 3000), Some(n * 3000), Some(3000), n % 30 == 0)
+                            .expect("sample");
+                    hand(source, SampleCursorItem::Timed { track_id: track, sample }, now);
+                }
+            };
+            let mut starts = Vec::new();
+            let mut drain = |source: &mut CmafSource, now: Instant| {
+                while let Some(request) = source.sender().poll(now) {
+                    if request.body.windows(4).any(|w| w == b"moof") {
+                        starts.push(tfdt(&request.body));
+                    }
+                    source
+                        .sender()
+                        .on_response(request.id, &ResponseHead::new(http::StatusCode::OK), now);
+                }
+            };
+            run(&mut source, Instant::from_millis(0));
+            drain(&mut source, Instant::from_millis(0));
+            hand(&mut source, handoff, Instant::from_millis(30_000));
+            run(&mut source, Instant::from_millis(30_000));
+            source.finish(Instant::from_millis(30_000));
+            drain(&mut source, Instant::from_millis(30_000));
+            assert_eq!(starts[0], WALL as u64 * SCALE);
+            assert!(
+                starts.contains(&((WALL as u64 + 30) * SCALE)),
+                "anchored again at the hand-off: {starts:?}"
+            );
+            assert!(starts.windows(2).all(|w| w[0] < w[1]), "{starts:?}");
         }
     }
 }

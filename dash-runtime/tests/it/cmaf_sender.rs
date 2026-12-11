@@ -100,7 +100,7 @@ fn cmaf_push_into_our_interface1_receiver_with_ffmpegs_tracks() {
         s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(0));
     }
     assert!(matches!(sequence[0].0, ObjectKind::Probe));
-    assert_eq!(sequence[0].1, "v/init.cmfv", "the first header starts it");
+    assert_eq!(sequence[0].1, "v/init.mp4", "the first header starts it");
     assert!(matches!(sequence[1].0, ObjectKind::Manifest(_)));
     assert_eq!(sequence[1].1, "manifest.mpd");
     for rep in ["v", "a"] {
@@ -147,7 +147,7 @@ fn an_error_on_a_track_resends_its_header() {
         let now = at(step * 1000);
         while let Some(request) = s.poll(now) {
             let path = request.url.path().to_owned();
-            let status = if path.ends_with("/1.cmfv") && !failed {
+            let status = if path.ends_with("/1.m4s") && !failed {
                 failed = true;
                 StatusCode::INTERNAL_SERVER_ERROR
             } else {
@@ -160,13 +160,13 @@ fn an_error_on_a_track_resends_its_header() {
     assert_eq!(
         paths,
         [
-            "/pp/v/init.cmfv",
+            "/pp/v/init.mp4",
             "/pp/manifest.mpd",
-            "/pp/v/init.cmfv",
-            "/pp/v/1.cmfv",
-            "/pp/v/init.cmfv",
-            "/pp/v/1.cmfv",
-            "/pp/v/2.cmfv",
+            "/pp/v/init.mp4",
+            "/pp/v/1.m4s",
+            "/pp/v/init.mp4",
+            "/pp/v/1.m4s",
+            "/pp/v/2.m4s",
         ]
     );
 }
@@ -182,7 +182,7 @@ fn a_failing_segment_is_left_behind_after_three_durations() {
     for step in 0..20 {
         let now = at(step * 1000);
         while let Some(request) = s.poll(now) {
-            let status = if request.url.path().ends_with("/1.cmfv") {
+            let status = if request.url.path().ends_with("/1.m4s") {
                 attempts += 1;
                 StatusCode::SERVICE_UNAVAILABLE
             } else {
@@ -276,12 +276,11 @@ fn events(s: &mut CmafSender) -> Vec<CmafSenderEvent> {
     std::iter::from_fn(|| s.next_event()).collect()
 }
 
-/// Review 3 M4: with a manifest every object is named
-/// `<track>/<segment>.cmf?` with the CMAF file extension of the track's
-/// media, which is the name the DASH-IF reference receiver takes, and the
-/// manifest's templates give those names (§6.2 item 16a).
+/// Review 3 M4, §6.2 items 16a-c: with a manifest every AdaptationSet
+/// carries the one pair of templates, with no per-media extension, and the
+/// objects go to the names those templates give.
 #[test]
-fn manifest_naming_uses_the_cmaf_file_extensions() {
+fn manifest_naming_uses_one_template_pair_for_every_track() {
     use broadcast_core::ParseWith;
     let mut s = CmafSender::new(config(CmafNaming::Manifest), tracks(), at(0));
     s.on_header("v", Bytes::from_static(b"hv"), at(0));
@@ -301,12 +300,12 @@ fn manifest_naming_uses_the_cmaf_file_extensions() {
     assert_eq!(
         paths,
         [
-            "/pp/a/1.cmfa",
-            "/pp/a/init.cmfa",
+            "/pp/a/1.m4s",
+            "/pp/a/init.mp4",
             "/pp/manifest.mpd",
-            "/pp/v/1.cmfv",
-            "/pp/v/init.cmfv",
-            "/pp/v/init.cmfv",
+            "/pp/v/1.m4s",
+            "/pp/v/init.mp4",
+            "/pp/v/init.mp4",
         ]
     );
     let limits = broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Server);
@@ -319,19 +318,11 @@ fn manifest_naming_uses_the_cmaf_file_extensions() {
             (t.initialization.unwrap(), t.media.unwrap())
         })
         .collect();
-    assert_eq!(
-        templates,
-        [
-            (
-                "$RepresentationID$/init.cmfv".to_owned(),
-                "$RepresentationID$/$Number$.cmfv".to_owned()
-            ),
-            (
-                "$RepresentationID$/init.cmfa".to_owned(),
-                "$RepresentationID$/$Number$.cmfa".to_owned()
-            ),
-        ]
+    let one = (
+        "$RepresentationID$/init.mp4".to_owned(),
+        "$RepresentationID$/$Number$.m4s".to_owned(),
     );
+    assert_eq!(templates, [one.clone(), one]);
 }
 
 /// Review 3 m6: a CMAF header the receiver refuses fails the track with a
@@ -402,10 +393,10 @@ fn a_refused_manifest_does_not_hold_the_tracks() {
     assert_eq!(
         first,
         [
-            "/pp/v/init.cmfv",
+            "/pp/v/init.mp4",
             "/pp/manifest.mpd",
-            "/pp/v/init.cmfv",
-            "/pp/v/1.cmfv"
+            "/pp/v/init.mp4",
+            "/pp/v/1.m4s"
         ],
         "the tracks follow the manifest's first answer"
     );
@@ -428,5 +419,5 @@ fn a_refused_manifest_does_not_hold_the_tracks() {
     );
     s.on_segment("v", Bytes::from_static(b"s2"), SEG, at(40_000));
     let later = answer(&mut s, at(40_000), |_| StatusCode::OK);
-    assert!(later.contains(&"/pp/v/2.cmfv".to_owned()), "{later:?}");
+    assert!(later.contains(&"/pp/v/2.m4s".to_owned()), "{later:?}");
 }

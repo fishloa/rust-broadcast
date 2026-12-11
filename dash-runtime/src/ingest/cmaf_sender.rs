@@ -20,25 +20,23 @@
 //!   track's first segment is known (or one segment duration after the
 //!   first one), shaped as item 16 requires: one Period at `PT0S` (16e,
 //!   16h), `availabilityStartTime` the Unix epoch (16e), no `BaseURL` (16d),
-//!   one AdaptationSet per track (a switching set of one, 16f), each with
-//!   `SegmentTemplate@initialization` `$RepresentationID$/init.<ext>` and
-//!   `@media` `$RepresentationID$/$Number$.<ext>` (16a), `<ext>` the CMAF
-//!   file extension of the track's media (`cmfv`, `cmfa`, `cmft`, `cmfm`).
+//!   one AdaptationSet per track (a switching set of one, 16f), and the same
+//!   `SegmentTemplate@initialization` (`$RepresentationID$/init.mp4`) and
+//!   `@media` (`$RepresentationID$/$Number$.m4s`) on every one (16a-c).
 //!   `startNumber` is 1 and every segment is numbered from its own `tfdt`
 //!   (`tfdt / @duration + 1`), so the numbers agree with the media times
 //!   against that epoch. The tracks wait for the manifest's first answer
 //!   only: a manifest the receiver refuses is tried again later while the
 //!   tracks go on.
 //!   With [`CmafNaming::Streams`] no manifest is sent and every object of a
-//!   track goes to `Streams(<id>.<ext>)`, as items 2 and 9 require then.
-//! - Items 16b and 16c want one `@media` and one `@initialization` for the
-//!   whole manifest. That holds here for a session of one media type. With
-//!   video and audio together the templates differ in the file extension
-//!   only: the DASH-IF reference receiver (livesim2 `cmaf-ingest-receiver`)
-//!   and reference source name objects `<track>/<segment>.cmf?` and read
-//!   the media type from that extension, and refuse any other name, and no
-//!   single template yields a per-media extension (the one
-//!   `$RepresentationID$` cannot be both the directory and the extension).
+//!   track goes to `Streams(<id>.<ext>)` with its CMAF file extension
+//!   (`.cmfv`, `.cmfa`, `.cmft`, `.cmfm`), as items 2 and 9 require then.
+//! - Items 16b and 16c allow one `@media` and one `@initialization` for the
+//!   whole manifest, so the manifest names carry no per-media extension.
+//!   The DASH-IF reference receiver (livesim2 `cmaf-ingest-receiver`
+//!   v1.15.3) reads the media type from a `.cmf?` extension and refuses
+//!   any other name: it does not take [`CmafNaming::Manifest`] for a
+//!   session with video and audio; it takes [`CmafNaming::Streams`].
 //! - §6.2 item 2: a track is initiated by its CMAF header: none of its
 //!   segments goes up before its header has. A header the receiver refuses
 //!   is reported ([`CmafSenderEvent::TrackFailed`]) and tried again with
@@ -77,12 +75,10 @@ use super::interface2::sender::{
     may_redirect_to, redirect_target,
 };
 
-/// §6.2 item 16a: the initialization template, before the CMAF file
-/// extension of the track's media.
-const INIT_TEMPLATE_STEM: &str = "$RepresentationID$/init.";
-/// §6.2 item 16a: the media template, `$Number$` addressed, before the CMAF
-/// file extension of the track's media.
-const MEDIA_TEMPLATE_STEM: &str = "$RepresentationID$/$Number$.";
+/// §6.2 items 16a and 16c: the one initialization template.
+const INIT_TEMPLATE: &str = "$RepresentationID$/init.mp4";
+/// §6.2 items 16a and 16b: the one media template, `$Number$` addressed.
+const MEDIA_TEMPLATE: &str = "$RepresentationID$/$Number$.m4s";
 /// `SegmentTemplate@startNumber`: the segment whose media time starts at
 /// the epoch (§6.2 item 16e).
 const FIRST_SEGMENT_NUMBER: u64 = 1;
@@ -159,16 +155,6 @@ impl CmafMedia {
                 super::interface2::object::MIME_APPLICATION_MP4
             }
         }
-    }
-
-    /// `SegmentTemplate@initialization` of a track of this media.
-    fn init_template(self) -> String {
-        format!("{INIT_TEMPLATE_STEM}{}", self.extension().name())
-    }
-
-    /// `SegmentTemplate@media` of a track of this media.
-    fn media_template(self) -> String {
-        format!("{MEDIA_TEMPLATE_STEM}{}", self.extension().name())
     }
 
     fn extension(self) -> super::interface2::object::Extension {
@@ -499,12 +485,12 @@ fn object_url(config: &CmafSenderConfig, track: &CmafTrack, number: Option<u64>)
     let name = match config.naming {
         CmafNaming::Manifest => {
             let template = if number.is_some() {
-                track.media.media_template()
+                MEDIA_TEMPLATE
             } else {
-                track.media.init_template()
+                INIT_TEMPLATE
             };
             broadcast_dash::template::substitute(
-                &template,
+                template,
                 &track.id,
                 number,
                 None,
@@ -693,8 +679,8 @@ impl CmafSender {
         {
             let track = &state.track;
             let mut template = SegmentTemplate::default();
-            template.initialization = Some(track.media.init_template());
-            template.media = Some(track.media.media_template());
+            template.initialization = Some(INIT_TEMPLATE.to_owned());
+            template.media = Some(MEDIA_TEMPLATE.to_owned());
             template.multi.start_number = Some(FIRST_SEGMENT_NUMBER);
             template.multi.base.timescale =
                 broadcast_core::timescale::Timescale::new(track.timescale);

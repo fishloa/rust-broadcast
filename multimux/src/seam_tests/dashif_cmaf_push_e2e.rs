@@ -74,7 +74,9 @@ fn serve(
     (bind_addr, server)
 }
 
-/// Our own Interface-1 receiver takes the push and serves it as LL-HLS.
+/// Our own Interface-1 receiver, which groups by the manifest and holds
+/// it to §6.2 items 16b-c, takes the push under `manifest` naming and
+/// serves it as LL-HLS.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cmaf_push_feeds_our_interface1_receiver() {
     let (ingest_addr, ingest_listener) = bind_tcp();
@@ -91,7 +93,9 @@ async fn a_cmaf_push_feeds_our_interface1_receiver() {
         },
         vec![OutputKind::LlHls],
     );
-    let sender = file_route_pushing(DashifCmafPushSpec::new(format!("http://{ingest_addr}/")));
+    let mut spec = DashifCmafPushSpec::new(format!("http://{ingest_addr}/"));
+    spec.naming = CmafPushNaming::Manifest;
+    let sender = file_route_pushing(spec);
     let (bind, server) = serve(vec![receiver, sender], prebound);
     let client = crate::support::http::client();
     let playlist = tokio::time::timeout(
@@ -184,10 +188,14 @@ fn assert_decodes(scratch: &std::path::Path, name: &str, image: &[u8], frames: u
     assert!(count >= frames, "{name}: {count} frames decoded");
 }
 
-/// Push a file route to livesim2 `cmaf-ingest-receiver` under `naming`:
-/// it stores both tracks' init and segments, FFmpeg decodes what it stored
-/// without an error, and its log has no error line.
-async fn livesim2_takes_the_push(naming: CmafPushNaming) {
+/// The DASH-IF reference receiver (livesim2 `cmaf-ingest-receiver`) takes
+/// the default push, named by `Streams()`: it stores both tracks' init and
+/// segments, FFmpeg decodes what it stored without an error, and its log
+/// has no error line. (It does not take `manifest` naming for video and
+/// audio together: it reads the media type from a `.cmf?` extension, which
+/// the one template pair of §6.2 items 16b-c cannot carry.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn livesim2_cmaf_ingest_receiver_takes_the_push() {
     if !require_tool("cmaf-ingest-receiver", "-version", REQUIRE_EXTERNAL_TOOLS)
         || !require_tool("ffmpeg", "-version", REQUIRE_EXTERNAL_TOOLS)
         || !require_tool("ffprobe", "-version", REQUIRE_EXTERNAL_TOOLS)
@@ -218,8 +226,8 @@ async fn livesim2_takes_the_push(naming: CmafPushNaming) {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let mut spec = DashifCmafPushSpec::new(format!("http://127.0.0.1:{port}/upload/chan/"));
-    spec.naming = naming;
+    let spec = DashifCmafPushSpec::new(format!("http://127.0.0.1:{port}/upload/chan/"));
+    assert_eq!(spec.naming, CmafPushNaming::Streams, "the default naming");
     let (_, server) = serve(
         vec![file_route_pushing(spec)],
         crate::config::PreboundBinds::default(),
@@ -254,24 +262,6 @@ async fn livesim2_takes_the_push(naming: CmafPushNaming) {
     let (video, audio) =
         stored.unwrap_or_else(|| panic!("livesim2 stored both tracks' init and segments:\n{log}"));
     assert!(channel.join("manifest.mpd").exists(), "livesim2's own MPD");
-    assert_eq!(
-        channel.join("received.mpd").exists(),
-        naming == CmafPushNaming::Manifest,
-        "the pushed manifest"
-    );
     assert_decodes(storage.path(), "video", &video, STORED_SEGMENTS);
     assert_decodes(storage.path(), "audio", &audio, STORED_SEGMENTS);
-}
-
-/// The DASH-IF reference receiver takes the default naming: the manifest
-/// first, then each object as `<track>/<segment>.cmf?`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn livesim2_cmaf_ingest_receiver_takes_the_manifest_naming() {
-    livesim2_takes_the_push(CmafPushNaming::Manifest).await;
-}
-
-/// The DASH-IF reference receiver takes the push named by `Streams()`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn livesim2_cmaf_ingest_receiver_takes_the_streams_naming() {
-    livesim2_takes_the_push(CmafPushNaming::Streams).await;
 }
