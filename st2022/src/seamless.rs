@@ -601,6 +601,7 @@ struct Held<D> {
     seq: SeqNo,
     ssrc: Ssrc,
     arrived: Instant,
+    pre_resync: bool,
 }
 
 /// The arrivals collected while the merger establishes where the output
@@ -699,6 +700,7 @@ struct Path<D> {
     in_stream: bool,
     seen: Option<Instant>,
     edge_seen: i64,
+    pre_resync_seen: bool,
     excess_reported: bool,
     stale_seen: bool,
 }
@@ -786,6 +788,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                     in_stream: true,
                     seen: None,
                     edge_seen: 0,
+                    pre_resync_seen: false,
                     excess_reported: false,
                     stale_seen: false,
                 })
@@ -901,6 +904,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             datagram,
             path,
             arrived: now,
+            pre_resync: false,
         };
         if self.startup.is_some() {
             self.collect(held);
@@ -1076,7 +1080,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             || !(0..self.paths.len()).any(|index| self.is_live_member(index, now))
     }
 
-    fn place(&mut self, held: Held<D>) {
+    fn place(&mut self, mut held: Held<D>) {
         if self.ssrc != Some(held.ssrc) {
             self.outside(held, true);
             return;
@@ -1153,8 +1157,14 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             }
             _ => {}
         }
+        self.paths[index].pre_resync_seen = self.paths[index]
+            .seen
+            .zip(self.resync_at)
+            .is_some_and(|(seen, at)| seen <= at && now >= at);
+        let pre_resync = self.paths[index].pre_resync_seen;
         self.paths[index].seen = Some(now);
         self.paths[index].edge_seen = self.edge;
+        held.pre_resync = pre_resync;
         match self.paths[index].standing {
             Standing::Member { next } => {
                 let label = self.label_from(next - REORDER_SPAN, held.seq);
@@ -1185,6 +1195,17 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     /// A packet of a confirmed path, at its position in the stream.
     fn member(&mut self, held: Held<D>, label: i64) {
         let index = held.path.0;
+        if held.pre_resync {
+            if !self.paths[index].excess_reported {
+                self.paths[index].excess_reported = true;
+                self.report(
+                    Severity::Informational,
+                    DamageKind::MediaUnitDropped,
+                    RTP_PATH,
+                );
+            }
+            return;
+        }
         let distance = label.saturating_sub(self.expected());
         if distance > self.window {
             self.beyond(held, label);
@@ -1544,6 +1565,17 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     /// adopted as the stream.
     fn outside(&mut self, held: Held<D>, departs: bool) {
         let index = held.path.0;
+        if held.pre_resync {
+            if !self.paths[index].excess_reported {
+                self.paths[index].excess_reported = true;
+                self.report(
+                    Severity::Informational,
+                    DamageKind::MediaUnitDropped,
+                    RTP_PATH,
+                );
+            }
+            return;
+        }
         let now = held.arrived;
         let ssrc = held.ssrc;
         let first_seq = held.seq.get();
@@ -1552,6 +1584,22 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             .emitted_print
             .get(&first_seq)
             .is_some_and(|prints| prints.contains(&first_print))
+        {
+            if !self.paths[index].excess_reported {
+                self.paths[index].excess_reported = true;
+                self.report(
+                    Severity::Informational,
+                    DamageKind::MediaUnitDropped,
+                    RTP_PATH,
+                );
+            }
+            return;
+        }
+        if self.ssrc == Some(ssrc)
+            && self.paths[index]
+                .seen
+                .zip(self.resync_at)
+                .is_some_and(|(seen, at)| seen < at && now >= at)
         {
             if !self.paths[index].excess_reported {
                 self.paths[index].excess_reported = true;
@@ -2795,6 +2843,7 @@ mod tests {
             seq,
             ssrc: Ssrc::new(SSRC),
             arrived: at(31),
+            pre_resync: false,
         };
         m.join(held);
         assert!(
@@ -2848,6 +2897,7 @@ mod tests {
                 seq: SeqNo::new(key as u16),
                 ssrc: Ssrc::new(SSRC),
                 arrived: at(31),
+                pre_resync: false,
             };
             joining.trial.insert(key, held);
         }
