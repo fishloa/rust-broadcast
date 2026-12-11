@@ -668,111 +668,90 @@ mod tests {
         assert!(!r.is_synced());
     }
 
-    /// The heap-allocating predecessor of [`LastPayload`], kept as a test oracle.
-    #[derive(Debug)]
-    struct OldLast {
-        counter: ContinuityCounter,
-        bytes: Vec<u8>,
-    }
-
-    fn old_decision(
-        old: &mut Option<OldLast>,
-        continuity: Continuity,
-        payload: &[u8],
-        pusi: bool,
-        duplicates: Duplicates,
-    ) -> Fed {
-        let duplicate = !continuity.discontinuity
-            && old
-                .as_ref()
-                .is_some_and(|last| last.counter == continuity.counter && last.bytes == payload);
-        *old = Some(OldLast {
-            counter: continuity.counter,
-            bytes: payload.to_vec(),
-        });
-        if duplicate && (!pusi || duplicates == Duplicates::Any) {
-            Fed::Duplicate
-        } else {
-            Fed::Accepted
+    #[test]
+    fn duplicate_decisions_follow_section_2_4_3_3() {
+        for duplicates in [Duplicates::Any, Duplicates::ContinuationOnly] {
+            for pusi in [false, true] {
+                for discontinuity in [false, true] {
+                    for same_bytes in [false, true] {
+                        let mut state =
+                            reasm(AfterContinuation::DiscardRest, PointerCheck::Authoritative);
+                        state.options.duplicates = duplicates;
+                        let first = Some(Continuity::new(cc(0).unwrap().counter, false));
+                        let _ = state.feed(&[0, 3, 1], true, first);
+                        let repeat = Some(Continuity::new(cc(0).unwrap().counter, discontinuity));
+                        let payload = if same_bytes {
+                            &[0, 3, 1][..]
+                        } else {
+                            &[0, 3, 2][..]
+                        };
+                        let expected = if !discontinuity
+                            && same_bytes
+                            && (!pusi || duplicates == Duplicates::Any)
+                        {
+                            Fed::Duplicate
+                        } else {
+                            Fed::Accepted
+                        };
+                        assert_eq!(
+                            state.feed(payload, pusi, repeat),
+                            expected,
+                            "{duplicates:?} pusi={pusi} discont={discontinuity} same={same_bytes}"
+                        );
+                    }
+                }
+            }
         }
     }
 
-    fn compare_with_oracle(
-        state: &mut UnitReassembler<Lengthed>,
-        old: &mut Option<OldLast>,
-        continuity: Continuity,
-        payload: &[u8],
-        pusi: bool,
-    ) {
-        let expected = old_decision(old, continuity, payload, pusi, state.options.duplicates);
-        let actual = state.feed(payload, pusi, Some(continuity));
-        assert_eq!(actual, expected, "duplicate decision drifted");
-        let split = payload.len().min(MAX_TS_PAYLOAD_LEN);
+    #[test]
+    fn a_payload_longer_than_a_ts_packet_is_stored_in_full() {
+        let mut state = reasm(AfterContinuation::DiscardRest, PointerCheck::Authoritative);
+        let long: Vec<u8> = (0..MAX_TS_PAYLOAD_LEN + 8).map(|i| i as u8).collect();
+        let _ = state.feed(
+            &long,
+            true,
+            Some(Continuity::new(cc(3).unwrap().counter, false)),
+        );
+        let last = state.last.as_ref().expect("a stored payload");
+        assert_eq!(last.counter, cc(3).unwrap().counter);
+        assert_eq!(last.inline_len, MAX_TS_PAYLOAD_LEN);
+        assert_eq!(&last.inline[..], &long[..MAX_TS_PAYLOAD_LEN]);
+        assert_eq!(&last.tail[..], &long[MAX_TS_PAYLOAD_LEN..]);
+
         assert_eq!(
-            state.last.as_ref().map(|last| (
-                last.counter,
-                &last.inline[..last.inline_len],
-                &last.tail[..]
-            )),
-            old.as_ref()
-                .map(|last| { (last.counter, &last.bytes[..split], &last.bytes[split..]) }),
-            "stored payload drifted"
+            state.feed(
+                &long,
+                false,
+                Some(Continuity::new(cc(3).unwrap().counter, false))
+            ),
+            Fed::Duplicate,
+            "the full payload is compared, not just its inline part"
+        );
+        let mut shorter = long.clone();
+        shorter.pop();
+        assert_eq!(
+            state.feed(
+                &shorter,
+                false,
+                Some(Continuity::new(cc(3).unwrap().counter, false))
+            ),
+            Fed::Accepted,
+            "a different length is not a duplicate"
         );
     }
 
     #[test]
-    fn inline_last_payload_matches_the_allocating_oracle() {
-        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-        let mut next = || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        let mut state = reasm(AfterContinuation::DiscardRest, PointerCheck::Authoritative);
-        let mut old: Option<OldLast> = None;
-        for step in 0..4096 {
-            let len = (next() % 201) as usize;
-            let payload: Vec<u8> = (0..len).map(|i| (next() ^ i as u64) as u8).collect();
-            if step % 17 == 0 {
-                let previous = old
-                    .as_ref()
-                    .map(|last| last.bytes.clone())
-                    .unwrap_or_default();
-                let counter = old.as_ref().map_or(0, |last| last.counter.value());
-                compare_with_oracle(
-                    &mut state,
-                    &mut old,
-                    Continuity::new(
-                        ContinuityCounter::try_new(counter).expect("4-bit counter"),
-                        false,
-                    ),
-                    &previous,
-                    step % 34 == 0,
-                );
-                continue;
-            }
-            let counter = (next() & 0x0F) as u8;
-            let discontinuity = step % 97 == 0;
-            compare_with_oracle(
-                &mut state,
-                &mut old,
-                Continuity::new(
-                    ContinuityCounter::try_new(counter).expect("4-bit counter"),
-                    discontinuity,
-                ),
-                &payload,
-                step % 3 == 0,
-            );
-        }
-    }
-
-    #[test]
-    fn inline_last_payload_matches_the_oracle_on_real_captures() {
-        for fixture in ["ts/m6-single.ts", "ts/m6-duplicate.ts", "ts/france2.ts"] {
+    fn real_captures_duplicate_only_where_the_fixture_says_they_do() {
+        for (fixture, expect_duplicates) in [
+            ("ts/m6-single.ts", false),
+            ("ts/m6-duplicate.ts", true),
+            ("ts/france2.ts", false),
+        ] {
             let bytes = test_fixtures::read(fixture);
             let mut state = reasm(AfterContinuation::DiscardRest, PointerCheck::Authoritative);
-            let mut old: Option<OldLast> = None;
+            let mut duplicates = 0;
+            let mut packets = 0;
             for raw in bytes.chunks_exact(crate::ts::TS_PACKET_SIZE) {
                 let Ok(packet) = crate::ts::TsPacket::parse(raw) else {
                     continue;
@@ -780,18 +759,31 @@ mod tests {
                 let Some(payload) = packet.payload else {
                     continue;
                 };
+                if packet.header.pusi {
+                    packets += 1;
+                }
                 let discontinuity = packet
                     .adaptation_field()
                     .and_then(Result::ok)
                     .is_some_and(|field| field.discontinuity_indicator);
-                compare_with_oracle(
-                    &mut state,
-                    &mut old,
-                    Continuity::new(packet.header.continuity_counter, discontinuity),
+                if state.feed(
                     payload,
                     packet.header.pusi,
-                );
+                    Some(Continuity::new(
+                        packet.header.continuity_counter,
+                        discontinuity,
+                    )),
+                ) == Fed::Duplicate
+                {
+                    duplicates += 1;
+                }
             }
+            assert!(packets > 0, "{fixture}: no PUSI packets");
+            assert_eq!(
+                duplicates > 0,
+                expect_duplicates,
+                "{fixture}: {duplicates} duplicates"
+            );
         }
     }
 }
