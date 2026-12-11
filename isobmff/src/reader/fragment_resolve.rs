@@ -384,9 +384,7 @@ impl Reader {
                 .iter()
                 .map(|sample| u64::from(sample.size))
                 .sum();
-            let allowance = self.earlier_mdats.iter().fold(0u64, |total, range| {
-                total.saturating_add(range.end().saturating_sub(range.start()))
-            });
+            let allowance = Self::payload_bytes(self.earlier_mdats.iter());
             let total = self.behind_claimed.saturating_add(claimed);
             if total <= allowance {
                 self.behind_claimed = total;
@@ -533,6 +531,27 @@ impl Reader {
         Ok(())
     }
 
+    fn refs_for(&self, index: usize) -> &[DataReferenceBase] {
+        self.sample_references
+            .get(index)
+            .map_or(&[][..], alloc::vec::Vec::as_slice)
+    }
+
+    fn default_description_index(&self, track_id: TrackId) -> u32 {
+        self.trex
+            .iter()
+            .find(|trex| trex.track_id == track_id)
+            .map_or(DEFAULT_DESCRIPTION_INDEX, |trex| {
+                trex.default_sample_description_index
+            })
+    }
+
+    fn payload_bytes<'a>(mdats: impl IntoIterator<Item = &'a MdatRange>) -> u64 {
+        mdats.into_iter().fold(0u64, |total, range| {
+            total.saturating_add(range.end().saturating_sub(range.start()))
+        })
+    }
+
     /// Where one track fragment's data is addressed from: its sample entry's
     /// data reference (§8.7.2), with an `imda` found among the fragment's
     /// payloads by identifier (`imdt`) or by the fragment's sequence number
@@ -554,17 +573,8 @@ impl Reader {
         let description_index = traf
             .tfhd
             .sample_description_index
-            .or_else(|| {
-                self.trex
-                    .iter()
-                    .find(|trex| trex.track_id == track_id)
-                    .map(|trex| trex.default_sample_description_index)
-            })
-            .unwrap_or(DEFAULT_DESCRIPTION_INDEX);
-        let bases = self
-            .sample_references
-            .get(index)
-            .map_or(&[][..], alloc::vec::Vec::as_slice);
+            .unwrap_or_else(|| self.default_description_index(track_id));
+        let bases = self.refs_for(index);
         let identifier = match description_index
             .checked_sub(1)
             .and_then(|entry| usize::try_from(entry).ok())
@@ -598,9 +608,7 @@ impl Reader {
     ) -> Result<ResolvedFragment> {
         // The fragment's own media: a sample must live inside one of these
         // payloads, so non-overlapping samples cannot total more than they do.
-        let budget = mdats.iter().fold(0u64, |total, range| {
-            total.saturating_add(range.end().saturating_sub(range.start()))
-        });
+        let budget = Self::payload_bytes(mdats);
         let mut copied_bytes = 0u64;
         let mut rows: Vec<(usize, SampleRef)> = Vec::new();
         let mut truncated = false;
@@ -637,27 +645,17 @@ impl Reader {
             // kept as stated (a period restart, a splice and a seek all do
             // it, and the file's time is the file's); the reader says so, so a
             // consumer that needs a monotone timeline knows where it breaks.
-            let base = stated;
             if self.played.get(index).copied().unwrap_or(false) && stated < running {
                 regressions.push((track_id, stated, running));
             }
-            let default_description = self
-                .trex
-                .iter()
-                .find(|trex| trex.track_id == track_id)
-                .map_or(DEFAULT_DESCRIPTION_INDEX, |trex| {
-                    trex.default_sample_description_index
-                });
+            let default_description = self.default_description_index(track_id);
             let description_index = traf
                 .tfhd
                 .sample_description_index
                 .unwrap_or(default_description);
-            let bases = self
-                .sample_references
-                .get(index)
-                .map_or(&[][..], alloc::vec::Vec::as_slice);
-            let external =
-                data_reference_location(bases, description_index) == SampleLocation::External;
+            let bases = self.refs_for(index);
+            let location = data_reference_location(bases, description_index);
+            let external = location == SampleLocation::External;
             let (mut ranges, mut cut) = sample_ranges_in_run_located(
                 state.offset,
                 moof,
@@ -685,7 +683,7 @@ impl Reader {
             let (auxes, width_settled) =
                 fragment_aux(traf, self.crypto[index].as_ref(), ranges.len())?;
             key_index_width_unsettled |= !width_settled;
-            let mut decode_time = base;
+            let mut decode_time = stated;
             let mut count = cursors
                 .iter()
                 .find(|slot| slot.0 == index)
@@ -707,12 +705,7 @@ impl Reader {
                     description_index: range.description_index.unwrap_or(default_description),
                     aux,
                     encryption_group,
-                    location: data_reference_location(
-                        self.sample_references
-                            .get(index)
-                            .map_or(&[][..], alloc::vec::Vec::as_slice),
-                        description_index,
-                    ),
+                    location,
                 };
                 count = count.saturating_add(1);
                 rows.push((index, sample));
