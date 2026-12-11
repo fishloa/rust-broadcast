@@ -881,7 +881,7 @@ pub const TABLE: &[Crate] = &[
         name: "broadcast-hls",
         allow: &[
             (
-                "src/lib.rs",
+                "src/lib/attributes.rs",
                 "pub const ZERO: Self = Self(0.0);",
                 "associated-const idiom; public API, cannot be renamed; public API constant `ZERO`; renaming would break the public API",
             ),
