@@ -882,7 +882,7 @@ fn decode_errors_after(run: &Run, marker: fn(&Output) -> bool) -> Option<String>
     let file = dir.path().join("main.h264");
     std::fs::write(&file, &stream).unwrap();
     let out = output_bounded(
-        std::process::Command::new("ffmpeg")
+        std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
             .args(["-v", "error", "-f", "h264", "-i"])
             .arg(&file)
             .args(["-f", "null", "-"]),
