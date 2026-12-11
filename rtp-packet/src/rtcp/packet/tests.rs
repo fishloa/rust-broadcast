@@ -1,6 +1,14 @@
 use super::*;
 
 #[test]
+fn padding_longer_than_the_body_is_rejected() {
+    let padding = RtcpPadding::from_wire(&[0, 0, 2], true, "padding")
+        .expect("read")
+        .expect("padding");
+    assert!(split_padding(&[0], Some(&padding)).is_err());
+}
+
+#[test]
 fn padding_with_fill_keeps_the_fill_and_derives_the_count() {
     let padding = RtcpPadding::with_fill(&[0, 0, 7]).expect("fill");
     assert_eq!(padding.octets(), [0, 0, 7, 4]);
