@@ -355,3 +355,80 @@ fn eflv_oracle_the_legacy_codec_is_track_zero_whatever_the_announcement_order() 
         "every track read back"
     );
 }
+
+/// A track's HDR10 static metadata is written as the E-RTMP `colorInfo`
+/// metadata frame ("Metadata Frame"): `ffprobe` reads it as the stream's
+/// mastering display and content light level, and our demuxer reads the
+/// same metadata back.
+#[test]
+fn eflv_oracle_hdr_metadata_is_written_as_color_info() {
+    use isobmff::hdr_boxes::{ChromaticityXy, ContentLightLevel, MasteringDisplayColourVolume};
+    let Some(source) =
+        test_fixtures::require_bytes("rtmp/enhanced/gen-hevc-opus.flv", "eflv_oracle")
+    else {
+        return;
+    };
+    let mut input = collect::media_from_flv(&source).expect("demux");
+    let xy = |x, y| ChromaticityXy { x, y };
+    let hdr = broadcast_bitstream::hdr::HdrStaticMetadata::new(
+        Some(MasteringDisplayColourVolume {
+            display_primaries: [xy(13_250, 34_500), xy(7_500, 3_000), xy(34_000, 16_000)],
+            white_point: xy(15_635, 16_450),
+            max_display_mastering_luminance: 10_000_000,
+            min_display_mastering_luminance: 50,
+        }),
+        Some(ContentLightLevel {
+            max_content_light_level: 1000,
+            max_pic_average_light_level: 400,
+        }),
+    );
+    let video = input
+        .tracks
+        .iter_mut()
+        .find(|t| t.spec.config.is_video())
+        .expect("the HEVC track");
+    video.spec.hdr = Some(hdr.clone());
+    let mut stage = transmux::FlvMuxStage::new();
+    let flv = crate::mux_bytes::mux_result(&mut stage, &input).expect("mux FLV");
+    let back = collect::media_from_flv(&flv).expect("read back");
+    let read = back
+        .tracks
+        .iter()
+        .find(|t| t.spec.config.is_video())
+        .expect("the HEVC track");
+    assert_eq!(
+        read.spec.hdr,
+        Some(hdr),
+        "our demuxer reads the colorInfo back"
+    );
+    if !tools() {
+        return;
+    }
+    let path = test_fixtures::process::scratch_file("eflv_oracle", "hdr.flv");
+    std::fs::write(&path, &flv).expect("write FLV");
+    let probe = ffprobe(&path);
+    let side_data = probe["streams"]
+        .as_array()
+        .expect("streams")
+        .iter()
+        .find(|s| s["codec_type"] == "video")
+        .and_then(|s| s["side_data_list"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    let of = |kind: &str| {
+        side_data
+            .iter()
+            .find(|d| d["side_data_type"] == kind)
+            .cloned()
+            .unwrap_or_else(|| panic!("ffprobe reads no {kind}: {side_data:?}"))
+    };
+    let light = of("Content light level metadata");
+    assert_eq!(light["max_content"], 1000, "{light}");
+    assert_eq!(light["max_average"], 400, "{light}");
+    let mastering = of("Mastering display metadata");
+    assert_eq!(mastering["red_x"], "34000/50000", "{mastering}");
+    assert_eq!(mastering["green_y"], "34500/50000", "{mastering}");
+    assert_eq!(mastering["white_point_x"], "15635/50000", "{mastering}");
+    assert_eq!(mastering["max_luminance"], "10000000/10000", "{mastering}");
+    assert_eq!(mastering["min_luminance"], "50/10000", "{mastering}");
+}

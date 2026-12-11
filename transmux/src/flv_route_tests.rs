@@ -576,3 +576,115 @@ fn a_non_default_track_takes_its_info_map_size() {
     });
     assert_eq!(size, Some((1024, 768)));
 }
+
+/// A `Metadata` packet's `colorInfo` with every value a typical HDR10
+/// stream states: BT.2020 primaries, PQ, the P3-D65 mastering display.
+fn hdr10_color_info() -> Vec<u8> {
+    use alloc::string::ToString;
+    let number = |name: &str, value: f64| (name.to_string(), Amf0Value::Number(value));
+    let values = [
+        Amf0Value::String(rtmp_runtime::flv::COLOR_INFO.to_string()),
+        Amf0Value::Object(vec![
+            (
+                "colorConfig".to_string(),
+                Amf0Value::Object(vec![
+                    number("bitDepth", 10.0),
+                    number("colorPrimaries", 9.0),
+                    number("transferCharacteristics", 16.0),
+                    number("matrixCoefficients", 9.0),
+                ]),
+            ),
+            (
+                "hdrCll".to_string(),
+                Amf0Value::Object(vec![number("maxFall", 400.0), number("maxCLL", 1000.0)]),
+            ),
+            (
+                "hdrMdcv".to_string(),
+                Amf0Value::Object(vec![
+                    number("redX", 0.68),
+                    number("redY", 0.32),
+                    number("greenX", 0.265),
+                    number("greenY", 0.69),
+                    number("blueX", 0.15),
+                    number("blueY", 0.06),
+                    number("whitePointX", 0.3127),
+                    number("whitePointY", 0.329),
+                    number("maxLuminance", 1000.0),
+                    number("minLuminance", 0.0001),
+                ]),
+            ),
+        ]),
+    ];
+    let mut body = Vec::new();
+    for value in &values {
+        body.extend_from_slice(&value.try_to_bytes().unwrap());
+    }
+    body
+}
+
+/// The HDR10 static metadata [`hdr10_color_info`] states, in the H.265
+/// D.3.28 / D.3.35 units the IR holds (chromaticity in 0.00002, luminance in
+/// 0.0001 cd/m2; primaries in SEI order green, blue, red).
+fn hdr10_static() -> broadcast_bitstream::hdr::HdrStaticMetadata {
+    use isobmff::hdr_boxes::{ChromaticityXy, ContentLightLevel, MasteringDisplayColourVolume};
+    let xy = |x, y| ChromaticityXy { x, y };
+    broadcast_bitstream::hdr::HdrStaticMetadata::new(
+        Some(MasteringDisplayColourVolume {
+            display_primaries: [xy(13_250, 34_500), xy(7_500, 3_000), xy(34_000, 16_000)],
+            white_point: xy(15_635, 16_450),
+            max_display_mastering_luminance: 10_000_000,
+            min_display_mastering_luminance: 1,
+        }),
+        Some(ContentLightLevel {
+            max_content_light_level: 1000,
+            max_pic_average_light_level: 400,
+        }),
+    )
+}
+
+fn metadata_packet(body: &[u8]) -> ExVideoTag<'_> {
+    ExVideoTag::single(
+        FrameType::VideoInfo,
+        VideoPacketType::Metadata,
+        ExVideoTrack::new(VideoFourCc::Av1, body),
+    )
+}
+
+/// A `colorInfo` sent before the sequence start is the track's HDR static
+/// metadata when it is announced; one sent after updates the track. AV1
+/// has no colour description in the IR, so its `colorConfig` is reported.
+#[test]
+fn color_info_is_the_tracks_hdr_metadata() {
+    let body = hdr10_color_info();
+    let start = ExVideoTag::single(
+        FrameType::Keyframe,
+        VideoPacketType::SequenceStart,
+        av1_start(ExTrackId::DEFAULT),
+    );
+    let before = File::new()
+        .video(0, &metadata_packet(&body))
+        .video(0, &start)
+        .events();
+    let announced = before
+        .iter()
+        .find_map(|e| match e {
+            DemuxEvent::TrackAdded(spec) => Some(spec.hdr.clone()),
+            _ => None,
+        })
+        .expect("the track");
+    assert_eq!(announced, Some(hdr10_static()));
+    assert_eq!(damage(&before), [DamageKind::MetadataUninterpreted]);
+
+    let after = File::new()
+        .video(0, &start)
+        .video(0, &metadata_packet(&body))
+        .events();
+    let updated = after
+        .iter()
+        .find_map(|e| match e {
+            DemuxEvent::TrackUpdated(spec) => Some(spec.hdr.clone()),
+            _ => None,
+        })
+        .expect("the track is updated");
+    assert_eq!(updated, Some(hdr10_static()));
+}
