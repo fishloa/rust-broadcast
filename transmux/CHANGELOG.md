@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `live_join::SyncGate`: the sync-sample gate of an output joined mid-flight (nothing passes before the first video sync sample), shared by multimux's push egress and the DASH-IF Interface-1 producer; `CmafMuxStage::next_decode_time` states where a track's timeline stands (#4882).
+
 ### Changed
 
 - `mp4_demux::drive_slice` names its caller-bounded in-memory image `bounded_image`, so the wrapped-signature `bounded_input` guard can tell it from a whole-file API (#4560).
