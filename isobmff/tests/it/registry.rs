@@ -422,7 +422,6 @@ fn the_dash_brands_of_the_sixth_edition_are_typed() {
     for (code, brand) in [
         (*b"miss", Brand::Miss),
         (*b"dums", Brand::Dums),
-        (*b"cari", Brand::Cari),
         (*b"msdh", Brand::Msdh),
     ] {
         assert_eq!(Brand::from_fourcc(code), brand);
@@ -482,4 +481,13 @@ fn a_limits_bounded_registration_parses_downcasts_and_is_refused_over_the_limit(
     assert_eq!(parsed.try_to_bytes().expect("write"), bytes);
     let tight = limits.with_max_items(2);
     assert!(registry.parse(None, &bytes, &tight).is_err());
+}
+
+/// ISO/IEC 23009-1:2026 M.2.1: `cari` is a sample entry type, not a brand.
+#[test]
+fn cari_is_a_typed_sample_entry_not_a_brand() {
+    use isobmff::coverage::mp4ra::TYPED_SAMPLE_ENTRIES;
+    use isobmff::registered::Brand;
+    assert_eq!(Brand::from_fourcc(*b"cari"), Brand::Other(*b"cari"));
+    assert!(TYPED_SAMPLE_ENTRIES.iter().any(|r| r.code == "cari"));
 }
