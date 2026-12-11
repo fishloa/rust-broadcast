@@ -3582,6 +3582,144 @@ impl HlsOrigin {
         })
     }
 
+    fn collect_dateranges(
+        &self,
+        window: &WindowView,
+        omitted: usize,
+        skip_accepted: bool,
+        skip: Option<SkipDirective>,
+    ) -> (Vec<Vec<(String, String)>>, Vec<String>) {
+        let mut segment_dateranges: Vec<Vec<(String, String)>> =
+            vec![Vec::new(); window.segments.len()];
+        let mut recently_removed_daterange_ids: Vec<String> = Vec::new();
+        if let Some(anchor) = self.trunk.time_anchor() {
+            let timeline = timed_metadata::Timeline::new(anchor);
+            for (idx, seg) in window.segments.iter().enumerate() {
+                for entry in self.trunk.events_in_segment(seg.sequence_number) {
+                    if let Ok(dr) = timeline.to_daterange(&entry.event)
+                        && let Ok(tag) = dr.to_tag_line()
+                    {
+                        if idx < omitted && skip_accepted && skip == Some(SkipDirective::V2) {
+                            recently_removed_daterange_ids.push(dr.id().to_string());
+                        }
+                        segment_dateranges[idx].push((tag, dr.id().to_string()));
+                    }
+                }
+            }
+        }
+        (segment_dateranges, recently_removed_daterange_ids)
+    }
+
+    fn next_part_hint(
+        &self,
+        track_id: TrackId,
+        open_parts: &[PartEntry],
+        open_seq: SegmentSeq,
+        has_open_parts: bool,
+        low_latency_enabled: bool,
+        any_closed_parts: bool,
+        ext: &'static str,
+    ) -> Option<String> {
+        // RFC 8216bis Appendix B.1: "A Playlist that contains an EXT-X-PART
+        // tag but no EXT-X-ENDLIST tag will also contain an
+        // EXT-X-PRELOAD-HINT tag that specifies the next Partial Segment that
+        // is expected to be added to the Playlist." Right after a segment
+        // closes and before its successor has a part, the playlist still
+        // carries the closed segments' EXT-X-PART tags, so the hint names
+        // part 0 of the next Media Sequence Number (section 4.4.5.3).
+        if has_open_parts {
+            let next_idx = open_parts
+                .iter()
+                .map(|p| p.part_index)
+                .max()
+                .map(PartIndex::saturating_next)
+                .unwrap_or(PartIndex::new(0));
+            Some(self.part_uri(track_id, open_seq, next_idx, ext))
+        } else if low_latency_enabled && any_closed_parts {
+            Some(self.part_uri(track_id, open_seq.saturating_next(), PartIndex::new(0), ext))
+        } else {
+            None
+        }
+    }
+
+    fn closed_segment_parts(
+        &self,
+        track_id: TrackId,
+        window: &WindowView,
+        open_parts: &[PartEntry],
+        low_latency_enabled: bool,
+        target_duration: u32,
+        ext: &'static str,
+    ) -> Vec<Vec<PartSpec>> {
+        // RFC 8216bis §6.2.2: EXT-X-PART tags stay in the Playlist until they
+        // are more than three Target Durations from its end — so a closed
+        // segment keeps its parts while the media after it (later closed
+        // segments plus the open segment's parts) is within that distance.
+        let retention_secs = PART_RETENTION_TARGET_DURATIONS * f64::from(target_duration);
+        let mut behind_secs: f64 = if low_latency_enabled && !open_parts.is_empty() {
+            open_parts.iter().map(|p| p.duration.as_secs_f64()).sum()
+        } else {
+            0.0
+        };
+        let mut closed_parts: Vec<Vec<PartSpec>> = Vec::with_capacity(window.segments.len());
+        for s in window.segments.iter().rev() {
+            let keep = low_latency_enabled && behind_secs <= retention_secs;
+            closed_parts.push(if keep {
+                self.resident_part_specs(track_id, s.sequence_number, ext)
+            } else {
+                Vec::new()
+            });
+            behind_secs += s.duration.as_secs_f64();
+        }
+        closed_parts.reverse();
+        closed_parts
+    }
+
+    fn skip_boundary_and_omitted(
+        window: &WindowView,
+        low_latency_enabled: bool,
+        target_duration: u32,
+        skip: Option<SkipDirective>,
+    ) -> (Option<f64>, usize) {
+        // RFC 8216bis §6.2.5.1: the Skip Boundary is at least six times the
+        // Target Duration (advertised as CAN-SKIP-UNTIL). A delta update skips
+        // the Media Segments further from the end of the last segment than
+        // this boundary.
+        let skip_boundary = if low_latency_enabled {
+            Some(f64::from(target_duration) * SKIP_BOUNDARY_MULTIPLIER)
+        } else {
+            None
+        };
+        let playlist_has_endlist = false;
+        let skip_accepted = skip.is_some() && skip_boundary.is_some() && !playlist_has_endlist;
+        // RFC 8216bis §6.2.5.1: count the leading segments whose distance
+        // (from their start to the end of the last segment) exceeds the Skip
+        // Boundary; never skip every segment in the window.
+        let omitted = if skip_accepted {
+            let durations: Vec<f64> = window
+                .segments
+                .iter()
+                .map(|s| s.duration.as_secs_f64())
+                .collect();
+            let total: f64 = durations.iter().sum();
+            let mut prefix = 0.0_f64;
+            let mut count = 0usize;
+            for d in &durations {
+                let distance = total - prefix;
+                if distance > skip_boundary.unwrap_or(f64::INFINITY) {
+                    count += 1;
+                    prefix += d;
+                } else {
+                    break;
+                }
+            }
+            count.min(durations.len().saturating_sub(1))
+        } else {
+            0
+        };
+        (skip_boundary, omitted)
+    }
+
     fn render_playlist_uncached(
         &self,
         track_id: TrackId,
@@ -3629,63 +3767,17 @@ impl HlsOrigin {
         // and segment durations come from `Duration`, so this is finite;
         // the clamp makes the float->int conversion exact-or-saturating.
         let target_duration = target_duration.ceil().clamp(0.0, f64::from(u32::MAX)) as u32;
-        // RFC 8216bis §6.2.5.1: the Skip Boundary is at least six times the
-        // Target Duration (advertised as CAN-SKIP-UNTIL). A delta update skips
-        // the Media Segments further from the end of the last segment than
-        // this boundary.
-        let skip_boundary = if low_latency_enabled {
-            Some(f64::from(target_duration) * SKIP_BOUNDARY_MULTIPLIER)
-        } else {
-            None
-        };
-        let playlist_has_endlist = false;
-        let skip_accepted = skip.is_some() && skip_boundary.is_some() && !playlist_has_endlist;
-        // RFC 8216bis §6.2.5.1: count the leading segments whose distance
-        // (from their start to the end of the last segment) exceeds the Skip
-        // Boundary; never skip every segment in the window.
-        let omitted = if skip_accepted {
-            let durations: Vec<f64> = window
-                .segments
-                .iter()
-                .map(|s| s.duration.as_secs_f64())
-                .collect();
-            let total: f64 = durations.iter().sum();
-            let mut prefix = 0.0_f64;
-            let mut count = 0usize;
-            for d in &durations {
-                let distance = total - prefix;
-                if distance > skip_boundary.unwrap_or(f64::INFINITY) {
-                    count += 1;
-                    prefix += d;
-                } else {
-                    break;
-                }
-            }
-            count.min(durations.len().saturating_sub(1))
-        } else {
-            0
-        };
-        // RFC 8216bis §6.2.2: EXT-X-PART tags stay in the Playlist until they
-        // are more than three Target Durations from its end — so a closed
-        // segment keeps its parts while the media after it (later closed
-        // segments plus the open segment's parts) is within that distance.
-        let retention_secs = PART_RETENTION_TARGET_DURATIONS * f64::from(target_duration);
-        let mut behind_secs: f64 = if has_open_parts {
-            open_parts.iter().map(|p| p.duration.as_secs_f64()).sum()
-        } else {
-            0.0
-        };
-        let mut closed_parts: Vec<Vec<PartSpec>> = Vec::with_capacity(window.segments.len());
-        for s in window.segments.iter().rev() {
-            let keep = low_latency_enabled && behind_secs <= retention_secs;
-            closed_parts.push(if keep {
-                self.resident_part_specs(track_id, s.sequence_number, ext)
-            } else {
-                Vec::new()
-            });
-            behind_secs += s.duration.as_secs_f64();
-        }
-        closed_parts.reverse();
+        let (skip_boundary, omitted) =
+            Self::skip_boundary_and_omitted(&window, low_latency_enabled, target_duration, skip);
+        let skip_accepted = skip.is_some() && skip_boundary.is_some();
+        let closed_parts = self.closed_segment_parts(
+            track_id,
+            &window,
+            &open_parts,
+            low_latency_enabled,
+            target_duration,
+            ext,
+        );
         let any_closed_parts = closed_parts.iter().any(|parts| !parts.is_empty());
         let fmp4 = self.container == Container::Fmp4;
         let map_for = |generation: Generation| {
@@ -3774,26 +3866,15 @@ impl HlsOrigin {
             };
             open
         });
-        // RFC 8216bis Appendix B.1: "A Playlist that contains an EXT-X-PART
-        // tag but no EXT-X-ENDLIST tag will also contain an
-        // EXT-X-PRELOAD-HINT tag that specifies the next Partial Segment that
-        // is expected to be added to the Playlist." Right after a segment
-        // closes and before its successor has a part, the playlist still
-        // carries the closed segments' EXT-X-PART tags, so the hint names
-        // part 0 of the next Media Sequence Number (section 4.4.5.3).
-        let next_part_hint = if has_open_parts {
-            let next_idx = open_parts
-                .iter()
-                .map(|p| p.part_index)
-                .max()
-                .map(PartIndex::saturating_next)
-                .unwrap_or(PartIndex::new(0));
-            Some(self.part_uri(track_id, open_seq, next_idx, ext))
-        } else if low_latency_enabled && any_closed_parts {
-            Some(self.part_uri(track_id, open_seq.saturating_next(), PartIndex::new(0), ext))
-        } else {
-            None
-        };
+        let next_part_hint = self.next_part_hint(
+            track_id,
+            &open_parts,
+            open_seq,
+            has_open_parts,
+            low_latency_enabled,
+            any_closed_parts,
+            ext,
+        );
         // `#EXT-X-MAP`: unconditional under Fmp4 (RFC 8216bis §3.1.2 MUST);
         // omitted under MpegTs by default (§3.1.1's PAT/PMT-or-MAP
         // disjunction — see `Container`'s own doc for why this is a default,
@@ -3810,24 +3891,8 @@ impl HlsOrigin {
         // Date-range tags, collected per segment so a Playlist Delta
         // Update can drop the ones belonging to skipped segments (and, for
         // `_HLS_skip=v2`, report their ids in RECENTLY-REMOVED-DATERANGES).
-        let mut segment_dateranges: Vec<Vec<(String, String)>> =
-            vec![Vec::new(); window.segments.len()];
-        let mut recently_removed_daterange_ids: Vec<String> = Vec::new();
-        if let Some(anchor) = self.trunk.time_anchor() {
-            let timeline = timed_metadata::Timeline::new(anchor);
-            for (idx, seg) in window.segments.iter().enumerate() {
-                for entry in self.trunk.events_in_segment(seg.sequence_number) {
-                    if let Ok(dr) = timeline.to_daterange(&entry.event)
-                        && let Ok(tag) = dr.to_tag_line()
-                    {
-                        if idx < omitted && skip_accepted && skip == Some(SkipDirective::V2) {
-                            recently_removed_daterange_ids.push(dr.id().to_string());
-                        }
-                        segment_dateranges[idx].push((tag, dr.id().to_string()));
-                    }
-                }
-            }
-        }
+        let (segment_dateranges, recently_removed_daterange_ids) =
+            self.collect_dateranges(&window, omitted, skip_accepted, skip);
         let mut extra_tags = Vec::new();
         if fmp4 && segments.is_empty() && open_segment.is_none() {
             let generation = locked(&self.init).generation.max(Generation::new(1));
@@ -3921,6 +3986,26 @@ impl HlsOrigin {
         playlist.to_m3u8().map_err(PlaylistRenderError::from)
     }
 
+    fn check_blocking_query(
+        &self,
+        query: &BlockingQuery,
+        edge_msn: broadcast_hls::MediaSequence,
+    ) -> Option<EgressResponse<HlsBody>> {
+        if query.hls_part.is_some() && query.hls_msn.is_none() {
+            return Some(EgressResponse::BadRequest {
+                reason: "_HLS_part without _HLS_msn is meaningless",
+            });
+        }
+        if let Some(msn) = query.hls_msn
+            && msn > edge_msn.value().saturating_add(ABUSE_MSN_FUTURE_BOUND)
+        {
+            return Some(EgressResponse::BadRequest {
+                reason: "_HLS_msn unreasonably far beyond the live edge",
+            });
+        }
+        None
+    }
+
     fn resolve_playlist(
         &self,
         track_id: TrackId,
@@ -3928,24 +4013,17 @@ impl HlsOrigin {
         now: stage::Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<HlsBody> {
-        if query.hls_part.is_some() && query.hls_msn.is_none() {
-            return EgressResponse::BadRequest {
-                reason: "_HLS_part without _HLS_msn is meaningless",
-            };
+        let (in_progress_seg, live_parts) = self.live_edge();
+        let in_progress = self.public_msn(in_progress_seg);
+        if let Some(response) = self.check_blocking_query(&query, in_progress) {
+            return response;
         }
         if let Some(msn) = query.hls_msn {
-            let (in_progress_seg, live_parts) = self.live_edge();
-            let in_progress = self.public_msn(in_progress_seg);
             let edge_parts = if live_parts.is_empty() {
                 self.trunk.parts_in_segment(in_progress_seg).len()
             } else {
                 live_parts.len()
             };
-            if msn > in_progress.value().saturating_add(ABUSE_MSN_FUTURE_BOUND) {
-                return EgressResponse::BadRequest {
-                    reason: "_HLS_msn unreasonably far beyond the live edge",
-                };
-            }
             // RFC 8216bis §6.2.5.2 (SHOULD): an `_HLS_part` that exceeds the
             // last Partial Segment in the Playlist by the Advance Part Limit
             // is a Bad Request at once, not a request to park. Measured
@@ -4025,26 +4103,14 @@ impl HlsOrigin {
         // Partial Segments (Apple's validator sends `_HLS_msn=M&_HLS_part=N`
         // to the I-frame playlist): a Part Index past the parent's final part
         // is treated as Part 0 of the next parent, so it waits on the MSN only.
-        if query.hls_part.is_some() && query.hls_msn.is_none() {
-            return EgressResponse::BadRequest {
-                reason: "_HLS_part without _HLS_msn is meaningless",
-            };
+        let last_closed = self
+            .trunk
+            .last_closed_segment()
+            .unwrap_or(SegmentSeq::new(0));
+        if let Some(response) = self.check_blocking_query(&query, self.public_msn(last_closed)) {
+            return response;
         }
         if let Some(msn) = query.hls_msn {
-            let last_closed = self
-                .trunk
-                .last_closed_segment()
-                .unwrap_or(SegmentSeq::new(0));
-            if msn
-                > self
-                    .public_msn(last_closed)
-                    .value()
-                    .saturating_add(ABUSE_MSN_FUTURE_BOUND)
-            {
-                return EgressResponse::BadRequest {
-                    reason: "_HLS_msn unreasonably far beyond the live edge",
-                };
-            }
             if !self.window_reaches(broadcast_hls::MediaSequence::new(msn)) {
                 return EgressResponse::pending(await_policy, now, now);
             }
