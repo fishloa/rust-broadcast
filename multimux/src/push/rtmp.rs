@@ -18,7 +18,7 @@
 use crate::push::{MuxError, PushTransport, SendMediaError};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant as StageTimestamp, Stage};
-use rtmp_runtime::flv::{PublishMessage, publish_open};
+use rtmp_runtime::flv::{PublishMessage, publish_open_with_color};
 use rtmp_runtime::ids::Timestamp;
 use rtmp_runtime::target::RtmpTarget;
 use tokio::net::TcpStream;
@@ -370,11 +370,13 @@ impl PushTransport for RtmpTransport {
             .collect();
         // The publish client's own chunk streams carry the connection's
         // opening messages: `@setDataFrame`/`onMetaData` and the sequence
-        // headers, in the order `rtmp_runtime::flv::publish_open` plans them
+        // headers, with each video track's `colorInfo`, in the order
+        // `rtmp_runtime::flv::publish_open_with_color` plans them
         // (the RTMP publisher's own sequence, RTMP 1.0 §7.1). The muxer then
         // writes only the frame messages, on its own chunk streams, so one
         // writer never inherits another's chunk-header state.
-        let plan = publish_open(&described)
+        let colors: Vec<_> = flv_tracks.iter().map(transmux::flv_color_info).collect();
+        let plan = publish_open_with_color(&described, &colors)
             .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Publish(e)))?;
         for message in plan {
             let bytes = {
