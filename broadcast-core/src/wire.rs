@@ -44,7 +44,7 @@ const LEB128_MAX_LEN: usize = 8;
 ///
 /// Returns the value, its encoded width, the offset just past it and whether
 /// the last byte read still had its continuation bit set. Reading stops after
-/// [`LEB128_MAX_LEN`] bytes whatever that bit says; a caller that requires a
+/// eight bytes whatever that bit says; a caller that requires a
 /// terminated encoding checks the last flag.
 ///
 /// # Errors
@@ -83,7 +83,7 @@ pub fn leb128_width(value: u64) -> usize {
 }
 
 /// Encode `value` as LEB128 bytes. A zero `width` selects the shortest form;
-/// any other width must be between one and [`LEB128_MAX_LEN`] and large enough
+/// any other width must be between one and eight bytes and large enough
 /// to hold the value.
 ///
 /// Returns the bytes and their count; unused bytes of the array are zero.
