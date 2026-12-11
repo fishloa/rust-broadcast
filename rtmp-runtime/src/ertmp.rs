@@ -367,28 +367,87 @@ impl EnhancedCaps {
     /// offered.
     pub fn check_publish(&self, tracks: &[crate::flv::PublishTrack]) -> Result<(), NotOffered> {
         for (track, track_id) in tracks.iter().zip(crate::flv::track_ids(tracks)) {
-            let multitrack = track_id != crate::flv::ExTrackId::DEFAULT;
-            if track.is_legacy() && !multitrack {
-                continue;
-            }
-            let (fourcc, video) = track.fourcc_bytes();
-            let mapped = if video {
-                self.video_info(fourcc)
-            } else {
-                self.audio_info(fourcc)
-            };
-            if !self.lists(fourcc) && mapped.is_none() {
-                return Err(NotOffered::Codec(fourcc));
-            }
-            if multitrack
-                && !self
-                    .caps_ex
-                    .is_some_and(|caps| caps.contains(CapsEx::MULTITRACK))
-            {
-                return Err(NotOffered::Multitrack);
+            if let Some(refusal) = self.refusal(track, track_id != crate::flv::ExTrackId::DEFAULT) {
+                return Err(refusal);
             }
         }
         Ok(())
+    }
+
+    /// The tracks of `tracks` a publish may send under these server
+    /// capabilities, and what each other one was not offered. Tracks are
+    /// taken in order and numbered among the kept ones
+    /// ([`crate::flv::track_ids`]), so a dropped track frees its slot: a
+    /// server that states nothing keeps the first AVC and the first AAC (or
+    /// MP3) track, the legacy layout.
+    #[must_use]
+    pub fn select_publish(&self, tracks: &[crate::flv::PublishTrack]) -> PublishSelection {
+        let mut selection = PublishSelection::default();
+        let mut video = 0usize;
+        let mut audio = 0usize;
+        for (index, track) in tracks.iter().enumerate() {
+            let slot = if track.is_video() {
+                &mut video
+            } else {
+                &mut audio
+            };
+            match self.refusal(track, *slot > 0) {
+                Some(refusal) => selection.dropped.push((index, refusal)),
+                None => {
+                    *slot += 1;
+                    selection.kept.push(index);
+                }
+            }
+        }
+        selection
+    }
+
+    /// What a server with these capabilities did not offer for `track`,
+    /// sent as track 0 of its media type or (`multitrack`) a further one.
+    fn refusal(&self, track: &crate::flv::PublishTrack, multitrack: bool) -> Option<NotOffered> {
+        if track.is_legacy() && !multitrack {
+            return None;
+        }
+        let (fourcc, video) = track.fourcc_bytes();
+        let mapped = if video {
+            self.video_info(fourcc)
+        } else {
+            self.audio_info(fourcc)
+        };
+        if !self.lists(fourcc) && mapped.is_none() {
+            return Some(NotOffered::Codec(fourcc));
+        }
+        if multitrack
+            && !self
+                .caps_ex
+                .is_some_and(|caps| caps.contains(CapsEx::MULTITRACK))
+        {
+            return Some(NotOffered::Multitrack);
+        }
+        None
+    }
+}
+
+/// Which tracks of a publish a server's capabilities let through
+/// ([`EnhancedCaps::select_publish`]).
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PublishSelection {
+    kept: Vec<usize>,
+    dropped: Vec<(usize, NotOffered)>,
+}
+
+impl PublishSelection {
+    /// The indices of the tracks the publish sends, in order.
+    #[must_use]
+    pub fn kept(&self) -> &[usize] {
+        &self.kept
+    }
+
+    /// The index of each track left out, with what the server did not offer.
+    #[must_use]
+    pub fn dropped(&self) -> &[(usize, NotOffered)] {
+        &self.dropped
     }
 }
 

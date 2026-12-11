@@ -244,7 +244,11 @@ fn a_publish_keeps_what_was_offered_and_names_what_it_drops() {
 
     let opus_single = EnhancedCaps::new().with_fourcc_list(vec![CodecKey::FourCc(*b"Opus")]);
     let selection = opus_single.select_publish(&[ac3.clone(), opus.clone()]);
-    assert_eq!(selection.kept(), &[1], "the Opus takes the dropped AC-3's slot");
+    assert_eq!(
+        selection.kept(),
+        &[1],
+        "the Opus takes the dropped AC-3's slot"
+    );
     assert_eq!(selection.dropped(), &[(0, NotOffered::Codec(*b"ac-3"))]);
 
     let no_multitrack = EnhancedCaps::new()
