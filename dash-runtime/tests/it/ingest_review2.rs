@@ -847,18 +847,12 @@ fn m1_codecs_keep_the_sample_entry_and_the_mime_type_follows_the_media() {
     let mut s = dash_sender();
     s.on_init(Bytes::from(avc3), at(0));
     s.on_segment(
-        OutgoingSegment::new(
-            Bytes::from(read("body-live__chunk-stream0-00001.m4s")),
-            SEG,
-        ),
+        OutgoingSegment::new(Bytes::from(read("body-live__chunk-stream0-00001.m4s")), SEG),
         at(0),
     );
     s.on_init(Bytes::from(read("body-live__init-stream1.m4s")), at(0));
     s.on_segment(
-        OutgoingSegment::new(
-            Bytes::from(read("body-live__chunk-stream1-00001.m4s")),
-            SEG,
-        ),
+        OutgoingSegment::new(Bytes::from(read("body-live__chunk-stream1-00001.m4s")), SEG),
         at(0),
     );
     let mpd = last_mpd(&mut s);
@@ -876,14 +870,8 @@ fn m1_codecs_keep_the_sample_entry_and_the_mime_type_follows_the_media() {
     assert_eq!(
         sets,
         [
-            (
-                Some("video/mp4".to_owned()),
-                Some("avc3.42C00D".to_owned())
-            ),
-            (
-                Some("audio/mp4".to_owned()),
-                Some("mp4a.40.2".to_owned())
-            ),
+            (Some("video/mp4".to_owned()), Some("avc3.42C00D".to_owned())),
+            (Some("audio/mp4".to_owned()), Some("mp4a.40.2".to_owned())),
         ]
     );
 }
@@ -906,7 +894,10 @@ fn n3_the_pushed_timeline_carries_the_medias_decode_times() {
     let mut s = dash_sender();
     s.on_init(Bytes::from(read("body-live__init-stream0.m4s")), at(0));
     for n in 1..=3 {
-        let segment = shifted(&read(&format!("body-live__chunk-stream0-{n:05}.m4s")), offset);
+        let segment = shifted(
+            &read(&format!("body-live__chunk-stream0-{n:05}.m4s")),
+            offset,
+        );
         s.on_segment(OutgoingSegment::new(segment, SEG), at(0));
     }
     let mpd = last_mpd(&mut s);

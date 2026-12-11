@@ -36,6 +36,15 @@ const CHROMA_SUBSAMPLING_MASK: u8 = 0x07;
 const CHROMA_SUBSAMPLING_BITS: u32 = 3;
 /// `videoFullRangeFlag` is the low bit of the packed nibble byte.
 const VIDEO_FULL_RANGE_MASK: u8 = 0x01;
+/// The codecs string's default `chromaSubsampling`: 4:2:0 colocated with
+/// luma (0,0) (VP Codec ISO Media File Format Binding, "Optional Fields").
+const DEFAULT_CHROMA_SUBSAMPLING: u8 = 1;
+/// The codecs string's default `colourPrimaries`,
+/// `transferCharacteristics` and `matrixCoefficients`: ITU-R BT.709 (same
+/// table).
+const DEFAULT_CICP: u8 = 1;
+/// "Unspecified" in each of the three colour code points (ISO/IEC 23001-8).
+const UNSPECIFIED_CICP: u8 = 2;
 /// Offset of `level` in the VPCodecConfigurationRecord.
 const VPCC_LEVEL_OFFSET: usize = 1;
 /// Offset of the `bitDepth`/`chromaSubsampling`/`videoFullRangeFlag` byte.
@@ -94,19 +103,45 @@ impl Vp9ConfigurationBox {
         self.rfc6381_for(VP09_FOURCC)
     }
 
-    /// RFC 6381 codec string `<four_cc>.PP.LL.DD` for the entry that carries
-    /// this record: `vp08` for VP8, `vp09` for VP9.
+    /// RFC 6381 codec string for the entry that carries this record (`vp08`
+    /// for VP8, `vp09` for VP9): `<four_cc>.PP.LL.DD`, followed by the
+    /// optional fields `.CC.cp.tc.mc.FF` when one of them states something
+    /// other than its default.
+    ///
+    /// VP Codec ISO Media File Format Binding, "Codecs Parameter String"
+    /// (`private/specs-verified/webm/isobmff/vp-codec-isobmff-binding.md`):
+    /// the optional fields are all written or none, and a reader takes 4:2:0
+    /// colocated, BT.709 and legal range for them when they are left out. A
+    /// colour field that says "unspecified" states nothing, so it does not
+    /// by itself bring the long form in.
     pub fn rfc6381_for(
         &self,
         four_cc: [u8; crate::box_types::BOX_TYPE_SIZE],
     ) -> alloc::string::String {
         use alloc::format;
-        format!(
+        let short = format!(
             "{}.{:02}.{:02}.{:02}",
             alloc::string::String::from_utf8_lossy(&four_cc),
             self.profile,
             self.level,
             self.bit_depth
+        );
+        let stated = |value: u8| value != DEFAULT_CICP && value != UNSPECIFIED_CICP;
+        let default = self.chroma_subsampling == DEFAULT_CHROMA_SUBSAMPLING
+            && !self.video_full_range_flag
+            && !stated(self.colour_primaries)
+            && !stated(self.transfer_characteristics)
+            && !stated(self.matrix_coefficients);
+        if default {
+            return short;
+        }
+        format!(
+            "{short}.{:02}.{:02}.{:02}.{:02}.{:02}",
+            self.chroma_subsampling,
+            self.colour_primaries,
+            self.transfer_characteristics,
+            self.matrix_coefficients,
+            u8::from(self.video_full_range_flag)
         )
     }
 }

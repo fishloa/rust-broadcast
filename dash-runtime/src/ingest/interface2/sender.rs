@@ -315,6 +315,9 @@ pub enum SenderConfigError {
     DeleteWaitOutOfRange,
 }
 
+/// Width of the `entry_count` of a `stsd` (ISO/IEC 14496-12:2026 §8.5.2).
+const ENTRY_COUNT_SIZE: usize = size_of::<u32>();
+
 /// What a DASH MPD says about the uploaded Representation (#4880).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -322,7 +325,9 @@ pub struct DashManifest {
     /// `MPD@availabilityStartTime`: the wall-clock instant the session's
     /// media time zero stands for.
     pub availability_start: jiff::Timestamp,
-    /// `Representation@mimeType`.
+    /// `Representation@mimeType` where the initialization segment does not
+    /// say what it carries (one that does is `video/mp4` or `audio/mp4` by
+    /// its tracks).
     pub mime_type: String,
     /// `Representation@codecs`, when the host knows it.
     pub codecs: Option<String>,
@@ -774,6 +779,8 @@ struct Pending {
 struct WindowEntry {
     name: String,
     start: Duration,
+    /// The segment's own decode time (`tfdt`), `start` when it has none.
+    media: Duration,
     bytes: usize,
     duration: Duration,
     discontinuous: bool,
@@ -790,6 +797,7 @@ struct InFlight {
 struct HeldSegment {
     index: u64,
     start: Duration,
+    media: Duration,
     duration: Duration,
     discontinuous: bool,
     map: Option<String>,
@@ -810,7 +818,7 @@ pub struct Sender {
     discontinuity_sequence: u64,
     break_pending: bool,
     current_map: Option<String>,
-    codecs: std::collections::HashMap<String, String>,
+    inits: std::collections::HashMap<String, InitFacts>,
     current_init: Option<Bytes>,
     latest_duration: Option<Duration>,
     media_time: Duration,
@@ -844,7 +852,7 @@ impl Sender {
             discontinuity_sequence: 0,
             break_pending: false,
             current_map: None,
-            codecs: std::collections::HashMap::new(),
+            inits: std::collections::HashMap::new(),
             current_init: None,
             latest_duration: None,
             media_time: Duration::ZERO,
@@ -930,10 +938,9 @@ impl Sender {
                 .filter_map(|e| e.map.as_ref())
                 .chain(self.held.iter().filter_map(|h| h.map.as_ref()))
                 .collect();
-            self.codecs.retain(|map, _| live.contains(&map));
-            if let Some(codecs) = init_codecs(&bytes, self.config.limits.init) {
-                self.codecs.insert(name.clone(), codecs);
-            }
+            self.inits.retain(|map, _| live.contains(&map));
+            self.inits
+                .insert(name.clone(), init_facts(&bytes, self.config.limits.init));
         }
         let pending = self.pending(Job::Init, name, bytes, MIME_VIDEO_MP4, now);
         self.enqueue(pending);
@@ -956,9 +963,22 @@ impl Sender {
         self.latest_duration = Some(segment.duration);
         let start = self.media_time;
         self.media_time = self.media_time.saturating_add(segment.duration);
+        let media = self
+            .current_map
+            .as_ref()
+            .and_then(|map| self.inits.get(map))
+            .and_then(|init| init.timescale)
+            .and_then(|timescale| {
+                let ticks = crate::ingest::cmaf_sender::first_decode_time(&segment.bytes)?;
+                let nanos = u128::from(ticks) * Duration::from_secs(1).as_nanos()
+                    / u128::from(timescale.max(1));
+                u64::try_from(nanos).ok().map(Duration::from_nanos)
+            })
+            .unwrap_or(start);
         self.held.push(HeldSegment {
             index,
             start,
+            media,
             duration: segment.duration,
             discontinuous: segment.discontinuous,
             map: self.current_map.clone(),
@@ -1056,17 +1076,14 @@ impl Sender {
         }
         let entries: Vec<&WindowEntry> = self.window.iter().collect();
         for run in entries.chunk_by(|a, b| a.map == b.map) {
-            let codecs = run
+            let facts = run
                 .first()
                 .and_then(|e| e.map.as_ref())
-                .and_then(|m| self.codecs.get(m))
-                .cloned()
-                .or_else(|| dash.codecs.clone());
-            mpd.periods.push(dash_period(dash, run, codecs));
+                .and_then(|m| self.inits.get(m));
+            mpd.periods.push(dash_period(dash, run, facts));
         }
         if mpd.periods.is_empty() {
-            mpd.periods
-                .push(dash_period(dash, &[], dash.codecs.clone()));
+            mpd.periods.push(dash_period(dash, &[], None));
         }
         mpd.to_xml().ok()
     }
@@ -1475,6 +1492,7 @@ impl Sender {
                     self.window.push_back(WindowEntry {
                         name: pending.name.clone(),
                         start: held.start,
+                        media: held.media,
                         bytes: pending.body.len(),
                         duration: held.duration,
                         discontinuous: held.discontinuous || self.break_pending,
@@ -1535,21 +1553,31 @@ impl Sender {
 /// One Period of the pushed MPD: the window entries uploaded under one
 /// initialization segment (ISO/IEC 23009-1 §5.3.2: a new Period where the
 /// initialization changes), with `@start` and `@presentationTimeOffset` at
-/// the first one's media time so its `SegmentTimeline` keeps the session's
-/// media times.
-fn dash_period(dash: &DashManifest, run: &[&WindowEntry], codecs: Option<String>) -> Period {
+/// `@start` at the first one's place in the session, and
+/// `@presentationTimeOffset` and the `SegmentTimeline` in the media's own
+/// decode times, so media whose `tfdt` does not count from zero is placed
+/// where the Period says. `@codecs` and `@mimeType` are what the
+/// initialization segment says (`facts`), else the host's.
+fn dash_period(dash: &DashManifest, run: &[&WindowEntry], facts: Option<&InitFacts>) -> Period {
     let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or_default();
     let start = run.first().map_or(Duration::ZERO, |e| e.start);
+    let media_start = run.first().map_or(Duration::ZERO, |e| e.media);
+    let codecs = facts
+        .and_then(|f| f.codecs.clone())
+        .or_else(|| dash.codecs.clone());
+    let mime_type = facts
+        .and_then(|f| f.mime_type)
+        .map_or_else(|| dash.mime_type.clone(), str::to_owned);
     let mut timeline = SegmentTimeline::default();
     let mut list = SegmentList::default();
     let mut expected = None;
     let mut bandwidth = 0;
     for entry in run {
         let mut s = TimelineEntry::new(millis(entry.duration));
-        if expected != Some(entry.start) {
-            s.t = Some(millis(entry.start));
+        if expected != Some(entry.media) {
+            s.t = Some(millis(entry.media));
         }
-        expected = Some(entry.start.saturating_add(entry.duration));
+        expected = Some(entry.media.saturating_add(entry.duration));
         timeline.entries.push(s);
         let mut url = SegmentUrl::default();
         url.media = Some(entry.name.clone());
@@ -1559,7 +1587,7 @@ fn dash_period(dash: &DashManifest, run: &[&WindowEntry], codecs: Option<String>
         bandwidth = bandwidth.max(bits.saturating_mul(u64::from(DASH_TIMESCALE)) / ms);
     }
     list.multi.base.timescale = broadcast_core::timescale::Timescale::new(DASH_TIMESCALE);
-    list.multi.base.presentation_time_offset = Some(millis(start));
+    list.multi.base.presentation_time_offset = Some(millis(media_start));
     list.multi.timeline = Some(timeline);
     list.multi.base.initialization = run.first().and_then(|e| e.map.clone()).map(|uri| {
         let mut init = UrlType::default();
@@ -1572,7 +1600,7 @@ fn dash_period(dash: &DashManifest, run: &[&WindowEntry], codecs: Option<String>
     rep.common.codecs = codecs;
     rep.segment.list = Some(list);
     let mut set = AdaptationSet::default();
-    set.common.mime_type = Some(dash.mime_type.clone());
+    set.common.mime_type = Some(mime_type);
     set.segment_alignment = true;
     set.representations.push(rep);
     let mut period = Period::default();
@@ -1582,15 +1610,108 @@ fn dash_period(dash: &DashManifest, run: &[&WindowEntry], codecs: Option<String>
     period
 }
 
+/// What an initialization segment says about its Representation.
+#[derive(Debug, Clone, Default)]
+struct InitFacts {
+    /// `@codecs`.
+    codecs: Option<String>,
+    /// `@mimeType`: `audio/mp4` when every track is audio, `video/mp4` when
+    /// one is video, `None` when no track could be read.
+    mime_type: Option<&'static str>,
+    /// The first track's media timescale, for its segments' `tfdt`.
+    timescale: Option<u32>,
+}
+
+/// Read `init`'s codecs, MIME type and timescale.
+fn init_facts(init: &[u8], limits: isobmff::Limits) -> InitFacts {
+    let Ok(info) = crate::client::demux::init_info(init, limits) else {
+        return InitFacts::default();
+    };
+    let mime_type = if info.specs.iter().any(|s| s.config.is_video()) {
+        Some(MIME_VIDEO_MP4)
+    } else if info.specs.iter().any(|s| s.config.is_audio()) {
+        Some(super::object::MIME_AUDIO_MP4)
+    } else {
+        None
+    };
+    InitFacts {
+        codecs: init_codecs(init, limits),
+        mime_type,
+        timescale: info.specs.first().map(|s| s.timescale.get()),
+    }
+}
+
+/// The sample entry type of each track of `init`, in track order
+/// (ISO/IEC 14496-12:2026 §8.5.2: the type of the first entry of `stsd`).
+fn sample_entry_types(init: &[u8]) -> Vec<[u8; isobmff::box_types::BOX_TYPE_SIZE]> {
+    fn child<'a>(
+        body: &'a [u8],
+        kind: &[u8; isobmff::box_types::BOX_TYPE_SIZE],
+    ) -> Option<&'a [u8]> {
+        isobmff::BoxIter::new(body)
+            .filter_map(Result::ok)
+            .find(|b| b.header.box_type.is(kind))
+            .map(|b| b.body)
+    }
+    let Some(moov) = child(init, &isobmff::init_segment::MOOV) else {
+        return Vec::new();
+    };
+    isobmff::BoxIter::new(moov)
+        .filter_map(Result::ok)
+        .filter(|b| b.header.box_type.is(&isobmff::init_segment::TRAK))
+        .filter_map(|trak| {
+            let mdia = child(trak.body, &isobmff::init_segment::MDIA)?;
+            let minf = child(mdia, &isobmff::init_segment::MINF)?;
+            let stbl = child(minf, &isobmff::init_segment::STBL)?;
+            let stsd = child(stbl, &isobmff::init_segment::STSD)?;
+            let entries = stsd.get(isobmff::box_types::FULLBOX_EXTRA_SIZE + ENTRY_COUNT_SIZE..)?;
+            let entry = isobmff::BoxIter::new(entries).next()?.ok()?;
+            Some(entry.header.box_type.get())
+        })
+        .collect()
+}
+
+/// `codec` with the sample entry type the track really has as its first
+/// element (RFC 6381 §3.3), where the string was built from the
+/// configuration record alone and names the entry type that carries the
+/// same record with its parameter sets out of band (`avc1` for `avc3`,
+/// `hvc1` for `hev1`; §6.3 item 10 recommends the in-band ones).
+fn with_entry_type(
+    codec: String,
+    entry: Option<&[u8; isobmff::box_types::BOX_TYPE_SIZE]>,
+) -> String {
+    let pairs = [
+        (isobmff::codes::AVC1, isobmff::codes::AVC3),
+        (isobmff::codes::HVC1, isobmff::codes::HEV1),
+    ];
+    let Some((head, rest)) = codec.split_once('.') else {
+        return codec;
+    };
+    for (out_of_band, in_band) in pairs {
+        if head.as_bytes() == out_of_band
+            && entry == Some(&in_band)
+            && let Ok(name) = std::str::from_utf8(&in_band)
+        {
+            return format!("{name}.{rest}");
+        }
+    }
+    codec
+}
+
 /// The RFC 6381 codecs of an initialization segment's tracks, comma
 /// separated as `@codecs` takes them (ISO/IEC 23009-1 §5.3.7.2), or `None`
 /// when it cannot be read or names none.
 pub(crate) fn init_codecs(init: &[u8], limits: isobmff::Limits) -> Option<String> {
     let info = crate::client::demux::init_info(init, limits).ok()?;
+    let entries = sample_entry_types(init);
     let codecs: Vec<String> = info
         .specs
         .iter()
-        .filter_map(|spec| transmux::dash::rfc6381_track_codec_string(spec).ok())
+        .enumerate()
+        .filter_map(|(index, spec)| {
+            let codec = transmux::dash::rfc6381_track_codec_string(spec).ok()?;
+            Some(with_entry_type(codec, entries.get(index)))
+        })
         .collect();
     (!codecs.is_empty()).then(|| codecs.join(","))
 }
