@@ -853,16 +853,16 @@ impl TrunkConfig {
 /// one; `published` is the count of entries ever pushed. A cursor's lag for
 /// this class is computed purely from `base` vs. how much of it the cursor
 /// has consumed — see [`SampleCursor::poll`].
-struct ClassLog {
-    entries: VecDeque<(TrackId, Sample)>,
+struct BoundedLog<T> {
+    entries: VecDeque<T>,
     base: u64,
     published: u64,
     capacity: usize,
 }
 
-impl ClassLog {
+impl<T> BoundedLog<T> {
     fn new(capacity: usize) -> Self {
-        ClassLog {
+        BoundedLog {
             entries: VecDeque::with_capacity(capacity),
             base: 0,
             published: 0,
@@ -871,18 +871,21 @@ impl ClassLog {
     }
 
     /// Push one entry, evicting the oldest if the log is already at
-    /// `capacity`. Never rejects, never blocks — this is what lets
-    /// [`TrunkWriter::publish`] complete unconditionally regardless of how
-    /// far behind any reader has fallen.
-    fn push(&mut self, track_id: TrackId, sample: Sample) {
-        if self.entries.len() == self.capacity {
-            self.entries.pop_front();
+    /// `capacity`. Returns the evicted entry, if any.
+    fn push(&mut self, entry: T) -> Option<T> {
+        let evicted = if self.entries.len() == self.capacity {
             self.base += 1;
-        }
-        self.entries.push_back((track_id, sample));
+            self.entries.pop_front()
+        } else {
+            None
+        };
+        self.entries.push_back(entry);
         self.published += 1;
+        evicted
     }
 }
+
+type ClassLog = BoundedLog<(TrackId, Sample)>;
 
 /// Bound on [`WriterHandoverLog`]'s backlog — deliberately small and fixed:
 /// a hand-off happens once per source reconnect, not per sample, so this is
@@ -913,32 +916,7 @@ struct WriterHandover {
 /// Bounded, append-ordered log of `WriterHandover` markers — identical
 /// evict-then-push shape to [`ClassLog`]/[`SegmentLog`]/[`EventLog`]; `base`/
 /// `published` mean exactly the same thing here as there.
-struct WriterHandoverLog {
-    entries: VecDeque<WriterHandover>,
-    base: u64,
-    published: u64,
-    capacity: usize,
-}
-
-impl WriterHandoverLog {
-    fn new(capacity: usize) -> Self {
-        WriterHandoverLog {
-            entries: VecDeque::with_capacity(capacity),
-            base: 0,
-            published: 0,
-            capacity,
-        }
-    }
-
-    fn push(&mut self, handover: WriterHandover) {
-        if self.entries.len() == self.capacity {
-            self.entries.pop_front();
-            self.base += 1;
-        }
-        self.entries.push_back(handover);
-        self.published += 1;
-    }
-}
+type WriterHandoverLog = BoundedLog<WriterHandover>;
 
 /// Hard cap on [`TrackChangeLog`]'s backlog. Markers are normally evicted by
 /// the `Timed` ring (see [`TrackChangeLog::prune`]: one stays until the
@@ -963,32 +941,9 @@ struct TrackChange {
 
 /// Bounded, append-ordered log of [`TrackChange`] markers; `base`/`published`
 /// mean exactly what they do in [`ClassLog`].
-struct TrackChangeLog {
-    entries: VecDeque<TrackChange>,
-    base: u64,
-    published: u64,
-    capacity: usize,
-}
+type TrackChangeLog = BoundedLog<TrackChange>;
 
-impl TrackChangeLog {
-    fn new(capacity: usize) -> Self {
-        TrackChangeLog {
-            entries: VecDeque::with_capacity(capacity),
-            base: 0,
-            published: 0,
-            capacity,
-        }
-    }
-
-    fn push(&mut self, change: TrackChange) {
-        if self.entries.len() == self.capacity {
-            self.entries.pop_front();
-            self.base += 1;
-        }
-        self.entries.push_back(change);
-        self.published += 1;
-    }
-
+impl BoundedLog<TrackChange> {
     fn prune(&mut self, timed_base: u64) {
         while self
             .entries
@@ -1118,10 +1073,7 @@ struct PinState {
 /// evict unconditionally; [`SegmentWriter::publish_segment`] consults that
 /// pin's [`ArchiveOverrun`] first.
 struct SegmentLog {
-    entries: VecDeque<SegmentEntry>,
-    base: u64,
-    published: u64,
-    capacity: usize,
+    log: BoundedLog<SegmentEntry>,
     pins: HashMap<u64, PinState>,
     next_pin_id: u64,
 }
@@ -1129,25 +1081,10 @@ struct SegmentLog {
 impl SegmentLog {
     fn new(capacity: usize) -> Self {
         SegmentLog {
-            entries: VecDeque::with_capacity(capacity),
-            base: 0,
-            published: 0,
-            capacity,
+            log: BoundedLog::new(capacity),
             pins: HashMap::new(),
             next_pin_id: 0,
         }
-    }
-
-    /// Unconditional evict-then-push — exactly [`ClassLog::push`]'s shape.
-    /// [`ArchiveOverrun`] handling against `pins` happens *before* this is
-    /// called; see [`SegmentWriter::publish_segment`].
-    fn push(&mut self, entry: SegmentEntry) {
-        if self.entries.len() == self.capacity {
-            self.entries.pop_front();
-            self.base += 1;
-        }
-        self.entries.push_back(entry);
-        self.published += 1;
     }
 }
 
@@ -1216,10 +1153,7 @@ pub struct EventEntry {
 /// Evict-then-push shape identical to [`ClassLog`]/[`SegmentLog`] —
 /// `base`/`published` mean exactly the same thing here as there.
 struct EventLog {
-    entries: VecDeque<EventEntry>,
-    base: u64,
-    published: u64,
-    capacity: usize,
+    log: BoundedLog<EventEntry>,
     /// Recently-reported segment starts, in the order
     /// [`SegmentWriter::note_segment_start`] received them (playlist order in
     /// practice, since segments are announced in sequence). Bounded by the
@@ -1237,10 +1171,7 @@ struct EventLog {
 impl EventLog {
     fn new(capacity: usize) -> Self {
         EventLog {
-            entries: VecDeque::with_capacity(capacity),
-            base: 0,
-            published: 0,
-            capacity,
+            log: BoundedLog::new(capacity),
             segment_starts: VecDeque::with_capacity(capacity),
             time_anchor: None,
         }
@@ -1285,12 +1216,7 @@ impl EventLog {
     /// [`SegmentLog::push`]'s contract.
     fn push(&mut self, event: TimedEvent, anchor: EventAnchor) {
         let anchor = self.try_resolve(anchor);
-        if self.entries.len() == self.capacity {
-            self.entries.pop_front();
-            self.base += 1;
-        }
-        self.entries.push_back(EventEntry { event, anchor });
-        self.published += 1;
+        self.log.push(EventEntry { event, anchor });
     }
 
     /// Record segment `segment_number`'s start on this trunk's 90 kHz
@@ -1301,11 +1227,11 @@ impl EventLog {
     /// *the* segment the `emsg` actually named, which is exactly the bug
     /// this design avoids).
     fn note_segment_start(&mut self, segment_number: SegmentSeq, start: MediaTime) {
-        if self.segment_starts.len() == self.capacity {
+        if self.segment_starts.len() == self.log.capacity {
             self.segment_starts.pop_front();
         }
         self.segment_starts.push_back((segment_number, start));
-        for entry in &mut self.entries {
+        for entry in &mut self.log.entries {
             if let EventAnchor::Segment {
                 segment_number: n,
                 delta,
@@ -1325,7 +1251,7 @@ impl EventLog {
     /// [The event log](self#the-event-log-90-khz-absolute-and-the-b1-crux).
     fn set_time_anchor(&mut self, anchor: TimeAnchor) {
         self.time_anchor = Some(anchor);
-        for entry in &mut self.entries {
+        for entry in &mut self.log.entries {
             if let EventAnchor::Utc { utc_epoch_ms } = entry.anchor {
                 // `None` (instant before the timeline origin, or beyond
                 // `u64`): stay honestly `Utc`, never a fabricated position.
@@ -1423,56 +1349,11 @@ impl PartEntry {
 /// [The live-part log](self#the-live-part-log-parts-before-their-segment-closes)
 /// for why a part's addressability deliberately does not change the instant
 /// its parent segment closes.
-/// The part ring's storage. Every *read* of a resident entry goes through
-/// [`PartRing::get`]/[`PartRing::iter`], which (under `cfg(test)`) count each
-/// entry examined — so a lookup that scans the ring cannot avoid the
-/// complexity counter the O1 test asserts on.
-struct PartRing {
-    q: VecDeque<PartEntry>,
+struct PartLog {
+    log: BoundedLog<PartEntry>,
     /// Test-only work counter: ring entries examined by reads.
     #[cfg(test)]
     visits: core::sync::atomic::AtomicUsize,
-}
-
-impl PartRing {
-    fn with_capacity(capacity: usize) -> Self {
-        PartRing {
-            q: VecDeque::with_capacity(capacity),
-            #[cfg(test)]
-            visits: core::sync::atomic::AtomicUsize::new(0),
-        }
-    }
-    fn len(&self) -> usize {
-        self.q.len()
-    }
-    fn pop_front(&mut self) -> Option<PartEntry> {
-        self.q.pop_front()
-    }
-    fn push_back(&mut self, e: PartEntry) {
-        self.q.push_back(e);
-    }
-    fn get(&self, idx: usize) -> Option<&PartEntry> {
-        #[cfg(test)]
-        self.visits
-            .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        self.q.get(idx)
-    }
-    /// Counting full-ring iteration (test builds only: production lookups
-    /// go through the per-segment index and `get`).
-    #[cfg(test)]
-    fn iter(&self) -> impl DoubleEndedIterator<Item = &PartEntry> {
-        self.q.iter().inspect(|_| {
-            self.visits
-                .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        })
-    }
-}
-
-struct PartLog {
-    entries: PartRing,
-    base: u64,
-    published: u64,
-    capacity: usize,
     /// Index: `segment_number` -> the **absolute** ring positions
     /// (`base`-relative addressing, like a cursor's) of every resident part
     /// carrying that number, in publish order. Lets `part_bytes` /
@@ -1486,10 +1367,9 @@ struct PartLog {
 impl PartLog {
     fn new(capacity: usize) -> Self {
         PartLog {
-            entries: PartRing::with_capacity(capacity),
-            base: 0,
-            published: 0,
-            capacity,
+            log: BoundedLog::new(capacity),
+            #[cfg(test)]
+            visits: core::sync::atomic::AtomicUsize::new(0),
             by_segment: HashMap::new(),
         }
     }
@@ -1498,9 +1378,9 @@ impl PartLog {
     /// `capacity`. Never rejects, never blocks — exactly [`ClassLog::push`]/
     /// [`SegmentLog::push`]/[`EventLog::push`]'s contract.
     fn push(&mut self, entry: PartEntry) {
-        if self.entries.len() == self.capacity
-            && let Some(evicted) = self.entries.pop_front()
-        {
+        let published = self.log.published;
+        let segment_number = entry.segment_number;
+        if let Some(evicted) = self.log.push(entry) {
             // The oldest ring entry is, necessarily, the oldest position in
             // its own segment's list.
             if let Some(positions) = self.by_segment.get_mut(&evicted.segment_number) {
@@ -1509,20 +1389,20 @@ impl PartLog {
                     self.by_segment.remove(&evicted.segment_number);
                 }
             }
-            self.base += 1;
         }
         self.by_segment
-            .entry(entry.segment_number)
+            .entry(segment_number)
             .or_default()
-            .push_back(self.published);
-        self.entries.push_back(entry);
-        self.published += 1;
+            .push_back(published);
     }
 
     /// The resident entry at absolute position `abs`, if still resident.
     fn at(&self, abs: u64) -> Option<&PartEntry> {
-        let idx = usize::try_from(abs.checked_sub(self.base)?).ok()?;
-        self.entries.get(idx)
+        let idx = usize::try_from(abs.checked_sub(self.log.base)?).ok()?;
+        #[cfg(test)]
+        self.visits
+            .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        self.log.entries.get(idx)
     }
 
     /// Every resident part of `segment_number`, publish order.
@@ -1986,7 +1866,7 @@ impl Trunk {
         let state = self.lock_state();
         SegmentCursor {
             trunk: Arc::clone(self),
-            consumed: state.segments.published,
+            consumed: state.segments.log.published,
             pin_id: None,
             done: false,
         }
@@ -2014,7 +1894,7 @@ impl Trunk {
         let mut state = self.lock_state();
         let pin_id = state.segments.next_pin_id;
         state.segments.next_pin_id += 1;
-        let consumed = state.segments.published;
+        let consumed = state.segments.log.published;
         state.segments.pins.insert(
             pin_id,
             PinState {
@@ -2037,7 +1917,7 @@ impl Trunk {
     /// [The DVR contradiction](self#the-dvr-contradiction-losslessness-from-retention-not-back-pressure)'s
     /// "pinning is bounded" claim means.
     pub fn segment_len(&self) -> usize {
-        self.lock_state().segments.entries.len()
+        self.lock_state().segments.log.entries.len()
     }
 
     /// Subscribe a new [`EventCursor`] over the event log, starting from
@@ -2059,7 +1939,7 @@ impl Trunk {
         let state = self.lock_state();
         EventCursor {
             trunk: Arc::clone(self),
-            consumed: state.events.published,
+            consumed: state.events.log.published,
         }
     }
 
@@ -2073,6 +1953,7 @@ impl Trunk {
         let state = self.lock_state();
         state
             .events
+            .log
             .entries
             .iter()
             .filter(|e| matches!(e.anchor, EventAnchor::Media(t) if t.ticks_90khz() >= from.ticks_90khz() && t.ticks_90khz() < to.ticks_90khz()))
@@ -2148,7 +2029,7 @@ impl Trunk {
             .segment_starts
             .get(chosen_idx + 1)
             .map(|&(_, s)| s.ticks_90khz());
-        log.entries
+        log.log.entries
             .iter()
             .filter(|e| match e.anchor {
                 EventAnchor::Media(t) => {
@@ -2165,7 +2046,7 @@ impl Trunk {
     /// exceeds [`TrunkConfig::event_capacity`].
     #[cfg(test)]
     pub(crate) fn event_len(&self) -> usize {
-        self.lock_state().events.entries.len()
+        self.lock_state().events.log.entries.len()
     }
 
     /// A live part's bytes by `(segment_number, part_index)` — the direct,
@@ -2223,14 +2104,14 @@ impl Trunk {
     /// segmenter whose first segment is not numbered `1`.
     pub fn open_segment(&self) -> Option<SegmentSeq> {
         let state = self.lock_state();
-        let closed = state.segments.entries.back().map(|e| e.sequence_number);
+        let closed = state.segments.log.entries.back().map(|e| e.sequence_number);
         state.parts.first_segment_after(closed)
     }
 
     /// Diagnostic: entries currently resident in the live-part log. Never
     /// exceeds [`TrunkConfig::part_capacity`].
     pub fn part_len(&self) -> usize {
-        self.lock_state().parts.entries.len()
+        self.lock_state().parts.log.entries.len()
     }
 
     /// Diagnostic: currently-outstanding [`ProgressListener`] registrations
@@ -2252,6 +2133,7 @@ impl Trunk {
     pub fn last_closed_segment(&self) -> Option<SegmentSeq> {
         self.lock_state()
             .segments
+            .log
             .entries
             .back()
             .map(|e| e.sequence_number)
@@ -2263,6 +2145,7 @@ impl Trunk {
     pub fn last_closed_segment_end(&self) -> Option<stage::Instant> {
         self.lock_state()
             .segments
+            .log
             .entries
             .back()
             .map(|e| e.timeline_position.saturating_add(e.duration))
@@ -2570,11 +2453,13 @@ impl TrunkWriter {
         let mut state = self.trunk.lock_state();
         match retention {
             RetentionClass::Timed => {
-                state.timed.push(track_id, sample);
+                state.timed.push((track_id, sample));
                 let timed_base = state.timed.base;
                 state.track_changes.prune(timed_base);
             }
-            RetentionClass::Sparse => state.sparse.push(track_id, sample),
+            RetentionClass::Sparse => {
+                state.sparse.push((track_id, sample));
+            }
         }
         let waited = self.trunk.data_waiters.load(Ordering::Relaxed) > 0;
         drop(state);
@@ -2800,7 +2685,7 @@ impl SegmentWriter {
     /// [`NonMonotonicSequenceNumber`] and [`Self::next_sequence_number`].
     pub fn publish_segment(&self, entry: SegmentEntry) -> Result<(), NonMonotonicSequenceNumber> {
         let mut state = self.trunk.lock_state();
-        if let Some(last) = state.segments.entries.back().map(|e| e.sequence_number)
+        if let Some(last) = state.segments.log.entries.back().map(|e| e.sequence_number)
             && entry.sequence_number <= last
         {
             return Err(NonMonotonicSequenceNumber {
@@ -2810,12 +2695,12 @@ impl SegmentWriter {
         }
         let deadline = Instant::now() + self.trunk.config.stall_ingest_max_wait;
         loop {
-            if state.segments.entries.len() < state.segments.capacity {
+            if state.segments.log.entries.len() < state.segments.log.capacity {
                 // Room to push without evicting anything: no pin can be at
                 // risk this round.
                 break;
             }
-            let oldest = state.segments.base;
+            let oldest = state.segments.log.base;
             // Dry run: would eviction be blocked? No pin is mutated yet, so a
             // `Terminate` pin is not terminated for an eviction that a
             // `StallIngest` pin is still holding off.
@@ -2874,7 +2759,7 @@ impl SegmentWriter {
             // (if a *different* pin also needed this entry) still be
             // pending.
         }
-        state.segments.push(entry);
+        state.segments.log.push(entry);
         self.trunk.bump_generation();
         drop(state);
         self.trunk.progress.notify(usize::MAX);
@@ -2892,6 +2777,7 @@ impl SegmentWriter {
         self.trunk
             .lock_state()
             .segments
+            .log
             .entries
             .back()
             .map(|e| e.sequence_number.saturating_next())
@@ -2915,10 +2801,10 @@ impl SegmentWriter {
     /// terminated.
     pub fn expire_stalled_pins(&self) -> usize {
         let mut state = self.trunk.lock_state();
-        if state.segments.entries.len() < state.segments.capacity {
+        if state.segments.log.entries.len() < state.segments.log.capacity {
             return 0;
         }
-        let oldest = state.segments.base;
+        let oldest = state.segments.log.base;
         let mut count = 0;
         for pin in state.segments.pins.values_mut() {
             if !pin.terminated
@@ -2975,7 +2861,7 @@ impl SegmentWriter {
     /// because of that other pin, never actually happened this call.
     pub fn try_publish_segment(&self, entry: SegmentEntry) -> Result<(), TryPublishSegmentError> {
         let mut state = self.trunk.lock_state();
-        if let Some(last) = state.segments.entries.back().map(|e| e.sequence_number)
+        if let Some(last) = state.segments.log.entries.back().map(|e| e.sequence_number)
             && entry.sequence_number <= last
         {
             return Err(TryPublishSegmentError::NonMonotonic(
@@ -2985,8 +2871,8 @@ impl SegmentWriter {
                 },
             ));
         }
-        if state.segments.entries.len() >= state.segments.capacity {
-            let oldest = state.segments.base;
+        if state.segments.log.entries.len() >= state.segments.log.capacity {
+            let oldest = state.segments.log.base;
             // Dry run: would eviction be blocked? No pin is mutated yet.
             let must_wait = state.segments.pins.values().any(|pin| {
                 !pin.terminated
@@ -3008,7 +2894,7 @@ impl SegmentWriter {
                 }
             }
         }
-        state.segments.push(entry);
+        state.segments.log.push(entry);
         self.trunk.bump_generation();
         drop(state);
         self.trunk.progress.notify(usize::MAX);
@@ -3588,13 +3474,13 @@ impl SegmentCursor {
             // Non-pinning: local `consumed`, exactly `SampleCursor::poll`'s
             // shape, against the one segment log instead of two class rings.
             let state = self.trunk.lock_state();
-            if self.consumed < state.segments.base {
-                let skipped = state.segments.base - self.consumed;
-                self.consumed = state.segments.base;
+            if self.consumed < state.segments.log.base {
+                let skipped = state.segments.log.base - self.consumed;
+                self.consumed = state.segments.log.base;
                 return Some(SegmentCursorItem::Lagged { skipped });
             }
-            let idx = ring_offset(self.consumed, state.segments.base).unwrap_or(usize::MAX);
-            return if let Some(entry) = state.segments.entries.get(idx) {
+            let idx = ring_offset(self.consumed, state.segments.log.base).unwrap_or(usize::MAX);
+            return if let Some(entry) = state.segments.log.entries.get(idx) {
                 self.consumed += 1;
                 Some(SegmentCursorItem::Segment(entry.clone()))
             } else {
@@ -3619,9 +3505,9 @@ impl SegmentCursor {
             return Some(SegmentCursorItem::Terminated);
         }
         let consumed = pin.consumed;
-        if consumed < state.segments.base {
-            let skipped = state.segments.base - consumed;
-            let base = state.segments.base;
+        if consumed < state.segments.log.base {
+            let skipped = state.segments.log.base - consumed;
+            let base = state.segments.log.base;
             let Some(pin) = state.segments.pins.get_mut(&pin_id) else {
                 debug_assert!(false, "pin_id was resolved from this same locked state");
                 return None;
@@ -3633,8 +3519,8 @@ impl SegmentCursor {
             self.trunk.segment_pin_released.notify_all();
             return Some(SegmentCursorItem::Gap { skipped });
         }
-        let idx = ring_offset(consumed, state.segments.base).unwrap_or(usize::MAX);
-        if let Some(entry) = state.segments.entries.get(idx) {
+        let idx = ring_offset(consumed, state.segments.log.base).unwrap_or(usize::MAX);
+        if let Some(entry) = state.segments.log.entries.get(idx) {
             let item = entry.clone();
             let Some(pin) = state.segments.pins.get_mut(&pin_id) else {
                 debug_assert!(false, "pin_id was resolved from this same locked state");
@@ -3705,13 +3591,13 @@ impl EventCursor {
     pub fn poll(&mut self) -> Option<EventCursorItem> {
         let state = self.trunk.lock_state();
         let log = &state.events;
-        if self.consumed < log.base {
-            let skipped = log.base - self.consumed;
-            self.consumed = log.base;
+        if self.consumed < log.log.base {
+            let skipped = log.log.base - self.consumed;
+            self.consumed = log.log.base;
             return Some(EventCursorItem::Lagged { skipped });
         }
-        let idx = ring_offset(self.consumed, log.base).unwrap_or(usize::MAX);
-        if let Some(entry) = log.entries.get(idx) {
+        let idx = ring_offset(self.consumed, log.log.base).unwrap_or(usize::MAX);
+        if let Some(entry) = log.log.entries.get(idx) {
             self.consumed += 1;
             return Some(EventCursorItem::Event(entry.clone()));
         }
@@ -4707,7 +4593,7 @@ mod tests {
     /// [`SegmentWriter`] (to publish what it produces) at the same time,
     /// distinct from the ingest driver's own [`TrunkWriter`].
     ///
-    /// MUTATION VERIFIED: commenting out `state.segments.push(entry);` in
+    /// MUTATION VERIFIED: commenting out `state.segments.log.push(entry);` in
     /// `SegmentWriter::publish_segment` (simulating "the moved method is a
     /// stub that does not actually reach the ring") makes this test's
     /// `let got = seg_cursor.poll().expect(..)` panic — nothing was ever
@@ -6105,7 +5991,6 @@ mod tests {
             trunk
                 .lock_state()
                 .parts
-                .entries
                 .visits
                 .load(Ordering::Relaxed)
         };
@@ -6214,7 +6099,7 @@ mod tests {
         let state = trunk.lock_state();
         let indexed: usize = state.parts.by_segment.values().map(|v| v.len()).sum();
         assert_eq!(indexed, 5, "index holds exactly the resident entries");
-        assert_eq!(state.parts.entries.iter().count(), 5);
+        assert_eq!(state.parts.log.entries.iter().count(), 5);
         assert_eq!(state.parts.by_segment.len(), 2, "emptied keys are removed");
     }
 
