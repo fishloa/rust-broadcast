@@ -1217,16 +1217,33 @@ pub enum HlsMasterError {
 
 /// Validate a list of audio rendition declarations (RFC 8216bis §4.4.6.1).
 pub fn validate_audio_renditions(decls: &[AudioRenditionDecl]) -> Result<(), HlsOriginBuildError> {
+    validate_audio_renditions_inner(decls, true)
+}
+
+/// Relaxed validation for split-audio routes where `LANGUAGE`/`NAME`/`CHANNELS`
+/// may be left empty to be derived from the sibling audio track at render time
+/// (issue #1428 slice 3). Only structural rules that do not depend on those
+/// fields are enforced.
+pub fn validate_audio_renditions_relaxed(
+    decls: &[AudioRenditionDecl],
+) -> Result<(), HlsOriginBuildError> {
+    validate_audio_renditions_inner(decls, false)
+}
+
+fn validate_audio_renditions_inner(
+    decls: &[AudioRenditionDecl],
+    strict: bool,
+) -> Result<(), HlsOriginBuildError> {
     use std::collections::{BTreeMap, BTreeSet};
     let mut groups: BTreeMap<&str, Vec<&AudioRenditionDecl>> = BTreeMap::new();
     for decl in decls {
         if decl.group_id.is_empty() {
             return Err(HlsOriginBuildError::EmptyAudioRenditionGroupId);
         }
-        if decl.name.is_empty() {
+        if strict && decl.name.is_empty() {
             return Err(HlsOriginBuildError::EmptyAudioRenditionName);
         }
-        if decl.language.is_empty() {
+        if strict && decl.language.is_empty() {
             return Err(HlsOriginBuildError::EmptyAudioRenditionLanguage);
         }
         if decl.uri.is_empty() {
@@ -1240,60 +1257,31 @@ pub fn validate_audio_renditions(decls: &[AudioRenditionDecl]) -> Result<(), Hls
     let mut signatures = BTreeSet::new();
     for members in groups.values() {
         let mut names = BTreeSet::new();
-        if !members.iter().all(|m| names.insert(m.name.as_str())) {
+        if strict && !members.iter().all(|m| names.insert(m.name.as_str())) {
             return Err(HlsOriginBuildError::DuplicateAudioRenditionName);
         }
         if members.iter().filter(|m| m.default).count() != 1 {
             return Err(HlsOriginBuildError::AudioRenditionDefaultCount);
         }
-        let mut signature: Vec<_> = members
-            .iter()
-            .map(|m| {
-                (
-                    m.name.as_str(),
-                    m.language.as_str(),
-                    m.default,
-                    m.autoselect,
-                    m.characteristics.as_slice(),
-                )
-            })
-            .collect();
-        signature.sort();
-        signatures.insert(signature);
+        if strict {
+            let mut signature: Vec<_> = members
+                .iter()
+                .map(|m| {
+                    (
+                        m.name.as_str(),
+                        m.language.as_str(),
+                        m.default,
+                        m.autoselect,
+                        m.characteristics.as_slice(),
+                    )
+                })
+                .collect();
+            signature.sort();
+            signatures.insert(signature);
+        }
     }
     if signatures.len() > 1 {
         return Err(HlsOriginBuildError::AudioRenditionGroupsDiffer);
-    }
-    Ok(())
-}
-
-/// Relaxed validation for split-audio routes where `LANGUAGE`/`NAME`/`CHANNELS`
-/// may be left empty to be derived from the sibling audio track at render time
-/// (issue #1428 slice 3). Only structural rules that do not depend on those
-/// fields are enforced.
-pub fn validate_audio_renditions_relaxed(
-    decls: &[AudioRenditionDecl],
-) -> Result<(), HlsOriginBuildError> {
-    use std::collections::BTreeMap;
-    for decl in decls {
-        if decl.group_id.is_empty() {
-            return Err(HlsOriginBuildError::EmptyAudioRenditionGroupId);
-        }
-        if decl.uri.is_empty() {
-            return Err(HlsOriginBuildError::EmptyAudioRenditionUri);
-        }
-        if decl.default && !decl.autoselect {
-            return Err(HlsOriginBuildError::AudioRenditionDefaultNotAutoselect);
-        }
-    }
-    let mut groups: BTreeMap<&str, Vec<&AudioRenditionDecl>> = BTreeMap::new();
-    for decl in decls {
-        groups.entry(&decl.group_id).or_default().push(decl);
-    }
-    for members in groups.values() {
-        if members.iter().filter(|m| m.default).count() != 1 {
-            return Err(HlsOriginBuildError::AudioRenditionDefaultCount);
-        }
     }
     Ok(())
 }
