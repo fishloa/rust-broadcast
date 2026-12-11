@@ -1102,7 +1102,6 @@ pub const KNOWN_BRANDS: &[TypedRow] = &[
     TypedRow { code: "cafr" },
     TypedRow { code: "cama" },
     TypedRow { code: "camc" },
-    TypedRow { code: "cari" },
     TypedRow { code: "casu" },
     TypedRow { code: "ccea" },
     TypedRow { code: "ccff" },
@@ -1583,11 +1582,6 @@ pub const TYPED_NOT_REGISTERED: &[TypedNotRegistered] = &[
         kind: TypedKind::Brand,
         code: "MiHX",
         reason: "ISO/IEC 23000-22:2019 Annex A HEVC extended high profile brand; not yet in MP4RA",
-    },
-    TypedNotRegistered {
-        kind: TypedKind::Brand,
-        code: "cari",
-        reason: "typed by the crate but absent from every MP4RA table",
     },
     TypedNotRegistered {
         kind: TypedKind::Brand,

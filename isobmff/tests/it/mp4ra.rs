@@ -1068,6 +1068,16 @@ fn sample_entry_bytes(code: &str) -> Result<Vec<u8>, String> {
         }
         "metx" => b"enc\0ns\0schema\0",
         "mett" | "stxt" => b"enc\0mime\0",
+        "cari" => {
+            return Ok(boxed(
+                code,
+                &[
+                    &[0u8; 8][..],
+                    &bytes_of(&isobmff::cmaf_ari::CmafAriConfigurationBox::new(1, vec![1])),
+                ]
+                .concat(),
+            ));
+        }
         "urim" => {
             return Ok(boxed(
                 code,
@@ -1572,6 +1582,10 @@ fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
         "dawp" => isobmff::threegpp::AmrwbPlusDecoderSpecificBox::parse_body(config_body(&bytes))
             .map(|_| ()),
         "m4ds" => isobmff::mp4esds::Mpeg4ExtensionDescriptorsBox::parse_box(&bytes).map(|_| ()),
+        "carc" => <isobmff::cmaf_ari::CmafAriConfigurationBox as broadcast_core::Parse>::parse(
+            &bytes_of(&isobmff::cmaf_ari::CmafAriConfigurationBox::new(1, vec![1])),
+        )
+        .map(|_| ()),
         "fiel" => isobmff::visual_ext::FieldHandlingBox::parse(config_body(&bytes)).map(|_| ()),
         "vexu" => {
             isobmff::quicktime::VideoExtendedUsageBox::parse(config_body(&bytes)).and_then(|vexu| {

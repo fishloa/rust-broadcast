@@ -11,7 +11,7 @@ broadcast-dash = "0.5"
 
 **Does:** parse an MPD into a typed model (`Mpd`, `Period`, `AdaptationSet`, `Representation`, the three Segment addressing layers, `UTCTiming`, `ContentProtection` and the descriptor lists), under hostile-input bounds (`limits::Limits`, every number the caller's), with the DASH role, continuity, URL-parameter and essential-property scheme vocabulary (`descriptors`), the attribute-inheritance rules a segment description needs (`inherit`), the `$Identifier$`/`%0Nd` template grammar (`template`), and the W3C XML Schema `xs:duration` reader (`duration`) every duration-valued attribute uses.
 
-It is the syntax layer of DASH, kept below the container hub, and it writes an `Mpd` back to XML via `Mpd::to_xml` (the parser's inverse for everything it can represent; an Event with an XML payload is parsed as unsupported and refused on write). Its XML reader is `broadcast_common::xml`, shared with the Smooth Streaming manifest reader.
+It is the syntax layer of DASH, kept below the container hub, and it writes an `Mpd` back to XML via `Mpd::to_xml` (the parser's inverse for everything it can represent; the Event bodies `SelectionInfo`, `InsertPresentation` and `ReplacePresentation` are typed; an Event with a foreign-namespace XML payload is parsed as unsupported and refused on write). Its XML reader is `broadcast_common::xml`, shared with the Smooth Streaming manifest reader.
 
 **Does not:** plan, address or fetch segments, track the live edge, read a clock or talk to a server. Those are `dash-runtime`'s (`DashClient`) and `broadcast-client`'s.
 

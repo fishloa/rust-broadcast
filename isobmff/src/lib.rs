@@ -226,6 +226,7 @@ pub mod avs3_audio;
 pub mod box_support;
 pub mod box_types;
 pub mod cenc;
+pub mod cmaf_ari;
 pub mod cmaf_brands;
 pub mod codec_entry;
 pub mod codes;

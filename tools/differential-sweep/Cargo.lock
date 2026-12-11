@@ -379,6 +379,7 @@ dependencies = [
 name = "dvb-conformance"
 version = "17.2.0"
 dependencies = [
+ "broadcast-bitstream",
  "broadcast-common",
  "broadcast-core",
  "dvb-si",

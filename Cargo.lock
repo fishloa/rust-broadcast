@@ -1104,6 +1104,7 @@ dependencies = [
 name = "dash-runtime"
 version = "0.9.0"
 dependencies = [
+ "broadcast-bitstream",
  "broadcast-common",
  "broadcast-core",
  "broadcast-dash",
@@ -1259,6 +1260,7 @@ dependencies = [
 name = "dvb-conformance"
 version = "17.2.0"
 dependencies = [
+ "broadcast-bitstream",
  "broadcast-common",
  "broadcast-core",
  "criterion",

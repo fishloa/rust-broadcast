@@ -78,8 +78,11 @@ fn modeled_attributes_are_not_duplicated_as_foreign() {
 /// parsed). Pin that lexically so a new field cannot silently break it.
 #[test]
 fn foreign_attributes_is_evaluated_after_every_field_read() {
-    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/document.rs"))
-        .expect("read document.rs");
+    let src = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/document/parse.rs"
+    ))
+    .expect("read document/parse.rs");
     let lines: Vec<&str> = src.lines().collect();
     let reads = [
         "attribute_value(",
