@@ -2536,18 +2536,6 @@ impl Drop for TrunkWriter {
     }
 }
 
-/// The write handle for a [`Trunk`]'s **segments + parts** ring group.
-/// Obtained via [`Trunk::segment_writer`], independently of [`TrunkWriter`]
-/// (via [`Trunk::writer`]) — see
-/// [One writer per ring group](self#one-writer-per-ring-group-not-one-writer-per-trunk)
-/// for why this split exists, why `note_segment_start`/`set_time_anchor` are
-/// grouped here rather than on [`TrunkWriter`], and what is (and is not)
-/// guaranteed about ordering relative to the sample/event rings.
-///
-/// Like [`TrunkWriter`], every method here either never blocks (ordinary
-/// eviction, exactly the sample rings' non-blocking-producer principle) or
-/// blocks only in the one documented [`ArchiveOverrun::StallIngest`] case —
-/// see [`SegmentWriter::publish_segment`].
 /// Hard upper bound on how long [`SegmentWriter::publish_segment`] blocks
 /// for an [`ArchiveOverrun::StallIngest`] pin before giving up and evicting
 /// anyway — falling back to exactly the loss [`ArchiveOverrun::Gap`] always
