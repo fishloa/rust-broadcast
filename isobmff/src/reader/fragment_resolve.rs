@@ -403,14 +403,6 @@ impl Reader {
         let resolved = match first {
             Ok(resolved) => resolved,
             Err(err) => {
-                if let Error::ArithmeticOverflow { what } = &err {
-                    if !self.tolerated() {
-                        return Err(err);
-                    }
-                    self.reports.push_back(overflow_damage(what, *b"trun"));
-                    self.clear_pending_fragment_meta();
-                    return Ok(());
-                }
                 if unresolved == Unresolved::Keep {
                     let mut state = state;
                     state.tried_mdats = state.mdats.len();
