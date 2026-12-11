@@ -555,94 +555,64 @@ pub(crate) async fn serve_hyper_util(
     app: axum::Router,
     token: tokio_util::sync::CancellationToken,
 ) -> std::io::Result<()> {
-    serve_impl(
+    serve_impl_with_task_gauge(
         listener,
         app,
         token,
-        HEADER_READ_TIMEOUT,
-        DRAIN_DEADLINE,
+        crate::source::default_timeouts()
+            .with_read_idle(HEADER_READ_TIMEOUT)
+            .with_write(DRAIN_DEADLINE),
         MAX_CONNECTIONS,
         MAX_CONNECTIONS_PER_IP,
+        None,
         |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
     )
     .await
 }
 
-/// `serve_hyper_util` with explicit header-read + drain timeouts (test-only).
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-pub(crate) async fn serve_hyper_util_with_timeout(
-    listener: tokio::net::TcpListener,
-    app: axum::Router,
-    token: tokio_util::sync::CancellationToken,
-    header_read: Duration,
-    drain: Duration,
-) -> std::io::Result<()> {
-    serve_hyper_util_with_limits(listener, app, token, header_read, drain, MAX_CONNECTIONS).await
+pub(crate) struct ServeOptions {
+    pub header_read: Duration,
+    pub drain: Duration,
+    pub max_connections: usize,
+    pub max_per_ip: usize,
+    pub live_tasks: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
-/// `serve_hyper_util` with explicit header-read + drain timeouts AND a
-/// connection cap (test-only): the cap is what the connection-cap test dials
-/// low so it can observe over-cap sockets being closed at `accept`.
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-pub(crate) async fn serve_hyper_util_with_limits(
-    listener: tokio::net::TcpListener,
-    app: axum::Router,
-    token: tokio_util::sync::CancellationToken,
-    header_read: Duration,
-    drain: Duration,
-    max_connections: usize,
-) -> std::io::Result<()> {
-    serve_impl(
-        listener,
-        app,
-        token,
-        header_read,
-        drain,
-        max_connections,
-        MAX_CONNECTIONS_PER_IP,
-        |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
-    )
-    .await
+impl ServeOptions {
+    pub fn new(header_read: Duration, drain: Duration) -> Self {
+        Self {
+            header_read,
+            drain,
+            max_connections: MAX_CONNECTIONS,
+            max_per_ip: MAX_CONNECTIONS_PER_IP,
+            live_tasks: None,
+        }
+    }
 }
 
-/// `serve_hyper_util` with explicit header-read + drain timeouts, a
-/// connection cap AND a per-IP cap (test-only): the per-IP cap is what the
-/// per-peer connection-cap test dials low to observe the second connection
-/// from one address being closed at `accept`.
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-pub(crate) async fn serve_hyper_util_with_per_ip_limit(
-    listener: tokio::net::TcpListener,
-    app: axum::Router,
-    token: tokio_util::sync::CancellationToken,
-    header_read: Duration,
-    drain: Duration,
-    max_connections: usize,
-    max_connections_per_ip: usize,
-) -> std::io::Result<()> {
-    serve_impl(
-        listener,
-        app,
-        token,
-        header_read,
-        drain,
-        max_connections,
-        max_connections_per_ip,
-        |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
-    )
-    .await
+pub(crate) fn default_accept_source() -> impl Fn(
+    Arc<tokio::net::TcpListener>,
+) -> std::pin::Pin<
+    Box<
+        dyn std::future::Future<
+                Output = std::io::Result<(tokio::net::TcpStream, std::net::SocketAddr)>,
+            > + Send,
+    >,
+> {
+    |listener: Arc<tokio::net::TcpListener>| Box::pin(async move { listener.accept().await })
 }
 
-/// Serve `app` with an injectable accept source (test-only): `accept_source`
-/// is called for every connection and must return the next connection's
-/// `(stream, remote_addr)`, allowing a test to inject a transient `accept()`
-/// error (EMFILE) and prove the listener survives it.
+/// The test seam for every `serve_hyper_util` variant: explicit timeouts,
+/// connection caps, a live-task gauge and an injectable accept source.
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-pub(crate) async fn serve_hyper_util_with_accept_source<A, Fut>(
+pub(crate) async fn serve_hyper_util_with<A, Fut>(
     listener: tokio::net::TcpListener,
     app: axum::Router,
     token: tokio_util::sync::CancellationToken,
-    header_read: Duration,
-    drain: Duration,
+    opts: ServeOptions,
     accept_source: A,
 ) -> std::io::Result<()>
 where
@@ -651,44 +621,17 @@ where
         + Send
         + 'static,
 {
-    serve_impl(
-        listener,
-        app,
-        token,
-        header_read,
-        drain,
-        MAX_CONNECTIONS,
-        MAX_CONNECTIONS_PER_IP,
-        accept_source,
-    )
-    .await
-}
-
-/// [`serve_hyper_util_with_limits`] plus a live-task gauge (test-only): `gauge`
-/// tracks the number of connection tasks currently spawned but not yet
-/// reaped, so a test can assert the finished-task set stays bounded across
-/// many sequential connections (finding N1).
-#[cfg(all(test, feature = "whip", feature = "whep"))]
-pub(crate) async fn serve_hyper_util_with_task_gauge(
-    listener: tokio::net::TcpListener,
-    app: axum::Router,
-    token: tokio_util::sync::CancellationToken,
-    header_read: Duration,
-    drain: Duration,
-    max_connections: usize,
-    live_tasks: Arc<std::sync::atomic::AtomicUsize>,
-) -> std::io::Result<()> {
     serve_impl_with_task_gauge(
         listener,
         app,
         token,
         crate::source::default_timeouts()
-            .with_read_idle(header_read)
-            .with_write(drain),
-        max_connections,
-        MAX_CONNECTIONS_PER_IP,
-        Some(live_tasks),
-        |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
+            .with_read_idle(opts.header_read)
+            .with_write(opts.drain),
+        opts.max_connections,
+        opts.max_per_ip,
+        opts.live_tasks,
+        accept_source,
     )
     .await
 }
@@ -702,42 +645,7 @@ fn retain_connected_peers(
     table.retain(|_, sem| sem.available_permits() < max_connections_per_ip);
 }
 
-/// The core accept/drain loop shared by `serve_hyper_util` (a `Router`) and
-/// [`serve_hyper_util_service`] (a per-connection service factory): every
-/// connection is wrapped in `hyper_util::server::graceful::GracefulShutdown`
-/// so shutdown drains in-flight responses up to `drain` before force-closing.
-async fn serve_impl<A, Fut>(
-    listener: tokio::net::TcpListener,
-    app: axum::Router,
-    token: tokio_util::sync::CancellationToken,
-    header_read: Duration,
-    drain: Duration,
-    max_connections: usize,
-    max_connections_per_ip: usize,
-    accept_source: A,
-) -> std::io::Result<()>
-where
-    A: Fn(Arc<tokio::net::TcpListener>) -> Fut + Send + Sync + 'static,
-    Fut: std::future::Future<Output = std::io::Result<(tokio::net::TcpStream, std::net::SocketAddr)>>
-        + Send
-        + 'static,
-{
-    serve_impl_with_task_gauge(
-        listener,
-        app,
-        token,
-        crate::source::default_timeouts()
-            .with_read_idle(header_read)
-            .with_write(drain),
-        max_connections,
-        max_connections_per_ip,
-        None,
-        accept_source,
-    )
-    .await
-}
-
-/// [`serve_impl`] with an optional live-task gauge (test-only): the gauge is
+/// The one accept/drain loop: the gauge is
 /// incremented when a connection task is spawned and decremented when it
 /// finishes, so a test can assert the finished-task set is reaped (bounded)
 /// rather than accumulating one entry per connection.

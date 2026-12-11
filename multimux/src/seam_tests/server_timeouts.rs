@@ -65,12 +65,12 @@ async fn a_slow_header_client_is_dropped_at_the_header_read_timeout() {
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
     let app = origin_app();
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         app,
         token.clone(),
-        Duration::from_millis(200),
-        Duration::from_secs(5),
+        crate::origin::ServeOptions::new(Duration::from_millis(200), Duration::from_secs(5)),
+        crate::origin::default_accept_source(),
     ));
 
     // A slow-loris client: half a request head, then silence.
@@ -101,14 +101,18 @@ async fn finished_connection_tasks_are_reaped_not_accumulated() {
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
     let live = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_task_gauge(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         streaming_app(),
         token.clone(),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-        64,
-        Arc::clone(&live),
+        {
+            let mut opts =
+                crate::origin::ServeOptions::new(Duration::from_secs(5), Duration::from_secs(5));
+            opts.max_connections = 64;
+            opts.live_tasks = Some(Arc::clone(&live));
+            opts
+        },
+        crate::origin::default_accept_source(),
     ));
 
     // Many sequential short connections: each completes immediately, so the
@@ -157,12 +161,12 @@ async fn the_listener_still_serves_a_good_request_after_a_slow_client() {
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
     let app = origin_app();
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         app,
         token.clone(),
-        Duration::from_millis(200),
-        Duration::from_secs(5),
+        crate::origin::ServeOptions::new(Duration::from_millis(200), Duration::from_secs(5)),
+        crate::origin::default_accept_source(),
     ));
 
     // A client that stops mid-head.
@@ -200,12 +204,12 @@ async fn a_response_longer_than_any_total_deadline_is_not_cut() {
     let token = tokio_util::sync::CancellationToken::new();
     // `drain` here is a tiny 10 ms: if it were wrongly applied as a
     // per-connection total deadline, the second chunk would be cut.
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         streaming_app(),
         token.clone(),
-        Duration::from_secs(5),
-        Duration::from_millis(10),
+        crate::origin::ServeOptions::new(Duration::from_secs(5), Duration::from_millis(10)),
+        crate::origin::default_accept_source(),
     ));
 
     let mut c = TcpStream::connect(addr).await.unwrap();
@@ -275,12 +279,12 @@ async fn a_response_longer_than_thirty_seconds_is_not_cut() {
 
     // `header_read`/`drain` are irrelevant here; `drain` is only the shutdown
     // drain, never a per-connection total deadline.
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         app,
         token.clone(),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
+        crate::origin::ServeOptions::new(Duration::from_secs(5), Duration::from_secs(5)),
+        crate::origin::default_accept_source(),
     ));
 
     let mut c = TcpStream::connect(addr).await.unwrap();
@@ -374,12 +378,12 @@ async fn an_in_flight_response_completes_on_shutdown() {
         }),
     );
 
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         app,
         token.clone(),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
+        crate::origin::ServeOptions::new(Duration::from_secs(5), Duration::from_secs(5)),
+        crate::origin::default_accept_source(),
     ));
 
     let mut c = TcpStream::connect(addr).await.unwrap();
@@ -427,12 +431,12 @@ async fn connect_info_reaches_the_handler() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         streaming_app(),
         token.clone(),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
+        crate::origin::ServeOptions::new(Duration::from_secs(5), Duration::from_secs(5)),
+        crate::origin::default_accept_source(),
     ));
 
     let mut c = TcpStream::connect(addr).await.unwrap();
@@ -461,13 +465,17 @@ async fn the_connection_cap_closes_over_cap_sockets_at_accept() {
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
     let app = streaming_app();
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_limits(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         app,
         token.clone(),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-        1, // cap = 1 live connection
+        {
+            let mut opts =
+                crate::origin::ServeOptions::new(Duration::from_secs(5), Duration::from_secs(5));
+            opts.max_connections = 1; // cap = 1 live connection
+            opts
+        },
+        crate::origin::default_accept_source(),
     ));
 
     // First connection: an idle keep-alive client holds the only permit by
@@ -500,14 +508,18 @@ async fn the_per_ip_connection_cap_closes_one_hosts_extra_sockets() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_per_ip_limit(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         streaming_app(),
         token.clone(),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-        8, // the global cap has room for both
-        1, // but this address may hold only one
+        {
+            let mut opts =
+                crate::origin::ServeOptions::new(Duration::from_secs(5), Duration::from_secs(5));
+            opts.max_connections = 8; // the global cap has room for both
+            opts.max_per_ip = 1; // but this address may hold only one
+            opts
+        },
+        crate::origin::default_accept_source(),
     ));
 
     let mut held = TcpStream::connect(addr).await.unwrap();
@@ -543,12 +555,11 @@ async fn an_accept_error_does_not_kill_the_listener() {
     // Fail the first `n` accepts with EMFILE, then delegate to the real
     // listener's `accept`.
     let fail_first = Arc::new(std::sync::atomic::AtomicUsize::new(3));
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_accept_source(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         app,
         token.clone(),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
+        crate::origin::ServeOptions::new(Duration::from_secs(5), Duration::from_secs(5)),
         {
             let fail_first = Arc::clone(&fail_first);
             move |l: Arc<tokio::net::TcpListener>| {
