@@ -82,6 +82,44 @@ fn hint_statistics_are_plain_boxes() {
 }
 
 #[test]
+fn hint_statistics_keep_trailing_bytes() {
+    for (fourcc, body) in [
+        (*b"trpy", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
+        (*b"nump", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
+        (*b"tpyl", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
+        (*b"dmed", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
+        (*b"dimm", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
+        (*b"drep", 0x0102_0304_0506_0708_u64.to_be_bytes().to_vec()),
+        (*b"totl", 0x0102_0304_u32.to_be_bytes().to_vec()),
+        (*b"npck", 0x0102_0304_u32.to_be_bytes().to_vec()),
+        (*b"tpay", 0x0102_0304_u32.to_be_bytes().to_vec()),
+        (*b"pmax", 0x0102_0304_u32.to_be_bytes().to_vec()),
+        (*b"dmax", 0x0102_0304_u32.to_be_bytes().to_vec()),
+        (*b"tmin", (-7_i32).to_be_bytes().to_vec()),
+        (*b"tmax", (-7_i32).to_be_bytes().to_vec()),
+    ] {
+        let mut with_trailing = body.clone();
+        with_trailing.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
+        let wire = plain(&fourcc, &with_trailing);
+        match &fourcc {
+            b"trpy" => drop(round_trip::<TrpyBox>(&wire)),
+            b"nump" => drop(round_trip::<NumpBox>(&wire)),
+            b"tpyl" => drop(round_trip::<isobmff::hint::TpylBox>(&wire)),
+            b"dmed" => drop(round_trip::<isobmff::hint::DmedBox>(&wire)),
+            b"dimm" => drop(round_trip::<isobmff::hint::DimmBox>(&wire)),
+            b"drep" => drop(round_trip::<isobmff::hint::DrepBox>(&wire)),
+            b"totl" => drop(round_trip::<TotlBox>(&wire)),
+            b"npck" => drop(round_trip::<NpckBox>(&wire)),
+            b"tpay" => drop(round_trip::<isobmff::hint::TpayBox>(&wire)),
+            b"pmax" => drop(round_trip::<isobmff::hint::PmaxBox>(&wire)),
+            b"dmax" => drop(round_trip::<DmaxBox>(&wire)),
+            b"tmin" => drop(round_trip::<TminBox>(&wire)),
+            _ => drop(round_trip::<isobmff::hint::TmaxBox>(&wire)),
+        }
+    }
+}
+
+#[test]
 fn hinted_files_in_the_suite_hold_their_statistics_as_plain_boxes() {
     for (file, fourcc, count) in [
         ("published/3gp/female_amr67DTX_hinted.3gp", b"trpy", 1),
