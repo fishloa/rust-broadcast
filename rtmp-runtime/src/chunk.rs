@@ -1066,11 +1066,7 @@ impl ChunkAssembler {
                     }
                     Ok(Some(msg))
                 }
-                Ok(None) => {
-                    self.compact();
-                    Ok(None)
-                }
-                Err(e) => {
+                other => {
                     // A framing error leaves the parse cursor exactly where
                     // the failing chunk began: re-parsing the same bytes
                     // would fail identically, so never resume consuming
@@ -1078,7 +1074,7 @@ impl ChunkAssembler {
                     // chunk stream can no longer be framed, so no later
                     // message can be located).
                     self.compact();
-                    Err(e)
+                    other.map(|_| None)
                 }
             }
         }
