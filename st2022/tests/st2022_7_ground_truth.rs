@@ -254,7 +254,11 @@ fn an_out_of_class_path_does_not_replay_after_the_good_path_ends() {
         arrivals.push(((i + lag) * gap, 1, d));
     }
     let out = merge(2, bounds, arrivals, |i| i as u16);
-    assert_eq!(out.delivered, whole(n), "no already-delivered packet replays");
+    assert_eq!(
+        out.delivered,
+        whole(n),
+        "no already-delivered packet replays"
+    );
     assert_eq!((out.lost.len(), out.resyncs), (0, 0));
     assert!(out.informational >= 1, "the out-of-class path is reported");
 }

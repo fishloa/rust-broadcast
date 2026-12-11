@@ -691,6 +691,7 @@ struct Path<D> {
     seen: Option<Instant>,
     edge_seen: i64,
     excess_reported: bool,
+    stale_seen: bool,
 }
 
 /// The ST 2022-7 merger: redundant RTP paths in, one RTP stream out. See the
@@ -713,6 +714,7 @@ pub struct SeamlessMerger<D> {
     newest: Option<(i64, Instant)>,
     gap: Duration,
     delivered: BTreeMap<i64, (Fingerprint, Instant)>,
+    recent: VecDeque<(i64, Fingerprint)>,
     match_until: Option<Instant>,
     resync_at: Option<Instant>,
     out: VecDeque<MergeOutput<D>>,
@@ -769,6 +771,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                     seen: None,
                     edge_seen: 0,
                     excess_reported: false,
+                    stale_seen: false,
                 })
                 .collect(),
             edge: 0,
@@ -776,6 +779,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             newest: None,
             gap: Duration::ZERO,
             delivered: BTreeMap::new(),
+            recent: VecDeque::new(),
             match_until: None,
             resync_at: None,
             out: VecDeque::new(),
@@ -874,8 +878,10 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         self.newest = None;
         self.gap = Duration::ZERO;
         self.delivered.clear();
+        self.recent.clear();
         self.match_until = None;
         for path in &mut self.paths {
+            path.stale_seen = false;
             path.standing = Standing::Idle;
             path.run = None;
             path.seen = None;
@@ -1055,6 +1061,21 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                     path.run = None;
                 }
             }
+            let print = Fingerprint::of(held.datagram.as_ref());
+            if self.paths[index].excess_reported
+                || self.delivered.values().any(|(seen, _)| *seen == print)
+            {
+                if !self.paths[index].excess_reported {
+                    self.paths[index].excess_reported = true;
+                    self.paths[index].stale_seen = true;
+                    self.report(
+                        Severity::Informational,
+                        DamageKind::MediaUnitDropped,
+                        RTP_PATH,
+                    );
+                }
+                return;
+            }
             self.outside(held, true);
             return;
         }
@@ -1115,7 +1136,18 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             return;
         }
         if distance < -self.window {
-            self.outside(held, true);
+            // Far behind the window under this path's own count, so it is
+            // content already passed, not a new stream with this SSRC. It
+            // must not be validated into a replay when the live path ends.
+            if !self.paths[index].excess_reported {
+                self.paths[index].excess_reported = true;
+                self.paths[index].stale_seen = true;
+                self.report(
+                    Severity::Informational,
+                    DamageKind::MediaUnitDropped,
+                    RTP_PATH,
+                );
+            }
             return;
         }
         if let Standing::Member { next } = &mut self.paths[index].standing {
@@ -1139,6 +1171,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 && !self.paths[index].excess_reported
             {
                 self.paths[index].excess_reported = true;
+                self.paths[index].stale_seen = true;
                 self.report(
                     Severity::Informational,
                     DamageKind::MediaUnitDropped,
@@ -1167,6 +1200,12 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         self.last_new = self.last_new.max(Some(now));
         self.newest = Some((label, now));
         self.edge = self.edge.max(label);
+        self.recent
+            .push_back((label, Fingerprint::of(held.datagram.as_ref())));
+        let oldest = self.expected().saturating_sub(WRAP);
+        while self.recent.front().is_some_and(|(at, _)| *at < oldest) {
+            self.recent.pop_front();
+        }
         let verdicts = self.match_trials(&held, label);
         if distance == 0 {
             self.release(held);
@@ -1375,6 +1414,20 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         }
         joining.prune(expected);
         if self.in_outage(now) {
+            let bytes = held.datagram.as_ref();
+            let print = Fingerprint::of(bytes);
+            if self.delivered.values().any(|(seen, _)| *seen == print) {
+                if !self.paths[index].excess_reported {
+                    self.paths[index].excess_reported = true;
+                    self.paths[index].stale_seen = true;
+                    self.report(
+                        Severity::Informational,
+                        DamageKind::MediaUnitDropped,
+                        RTP_PATH,
+                    );
+                }
+                return;
+            }
             self.outside(held, false);
             return;
         }
@@ -1423,6 +1476,28 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         let index = held.path.0;
         let now = held.arrived;
         let ssrc = held.ssrc;
+        if self.ssrc == Some(ssrc) {
+            let label = self.label_from(self.edge - REORDER_SPAN, held.seq);
+            let print = Fingerprint::of(held.datagram.as_ref());
+            let is_copy = self.recent.iter().any(|(_, seen)| *seen == print);
+            if is_copy
+                || self.paths[index].stale_seen
+                || label <= self.edge.saturating_sub(self.window)
+            {
+                // A copy of content already emitted, even if it is the only
+                // source left: it is stale, never a new stream to adopt.
+                if !self.paths[index].excess_reported {
+                    self.paths[index].excess_reported = true;
+                    self.paths[index].stale_seen = true;
+                    self.report(
+                        Severity::Informational,
+                        DamageKind::MediaUnitDropped,
+                        RTP_PATH,
+                    );
+                }
+                return;
+            }
+        }
         if departs {
             self.depart(index);
         }
