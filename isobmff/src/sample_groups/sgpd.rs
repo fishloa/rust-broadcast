@@ -1,4 +1,5 @@
 use super::*;
+use broadcast_core::wire::Writer;
 
 // SampleGroupDescriptionBox — sgpd (ISO/IEC 14496-12:2026 §8.9.3)
 // ---------------------------------------------------------------------------
@@ -138,19 +139,16 @@ impl SgpdEntry {
         let need = self.wire_len();
         need_out(buf, need, "SgpdEntry")?;
         match self {
-            Self::Roll { roll_distance } => {
-                buf[..ROLL_ENTRY_LEN].copy_from_slice(&roll_distance.to_be_bytes());
-            }
-            Self::Prol { roll_distance } => {
-                buf[..PROL_ENTRY_LEN].copy_from_slice(&roll_distance.to_be_bytes());
+            Self::Roll { roll_distance } | Self::Prol { roll_distance } => {
+                Writer::at(buf, 0).i16(*roll_distance, "roll_distance")?;
             }
             Self::Eqiv {
                 time_offset,
                 timescale_multiplier,
             } => {
-                buf[..core::mem::size_of::<u16>()].copy_from_slice(&time_offset.to_be_bytes());
-                buf[core::mem::size_of::<u16>()..EQIV_ENTRY_LEN]
-                    .copy_from_slice(&timescale_multiplier.to_be_bytes());
+                Writer::at(buf, 0).i16(*time_offset, "time_offset")?;
+                Writer::at(buf, core::mem::size_of::<u16>())
+                    .u16(*timescale_multiplier, "timescale_multiplier")?;
             }
             Self::Aebr {
                 exposure_step,
@@ -163,17 +161,16 @@ impl SgpdEntry {
                 blue_amber,
                 green_magenta,
             } => {
-                buf[..core::mem::size_of::<u16>()].copy_from_slice(&blue_amber.to_be_bytes());
+                Writer::at(buf, 0).u16(*blue_amber, "blue_amber")?;
                 buf[core::mem::size_of::<u16>()] = *green_magenta as u8;
             }
             Self::Fobr {
                 focus_distance_numerator,
                 focus_distance_denominator,
             } => {
-                buf[..core::mem::size_of::<u16>()]
-                    .copy_from_slice(&focus_distance_numerator.to_be_bytes());
-                buf[core::mem::size_of::<u16>()..FOBR_ENTRY_LEN]
-                    .copy_from_slice(&focus_distance_denominator.to_be_bytes());
+                Writer::at(buf, 0).u16(*focus_distance_numerator, "focus_distance_numerator")?;
+                Writer::at(buf, core::mem::size_of::<u16>())
+                    .u16(*focus_distance_denominator, "focus_distance_denominator")?;
             }
             Self::Afbr {
                 flash_exposure_numerator,
@@ -190,7 +187,7 @@ impl SgpdEntry {
                 buf[1] = *f_stop_denominator as u8;
             }
             Self::Pano { frame_number } => {
-                buf[..PANO_ENTRY_LEN].copy_from_slice(&frame_number.to_be_bytes());
+                Writer::at(buf, 0).u16(*frame_number, "frame_number")?;
             }
             Self::Refs(value) => {
                 value.serialize_into(buf)?;
@@ -562,29 +559,27 @@ impl Serialize for SampleGroupDescriptionBox {
             self.flags,
             false,
         )?;
-        buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.grouping_type.to_be_bytes());
-        c += core::mem::size_of::<u32>();
-        if self.version >= SGPD_VERSION_DEFAULT_LENGTH {
-            buf[c..c + core::mem::size_of::<u32>()]
-                .copy_from_slice(&self.default_length.to_be_bytes());
-            c += core::mem::size_of::<u32>();
-        }
-        if self.version >= SGPD_VERSION_GROUP_INDEX {
-            let index = self.default_group_description_index.ok_or(Error::InvalidInput(
-                "sgpd version 2 and later require default_group_description_index (ISO/IEC 14496-12:2026 §8.9.3.2)",
-            ))?;
-            buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&index.to_be_bytes());
-            c += core::mem::size_of::<u32>();
-        }
         let entry_count = broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?;
-        buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&entry_count.to_be_bytes());
-        c += core::mem::size_of::<u32>();
+        {
+            let mut writer = Writer::at(buf, c);
+            writer.u32(self.grouping_type, "grouping_type")?;
+            if self.version >= SGPD_VERSION_DEFAULT_LENGTH {
+                writer.u32(self.default_length, "default_length")?;
+            }
+            if self.version >= SGPD_VERSION_GROUP_INDEX {
+                let index = self.default_group_description_index.ok_or(Error::InvalidInput(
+                    "sgpd version 2 and later require default_group_description_index (ISO/IEC 14496-12:2026 §8.9.3.2)",
+                ))?;
+                writer.u32(index, "default_group_description_index")?;
+            }
+            writer.u32(entry_count, "entry_count")?;
+            c = writer.position();
+        }
         for entry in &self.entries {
             if per_entry_prefix {
                 let description_length =
                     broadcast_core::len::fit_u32(entry.wire_len(), "description_length")?;
-                buf[c..c + core::mem::size_of::<u32>()]
-                    .copy_from_slice(&description_length.to_be_bytes());
+                Writer::at(buf, c).u32(description_length, "description_length")?;
                 c += core::mem::size_of::<u32>();
             }
             c += entry.encode(&mut buf[c..])?;
