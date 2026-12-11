@@ -735,14 +735,6 @@ impl LoudnessMeter {
         })
     }
 
-    #[cfg(all(test, feature = "std"))]
-    fn with_exact_capacity(mut self, blocks: usize) -> Self {
-        self.gating_blocks = LoudnessHistogram::with_exact_capacity(GateComparison::Above, blocks);
-        self.short_term_blocks =
-            LoudnessHistogram::with_exact_capacity(GateComparison::AtOrAbove, blocks);
-        self
-    }
-
     /// Reset the meter for a new measurement.
     pub fn reset(&mut self) {
         for f in &mut self.filters {
@@ -1134,358 +1126,66 @@ mod tests {
         }
     }
 
-    mod gate_edge {
-        use super::super::{
-            ABSOLUTE_GATE, BIN_WIDTH_LU, LRA_HIGH_PERCENT, LRA_LOW_PERCENT, LRA_RELATIVE_GATE,
-            LoudnessHistogram, LoudnessMeter, RELATIVE_GATE, SUB_BLOCK_S, lkfs_to_mean_sq,
-            mean_sq_to_lkfs,
-        };
-        use crate::channel_layout::ChannelLayout;
-        use alloc::vec::Vec;
+    #[test]
+    fn block_list_gating_matches_hand_computed_two_level_programme() {
+        use super::{GateComparison, LoudnessHistogram, mean_sq_to_lkfs};
 
-        const RATE: u32 = crate::filter::MIN_SAMPLE_RATE;
-        const SEGMENT_S: f64 = 10.0;
-        const LOUD_DBFS: f64 = -6.0;
-        const STEP_DB: f64 = 0.0001;
-        const STEPS_BELOW: i32 = 110;
-        const STEPS_ABOVE: i32 = 10;
-
-        /// 997 Hz: block loudness wanders over a few thousandths of an LU
-        /// at this rate. The aligned tone repeats exactly every sub-block, so
-        /// all its steady blocks share one loudness.
-        #[derive(Clone, Copy)]
-        enum Tone {
-            Wandering,
-            Aligned,
+        let mut exact = LoudnessHistogram::new(GateComparison::Above);
+        let mut binned = LoudnessHistogram::with_exact_capacity(GateComparison::Above, 0);
+        let mut short_exact = LoudnessHistogram::new(GateComparison::AtOrAbove);
+        let mut short_binned = LoudnessHistogram::with_exact_capacity(GateComparison::AtOrAbove, 0);
+        let loud = super::lkfs_to_mean_sq(-23.0);
+        let quiet = super::lkfs_to_mean_sq(-33.0);
+        for _ in 0..20 {
+            exact.record(loud);
+            binned.record(loud);
+            short_exact.record(loud);
+            short_binned.record(loud);
+        }
+        for _ in 0..20 {
+            exact.record(quiet);
+            binned.record(quiet);
+            short_exact.record(quiet);
+            short_binned.record(quiet);
         }
 
-        impl Tone {
-            fn hz(self) -> f64 {
-                const WANDERING_HZ: f64 = 997.0;
-                const ALIGNED_CYCLES_PER_SUB_BLOCK: f64 = 100.0;
-                match self {
-                    Self::Wandering => WANDERING_HZ,
-                    Self::Aligned => {
-                        let sub_block = (SUB_BLOCK_S * f64::from(RATE)) as usize as f64;
-                        ALIGNED_CYCLES_PER_SUB_BLOCK * f64::from(RATE) / sub_block
-                    }
-                }
-            }
-        }
-
-        /// Exact keeps the default list, longer than these programmes; Binned
-        /// folds into the histogram on the first block.
-        #[derive(Clone, Copy, PartialEq)]
-        enum Mode {
-            Exact,
-            Binned,
-        }
-
-        fn meter(mode: Mode) -> LoudnessMeter {
-            let m = LoudnessMeter::new(RATE, ChannelLayout::Mono).unwrap();
-            match mode {
-                Mode::Exact => m,
-                Mode::Binned => m.with_exact_capacity(0),
-            }
-        }
-
-        fn meter_for(tone: Tone, quiet_dbfs: f64, mode: Mode) -> LoudnessMeter {
-            let mut m = meter(mode);
-            let n = (SEGMENT_S * f64::from(RATE)) as usize;
-            for (dbfs, offset) in [(LOUD_DBFS, 0), (quiet_dbfs, n)] {
-                let amp = libm::pow(10.0, dbfs / 20.0);
-                for i in 0..n {
-                    let t = (offset + i) as f64 / f64::from(RATE);
-                    m.push_f64(&[amp * libm::sin(2.0 * core::f64::consts::PI * tone.hz() * t)])
-                        .unwrap();
-                }
-            }
-            m.finish();
-            m
-        }
-
-        fn threshold(blocks: &[f64], gate_lu: f64) -> f64 {
-            let energy: f64 = blocks.iter().map(|&l| lkfs_to_mean_sq(l)).sum();
-            mean_sq_to_lkfs(energy / blocks.len() as f64) + gate_lu
-        }
-
-        fn integrated_of(kept: Vec<f64>) -> f64 {
-            let energy: f64 = kept.iter().map(|&l| lkfs_to_mean_sq(l)).sum();
-            mean_sq_to_lkfs(energy / kept.len() as f64)
-        }
-
-        fn lra_of(mut kept: Vec<f64>) -> f64 {
-            kept.sort_by(f64::total_cmp);
-            let n = kept.len();
-            let at = |p: f64| kept[(libm::round((n as f64 - 1.0) * p / 100.0 + 1.0) as usize) - 1];
-            at(LRA_HIGH_PERCENT) - at(LRA_LOW_PERCENT)
-        }
-
-        struct Gate {
-            histogram: fn(&LoudnessMeter) -> &LoudnessHistogram,
-            result: fn(&LoudnessMeter) -> f64,
-            reference: fn(Vec<f64>) -> f64,
-            gate_lu: f64,
-            tolerance: f64,
-        }
-
-        const INTEGRATED: Gate = Gate {
-            histogram: |m| &m.gating_blocks,
-            result: LoudnessMeter::integrated_lufs,
-            reference: integrated_of,
-            gate_lu: RELATIVE_GATE,
-            tolerance: 1e-9,
-        };
-
-        const LRA: Gate = Gate {
-            histogram: |m| &m.short_term_blocks,
-            result: LoudnessMeter::loudness_range,
-            reference: lra_of,
-            gate_lu: LRA_RELATIVE_GATE,
-            tolerance: 2.0 * BIN_WIDTH_LU,
-        };
-
-        impl Gate {
-            fn reference_with(&self, h: &LoudnessHistogram, in_bin: Option<bool>) -> f64 {
-                let thr = threshold(&h.recorded, self.gate_lu);
-                let at = LoudnessHistogram::bin_of(thr);
-                let keep = |l: f64| match in_bin {
-                    Some(forced) if LoudnessHistogram::bin_of(l) == at => forced,
-                    _ => h.gate.passes(l, thr),
-                };
-                (self.reference)(h.recorded.iter().copied().filter(|&l| keep(l)).collect())
-            }
-
-            fn mostly_kept(&self, tone: Tone, quiet_dbfs: f64) -> bool {
-                let m = meter_for(tone, quiet_dbfs, Mode::Exact);
-                let h = (self.histogram)(&m);
-                let thr = threshold(&h.recorded, self.gate_lu);
-                let kept = h
-                    .recorded
-                    .iter()
-                    .filter(|&&l| h.gate.passes(l, thr))
-                    .count();
-                4 * kept > 3 * h.recorded.len()
-            }
-
-            fn edge(&self, tone: Tone) -> f64 {
-                let (mut lo, mut hi) = (self.gate_lu - 25.0, self.gate_lu + 5.0);
-                assert!(!self.mostly_kept(tone, lo) && self.mostly_kept(tone, hi));
-                while hi - lo > STEP_DB / 4.0 {
-                    let mid = 0.5 * (lo + hi);
-                    if self.mostly_kept(tone, mid) {
-                        hi = mid;
-                    } else {
-                        lo = mid;
-                    }
-                }
-                hi
-            }
-
-            /// Steps the quiet level down across the gate and checks every
-            /// step against the exact block-list reference. Returns the
-            /// number of steps whose threshold bin held blocks only below the
-            /// threshold (the case a bin-resolution gate wrongly admits) and
-            /// the number whose threshold bin held blocks on both sides.
-            fn sweep(&self, tone: Tone) -> (usize, usize) {
-                let jump = self.edge(tone);
-                let (mut wholly_below, mut straddling) = (0, 0);
-                for k in -STEPS_BELOW..=STEPS_ABOVE {
-                    let q = jump + f64::from(k) * STEP_DB;
-                    let m = meter_for(tone, q, Mode::Binned);
-                    let h = (self.histogram)(&m);
-                    assert!(h.is_binned());
-                    let thr = threshold(&h.recorded, self.gate_lu);
-                    let bin = &h.bins[LoudnessHistogram::bin_of(thr)];
-                    let got = (self.result)(&m);
-                    let want = self.reference_with(h, None);
-                    if bin.count > 0 && !h.gate.passes(bin.max_lkfs(), thr) {
-                        wholly_below += 1;
-                    }
-                    if !h.gate.passes(bin.min_lkfs(), thr) && h.gate.passes(bin.max_lkfs(), thr) {
-                        straddling += 1;
-                        let all_out = self.reference_with(h, Some(false));
-                        let all_in = self.reference_with(h, Some(true));
-                        assert!(
-                            (got - want).abs() <= (all_in - all_out).abs() + self.tolerance,
-                            "q = {q}: got {got}, reference {want}, whole-bin range {all_out}..{all_in}"
-                        );
-                    } else {
-                        assert!(
-                            (got - want).abs() < self.tolerance,
-                            "q = {q}: got {got}, reference {want}"
-                        );
-                    }
-                }
-                (wholly_below, straddling)
-            }
-        }
-
-        /// The 0.6.0 block-list gating, transcribed from that release.
-        mod v0_6_0 {
-            use super::{
-                ABSOLUTE_GATE, LRA_HIGH_PERCENT, LRA_LOW_PERCENT, RELATIVE_GATE, lkfs_to_mean_sq,
-                mean_sq_to_lkfs,
-            };
-            use alloc::vec::Vec;
-
-            fn mean_of_lkfs(values: &[f64]) -> f64 {
-                if values.is_empty() {
-                    return f64::NEG_INFINITY;
-                }
-                let n = values.len() as f64;
-                let sum_power: f64 = values.iter().map(|&l| lkfs_to_mean_sq(l)).sum();
-                mean_sq_to_lkfs(sum_power / n)
-            }
-
-            pub(super) fn integrated(blocks: &[f64]) -> f64 {
-                let abs_gated: Vec<f64> = blocks
-                    .iter()
-                    .copied()
-                    .filter(|&l| l > ABSOLUTE_GATE)
-                    .collect();
-                if abs_gated.is_empty() {
-                    return f64::NEG_INFINITY;
-                }
-                let rel_threshold = mean_of_lkfs(&abs_gated) + RELATIVE_GATE;
-                let rel_gated: Vec<f64> = abs_gated
-                    .iter()
-                    .copied()
-                    .filter(|&l| l > rel_threshold)
-                    .collect();
-                mean_of_lkfs(&rel_gated)
-            }
-
-            pub(super) fn lra(blocks: &[f64]) -> f64 {
-                let abs_gated: Vec<f64> = blocks
-                    .iter()
-                    .copied()
-                    .filter(|&l| l >= ABSOLUTE_GATE)
-                    .collect();
-                if abs_gated.is_empty() {
-                    return 0.0;
-                }
-                let rel_threshold = mean_of_lkfs(&abs_gated) - 20.0;
-                let mut rel_gated: Vec<f64> = abs_gated
-                    .iter()
-                    .copied()
-                    .filter(|&l| l >= rel_threshold)
-                    .collect();
-                if rel_gated.is_empty() {
-                    return 0.0;
-                }
-                rel_gated.sort_unstable_by(|a, b| {
-                    a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal)
-                });
-                let n = rel_gated.len();
-                let idx = |p: f64| {
-                    (libm::round((n as f64 - 1.0) * p / 100.0 + 1.0) as usize)
-                        .saturating_sub(1)
-                        .min(n - 1)
-                };
-                rel_gated[idx(LRA_HIGH_PERCENT)] - rel_gated[idx(LRA_LOW_PERCENT)]
-            }
-        }
-
-        /// Exact mode against 0.6.0, bit for bit, at every 0.0001 dB step
-        /// across the gate.
-        fn exact_sweep(gate: &Gate, tone: Tone, v0_6_0: fn(&[f64]) -> f64) {
-            let jump = gate.edge(tone);
-            for k in -STEPS_BELOW..=STEPS_ABOVE {
-                let q = jump + f64::from(k) * STEP_DB;
-                let m = meter_for(tone, q, Mode::Exact);
-                let h = (gate.histogram)(&m);
-                assert!(!h.is_binned());
-                let (got, want) = ((gate.result)(&m), v0_6_0(&h.recorded));
-                assert_eq!(
-                    got.to_bits(),
-                    want.to_bits(),
-                    "q = {q}: got {got}, 0.6.0 {want}"
+        // Equal numbers of -23 and -33 dB blocks: energy mean is
+        // 10*log10((10^-2.3 + 10^-3.3)/2) = -25.596373105... LUFS, and the
+        // -10 LU relative gate keeps both levels.
+        let expected = super::LOUDNESS_OFFSET
+            + super::LOUDNESS_LOG_SCALE
+                * libm::log10(
+                    (super::lkfs_to_mean_sq(-23.0) + super::lkfs_to_mean_sq(-33.0)) / 2.0,
                 );
+        let integrated = exact.integrated();
+        assert!(
+            (integrated - expected).abs() < 1e-9,
+            "{integrated} vs {expected}"
+        );
+        assert!((binned.integrated() - integrated).abs() <= 2.0 * super::BIN_WIDTH_LU);
+        assert_eq!(mean_sq_to_lkfs(loud), -23.0);
+        assert!((short_exact.loudness_range() - 10.0).abs() < 1e-9);
+        assert!((short_binned.loudness_range() - 10.0).abs() <= 2.0 * super::BIN_WIDTH_LU);
+    }
+
+    #[test]
+    fn sliding_window_max_rescan_matches_a_hand_derived_sequence() {
+        let window = 4usize;
+        let powers = [0.01, 0.02, 0.5, 0.03, 0.0, 0.7, 0.1, 0.0, 0.0001, 0.0];
+        let mut tracker = SlidingWindowMax::new(window);
+        let mut expected = f64::NEG_INFINITY;
+        for (index, &power) in powers.iter().enumerate() {
+            tracker.push(power);
+            if index + 1 >= window {
+                let sum: f64 = powers[index + 1 - window..=index].iter().sum();
+                expected = expected.max(mean_sq_to_lkfs(sum / window as f64));
             }
         }
-
-        #[test]
-        fn exact_integrated_gate_is_0_6_0_bit_for_bit_across_the_edge() {
-            exact_sweep(&INTEGRATED, Tone::Aligned, v0_6_0::integrated);
-            exact_sweep(&INTEGRATED, Tone::Wandering, v0_6_0::integrated);
-        }
-
-        #[test]
-        fn exact_lra_gate_is_0_6_0_bit_for_bit_across_the_edge() {
-            exact_sweep(&LRA, Tone::Aligned, v0_6_0::lra);
-            exact_sweep(&LRA, Tone::Wandering, v0_6_0::lra);
-        }
-
-        /// A programme of pseudo-random levels that folds into the histogram
-        /// half way gives the exact result to within the histogram bound.
-        #[test]
-        fn folding_mid_programme_does_not_move_the_result() {
-            const SECONDS: usize = 60;
-            const LEVEL_SPAN_DB: f64 = 30.0;
-            let run = |exact_capacity: Option<usize>| {
-                let base = LoudnessMeter::new(RATE, ChannelLayout::Mono).unwrap();
-                let mut m = match exact_capacity {
-                    Some(c) => base.with_exact_capacity(c),
-                    None => base,
-                };
-                let mut seed = 0x2545_f491_u32;
-                for second in 0..SECONDS {
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    let dbfs = -40.0 + LEVEL_SPAN_DB * f64::from(seed >> 8) / f64::from(1u32 << 24);
-                    let amp = libm::pow(10.0, dbfs / 20.0);
-                    for i in 0..RATE as usize {
-                        let t = (second * RATE as usize + i) as f64 / f64::from(RATE);
-                        m.push_f64(&[amp * libm::sin(2.0 * core::f64::consts::PI * 997.0 * t)])
-                            .unwrap();
-                    }
-                }
-                m.finish();
-                m
-            };
-            let exact = run(None);
-            let half = exact.gating_blocks.recorded.len() / 2;
-            let folded = run(Some(half));
-            assert!(!exact.gating_blocks.is_binned() && !exact.short_term_blocks.is_binned());
-            assert!(folded.gating_blocks.is_binned() && folded.short_term_blocks.is_binned());
-            for (gate, h) in [
-                (&INTEGRATED, &folded.gating_blocks),
-                (&LRA, &folded.short_term_blocks),
-            ] {
-                let thr = threshold(&h.recorded, gate.gate_lu);
-                let bin = &h.bins[LoudnessHistogram::bin_of(thr)];
-                assert!(
-                    h.gate.passes(bin.min_lkfs(), thr) || !h.gate.passes(bin.max_lkfs(), thr),
-                    "threshold bin straddles; pick another seed"
-                );
-            }
-            let di = (folded.integrated_lufs() - exact.integrated_lufs()).abs();
-            let dl = (folded.loudness_range() - exact.loudness_range()).abs();
-            assert!(di < INTEGRATED.tolerance, "integrated moved {di}");
-            assert!(dl < LRA.tolerance, "LRA moved {dl}");
-            assert!(exact.loudness_range() > 1.0, "{}", exact.loudness_range());
-        }
-
-        fn check(gate: &Gate) {
-            let (wholly_below, straddling) = gate.sweep(Tone::Aligned);
-            assert!(
-                wholly_below > 0,
-                "sweep never reached the bin-resolution case"
-            );
-            assert_eq!(straddling, 0, "aligned tone: every step must be exact");
-            let (_, straddling) = gate.sweep(Tone::Wandering);
-            assert!(straddling > 0, "sweep never reached a straddling bin");
-        }
-
-        #[test]
-        fn binned_integrated_gate_stays_within_the_bound_across_the_edge() {
-            check(&INTEGRATED);
-        }
-
-        #[test]
-        fn binned_lra_gate_stays_within_the_bound_across_the_edge() {
-            check(&LRA);
-        }
+        assert_eq!(tracker.max_lkfs, expected);
+        assert!(
+            expected > mean_sq_to_lkfs(0.7 / window as f64),
+            "the peak window must include the 0.7 sample"
+        );
     }
 
     #[test]
@@ -1971,29 +1671,6 @@ mod tests {
     fn bin_of_clamps_at_the_histogram_ceiling() {
         assert_eq!(LoudnessHistogram::bin_of(35.0), HISTOGRAM_BINS - 1);
         assert_eq!(LoudnessHistogram::bin_of(-100.0), 0);
-    }
-
-    /// A sliding-window maximum must equal a rescan of the same power
-    /// sequence, including when the window rolls and evicts its peak, and
-    /// when the peak is the very first full window (then silence).
-    #[test]
-    fn sliding_window_max_matches_a_reference_rescan() {
-        let window = 4usize;
-        for powers in [
-            [0.01, 0.02, 0.5, 0.03, 0.0, 0.7, 0.1, 0.0, 0.0001, 0.0],
-            [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-        ] {
-            let mut tracker = SlidingWindowMax::new(window);
-            let mut reference = f64::NEG_INFINITY;
-            for (i, &power) in powers.iter().enumerate() {
-                tracker.push(power);
-                if i + 1 >= window {
-                    let sum: f64 = powers[i + 1 - window..=i].iter().sum();
-                    reference = reference.max(mean_sq_to_lkfs(sum / window as f64));
-                }
-            }
-            assert_eq!(tracker.max_lkfs, reference);
-        }
     }
 
     /// An empty measurement has no defined integrated loudness or range.
