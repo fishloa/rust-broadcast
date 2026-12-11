@@ -600,24 +600,31 @@ pub(super) enum Fourcc {
 }
 
 /// The `TimestampOffsetNano` of a message's `ModEx` signals, at the stream's
-/// millisecond clock: rounded to the nearest millisecond. An offset past the
-/// specification's 999 999 ns is reported and not applied.
+/// millisecond clock: rounded to the nearest millisecond. The offset is a
+/// part of one millisecond ("storing values up to 999,999 ns"), so a message
+/// has one: the first valid signal is applied, and each further one, like an
+/// offset past 999 999 ns, is reported and not applied, so a hostile tag
+/// cannot move its sample past the next one.
 fn nano_offset_ms(mod_ex: &[ModEx<'_>], span: TagSpan, events: &mut VecDeque<DemuxEvent>) -> i64 {
-    let mut total = 0i64;
+    let mut applied = None;
     for nanos in mod_ex.iter().filter_map(ModEx::timestamp_offset_nanos) {
-        if nanos > MAX_TIMESTAMP_OFFSET_NANOS {
-            report(
-                events,
-                span,
-                DamageKind::MetadataUninterpreted,
-                Severity::Informational,
-                "E-RTMP TimestampOffsetNano past 999 999 ns",
-            );
+        let refusal = if nanos > MAX_TIMESTAMP_OFFSET_NANOS {
+            "E-RTMP TimestampOffsetNano past 999 999 ns"
+        } else if applied.is_some() {
+            "E-RTMP TimestampOffsetNano repeated in one message"
+        } else {
+            applied = Some(i64::from((nanos + ROUNDING_NANOS) / NANOS_PER_MILLI));
             continue;
-        }
-        total += i64::from((nanos + ROUNDING_NANOS) / NANOS_PER_MILLI);
+        };
+        report(
+            events,
+            span,
+            DamageKind::MetadataUninterpreted,
+            Severity::Informational,
+            refusal,
+        );
     }
-    total
+    applied.unwrap_or(0)
 }
 
 /// The coded size `onMetaData` states for a track: the top-level `width` and
