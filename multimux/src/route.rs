@@ -2663,6 +2663,16 @@ impl RouteHandle {
         self.window_segments_cap
     }
 
+    fn release_publisher(&self, program: ProgramId, trunk: &Arc<Trunk>) {
+        let mut active = self.active_publisher.write();
+        if active
+            .get(&program)
+            .is_some_and(|owner| Arc::ptr_eq(owner, trunk))
+        {
+            active.remove(&program);
+        }
+    }
+
     /// Publish `program`'s `Trunk` into this route's registry, building its
     /// `ProgramServing` bundle (`HlsOrigin`+`DashState`) the first time —
     /// the ingest side's write. Two kinds of caller: every driver-backed
@@ -2784,10 +2794,7 @@ impl RouteHandle {
                     %error,
                     "cannot continue this program's numbering; program not published"
                 );
-                let mut active = self.active_publisher.write();
-                if active.get(&program).is_some_and(|o| Arc::ptr_eq(o, &trunk)) {
-                    active.remove(&program);
-                }
+                self.release_publisher(program, &trunk);
                 return;
             }
         };
@@ -2812,10 +2819,7 @@ impl RouteHandle {
                     error = %e,
                     "cannot build this program's serving state; program not published"
                 );
-                let mut active = self.active_publisher.write();
-                if active.get(&program).is_some_and(|o| Arc::ptr_eq(o, &trunk)) {
-                    active.remove(&program);
-                }
+                self.release_publisher(program, &trunk);
                 return;
             }
         };
