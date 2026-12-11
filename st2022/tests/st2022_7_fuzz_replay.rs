@@ -1,7 +1,13 @@
-//! Regression replay of the minimized st2022_seamless fuzz crash c444...
-//! Checks are the fuzz target's: emitted once, in order, every gap reported.
+//! Every crash the `st2022_seamless` fuzz target found, replayed through the
+//! target's own scenario: the source stream the generator describes is the
+//! truth, never the merger's ordinals. Between two `Resynchronised` reports
+//! the output is one stream in source order with every index between two
+//! delivered packets reported lost, starting at its source sequence number;
+//! no datagram comes out twice within a wrap of output positions even across
+//! a report (ST 2022-7:2019 §7 and Annex A); the merger never holds more than
+//! `max_waiting`.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use broadcast_core::damage::DamageKind;
@@ -13,7 +19,228 @@ use st2022::seamless::{
 
 const HEADER: usize = 12;
 const START: u64 = 4 * 65_536;
-const INPUT: &[u8] = &[49, 0, 0, 0, 1, 4, 11, 0, 0, 4, 133, 146, 182, 182, 12, 4, 182, 133];
+const WRAP: u64 = 65_536;
+
+const ARTIFACTS: &[(&str, &[u8])] = &[
+    (
+        "crash-0372d72f7993853e6c91ff19a8fba3b3142ce566",
+        &[
+            37, 35, 1, 35, 35, 15, 0, 0, 0, 0, 0, 50, 35, 35, 255, 0, 48, 0, 1, 35, 35, 35, 35, 35,
+            35, 1, 51, 0, 0, 0, 255, 224, 224, 224, 224, 224, 255, 255, 255, 255, 255, 255, 255, 0,
+            255, 255, 0, 0, 119, 1, 1, 0, 0, 10, 138, 112, 0, 17, 69, 154, 255, 255, 224, 224, 224,
+            224, 255, 33, 255, 255, 255, 88, 0, 0, 0, 0, 0, 16, 146, 146, 44, 0, 255, 64, 5, 0, 0,
+            0, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "crash-259865279832033a398ca897802fe07a228df540",
+        &[
+            5, 1, 2, 0, 0, 0, 0, 0, 0, 0, 8, 0, 1, 0, 0, 10, 138, 112, 0, 0, 0, 219, 219, 219, 25,
+            25, 219, 91, 25, 25, 25, 219, 25, 219, 219, 219, 245, 83, 83, 83, 83, 83, 83, 83, 83,
+            83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 219, 83, 83, 83, 83, 83, 83, 83, 83, 83,
+            83, 83, 83, 83, 83, 83, 219, 10, 112, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83,
+            83, 83, 83, 83, 112,
+        ],
+    ),
+    (
+        "crash-266b171df5a53e7ebca7c5748d42d8300a5392cd",
+        &[
+            0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 138, 10, 138, 10, 0, 3, 251, 248, 0, 138, 10, 138, 0,
+            0, 0, 0, 0,
+        ],
+    ),
+    (
+        "crash-791894be100f3192acbe01faa1661c61d1a94433",
+        &[
+            35, 4, 0, 73, 146, 36, 146, 0, 0, 35, 15, 35, 1, 35, 4, 201, 220, 42, 218, 35, 35, 35,
+            35, 112, 112, 112, 112, 3, 0, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 1, 11, 201, 220, 42, 218, 35, 35, 35, 35, 112, 112, 112, 112, 17, 17, 0, 0, 8, 0,
+            17, 17, 3, 48, 0, 0, 8, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "crash-c4441c83dffb56996ac98c2e970375f44800ba3a",
+        &[
+            49, 0, 0, 0, 1, 4, 11, 0, 0, 4, 133, 146, 182, 182, 12, 4, 182, 133, 3,
+        ],
+    ),
+    (
+        "minimized-from-0372d72f7993853e6c91ff19a8fba3b3142ce566",
+        &[
+            37, 35, 1, 35, 35, 15, 0, 0, 0, 0, 0, 50, 35, 35, 255, 0, 48, 0, 1, 35, 35, 35, 35, 35,
+            35, 1, 51, 0, 0, 0, 255, 224, 224, 224, 224, 224, 255, 255, 255, 255, 255, 255, 255, 0,
+            255, 255, 0, 0, 119, 1, 1, 0, 0, 10, 138, 112, 0, 17, 69, 154, 255, 255, 224, 224, 224,
+            224, 255, 44, 0, 255, 64, 5, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-0798fb0ea3b82d9c02a797c1d7fb6a2a9d0484f4",
+        &[
+            35, 4, 0, 73, 146, 36, 146, 0, 0, 1, 11, 201, 220, 42, 218, 35, 112, 112, 17, 17, 0, 0,
+            8, 0, 17, 211, 8, 0, 1, 202, 154, 59, 0, 0, 0, 1, 11, 201, 220, 42, 218, 35, 112, 112,
+            112, 17, 17, 0, 0, 8, 0, 0, 8, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-07cc0d9c16c3192ca6647c6eb62ca0d7f79d7e3c",
+        &[
+            5, 1, 2, 0, 0, 0, 0, 0, 0, 0, 8, 0, 1, 0, 0, 10, 138, 112, 0, 0, 0, 219, 219, 83, 83,
+            83, 83, 83, 83, 112,
+        ],
+    ),
+    (
+        "minimized-from-120e135b42a3cb5b36056f9540d026293d74bf40",
+        &[
+            35, 4, 0, 73, 146, 36, 146, 0, 0, 1, 11, 201, 220, 42, 218, 35, 112, 112, 17, 17, 0, 0,
+            8, 0, 17, 211, 8, 0, 1, 202, 154, 59, 0, 0, 0, 1, 11, 201, 220, 42, 218, 35, 112, 112,
+            112, 17, 17, 0, 0, 8, 0, 17, 17, 3, 48, 0, 0, 8, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-259865279832033a398ca897802fe07a228df540",
+        &[
+            5, 1, 2, 0, 0, 0, 0, 0, 0, 0, 8, 0, 1, 0, 0, 10, 138, 112, 0, 0, 0, 219, 219, 83, 83,
+            83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 219, 10, 112, 83, 83, 83, 83, 83, 83, 83,
+            83, 83, 83, 83, 83, 83, 83, 83, 83, 112,
+        ],
+    ),
+    (
+        "minimized-from-266b171df5a53e7ebca7c5748d42d8300a5392cd",
+        &[
+            0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 138, 10, 138, 10, 0, 3, 251, 248, 0, 138, 10, 138, 0,
+            0, 0,
+        ],
+    ),
+    (
+        "minimized-from-2c4e91dc29755e8c0e5bc03ebdd535ac431e7d2b",
+        &[
+            35, 4, 0, 73, 146, 36, 146, 0, 0, 1, 11, 201, 220, 42, 218, 35, 112, 112, 17, 17, 0, 0,
+            8, 0, 17, 211, 8, 0, 1, 202, 154, 59, 0, 0, 0, 1, 11, 201, 220, 42, 112, 112, 17, 17,
+            0, 0, 8, 0, 0, 8, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-2f778ee8e2b5fa176e849e2a58d6272b203426e6",
+        &[
+            37, 35, 1, 35, 35, 15, 0, 0, 0, 0, 0, 50, 35, 35, 35, 35, 35, 1, 51, 0, 0, 0, 255, 224,
+            224, 224, 224, 224, 255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 0, 0, 119, 1, 1, 0,
+            0, 10, 138, 112, 0, 17, 69, 154, 255, 255, 224, 224, 224, 224, 255, 44, 0, 255, 64, 5,
+            0, 0, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-52a33e50437bc2f4a46e562d43ccef8b5ec631ab",
+        &[
+            35, 4, 0, 73, 146, 36, 146, 0, 0, 1, 11, 201, 220, 42, 218, 35, 112, 112, 17, 17, 0, 0,
+            8, 0, 17, 211, 8, 0, 1, 202, 154, 59, 0, 0, 0, 1, 11, 201, 220, 42, 112, 112, 17, 17,
+            0, 0, 0, 0, 0, 8, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-791894be100f3192acbe01faa1661c61d1a94433",
+        &[
+            35, 4, 0, 73, 146, 36, 146, 0, 0, 35, 15, 0, 0, 1, 11, 201, 220, 42, 218, 35, 35, 35,
+            35, 112, 112, 112, 112, 17, 17, 0, 0, 8, 0, 17, 211, 252, 157, 8, 0, 8, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 1, 11, 201, 220, 42, 218, 35, 112, 112, 112, 17, 17, 0, 0, 8, 0, 17, 17, 3,
+            48, 0, 0, 8, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-875ce4e2957f73e144b8307d3342b7771c702f08",
+        &[
+            37, 35, 1, 35, 35, 15, 0, 0, 0, 0, 0, 255, 224, 224, 255, 255, 255, 255, 255, 0, 255,
+            255, 0, 0, 119, 1, 1, 0, 0, 10, 255, 255, 224, 224, 224, 224, 255, 44, 0, 255, 64, 5,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-923e58697b106151126948e38b59aeff5e134f5f",
+        &[
+            37, 35, 1, 35, 35, 15, 0, 0, 0, 0, 0, 50, 35, 35, 35, 35, 35, 1, 51, 0, 0, 0, 255, 224,
+            224, 224, 224, 224, 255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 0, 0, 119, 1, 1, 0,
+            0, 10, 138, 112, 0, 17, 69, 154, 255, 255, 224, 224, 224, 224, 255, 44, 0, 255, 64, 5,
+            0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-ab37700d78091da193578172aaa5847735b1e2a9",
+        &[
+            35, 4, 0, 73, 146, 36, 146, 0, 0, 35, 15, 0, 0, 1, 11, 201, 220, 42, 218, 35, 35, 35,
+            35, 112, 112, 112, 112, 17, 17, 0, 0, 8, 0, 17, 211, 8, 0, 1, 202, 154, 59, 0, 0, 0, 1,
+            11, 201, 220, 42, 218, 35, 112, 112, 112, 17, 17, 0, 0, 8, 0, 17, 17, 3, 48, 0, 0, 8,
+            0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-b0840282d9f5fbc54bab3433f9c65a83722662ca",
+        &[
+            37, 35, 1, 35, 35, 15, 0, 0, 0, 0, 0, 255, 224, 224, 255, 255, 255, 255, 255, 0, 255,
+            255, 0, 0, 119, 1, 1, 0, 0, 10, 255, 255, 224, 224, 224, 224, 255, 44, 0, 255, 64, 5,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-c4441c83dffb56996ac98c2e970375f44800ba3a",
+        &[
+            49, 0, 0, 0, 1, 4, 11, 0, 0, 4, 133, 146, 182, 182, 12, 4, 182, 133,
+        ],
+    ),
+    (
+        "minimized-from-c7baf980218cab1ca217a350ccbf00eca20c2b78",
+        &[
+            37, 35, 1, 35, 35, 15, 0, 0, 0, 0, 0, 0, 0, 11, 255, 255, 255, 255, 255, 0, 255, 255,
+            0, 0, 119, 1, 1, 0, 0, 10, 255, 255, 224, 224, 224, 224, 255, 44, 0, 255, 0, 0, 0, 0,
+            0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-c93a4da078b5b223ed8fcf070e848d0ae4319405",
+        &[
+            0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 138, 10, 138, 10, 0, 3, 251, 248, 0, 138, 10, 138, 0,
+            0,
+        ],
+    ),
+    (
+        "minimized-from-cadff9fc80460b9184866ae70b61e94692e97fd4",
+        &[
+            37, 35, 1, 35, 35, 15, 0, 0, 0, 0, 0, 50, 35, 35, 35, 35, 35, 1, 51, 0, 0, 0, 255, 224,
+            224, 224, 224, 224, 255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 0, 0, 119, 1, 1, 0,
+            0, 10, 255, 255, 224, 224, 224, 224, 255, 44, 0, 255, 64, 5, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-dfb0a233ad0407810e2843eaf8a10f47eba61bd7",
+        &[
+            37, 35, 1, 35, 35, 15, 0, 0, 0, 0, 51, 0, 0, 0, 255, 224, 224, 224, 224, 224, 255, 255,
+            255, 255, 255, 255, 255, 0, 255, 255, 0, 0, 119, 1, 1, 0, 0, 10, 255, 255, 224, 224,
+            224, 224, 255, 44, 0, 255, 64, 5, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-f4c19382a2e51c2937819c4d73786e69f8265dfd",
+        &[
+            35, 4, 0, 73, 146, 36, 146, 0, 0, 35, 15, 0, 0, 1, 11, 201, 220, 42, 218, 35, 35, 35,
+            35, 112, 112, 112, 112, 17, 17, 0, 0, 8, 0, 17, 211, 8, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 1, 11, 201, 220, 42, 218, 35, 112, 112, 112, 17, 17, 0, 0, 8, 0, 17, 17, 3, 48, 0,
+            0, 8, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-f84d1f2c4f8cf3c3b8b33202ca4c5181c1019c2c",
+        &[
+            35, 4, 0, 73, 146, 36, 146, 0, 0, 1, 11, 201, 220, 42, 218, 35, 35, 35, 35, 112, 112,
+            112, 112, 17, 17, 0, 0, 8, 0, 17, 211, 8, 0, 1, 202, 154, 59, 0, 0, 0, 1, 11, 201, 220,
+            42, 218, 35, 112, 112, 112, 17, 17, 0, 0, 8, 0, 17, 17, 3, 48, 0, 0, 8, 0, 0, 0, 0, 0,
+        ],
+    ),
+    (
+        "minimized-from-fe6c8f182b4709097b55e2e95ab3d791d5945b8b",
+        &[
+            5, 1, 2, 0, 0, 0, 8, 0, 1, 0, 0, 10, 138, 112, 0, 0, 0, 219, 219, 83, 83, 83, 83, 83,
+            83, 112,
+        ],
+    ),
+];
 
 struct Path {
     stream: u32,
@@ -41,7 +268,8 @@ fn identity(d: &[u8]) -> (u32, u64) {
 struct Truth {
     first_seqs: Vec<u16>,
     last: Option<(u32, u64)>,
-    emitted: BTreeSet<(u32, u64)>,
+    emitted: BTreeMap<(u32, u64), u64>,
+    passed: u64,
     runs: Vec<(u16, u64)>,
     next_ordinal: Option<u64>,
 }
@@ -71,12 +299,18 @@ impl Truth {
         match output {
             MergeOutput::Packet(packet) => {
                 let (stream, index) = identity(packet.datagram());
-                assert!(
-                    self.emitted.insert((stream, index)),
-                    "datagram {index} of stream {stream} emitted twice"
-                );
+                if let Some(at) = self.emitted.insert((stream, index), self.passed) {
+                    assert!(
+                        self.passed - at >= WRAP,
+                        "datagram {index} of stream {stream} emitted twice within a wrap"
+                    );
+                }
+                self.passed += 1;
                 if let Some((current, last)) = self.last {
-                    assert_eq!(stream, current, "another stream without a resynchronisation");
+                    assert_eq!(
+                        stream, current,
+                        "another stream without a resynchronisation"
+                    );
                     assert!(index > last, "index {index} after {last}: out of order");
                 }
                 self.check_runs(Some(index));
@@ -93,6 +327,7 @@ impl Truth {
                     assert_eq!(loss.ordinal(), n, "loss ordinal out of step");
                 }
                 self.next_ordinal = Some(loss.ordinal() + loss.count());
+                self.passed += loss.count();
                 self.runs.push((loss.first().get(), loss.count()));
             }
             MergeOutput::Damage(damage) if damage.kind() == DamageKind::Resynchronised => {
@@ -106,9 +341,10 @@ impl Truth {
     }
 }
 
-#[test]
-fn the_minimized_fuzz_crash_accounts_for_every_index() {
-    let data = INPUT;
+fn replay(data: &[u8]) {
+    if data.len() < 8 {
+        return;
+    }
     let paths = (data[0] % 4) as usize + 1;
     let bounds = MergeBounds::for_profile(Profile::Server, ReceiverClass::A, StreamClass::Sbr)
         .with_max_held(1usize << (data[1] % 18))
@@ -137,11 +373,11 @@ fn the_minimized_fuzz_crash_accounts_for_every_index() {
         assert!(merger.held() <= bounds.max_waiting(paths));
     };
     for record in data[8..].chunks(4) {
-        let [op, first, second, third] = [0, 1, 2, 3].map(|i| record.get(i).copied().unwrap_or(0));
-        now += u64::from(first) * tick;
+        let [op, a, b, c] = [0, 1, 2, 3].map(|i| record.get(i).copied().unwrap_or(0));
+        now += u64::from(a) * tick;
         let at = Instant::from_nanos(now);
-        let path_index = usize::from(op >> 4) % paths;
-        let path = &mut cursors[path_index];
+        let p = usize::from(op >> 4) % paths;
+        let path = &mut cursors[p];
         let mut after_run = None;
         let sent = match op & 0x0F {
             0..=5 => {
@@ -150,21 +386,21 @@ fn the_minimized_fuzz_crash_accounts_for_every_index() {
             }
             6 | 7 => {
                 let run = if op & 0x0F == 6 {
-                    u64::from(second)
+                    u64::from(b)
                 } else {
-                    u64::from(u16::from_be_bytes([second, third]) & 0x7FFF)
+                    u64::from(u16::from_be_bytes([b, c]) & 0x7FFF)
                 };
                 path.cursor += 2 + run;
                 after_run = Some(path.cursor - 1);
                 Some(path.cursor)
             }
-            8 | 9 => path.cursor.checked_sub(u64::from(second % 64)),
+            8 | 9 => path.cursor.checked_sub(u64::from(b % 64)),
             10 => {
                 if path.stream as usize + 1 == truth.first_seqs.len() {
-                    truth.first_seqs.push(u16::from_be_bytes([second, third]));
+                    truth.first_seqs.push(u16::from_be_bytes([b, c]));
                 }
                 path.stream += 1;
-                path.cursor = u64::from(second);
+                path.cursor = u64::from(b);
                 Some(path.cursor)
             }
             11 | 12 => {
@@ -172,9 +408,7 @@ fn the_minimized_fuzz_crash_accounts_for_every_index() {
                 None
             }
             13 => {
-                merger
-                    .feed((PathId::new(path_index), vec![first, second, third]), at)
-                    .unwrap();
+                merger.feed((PathId::new(p), vec![a, b, c]), at).unwrap();
                 None
             }
             _ => {
@@ -185,12 +419,22 @@ fn the_minimized_fuzz_crash_accounts_for_every_index() {
         };
         for index in after_run.into_iter().chain(sent) {
             let first_seq = truth.first_seqs[path.stream as usize];
-            let packet = datagram(path.stream, first_seq, index);
-            merger.feed((PathId::new(path_index), packet), at).unwrap();
+            let d = datagram(path.stream, first_seq, index);
+            merger.feed((PathId::new(p), d), at).unwrap();
         }
         drain(&mut merger, &mut truth);
     }
     merger.finish().unwrap();
     drain(&mut merger, &mut truth);
     truth.check_runs(None);
+}
+
+#[test]
+fn every_fuzz_crash_replays_clean() {
+    let failed: Vec<&str> = ARTIFACTS
+        .iter()
+        .filter(|(_, input)| std::panic::catch_unwind(|| replay(input)).is_err())
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(failed, Vec::<&str>::new(), "fuzz crashes that still fail");
 }
