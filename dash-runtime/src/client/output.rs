@@ -354,6 +354,17 @@ pub enum Output {
     /// [`DashClientConfig::damage_policy`](crate::client::DashClientConfig::damage_policy);
     /// with `Fail` the presentation ends with `Fatal(FatalKind::Damage)`.
     Damage(broadcast_core::damage::Damage),
+    /// The samples of `track_id` that follow, up to the next `PresentFrom`
+    /// or `Discontinuity`, are decoded but shown only from presentation time
+    /// `pts` (the track's timescale): a cut inside a GOP (a seek target, the
+    /// return from an alternative presentation) starts decoding at the sync
+    /// sample before it.
+    PresentFrom {
+        /// Session track id.
+        track_id: TrackId,
+        /// First presentation time to show.
+        pts: i64,
+    },
     /// A non-fatal observation.
     Notice(Notice),
     /// The UTC clock has its first anchor, or its source changed (23009-1

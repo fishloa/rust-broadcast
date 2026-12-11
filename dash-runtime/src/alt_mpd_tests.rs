@@ -157,7 +157,7 @@ fn loaded(mpd: &Mpd, resolve: bool) -> AltScheduler {
 /// interval; returning into it is not an entry, also around a nested event.
 #[test]
 fn a_return_into_an_outer_event_does_not_execute_it_again() {
-    let mpd = two_events("maxDuration=\"10\"", "maxDuration=\"10\"");
+    let mpd = two_events("maxDuration=\"10\" clip=\"false\"", "maxDuration=\"10\"");
     let mut sch = loaded(&mpd, true);
     assert_eq!(execute(sch.on_playhead(s(0))).1, Some(s(10)));
     assert_eq!(resume(sch.on_alt_ended(s(10), None)), s(10));
@@ -503,4 +503,21 @@ fn an_event_without_id_or_presentation_is_an_error() {
             .unwrap()
             .is_err()
     );
+}
+
+/// Owner decision 2026-12-11: a no-jump event reached by seeking past it
+/// plays its alternative content from the start for its whole allowed
+/// duration (APDA computed as if on time), even when clip arithmetic at
+/// PHPend gives 0, and the main presentation resumes at the seek target.
+#[test]
+fn a_skipped_no_jump_event_plays_in_full_and_returns_to_the_seek_target() {
+    let mpd = parse(b"<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" minBufferTime=\"PT1S\" mediaPresentationDuration=\"PT60S\"><Period id=\"0\"><EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\" timescale=\"1000\"><Event presentationTime=\"1000\" duration=\"1000\" id=\"7\"><ReplacePresentation uri=\"a.mpd\" maxDuration=\"500\" noJump=\"1\" startWithOffset=\"true\"/></Event></EventStream></Period></MPD>");
+    let ev = events(&mpd, None).remove(0);
+    let mut sch = scheduler(ev, s(0), Some(s(3)));
+    sch.on_seek_start(s(0));
+    assert_eq!(
+        execute(sch.on_seek_end(ms(2100))),
+        (Duration::ZERO, Some(ms(500)))
+    );
+    assert_eq!(resume(sch.on_alt_ended(ms(500), None)), ms(2100));
 }

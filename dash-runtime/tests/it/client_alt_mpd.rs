@@ -755,13 +755,17 @@ fn a_period_renumbered_by_an_update_keeps_its_own_events() {
     let a = format!(
         "<Period id=\"a\" start=\"PT0S\"><EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\"><Event presentationTime=\"50\" duration=\"10\" id=\"1\"><ReplacePresentation uri=\"http://ads.test/x.mpd\"/></Event></EventStream>{set}</Period>"
     );
-    let b = format!("<Period id=\"b\" start=\"PT30S\">{set}</Period>");
+    let b = format!(
+        "<Period id=\"b\" start=\"PT30S\"><EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\"><Event presentationTime=\"20\" duration=\"10\" id=\"2\"><ReplacePresentation uri=\"http://ads.test/y.mpd\" earliestResolutionTimeOffset=\"0\"/></Event></EventStream>{set}</Period>"
+    );
     let c = format!("<Period id=\"c\" start=\"PT300S\">{set}</Period>");
     let v1 = mpd(&format!("{a}{b}"));
     let v2 = mpd(&format!("{b}{c}"));
     let main_url = "http://dash.test/live.mpd";
     let mut origin = Origin::new()
         .doc(main_url, v2.into_bytes())
+        .doc("http://ads.test/y.mpd", ad_mpd())
+        .mount("ads.test", "")
         .fault(common::loopback::Fault {
             needle: main_url.to_owned(),
             kind: common::loopback::FaultKind::Replace(v1.into_bytes()),
@@ -800,6 +804,12 @@ fn a_period_renumbered_by_an_update_keeps_its_own_events() {
         "Period a's event fired in Period b: {:?}",
         files(&run)
     );
+    assert!(
+        files(&run).iter().any(|u| u.contains("y.mpd")),
+        "Period b's own event fired after the update: {:?}",
+        files(&run)
+    );
+    assert!(alt_starts(&run).iter().any(|s| s.0 == 2));
 }
 
 /// An `@uri` that does not form a URL is reported and the main presentation
@@ -816,4 +826,351 @@ fn an_unusable_uri_is_reported_and_skipped() {
         o,
         Output::Notice(dash_runtime::client::Notice::AlternativeMpdFailed)
     )));
+}
+
+fn first_video_after(run: &Run, marker: fn(&Output) -> bool) -> Option<(bool, i64)> {
+    let mut seen = false;
+    for o in &run.outputs {
+        if marker(o) {
+            seen = true;
+            continue;
+        }
+        if let (true, Output::Samples { track_id, samples }) = (seen, o)
+            && track_id.value() == 1
+            && let Some(s) = samples.first()
+        {
+            return Some((s.flags.is_sync, s.timing.and_then(|t| t.pts()).unwrap_or(0)));
+        }
+    }
+    None
+}
+
+/// The cut at RT keeps decoding whole: main video after the ad starts at a
+/// sync sample, and a `PresentFrom` tells the host which samples before RT
+/// are decoded but not shown.
+#[test]
+fn main_video_after_the_ad_starts_at_a_sync_sample() {
+    let run = play(
+        with_events(&format!(
+            "<EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:insert:2025\" timescale=\"1000\"><Event presentationTime=\"1000\" duration=\"2000\" id=\"7\"><InsertPresentation uri=\"{AD}\" maxDuration=\"2000\"/></Event></EventStream>"
+        )),
+        None,
+    );
+    let (sync, _) = first_video_after(&run, |o| matches!(o, Output::AlternativeEnded { .. }))
+        .expect("main video after the ad");
+    assert!(sync, "a headless GOP after the return");
+    assert!(run.outputs.iter().any(|o| matches!(
+        o,
+        Output::PresentFrom { track_id, pts } if track_id.value() == 1 && *pts == 90_000
+    )));
+}
+
+/// A plain seek inside a segment also starts video at a sync sample.
+#[test]
+fn a_seek_inside_a_segment_starts_video_at_a_sync_sample() {
+    let hook: common::loopback::Hook = Box::new(|c, step| {
+        if step == 1 {
+            c.seek_to(Duration::from_millis(1500), Instant::from_micros(0))
+                .unwrap();
+        }
+    });
+    let run = play(with_events(""), Some(hook));
+    let (sync, _) = first_video_after(&run, |o| matches!(o, Output::Discontinuity))
+        .expect("video after the seek");
+    assert!(sync, "a headless GOP after the seek");
+}
+
+/// A PRT in the middle of a GOP: the main video before the ad is a
+/// decode-order prefix (no hole), every kept sample presented before PRT.
+#[test]
+fn the_cut_at_prt_mid_gop_is_a_decode_order_prefix() {
+    let run = play(
+        with_events(&format!(
+            "<EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:insert:2025\" timescale=\"1000\"><Event presentationTime=\"500\" duration=\"2000\" id=\"7\"><InsertPresentation uri=\"{AD}\" maxDuration=\"1000\"/></Event></EventStream>"
+        )),
+        None,
+    );
+    let mut before = Vec::new();
+    for o in &run.outputs {
+        if matches!(o, Output::AlternativeStarted { .. }) {
+            break;
+        }
+        before.extend(dts_of(o).into_iter().filter(|s| s.0 == 1));
+    }
+    assert!(!before.is_empty());
+    let deltas: Vec<i64> = before.windows(2).map(|w| w[1].1 - w[0].1).collect();
+    assert!(
+        deltas.windows(2).all(|d| d[0] == d[1]),
+        "decode-order hole: {deltas:?}"
+    );
+    assert!(
+        before.iter().all(|s| s.2 < 45_000),
+        "a sample at or past PRT: {before:?}"
+    );
+}
+
+/// An event that does not execute leaves main output running: here a late
+/// entry with clip true makes APDA 0.
+#[test]
+fn main_output_continues_when_the_event_does_not_execute() {
+    let hook: common::loopback::Hook = Box::new(|c, step| {
+        if step == 1 {
+            c.seek_to(Duration::from_millis(1800), Instant::from_micros(0))
+                .unwrap();
+        }
+    });
+    let run = play(
+        with_events(&replace(
+            "maxDuration=\"500\" earliestResolutionTimeOffset=\"0\"",
+        )),
+        Some(hook),
+    );
+    assert!(started(&run).is_empty());
+    let latest = run
+        .outputs
+        .iter()
+        .flat_map(dts_of)
+        .filter(|s| s.0 == 1)
+        .map(|s| s.2)
+        .max()
+        .unwrap_or(0);
+    assert!(latest > 2 * 90_000 + 45_000, "main video stopped: {latest}");
+}
+
+/// Owner decision 2026-12-11 (N6): a default-clip no-jump event sought past
+/// by more than its maximum duration still plays its content, in full, and
+/// the main presentation resumes at the seek target.
+#[test]
+fn a_no_jump_event_sought_far_past_still_plays_and_returns_to_the_target() {
+    let hook: common::loopback::Hook = Box::new(|c, step| {
+        if step == 3 {
+            c.seek_to(Duration::from_millis(2100), Instant::from_micros(0))
+                .unwrap();
+        }
+    });
+    let run = play(
+        with_events(&format!(
+            "<EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\" timescale=\"1000\"><Event presentationTime=\"1000\" duration=\"1000\" id=\"7\"><ReplacePresentation uri=\"{AD}\" maxDuration=\"500\" noJump=\"1\"/></Event></EventStream>"
+        )),
+        Some(hook),
+    );
+    assert_eq!(
+        started(&run),
+        [(
+            7,
+            AltKind::Replace,
+            Duration::ZERO,
+            Some(Duration::from_millis(500))
+        )]
+    );
+    assert_eq!(resumed(&run), [Duration::from_millis(2100)]);
+}
+
+/// Table 62 on a public fixture: entering the interval late (a seek to
+/// 1.2 s) with clip true and no `@returnOffset` resumes at PRTA + APDA =
+/// 1.2 + min(3, 1.5 - 0.2) = 2.5 s, not PRT + APDA = 2.3 s.
+#[test]
+fn a_late_clipped_replacement_resumes_at_prta_plus_apda() {
+    let hook: common::loopback::Hook = Box::new(|c, step| {
+        if step == 1 {
+            c.seek_to(Duration::from_millis(1200), Instant::from_micros(0))
+                .unwrap();
+        }
+    });
+    let run = play(with_events(&replace("maxDuration=\"1500\"")), Some(hook));
+    assert_eq!(resumed(&run), [Duration::from_millis(2500)]);
+}
+
+/// Two Periods of the fixture; a no-jump event of the first is skipped by a
+/// seek into the second and still plays (5.16.2.2.7 covers every event the
+/// seek passes).
+#[test]
+fn a_seek_into_the_next_period_plays_the_skipped_no_jump_event() {
+    let text = mpd_text("manifest.mpd");
+    let start = text.find("<Period id=\"0\" start=\"PT0.0S\">").unwrap();
+    let end = text.find("</Period>").unwrap() + "</Period>".len();
+    let period = &text[start..end];
+    let first = period.replacen(
+        "<Period id=\"0\" start=\"PT0.0S\">",
+        &format!(
+            "<Period id=\"0\" start=\"PT0.0S\" duration=\"PT3S\"><EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\" timescale=\"1000\"><Event presentationTime=\"1000\" duration=\"1000\" id=\"7\"><ReplacePresentation uri=\"{AD}\" maxDuration=\"500\" clip=\"false\" noJump=\"1\"/></Event></EventStream>"
+        ),
+        1,
+    );
+    let second = period.replacen(
+        "<Period id=\"0\" start=\"PT0.0S\">",
+        "<Period id=\"1\" start=\"PT3S\">",
+        1,
+    );
+    let main = format!("{}{first}{second}{}", &text[..start], &text[end..]).replace(
+        "mediaPresentationDuration=\"PT3.0S\"",
+        "mediaPresentationDuration=\"PT6.0S\"",
+    );
+    let hook: common::loopback::Hook = Box::new(|c, step| {
+        if step == 3 {
+            c.seek_to(Duration::from_millis(4000), Instant::from_micros(0))
+                .unwrap();
+        }
+    });
+    let run = play(main.into_bytes(), Some(hook));
+    assert_eq!(started(&run).len(), 1, "{:?}", files(&run));
+}
+
+struct G23 {
+    main: String,
+    updated: Option<String>,
+    origin: Origin,
+}
+
+fn g23(edit: impl Fn(&str) -> String) -> Option<G23> {
+    let main = private("dash/iso-23009-1-ed6-examples/example_G23.mpd")?;
+    let text = edit(&String::from_utf8(main).unwrap().replace(
+        "minimumUpdatePeriod=\"PT5M\"",
+        "minimumUpdatePeriod=\"PT1S\"",
+    ));
+    Some(G23 {
+        main: text,
+        updated: None,
+        origin: Origin::new()
+            .doc("http://cdn1.example.com/preroll.mpd", ad_mpd())
+            .doc("http://liveserver.com/live/live1/V300/init.mp4", init(0))
+            .doc("http://liveserver.com/live/live1/V600/init.mp4", init(0))
+            .mount("ads.test", ""),
+    })
+}
+
+fn run_g23(case: G23, wall_at: &str) -> Run {
+    let main_url = "http://liveserver.com/live/main.mpd";
+    let mut origin = case.origin;
+    origin = match case.updated {
+        Some(updated) => {
+            origin
+                .doc(main_url, updated.into_bytes())
+                .fault(common::loopback::Fault {
+                    needle: main_url.to_owned(),
+                    kind: common::loopback::FaultKind::Replace(case.main.into_bytes()),
+                    times: Some(1),
+                    offset: None,
+                })
+        }
+        None => origin.doc(main_url, case.main.into_bytes()),
+    };
+    let w = wall(wall_at);
+    let mut opts = Drive {
+        hook: Some(Box::new(move |c, step| {
+            if step == 0 {
+                c.set_wall_clock(w, Instant::from_micros(0));
+            }
+        })),
+        max_steps: 400,
+        step_us: 300_000,
+        ..Drive::default()
+    };
+    drive(
+        main_url,
+        test_harness::dash::pull_limits(),
+        &mut origin,
+        &mut opts,
+    )
+}
+
+/// A return time beyond the latest seekable position (the edge less
+/// `@maxSegmentDuration`, 6 s in G.23) is clamped there, so the main
+/// presentation resumes instead of stalling.
+#[test]
+fn a_live_return_past_the_seekable_edge_is_clamped_and_resumes() {
+    let Some(case) =
+        g23(|t| t.replace("clip=\"false\"", "clip=\"false\" returnOffset=\"90000000\""))
+    else {
+        return;
+    };
+    let run = run_g23(case, "1970-01-01T00:01:40Z");
+    let back = resumed(&run);
+    assert_eq!(back.len(), 1, "{:?}", files(&run));
+    let urls = files(&run);
+    let last_ad = urls
+        .iter()
+        .rposition(|u| u.starts_with("http://ads.test/"))
+        .unwrap();
+    assert!(
+        urls[last_ad..]
+            .iter()
+            .any(|u| u.starts_with("http://liveserver.com/live/live1/") && u.ends_with(".m4s")),
+        "main resumed after the clamped return: {urls:?}"
+    );
+    assert!(
+        !run.outputs.iter().any(|o| matches!(
+            o,
+            Output::Notice(dash_runtime::client::Notice::AlternativeMpdFailed)
+        )),
+        "the return was refused"
+    );
+}
+
+/// A `status="update"` that gives the event a new `@uri` fetches the new
+/// alternative MPD, also after the old one failed.
+#[test]
+fn an_update_with_a_new_uri_fetches_and_plays_it() {
+    let Some(mut case) = g23(|t| {
+        t.replace(
+            "<Event presentationTime=\"0\" duration=\"2838240000000000\"",
+            "<Event presentationTime=\"9450000\" duration=\"1350000\"",
+        )
+        .replace(
+            "http://cdn1.example.com/preroll.mpd",
+            "http://cdn1.example.com/missing.mpd",
+        )
+    }) else {
+        return;
+    };
+    case.updated = Some(
+        case.main
+            .replace(
+                "<Event presentationTime",
+                "<Event status=\"update\" presentationTime",
+            )
+            .replace(
+                "http://cdn1.example.com/missing.mpd",
+                "http://cdn1.example.com/preroll.mpd",
+            )
+            .replace(
+                "publishTime=\"2019-03-12T01:17:30Z\"",
+                "publishTime=\"2019-03-12T01:17:31Z\"",
+            ),
+    );
+    let run = run_g23(case, "1970-01-01T00:01:40Z");
+    let urls = files(&run);
+    assert!(
+        urls.iter()
+            .any(|u| u == "http://cdn1.example.com/missing.mpd"),
+        "{urls:?}"
+    );
+    assert!(
+        urls.iter()
+            .any(|u| u == "http://cdn1.example.com/preroll.mpd"),
+        "{urls:?}"
+    );
+    assert_eq!(alt_starts(&run).len(), 1, "{urls:?}");
+}
+
+/// A failed alternative MPD request is retried up to
+/// `DashConfig::alternative_mpd_attempts` (the caller's policy).
+#[test]
+fn a_failed_alternative_mpd_is_retried_per_the_callers_policy() {
+    let Some(mut case) = g23(|t| t.to_owned()) else {
+        return;
+    };
+    case.origin = case.origin.fault(common::loopback::Fault {
+        needle: "preroll.mpd".to_owned(),
+        kind: common::loopback::FaultKind::Status(503),
+        times: Some(1),
+        offset: None,
+    });
+    let run = run_g23(case, "1970-01-01T00:01:40Z");
+    let fetches = files(&run)
+        .iter()
+        .filter(|u| u.ends_with("preroll.mpd"))
+        .count();
+    assert_eq!(fetches, 2, "{:?}", files(&run));
+    assert_eq!(alt_starts(&run).len(), 1);
 }
