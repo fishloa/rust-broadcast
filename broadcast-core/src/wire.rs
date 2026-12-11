@@ -59,9 +59,9 @@ pub fn read_leb128(
     let mut continued = false;
     let mut width = 0usize;
     for index in 0..LEB128_MAX_LEN {
-        let byte = *bytes.get(offset.saturating_add(index)).ok_or_else(|| {
-            BufferTooShort::new(index.saturating_add(1), available, what)
-        })?;
+        let byte = *bytes
+            .get(offset.saturating_add(index))
+            .ok_or_else(|| BufferTooShort::new(index.saturating_add(1), available, what))?;
         let shift = index.saturating_mul(LEB128_CHUNK_BITS as usize);
         value |= u64::from(byte & LEB128_CHUNK_MASK)
             .checked_shl(u32::try_from(shift).unwrap_or(u32::MAX))
@@ -109,8 +109,7 @@ pub fn write_leb128(
     let mut bytes = [0u8; LEB128_MAX_LEN];
     let mut rest = value;
     for (index, byte) in bytes.iter_mut().take(width).enumerate() {
-        *byte = u8::try_from(rest & u64::from(LEB128_CHUNK_MASK))
-            .unwrap_or(LEB128_CHUNK_MASK);
+        *byte = u8::try_from(rest & u64::from(LEB128_CHUNK_MASK)).unwrap_or(LEB128_CHUNK_MASK);
         rest >>= LEB128_CHUNK_BITS;
         if index + 1 < width {
             *byte |= LEB128_MORE;
@@ -716,12 +715,33 @@ mod tests {
             (&[0xE5, 0x8E, 0x26], 624_485, 3),
             (&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F], u64::from(u32::MAX), 5),
             (&[0x80, 0x00], 0, 2),
-            (&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00], 0, LEB128_MAX_LEN),
+            (
+                &[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00],
+                0,
+                LEB128_MAX_LEN,
+            ),
         ] {
             let (read, read_width, end, continued) =
                 read_leb128(bytes, 0, "leb128").expect("encoding fits");
-            assert_eq!((read, read_width, end, continued), (value, width, bytes.len(), bytes.last().is_some_and(|b| b & LEB128_MORE != 0)));
-            let (written, count) = write_leb128(value, if bytes.len() == width && width > leb128_width(value) { width } else { 0 }, "leb128").expect("write");
+            assert_eq!(
+                (read, read_width, end, continued),
+                (
+                    value,
+                    width,
+                    bytes.len(),
+                    bytes.last().is_some_and(|b| b & LEB128_MORE != 0)
+                )
+            );
+            let (written, count) = write_leb128(
+                value,
+                if bytes.len() == width && width > leb128_width(value) {
+                    width
+                } else {
+                    0
+                },
+                "leb128",
+            )
+            .expect("write");
             assert_eq!(&written[..count], bytes);
         }
         assert_eq!(

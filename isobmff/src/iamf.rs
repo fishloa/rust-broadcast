@@ -11,8 +11,8 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::need_out;
-use broadcast_core::wire::{leb128_width, read_leb128, write_leb128};
 use broadcast_core::wire::Reader;
+use broadcast_core::wire::{leb128_width, read_leb128, write_leb128};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, put};
