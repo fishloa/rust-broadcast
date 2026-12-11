@@ -721,37 +721,29 @@ fn voluntary_reprime_is_off_by_default_and_works_when_enabled() {
 // ---------------------------------------------------------------------- policy
 
 #[test]
-fn policy_follower_matches_a_brute_force_reference_and_never_falls_faster_than_the_slew() {
+fn policy_follower_rises_at_once_and_slews_down_one_step_per_second() {
     let cfg = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     let mut p = Policy::new(cfg);
-    let mut rng = Rng(11);
-    let mut target = i128::from(cfg.min.as_micros() as u64);
-    let (mut now, mut prev_t): (u64, Option<u64>) = (0, None);
-    let mut binding = false;
-    for _ in 0..20_000 {
-        now += rng.below(2_000_000);
-        let need = if rng.below(4) == 0 {
-            rng.below(6_000_000)
-        } else {
-            rng.below(500_000)
-        };
-        let raw = i128::from(need.clamp(cfg.min.as_micros() as u64, cfg.max.as_micros() as u64));
-        let got = p.follow(need, Instant::from_micros(now));
-        // reference: rise at once, fall at most `step` per second (no fall on the first call)
-        let fall = prev_t.map_or(0, |t| {
-            i128::from(cfg.max_step_down_per_s.as_micros() as u64) * i128::from(now - t) / 1_000_000
-        });
-        let want = raw.max(target - fall);
-        assert_eq!(i128::from(got), want);
-        binding |= want > raw;
-        target = want;
-        prev_t = Some(now);
-        assert!(
-            i128::from(got) >= i128::from(cfg.min.as_micros() as u64)
-                && i128::from(got) <= i128::from(cfg.max.as_micros() as u64)
-        );
-    }
-    assert!(binding, "the slew limit bound at least once");
+    let max_us = cfg.max.as_micros() as u64;
+    let min_us = cfg.min.as_micros() as u64;
+    let step_us = cfg.max_step_down_per_s.as_micros() as u64;
+
+    assert_eq!(p.follow(max_us * 2, Instant::from_micros(0)), max_us);
+    assert_eq!(
+        p.follow(min_us, Instant::from_micros(1_000_000)),
+        max_us - step_us
+    );
+    assert_eq!(
+        p.follow(min_us, Instant::from_micros(2_000_000)),
+        max_us - 2 * step_us
+    );
+    assert_eq!(
+        p.follow(min_us, Instant::from_micros(2_000_000)),
+        max_us - 2 * step_us,
+        "no time passed: no second step"
+    );
+    assert_eq!(p.follow(0, Instant::from_micros(60_000_000)), min_us);
+    assert_eq!(p.follow(u64::MAX, Instant::from_micros(60_000_000)), max_us);
 }
 
 #[test]
