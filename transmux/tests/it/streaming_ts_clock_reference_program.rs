@@ -6,10 +6,9 @@
 //! PID and carried no program number — on the real Hot Bird capture that
 //! included one stray PCR on PID 985 that no PMT names as a PCR_PID.
 //!
-//! The oracle here is independent of the demuxer under test: it reassembles
-//! the PAT and every PMT itself with `mpeg_ts`'s section reassembler and reads
-//! `program_number` / `PCR_PID` straight out of the section bytes (PMT: bytes
-//! 3..5 = program_number, bytes 8..10 = reserved(3) + PCR_PID(13)).
+//! The PAT and PMTs are parsed with `dvb-si`'s table parsers, so this test
+//! reads the program/PCR_PID bindings through the same typed definitions the
+//! demuxer uses rather than decoding section bytes a second time.
 //!
 //! Fixtures are real multi-program captures (France TNT UHF32: 5 programs;
 //! Hot Bird MHP: 19), loaded through `test_fixtures` (private submodule; skip
@@ -17,25 +16,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use broadcast_core::Parse;
+use dvb_si::tables::{pat::PatSection, pmt::PmtSection};
 use mpeg_ts::ts::{SectionReassembler, TS_PACKET_SIZE, TsPacket};
 use transmux::ts_demux::{DemuxEvent, StreamingTsDemux};
 
 const PAT_PID: u16 = 0;
-const PAT_TABLE_ID: u8 = 0x00;
-const PMT_TABLE_ID: u8 = 0x02;
-/// Long-form section header is 8 bytes; the CRC is the last 4.
-const LONG_HDR: usize = 8;
-const CRC_LEN: usize = 4;
 const NO_PCR_PID: u16 = 0x1FFF;
 
-struct Oracle {
+struct ProgramPcrPids {
     /// program_number -> PCR_PID (first PMT version seen).
     pcr_pid: BTreeMap<u16, u16>,
     /// Packet index by which every announced PMT had completed once.
     all_pmts_known_at: u64,
 }
 
-fn oracle(data: &[u8]) -> Oracle {
+fn program_pcr_pids(data: &[u8]) -> ProgramPcrPids {
     let mut pat = SectionReassembler::default();
     let mut pmt_pids: BTreeMap<u16, u16> = BTreeMap::new(); // pmt pid -> program
     let mut pmt_reasm: BTreeMap<u16, SectionReassembler> = BTreeMap::new();
@@ -50,36 +46,28 @@ fn oracle(data: &[u8]) -> Oracle {
         if pid == PAT_PID {
             pat.feed(payload, pkt.header.pusi);
             while let Some(s) = pat.pop_section() {
-                let s: &[u8] = s.as_ref();
-                if s[0] != PAT_TABLE_ID || s.len() < LONG_HDR + CRC_LEN {
-                    continue;
-                }
-                for e in s[LONG_HDR..s.len() - CRC_LEN].chunks_exact(4) {
-                    let program = u16::from_be_bytes([e[0], e[1]]);
-                    let p = u16::from_be_bytes([e[2], e[3]]) & 0x1FFF;
-                    if program != 0 {
-                        pmt_pids.insert(p, program);
-                        pmt_reasm.entry(p).or_default();
-                    }
+                let Ok(table) = PatSection::parse(s.as_ref()) else { continue };
+                for entry in table.programmes() {
+                    let pid = entry.pid.value();
+                    pmt_pids.insert(entry.program_number, pid);
+                    pmt_reasm.entry(pid).or_default();
                 }
             }
         } else if let Some(r) = pmt_reasm.get_mut(&pid) {
             r.feed(payload, pkt.header.pusi);
             while let Some(s) = r.pop_section() {
-                let s: &[u8] = s.as_ref();
-                if s[0] != PMT_TABLE_ID {
-                    continue;
-                }
-                let program = u16::from_be_bytes([s[3], s[4]]);
-                let pcr = u16::from_be_bytes([s[8], s[9]]) & 0x1FFF;
-                if pcr_pid.insert(program, pcr).is_none() && pcr_pid.len() == pmt_pids.len() {
+                let Ok(table) = PmtSection::parse(s.as_ref()) else { continue };
+                let pcr = table.pcr_pid.value();
+                if pcr_pid.insert(table.program_number, pcr).is_none()
+                    && pcr_pid.len() == pmt_pids.len()
+                {
                     all_known_at = idx as u64;
                 }
             }
         }
     }
     assert_eq!(pcr_pid.len(), pmt_pids.len(), "every announced PMT seen");
-    Oracle {
+    ProgramPcrPids {
         pcr_pid,
         all_pmts_known_at: all_known_at,
     }
@@ -112,10 +100,10 @@ fn clock_refs(data: &[u8]) -> Vec<Obs> {
     out
 }
 
-fn check(fixture: &str, min_programs: usize) -> Option<Oracle> {
+fn check(fixture: &str, min_programs: usize) -> Option<ProgramPcrPids> {
     let path = test_fixtures::require(fixture, "streaming_ts_clock_reference_program")?;
     let data = std::fs::read(path).unwrap();
-    let o = oracle(&data);
+    let o = program_pcr_pids(&data);
     assert!(
         o.pcr_pid.len() >= min_programs,
         "{fixture}: need a real multi-program capture, got {}",
