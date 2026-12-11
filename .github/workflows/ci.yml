@@ -411,6 +411,9 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     env:
       REQUIRE_EXTERNAL_TOOLS: "1"
+      # The AV1 header oracle (broadcast-bitstream av1_trace_oracle, run by
+      # tools/run-oracles.sh with the pinned ffmpeg 8.1 below) fails, never skips.
+      REQUIRE_FFMPEG_ORACLE: "1"
       MEDIAMTX_VERSION: v1.21.1
       MEDIAMTX_SHA256: 653abc672a3e693f8d3b2717752492fdcfb8072291ec108d03d3dd857411b0ee
       BENTO4_SHA: dc264854d1f76c370b65b18d9f303a95f7f21ab1  # v1.6.0-641

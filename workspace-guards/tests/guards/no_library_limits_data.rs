@@ -84,6 +84,11 @@ pub const TABLE: &[Crate] = &[
         app_paths: &[],
         allow: &[
             (
+                "src/av1.rs",
+                "const UVLC_ESCAPE: u32 = u32::MAX;",
+                "AV1 spec 4.10.3: uvlc() escape value (1 << 32) - 1, a coded constant",
+            ),
+            (
                 "src/aac_asc.rs",
                 "const STACK_ASC_MAX: usize = 64;",
                 ALGORITHMIC_BOUND,
@@ -679,6 +684,26 @@ pub const TABLE: &[Crate] = &[
             (
                 "src/model.rs",
                 "pub max_playout_rate: Option<f64>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_width: Option<u32>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_bandwidth: Option<u32>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_height: Option<u32>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_frame_rate: Option<String>,",
                 OPTIONAL_ATTRIBUTE,
             ),
             (
