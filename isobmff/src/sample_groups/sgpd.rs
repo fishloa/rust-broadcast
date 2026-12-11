@@ -138,77 +138,74 @@ impl SgpdEntry {
     pub fn encode(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.wire_len();
         need_out(buf, need, "SgpdEntry")?;
+        let mut writer = Writer::new(buf);
         match self {
             Self::Roll { roll_distance } | Self::Prol { roll_distance } => {
-                Writer::at(buf, 0).i16(*roll_distance, "roll_distance")?;
+                writer.i16(*roll_distance, "roll_distance")?;
             }
             Self::Eqiv {
                 time_offset,
                 timescale_multiplier,
             } => {
-                Writer::at(buf, 0).i16(*time_offset, "time_offset")?;
-                Writer::at(buf, core::mem::size_of::<u16>())
-                    .u16(*timescale_multiplier, "timescale_multiplier")?;
+                writer.i16(*time_offset, "time_offset")?;
+                writer.u16(*timescale_multiplier, "timescale_multiplier")?;
             }
             Self::Aebr {
                 exposure_step,
                 exposure_numerator,
+            }
+            | Self::Afbr {
+                flash_exposure_numerator: exposure_step,
+                flash_exposure_denominator: exposure_numerator,
+            }
+            | Self::Dobr {
+                f_stop_numerator: exposure_step,
+                f_stop_denominator: exposure_numerator,
             } => {
-                buf[0] = *exposure_step as u8;
-                buf[1] = *exposure_numerator as u8;
+                writer.u8(*exposure_step as u8, "numerator")?;
+                writer.u8(*exposure_numerator as u8, "denominator")?;
             }
             Self::Wbbr {
                 blue_amber,
                 green_magenta,
             } => {
-                Writer::at(buf, 0).u16(*blue_amber, "blue_amber")?;
-                buf[core::mem::size_of::<u16>()] = *green_magenta as u8;
+                writer.u16(*blue_amber, "blue_amber")?;
+                writer.u8(*green_magenta as u8, "green_magenta")?;
             }
             Self::Fobr {
                 focus_distance_numerator,
                 focus_distance_denominator,
             } => {
-                Writer::at(buf, 0).u16(*focus_distance_numerator, "focus_distance_numerator")?;
-                Writer::at(buf, core::mem::size_of::<u16>())
-                    .u16(*focus_distance_denominator, "focus_distance_denominator")?;
+                writer.u16(*focus_distance_numerator, "focus_distance_numerator")?;
+                writer.u16(*focus_distance_denominator, "focus_distance_denominator")?;
             }
-            Self::Afbr {
-                flash_exposure_numerator,
-                flash_exposure_denominator,
-            } => {
-                buf[0] = *flash_exposure_numerator as u8;
-                buf[1] = *flash_exposure_denominator as u8;
-            }
-            Self::Dobr {
-                f_stop_numerator,
-                f_stop_denominator,
-            } => {
-                buf[0] = *f_stop_numerator as u8;
-                buf[1] = *f_stop_denominator as u8;
-            }
-            Self::Pano { frame_number } => {
-                Writer::at(buf, 0).u16(*frame_number, "frame_number")?;
-            }
+            Self::Pano { frame_number } => writer.u16(*frame_number, "frame_number")?,
             Self::Refs(value) => {
-                value.serialize_into(buf)?;
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
+            }
+            Self::Trif(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
+            }
+            Self::Oinf(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
             }
             Self::Regm(value) => {
                 let bytes = value.to_bytes()?;
-                buf[..bytes.len()].copy_from_slice(&bytes);
+                writer.bytes(&bytes, "sgpd entry")?;
             }
             Self::Udes(value) => {
                 let bytes = value.to_bytes()?;
-                buf[..bytes.len()].copy_from_slice(&bytes);
+                writer.bytes(&bytes, "sgpd entry")?;
             }
-            Self::Trif(value) => {
-                value.serialize_into(buf)?;
-            }
-            Self::Oinf(value) => {
-                value.serialize_into(buf)?;
-            }
-            Self::Unknown(v) => buf[..v.len()].copy_from_slice(v),
+            Self::Unknown(v) => writer.bytes(v, "sgpd entry")?,
         }
-        Ok(need)
+        Ok(writer.position())
     }
 }
 
@@ -550,8 +547,7 @@ impl Serialize for SampleGroupDescriptionBox {
         need_out(buf, need, "SampleGroupDescriptionBox")?;
         let per_entry_prefix = self.per_entry_length();
         self.validate_default_length()?;
-        let mut c = 0;
-        c += crate::box_types::write_full_box_header(
+        let start = crate::box_types::write_full_box_header(
             buf,
             b"sgpd",
             need,
@@ -559,32 +555,33 @@ impl Serialize for SampleGroupDescriptionBox {
             self.flags,
             false,
         )?;
-        let entry_count = broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?;
-        {
-            let mut writer = Writer::at(buf, c);
-            writer.u32(self.grouping_type, "grouping_type")?;
-            if self.version >= SGPD_VERSION_DEFAULT_LENGTH {
-                writer.u32(self.default_length, "default_length")?;
-            }
-            if self.version >= SGPD_VERSION_GROUP_INDEX {
-                let index = self.default_group_description_index.ok_or(Error::InvalidInput(
-                    "sgpd version 2 and later require default_group_description_index (ISO/IEC 14496-12:2026 §8.9.3.2)",
-                ))?;
-                writer.u32(index, "default_group_description_index")?;
-            }
-            writer.u32(entry_count, "entry_count")?;
-            c = writer.position();
+        let mut writer = Writer::at(buf, start);
+        writer.u32(self.grouping_type, "grouping_type")?;
+        if self.version >= SGPD_VERSION_DEFAULT_LENGTH {
+            writer.u32(self.default_length, "default_length")?;
         }
+        if self.version >= SGPD_VERSION_GROUP_INDEX {
+            let index = self.default_group_description_index.ok_or(Error::InvalidInput(
+                "sgpd version 2 and later require default_group_description_index (ISO/IEC 14496-12:2026 §8.9.3.2)",
+            ))?;
+            writer.u32(index, "default_group_description_index")?;
+        }
+        writer.u32(
+            broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?,
+            "entry_count",
+        )?;
         for entry in &self.entries {
             if per_entry_prefix {
-                let description_length =
-                    broadcast_core::len::fit_u32(entry.wire_len(), "description_length")?;
-                Writer::at(buf, c).u32(description_length, "description_length")?;
-                c += core::mem::size_of::<u32>();
+                writer.u32(
+                    broadcast_core::len::fit_u32(entry.wire_len(), "description_length")?,
+                    "description_length",
+                )?;
             }
-            c += entry.encode(&mut buf[c..])?;
+            let mut bytes = alloc::vec![0u8; entry.wire_len()];
+            entry.encode(&mut bytes)?;
+            writer.bytes(&bytes, "sgpd entry")?;
         }
-        Ok(c)
+        Ok(writer.position())
     }
 }
 
