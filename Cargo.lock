@@ -5146,6 +5146,7 @@ dependencies = [
  "smooth-runtime",
  "srt-runtime",
  "ssai-runtime",
+ "st2022",
  "syn 3.0.10",
  "test-fixtures",
  "test-harness",
