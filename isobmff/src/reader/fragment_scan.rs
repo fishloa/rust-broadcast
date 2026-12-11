@@ -158,136 +158,14 @@ impl Reader {
         Ok(())
     }
 
-    pub(super) fn accept_header(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
-        let offset = range.offset();
-        if bytes.len() < BOX_HEADER_MIN_SIZE {
-            // The input ends inside a box header: the bytes cannot describe a
-            // box, so the walk stops and reports the tail.
-            let end = offset.saturating_add(crate::reader::helpers::len_u64(bytes));
-            if self.at_end(end) {
-                if !bytes.is_empty() {
-                    self.warn(Warning::TrailingBytes {
-                        box_type: [0u8; BOX_TYPE_SIZE],
-                        offset,
-                        carried: crate::reader::helpers::len_u64(bytes),
-                    });
-                }
-                self.done = true;
-                return Ok(());
-            }
-            return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    BOX_HEADER_MIN_SIZE,
-                    bytes.len(),
-                    "top-level box header",
-                ),
-            ));
-        }
-        let raw_size = broadcast_core::wire::Reader::at(bytes, 0).u32("top-level box size")?;
-        let uuid = &bytes[4..8] == b"uuid";
-        let largesize = raw_size == crate::box_types::SIZE_INDICATES_LARGESIZE;
-        let required = MIN_BOX_HEADER_BYTES
-            .saturating_add(if largesize {
-                crate::box_types::LARGESIZE_SIZE as u64
-            } else {
-                0
-            })
-            .saturating_add(if uuid {
-                crate::box_types::UUID_TYPE_SIZE as u64
-            } else {
-                0
-            })
-            .min(MAX_BOX_HEADER_BYTES);
-        let supplied = crate::reader::helpers::len_u64(bytes);
-        if supplied < required && range.len() < required {
-            let len = match self.config.total_len {
-                Some(total) => total.saturating_sub(offset).min(required),
-                None => required,
-            };
-            if len > range.len() {
-                self.pending = Some(Pending::Header(ByteRange::new(offset, len)));
-                return Ok(());
-            }
-        }
-        let header = match BoxHeader::parse(bytes) {
-            Ok(header) => header,
-            Err(err) => {
-                if self.tolerated() {
-                    return self.begin_scan(offset);
-                }
-                return Err(err);
-            }
-        };
-        let mut size = if header.size == 0 {
-            let total = self.config.total_len.ok_or(Error::InvalidInput(
-                "a size-0 box needs the total input length",
-            ))?;
-            total.checked_sub(offset).ok_or(Error::InvalidInput(
-                "a size-0 box starts past the input end",
-            ))?
-        } else {
-            header.size
-        };
-        // A size that cannot hold its own header (a `uuid` box needs its
-        // extended type too, §4.2) frames nothing.
-        if size < header.header_size() as u64 {
-            if self.tolerated() {
-                return self.begin_scan(offset);
-            }
-            return Err(Error::BoxSizeUnderflow {
-                size,
-                header_size: header.header_size(),
-            });
-        }
-        // A size past the end of the address space overruns any known input
-        // length, and is handled as the overrun below.
-        let mut end = offset
-            .checked_add(size)
-            .or(self.config.total_len.map(|_| u64::MAX))
-            .ok_or(Error::InvalidInput("top-level box end overflow"))?;
-        if let Some(total) = self.config.total_len
-            && end > total
-        {
-            // A media box or a structural container that overruns the input is
-            // clamped to what the input holds: its bytes are the ones the
-            // samples live in or the tables are read from, so they are worth
-            // keeping. Any other box is skipped and the walk looks for the
-            // next header it can validate.
-            let clampable = header.box_type.is(b"mdat")
-                || header.box_type.is(b"moof")
-                || header.box_type.is(b"moov")
-                || header.box_type.is(b"mfra");
-            if self.tolerated() && clampable {
-                end = total;
-                size = end.saturating_sub(offset);
-                if header.box_type.is(b"mdat") {
-                    if !self.fragments.is_empty() {
-                        self.warn_truncated_fragment(offset);
-                    } else {
-                        self.warn_truncated_mdat(offset);
-                    }
-                } else if header.box_type.is(b"moof") {
-                    self.warn_truncated_fragment(offset);
-                    self.done = true;
-                } else {
-                    self.warn(Warning::ClampedBox {
-                        box_type: header.box_type.get(),
-                        offset,
-                    });
-                }
-            } else if self.tolerated() {
-                return self.begin_scan(offset);
-            } else {
-                return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort::new(
-                        usize::try_from(size).unwrap_or(usize::MAX),
-                        usize::try_from(total.saturating_sub(offset)).unwrap_or(usize::MAX),
-                        "top-level box body",
-                    ),
-                ));
-            }
-        }
-        self.open_box = Some(ByteRange::new(offset, size));
+
+    fn dispatch_box(
+        &mut self,
+        header: crate::box_types::BoxHeader,
+        offset: u64,
+        size: u64,
+        end: u64,
+    ) -> Result<()> {
         if header.box_type.is(b"ftyp") {
             return self.queue_whole_box(offset, size, end, "ftyp size", self.config.limits.max_moov_bytes, Pending::Ftyp);
         }
@@ -438,6 +316,138 @@ impl Reader {
         Ok(())
     }
 
+    pub(super) fn accept_header(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
+        let offset = range.offset();
+        if bytes.len() < BOX_HEADER_MIN_SIZE {
+            // The input ends inside a box header: the bytes cannot describe a
+            // box, so the walk stops and reports the tail.
+            let end = offset.saturating_add(crate::reader::helpers::len_u64(bytes));
+            if self.at_end(end) {
+                if !bytes.is_empty() {
+                    self.warn(Warning::TrailingBytes {
+                        box_type: [0u8; BOX_TYPE_SIZE],
+                        offset,
+                        carried: crate::reader::helpers::len_u64(bytes),
+                    });
+                }
+                self.done = true;
+                return Ok(());
+            }
+            return Err(Error::BufferTooShort(
+                broadcast_core::error::BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE,
+                    bytes.len(),
+                    "top-level box header",
+                ),
+            ));
+        }
+        let raw_size = broadcast_core::wire::Reader::at(bytes, 0).u32("top-level box size")?;
+        let uuid = &bytes[4..8] == b"uuid";
+        let largesize = raw_size == crate::box_types::SIZE_INDICATES_LARGESIZE;
+        let required = MIN_BOX_HEADER_BYTES
+            .saturating_add(if largesize {
+                crate::box_types::LARGESIZE_SIZE as u64
+            } else {
+                0
+            })
+            .saturating_add(if uuid {
+                crate::box_types::UUID_TYPE_SIZE as u64
+            } else {
+                0
+            })
+            .min(MAX_BOX_HEADER_BYTES);
+        let supplied = crate::reader::helpers::len_u64(bytes);
+        if supplied < required && range.len() < required {
+            let len = match self.config.total_len {
+                Some(total) => total.saturating_sub(offset).min(required),
+                None => required,
+            };
+            if len > range.len() {
+                self.pending = Some(Pending::Header(ByteRange::new(offset, len)));
+                return Ok(());
+            }
+        }
+        let header = match BoxHeader::parse(bytes) {
+            Ok(header) => header,
+            Err(err) => {
+                if self.tolerated() {
+                    return self.begin_scan(offset);
+                }
+                return Err(err);
+            }
+        };
+        let mut size = if header.size == 0 {
+            let total = self.config.total_len.ok_or(Error::InvalidInput(
+                "a size-0 box needs the total input length",
+            ))?;
+            total.checked_sub(offset).ok_or(Error::InvalidInput(
+                "a size-0 box starts past the input end",
+            ))?
+        } else {
+            header.size
+        };
+        // A size that cannot hold its own header (a `uuid` box needs its
+        // extended type too, §4.2) frames nothing.
+        if size < header.header_size() as u64 {
+            if self.tolerated() {
+                return self.begin_scan(offset);
+            }
+            return Err(Error::BoxSizeUnderflow {
+                size,
+                header_size: header.header_size(),
+            });
+        }
+        // A size past the end of the address space overruns any known input
+        // length, and is handled as the overrun below.
+        let mut end = offset
+            .checked_add(size)
+            .or(self.config.total_len.map(|_| u64::MAX))
+            .ok_or(Error::InvalidInput("top-level box end overflow"))?;
+        if let Some(total) = self.config.total_len
+            && end > total
+        {
+            // A media box or a structural container that overruns the input is
+            // clamped to what the input holds: its bytes are the ones the
+            // samples live in or the tables are read from, so they are worth
+            // keeping. Any other box is skipped and the walk looks for the
+            // next header it can validate.
+            let clampable = header.box_type.is(b"mdat")
+                || header.box_type.is(b"moof")
+                || header.box_type.is(b"moov")
+                || header.box_type.is(b"mfra");
+            if self.tolerated() && clampable {
+                end = total;
+                size = end.saturating_sub(offset);
+                if header.box_type.is(b"mdat") {
+                    if !self.fragments.is_empty() {
+                        self.warn_truncated_fragment(offset);
+                    } else {
+                        self.warn_truncated_mdat(offset);
+                    }
+                } else if header.box_type.is(b"moof") {
+                    self.warn_truncated_fragment(offset);
+                    self.done = true;
+                } else {
+                    self.warn(Warning::ClampedBox {
+                        box_type: header.box_type.get(),
+                        offset,
+                    });
+                }
+            } else if self.tolerated() {
+                return self.begin_scan(offset);
+            } else {
+                return Err(Error::BufferTooShort(
+                    broadcast_core::error::BufferTooShort::new(
+                        usize::try_from(size).unwrap_or(usize::MAX),
+                        usize::try_from(total.saturating_sub(offset)).unwrap_or(usize::MAX),
+                        "top-level box body",
+                    ),
+                ));
+            }
+        }
+        self.open_box = Some(ByteRange::new(offset, size));
+        self.dispatch_box(header, offset, size, end)
+    }
     /// Record an `mdat` for a rewrite, bounded by the caller's mdat-range
     /// budget. Beyond it the reader still parses the samples; the writer keeps
     /// only the spans it was given.
