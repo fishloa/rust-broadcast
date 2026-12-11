@@ -3,7 +3,7 @@
 //! `CmafAriFormatStruct` sample. Hand-built from the M.2.2 syntax: no public
 //! ARI track, encoder or player exists (`private/fixtures/dash/alt-mpd/PROVENANCE.md`).
 
-use broadcast_core::{Parse, ParseWith, Serialize};
+use broadcast_core::{Parse, Serialize};
 use isobmff::cmaf_ari::{
     AriPredictionPair, AriTrackChunk, CmafAriConfigurationBox, CmafAriMetaDataSampleEntry,
     CmafAriSample,
@@ -94,7 +94,7 @@ fn the_sample_entry_type_is_cari_not_carc() {
 #[test]
 fn a_sample_reads_every_per_track_field_in_track_order() {
     let carc = CmafAriConfigurationBox::parse(CARC).unwrap();
-    let sample = CmafAriSample::parse_with(SAMPLE, &carc).unwrap();
+    let sample = CmafAriSample::parse_sample(SAMPLE, &carc).unwrap();
     let [a, b] = sample.chunks() else {
         panic!("{sample:?}")
     };
@@ -117,7 +117,7 @@ fn a_sample_reads_every_per_track_field_in_track_order() {
 #[test]
 fn a_sample_round_trips_byte_for_byte_and_rebuilds_from_parts() {
     let carc = CmafAriConfigurationBox::parse(CARC).unwrap();
-    let sample = CmafAriSample::parse_with(SAMPLE, &carc).unwrap();
+    let sample = CmafAriSample::parse_sample(SAMPLE, &carc).unwrap();
     let mut out = vec![0; sample.serialized_len()];
     sample.serialize_into(&mut out).unwrap();
     assert_eq!(out, SAMPLE);
@@ -139,10 +139,10 @@ fn a_sample_round_trips_byte_for_byte_and_rebuilds_from_parts() {
 #[test]
 fn a_truncated_or_overlong_sample_is_refused() {
     let carc = CmafAriConfigurationBox::parse(CARC).unwrap();
-    assert!(CmafAriSample::parse_with(&SAMPLE[..SAMPLE.len() - 1], &carc).is_err());
+    assert!(CmafAriSample::parse_sample(&SAMPLE[..SAMPLE.len() - 1], &carc).is_err());
     let mut long = SAMPLE.to_vec();
     long.push(0);
-    assert!(CmafAriSample::parse_with(&long, &carc).is_err());
+    assert!(CmafAriSample::parse_sample(&long, &carc).is_err());
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn a_sample_whose_record_count_or_quality_count_differs_from_the_configuration_i
     let carc = CmafAriConfigurationBox::parse(CARC).unwrap();
     let one = CmafAriSample::new(vec![AriTrackChunk::new(0, 1).with_qualities(vec![1])]);
     assert!(one.check_against(&carc).is_err());
-    let sample = CmafAriSample::parse_with(SAMPLE, &carc).unwrap();
+    let sample = CmafAriSample::parse_sample(SAMPLE, &carc).unwrap();
     assert!(sample.check_against(&carc).is_ok());
 }
 

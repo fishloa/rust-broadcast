@@ -423,7 +423,8 @@ impl CmcdPayload {
     /// refused, the key is left out and `false` is returned.
     pub fn insert(&mut self, key: CmcdKey, value: CmcdValue) -> bool {
         if !valid_value(&value) {
-            self.members.retain(|(k, _)| *k != CmcdKeyName::Reserved(key));
+            self.members
+                .retain(|(k, _)| *k != CmcdKeyName::Reserved(key));
             return false;
         }
         self.insert_name(CmcdKeyName::Reserved(key), value);
@@ -563,7 +564,9 @@ fn valid_bare(b: &CmcdBare) -> bool {
     match b {
         CmcdBare::Integer(v) => v.unsigned_abs() <= MAX_INTEGER.unsigned_abs(),
         CmcdBare::Decimal(d) => d.0.unsigned_abs() <= MAX_DECIMAL_THOUSANDTHS.unsigned_abs(),
-        CmcdBare::String(s) => s.chars().all(|c| (PRINTABLE_FIRST..=PRINTABLE_LAST).contains(&c)),
+        CmcdBare::String(s) => s
+            .chars()
+            .all(|c| (PRINTABLE_FIRST..=PRINTABLE_LAST).contains(&c)),
         CmcdBare::Token(t) => valid_token(t),
         CmcdBare::Boolean(_) => true,
     }

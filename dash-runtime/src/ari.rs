@@ -18,7 +18,6 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use broadcast_core::ParseWith;
 use isobmff::cmaf_ari::{AriTrackChunk, CmafAriConfigurationBox, CmafAriSample};
 
 /// One indexed track's chunk at a time, for selection.
@@ -64,7 +63,7 @@ impl AriIndex {
     /// # Errors
     /// The sample does not have the configuration's layout.
     pub fn push(&mut self, time: u64, sample: &[u8]) -> Result<(), isobmff::Error> {
-        let parsed = CmafAriSample::parse_with(sample, &self.config)?;
+        let parsed = CmafAriSample::parse_sample(sample, &self.config)?;
         self.samples.insert(time, parsed);
         while self.samples.len() > self.max_samples.get() {
             self.samples.pop_first();

@@ -25,8 +25,9 @@
 //!   although M.2.3 calls it a registrable 4CC; the syntax is followed.
 //!
 //! A sample has no length or count of its own: its layout is the
-//! configuration's, so [`CmafAriSample`] is parsed with
-//! [`ParseWith`] over the [`CmafAriConfigurationBox`]. Bytes after the last
+//! configuration's, so [`CmafAriSample::parse_sample`] takes the
+//! [`CmafAriConfigurationBox`]. A `carc` of a version or flags other than 0
+//! is refused (M.2.2 defines version 0). Bytes after the last
 //! record are refused. Reserved bits are kept as read so a rewrite is
 //! byte-identical; a built structure writes them as zero.
 
@@ -36,7 +37,7 @@ use alloc::vec::Vec;
 use broadcast_core::bits::{BitBuf, BitReader};
 use broadcast_core::len::need_in;
 use broadcast_core::wire::Reader;
-use broadcast_core::{Parse, ParseWith, Serialize};
+use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, full_box_body, take_c_string_terminated, write_c_string};
 use crate::box_types::{
@@ -173,7 +174,10 @@ impl<'a> Parse<'a> for CmafAriConfigurationBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let (_, _, body) = full_box_body(bytes, &CARC, "carc")?;
+        let (version, flags, body) = full_box_body(bytes, &CARC, "carc")?;
+        if version != 0 || flags != 0 {
+            return Err(Error::InvalidInput("carc version or flags other than 0"));
+        }
         need_in(body, CONFIG_FIXED_LEN, "carc")?;
         let mut bits = BitReader::new(&body[..CONFIG_FIXED_LEN]);
         let switching_set_identifier = read_u32(&mut bits, "carc switching_set_identifier")?;
@@ -710,11 +714,12 @@ impl CmafAriSample {
     }
 }
 
-impl<'a> ParseWith<'a> for CmafAriSample {
-    type Limits = CmafAriConfigurationBox;
-    type Error = Error;
-
-    fn parse_with(bytes: &'a [u8], config: &CmafAriConfigurationBox) -> Result<Self> {
+impl CmafAriSample {
+    /// Parse a sample laid out by `config` (its track and quality counts).
+    ///
+    /// # Errors
+    /// [`Error`] for a short sample or bytes after its last record.
+    pub fn parse_sample(bytes: &[u8], config: &CmafAriConfigurationBox) -> Result<Self> {
         let mut bits = BitReader::new(bytes);
         let chunks = config
             .track_ids

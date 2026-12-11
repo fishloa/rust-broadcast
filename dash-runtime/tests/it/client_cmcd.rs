@@ -190,5 +190,8 @@ fn an_mpd_session_id_wins_over_the_hosts() {
 #[test]
 fn the_version_is_sent_even_when_keys_omit_it() {
     let r = run(mpd_with(&reporting("version=\"2\" keys=\"ot\"", "")));
-    assert_eq!(cmcd_of(&r, "chunk-stream0-00002.m4s").as_deref(), Some("ot=v,v=2"));
+    assert_eq!(
+        cmcd_of(&r, "chunk-stream0-00002.m4s").as_deref(),
+        Some("ot=v,v=2")
+    );
 }

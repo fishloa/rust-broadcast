@@ -1,6 +1,6 @@
 #![no_main]
 
-use broadcast_core::{Parse, ParseWith, Serialize};
+use broadcast_core::{Parse, Serialize};
 use isobmff::cmaf_ari::{CmafAriConfigurationBox, CmafAriMetaDataSampleEntry, CmafAriSample};
 use libfuzzer_sys::fuzz_target;
 
@@ -36,7 +36,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     assert_eq!(bytes_of(&carc), carc_bytes);
-    if let Ok(parsed) = CmafAriSample::parse_with(sample, &carc) {
+    if let Ok(parsed) = CmafAriSample::parse_sample(sample, &carc) {
         assert_eq!(bytes_of(&parsed), sample);
     }
 });

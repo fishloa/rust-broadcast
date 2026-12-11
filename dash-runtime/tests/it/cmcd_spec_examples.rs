@@ -200,7 +200,10 @@ fn values_outside_the_structured_field_grammar_are_refused() {
     assert!(!p.insert(CmcdKey::D, CmcdValue::integer(1_000_000_000_000_000)));
     assert!(!p.insert(CmcdKey::Br, CmcdValue::list(vec![(i64::MAX, Some("v"))])));
     assert!(!p.insert(CmcdKey::Br, CmcdValue::list(vec![(1, Some("V"))])));
-    assert!(!p.insert(CmcdKey::Pr, CmcdValue::decimal_thousandths(1_000_000_000_000_000)));
+    assert!(!p.insert(
+        CmcdKey::Pr,
+        CmcdValue::decimal_thousandths(1_000_000_000_000_000)
+    ));
     assert!(p.is_empty(), "{p}");
     assert!(p.insert(CmcdKey::D, CmcdValue::integer(999_999_999_999_999)));
     assert!(p.insert(CmcdKey::Ot, CmcdValue::token("*a:b/c")));

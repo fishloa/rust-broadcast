@@ -268,7 +268,7 @@ fn descriptor(e: &Elem<Ns>) -> Result<Descriptor, MpdError> {
         sup_video_info: e
             .children
             .iter()
-            .find(|c| c.ns == Ns::Mpd && c.name == SUP_VIDEO_INFO)
+            .find(|c| c.name == SUP_VIDEO_INFO)
             .map(|c| SupVideoInfo {
                 processing_info: opt_str(c, "processingInfo"),
             }),
@@ -797,7 +797,10 @@ fn event(e: &Elem<Ns>) -> Result<StreamEvent, MpdError> {
                 )
         })
         .then_some(Unsupported::EventXmlPayload);
-    let payload = event_payload(e)?;
+    let (payload, unsupported) = match event_payload(e) {
+        Ok(p) => (p, unsupported),
+        Err(_) => (None, unsupported.or(Some(Unsupported::EventPayloadInvalid))),
+    };
     Ok(StreamEvent {
         presentation_time: opt_u64(e, "presentationTime")?.unwrap_or(0),
         duration: opt_u64(e, "duration")?,

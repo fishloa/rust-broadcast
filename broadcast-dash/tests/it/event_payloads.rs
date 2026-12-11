@@ -116,9 +116,14 @@ fn shaka_url_attribute_is_read_as_uri_and_kept_for_the_writer() {
 }
 
 #[test]
-fn a_replace_presentation_without_uri_or_url_is_refused() {
+fn a_replace_presentation_without_uri_or_url_is_kept_invalid_and_refused_on_write() {
     let xml = br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><EventStream schemeIdUri="urn:mpeg:dash:event:alternativeMPD:replace:2025"><Event id="1"><ReplacePresentation clip="true"/></Event></EventStream></Period></MPD>"#;
-    assert!(Mpd::parse_with(xml, &crate::support::limits()).is_err());
+    let mpd = parse(xml);
+    assert_eq!(
+        only_event(&mpd).unsupported,
+        Some(broadcast_dash::Unsupported::EventPayloadInvalid)
+    );
+    assert!(mpd.to_xml().is_err());
 }
 
 /// Hand-built from 5.16.3 Table 60 and 5.16.5 Table 63: no public MPD
@@ -253,7 +258,9 @@ fn sup_video_info_is_read_in_any_namespace() {
     let mpd = parse(xml);
     let d = &mpd.periods[0].preselections[0].supplemental_properties[0];
     assert_eq!(
-        d.sup_video_info.as_ref().and_then(|s| s.processing_info.as_deref()),
+        d.sup_video_info
+            .as_ref()
+            .and_then(|s| s.processing_info.as_deref()),
         Some("1 3")
     );
 }
