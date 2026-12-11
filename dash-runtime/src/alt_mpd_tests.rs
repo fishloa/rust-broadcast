@@ -116,11 +116,11 @@ fn iso_g29_1_on_time_execution_resumes_at_57_s() {
     assert_eq!(sch.execution_count(42), Some(1));
 }
 
-/// Table 57 as printed: a delayed replacement with `@clip` true and no
-/// `@returnOffset` resumes at `PRT + APDA` (42 + 7 = 49 s), although
-/// informative G.29.1 says 57 s; this pins the normative reading.
+/// Table 62 `@returnOffset` (absent: RT = PRTA + APDA, its NOTE 1), the
+/// 5.16.4 introduction and G.29.1 agree: a late join at 50 s plays 7 s and
+/// resumes at 57 s. Table 57's clip line (`PRT + APDA`) is the outlier.
 #[test]
-fn iso_g29_1_late_join_follows_table_57_not_the_g29_prose() {
+fn iso_g29_1_late_join_resumes_at_prta_plus_apda() {
     let Some(bytes) =
         test_fixtures::require_bytes("dash/iso-23009-1-ed6-examples/example_G29-1.mpd", "g29_1")
     else {
@@ -132,7 +132,88 @@ fn iso_g29_1_late_join_follows_table_57_not_the_g29_prose() {
         execute(sch.on_playhead(s(50))),
         (Duration::ZERO, Some(s(7)))
     );
-    assert_eq!(resume(sch.on_alt_ended(s(7), None)), s(49));
+    assert_eq!(resume(sch.on_alt_ended(s(7), None)), s(57));
+}
+
+fn two_events(outer: &str, inner: &str) -> Mpd {
+    parse(format!(
+        "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" minBufferTime=\"PT1S\" mediaPresentationDuration=\"PT900S\"><Period id=\"0\"><EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\"><Event presentationTime=\"0\" duration=\"600\" id=\"1\"><ReplacePresentation uri=\"a.mpd\" {outer}/></Event><Event presentationTime=\"100\" duration=\"30\" id=\"2\"><ReplacePresentation uri=\"b.mpd\" {inner}/></Event></EventStream></Period></MPD>"
+    ).as_bytes())
+}
+
+fn loaded(mpd: &Mpd, resolve: bool) -> AltScheduler {
+    let mut sch = AltScheduler::default();
+    for ev in events(mpd, None) {
+        let id = ev.id;
+        sch.on_receive(ev, None, s(0));
+        if resolve {
+            sch.on_resolved(id, Some(s(10)));
+        }
+    }
+    sch
+}
+
+/// 5.16.2.2.1: an event executes when the playhead enters its active
+/// interval; returning into it is not an entry, also around a nested event.
+#[test]
+fn a_return_into_an_outer_event_does_not_execute_it_again() {
+    let mpd = two_events("maxDuration=\"10\"", "maxDuration=\"10\"");
+    let mut sch = loaded(&mpd, true);
+    assert_eq!(execute(sch.on_playhead(s(0))).1, Some(s(10)));
+    assert_eq!(resume(sch.on_alt_ended(s(10), None)), s(10));
+    assert!(sch.on_playhead(s(50)).is_none());
+    sch.on_resolved(2, Some(s(10)));
+    assert!(matches!(sch.on_playhead(s(100)), Some(AltStep::Execute { id: 2, .. })));
+    assert_eq!(resume(sch.on_alt_ended(s(10), None)), s(110));
+    sch.on_resolved(1, Some(s(10)));
+    assert!(sch.on_playhead(s(130)).is_none(), "the outer event is not re-entered");
+    assert!(sch.on_playhead(s(600)).is_none());
+    sch.on_seek_start(s(600));
+    assert!(matches!(sch.on_seek_end(s(0)), Some(AltStep::Execute { id: 1, .. })), "a seek is an entry");
+}
+
+/// 5.16.2.2.7: a forward seek over a no-jump event that was never resolved
+/// still executes it once its alternative MPD resolves.
+#[test]
+fn an_unresolved_no_jump_event_is_resolved_and_executed_after_a_seek() {
+    let mpd = two_events("noJump=\"1\"", "noJump=\"1\"");
+    let mut sch = loaded(&mpd, false);
+    sch.on_seek_start(s(0));
+    assert!(sch.on_seek_end(s(700)).is_none(), "nothing resolved yet");
+    let due: Vec<u64> = sch.due_resolutions(s(700)).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(due, [1, 2]);
+    sch.on_resolved(1, Some(s(5)));
+    sch.on_resolved(2, Some(s(5)));
+    assert!(matches!(sch.on_playhead(s(700)), Some(AltStep::Execute { id: 1, .. })));
+    resume(sch.on_alt_ended(s(5), None));
+    assert!(
+        matches!(sch.on_playhead(s(700)), Some(AltStep::Execute { id: 2, .. })),
+        "every skipped noJump=1 event runs, in order"
+    );
+}
+
+#[test]
+fn no_jump_2_runs_only_the_latest_skipped_event() {
+    let mpd = two_events("noJump=\"2\"", "noJump=\"2\"");
+    let mut sch = loaded(&mpd, true);
+    sch.on_seek_start(s(0));
+    assert!(matches!(sch.on_seek_end(s(700)), Some(AltStep::Execute { id: 2, .. })));
+    resume(sch.on_alt_ended(s(5), None));
+    assert!(sch.on_playhead(s(700)).is_none());
+}
+
+/// A seek during an alternative presentation abandons it; later events of
+/// the Period still execute.
+#[test]
+fn a_seek_during_an_alternative_presentation_does_not_stick() {
+    let mpd = two_events("maxDuration=\"10\"", "maxDuration=\"10\"");
+    let mut sch = loaded(&mpd, true);
+    execute(sch.on_playhead(s(0)));
+    sch.on_seek_start(s(5));
+    assert!(sch.on_seek_end(s(99)).is_some(), "seeking re-enters event 1");
+    sch.on_seek_start(s(99));
+    sch.on_seek_end(s(99));
+    assert!(sch.on_alt_ended(s(1), None).is_none(), "nothing is playing");
 }
 
 /// Annex I.4.2: G.29.1's `prta=$urn:mpeg:dash:state:execution-delta#42$`
