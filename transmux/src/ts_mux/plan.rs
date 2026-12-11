@@ -696,13 +696,6 @@ impl TsContinuity {
             .unwrap_or(0)
     }
 
-    /// Record that a payload-bearing packet with counter `cc` was written on
-    /// `pid`; the next one takes `cc + 1` modulo 16 (§2.4.3.3).
-    #[cfg(feature = "hls")]
-    pub(super) fn advance(&mut self, pid: Pid, cc: u8) {
-        self.set_next_for(pid, (cc + 1) & CC_MASK);
-    }
-
     /// The PMT `version_number` for a section whose version-0 rendering is
     /// `pmt_at_v0`: unchanged content keeps the previous version, changed
     /// content increments it modulo 32 (§2.4.4.9), and the first PMT is 0.
@@ -723,6 +716,16 @@ impl TsContinuity {
             self.counters.resize(idx + 1, None);
         }
         self.counters[idx] = Some(cc & CC_MASK);
+    }
+}
+
+#[cfg(feature = "hls")]
+fn emit_psi_pair(out: &mut Vec<u8>, pat: &[u8], pmt: &[u8], pat_cc: &mut u8, pmt_cc: &mut u8) {
+    for (pid, section, cc) in [(PAT_PID, pat, pat_cc), (PMT_PID, pmt, pmt_cc)] {
+        for packet in packetise_section(pid, section, *cc) {
+            *cc = (packet[CC_OFFSET] & CC_MASK).wrapping_add(1) & CC_MASK;
+            out.extend_from_slice(&packet);
+        }
     }
 }
 
@@ -776,21 +779,14 @@ pub(super) fn mux_tracks_timed_with_cc(
     } else {
         build_pmt_section(pcr_pid, &plans, pmt_version)?
     };
+    let mut pat_cc = continuity.next_for(PAT_PID);
+    let mut pmt_cc = continuity.next_for(PMT_PID);
     // A continuing stream (`PsiState::started`) already wrote its leading PSI
     // in an earlier call; only the periodic repeats below apply.
     if !psi.started {
-        let pat_pkts = packetise_section(PAT_PID, &pat, continuity.next_for(PAT_PID));
-        let pat_last_cc = pat_pkts.last().map(|p| p[CC_OFFSET] & CC_MASK).unwrap_or(0);
-        for pkt in pat_pkts {
-            out.extend_from_slice(&pkt);
-        }
-        continuity.advance(PAT_PID, pat_last_cc);
-        let pmt_pkts = packetise_section(PMT_PID, &pmt, continuity.next_for(PMT_PID));
-        let pmt_last_cc = pmt_pkts.last().map(|p| p[CC_OFFSET] & CC_MASK).unwrap_or(0);
-        for pkt in pmt_pkts {
-            out.extend_from_slice(&pkt);
-        }
-        continuity.advance(PMT_PID, pmt_last_cc);
+        emit_psi_pair(&mut out, &pat, &pmt, &mut pat_cc, &mut pmt_cc);
+        continuity.set_next_for(PAT_PID, pat_cc);
+        continuity.set_next_for(PMT_PID, pmt_cc);
     }
 
     // ── 3. Elementary-stream PES → TS packets, tagged by DTS ──
@@ -906,8 +902,6 @@ pub(super) fn mux_tracks_timed_with_cc(
     // i.e. between samples' packet runs, never inside a PES packet. The leading
     // PSI above counts as the first occurrence. Each repeat re-packetises the
     // same sections with the running per-PID continuity counter.
-    let mut pat_cc = continuity.next_for(PAT_PID);
-    let mut pmt_cc = continuity.next_for(PMT_PID);
     let mut psi_due = match (psi_interval_ticks, tagged.first()) {
         // A continuing stream carries its schedule across calls; a fresh one
         // counts the leading PSI as the first occurrence.
@@ -932,14 +926,7 @@ pub(super) fn mux_tracks_timed_with_cc(
             && t.order >= due
             && prev_at != Some(t.order)
         {
-            for (pid, section, next_cc) in
-                [(PAT_PID, &pat, &mut pat_cc), (PMT_PID, &pmt, &mut pmt_cc)]
-            {
-                for pkt in packetise_section(pid, section, *next_cc) {
-                    *next_cc = ((pkt[3] & 0x0F) + 1) & 0x0F;
-                    out.extend_from_slice(&pkt);
-                }
-            }
+            emit_psi_pair(&mut out, &pat, &pmt, &mut pat_cc, &mut pmt_cc);
             // Next repeat one interval after this one (catching up if a long
             // gap in the media skipped several).
             psi_due = Some(t.order.saturating_add(iv));
