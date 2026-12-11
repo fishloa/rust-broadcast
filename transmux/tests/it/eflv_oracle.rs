@@ -335,16 +335,17 @@ fn eflv_oracle_the_legacy_codec_is_track_zero_whatever_the_announcement_order() 
     let mut stage = transmux::FlvMuxStage::new();
     let flv = crate::mux_bytes::mux_result(&mut stage, &input).expect("mux FLV");
     const AUDIO: u8 = 8;
-    const LEGACY_AAC_SEQUENCE_HEADER: [u8; 2] = [0xAF, 0x00];
+    const SOUND_FORMAT_AAC: u8 = 10;
+    const AAC_SEQUENCE_HEADER: u8 = 0;
     let audio: Vec<&[u8]> = flv_tags(&flv)
         .into_iter()
         .filter(|(kind, _)| *kind == AUDIO)
         .map(|(_, body)| body)
         .collect();
     assert!(
-        audio
-            .iter()
-            .any(|body| body.starts_with(&LEGACY_AAC_SEQUENCE_HEADER)),
+        audio.iter().any(|body| body.len() > 1
+            && body[0] >> 4 == SOUND_FORMAT_AAC
+            && body[1] == AAC_SEQUENCE_HEADER),
         "the AAC goes out as the legacy audio track 0"
     );
     let back = collect::media_from_flv(&flv).expect("read back");

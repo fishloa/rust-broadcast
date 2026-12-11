@@ -404,6 +404,12 @@ impl Carriage {
     pub(crate) fn is_video(self) -> bool {
         matches!(self, Self::LegacyAvc | Self::Video(_))
     }
+
+    /// Whether the Annex E layout carries the track, so a reader that knows
+    /// no Enhanced RTMP can play it.
+    pub(crate) fn is_legacy(self) -> bool {
+        matches!(self, Self::LegacyAvc | Self::LegacyAac | Self::LegacyMp3)
+    }
 }
 
 /// The Annex E `SoundRate` of an MP3 sample rate, for the three rates it

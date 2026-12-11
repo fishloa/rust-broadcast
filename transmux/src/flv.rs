@@ -870,24 +870,45 @@ impl FlvTagStream {
         let carriage = flv_codec::carriage(&spec.config).ok_or(FlvError::UnsupportedCodec {
             codec: spec.config.name(),
         })?;
-        let ordinal = self
+        let same_kind = self
             .tracks
             .iter()
             .filter(|t| t.carriage.is_video() == carriage.is_video())
             .count();
-        let track_id = u8::try_from(ordinal).map(ExTrackId::new).map_err(|_| {
-            FlvError::Codec(Error::InvalidInput(
+        if u8::try_from(same_kind).is_err() {
+            return Err(FlvError::Codec(Error::InvalidInput(
                 "FLV carries at most 256 tracks of a media type",
-            ))
-        })?;
+            )));
+        }
         self.tracks.push(FlvTrack {
             spec,
             carriage,
-            track_id,
+            track_id: ExTrackId::DEFAULT,
         });
         self.durations.push(0);
         self.last_duration_ms.push(0);
+        self.number_tracks();
         Ok(())
+    }
+
+    /// Put the legacy carriage first within each media type, so track 0
+    /// (the one a reader without Enhanced RTMP plays) is AVC or AAC/MP3
+    /// whenever the stream has one, then number the tracks the way
+    /// [`rtmp_runtime::flv::track_ids`] does. Tracks are announced before
+    /// any frame, so no id has been written yet.
+    fn number_tracks(&mut self) {
+        self.tracks.sort_by_key(|t| !t.carriage.is_legacy());
+        let mut video = 0u8;
+        let mut audio = 0u8;
+        for track in &mut self.tracks {
+            let next = if track.carriage.is_video() {
+                &mut video
+            } else {
+                &mut audio
+            };
+            track.track_id = ExTrackId::new(*next);
+            *next = next.saturating_add(1);
+        }
     }
 
     pub(crate) fn has_video(&self) -> bool {
@@ -1515,7 +1536,9 @@ pub fn on_metadata_body(
 }
 
 /// The tracks of `tracks` an RTMP publish describes, as
-/// [`rtmp_runtime::flv::PublishTrack`]s: the AVC and AAC ones
+/// [`rtmp_runtime::flv::PublishTrack`]s, the legacy carriage first so each
+/// media type's track 0 is the one a reader without Enhanced RTMP plays (the
+/// order [`FlvMuxStage`] numbers them in): the AVC and AAC ones
 /// ([`flv_track_kind`]) with the decoder configuration each needs (`avcC`, or
 /// the `AudioSpecificConfig` inside its `esds`). Any other track is left out.
 ///
@@ -1529,6 +1552,7 @@ pub fn publish_tracks(tracks: &[TrackSpec]) -> core::result::Result<Vec<PublishT
     for track in tracks {
         out.extend(publish_track(track)?);
     }
+    out.sort_by_key(|track| !track.is_legacy());
     Ok(out)
 }
 
