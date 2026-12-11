@@ -192,11 +192,22 @@ fn hevc_dimensions(
 /// The coded size the sequence header in an `av1C`'s `configOBUs` states,
 /// when it carries one that reads.
 fn av1_dimensions(config: &Av1ConfigurationBox) -> Result<Option<(u16, u16)>, FlvError> {
-    let Ok(Some((width, height))) =
-        broadcast_bitstream::av1::av1_max_frame_size(&config.config_obus)
+    let limits = broadcast_bitstream::Av1Limits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_obus(config.config_obus.len());
+    let mut findings = broadcast_bitstream::Findings::new();
+    let obus = broadcast_bitstream::walk_low_overhead(&config.config_obus, &limits, &mut findings);
+    let Some(sequence) = obus
+        .iter()
+        .find(|obu| obu.header().obu_type() == broadcast_bitstream::ObuType::SequenceHeader)
     else {
         return Ok(None);
     };
+    let Ok(sequence) = broadcast_bitstream::SequenceHeader::parse(sequence.payload(), &limits)
+    else {
+        return Ok(None);
+    };
+    let width = sequence.max_frame_width();
+    let height = sequence.max_frame_height();
     let fit = |value: u32, what: &'static str| {
         u16::try_from(value).map_err(|_| FlvError::Codec(Error::InvalidInput(what)))
     };

@@ -30,7 +30,6 @@ test-fixtures = { path = "../test-fixtures" }
 bytes = { version = "1", default-features = false }
 jiff = { version = "1", default-features = false, features = ["std"] }
 url = "2"
-headers = { workspace = true }
 media-plane = { path = "../media-plane", version = "0.16.0", features = ["std"] }
 isobmff = { path = "../isobmff", version = "0.2.0", default-features = false }
 transmux = { path = "../transmux", version = "0.35.0", features = ["cli"] }

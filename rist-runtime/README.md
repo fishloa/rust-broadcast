@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/rist-runtime.svg)](https://crates.io/crates/rist-runtime)
 [![docs.rs](https://docs.rs/rist-runtime/badge.svg)](https://docs.rs/rist-runtime)
 
-RIST Simple Profile (VSF TR-06-1:2020) RTCP message codecs plus a sans-IO NACK-based ARQ engine.
+RIST Simple Profile (VSF TR-06-1:2020) RTCP message codecs plus a sans-IO NACK-based ARQ engine, the RIST Main Profile (VSF TR-06-2:2024) GRE tunnel with Pre-Shared Key encryption.
 
 The [crate-root guide](https://docs.rs/rist-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
 
@@ -11,7 +11,9 @@ The [crate-root guide](https://docs.rs/rist-runtime) has the quickstart, the `Ho
 
 **Does:** parse and build the RIST-specific RTCP messages that make retransmission work (Range NACK, RTT Echo, and the sender/receiver compound packets, with `rtp-packet`'s Generic NACK where RFC 4585 asks for it), and provide a small, clock-free ARQ state machine (`arq::Receiver`, `arq::Sender`) that decides *when* to request a retransmission and *which* buffered packets to resend. Every wire type round-trips byte-for-byte.
 
-**Does not:** open sockets, read a clock, build RTP media packets, do GRE tunnelling, encryption (TR-06-2 Main Profile), bonding, or null-packet deletion. The ARQ engine is driven by the caller, who passes `now: Duration` and moves bytes. Use it with `rtp-packet` for the media packets and your own UDP sockets (for example `tokio`).
+It also carries the Main Profile tunnel: the GRE header with the `RV`, `H`, Key/Nonce and Sequence Number fields, the VSF EtherType and its packet header, Reduced Overhead packets (VSF and legacy encapsulations), full datagrams, the keep-alive with its capability flags, the Future Nonce Announcement, PSK AES-128/256-CTR encryption under a PBKDF2 key with odd/even passphrases (feature `psk`), a sans-IO tunnel endpoint (`tunnel::endpoint::Tunnel`: startup burst, keep-alive interval, timeout, disconnect, discard rules, nonce rotation). Bonding (TR-06-1 §5.4, the `B` and `E` capabilities) is the ARQ receiver fed with every connection's packets: it already reorders, drops duplicate copies and asks for what no connection delivered.
+
+**Does not:** open sockets, read a clock, build RTP media packets, DTLS (TR-06-2 §6), EAP-SRP authentication (§7.5, Annex D), the JSON IP-address negotiation and Reconnect exchange of the keep-alive (§5.6.4, §5.6.6), routing of full datagrams, GRE-level reordering across paths (§5.5), or null-packet deletion and extended sequence numbers (§8). The engines are driven by the caller, who passes the time and moves bytes. Use it with `rtp-packet` for the media packets and your own UDP sockets (for example `tokio`).
 
 Typical users: a RIST sender/receiver built on `tokio` UDP, a RIST proxy or monitor, or a test harness replaying captured RTCP.
 
@@ -21,8 +23,10 @@ Typical users: a RIST sender/receiver built on `tokio` UDP, a RIST proxy or moni
 |---|---|---|---|---|
 | VSF TR-06-1 "RIST Protocol Specification, Simple Profile" | 2020 (vendored `vsf_tr-06-1_2020_rist_protocol_simple_profile`) | §5.2 RTCP support (SR/RR/SDES via `rtp-packet`'s `rtcp` module, §5.2.6 RTT Echo), §5.2.1 compound structure, §5.3.2.1 bitmask NACK, §5.3.2.2 range NACK, §5.3.3 retransmitted packets, §5.3.4 burst control | Full for the wire codecs; Partial for ARQ | The ARQ timing is mostly implementer's choice in the spec (§5.3.4) and follows librist; see the `arq` module docs for which numbers are spec and which are policy |
 | VSF TR-06-1 §5.1 baseline protocol (port pairs, RTP framing) | 2020 | Port assignment, RTP header use | Not implemented | Caller owns sockets and RTP |
-| VSF TR-06-1 §5.4 bonding | 2020 | Multi-path | Not implemented | |
-| VSF TR-06-2 "RIST Main Profile" | 2024 (vendored) | Timing notes only, transcribed to `private/specs-verified/vsf/rist-runtime/tr-06-2-main-profile-timing.md` | Not implemented | Checked only to confirm it adds no ARQ timing formula |
+| VSF TR-06-1 §5.4 bonding | 2020 | Re-aggregation into the one `arq::Receiver` buffer | Partial | Checked on librist's redundant and load-share captures. Sending RTCP on every connection, NACKs on any, and how a sender spreads packets are the caller's |
+| VSF TR-06-2 "RIST Main Profile" | 2024 (vendored) | §5.1 GRE header, §5.2 VSF EtherType, §5.3 tunnelling modes, §5.4 receive processing, §5.6.2 to §5.6.5 keep-alive, timeout and disconnect, §7.1 to §7.4 and §7.6 PSK, Annex B | Partial | Checked against librist 0.2.18 captures and interop both ways, clear and PSK. Not implemented: §6 DTLS, §7.5/Annex D EAP-SRP, §5.6.4 JSON negotiation and §5.6.6 Reconnect, §5.5 GRE-level reordering, §8 NULL packet deletion |
+| RFC 8086 / RFC 2784 / RFC 2890 (GRE over UDP) | RFC | The header layout TR-06-2 builds on | Full for the header | |
+| RFC 8018 §5.2 (PBKDF2), RFC 3686 §2.1 (AES-CTR) | RFC | PSK key derivation and payload cipher | Full | Behind `psk`, on the RustCrypto crates |
 | IETF RFC 4585 (RTCP feedback) | RFC 4585 | §6.1 common header and §6.2.1 Generic NACK via `rtp-packet`'s `rtcp` module | Full (delegated to `rtp-packet`) | |
 | IETF RFC 3550 (RTP/RTCP) | RFC 3550 | §6.4.1 padding (P bit) validated and preserved | Full for padding | Packet types themselves come from `rtp-packet`'s `rtcp` module |
 
@@ -31,6 +35,7 @@ Typical users: a RIST sender/receiver built on `tokio` UDP, a RIST proxy or moni
 | Feature | Default | Description |
 |---|---|---|
 | `std` | yes | Links the standard library. Without it the crate is `#![no_std]` and needs only `alloc`. |
+| `psk` | no | TR-06-2 §7 Pre-Shared Key payload encryption (`tunnel::psk`, PSK settings on the tunnel endpoint). |
 
 ## Quick start
 
@@ -82,6 +87,25 @@ assert_eq!(seqs, [101, 102]);
 - **`arq::Receiver`**: sequence tracking with 16-bit wraparound, two-stage (reorder then reassembly) loss detection, RTT-driven retry scheduling, give-up on retry exhaustion or buffer age, and `ranges_to_fci`/`seqs_to_fci` helpers to choose the range or bitmask wire form.
 - **`arq::Sender`**: bounded retransmission lookup buffer, per-sequence rate limit, NACK-amplification cap (a 65 536-packet range expansion limit).
 - **`arq::rtt`**: `RttEstimator` (8-sample EWMA in integer ticks, after librist) and `rtt_sample` from an RTT Echo response.
+- **Main Profile tunnel** (`tunnel`): `GreHeader`/`GrePacket` keep every reserved bit and optional word; `TunnelPayload` reads the payload of each Protocol Type (`VsfPacket` with Reduced Overhead, keep-alive, Future Nonce and reserved subtypes; legacy `0x88B5`/`0x88B6`; full IPv4 datagrams; anything else, EAPoL included, as `Unsupported`). Every librist capture datagram re-serializes byte for byte.
+- **PSK** (`tunnel::psk`, feature `psk`): `PskKey::derive` (Annex B vectors pass) holding the expanded AES key, and `PskDecryptor`, the receiving side's keys under the caller's `PskLimits`. A payload is *verified* when it decrypts to a VSF message of a defined subtype, or to a legacy keep-alive carrying the MAC address the same key decrypted before. With no key adopted, the first verified packet adopts its key (§5.6.2). With one adopted, a new nonce's key is on trial: it decrypts at once, its keep-alives count once it has verified three packets in a row with none under the adopted key between them, its Disconnect only once it is adopted, and it is adopted once the adopted key has verified nothing for 10 s (the longest keep-alive interval of §5.6.2). A packet that is not verified under a key not adopted is refused; its key is dropped, or, under a key already on trial, it costs a unit of the derivation budget when it could have been verified (a payload with nothing to check, such as legacy Reduced Overhead data, costs nothing and is refused). Announced nonces (§7.6) get up to two keys derived ahead, from a budget of their own. The TR-06-2:2020 IV layout (`RV = 000`) and a zero nonce are refused.
+- **`tunnel::endpoint::Tunnel`**: the sans-IO endpoint, client or server, with `TunnelTimings::for_profile` and the caller's interval, timeout, startup burst and disconnect attempts. A PSK endpoint (`Tunnel::with_psk`) draws every nonce from the caller's `NonceSource` (a CSPRNG), keeps its key and sequence counter as one value and installs a key only for a nonce it has never drawn, so it never encrypts twice under one key and counter block; when the counter wraps and no fresh nonce can be drawn it refuses every send (`Error::RekeyRequired`, `TunnelEvent::RekeyRequired`). It keeps the §7.4 `B` bit, follows §7.6's announce-then-use order and lets a received packet act only by the standing of the key that decrypted it.
+
+### What PSK does not protect
+
+TR-06-2 §7 encrypts without authenticating (the note closing §7.3: no origin authentication, "susceptible to replay and data injection attacks"), and AES-CTR is malleable. This crate cannot change that:
+
+- Whoever is on the path can drop, delay, reorder, corrupt or repeat packets.
+- Whoever can read the traffic and send to the receiver can replay recorded packets and alter known plaintext without the passphrase: inject data, forge a Disconnect (the `D` bit of a recorded keep-alive), or keep a dead tunnel looking alive.
+- A replay of traffic recorded under an earlier nonce looks like a sender holding the passphrase: it can bring an idle server up, have its recorded keep-alives reported once three of its packets arrive with none of the peer's between them (a Disconnect is honoured only under the adopted key, §5.6.5, so only one recorded under the nonce the peer is using now closes the tunnel), and while it lasts it competes with the peer's next nonce for the one key on trial, which delays that nonce's adoption and, when the derivation budget is also spent, the decryption of its packets.
+- A flood of packets or announcements under fresh nonces needs neither the passphrase nor sight of the traffic. It spends the derivation budget, so the first packets under a nonce the peer has not used before (at first contact, or after a rotation) are refused until one of them finds the budget open. The nonce in use is never affected.
+- The same blind flood is also a guess at a verified payload: under 3 in 2^32 for each unit of the budget, so on the Server preset (8 a second) about one forged packet in six years of flooding. One such packet injects a datagram of noise; on an endpoint with no key adopted it adopts the attacker's key, the tunnel comes up, and unverified payloads under that key are then processed.
+- Announcements are in the clear (§7.6), so anyone can send one. Two spoofed announcements displace the key prepared for the peer's, whose rotation then costs a derivation like an unannounced one, and `TunnelEvent::FutureNonceUnverified` may report an announcement that is not the peer's.
+- A spoofed legacy keep-alive under a fresh nonce (accepted one time in eight) can displace a legacy-encapsulation peer's not-yet-verified key, delaying its start; blocking it would let a planted key lock the peer out.
+- Two endpoints, or two runs of one, that share a passphrase and draw the same 31 random nonce bits share a key. The first sequence number is drawn too, which shortens the overlap.
+
+What the crate does guarantee: one endpoint never uses a key and counter block twice, whatever the caller does and however the nonce generator fails; and a party without the passphrase cannot change which keys a receiver holds, bring a tunnel up or down, or keep it alive, except by a wrong key decrypting to a recognised message, and every attempt at that costs a unit of the derivation budget (at most `max_derivations + 1` attempts a window, under 3 in 2^32 each). Where authentication matters, use DTLS (§6, not implemented here) or protect the tunnel below it.
+
 - **Constants** `RIST_APP_NAME`, `RIST_APP_NAME_U32` and the three `SUBTYPE_*` values are public; PT/FMT constants come from `rtp_packet::rtcp`. `name()` plus `Display` on the enums follows the workspace label convention.
 
 ## Design notes

@@ -178,6 +178,8 @@
 //!   `no_std` + `alloc` either way.
 //! - `h264`, `hevc`, `vvc` (default): the per-codec NAL types, SPS decoders,
 //!   slice headers and HDR code.
+//! - `av1` (default): OBU headers, OBU walkers, sequence and frame header
+//!   facts.
 //! - `aac`, `ac3`, `ac4`, `dts`, `mpegh`, `mpeg-audio` (default): the audio
 //!   parsers.
 //! - `mpeg2` (default): the MPEG-2 video sequence header and extensions.
@@ -216,6 +218,7 @@ pub mod ac3_syncframe;
 pub mod ac4_syncframe;
 pub mod annexb;
 pub mod au;
+#[cfg(feature = "av1")]
 pub mod av1;
 pub mod bitreader;
 #[cfg(feature = "isobmff")]
@@ -286,6 +289,13 @@ pub use annexb::{
     parameter_sets,
 };
 pub use au::{AccessUnitSplitter, split_access_units};
+#[cfg(feature = "av1")]
+pub use av1::{
+    Av1Limits, ColorConfig, DecoderModelInfo, DecoderState, FrameHeader, FrameSize, FrameTracker,
+    FrameType, MetadataType, Obu, ObuExtension, ObuHeader, ObuType, OperatingPoint, RefSlot,
+    SequenceHeader, TemporalUnitFacts, TileGroupLayout, TileInfo, TileSpan, TimingInfo,
+    classify_temporal_units, read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
+};
 #[cfg(all(feature = "aac", feature = "isobmff"))]
 pub use codec_config_ext::EsdsBoxCodecInfo;
 #[cfg(feature = "isobmff")]

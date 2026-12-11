@@ -141,13 +141,13 @@ impl<'a> Reporter<'a> {
 /// Decode every claimed sample of an in-memory TS image, demuxed within the
 /// caller's `limits`.
 pub fn decode_ts(
-    ts: &[u8],
+    packets: &[u8],
     limits: TsDemuxLimits,
     registry: &PayloadRegistry,
     emit: &mut dyn FnMut(DecodedSample<'_>),
 ) {
     let mut decoder = TsPayloadDecoder::new(limits, registry, emit);
-    for packet in ts.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
+    for packet in packets.chunks_exact(mpeg_ts::ts::TS_PACKET_SIZE) {
         decoder.feed(packet);
     }
     decoder.finish();
