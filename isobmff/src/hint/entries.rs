@@ -278,12 +278,14 @@ impl Serialize for RtpSampleEntry {
             &self.reserved,
             self.data_reference_index,
         )?;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.hint_track_version.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.hint_track_version, "hint_track_version")?;
         cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN]
-            .copy_from_slice(&self.highest_compatible_version.to_be_bytes());
+        Writer::at(buf, cursor).u16(
+            self.highest_compatible_version,
+            "highest_compatible_version",
+        )?;
         cursor += U16_LEN;
-        buf[cursor..cursor + U32_LEN].copy_from_slice(&self.max_packet_size.to_be_bytes());
+        Writer::at(buf, cursor).u32(self.max_packet_size, "maxpacketsize")?;
         cursor += U32_LEN;
         for child in &self.children {
             cursor += child.serialize_into(&mut buf[cursor..])?;
@@ -539,10 +541,12 @@ impl Serialize for Mpeg2TsHintSampleEntry {
             &self.reserved,
             self.data_reference_index,
         )?;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.hint_track_version.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.hint_track_version, "hint_track_version")?;
         cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN]
-            .copy_from_slice(&self.highest_compatible_version.to_be_bytes());
+        Writer::at(buf, cursor).u16(
+            self.highest_compatible_version,
+            "highest_compatible_version",
+        )?;
         cursor += U16_LEN;
         buf[cursor] = self.preceding_bytes_len;
         cursor += U8_LEN;
@@ -722,14 +726,16 @@ impl Serialize for FdHintSampleEntry {
             &self.reserved,
             self.data_reference_index,
         )?;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.hint_track_version.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.hint_track_version, "hint_track_version")?;
         cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN]
-            .copy_from_slice(&self.highest_compatible_version.to_be_bytes());
+        Writer::at(buf, cursor).u16(
+            self.highest_compatible_version,
+            "highest_compatible_version",
+        )?;
         cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.partition_entry_id.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.partition_entry_id, "partition_entry_id")?;
         cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.fec_overhead.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.fec_overhead, "fec_overhead")?;
         cursor += U16_LEN;
         for child in &self.children {
             cursor += child.serialize_into(&mut buf[cursor..])?;
