@@ -663,6 +663,33 @@ mod tests {
         assert!(EnhancedCaps::new().to_properties().is_empty());
     }
 
+    /// A map entry without `CanDecode` or `CanForward` does not offer the
+    /// codec for publishing: the server only says it can encode it.
+    #[test]
+    fn an_encode_only_info_entry_does_not_offer_a_codec_for_publishing() {
+        let track = crate::flv::PublishTrack::EnhancedVideo {
+            fourcc: crate::flv::VideoFourCc::Hevc,
+            width: 1920,
+            height: 1080,
+            config: vec![],
+        };
+        for flags in [FourCcInfo::new(0), FourCcInfo::CAN_ENCODE] {
+            let caps = EnhancedCaps::new().with_video_fourcc_info(vec![(
+                CodecKey::FourCc(*b"hvc1"),
+                flags,
+            )]);
+            assert_eq!(
+                caps.check_publish(&[track.clone()]),
+                Err(NotOffered::Codec(*b"hvc1"))
+            );
+        }
+        let decoding = EnhancedCaps::new().with_video_fourcc_info(vec![(
+            CodecKey::FourCc(*b"hvc1"),
+            FourCcInfo::CAN_DECODE.union(FourCcInfo::CAN_FORWARD),
+        )]);
+        assert_eq!(decoding.check_publish(&[track]), Ok(()));
+    }
+
     #[test]
     fn codec_keys_and_flags() {
         assert_eq!(CodecKey::from_text("*"), Some(CodecKey::Any));
