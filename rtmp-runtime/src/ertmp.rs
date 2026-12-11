@@ -367,10 +367,8 @@ impl EnhancedCaps {
     /// offered.
     pub fn check_publish(&self, tracks: &[crate::flv::PublishTrack]) -> Result<(), NotOffered> {
         let order = publish_order(tracks);
-        let sorted: Vec<crate::flv::PublishTrack> = order
-            .iter()
-            .map(|&index| tracks[index].clone())
-            .collect();
+        let sorted: Vec<crate::flv::PublishTrack> =
+            order.iter().map(|&index| tracks[index].clone()).collect();
         for (track, track_id) in sorted.iter().zip(crate::flv::track_ids(&sorted)) {
             if let Some(refusal) = self.refusal(track, track_id != crate::flv::ExTrackId::DEFAULT) {
                 return Err(refusal);
@@ -696,10 +694,8 @@ mod tests {
             config: vec![],
         };
         for flags in [FourCcInfo::new(0), FourCcInfo::CAN_ENCODE] {
-            let caps = EnhancedCaps::new().with_video_fourcc_info(vec![(
-                CodecKey::FourCc(*b"hvc1"),
-                flags,
-            )]);
+            let caps = EnhancedCaps::new()
+                .with_video_fourcc_info(vec![(CodecKey::FourCc(*b"hvc1"), flags)]);
             assert_eq!(
                 caps.check_publish(&[track.clone()]),
                 Err(NotOffered::Codec(*b"hvc1"))
@@ -733,10 +729,7 @@ mod tests {
             asc: vec![],
         };
         let caps = EnhancedCaps::new()
-            .with_fourcc_list(vec![
-                CodecKey::FourCc(*b"hvc1"),
-                CodecKey::FourCc(*b"avc1"),
-            ])
+            .with_fourcc_list(vec![CodecKey::FourCc(*b"hvc1"), CodecKey::FourCc(*b"avc1")])
             .with_caps_ex(CapsEx::MULTITRACK);
         let selection = caps.select_publish(&[hevc, avc, aac]);
         assert_eq!(selection.kept(), &[1, 2, 0], "AVC and AAC precede E-RTMP");

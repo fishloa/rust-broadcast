@@ -760,7 +760,11 @@ fn color_info_merges_its_hdr_parts_with_the_tracks_metadata() {
     let mut reports = VecDeque::new();
     let merged = super::with_color(&base, Some(&cll_only), span, &mut reports);
     let hdr = merged.hdr.expect("HDR metadata");
-    assert_eq!(hdr.mastering_display(), Some(&mdcv), "keep the codec's MDCV");
+    assert_eq!(
+        hdr.mastering_display(),
+        Some(&mdcv),
+        "keep the codec's MDCV"
+    );
     assert_eq!(hdr.content_light_level(), expected.content_light_level());
     assert!(reports.is_empty(), "valid values are not damage");
 
