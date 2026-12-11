@@ -1243,7 +1243,7 @@ fn no_default_duration_skips_a_zero_gap_block_pair() {
 // Unmapped CodecIDs become opaque data tracks, never another codec's parser
 // ---------------------------------------------------------------------------
 
-/// A video track that is not VP9/VP8/AVC and an audio track that is not
+/// A video track that is not VP9/VP8/AVC/HEVC/AV1 and an audio track that is not
 /// Opus/Vorbis/AAC/AC-3/E-AC-3 must not be dispatched to the HEVC / AAC parser because a `&&`
 /// became `||`. Each such track is carried as an opaque
 /// [`CodecConfig::Data`] track with its own Matroska identity (CodecID written
@@ -1253,7 +1253,7 @@ fn no_default_duration_skips_a_zero_gap_block_pair() {
 fn unsupported_codec_ids_are_carried_as_data_tracks_not_dispatched() {
     let tracks = vec![
         crate::webm_build::track_entry(1, 1, b"V_VP9", &[]),
-        crate::webm_build::track_entry(2, 1, b"V_AV1", &[]),
+        crate::webm_build::track_entry(2, 1, b"V_THEORA", &[]),
         crate::webm_build::track_entry(3, 2, b"A_DTS", &[]),
     ];
     let bytes = crate::webm_build::file(
@@ -1284,7 +1284,7 @@ fn unsupported_codec_ids_are_carried_as_data_tracks_not_dispatched() {
         })
         .collect();
     assert_eq!(carried, vec!["matroska", "matroska"]);
-    for (track, codec_id) in media.tracks[1..].iter().zip(["V_AV1", "A_DTS"]) {
+    for (track, codec_id) in media.tracks[1..].iter().zip(["V_THEORA", "A_DTS"]) {
         let CodecConfig::Data {
             identity: DataIdentity::Matroska { codec_id: got, .. },
         } = &track.spec.config

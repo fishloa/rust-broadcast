@@ -158,7 +158,7 @@ fn a_publish_sends_only_what_the_server_offered() {
     let legacy = EnhancedCaps::new();
     assert_eq!(legacy.check_publish(&[avc.clone(), aac.clone()]), Ok(()));
     assert_eq!(
-        legacy.check_publish(&[hevc.clone()]),
+        legacy.check_publish(std::slice::from_ref(&hevc)),
         Err(NotOffered::Codec(*b"hvc1"))
     );
     let listed = EnhancedCaps::new().with_fourcc_list(vec![CodecKey::FourCc(*b"hvc1")]);
