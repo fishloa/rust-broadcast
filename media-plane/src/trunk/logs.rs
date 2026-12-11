@@ -131,7 +131,7 @@ pub struct SegmentEntry {
     /// The segment's encoded bytes. `Bytes`, not `Vec<u8>`, for the same
     /// reason as [`transmux::Sample::data`]: fan-out to every
     /// [`SegmentCursor`] reading this entry is a refcount bump, not a copy —
-    /// see [Zero-copy fan-out](self#zero-copy-fan-out-honestly).
+    /// see [Zero-copy fan-out](super#zero-copy-fan-out-honestly).
     pub bytes: Bytes,
     /// This segment's `moof`/`mfhd` sequence number (1-based, matching
     /// [`transmux::Segmenter`]'s own numbering) — what a consumer needs to
@@ -171,7 +171,7 @@ impl SegmentEntry {
 /// entry the segment log needs to evict because it is at
 /// [`TrunkConfig::segment_capacity`].
 ///
-/// See [The DVR contradiction](self#the-dvr-contradiction-losslessness-from-retention-not-back-pressure)
+/// See [The DVR contradiction](super#the-dvr-contradiction-losslessness-from-retention-not-back-pressure)
 /// for why this is a three-way, caller-chosen trade with no free option and
 /// deliberately no fourth "just make it work" variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -246,7 +246,7 @@ impl SegmentLog {
 /// How one [`EventEntry`] is currently addressable on the trunk's 90 kHz
 /// absolute clock ([`timed_metadata::MediaTime`]) — the distinction
 /// architecture-audit finding B1 exists to make honest. See
-/// [The event log](self#the-event-log-90-khz-absolute-and-the-b1-crux) for
+/// [The event log](super#the-event-log-90-khz-absolute-and-the-b1-crux) for
 /// why these three states cannot be collapsed into one `MediaTime` without
 /// reintroducing B1's silent-wrong-instant failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,7 +279,7 @@ pub enum EventAnchor {
     /// an instant on the wall clock, until
     /// [`SegmentWriter::set_time_anchor`] gives the event log a
     /// [`TimeAnchor`] to translate through. **This is the B1 case** — see
-    /// [The event log](self#the-event-log-90-khz-absolute-and-the-b1-crux).
+    /// [The event log](super#the-event-log-90-khz-absolute-and-the-b1-crux).
     Utc {
         /// Milliseconds since the Unix epoch — matches
         /// [`TimeAnchor::utc_epoch_ms`]'s unit.
@@ -289,7 +289,7 @@ pub enum EventAnchor {
 
 /// One entry in the event log: the owned, lossless [`TimedEvent`] this
 /// trunk carries verbatim — see
-/// [The event log](self#the-event-log-90-khz-absolute-and-the-b1-crux) for
+/// [The event log](super#the-event-log-90-khz-absolute-and-the-b1-crux) for
 /// why this is *the* published `timed_metadata` type, not a parallel one —
 /// plus its current [`EventAnchor`] resolution state.
 #[derive(Debug, Clone)]
@@ -403,7 +403,7 @@ impl EventLog {
     /// Record this trunk's wall-clock↔media-clock mapping, and resolve, in
     /// place, every still-pending [`EventAnchor::Utc`] entry through it.
     /// Before this call, a `Utc`-anchored entry stays a `Utc` entry — see
-    /// [The event log](self#the-event-log-90-khz-absolute-and-the-b1-crux).
+    /// [The event log](super#the-event-log-90-khz-absolute-and-the-b1-crux).
     pub(crate) fn set_time_anchor(&mut self, anchor: TimeAnchor) {
         self.time_anchor = Some(anchor);
         for entry in &mut self.log.entries {
@@ -425,7 +425,7 @@ impl EventLog {
 /// already publishes — **not** a reimplementation of
 /// [`timed_metadata::Timeline`]'s 33-bit wrap-unroll, a different, modular
 /// arithmetic problem this module does not re-solve; see
-/// [The event log](self#the-event-log-90-khz-absolute-and-the-b1-crux).
+/// [The event log](super#the-event-log-90-khz-absolute-and-the-b1-crux).
 /// Returns `None` — never a clamped, fabricated position — when the instant
 /// maps to a negative media time (earlier than the anchor's timeline origin)
 /// or beyond `u64`: a stale/replayed or adversarial `splice_schedule` entry
@@ -445,12 +445,12 @@ pub(crate) fn epoch_ms_to_media(anchor: &TimeAnchor, utc_epoch_ms: i64) -> Optio
 /// written — RFC 8216bis §4.4.4.9's independently-fetchable CMAF chunk,
 /// addressable by `(segment_number, part_index)` the way a client actually
 /// asks for one (`_HLS_msn`/`_HLS_part`, or a `part-<seq>.<idx>.m4s` URI). See
-/// [The live-part log](self#the-live-part-log-parts-before-their-segment-closes).
+/// [The live-part log](super#the-live-part-log-parts-before-their-segment-closes).
 ///
 /// Does **not** reuse `transmux::ll_hls::PartInfo` whole, for the same reason
 /// [`SegmentEntry`] does not reuse `transmux::ll_hls::SegmentInfo` whole:
 /// `PartInfo::bytes` is `Vec<u8>`, and copying it into a `Bytes` here to get
-/// zero-copy fan-out ([Zero-copy fan-out](self#zero-copy-fan-out-honestly))
+/// zero-copy fan-out ([Zero-copy fan-out](super#zero-copy-fan-out-honestly))
 /// would be exactly one copy per part, on the one path this module exists to
 /// keep copy-free; a caller publishing a part therefore builds a
 /// `bytes::Bytes` directly (e.g. from the encoder's own output buffer)
@@ -461,7 +461,7 @@ pub struct PartEntry {
     /// The part's encoded bytes: a bare `moof`+`mdat` CMAF fragment (no
     /// `styp`). `Bytes`, not `Vec<u8>` — fan-out to every reader of this
     /// entry is a refcount bump, not a copy; see
-    /// [Zero-copy fan-out](self#zero-copy-fan-out-honestly).
+    /// [Zero-copy fan-out](super#zero-copy-fan-out-honestly).
     pub bytes: Bytes,
     /// The parent segment's sequence number — matches
     /// [`SegmentEntry::sequence_number`] once that segment closes.
@@ -501,7 +501,7 @@ impl PartEntry {
 /// — `base`/`published` mean exactly the same thing here as there. Unlike the
 /// segment log, publishing a segment ([`SegmentWriter::publish_segment`]) does
 /// **not** touch this ring at all — see
-/// [The live-part log](self#the-live-part-log-parts-before-their-segment-closes)
+/// [The live-part log](super#the-live-part-log-parts-before-their-segment-closes)
 /// for why a part's addressability deliberately does not change the instant
 /// its parent segment closes.
 pub(crate) struct PartLog {
