@@ -294,6 +294,8 @@ struct Playing {
     prta: Duration,
     apda: Option<Duration>,
     apd: Option<Duration>,
+    /// A no-jump execution resumes at the seek target.
+    resume_at: Option<Duration>,
 }
 
 /// The 5.16.2 processing model of one Alternative MPD event stream.
@@ -309,6 +311,8 @@ pub(crate) struct AltScheduler {
     /// No-jump events a forward seek skipped, to execute in order once
     /// resolved (5.16.2.2.7).
     pending_no_jump: VecDeque<u64>,
+    /// Where the seek that skipped `pending_no_jump` landed.
+    seek_target: Duration,
 }
 
 fn apda(event: &AltEvent, apd: Option<Duration>, prta: Duration) -> Option<Duration> {
@@ -478,6 +482,18 @@ impl AltScheduler {
             .map(|e| e.event.prt)
     }
 
+    /// Whether skipped no-jump events wait to run.
+    #[must_use]
+    pub fn has_pending_no_jump(&self) -> bool {
+        !self.pending_no_jump.is_empty()
+    }
+
+    /// `@uri` of event `id`.
+    #[must_use]
+    pub fn uri_of(&self, id: u64) -> Option<&str> {
+        self.table.get(&id).map(|e| e.event.uri.as_str())
+    }
+
     /// `Event@id` of the first queued event.
     #[must_use]
     pub fn next_id(&self) -> Option<u64> {
@@ -500,7 +516,7 @@ impl AltScheduler {
                 return None;
             }
             self.pending_no_jump.pop_front();
-            if let Some(step) = self.execute(id, php) {
+            if let Some(step) = self.execute_no_jump(id, php) {
                 return Some(step);
             }
         }
@@ -547,6 +563,7 @@ impl AltScheduler {
             prta,
             apda: duration,
             apd: entry.apd,
+            resume_at: None,
         });
         Some(AltStep::Execute {
             id,
@@ -554,6 +571,40 @@ impl AltScheduler {
             uri: entry.event.uri.clone(),
             prta,
             start_offset,
+            duration,
+        })
+    }
+
+    /// A no-jump execution after a seek past the event (owner decision
+    /// 2026-12-11): the alternative content plays from its start for the
+    /// duration an on-time execution would allow (`min(APD, APDmax)`, clip
+    /// arithmetic not applied), and the main presentation resumes at the
+    /// seek target.
+    fn execute_no_jump(&mut self, id: u64, prta: Duration) -> Option<AltStep> {
+        let entry = self.table.get_mut(&id)?;
+        if !entry.resolved || (entry.event.execute_once && entry.count > 0) {
+            return None;
+        }
+        let duration = apda(&entry.event, entry.apd, entry.event.prt);
+        if duration == Some(Duration::ZERO) {
+            return None;
+        }
+        entry.count += 1;
+        entry.prta = Some(prta);
+        self.entered.insert(id);
+        self.playing = Some(Playing {
+            event: entry.event.clone(),
+            prta,
+            apda: duration,
+            apd: entry.apd,
+            resume_at: Some(self.seek_target),
+        });
+        Some(AltStep::Execute {
+            id,
+            kind: entry.event.kind,
+            uri: entry.event.uri.clone(),
+            prta,
+            start_offset: Duration::ZERO,
             duration,
         })
     }
@@ -572,7 +623,9 @@ impl AltScheduler {
 
     fn finish(&mut self, played: Duration, window: Option<LiveWindow>) -> Option<AltStep> {
         let p = self.playing.take()?;
-        let at = resumption(&p.event, p.prta, played, window);
+        let at = p
+            .resume_at
+            .unwrap_or_else(|| resumption(&p.event, p.prta, played, window));
         self.reset_queue(at);
         Some(AltStep::Resume { id: p.event.id, at })
     }
@@ -609,6 +662,7 @@ impl AltScheduler {
             skipped = skipped.split_off(skipped.len() - 1);
         }
         self.pending_no_jump = skipped.into_iter().map(|(_, id, _)| id).collect();
+        self.seek_target = to;
         self.reset_queue(to);
         self.on_playhead(to)
     }

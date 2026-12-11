@@ -64,6 +64,8 @@ pub(super) struct Playing {
     pub(super) child: Box<DashClient>,
     /// ASO, microseconds into the alternative presentation.
     start_us: i128,
+    /// A no-jump execution returns to the seek target, not to RT.
+    resume_at: Option<Duration>,
     /// APDA, when bounded.
     duration_us: Option<i128>,
     /// An MPD update moved the end behind the playhead.
@@ -81,6 +83,11 @@ pub(super) struct AltState {
     fetching: BTreeMap<u64, (PeriodKey, Url)>,
     /// Event ids whose resolution failed for this execution.
     failed: BTreeSet<u64>,
+    /// Requests made for each event's alternative MPD in this execution.
+    attempts: BTreeMap<u64, u32>,
+    /// The presentation time of the last user seek: where a no-jump
+    /// execution returns.
+    seek_target: Option<Duration>,
     pub(super) playing: Option<Playing>,
 }
 
@@ -116,11 +123,16 @@ impl DashClient {
             return;
         };
         let php = self.alt_playhead(period).unwrap_or_default();
-        self.alt
-            .schedulers
-            .entry(key)
-            .or_default()
-            .on_receive(event, status, php);
+        let sched = self.alt.schedulers.entry(key).or_default();
+        let new_uri = status == Some(broadcast_dash::EventStatus::Update)
+            && sched.uri_of(event.id).is_some_and(|u| u != event.uri);
+        let id = event.id;
+        sched.on_receive(event, status, php);
+        if new_uri {
+            self.alt.resolved.remove(&id);
+            self.alt.failed.remove(&id);
+            self.alt.attempts.remove(&id);
+        }
     }
 
     /// The main playhead in Period `period`: the start of the next Media
@@ -235,6 +247,12 @@ impl DashClient {
     }
 
     fn alt_resolution_failed(&mut self, key: &str, id: u64) {
+        let attempts = self.alt.attempts.entry(id).or_default();
+        *attempts += 1;
+        if *attempts < self.dash.alternative_mpd_attempts {
+            return;
+        }
+        self.alt.attempts.remove(&id);
         if let Some(s) = self.alt.schedulers.get_mut(key) {
             s.on_resolution_failed(id);
         }
@@ -291,6 +309,7 @@ impl DashClient {
                     .entry(key)
                     .or_default()
                     .on_resolved(id, apd);
+                self.alt.attempts.remove(&id);
                 self.alt.resolved.insert(id, (url, bytes.to_vec()));
             }
             Err(_) => self.alt_resolution_failed(&key, id),
@@ -312,7 +331,9 @@ impl DashClient {
     }
 
     /// Execute the event due at the main playhead, once everything before
-    /// it is delivered (5.16.2.2.5 step 2).
+    /// it is delivered (5.16.2.2.5 step 2); no-jump events a seek skipped
+    /// come first, whatever Period they belong to (5.16.2.2.7). When the
+    /// due event does not execute, the cut at its PRT is released.
     pub(super) fn alt_try_execute(&mut self, now: Instant) {
         if self.alt.playing.is_some() || self.outstanding != 0 {
             return;
@@ -321,10 +342,31 @@ impl DashClient {
             return;
         };
         let period = self.periods[pi].index;
-        let Some(key) = self.key_of(period) else {
+        let Some(php) = self.alt_playhead(period) else {
             return;
         };
-        let Some(php) = self.alt_playhead(period) else {
+        let skipped = self
+            .alt
+            .schedulers
+            .iter()
+            .find(|(_, s)| s.has_pending_no_jump())
+            .map(|(k, s)| (k.clone(), s.next_id()));
+        if let Some((key, next)) = skipped {
+            if next.is_some_and(|id| self.alt.fetching.contains_key(&id)) {
+                return;
+            }
+            let step = self
+                .alt
+                .schedulers
+                .get_mut(&key)
+                .and_then(|s| s.on_playhead(php));
+            let resume = self.alt.seek_target;
+            if step.is_some() {
+                self.alt_start(key, step, now, resume);
+            }
+            return;
+        }
+        let Some(key) = self.key_of(period) else {
             return;
         };
         let Some(sched) = self.alt.schedulers.get(&key) else {
@@ -342,24 +384,44 @@ impl DashClient {
         {
             return;
         }
-        let run = &self.periods[pi];
-        let entry = duration_of(run.entry_us.unwrap_or(0));
-        let prta = if run.trim_until_us.is_some() {
-            prt.max(entry)
-        } else {
-            prt.max(entry)
-                .max(duration_of(run.emitted_until_us).min(php))
-        };
+        let prta = prt.max(duration_of(self.periods[pi].entry_us.unwrap_or(0)));
         let step = self
             .alt
             .schedulers
             .get_mut(&key)
             .and_then(|s| s.on_playhead(prta));
-        self.alt_start(key, step, now);
+        if step.is_none() {
+            self.alt_release_cut(now);
+            return;
+        }
+        self.alt_start(key, step, now, None);
+    }
+
+    /// The event at the cut did not execute: stop cutting, and when samples
+    /// past the cut were already dropped, fetch them again from the cut.
+    fn alt_release_cut(&mut self, now: Instant) {
+        let Some(run) = self.periods.last_mut() else {
+            return;
+        };
+        let Some(until) = run.trim_until_us.take() else {
+            return;
+        };
+        if core::mem::take(&mut run.cut_dropped) {
+            let at = duration_of(run.start_us + until);
+            if self.seek_core(at, now).is_err() {
+                self.notice_once(Notice::AlternativeMpdFailed);
+            }
+        }
     }
 
     /// Start playing the alternative presentation `step` names.
-    fn alt_start(&mut self, key: PeriodKey, step: Option<AltStep>, now: Instant) {
+    fn alt_start(
+        &mut self,
+        key: PeriodKey,
+        step: Option<AltStep>,
+        now: Instant,
+        resume_at: Option<Duration>,
+    ) {
         let Some(AltStep::Execute {
             id,
             start_offset,
@@ -376,6 +438,7 @@ impl DashClient {
                 s.on_start_failed(id);
             }
             this.notice_once(Notice::AlternativeMpdFailed);
+            this.alt_release_cut(now);
         };
         let Some((url, bytes)) = self.alt.resolved.get(&id).cloned() else {
             failed(self);
@@ -422,6 +485,7 @@ impl DashClient {
             key,
             child: Box::new(child),
             start_us,
+            resume_at,
             duration_us,
             terminate: false,
         });
@@ -476,7 +540,7 @@ impl DashClient {
         }
         let played = (child.issued_end_us - p.start_us).max(0);
         let played = p.duration_us.map_or(played, |d| played.min(d));
-        let (id, key) = (p.id, p.key.clone());
+        let (id, key, no_jump_return) = (p.id, p.key.clone(), p.resume_at);
         self.alt.playing = None;
         self.alt.resolved.remove(&id);
         if let Some(s) = self.alt.schedulers.get_mut(&key) {
@@ -502,7 +566,16 @@ impl DashClient {
             .as_ref()
             .and_then(|m| period_timings(m).get(index).and_then(|t| t.start))
             .unwrap_or_default();
-        let resume_at = start.saturating_add(at);
+        let mut resume_at = no_jump_return.unwrap_or_else(|| start.saturating_add(at));
+        let live = self.is_live_mpd();
+        if live && let Some((earliest, latest)) = self.seek_bounds(now) {
+            if let Some(l) = latest {
+                resume_at = resume_at.min(l);
+            }
+            if let Some(e) = earliest {
+                resume_at = resume_at.max(e);
+            }
+        }
         self.outputs
             .push_back(Output::AlternativeEnded { id, resume_at });
         self.announced_tracks = None;
@@ -510,7 +583,7 @@ impl DashClient {
             Ok(_) => {}
             Err(Error::SeekOutOfRange {
                 latest: Some(end), ..
-            }) if resume_at >= end && !self.is_live_mpd() => {
+            }) if resume_at >= end && !live => {
                 self.outputs.push_back(Output::EndOfStream);
                 self.phase = Phase::Ended;
             }
@@ -524,15 +597,12 @@ impl DashClient {
         if mpd.kind != PresentationType::Dynamic {
             return None;
         }
-        let utc = self.utc_now(now)?;
-        let ast = i128::from(mpd.availability_start_time?.as_microsecond());
-        let start = period_timings(mpd).get(period)?.start.map(micros)?;
-        let edge = utc - ast - start;
-        let earliest = mpd
-            .time_shift_buffer_depth
-            .map_or(0, |d| edge - micros(d))
-            .max(0);
-        Some(LiveWindow::new(duration_of(earliest), duration_of(edge)))
+        let start = period_timings(mpd).get(period)?.start?;
+        let (earliest, latest) = self.seek_bounds(now)?;
+        Some(LiveWindow::new(
+            earliest.unwrap_or_default().saturating_sub(start),
+            latest?.saturating_sub(start),
+        ))
     }
 
     /// Route a resource answer to the alternative client when its id is in
@@ -545,38 +615,69 @@ impl DashClient {
     }
 
     /// The scheduler side of a user seek (5.16.2.2.7): an alternative
-    /// presentation playing is abandoned, the queue empties at `from`, and
-    /// the no-jump events the seek passed run at `to` (both Period-relative).
+    /// presentation playing is abandoned; every Period's scheduler empties
+    /// its queue; the no-jump events the seek passed in the origin Period
+    /// (from `from` to its end, when the seek left it) and in the target
+    /// Period (from `from` or its start to `to`) run first, then the main
+    /// presentation continues at the seek target `at`.
     pub(super) fn alt_on_seek(
         &mut self,
+        origin: Option<(usize, Duration)>,
         period: usize,
-        from: Duration,
         to: Duration,
+        at: Duration,
         now: Instant,
     ) {
         if let Some(p) = self.alt.playing.take() {
             self.alt.resolved.remove(&p.id);
             if let Some(s) = self.alt.schedulers.get_mut(&p.key) {
                 s.forget_resolution(p.id);
-                s.on_seek_start(from);
             }
         }
         self.alt.failed.clear();
-        let Some(key) = self.key_of(period) else {
-            return;
+        self.alt.attempts.clear();
+        self.alt.seek_target = Some(at);
+        let target = self.key_of(period);
+        let origin_key = origin.and_then(|(p, from)| Some((p, self.key_of(p)?, from)));
+        let origin_length = origin.and_then(|(p, _)| {
+            let t = *self.mpd.as_ref().map(period_timings)?.get(p)?;
+            Some(t.end?.saturating_sub(t.start?))
+        });
+        let mut first = None;
+        let target_from = match origin {
+            Some((p, from)) if p == period => from,
+            Some((p, _)) if p > period => to,
+            _ => Duration::ZERO,
         };
-        let Some(sched) = self.alt.schedulers.get_mut(&key) else {
-            return;
-        };
-        sched.on_seek_start(from);
-        let step = sched.on_seek_end(to);
-        self.alt_start(key, step, now);
+        for (key, sched) in &mut self.alt.schedulers {
+            let (from, end) = match &origin_key {
+                Some((p, k, from)) if k == key && *p < period => {
+                    (*from, origin_length.unwrap_or(Duration::MAX))
+                }
+                _ if target.as_ref() == Some(key) => (target_from, to),
+                _ => (Duration::ZERO, Duration::ZERO),
+            };
+            sched.on_seek_start(from);
+            let step = sched.on_seek_end(end);
+            if first.is_none() && step.is_some() {
+                first = Some((key.clone(), step));
+            }
+        }
+        if let Some((key, step)) = first {
+            self.alt_start(key, step, now, Some(at));
+        }
     }
 
-    /// Where a user seek starts: the Period and the Period-relative start
-    /// of the latest Media Segment requested.
+    /// Where a user seek starts: the Period and the Period-relative end of
+    /// the media output so far (the request position runs ahead of it), or
+    /// the entry point when nothing was output.
     pub(super) fn alt_seek_origin(&self) -> Option<(usize, Duration)> {
         let run = self.periods.last()?;
-        Some((run.index, duration_of(self.issued_us - run.start_us)))
+        let at = if run.emitted_until_us > 0 {
+            run.emitted_until_us
+        } else {
+            run.entry_us.unwrap_or(0)
+        };
+        Some((run.index, duration_of(at)))
     }
 }

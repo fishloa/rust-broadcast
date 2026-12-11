@@ -205,6 +205,8 @@ struct PeriodRun {
     entry_us: Option<i128>,
     /// End of the latest sample output, Period-relative.
     emitted_until_us: i128,
+    /// Whether `trim_until_us` dropped samples.
+    cut_dropped: bool,
 }
 
 /// A Linked Period (5.3.2.6) whose imported MPD is not resolved yet.
@@ -1378,13 +1380,35 @@ impl DashClient {
             .and_then(|m| period_timings(m).get(period).and_then(|t| t.start))
             .unwrap_or_default();
         let to = at.saturating_sub(start);
-        let from = match origin {
-            Some((p, php)) if p == period => php,
-            Some((p, _)) if p < period => Duration::ZERO,
-            _ => to,
-        };
-        self.alt_on_seek(period, from, to, now);
+        self.alt_on_seek(origin, period, to, at, now);
         Ok(())
+    }
+
+    /// The presentation times a seek may reach: the whole duration of a
+    /// static presentation; for a dynamic one the time-shift window up to
+    /// the newest segment that is available whole (the live edge less
+    /// `@maxSegmentDuration`, 5.3.9.5), on the client's UTC clock at `now`.
+    /// `None` without an MPD or, for a dynamic one, without a clock.
+    pub(super) fn seek_bounds(&self, now: Instant) -> Option<(Option<Duration>, Option<Duration>)> {
+        let mpd = self.mpd.as_ref()?;
+        if mpd.kind != PresentationType::Dynamic {
+            return Some((
+                Some(Duration::ZERO),
+                period_timings(mpd).last().and_then(|t| t.end),
+            ));
+        }
+        let utc = self.utc_now(now)?;
+        let ast = mpd.availability_start_time?;
+        let edge = utc
+            - i128::from(ast.as_microsecond())
+            - mpd.max_segment_duration.map_or(0, duration_micros);
+        let earliest = mpd
+            .time_shift_buffer_depth
+            .map(|d| (edge - duration_micros(d)).max(0));
+        Some((
+            earliest.and_then(|e| u64::try_from(e).ok().map(Duration::from_micros)),
+            u64::try_from(edge.max(0)).ok().map(Duration::from_micros),
+        ))
     }
 
     /// [`Self::seek_to`] without the Alternative MPD seek rules; returns the
@@ -1398,25 +1422,8 @@ impl DashClient {
         let Some(mpd) = self.mpd.as_ref().filter(|_| self.phase == Phase::Running) else {
             return Err(out_of_range(None, None));
         };
-        let (earliest, latest) = if mpd.kind == PresentationType::Dynamic {
-            let (Some(utc), Some(ast)) = (self.utc_now(now), mpd.availability_start_time) else {
-                return Err(out_of_range(None, None));
-            };
-            let edge = utc
-                - i128::from(ast.as_microsecond())
-                - mpd.max_segment_duration.map_or(0, duration_micros);
-            let earliest = mpd
-                .time_shift_buffer_depth
-                .map(|d| (edge - duration_micros(d)).max(0));
-            (
-                earliest.and_then(|e| u64::try_from(e).ok().map(Duration::from_micros)),
-                u64::try_from(edge.max(0)).ok().map(Duration::from_micros),
-            )
-        } else {
-            (
-                Some(Duration::ZERO),
-                period_timings(mpd).last().and_then(|t| t.end),
-            )
+        let Some((earliest, latest)) = self.seek_bounds(now) else {
+            return Err(out_of_range(None, None));
         };
         let inside = earliest.is_none_or(|e| at >= e)
             && latest.is_none_or(|l| at < l || (mpd.kind == PresentationType::Dynamic && at <= l));
@@ -1998,6 +2005,7 @@ impl DashClient {
             trim_until_us: None,
             entry_us: None,
             emitted_until_us: 0,
+            cut_dropped: false,
             finished: false,
         };
         let pi = self.periods.len();
@@ -3007,6 +3015,7 @@ impl DashClient {
                 .iter()
                 .find(|(t, _)| *t == local)
                 .map(|(_, ts)| *ts);
+            let mut present_from = None;
             if let Some(ts) = ts {
                 let at = |s: &transmux::Sample| {
                     s.timing
@@ -3014,9 +3023,30 @@ impl DashClient {
                         .and_then(|p| u64::try_from(p).ok())
                         .map(|p| ticks_micros(p, ts) - offset_us)
                 };
-                samples.retain(|s| {
-                    at(s).is_none_or(|p| from.is_none_or(|f| p >= f) && until.is_none_or(|u| p < u))
-                });
+                if from.is_some() || until.is_some() {
+                    samples.retain(|s| at(s).is_some());
+                }
+                if let Some(f) = from {
+                    match samples.iter().position(|s| at(s).is_some_and(|p| p >= f)) {
+                        None => samples.clear(),
+                        Some(k) => {
+                            let head = samples[..=k]
+                                .iter()
+                                .rposition(|s| s.flags.is_sync)
+                                .unwrap_or(0);
+                            samples.drain(..head);
+                            if samples.iter().any(|s| at(s).is_some_and(|p| p < f)) {
+                                present_from = Some(micros_ticks(f + offset_us, ts));
+                            }
+                        }
+                    }
+                }
+                if let Some(u) = until
+                    && let Some(j) = samples.iter().position(|s| at(s).is_some_and(|p| p >= u))
+                {
+                    samples.truncate(j);
+                    self.periods[pi].cut_dropped = true;
+                }
                 let end = samples
                     .iter()
                     .filter_map(|s| {
@@ -3034,6 +3064,10 @@ impl DashClient {
             }
             if let Some(track_id) = map(local) {
                 self.last_was_discontinuity = false;
+                if let Some(pts) = present_from {
+                    self.outputs
+                        .push_back(Output::PresentFrom { track_id, pts });
+                }
                 self.outputs
                     .push_back(Output::Samples { track_id, samples });
             }
@@ -3303,6 +3337,11 @@ impl DashClient {
         self.register_rep(pi, li, ri);
         Ok(())
     }
+}
+
+/// Microseconds as ticks of a `timescale` clock.
+fn micros_ticks(us: i128, timescale: u32) -> i64 {
+    i64::try_from(us * i128::from(timescale) / i128::from(MICROS_PER_SECOND)).unwrap_or(i64::MAX)
 }
 
 /// `ticks` of a `timescale` clock in microseconds.

@@ -38,6 +38,7 @@ default = []
 server = ["dep:media-plane"]
 
 [dev-dependencies]
+broadcast-bitstream = { path = "../broadcast-bitstream", default-features = false, features = ["h264"] }
 quick-xml        = { workspace = true }
 test-alloc       = { path = "../test-alloc" }
 test-fixtures     = { path = "../test-fixtures" }

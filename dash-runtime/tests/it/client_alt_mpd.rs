@@ -570,6 +570,7 @@ fn main_samples_around_an_ad_are_cut_at_prt_and_rt_without_repeats() {
     let mut main: Vec<(u32, i64, i64)> = Vec::new();
     let mut in_ad = false;
     let mut before_end = 0;
+    let mut shown_from: Vec<(u32, i64)> = Vec::new();
     for o in &run.outputs {
         match o {
             Output::AlternativeStarted { .. } => {
@@ -577,6 +578,9 @@ fn main_samples_around_an_ad_are_cut_at_prt_and_rt_without_repeats() {
                 before_end = main.len();
             }
             Output::AlternativeEnded { .. } => in_ad = false,
+            Output::PresentFrom { track_id, pts } if !in_ad && before_end > 0 => {
+                shown_from.push((track_id.value(), *pts));
+            }
             _ if !in_ad => main.extend(dts_of(o)),
             _ => {}
         }
@@ -593,17 +597,22 @@ fn main_samples_around_an_ad_are_cut_at_prt_and_rt_without_repeats() {
         );
     }
     for &(track, _, pts) in &main[before_end..] {
+        let hidden = shown_from
+            .iter()
+            .any(|&(t, from)| t == track && pts < from && secs(track, from) >= 1.0 - 0.0001);
         assert!(
-            secs(track, pts) >= 1.0 - 0.0001,
-            "track {track} pts {pts} before RT after the ad"
+            secs(track, pts) >= 1.0 - 0.0001 || hidden,
+            "track {track} pts {pts} shown before RT after the ad"
         );
     }
-    for track in [1u32, 2] {
-        let dts: Vec<i64> = main.iter().filter(|m| m.0 == track).map(|m| m.1).collect();
-        assert!(
-            dts.windows(2).all(|w| w[0] < w[1]),
-            "track {track}: decode times repeat or go back: {dts:?}"
-        );
+    for side in [&main[..before_end], &main[before_end..]] {
+        for track in [1u32, 2] {
+            let dts: Vec<i64> = side.iter().filter(|m| m.0 == track).map(|m| m.1).collect();
+            assert!(
+                dts.windows(2).all(|w| w[0] < w[1]),
+                "track {track}: decode times repeat or go back: {dts:?}"
+            );
+        }
     }
 }
 
@@ -828,6 +837,62 @@ fn an_unusable_uri_is_reported_and_skipped() {
     )));
 }
 
+/// Decode the main video from the first sample after `marker` with ffmpeg
+/// (the oracle): the parameter sets of the track's `avcC`, then every video
+/// sample as Annex B. `None` when ffmpeg is absent (a hard failure under
+/// `REQUIRE_EXTERNAL_TOOLS`); otherwise ffmpeg's error output.
+fn decode_errors_after(run: &Run, marker: fn(&Output) -> bool) -> Option<String> {
+    use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool};
+    if !require_tool("ffmpeg", "-version", REQUIRE_EXTERNAL_TOOLS) {
+        return None;
+    }
+    let mut stream = Vec::new();
+    let mut seen = false;
+    for o in &run.outputs {
+        match o {
+            Output::Tracks(specs) if stream.is_empty() => {
+                if let Some(transmux::CodecConfig::Avc { config, .. }) = specs
+                    .iter()
+                    .find(|t| t.track_id.value() == 1)
+                    .map(|t| &t.config)
+                {
+                    stream = broadcast_bitstream::annexb::annexb_from_nals(
+                        config
+                            .config
+                            .sps
+                            .iter()
+                            .map(|s| s.get())
+                            .chain(config.config.pps.iter().map(|p| p.get())),
+                    );
+                }
+            }
+            _ if marker(o) => seen = true,
+            Output::Samples { track_id, samples } if seen && track_id.value() == 1 => {
+                for s in samples {
+                    stream.extend(
+                        broadcast_bitstream::annexb::length_prefixed_to_annexb(&s.data).unwrap(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(seen && !stream.is_empty());
+    let dir = test_fixtures::scratch::scratch_dir("alt-decode");
+    let file = dir.path().join("main.h264");
+    std::fs::write(&file, &stream).unwrap();
+    let out = output_bounded(
+        std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "h264", "-i"])
+            .arg(&file)
+            .args(["-f", "null", "-"]),
+        Duration::from_secs(60),
+    )
+    .unwrap();
+    assert!(out.status.success());
+    Some(String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
 fn first_video_after(run: &Run, marker: fn(&Output) -> bool) -> Option<(bool, i64)> {
     let mut seen = false;
     for o in &run.outputs {
@@ -859,6 +924,11 @@ fn main_video_after_the_ad_starts_at_a_sync_sample() {
     let (sync, _) = first_video_after(&run, |o| matches!(o, Output::AlternativeEnded { .. }))
         .expect("main video after the ad");
     assert!(sync, "a headless GOP after the return");
+    if let Some(errors) =
+        decode_errors_after(&run, |o| matches!(o, Output::AlternativeEnded { .. }))
+    {
+        assert!(errors.is_empty(), "ffmpeg: {errors}");
+    }
     assert!(run.outputs.iter().any(|o| matches!(
         o,
         Output::PresentFrom { track_id, pts } if track_id.value() == 1 && *pts == 90_000
@@ -878,6 +948,9 @@ fn a_seek_inside_a_segment_starts_video_at_a_sync_sample() {
     let (sync, _) = first_video_after(&run, |o| matches!(o, Output::Discontinuity))
         .expect("video after the seek");
     assert!(sync, "a headless GOP after the seek");
+    if let Some(errors) = decode_errors_after(&run, |o| matches!(o, Output::Discontinuity)) {
+        assert!(errors.is_empty(), "ffmpeg: {errors}");
+    }
 }
 
 /// A PRT in the middle of a GOP: the main video before the ad is a
