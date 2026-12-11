@@ -179,6 +179,57 @@ fn av1_takes_the_metadata_size() {
     assert_eq!(size, Some((980, 540)));
 }
 
+/// The caller's AV1 bounds decide how much of an `av1C`'s configOBUs may be
+/// read; a limit below the sequence header falls back to the metadata size
+/// and reports the skipped OBU.
+#[test]
+fn the_callers_av1_limit_bounds_the_sequence_header_read() {
+    let mut script = Amf0Value::String("onMetaData".into())
+        .try_to_bytes()
+        .unwrap();
+    script.extend_from_slice(
+        &Amf0Value::EcmaArray(vec![
+            ("width".into(), Amf0Value::Number(980.0)),
+            ("height".into(), Amf0Value::Number(540.0)),
+        ])
+        .try_to_bytes()
+        .unwrap(),
+    );
+    let file = File::new()
+        .tag(TagType::Script, 0, &script)
+        .video(
+            0,
+            &ExVideoTag::single(
+                FrameType::Keyframe,
+                VideoPacketType::SequenceStart,
+                av1_start(ExTrackId::DEFAULT),
+            ),
+        );
+    let limits = LIMITS.with_av1(
+        broadcast_bitstream::Av1Limits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_obu_bytes(1),
+    );
+    let mut demux = StreamingFlvDemux::new(limits);
+    demux.feed(&file.0).expect("a tight AV1 limit is not fatal");
+    let _ = demux.finish();
+    let mut events = Vec::new();
+    while let Some(event) = demux.poll_event() {
+        events.push(event);
+    }
+    let size = events.iter().find_map(|event| match event {
+        DemuxEvent::TrackAdded(spec) => match &spec.config {
+            CodecConfig::Av1 { width, height, .. } => Some((*width, *height)),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!(size, Some((980, 540)), "no AV1 size under the caller's cap");
+    assert!(
+        damage(&events).contains(&DamageKind::Resynchronised),
+        "the skipped OBU is reported"
+    );
+}
+
 /// Frames before their sequence start, a reserved packet type and a FourCC
 /// this crate does not map are each reported, never silently dropped; a
 /// command frame and a repeated identical sequence start are not damage.
