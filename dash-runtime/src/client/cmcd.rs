@@ -17,6 +17,14 @@
 //! sent as the host gave them; a key the client derives itself is never taken
 //! from the host. A key nobody knows is left out (CTA-5004-B section 3).
 //!
+//! `@keys` filters what is reported, except `v`: CTA-5004-B section 4.1
+//! rule 9 makes it required from version 2, and without it a server reads
+//! the payload as version 1. `ot` is left out for `index` requests and for
+//! sets that are neither audio nor video (muxed, text), whose type the
+//! client does not know; `br` goes on init and segment requests, `tb` and
+//! `lb` only on segment requests, because Table 1 ties them to the object
+//! type requested and an init is `i`.
+//!
 //! Only CMCD version 2 (CTA-5004-B) is written. `@version` below 2, the
 //! default, asks for the version 1 syntax of the 2020 CTA-5004, which this
 //! crate does not hold; such parameters are not acted on and
@@ -171,7 +179,7 @@ pub(crate) struct CmcdRequest<'a> {
 }
 
 fn kbps(bits: u64) -> i64 {
-    i64::try_from((bits + KBPS_ROUNDING_BIAS) / BITS_PER_KILOBIT).unwrap_or(i64::MAX)
+    i64::try_from(bits.saturating_add(KBPS_ROUNDING_BIAS) / BITS_PER_KILOBIT).unwrap_or(i64::MAX)
 }
 
 /// CTA-5004-B Table 1 `ot` token of a set the client plays.
@@ -281,7 +289,9 @@ impl CmcdPlan {
             p.insert(CmcdKey::Cid, CmcdValue::string(cid));
         }
         p.insert(CmcdKey::V, CmcdValue::integer(i64::from(VERSION)));
-        p.retain(|k| self.keys.iter().any(|x| x == k.as_str()));
+        p.retain(|k| {
+            *k == CmcdKeyName::Reserved(CmcdKey::V) || self.keys.iter().any(|x| x == k.as_str())
+        });
         (!p.is_empty()).then_some(p)
     }
 

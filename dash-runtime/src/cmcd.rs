@@ -416,9 +416,18 @@ impl CmcdPayload {
 
     /// Set `key`, keeping alphabetical key order (4.1 rule 10); a false
     /// boolean removes the key, since Table 1 sends those keys only when
-    /// true.
-    pub fn insert(&mut self, key: CmcdKey, value: CmcdValue) {
+    /// true. A value outside its RFC 8941 type (an Integer of more than 15
+    /// digits, a Decimal of more than 12 integer digits, a String with a
+    /// character outside printable ASCII, a malformed Token or parameter
+    /// name) would make the whole payload invalid (4.1 rule 12): it is
+    /// refused, the key is left out and `false` is returned.
+    pub fn insert(&mut self, key: CmcdKey, value: CmcdValue) -> bool {
+        if !valid_value(&value) {
+            self.members.retain(|(k, _)| *k != CmcdKeyName::Reserved(key));
+            return false;
+        }
         self.insert_name(CmcdKeyName::Reserved(key), value);
+        true
     }
 
     fn insert_name(&mut self, key: CmcdKeyName, value: CmcdValue) {
@@ -526,6 +535,46 @@ impl CmcdPayload {
                 })
             })
             .collect())
+    }
+}
+
+/// RFC 8941 section 3.3.1: the largest Integer.
+const MAX_INTEGER: i64 = 999_999_999_999_999;
+/// RFC 8941 section 3.3.2: the largest Decimal, in thousandths.
+const MAX_DECIMAL_THOUSANDTHS: i64 = 999_999_999_999_999;
+
+fn valid_key(k: &str) -> bool {
+    let mut chars = k.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c == '*')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-.*".contains(c))
+}
+
+fn valid_token(t: &str) -> bool {
+    let mut chars = t.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '*')
+        && chars.all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~:/".contains(c))
+}
+
+fn valid_bare(b: &CmcdBare) -> bool {
+    match b {
+        CmcdBare::Integer(v) => v.unsigned_abs() <= MAX_INTEGER.unsigned_abs(),
+        CmcdBare::Decimal(d) => d.0.unsigned_abs() <= MAX_DECIMAL_THOUSANDTHS.unsigned_abs(),
+        CmcdBare::String(s) => s.chars().all(|c| (PRINTABLE_FIRST..=PRINTABLE_LAST).contains(&c)),
+        CmcdBare::Token(t) => valid_token(t),
+        CmcdBare::Boolean(_) => true,
+    }
+}
+
+fn valid_value(v: &CmcdValue) -> bool {
+    match v {
+        CmcdValue::Item(b) => valid_bare(b),
+        CmcdValue::List(items) => items.iter().all(|i| {
+            valid_bare(&i.value) && i.params.iter().all(|(k, v)| valid_key(k) && valid_bare(v))
+        }),
     }
 }
 

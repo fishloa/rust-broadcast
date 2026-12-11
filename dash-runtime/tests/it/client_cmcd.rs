@@ -180,7 +180,7 @@ fn an_mpd_session_id_wins_over_the_hosts() {
     )));
     assert_eq!(
         cmcd_of(&r, "chunk-stream0-00001.m4s").as_deref(),
-        Some("sid=\"from-mpd\"")
+        Some("sid=\"from-mpd\",v=2")
     );
 }
 
