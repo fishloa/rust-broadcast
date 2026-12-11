@@ -720,7 +720,13 @@ impl TsContinuity {
 }
 
 #[cfg(feature = "hls")]
-fn emit_psi_pair(out: &mut Vec<u8>, pat: &[u8], pmt: &[u8], pat_cc: &mut u8, pmt_cc: &mut u8) {
+pub(super) fn emit_psi_pair(
+    out: &mut Vec<u8>,
+    pat: &[u8],
+    pmt: &[u8],
+    pat_cc: &mut u8,
+    pmt_cc: &mut u8,
+) {
     for (pid, section, cc) in [(PAT_PID, pat, pat_cc), (PMT_PID, pmt, pmt_cc)] {
         for packet in packetise_section(pid, section, *cc) {
             *cc = (packet[CC_OFFSET] & CC_MASK).wrapping_add(1) & CC_MASK;
