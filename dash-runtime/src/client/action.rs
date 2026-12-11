@@ -106,7 +106,11 @@ pub struct MpdValidators {
 }
 
 /// One unit of I/O the caller performs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Debug` names the request headers and never prints their values: an
+/// Annex I header can carry the MPD request's own query, where access
+/// tokens live.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Action {
     /// GET the MPD (conditional when `validators` are set). A `304` is
@@ -178,6 +182,76 @@ pub enum Action {
         /// Annex I request headers.
         headers: Vec<(String, String)>,
     },
+}
+
+/// The names of `headers`, for `Debug`.
+fn header_names(headers: &[(String, String)]) -> Vec<&str> {
+    headers.iter().map(|(name, _)| name.as_str()).collect()
+}
+
+impl core::fmt::Debug for Action {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::FetchMpd {
+                url,
+                validators,
+                headers,
+            } => f
+                .debug_struct("FetchMpd")
+                .field("url", url)
+                .field("validators", validators)
+                .field("header_names", &header_names(headers))
+                .finish(),
+            Self::FetchImportedMpd { id, url, headers } => f
+                .debug_struct("FetchImportedMpd")
+                .field("id", id)
+                .field("url", url)
+                .field("header_names", &header_names(headers))
+                .finish(),
+            Self::FetchUtcTiming {
+                id,
+                scheme,
+                url,
+                method,
+            } => f
+                .debug_struct("FetchUtcTiming")
+                .field("id", id)
+                .field("scheme", scheme)
+                .field("url", url)
+                .field("method", method)
+                .finish(),
+            Self::FetchInit {
+                id,
+                url,
+                byte_range,
+                headers,
+            }
+            | Self::FetchIndex {
+                id,
+                url,
+                byte_range,
+                headers,
+            }
+            | Self::FetchSegment {
+                id,
+                url,
+                byte_range,
+                headers,
+            } => {
+                let name = match self {
+                    Self::FetchInit { .. } => "FetchInit",
+                    Self::FetchIndex { .. } => "FetchIndex",
+                    _ => "FetchSegment",
+                };
+                f.debug_struct(name)
+                    .field("id", id)
+                    .field("url", url)
+                    .field("byte_range", byte_range)
+                    .field("header_names", &header_names(headers))
+                    .finish()
+            }
+        }
+    }
 }
 
 impl Action {

@@ -20,18 +20,11 @@ pub const TABLE: &[Crate] = &[
     },
     Crate {
         name: "dash-runtime",
-        allow: &[
-            (
-                "src/ingest/mod.rs",
-                "IngestState",
-                "`headers` is the set of Interface-1 representation ids whose init segment arrived, not HTTP headers",
-            ),
-            (
-                "src/client/action.rs",
-                "Action",
-                "`headers` are the ISO/IEC 23009-1 Annex I request headers the MPD itself publishes, not credentials",
-            ),
-        ],
+        allow: &[(
+            "src/ingest/mod.rs",
+            "IngestState",
+            "`headers` is the set of Interface-1 representation ids whose init segment arrived, not HTTP headers",
+        )],
         ct_compare: true,
     },
     Crate {
