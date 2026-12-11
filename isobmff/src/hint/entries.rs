@@ -1,5 +1,36 @@
 use super::*;
 
+fn entry_len(fixed: usize, children: &[impl Serialize<Error = Error>]) -> usize {
+    box_len(
+        BOX_HEADER_MIN_SIZE
+            + fixed
+            + children
+                .iter()
+                .map(Serialize::serialized_len)
+                .sum::<usize>(),
+    )
+}
+
+macro_rules! forward_serialize {
+    ($ty:ident { $($variant:ident),* $(,)? }) => {
+        impl Serialize for $ty {
+            type Error = Error;
+
+            fn serialized_len(&self) -> usize {
+                match self {
+                    $(Self::$variant(b) => b.serialized_len(),)*
+                }
+            }
+
+            fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+                match self {
+                    $(Self::$variant(b) => b.serialize_into(buf),)*
+                }
+            }
+        }
+    };
+}
+
 /// A child of an RTP/SRTP/reception hint sample entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -25,37 +56,17 @@ pub enum RtpEntryChild {
     Opaque(OpaqueBox),
 }
 
-impl Serialize for RtpEntryChild {
-    type Error = Error;
-
-    fn serialized_len(&self) -> usize {
-        match self {
-            Self::Timescale(b) => b.serialized_len(),
-            Self::TimeOffset(b) => b.serialized_len(),
-            Self::SequenceOffset(b) => b.serialized_len(),
-            Self::TimestampSynchrony(b) => b.serialized_len(),
-            Self::ReceivedSsrc(b) => b.serialized_len(),
-            Self::SrtpProcess(b) => b.serialized_len(),
-            Self::ReceivedCryptoContextId(b) => b.serialized_len(),
-            Self::SchemeInformation(b) => b.serialized_len(),
-            Self::Opaque(o) => o.serialized_len(),
-        }
-    }
-
-    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        match self {
-            Self::Timescale(b) => b.serialize_into(buf),
-            Self::TimeOffset(b) => b.serialize_into(buf),
-            Self::SequenceOffset(b) => b.serialize_into(buf),
-            Self::TimestampSynchrony(b) => b.serialize_into(buf),
-            Self::ReceivedSsrc(b) => b.serialize_into(buf),
-            Self::SrtpProcess(b) => b.serialize_into(buf),
-            Self::ReceivedCryptoContextId(b) => b.serialize_into(buf),
-            Self::SchemeInformation(b) => b.serialize_into(buf),
-            Self::Opaque(o) => o.serialize_into(buf),
-        }
-    }
-}
+forward_serialize!(RtpEntryChild {
+    Timescale,
+    TimeOffset,
+    SequenceOffset,
+    TimestampSynchrony,
+    ReceivedSsrc,
+    SrtpProcess,
+    ReceivedCryptoContextId,
+    SchemeInformation,
+    Opaque,
+});
 
 /// An RTP, SRTP, RTCP or SRTP-reception hint sample entry (§9.1.2, §9.4.1–9.4.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,15 +266,7 @@ impl Serialize for RtpSampleEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + self.fixed_len()
-                + self
-                    .children
-                    .iter()
-                    .map(Serialize::serialized_len)
-                    .sum::<usize>(),
-        )
+        entry_len(self.fixed_len(), &self.children)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -310,33 +313,15 @@ pub enum Mpeg2TsEntryChild {
     Opaque(OpaqueBox),
 }
 
-impl Serialize for Mpeg2TsEntryChild {
-    type Error = Error;
-
-    fn serialized_len(&self) -> usize {
-        match self {
-            Self::Pat(b) => b.serialized_len(),
-            Self::Pmt(b) => b.serialized_len(),
-            Self::ObjectDescriptor(b) => b.serialized_len(),
-            Self::TsTiming(b) => b.serialized_len(),
-            Self::InitialSampleTime(b) => b.serialized_len(),
-            Self::SchemeInformation(b) => b.serialized_len(),
-            Self::Opaque(o) => o.serialized_len(),
-        }
-    }
-
-    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        match self {
-            Self::Pat(b) => b.serialize_into(buf),
-            Self::Pmt(b) => b.serialize_into(buf),
-            Self::ObjectDescriptor(b) => b.serialize_into(buf),
-            Self::TsTiming(b) => b.serialize_into(buf),
-            Self::InitialSampleTime(b) => b.serialize_into(buf),
-            Self::SchemeInformation(b) => b.serialize_into(buf),
-            Self::Opaque(o) => o.serialize_into(buf),
-        }
-    }
-}
+forward_serialize!(Mpeg2TsEntryChild {
+    Pat,
+    Pmt,
+    ObjectDescriptor,
+    TsTiming,
+    InitialSampleTime,
+    SchemeInformation,
+    Opaque,
+});
 
 /// An MPEG-2 TS hint sample entry (`rm2t`, `sm2t` or `pm2t`, §9.3.3, §9.3.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -542,15 +527,7 @@ impl Serialize for Mpeg2TsHintSampleEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + self.fixed_len()
-                + self
-                    .children
-                    .iter()
-                    .map(Serialize::serialized_len)
-                    .sum::<usize>(),
-        )
+        entry_len(self.fixed_len(), &self.children)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -596,23 +573,7 @@ pub enum FdHintEntryChild {
     Opaque(OpaqueBox),
 }
 
-impl Serialize for FdHintEntryChild {
-    type Error = Error;
-
-    fn serialized_len(&self) -> usize {
-        match self {
-            Self::Timescale(b) => b.serialized_len(),
-            Self::Opaque(o) => o.serialized_len(),
-        }
-    }
-
-    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        match self {
-            Self::Timescale(b) => b.serialize_into(buf),
-            Self::Opaque(o) => o.serialize_into(buf),
-        }
-    }
-}
+forward_serialize!(FdHintEntryChild { Timescale, Opaque });
 
 /// The FD hint sample entry (`fdp `, §9.2.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -749,15 +710,7 @@ impl Serialize for FdHintSampleEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + self.fixed_len()
-                + self
-                    .children
-                    .iter()
-                    .map(Serialize::serialized_len)
-                    .sum::<usize>(),
-        )
+        entry_len(self.fixed_len(), &self.children)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
