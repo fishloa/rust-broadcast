@@ -334,9 +334,9 @@ pub fn read_leb128(bytes: &[u8], offset: usize) -> Result<(u32, usize, usize)> {
 
 /// Append the canonical `leb128()` encoding of `value` (§4.10.5).
 pub fn write_leb128(out: &mut Vec<u8>, value: u32) {
-    let (bytes, count) =
-        broadcast_core::wire::write_leb128(u64::from(value), 0, "leb128 value").expect("u32 fits");
-    out.extend_from_slice(&bytes[..count]);
+    if let Some((bytes, count)) = broadcast_core::wire::write_leb128(u64::from(value), 0) {
+        out.extend_from_slice(&bytes[..count]);
+    }
 }
 
 /// `obu_extension_header()` (§5.3.3): temporal and spatial layer identity.

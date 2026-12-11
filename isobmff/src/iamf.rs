@@ -127,7 +127,7 @@ impl Serialize for IaConfigurationBox {
         put(buf, &mut c, &[self.configuration_version]);
         let size = u64::try_from(self.config_obus.len()).map_err(|_| Error::InvalidInput(what))?;
         let (bytes, width) =
-            write_leb128(size, self.size_width, what).map_err(|_| Error::InvalidInput(what))?;
+            write_leb128(size, self.size_width).ok_or(Error::InvalidInput(what))?;
         put(buf, &mut c, &bytes[..width]);
         put(buf, &mut c, &self.config_obus);
         put(buf, &mut c, &self.trailing);

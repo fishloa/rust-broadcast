@@ -473,7 +473,7 @@ pub const TABLE: &[Crate] = &[
                 "payload_type is rejected above MAX_PAYLOAD_TYPE earlier in serialize_into",
             ),
             (
-                "rtcp/packet.rs",
+                "packet/mod.rs",
                 "Ok((self.cumulative_lost as u32) & LOST_FIELD_MASK)",
                 "cumulative_lost is range-checked to the signed 24-bit range just above; the mask drops only the sign extension",
             ),
@@ -592,6 +592,11 @@ pub const TABLE: &[Crate] = &[
                 "ts_mux/pacing.rs",
                 "tp.packet[CC_OFFSET] & CC_MASK",
                 "extracts the continuity counter of a built packet: nothing is written",
+            ),
+            (
+                "ts_mux/plan.rs",
+                "*cc = (packet[CC_OFFSET] & CC_MASK).wrapping_add(1) & CC_MASK;",
+                "reads back the continuity counter of a packet just built; the next value is masked to the wire field",
             ),
         ],
     },

@@ -87,24 +87,13 @@ pub fn leb128_width(value: u64) -> usize {
 /// to hold the value.
 ///
 /// Returns the bytes and their count; unused bytes of the array are zero.
-///
-/// # Errors
-/// [`FieldOverflow`] naming `what` for a width outside those bounds.
-pub fn write_leb128(
-    value: u64,
-    width: usize,
-    what: &'static str,
-) -> Result<([u8; LEB128_MAX_LEN], usize), FieldOverflow> {
+/// `None` for an unusable width.
+#[must_use]
+pub fn write_leb128(value: u64, width: usize) -> Option<([u8; LEB128_MAX_LEN], usize)> {
     let shortest = leb128_width(value);
     let width = if width == 0 { shortest } else { width };
     if width > LEB128_MAX_LEN || width < shortest {
-        let bits = u32::try_from(width).unwrap_or(u32::MAX) * LEB128_CHUNK_BITS;
-        let max = if bits >= u64::BITS {
-            u64::MAX
-        } else {
-            (1u64 << bits) - 1
-        };
-        return Err(FieldOverflow::new(what, value, max));
+        return None;
     }
     let mut bytes = [0u8; LEB128_MAX_LEN];
     let mut rest = value;
@@ -115,7 +104,7 @@ pub fn write_leb128(
             *byte |= LEB128_MORE;
         }
     }
-    Ok((bytes, width))
+    Some((bytes, width))
 }
 
 /// Take the next `n` bytes at `*cursor`, advancing it. `BufferTooShort` (with the
@@ -739,7 +728,6 @@ mod tests {
                 } else {
                     0
                 },
-                "leb128",
             )
             .expect("write");
             assert_eq!(&written[..count], bytes);
@@ -750,8 +738,8 @@ mod tests {
         );
         assert!(read_leb128(&[0x80], 0, "leb128").is_err());
         assert_eq!(leb128_width(128), 2);
-        assert!(write_leb128(128, 1, "leb128").is_err());
-        assert!(write_leb128(0, LEB128_MAX_LEN + 1, "leb128").is_err());
+        assert!(write_leb128(128, 1).is_none());
+        assert!(write_leb128(0, LEB128_MAX_LEN + 1).is_none());
     }
 
     #[test]
