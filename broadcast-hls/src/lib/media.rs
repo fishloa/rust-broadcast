@@ -699,13 +699,11 @@ impl MediaPlaylist {
                     "EVENT" => PlaylistType::Event,
                     "VOD" => PlaylistType::Vod,
                     other => {
-                        return Err(Error::HlsParse {
+                        return Err(Error::hls_parse(
                             line_no,
-                            line: line.to_string(),
-                            reason: format!(
-                                "EXT-X-PLAYLIST-TYPE value {other:?} is neither EVENT nor VOD"
-                            ),
-                        });
+                            line.to_string(),
+                            format!("EXT-X-PLAYLIST-TYPE value {other:?} is neither EVENT nor VOD"),
+                        ));
                     }
                 });
             } else if line == "#EXT-X-ENDLIST" {
@@ -809,10 +807,12 @@ impl MediaPlaylist {
             } else if let Some(rest) = line.strip_prefix("#EXT-X-PART:") {
                 let (attrs, quoted) = attributes_strict(rest)?;
                 let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-PART")?;
-                let duration_str = attrs.get("DURATION").ok_or_else(|| Error::HlsParse {
-                    line_no,
-                    line: line.to_string(),
-                    reason: "EXT-X-PART missing required DURATION attribute".to_string(),
+                let duration_str = attrs.get("DURATION").ok_or_else(|| {
+                    Error::hls_parse(
+                        line_no,
+                        line.to_string(),
+                        "EXT-X-PART missing required DURATION attribute".to_string(),
+                    )
                 })?;
                 let duration =
                     parse_decimal_seconds(duration_str, line_no, line, "EXT-X-PART DURATION")?;
@@ -967,10 +967,12 @@ impl MediaPlaylist {
             } else {
                 // A bare (non-'#') line is always a Media Segment URI; parts
                 // have no URI line of their own (their URI is an attribute).
-                let duration = pending_duration.take().ok_or_else(|| Error::HlsParse {
-                    line_no,
-                    line: line.to_string(),
-                    reason: "media segment URI with no preceding #EXTINF".to_string(),
+                let duration = pending_duration.take().ok_or_else(|| {
+                    Error::hls_parse(
+                        line_no,
+                        line.to_string(),
+                        "media segment URI with no preceding #EXTINF".to_string(),
+                    )
                 })?;
                 if segments.len() >= limits.max_segments {
                     return Err(Error::TooLarge {
@@ -1002,16 +1004,18 @@ impl MediaPlaylist {
         }
 
         if !saw_extm3u {
-            return Err(Error::HlsParse {
-                line_no: 1,
-                line: String::new(),
-                reason: "missing #EXTM3U header".to_string(),
-            });
+            return Err(Error::hls_parse(
+                1,
+                String::new(),
+                "missing #EXTM3U header".to_string(),
+            ));
         }
-        let target_duration = target_duration.ok_or_else(|| Error::HlsParse {
-            line_no: 0,
-            line: String::new(),
-            reason: "missing required #EXT-X-TARGETDURATION".to_string(),
+        let target_duration = target_duration.ok_or_else(|| {
+            Error::hls_parse(
+                0,
+                String::new(),
+                "missing required #EXT-X-TARGETDURATION".to_string(),
+            )
         })?;
 
         let mut leftover = [pending_extinf_line, pending_byte_range_line]

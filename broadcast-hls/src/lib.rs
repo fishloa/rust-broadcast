@@ -935,25 +935,28 @@ impl ProgramDateTime {
             && let Ok(dt) = trimmed.parse::<jiff::civil::DateTime>()
         {
             dt.to_zoned_datetime(jiff::tz::TimeZone::UTC)
-                .map_err(|_| crate::Error::HlsParse {
-                    line_no: 0,
-                    line: trimmed.to_string(),
-                    reason: "EXT-X-PROGRAM-DATE-TIME value is not a valid date/time".to_string(),
+                .map_err(|_| {
+                    crate::Error::hls_parse(
+                        0,
+                        trimmed.to_string(),
+                        "EXT-X-PROGRAM-DATE-TIME value is not a valid date/time".to_string(),
+                    )
                 })?
                 .timestamp()
         } else {
-            return Err(crate::Error::HlsParse {
-                line_no: 0,
-                line: trimmed.to_string(),
-                reason: "EXT-X-PROGRAM-DATE-TIME value is not a valid ISO 8601 date/time"
-                    .to_string(),
-            });
+            return Err(crate::Error::hls_parse(
+                0,
+                trimmed.to_string(),
+                "EXT-X-PROGRAM-DATE-TIME value is not a valid ISO 8601 date/time".to_string(),
+            ));
         };
         let ms = ts.as_millisecond();
-        let ts = jiff::Timestamp::from_millisecond(ms).map_err(|_| crate::Error::HlsParse {
-            line_no: 0,
-            line: trimmed.to_string(),
-            reason: "EXT-X-PROGRAM-DATE-TIME value is out of range".to_string(),
+        let ts = jiff::Timestamp::from_millisecond(ms).map_err(|_| {
+            crate::Error::hls_parse(
+                0,
+                trimmed.to_string(),
+                "EXT-X-PROGRAM-DATE-TIME value is out of range".to_string(),
+            )
         })?;
         Ok(Self(ts))
     }

@@ -457,6 +457,16 @@ pub enum Error {
 }
 
 impl Error {
+    /// Builds [`Self::HlsParse`] from the offending playlist line.
+    #[must_use]
+    pub fn hls_parse(line_no: usize, line: impl AsRef<str>, reason: impl Into<String>) -> Self {
+        Self::HlsParse {
+            line_no,
+            line: line.as_ref().to_string(),
+            reason: reason.into(),
+        }
+    }
+
     /// Builds [`Self::InvalidIv`].
     #[must_use]
     pub fn invalid_iv(value: String) -> Self {

@@ -180,11 +180,9 @@ impl CustomTag {
     /// for an attribute name that is not a legal §4.2 `AttributeName`, and
     /// [`Error::HlsParse`] for a line that is not a tag at all.
     pub fn parse_tag_line(line: &str) -> Result<Self> {
-        let body = line.strip_prefix('#').ok_or_else(|| Error::HlsParse {
-            line_no: 0,
-            line: line.to_string(),
-            reason: "not a tag line".to_string(),
-        })?;
+        let body = line
+            .strip_prefix('#')
+            .ok_or_else(|| Error::hls_parse(0, line.to_string(), "not a tag line".to_string()))?;
         let (name, rest) = match body.split_once(':') {
             Some((name, rest)) => (name, Some(rest)),
             None => (body, None),
