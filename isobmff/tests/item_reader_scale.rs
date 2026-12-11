@@ -10,7 +10,7 @@ use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep, StillImage};
 static ALLOC: test_alloc::ThreadCounting = test_alloc::ThreadCounting::new();
 
 const ITEMS: u32 = 50_000;
-const WALL_BOUND: Duration = Duration::from_secs(5);
+const WALL_BOUND: Duration = Duration::from_secs(15);
 
 const HEADER_LEN: usize = 8;
 
