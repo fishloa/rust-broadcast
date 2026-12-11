@@ -783,3 +783,142 @@ fn m8_the_track_set_changes() {
     s.on_segment("v", Bytes::from_static(b"late"), SEG, at(0));
     assert!(s.poll(at(0)).is_none());
 }
+
+/// `segment` with `delta` added to its `tfdt`.
+fn shifted(segment: &[u8], delta: u64) -> Bytes {
+    let at = segment.windows(4).position(|w| w == b"tfdt").unwrap();
+    let mut out = segment.to_vec();
+    let value = at + 8;
+    if out[at + 4] == 1 {
+        let old = u64::from_be_bytes(out[value..value + 8].try_into().unwrap());
+        out[value..value + 8].copy_from_slice(&(old + delta).to_be_bytes());
+    } else {
+        let old = u32::from_be_bytes(out[value..value + 4].try_into().unwrap());
+        let new = u32::try_from(u64::from(old) + delta).unwrap();
+        out[value..value + 4].copy_from_slice(&new.to_be_bytes());
+    }
+    Bytes::from(out)
+}
+
+fn dash_sender() -> Sender {
+    let start = jiff::Timestamp::from_second(1_765_000_000).unwrap();
+    Sender::new(
+        SenderConfig::new(
+            url::Url::parse("http://h/live/1/").unwrap(),
+            "live",
+            "ua",
+            timings(),
+            limits(),
+            DeletePolicy::Never,
+        )
+        .unwrap()
+        .with_dash(DashManifest::new(start)),
+    )
+}
+
+fn last_mpd(s: &mut Sender) -> Mpd {
+    let mut last = Bytes::new();
+    while let Some(request) = s.poll(at(0)) {
+        if request.url.path().ends_with(".mpd") {
+            last = request.body.clone();
+        }
+        s.on_response(request.id, &ResponseHead::new(StatusCode::OK), at(0));
+    }
+    Mpd::parse_with(&last, &mpd_limits()).unwrap()
+}
+
+/// Review 3 m1: `@codecs` starts with the sample entry type the
+/// initialization really has (`avc3`, not the `avc1` of the same
+/// configuration record), and `@mimeType` follows the track's handler: an
+/// audio-only initialization is `audio/mp4`.
+#[test]
+fn m1_codecs_keep_the_sample_entry_and_the_mime_type_follows_the_media() {
+    let who = "m1_codecs_keep_the_sample_entry_and_the_mime_type_follows_the_media";
+    let Some(log) = test_fixtures::require("dash/ingest-interface2/cap-dash/requests.jsonl", who)
+    else {
+        return;
+    };
+    let base = log.parent().unwrap().to_path_buf();
+    let read = |name: &str| std::fs::read(base.join(name)).expect(name);
+    let mut avc3 = read("body-live__init-stream0.m4s");
+    let stsd = avc3.windows(4).position(|w| w == b"stsd").unwrap();
+    let entry = stsd + avc3[stsd..].windows(4).position(|w| w == b"avc1").unwrap();
+    avc3[entry..entry + 4].copy_from_slice(b"avc3");
+    let mut s = dash_sender();
+    s.on_init(Bytes::from(avc3), at(0));
+    s.on_segment(
+        OutgoingSegment::new(
+            Bytes::from(read("body-live__chunk-stream0-00001.m4s")),
+            SEG,
+        ),
+        at(0),
+    );
+    s.on_init(Bytes::from(read("body-live__init-stream1.m4s")), at(0));
+    s.on_segment(
+        OutgoingSegment::new(
+            Bytes::from(read("body-live__chunk-stream1-00001.m4s")),
+            SEG,
+        ),
+        at(0),
+    );
+    let mpd = last_mpd(&mut s);
+    let sets: Vec<(Option<String>, Option<String>)> = mpd
+        .periods
+        .iter()
+        .flat_map(|p| &p.adaptation_sets)
+        .map(|a| {
+            (
+                a.common.mime_type.clone(),
+                a.representations[0].common.codecs.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sets,
+        [
+            (
+                Some("video/mp4".to_owned()),
+                Some("avc3.42C00D".to_owned())
+            ),
+            (
+                Some("audio/mp4".to_owned()),
+                Some("mp4a.40.2".to_owned())
+            ),
+        ]
+    );
+}
+
+/// Review 3 n3: the pushed MPD's `SegmentTimeline@t` and
+/// `@presentationTimeOffset` are the media's own decode times (`tfdt`),
+/// not a count of the durations sent, so media that does not start at zero
+/// (a source's own DTS) is placed where the Period says.
+#[test]
+fn n3_the_pushed_timeline_carries_the_medias_decode_times() {
+    let who = "n3_the_pushed_timeline_carries_the_medias_decode_times";
+    let Some(log) = test_fixtures::require("dash/ingest-interface2/cap-dash/requests.jsonl", who)
+    else {
+        return;
+    };
+    let base = log.parent().unwrap().to_path_buf();
+    let read = |name: &str| std::fs::read(base.join(name)).expect(name);
+    const TIMESCALE: u64 = 12_800;
+    let offset = 3_600 * TIMESCALE;
+    let mut s = dash_sender();
+    s.on_init(Bytes::from(read("body-live__init-stream0.m4s")), at(0));
+    for n in 1..=3 {
+        let segment = shifted(&read(&format!("body-live__chunk-stream0-{n:05}.m4s")), offset);
+        s.on_segment(OutgoingSegment::new(segment, SEG), at(0));
+    }
+    let mpd = last_mpd(&mut s);
+    let period = &mpd.periods[0];
+    assert_eq!(period.start, Some(Duration::ZERO), "session time");
+    let list = period.adaptation_sets[0].representations[0]
+        .segment
+        .list
+        .clone()
+        .unwrap();
+    assert_eq!(list.multi.base.timescale.map(|t| t.get()), Some(1000));
+    assert_eq!(list.multi.base.presentation_time_offset, Some(3_600_000));
+    let timeline = list.multi.timeline.unwrap();
+    assert_eq!(timeline.entries[0].t, Some(3_600_000));
+}

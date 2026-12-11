@@ -254,6 +254,31 @@ mod tests {
         }
     }
 
+    /// VP Codec ISO Media File Format Binding, "Codecs Parameter String": the
+    /// optional fields are all written or none, and stand for 4:2:0
+    /// colocated, BT.709 and legal range when left out. A 4:4:4 full-range
+    /// stream (ffmpeg `-pix_fmt gbrp`, which MP4Box names
+    /// `vp09.01.20.08.03.02.02.00.01`) must write them.
+    #[test]
+    fn rfc6381_writes_the_optional_fields_when_one_is_not_its_default() {
+        let mut cfg = config(Vec::new());
+        assert_eq!(cfg.rfc6381(), "vp09.00.10.08", "unspecified colour");
+        cfg.profile = 1;
+        cfg.level = 20;
+        cfg.chroma_subsampling = 3;
+        cfg.matrix_coefficients = 0;
+        cfg.video_full_range_flag = true;
+        assert_eq!(cfg.rfc6381(), "vp09.01.20.08.03.02.02.00.01");
+        let mut bt2020 = config(Vec::new());
+        bt2020.colour_primaries = 9;
+        assert_eq!(bt2020.rfc6381(), "vp09.00.10.08.01.09.02.02.00");
+        let mut bt709 = config(Vec::new());
+        bt709.colour_primaries = 1;
+        bt709.transfer_characteristics = 1;
+        bt709.matrix_coefficients = 1;
+        assert_eq!(bt709.rfc6381(), "vp09.00.10.08", "the defaults");
+    }
+
     /// A real `vpcC` body produced by ffmpeg (independent oracle), FullBox v1.
     ///
     /// Generated with:
