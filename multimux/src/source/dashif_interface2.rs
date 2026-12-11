@@ -276,13 +276,27 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
         }
         Ok(Admission::Store(ticket)) => {
             let path = ticket.path().to_owned();
-            let begun = state.receiver.lock().begin(ticket);
+            let waker = Arc::new(tokio::sync::Notify::new());
+            let begun = {
+                let mut receiver = state.receiver.lock();
+                let replaced = match receiver.read_at(&path, 0).map(|read| read.source) {
+                    Ok(ReadSource::Growing(upload)) => Some(upload),
+                    _ => None,
+                };
+                let begun = receiver.begin(ticket);
+                if let Ok(id) = &begun {
+                    let mut wakers = state.wakers.lock();
+                    wakers.insert(*id, Arc::clone(&waker));
+                    if let Some(replaced) = replaced.and_then(|upload| wakers.get(&upload)) {
+                        replaced.notify_waiters();
+                    }
+                }
+                begun
+            };
             let id = match begun {
                 Ok(id) => id,
                 Err(refusal) => return drained(req, refusal.status().into_response()).await,
             };
-            let waker = Arc::new(tokio::sync::Notify::new());
-            state.wakers.lock().insert(id, Arc::clone(&waker));
             let limit = state.config.limits().max_object_bytes;
             let read = tokio::time::timeout(
                 state.body_timeout,
@@ -356,7 +370,15 @@ async fn answer(state: &HandlerState, req: Request<axum::body::Body>) -> Respons
 /// Answer a GET or HEAD: a complete object whole, an upload in progress as
 /// a stream that follows it.
 fn serve(state: &HandlerState, path: String, head_only: bool) -> Response {
-    let first = state.receiver.lock().read_at(&path, 0);
+    let (first, waker) = {
+        let receiver = state.receiver.lock();
+        let first = receiver.read_at(&path, 0);
+        let waker = match first.as_ref().map(|read| &read.source) {
+            Ok(ReadSource::Growing(upload)) => state.wakers.lock().get(upload).cloned(),
+            _ => None,
+        };
+        (first, waker)
+    };
     let read = match first {
         Ok(read) => read,
         Err(refusal) => return refusal.status().into_response(),
@@ -367,12 +389,7 @@ fn serve(state: &HandlerState, path: String, head_only: bool) -> Response {
     let body = match read.source {
         _ if head_only => axum::body::Body::empty(),
         ReadSource::Growing(upload) => {
-            let waker = state
-                .wakers
-                .lock()
-                .get(&upload)
-                .cloned()
-                .unwrap_or_default();
+            let waker = waker.unwrap_or_default();
             let follower = Follower {
                 state: state.clone(),
                 path,

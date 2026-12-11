@@ -993,6 +993,7 @@ async fn a_get_during_a_chunked_ffmpeg_upload_follows_it() {
 /// the body deadline.
 #[tokio::test]
 async fn review3_m2_a_replaced_upload_ends_its_reader_at_once() {
+    use futures_util::StreamExt;
     use tokio::io::AsyncWriteExt;
     let rig = start(None, |_| Vec::new());
     let _ = rig.send(reqwest::Method::GET, "/live/warm.m4s", b"").await;
@@ -1014,7 +1015,10 @@ async fn review3_m2_a_replaced_upload_ends_its_reader_at_once() {
         if r.status() == StatusCode::OK {
             break r;
         }
-        assert!(tokio::time::Instant::now() < deadline, "the upload never started");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the upload never started"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
     let mut body = response.bytes_stream();
