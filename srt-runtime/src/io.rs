@@ -789,38 +789,6 @@ fn spawn_dedicated_socket_forwarder(
 // SrtListener
 // ===========================================================================
 
-/// An SRT listener that accepts incoming Caller connections.
-///
-/// # One socket, many connections (issue #1029)
-///
-/// Every connection this listener accepts shares its single bound socket —
-/// unlike [`SrtSocket::connect`], which binds a fresh, unshared socket per
-/// connection. `recv_from` on a shared socket delivers each datagram to
-/// whichever waiting caller happens to be polled next, *not* whichever
-/// caller the datagram is actually addressed to: if both this listener's own
-/// `accept` loop and one or more accepted connections' driver tasks each
-/// called `recv_from` on the same socket, a datagram belonging to one
-/// connection could be handed to a completely different one (which would
-/// then just discard it as foreign), silently losing it for its rightful
-/// recipient. So exactly one task ever calls `recv_from` on `udp`: the
-/// routing pump spawned once in [`SrtListener::bind`]. It demultiplexes the
-/// way libsrt does (item 2, draft §4.3.1): a Destination Socket ID of `0`
-/// (every handshake packet this crate's Caller ever sends, per the
-/// `dest_socket_id` fix in `caller.rs`) always means "not yet an established
-/// connection" and goes to `unrouted_rx` (`accept`'s own input); any other ID
-/// must match an entry in `routes` *and* that entry's accepted source
-/// address, or the datagram is dropped — a stray packet naming an ID that was
-/// never accepted (or accepted from a different address) has nowhere
-/// legitimate to go.
-///
-/// A repeated CONCLUSION from an already-accepted Caller (its copy of our
-/// response was lost) carries Destination Socket ID `0` too, so it reaches
-/// the listener's background task, which answers it again — no one has to be
-/// polling [`accept`](Self::accept) for that.
-///
-/// # Lifetime (defect 3)
-///
-// ===========================================================================
 // Helpers
 // ===========================================================================
 
