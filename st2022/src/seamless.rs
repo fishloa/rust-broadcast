@@ -27,7 +27,8 @@
 //!
 //! The receiver establishes `PT` at startup (§7): the merger collects
 //! arrivals for `max_skew` from the first (or until it holds `max_held`
-//! distinct packets, or a quarter of the sequence space), takes the SSRC
+//! distinct packets, or a quarter of the sequence space, or that many
+//! arrivals per path), takes the SSRC
 //! that sent most of them and the path its first packet came on, and starts
 //! the output at that path's earliest packet, no further back than the
 //! number of packets the path delivered.
@@ -577,7 +578,6 @@ struct Startup<D> {
     latest: Instant,
     pending: Vec<Held<D>>,
     distinct: BTreeSet<(u32, u16)>,
-    copies: BTreeSet<(usize, u32, u16)>,
 }
 
 /// What the merger keeps of a datagram it delivered, to match a later copy
@@ -821,7 +821,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     }
 
     /// Collect arrivals for `max_skew` from the first before choosing where
-    /// the output starts (`PT` is set at startup, §7).
+    /// the output starts (`PT` is set at startup, §7), or until enough
+    /// distinct sequence numbers, or that many arrivals per path, are held.
     fn begin_startup(&mut self, first: Vec<Held<D>>) {
         self.ssrc = None;
         self.last_new = None;
@@ -842,7 +843,6 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             latest: arrived,
             pending: Vec::new(),
             distinct: BTreeSet::new(),
-            copies: BTreeSet::new(),
         });
         for held in first {
             self.collect(held);
@@ -854,12 +854,12 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             return;
         };
         startup.latest = startup.latest.max(held.arrived);
-        let packet = (held.ssrc.get(), held.seq.get());
-        startup.distinct.insert(packet);
-        if startup.copies.insert((held.path.0, packet.0, packet.1)) {
-            startup.pending.push(held);
-        }
-        if startup.distinct.len() >= self.bounds.max_held.min(STARTUP_PACKETS) {
+        startup.distinct.insert((held.ssrc.get(), held.seq.get()));
+        startup.pending.push(held);
+        let enough = self.bounds.max_held.min(STARTUP_PACKETS);
+        if startup.distinct.len() >= enough
+            || startup.pending.len() >= enough.saturating_mul(self.paths.len())
+        {
             self.end_startup();
         }
     }
@@ -1618,10 +1618,23 @@ mod tests {
         feed(&mut m, 0, 101, 0);
         feed(&mut m, 1, 101, 0);
         feed(&mut m, 1, 101, 0);
-        assert_eq!(m.held(), 2, "a path's repeat is not kept");
+        assert_eq!(m.held(), 3);
         assert_eq!(drain(&mut m), [], "a second copy is not a second packet");
         feed(&mut m, 0, 100, 1);
         assert_eq!(drain(&mut m), [Seen::Packet(100, 0), Seen::Packet(101, 0)]);
+
+        let mut m = merger(2, bounds(2));
+        for _ in 0..3 {
+            feed(&mut m, 0, 101, 0);
+        }
+        assert_eq!(drain(&mut m), [], "repeats are not distinct packets");
+        feed(&mut m, 0, 101, 0);
+        assert_eq!(
+            drain(&mut m),
+            [Seen::Packet(101, 0)],
+            "but only two arrivals per path are collected"
+        );
+        assert_eq!(m.held(), 0);
     }
 
     #[test]
@@ -2632,6 +2645,39 @@ mod tests {
                 Seen::Packet(101, 0)
             ]
         );
+    }
+
+    /// A startup that collects more than one wrap of the sequence space
+    /// keeps the packets whose sequence numbers repeat (fuzz artifact
+    /// `crash-f3f7db81`: they were dropped as repeats and the run after them
+    /// was counted a wrap short).
+    #[test]
+    fn startup_keeps_packets_a_wrap_apart() {
+        let mut m = merger(1, bounds(131_072));
+        for seq in [0, 1, 32_768, 32_769, 0, 1, 32_768, 32_769] {
+            feed(&mut m, 0, seq, 0);
+        }
+        m.finish().unwrap();
+        let pair = |first: u16| [Seen::Packet(first, 0), Seen::Packet(first + 1, 0)];
+        let lost = |first: u16| [Seen::Lost(first, 32_766)];
+        let expected: Vec<Seen> = [
+            &pair(0)[..],
+            &lost(2),
+            &pair(32_768),
+            &lost(32_770),
+            &pair(0),
+            &lost(2),
+            &pair(32_768),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|seen| match seen {
+            Seen::Packet(seq, path) => Seen::Packet(*seq, *path),
+            Seen::Lost(seq, count) => Seen::Lost(*seq, *count),
+            Seen::Damage(kind, severity, what) => Seen::Damage(*kind, *severity, what),
+        })
+        .collect();
+        assert_eq!(drain(&mut m), expected);
     }
 
     #[test]
