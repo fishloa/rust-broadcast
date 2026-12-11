@@ -1554,7 +1554,20 @@ def rtpdump_payloads(data: bytes) -> list[bytes]:
     return out
 
 
+def proxy_log_payloads(data: bytes) -> list[bytes]:
+    """The `.dgrams` proxy log of `private/fixtures/rist/main-profile`: direction byte, 16-bit length, datagram."""
+    out = []
+    off = 0
+    while off + 3 <= len(data) and len(out) < UDP_PAYLOAD_LIMIT:
+        (length,) = struct.unpack_from(">H", data, off + 1)
+        out.append(data[off + 3 : off + 3 + length])
+        off += 3 + length
+    return out
+
+
 def datagrams(src: Source) -> list[bytes]:
+    if src.kind == "dgrams":
+        return proxy_log_payloads(src.read_all(8 << 20))
     if src.kind == "pcap":
         return pcap_payloads(src.read_all(8 << 20))
     if src.kind == "rtpdump":
@@ -1585,7 +1598,7 @@ def rtp_body(p: bytes) -> bytes:
 
 
 def x_udp(src: Source, arg: str) -> list[tuple[str, bytes]]:
-    """UDP/RTP payloads from pcap or rtpdump; `arg` is `rtp`, `rtcp`, `rtp_payload`, `rtp_framed` or `rtp_seqs`."""
+    """UDP/RTP payloads from pcap, rtpdump or a proxy log; `arg` is `rtp`, `rtcp`, `rtp_payload`, `rtp_framed`, `rtp_seqs` or `any`."""
     items = datagrams(src)
     if not items:
         return []
@@ -1606,6 +1619,8 @@ def x_udp(src: Source, arg: str) -> list[tuple[str, bytes]]:
     if arg == "rtp_seqs":
         seqs = b"".join(p[2:4] for p in rtp[:RTP_SEQS])
         return [("seqs", seqs)] if seqs else []
+    if arg == "any":
+        return [("dgram", p) for p in sample_datagrams(items)]
     return []
 
 
@@ -1650,7 +1665,7 @@ EXTRACTORS: dict[str, tuple] = {
     "bin": (("bin",), x_bin),
     "file_head": (ANY, x_file_head),
     "wav_pcm": (("wav",), x_wav_pcm),
-    "udp": (("pcap", "rtpdump"), x_udp),
+    "udp": (("pcap", "rtpdump", "dgrams"), x_udp),
 }
 
 
@@ -1676,6 +1691,8 @@ def classify(path: pathlib.Path, head: bytes, size: int) -> str | None:
         return "ps"
     if head[:4] == KLV_PREFIX:
         return "mxf"
+    if ext == ".dgrams":
+        return "dgrams"
     if head[:9] == b"#!rtpplay" or ext == ".rtpdump":
         return "rtpdump"
     if head[:4] in PCAP_MAGIC:

@@ -471,6 +471,10 @@ pub enum SoundFormat {
     G711ALaw,
     /// 8: G.711 mu-law logarithmic PCM.
     G711MuLaw,
+    /// 9: `ExHeader`, the Enhanced RTMP audio header (E-RTMP v2 "Enhanced
+    /// Audio"): the low nibble is an `AudioPacketType` and a FourCC names
+    /// the codec ([`super::ExAudioTag`]).
+    ExHeader,
     /// 10: AAC, carried as `AACAUDIODATA` (§E.4.2.2).
     Aac,
     /// 11: Speex.
@@ -479,7 +483,7 @@ pub enum SoundFormat {
     Mp3_8Khz,
     /// 15: device-specific sound.
     DeviceSpecific,
-    /// 9: reserved by the specification.
+    /// Reserved by the specification (no code is, since E-RTMP assigned 9).
     Reserved(u8),
     /// 12, 13: outside the table, carried as written.
     Unknown(u8),
@@ -498,6 +502,7 @@ impl SoundFormat {
             Self::Nellymoser => 6,
             Self::G711ALaw => 7,
             Self::G711MuLaw => 8,
+            Self::ExHeader => 9,
             Self::Aac => 10,
             Self::Speex => 11,
             Self::Mp3_8Khz => 14,
@@ -518,6 +523,7 @@ impl SoundFormat {
             6 => Self::Nellymoser,
             7 => Self::G711ALaw,
             8 => Self::G711MuLaw,
+            9 => Self::ExHeader,
             10 => Self::Aac,
             11 => Self::Speex,
             14 => Self::Mp3_8Khz,
@@ -539,6 +545,7 @@ impl SoundFormat {
             Self::Nellymoser => "Nellymoser",
             Self::G711ALaw => "G.711 A-law",
             Self::G711MuLaw => "G.711 mu-law",
+            Self::ExHeader => "ExHeader",
             Self::Aac => "AAC",
             Self::Speex => "Speex",
             Self::Mp3_8Khz => "MP3 8 kHz",
@@ -961,6 +968,14 @@ const META_AUDIO_CODEC_ID: &str = "audiocodecid";
 const META_FILE_SIZE: &str = "filesize";
 /// The `encoder` property name.
 const META_ENCODER: &str = "encoder";
+/// The per-track video map ("Enhancing onMetaData").
+const META_VIDEO_TRACK_INFO_MAP: &str = "videoTrackIdInfoMap";
+/// The per-track audio map ("Enhancing onMetaData").
+const META_AUDIO_TRACK_INFO_MAP: &str = "audioTrackIdInfoMap";
+/// A per-track entry's sample rate, as the specification's example names it.
+const META_TRACK_SAMPLE_RATE: &str = "samplerate";
+/// A per-track entry's channel count, as the specification's example names it.
+const META_TRACK_CHANNELS: &str = "channels";
 
 /// The informational properties an `onMetaData` script tag states, typed.
 ///
@@ -999,13 +1014,13 @@ impl OnMetadata {
     ///
     /// `duration` is the only property a caller decides: a file knows its own
     /// length, a live publisher does not and passes `None`, which omits the
-    /// key rather than claiming a length. At least one of `tracks` must be AVC
-    /// video or AAC audio for a body to be stated at all; every other track
-    /// contributes no property.
+    /// key rather than claiming a length. The first video and the first
+    /// audio track describe the stream; a FourCC codec (E-RTMP v2) states its
+    /// `videocodecid`/`audiocodecid` as the FourCC number ("Enhancing
+    /// onMetaData").
     ///
     /// # Errors
-    /// [`RtmpError::Malformed`] when `tracks` holds neither an AVC video nor
-    /// an AAC audio track, and [`RtmpError::FieldOverflow`] when a key exceeds
+    /// [`RtmpError::Malformed`] when `tracks` holds no track, and [`RtmpError::FieldOverflow`] when a key exceeds
     /// its AMF0 length prefix.
     pub fn new(tracks: &[PublishTrack], duration: Option<f64>) -> BodyResult<Self> {
         Self::with_session(tracks, duration, None, None)
@@ -1054,42 +1069,58 @@ impl OnMetadata {
     /// view.
     fn from_tracks(tracks: &[PublishTrack], duration: Option<f64>) -> BodyResult<Self> {
         let video = tracks.iter().find_map(|track| match track {
-            PublishTrack::Video { width, height, .. } => Some((*width, *height)),
-            PublishTrack::Audio { .. } => None,
+            PublishTrack::Video { width, height, .. } => {
+                Some((*width, *height, ON_METADATA_VIDEO_CODEC_ID_AVC))
+            }
+            PublishTrack::EnhancedVideo {
+                fourcc,
+                width,
+                height,
+                ..
+            } => Some((*width, *height, fourcc.to_metadata_id())),
+            _ => None,
         });
         let audio = tracks.iter().find_map(|track| match track {
             PublishTrack::Audio {
                 sample_rate,
                 channel_count,
                 ..
-            } => Some((*sample_rate, *channel_count)),
-            PublishTrack::Video { .. } => None,
+            } => Some((*sample_rate, *channel_count, ON_METADATA_AUDIO_CODEC_ID_AAC)),
+            PublishTrack::EnhancedAudio {
+                fourcc,
+                sample_rate,
+                channel_count,
+                ..
+            } => Some((*sample_rate, *channel_count, fourcc.to_metadata_id())),
+            PublishTrack::Mp3 {
+                sample_rate,
+                channel_count,
+            } => Some((
+                *sample_rate,
+                *channel_count,
+                f64::from(SoundFormat::Mp3.to_code()),
+            )),
+            _ => None,
         });
         if video.is_none() && audio.is_none() {
             return Err(RtmpError::Malformed {
-                what: "onMetaData without an AVC video or AAC audio track",
+                what: "onMetaData without a video or audio track",
             });
         }
         let mut properties: Vec<(String, Amf0Value)> = Vec::new();
         if let Some(duration) = duration {
             properties.push((META_DURATION.to_string(), Amf0Value::Number(duration)));
         }
-        if let Some((width, height)) = video {
+        if let Some((width, height, codec_id)) = video {
             properties.push((META_WIDTH.to_string(), Amf0Value::Number(f64::from(width))));
             properties.push((
                 META_HEIGHT.to_string(),
                 Amf0Value::Number(f64::from(height)),
             ));
-            properties.push((
-                META_VIDEO_CODEC_ID.to_string(),
-                Amf0Value::Number(ON_METADATA_VIDEO_CODEC_ID_AVC),
-            ));
+            properties.push((META_VIDEO_CODEC_ID.to_string(), Amf0Value::Number(codec_id)));
         }
-        if let Some((sample_rate, channel_count)) = audio {
-            properties.push((
-                META_AUDIO_CODEC_ID.to_string(),
-                Amf0Value::Number(ON_METADATA_AUDIO_CODEC_ID_AAC),
-            ));
+        if let Some((sample_rate, channel_count, codec_id)) = audio {
+            properties.push((META_AUDIO_CODEC_ID.to_string(), Amf0Value::Number(codec_id)));
             properties.push((
                 META_AUDIO_SAMPLE_RATE.to_string(),
                 Amf0Value::Number(f64::from(sample_rate)),
@@ -1101,6 +1132,7 @@ impl OnMetadata {
                 ),
             ));
         }
+        properties.extend(track_info_maps(tracks));
         Ok(Self::from_properties(&[], properties))
     }
 
@@ -1393,6 +1425,107 @@ impl Serialize for OnMetadata {
     }
 }
 
+/// `videoTrackIdInfoMap` / `audioTrackIdInfoMap` ("Enhancing onMetaData"):
+/// one entry per track after the first of its media type, keyed by its
+/// multitrack id, each stating the properties the specification's example
+/// does. No map when a media type has one track.
+fn track_info_maps(tracks: &[PublishTrack]) -> Vec<(String, Amf0Value)> {
+    let mut video = Vec::new();
+    let mut audio = Vec::new();
+    for (track, id) in tracks.iter().zip(super::track_ids(tracks)) {
+        if id == super::ExTrackId::DEFAULT {
+            continue;
+        }
+        let (map, entry) = match track {
+            PublishTrack::Video { width, height, .. } => (
+                &mut video,
+                video_entry(super::VideoFourCc::Avc.to_metadata_id(), *width, *height),
+            ),
+            PublishTrack::EnhancedVideo {
+                fourcc,
+                width,
+                height,
+                ..
+            } => (
+                &mut video,
+                video_entry(fourcc.to_metadata_id(), *width, *height),
+            ),
+            PublishTrack::Audio {
+                sample_rate,
+                channel_count,
+                ..
+            } => (
+                &mut audio,
+                audio_entry(
+                    super::AudioFourCc::Aac.to_metadata_id(),
+                    *sample_rate,
+                    *channel_count,
+                ),
+            ),
+            PublishTrack::EnhancedAudio {
+                fourcc,
+                sample_rate,
+                channel_count,
+                ..
+            } => (
+                &mut audio,
+                audio_entry(fourcc.to_metadata_id(), *sample_rate, *channel_count),
+            ),
+            PublishTrack::Mp3 {
+                sample_rate,
+                channel_count,
+            } => (
+                &mut audio,
+                audio_entry(
+                    super::AudioFourCc::Mp3.to_metadata_id(),
+                    *sample_rate,
+                    *channel_count,
+                ),
+            ),
+        };
+        map.push((id.get().to_string(), Amf0Value::Object(entry)));
+    }
+    let mut out = Vec::new();
+    if !video.is_empty() {
+        out.push((
+            META_VIDEO_TRACK_INFO_MAP.to_string(),
+            Amf0Value::Object(video),
+        ));
+    }
+    if !audio.is_empty() {
+        out.push((
+            META_AUDIO_TRACK_INFO_MAP.to_string(),
+            Amf0Value::Object(audio),
+        ));
+    }
+    out
+}
+
+fn video_entry(codec_id: f64, width: u16, height: u16) -> Vec<(String, Amf0Value)> {
+    alloc::vec![
+        (META_WIDTH.to_string(), Amf0Value::Number(f64::from(width))),
+        (
+            META_HEIGHT.to_string(),
+            Amf0Value::Number(f64::from(height))
+        ),
+        (META_VIDEO_CODEC_ID.to_string(), Amf0Value::Number(codec_id)),
+    ]
+}
+
+fn audio_entry(codec_id: f64, sample_rate: u32, channel_count: u16) -> Vec<(String, Amf0Value)> {
+    alloc::vec![
+        (META_AUDIO_CODEC_ID.to_string(), Amf0Value::Number(codec_id)),
+        (
+            META_TRACK_SAMPLE_RATE.to_string(),
+            Amf0Value::Number(f64::from(sample_rate)),
+        ),
+        (
+            META_TRACK_CHANNELS.to_string(),
+            Amf0Value::Number(f64::from(channel_count)),
+        ),
+    ]
+}
+
 /// The handler name an AMF0 value states.
 fn handler_name(value: Option<Amf0Value>) -> BodyResult<String> {
     match value {
@@ -1416,7 +1549,7 @@ fn find_property<'a>(properties: &'a [(String, Amf0Value)], name: &str) -> Optio
 /// The `f64` methods (`trunc`, `is_finite`) are `std`-only, so the core build
 /// (no `std`, no `target`/`tokio`) decides the same way through the
 /// `PartialOrd`/`PartialEq` comparisons the values themselves support.
-fn whole_number(value: f64) -> Option<u64> {
+pub(crate) fn whole_number(value: f64) -> Option<u64> {
     const LOWEST: f64 = 0.0;
     // A NaN fails the comparison, so it is ruled out with every other value
     // outside the range.

@@ -30,7 +30,7 @@ fn has_default(source: &str, type_name: &str) -> bool {
 fn no_default_supplies_a_limit_or_a_configuration_holding_one() {
     for (file, type_name) in [
         ("limits.rs", "Limits"),
-        ("reader.rs", "ReaderConfig"),
+        ("reader/types.rs", "ReaderConfig"),
         ("item_reader.rs", "ItemReaderConfig"),
     ] {
         assert!(

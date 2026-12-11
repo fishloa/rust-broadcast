@@ -2,6 +2,7 @@
 //! presentations. The live half (clock ladder, refresh, join, availability)
 //! is in `live`.
 
+mod alt;
 mod live;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -91,6 +92,9 @@ struct ReqInfo {
     kind: ReqKind,
     avail_from: Option<WallTimestamp>,
     avail_until: Option<WallTimestamp>,
+    /// A Media Segment's position in its plan and its duration (CMCD `d`
+    /// and `nor`).
+    segment: Option<(u64, core::time::Duration)>,
 }
 
 struct IndexReq {
@@ -115,6 +119,8 @@ struct RepState {
     set_pos: usize,
     rep_key: String,
     joined: bool,
+    /// Whether a seek target has been applied to `next_issue`.
+    positioned: bool,
     last_time: Option<u64>,
     demux: Option<SegmentStage>,
 }
@@ -185,6 +191,22 @@ struct PeriodRun {
     started: bool,
     issue_done: bool,
     finished: bool,
+    /// Where a seek put the playhead, from the Period start, in
+    /// microseconds; each Representation starts at the segment holding it.
+    seek_us: Option<i128>,
+    /// Samples presented before this Period-relative time are cut (a seek
+    /// or a return lands inside a segment).
+    trim_from_us: Option<i128>,
+    /// Samples presented from this Period-relative time on are cut (an
+    /// Alternative MPD event executes there).
+    trim_until_us: Option<i128>,
+    /// Where playback of this run started (a seek target or a live join),
+    /// Period-relative.
+    entry_us: Option<i128>,
+    /// End of the latest sample output, Period-relative.
+    emitted_until_us: i128,
+    /// Whether `trim_until_us` dropped samples.
+    cut_dropped: bool,
 }
 
 /// A Linked Period (5.3.2.6) whose imported MPD is not resolved yet.
@@ -297,6 +319,30 @@ pub struct DashClient {
     next_utc_id: u32,
     last_was_discontinuity: bool,
     remembered_done: VecDeque<ResourceId>,
+    /// The session id the host generated for CMCD (Table K.8 step 2).
+    cmcd_session: Option<String>,
+    /// CMCD values only the host knows.
+    cmcd_host: crate::cmcd::CmcdPayload,
+    /// Alternative MPD events: schedulers, resolutions, the presentation
+    /// playing (5.16).
+    alt: alt::AltState,
+    /// First id of this client's `RepId`, `UtcId` and imported-MPD ranges
+    /// (non-zero for the client playing an alternative presentation).
+    id_base: u32,
+    /// Presentation time no segment of this client may start at (the end
+    /// of an alternative presentation's APDA), microseconds.
+    stop_at_us: Option<i128>,
+    /// Whether a segment was held back at `stop_at_us`.
+    stop_reached: bool,
+    /// End of the latest Media Segment requested, presentation time in
+    /// microseconds.
+    issued_end_us: i128,
+    /// The `now` of the last call that had one.
+    last_now: Instant,
+    /// Non-linear selections already dispatched.
+    selections_seen: BTreeSet<(Option<String>, Option<u64>, core::time::Duration)>,
+    /// Supplementary video Preselections already dispatched.
+    supplementary_seen: BTreeSet<(Option<String>, Option<String>)>,
 }
 
 fn output_weight(output: &Output) -> usize {
@@ -530,7 +576,156 @@ impl DashClient {
             next_utc_id: 0,
             last_was_discontinuity: false,
             remembered_done: VecDeque::new(),
+            cmcd_session: None,
+            cmcd_host: crate::cmcd::CmcdPayload::new(),
+            alt: alt::AltState::default(),
+            id_base: 0,
+            stop_at_us: None,
+            stop_reached: false,
+            issued_end_us: 0,
+            last_now: Instant::ZERO,
+            selections_seen: BTreeSet::new(),
+            supplementary_seen: BTreeSet::new(),
         }
+    }
+
+    /// The playhead of this sans-IO client: the presentation time, from the
+    /// presentation start, of the latest Media Segment requested.
+    #[must_use]
+    pub fn playhead(&self) -> Duration {
+        Duration::from_micros(u64::try_from(self.issued_us.max(0)).unwrap_or(u64::MAX))
+    }
+
+    /// Set the CMCD session id (CTA-5004-B `sid`): the UUID the host
+    /// generated for the session, used when the MPD names none (ISO/IEC
+    /// 23009-1:2026 Table K.8). The core has no random source, so without
+    /// it and without an MPD value no `sid` is reported.
+    pub fn set_cmcd_session(&mut self, session_id: String) {
+        self.cmcd_session = Some(session_id);
+    }
+
+    /// Set the CMCD values only the host knows (buffer length, measured
+    /// throughput, play state, ...). They are reported as given on every
+    /// request that reports CMCD, filtered by the MPD's `@keys`; the keys the
+    /// client derives itself (`ot`, `br`, `tb`, `lb`, `d`, `nor`, `sf`, `st`,
+    /// `sid`, `cid`, `v`) and the Event-mode keys are ignored here.
+    pub fn set_cmcd_values(&mut self, values: crate::cmcd::CmcdPayload) {
+        self.cmcd_host = values;
+    }
+
+    pub(super) fn cmcd_signalled(&self) -> super::cmcd::Signalled {
+        match self.mpd.as_ref() {
+            Some(mpd) => {
+                super::cmcd::plan(mpd, self.mpd_query.as_deref(), self.cmcd_session.as_deref())
+            }
+            None => super::cmcd::Signalled::None,
+        }
+    }
+
+    /// Attach CMCD to a request; returns the query argument it appended.
+    pub(super) fn cmcd_decorate(
+        &self,
+        req: &super::cmcd::CmcdRequest<'_>,
+        url: &mut Url,
+        headers: &mut Vec<(String, String)>,
+    ) -> Option<String> {
+        let super::cmcd::Signalled::Plan(plan, _) = self.cmcd_signalled() else {
+            return None;
+        };
+        let before = url.query().map(str::to_owned);
+        plan.decorate(req, &self.cmcd_host, url, headers);
+        let after = url.query()?;
+        match before {
+            Some(b) if b == after => None,
+            Some(b) => after
+                .strip_prefix(b.as_str())
+                .map(|s| s.trim_start_matches(PARAMETER_SEPARATOR).to_owned()),
+            None => Some(after.to_owned()),
+        }
+    }
+
+    /// Dispatch the events of the MPD held now that this client interprets
+    /// (5.10.2 on-receive): Alternative MPD events (5.16), non-linear
+    /// playback selections (Annex L) and supplementary video Preselections
+    /// (5.8.5.16), each once until it changes. Returns whether an event
+    /// stream of another scheme, or an `InbandEventStream`, remains.
+    pub(super) fn surface_mpd_events(&mut self) -> bool {
+        let Some(mpd) = self.mpd.as_ref() else {
+            return false;
+        };
+        let timings = period_timings(mpd);
+        let mut out = Vec::new();
+        let mut notices = Vec::new();
+        let mut received = Vec::new();
+        let mut unhandled = mpd.features.inband_event_stream;
+        for (index, period) in mpd.periods.iter().enumerate() {
+            let length = timings
+                .get(index)
+                .and_then(|t| Some(t.end?.saturating_sub(t.start?)));
+            for stream in &period.event_streams {
+                let mut known = false;
+                for event in &stream.events {
+                    if let Some(alt) = crate::alt_mpd::AltEvent::from_mpd(stream, event, length) {
+                        known = true;
+                        if matches!(
+                            &event.payload,
+                            Some(broadcast_dash::EventPayload::InsertPresentation(a))
+                                if a.uri_attribute == broadcast_dash::UriAttribute::Url
+                        ) || matches!(
+                            &event.payload,
+                            Some(broadcast_dash::EventPayload::ReplacePresentation(r))
+                                if r.alternative.uri_attribute == broadcast_dash::UriAttribute::Url
+                        ) {
+                            notices.push(Notice::AlternativeMpdUrlAttribute);
+                        }
+                        match alt {
+                            Ok(alt) => received.push((index, alt, event.status)),
+                            Err(_) => notices.push(Notice::AlternativeMpdEventInvalid),
+                        }
+                    } else if let Some(sel) =
+                        crate::nonlinear::NonLinearSelection::from_mpd(stream, event)
+                    {
+                        known = true;
+                        match sel {
+                            Ok(sel) => {
+                                let key = (period.id.clone(), sel.id, sel.start);
+                                if self.selections_seen.insert(key) {
+                                    out.push(Output::NonLinearSelection {
+                                        period: index,
+                                        period_id: period.id.clone(),
+                                        selection: sel,
+                                    });
+                                }
+                            }
+                            Err(_) => notices.push(Notice::NonLinearSelectionInvalid),
+                        }
+                    }
+                }
+                unhandled |= !known;
+            }
+            for pre in &period.preselections {
+                if let Some(video) = crate::supplementary::SupplementaryVideo::of(pre) {
+                    let key = (period.id.clone(), pre.id.clone());
+                    if self.supplementary_seen.insert(key) {
+                        out.push(Output::SupplementaryVideo {
+                            period: index,
+                            video,
+                        });
+                    }
+                }
+            }
+        }
+        for n in notices {
+            self.notice_once(n);
+        }
+        for (period, event, status) in received {
+            self.receive_alt_event(period, event, status);
+        }
+        self.alt_apply_update(self.last_now);
+        for o in out {
+            self.outputs.push_back(o);
+        }
+        unhandled
     }
 
     /// The MPD URL given to [`DashClient::new`].
@@ -595,11 +790,17 @@ impl DashClient {
     /// [`Error::UnrequestedResource`] either way.
     #[must_use]
     pub fn awaits(&self, id: ResourceId) -> bool {
+        if id.rep().get() >= alt::ALT_ID_BASE && self.id_base < alt::ALT_ID_BASE {
+            return self.alt.playing_child().is_some_and(|c| c.awaits(id));
+        }
         self.inflight.contains(&id)
     }
 
     /// The next drained output, if any.
     pub fn next_output(&mut self) -> Option<Output> {
+        if self.outputs.is_empty() && self.alt.playing.is_some() {
+            self.alt_drain(self.last_now);
+        }
         self.outputs.pop_front()
     }
 
@@ -805,6 +1006,11 @@ impl DashClient {
         let patch_location = mpd.has_patch_location();
         self.mpd = Some(mpd);
         self.phase = Phase::Running;
+        if matches!(self.cmcd_signalled(), super::cmcd::Signalled::Plan(_, true)) {
+            self.notice_once(Notice::CmcdVersion1AnsweredWithVersion2);
+        }
+        let unhandled = self.surface_mpd_events();
+        let event_streams = event_streams && unhandled;
         if event_streams {
             self.notice_once(Notice::EventStreamIgnored);
         }
@@ -855,7 +1061,10 @@ impl DashClient {
             let resolution = crate::mpd::list::earliest_resolution(period, start);
             coerced |= resolution.coerced;
             let ready_us = duration_micros(resolution.at);
-            let id = u32::try_from(pending.len()).map_err(|_| "too_many_imported_mpds")?;
+            let id = u32::try_from(pending.len())
+                .ok()
+                .and_then(|n| self.id_base.checked_add(n))
+                .ok_or("too_many_imported_mpds")?;
             pending.push(PendingImport {
                 id,
                 period: index,
@@ -951,6 +1160,11 @@ impl DashClient {
         final_url: Option<&str>,
         now: Instant,
     ) -> std::result::Result<(), Error> {
+        if let Some(child) = self.alt_child(id) {
+            let r = child.on_imported_mpd_with(id, bytes, final_url, now);
+            self.alt_drain(now);
+            return r;
+        }
         let Some(at) = self.pending_imports.iter().position(|p| p.id == id) else {
             return Err(Error::UnrequestedImportedMpd { id });
         };
@@ -1005,6 +1219,9 @@ impl DashClient {
         _failure: Failure,
         _now: Instant,
     ) -> FailureClass {
+        if let Some(child) = self.alt_child(id) {
+            return child.on_imported_mpd_failure(id, _failure, _now);
+        }
         if self.import_inflight == Some(id) {
             self.import_inflight = None;
         }
@@ -1065,6 +1282,19 @@ impl DashClient {
         if let Some(a) = self.utc_action(now) {
             return Some(a);
         }
+        self.last_now = now;
+        if self.alt.playing.is_some() {
+            if let Some(a) = self.alt_after_fill(now) {
+                return Some(a);
+            }
+            if self.alt.playing.is_some() {
+                return None;
+            }
+        }
+        if let Some(a) = self.alt_resolution_action() {
+            return Some(a);
+        }
+        let mut alt_checked = false;
         loop {
             if self.queue.is_empty() {
                 self.fill_queue(now);
@@ -1072,13 +1302,175 @@ impl DashClient {
                     self.drain();
                 }
             }
-            let id = self.queue.pop_front()?;
+            let Some(id) = self.queue.pop_front() else {
+                if alt_checked {
+                    return None;
+                }
+                alt_checked = true;
+                if let Some(a) = self.alt_after_fill(now) {
+                    return Some(a);
+                }
+                if self.alt.playing.is_some() {
+                    return None;
+                }
+                continue;
+            };
             if let Some(action) = self.emit(id) {
                 return Some(action);
             }
             if self.stopped() {
                 return None;
             }
+        }
+    }
+
+    /// Move a Representation that has not issued yet to the segment holding
+    /// the seek target of its Period.
+    pub(super) fn position_after_seek(&mut self, pi: usize, li: usize) {
+        let Some(seek) = self.periods[pi].seek_us else {
+            return;
+        };
+        let lane = &mut self.periods[pi].lanes[li];
+        let Some(ri) = lane.reps.len().checked_sub(1) else {
+            return;
+        };
+        let rep = &mut lane.reps[ri];
+        if rep.positioned || rep.dead || rep.next_issue != 0 {
+            return;
+        }
+        let Some(plan) = rep.plan.as_ref() else {
+            return;
+        };
+        let at = SignedDuration::from_micros(i64::try_from(seek).unwrap_or(i64::MAX));
+        let index = plan.index_at_or_before(at).ok().flatten().unwrap_or(0);
+        rep.last_time = index
+            .checked_sub(1)
+            .and_then(|i| plan.get(i).ok().flatten())
+            .map(|s| s.time_ticks);
+        rep.next_issue = index;
+        rep.joined = true;
+        rep.positioned = true;
+        let run = &mut self.periods[pi];
+        if run
+            .lanes
+            .iter()
+            .all(|l| l.current().is_none_or(|r| r.positioned))
+        {
+            run.seek_us = None;
+        }
+    }
+
+    /// Continue the presentation from `at` (from the presentation start):
+    /// everything requested so far is dropped, the Period holding `at` is
+    /// selected again and each Representation starts at the Media Segment
+    /// holding `at`, after a [`Output::Discontinuity`]. A static
+    /// presentation reaches its whole duration; a dynamic one the time-shift
+    /// window up to the live edge (5.3.9.5), measured on the client's UTC
+    /// clock at `now`.
+    ///
+    /// # Errors
+    /// [`Error::SeekOutOfRange`] before an MPD is held, past the end of a
+    /// static presentation or outside a dynamic one's window.
+    pub fn seek_to(&mut self, at: Duration, now: Instant) -> Result<()> {
+        let origin = self.alt_seek_origin();
+        let period = self.seek_core(at, now)?;
+        let start = self
+            .mpd
+            .as_ref()
+            .and_then(|m| period_timings(m).get(period).and_then(|t| t.start))
+            .unwrap_or_default();
+        let to = at.saturating_sub(start);
+        self.alt_on_seek(origin, period, to, at, now);
+        Ok(())
+    }
+
+    /// The presentation times a seek may reach: the whole duration of a
+    /// static presentation; for a dynamic one the time-shift window up to
+    /// the newest segment that is available whole (the live edge less
+    /// `@maxSegmentDuration`, 5.3.9.5), on the client's UTC clock at `now`.
+    /// `None` without an MPD or, for a dynamic one, without a clock.
+    pub(super) fn seek_bounds(&self, now: Instant) -> Option<(Option<Duration>, Option<Duration>)> {
+        let mpd = self.mpd.as_ref()?;
+        if mpd.kind != PresentationType::Dynamic {
+            return Some((
+                Some(Duration::ZERO),
+                period_timings(mpd).last().and_then(|t| t.end),
+            ));
+        }
+        let utc = self.utc_now(now)?;
+        let ast = mpd.availability_start_time?;
+        let edge = utc
+            - i128::from(ast.as_microsecond())
+            - mpd.max_segment_duration.map_or(0, duration_micros);
+        let earliest = mpd
+            .time_shift_buffer_depth
+            .map(|d| (edge - duration_micros(d)).max(0));
+        Some((
+            earliest.and_then(|e| u64::try_from(e).ok().map(Duration::from_micros)),
+            u64::try_from(edge.max(0)).ok().map(Duration::from_micros),
+        ))
+    }
+
+    /// [`Self::seek_to`] without the Alternative MPD seek rules; returns the
+    /// Period index it landed in.
+    pub(super) fn seek_core(&mut self, at: Duration, now: Instant) -> Result<usize> {
+        let out_of_range = |earliest, latest| Error::SeekOutOfRange {
+            at,
+            earliest,
+            latest,
+        };
+        let Some(mpd) = self.mpd.as_ref().filter(|_| self.phase == Phase::Running) else {
+            return Err(out_of_range(None, None));
+        };
+        let Some((earliest, latest)) = self.seek_bounds(now) else {
+            return Err(out_of_range(None, None));
+        };
+        let inside = earliest.is_none_or(|e| at >= e)
+            && latest.is_none_or(|l| at < l || (mpd.kind == PresentationType::Dynamic && at <= l));
+        if !inside {
+            return Err(out_of_range(earliest, latest));
+        }
+        let timings = period_timings(mpd);
+        let Some(index) = timings
+            .iter()
+            .rposition(|t| t.start.is_some_and(|s| s <= at))
+        else {
+            return Err(out_of_range(earliest, latest));
+        };
+        let start = timings[index].start.unwrap_or_default();
+        self.clear_requests();
+        self.activate(index);
+        if let Some(run) = self.periods.last_mut() {
+            let target = duration_micros(at.saturating_sub(start));
+            run.seek_us = Some(target);
+            run.trim_from_us = Some(target);
+            run.entry_us = Some(target);
+        }
+        self.issued_us = duration_micros(at);
+        self.discontinuity();
+        Ok(index)
+    }
+
+    /// Drop every Period run and request (a seek, a presentation reset).
+    pub(super) fn clear_requests(&mut self) {
+        self.periods.clear();
+        self.issue = 0;
+        self.deliver = 0;
+        self.queue.clear();
+        self.reqs.clear();
+        self.inflight.clear();
+        self.parked.clear();
+        self.failures.clear_all();
+        self.done.clear();
+        self.remembered_done.clear();
+        self.outstanding = 0;
+        self.issued_end_us = 0;
+        self.rep_loc.clear();
+        self.prev = None;
+        self.inits.clear();
+        if let Some(live) = self.live.as_mut() {
+            live.early.clear();
+            live.missing_seen.clear();
         }
     }
 
@@ -1115,8 +1507,14 @@ impl DashClient {
             }
             let utc = self.utc_now(now);
             let mut pick: Option<(usize, i128)> = None;
+            let gate = self.alt_gate_us(pi);
+            let stop = self.stop_at_us.map(|s| s - self.periods[pi].start_us);
             for li in 0..self.periods[pi].lanes.len() {
                 match self.lane_candidate(pi, li, utc, now) {
+                    Candidate::Ready(start_us) if gate.is_some_and(|g| start_us >= g) => {}
+                    Candidate::Ready(start_us) if stop.is_some_and(|s| start_us >= s) => {
+                        self.stop_reached = true;
+                    }
                     Candidate::Ready(start_us) => {
                         if pick.is_none_or(|(_, best)| start_us < best) {
                             pick = Some((li, start_us));
@@ -1159,6 +1557,7 @@ impl DashClient {
         match utc {
             Some(utc) if self.is_live_mpd() => self.live_lane_candidate(pi, li, utc, now),
             _ => {
+                self.position_after_seek(pi, li);
                 let lane = &self.periods[pi].lanes[li];
                 let Some(rep) = lane.current() else {
                     return Candidate::Idle;
@@ -1209,6 +1608,8 @@ impl DashClient {
         rep.next_issue += 1;
         rep.last_time = Some(seg.time_ticks);
         *issued_us = (*issued_us).max(period_start_us + seg.start.as_micros());
+        let end_us = period_start_us + seg.start.as_micros() + duration_micros(seg.duration);
+        self.issued_end_us = self.issued_end_us.max(end_us);
         let rep_id = rep.id;
         lane.queue.push_back(Slot {
             id: Some(id),
@@ -1226,6 +1627,7 @@ impl DashClient {
                 kind: ReqKind::Segment,
                 avail_from: seg.available_from,
                 avail_until: seg.available_until,
+                segment: Some((plan_index, seg.duration)),
             },
         );
         self.queue.push_back(id);
@@ -1490,6 +1892,29 @@ impl DashClient {
                 }
                 headers = params.headers();
             }
+            let segment = self.reqs.get(&id).and_then(|r| r.segment);
+            let next = segment.and_then(|(index, _)| {
+                let next = rep.plan.as_ref()?.get(index + 1).ok()??;
+                self.resolve_with(&rep.candidates, rep.cand, None, &next.reference, true)
+                    .ok()
+            });
+            let set = self
+                .mpd
+                .as_ref()
+                .and_then(|m| rep.at.resolve(m))
+                .map(|(_, set, r)| (set, r.bandwidth));
+            let req = super::cmcd::CmcdRequest {
+                kind: request_kind,
+                set: set.map(|(s, _)| s),
+                bandwidth: set.map(|(_, b)| b),
+                service_location: rep
+                    .candidates
+                    .get(rep.cand)
+                    .and_then(|c| c.service_location.as_deref()),
+                duration: segment.map(|(_, d)| d),
+                next,
+            };
+            self.cmcd_decorate(&req, &mut url, &mut headers);
             (url, headers)
         };
         self.parked.remove(&id);
@@ -1575,6 +2000,12 @@ impl DashClient {
             damage,
             started: false,
             issue_done: false,
+            seek_us: None,
+            trim_from_us: None,
+            trim_until_us: None,
+            entry_us: None,
+            emitted_until_us: 0,
+            cut_dropped: false,
             finished: false,
         };
         let pi = self.periods.len();
@@ -1726,6 +2157,7 @@ impl DashClient {
             set_pos: at.set,
             rep_key: rep.id.clone(),
             joined: mpd.kind != PresentationType::Dynamic,
+            positioned: false,
             last_time: None,
             demux: None,
         };
@@ -1786,6 +2218,7 @@ impl DashClient {
                     kind: ReqKind::Init,
                     avail_from: None,
                     avail_until: None,
+                    segment: None,
                 },
             );
             self.queue.push_back(init_id);
@@ -1801,6 +2234,7 @@ impl DashClient {
                     kind: ReqKind::Index,
                     avail_from: None,
                     avail_until: None,
+                    segment: None,
                 },
             );
             self.queue.push_back(index_id);
@@ -1922,6 +2356,11 @@ impl DashClient {
     /// demuxer then refused; [`Error::UnrequestedResource`],
     /// [`Error::DuplicateResource`], [`Error::Stopped`].
     pub fn on_init(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            let r = child.on_init(id, bytes, now);
+            self.alt_drain(now);
+            return r;
+        }
         self.ensure_live()?;
         let ResourceId::Init { rep } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -2020,6 +2459,11 @@ impl DashClient {
     /// # Errors
     /// As [`DashClient::on_init`].
     pub fn on_index(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            let r = child.on_index(id, bytes, now);
+            self.alt_drain(now);
+            return r;
+        }
         self.ensure_live()?;
         let ResourceId::Index { rep } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -2075,6 +2519,11 @@ impl DashClient {
     /// As [`DashClient::on_init`]; a progressive MP4 additionally ends the
     /// presentation.
     pub fn on_segment(&mut self, id: ResourceId, bytes: &[u8], now: Instant) -> Result<()> {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            let r = child.on_segment(id, bytes, now);
+            self.alt_drain(now);
+            return r;
+        }
         self.ensure_live()?;
         let ResourceId::Segment { rep, .. } = id else {
             return Err(Error::UnrequestedResource { id });
@@ -2143,6 +2592,11 @@ impl DashClient {
         failure: Failure,
         now: Instant,
     ) -> Result<FailureClass> {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            let r = child.on_failure(id, failure, now);
+            self.alt_drain(now);
+            return r;
+        }
         self.ensure_live()?;
         if !self.inflight.contains(&id) {
             return Err(Error::UnrequestedResource { id });
@@ -2199,6 +2653,9 @@ impl DashClient {
     /// rejection classified [`FailureClass::Retry`], after the caller's
     /// backoff. `false` when `id` is not waiting for a retry.
     pub fn retry(&mut self, id: ResourceId, _now: Instant) -> bool {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            return child.retry(id, _now);
+        }
         if self.stopped() || !self.parked.remove(&id) {
             return false;
         }
@@ -2210,6 +2667,9 @@ impl DashClient {
     /// [`Output::Discontinuity`] marks the gap. `false` when `id` is not a
     /// segment waiting for a retry.
     pub fn skip(&mut self, id: ResourceId, _now: Instant) -> bool {
+        if let Some(child) = self.alt_child(id.rep().get()) {
+            return child.skip(id, _now);
+        }
         if self.stopped() || !matches!(id, ResourceId::Segment { .. }) || !self.parked.remove(&id) {
             return false;
         }
@@ -2532,12 +2992,82 @@ impl DashClient {
                 });
             }
         }
-        for (local, samples) in staged.tracks {
+        let rep = &self.periods[pi].lanes[li].reps[rep_idx];
+        let offset_us = rep.plan.as_ref().map_or(0, |plan| {
+            ticks_micros(plan.presentation_time_offset(), plan.timescale().get())
+        });
+        let timescales: Vec<(u32, u32)> = self
+            .inits
+            .get(&rep.init_key)
+            .map(|e| {
+                e.specs
+                    .iter()
+                    .map(|s| (s.track_id.value(), s.timescale.get()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (from, until) = (
+            self.periods[pi].trim_from_us,
+            self.periods[pi].trim_until_us,
+        );
+        for (local, mut samples) in staged.tracks {
+            let ts = timescales
+                .iter()
+                .find(|(t, _)| *t == local)
+                .map(|(_, ts)| *ts);
+            let mut present_from = None;
+            if let Some(ts) = ts {
+                let at = |s: &transmux::Sample| {
+                    s.timing
+                        .and_then(|t| t.pts())
+                        .and_then(|p| u64::try_from(p).ok())
+                        .map(|p| ticks_micros(p, ts) - offset_us)
+                };
+                if from.is_some() || until.is_some() {
+                    samples.retain(|s| at(s).is_some());
+                }
+                if let Some(f) = from {
+                    match samples.iter().position(|s| at(s).is_some_and(|p| p >= f)) {
+                        None => samples.clear(),
+                        Some(k) => {
+                            let head = samples[..=k]
+                                .iter()
+                                .rposition(|s| s.flags.is_sync)
+                                .unwrap_or(0);
+                            samples.drain(..head);
+                            if samples.iter().any(|s| at(s).is_some_and(|p| p < f)) {
+                                present_from = Some(micros_ticks(f + offset_us, ts));
+                            }
+                        }
+                    }
+                }
+                if let Some(u) = until
+                    && let Some(j) = samples.iter().position(|s| at(s).is_some_and(|p| p >= u))
+                {
+                    samples.truncate(j);
+                    self.periods[pi].cut_dropped = true;
+                }
+                let end = samples
+                    .iter()
+                    .filter_map(|s| {
+                        let d = s.timing.and_then(|t| t.duration()).unwrap_or(0);
+                        Some(at(s)? + ticks_micros(u64::from(d), ts))
+                    })
+                    .max();
+                if let Some(end) = end {
+                    let run = &mut self.periods[pi];
+                    run.emitted_until_us = run.emitted_until_us.max(end);
+                }
+            }
             if samples.is_empty() {
                 continue;
             }
             if let Some(track_id) = map(local) {
                 self.last_was_discontinuity = false;
+                if let Some(pts) = present_from {
+                    self.outputs
+                        .push_back(Output::PresentFrom { track_id, pts });
+                }
                 self.outputs
                     .push_back(Output::Samples { track_id, samples });
             }
@@ -2808,6 +3338,18 @@ impl DashClient {
         Ok(())
     }
 }
+
+/// Microseconds as ticks of a `timescale` clock.
+fn micros_ticks(us: i128, timescale: u32) -> i64 {
+    i64::try_from(us * i128::from(timescale) / i128::from(MICROS_PER_SECOND)).unwrap_or(i64::MAX)
+}
+
+/// `ticks` of a `timescale` clock in microseconds.
+fn ticks_micros(ticks: u64, timescale: u32) -> i128 {
+    i128::from(ticks) * i128::from(MICROS_PER_SECOND) / i128::from(timescale.max(1))
+}
+
+const MICROS_PER_SECOND: u32 = 1_000_000;
 
 fn ranges_overlap(a_base: u32, a_len: u32, b_base: u32, b_len: u32) -> bool {
     let a_end = a_base.saturating_add(a_len);

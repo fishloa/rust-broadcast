@@ -207,7 +207,7 @@ The codec-bitstream layer, so a project that only splits, classifies or describe
 - **Cargo description:** Codec bitstream parsers for rust-broadcast: the exp-Golomb/RBSP bit reader, NAL classification, SPS/slice/interlace facts, HDR metadata, AAC AudioSpecificConfig and ADTS, AC-3/E-AC-3, AC-4, DTS core, MHAS framing, the MPEG-2 video sequence header and the MPEG-1/2/2.5 audio frame header, plus the AFD and bar data the video codecs carry. Parses facts only; holds no decoder. no_std + alloc.
 - **Version (in-tree):** 0.2.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`isobmff`](#isobmff)
-- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`container-probe`](#container-probe), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`smooth-runtime`](#smooth-runtime), [`test-harness`](#test-harness), [`transmux`](#transmux)
+- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`container-probe`](#container-probe), [`dvb-conformance`](#dvb-conformance), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`smooth-runtime`](#smooth-runtime), [`test-harness`](#test-harness), [`transmux`](#transmux)
 - **Links:** [README](../broadcast-bitstream/README.md) · [CHANGELOG](../broadcast-bitstream/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-bitstream) · [docs.rs](https://docs.rs/broadcast-bitstream)
 
 #### broadcast-net
@@ -324,7 +324,7 @@ Feeds TS packets through the TR 101 290 indicator set on a caller-supplied clock
 - **Standards:** ETSI TR 101 290 V1.4.1 (2020-06) Tables 5.0a/b/c; partial ISO/IEC 13818-1 T-STD buffer model
 - **Cargo description:** ETSI TR 101 290 transport-stream conformance monitor (DVB measurement guidelines).
 - **Version (in-tree):** 17.2.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
-- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`mpeg-pes`](#mpeg-pes), [`mpeg-ts`](#mpeg-ts)
+- **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`mpeg-pes`](#mpeg-pes), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** [`compliance-probe`](#compliance-probe), [`media-doctor`](#media-doctor), [`ts-fix`](#ts-fix)
 - **Links:** [README](../dvb-conformance/README.md) · [CHANGELOG](../dvb-conformance/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-conformance) · [docs.rs](https://docs.rs/dvb-conformance)
 
@@ -628,7 +628,7 @@ Spec-complete parse and serialize of the RTP packet header and its extension and
 Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `rtcp` module, compound-packet builders that enforce the §5.2.1 structure, and a sans-IO sender/receiver ARQ engine (§5.3). TR-06-1 leaves most ARQ timing to the implementer, so several of the engine's numbers are this crate's own design choice, documented in the `arq` module. No socket adapter.
 
 - **Standards:** VSF TR-06-1:2020 (RIST Simple Profile); RFC 4585 §6.2.1
-- **Cargo description:** RIST Simple Profile (VSF TR-06-1:2020) RTCP codecs (Range NACK, RTT Echo, compounds built on rtp-packet's Generic NACK) and a sans-IO NACK/ARQ recovery engine; no_std.
+- **Cargo description:** RIST Simple Profile (VSF TR-06-1:2020) RTCP codecs and sans-IO NACK/ARQ engine, plus the Main Profile (VSF TR-06-2:2024) GRE tunnel, PSK encryption and bonding; no_std.
 - **Version (in-tree):** 0.11.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`rtp-packet`](#rtp-packet)
 - **Used by (workspace):** none
@@ -1183,6 +1183,7 @@ flowchart BT
   dvb_bbframe --> broadcast_common
   dvb_ci --> dvb_si
   dvb_ci_runtime --> dvb_ci
+  dvb_conformance --> broadcast_bitstream
   dvb_conformance --> dvb_si
   dvb_conformance --> mpeg_pes
   dvb_csa --> mpeg_ts

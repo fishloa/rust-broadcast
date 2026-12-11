@@ -238,8 +238,8 @@ mod cli_error_display_tests {
                 "an HLS/DASH/Smooth manifest needs a file output path; its segments are written beside it",
             ),
             (
-                CliError::Flv(crate::flv::FlvError::UnsupportedCodec { codec: "AC-3" }),
-                "flv mux: codec AC-3 has no FLV carriage in this crate (only AVC + AAC)",
+                CliError::Flv(crate::flv::FlvError::UnsupportedCodec { codec: "Vorbis" }),
+                "flv mux: codec Vorbis has no FLV carriage",
             ),
             (
                 CliError::BadDataIdentity("4=ts".to_string()),
@@ -2626,31 +2626,6 @@ fn apply_specs(
             if specs.is_empty() {
                 return Err(crate::Error::InvalidInput("track filter kept no track").into());
             }
-        }
-    }
-    if format == OutputFormat::Flv {
-        let mut seen_audio = false;
-        let mut seen_video = false;
-        let extra: Vec<TrackId> = specs
-            .iter()
-            .filter(|spec| {
-                let seen = if spec.config.is_audio() {
-                    &mut seen_audio
-                } else if spec.config.is_video() {
-                    &mut seen_video
-                } else {
-                    return false;
-                };
-                core::mem::replace(seen, true)
-            })
-            .map(|spec| spec.track_id)
-            .collect();
-        if !extra.is_empty() {
-            eprintln!(
-                "warning: dropping track(s) {extra:?} from {format} output \
-                 (an FLV stream carries one audio and one video track; select others with --tracks)"
-            );
-            specs.retain(|spec| !extra.contains(&spec.track_id));
         }
     }
     Ok(specs)

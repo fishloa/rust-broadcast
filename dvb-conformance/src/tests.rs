@@ -4621,3 +4621,229 @@ fn profile_presets_are_pinned() {
         1
     );
 }
+
+fn tstd_monitor_with_pmt(streams: Vec<dvb_si::tables::pmt::PmtStream<'_>>) -> ConformanceMonitor {
+    use broadcast_core::Parse;
+    use dvb_si::tables::pmt::PmtSection;
+
+    let pmt = PmtSection::new(
+        1,
+        dvb_si::tables::SectionVersion::new(0, true, 0, 0),
+        Pid::from_const(0x0100),
+        Default::default(),
+        streams,
+    );
+    let section_bytes = pmt.serialized_bytes();
+    let parsed = PmtSection::parse(&section_bytes).expect("PMT round trip");
+    let config = Config::for_profile(broadcast_core::Profile::Device)
+        .with_tstd_levels(crate::tstd_model::LevelValues::unknown().with_avc(20_000, 25_000))
+        .with_tstd_reporting();
+    let mut monitor = ConformanceMonitor::with_config(config);
+    monitor
+        .main_tstd
+        .on_pmt(Pid::from_const(0x0020), &parsed, config.tstd_levels);
+    monitor.collect_main_tstd_events(Duration::ZERO);
+    monitor
+}
+
+// H.222.0 §2.14.3.1 with H.264 Table A-1 level 4.0 (MaxBR 20 000, MaxCPB
+// 25 000): EBSn = 1200 x 25 000 / 8 = 3 750 000 bytes; MBSn = BSmux + BSoh =
+// (0.004 + 1/750) s x 24 000 000 bit/s = 96 000 + 32 000 bits = 16 000 bytes.
+// The MultiplexBuffer descriptor (§2.6.52) belongs to ISO/IEC 14496 SL
+// streams and must not resize MBn. MPEG-1 audio is "other audio" (3584 bytes,
+// §2.4.2.4); DVB AC-3 is 5696 bytes (ETSI TS 101 154 §4.1.6.11). A private
+// PES stream with no audio descriptor (subtitles, teletext) is not a T-STD
+// audio stream, and ADTS without a channel count is reported unmodelled.
+#[test]
+fn tstd_pmt_streams_are_sized_from_the_clauses() {
+    use crate::tstd_model::{Buffer, Event, Unmodelled};
+    use dvb_si::descriptors::any::DescriptorLoop;
+    use dvb_si::descriptors::multiplex_buffer::MultiplexBufferDescriptor;
+    use dvb_si::tables::pmt::{PmtStream, StreamType};
+
+    let mux_buffer = MultiplexBufferDescriptor {
+        mb_buffer_size: 4096,
+        tb_leak_rate: 1,
+    }
+    .serialized_bytes();
+    let ac3 = [0x6A_u8, 0x01, 0x00];
+    let monitor = tstd_monitor_with_pmt(vec![
+        PmtStream::new(
+            StreamType::H264,
+            Pid::from_const(0x0100),
+            DescriptorLoop::new(&mux_buffer),
+        ),
+        PmtStream::new(
+            StreamType::Mpeg1Audio,
+            Pid::from_const(0x0101),
+            DescriptorLoop::default(),
+        ),
+        PmtStream::new(
+            StreamType::PesPrivateData,
+            Pid::from_const(0x0102),
+            DescriptorLoop::new(&ac3),
+        ),
+        PmtStream::new(
+            StreamType::PesPrivateData,
+            Pid::from_const(0x0103),
+            DescriptorLoop::default(),
+        ),
+        PmtStream::new(
+            StreamType::AacAdts,
+            Pid::from_const(0x0104),
+            DescriptorLoop::default(),
+        ),
+    ]);
+    let model = monitor.main_tstd();
+    let capacity = |pid: u16, buffer| model.buffer_capacity(Pid::from_const(pid), buffer);
+    assert_eq!(capacity(0x0100, Buffer::Ebn), Some(3_750_000));
+    assert_eq!(capacity(0x0100, Buffer::Mbn), Some(16_000));
+    assert_eq!(
+        model.leak_rate_bps(Pid::from_const(0x0100)),
+        Some(24_000_000)
+    );
+    assert_eq!(capacity(0x0101, Buffer::Bn), Some(3584));
+    assert_eq!(capacity(0x0102, Buffer::Bn), Some(5696));
+    assert_eq!(model.stream_config(Pid::from_const(0x0103)), None);
+    assert_eq!(capacity(0x0104, Buffer::Bn), None);
+    assert!(monitor.tstd_findings().iter().any(|finding| matches!(
+        finding,
+        Event::Unmodelled { pid, reason: Unmodelled::MissingChannelCount, .. }
+            if *pid == Pid::from_const(0x0104)
+    )));
+    assert!(
+        monitor.events().is_empty(),
+        "an unmodelled stream is not a TR 101 290 indicator: {:?}",
+        monitor.events()
+    );
+}
+
+trait SerializedBytes {
+    fn serialized_bytes(&self) -> Vec<u8>;
+}
+
+impl<T: Serialize> SerializedBytes for T {
+    fn serialized_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![0u8; self.serialized_len()];
+        if self.serialize_into(&mut bytes).is_ok() {
+            bytes
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+#[test]
+fn tstd_avc_hrd_management_is_reported_unmodelled() {
+    use dvb_si::descriptors::any::DescriptorLoop;
+    use dvb_si::descriptors::avc_timing_and_hrd::AvcTimingAndHrdDescriptor;
+    use dvb_si::tables::pmt::{PmtStream, StreamType};
+
+    let descriptors =
+        AvcTimingAndHrdDescriptor::new(true, None, false, false, false).serialized_bytes();
+    let monitor = tstd_monitor_with_pmt(vec![PmtStream::new(
+        StreamType::H264,
+        Pid::from_const(0x0100),
+        DescriptorLoop::new(&descriptors),
+    )]);
+    assert!(monitor.tstd_findings().iter().any(|finding| matches!(
+        finding,
+        crate::tstd_model::Event::Unmodelled {
+            reason: crate::tstd_model::Unmodelled::HrdScheme,
+            ..
+        }
+    )));
+    assert!(monitor.events().is_empty());
+}
+
+#[test]
+fn tstd_tbn_overflows_when_burst_exceeds_rx_by_hand() {
+    use crate::tstd::PidStdState;
+
+    // H.222.0 §2.4.2.4: TBSn = 512 bytes; Rxn for other audio =
+    // 2 000 000 bit/s = 250 000 byte/s. Over 1 ms exactly 250 bytes drain.
+    // 512 - 250 + 300 = 562 bytes, 50 bytes over TBSn.
+    let now = Duration::ZERO;
+    let mut state = PidStdState::new(250_000, now);
+    assert!(!state.tb.feed(512, now));
+    let later = now + Duration::from_millis(1);
+    assert!(state.tb.feed(300, later));
+    assert_eq!(state.tb.occupancy(), 562);
+}
+
+// F2: a program whose PCR stops after its first value gives equation 2-5 no
+// rate, so its packets cannot be timed. The driver must not hold them
+// without bound: with the Device preset at most 4096 packets are held.
+// 10 000 video packets follow one PCR, 1 µs of caller time apart (far inside
+// the 2.3b limit, so the caller-time fallback never fires).
+#[test]
+fn tstd_hold_is_bounded_when_pcr_stops() {
+    let mut monitor = ConformanceMonitor::with_config(
+        Config::for_profile(broadcast_core::Profile::Device).with_tstd_reporting(),
+    );
+    acquire_sync(&mut monitor);
+    let pat = packetise_section(PID_PAT, &build_pat_section(&[(1, 0x0100)]));
+    feed_all(&mut monitor, &pat, ms(5), ms(1));
+    let pmt = packetise_section(0x0100, &build_pmt_section(1, 0x0200, &[0x0200]));
+    feed_all(&mut monitor, &pmt, ms(10), ms(1));
+    let af = make_pcr_adaptation(0, 0, false, false);
+    let start = ms(20);
+    monitor.feed(
+        &make_ts_packet(0x0200, 0, true, true, &af, &[0xA5; 176]),
+        start,
+    );
+    for i in 1..10_000_u64 {
+        let packet = make_ts_packet(0x0200, (i & 0x0F) as u8, false, false, &[], &[0xA5; 184]);
+        monitor.feed(&packet, start + Duration::from_micros(i));
+    }
+    assert!(
+        monitor.main_tstd.held_len() <= 4096,
+        "held {} packets after one PCR",
+        monitor.main_tstd.held_len()
+    );
+    assert_eq!(
+        monitor.config.tstd_max_held_packets.get(),
+        4096,
+        "Device preset"
+    );
+}
+
+// F2: the bound is the caller's, and reaching it is reported once, with the
+// packets dropped (no rate yet) rather than timed.
+#[test]
+fn tstd_hold_limit_is_reported() {
+    let mut monitor = ConformanceMonitor::with_config(
+        Config::for_profile(broadcast_core::Profile::Device)
+            .with_tstd_reporting()
+            .with_tstd_max_held_packets(crate::preset_units::non_zero(100)),
+    );
+    acquire_sync(&mut monitor);
+    let pat = packetise_section(PID_PAT, &build_pat_section(&[(1, 0x0100)]));
+    feed_all(&mut monitor, &pat, ms(5), ms(1));
+    let pmt = packetise_section(0x0100, &build_pmt_section(1, 0x0200, &[0x0200]));
+    feed_all(&mut monitor, &pmt, ms(10), ms(1));
+    let af = make_pcr_adaptation(0, 0, false, false);
+    let start = ms(20);
+    monitor.feed(
+        &make_ts_packet(0x0200, 0, true, true, &af, &[0xA5; 176]),
+        start,
+    );
+    let mut findings = Vec::new();
+    for i in 1..1_000_u64 {
+        let packet = make_ts_packet(0x0200, (i & 0x0F) as u8, false, false, &[], &[0xA5; 184]);
+        monitor.feed(&packet, start + Duration::from_micros(i));
+        findings.extend_from_slice(monitor.tstd_findings());
+        assert!(monitor.main_tstd.held_len() <= 100);
+    }
+    let limits: Vec<_> = findings
+        .iter()
+        .filter(|f| matches!(f, crate::tstd_model::Event::HoldLimit { .. }))
+        .collect();
+    assert_eq!(limits.len(), 1, "{findings:?}");
+    assert!(matches!(
+        limits[0],
+        crate::tstd_model::Event::HoldLimit { pid, packets: 101, timed: false }
+            if *pid == Pid::from_const(0x0200)
+    ));
+    assert!(monitor.events().is_empty(), "{:?}", monitor.events());
+}

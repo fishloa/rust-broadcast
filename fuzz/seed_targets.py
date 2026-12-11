@@ -103,9 +103,11 @@ TARGETS: dict[str, dict] = {
     "mpeg_ts_descriptor_loop": {"recipes": (("ts_desc", "loops", (bytes(8),)),)},
     "pes": {"recipes": (("ts_pes", ""), ("ps_pes", ""))},
     "rist_runtime": {"recipes": (("udp", "rtcp"),)},
+    "rist_tunnel": {"recipes": (("udp", "any"),)},
     "rmt_flute": {"recipes": (("bin", "flute"),)},
     "rtcp_packet": {"recipes": (("udp", "rtcp"),)},
     "rtmp_chunk_amf0": {"recipes": (("flv_tag", "script"),)},
+    "rtmp_ertmp_tags": {"recipes": (("flv_head", ""),)},
     "rtmp_flv_tags": {"recipes": (("flv_head", ""),)},
     "rtp_packet": {"recipes": (("udp", "rtp"),)},
     "rtp_payload": {"recipes": (("udp", "rtp_framed"),)},
@@ -145,6 +147,7 @@ SCRIPTED = "scripted scenario seeds from seed-corpus.py; no capture feeds it"
 STATE = "state-machine or parameter input derived from a header byte block; no capture of this kind"
 
 NO_SEEDS: dict[str, str] = {
+    "isobmff_cmaf_ari": "no ARI track (ISO/IEC 23009-1 Annex M) exists in any public or private fixture",
     "atsc3_route": "ATSC A/331 ROUTE is abandoned; no capture exists",
     "auth_challenge": "HTTP authentication header text; no capture of this kind",
     "auth_digest_header": "HTTP authentication header text; no capture of this kind",

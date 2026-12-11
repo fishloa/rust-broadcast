@@ -265,6 +265,13 @@ fn descriptor(e: &Elem<Ns>) -> Result<Descriptor, MpdError> {
         pssh,
         request_params,
         url_query,
+        sup_video_info: e
+            .children
+            .iter()
+            .find(|c| c.name == SUP_VIDEO_INFO)
+            .map(|c| SupVideoInfo {
+                processing_info: opt_str(c, "processingInfo"),
+            }),
     })
 }
 
@@ -791,10 +798,19 @@ fn event(e: &Elem<Ns>) -> Result<StreamEvent, MpdError> {
             c.ns != Ns::Mpd
                 || !matches!(
                     c.name.as_str(),
-                    "SupplementalProperty" | "EssentialProperty" | "ServiceDescription"
+                    "SupplementalProperty"
+                        | "EssentialProperty"
+                        | "ServiceDescription"
+                        | SELECTION_INFO
+                        | INSERT_PRESENTATION
+                        | REPLACE_PRESENTATION
                 )
         })
         .then_some(Unsupported::EventXmlPayload);
+    let (payload, unsupported) = match event_payload(e) {
+        Ok(p) => (p, unsupported),
+        Err(_) => (None, unsupported.or(Some(Unsupported::EventPayloadInvalid))),
+    };
     Ok(StreamEvent {
         presentation_time: opt_u64(e, "presentationTime")?.unwrap_or(0),
         duration: opt_u64(e, "duration")?,
@@ -808,7 +824,96 @@ fn event(e: &Elem<Ns>) -> Result<StreamEvent, MpdError> {
             .children_named("ServiceDescription")
             .map(service_description)
             .collect::<Result<Vec<_>, _>>()?,
+        payload,
         unsupported,
+    })
+}
+
+const SELECTION_INFO: &str = "SelectionInfo";
+const INSERT_PRESENTATION: &str = "InsertPresentation";
+const REPLACE_PRESENTATION: &str = "ReplacePresentation";
+const SUP_VIDEO_INFO: &str = "SupVideoInfo";
+
+fn event_payload(e: &Elem<Ns>) -> Result<Option<EventPayload>, MpdError> {
+    let Some(c) = e.children.iter().find(|c| {
+        c.ns == Ns::Mpd
+            && matches!(
+                c.name.as_str(),
+                SELECTION_INFO | INSERT_PRESENTATION | REPLACE_PRESENTATION
+            )
+    }) else {
+        return Ok(None);
+    };
+    Ok(Some(match c.name.as_str() {
+        SELECTION_INFO => EventPayload::SelectionInfo(selection_info(c)?),
+        INSERT_PRESENTATION => EventPayload::InsertPresentation(alternative_mpd(c)?),
+        _ => EventPayload::ReplacePresentation(ReplacePresentation {
+            alternative: alternative_mpd(c)?,
+            return_offset: opt_u64(c, "returnOffset")?,
+            clip: opt_bool(c, "clip")?,
+            start_with_offset: opt_bool(c, "startWithOffset")?,
+        }),
+    }))
+}
+
+/// 5.16.5 Table 63. A document that names the MPD in `@url` instead of the
+/// schema's `@uri` is read, and the attribute is recorded.
+fn alternative_mpd(c: &Elem<Ns>) -> Result<AlternativeMpd, MpdError> {
+    let (uri, uri_attribute) = match (
+        c.attr(UriAttribute::Uri.name()),
+        c.attr(UriAttribute::Url.name()),
+    ) {
+        (Some(u), _) => (u, UriAttribute::Uri),
+        (None, Some(u)) => (u, UriAttribute::Url),
+        (None, None) => {
+            return Err(invalid(
+                "AlternativeMPDEventType@uri",
+                format!("missing on {}", c.name),
+            ));
+        }
+    };
+    Ok(AlternativeMpd {
+        uri: uri.to_owned(),
+        uri_attribute,
+        earliest_resolution_time_offset: opt_u64(c, "earliestResolutionTimeOffset")?,
+        service_description_id: opt_u32(c, "serviceDescriptionId")?,
+        max_duration: opt_u64(c, "maxDuration")?,
+        execute_once: opt_bool(c, "executeOnce")?,
+        no_jump: opt_i64(c, "noJump")?,
+        skip_after: opt_duration(c, "skipAfter")?,
+        supplemental_properties: descriptors(c, "SupplementalProperty")?,
+    })
+}
+
+fn content_encoding(c: &Elem<Ns>, name: &'static str) -> Result<Option<ContentEncoding>, MpdError> {
+    match c.attr(name) {
+        None => Ok(None),
+        Some(v) if v == ContentEncoding::Base64.name() => Ok(Some(ContentEncoding::Base64)),
+        Some(other) => Err(invalid(name, other)),
+    }
+}
+
+/// Annex L.3.4.2/L.3.4.3, Annex B `SelectionInfoType`/`SelectionType`.
+fn selection_info(c: &Elem<Ns>) -> Result<SelectionInfo, MpdError> {
+    Ok(SelectionInfo {
+        selection_info: opt_str(c, "selectionInfo"),
+        contact_url: c
+            .attr("contactURL")
+            .ok_or_else(|| invalid("SelectionInfo@contactURL", "missing"))?
+            .to_owned(),
+        selections: c
+            .children_named("Selection")
+            .map(|s| {
+                Ok(Selection {
+                    data_encoding: content_encoding(s, "dataEncoding")?,
+                    parameter: s
+                        .attr("parameter")
+                        .ok_or_else(|| invalid("Selection@parameter", "missing"))?
+                        .to_owned(),
+                    data: opt_str(s, "data"),
+                })
+            })
+            .collect::<Result<_, MpdError>>()?,
     })
 }
 

@@ -110,7 +110,7 @@ impl Refusal {
         match self {
             Refusal::Ts(codec) => format!("{codec} has no MPEG-2 TS carriage"),
             Refusal::Mkv(codec) => format!("{codec} has no Matroska CodecID in this crate"),
-            Refusal::Flv(codec) => format!("FLV carries AVC and AAC only, not {codec}"),
+            Refusal::Flv(codec) => format!("FLV has no Annex E or E-RTMP carriage for {codec}"),
             Refusal::Smooth(codec) => {
                 format!("Smooth Streaming carries H.264, AAC-LC and stpp/wvtt only, not {codec}")
             }
@@ -158,36 +158,12 @@ const ROWS: &[Row] = &[
     Row {
         fixture: "ts/dolby/ac3.ts",
         container: Container::MpegTs,
-        cells: [
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            flv("AC-3"),
-            smooth("AC-3"),
-            OK,
-        ],
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, smooth("AC-3"), OK],
     },
     Row {
         fixture: "ts/hevc/main.ts",
         container: Container::MpegTs,
-        cells: [
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            flv("HEVC"),
-            smooth("HEVC"),
-            OK,
-        ],
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, smooth("HEVC"), OK],
     },
     Row {
         fixture: "ts/legacy/mpeg2-mp2.ts",
@@ -228,7 +204,7 @@ const ROWS: &[Row] = &[
             ts("VP9"),
             OK,
             OK,
-            flv("VP9"),
+            OK,
             smooth("VP9"),
             OK,
         ],
@@ -236,19 +212,7 @@ const ROWS: &[Row] = &[
     Row {
         fixture: "ps/h264-ac3.ps",
         container: Container::MpegPs,
-        cells: [
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            OK,
-            flv("AC-3"),
-            smooth("AC-3"),
-            OK,
-        ],
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, smooth("AC-3"), OK],
     },
     Row {
         fixture: "ps/ffmpeg-mpeg2video-mp2.ps",
@@ -284,10 +248,66 @@ const ROWS: &[Row] = &[
             ts("VP9"),
             OK,
             OK,
-            flv("VP9"),
+            OK,
             smooth("VP9"),
             OK,
         ],
+    },
+    Row {
+        fixture: "mp4/av1.mp4",
+        container: Container::Mp4,
+        cells: [
+            OK,
+            OK,
+            ts("AV1"),
+            OK,
+            OK,
+            ts("AV1"),
+            OK,
+            OK,
+            OK,
+            smooth("AV1"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "mp4/opus.mp4",
+        container: Container::Mp4,
+        cells: [
+            OK,
+            OK,
+            ts("Opus"),
+            OK,
+            OK,
+            ts("Opus"),
+            OK,
+            OK,
+            OK,
+            smooth("Opus"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "mp4/flac.mp4",
+        container: Container::Mp4,
+        cells: [
+            OK,
+            OK,
+            ts("FLAC"),
+            OK,
+            OK,
+            ts("FLAC"),
+            OK,
+            mkv("FLAC"),
+            OK,
+            smooth("FLAC"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "mp4/hevc-main.mp4",
+        container: Container::Mp4,
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, smooth("HEVC"), OK],
     },
     Row {
         fixture: "flv/av.flv",
@@ -2144,12 +2164,12 @@ type MatrixCase<'a> = (
 /// Inputs the plain table cannot hold: two audio tracks, timeline breaks, three
 /// audio tracks, and a lossy capture with its damaged units delivered. Every
 /// output reads back with every audio and video track and every sample, from
-/// the seekable read and the forward read alike. FLV carries one audio and one
-/// video stream, so the second audio track is dropped with a warning.
+/// the seekable read and the forward read alike. FLV carries a further audio
+/// track as an Enhanced RTMP multitrack message.
 #[test]
 fn cli_matrix_multi_audio_and_discontinuity_every_output() {
     let ac3_refusals = [("smooth", smooth("AC-3"))];
-    let lossy_refusals = [("flv", flv("E-AC-3")), ("smooth", smooth("E-AC-3"))];
+    let lossy_refusals = [("smooth", smooth("E-AC-3"))];
     let one = read("ts/lossless-synthetic.ts");
     let cases: [MatrixCase; 5] = [
         (
@@ -2220,17 +2240,8 @@ fn cli_matrix_multi_audio_and_discontinuity_every_output() {
                         continue;
                     }
                 };
-                let outcome = read_back(kind, &output).and_then(|back| {
-                    let mut expected = source.clone();
-                    if kind.format == OutputFormat::Flv {
-                        let mut audio_seen = false;
-                        expected.tracks.retain(|track| {
-                            !track.spec.config.is_audio()
-                                || !core::mem::replace(&mut audio_seen, true)
-                        });
-                    }
-                    same_shape(&expected, &back.media)
-                });
+                let outcome =
+                    read_back(kind, &output).and_then(|back| same_shape(&source, &back.media));
                 if let Err(why) = outcome {
                     failures.push(format!("{what}: {why}"));
                 }

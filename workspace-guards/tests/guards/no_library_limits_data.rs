@@ -139,13 +139,13 @@ pub const TABLE: &[Crate] = &[
                 WIRE_FIELD,
             ),
             (
-                "src/sps.rs",
-                "max_num_reorder_frames: Option<u32>,",
+                "src/sps/avc.rs",
+                "pub(crate) max_num_reorder_frames: Option<u32>,",
                 WIRE_FIELD,
             ),
             (
-                "src/sps.rs",
-                "max_dec_frame_buffering: Option<u32>,",
+                "src/sps/avc.rs",
+                "pub(crate) max_dec_frame_buffering: Option<u32>,",
                 WIRE_FIELD,
             ),
         ],
@@ -522,8 +522,8 @@ pub const TABLE: &[Crate] = &[
             ),
             ("src/ts_mux.rs", "const TIELESS: u32 = u32::MAX;", SENTINEL),
             (
-                "src/ts_mux.rs",
-                "const PCR_INTERVAL_MS: u64 = 40;",
+                "src/ts_mux/pacing.rs",
+                "pub(super) const PCR_INTERVAL_MS: u64 = 40;",
                 PROTOCOL_VALUE,
             ),
         ],
@@ -549,7 +549,27 @@ pub const TABLE: &[Crate] = &[
             ),
         ],
     },
-    library("rtmp-runtime"),
+    Crate {
+        name: "rtmp-runtime",
+        app_paths: &[],
+        allow: &[
+            (
+                "src/flv/enhanced.rs",
+                "pub fn new(channel_count: u8, order: ChannelOrder) -> Self {",
+                WIRE_FIELD,
+            ),
+            (
+                "src/flv/enhanced.rs",
+                "pub max_fall: Option<f64>,",
+                WIRE_FIELD,
+            ),
+            (
+                "src/flv/enhanced.rs",
+                "pub max_cll: Option<f64>,",
+                WIRE_FIELD,
+            ),
+        ],
+    },
     Crate {
         name: "srt-runtime",
         app_paths: &[],
@@ -666,8 +686,8 @@ pub const TABLE: &[Crate] = &[
         app_paths: &[],
         allow: &[
             (
-                "src/lib.rs",
-                "const WHOLE_SECONDS_CAST_LIMIT: f64 = 9_007_199_254_740_992.0; // 2^53",
+                "src/lib/attributes.rs",
+                "pub(super) const WHOLE_SECONDS_CAST_LIMIT: f64 = 9_007_199_254_740_992.0; // 2^53",
                 ALGORITHMIC_BOUND,
             ),
             (
@@ -681,6 +701,11 @@ pub const TABLE: &[Crate] = &[
         name: "broadcast-dash",
         app_paths: &[],
         allow: &[
+            (
+                "src/model.rs",
+                "pub max_duration: Option<u64>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
             (
                 "src/model.rs",
                 "pub max_playout_rate: Option<f64>,",
@@ -952,28 +977,28 @@ pub const TABLE: &[Crate] = &[
                 WIRE_FIELD,
             ),
             (
-                "src/mp4esds.rs",
+                "src/mp4esds/mod.rs",
                 "const MAX_DESCRIPTOR_SIZE: usize = 268_435_455;",
                 WIRE_FIELD,
             ),
             (
-                "src/mp4esds.rs",
+                "src/mp4esds/mod.rs",
                 "const MAX_VARINT_BYTES: usize = 4;",
                 WIRE_FIELD,
             ),
             (
-                "src/reader.rs",
+                "src/reader/fragment_scan.rs",
                 "let total = self.config.total_len.unwrap_or(u64::MAX);",
                 SENTINEL,
             ),
             (
-                "src/reader.rs",
+                "src/reader/fragment_scan.rs",
                 ".or(self.config.total_len.map(|_| u64::MAX))",
                 WIRE_FIELD,
             ),
-            ("src/reader.rs", ".unwrap_or(usize::MAX);", SENTINEL),
+            ("src/reader/track.rs", ".unwrap_or(usize::MAX);", SENTINEL),
             (
-                "src/sample_groups.rs",
+                "src/sample_groups/mod.rs",
                 "const MAX_CSP_LEN: usize = 4;",
                 WIRE_FIELD,
             ),

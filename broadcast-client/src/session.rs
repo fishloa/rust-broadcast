@@ -1095,6 +1095,24 @@ impl Session {
         }
     }
 
+    /// The CMCD session id of a DASH source (CTA-5004-B `sid`): the UUID the
+    /// host generated for this playback session, used when the MPD names
+    /// none (ISO/IEC 23009-1:2026 Table K.8). Other sources ignore it.
+    pub fn set_cmcd_session(&mut self, session_id: String) {
+        if let Some(a) = self.adaptive.as_mut() {
+            a.set_cmcd(Some(session_id), None);
+        }
+    }
+
+    /// The CMCD values only the host knows (buffer length, throughput, play
+    /// state, ...) for the requests of a DASH source; see
+    /// [`dash_runtime::client::DashClient::set_cmcd_values`].
+    pub fn set_cmcd_values(&mut self, values: dash_runtime::cmcd::CmcdPayload) {
+        if let Some(a) = self.adaptive.as_mut() {
+            a.set_cmcd(None, Some(values));
+        }
+    }
+
     /// Live cookies as `(name, value)` pairs, for the host to persist and pass back as
     /// `Config::initial_cookies`. The values are secrets.
     pub fn cookies(&self) -> Vec<(String, String)> {

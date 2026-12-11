@@ -14,11 +14,14 @@ use alloc::vec::Vec;
 use crate::RtmpError;
 use crate::chunk::Message;
 use crate::flv::{
-    AacPacketType, AudioTagHeader, AvcPacketType, CodecId, FrameType, OnMetadata, SoundFormat,
-    SoundRate, SoundSize, VideoTagHeader,
+    AacPacketType, AudioFourCc, AudioPacketType, AudioTagHeader, AvMultitrackType, AvcPacketType,
+    CodecId, ExAudioTag, ExAudioTrack, ExTrackId, ExTracks, ExVideoBody, ExVideoTag, ExVideoTrack,
+    FrameType, OnMetadata, SoundFormat, SoundRate, SoundSize, VideoFourCc, VideoPacketType,
+    VideoTagHeader,
 };
 use crate::ids::{ChunkStreamId, MessageStreamId, Timestamp};
 use crate::message::MessageTypeId;
+use broadcast_core::Serialize;
 
 /// One track a publish describes, as the opening messages state it.
 #[non_exhaustive]
@@ -44,11 +47,155 @@ pub enum PublishTrack {
         /// The raw `AudioSpecificConfig` bytes.
         asc: Vec<u8>,
     },
+    /// An MP3 audio track in the legacy layout (`SoundFormat` 2, Annex E
+    /// §E.4.2): its sample rate and channel count; MP3 frames describe
+    /// themselves, so it opens with no sequence header.
+    Mp3 {
+        /// Sample rate in Hz.
+        sample_rate: u32,
+        /// Channel count.
+        channel_count: u16,
+    },
+    /// An Enhanced RTMP video track (E-RTMP v2 "Enhanced Video"): its codec
+    /// FourCC, coded size and the configuration record its `SequenceStart`
+    /// carries.
+    EnhancedVideo {
+        /// The codec.
+        fourcc: VideoFourCc,
+        /// Coded picture width in pixels.
+        width: u16,
+        /// Coded picture height in pixels.
+        height: u16,
+        /// The codec's configuration record (`hvcC`, `av1C`, `vpcC`, ...).
+        config: Vec<u8>,
+    },
+    /// An Enhanced RTMP audio track (E-RTMP v2 "Enhanced Audio"): its codec
+    /// FourCC, sample rate, channel count and the configuration its
+    /// `SequenceStart` carries (none for AC-3, E-AC-3 and MP3, whose frames
+    /// describe themselves).
+    EnhancedAudio {
+        /// The codec.
+        fourcc: AudioFourCc,
+        /// Sample rate in Hz.
+        sample_rate: u32,
+        /// Channel count.
+        channel_count: u16,
+        /// The codec's configuration (`OpusHead`, `fLaC` + STREAMINFO, the
+        /// AAC `AudioSpecificConfig`), empty when the codec has none.
+        config: Vec<u8>,
+    },
 }
 
 impl PublishTrack {
-    /// This track's decoder-configuration tag body at timestamp 0.
-    fn sequence_header(&self) -> Result<(MessageTypeId, Vec<u8>), RtmpError> {
+    /// Whether this is a video track.
+    #[must_use]
+    pub fn is_video(&self) -> bool {
+        matches!(self, Self::Video { .. } | Self::EnhancedVideo { .. })
+    }
+
+    /// Whether this track opens in the legacy Annex E layout when it is the
+    /// first of its media type (AVC and AAC).
+    #[must_use]
+    pub fn is_legacy(&self) -> bool {
+        matches!(
+            self,
+            Self::Video { .. } | Self::Audio { .. } | Self::Mp3 { .. }
+        )
+    }
+
+    /// The FourCC an E-RTMP message of this track names (`avc1`/`mp4a` for
+    /// AVC/AAC), and whether it is a video codec.
+    #[must_use]
+    pub fn fourcc_bytes(&self) -> ([u8; FOURCC_LEN], bool) {
+        match self.fourcc_and_record().0 {
+            Ok(video) => (video.to_bytes(), true),
+            Err(audio) => (audio.to_bytes(), false),
+        }
+    }
+
+    /// The FourCC and configuration record this track opens an E-RTMP
+    /// multitrack message with (a legacy AVC/AAC track uses `avc1`/`mp4a`),
+    /// as a video or an audio codec.
+    fn fourcc_and_record(&self) -> (Result<VideoFourCc, AudioFourCc>, &[u8]) {
+        match self {
+            Self::Video { avc_config, .. } => (Ok(VideoFourCc::Avc), avc_config),
+            Self::EnhancedVideo { fourcc, config, .. } => (Ok(*fourcc), config),
+            Self::Audio { asc, .. } => (Err(AudioFourCc::Aac), asc),
+            Self::Mp3 { .. } => (Err(AudioFourCc::Mp3), &[]),
+            Self::EnhancedAudio { fourcc, config, .. } => (Err(*fourcc), config),
+        }
+    }
+
+    /// The `Metadata` video message carrying `info` for this track as track
+    /// `track_id` ("Metadata Frame"), `None` for an audio track.
+    fn color_info_message(
+        &self,
+        track_id: ExTrackId,
+        info: &crate::flv::ColorInfo,
+    ) -> Result<Option<Vec<u8>>, RtmpError> {
+        let (Ok(fourcc), _) = self.fourcc_and_record() else {
+            return Ok(None);
+        };
+        let mut body = Vec::new();
+        for value in info.to_values() {
+            body.extend_from_slice(&value.try_to_bytes()?);
+        }
+        let track = ExVideoTrack::new(fourcc, &body).with_track_id(track_id);
+        let tag = if track_id == ExTrackId::DEFAULT {
+            ExVideoTag::single(FrameType::VideoInfo, VideoPacketType::Metadata, track)
+        } else {
+            ExVideoTag::new(
+                FrameType::VideoInfo,
+                VideoPacketType::Metadata,
+                ExVideoBody::Tracks(ExTracks::Multitrack {
+                    multitrack_type: AvMultitrackType::OneTrack,
+                    tracks: alloc::vec![track],
+                }),
+            )
+        };
+        Ok(Some(tag.try_to_bytes()?))
+    }
+
+    /// This track's decoder-configuration tag body at timestamp 0 as the
+    /// track `track_id` of its media type, or none for a codec whose frames
+    /// carry their own configuration. Track 0 is the single-track form; any
+    /// other is an E-RTMP `OneTrack` multitrack message ("Multitrack
+    /// Streaming via Enhanced RTMP").
+    fn sequence_header(
+        &self,
+        track_id: ExTrackId,
+    ) -> Result<Option<(MessageTypeId, Vec<u8>)>, RtmpError> {
+        if track_id != ExTrackId::DEFAULT {
+            let (codec, record) = self.fourcc_and_record();
+            return match codec {
+                Ok(fourcc) => {
+                    let tag = ExVideoTag::new(
+                        FrameType::Keyframe,
+                        VideoPacketType::SequenceStart,
+                        ExVideoBody::Tracks(ExTracks::Multitrack {
+                            multitrack_type: AvMultitrackType::OneTrack,
+                            tracks: alloc::vec![
+                                ExVideoTrack::new(fourcc, record).with_track_id(track_id)
+                            ],
+                        }),
+                    );
+                    Ok(Some((MessageTypeId::Video, tag.try_to_bytes()?)))
+                }
+                Err(_) if record.is_empty() => Ok(None),
+                Err(fourcc) => {
+                    let tag = ExAudioTag::new(
+                        AudioPacketType::SequenceStart,
+                        ExTracks::Multitrack {
+                            multitrack_type: AvMultitrackType::OneTrack,
+                            tracks: alloc::vec![
+                                ExAudioTrack::new(fourcc, record).with_track_id(track_id)
+                            ],
+                        },
+                    );
+                    Ok(Some((MessageTypeId::Audio, tag.try_to_bytes()?)))
+                }
+            };
+        }
         match self {
             Self::Video { avc_config, .. } => {
                 let mut header = VideoTagHeader::new(
@@ -58,7 +205,7 @@ impl PublishTrack {
                     Some(0),
                 );
                 header.data = avc_config;
-                Ok((MessageTypeId::Video, header.to_bytes()?))
+                Ok(Some((MessageTypeId::Video, header.to_bytes()?)))
             }
             Self::Audio {
                 channel_count, asc, ..
@@ -71,7 +218,26 @@ impl PublishTrack {
                     Some(AacPacketType::SequenceHeader),
                 );
                 header.data = asc;
-                Ok((MessageTypeId::Audio, header.to_bytes()?))
+                Ok(Some((MessageTypeId::Audio, header.to_bytes()?)))
+            }
+            Self::EnhancedVideo { fourcc, config, .. } => {
+                let tag = ExVideoTag::single(
+                    FrameType::Keyframe,
+                    VideoPacketType::SequenceStart,
+                    ExVideoTrack::new(*fourcc, config),
+                );
+                Ok(Some((MessageTypeId::Video, tag.try_to_bytes()?)))
+            }
+            Self::Mp3 { .. } => Ok(None),
+            Self::EnhancedAudio { fourcc, config, .. } => {
+                if config.is_empty() {
+                    return Ok(None);
+                }
+                let tag = ExAudioTag::single(
+                    AudioPacketType::SequenceStart,
+                    ExAudioTrack::new(*fourcc, config),
+                );
+                Ok(Some((MessageTypeId::Audio, tag.try_to_bytes()?)))
             }
         }
     }
@@ -87,21 +253,67 @@ impl PublishTrack {
 /// no duration, because there is no length to claim.
 ///
 /// # Errors
-/// [`RtmpError::Malformed`] when `tracks` holds neither an AVC video nor an
-/// AAC audio track, and [`RtmpError::FieldOverflow`] when a property key
+/// [`RtmpError::Malformed`] when `tracks` holds no track, and
+/// [`RtmpError::FieldOverflow`] when a property key
 /// exceeds its AMF0 length prefix.
 pub fn publish_open(tracks: &[PublishTrack]) -> Result<Vec<PublishMessage>, RtmpError> {
+    publish_open_with_color(tracks, &[])
+}
+
+/// [`publish_open`], each video track followed by the `Metadata` frame of
+/// its `colorInfo` when `colors` (indexed like `tracks`; a missing entry is
+/// none) states one: "the metadata MUST be sent prior to the video sequence
+/// [...] that it affects" ("Metadata Frame"), so it goes out before the
+/// first frame. The message is a [`PublishMessage::SequenceHeader`] of the
+/// video type, the one shape a message before the first frame takes.
+///
+/// # Errors
+/// As [`publish_open`].
+pub fn publish_open_with_color(
+    tracks: &[PublishTrack],
+    colors: &[Option<crate::flv::ColorInfo>],
+) -> Result<Vec<PublishMessage>, RtmpError> {
     let metadata = OnMetadata::new(tracks, None)?;
     let mut plan = Vec::with_capacity(tracks.len() + 1);
     plan.push(PublishMessage::Metadata(metadata.publish_body()?));
-    for track in tracks {
-        let (message_type_id, body) = track.sequence_header()?;
-        plan.push(PublishMessage::SequenceHeader {
-            message_type_id,
-            body,
-        });
+    for (index, (track, track_id)) in tracks.iter().zip(track_ids(tracks)).enumerate() {
+        if let Some((message_type_id, body)) = track.sequence_header(track_id)? {
+            plan.push(PublishMessage::SequenceHeader {
+                message_type_id,
+                body,
+            });
+        }
+        if let Some(Some(info)) = colors.get(index)
+            && let Some(body) = track.color_info_message(track_id, info)?
+        {
+            plan.push(PublishMessage::SequenceHeader {
+                message_type_id: MessageTypeId::Video,
+                body,
+            });
+        }
     }
     Ok(plan)
+}
+
+/// The multitrack id of each of `tracks`: the n-th track of a media type is
+/// track n - 1, so the first video and the first audio track are the
+/// default tracks ("Multitrack Media Message Guidelines").
+#[must_use]
+pub fn track_ids(tracks: &[PublishTrack]) -> Vec<ExTrackId> {
+    let (mut video, mut audio) = (0u8, 0u8);
+    tracks
+        .iter()
+        .map(|track| {
+            let next = if track.is_video() {
+                &mut video
+            } else {
+                &mut audio
+            };
+            let id = ExTrackId::new(*next);
+            *next = next.saturating_add(1);
+            id
+        })
+        .collect()
 }
 
 /// One message of the opening plan (RTMP §7.1.2, §7.1.4, §7.1.5).
@@ -153,6 +365,9 @@ impl PublishMessage {
         }
     }
 }
+
+/// Byte width of a FourCC.
+const FOURCC_LEN: usize = 4;
 
 /// Chunk stream id the publish opening messages travel on: the payload stream's
 /// (audio, data), which is also where [`crate::client::ClientSession::send_audio`]

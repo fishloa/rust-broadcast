@@ -58,7 +58,7 @@ broadcast-client     = { path = "../broadcast-client" }
 dvb-csa        = { path = "../dvb-csa" }
 dvb-mabr       = { path = "../dvb-mabr" }
 st2022         = { path = "../st2022" }
-rist-runtime   = { path = "../rist-runtime" }
+rist-runtime   = { path = "../rist-runtime", features = ["psk"] }
 webrtc-runtime = { path = "../webrtc-runtime" }
 atsc3-route    = { path = "../atsc3-route" }
 rmt-flute      = { path = "../rmt-flute" }
@@ -351,6 +351,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "rtmp_ertmp_tags"
+path = "fuzz_targets/rtmp_ertmp_tags.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "smooth_client"
 path = "fuzz_targets/smooth_client.rs"
 test = false
@@ -389,6 +395,12 @@ doc  = false
 [[bin]]
 name = "isobmff_tier34_boxes"
 path = "fuzz_targets/isobmff_tier34_boxes.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "isobmff_cmaf_ari"
+path = "fuzz_targets/isobmff_cmaf_ari.rs"
 test = false
 doc  = false
 
@@ -574,6 +586,12 @@ doc  = false
 [[bin]]
 name = "rist_runtime"
 path = "fuzz_targets/rist_runtime.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "rist_tunnel"
+path = "fuzz_targets/rist_tunnel.rs"
 test = false
 doc  = false
 

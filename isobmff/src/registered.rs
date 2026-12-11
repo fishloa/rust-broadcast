@@ -144,7 +144,6 @@ registered_code_enum! {
         Mp71 => b"mp71", "mp71", "MPEG-7 brand (ISO/IEC 14496-12:2026)";
         Relo => b"relo", "relo", "Relocatable brand (ISO/IEC 14496-12:2026)";
         Saie => b"saie", "saie", "Fragment signature brand (ISO/IEC 14496-12:2026)";
-        Cari => b"cari", "cari", "CMAF addressable resource index sample entry brand (ISO/IEC 23009-1:2026)";
         Dash => b"dash", "dash", "DASH brand (ISO/IEC 23009-1:2026)";
         Dsms => b"dsms", "dsms", "DASH self-initialising media segment brand (ISO/IEC 23009-1:2026)";
         Dums => b"dums", "dums", "DASH segment sequence indicator brand (ISO/IEC 23009-1:2026)";

@@ -219,7 +219,7 @@ broadcast_core::impl_spec_display!(FileDemand);
 /// The demuxer the session drives, one variant per supported container.
 enum Demux {
     /// MPEG-2 TS.
-    Ts(StreamingTsDemux),
+    Ts(Box<StreamingTsDemux>),
     /// FLV.
     Flv(StreamingFlvDemux),
     /// ISO base media file format (seekable byte ranges).
@@ -233,7 +233,7 @@ enum Demux {
 impl Demux {
     fn new(container: StreamContainer, limits: &FileStreamLimits) -> Self {
         match container {
-            StreamContainer::MpegTs => Demux::Ts(StreamingTsDemux::new(limits.ts)),
+            StreamContainer::MpegTs => Demux::Ts(Box::new(StreamingTsDemux::new(limits.ts))),
             StreamContainer::Flv => Demux::Flv(StreamingFlvDemux::new(limits.flv)),
             StreamContainer::Mp4 => Demux::Mp4(Box::new(Mp4Demux::seekable(limits.mp4.clone()))),
             StreamContainer::MpegPs => Demux::Ps(StreamingPsDemux::new(limits.ps)),

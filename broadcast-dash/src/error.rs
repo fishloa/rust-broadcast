@@ -120,8 +120,12 @@ pub enum Unsupported {
     OpenEndedRange,
     /// A `sidx` reference that points at another `sidx`.
     HierarchicalSidx,
-    /// An `Event` whose content is an XML payload rather than text.
+    /// An `Event` whose content is an XML element of another namespace.
     EventXmlPayload,
+    /// An `Event` body of the DASH namespace (`SelectionInfo`,
+    /// `InsertPresentation`, `ReplacePresentation`) that breaks its schema
+    /// type: the Event is kept without it rather than the MPD refused.
+    EventPayloadInvalid,
     /// A `Preselection` child the model does not carry: `Switching`,
     /// `RandomAccess`, `ContentPopularityRate` or `SegmentSequenceProperties`.
     RepresentationBaseChild,
@@ -145,6 +149,7 @@ impl Unsupported {
             Self::OpenEndedRange => "open_ended_range",
             Self::HierarchicalSidx => "hierarchical_sidx",
             Self::EventXmlPayload => "event_xml_payload",
+            Self::EventPayloadInvalid => "event_payload_invalid",
             Self::RepresentationBaseChild => "representation_base_child",
             Self::NestedSegmentSequencePattern => "nested_segment_sequence_pattern",
         }

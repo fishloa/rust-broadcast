@@ -75,6 +75,7 @@ mod redirect;
 mod relay_mode;
 mod rendered_redeclare_start;
 mod rtmp;
+mod rtmp_mediamtx;
 mod rtmp_pull;
 mod rtp_sdp;
 mod rtsp;

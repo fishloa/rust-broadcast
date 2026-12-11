@@ -235,6 +235,10 @@ pub mod error;
 #[cfg(feature = "flv")]
 pub mod flv;
 #[cfg(feature = "flv")]
+mod flv_codec;
+#[cfg(feature = "flv")]
+mod flv_color;
+#[cfg(feature = "flv")]
 pub mod flv_stream;
 pub mod interlace;
 mod interleave;
@@ -323,9 +327,12 @@ pub use drm::{playready_pro, playready_pssh, playready_wrmheader};
 pub use error::{Error, Result};
 #[cfg(feature = "flv")]
 pub use flv::{
-    FlvError, FlvMuxStage, FlvPayload, FlvPayloadKind, flv_frame_payload,
-    flv_sequence_header_payloads, flv_track_kind, on_metadata_body, publish_tracks,
+    FlvError, FlvMuxStage, FlvPayload, FlvPayloadKind, flv_frame_payload, flv_ingest_caps,
+    flv_publisher_caps, flv_reader_caps, flv_sequence_header_payloads, flv_track_kind,
+    on_metadata_body, publish_tracks,
 };
+#[cfg(feature = "flv")]
+pub use flv_color::flv_color_info;
 #[cfg(feature = "flv")]
 pub use flv_stream::{FlvDemuxLimits, StreamingFlvDemux};
 pub use interlace::{video_picture_facts, video_scan};

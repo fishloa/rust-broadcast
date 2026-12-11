@@ -769,27 +769,27 @@ pub const TABLE: &[Crate] = &[
                 "public API constant naming the spec's all-reserved-bits-zero value, not a magic number; renaming it is a breaking API change; reserved zero fill, not a magic number",
             ),
             (
-                "src/mp4esds.rs",
+                "src/mp4esds/mod.rs",
                 "const SAMPLE_SIZE_16: u16 = 16;",
                 "names the PCM width the spec states for an MPEG-4 audio entry",
             ),
             (
-                "src/mp4esds.rs",
+                "src/mp4esds/object_descriptors.rs",
                 "track_id: u32::from_be_bytes([body[0], body[1], body[2], body[3]]),",
                 "four byte indices of a 32-bit big-endian field, not a magic number",
             ),
             (
-                "src/mp4esds.rs",
+                "src/mp4esds/object_descriptors.rs",
                 "audio: body[2],",
                 "index into the five profile indications, in spec order",
             ),
             (
-                "src/mp4esds.rs",
+                "src/mp4esds/object_descriptors.rs",
                 "visual: body[3],",
                 "index into the five profile indications, in spec order",
             ),
             (
-                "src/mp4esds.rs",
+                "src/mp4esds/object_descriptors.rs",
                 "graphics: body[4],",
                 "index into the five profile indications, in spec order",
             ),
@@ -881,7 +881,7 @@ pub const TABLE: &[Crate] = &[
         name: "broadcast-hls",
         allow: &[
             (
-                "src/lib.rs",
+                "src/lib/attributes.rs",
                 "pub const ZERO: Self = Self(0.0);",
                 "associated-const idiom; public API, cannot be renamed; public API constant `ZERO`; renaming would break the public API",
             ),
