@@ -14,6 +14,10 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::Duration;
 
+pub(crate) fn invalid(field: ConfigField, reason: impl Into<String>) -> MultimuxError {
+    MultimuxError::config_invalid(field, reason)
+}
+
 /// The Digest nonce lifetime (one hour) and replay-table size (65 536 pairs, about 8 MiB) every
 /// multimux Digest output and ingest verifier is built with.
 pub const DEFAULT_DIGEST_LIMITS: broadcast_auth::DigestLimits =
@@ -483,10 +487,10 @@ impl UdpSocketSpec {
         field: ConfigField,
     ) -> Result<broadcast_net::net::UdpOptions> {
         if self.multicast_interface.is_some() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesInputMulticastInterface,
-                reason: "an SRT socket does not join a multicast group".into(),
-            });
+            return Err(invalid(
+                ConfigField::RoutesInputMulticastInterface,
+                "an SRT socket does not join a multicast group",
+            ));
         }
         self.to_options(field)
     }
@@ -499,19 +503,16 @@ impl UdpSocketSpec {
             let bytes = u32::try_from(bytes)
                 .ok()
                 .and_then(NonZeroU32::new)
-                .ok_or_else(|| MultimuxError::ConfigInvalid {
-                    field,
-                    reason: "must be between 1 and 4294967295".into(),
-                })?;
+                .ok_or_else(|| invalid(field, "must be between 1 and 4294967295"))?;
             options = options.with_recv_buffer_bytes(bytes);
         }
         if let Some(text) = self.multicast_interface.as_deref() {
             let interface =
                 broadcast_net::net::MulticastInterface::parse(text).map_err(|error| {
-                    MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputMulticastInterface,
-                        reason: error.to_string(),
-                    }
+                    invalid(
+                        ConfigField::RoutesInputMulticastInterface,
+                        error.to_string(),
+                    )
                 })?;
             options = options.with_join(
                 broadcast_net::net::MulticastJoin::new(std::net::IpAddr::V4(
@@ -528,10 +529,10 @@ impl UdpSocketSpec {
     /// written like an address or an index but is neither.
     fn validate(&self) -> Result<()> {
         if self.recv_buffer_bytes == Some(0) {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesInputRecvBufferBytes,
-                reason: "must be greater than zero".into(),
-            });
+            return Err(invalid(
+                ConfigField::RoutesInputRecvBufferBytes,
+                "must be greater than zero",
+            ));
         }
         self.to_bind_options()?;
         Ok(())
@@ -653,23 +654,23 @@ pub fn default_push_reconnect() -> ReconnectPolicy {
 /// not to the shared plain config value.
 pub(crate) fn validate_push_reconnect(policy: &ReconnectPolicy) -> Result<()> {
     if policy.backoff.steps.iter().any(|d| d.is_zero()) {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesOutputsReconnectBackoffSteps,
-            reason: "must be greater than 0 (a zero backoff reconnects with no delay)".into(),
-        });
+        return Err(invalid(
+            ConfigField::RoutesOutputsReconnectBackoffSteps,
+            "must be greater than 0 (a zero backoff reconnects with no delay)",
+        ));
     }
     if policy.backoff.cap.is_zero() {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesOutputsReconnectBackoffCap,
-            reason: "must be greater than 0 (a zero max backoff reconnects with no delay)".into(),
-        });
+        return Err(invalid(
+            ConfigField::RoutesOutputsReconnectBackoffCap,
+            "must be greater than 0 (a zero max backoff reconnects with no delay)",
+        ));
     }
     const MAX_BACKOFF: std::time::Duration = std::time::Duration::from_secs(86_400); // 24 h
     if policy.backoff.cap > MAX_BACKOFF {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesOutputsReconnectBackoffCap,
-            reason: "backoff must not exceed 86_400 s (24 h)".into(),
-        });
+        return Err(invalid(
+            ConfigField::RoutesOutputsReconnectBackoffCap,
+            "backoff must not exceed 86_400 s (24 h)",
+        ));
     }
     Ok(())
 }
@@ -984,73 +985,62 @@ impl OutputAuthSpec {
             OutputAuthSpec::Basic { username, .. } | OutputAuthSpec::Digest { username, .. }
                 if username.is_empty() =>
             {
-                Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::OutputAuthUsername,
-                    reason: "must not be empty".into(),
-                })
+                Err(invalid(
+                    ConfigField::OutputAuthUsername,
+                    "must not be empty",
+                ))
             }
-            OutputAuthSpec::Bearer { token } if token.trim().is_empty() => {
-                Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::OutputAuthToken,
-                    reason: "must not be empty or blank".into(),
-                })
-            }
-            OutputAuthSpec::Forwarded { user_header, .. } if user_header.is_empty() => {
-                Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::OutputAuthUserHeader,
-                    reason: "must not be empty".into(),
-                })
-            }
+            OutputAuthSpec::Bearer { token } if token.trim().is_empty() => Err(invalid(
+                ConfigField::OutputAuthToken,
+                "must not be empty or blank",
+            )),
+            OutputAuthSpec::Forwarded { user_header, .. } if user_header.is_empty() => Err(
+                invalid(ConfigField::OutputAuthUserHeader, "must not be empty"),
+            ),
             OutputAuthSpec::Forwarded {
                 forwarded_for_header: Some(header),
                 ..
-            } if header.is_empty() => Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::OutputAuthForwardedForHeader,
-                reason: "must not be empty (use null to disable)".into(),
-            }),
+            } if header.is_empty() => Err(invalid(
+                ConfigField::OutputAuthForwardedForHeader,
+                "must not be empty (use null to disable)",
+            )),
             OutputAuthSpec::Forwarded {
                 trusted_proxies: Some(proxies),
                 ..
             } => {
                 if proxies.is_empty() {
-                    return Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::OutputAuthTrustedProxies,
-                        reason: "must not be empty (omit it for loopback only)".into(),
-                    });
+                    return Err(invalid(
+                        ConfigField::OutputAuthTrustedProxies,
+                        "must not be empty (omit it for loopback only)",
+                    ));
                 }
                 for entry in proxies {
                     if let Err(e) = entry.parse::<broadcast_auth::TrustedProxy>() {
-                        return Err(MultimuxError::ConfigInvalid {
-                            field: ConfigField::OutputAuthTrustedProxies,
-                            reason: e.to_string(),
-                        });
+                        return Err(invalid(
+                            ConfigField::OutputAuthTrustedProxies,
+                            e.to_string(),
+                        ));
                     }
                 }
                 Ok(())
             }
             OutputAuthSpec::SignedUrl { keys } if keys.is_empty() => {
-                Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::OutputAuthKeys,
-                    reason: "must not be empty".into(),
-                })
+                Err(invalid(ConfigField::OutputAuthKeys, "must not be empty"))
             }
             OutputAuthSpec::SignedUrl { keys } => {
                 for key in keys {
                     if key.kid.is_empty() {
-                        return Err(MultimuxError::ConfigInvalid {
-                            field: ConfigField::OutputAuthKeysKid,
-                            reason: "must not be empty".into(),
-                        });
+                        return Err(invalid(ConfigField::OutputAuthKeysKid, "must not be empty"));
                     }
                     if key.secret.len() < broadcast_auth::SignedUrlKeySet::MIN_SECRET_LEN {
-                        return Err(MultimuxError::ConfigInvalid {
-                            field: ConfigField::OutputAuthKeysSecret,
-                            reason: format!(
+                        return Err(invalid(
+                            ConfigField::OutputAuthKeysSecret,
+                            format!(
                                 "must be at least {} bytes, got {}",
                                 broadcast_auth::SignedUrlKeySet::MIN_SECRET_LEN,
                                 key.secret.len()
                             ),
-                        });
+                        ));
                     }
                 }
                 Ok(())
@@ -1131,10 +1121,10 @@ impl AdminSpec {
             .iter()
             .map(|root| {
                 std::path::Path::new(root).canonicalize().map_err(|e| {
-                    MultimuxError::ConfigInvalid {
-                        field: ConfigField::AdminAllowedRoots,
-                        reason: format!("{root:?} cannot be resolved: {e}"),
-                    }
+                    invalid(
+                        ConfigField::AdminAllowedRoots,
+                        format!("{root:?} cannot be resolved: {e}"),
+                    )
                 })
             })
             .collect()
@@ -1172,18 +1162,17 @@ pub(crate) fn check_route_paths(roots: &[std::path::PathBuf], route: &Route) -> 
         ));
     }
     for (path, field) in paths {
-        let resolved =
-            resolve_for_confinement(path).ok_or_else(|| MultimuxError::ConfigInvalid {
+        let resolved = resolve_for_confinement(path).ok_or_else(|| {
+            invalid(
                 field,
-                reason: format!("{path:?} cannot be resolved for the allowed_roots check"),
-            })?;
+                format!("{path:?} cannot be resolved for the allowed_roots check"),
+            )
+        })?;
         if !roots.iter().any(|root| resolved.starts_with(root)) {
-            return Err(MultimuxError::ConfigInvalid {
+            return Err(invalid(
                 field,
-                reason: format!(
-                    "{path:?} is outside admin.allowed_roots (resolved to {resolved:?})"
-                ),
-            });
+                format!("{path:?} is outside admin.allowed_roots (resolved to {resolved:?})"),
+            ));
         }
     }
     Ok(())
@@ -1389,47 +1378,47 @@ impl InputSpec {
             } => {
                 validate_listen_addr(listen)?;
                 if !publishing_point.starts_with('/') {
-                    return Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputPublishingPoint,
-                        reason: "must start with '/'".into(),
-                    });
+                    return Err(invalid(
+                        ConfigField::RoutesInputPublishingPoint,
+                        "must start with '/'",
+                    ));
                 }
                 if publishing_point.contains('?') {
-                    return Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputPublishingPoint,
-                        reason: "must not contain '?'".into(),
-                    });
+                    return Err(invalid(
+                        ConfigField::RoutesInputPublishingPoint,
+                        "must not contain '?'",
+                    ));
                 }
                 if publishing_point.contains("//") {
-                    return Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputPublishingPoint,
-                        reason: "must not contain '//''".into(),
-                    });
+                    return Err(invalid(
+                        ConfigField::RoutesInputPublishingPoint,
+                        "must not contain '//''",
+                    ));
                 }
                 if let Some(spec) = auth {
                     spec.validate()?;
                 }
                 if let Some(n) = max_object_bytes {
                     if *n == 0 {
-                        return Err(MultimuxError::ConfigInvalid {
-                            field: ConfigField::RoutesInputMaxObjectBytes,
-                            reason: "must be greater than zero".into(),
-                        });
+                        return Err(invalid(
+                            ConfigField::RoutesInputMaxObjectBytes,
+                            "must be greater than zero",
+                        ));
                     }
                     if *n > MAX_OBJECT_BYTES {
-                        return Err(MultimuxError::ConfigInvalid {
-                            field: ConfigField::RoutesInputMaxObjectBytes,
-                            reason: "must not exceed 1 GiB".into(),
-                        });
+                        return Err(invalid(
+                            ConfigField::RoutesInputMaxObjectBytes,
+                            "must not exceed 1 GiB",
+                        ));
                     }
                 }
                 if let Some(t) = body_timeout_secs
                     && (!t.is_finite() || *t <= 0.0)
                 {
-                    return Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputBodyTimeoutSecs,
-                        reason: "must be finite and greater than zero".into(),
-                    });
+                    return Err(invalid(
+                        ConfigField::RoutesInputBodyTimeoutSecs,
+                        "must be finite and greater than zero",
+                    ));
                 }
                 Ok(())
             }
@@ -1441,14 +1430,14 @@ impl InputSpec {
             } => {
                 socket.to_srt_options(ConfigField::RoutesInputRecvBufferBytes)?;
                 match (listen, remote) {
-                    (Some(_), Some(_)) => Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputListen,
-                        reason: "exactly one of listen/remote must be set, got both".into(),
-                    }),
-                    (None, None) => Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputListen,
-                        reason: "exactly one of listen/remote must be set, got neither".into(),
-                    }),
+                    (Some(_), Some(_)) => Err(invalid(
+                        ConfigField::RoutesInputListen,
+                        "exactly one of listen/remote must be set, got both",
+                    )),
+                    (None, None) => Err(invalid(
+                        ConfigField::RoutesInputListen,
+                        "exactly one of listen/remote must be set, got neither",
+                    )),
                     (Some(listen), None) => validate_listen_addr(listen),
                     (None, Some(remote)) => validate_host_port(remote),
                 }
@@ -1463,10 +1452,10 @@ impl InputSpec {
             // supervisor's retry forever).
             InputSpec::File { path, .. } => {
                 if path.trim().is_empty() {
-                    Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputPath,
-                        reason: "file input path must not be empty".into(),
-                    })
+                    Err(invalid(
+                        ConfigField::RoutesInputPath,
+                        "file input path must not be empty",
+                    ))
                 } else {
                     Ok(())
                 }
@@ -1516,31 +1505,35 @@ fn listen_is_loopback(listen: &str) -> bool {
 /// An RTSP URL must parse and use the `rtsp`/`rtsps` scheme (RFC 2326 §1 /
 /// IANA).
 fn validate_rtsp_url(url: &str) -> Result<()> {
-    let parsed = url::Url::parse(url).map_err(|e| MultimuxError::ConfigInvalid {
-        field: ConfigField::RoutesInputUrl,
-        reason: format!("bad rtsp(s) URL {url:?}: {e}"),
+    let parsed = url::Url::parse(url).map_err(|e| {
+        invalid(
+            ConfigField::RoutesInputUrl,
+            format!("bad rtsp(s) URL {url:?}: {e}"),
+        )
     })?;
     match parsed.scheme() {
         "rtsp" | "rtsps" => Ok(()),
-        other => Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputUrl,
-            reason: format!("scheme must be rtsp or rtsps, got {other:?}"),
-        }),
+        other => Err(invalid(
+            ConfigField::RoutesInputUrl,
+            format!("scheme must be rtsp or rtsps, got {other:?}"),
+        )),
     }
 }
 
 /// A TS-over-HTTP/HLS-pull URL must parse and use the `http`/`https` scheme.
 fn validate_http_url(url: &str) -> Result<()> {
-    let parsed = url::Url::parse(url).map_err(|e| MultimuxError::ConfigInvalid {
-        field: ConfigField::RoutesInputUrl,
-        reason: format!("bad http(s) URL {url:?}: {e}"),
+    let parsed = url::Url::parse(url).map_err(|e| {
+        invalid(
+            ConfigField::RoutesInputUrl,
+            format!("bad http(s) URL {url:?}: {e}"),
+        )
     })?;
     match parsed.scheme() {
         "http" | "https" => Ok(()),
-        other => Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputUrl,
-            reason: format!("scheme must be http or https, got {other:?}"),
-        }),
+        other => Err(invalid(
+            ConfigField::RoutesInputUrl,
+            format!("scheme must be http or https, got {other:?}"),
+        )),
     }
 }
 
@@ -1570,18 +1563,14 @@ pub(crate) fn validate_rtsp_push_url(url: &str) -> std::result::Result<(), Strin
 fn validate_auth(auth: &Option<AuthSpec>) -> Result<()> {
     match auth {
         None => Ok(()),
-        Some(AuthSpec::Password { username, .. }) if username.is_empty() => {
-            Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesInputAuthUsername,
-                reason: "must not be empty".into(),
-            })
-        }
-        Some(AuthSpec::Bearer { bearer_token }) if bearer_token.trim().is_empty() => {
-            Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesInputAuthBearerToken,
-                reason: "must not be empty or blank".into(),
-            })
-        }
+        Some(AuthSpec::Password { username, .. }) if username.is_empty() => Err(invalid(
+            ConfigField::RoutesInputAuthUsername,
+            "must not be empty",
+        )),
+        Some(AuthSpec::Bearer { bearer_token }) if bearer_token.trim().is_empty() => Err(invalid(
+            ConfigField::RoutesInputAuthBearerToken,
+            "must not be empty or blank",
+        )),
         Some(_) => Ok(()),
     }
 }
@@ -1591,22 +1580,19 @@ fn validate_auth(auth: &Option<AuthSpec>) -> Result<()> {
 /// a sub-path) — issue #663 "configurable `playlist_name`".
 fn validate_playlist_name(name: &str) -> Result<()> {
     if name.is_empty() {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::PlaylistName,
-            reason: "must not be empty".into(),
-        });
+        return Err(invalid(ConfigField::PlaylistName, "must not be empty"));
     }
     if !name.ends_with(".m3u8") {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::PlaylistName,
-            reason: format!("must end in .m3u8, got {name:?}"),
-        });
+        return Err(invalid(
+            ConfigField::PlaylistName,
+            format!("must end in .m3u8, got {name:?}"),
+        ));
     }
     if name.contains('/') {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::PlaylistName,
-            reason: format!("must not contain a slash, got {name:?}"),
-        });
+        return Err(invalid(
+            ConfigField::PlaylistName,
+            format!("must not contain a slash, got {name:?}"),
+        ));
     }
     // `HlsOutput::manifest_routes` mounts `master.m3u8` and `playlist_name`
     // as two separate axum routes on the same per-stream router; the same
@@ -1614,28 +1600,28 @@ fn validate_playlist_name(name: &str) -> Result<()> {
     // conflict) rather than fail with a clean config error, so reject it
     // here instead.
     if name == "master.m3u8" {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::PlaylistName,
-            reason: "must not be \"master.m3u8\" (that name is the master playlist route)".into(),
-        });
+        return Err(invalid(
+            ConfigField::PlaylistName,
+            "must not be \"master.m3u8\" (that name is the master playlist route)",
+        ));
     }
     if name == "iframe.m3u8" {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::PlaylistName,
-            reason: "must not be \"iframe.m3u8\" (that name is the I-frame playlist route)".into(),
-        });
+        return Err(invalid(
+            ConfigField::PlaylistName,
+            "must not be \"iframe.m3u8\" (that name is the I-frame playlist route)",
+        ));
     }
     Ok(())
 }
 
 /// A UDP bind address must parse as `host:port`.
 fn validate_udp_addr(addr: &str) -> Result<()> {
-    addr.parse::<SocketAddr>()
-        .map(|_| ())
-        .map_err(|e| MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputAddr,
-            reason: format!("bad UDP address {addr:?}: {e}"),
-        })
+    addr.parse::<SocketAddr>().map(|_| ()).map_err(|e| {
+        invalid(
+            ConfigField::RoutesInputAddr,
+            format!("bad UDP address {addr:?}: {e}"),
+        )
+    })
 }
 
 /// An RTMP `listen` address must parse as a socket address (same shape as
@@ -1645,12 +1631,12 @@ fn default_dashif_publishing_point() -> String {
 }
 
 fn validate_listen_addr(addr: &str) -> Result<()> {
-    addr.parse::<SocketAddr>()
-        .map(|_| ())
-        .map_err(|e| MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputListen,
-            reason: format!("bad listen address {addr:?}: {e}"),
-        })
+    addr.parse::<SocketAddr>().map(|_| ()).map_err(|e| {
+        invalid(
+            ConfigField::RoutesInputListen,
+            format!("bad listen address {addr:?}: {e}"),
+        )
+    })
 }
 
 /// A caller-mode SRT `remote` may be a hostname (`SrtSocket::connect` resolves
@@ -1661,9 +1647,11 @@ fn validate_listen_addr(addr: &str) -> Result<()> {
 fn validate_host_port(addr: &str) -> Result<()> {
     srt_runtime::SrtUrl::parse_endpoint(addr)
         .map(|_| ())
-        .map_err(|rejection| MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputRemote,
-            reason: format!("bad host:port {addr:?}: {rejection}"),
+        .map_err(|rejection| {
+            invalid(
+                ConfigField::RoutesInputRemote,
+                format!("bad host:port {addr:?}: {rejection}"),
+            )
         })
 }
 
@@ -1673,15 +1661,17 @@ fn validate_host_port(addr: &str) -> Result<()> {
 /// OS-level `IP_ADD_MEMBERSHIP`/`IPV6_JOIN_GROUP` join, so it's rejected at
 /// config time instead.
 fn validate_multicast_group(group: &str) -> Result<()> {
-    let ip: IpAddr = group.parse().map_err(|e| MultimuxError::ConfigInvalid {
-        field: ConfigField::RoutesInputMulticastGroup,
-        reason: format!("bad multicast group {group:?}: {e}"),
+    let ip: IpAddr = group.parse().map_err(|e| {
+        invalid(
+            ConfigField::RoutesInputMulticastGroup,
+            format!("bad multicast group {group:?}: {e}"),
+        )
     })?;
     if !ip.is_multicast() {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputMulticastGroup,
-            reason: format!("{group} is not a multicast address"),
-        });
+        return Err(invalid(
+            ConfigField::RoutesInputMulticastGroup,
+            format!("{group} is not a multicast address"),
+        ));
     }
     Ok(())
 }
@@ -1696,24 +1686,23 @@ fn validate_multicast_group(group: &str) -> Result<()> {
 /// [`crate::source::sdp::load_sdp`] and `transmux::sdp_track`.
 fn validate_sdp(sdp: &str) -> Result<()> {
     if sdp.is_empty() {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputSdp,
-            reason: "must not be empty".into(),
-        });
+        return Err(invalid(ConfigField::RoutesInputSdp, "must not be empty"));
     }
     let Some(path) = sdp.strip_prefix('@') else {
         return sdp_types::Session::parse(sdp.as_bytes())
             .map(|_| ())
-            .map_err(|e| MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesInputSdp,
-                reason: format!("unparsable inline SDP: {e}"),
+            .map_err(|e| {
+                invalid(
+                    ConfigField::RoutesInputSdp,
+                    format!("unparsable inline SDP: {e}"),
+                )
             });
     };
     if path.is_empty() {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputSdp,
-            reason: "@ file reference must name a path".into(),
-        });
+        return Err(invalid(
+            ConfigField::RoutesInputSdp,
+            "@ file reference must name a path",
+        ));
     }
     Ok(())
 }
@@ -2067,10 +2056,10 @@ impl Route {
         let mut seen = std::collections::HashSet::new();
         for decl in &self.audio_profiles {
             if !seen.insert(decl.track) {
-                return Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::AudioProfiles,
-                    reason: format!("duplicate track selector {:?}", decl.track),
-                });
+                return Err(invalid(
+                    ConfigField::AudioProfiles,
+                    format!("duplicate track selector {:?}", decl.track),
+                ));
             }
         }
         Ok(())
@@ -2133,10 +2122,7 @@ impl Route {
         self.validate_audio_rendition_sources(playlist_name)?;
         self.validate_audio_profiles()?;
         if self.name.is_empty() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesName,
-                reason: "must not be empty".into(),
-            });
+            return Err(invalid(ConfigField::RoutesName, "must not be empty"));
         }
         // The name becomes a URL path segment (`/{name}/…`, `origin::router`'s
         // `nest`) AND a filesystem path component (`archive_root/{name}`, the
@@ -2149,72 +2135,72 @@ impl Route {
         // string can carry as ` `) truncates an OS path, so it is
         // rejected by the same charset check.
         if self.name.len() > MAX_ROUTE_NAME_LEN {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesName,
-                reason: format!(
+            return Err(invalid(
+                ConfigField::RoutesName,
+                format!(
                     "must be at most {MAX_ROUTE_NAME_LEN} bytes, got {}",
                     self.name.len()
                 ),
-            });
+            ));
         }
         if !self
             .name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesName,
-                reason: format!(
+            return Err(invalid(
+                ConfigField::RoutesName,
+                format!(
                     "must contain only ASCII letters, digits, '.', '_' or '-' (it is both a \
                      URL path segment and an on-disk directory name), got {:?}",
                     self.name
                 ),
-            });
+            ));
         }
         if self.name == "." || self.name == ".." {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesName,
-                reason: format!(
+            return Err(invalid(
+                ConfigField::RoutesName,
+                format!(
                     "{:?} is a path-traversal component, not a route name (the DVR/catch-up \
                      archive dir would escape archive_root)",
                     self.name
                 ),
-            });
+            ));
         }
         // A trailing '.' or ' ' is dropped by Windows and confuses some
         // shells/tools; reject it portably rather than only on Windows
         // (item 7).
         if self.name.ends_with('.') || self.name.ends_with(' ') {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesName,
-                reason: format!("must not end with '.' or a space, got {:?}", self.name),
-            });
+            return Err(invalid(
+                ConfigField::RoutesName,
+                format!("must not end with '.' or a space, got {:?}", self.name),
+            ));
         }
         // Windows reserved device names (case-insensitive, with or without an
         // extension) are not usable as a directory component on Windows and
         // must not become an archive directory (item 7).
         if is_windows_reserved_name(&self.name) {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesName,
-                reason: format!(
+            return Err(invalid(
+                ConfigField::RoutesName,
+                format!(
                     "{:?} is a reserved device name on Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9) and cannot be a route/archive directory name",
                     self.name
                 ),
-            });
+            ));
         }
         if self.outputs.is_empty() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesOutputs,
-                reason: format!("route {:?} has no outputs configured", self.name),
-            });
+            return Err(invalid(
+                ConfigField::RoutesOutputs,
+                format!("route {:?} has no outputs configured", self.name),
+            ));
         }
         if let Some(declared) = self.declared_bandwidth_bps
             && (declared == 0 || declared > u64::from(u32::MAX))
         {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesDeclaredBandwidthBps,
-                reason: "must be > 0 and <= u32::MAX".into(),
-            });
+            return Err(invalid(
+                ConfigField::RoutesDeclaredBandwidthBps,
+                "must be > 0 and <= u32::MAX",
+            ));
         }
         // Issue #887: `ts_hls` is mutually exclusive with `llhls`/`dash`/
         // `ll_dash` on the same route. Container (fMP4 vs. classic TS) is a
@@ -2236,9 +2222,9 @@ impl Route {
                 )
             })
         {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesOutputs,
-                reason: format!(
+            return Err(invalid(
+                ConfigField::RoutesOutputs,
+                format!(
                     "route {:?} configures both \"ts_hls\" and an fMP4-based output \
                      (\"llhls\"/\"dash\"/\"ll_dash\"/\"smooth\") — a route's container (fMP4 vs. classic \
                      TS) is one property shared by every output on it, since a Trunk has only \
@@ -2246,7 +2232,7 @@ impl Route {
                      instead, one per container",
                     self.name
                 ),
-            });
+            ));
         }
         // Issue #900: `"catchup"` serves the route's DVR archive — without
         // DVR enabled there is no archive to read, so reject the
@@ -2258,14 +2244,14 @@ impl Route {
             .any(|k| matches!(k, OutputKind::Catchup))
             && !self.dvr.enabled
         {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesOutputs,
-                reason: format!(
+            return Err(invalid(
+                ConfigField::RoutesOutputs,
+                format!(
                     "route {:?} configures the \"catchup\" output but has no DVR archive \
                      enabled (\"routes.dvr.enabled\": true) — there would be nothing to serve",
                     self.name
                 ),
-            });
+            ));
         }
         // Issue #744/M1c: `PushFormat::Mp4`/`PushFormat::Mkv` are declared
         // config surface with no muxer behind them — `crate::push::drive_push`
@@ -2283,14 +2269,14 @@ impl Route {
                 _ => None,
             };
             if let Some(bad @ (PushFormat::Mp4 | PushFormat::Mkv)) = format {
-                return Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::RoutesOutputsFormat,
-                    reason: format!(
+                return Err(invalid(
+                    ConfigField::RoutesOutputsFormat,
+                    format!(
                         "push output format {:?} is not implemented — only \"ts\" is \
                          currently supported for push outputs (srt_push/rtmp_push/rtsp_push)",
                         bad.name()
                     ),
-                });
+                ));
             }
         }
         // Audit run 7, W19: a zero backoff (either bound) reconnects with no
@@ -2357,14 +2343,14 @@ impl Route {
         let mut seen_paths = std::collections::HashSet::new();
         for path in self.manifest_paths(playlist_name) {
             if !seen_paths.insert(path.clone()) {
-                return Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::RoutesOutputs,
-                    reason: format!(
+                return Err(invalid(
+                    ConfigField::RoutesOutputs,
+                    format!(
                         "route {:?} mounts {path:?} from more than one output (or from \
                          playlist_name); each path may be served by exactly one output",
                         self.name
                     ),
-                });
+                ));
             }
         }
         self.validate_dvr()?;
@@ -2414,21 +2400,18 @@ impl Route {
     /// each of its programs (`<name>@<id>`, see `crate::dvr`) is valid.
     pub(crate) fn validate_dvr(&self) -> Result<()> {
         if let Err(reason) = self.dvr.validate() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesDvr,
-                reason: reason.to_string(),
-            });
+            return Err(invalid(ConfigField::RoutesDvr, reason.to_string()));
         }
         if self.dvr.enabled && self.name.len() > crate::dvr::MAX_DVR_ROUTE_NAME_LEN {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesName,
-                reason: format!(
+            return Err(invalid(
+                ConfigField::RoutesName,
+                format!(
                     "must be at most {} bytes when DVR is enabled (each program's archive is \
                      named `<route>@<program_number>`), got {}",
                     crate::dvr::MAX_DVR_ROUTE_NAME_LEN,
                     self.name.len()
                 ),
-            });
+            ));
         }
         Ok(())
     }
@@ -3277,13 +3260,13 @@ fn max_target_duration() -> Duration {
 /// fail (audit W19).
 fn validate_timeout(field: ConfigField, timeout: Duration) -> Result<()> {
     if timeout.is_zero() || timeout > max_timeout() {
-        return Err(MultimuxError::ConfigInvalid {
+        return Err(invalid(
             field,
-            reason: format!(
+            format!(
                 "must be a positive number of seconds in (0, {MAX_TIMEOUT_SECS}], got {} s",
                 timeout.as_secs_f64()
             ),
-        });
+        ));
     }
     Ok(())
 }
@@ -3345,16 +3328,10 @@ impl Config {
     /// and any route whose [`InputSpec`] fails its own field validation.
     pub fn validate(&self) -> Result<()> {
         if self.routes.is_empty() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::Routes,
-                reason: "no routes configured".into(),
-            });
+            return Err(invalid(ConfigField::Routes, "no routes configured"));
         }
         if self.target_duration.is_zero() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::TargetDurationSecs,
-                reason: "must be positive".into(),
-            });
+            return Err(invalid(ConfigField::TargetDurationSecs, "must be positive"));
         }
         // Upper bound too: an unreasonably large target duration is nonsensical
         // for a live origin (24 h is a policy choice, not a `Duration` overflow
@@ -3362,19 +3339,16 @@ impl Config {
         // the DASH `xs:duration` render and 404 the manifest. Reject it up
         // front, with a clear error.
         if self.target_duration > max_target_duration() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::TargetDurationSecs,
-                reason: format!(
+            return Err(invalid(
+                ConfigField::TargetDurationSecs,
+                format!(
                     "must not exceed {MAX_TARGET_DURATION_SECS} seconds (24 h), got {} s",
                     self.target_duration.as_secs_f64()
                 ),
-            });
+            ));
         }
         if self.part_target.is_zero() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::PartTarget,
-                reason: "must be positive".into(),
-            });
+            return Err(invalid(ConfigField::PartTarget, "must be positive"));
         }
         // A part/chunk must fit inside a whole segment: `LlDashPackager::new`
         // (transmux/src/ll_dash/mpd.rs) rejects `chunk_duration > segment_duration`,
@@ -3383,72 +3357,69 @@ impl Config {
         // Reject the combination here, where it can carry a clear error, rather
         // than letting every MPD request for an `ll_dash` route fail at runtime.
         if self.part_target > self.target_duration {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::PartTarget,
-                reason: format!(
+            return Err(invalid(
+                ConfigField::PartTarget,
+                format!(
                     "a part/chunk duration of {} s must not exceed target_duration_secs ({} s) \
                      — a part is a sub-division of a whole segment",
                     self.part_target.as_secs_f64(),
                     self.target_duration.as_secs_f64()
                 ),
-            });
+            ));
         }
         if self.window_segments == 0 {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::WindowSegments,
-                reason: "must be positive".into(),
-            });
+            return Err(invalid(ConfigField::WindowSegments, "must be positive"));
         }
         validate_timeout(ConfigField::BlockingWaitTimeoutSecs, self.blocking_wait)?;
         if self.request_timeout <= self.blocking_wait {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RequestTimeoutSecs,
-                reason: format!(
+            return Err(invalid(
+                ConfigField::RequestTimeoutSecs,
+                format!(
                     "must exceed blocking_wait_timeout_secs ({} s), got {} s",
                     self.blocking_wait.as_secs_f64(),
                     self.request_timeout.as_secs_f64()
                 ),
-            });
+            ));
         }
         if self.request_timeout <= Duration::from_secs_f64(MIN_REQUEST_TIMEOUT_SECS) {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::RequestTimeoutSecs,
-                reason: format!(
+            return Err(invalid(
+                ConfigField::RequestTimeoutSecs,
+                format!(
                     "must exceed {MIN_REQUEST_TIMEOUT_SECS} (the LL-HLS blocking-reload cap), \
                      got {} s",
                     self.request_timeout.as_secs_f64()
                 ),
-            });
+            ));
         }
         if self.max_concurrent_requests == 0 {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::MaxConcurrentRequests,
-                reason: "must be positive".into(),
-            });
+            return Err(invalid(
+                ConfigField::MaxConcurrentRequests,
+                "must be positive",
+            ));
         }
         if self.whep_media_sockets_per_ip == 0 {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::WhepMediaSocketsPerIp,
-                reason: "must be positive".into(),
-            });
+            return Err(invalid(
+                ConfigField::WhepMediaSocketsPerIp,
+                "must be positive",
+            ));
         }
         if self.max_concurrent_warms_per_route == 0 {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::MaxConcurrentWarmsPerRoute,
-                reason: "must be positive".into(),
-            });
+            return Err(invalid(
+                ConfigField::MaxConcurrentWarmsPerRoute,
+                "must be positive",
+            ));
         }
         if self.max_blocking_reloads_per_route == 0 {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::MaxBlockingReloadsPerRoute,
-                reason: "must be positive".into(),
-            });
+            return Err(invalid(
+                ConfigField::MaxBlockingReloadsPerRoute,
+                "must be positive",
+            ));
         }
         if self.max_request_body_bytes == 0 {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::MaxRequestBodyBytes,
-                reason: "must be positive".into(),
-            });
+            return Err(invalid(
+                ConfigField::MaxRequestBodyBytes,
+                "must be positive",
+            ));
         }
         validate_timeout(
             ConfigField::IngestConnectTimeoutSecs,
@@ -3462,28 +3433,28 @@ impl Config {
         )?;
         validate_timeout(ConfigField::ReconnectMaxWaitSecs, self.reconnect_max_wait)?;
         if self.reconnect_max_wait < self.reconnect_first_wait {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::ReconnectMaxWaitSecs,
-                reason: "must not be below reconnect_first_wait_secs".into(),
-            });
+            return Err(invalid(
+                ConfigField::ReconnectMaxWaitSecs,
+                "must not be below reconnect_first_wait_secs",
+            ));
         }
         if !self.reconnect_growth.is_finite() || self.reconnect_growth < 1.0 {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::ReconnectGrowth,
-                reason: "must be a finite factor of at least 1".into(),
-            });
+            return Err(invalid(
+                ConfigField::ReconnectGrowth,
+                "must be a finite factor of at least 1",
+            ));
         }
         if self.concurrency_queue.is_zero() || self.concurrency_queue > max_timeout() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::ConcurrencyQueueTimeoutSecs,
-                reason: "must be a finite, positive number of seconds".into(),
-            });
+            return Err(invalid(
+                ConfigField::ConcurrencyQueueTimeoutSecs,
+                "must be a finite, positive number of seconds",
+            ));
         }
         if self.signalling_read_timeout.is_zero() || self.signalling_read_timeout > max_timeout() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::SignallingReadTimeoutSecs,
-                reason: "must be a finite, positive number of seconds".into(),
-            });
+            return Err(invalid(
+                ConfigField::SignallingReadTimeoutSecs,
+                "must be a finite, positive number of seconds",
+            ));
         }
         validate_playlist_name(&self.playlist_name)?;
         if let Some(output_auth) = &self.output_auth {
@@ -3498,15 +3469,15 @@ impl Config {
         for r in &self.routes {
             let key = r.name.to_lowercase();
             if !seen.insert(key) {
-                return Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::Routes,
-                    reason: format!(
+                return Err(invalid(
+                    ConfigField::Routes,
+                    format!(
                         "duplicate stream name {:?} (names are compared case-insensitively \
                          — two names differing only in case would share one DVR archive \
                          directory)",
                         r.name
                     ),
-                });
+                ));
             }
             r.validate_standalone(&self.playlist_name)?;
             r.validate_dvr()?;
@@ -3518,50 +3489,41 @@ impl Config {
             } else {
                 hls_runtime::server::validate_audio_renditions_relaxed(&r.audio_renditions)
             };
-            validate.map_err(|e| MultimuxError::ConfigInvalid {
-                field: ConfigField::AudioRenditions,
-                reason: e.to_string(),
-            })?;
+            validate.map_err(|e| invalid(ConfigField::AudioRenditions, e.to_string()))?;
             hls_runtime::server::validate_closed_caption_overrides(&r.closed_caption_overrides)
-                .map_err(|e| MultimuxError::ConfigInvalid {
-                    field: ConfigField::ClosedCaptionOverrides,
-                    reason: e.to_string(),
-                })?;
+                .map_err(|e| invalid(ConfigField::ClosedCaptionOverrides, e.to_string()))?;
         }
         if !self.allow_open_ingest {
             for r in &self.routes {
                 if let Some(listen) = r.input.open_ingest_listen()
                     && !listen_is_loopback(listen)
                 {
-                    return Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInput,
-                        reason: format!(
+                    return Err(invalid(
+                        ConfigField::RoutesInput,
+                        format!(
                             "route {:?} accepts publishers with no authentication on the \
                              non-loopback address {listen:?}; bind a loopback address, set \
                              an authentication knob (e.g. an RTMP stream_key), or set \
                              allow_open_ingest to true to accept the risk",
                             r.name
                         ),
-                    });
+                    ));
                 }
             }
         }
         if let Some(admin) = &self.admin {
             if admin.bind.is_empty() {
-                return Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::AdminBind,
-                    reason: "must not be empty".into(),
-                });
+                return Err(invalid(ConfigField::AdminBind, "must not be empty"));
             }
             if admin.bind == self.bind {
-                return Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::AdminBind,
-                    reason: format!(
+                return Err(invalid(
+                    ConfigField::AdminBind,
+                    format!(
                         "must differ from bind (both {:?}) — the runtime admin API must never \
                          be reachable on the media listener",
                         admin.bind
                     ),
-                });
+                ));
             }
             admin.auth.validate()?;
             admin.resolved_allowed_roots()?;

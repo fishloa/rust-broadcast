@@ -283,8 +283,11 @@ pub enum MultimuxError {
 impl MultimuxError {
     /// Builds [`Self::ConfigInvalid`].
     #[must_use]
-    pub fn config_invalid(field: ConfigField, reason: String) -> Self {
-        Self::ConfigInvalid { field, reason }
+    pub fn config_invalid(field: ConfigField, reason: impl Into<String>) -> Self {
+        Self::ConfigInvalid {
+            field,
+            reason: reason.into(),
+        }
     }
 
     /// Builds [`Self::UnknownScheme`].

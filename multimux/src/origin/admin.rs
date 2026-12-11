@@ -576,14 +576,14 @@ impl RouteRegistry {
                     route = %route.name,
                     "building the router for a new route panicked; the route was not added"
                 );
-                return Err(crate::MultimuxError::ConfigInvalid {
-                    field: crate::error::ConfigField::Routes,
-                    reason: format!(
+                return Err(crate::config::invalid(
+                    crate::error::ConfigField::Routes,
+                    format!(
                         "route {:?} could not be mounted (its outputs produce a conflicting  \
                         router path)",
                         route.name
                     ),
-                });
+                ));
             }
         };
 
@@ -693,12 +693,11 @@ impl RouteRegistry {
     /// `add_route`.
     pub(crate) async fn reload(&self) -> crate::Result<ReloadSummary> {
         let Some(path) = self.config_path.clone() else {
-            return Err(crate::MultimuxError::ConfigInvalid {
-                field: crate::error::ConfigField::AdminReload,
-                reason: "no config file path known for this process (config was not loaded via \
-                         a `serve_config_file*` entry point)"
-                    .into(),
-            });
+            return Err(crate::config::invalid(
+                crate::error::ConfigField::AdminReload,
+                "no config file path known for this process (config was not loaded via \
+                         a `serve_config_file*` entry point)",
+            ));
         };
         let new_config = Config::from_json_file(&path)?;
         let (_names, global, plan, added_floors) = loop {
@@ -819,11 +818,10 @@ impl RouteRegistry {
                 );
                 drop(prepared);
                 self.restore_retired(&retired_routes, &retired_stores).await;
-                return Err(crate::MultimuxError::ConfigInvalid {
-                    field: crate::error::ConfigField::Routes,
-                    reason: "the reloaded routes could not be mounted (a conflicting router path)"
-                        .into(),
-                });
+                return Err(crate::config::invalid(
+                    crate::error::ConfigField::Routes,
+                    "the reloaded routes could not be mounted (a conflicting router path)",
+                ));
             }
         };
 

@@ -184,14 +184,14 @@ pub async fn run_ts_udp(
     if prebound.is_some()
         && let Some(join) = &route.socket.join
     {
-        return MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputMulticastGroup,
-            reason: format!(
+        return crate::config::invalid(
+            ConfigField::RoutesInputMulticastGroup,
+            format!(
                 "a pre-bound socket cannot join multicast group {}; drop the group, \
                  or let the route bind its own addr",
                 join.group
             ),
-        };
+        );
     }
     let (url, config) = match (route.session_url(), route.session_config()) {
         (Ok(url), Ok(config)) => (url, config),

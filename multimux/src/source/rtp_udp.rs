@@ -148,14 +148,14 @@ pub async fn run_rtp_udp(
     if prebound.is_some()
         && let Some(join) = &route.socket.join
     {
-        return MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputMulticastGroup,
-            reason: format!(
+        return crate::config::invalid(
+            ConfigField::RoutesInputMulticastGroup,
+            format!(
                 "a pre-bound socket cannot join multicast group {}; drop the group, \
                  or let the route bind its own addr",
                 join.group
             ),
-        };
+        );
     }
     let (url, config) = match (
         crate::source::udp::session_url("rtp", &route.addr, route.socket.join.as_ref()),
