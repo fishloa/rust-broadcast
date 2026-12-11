@@ -240,12 +240,9 @@ const AV1_OBUS_EMBEDDED: usize = 256;
 const AV1_OBUS_DEVICE: usize = 1024;
 const AV1_OBUS_SERVER: usize = 4096;
 const AV1_OBUS_HEADEND: usize = 16384;
-/// `MaxPicSize` of levels 4.0 and 4.1 (Annex A.3 level table), the Embedded preset.
-const MAX_PIC_SIZE_HD_LEVELS: usize = 2_359_296;
-/// `MaxPicSize` of levels 5.0 to 5.3 (Annex A.3 level table), the Device preset.
-const MAX_PIC_SIZE_UHD_LEVELS: usize = 8_912_896;
 /// `MaxPicSize` of levels 6.0 to 6.3 (Annex A.3 level table), the largest
-/// defined, for the Server and Headend presets.
+/// defined: one OBU limit for every profile, because a media unit a stream may
+/// carry does not depend on where it is read (the workspace media-cap rule).
 const MAX_PIC_SIZE_TOP_LEVELS: usize = 35_651_584;
 /// The largest `PicSizeProfileFactor`, the professional profile's (Annex A.3).
 const PIC_SIZE_PROFILE_FACTOR_LARGEST: usize = 36;
@@ -277,12 +274,7 @@ impl Av1Limits {
                 AV1_OBUS_SERVER,
                 AV1_OBUS_HEADEND,
             ),
-            max_obu_bytes: profile.select(
-                largest_frame_bytes(MAX_PIC_SIZE_HD_LEVELS),
-                largest_frame_bytes(MAX_PIC_SIZE_UHD_LEVELS),
-                largest_frame_bytes(MAX_PIC_SIZE_TOP_LEVELS),
-                largest_frame_bytes(MAX_PIC_SIZE_TOP_LEVELS),
-            ),
+            max_obu_bytes: largest_frame_bytes(MAX_PIC_SIZE_TOP_LEVELS),
             max_operating_points: AV1_OPERATING_POINTS,
             max_tiles: AV1_TILES,
             max_temporal_units: profile.select(

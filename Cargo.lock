@@ -5112,6 +5112,7 @@ name = "workspace-guards"
 version = "0.1.0"
 dependencies = [
  "broadcast-auth",
+ "broadcast-bitstream",
  "broadcast-client",
  "broadcast-common",
  "broadcast-core",
