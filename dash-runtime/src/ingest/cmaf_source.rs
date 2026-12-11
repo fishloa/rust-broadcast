@@ -572,11 +572,6 @@ impl CmafSource {
         if self.finished {
             return;
         }
-        for state in self.muxes.values_mut() {
-            if let Some(piece) = state.held.take() {
-                send_held(state, &mut self.sender, piece, false, now);
-            }
-        }
         let gone: Vec<TrackId> = self
             .muxes
             .keys()
@@ -591,7 +586,14 @@ impl CmafSource {
         for spec in specs {
             match self.muxes.get(&spec.track_id) {
                 Some(state) if state.spec == *spec => {}
-                Some(_) => self.replace(spec, now),
+                Some(_) => {
+                    if let Some(state) = self.muxes.get_mut(&spec.track_id)
+                        && let Some(piece) = state.held.take()
+                    {
+                        send_held(state, &mut self.sender, piece, false, now);
+                    }
+                    self.replace(spec, now);
+                }
                 None if self.skipped.contains(&spec.track_id) => {}
                 None => self.add(spec, now),
             }
