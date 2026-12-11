@@ -422,7 +422,7 @@ impl CmcdPayload {
     /// name) would make the whole payload invalid (4.1 rule 12): it is
     /// refused, the key is left out and `false` is returned.
     pub fn insert(&mut self, key: CmcdKey, value: CmcdValue) -> bool {
-        if !valid_value(&value) {
+        if !valid_value(&value) || !within_length(key, &value) {
             self.members
                 .retain(|(k, _)| *k != CmcdKeyName::Reserved(key));
             return false;
@@ -453,7 +453,9 @@ impl CmcdPayload {
         self.members.retain(|(k, _)| keep(k));
     }
 
-    /// Read a raw key list (4.1), keeping its order.
+    /// Read a raw key list (4.1), keeping its order. Whitespace after a
+    /// `,` is accepted (RFC 8941 section 4.2.2); parameters on a top-level
+    /// item, which no CMCD key uses, are refused.
     ///
     /// # Errors
     /// [`CmcdError::Syntax`] at the first byte that breaks the grammar.
@@ -478,8 +480,12 @@ impl CmcdPayload {
             if p.done() {
                 return Ok(Self { members });
             }
-            if !p.eat(MEMBER_SEPARATOR) || p.done() {
+            if !p.eat(MEMBER_SEPARATOR) {
                 return Err(p.fail("',' between members"));
+            }
+            while p.eat(LIST_SEPARATOR) || p.eat('\t') {}
+            if p.done() {
+                return Err(p.fail("a member after ','"));
             }
         }
     }
@@ -543,6 +549,20 @@ impl CmcdPayload {
 const MAX_INTEGER: i64 = 999_999_999_999_999;
 /// RFC 8941 section 3.3.2: the largest Decimal, in thousandths.
 const MAX_DECIMAL_THOUSANDTHS: i64 = 999_999_999_999_999;
+
+/// CTA-5004-B Table 1: `sid` holds at most 64 characters.
+const MAX_SID_CHARS: usize = 64;
+/// CTA-5004-B Table 1: `cid` holds at most 128 characters.
+const MAX_CID_CHARS: usize = 128;
+
+fn within_length(key: CmcdKey, value: &CmcdValue) -> bool {
+    let max = match key {
+        CmcdKey::Sid => MAX_SID_CHARS,
+        CmcdKey::Cid => MAX_CID_CHARS,
+        _ => return true,
+    };
+    !matches!(value, CmcdValue::Item(CmcdBare::String(s)) if s.chars().count() > max)
+}
 
 fn valid_key(k: &str) -> bool {
     let mut chars = k.chars();

@@ -139,10 +139,10 @@ pub enum Notice {
     /// A negative or NaN `ImportedMPD@earliestResolutionTimeOffset` was read
     /// as 0: the Linked Period resolves at its PeriodStart.
     ResolutionOffsetCoerced,
-    /// CMCD is signalled only with `CMCDParameters@version` below 2 (the
-    /// default is 1); this client writes CMCD version 2 (CTA-5004-B) and
-    /// reports nothing (ISO/IEC 23009-1:2026 Table K.8).
-    CmcdVersionUnsupported,
+    /// CMCD is signalled with `CMCDParameters@version` 1 (the default,
+    /// ISO/IEC 23009-1:2026 Table K.8); this client answers with CMCD
+    /// version 2 (CTA-5004-B) data carrying `v=2`.
+    CmcdVersion1AnsweredWithVersion2,
     /// An alternative MPD named in `@url` instead of the schema's `@uri`
     /// (5.16.6; Shaka Player's test asset): read, and the deviation reported.
     AlternativeMpdUrlAttribute,
@@ -223,7 +223,7 @@ impl Notice {
                 Severity::Informational,
                 "DASH ImportedMPD@earliestResolutionTimeOffset",
             ),
-            Self::CmcdVersionUnsupported => (
+            Self::CmcdVersion1AnsweredWithVersion2 => (
                 DamageKind::MetadataUninterpreted,
                 Severity::Informational,
                 "DASH CMCDParameters@version",
@@ -266,7 +266,7 @@ impl Notice {
             Self::UtcSchemeUnsupported => "utc_scheme_unsupported",
             Self::UtcCrossOrigin => "utc_cross_origin",
             Self::ResolutionOffsetCoerced => "resolution_offset_coerced",
-            Self::CmcdVersionUnsupported => "cmcd_version_unsupported",
+            Self::CmcdVersion1AnsweredWithVersion2 => "cmcd_version_1_answered_with_version_2",
             Self::AlternativeMpdUrlAttribute => "alternative_mpd_url_attribute",
             Self::AlternativeMpdEventInvalid => "alternative_mpd_event_invalid",
             Self::AlternativeMpdFailed => "alternative_mpd_failed",

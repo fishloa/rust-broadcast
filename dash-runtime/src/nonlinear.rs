@@ -190,8 +190,6 @@ pub fn callback_url(
         .pop_if_empty()
         .push(period_id)
         .push(SELECTION_PATH);
-    url.query_pairs_mut()
-        .clear()
-        .append_pair(SELECTION_KEY, parameter);
+    url.query_pairs_mut().append_pair(SELECTION_KEY, parameter);
     Ok(url)
 }

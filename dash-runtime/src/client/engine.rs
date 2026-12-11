@@ -627,7 +627,7 @@ impl DashClient {
         url: &mut Url,
         headers: &mut Vec<(String, String)>,
     ) -> Option<String> {
-        let super::cmcd::Signalled::Plan(plan) = self.cmcd_signalled() else {
+        let super::cmcd::Signalled::Plan(plan, _) = self.cmcd_signalled() else {
             return None;
         };
         let before = url.query().map(str::to_owned);
@@ -1004,8 +1004,8 @@ impl DashClient {
         let patch_location = mpd.has_patch_location();
         self.mpd = Some(mpd);
         self.phase = Phase::Running;
-        if self.cmcd_signalled() == super::cmcd::Signalled::VersionUnsupported {
-            self.notice_once(Notice::CmcdVersionUnsupported);
+        if matches!(self.cmcd_signalled(), super::cmcd::Signalled::Plan(_, true)) {
+            self.notice_once(Notice::CmcdVersion1AnsweredWithVersion2);
         }
         let unhandled = self.surface_mpd_events();
         let event_streams = event_streams && unhandled;

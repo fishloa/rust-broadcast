@@ -25,10 +25,12 @@
 //! `lb` only on segment requests, because Table 1 ties them to the object
 //! type requested and an init is `i`.
 //!
-//! Only CMCD version 2 (CTA-5004-B) is written. `@version` below 2, the
-//! default, asks for the version 1 syntax of the 2020 CTA-5004, which this
-//! crate does not hold; such parameters are not acted on and
-//! [`Notice::CmcdVersionUnsupported`](super::Notice::CmcdVersionUnsupported) says so.
+//! Only CMCD version 2 (CTA-5004-B) is written, always with `v=2`. For
+//! `@version` 1 (the schema default) the client sends version 2 data all
+//! the same, as CTA-5004-B's mixed-version rules allow a server to read
+//! (owner decision 2026-12-11), and
+//! [`Notice::CmcdVersion1AnsweredWithVersion2`](super::Notice::CmcdVersion1AnsweredWithVersion2)
+//! says so. A payload that would hold `v` alone is not sent.
 
 use broadcast_dash::{AdaptationSet, CmcdParameters, Mpd, PresentationType};
 use url::Url;
@@ -76,8 +78,7 @@ pub(crate) struct CmcdPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Signalled {
     None,
-    Plan(Box<CmcdPlan>),
-    VersionUnsupported,
+    Plan(Box<CmcdPlan>, bool),
 }
 
 fn valid_id(v: &str) -> bool {
@@ -100,7 +101,6 @@ fn stream_type(mpd: &Mpd) -> &'static str {
 /// Resolve the CMCD configuration of `mpd` (Annex K.3.7). `session_id` is
 /// the UUID the host generated for the session (Table K.8 step 2).
 pub(crate) fn plan(mpd: &Mpd, mpd_query: Option<&str>, session_id: Option<&str>) -> Signalled {
-    let mut unsupported = false;
     for sd in mpd
         .service_descriptions
         .iter()
@@ -111,20 +111,16 @@ pub(crate) fn plan(mpd: &Mpd, mpd_query: Option<&str>, session_id: Option<&str>)
             .iter()
             .filter(|c| c.descriptor.scheme_id_uri == SCHEME_CTA_5004)
         {
-            for p in &cdr.cmcd_parameters {
-                if p.version.unwrap_or(1) < VERSION {
-                    unsupported = true;
-                    continue;
-                }
-                return Signalled::Plan(Box::new(build(mpd, mpd_query, session_id, cdr, p)));
+            if let Some(p) = cdr.cmcd_parameters.first() {
+                let upgraded = p.version.unwrap_or(1) < VERSION;
+                return Signalled::Plan(
+                    Box::new(build(mpd, mpd_query, session_id, cdr, p)),
+                    upgraded,
+                );
             }
         }
     }
-    if unsupported {
-        Signalled::VersionUnsupported
-    } else {
-        Signalled::None
-    }
+    Signalled::None
 }
 
 fn build(
@@ -292,7 +288,7 @@ impl CmcdPlan {
         p.retain(|k| {
             *k == CmcdKeyName::Reserved(CmcdKey::V) || self.keys.iter().any(|x| x == k.as_str())
         });
-        (!p.is_empty()).then_some(p)
+        (p.members().len() > 1).then_some(p)
     }
 
     /// Attach the payload for `req` to the request.
@@ -335,7 +331,7 @@ mod tests {
     #[test]
     fn header_mode_shards_the_payload_over_the_table_1_headers() {
         let mpd = mpd("version=\"2\" mode=\"header\" keys=\"br tb ot sf st v bl\"");
-        let Signalled::Plan(plan) = plan(&mpd, None, None) else {
+        let Signalled::Plan(plan, _) = plan(&mpd, None, None) else {
             panic!()
         };
         let set = &mpd.periods[0].adaptation_sets[0];
@@ -367,7 +363,7 @@ mod tests {
     #[test]
     fn the_mpd_request_reports_object_type_m_and_no_bitrate() {
         let mpd = mpd("version=\"2\" includeInRequests=\"mpd\" keys=\"ot br v\"");
-        let Signalled::Plan(plan) = plan(&mpd, None, None) else {
+        let Signalled::Plan(plan, _) = plan(&mpd, None, None) else {
             panic!()
         };
         let req = CmcdRequest {

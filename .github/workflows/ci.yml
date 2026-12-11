@@ -506,7 +506,8 @@ jobs:
           tar -xJf "${RUNNER_TEMP}/${FFMPEG_WHIP_ARCHIVE}" -C "${RUNNER_TEMP}/ffmpeg-whip" --strip-components=1
           echo "RUST_BROADCAST_FFMPEG_WHIP=${RUNNER_TEMP}/ffmpeg-whip/bin/ffmpeg" >> "$GITHUB_ENV"
       # bun runs the SVTA `@svta/cml-cmcd` CMCD oracle (dash-runtime
-      # `cmcd_oracle`), which installs its pinned package version itself.
+      # `cmcd_oracle`), installed with `bun install --frozen-lockfile` from
+      # the committed dash-runtime/tests/oracle/cmcd/bun.lock.
       - name: Install bun (pinned)
         uses: oven-sh/setup-bun@v2
         with:

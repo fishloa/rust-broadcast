@@ -21,6 +21,12 @@ const REQUIRE: &str = "REQUIRE_BUN";
 const PACKAGE: &str = "@svta/cml-cmcd@2.8.4";
 const PACKAGE_DIR_ENV: &str = "RUST_BROADCAST_CML_CMCD_DIR";
 const DEADLINE: Duration = Duration::from_secs(120);
+/// The install refuses anything the committed `bun.lock` does not pin.
+const INSTALL_ARGS: [&str; 2] = ["install", "--frozen-lockfile"];
+
+fn pinned_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/oracle/cmcd")
+}
 
 const SCRIPT: &str = r#"
 import { decodeCmcd, encodeCmcd, toCmcdQuery, toCmcdHeaders } from "@svta/cml-cmcd";
@@ -84,15 +90,15 @@ fn cml_cmcd_agrees_with_every_example_and_client_payload() {
     let package_root = match std::env::var_os(PACKAGE_DIR_ENV) {
         Some(dir) => std::path::PathBuf::from(dir),
         None => {
-            std::fs::write(work.join("package.json"), "{}").expect("package.json");
+            for file in ["package.json", "bun.lock"] {
+                std::fs::copy(pinned_dir().join(file), work.join(file)).expect("copy lockfile");
+            }
             let out = output_bounded(
-                Command::new("bun")
-                    .args(["add", PACKAGE])
-                    .current_dir(&*work),
+                Command::new("bun").args(INSTALL_ARGS).current_dir(&*work),
                 DEADLINE,
             );
             if !out.as_ref().is_ok_and(|o| o.status.success()) {
-                skip_or_fail(&format!("`bun add {PACKAGE}` failed: {out:?}"));
+                skip_or_fail(&format!("`bun install --frozen-lockfile` failed: {out:?}"));
                 return;
             }
             work.to_path_buf()
