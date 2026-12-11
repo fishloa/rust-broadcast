@@ -134,13 +134,13 @@ pub const TABLE: &[Crate] = &[
                 WIRE_FIELD,
             ),
             (
-                "src/sps.rs",
-                "max_num_reorder_frames: Option<u32>,",
+                "src/sps/avc.rs",
+                "pub(crate) max_num_reorder_frames: Option<u32>,",
                 WIRE_FIELD,
             ),
             (
-                "src/sps.rs",
-                "max_dec_frame_buffering: Option<u32>,",
+                "src/sps/avc.rs",
+                "pub(crate) max_dec_frame_buffering: Option<u32>,",
                 WIRE_FIELD,
             ),
         ],
@@ -517,8 +517,8 @@ pub const TABLE: &[Crate] = &[
             ),
             ("src/ts_mux.rs", "const TIELESS: u32 = u32::MAX;", SENTINEL),
             (
-                "src/ts_mux.rs",
-                "const PCR_INTERVAL_MS: u64 = 40;",
+                "src/ts_mux/pacing.rs",
+                "pub(super) const PCR_INTERVAL_MS: u64 = 40;",
                 PROTOCOL_VALUE,
             ),
         ],

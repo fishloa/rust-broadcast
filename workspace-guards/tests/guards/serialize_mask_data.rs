@@ -585,7 +585,7 @@ pub const TABLE: &[Crate] = &[
                 "4-bit continuity-counter modular decrement",
             ),
             (
-                "ts_mux.rs",
+                "ts_mux/pacing.rs",
                 "tp.packet[CC_OFFSET] & CC_MASK",
                 "extracts the continuity counter of a built packet: nothing is written",
             ),
