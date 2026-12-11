@@ -312,6 +312,49 @@ pub enum InputSpec {
         #[serde(default)]
         body_timeout_secs: Option<f64>,
     },
+    /// Receive a DASH-IF Live Media Ingest Interface-2 push (#4538): an HTTP
+    /// listener that holds the DASH or HLS objects a source PUTs, POSTs and
+    /// DELETEs under `publishing_point`, and serves them back with GET and
+    /// HEAD on the same listener, as received. Nothing is repackaged, so the
+    /// route has no outputs: [`Config::validate`] requires `"outputs": []`.
+    DashifInterface2 {
+        /// `host:port` to bind the listener to.
+        listen: String,
+        /// Path prefix every object lives under (default `"/"`); an object
+        /// outside it is refused with 403. Validated like
+        /// [`InputSpec::DashifIngest`]'s.
+        #[serde(default = "default_dashif_publishing_point")]
+        publishing_point: String,
+        /// Optional auth guarding PUT, POST and DELETE (GET and HEAD stay
+        /// open, for players).
+        #[serde(default)]
+        auth: Option<OutputAuthSpec>,
+        /// Cap on one object, in bytes. `None` keeps the 64 MiB built-in
+        /// cap. Validated: non-zero and at most 1 GiB.
+        #[serde(default)]
+        max_object_bytes: Option<u64>,
+        /// Objects held at once. `None` keeps the Server preset of
+        /// `dash_runtime`'s receiver limits.
+        #[serde(default)]
+        max_stored_objects: Option<usize>,
+        /// Bytes held at once. `None` keeps the Server preset.
+        #[serde(default)]
+        max_stored_bytes: Option<u64>,
+        /// What a full store does (default `evict_oldest_media`: a source
+        /// that never DELETEs, as FFmpeg's DASH output by default, keeps
+        /// streaming).
+        #[serde(default)]
+        on_full: Interface2StoreFull,
+        /// Total deadline, in seconds, to receive one object's body. `None`
+        /// keeps 30 s. Validated: finite, > 0 and within `Duration`'s range.
+        #[serde(default)]
+        body_timeout_secs: Option<f64>,
+        /// Bytes of request bodies the listener holds at once, across every
+        /// upload in flight; over it is `503`. `None` keeps 64 MiB, the
+        /// Interface-1 listener's budget. Validated: > 0.
+        #[serde(default)]
+        max_in_flight_bytes: Option<usize>,
+    },
     /// Receive an SRT-carried MPEG-2 Transport Stream (issue #739), in
     /// either listener mode (`listen` set — binds and accepts inbound
     /// Callers, a push input) or caller mode (`remote` set — dials out);
@@ -575,6 +618,181 @@ impl std::fmt::Debug for AuthSpec {
                 .debug_struct("Bearer")
                 .field("bearer_token", &"***")
                 .finish(),
+        }
+    }
+}
+
+/// A `dashif_push` output (#4538): the publishing point and how the
+/// sender authenticates there.
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq)]
+#[non_exhaustive]
+pub struct DashifPushSpec {
+    /// The publishing point URL (`http` or `https`). Userinfo in it is used
+    /// as Basic/Digest credentials, as `auth` would be.
+    pub url: String,
+    /// The media playlist's name without its extension (default `"media"`).
+    #[serde(default)]
+    pub playlist_name: Option<String>,
+    /// Seconds after a segment leaves the playlist window before it is
+    /// DELETEd (§7.1.1); omitted leaves uploaded segments in place.
+    #[serde(default)]
+    pub delete_after_secs: Option<f64>,
+    /// Credentials answering the receiver's challenge (DASH-IF ingest §5.2
+    /// items 6-7: Basic or Digest from a password, or a Bearer token).
+    /// Never written back out.
+    #[serde(default, skip_serializing)]
+    pub auth: Option<AuthSpec>,
+    /// A TLS client certificate for mutual authentication (§5.2 items 6-7).
+    #[serde(default)]
+    pub client_certificate: Option<ClientCertificateSpec>,
+    /// The manifest uploaded with the segments: `hls` (the default) or
+    /// `dash` (#4880).
+    #[serde(default)]
+    pub manifest: PushManifest,
+}
+
+/// A `dashif_cmaf_push` output (#4882): the route's tracks uploaded as CMAF
+/// tracks to a DASH-IF Live Media Ingest Interface-1 receiving entity.
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq)]
+#[non_exhaustive]
+pub struct DashifCmafPushSpec {
+    /// The publishing point URL (`http` or `https`).
+    pub url: String,
+    /// `streams` (the default: no manifest; every object of a track goes to
+    /// `Streams(<track>.cmf?)`, §6.2 items 2 and 9; the naming the DASH-IF
+    /// reference receiver takes) or `manifest` (a DASH manifest goes up and
+    /// every object is named by its one pair of templates,
+    /// `<track>/init.mp4` and `<track>/<number>.m4s`, §6.2 item 16).
+    #[serde(default)]
+    pub naming: CmafPushNaming,
+    /// Credentials answering the receiver's challenge. Never written back
+    /// out.
+    #[serde(default, skip_serializing)]
+    pub auth: Option<AuthSpec>,
+    /// A TLS client certificate for mutual authentication.
+    #[serde(default)]
+    pub client_certificate: Option<ClientCertificateSpec>,
+}
+
+impl DashifCmafPushSpec {
+    /// A push to `url` with every other setting at its default.
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            naming: CmafPushNaming::Streams,
+            auth: None,
+            client_certificate: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for DashifCmafPushSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DashifCmafPushSpec")
+            .field("url", &crate::redact::redact_destination(&self.url))
+            .field("naming", &self.naming)
+            .field("auth", &self.auth)
+            .field("client_certificate", &self.client_certificate)
+            .finish()
+    }
+}
+
+/// How a `dashif_cmaf_push` output names its objects.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CmafPushNaming {
+    /// A DASH manifest and its one pair of templates (DASH-IF ingest §6.2
+    /// item 16).
+    Manifest,
+    /// No manifest: each track's objects go to `Streams(<id>.<ext>)`
+    /// (DASH-IF ingest §6.2 items 2 and 9).
+    #[default]
+    Streams,
+}
+
+impl CmafPushNaming {
+    /// The JSON token.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Manifest => "manifest",
+            Self::Streams => "streams",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(CmafPushNaming);
+
+/// The manifest a `dashif_push` output uploads (DASH-IF ingest §7.2, §7.3).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PushManifest {
+    /// An HLS media playlist (`.m3u8`).
+    #[default]
+    Hls,
+    /// A DASH MPD (`.mpd`).
+    Dash,
+}
+
+impl PushManifest {
+    /// The JSON token.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Hls => "hls",
+            Self::Dash => "dash",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(PushManifest);
+
+impl DashifPushSpec {
+    /// A push to `url` with every other setting at its default.
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            playlist_name: None,
+            delete_after_secs: None,
+            auth: None,
+            client_certificate: None,
+            manifest: PushManifest::Hls,
+        }
+    }
+}
+
+impl std::fmt::Debug for DashifPushSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DashifPushSpec")
+            .field("url", &crate::redact::redact_destination(&self.url))
+            .field("playlist_name", &self.playlist_name)
+            .field("delete_after_secs", &self.delete_after_secs)
+            .field("auth", &self.auth)
+            .field("client_certificate", &self.client_certificate)
+            .field("manifest", &self.manifest)
+            .finish()
+    }
+}
+
+/// A TLS client certificate and its private key, each a PEM file.
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ClientCertificateSpec {
+    /// The PEM file holding the certificate chain, leaf first.
+    pub certificate_pem_file: String,
+    /// The PEM file holding the certificate's private key.
+    pub private_key_pem_file: String,
+}
+
+impl ClientCertificateSpec {
+    /// A certificate chain and key read from these two PEM files.
+    pub fn new(
+        certificate_pem_file: impl Into<String>,
+        private_key_pem_file: impl Into<String>,
+    ) -> Self {
+        Self {
+            certificate_pem_file: certificate_pem_file.into(),
+            private_key_pem_file: private_key_pem_file.into(),
         }
     }
 }
@@ -1292,6 +1510,28 @@ impl std::fmt::Debug for InputSpec {
                 .field("max_object_bytes", max_object_bytes)
                 .field("body_timeout_secs", body_timeout_secs)
                 .finish(),
+            InputSpec::DashifInterface2 {
+                listen,
+                publishing_point,
+                auth,
+                max_object_bytes,
+                max_stored_objects,
+                max_stored_bytes,
+                on_full,
+                body_timeout_secs,
+                max_in_flight_bytes,
+            } => f
+                .debug_struct("DashifInterface2")
+                .field("listen", listen)
+                .field("publishing_point", publishing_point)
+                .field("auth", auth)
+                .field("max_object_bytes", max_object_bytes)
+                .field("max_stored_objects", max_stored_objects)
+                .field("max_stored_bytes", max_stored_bytes)
+                .field("on_full", on_full)
+                .field("body_timeout_secs", body_timeout_secs)
+                .field("max_in_flight_bytes", max_in_flight_bytes)
+                .finish(),
             InputSpec::Srt {
                 listen,
                 remote,
@@ -1386,49 +1626,47 @@ impl InputSpec {
                 auth,
                 max_object_bytes,
                 body_timeout_secs,
+            } => validate_dashif_listener(
+                listen,
+                publishing_point,
+                auth.as_ref(),
+                *max_object_bytes,
+                *body_timeout_secs,
+            ),
+            InputSpec::DashifInterface2 {
+                listen,
+                publishing_point,
+                auth,
+                max_object_bytes,
+                max_stored_objects,
+                max_stored_bytes,
+                body_timeout_secs,
+                max_in_flight_bytes,
+                ..
             } => {
-                validate_listen_addr(listen)?;
-                if !publishing_point.starts_with('/') {
+                validate_dashif_listener(
+                    listen,
+                    publishing_point,
+                    auth.as_ref(),
+                    *max_object_bytes,
+                    *body_timeout_secs,
+                )?;
+                if *max_stored_objects == Some(0) {
                     return Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputPublishingPoint,
-                        reason: "must start with '/'".into(),
+                        field: ConfigField::RoutesInputMaxStoredObjects,
+                        reason: "must be greater than zero".into(),
                     });
                 }
-                if publishing_point.contains('?') {
+                if *max_in_flight_bytes == Some(0) {
                     return Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputPublishingPoint,
-                        reason: "must not contain '?'".into(),
+                        field: ConfigField::RoutesInputMaxInFlightBytes,
+                        reason: "must be greater than zero".into(),
                     });
                 }
-                if publishing_point.contains("//") {
+                if *max_stored_bytes == Some(0) {
                     return Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputPublishingPoint,
-                        reason: "must not contain '//''".into(),
-                    });
-                }
-                if let Some(spec) = auth {
-                    spec.validate()?;
-                }
-                if let Some(n) = max_object_bytes {
-                    if *n == 0 {
-                        return Err(MultimuxError::ConfigInvalid {
-                            field: ConfigField::RoutesInputMaxObjectBytes,
-                            reason: "must be greater than zero".into(),
-                        });
-                    }
-                    if *n > MAX_OBJECT_BYTES {
-                        return Err(MultimuxError::ConfigInvalid {
-                            field: ConfigField::RoutesInputMaxObjectBytes,
-                            reason: "must not exceed 1 GiB".into(),
-                        });
-                    }
-                }
-                if let Some(t) = body_timeout_secs
-                    && (!t.is_finite() || *t <= 0.0)
-                {
-                    return Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputBodyTimeoutSecs,
-                        reason: "must be finite and greater than zero".into(),
+                        field: ConfigField::RoutesInputMaxStoredBytes,
+                        reason: "must be greater than zero".into(),
                     });
                 }
                 Ok(())
@@ -1489,7 +1727,8 @@ impl InputSpec {
             } => Some(listen),
             #[cfg(feature = "whip")]
             InputSpec::Whip { listen } => Some(listen),
-            InputSpec::DashifIngest { listen, auth, .. } => {
+            InputSpec::DashifIngest { listen, auth, .. }
+            | InputSpec::DashifInterface2 { listen, auth, .. } => {
                 if auth.is_none() {
                     Some(listen)
                 } else {
@@ -1638,12 +1877,101 @@ fn validate_udp_addr(addr: &str) -> Result<()> {
         })
 }
 
-/// An RTMP `listen` address must parse as a socket address (same shape as
-/// [`validate_udp_addr`], distinct field name for a clearer error message).
 fn default_dashif_publishing_point() -> String {
     "/".to_string()
 }
 
+/// The listener settings both DASH-IF ingest inputs share: the listen
+/// address, the publishing point, the auth spec, the object cap and the
+/// body deadline.
+fn validate_dashif_listener(
+    listen: &str,
+    publishing_point: &str,
+    auth: Option<&OutputAuthSpec>,
+    max_object_bytes: Option<u64>,
+    body_timeout_secs: Option<f64>,
+) -> Result<()> {
+    validate_listen_addr(listen)?;
+    let reason = if !publishing_point.starts_with('/') {
+        Some("must start with '/'")
+    } else if publishing_point.contains('?') {
+        Some("must not contain '?'")
+    } else if publishing_point.contains("//") {
+        Some("must not contain '//'")
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        return Err(MultimuxError::ConfigInvalid {
+            field: ConfigField::RoutesInputPublishingPoint,
+            reason: reason.into(),
+        });
+    }
+    if let Some(spec) = auth {
+        spec.validate()?;
+    }
+    if let Some(n) = max_object_bytes {
+        let reason = if n == 0 {
+            Some("must be greater than zero")
+        } else if n > MAX_OBJECT_BYTES {
+            Some("must not exceed 1 GiB")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesInputMaxObjectBytes,
+                reason: reason.into(),
+            });
+        }
+    }
+    if let Some(t) = body_timeout_secs
+        && (t <= 0.0 || Duration::try_from_secs_f64(t).is_err())
+    {
+        return Err(MultimuxError::ConfigInvalid {
+            field: ConfigField::RoutesInputBodyTimeoutSecs,
+            reason: "must be finite, greater than zero and within range".into(),
+        });
+    }
+    Ok(())
+}
+
+/// What a full DASH-IF Interface-2 store does (`on_full`), mirroring
+/// `dash_runtime::ingest::interface2::receiver::StoreFull`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Interface2StoreFull {
+    /// Refuse the object with 507.
+    Refuse,
+    /// Evict the oldest media objects no stored manifest names.
+    #[default]
+    EvictOldestMedia,
+}
+
+impl Interface2StoreFull {
+    /// The JSON token.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Refuse => "refuse",
+            Self::EvictOldestMedia => "evict_oldest_media",
+        }
+    }
+
+    /// The engine's policy.
+    pub fn policy(self) -> dash_runtime::ingest::interface2::receiver::StoreFull {
+        use dash_runtime::ingest::interface2::receiver::StoreFull;
+        match self {
+            Self::Refuse => StoreFull::Refuse,
+            Self::EvictOldestMedia => StoreFull::EvictOldestMedia,
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Interface2StoreFull);
+
+/// A `listen` address must parse as a socket address (same shape as
+/// [`validate_udp_addr`], distinct field name for a clearer error message).
 fn validate_listen_addr(addr: &str) -> Result<()> {
     addr.parse::<SocketAddr>()
         .map(|_| ())
@@ -2202,7 +2530,18 @@ impl Route {
                 ),
             });
         }
-        if self.outputs.is_empty() {
+        let holds_objects = matches!(self.input, InputSpec::DashifInterface2 { .. });
+        if holds_objects && !self.outputs.is_empty() {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesOutputs,
+                reason: format!(
+                    "route {:?} receives DASH-IF Interface-2 objects, which are served as \
+                     received: set \"outputs\": []",
+                    self.name
+                ),
+            });
+        }
+        if !holds_objects && self.outputs.is_empty() {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::RoutesOutputs,
                 reason: format!("route {:?} has no outputs configured", self.name),
@@ -2319,6 +2658,35 @@ impl Route {
                         reason,
                     }
                 })?;
+            }
+        }
+        // A `dashif_push` output is validated by the engine's own
+        // configuration rules (#4538), so a bad URL or playlist name is a
+        // config error rather than a push task that never starts.
+        for kind in &self.outputs {
+            if let OutputKind::DashifCmafPush(spec) = kind {
+                crate::push::cmaf::sender_config(spec)
+                    .map_err(|(field, reason)| MultimuxError::ConfigInvalid { field, reason })?;
+                if let Some(identity) = &spec.client_certificate {
+                    crate::source::client_host::client_identity(identity).map_err(|reason| {
+                        MultimuxError::ConfigInvalid {
+                            field: ConfigField::RoutesOutputsClientCertificate,
+                            reason,
+                        }
+                    })?;
+                }
+            }
+            if let OutputKind::DashifPush(spec) = kind {
+                crate::push::dashif::sender_config(spec, jiff::Timestamp::UNIX_EPOCH)
+                    .map_err(|(field, reason)| MultimuxError::ConfigInvalid { field, reason })?;
+                if let Some(identity) = &spec.client_certificate {
+                    crate::source::client_host::client_identity(identity).map_err(|reason| {
+                        MultimuxError::ConfigInvalid {
+                            field: ConfigField::RoutesOutputsClientCertificate,
+                            reason,
+                        }
+                    })?;
+                }
             }
         }
         // An `rtsp_push` URL is parsed/validated at config time too, so a URL
@@ -6094,6 +6462,167 @@ mod tests {
         }
         // The 1 GiB bound itself is allowed.
         dashif_cfg(r#", "max_object_bytes": 1073741824"#).expect("1 GiB allowed");
+    }
+
+    fn interface2_cfg(input_extra: &str, route_extra: &str) -> Result<Config> {
+        let json = format!(
+            r#"{{ "routes": [ {{ "name": "store", "input": {{ "type": "dashif_interface2", "listen": "127.0.0.1:8082" {input_extra} }} {route_extra} }} ] }}"#
+        );
+        let cfg: Config = serde_json::from_str(&json).expect("parses");
+        cfg.validate().map(|()| cfg)
+    }
+
+    /// A `dashif_interface2` route has no outputs: the defaults are kept, an
+    /// output is refused, and each bad limit names its field.
+    #[test]
+    fn dashif_interface2_input_defaults_and_validation() {
+        let cfg = interface2_cfg("", r#", "outputs": []"#).expect("valid");
+        let InputSpec::DashifInterface2 {
+            publishing_point,
+            on_full,
+            max_stored_objects,
+            ..
+        } = &cfg.routes[0].input
+        else {
+            panic!("wrong input");
+        };
+        assert_eq!(publishing_point, "/");
+        assert_eq!(*on_full, Interface2StoreFull::EvictOldestMedia);
+        assert_eq!(*max_stored_objects, None);
+        assert_eq!(
+            cfg.routes[0].input.open_ingest_listen(),
+            Some("127.0.0.1:8082")
+        );
+
+        let cfg = interface2_cfg(r#", "on_full": "refuse""#, r#", "outputs": []"#).unwrap();
+        let InputSpec::DashifInterface2 { on_full, .. } = &cfg.routes[0].input else {
+            panic!("wrong input");
+        };
+        assert_eq!(
+            on_full.policy(),
+            dash_runtime::ingest::interface2::receiver::StoreFull::Refuse
+        );
+        assert_eq!(on_full.to_string(), "refuse");
+
+        for (input_extra, route_extra, field) in [
+            ("", "", ConfigField::RoutesOutputs),
+            ("", r#", "outputs": ["llhls"]"#, ConfigField::RoutesOutputs),
+            (
+                r#", "max_stored_objects": 0"#,
+                r#", "outputs": []"#,
+                ConfigField::RoutesInputMaxStoredObjects,
+            ),
+            (
+                r#", "max_stored_bytes": 0"#,
+                r#", "outputs": []"#,
+                ConfigField::RoutesInputMaxStoredBytes,
+            ),
+            (
+                r#", "max_object_bytes": 0"#,
+                r#", "outputs": []"#,
+                ConfigField::RoutesInputMaxObjectBytes,
+            ),
+            (
+                r#", "publishing_point": "x""#,
+                r#", "outputs": []"#,
+                ConfigField::RoutesInputPublishingPoint,
+            ),
+        ] {
+            match interface2_cfg(input_extra, route_extra) {
+                Err(MultimuxError::ConfigInvalid { field: f, .. }) => {
+                    assert_eq!(f, field, "{input_extra} {route_extra}");
+                }
+                other => panic!("{input_extra} {route_extra}: got {other:?}"),
+            }
+        }
+        let debug = format!(
+            "{:?}",
+            interface2_cfg("", r#", "outputs": []"#).unwrap().routes[0].input
+        );
+        assert!(debug.starts_with("DashifInterface2"), "{debug}");
+    }
+
+    /// Every other input still needs an output.
+    #[test]
+    fn an_ordinary_route_still_needs_an_output() {
+        let json = r#"{ "routes": [ { "name": "cam", "input": { "type": "dashif_ingest", "listen": "127.0.0.1:8081" }, "outputs": [] } ] }"#;
+        let cfg: Config = serde_json::from_str(json).unwrap();
+        assert!(matches!(
+            cfg.validate(),
+            Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesOutputs,
+                ..
+            })
+        ));
+    }
+
+    /// A `dashif_push` output is checked by the engine's own rules at
+    /// config time.
+    #[test]
+    fn dashif_push_output_is_validated() {
+        let cfg_with = |output: &str| -> Result<Config> {
+            let json = format!(
+                r#"{{ "routes": [ {{ "name": "cam", "input": {{ "type": "dashif_ingest", "listen": "127.0.0.1:8081" }}, "outputs": ["llhls", {output}] }} ] }}"#
+            );
+            let cfg: Config = serde_json::from_str(&json).expect("parses");
+            cfg.validate().map(|()| cfg)
+        };
+        let cfg =
+            cfg_with(r#"{ "dashif_push": { "url": "http://rx/live", "delete_after_secs": 10 } }"#)
+                .expect("valid");
+        assert!(cfg.routes[0].outputs[1].is_push());
+        for (output, field) in [
+            (
+                r#"{ "dashif_push": { "url": "not a url" } }"#,
+                ConfigField::RoutesOutputsUrl,
+            ),
+            (
+                r#"{ "dashif_push": { "url": "rtmp://rx/live" } }"#,
+                ConfigField::RoutesOutputsUrl,
+            ),
+            (
+                r#"{ "dashif_push": { "url": "http://rx/live", "playlist_name": "a/b" } }"#,
+                ConfigField::RoutesOutputsPlaylistName,
+            ),
+            (
+                r#"{ "dashif_push": { "url": "http://rx/live", "delete_after_secs": -1 } }"#,
+                ConfigField::RoutesOutputsDeleteAfterSecs,
+            ),
+        ] {
+            match cfg_with(output) {
+                Err(MultimuxError::ConfigInvalid { field: f, .. }) => {
+                    assert_eq!(f, field, "{output}")
+                }
+                other => panic!("{output}: got {other:?}"),
+            }
+        }
+    }
+
+    /// Review m10: a body deadline `Duration` cannot hold is a config error,
+    /// not a panic when the route starts.
+    #[test]
+    fn dashif_body_timeout_out_of_duration_range_is_refused() {
+        match dashif_cfg(r#", "body_timeout_secs": 1e300"#) {
+            Err(MultimuxError::ConfigInvalid { field, .. }) => {
+                assert_eq!(field, ConfigField::RoutesInputBodyTimeoutSecs);
+            }
+            other => panic!("expected ConfigInvalid, got {other:?}"),
+        }
+    }
+
+    /// Characterization (#4538): each malformed publishing point is refused
+    /// naming the field.
+    #[test]
+    fn dashif_ingest_publishing_point_is_validated() {
+        for point in ["live", "/live?x=1", "/a//b"] {
+            match dashif_cfg(&format!(r#", "publishing_point": "{point}""#)) {
+                Err(MultimuxError::ConfigInvalid { field, .. }) => {
+                    assert_eq!(field, ConfigField::RoutesInputPublishingPoint, "{point}");
+                }
+                other => panic!("{point}: expected ConfigInvalid, got {other:?}"),
+            }
+        }
+        dashif_cfg(r#", "publishing_point": "/live""#).expect("valid point");
     }
 
     /// The route's `Debug` never prints an ingest credential.

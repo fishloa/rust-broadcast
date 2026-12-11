@@ -11,6 +11,11 @@ pub(crate) const RETRY_AFTER_SECS: &str = "1";
 /// flush and renegotiation work, so a lost wake cannot stall an idle source.
 pub(crate) const TRUNK_WAKE_CAP: Duration = Duration::from_millis(250);
 
+/// The longest run of lost video a `dashif_cmaf_push` output fills with
+/// replacement content (the last picture held, DASH-IF Live Media Ingest
+/// §6.2 item 18); a longer loss is left as a gap in the track's timeline.
+pub(crate) const CMAF_PUSH_MAX_FILL: Duration = Duration::from_secs(10);
+
 /// The longest one flush of queued messages may take before the push is
 /// treated as failed and reconnected. A transport write can block on a live
 /// peer that stopped consuming (SRT's `send` waits for flow-window room),

@@ -140,6 +140,12 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
         "one read task per admitted WHIP session, on the run loop's JoinSet (dropped with run_whip, which aborts every reader) with its AbortHandle aborted when the publisher reaps the session; ends itself on a terminal read or when the outcome channel closes",
     ),
     (
+        "push/cmaf.rs",
+        "drive_cmaf_push",
+        1,
+        "one upload per CMAF track in flight, on drive_cmaf_push's JoinSet (dropped, and every upload aborted, when the push ends)",
+    ),
+    (
         "source/dashif_ingest.rs",
         "run_dashif_ingest",
         1,
