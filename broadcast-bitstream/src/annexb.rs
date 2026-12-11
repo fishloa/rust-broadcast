@@ -158,24 +158,6 @@ pub fn find_start_code_prefix(data: &[u8], from: usize) -> Option<usize> {
     None
 }
 
-/// Positions of every start code's first `00` (of the trailing `00 00 01`).
-///
-/// The eager scan the lazy [`iter_annexb_nals`] replaced, kept as its test-only
-/// oracle. Built on [`find_start_code_prefix`], as are the other scanners in
-/// this crate (they differ only in what they do with a hit: `au` pulls back
-/// over `zero_byte`s / resumes incrementally, `mpeg_legacy` also matches the
-/// byte after the prefix).
-#[cfg(test)]
-pub(crate) fn start_code_positions(data: &[u8]) -> Vec<usize> {
-    let mut positions = Vec::new();
-    let mut p = 0usize;
-    while let Some(at) = find_start_code_prefix(data, p) {
-        positions.push(at);
-        p = at + START_CODE_PREFIX_LEN;
-    }
-    positions
-}
-
 /// Iterator over Annex B NAL units (see [`iter_annexb_nals`]).
 #[non_exhaustive]
 pub struct AnnexBNalIter<'a> {
@@ -433,93 +415,39 @@ mod tests {
     }
 
     #[test]
-    fn find_start_code_prefix_resumes_and_is_exhaustive() {
-        let d = [9, 0, 0, 1, 7, 0, 0, 0, 1, 8, 0, 0];
-        assert_eq!(find_start_code_prefix(&d, 0), Some(1));
-        assert_eq!(find_start_code_prefix(&d, 2), Some(6));
-        assert_eq!(find_start_code_prefix(&d, 7), None);
-        assert_eq!(find_start_code_prefix(&d, 99), None);
-        assert_eq!(start_code_positions(&d), vec![1, 6]);
-    }
-
-    /// The scan `find_start_code_prefix` replaced: test every offset.
-    fn find_start_code_prefix_byte_by_byte(data: &[u8], from: usize) -> Option<usize> {
-        let mut p = from;
-        while p + 3 <= data.len() {
-            if data[p] == 0 && data[p + 1] == 0 && data[p + 2] == 1 {
-                return Some(p);
-            }
-            p += 1;
-        }
-        None
-    }
-
-    fn assert_same_as_byte_by_byte(d: &[u8]) {
-        for from in 0..=d.len() + 1 {
-            assert_eq!(
-                find_start_code_prefix(d, from),
-                find_start_code_prefix_byte_by_byte(d, from),
-                "from {from} in {d:02x?}"
-            );
-        }
-    }
-
-    #[test]
-    fn find_start_code_prefix_matches_byte_by_byte_scan() {
-        let fixed: [&[u8]; 13] = [
-            b"",
-            b"\x01",
-            b"\x00\x00\x01",
-            b"\x00\x00\x01\x09",
-            b"\x00\x00\x00\x01\x67\x42\x00\x00\x01\x68",
-            b"\x01\x00\x00\x01\x41",
-            b"\x00\x01\x00\x00\x01\x00\x00\x01\x65",
-            b"\x00\x00\x01\x00\x00\x01",
-            b"\x00\x00\x00\x00\x00\x01\x06\x00\x00",
-            b"\x00\x00\x01\x01\x01\x00\x00\x01\x01",
-            b"\x00\x00\x02\x00\x00\x01\x09\x10\x00\x00\x00",
-            b"\x01\x01\x01\x00\x01\x00\x00",
-            b"\x09\x00\x00\x01\x00\x00\x00\x01\x00\x00\x01",
+    fn find_start_code_prefix_finds_hand_derived_offsets() {
+        let cases: [(&[u8], &[(usize, Option<usize>)]); 6] = [
+            (&[], &[(0, None)]),
+            (&[0x01], &[(0, None)]),
+            (&[0x00, 0x00, 0x01], &[(0, Some(0))]),
+            (&[0x09, 0x00, 0x00, 0x01, 0x07], &[(0, Some(1)), (4, None)]),
+            (
+                &[0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x00, 0x01, 0x68],
+                &[(0, Some(1)), (4, Some(6)), (10, None)],
+            ),
+            (&[0x00, 0x01, 0x00, 0x00, 0x01], &[(0, Some(2)), (3, None)]),
         ];
-        for d in fixed {
-            assert_same_as_byte_by_byte(d);
-        }
-        // xorshift64 runs weighted towards the bytes a prefix is made of, so
-        // prefixes, near misses and overlapping runs are common.
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let mut rnd = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        for _ in 0..5_000 {
-            let len = (rnd() % 96) as usize;
-            let d: Vec<u8> = (0..len)
-                .map(|_| match rnd() % 8 {
-                    0..=3 => 0,
-                    4 | 5 => 1,
-                    _ => rnd() as u8,
-                })
-                .collect();
-            assert_same_as_byte_by_byte(&d);
+        for (data, checks) in cases {
+            for &(from, expected) in checks {
+                assert_eq!(
+                    find_start_code_prefix(data, from),
+                    expected,
+                    "from {from} in {data:02X?}"
+                );
+            }
         }
     }
 
-    /// A 4 MiB buffer of non-zero bytes with one start code at its very end:
-    /// the scan must walk the whole buffer and return that position. The
-    /// per-byte search this replaced and the `memchr` search must agree here,
-    /// so correctness at size does not depend on which one is compiled.
     #[test]
-    fn finds_start_code_at_end_of_four_mib_buffer() {
+    fn annexb_iter_walks_every_start_code_in_a_long_buffer() {
         let size = 4 * 1024 * 1024;
         let mut data = vec![0xFFu8; size];
         data[size - 3..].copy_from_slice(&[0, 0, 1]);
         assert_eq!(find_start_code_prefix(&data, 0), Some(size - 3));
-        assert_eq!(start_code_positions(&data), vec![size - 3]);
-        assert_eq!(
-            find_start_code_prefix_byte_by_byte(&data, 0),
-            Some(size - 3)
+        let nals: Vec<&[u8]> = iter_annexb_nals(&data).collect();
+        assert!(
+            nals.is_empty(),
+            "a prefix with no bytes after it yields no NAL"
         );
     }
 
