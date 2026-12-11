@@ -2294,12 +2294,13 @@ impl DashClient {
         let rotate_after = self.dash.rotate_after_failures;
         if let Some(rep) = self.rep_mut(id.rep()) {
             rep.cand_failures += 1;
-            if rep.cand_failures >= rotate_after && rep.candidates.len() > 1 {
-                if let Some(next) = next_same_origin_candidate(rep, doc.as_ref(), cross) {
-                    rep.cand = next;
-                    rep.cand_failures = 0;
-                    rotated = true;
-                }
+            if rep.cand_failures >= rotate_after
+                && rep.candidates.len() > 1
+                && let Some(next) = next_same_origin_candidate(rep, doc.as_ref(), cross)
+            {
+                rep.cand = next;
+                rep.cand_failures = 0;
+                rotated = true;
             }
         }
         if rotated {
