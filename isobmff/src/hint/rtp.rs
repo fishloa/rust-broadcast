@@ -1,4 +1,5 @@
 use super::*;
+use broadcast_core::wire::Writer;
 
 /// One RTP constructor (`RTPconstructor`, §9.1.3.3). Every form is 16 bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,12 +106,13 @@ impl RtpConstructor {
     /// Serialize one constructor into exactly 16 bytes.
     pub fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, RTP_CONSTRUCTOR_LEN, "RtpConstructor")?;
-        buf[0] = self.constructor_type();
+        let mut writer = Writer::new(buf);
+        writer.u8(self.constructor_type(), "RTP constructor type")?;
         match self {
-            Self::Noop { pad } => buf[1..RTP_CONSTRUCTOR_LEN].copy_from_slice(pad),
+            Self::Noop { pad } => writer.bytes(pad, "RTP constructor padding")?,
             Self::Immediate { count, data } => {
-                buf[1] = *count;
-                buf[2..RTP_CONSTRUCTOR_LEN].copy_from_slice(data);
+                writer.u8(*count, "RTP constructor count")?;
+                writer.bytes(data, "RTP constructor data")?;
             }
             Self::Sample {
                 track_ref_index,
@@ -120,12 +122,12 @@ impl RtpConstructor {
                 bytes_per_block,
                 samples_per_block,
             } => {
-                buf[1] = *track_ref_index as u8;
-                buf[2..4].copy_from_slice(&length.to_be_bytes());
-                buf[4..8].copy_from_slice(&sample_number.to_be_bytes());
-                buf[8..12].copy_from_slice(&sample_offset.to_be_bytes());
-                buf[12..14].copy_from_slice(&bytes_per_block.to_be_bytes());
-                buf[14..16].copy_from_slice(&samples_per_block.to_be_bytes());
+                writer.i8(*track_ref_index, "RTP constructor trackrefindex")?;
+                writer.u16(*length, "RTP constructor length")?;
+                writer.u32(*sample_number, "RTP constructor samplenumber")?;
+                writer.u32(*sample_offset, "RTP constructor sampleoffset")?;
+                writer.u16(*bytes_per_block, "RTP constructor bytesperblock")?;
+                writer.u16(*samples_per_block, "RTP constructor samplesperblock")?;
             }
             Self::SampleDescription {
                 track_ref_index,
@@ -134,14 +136,20 @@ impl RtpConstructor {
                 sample_description_offset,
                 reserved,
             } => {
-                buf[1] = *track_ref_index as u8;
-                buf[2..4].copy_from_slice(&length.to_be_bytes());
-                buf[4..8].copy_from_slice(&sample_description_index.to_be_bytes());
-                buf[8..12].copy_from_slice(&sample_description_offset.to_be_bytes());
-                buf[12..16].copy_from_slice(&reserved.to_be_bytes());
+                writer.i8(*track_ref_index, "RTP constructor trackrefindex")?;
+                writer.u16(*length, "RTP constructor length")?;
+                writer.u32(
+                    *sample_description_index,
+                    "RTP constructor sampledescriptionindex",
+                )?;
+                writer.u32(
+                    *sample_description_offset,
+                    "RTP constructor sampledescriptionoffset",
+                )?;
+                writer.u32(*reserved, "RTP constructor reserved")?;
             }
         }
-        Ok(RTP_CONSTRUCTOR_LEN)
+        Ok(writer.position())
     }
 }
 
@@ -357,8 +365,6 @@ impl RtpPacket {
 
     fn serialize_into(&self, buf: &mut [u8], cursor: &mut usize) -> Result<()> {
         need_out(buf, *cursor + self.serialized_len(), "RtpPacket")?;
-        buf[*cursor..*cursor + U32_LEN].copy_from_slice(&self.relative_time.to_be_bytes());
-        *cursor += U32_LEN;
         let first = (fit_mask(
             self.rtp_version,
             RTP_VERSION_MASK >> RTP_VERSION_SHIFT,
@@ -369,11 +375,6 @@ impl RtpPacket {
             | fit_mask(self.csrc_count, RTP_CSRC_MASK, "CSRC count")?;
         let second = if self.marker { RTP_MARKER_BIT } else { 0 }
             | fit_mask(self.payload_type, RTP_PAYLOAD_MASK, "payload type")?;
-        buf[*cursor] = first;
-        buf[*cursor + U8_LEN] = second;
-        *cursor += U16_LEN;
-        buf[*cursor..*cursor + U16_LEN].copy_from_slice(&self.sequence_seed.to_be_bytes());
-        *cursor += U16_LEN;
         let flags = (fit_mask(
             self.reserved,
             RTP_RESERVED_FLAGS_MASK >> RTP_RESERVED_FLAGS_SHIFT,
@@ -382,21 +383,23 @@ impl RtpPacket {
             | if self.extra_flag { RTP_EXTRA_FLAG } else { 0 }
             | if self.bframe_flag { RTP_BFRAME_FLAG } else { 0 }
             | if self.repeat_flag { RTP_REPEAT_FLAG } else { 0 };
-        buf[*cursor..*cursor + U16_LEN].copy_from_slice(&flags.to_be_bytes());
-        *cursor += U16_LEN;
         let entry_count = fit_u16(self.constructors.len(), "RTP entrycount")?;
-        buf[*cursor..*cursor + U16_LEN].copy_from_slice(&entry_count.to_be_bytes());
-        *cursor += U16_LEN;
-        if self.extra_flag {
-            let length = fit_u32(
-                U32_LEN + self.extra_information.len(),
-                "RTP extra_information_length",
-            )?;
-            buf[*cursor..*cursor + U32_LEN].copy_from_slice(&length.to_be_bytes());
-            *cursor += U32_LEN;
-            buf[*cursor..*cursor + self.extra_information.len()]
-                .copy_from_slice(&self.extra_information);
-            *cursor += self.extra_information.len();
+        {
+            let mut writer = Writer::at(buf, *cursor);
+            writer.u32(self.relative_time as u32, "RTP relative_time")?;
+            writer.bytes(&[first, second], "RTP packet flags")?;
+            writer.u16(self.sequence_seed, "RTP sequence_seed")?;
+            writer.u16(flags, "RTP extra flags")?;
+            writer.u16(entry_count, "RTP entrycount")?;
+            if self.extra_flag {
+                let length = fit_u32(
+                    U32_LEN + self.extra_information.len(),
+                    "RTP extra_information_length",
+                )?;
+                writer.u32(length, "RTP extra_information_length")?;
+                writer.bytes(&self.extra_information, "RTP extra_information")?;
+            }
+            *cursor = writer.position();
         }
         for constructor in &self.constructors {
             constructor.serialize_into(&mut buf[*cursor..])?;
@@ -482,14 +485,15 @@ impl Serialize for RtpSample {
         let need = self.serialized_len();
         need_out(buf, need, "RtpSample")?;
         let packet_count = fit_u16(self.packets.len(), "RTP packetcount")?;
-        buf[..U16_LEN].copy_from_slice(&packet_count.to_be_bytes());
-        buf[U16_LEN..U16_LEN + U16_LEN].copy_from_slice(&self.reserved.to_be_bytes());
-        let mut cursor = U16_LEN + U16_LEN;
+        let mut writer = Writer::new(buf);
+        writer.u16(packet_count, "RTP packetcount")?;
+        writer.u16(self.reserved, "RTP sample reserved")?;
+        let mut cursor = writer.position();
+        drop(writer);
         for packet in &self.packets {
             packet.serialize_into(buf, &mut cursor)?;
         }
-        buf[cursor..cursor + self.extra_data.len()].copy_from_slice(&self.extra_data);
-        cursor += self.extra_data.len();
-        Ok(cursor)
+        Writer::at(buf, cursor).bytes(&self.extra_data, "RTP extradata")?;
+        Ok(cursor + self.extra_data.len())
     }
 }
