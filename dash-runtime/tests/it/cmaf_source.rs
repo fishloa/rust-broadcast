@@ -708,8 +708,10 @@ fn a_wrap_mid_segment_does_not_emit_two_fragments_in_one_segment() {
     for index in 31..90 {
         s.on_sample(track_id, sample(index), at((index as u64) * 21));
     }
+    let (middle, _) = drain(&mut s, at(1_890));
     s.finish(at(1_890));
     let (later, _) = drain(&mut s, at(1_890));
+    let later: Vec<_> = middle.into_iter().chain(later).collect();
     let sent: Vec<_> = first.into_iter().chain(later).collect();
     let ticks = u64::from(audio.spec.timescale.get());
     let out = pushed(&sent, "audio2");

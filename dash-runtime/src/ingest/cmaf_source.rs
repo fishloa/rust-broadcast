@@ -85,6 +85,17 @@ const STALLED_TARGETS: u64 = 2;
 /// Nanoseconds in a second, for the epoch offset.
 const NANOS_PER_SEC: i128 = broadcast_core::units::NANOS_PER_SEC as i128;
 
+/// A fragment kept back from the sender. A source wrap can flush a
+/// one-frame fragment into the same nominal segment as the next one; the
+/// two go up together under the earlier `tfdt` instead of repeating a
+/// number (§6.2 item 16b), and the decode timeline stays continuous.
+struct HeldSegment {
+    bytes: Bytes,
+    duration: Duration,
+    slate: bool,
+    number: u64,
+}
+
 /// One track's muxer, the engine id its output goes to, and where its
 /// timeline stands.
 struct TrackMux {
@@ -93,6 +104,12 @@ struct TrackMux {
     video: bool,
     mux: CmafMuxStage,
     gate: SyncGate,
+    /// A fragment held until the next one is known, so two fragments never
+    /// land in the same nominal segment.
+    held: Option<HeldSegment>,
+    /// A track added mid-session sends its first fragment at once: the
+    /// manifest that names it goes up on that fragment (§6.2 item 16g).
+    flush_first: bool,
     /// The `mfhd` sequence number of the track's next fragment.
     sequence: u32,
     /// Ticks added to a sample's decode time: the epoch offset in this
@@ -252,40 +269,146 @@ fn with_brand(segment: Bytes, brand: [u8; isobmff::box_types::BOX_TYPE_SIZE]) ->
     Bytes::from(out)
 }
 
+/// Write the next fragment sequence numbers into a segment that may hold
+/// several fragments. A merged segment has two `moof`s; the receiver reads
+/// every one, and a muxer restarted at a hand-off can reuse the number it
+/// last wrote. Numbering here makes the wire monotonic even then.
+fn number_fragments(bytes: &mut [u8], first: u32) -> u32 {
+    let header = isobmff::box_types::BOX_HEADER_MIN_SIZE;
+    let name = isobmff::box_types::BOX_TYPE_SIZE;
+    let full = isobmff::box_types::FULLBOX_EXTRA_SIZE;
+    let mut outer = 0;
+    let mut sequence = first;
+    while outer + header <= bytes.len() {
+        let Some(size) = bytes
+            .get(outer..outer + core::mem::size_of::<u32>())
+            .and_then(|field| field.try_into().ok())
+            .map(u32::from_be_bytes)
+        else {
+            break;
+        };
+        let size = usize::try_from(size).unwrap_or(0);
+        if size < header || outer + size > bytes.len() {
+            break;
+        }
+        if bytes[outer + name..outer + header] == isobmff::segments::MOOF {
+            let end = outer + size;
+            let mut inner = outer + header;
+            while inner + header <= end {
+                let Some(child) = bytes
+                    .get(inner..inner + core::mem::size_of::<u32>())
+                    .and_then(|field| field.try_into().ok())
+                    .map(u32::from_be_bytes)
+                    .and_then(|size| usize::try_from(size).ok())
+                else {
+                    break;
+                };
+                if child < header || inner + child > end {
+                    break;
+                }
+                if bytes[inner + name..inner + header] == isobmff::movie_fragment::MFHD
+                    && inner + child >= header + full + core::mem::size_of::<u32>()
+                {
+                    bytes[inner + header + full
+                        ..inner + header + full + core::mem::size_of::<u32>()]
+                        .copy_from_slice(&sequence.to_be_bytes());
+                    sequence = sequence.saturating_add(1);
+                    break;
+                }
+                inner += child;
+            }
+        }
+        outer += size;
+    }
+    sequence
+}
+
+/// Send a held segment, numbering its fragments on the wire and applying
+/// the brands the segment's contents call for.
+fn send_held(
+    state: &mut TrackMux,
+    sender: &mut CmafSender,
+    piece: HeldSegment,
+    mark_last: bool,
+    now: Instant,
+) {
+    let mut bytes = piece.bytes.to_vec();
+    state.sequence = number_fragments(&mut bytes, state.sequence);
+    let mut bytes = Bytes::from(bytes);
+    if piece.slate {
+        bytes = with_brand(bytes, SLATE_BRAND);
+    }
+    if mark_last {
+        bytes = with_brand(bytes, LAST_SEGMENT_BRAND);
+    }
+    sender.on_segment(&state.id, bytes, piece.duration, now);
+}
+
 /// Hand the muxer's finished output to the sender: the header, and each
 /// segment labelled `slat` when it holds replacement content and `lmsg`
 /// when `last` and it is the final one.
+///
+/// A fragment stays held until the next one is known. Two fragments that
+/// fall in the same nominal one-second segment (a source wrap can put a
+/// one-frame sliver beside the next fragment) go up as one segment under
+/// the earlier `tfdt`, never as two with a repeated number (§6.2 item 16).
 fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant) -> usize {
     let mut outputs = Vec::new();
     while let Some(output) = state.mux.poll() {
         outputs.push(output);
     }
-    let final_segment = outputs
-        .iter()
-        .rposition(|o| matches!(o, MuxOutput::Segment(_)));
+    let mut held = state.held.take();
+    if state.flush_first
+        && let Some(piece) = held.take()
+    {
+        state.flush_first = false;
+        send_held(state, sender, piece, false, now);
+    }
     let mut segments = 0;
-    for (index, output) in outputs.into_iter().enumerate() {
+    let mut produced = 0;
+    for output in outputs {
         match output {
             MuxOutput::Init(bytes) => sender.on_header(&state.id, bytes, now),
             MuxOutput::Segment(segment) => {
-                segments += 1;
                 let summary = &segment.summary;
                 let duration = ticks_to_duration(summary.duration, summary.timescale);
-                let mut bytes = segment.bytes.clone();
-                if state.slate {
-                    bytes = with_brand(bytes, SLATE_BRAND);
-                    state.slate = false;
+                let slate = std::mem::take(&mut state.slate);
+                let number = crate::ingest::cmaf_sender::first_decode_time(&segment.bytes)
+                    .unwrap_or_default()
+                    / u64::from(state.spec.timescale.get());
+                produced += 1;
+                let current = HeldSegment {
+                    bytes: segment.bytes.clone(),
+                    duration,
+                    slate,
+                    number,
+                };
+                if let Some(previous) = held.take() {
+                    if previous.number == number {
+                        let mut bytes = previous.bytes.to_vec();
+                        bytes.extend_from_slice(&current.bytes);
+                        held = Some(HeldSegment {
+                            bytes: Bytes::from(bytes),
+                            duration: previous.duration + current.duration,
+                            slate: previous.slate || current.slate,
+                            number: previous.number,
+                        });
+                        continue;
+                    }
+                    send_held(state, sender, previous, false, now);
+                    segments += 1;
                 }
-                if last && final_segment == Some(index) {
-                    bytes = with_brand(bytes, LAST_SEGMENT_BRAND);
-                }
-                state.sequence = state.sequence.saturating_add(1);
-                sender.on_segment(&state.id, bytes, duration, now);
+                held = Some(current);
             }
             _ => {}
         }
     }
-    if segments > 0 {
+    if last && let Some(piece) = held.take() {
+        send_held(state, sender, piece, true, now);
+        segments += 1;
+    }
+    state.held = held;
+    if produced > 0 {
         state.open = None;
     }
     segments
@@ -374,6 +497,8 @@ impl CmafSource {
                 video,
                 mux,
                 gate: SyncGate::new(video),
+                held: None,
+                flush_first: !self.muxes.is_empty(),
                 sequence: FIRST_FRAGMENT,
                 offset: None,
                 end: None,
@@ -446,6 +571,11 @@ impl CmafSource {
     pub fn on_tracks(&mut self, specs: &[TrackSpec], now: Instant) {
         if self.finished {
             return;
+        }
+        for state in self.muxes.values_mut() {
+            if let Some(piece) = state.held.take() {
+                send_held(state, &mut self.sender, piece, false, now);
+            }
         }
         let gone: Vec<TrackId> = self
             .muxes
