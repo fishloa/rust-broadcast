@@ -1481,7 +1481,7 @@ impl ProgramSegmenter {
                 if generation > self.track_generation {
                     let previous_tracks = std::mem::replace(&mut self.published_tracks, tracks);
                     let previous_moves = self.timescale_moves.clone();
-                    match self.apply_track_change(program, trunk, events, siblings, generation, now)
+                    match self.apply_track_change(trunk, events, siblings, generation, now)
                     {
                         TrackChange::Admitted => {
                             events.push(SegmenterEvent::TrackSpecs(self.published_tracks.to_vec()));
@@ -1512,18 +1512,16 @@ impl ProgramSegmenter {
                 if self.gap.is_some() {
                     continue;
                 }
-                if self
+                let mut matched = false;
+                for follower in self
                     .subtitle_followers
-                    .iter()
-                    .any(|f| f.source_track_id == track_id)
+                    .iter_mut()
+                    .filter(|f| f.source_track_id == track_id)
                 {
-                    for follower in self
-                        .subtitle_followers
-                        .iter_mut()
-                        .filter(|f| f.source_track_id == track_id)
-                    {
-                        follower.push(&sample);
-                    }
+                    follower.push(&sample);
+                    matched = true;
+                }
+                if matched {
                     continue;
                 }
                 let findings = self.observe_captions(
@@ -1545,24 +1543,15 @@ impl ProgramSegmenter {
                 // timeline 0.
                 let tracks = Arc::clone(&self.published_tracks);
                 let has_video_track = tracks.iter().any(|t| t.config.is_video());
+                let track = tracks.iter().find(|t| t.track_id == track_id);
                 let passes_video_only_gate = self.gate_video_only
-                    && !tracks
-                        .iter()
-                        .find(|t| t.track_id == track_id)
-                        .is_some_and(|t| t.config.is_video());
+                    && !track.is_some_and(|t| t.config.is_video());
                 if has_video_track && !self.start_gate_open && !passes_video_only_gate {
-                    let is_video_sample = tracks
-                        .iter()
-                        .find(|t| t.track_id == track_id)
-                        .map(|t| t.config.is_video())
-                        .unwrap_or(false);
+                    let is_video_sample = track.is_some_and(|t| t.config.is_video());
                     let opens_gate = is_video_sample
                         && gate_opens_on(
                             &self.config,
-                            tracks
-                                .iter()
-                                .find(|t| t.track_id == track_id)
-                                .map(|t| &t.config),
+                            track.map(|t| &t.config),
                             &sample,
                             self.idr_fallback_active,
                         );
@@ -1592,10 +1581,7 @@ impl ProgramSegmenter {
                             // has no clock at all, so there is nothing to
                             // account to the IDR wait. The sample is still
                             // gated away below, exactly as before.
-                            let timescale = tracks
-                                .iter()
-                                .find(|t| t.track_id == track_id)
-                                .map(|t| t.timescale);
+                            let timescale = track.map(|t| t.timescale);
                             let tripped = self.idr_wait_applies()
                                 && timescale.is_some_and(|timescale| {
                                     self.idr_wait.observe_dropped(&sample, timescale)
@@ -1709,14 +1695,14 @@ impl ProgramSegmenter {
             });
             self.captions_unreported = false;
         }
-        self.publish_part_target(program, events);
+        self.publish_part_target(events);
         let counts = self.publish_ready(now);
         self.parts_produced += counts.0;
         self.segments_produced += counts.1;
         counts
     }
 
-    fn publish_part_target(&mut self, _program: ProgramId, events: &mut Vec<SegmenterEvent>) {
+    fn publish_part_target(&mut self, events: &mut Vec<SegmenterEvent>) {
         let Some(part_target) = self.seg.part_target() else {
             return;
         };
@@ -1918,7 +1904,6 @@ impl ProgramSegmenter {
     /// is detected on the NEXT call (post-boundary).
     pub(crate) fn apply_track_change(
         &mut self,
-        _program: ProgramId,
         trunk: &Trunk,
         events: &mut Vec<SegmenterEvent>,
         siblings: &dyn SiblingTrunks,
@@ -2906,7 +2891,6 @@ mod segmenter_tests {
 
         let mut events = Vec::new();
         segmenter.apply_track_change(
-            ProgramId::new(0),
             &trunk,
             &mut events,
             &NO_SIBLINGS,
@@ -2953,7 +2937,6 @@ mod segmenter_tests {
         segmenter.published_tracks = trunk.tracks();
         let mut events = Vec::new();
         segmenter.apply_track_change(
-            ProgramId::new(0),
             &trunk,
             &mut events,
             &NO_SIBLINGS,
@@ -3019,7 +3002,6 @@ mod segmenter_tests {
         segmenter.published_tracks = trunk.tracks();
         let mut events = Vec::new();
         segmenter.apply_track_change(
-            ProgramId::new(0),
             &trunk,
             &mut events,
             &NO_SIBLINGS,
@@ -3115,7 +3097,6 @@ mod segmenter_tests {
         segmenter.published_tracks = trunk.tracks();
         let mut events = Vec::new();
         segmenter.apply_track_change(
-            ProgramId::new(0),
             &trunk,
             &mut events,
             &NO_SIBLINGS,
@@ -3302,7 +3283,6 @@ mod segmenter_tests {
         segmenter.published_tracks = trunk.tracks();
         let mut events = Vec::new();
         segmenter.apply_track_change(
-            ProgramId::new(0),
             &trunk,
             &mut events,
             &NO_SIBLINGS,
@@ -3354,7 +3334,6 @@ mod segmenter_tests {
         segmenter.published_tracks = trunk.tracks();
         let mut events = Vec::new();
         segmenter.apply_track_change(
-            ProgramId::new(0),
             &trunk,
             &mut events,
             &NO_SIBLINGS,
@@ -3402,7 +3381,6 @@ mod segmenter_tests {
         segmenter2.published_tracks = trunk2.tracks();
         let mut events2 = Vec::new();
         segmenter2.apply_track_change(
-            ProgramId::new(0),
             &trunk2,
             &mut events2,
             &NO_SIBLINGS,
@@ -5307,23 +5285,23 @@ mod segmenter_tests {
         writer.set_tracks(vec![track_spec(TrackId::new(1))]);
         let mut segmenter = segmenter_for(&trunk, fmp4_config());
         let mut events = Vec::new();
-        segmenter.publish_part_target(ProgramId::new(0), &mut events);
+        segmenter.publish_part_target(&mut events);
         assert!(matches!(
             events.as_slice(),
             [SegmenterEvent::PartTarget(target)] if *target == Duration::from_millis(250)
         ));
-        segmenter.publish_part_target(ProgramId::new(0), &mut events);
+        segmenter.publish_part_target(&mut events);
         assert_eq!(events.len(), 1, "an unchanged target is not republished");
 
         segmenter.part_target_published = Some(Duration::from_millis(1));
-        segmenter.publish_part_target(ProgramId::new(0), &mut events);
+        segmenter.publish_part_target(&mut events);
         assert_eq!(events.len(), 2, "a changed target is republished");
 
         let (ts_trunk, ts_writer) = counted_trunk();
         ts_writer.set_tracks(vec![track_spec(TrackId::new(1))]);
         let mut ts = segmenter_for(&ts_trunk, ts_config());
         let mut ts_events = Vec::new();
-        ts.publish_part_target(ProgramId::new(0), &mut ts_events);
+        ts.publish_part_target(&mut ts_events);
         assert!(ts_events.is_empty(), "classic TS has no part target");
     }
 
