@@ -238,6 +238,27 @@ fn a_start_inside_a_frame_merges_exactly() {
     }
 }
 
+/// rev-te3 m4: a path delayed far outside the class must not replay what
+/// the in-class path already delivered when that path ends.
+#[test]
+fn an_out_of_class_path_does_not_replay_after_the_good_path_ends() {
+    let bounds = MergeBounds::for_profile(Profile::Server, ReceiverClass::A, StreamClass::Hbr);
+    let pps = 270_000u64;
+    let gap = 1_000_000_000 / pps;
+    let n = 20_000u64;
+    let lag = 100_000u64;
+    let mut arrivals = Vec::new();
+    for i in 0..n {
+        let d = packet(i as u16, (i as u32) * 48, SSRC, i);
+        arrivals.push((i * gap, 0, d.clone()));
+        arrivals.push(((i + lag) * gap, 1, d));
+    }
+    let out = merge(2, bounds, arrivals, |i| i as u16);
+    assert_eq!(out.delivered, whole(n), "no already-delivered packet replays");
+    assert_eq!((out.lost.len(), out.resyncs), (0, 0));
+    assert!(out.informational >= 1, "the out-of-class path is reported");
+}
+
 /// rev-te3 M2: every path is silent for one second at 270 kpps. The
 /// sequence number may have wrapped many times, so the merger must either
 /// resynchronise or report the true lost count, for every preset.
