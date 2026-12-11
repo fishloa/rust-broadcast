@@ -368,7 +368,15 @@ fn every_preset_survives_a_double_loss_at_its_packet_rate() {
             let out = merge(bounds, arrivals);
             let (losses, damage) = reports(&out);
             assert_eq!(losses, vec![(lost as u16, 1)], "{profile} {class} {stream}");
-            assert!(damage.is_empty(), "{profile} {class} {stream}: {damage:?}");
+            if bounds.max_held > u16::MAX as usize {
+                assert_eq!(
+                    damage.iter().map(|d| d.what()).collect::<Vec<_>>(),
+                    vec!["RTP copy ambiguous"],
+                    "{profile} {class} {stream}"
+                );
+            } else {
+                assert!(damage.is_empty(), "{profile} {class} {stream}: {damage:?}");
+            }
             assert_eq!(packets(&out).len() as u64, total - 1);
         }
     }

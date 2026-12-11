@@ -81,9 +81,12 @@
 //! is a 41 000-packet lag whose two readings, 41 000 behind and 24 536
 //! ahead, lie in the same frame more often than not. RFC 3550 §5.1 also lets
 //! the timestamp jump in either direction while the sequence number
-//! continues. The identity of copies decides every such case, for any frame
-//! length and any window, including one wider than the whole sequence space,
-//! so no Table 1 class, packet rate or frame size is refused.
+//! continues. Copy identity decides these cases for any frame length and
+//! window, including one wider than the whole sequence space: a datagram
+//! that also matches one wrap away, or whose only match is an alias behind
+//! the output while its true reading lies ahead, waits for a distinguishing
+//! copy and is reported until then. No Table 1 class, packet rate or frame
+//! size is refused.
 //!
 //! What the sequence number cannot give is stated, not guessed: a run lost
 //! on every path at once of three quarters of the sequence space or more
@@ -1226,8 +1229,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         } else {
             self.buffer.hold(distance, held);
         }
-        for (index, wrap, same) in verdicts {
-            self.settle(index, wrap, same, now);
+        for (index, wrap, same, label) in verdicts {
+            self.settle(index, wrap, same, label, now);
         }
     }
 
@@ -1244,7 +1247,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
 
     /// Record the stream's datagram at `label` and compare it with what the
     /// paths on trial hold for that position under each open reading.
-    fn match_trials(&mut self, held: &Held<D>, label: i64) -> Vec<(usize, i64, bool)> {
+    fn match_trials(&mut self, held: &Held<D>, label: i64) -> Vec<(usize, i64, bool, i64)> {
         let mut verdicts = Vec::new();
         if !self.matching(held.arrived) {
             self.delivered.clear();
@@ -1268,7 +1271,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             for wrap in joining.open() {
                 let key = label.saturating_sub(wrap.saturating_mul(WRAP));
                 if let Some(trial) = joining.trial.get(&key) {
-                    verdicts.push((index, wrap, trial.datagram.as_ref() == bytes));
+                    verdicts.push((index, wrap, trial.datagram.as_ref() == bytes, label));
                 }
             }
         }
@@ -1277,7 +1280,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
 
     /// Apply one comparison to a path on trial: a match confirms the
     /// reading, a difference refutes it.
-    fn settle(&mut self, index: usize, wrap: i64, same: bool, now: Instant) {
+    fn settle(&mut self, index: usize, wrap: i64, same: bool, label: i64, now: Instant) {
+        let expected = self.expected();
         let Standing::Joining(joining) = &mut self.paths[index].standing else {
             return;
         };
@@ -1285,7 +1289,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             return;
         }
         if same {
-            if joining.ambiguous && joining.open().count() > 1 {
+            if joining.ambiguous && joining.open().count() > 1 && label <= expected {
                 return;
             }
             joining.ambiguous = false;
@@ -1383,6 +1387,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         let mut refuted = Vec::new();
         let mut reachable = false;
         let mut wanted = false;
+        let mut unseen_ahead = false;
+        let mut matching_label = None;
         for wrap in joining.open() {
             let label = base.saturating_add(wrap.saturating_mul(WRAP));
             let same = if let Some(delivered) = self.delivered.get(&label) {
@@ -1394,21 +1400,24 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             match same {
                 Some(true) => {
                     matches.push(wrap);
+                    matching_label = Some(label);
                     wanted = true;
                 }
                 Some(false) => refuted.push(wrap),
                 None => {
                     reachable |= (low..=high).contains(&label);
+                    unseen_ahead |= label > expected;
                     wanted |= (expected..=high).contains(&label);
                 }
             }
         }
+        let past_alias = matching_label.is_some_and(|label| label <= expected) && unseen_ahead;
         let Standing::Joining(joining) = &mut self.paths[index].standing else {
             return;
         };
         joining.next = joining.next.max(base.saturating_add(1));
         let mut report_ambiguity = false;
-        if matches.len() > 1 {
+        if matches.len() > 1 || past_alias {
             if !joining.ambiguous {
                 joining.ambiguous = true;
                 report_ambiguity = true;
@@ -2593,7 +2602,6 @@ mod tests {
         let lead = 500i64;
         let n = start + 200_000;
         let mut arrivals = Vec::new();
-        let mut dropped = 0u64;
         for i in 0..n {
             let frame = i / per_frame;
             let mut d = vec![0x80, 97];
@@ -2601,9 +2609,7 @@ mod tests {
             d.extend_from_slice(&((frame as u32) * 1500).to_be_bytes());
             d.extend_from_slice(&SSRC.to_be_bytes());
             d.extend_from_slice(&frame.to_be_bytes());
-            if i > start + 100_000 && i % 1000 == 7 {
-                dropped += 1;
-            } else {
+            if !(i > start + 100_000 && i % 1000 == 7) {
                 arrivals.push((i * gap, 0, d.clone()));
             }
             if i >= start {
@@ -2613,7 +2619,8 @@ mod tests {
         }
         arrivals.sort_by_key(|(t, _, _)| *t);
         let mut m = merger(2, bounds);
-        let (mut out, mut lost, mut regress, mut last) = (0u64, 0u64, 0u64, None);
+        let (mut out, mut lost, mut regress, mut ambiguous, mut last) =
+            (0u64, 0u64, 0u64, 0usize, None);
         for (t, path, d) in arrivals {
             let now = Instant::from_nanos(t);
             while let Some(due) = m.next_deadline().filter(|due| *due <= now) {
@@ -2632,6 +2639,9 @@ mod tests {
                         last = Some(frame);
                     }
                     MergeOutput::Lost(loss) => lost += loss.count(),
+                    MergeOutput::Damage(damage) if damage.what() == RTP_COPY_AMBIGUOUS => {
+                        ambiguous += 1;
+                    }
                     _ => {}
                 }
             }
@@ -2640,9 +2650,13 @@ mod tests {
         while let Some(MergeOutput::Lost(loss)) = m.poll() {
             lost += loss.count();
         }
+        assert!(
+            ambiguous >= 1,
+            "the alias is reported before it is resolved"
+        );
         assert_eq!(regress, 0, "no frame replay from the alias");
-        assert_eq!(lost, dropped, "only A's drops are reported lost");
-        assert_eq!(out, n - dropped, "every other source packet is emitted once");
+        assert_eq!(lost, 0, "B fills A's drops once it is confirmed");
+        assert_eq!(out, n, "every source packet is emitted once");
     }
 
     /// Every reading refuted by a stream packet is rejected by `settle`,
@@ -2659,7 +2673,7 @@ mod tests {
             ambiguous: false,
         });
         m.paths[1].in_stream = true;
-        m.settle(1, 0, false, at(31));
+        m.settle(1, 0, false, 0, at(31));
         assert!(matches!(m.paths[1].standing, Standing::Rejected { retry } if retry == at(41)));
         assert_eq!(drain(&mut m), [DEPARTED]);
     }
