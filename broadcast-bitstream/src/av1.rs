@@ -78,14 +78,6 @@ const OBU_TYPE_SHIFT: u32 = FORBIDDEN_BIT_SHIFT - OBU_TYPE_BITS;
 const TEMPORAL_ID_BITS: u32 = 3;
 /// Width of `spatial_id` (§5.3.3).
 const SPATIAL_ID_BITS: u32 = 2;
-/// Width of a `leb128()` chunk (§4.10.5).
-const LEB128_CHUNK_BITS: u32 = 7;
-/// Maximum `leb128()` byte count (§4.10.5).
-const LEB128_MAX_BYTES: usize = 8;
-/// Mask of the low seven bits of a `leb128()` byte (§4.10.5).
-const LEB128_CHUNK_MASK: u8 = 0x7F;
-/// Continuation bit of a `leb128()` byte (§4.10.5).
-const LEB128_MORE: u8 = 0x80;
 
 /// `obu_type` (§6.2.2 Table): the type of an OBU payload.
 #[non_exhaustive]
@@ -328,20 +320,8 @@ impl Av1Limits {
 /// Reading stops after eight bytes whatever the eighth byte's continuation
 /// bit (§4.10.5); a value above `2^32-1` is a typed error, never a panic.
 pub fn read_leb128(bytes: &[u8], offset: usize) -> Result<(u32, usize, usize)> {
-    let mut value: u64 = 0;
-    let mut count = 0usize;
-    let available = bytes.len().saturating_sub(offset);
-    for index in 0..LEB128_MAX_BYTES {
-        let byte = *bytes.get(offset.saturating_add(index)).ok_or_else(|| {
-            BufferTooShort::new(index.saturating_add(1), available, "leb128 byte")
-        })?;
-        let chunk = u64::from(byte & LEB128_CHUNK_MASK);
-        value |= chunk << (index * LEB128_CHUNK_BITS as usize);
-        count += 1;
-        if byte & LEB128_MORE == 0 {
-            break;
-        }
-    }
+    let (value, count, end, _) =
+        broadcast_core::wire::read_leb128(bytes, offset, "leb128 byte").map_err(Error::from)?;
     let value = u32::try_from(value).map_err(|_| {
         Error::from(InvalidValue::new(
             "leb128 value",
@@ -349,23 +329,14 @@ pub fn read_leb128(bytes: &[u8], offset: usize) -> Result<(u32, usize, usize)> {
             "less than or equal to 0xFFFF_FFFF",
         ))
     })?;
-    Ok((value, count, offset.saturating_add(count)))
+    Ok((value, count, end))
 }
 
 /// Append the canonical `leb128()` encoding of `value` (§4.10.5).
 pub fn write_leb128(out: &mut Vec<u8>, value: u32) {
-    let mut rest = value;
-    loop {
-        let mut byte = (rest & LEB128_CHUNK_MASK as u32) as u8;
-        rest >>= LEB128_CHUNK_BITS;
-        if rest != 0 {
-            byte |= LEB128_MORE;
-        }
-        out.push(byte);
-        if rest == 0 {
-            return;
-        }
-    }
+    let (bytes, count) =
+        broadcast_core::wire::write_leb128(u64::from(value), 0, "leb128 value").expect("u32 fits");
+    out.extend_from_slice(&bytes[..count]);
 }
 
 /// `obu_extension_header()` (§5.3.3): temporal and spatial layer identity.

@@ -31,6 +31,94 @@ pub const U24_LEN: usize = 3;
 /// Byte width of the 48-bit `hvcC` `general_constraint_indicator_flags`.
 const U48_LEN: usize = 6;
 
+/// Value bits contributed by each LEB128 byte.
+const LEB128_CHUNK_BITS: u32 = 7;
+/// Mask of the value bits of a LEB128 byte.
+const LEB128_CHUNK_MASK: u8 = 0x7F;
+/// Continuation bit of a LEB128 byte.
+const LEB128_MORE: u8 = 0x80;
+/// Longest LEB128 encoding read or written here.
+const LEB128_MAX_LEN: usize = 8;
+
+/// Read one unsigned LEB128 integer at `offset`.
+///
+/// Returns the value, its encoded width, the offset just past it and whether
+/// the last byte read still had its continuation bit set. Reading stops after
+/// [`LEB128_MAX_LEN`] bytes whatever that bit says; a caller that requires a
+/// terminated encoding checks the last flag.
+///
+/// # Errors
+/// [`BufferTooShort`] naming `what` when the encoding is cut short.
+pub fn read_leb128(
+    bytes: &[u8],
+    offset: usize,
+    what: &'static str,
+) -> Result<(u64, usize, usize, bool), BufferTooShort> {
+    let available = bytes.len().saturating_sub(offset);
+    let mut value = 0u64;
+    let mut continued = false;
+    let mut width = 0usize;
+    for index in 0..LEB128_MAX_LEN {
+        let byte = *bytes.get(offset.saturating_add(index)).ok_or_else(|| {
+            BufferTooShort::new(index.saturating_add(1), available, what)
+        })?;
+        let shift = index.saturating_mul(LEB128_CHUNK_BITS as usize);
+        value |= u64::from(byte & LEB128_CHUNK_MASK)
+            .checked_shl(u32::try_from(shift).unwrap_or(u32::MAX))
+            .unwrap_or(0);
+        width = index.saturating_add(1);
+        continued = byte & LEB128_MORE != 0;
+        if !continued {
+            break;
+        }
+    }
+    Ok((value, width, offset.saturating_add(width), continued))
+}
+
+/// Shortest encoded width of `value` (`1` for zero).
+#[must_use]
+pub fn leb128_width(value: u64) -> usize {
+    let bits = u64::BITS - value.leading_zeros();
+    usize::try_from(bits.div_ceil(LEB128_CHUNK_BITS).max(1)).unwrap_or(LEB128_MAX_LEN)
+}
+
+/// Encode `value` as LEB128 bytes. A zero `width` selects the shortest form;
+/// any other width must be between one and [`LEB128_MAX_LEN`] and large enough
+/// to hold the value.
+///
+/// Returns the bytes and their count; unused bytes of the array are zero.
+///
+/// # Errors
+/// [`FieldOverflow`] naming `what` for a width outside those bounds.
+pub fn write_leb128(
+    value: u64,
+    width: usize,
+    what: &'static str,
+) -> Result<([u8; LEB128_MAX_LEN], usize), FieldOverflow> {
+    let shortest = leb128_width(value);
+    let width = if width == 0 { shortest } else { width };
+    if width > LEB128_MAX_LEN || width < shortest {
+        let bits = u32::try_from(width).unwrap_or(u32::MAX) * LEB128_CHUNK_BITS;
+        let max = if bits >= u64::BITS {
+            u64::MAX
+        } else {
+            (1u64 << bits) - 1
+        };
+        return Err(FieldOverflow::new(what, value, max));
+    }
+    let mut bytes = [0u8; LEB128_MAX_LEN];
+    let mut rest = value;
+    for (index, byte) in bytes.iter_mut().take(width).enumerate() {
+        *byte = u8::try_from(rest & u64::from(LEB128_CHUNK_MASK))
+            .unwrap_or(LEB128_CHUNK_MASK);
+        rest >>= LEB128_CHUNK_BITS;
+        if index + 1 < width {
+            *byte |= LEB128_MORE;
+        }
+    }
+    Ok((bytes, width))
+}
+
 /// Take the next `n` bytes at `*cursor`, advancing it. `BufferTooShort` (with the
 /// byte count needed) if fewer remain.
 fn take<'a>(
@@ -618,6 +706,33 @@ impl<'a> Writer<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leb128_read_write_share_one_encoding() {
+        for (bytes, value, width) in [
+            (&[0x00][..], 0, 1),
+            (&[0x7F], 127, 1),
+            (&[0x80, 0x01], 128, 2),
+            (&[0xE5, 0x8E, 0x26], 624_485, 3),
+            (&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F], u64::from(u32::MAX), 5),
+            (&[0x80, 0x00], 0, 2),
+            (&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00], 0, LEB128_MAX_LEN),
+        ] {
+            let (read, read_width, end, continued) =
+                read_leb128(bytes, 0, "leb128").expect("encoding fits");
+            assert_eq!((read, read_width, end, continued), (value, width, bytes.len(), bytes.last().is_some_and(|b| b & LEB128_MORE != 0)));
+            let (written, count) = write_leb128(value, if bytes.len() == width && width > leb128_width(value) { width } else { 0 }, "leb128").expect("write");
+            assert_eq!(&written[..count], bytes);
+        }
+        assert_eq!(
+            read_leb128(&[0x80; LEB128_MAX_LEN], 0, "leb128"),
+            Ok((0, LEB128_MAX_LEN, LEB128_MAX_LEN, true))
+        );
+        assert!(read_leb128(&[0x80], 0, "leb128").is_err());
+        assert_eq!(leb128_width(128), 2);
+        assert!(write_leb128(128, 1, "leb128").is_err());
+        assert!(write_leb128(0, LEB128_MAX_LEN + 1, "leb128").is_err());
+    }
 
     #[test]
     fn exact_ok_short_err() {

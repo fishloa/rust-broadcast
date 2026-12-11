@@ -465,3 +465,6 @@ wire::Writer::zeros | pub fn zeros(&mut self, n: usize, what: &'static str) -> R
 wire::field | pub fn field<'a, const N: usize>(bytes: &'a [u8], off: usize, what: &'static str) -> Result<&'a [u8; N], BufferTooShort>
 wire::impl | impl<'a> Reader<'a>
 wire::impl | impl<'a> Writer<'a>
+wire::leb128_width | #[must_use] pub fn leb128_width(value: u64) -> usize
+wire::read_leb128 | pub fn read_leb128(bytes: &[u8], offset: usize, what: &'static str) -> Result<(u64, usize, usize, bool), BufferTooShort>
+wire::write_leb128 | pub fn write_leb128(value: u64, width: usize, what: &'static str) -> Result<([u8; LEB128_MAX_LEN], usize), FieldOverflow>
