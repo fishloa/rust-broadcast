@@ -718,6 +718,8 @@ pub struct SeamlessMerger<D> {
     gap: Duration,
     delivered: BTreeMap<i64, (Fingerprint, Instant)>,
     recent: VecDeque<(i64, Fingerprint)>,
+    recent_by_seq: BTreeMap<u16, Fingerprint>,
+    emitted_seq: BTreeSet<u16>,
     match_until: Option<Instant>,
     resync_at: Option<Instant>,
     out: VecDeque<MergeOutput<D>>,
@@ -783,6 +785,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             gap: Duration::ZERO,
             delivered: BTreeMap::new(),
             recent: VecDeque::new(),
+            recent_by_seq: BTreeMap::new(),
+            emitted_seq: BTreeSet::new(),
             match_until: None,
             resync_at: None,
             out: VecDeque::new(),
@@ -895,6 +899,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         self.gap = Duration::ZERO;
         self.delivered.clear();
         self.recent.clear();
+        self.recent_by_seq.clear();
+        self.emitted_seq.clear();
         self.match_until = None;
         for path in &mut self.paths {
             path.stale_seen = false;
@@ -1078,12 +1084,9 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 }
             }
             let print = Fingerprint::of(held.datagram.as_ref());
-            if self.paths[index].excess_reported
-                || self.delivered.values().any(|(seen, _)| *seen == print)
-            {
-                if !self.paths[index].excess_reported {
+            if self.delivered.values().any(|(seen, _)| *seen == print) {
+                if self.paths[index].in_stream && !self.paths[index].excess_reported {
                     self.paths[index].excess_reported = true;
-                    self.paths[index].stale_seen = true;
                     self.report(
                         Severity::Informational,
                         DamageKind::MediaUnitDropped,
@@ -1216,8 +1219,10 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         self.last_new = self.last_new.max(Some(now));
         self.newest = Some((label, now));
         self.edge = self.edge.max(label);
-        self.recent
-            .push_back((label, Fingerprint::of(held.datagram.as_ref())));
+        let print = Fingerprint::of(held.datagram.as_ref());
+        self.recent_by_seq.insert(held.seq.get(), print);
+        self.emitted_seq.insert(held.seq.get());
+        self.recent.push_back((label, print));
         let oldest = self.expected().saturating_sub(WRAP);
         while self.recent.front().is_some_and(|(at, _)| *at < oldest) {
             self.recent.pop_front();
@@ -1338,6 +1343,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
 
     fn depart(&mut self, index: usize) {
         if core::mem::replace(&mut self.paths[index].in_stream, false) {
+            self.paths[index].excess_reported = true;
             self.report(
                 Severity::Informational,
                 DamageKind::MediaUnitDropped,
@@ -1498,10 +1504,12 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         let index = held.path.0;
         let now = held.arrived;
         let ssrc = held.ssrc;
+        let first_seq = held.seq.get();
         if self.ssrc == Some(ssrc) {
             let label = self.label_from(self.edge - REORDER_SPAN, held.seq);
             let print = Fingerprint::of(held.datagram.as_ref());
-            let is_copy = self.recent.iter().any(|(_, seen)| *seen == print);
+            let is_copy = self.recent_by_seq.get(&held.seq.get()) == Some(&print)
+                || self.recent.iter().any(|(_, seen)| *seen == print);
             if is_copy
                 || self.paths[index].stale_seen
                 || label <= self.edge.saturating_sub(self.window)
@@ -1510,7 +1518,9 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 // source left: it is stale, never a new stream to adopt.
                 if !self.paths[index].excess_reported {
                     self.paths[index].excess_reported = true;
-                    self.paths[index].stale_seen = true;
+                    if is_copy {
+                        self.paths[index].stale_seen = true;
+                    }
                     self.report(
                         Severity::Informational,
                         DamageKind::MediaUnitDropped,
@@ -1527,10 +1537,17 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             return;
         }
         let mut adopted: Vec<Held<D>> = Vec::new();
+        let mut copies = 0usize;
         for path in &mut self.paths {
             if path.run.as_ref().is_some_and(|run| run.ssrc == ssrc) {
+                copies += 1;
                 adopted.extend(path.run.take().into_iter().flat_map(|run| run.packets));
             }
+        }
+        if self.emitted_seq.contains(&first_seq) && copies < 2 {
+            // One path replaying sequence numbers the stream already emitted
+            // cannot prove a restart; two independent copies can.
+            return;
         }
         adopted.sort_by_key(|held| held.arrived);
         self.flush();
@@ -2258,7 +2275,11 @@ mod tests {
             [DEPARTED],
             "its 104 differs from the held one"
         );
-        assert_eq!(m.held(), 2 + 1, "the hole's packets and the path's run");
+        assert_eq!(
+            m.held(),
+            3,
+            "the hole's packets and the path's validation run"
+        );
         feed_stale(&mut m, 1, 105, 35);
         feed_stale(&mut m, 1, 106, 36);
         assert!(
