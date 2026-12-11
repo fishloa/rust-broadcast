@@ -521,12 +521,7 @@ impl MovieBox {
         let mut opaque = Vec::new();
         let mut order = ChildOrder::default();
         let mut saw_child = false;
-        let parsed = parse_box(bytes)?.0;
-        let degrade = notes.as_deref().is_some_and(|notes| notes.degrades());
-        let (children, tail) = crate::box_support::container_children(parsed.body, degrade)?;
-        if let (Some(tail), Some(notes)) = (tail, notes.as_deref_mut()) {
-            notes.trailing(tail, tail.len());
-        }
+        let children = crate::box_support::open_container(bytes, notes.as_deref_mut())?;
         for child in children {
             saw_child = true;
             match &child.four_cc() {

@@ -124,12 +124,7 @@ impl DataInformationBox {
         let mut dref = None;
         let mut opaque = Vec::new();
         let mut order = ChildOrder::default();
-        let parsed = parse_box(bytes)?.0;
-        let degrade = notes.as_deref().is_some_and(|notes| notes.degrades());
-        let (children, tail) = crate::box_support::container_children(parsed.body, degrade)?;
-        if let (Some(tail), Some(notes)) = (tail, notes.as_deref_mut()) {
-            notes.trailing(tail, tail.len());
-        }
+        let children = crate::box_support::open_container(bytes, notes.as_deref_mut())?;
         for child in children {
             if child.header.box_type.is(b"dref") {
                 order.push(child.four_cc());
@@ -389,6 +384,31 @@ impl MediaInformationBox {
     }
 }
 
+fn typed_media_header<T: Serialize<Error = Error>>(
+    child: &crate::box_types::BoxItem<'_>,
+    notes: Option<&mut crate::box_support::Notes<'_>>,
+    order: &mut crate::box_support::ChildOrder,
+    opaque: &mut Vec<crate::box_support::OpaqueBox>,
+    parsed: Result<T>,
+) -> Result<Option<T>> {
+    let typed = match parsed {
+        Ok(value) => Some(value),
+        Err(err) => match notes {
+            Some(notes) if notes.degrades() => {
+                notes.unrepresentable(child.bytes, &err);
+                None
+            }
+            Some(_) => return Err(err),
+            None => return Err(err),
+        },
+    }
+        .filter(|header| {
+            crate::box_types::compact_form(child.bytes)
+                .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
+        });
+    Ok(order.keep_or_opaque(opaque, child, typed))
+}
+
 impl MediaInformationBox {
     /// `MediaInformationBox::parse`, keeping a media header or `gmhd` the
     /// crate cannot represent opaque in its own position and reporting it, and
@@ -408,115 +428,62 @@ impl MediaInformationBox {
         let mut stbl = None;
         let mut opaque = Vec::new();
         let mut order = ChildOrder::default();
-        let parsed = parse_box(bytes)?.0;
-        let degrade = notes.as_deref().is_some_and(|notes| notes.degrades());
-        let (children, tail) = crate::box_support::container_children(parsed.body, degrade)?;
-        if let (Some(tail), Some(notes)) = (tail, notes.as_deref_mut()) {
-            notes.trailing(tail, tail.len());
-        }
+        let children = crate::box_support::open_container(bytes, notes.as_deref_mut())?;
         for child in children {
             match &child.four_cc() {
                 b"vmhd" => {
-                    vmhd = crate::box_support::keep_or_note(
-                        child.bytes,
+                    vmhd = typed_media_header(
+                        &child,
                         notes.as_deref_mut(),
-                        |bytes| VideoMediaHeaderBox::parse(bytes),
-                    )?
-                    .filter(|header| {
-                        crate::box_types::compact_form(child.bytes)
-                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
-                    });
-                    if vmhd.is_some() {
-                        order.push(child.four_cc());
-                    } else {
-                        order.push_opaque(child.four_cc());
-                        opaque.push(crate::box_support::opaque_child(&child));
-                    }
+                        &mut order,
+                        &mut opaque,
+                        VideoMediaHeaderBox::parse(child.bytes),
+                    )?;
                 }
                 b"smhd" => {
-                    smhd = crate::box_support::keep_or_note(
-                        child.bytes,
+                    smhd = typed_media_header(
+                        &child,
                         notes.as_deref_mut(),
-                        |bytes| SoundMediaHeaderBox::parse(bytes),
-                    )?
-                    .filter(|header| {
-                        crate::box_types::compact_form(child.bytes)
-                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
-                    });
-                    if smhd.is_some() {
-                        order.push(child.four_cc());
-                    } else {
-                        order.push_opaque(child.four_cc());
-                        opaque.push(crate::box_support::opaque_child(&child));
-                    }
+                        &mut order,
+                        &mut opaque,
+                        SoundMediaHeaderBox::parse(child.bytes),
+                    )?;
                 }
                 b"nmhd" => {
-                    nmhd = crate::box_support::keep_or_note(
-                        child.bytes,
+                    nmhd = typed_media_header(
+                        &child,
                         notes.as_deref_mut(),
-                        |bytes| NullMediaHeaderBox::parse(bytes),
-                    )?
-                    .filter(|header| {
-                        crate::box_types::compact_form(child.bytes)
-                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
-                    });
-                    if nmhd.is_some() {
-                        order.push(child.four_cc());
-                    } else {
-                        order.push_opaque(child.four_cc());
-                        opaque.push(crate::box_support::opaque_child(&child));
-                    }
+                        &mut order,
+                        &mut opaque,
+                        NullMediaHeaderBox::parse(child.bytes),
+                    )?;
                 }
                 b"hmhd" => {
-                    hmhd = crate::box_support::keep_or_note(
-                        child.bytes,
+                    hmhd = typed_media_header(
+                        &child,
                         notes.as_deref_mut(),
-                        |bytes| HintMediaHeaderBox::parse(bytes),
-                    )?
-                    .filter(|header| {
-                        crate::box_types::compact_form(child.bytes)
-                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
-                    });
-                    if hmhd.is_some() {
-                        order.push(child.four_cc());
-                    } else {
-                        order.push_opaque(child.four_cc());
-                        opaque.push(crate::box_support::opaque_child(&child));
-                    }
+                        &mut order,
+                        &mut opaque,
+                        HintMediaHeaderBox::parse(child.bytes),
+                    )?;
                 }
                 b"vvhd" => {
-                    vvhd = crate::box_support::keep_or_note(
-                        child.bytes,
+                    vvhd = typed_media_header(
+                        &child,
                         notes.as_deref_mut(),
-                        |bytes| VolumetricVisualMediaHeaderBox::parse(bytes),
-                    )?
-                    .filter(|header| {
-                        crate::box_types::compact_form(child.bytes)
-                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
-                    });
-                    if vvhd.is_some() {
-                        order.push(child.four_cc());
-                    } else {
-                        order.push_opaque(child.four_cc());
-                        opaque.push(crate::box_support::opaque_child(&child));
-                    }
+                        &mut order,
+                        &mut opaque,
+                        VolumetricVisualMediaHeaderBox::parse(child.bytes),
+                    )?;
                 }
                 b"sthd" => {
-                    sthd = crate::box_support::keep_or_note(
-                        child.bytes,
+                    sthd = typed_media_header(
+                        &child,
                         notes.as_deref_mut(),
-                        |bytes| SubtitleMediaHeaderBox::parse(bytes),
-                    )?
-                    .filter(|header| {
-                        crate::box_types::compact_form(child.bytes)
-                            .is_ok_and(|compact| crate::box_support::same_bytes(header, &compact))
-                    });
-                    if sthd.is_some() {
-                        order.push(child.four_cc());
-                    } else {
-                        order.push_opaque(child.four_cc());
-                        opaque.push(crate::box_support::opaque_child(&child));
-                    }
+                        &mut order,
+                        &mut opaque,
+                        SubtitleMediaHeaderBox::parse(child.bytes),
+                    )?;
                 }
                 b"gmhd" => {
                     let typed = crate::box_support::keep_or_note(
@@ -525,13 +492,7 @@ impl MediaInformationBox {
                         crate::quicktime::gmhd::GmhdAtom::parse_box,
                     )?
                     .filter(|atom| crate::box_support::same_bytes(atom, child.bytes));
-                    if typed.is_some() {
-                        order.push(child.four_cc());
-                    } else {
-                        order.push_opaque(child.four_cc());
-                        opaque.push(crate::box_support::opaque_child(&child));
-                    }
-                    gmhd = typed;
+                    gmhd = order.keep_or_opaque(&mut opaque, &child, typed);
                 }
                 b"dinf" => {
                     order.push(child.four_cc());
@@ -718,12 +679,7 @@ impl MediaBox {
         let mut elng = None;
         let mut opaque = Vec::new();
         let mut order = ChildOrder::default();
-        let parsed = parse_box(bytes)?.0;
-        let degrade = notes.as_deref().is_some_and(|notes| notes.degrades());
-        let (children, tail) = crate::box_support::container_children(parsed.body, degrade)?;
-        if let (Some(tail), Some(notes)) = (tail, notes.as_deref_mut()) {
-            notes.trailing(tail, tail.len());
-        }
+        let children = crate::box_support::open_container(bytes, notes.as_deref_mut())?;
         for child in children {
             match &child.four_cc() {
                 b"mdhd" => {
@@ -741,20 +697,17 @@ impl MediaBox {
                         notes.as_deref_mut(),
                     )?);
                 }
-                b"elng" => match crate::box_support::keep_or_note(
+                b"elng" => {
+                    elng = order.keep_or_opaque(
+                        &mut opaque,
+                        &child,
+                        crate::box_support::keep_or_note(
                     child.bytes,
                     notes.as_deref_mut(),
                     |bytes| crate::track_desc::ExtendedLanguageBox::parse(bytes),
-                )? {
-                    Some(parsed) => {
-                        order.push(child.four_cc());
-                        elng = Some(parsed);
-                    }
-                    None => {
-                        order.push_opaque(child.four_cc());
-                        opaque.push(crate::box_support::opaque_child(&child));
-                    }
-                },
+                        )?,
+                    );
+                }
                 _ => {
                     order.push_opaque(child.four_cc());
                     opaque.push(crate::box_support::opaque_child(&child));
@@ -1084,12 +1037,7 @@ impl TrackBox {
         let mut trgr = None;
         let mut opaque = Vec::new();
         let mut order = ChildOrder::default();
-        let parsed = parse_box(bytes)?.0;
-        let degrade = notes.as_deref().is_some_and(|notes| notes.degrades());
-        let (children, tail) = crate::box_support::container_children(parsed.body, degrade)?;
-        if let (Some(tail), Some(notes)) = (tail, notes.as_deref_mut()) {
-            notes.trailing(tail, tail.len());
-        }
+        let children = crate::box_support::open_container(bytes, notes.as_deref_mut())?;
         for child in children {
             match &child.four_cc() {
                 b"tkhd" => {
@@ -1114,20 +1062,17 @@ impl TrackBox {
                     order.push(child.four_cc());
                     mdia = Some(MediaBox::parse_notes(child.bytes, notes.as_deref_mut())?);
                 }
-                b"trgr" => match crate::box_support::keep_or_note(
+                b"trgr" => {
+                    trgr = order.keep_or_opaque(
+                        &mut opaque,
+                        &child,
+                        crate::box_support::keep_or_note(
                     child.bytes,
                     notes.as_deref_mut(),
                     |bytes| crate::track_desc::TrackGroupBox::parse(bytes),
-                )? {
-                    Some(parsed) => {
-                        order.push(child.four_cc());
-                        trgr = Some(parsed);
-                    }
-                    None => {
-                        order.push_opaque(child.four_cc());
-                        opaque.push(crate::box_support::opaque_child(&child));
-                    }
-                },
+                        )?,
+                    );
+                }
                 // `tref`/`udta`/`meta` stay opaque, in place.
                 _ => {
                     if let Some(notes) = notes.as_deref_mut() {
