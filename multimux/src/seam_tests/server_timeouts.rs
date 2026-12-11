@@ -601,3 +601,45 @@ async fn an_accept_error_does_not_kill_the_listener() {
     token.cancel();
     let _ = serve.await;
 }
+
+/// The admin media listener's service factory goes through the same accept
+/// loop, so its per-IP cap closes an extra socket from one peer as well.
+#[tokio::test]
+async fn the_service_factory_listener_enforces_the_per_ip_cap() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let token = tokio_util::sync::CancellationToken::new();
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_service_with(
+        listener,
+        |_peer| async {
+            tower::service_fn(|_req: hyper::Request<hyper::body::Incoming>| async {
+                Ok::<_, std::convert::Infallible>(axum::response::Response::new(
+                    axum::body::Body::empty(),
+                ))
+            })
+        },
+        token.clone(),
+        crate::origin::ServeOptions {
+            max_per_ip: 1,
+            ..crate::origin::ServeOptions::new(Duration::from_secs(5), Duration::from_secs(5))
+        },
+    ));
+
+    let mut held = TcpStream::connect(addr).await.unwrap();
+    held.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let mut over = TcpStream::connect(addr).await.unwrap();
+    let mut buf = [0u8; 1];
+    let read = tokio::time::timeout(Duration::from_secs(2), over.read(&mut buf)).await;
+    assert!(
+        matches!(read, Ok(Ok(0)) | Ok(Err(_))),
+        "the service-factory listener must close a second socket from the same IP: {read:?}"
+    );
+
+    drop(held);
+    token.cancel();
+    let _ = serve.await;
+}

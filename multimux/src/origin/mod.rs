@@ -550,6 +550,21 @@ pub(crate) const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 ///
 /// The origin's listeners are served through hyper-util's auto builder, so
 /// one listener accepts both HTTP/1.1 and h2c prior-knowledge connections.
+macro_rules! router_service_factory {
+    ($app:expr) => {{
+        let app = $app.clone();
+        move |remote: std::net::SocketAddr, local: Option<std::net::SocketAddr>| {
+            let app = app.clone();
+            std::future::ready({
+                use axum::extract::connect_info::ConnectInfo;
+                use tower::Layer as _;
+                axum::Extension(ConnectInfo(remote))
+                    .layer(axum::Extension(local.map(LocalAddr::new)).layer(app))
+            })
+        }
+    }};
+}
+
 pub(crate) async fn serve_hyper_util(
     listener: tokio::net::TcpListener,
     app: axum::Router,
@@ -557,7 +572,6 @@ pub(crate) async fn serve_hyper_util(
 ) -> std::io::Result<()> {
     serve_impl_with_task_gauge(
         listener,
-        app,
         token,
         crate::source::default_timeouts()
             .with_read_idle(HEADER_READ_TIMEOUT)
@@ -566,6 +580,7 @@ pub(crate) async fn serve_hyper_util(
         MAX_CONNECTIONS_PER_IP,
         None,
         |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
+        router_service_factory!(app),
     )
     .await
 }
@@ -623,7 +638,6 @@ where
 {
     serve_impl_with_task_gauge(
         listener,
-        app,
         token,
         crate::source::default_timeouts()
             .with_read_idle(opts.header_read)
@@ -632,6 +646,7 @@ where
         opts.max_per_ip,
         opts.live_tasks,
         accept_source,
+        router_service_factory!(app),
     )
     .await
 }
@@ -649,21 +664,31 @@ fn retain_connected_peers(
 /// incremented when a connection task is spawned and decremented when it
 /// finishes, so a test can assert the finished-task set is reaped (bounded)
 /// rather than accumulating one entry per connection.
-async fn serve_impl_with_task_gauge<A, Fut>(
+async fn serve_impl_with_task_gauge<A, Fut, Make, MakeFut, S>(
     listener: tokio::net::TcpListener,
-    app: axum::Router,
     token: tokio_util::sync::CancellationToken,
     timeouts: broadcast_net::timeouts::Timeouts,
     max_connections: usize,
     max_connections_per_ip: usize,
     live_tasks: Option<Arc<std::sync::atomic::AtomicUsize>>,
     accept_source: A,
+    make_service: Make,
 ) -> std::io::Result<()>
 where
     A: Fn(Arc<tokio::net::TcpListener>) -> Fut + Send + Sync + 'static,
     Fut: std::future::Future<Output = std::io::Result<(tokio::net::TcpStream, std::net::SocketAddr)>>
         + Send
         + 'static,
+    Make: Fn(std::net::SocketAddr, Option<std::net::SocketAddr>) -> MakeFut + Send + Sync + 'static,
+    MakeFut: std::future::Future<Output = S> + Send + 'static,
+    S: tower::Service<
+            hyper::Request<hyper::body::Incoming>,
+            Response = axum::response::Response,
+            Error = std::convert::Infallible,
+        > + Clone
+        + Send
+        + 'static,
+    S::Future: Send + 'static,
 {
     let header_read = timeouts.read_idle;
     let drain = timeouts.write;
@@ -675,6 +700,7 @@ where
     use hyper_util::service::TowerToHyperService;
 
     let listener = Arc::new(listener);
+    let make_service = Arc::new(make_service);
     let conns = Arc::new(tokio::sync::Semaphore::new(max_connections));
     let per_ip_conns = parking_lot::Mutex::new(std::collections::HashMap::<
         std::net::IpAddr,
@@ -753,7 +779,7 @@ where
             }
         };
 
-        let app = app.clone();
+        let make_service = Arc::clone(&make_service);
         let watcher = graceful.watcher();
         if let Some(gauge) = &live_tasks {
             gauge.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -761,11 +787,8 @@ where
         tasks.spawn(async move {
             let _permit = permit;
             let _ip_permit = ip_permit;
-            use axum::extract::connect_info::ConnectInfo;
-            use tower::Layer as _;
             let local_addr = stream.local_addr().ok();
-            let svc = axum::Extension(ConnectInfo(remote_addr as SocketAddr))
-                .layer(axum::Extension(local_addr.map(LocalAddr::new)).layer(app));
+            let svc = make_service(remote_addr as SocketAddr, local_addr).await;
             let mut builder =
                 hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
             builder
@@ -804,13 +827,9 @@ where
     Ok(())
 }
 
-/// `serve_hyper_util` for a caller-supplied per-connection service factory —
-/// the admin media listener's `DynamicMediaService` shape. `build` receives
-/// only the PEER address: the service it builds is a per-request dispatcher
-/// over shared state (`DynamicMediaService` holds an `Arc<RouteRegistry>`, not
-/// the stream), so the stream is never moved into the closure and stays owned
-/// by the connection task for the `TokioIo` wrap below. All timeouts/bounds
-/// are identical to `serve_hyper_util`.
+/// The admin media listener's per-connection service factory, served through
+/// the same accept loop as the media router. It shares the connection caps,
+/// half-close handling and graceful drain with every other listener.
 pub(crate) async fn serve_hyper_util_service<S, F, Fut>(
     listener: tokio::net::TcpListener,
     build: F,
@@ -828,79 +847,55 @@ where
         + 'static,
     S::Future: Send + 'static,
 {
-    use std::sync::Arc;
-
-    use hyper_util::rt::{TokioIo, TokioTimer};
-    use hyper_util::server::graceful::GracefulShutdown;
-    use hyper_util::service::TowerToHyperService;
-
-    let conns = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
-    let graceful = GracefulShutdown::new();
-    let mut tasks = tokio::task::JoinSet::new();
     let build = Arc::new(build);
+    serve_impl_with_task_gauge(
+        listener,
+        token,
+        crate::source::default_timeouts()
+            .with_read_idle(HEADER_READ_TIMEOUT)
+            .with_write(DRAIN_DEADLINE),
+        MAX_CONNECTIONS,
+        MAX_CONNECTIONS_PER_IP,
+        None,
+        |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
+        move |remote, _local| build(remote),
+    )
+    .await
+}
 
-    loop {
-        // Reap finished connection tasks continuously (see `serve_impl`).
-        while tasks.try_join_next().is_some() {}
-
-        let accepted = tokio::select! {
-            () = token.cancelled() => break,
-            accepted = listener.accept() => accepted,
-        };
-        let (stream, remote_addr) = match accepted {
-            Ok(ok) => ok,
-            Err(e) => {
-                tracing::warn!(error = %e, "origin: accept error; backing off and continuing");
-                tokio::select! {
-                    () = token.cancelled() => break,
-                    () = tokio::time::sleep(ACCEPT_BACKOFF) => {}
-                }
-                continue;
-            }
-        };
-        let permit = match conns.clone().try_acquire_owned() {
-            Ok(p) => p,
-            Err(_) => {
-                tracing::warn!("origin: connection cap reached; closing the accepted socket");
-                drop(stream);
-                continue;
-            }
-        };
-
-        let build = Arc::clone(&build);
-        let watcher = graceful.watcher();
-        tasks.spawn(async move {
-            let _permit = permit;
-            let svc = build(remote_addr).await;
-            let mut builder =
-                hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
-            builder
-                .http1()
-                .timer(TokioTimer::new())
-                .header_read_timeout(Some(HEADER_READ_TIMEOUT))
-                .keep_alive(true);
-            builder
-                .http2()
-                .timer(TokioTimer::new())
-                .max_concurrent_streams(Some(DEFAULT_H2_MAX_CONCURRENT_STREAMS))
-                .keep_alive_interval(Some(H2_KEEP_ALIVE_INTERVAL))
-                .keep_alive_timeout(H2_KEEP_ALIVE_TIMEOUT);
-            let io = TokioIo::new(stream);
-            let conn = builder.serve_connection(io, TowerToHyperService::new(svc));
-            let _ = watcher.watch(conn).await;
-        });
-    }
-
-    if tokio::time::timeout(DRAIN_DEADLINE, graceful.shutdown())
-        .await
-        .is_err()
-    {
-        tracing::warn!("origin: draining connections past the deadline; force-closing");
-        tasks.abort_all();
-    }
-    while tasks.join_next().await.is_some() {}
-    drop(conns);
-    Ok(())
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) async fn serve_hyper_util_service_with<S, F, Fut>(
+    listener: tokio::net::TcpListener,
+    build: F,
+    token: tokio_util::sync::CancellationToken,
+    opts: ServeOptions,
+) -> std::io::Result<()>
+where
+    F: Fn(std::net::SocketAddr) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = S> + Send + 'static,
+    S: tower::Service<
+            hyper::Request<hyper::body::Incoming>,
+            Response = axum::response::Response,
+            Error = std::convert::Infallible,
+        > + Clone
+        + Send
+        + 'static,
+    S::Future: Send + 'static,
+{
+    let build = Arc::new(build);
+    serve_impl_with_task_gauge(
+        listener,
+        token,
+        crate::source::default_timeouts()
+            .with_read_idle(opts.header_read)
+            .with_write(opts.drain),
+        opts.max_connections,
+        opts.max_per_ip,
+        opts.live_tasks,
+        |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
+        move |remote, _local| build(remote),
+    )
+    .await
 }
 
 /// Middleware gating every route in the router it wraps (see [`router`], the
