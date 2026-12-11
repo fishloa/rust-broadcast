@@ -1368,6 +1368,10 @@ impl DashSource {
             }
             Output::Samples { track_id, samples } => self.on_samples(track_id, samples),
             Output::Discontinuity => self.events.push_back(Event::Discontinuity),
+            Output::PresentFrom { track_id, pts } => self.events.push_back(Event::PresentFrom {
+                track: track_id,
+                pts,
+            }),
             Output::TrackDropped { cause, .. } => self.on_dropped(cause),
             Output::TrackSkipped {
                 track_id, fourcc, ..
