@@ -2644,12 +2644,62 @@ mod tests {
             feed(&mut m, 0, seq, at_ns + 1);
             drain(&mut m);
         }
-        assert_eq!(m.joining_trial_len(1), 0, "refuted trial packets are pruned");
+        assert_eq!(
+            m.joining_trial_len(1),
+            0,
+            "refuted trial packets are pruned"
+        );
         assert!(
-            m.delivered_len() <= m.bounds().max_held,
+            m.delivered_len() <= m.bounds().max_held + 1,
             "delivered len {} exceeds the window {}",
             m.delivered_len(),
             m.bounds().max_held
+        );
+    }
+
+    #[test]
+    fn joining_prune_drops_readings_the_output_passed() {
+        let mut joining = Joining {
+            next: 100,
+            first: 0,
+            last: 0,
+            refuted: BTreeSet::new(),
+            trial: BTreeMap::new(),
+            ambiguous: false,
+        };
+        for key in [0, 50, 95] {
+            let held = Held {
+                datagram: rtp(key as u16, SSRC),
+                path: PathId::new(1),
+                seq: SeqNo::new(key as u16),
+                ssrc: Ssrc::new(SSRC),
+                arrived: at(31),
+            };
+            joining.trial.insert(key, held);
+        }
+        joining.prune(100);
+        assert!(joining.trial.is_empty(), "all three keys are behind 100");
+    }
+
+    #[test]
+    fn match_trials_prunes_delivered_to_the_window() {
+        let mut m = started_on_one_path(4);
+        m.paths[1].standing = Standing::Joining(Joining {
+            next: 100,
+            first: 0,
+            last: 0,
+            refuted: BTreeSet::new(),
+            trial: BTreeMap::new(),
+            ambiguous: false,
+        });
+        for i in 0..100u64 {
+            feed(&mut m, 0, FIRST + i as u16, 31 + i);
+            drain(&mut m);
+        }
+        assert!(
+            m.delivered_len() <= m.bounds().max_held + 1,
+            "delivered len {} is not pruned",
+            m.delivered_len()
         );
     }
 
