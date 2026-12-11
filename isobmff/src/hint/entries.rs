@@ -1,5 +1,36 @@
 use super::*;
 
+fn write_entry(
+    buf: &mut [u8],
+    format: &[u8; BOX_TYPE_SIZE],
+    need: usize,
+    reserved: &[u8; crate::meta_track::SAMPLE_ENTRY_RESERVED_LEN],
+    data_reference_index: u16,
+    hint_track_version: u16,
+    highest_compatible_version: u16,
+    write_fixed: impl FnOnce(&mut [u8], usize) -> Result<usize>,
+    children: &[impl Serialize<Error = Error>],
+) -> Result<usize> {
+    let mut cursor = crate::meta_track::write_sample_entry_base(
+        buf,
+        format,
+        need,
+        reserved,
+        data_reference_index,
+    )?;
+    cursor = {
+        let mut writer = Writer::at(buf, cursor);
+        writer.u16(hint_track_version, "hint_track_version")?;
+        writer.u16(highest_compatible_version, "highest_compatible_version")?;
+        writer.position()
+    };
+    cursor = write_fixed(buf, cursor)?;
+    for child in children {
+        cursor += child.serialize_into(&mut buf[cursor..])?;
+    }
+    Ok(cursor)
+}
+
 fn entry_len(fixed: usize, children: &[impl Serialize<Error = Error>]) -> usize {
     box_len(
         BOX_HEADER_MIN_SIZE
@@ -270,27 +301,21 @@ impl Serialize for RtpSampleEntry {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
-        let mut cursor = crate::meta_track::write_sample_entry_base(
+        write_entry(
             buf,
             &self.format,
-            need,
+            self.serialized_len(),
             &self.reserved,
             self.data_reference_index,
-        )?;
-        Writer::at(buf, cursor).u16(self.hint_track_version, "hint_track_version")?;
-        cursor += U16_LEN;
-        Writer::at(buf, cursor).u16(
+            self.hint_track_version,
             self.highest_compatible_version,
-            "highest_compatible_version",
-        )?;
-        cursor += U16_LEN;
-        Writer::at(buf, cursor).u32(self.max_packet_size, "maxpacketsize")?;
-        cursor += U32_LEN;
-        for child in &self.children {
-            cursor += child.serialize_into(&mut buf[cursor..])?;
-        }
-        Ok(cursor)
+            |buf, cursor| {
+                let mut writer = Writer::at(buf, cursor);
+                writer.u32(self.max_packet_size, "maxpacketsize")?;
+                Ok(writer.position())
+            },
+            &self.children,
+        )
     }
 }
 
@@ -533,36 +558,31 @@ impl Serialize for Mpeg2TsHintSampleEntry {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
-        let mut cursor = crate::meta_track::write_sample_entry_base(
+        write_entry(
             buf,
             &self.format,
-            need,
+            self.serialized_len(),
             &self.reserved,
             self.data_reference_index,
-        )?;
-        Writer::at(buf, cursor).u16(self.hint_track_version, "hint_track_version")?;
-        cursor += U16_LEN;
-        Writer::at(buf, cursor).u16(
+            self.hint_track_version,
             self.highest_compatible_version,
-            "highest_compatible_version",
-        )?;
-        cursor += U16_LEN;
-        buf[cursor] = self.preceding_bytes_len;
-        cursor += U8_LEN;
-        buf[cursor] = self.trailing_bytes_len;
-        cursor += U8_LEN;
-        let flag = if self.precomputed_only_flag {
-            MPEG2TS_PRECOMPUTED_ONLY
-        } else {
-            0
-        };
-        buf[cursor] = flag | fit_mask(self.reserved_bits, MPEG2TS_RESERVED_MASK, "reserved")?;
-        cursor += U8_LEN;
-        for child in &self.children {
-            cursor += child.serialize_into(&mut buf[cursor..])?;
-        }
-        Ok(cursor)
+            |buf, cursor| {
+                let mut writer = Writer::at(buf, cursor);
+                writer.u8(self.preceding_bytes_len, "preceding_bytes_len")?;
+                writer.u8(self.trailing_bytes_len, "trailing_bytes_len")?;
+                let flag = if self.precomputed_only_flag {
+                    MPEG2TS_PRECOMPUTED_ONLY
+                } else {
+                    0
+                };
+                writer.u8(
+                    flag | fit_mask(self.reserved_bits, MPEG2TS_RESERVED_MASK, "reserved")?,
+                    "reserved",
+                )?;
+                Ok(writer.position())
+            },
+            &self.children,
+        )
     }
 }
 
@@ -718,29 +738,22 @@ impl Serialize for FdHintSampleEntry {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
-        let mut cursor = crate::meta_track::write_sample_entry_base(
+        write_entry(
             buf,
             &FD_HINT_SAMPLE_ENTRY,
-            need,
+            self.serialized_len(),
             &self.reserved,
             self.data_reference_index,
-        )?;
-        Writer::at(buf, cursor).u16(self.hint_track_version, "hint_track_version")?;
-        cursor += U16_LEN;
-        Writer::at(buf, cursor).u16(
+            self.hint_track_version,
             self.highest_compatible_version,
-            "highest_compatible_version",
-        )?;
-        cursor += U16_LEN;
-        Writer::at(buf, cursor).u16(self.partition_entry_id, "partition_entry_id")?;
-        cursor += U16_LEN;
-        Writer::at(buf, cursor).u16(self.fec_overhead, "fec_overhead")?;
-        cursor += U16_LEN;
-        for child in &self.children {
-            cursor += child.serialize_into(&mut buf[cursor..])?;
-        }
-        Ok(cursor)
+            |buf, cursor| {
+                let mut writer = Writer::at(buf, cursor);
+                writer.u16(self.partition_entry_id, "partition_entry_id")?;
+                writer.u16(self.fec_overhead, "fec_overhead")?;
+                Ok(writer.position())
+            },
+            &self.children,
+        )
     }
 }
 
