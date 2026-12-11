@@ -42,7 +42,7 @@ use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::ids::TrackId;
 use broadcast_core::len::{fit_mask, need_in, need_out};
-use broadcast_core::wire::Reader;
+use broadcast_core::wire::{Reader, Writer};
 
 use broadcast_core::{Parse, Serialize};
 

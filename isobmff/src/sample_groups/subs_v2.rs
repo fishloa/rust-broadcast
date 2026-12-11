@@ -91,7 +91,10 @@ impl SubsampleProperties {
                 u8::BITS * n as u32,
                 "codec_specific_parameters",
             )?;
-            buf[c..c + n].copy_from_slice(&csp.value.to_be_bytes()[MAX_CSP_LEN - n..]);
+            Writer::at(buf, c).bytes(
+                &csp.value.to_be_bytes()[MAX_CSP_LEN - n..],
+                "codec_specific_parameters",
+            )?;
             c += n;
         }
         Ok(c)
@@ -373,7 +376,7 @@ impl Serialize for SubSampleInformationBoxV2 {
             false,
         )?;
         let entry_count = broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?;
-        buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&entry_count.to_be_bytes());
+        Writer::at(buf, c).u32(entry_count, "subs entry_count")?;
         c += core::mem::size_of::<u32>();
         let mut cfg = fit_mask(self.reserved, SUBS_CFG_RESERVED_MASK, "reserved")?;
         if self.is_size_16_bits {
@@ -390,19 +393,17 @@ impl Serialize for SubSampleInformationBoxV2 {
             LONG_REF_BITS
         };
         for e in &self.entries {
-            buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&e.sample_delta.to_be_bytes());
+            Writer::at(buf, c).u32(e.sample_delta, "subs sample_delta")?;
             let count = broadcast_core::len::fit_u16(e.subsamples.len(), "subsample_count")?;
-            buf[c + core::mem::size_of::<u32>()..c + SUBS_ENTRY_HEADER_LEN]
-                .copy_from_slice(&count.to_be_bytes());
+            Writer::at(buf, c + core::mem::size_of::<u32>()).u16(count, "subsample_count")?;
             c += SUBS_ENTRY_HEADER_LEN;
             for s in &e.subsamples {
                 if self.is_size_16_bits {
                     let v =
                         broadcast_core::len::fit_u16(s.subsample_size as usize, "subsample_size")?;
-                    buf[c..c + core::mem::size_of::<u16>()].copy_from_slice(&v.to_be_bytes());
+                    Writer::at(buf, c).u16(v, "subs subsample_size")?;
                 } else {
-                    buf[c..c + core::mem::size_of::<u32>()]
-                        .copy_from_slice(&s.subsample_size.to_be_bytes());
+                    Writer::at(buf, c).u32(s.subsample_size, "subs subsample_size")?;
                 }
                 c += self.size_len();
                 match s.source {
@@ -416,8 +417,7 @@ impl Serialize for SubSampleInformationBoxV2 {
                             buf[c] = HAS_REFERENCE_BIT | idx as u8;
                         } else {
                             let w = u16::from(HAS_REFERENCE_BIT) << u8::BITS | idx;
-                            buf[c..c + core::mem::size_of::<u16>()]
-                                .copy_from_slice(&w.to_be_bytes());
+                            Writer::at(buf, c).u16(w, "subs reference_idx")?;
                         }
                         c += self.ref_len();
                     }
@@ -540,7 +540,7 @@ impl Serialize for SubSampleReferenceTableBox {
             buf[c] = HAS_REFERENCE_BIT | count as u8;
             c += 1;
         } else {
-            buf[c..c + core::mem::size_of::<u16>()].copy_from_slice(&count.to_be_bytes());
+            Writer::at(buf, c).u16(count, "ssrt entry_count")?;
             c += core::mem::size_of::<u16>();
         }
         for p in &self.entries {

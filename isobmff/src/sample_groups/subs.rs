@@ -196,33 +196,32 @@ impl Serialize for SubSampleInformationBox {
             false,
         )?;
         let entry_count = broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?;
-        buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&entry_count.to_be_bytes());
+        Writer::at(buf, c).u32(entry_count, "subs entry_count")?;
         c += core::mem::size_of::<u32>();
         for entry in &self.entries {
-            buf[c..c + core::mem::size_of::<u32>()]
-                .copy_from_slice(&entry.sample_delta.to_be_bytes());
+            Writer::at(buf, c).u32(entry.sample_delta, "subs sample_delta")?;
             c += core::mem::size_of::<u32>();
             let subsample_count =
                 broadcast_core::len::fit_u16(entry.subsamples.len(), "subsample_count")?;
-            buf[c..c + core::mem::size_of::<u16>()].copy_from_slice(&subsample_count.to_be_bytes());
+            Writer::at(buf, c).u16(subsample_count, "subs subsample_count")?;
             c += core::mem::size_of::<u16>();
             for ss in &entry.subsamples {
                 if self.version == 1 {
-                    buf[c..c + core::mem::size_of::<u32>()]
-                        .copy_from_slice(&ss.subsample_size.to_be_bytes());
+                    Writer::at(buf, c).u32(ss.subsample_size, "subs subsample_size")?;
                     c += core::mem::size_of::<u32>();
                 } else {
                     let subsample_size =
                         broadcast_core::len::fit_u16(ss.subsample_size as usize, "subsample_size")?;
-                    buf[c..c + core::mem::size_of::<u16>()]
-                        .copy_from_slice(&subsample_size.to_be_bytes());
+                    Writer::at(buf, c).u16(subsample_size, "subs subsample_size")?;
                     c += core::mem::size_of::<u16>();
                 }
                 buf[c] = ss.subsample_priority;
                 buf[c + 1] = ss.discardable;
                 c += core::mem::size_of::<u16>();
-                buf[c..c + core::mem::size_of::<u32>()]
-                    .copy_from_slice(&ss.codec_specific_parameters.to_be_bytes());
+                Writer::at(buf, c).u32(
+                    ss.codec_specific_parameters,
+                    "subs codec_specific_parameters",
+                )?;
                 c += core::mem::size_of::<u32>();
             }
         }
