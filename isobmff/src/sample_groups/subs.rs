@@ -186,8 +186,7 @@ impl Serialize for SubSampleInformationBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "SubSampleInformationBox")?;
-        let mut c = 0;
-        c += crate::box_types::write_full_box_header(
+        let start = crate::box_types::write_full_box_header(
             buf,
             b"subs",
             need,
@@ -195,37 +194,34 @@ impl Serialize for SubSampleInformationBox {
             self.flags,
             false,
         )?;
-        let entry_count = broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?;
-        Writer::at(buf, c).u32(entry_count, "subs entry_count")?;
-        c += core::mem::size_of::<u32>();
+        let mut writer = Writer::at(buf, start);
+        writer.u32(
+            broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?,
+            "subs entry_count",
+        )?;
         for entry in &self.entries {
-            Writer::at(buf, c).u32(entry.sample_delta, "subs sample_delta")?;
-            c += core::mem::size_of::<u32>();
-            let subsample_count =
-                broadcast_core::len::fit_u16(entry.subsamples.len(), "subsample_count")?;
-            Writer::at(buf, c).u16(subsample_count, "subs subsample_count")?;
-            c += core::mem::size_of::<u16>();
+            writer.u32(entry.sample_delta, "subs sample_delta")?;
+            writer.u16(
+                broadcast_core::len::fit_u16(entry.subsamples.len(), "subsample_count")?,
+                "subs subsample_count",
+            )?;
             for ss in &entry.subsamples {
                 if self.version == 1 {
-                    Writer::at(buf, c).u32(ss.subsample_size, "subs subsample_size")?;
-                    c += core::mem::size_of::<u32>();
+                    writer.u32(ss.subsample_size, "subs subsample_size")?;
                 } else {
-                    let subsample_size =
-                        broadcast_core::len::fit_u16(ss.subsample_size as usize, "subsample_size")?;
-                    Writer::at(buf, c).u16(subsample_size, "subs subsample_size")?;
-                    c += core::mem::size_of::<u16>();
+                    writer.u16(
+                        broadcast_core::len::fit_u16(ss.subsample_size as usize, "subsample_size")?,
+                        "subs subsample_size",
+                    )?;
                 }
-                buf[c] = ss.subsample_priority;
-                buf[c + 1] = ss.discardable;
-                c += core::mem::size_of::<u16>();
-                Writer::at(buf, c).u32(
+                writer.bytes(&[ss.subsample_priority, ss.discardable], "subsample flags")?;
+                writer.u32(
                     ss.codec_specific_parameters,
                     "subs codec_specific_parameters",
                 )?;
-                c += core::mem::size_of::<u32>();
             }
         }
-        Ok(c)
+        Ok(writer.position())
     }
 }
 
