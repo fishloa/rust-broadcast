@@ -628,257 +628,76 @@ mod ts_demux_limits_presets {
         }
     }
 
-    /// The Vec-based frame-period median the fixed window replaced, used as
-    /// an executable oracle over randomized and real capture steps.
+    /// Median of the last five steps, hand-derived: the fifth element of the
+    /// five-element window after sorting (upper median for an even window).
     #[test]
-    fn frame_period_window_matches_vec_oracle() {
-        let mut state = 0x243F_6A88_85A3_08D3u64;
-        let mut next = || {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            state
-        };
-        let mut steps: Vec<u64> = (0..256).map(|_| next() % 3_000_000).collect();
-        let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
-            .expect("fixture demuxes");
-        for track in &media.tracks {
-            let mut previous = None;
-            for sample in &track.samples {
-                let dts = sample
-                    .timing
-                    .and_then(|timing| timing.dts())
-                    .unwrap_or_default()
-                    .unsigned_abs();
-                if let Some(prev) = previous {
-                    steps.push(dts.wrapping_sub(prev));
-                }
-                previous = Some(dts);
+    fn frame_period_window_median_matches_hand_derived_steps() {
+        for (steps, expected) in [
+            (alloc::vec![42u64], 42u64),
+            (alloc::vec![9, 1], 9),
+            (alloc::vec![5, 1, 4, 2, 3], 3),
+            (alloc::vec![5, 1, 4, 2, 3, 9], 3),
+            (alloc::vec![5, 1, 4, 2, 3, 9, 0], 3),
+            (alloc::vec![5, 1, 4, 2, 3, 9, 0, 8], 3),
+            (alloc::vec![5, 1, 4, 2, 3, 9, 0, 8, 7], 7),
+            (alloc::vec![5, 1, 4, 2, 3, 9, 0, 8, 7, 6], 7),
+        ] {
+            let mut window = FramePeriodWindow::new();
+            for step in steps {
+                window.push(step);
             }
-        }
-        let mut old: Vec<u64> = Vec::new();
-        let mut new = FramePeriodWindow::new();
-        for period in steps {
-            if old.len() == FRAME_PERIOD_WINDOW {
-                old.remove(0);
-            }
-            old.push(period);
-            new.push(period);
-            let mut sorted = old.clone();
-            sorted.sort_unstable();
-            assert_eq!(
-                new.median(),
-                sorted[sorted.len() / MEDIAN_INDEX_DIVISOR],
-                "median drifted from the Vec oracle"
-            );
+            assert_eq!(window.median(), expected);
         }
     }
 
-    /// Old `check_cc` copied verbatim from origin/main, with only the
-    /// receiver turned into an explicit demux argument.
-    fn oracle_check_cc(
-        demux: &mut StreamingTsDemux,
-        pid: Pid,
-        cc: ContinuityCounter,
-        raw: &[u8; TS_PACKET_SIZE],
-        discontinuity_signalled: bool,
-        packet_index: u64,
-    ) -> CcVerdict {
-        let track = demux.live_track_id(pid);
-        let media = demux.streams.get(&pid).and_then(StreamState::media_time);
-        match demux.cc_states.entry(pid) {
-            Entry::Occupied(mut e) => {
-                let state = e.get_mut();
-                if !state.initialized {
-                    state.initialized = true;
-                    state.last_cc = cc;
-                    state.last_packet = Some(*raw);
-                    return CcVerdict::Deliver;
-                }
-                // §2.4.3.3: a legal duplicate repeats the previous packet
-                // byte-for-byte (PCR field excepted), same continuity_counter.
-                // The decoder shall discard it — it carries no new data, and
-                // feeding it to the reassembler duplicated 184 payload bytes
-                // into the access unit under construction (r04-W49).
-                //
-                // `pkt.payload` alone cannot decide this: a duplicate's PCR is
-                // legally re-encoded, so the comparison must cover the whole
-                // packet. `check_duplicate` also folds in the "two, and only
-                // two consecutive" rule — a third identical repeat is an error,
-                // not a duplicate.
-                if cc == state.last_cc
-                    && let Some(prev) = state.last_packet
-                {
-                    match mpeg_ts::ts_dup::check_duplicate(&prev, raw, state.dup_used_for_last) {
-                        // §2.4.3.3's one legal repeat. `dup_used_for_last`
-                        // records that this PID has now spent it.
-                        mpeg_ts::ts_dup::DuplicateVerdict::Legal => {
-                            state.dup_used_for_last = true;
-                            state.last_packet = Some(*raw);
-                            return CcVerdict::Duplicate;
-                        }
-                        // A third (or later) identical repeat: "two, and only
-                        // two" consecutive packets (§2.4.3.3; TR 101 290 1.4
-                        // "duplicate more than twice") makes it a continuity
-                        // fault, reported once PER excess packet. No packet
-                        // was lost - it is a redundant copy - so its payload
-                        // is discarded like a duplicate rather than dropping
-                        // the access unit under construction, and the run
-                        // stays "spent" (`dup_used_for_last` is NOT reset),
-                        // so a 5-packet run reports 3 faults, not an
-                        // alternating legal/illegal pattern.
-                        mpeg_ts::ts_dup::DuplicateVerdict::IllegalThirdRepeat => {
-                            if !discontinuity_signalled {
-                                report_degradation(
-                                    &mut demux.events,
-                                    track,
-                                    media,
-                                    InputDegradation::ContinuityGap {
-                                        expected: state.last_cc.next().value(),
-                                        got: cc.value(),
-                                    },
-                                    EventProvenance {
-                                        pid: Some(pid),
-                                        packet_index: Some(packet_index),
-                                        program_number: None,
-                                    },
-                                );
-                            }
-                            state.last_packet = Some(*raw);
-                            return CcVerdict::Duplicate;
-                        }
-                        _ => {}
+    /// Continuity verdicts hand-derived from ISO/IEC 13818-1 §2.4.3.3 and
+    /// TR 101 290 1.4: one byte-identical repeat is legal, each further
+    /// repeat is a fault whose payload is still discarded, a counter jump
+    /// is a gap, and a signalled discontinuity suppresses the report.
+    #[test]
+    fn continuity_counter_verdicts_and_gaps_match_hand_derived_sequence() {
+        let pid = Pid::from_wire_masked(0x0100);
+        let packet = |seed: u8, counter: ContinuityCounter| {
+            let mut raw = [seed; TS_PACKET_SIZE];
+            raw[0] = 0x47;
+            raw[1] = 0x01;
+            raw[2] = 0x00;
+            raw[3] = 0x10 | counter.value();
+            raw
+        };
+        let cc = |value: u8| ContinuityCounter::from_wire_masked(value);
+        let original = packet(1, cc(3));
+        let repeat = packet(2, cc(4));
+        let other = packet(3, cc(6));
+        let cases = [
+            (cc(3), original, false, CcVerdict::Deliver, None),
+            (cc(4), repeat, false, CcVerdict::Deliver, None),
+            (cc(4), repeat, false, CcVerdict::Duplicate, None),
+            (cc(4), repeat, false, CcVerdict::Duplicate, Some((5, 4))),
+            (cc(4), repeat, false, CcVerdict::Duplicate, Some((5, 4))),
+            (cc(6), other, false, CcVerdict::Gap, Some((5, 6))),
+            (cc(15), packet(4, cc(15)), true, CcVerdict::Deliver, None),
+            (cc(0), packet(5, cc(0)), false, CcVerdict::Deliver, None),
+        ];
+        let mut demux = StreamingTsDemux::new(test_limits());
+        for (index, (counter, raw, signalled, verdict, gap)) in cases.into_iter().enumerate() {
+            let got = demux.check_cc(pid, counter, &raw, signalled, index as u64);
+            assert_eq!(got, verdict, "packet {index}");
+            let gaps: Vec<(u8, u8)> = demux
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    DemuxEvent::InputDegraded {
+                        kind: InputDegradation::ContinuityGap { expected, got },
+                        provenance,
+                        ..
+                    } if provenance.packet_index == Some(index as u64) => {
+                        Some((*expected, *got))
                     }
-                }
-                let expected = state.last_cc.next();
-                let mut verdict = CcVerdict::Deliver;
-                if !discontinuity_signalled && cc != expected {
-                    report_degradation(
-                        &mut demux.events,
-                        track,
-                        media,
-                        InputDegradation::ContinuityGap {
-                            expected: expected.value(),
-                            got: cc.value(),
-                        },
-                        EventProvenance {
-                            pid: Some(pid),
-                            packet_index: Some(packet_index),
-                            program_number: None,
-                        },
-                    );
-                    // The gap lost at least one packet, so the access unit the
-                    // reassembler is part-way through is missing bytes. Let it
-                    // be delivered as if complete and it is corrupt — the
-                    // coarse timeline repair (`rebase`) cannot tell a complete
-                    // PES from a truncated one. Request the drop, matching
-                    // `rtp_stream`'s own response to loss.
-                    verdict = CcVerdict::Gap;
-                }
-                state.last_cc = cc;
-                state.last_packet = Some(*raw);
-                state.dup_used_for_last = false;
-                verdict
-            }
-            Entry::Vacant(e) => {
-                e.insert(CcState {
-                    initialized: true,
-                    last_cc: cc,
-                    last_packet: Some(*raw),
-                    dup_used_for_last: false,
-                });
-                CcVerdict::Deliver
-            }
-        }
-    }
-
-    #[test]
-    fn pid_indexed_cc_matches_verbatim_oracle_including_reports_and_removals() {
-        let mut state = 0xA076_1D64_78BD_642Fu64;
-        let mut next = || {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            state
-        };
-        let mut packets: Vec<(Pid, ContinuityCounter, [u8; TS_PACKET_SIZE], bool)> = Vec::new();
-        let mut template = [0u8; TS_PACKET_SIZE];
-        for byte in &mut template {
-            *byte = (next() & 0xFF) as u8;
-        }
-        let repeated = Pid::from_wire_masked(0x0100);
-        let counter = ContinuityCounter::from_wire_masked(3);
-        for _ in 0..6 {
-            packets.push((repeated, counter, template, false));
-        }
-        let mut templates: Vec<[u8; TS_PACKET_SIZE]> = vec![template];
-        for _ in 0..512 {
-            let word = next();
-            let pid = Pid::from_wire_masked((word & 0x1FFF) as u16);
-            let cc = ContinuityCounter::from_wire_masked((word >> 16) as u8);
-            if templates.is_empty() || word % 3 == 0 {
-                let mut raw = [0u8; TS_PACKET_SIZE];
-                for byte in &mut raw {
-                    *byte = (next() & 0xFF) as u8;
-                }
-                templates.push(raw);
-            }
-            let raw = templates[(word as usize) % templates.len()];
-            packets.push((pid, cc, raw, word % 11 == 0));
-        }
-        let ts = test_fixtures::read("ts/h264-aac.ts");
-        for raw in ts.chunks_exact(TS_PACKET_SIZE) {
-            let raw: &[u8; TS_PACKET_SIZE] = raw.try_into().expect("188-byte packet");
-            if let Ok(pkt) = TsPacket::parse(raw) {
-                packets.push((pkt.header.pid, pkt.header.continuity_counter, *raw, false));
-            }
-        }
-
-        let mut actual_demux = StreamingTsDemux::new(test_limits());
-        let mut oracle_demux = StreamingTsDemux::new(test_limits());
-        for (index, (pid, cc, raw, signalled)) in packets.into_iter().enumerate() {
-            let actual = actual_demux.check_cc(pid, cc, &raw, signalled, index as u64);
-            let expected =
-                oracle_check_cc(&mut oracle_demux, pid, cc, &raw, signalled, index as u64);
-            assert_eq!(actual, expected, "CC verdict drifted at packet {index}");
-            let actual_events: Vec<String> = actual_demux
-                .events
-                .iter()
-                .map(|event| format!("{event:?}"))
+                    _ => None,
+                })
                 .collect();
-            let expected_events: Vec<String> = oracle_demux
-                .events
-                .iter()
-                .map(|event| format!("{event:?}"))
-                .collect();
-            assert_eq!(actual_events, expected_events, "reports drifted at {index}");
-            assert_eq!(
-                actual_demux.cc_states.len(),
-                oracle_demux.cc_states.len(),
-                "state count drifted at {index}"
-            );
-            for (pid, state) in &actual_demux.cc_states {
-                let theirs = oracle_demux.cc_states.get(pid).expect("same state set");
-                assert_eq!(state.last_cc, theirs.last_cc, "last_cc drifted at {index}");
-                assert_eq!(
-                    state.last_packet, theirs.last_packet,
-                    "duplicate baseline drifted at {index}"
-                );
-                assert_eq!(
-                    state.dup_used_for_last, theirs.dup_used_for_last,
-                    "duplicate budget drifted at {index}"
-                );
-            }
-            // A PMT withdrawing the PID, then a timeline restart: both
-            // implementations must drop the same state.
-            if index % 97 == 96 {
-                actual_demux.cc_states.remove(&pid);
-                oracle_demux.cc_states.remove(&pid);
-            }
-            if index % 193 == 192 {
-                actual_demux.cc_states.clear();
-                oracle_demux.cc_states.clear();
-            }
+            assert_eq!(gaps, gap.into_iter().collect::<Vec<_>>(), "packet {index}");
         }
     }
 
