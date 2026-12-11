@@ -462,7 +462,7 @@ impl Error {
     pub fn hls_parse(line_no: usize, line: impl AsRef<str>, reason: impl Into<String>) -> Self {
         Self::HlsParse {
             line_no,
-            line: line.as_ref().to_string(),
+            line: String::from(line.as_ref()),
             reason: reason.into(),
         }
     }
