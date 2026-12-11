@@ -54,7 +54,8 @@
 //! from a long silence) is on trial: each sequence-number reading of its
 //! packets that puts them within the window, one per wrap, is open. A
 //! reading is confirmed when one of the path's datagrams equals the stream's
-//! datagram at the same position (a held one byte for byte, a delivered one
+//! datagram at the same position and no other open reading fits the same
+//! datagram (an ambiguity is reported and waits for a distinguishing one) (a held one byte for byte, a delivered one
 //! by two CRC-32s, of the datagram read forwards and backwards, kept for
 //! the last window of positions while a path is on trial and for
 //! `max_skew` after startup), and refuted when it differs.
@@ -240,6 +241,7 @@ const RTCP_PACKET: &str = "RTCP packet";
 const RTP_SEQUENCE: &str = "RTP sequence";
 const RTP_PATH: &str = "RTP path";
 const RTP_PATH_TRIAL: &str = "RTP path trial";
+const RTP_COPY_AMBIGUOUS: &str = "RTP copy ambiguous";
 const MARKER_BIT: u8 = 0x80;
 
 /// A receiver classification by the path differential it absorbs (ST
@@ -646,6 +648,7 @@ struct Joining<D> {
     last: i64,
     refuted: BTreeSet<i64>,
     trial: BTreeMap<i64, Held<D>>,
+    ambiguous: bool,
 }
 
 impl<D> Joining<D> {
@@ -1230,10 +1233,17 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             return;
         }
         if same {
+            if joining.ambiguous && joining.open().count() > 1 {
+                return;
+            }
+            joining.ambiguous = false;
             self.admit(index, wrap);
             return;
         }
         joining.refuted.insert(wrap);
+        if joining.open().count() <= 1 {
+            joining.ambiguous = false;
+        }
         if joining.open().next().is_none() {
             self.reject(index, now);
             return;
@@ -1301,6 +1311,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 last: high.saturating_sub(nearest).div_euclid(WRAP),
                 refuted: BTreeSet::new(),
                 trial: BTreeMap::new(),
+                ambiguous: false,
             });
         }
         if entering && late {
@@ -1316,7 +1327,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         let base = self.label_from(joining.next - REORDER_SPAN, held.seq);
         let bytes = held.datagram.as_ref();
         let mut print = None;
-        let mut confirmed = None;
+        let mut matches = Vec::new();
         let mut refuted = Vec::new();
         let mut reachable = false;
         let mut wanted = false;
@@ -1330,8 +1341,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             };
             match same {
                 Some(true) => {
-                    confirmed = Some(wrap);
-                    break;
+                    matches.push(wrap);
+                    wanted = true;
                 }
                 Some(false) => refuted.push(wrap),
                 None => {
@@ -1344,7 +1355,14 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             return;
         };
         joining.next = joining.next.max(base.saturating_add(1));
-        if let Some(wrap) = confirmed {
+        let mut report_ambiguity = false;
+        if matches.len() > 1 {
+            if !joining.ambiguous {
+                joining.ambiguous = true;
+                report_ambiguity = true;
+            }
+        } else if let Some(&wrap) = matches.first() {
+            joining.ambiguous = false;
             self.admit(index, wrap);
             self.member(held, base.saturating_add(wrap.saturating_mul(WRAP)));
             return;
@@ -1359,6 +1377,13 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         if self.in_outage(now) {
             self.outside(held, false);
             return;
+        }
+        if report_ambiguity {
+            self.report(
+                Severity::Informational,
+                DamageKind::MediaUnitDropped,
+                RTP_COPY_AMBIGUOUS,
+            );
         }
         self.drop_run(index);
         let Standing::Joining(joining) = &mut self.paths[index].standing else {
@@ -2434,20 +2459,36 @@ mod tests {
     /// path on the first reading: the next differing datagram has to decide.
     #[test]
     fn an_ambiguous_confirmation_is_reported_and_waits() {
-        let mut m = started_on_one_path(40_000);
+        let mut m = started_on_one_path(80_000);
+        m.feed((PathId::new(1), rtp(900, SSRC)), at(31)).unwrap();
+        let Standing::Joining(joining) = &m.paths[1].standing else {
+            panic!("the first packet puts the path on trial");
+        };
+        let next = joining.next;
+        let wraps: Vec<i64> = joining.open().take(2).collect();
+        assert_eq!(wraps.len(), 2, "the window holds two readings");
         let d = rtp(777, SSRC);
-        let print = (Fingerprint::of(&d), at(30));
-        m.delivered.insert(500, print);
-        m.delivered.insert(500 + WRAP, print);
-        m.feed((PathId::new(1), d), at(31)).unwrap();
-        assert_eq!(m.confirmed_paths(), [true, false], "the path stays on trial");
+        let base = m.label_from(next - REORDER_SPAN, SeqNo::new(777));
+        let print = (Fingerprint::of(&d), at(31));
+        for wrap in wraps {
+            m.delivered.insert(base + wrap * WRAP, print);
+        }
+        m.feed((PathId::new(1), d), at(32)).unwrap();
+        assert_eq!(
+            m.confirmed_paths(),
+            [true, false],
+            "the path stays on trial"
+        );
         assert_eq!(
             drain(&mut m),
-            [Seen::Damage(
-                DamageKind::MediaUnitDropped,
-                Severity::Informational,
-                "RTP copy ambiguous"
-            )]
+            [
+                TRIAL,
+                Seen::Damage(
+                    DamageKind::MediaUnitDropped,
+                    Severity::Informational,
+                    "RTP copy ambiguous"
+                )
+            ]
         );
     }
 
