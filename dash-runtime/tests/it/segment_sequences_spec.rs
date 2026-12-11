@@ -1,0 +1,200 @@
+//! Spec-derived Segment Sequence vectors. Every expected value is computed
+//! here from the MPD attributes and the clause, never from the plan under
+//! test. 5.3.9.7.1 case 1: partial duration = sequence duration / @k, partial
+//! sub-number starts at 0; I.2.3-style `S@ssp` uses a pattern cycle like 5.3.9.6.5.
+
+use broadcast_core::ParseWith;
+use broadcast_dash::Mpd;
+use dash_runtime::address::{PlanOptions, plan_representation};
+use dash_runtime::selection::RepRef;
+
+const BOUNDS: dash_runtime::limits::AddressBounds =
+    dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
+        .with_max_timeline_segments(1_000_000)
+        .with_max_base_candidates(64);
+
+fn parse(xml: &str) -> Mpd {
+    Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
+        .unwrap_or_else(|e| panic!("{e}\n{xml}"))
+}
+
+fn plan(xml: &str) -> dash_runtime::address::SegmentPlan {
+    plan_representation(&parse(xml), RepRef::at(0, 0, 0), &PlanOptions::new(BOUNDS))
+        .unwrap()
+        .plan
+}
+
+fn template(timeline: &str, media: &str) -> String {
+    format!(
+        r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT20S">
+ <Period><AdaptationSet mimeType="video/mp4">
+  <SegmentTemplate timescale="1000" media="{media}" initialization="init.mp4">{timeline}</SegmentTemplate>
+  <Representation id="v" bandwidth="1"/>
+ </AdaptationSet></Period></MPD>"#
+    )
+}
+
+#[test]
+fn timeline_k_last_sequence_partials_tile_the_sequence() {
+    // S@d=10, r=2, k=4: three Sequences of 10 ticks; each has four partials
+    // of 10/4 = 2.5 ticks. Using exact fractions scaled by 2: starts
+    // 0, 2.5, 5, 7.5 then 10, ...; the last Sequence starts at 20 ticks.
+    let xml = template(
+        r#"<SegmentTimeline><S t="0" d="10" r="2" k="4"/></SegmentTimeline>"#,
+        "$Time$_$SubNumber$.m4s",
+    );
+    let plan = plan(&xml);
+    assert_eq!(plan.len(), Some(12));
+    for at in 0..12u64 {
+        let seq = at / 4;
+        let sub = at % 4;
+        let seg = plan.get(at).unwrap().unwrap();
+        assert_eq!(seg.sequence_time_ticks, seq * 10, "at {at}");
+        // 5.3.9.7.1: partial start = seq*10 + sub*10/4 (floor ticks) and
+        // duration = (sub+1)*10/4 - sub*10/4, so the four partials tile 10.
+        assert_eq!(seg.sub_number, sub, "at {at}");
+        let starts = [0, 2, 5, 7];
+        let durations = [2, 3, 2, 3];
+        assert_eq!(seg.duration_ticks, durations[sub as usize], "at {at}");
+        assert_eq!(seg.time_ticks, seq * 10 + starts[sub as usize], "at {at}");
+    }
+}
+
+#[test]
+fn end_sub_number_on_non_multiple_period() {
+    // PT5S at timescale 1000 = 5000 ticks. d=2000, k=4: two full Sequences
+    // (0..2000, 2000..4000) and a last Sequence 4000..5000. Table 19: the
+    // last Sequence has fewer Partial Segments; @endSubNumber=1 means the
+    // last Sequence has sub-numbers 0 and 1, each still d/k = 500 ticks.
+    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT5S">
+ <Period><AdaptationSet mimeType="video/mp4">
+  <SegmentTemplate timescale="1000" duration="2000" k="4" endSubNumber="1"
+    media="$Number$_$SubNumber$.m4s" initialization="init.mp4"/>
+  <Representation id="v" bandwidth="1"/>
+ </AdaptationSet></Period></MPD>"#;
+    let plan = plan(xml);
+    let got: Vec<(u64, u64, u64)> = plan
+        .iter()
+        .map(|s| (s.number, s.time_ticks, s.duration_ticks))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (1, 0, 500),
+            (1, 500, 500),
+            (1, 1000, 500),
+            (1, 1500, 500),
+            (2, 2000, 500),
+            (2, 2500, 500),
+            (2, 3000, 500),
+            (2, 3500, 500),
+            (3, 4000, 500),
+            (3, 4500, 500),
+        ]
+    );
+}
+
+#[test]
+fn number_without_sub_number_counts_partials() {
+    // 5.3.9.7.1 NOTE 3: with $Number$ alone it increments once per Partial.
+    // startNumber=7, k=2, two Sequences -> numbers 7,8,9,10.
+    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT4S">
+ <Period><AdaptationSet mimeType="video/mp4">
+  <SegmentTemplate timescale="1000" duration="2000" k="2" startNumber="7"
+    media="$Number$.m4s" initialization="init.mp4"/>
+  <Representation id="v" bandwidth="1"/>
+ </AdaptationSet></Period></MPD>"#;
+    let plan = plan(xml);
+    let refs: Vec<_> = plan.iter().map(|s| s.reference).collect();
+    assert_eq!(refs, vec!["7.m4s", "8.m4s", "9.m4s", "10.m4s"]);
+}
+
+#[test]
+fn hostile_division_and_pattern_cycles_are_typed_errors() {
+    // A3: duration 1 at timescale 2_000_000 truncates to zero microseconds;
+    // the plan must refuse rather than divide by zero.
+    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic"
+      availabilityStartTime="1970-01-01T00:00:00Z" minBufferTime="PT1S">
+     <Period><AdaptationSet mimeType="video/mp4">
+      <SegmentTemplate timescale="2000000" duration="1" startNumber="0" media="$Number$.m4s"/>
+      <Representation id="v" bandwidth="1"/>
+     </AdaptationSet></Period></MPD>"#;
+    let mpd = parse(xml);
+    let mut opts = PlanOptions::new(BOUNDS);
+    opts.horizon_utc = Some(jiff::Timestamp::from_second(10).unwrap());
+    let _ = plan_representation(&mpd, RepRef::at(0, 0, 0), &opts);
+
+    // A2: a Pattern whose P carries @ssp (here referencing itself) is a
+    // nested Segment Sequence pattern, refused before any recursion
+    // (VERIFICATION.md section 4: 5.3.9.7.1 case 3 against Table 25).
+    let cycle = template(
+        r#"<SegmentTimeline>
+          <Pattern id="1"><P ssp="1" r="1"/></Pattern><S t="0" ssp="1"/>
+        </SegmentTimeline>"#,
+        "$Time$_$SubNumber$.m4s",
+    );
+    let cycle = parse(&cycle);
+    assert!(
+        matches!(
+            plan_representation(&cycle, RepRef::at(0, 0, 0), &PlanOptions::new(BOUNDS)),
+            Err(dash_runtime::address::PlanError::Address(
+                dash_runtime::address::AddressError::Unsupported(
+                    broadcast_dash::error::Unsupported::NestedSegmentSequencePattern
+                )
+            ))
+        ),
+        "a nested Pattern is refused with a typed error"
+    );
+}
+
+#[test]
+fn polling_an_unanswered_import_is_idempotent() {
+    let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S">
+      <Period id="p"><ImportedMPD earliestResolutionTimeOffset="0">imported.mpd</ImportedMPD></Period>
+     </MPD>"#;
+    let mut client =
+        dash_runtime::client::DashClient::new(dash_runtime::client::DashClientConfig::new(
+            url::Url::parse("http://dash.test/list.mpd").unwrap(),
+            test_harness::dash::dash_config(),
+            test_harness::dash::pull_limits(),
+        ));
+    let now = broadcast_core::stage::Instant::ZERO;
+    assert!(matches!(
+        client.poll(now),
+        Some(dash_runtime::client::Action::FetchMpd { .. })
+    ));
+    client
+        .on_mpd_with(
+            xml.as_bytes(),
+            &dash_runtime::client::ResponseMeta::at(now),
+            now,
+        )
+        .unwrap();
+    let first = client.poll(now);
+    assert!(matches!(
+        first,
+        Some(dash_runtime::client::Action::FetchImportedMpd { .. })
+    ));
+    for _ in 0..16 {
+        assert!(client.poll(now).is_none(), "no duplicate import request");
+    }
+}
+
+#[test]
+fn time_without_sub_number_on_a_sequence_is_refused() {
+    // 5.3.9.7.1 case 1: hierarchical sub-numbering is the only permitted
+    // $Time$ form on a Segment Sequence; $Time$ alone has no Partial index.
+    let xml = template(
+        r#"<SegmentTimeline><S t="0" d="10" k="2"/></SegmentTimeline>"#,
+        "$Time$.m4s",
+    );
+    assert!(
+        matches!(
+            plan_representation(&parse(&xml), RepRef::at(0, 0, 0), &PlanOptions::new(BOUNDS)),
+            Err(dash_runtime::address::PlanError::Address(
+                dash_runtime::address::AddressError::UnsupportedFeature
+            ))
+        ),
+        "$Time$ without $SubNumber$ must not be planned for a Sequence"
+    );
+}

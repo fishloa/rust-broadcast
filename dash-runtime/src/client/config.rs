@@ -64,6 +64,11 @@ pub struct DashConfig {
     /// Age after which a same-source clock anchor is replaced by any new
     /// sample of that source; must be non-zero. `None` never re-syncs on age.
     pub utc_resync: Option<Duration>,
+    /// Most Linked Periods a list MPD may import (5.3.2.6).
+    pub max_imported_mpds: usize,
+    /// Requests made for one alternative MPD (5.16) before its event is
+    /// given up for this execution; must be non-zero.
+    pub alternative_mpd_attempts: u32,
     /// Error bar reported with a clock taken from the host. `ZERO` claims an
     /// exact host clock.
     pub host_clock_uncertainty: Duration,
@@ -312,6 +317,19 @@ const DASH_BOUNDS_MAX_REMEMBERED_DONE_SERVER: usize = 4096;
 const DASH_BOUNDS_MAX_REMEMBERED_DONE_HEADEND: usize = 16 << 10;
 /// Every profile: the old Headend UTC response ceiling, 16 KiB, a hostile-input bound (#4809).
 const DASH_BOUNDS_UTC_MAX_BODY_BYTES: usize = 16 << 10;
+
+/// Embedded: one imported MPD. Device: two. Server: eight. Headend: sixteen.
+const DASH_BOUNDS_MAX_IMPORTED_MPDS_EMBEDDED: usize = 1;
+const DASH_BOUNDS_MAX_IMPORTED_MPDS_DEVICE: usize = 2;
+const DASH_BOUNDS_MAX_IMPORTED_MPDS_SERVER: usize = 8;
+const DASH_BOUNDS_MAX_IMPORTED_MPDS_HEADEND: usize = 16;
+
+/// Embedded: one request per alternative MPD. Device: two. Server and
+/// Headend: three.
+const DASH_BOUNDS_ALTERNATIVE_MPD_ATTEMPTS_EMBEDDED: u32 = 1;
+const DASH_BOUNDS_ALTERNATIVE_MPD_ATTEMPTS_DEVICE: u32 = 2;
+const DASH_BOUNDS_ALTERNATIVE_MPD_ATTEMPTS_SERVER: u32 = 3;
+const DASH_BOUNDS_ALTERNATIVE_MPD_ATTEMPTS_HEADEND: u32 = 3;
 
 /// Embedded: the outstanding segment fetches for this deployment class. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const PULL_MAX_INFLIGHT_SEGMENTS_EMBEDDED: usize = 1;
@@ -587,6 +605,10 @@ pub struct DashBounds {
     pub address: crate::limits::AddressBounds,
     /// See [`DashConfig::utc_max_body_bytes`].
     pub utc_max_body_bytes: usize,
+    /// Most Linked Periods a list MPD may import.
+    pub max_imported_mpds: usize,
+    /// See [`DashConfig::alternative_mpd_attempts`].
+    pub alternative_mpd_attempts: u32,
 }
 
 impl DashBounds {
@@ -608,8 +630,27 @@ impl DashBounds {
                 DASH_BOUNDS_MAX_REMEMBERED_DONE_HEADEND,
             ),
             utc_max_body_bytes: DASH_BOUNDS_UTC_MAX_BODY_BYTES,
+            max_imported_mpds: profile.select(
+                DASH_BOUNDS_MAX_IMPORTED_MPDS_EMBEDDED,
+                DASH_BOUNDS_MAX_IMPORTED_MPDS_DEVICE,
+                DASH_BOUNDS_MAX_IMPORTED_MPDS_SERVER,
+                DASH_BOUNDS_MAX_IMPORTED_MPDS_HEADEND,
+            ),
             address: crate::limits::AddressBounds::for_profile(profile),
+            alternative_mpd_attempts: profile.select(
+                DASH_BOUNDS_ALTERNATIVE_MPD_ATTEMPTS_EMBEDDED,
+                DASH_BOUNDS_ALTERNATIVE_MPD_ATTEMPTS_DEVICE,
+                DASH_BOUNDS_ALTERNATIVE_MPD_ATTEMPTS_SERVER,
+                DASH_BOUNDS_ALTERNATIVE_MPD_ATTEMPTS_HEADEND,
+            ),
         }
+    }
+
+    /// Replace [`Self::alternative_mpd_attempts`].
+    #[must_use]
+    pub const fn with_alternative_mpd_attempts(mut self, attempts: u32) -> Self {
+        self.alternative_mpd_attempts = attempts;
+        self
     }
 
     /// Replace [`Self::rotate_after_failures`].
@@ -623,6 +664,13 @@ impl DashBounds {
     #[must_use]
     pub const fn with_max_remembered_done(mut self, max_remembered_done: usize) -> Self {
         self.max_remembered_done = max_remembered_done;
+        self
+    }
+
+    /// Replace [`Self::max_imported_mpds`].
+    #[must_use]
+    pub const fn with_max_imported_mpds(mut self, max_imported_mpds: usize) -> Self {
+        self.max_imported_mpds = max_imported_mpds;
         self
     }
 
@@ -654,6 +702,8 @@ impl DashConfig {
             utc_max_rtt: timings.utc_max_rtt,
             utc_resync: timings.utc_resync,
             host_clock_uncertainty: timings.host_clock_uncertainty,
+            max_imported_mpds: bounds.max_imported_mpds,
+            alternative_mpd_attempts: bounds.alternative_mpd_attempts,
             live_delay: None,
             availability_margin: timings.availability_margin,
             early_retry: timings.early_retry,
@@ -696,6 +746,9 @@ impl DashConfig {
         }
         if self.min_mpd_refresh.is_zero() {
             return invalid("min_mpd_refresh");
+        }
+        if self.alternative_mpd_attempts == 0 {
+            return invalid("alternative_mpd_attempts");
         }
         if self.rotate_after_failures == 0 {
             return invalid("rotate_after_failures");

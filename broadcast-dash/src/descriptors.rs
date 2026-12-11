@@ -18,11 +18,17 @@ pub const SCHEME_PERIOD_CONNECTIVITY: &str = "urn:mpeg:dash:period-connectivity:
 pub const SCHEME_RESET: &str = "urn:mpeg:dash:reset:2016";
 /// Annex I.2: URL parameter signalling (media Segment requests).
 pub const SCHEME_URLPARAM: &str = "urn:mpeg:dash:urlparam:2014";
+
+/// Extended URL parameters, 2025 signalling (Annex I.3, I.4).
+pub const SCHEME_URLPARAM_2025: &str = "urn:mpeg:dash:urlparam:2025";
 /// Annex I.3: the 2016 extended-parameterization scheme, a superset of
 /// [`SCHEME_URLPARAM`] that this crate does not understand.
 pub const SCHEME_URLPARAM_2016: &str = "urn:mpeg:dash:urlparam:2016";
 /// DASH-IF IOP v4.3: the last Segment number of a live Period.
 pub const SCHEME_LAST_SEGMENT_NUMBER: &str = "http://dashif.org/guidelines/last-segment-number";
+
+/// Segment Sequence Representation signalling (5.3.5.7, Table 14).
+pub const SCHEME_SSR: &str = "urn:mpeg:dash:ssr:2023";
 /// 5.5.3 rule 4: an xlink that removes its element.
 pub const XLINK_RESOLVE_TO_ZERO: &str = "urn:mpeg:dash:resolve-to-zero:2013";
 /// 5.8.5.2.2: the MP4 protection scheme (`ContentProtection`).
@@ -129,7 +135,10 @@ pub const UNDERSTOOD_ESSENTIAL: &[&str] = &[
     SCHEME_PERIOD_CONNECTIVITY,
     SCHEME_RESET,
     SCHEME_URLPARAM,
+    SCHEME_URLPARAM_2016,
+    SCHEME_URLPARAM_2025,
     SCHEME_LAST_SEGMENT_NUMBER,
+    SCHEME_SSR,
 ];
 
 /// Whether this core understands an `EssentialProperty` scheme.
@@ -147,15 +156,17 @@ mod scheme_tests {
         assert_eq!(SCHEME_URLPARAM_2016, "urn:mpeg:dash:urlparam:2016");
         assert_eq!(SCHEME_MP4_PROTECTION, "urn:mpeg:dash:mp4protection:2011");
         assert_ne!(SCHEME_URLPARAM_2016, SCHEME_URLPARAM);
+        assert_eq!(SCHEME_URLPARAM_2025, "urn:mpeg:dash:urlparam:2025");
+        assert_eq!(SCHEME_SSR, "urn:mpeg:dash:ssr:2023");
     }
 
     #[test]
-    fn the_2016_urlparam_scheme_is_not_an_understood_essential_property() {
+    fn the_2016_urlparam_scheme_is_an_understood_essential_property() {
         let d = Descriptor {
             scheme_id_uri: SCHEME_URLPARAM_2016.into(),
             ..Descriptor::default()
         };
-        assert!(!essential_understood(&d));
+        assert!(essential_understood(&d));
         let known = Descriptor {
             scheme_id_uri: SCHEME_URLPARAM.into(),
             ..Descriptor::default()

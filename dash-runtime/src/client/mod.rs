@@ -117,6 +117,7 @@
 //! ```
 
 mod action;
+pub(crate) mod cmcd;
 pub mod config;
 pub(crate) mod demux;
 mod engine;

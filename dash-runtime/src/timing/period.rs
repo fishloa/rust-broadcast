@@ -73,7 +73,8 @@ pub fn period_timings(mpd: &Mpd) -> Vec<PeriodTiming> {
             let start = if let Some(s) = p.start {
                 Some(duration_micros(s))
             } else if i == 0 {
-                (mpd.kind == PresentationType::Static).then_some(0)
+                // 5.3.1.4: a list presentation follows the static rules.
+                matches!(mpd.kind, PresentationType::Static | PresentationType::List).then_some(0)
             } else {
                 let prev = &mpd.periods[i - 1];
                 match (prev.duration, starts[i - 1]) {

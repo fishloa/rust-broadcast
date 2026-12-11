@@ -84,6 +84,11 @@ pub const TABLE: &[Crate] = &[
         app_paths: &[],
         allow: &[
             (
+                "src/av1.rs",
+                "const UVLC_ESCAPE: u32 = u32::MAX;",
+                "AV1 spec 4.10.3: uvlc() escape value (1 << 32) - 1, a coded constant",
+            ),
+            (
                 "src/aac_asc.rs",
                 "const STACK_ASC_MAX: usize = 64;",
                 ALGORITHMIC_BOUND,
@@ -624,6 +629,11 @@ pub const TABLE: &[Crate] = &[
                 ALGORITHMIC_BOUND,
             ),
             (
+                "src/mpd/list.rs",
+                "const DEFAULT_EARLIEST_RESOLUTION_SECONDS: f64 = 60.0;",
+                "ISO/IEC 23009-1:2026 5.3.2.6.2 defines this schema default; the MPD may override it.",
+            ),
+            (
                 "src/timing/live_edge.rs",
                 "const UNBOUNDED_COUNT: u64 = u64::MAX / 2;",
                 SENTINEL,
@@ -673,7 +683,32 @@ pub const TABLE: &[Crate] = &[
         allow: &[
             (
                 "src/model.rs",
+                "pub max_duration: Option<u64>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
                 "pub max_playout_rate: Option<f64>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_width: Option<u32>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_bandwidth: Option<u32>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_height: Option<u32>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_frame_rate: Option<String>,",
                 OPTIONAL_ATTRIBUTE,
             ),
             (

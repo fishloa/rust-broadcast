@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "@svta/cml-cmcd": "2.8.4"
+  }
+}

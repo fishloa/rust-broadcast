@@ -4183,6 +4183,9 @@ pub enum SampleEntryVariant {
     Text(Box<crate::meta_track::TextMetaDataSampleEntry>),
     /// URI metadata sample entry (`urim`) — §12.3.3.
     Urim(Box<crate::meta_track::UriMetaDataSampleEntry>),
+    /// CMAF Addressable Resource Index sample entry (`cari`) — ISO/IEC
+    /// 23009-1:2026 M.2.
+    Cari(Box<crate::cmaf_ari::CmafAriMetaDataSampleEntry>),
     /// Boxed metadata sample entry (`mebx`) — §12.8.4.1.
     Mebx(Box<crate::meta_track::BoxedMetaDataSampleEntry>),
     /// Region-track sample entry (`rgan`) —
@@ -4351,6 +4354,7 @@ impl SampleEntryVariant {
             Self::Wvtt(_)
             | Self::ClosedCaption(_)
             | Self::Urim(_)
+            | Self::Cari(_)
             | Self::Mebx(_)
             | Self::Rgan(_)
             | Self::ThreeGppMetadata(_)
@@ -4502,6 +4506,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Rgan(e) => e.serialized_len(),
             SampleEntryVariant::Text(e) => e.serialized_len(),
             SampleEntryVariant::Urim(e) => e.serialized_len(),
+            SampleEntryVariant::Cari(e) => e.serialized_len(),
             SampleEntryVariant::Mebx(e) => e.serialized_len(),
             SampleEntryVariant::QuickTimeSound(e) => e.serialized_len(),
             SampleEntryVariant::QuickTimeVideo(e) => e.serialized_len(),
@@ -4564,6 +4569,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Rgan(e) => e.serialize_into(buf),
             SampleEntryVariant::Text(e) => e.serialize_into(buf),
             SampleEntryVariant::Urim(e) => e.serialize_into(buf),
+            SampleEntryVariant::Cari(e) => e.serialize_into(buf),
             SampleEntryVariant::Mebx(e) => e.serialize_into(buf),
             SampleEntryVariant::QuickTimeSound(e) => e.serialize_into(buf),
             SampleEntryVariant::QuickTimeVideo(e) => e.serialize_into(buf),
@@ -4802,6 +4808,11 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         )),
         b"urim" => SampleEntryVariant::Urim(Box::new(
             crate::meta_track::UriMetaDataSampleEntry::parse_box(box_bytes)?,
+        )),
+        b"cari" => SampleEntryVariant::Cari(Box::new(
+            <crate::cmaf_ari::CmafAriMetaDataSampleEntry as broadcast_core::Parse>::parse(
+                box_bytes,
+            )?,
         )),
         b"mebx" => SampleEntryVariant::Mebx(Box::new(
             crate::meta_track::BoxedMetaDataSampleEntry::parse_box(box_bytes)?,
@@ -7116,6 +7127,7 @@ fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntryMediaKind {
         | SampleEntryVariant::Metx(_)
         | SampleEntryVariant::Text(_)
         | SampleEntryVariant::Urim(_)
+        | SampleEntryVariant::Cari(_)
         | SampleEntryVariant::Mebx(_)
         | SampleEntryVariant::Rgan(_)
         | SampleEntryVariant::QuickTimeSound(_)

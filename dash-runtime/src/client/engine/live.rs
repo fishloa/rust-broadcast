@@ -24,6 +24,7 @@ use crate::client::action::{MpdValidators, UtcId};
 use crate::client::config::DashClockPolicy;
 use crate::client::meta::UtcResponse;
 use crate::client::utc_sampler::{Step, UtcSampler};
+use crate::mpd::urls::REQUEST_MPD;
 use crate::timing::clock::{AdoptReason, Anchor, ClockSource, OfferOutcome, OfferPolicy};
 use crate::timing::live_edge::{join_index, oldest_in_window, presentation_delay};
 use crate::timing::period::duration_micros;
@@ -67,7 +68,7 @@ pub(super) struct Live {
     last_forced_resync: Option<Instant>,
     pub(super) refresh: Refresh,
     pub(super) early: BTreeMap<ResourceId, Early>,
-    missing_seen: BTreeSet<RepId>,
+    pub(super) missing_seen: BTreeSet<RepId>,
     announced_clock: Option<ClockSource>,
     wake_utc: Option<i128>,
     mpd_exchange: Exchange,
@@ -123,7 +124,7 @@ fn i128_from_i64(v: i64) -> i128 {
     i128::from(v)
 }
 
-fn timestamp_from_micros_i128(us: i128) -> Option<jiff::Timestamp> {
+pub(super) fn timestamp_from_micros_i128(us: i128) -> Option<jiff::Timestamp> {
     let us = i64::try_from(us.clamp(i128::from(i64::MIN), i128::from(i64::MAX))).ok()?;
     jiff::Timestamp::from_microsecond(us).ok()
 }
@@ -246,6 +247,9 @@ impl DashClient {
         response: &UtcResponse<'_>,
         now: Instant,
     ) -> Result<()> {
+        if let Some(child) = self.alt_child(id.get()) {
+            return child.on_utc_response(id, response, now);
+        }
         self.ensure_live()?;
         let dash = self.dash;
         let sample = {
@@ -271,6 +275,9 @@ impl DashClient {
     /// [`Error::UnrequestedUtc`] when `id` is not the request awaited;
     /// [`Error::Stopped`].
     pub fn on_utc_failure(&mut self, id: UtcId, failure: Failure, _now: Instant) -> Result<()> {
+        if let Some(child) = self.alt_child(id.get()) {
+            return child.on_utc_failure(id, failure, _now);
+        }
         self.ensure_live()?;
         let sampler = self
             .live
@@ -371,7 +378,7 @@ impl DashClient {
         let Some(mpd) = self.mpd.as_ref() else {
             return false;
         };
-        if next >= mpd.periods.len() {
+        if next >= mpd.periods.len() || self.awaiting_import(next) {
             return false;
         }
         mpd.kind == PresentationType::Static
@@ -527,7 +534,23 @@ impl DashClient {
         if let Some(u) = self.update_url() {
             url = u;
         }
-        Some(Action::FetchMpd { url, validators })
+        let (mut sent, mut headers, applied) = self.with_params(&url, REQUEST_MPD, |mpd, query| {
+            crate::mpd::urls::mpd_request_params(mpd, query)
+        });
+        let cmcd = crate::client::cmcd::CmcdRequest {
+            kind: REQUEST_MPD,
+            ..Default::default()
+        };
+        let applied = match (applied, self.cmcd_decorate(&cmcd, &mut sent, &mut headers)) {
+            (Some(a), Some(c)) => Some(format!("{a}&{c}")),
+            (a, c) => a.or(c),
+        };
+        self.mpd_sent = Some((url, sent.clone(), applied));
+        Some(Action::FetchMpd {
+            url: sent,
+            validators,
+            headers,
+        })
     }
 
     fn update_url(&self) -> Option<Url> {
@@ -592,7 +615,7 @@ impl DashClient {
             if let Some(l) = self.live.as_mut() {
                 l.refresh.redirect_url = Some(u.to_string());
             }
-            self.doc_url = Some(u);
+            self.adopt_final_url(u);
         }
         self.note_exchange(now, meta);
         if let Some(l) = self.live.as_mut() {
@@ -610,6 +633,12 @@ impl DashClient {
 
     fn note_exchange(&mut self, now: Instant, meta: &ResponseMeta<'_>) {
         let adopted = meta.final_url.and_then(|f| self.accept_final_url(f));
+        if let Some(u) = adopted {
+            if let Some(l) = self.live.as_mut() {
+                l.refresh.redirect_url = Some(u.to_string());
+            }
+            self.adopt_final_url(u);
+        }
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -619,10 +648,6 @@ impl DashClient {
         }
         if let Some(modified) = meta.last_modified.clone() {
             live.refresh.validators.last_modified = Some(modified);
-        }
-        if let Some(u) = adopted {
-            live.refresh.redirect_url = Some(u.to_string());
-            self.doc_url = Some(u);
         }
         if let Some(date) = meta.date {
             let exch = live.mpd_exchange;
@@ -956,6 +981,7 @@ impl DashClient {
     ) -> Candidate {
         let margin = span_micros(self.dash.availability_margin);
         for _ in 0..MAX_LANE_STEPS {
+            self.position_after_seek(pi, li);
             let lane = &self.periods[pi].lanes[li];
             let Some(rep) = lane.current() else {
                 return Candidate::Idle;
@@ -980,7 +1006,12 @@ impl DashClient {
                             Ok(s) => s.map(|s| s.time_ticks),
                             Err(e) => return Candidate::Unaddressable(address_name(&e)),
                         };
-                        let lane = &mut self.periods[pi].lanes[li];
+                        let entry = plan.get(idx).ok().flatten().map(|s| s.start.as_micros());
+                        let run = &mut self.periods[pi];
+                        if run.entry_us.is_none() {
+                            run.entry_us = entry;
+                        }
+                        let lane = &mut run.lanes[li];
                         let ri = lane.reps.len() - 1;
                         let rep = &mut lane.reps[ri];
                         rep.next_issue = idx;
@@ -1398,7 +1429,8 @@ impl DashClient {
         if patch_location {
             self.notice_once(Notice::PatchIgnored);
         }
-        if event_streams {
+        let unhandled = self.surface_mpd_events();
+        if event_streams && unhandled {
             self.notice_once(Notice::EventStreamIgnored);
         }
         if reset || !self.remap_periods() {
@@ -1657,24 +1689,7 @@ impl DashClient {
     }
 
     fn reset_presentation(&mut self, now: Instant) {
-        self.periods.clear();
-        self.issue = 0;
-        self.deliver = 0;
-        self.queue.clear();
-        self.reqs.clear();
-        self.inflight.clear();
-        self.parked.clear();
-        self.failures.clear_all();
-        self.done.clear();
-        self.remembered_done.clear();
-        self.outstanding = 0;
-        self.rep_loc.clear();
-        self.prev = None;
-        self.inits.clear();
-        if let Some(live) = self.live.as_mut() {
-            live.early.clear();
-            live.missing_seen.clear();
-        }
+        self.clear_requests();
         self.on_clock_ready(now);
     }
 }
@@ -2439,6 +2454,7 @@ mod live_decision_tests {
                 kind: crate::client::engine::ReqKind::Segment,
                 avail_from: Some(from),
                 avail_until: Some(until),
+                segment: None,
             },
         );
         id

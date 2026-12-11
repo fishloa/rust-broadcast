@@ -411,6 +411,9 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     env:
       REQUIRE_EXTERNAL_TOOLS: "1"
+      # The AV1 header oracle (broadcast-bitstream av1_trace_oracle, run by
+      # tools/run-oracles.sh with the pinned ffmpeg 8.1 below) fails, never skips.
+      REQUIRE_FFMPEG_ORACLE: "1"
       MEDIAMTX_VERSION: v1.21.1
       MEDIAMTX_SHA256: 653abc672a3e693f8d3b2717752492fdcfb8072291ec108d03d3dd857411b0ee
       BENTO4_SHA: dc264854d1f76c370b65b18d9f303a95f7f21ab1  # v1.6.0-641
@@ -443,11 +446,12 @@ jobs:
             ${{ runner.temp }}/tsduck.deb
             ${{ runner.temp }}/gpac-install
           key: oracles-${{ env.BENTO4_SHA }}-${{ env.TSDUCK_VERSION }}-${{ env.GPAC_SHA }}
-      - name: Install gpac (MP4Box), ffmpeg (ffprobe), libsrt tools, TSDuck and Bento4 (mp4dump, mp4decrypt, mp4encrypt, mp4fragment)
+      - name: Install gpac (MP4Box), ffmpeg (ffprobe), libsrt and librist tools, tshark (text2pcap), TSDuck and Bento4 (mp4dump, mp4decrypt, mp4encrypt, mp4fragment)
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=5 update
-          sudo apt-get -o Acquire::Retries=5 install -y ffmpeg cmake build-essential pkg-config zlib1g-dev srt-tools libxml2-utils
+          echo "wireshark-common wireshark-common/install-setuid boolean false" | sudo debconf-set-selections
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y ffmpeg cmake build-essential pkg-config zlib1g-dev srt-tools rist-tools libxml2-utils tshark
           deb="${RUNNER_TEMP}/tsduck.deb"
           if [ ! -f "${deb}" ]; then
             curl --fail --silent --show-error --location --retry 5 --output "${deb}" \
@@ -505,6 +509,13 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/ffmpeg-whip"
           tar -xJf "${RUNNER_TEMP}/${FFMPEG_WHIP_ARCHIVE}" -C "${RUNNER_TEMP}/ffmpeg-whip" --strip-components=1
           echo "RUST_BROADCAST_FFMPEG_WHIP=${RUNNER_TEMP}/ffmpeg-whip/bin/ffmpeg" >> "$GITHUB_ENV"
+      # bun runs the SVTA `@svta/cml-cmcd` CMCD oracle (dash-runtime
+      # `cmcd_oracle`), installed with `bun install --frozen-lockfile` from
+      # the committed dash-runtime/tests/oracle/cmcd/bun.lock.
+      - name: Install bun (pinned)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.10
       - name: Dolby Vision and HDR10 boxes through ffprobe and MP4Box
         timeout-minutes: 20
         run: "cargo test -p multimux --all-features --locked --test it -- dovi_route:: hdr10_route::"

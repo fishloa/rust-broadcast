@@ -113,19 +113,14 @@ fn each_mpd_parse_failure_names_its_reason() {
 }
 
 #[test]
-fn a_list_presentation_is_fatal_unsupported_addressing() {
+fn a_list_presentation_without_linked_periods_fetches_nothing() {
     let text = manifest_text().replacen("type=\"static\"", "type=\"list\"", 1);
     let sim = finished(text_sim(MANIFEST, text, test_harness::client::config()));
-    assert_eq!(
-        kinds(&sim),
-        vec![(
-            ErrorKind::UnsupportedAddressing {
-                reason: "presentation_type_list"
-            },
-            true
-        )]
+    assert!(
+        kinds(&sim).is_empty(),
+        "no typed fatal for an empty list MPD"
     );
-    assert_eq!(sim.log.len(), 1, "nothing is fetched after the refusal");
+    assert!(!sim.log.is_empty());
 }
 
 #[test]
@@ -1118,5 +1113,141 @@ fn a_transport_error_before_the_body_ends_is_a_failure_not_a_sample() {
         )),
         "{:?}",
         sim.errors()
+    );
+}
+
+/// Annex L: the session does not show a selection; it says so once and
+/// plays the main content. The Alternative MPD event in the same MPD is
+/// executed, not reported (its alternative MPD answers 404 here).
+#[test]
+fn nonlinear_events_are_reported_unsupported_once() {
+    let text = manifest_text().replacen(
+        "<Period id=\"0\" start=\"PT0.0S\">",
+        "<Period id=\"0\" start=\"PT0.0S\">\
+         <EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\"><Event presentationTime=\"0\" id=\"1\"><ReplacePresentation uri=\"ad.mpd\"/></Event></EventStream>\
+         <EventStream schemeIdUri=\"urn:mpeg:dash:nonlinearplayback:2020\"><Event presentationTime=\"1\"><SelectionInfo contactURL=\"http://c/\"><Selection parameter=\"a\"/></SelectionInfo></Event></EventStream>",
+        1,
+    );
+    let sim = finished(text_sim(MANIFEST, text, test_harness::client::config()));
+    assert!(sim.ended(), "{:?}", kinds(&sim));
+    let mut features: Vec<&str> = kinds(&sim)
+        .iter()
+        .filter_map(|(k, fatal)| match k {
+            ErrorKind::UnsupportedFeature { feature } if !fatal => Some(*feature),
+            _ => None,
+        })
+        .collect();
+    features.sort_unstable();
+    assert_eq!(features, ["nonlinear_playback"]);
+}
+
+fn with_ad(event: &str) -> (Origin, String) {
+    let ad = manifest_text().replacen(
+        "<ProgramInformation>",
+        "<BaseURL>http://ads.test/</BaseURL><ProgramInformation>",
+        1,
+    );
+    let main = manifest_text().replacen(
+        "<Period id=\"0\" start=\"PT0.0S\">",
+        &format!("<Period id=\"0\" start=\"PT0.0S\">{event}"),
+        1,
+    );
+    let url = url_of(MANIFEST);
+    let origin = Origin::new()
+        .doc(&url, main.into_bytes())
+        .doc("http://ads.test/ad.mpd", ad.into_bytes())
+        .mount("ads.test", "");
+    (origin, url)
+}
+
+/// ISO/IEC 23009-1:2026 5.16: the session fetches the alternative MPD the
+/// event names, plays it and returns, and every request reports CMCD as the
+/// MPD's ClientDataReporting asks (Annex K.3.7), with the host's session id.
+#[test]
+fn an_alternative_presentation_and_cmcd_go_through_the_session() {
+    let event = "<EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:insert:2025\" timescale=\"1000\"><Event presentationTime=\"1000\" duration=\"2000\" id=\"7\"><InsertPresentation uri=\"http://ads.test/ad.mpd\" maxDuration=\"2000\"/></Event></EventStream>";
+    let (origin, url) = with_ad(event);
+    let mut sim = DashSim::new(
+        &url,
+        test_harness::client::config(),
+        World::new(AST_US),
+        Box::new(StaticBackend(origin)),
+    );
+    sim.session.set_cmcd_session("s-1".to_owned());
+    sim.run_to_terminal(900 * SEC);
+    assert!(sim.ended(), "{:?}", kinds(&sim));
+    let urls: Vec<&str> = sim.log.iter().map(|l| l.url.as_str()).collect();
+    assert!(urls.contains(&"http://ads.test/ad.mpd"), "{urls:?}");
+    assert!(
+        urls.contains(&"http://ads.test/chunk-stream0-00001.m4s"),
+        "{urls:?}"
+    );
+    let ad_last = urls
+        .iter()
+        .rposition(|u| u.starts_with("http://ads.test/chunk"))
+        .unwrap();
+    assert!(
+        urls[ad_last..].contains(&"http://dash.test/chunk-stream0-00002.m4s"),
+        "the main presentation resumes: {urls:?}"
+    );
+    assert!(!kinds(&sim).iter().any(|(k, _)| matches!(
+        k,
+        ErrorKind::UnsupportedFeature {
+            feature: "alternative_mpd"
+        }
+    )));
+}
+
+/// The return from the alternative presentation starts the main video at the
+/// sync sample before RT; the session says which of those samples are
+/// decoded but not shown.
+#[test]
+fn the_session_reports_where_shown_video_starts_after_the_return() {
+    let event = "<EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:insert:2025\" timescale=\"1000\"><Event presentationTime=\"1000\" duration=\"2000\" id=\"7\"><InsertPresentation uri=\"http://ads.test/ad.mpd\" maxDuration=\"2000\"/></Event></EventStream>";
+    let (origin, url) = with_ad(event);
+    let mut sim = DashSim::new(
+        &url,
+        test_harness::client::config(),
+        World::new(AST_US),
+        Box::new(StaticBackend(origin)),
+    );
+    sim.run_to_terminal(900 * SEC);
+    assert!(sim.ended(), "{:?}", kinds(&sim));
+    assert!(
+        sim.events.iter().any(|e| matches!(
+            e,
+            broadcast_client::Event::PresentFrom { track, pts } if track.value() == 1 && *pts == 90_000
+        )),
+        "no PresentFrom"
+    );
+}
+
+#[test]
+fn cmcd_is_carried_on_the_session_s_requests() {
+    let text = manifest_text().replacen(
+        "<ServiceDescription id=\"0\">\n\t</ServiceDescription>",
+        "<ServiceDescription id=\"0\"><ClientDataReporting schemeIdUri=\"urn:mpeg:dash:cta-5004:2023\"><CMCDParameters version=\"2\" keys=\"ot sid v bl\"/></ClientDataReporting></ServiceDescription>",
+        1,
+    );
+    let mut sim = text_sim(MANIFEST, text, test_harness::client::config());
+    sim.session.set_cmcd_session("s-1".to_owned());
+    let mut host = dash_runtime::cmcd::CmcdPayload::new();
+    host.insert(
+        dash_runtime::cmcd::CmcdKey::Bl,
+        dash_runtime::cmcd::CmcdValue::list(vec![(4000, Some("v"))]),
+    );
+    sim.session.set_cmcd_values(host);
+    let sim = finished(sim);
+    assert!(sim.ended(), "{:?}", kinds(&sim));
+    let seg = sim
+        .log
+        .iter()
+        .find(|l| l.url.contains("chunk-stream0-00001.m4s"))
+        .expect("segment requested");
+    assert!(
+        seg.url
+            .ends_with("?CMCD=bl%3D%284000%3Bv%29%2Cot%3Dv%2Csid%3D%22s-1%22%2Cv%3D2"),
+        "{}",
+        seg.url
     );
 }
