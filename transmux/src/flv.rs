@@ -1656,6 +1656,26 @@ pub fn flv_publisher_caps() -> EnhancedCaps {
         .with_caps_ex(CapsEx::MULTITRACK)
 }
 
+/// The Enhanced RTMP capabilities a play (pull) client built on this crate
+/// states in `connect` ("Enhancing NetConnection connect Command"), so a
+/// server serves it the E-RTMP tracks: every FourCC [`StreamingFlvDemux`]
+/// reads (the ones the muxers write), multitrack messages and `ModEx` with a
+/// `TimestampOffsetNano`.
+///
+/// [`StreamingFlvDemux`]: crate::StreamingFlvDemux
+#[must_use]
+pub fn flv_reader_caps() -> EnhancedCaps {
+    let list = flv_codec::written_fourccs()
+        .iter()
+        .map(|fourcc| CodecKey::FourCc(*fourcc))
+        .collect();
+    EnhancedCaps::new().with_fourcc_list(list).with_caps_ex(
+        CapsEx::MULTITRACK
+            .union(CapsEx::MOD_EX)
+            .union(CapsEx::TIMESTAMP_NANO_OFFSET),
+    )
+}
+
 /// The Enhanced RTMP capabilities an ingest built on this crate states in its
 /// `connect` `_result`: it forwards any codec (`"*": CanForward` in both info
 /// maps; a FourCC the demuxer does not map is reported, never misread), reads
