@@ -139,18 +139,37 @@ impl Reader {
         Ok(range)
     }
 
+    fn queue_whole_box(
+        &mut self,
+        offset: u64,
+        size: u64,
+        end: u64,
+        label: &'static str,
+        limit: u64,
+        pending: fn(ByteRange) -> Pending,
+    ) -> Result<()> {
+        if size > limit {
+            return Err(Error::limit_exceeded(label, limit, size));
+        }
+        let range = ByteRange::new(offset, size);
+        self.request(offset, size)?;
+        self.pending = Some(pending(range));
+        self.pos = end;
+        Ok(())
+    }
+
     pub(super) fn accept_header(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
         let offset = range.offset();
         if bytes.len() < BOX_HEADER_MIN_SIZE {
             // The input ends inside a box header: the bytes cannot describe a
             // box, so the walk stops and reports the tail.
-            let end = offset.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+            let end = offset.saturating_add(crate::reader::helpers::len_u64(bytes));
             if self.at_end(end) {
                 if !bytes.is_empty() {
                     self.warn(Warning::TrailingBytes {
                         box_type: [0u8; BOX_TYPE_SIZE],
                         offset,
-                        carried: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                        carried: crate::reader::helpers::len_u64(bytes),
                     });
                 }
                 self.done = true;
@@ -179,7 +198,7 @@ impl Reader {
                 0
             })
             .min(MAX_BOX_HEADER_BYTES);
-        let supplied = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let supplied = crate::reader::helpers::len_u64(bytes);
         if supplied < required && range.len() < required {
             let len = match self.config.total_len {
                 Some(total) => total.saturating_sub(offset).min(required),
@@ -270,63 +289,19 @@ impl Reader {
         }
         self.open_box = Some(ByteRange::new(offset, size));
         if header.box_type.is(b"ftyp") {
-            if size > self.config.limits.max_moov_bytes {
-                return Err(Error::limit_exceeded(
-                    "ftyp size",
-                    self.config.limits.max_moov_bytes,
-                    size,
-                ));
-            }
-            let range = ByteRange::new(offset, size);
-            self.request(offset, size)?;
-            self.pending = Some(Pending::Ftyp(range));
-            self.pos = end;
-            return Ok(());
+            return self.queue_whole_box(offset, size, end, "ftyp size", self.config.limits.max_moov_bytes, Pending::Ftyp);
         }
         if header.box_type.is(b"moov") {
             if self.config.source == Source::ForwardOnly && self.saw_mdat {
                 return Err(Error::MoovAfterMdatForwardOnly);
             }
-            if size > self.config.limits.max_moov_bytes {
-                return Err(Error::limit_exceeded(
-                    "moov size",
-                    self.config.limits.max_moov_bytes,
-                    size,
-                ));
-            }
-            let range = ByteRange::new(offset, size);
-            self.request(offset, size)?;
-            self.pending = Some(Pending::Moov(range));
-            self.pos = end;
-            return Ok(());
+            return self.queue_whole_box(offset, size, end, "moov size", self.config.limits.max_moov_bytes, Pending::Moov);
         }
         if header.box_type.is(b"ssix") {
-            if size > self.config.limits.max_moov_bytes {
-                return Err(Error::limit_exceeded(
-                    "subsegment index size",
-                    self.config.limits.max_moov_bytes,
-                    size,
-                ));
-            }
-            let index = ByteRange::new(offset, size);
-            self.request(offset, size)?;
-            self.pending = Some(Pending::Subsegment(index));
-            self.pos = end;
-            return Ok(());
+            return self.queue_whole_box(offset, size, end, "subsegment index size", self.config.limits.max_moov_bytes, Pending::Subsegment);
         }
         if header.box_type.is(b"sidx") {
-            if size > self.config.limits.max_moov_bytes {
-                return Err(Error::limit_exceeded(
-                    "index size",
-                    self.config.limits.max_moov_bytes,
-                    size,
-                ));
-            }
-            let index = ByteRange::new(offset, size);
-            self.request(offset, size)?;
-            self.pending = Some(Pending::Index(index));
-            self.pos = end;
-            return Ok(());
+            return self.queue_whole_box(offset, size, end, "index size", self.config.limits.max_moov_bytes, Pending::Index);
         }
         if header.box_type.is(b"moof") {
             if let Some(request) = self
@@ -402,11 +377,7 @@ impl Reader {
             self.saw_file_meta = true;
         }
         if header.box_type.is(b"mfra") && size <= self.config.limits.max_metadata_item_bytes {
-            let range = ByteRange::new(offset, size);
-            self.request(offset, size)?;
-            self.pos = end;
-            self.pending = Some(Pending::MfraForm(range));
-            return Ok(());
+            return self.queue_whole_box(offset, size, end, "mfra size", self.config.limits.max_metadata_item_bytes, Pending::MfraForm);
         }
         if header.box_type.is(b"mdat") {
             self.saw_mdat = true;
