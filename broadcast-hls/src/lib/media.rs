@@ -701,7 +701,7 @@ impl MediaPlaylist {
                     other => {
                         return Err(Error::hls_parse(
                             line_no,
-                            line.to_string(),
+                            line,
                             format!("EXT-X-PLAYLIST-TYPE value {other:?} is neither EVENT nor VOD"),
                         ));
                     }
@@ -810,7 +810,7 @@ impl MediaPlaylist {
                 let duration_str = attrs.get("DURATION").ok_or_else(|| {
                     Error::hls_parse(
                         line_no,
-                        line.to_string(),
+                        line,
                         "EXT-X-PART missing required DURATION attribute".to_string(),
                     )
                 })?;
@@ -970,7 +970,7 @@ impl MediaPlaylist {
                 let duration = pending_duration.take().ok_or_else(|| {
                     Error::hls_parse(
                         line_no,
-                        line.to_string(),
+                        line,
                         "media segment URI with no preceding #EXTINF".to_string(),
                     )
                 })?;
@@ -1006,16 +1006,12 @@ impl MediaPlaylist {
         if !saw_extm3u {
             return Err(Error::hls_parse(
                 1,
-                String::new(),
+                "",
                 "missing #EXTM3U header".to_string(),
             ));
         }
         let target_duration = target_duration.ok_or_else(|| {
-            Error::hls_parse(
-                0,
-                String::new(),
-                "missing required #EXT-X-TARGETDURATION".to_string(),
-            )
+            Error::hls_parse(0, "", "missing required #EXT-X-TARGETDURATION".to_string())
         })?;
 
         let mut leftover = [pending_extinf_line, pending_byte_range_line]

@@ -938,7 +938,7 @@ impl ProgramDateTime {
                 .map_err(|_| {
                     crate::Error::hls_parse(
                         0,
-                        trimmed.to_string(),
+                        trimmed,
                         "EXT-X-PROGRAM-DATE-TIME value is not a valid date/time".to_string(),
                     )
                 })?
@@ -946,7 +946,7 @@ impl ProgramDateTime {
         } else {
             return Err(crate::Error::hls_parse(
                 0,
-                trimmed.to_string(),
+                trimmed,
                 "EXT-X-PROGRAM-DATE-TIME value is not a valid ISO 8601 date/time".to_string(),
             ));
         };
@@ -954,7 +954,7 @@ impl ProgramDateTime {
         let ts = jiff::Timestamp::from_millisecond(ms).map_err(|_| {
             crate::Error::hls_parse(
                 0,
-                trimmed.to_string(),
+                trimmed,
                 "EXT-X-PROGRAM-DATE-TIME value is out of range".to_string(),
             )
         })?;

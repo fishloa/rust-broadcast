@@ -955,11 +955,7 @@ impl DateRange {
     /// [`Error::HlsParse`] for a missing `ID` or an unparsable date.
     pub fn parse_tag_line(line: &str) -> Result<Self> {
         let rest = line.strip_prefix(TAG).ok_or_else(|| {
-            Error::hls_parse(
-                0,
-                line.to_string(),
-                "not an EXT-X-DATERANGE tag line".to_string(),
-            )
+            Error::hls_parse(0, line, "not an EXT-X-DATERANGE tag line".to_string())
         })?;
         let attrs = super::scan_attribute_list_wire(rest)?;
 
@@ -970,7 +966,7 @@ impl DateRange {
             .ok_or_else(|| {
                 Error::hls_parse(
                     0,
-                    line.to_string(),
+                    line,
                     "EXT-X-DATERANGE missing required ID attribute".to_string(),
                 )
             })?;

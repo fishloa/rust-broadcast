@@ -182,7 +182,7 @@ impl CustomTag {
     pub fn parse_tag_line(line: &str) -> Result<Self> {
         let body = line
             .strip_prefix('#')
-            .ok_or_else(|| Error::hls_parse(0, line.to_string(), "not a tag line".to_string()))?;
+            .ok_or_else(|| Error::hls_parse(0, line, "not a tag line".to_string()))?;
         let (name, rest) = match body.split_once(':') {
             Some((name, rest)) => (name, Some(rest)),
             None => (body, None),

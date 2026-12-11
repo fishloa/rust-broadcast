@@ -279,7 +279,7 @@ impl MasterPlaylist {
             if m.group_id.is_empty() {
                 return Err(Error::hls_parse(
                     0,
-                    String::new(),
+                    "",
                     "EXT-X-MEDIA GROUP-ID must be non-empty".to_string(),
                 ));
             }
@@ -287,7 +287,7 @@ impl MasterPlaylist {
             if m.name.is_empty() {
                 return Err(Error::hls_parse(
                     0,
-                    String::new(),
+                    "",
                     "EXT-X-MEDIA NAME must be non-empty".to_string(),
                 ));
             }
@@ -296,7 +296,7 @@ impl MasterPlaylist {
                 if m.uri.is_some() {
                     return Err(Error::hls_parse(
                         0,
-                        String::new(),
+                        "",
                         "EXT-X-MEDIA URI MUST NOT be present when TYPE is CLOSED-CAPTIONS"
                             .to_string(),
                     ));
@@ -304,7 +304,7 @@ impl MasterPlaylist {
                 if m.instream_id.is_none() {
                     return Err(Error::hls_parse(
                         0,
-                        String::new(),
+                        "",
                         "EXT-X-MEDIA INSTREAM-ID REQUIRED when TYPE is CLOSED-CAPTIONS".to_string(),
                     ));
                 }
@@ -314,28 +314,28 @@ impl MasterPlaylist {
             if m.forced && m.media_type != MediaType::Subtitles {
                 return Err(Error::hls_parse(
                     0,
-                    String::new(),
+                    "",
                     "EXT-X-MEDIA FORCED MUST NOT be present unless TYPE is SUBTITLES".to_string(),
                 ));
             }
             if m.bit_depth.is_some() && m.media_type != MediaType::Audio {
                 return Err(Error::hls_parse(
                     0,
-                    String::new(),
+                    "",
                     "EXT-X-MEDIA BIT-DEPTH MUST NOT be present unless TYPE is AUDIO".to_string(),
                 ));
             }
             if m.sample_rate.is_some() && m.media_type != MediaType::Audio {
                 return Err(Error::hls_parse(
                     0,
-                    String::new(),
+                    "",
                     "EXT-X-MEDIA SAMPLE-RATE MUST NOT be present unless TYPE is AUDIO".to_string(),
                 ));
             }
             if m.channels.is_some() && m.media_type != MediaType::Audio {
                 return Err(Error::hls_parse(
                     0,
-                    String::new(),
+                    "",
                     "EXT-X-MEDIA CHANNELS MUST NOT be present unless TYPE is AUDIO".to_string(),
                 ));
             }
@@ -374,7 +374,7 @@ impl MasterPlaylist {
                 if !matches!(v.closed_captions, Some(ClosedCaptionsRef::None)) {
                     return Err(Error::hls_parse(
                         0,
-                        String::new(),
+                        "",
                         "EXT-X-STREAM-INF CLOSED-CAPTIONS=NONE must be used on all variants"
                             .to_string(),
                     ));
@@ -495,7 +495,7 @@ impl MasterPlaylist {
                 if pending_stream_inf.is_some() {
                     return Err(Error::hls_parse(
                         line_no,
-                        line.to_string(),
+                        line,
                         "second #EXT-X-STREAM-INF before the first Variant's URI \
                                  line (RFC 8216bis §4.4.6.2)"
                             .to_string(),
@@ -593,7 +593,7 @@ impl MasterPlaylist {
                     pending_stream_inf.take().ok_or_else(|| {
                         Error::hls_parse(
                             line_no,
-                            line.to_string(),
+                            line,
                             "variant URI with no preceding #EXT-X-STREAM-INF".to_string(),
                         )
                     })?;
@@ -639,7 +639,7 @@ impl MasterPlaylist {
         if !saw_extm3u {
             return Err(Error::hls_parse(
                 1,
-                String::new(),
+                "",
                 "missing #EXTM3U header".to_string(),
             ));
         }
@@ -648,7 +648,7 @@ impl MasterPlaylist {
         if pending_stream_inf.is_some() {
             return Err(Error::hls_parse(
                 0,
-                String::new(),
+                "",
                 "#EXT-X-STREAM-INF with no following Variant URI line (RFC 8216bis \
                          §4.4.6.2)"
                     .to_string(),
@@ -805,7 +805,7 @@ pub(super) fn parse_frame_rate(v: &str, line_no: usize, line: &str) -> Result<Fr
     if !is_valid_decimal_token(t, false) {
         return Err(Error::hls_parse(
             line_no,
-            line.to_string(),
+            line,
             format!("FRAME-RATE value {v:?} is not a valid decimal number"),
         ));
     }
@@ -816,7 +816,7 @@ pub(super) fn parse_frame_rate(v: &str, line_no: usize, line: &str) -> Result<Fr
     let out_of_range = || {
         Error::hls_parse(
             line_no,
-            line.to_string(),
+            line,
             format!("FRAME-RATE value {v:?} is out of range"),
         )
     };
@@ -839,7 +839,7 @@ pub(super) fn parse_resolution(v: &str, line_no: usize, line: &str) -> Result<(u
     let h = split.next().ok_or_else(|| {
         Error::hls_parse(
             line_no,
-            line.to_string(),
+            line,
             format!("RESOLUTION value {v:?} is not of the form <width>x<height>"),
         )
     })?;
@@ -902,7 +902,7 @@ pub(super) fn parse_media_rendition(
         _ => {
             return Err(Error::hls_parse(
                 line_no,
-                line.to_string(),
+                line,
                 format!("EXT-X-MEDIA invalid TYPE {type_str:?}"),
             ));
         }
@@ -912,7 +912,7 @@ pub(super) fn parse_media_rendition(
     if group_id.is_empty() {
         return Err(Error::hls_parse(
             line_no,
-            line.to_string(),
+            line,
             "EXT-X-MEDIA GROUP-ID must be non-empty".to_string(),
         ));
     }
@@ -922,7 +922,7 @@ pub(super) fn parse_media_rendition(
     if name.is_empty() {
         return Err(Error::hls_parse(
             line_no,
-            line.to_string(),
+            line,
             "EXT-X-MEDIA NAME must be non-empty".to_string(),
         ));
     }
@@ -933,7 +933,7 @@ pub(super) fn parse_media_rendition(
     if media_type == MediaType::ClosedCaptions && uri.is_some() {
         return Err(Error::hls_parse(
             line_no,
-            line.to_string(),
+            line,
             "EXT-X-MEDIA URI MUST NOT be present when TYPE is CLOSED-CAPTIONS".to_string(),
         ));
     }
@@ -962,7 +962,7 @@ pub(super) fn parse_media_rendition(
     if default && autoselect_attr == Some(false) {
         return Err(Error::hls_parse(
             line_no,
-            line.to_string(),
+            line,
             "EXT-X-MEDIA AUTOSELECT MUST be YES when DEFAULT is YES".to_string(),
         ));
     }
@@ -972,7 +972,7 @@ pub(super) fn parse_media_rendition(
     if attrs.contains_key("FORCED") && media_type != MediaType::Subtitles {
         return Err(Error::hls_parse(
             line_no,
-            line.to_string(),
+            line,
             "EXT-X-MEDIA FORCED MUST NOT be present unless TYPE is SUBTITLES".to_string(),
         ));
     }
@@ -991,7 +991,7 @@ pub(super) fn parse_media_rendition(
     if media_type == MediaType::ClosedCaptions && instream_id.is_none() {
         return Err(Error::hls_parse(
             line_no,
-            line.to_string(),
+            line,
             "EXT-X-MEDIA INSTREAM-ID REQUIRED when TYPE is CLOSED-CAPTIONS".to_string(),
         ));
     }
@@ -1001,7 +1001,7 @@ pub(super) fn parse_media_rendition(
         if media_type != MediaType::Audio {
             return Err(Error::hls_parse(
                 line_no,
-                line.to_string(),
+                line,
                 "EXT-X-MEDIA BIT-DEPTH MUST NOT be present unless TYPE is AUDIO".to_string(),
             ));
         }
@@ -1013,7 +1013,7 @@ pub(super) fn parse_media_rendition(
         if media_type != MediaType::Audio {
             return Err(Error::hls_parse(
                 line_no,
-                line.to_string(),
+                line,
                 "EXT-X-MEDIA SAMPLE-RATE MUST NOT be present unless TYPE is AUDIO".to_string(),
             ));
         }
@@ -1025,7 +1025,7 @@ pub(super) fn parse_media_rendition(
         if media_type != MediaType::Audio {
             return Err(Error::hls_parse(
                 line_no,
-                line.to_string(),
+                line,
                 "EXT-X-MEDIA CHANNELS MUST NOT be present unless TYPE is AUDIO".to_string(),
             ));
         }
