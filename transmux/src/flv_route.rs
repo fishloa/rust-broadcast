@@ -90,6 +90,9 @@ pub(super) struct TagRouter {
     next_track_id: TrackId,
     announced: bool,
     strict: bool,
+    /// Tracks refused for `max_tracks`, so a repeated sequence header does
+    /// not report the same refusal again.
+    dropped: Vec<TrackKey>,
     /// A `colorInfo` sent before its track's sequence start ("the metadata
     /// MUST be sent prior to the video sequence [...] that it affects").
     pending_color: Vec<(TrackKey, Option<ColorInfo>)>,
@@ -105,6 +108,7 @@ impl TagRouter {
             next_track_id: TrackId::new(1),
             announced: false,
             strict: false,
+            dropped: Vec::new(),
             pending_color: Vec::new(),
         }
     }
@@ -490,8 +494,8 @@ impl TagRouter {
     /// every keyframe updates nothing.
     ///
     /// A new track past the caller's `max_tracks` is dropped and reported
-    /// ([`DamageKind::TrackDropped`]); its frames are then reported as
-    /// dropped units, and the stream goes on.
+    /// once, even if its sequence header is resent; its frames are then
+    /// reported as dropped units, and the stream goes on.
     fn announce(
         &mut self,
         key: TrackKey,
@@ -504,13 +508,16 @@ impl TagRouter {
     ) -> Result<(), FlvError> {
         if self.find(key).is_none() {
             if self.tracks.len() >= self.max_tracks.get() {
-                report(
-                    events,
-                    span,
-                    DamageKind::TrackDropped,
-                    Severity::Degraded,
-                    "FLV track past the caller's max_tracks",
-                );
+                if !self.dropped.contains(&key) {
+                    self.dropped.push(key);
+                    report(
+                        events,
+                        span,
+                        DamageKind::TrackDropped,
+                        Severity::Degraded,
+                        "FLV track past the caller's max_tracks",
+                    );
+                }
                 return Ok(());
             }
             let state = TrackState {
