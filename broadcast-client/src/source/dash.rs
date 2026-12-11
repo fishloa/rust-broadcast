@@ -85,6 +85,7 @@ const FEATURE_UTC_CROSS_ORIGIN: &str = "utc_cross_origin";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Purpose {
     Mpd,
+    Imported(u32),
     Utc(UtcId),
     Resource(ResourceId),
 }
@@ -96,7 +97,7 @@ impl PurposeKind for Purpose {
 
     fn oversize_field(self) -> Option<&'static str> {
         match self {
-            Self::Mpd => Some(FIELD_MAX_MANIFEST_BYTES),
+            Self::Mpd | Self::Imported(_) => Some(FIELD_MAX_MANIFEST_BYTES),
             Self::Resource(_) => Some(FIELD_MAX_SEGMENT_BYTES),
             Self::Utc(_) => None,
         }
@@ -104,7 +105,9 @@ impl PurposeKind for Purpose {
 
     fn timeout_class(self) -> TimeoutClass {
         match self {
-            Self::Mpd | Self::Resource(ResourceId::Init { .. } | ResourceId::Index { .. }) => {
+            Self::Mpd
+            | Self::Imported(_)
+            | Self::Resource(ResourceId::Init { .. } | ResourceId::Index { .. }) => {
                 TimeoutClass::Manifest
             }
             Self::Resource(_) => TimeoutClass::Segment,
@@ -699,7 +702,7 @@ impl DashSource {
 
     fn body_limit(&self, purpose: Purpose) -> usize {
         match purpose {
-            Purpose::Mpd => self.body_limits.manifest,
+            Purpose::Mpd | Purpose::Imported(_) => self.body_limits.manifest,
             Purpose::Utc(_) => self.dash_config.utc_max_body_bytes,
             Purpose::Resource(_) => self.body_limits.segment,
         }
@@ -708,6 +711,21 @@ impl DashSource {
     fn deliver(&mut self, req: Req, now: u64) {
         match req.purpose {
             Purpose::Mpd => self.deliver_mpd(&req, now),
+            Purpose::Imported(id) => {
+                let final_url = req.url.as_str();
+                if self
+                    .client
+                    .on_imported_mpd_with(
+                        id,
+                        req.body.as_slice(),
+                        Some(final_url),
+                        Instant::from_micros(now),
+                    )
+                    .is_err()
+                {
+                    self.fail_purpose(Purpose::Imported(id), now, CoreFailure::Transport);
+                }
+            }
             Purpose::Utc(id) => self.deliver_utc(id, &req, now),
             Purpose::Resource(id) => self.deliver_resource(id, req.body.as_slice(), now),
         }
@@ -852,6 +870,14 @@ impl DashSource {
 
     fn fail_purpose(&mut self, purpose: Purpose, now: u64, failure: CoreFailure) {
         match purpose {
+            Purpose::Imported(id) => {
+                let class =
+                    self.client
+                        .on_imported_mpd_failure(id, failure, Instant::from_micros(now));
+                if let FailureClass::Retry { attempt, .. } = class {
+                    self.schedule_mpd_retry(now, attempt);
+                }
+            }
             Purpose::Mpd => {
                 let class = self
                     .client
@@ -1065,8 +1091,12 @@ impl DashSource {
 
     fn issue(&mut self, action: DashAction, now: u64, auth: &mut AuthState) {
         let (purpose, method, url, byte_range, conditional) = match action {
-            DashAction::FetchMpd { url, validators } => {
-                let mut conditional = Vec::new();
+            DashAction::FetchMpd {
+                url,
+                validators,
+                headers: param_headers,
+            } => {
+                let mut conditional = param_headers;
                 if let Some(etag) = validators.etag {
                     conditional.push((HEADER_IF_NONE_MATCH.to_string(), etag));
                 }
@@ -1075,6 +1105,11 @@ impl DashSource {
                 }
                 (Purpose::Mpd, METHOD_GET, url, None, conditional)
             }
+            DashAction::FetchImportedMpd {
+                id,
+                url,
+                headers: param_headers,
+            } => (Purpose::Imported(id), METHOD_GET, url, None, param_headers),
             DashAction::FetchUtcTiming {
                 id, url, method, ..
             } => {
@@ -1088,23 +1123,24 @@ impl DashSource {
                 id,
                 url,
                 byte_range,
+                headers: param_headers,
             }
             | DashAction::FetchIndex {
                 id,
                 url,
                 byte_range,
+                headers: param_headers,
             }
             | DashAction::FetchSegment {
                 id,
                 url,
                 byte_range,
-            } => (
-                Purpose::Resource(id),
-                METHOD_GET,
-                url,
-                byte_range,
-                Vec::new(),
-            ),
+                headers: param_headers,
+            } => {
+                let mut all = Vec::new();
+                all.extend(param_headers);
+                (Purpose::Resource(id), METHOD_GET, url, byte_range, all)
+            }
             _ => return,
         };
         let mut req = new_req(purpose, method, url, byte_range, self.body_limit(purpose));

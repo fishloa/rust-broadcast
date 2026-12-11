@@ -30,7 +30,7 @@ case "$mode" in ci | local) ;; *) echo "usage: $0 [ci|local]" >&2; exit 2 ;; esa
 
 export REQUIRE_EXTERNAL_TOOLS=1 REQUIRE_FFPROBE=1 REQUIRE_FFMPEG=1 REQUIRE_TSDUCK=1
 export SRT_REQUIRE_LIBSRT=1 RIST_REQUIRE_LIBRIST=1 MULTIMUX_ALLOW_ORACLE_SKIP=
-export REQUIRE_FFMPEG_WHIP=1 REQUIRE_FFPROBE_DASH=1
+export REQUIRE_FFMPEG_WHIP=1 REQUIRE_FFPROBE_DASH=1 REQUIRE_FFMPEG_ORACLE=1 REQUIRE_TSHARK=1 REQUIRE_XMLLINT=1
 
 tool_var() { printf 'RUST_BROADCAST_%s' "$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')"; }
 
@@ -80,7 +80,7 @@ resolve_capability RUST_BROADCAST_FFPROBE_DASH ffprobe dash_capable \
   /opt/homebrew/opt/ffmpeg-full/bin/ffprobe /opt/homebrew/bin/ffprobe /usr/local/bin/ffprobe || capability_failed=1
 [ "$capability_failed" -eq 0 ] || exit 1
 
-tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit ristsender ristreceiver xmllint mediamtx)
+tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit ristsender ristreceiver xmllint mediamtx tshark text2pcap)
 [ "$mode" = local ] && tools+=(mediastreamvalidator)
 missing=()
 for t in "${tools[@]}"; do
@@ -135,6 +135,11 @@ suite isobmff -p isobmff "${common[@]}" --test it -- "${nocap[@]}" \
   ffprobe_agreement quicktime_write writer_fragmented container_child_order \
   nal_video_evidence schm_tenc_and_senc_fields
 suite broadcast-bitstream -p broadcast-bitstream "${common[@]}" --test config_builders_vs_tools -- "${nocap[@]}"
+# The AV1 header oracle reads FFmpeg's trace_headers log, whose format is the
+# FFmpeg 8.1 one it was written against: run it with the pinned 8.1 build the
+# WHIP suites already resolve.
+RUST_BROADCAST_FFMPEG="${RUST_BROADCAST_FFMPEG_WHIP}" \
+  suite broadcast-bitstream-av1 -p broadcast-bitstream "${common[@]}" --test av1_trace_oracle -- "${nocap[@]}"
 suite mpeg-ts -p mpeg-ts "${common[@]}" --tests -- "${nocap[@]}"
 suite ts-fix -p ts-fix "${common[@]}" --tests -- "${nocap[@]}"
 suite ts-remux -p ts-remux "${common[@]}" --tests -- "${nocap[@]}"
@@ -144,7 +149,14 @@ suite srt-runtime -p srt-runtime "${common[@]}" --tests -- "${nocap[@]}" libsrt
 suite rist-runtime -p rist-runtime "${common[@]}" --test it -- "${nocap[@]}" librist_main_interop
 suite broadcast-client -p broadcast-client "${common[@]}" --test it -- "${nocap[@]}" \
   srt_wire rtsp_avsync
+suite media-doctor-xsd -p media-doctor "${common[@]}" --test it -- "${nocap[@]}" \
+  dvb_dash::xmllint_oracle
 suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish
+# The ST 2110 fixtures are ffmpeg 8.1 output and the suite regenerates their
+# frames and samples; the pinned 8.1 build (the WHIP one) makes the same bytes,
+# the distribution's 6.1 is not promised to.
+RUST_BROADCAST_FFMPEG="$RUST_BROADCAST_FFMPEG_WHIP" \
+  suite rtp-packet -p rtp-packet "${common[@]}" --test it -- "${nocap[@]}" st2110
 suite caption-convert -p caption-convert "${common[@]}" --test it -- "${nocap[@]}" webvtt_cc_fixture
 suite multimux -p multimux "${common[@]}" --test it -- "${nocap[@]}" \
   emsg_mp4box dovi_route hdr10_route hdr10plus_route smooth_oracle smooth_output \

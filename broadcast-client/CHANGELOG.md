@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The DASH source sends the Annex I request headers `dash-runtime` attaches to MPD, imported-MPD, init, index and segment requests, and answers `FetchImportedMpd` through `on_imported_mpd_with` and `on_imported_mpd_failure` (#4601, #4603).
+
 ## [0.10.1] - 2026-12-09
 
 ### Fixed

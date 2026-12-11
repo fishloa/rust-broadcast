@@ -98,6 +98,10 @@ fn every_unsupported_construct_labels_itself() {
             Unsupported::RepresentationBaseChild,
             "representation_base_child",
         ),
+        (
+            Unsupported::NestedSegmentSequencePattern,
+            "nested_segment_sequence_pattern",
+        ),
     ] {
         assert_eq!(unsupported.name(), label);
         assert_eq!(unsupported.to_string(), label);

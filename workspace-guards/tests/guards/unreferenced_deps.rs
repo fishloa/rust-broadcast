@@ -101,3 +101,87 @@ fn every_normal_dependency_is_named_by_source() {
         problems.join("\n")
     );
 }
+
+/// Dependencies deleted by the audit-26 dead-weight sweep. Every name was
+/// proved unused across workspace sources, tests, examples, fuzz, tools and
+/// demo before deletion (`cargo machete --with-metadata`, `cargo +nightly
+/// udeps`, plus a workspace-wide grep); this list keeps them from creeping
+/// back under a stale feature or a documentation-only mention.
+const DELETED: &[(&str, &str, &str)] = &[
+    (
+        "container-probe",
+        "mpeg-ps",
+        "the PS drift guard pins mpeg-pes::PACKET_START_CODE_PREFIX, not mpeg-ps",
+    ),
+    (
+        "media-plane",
+        "serde",
+        "the optional serde dependency is gone; the feature stays a no-op for epoch compatibility",
+    ),
+    (
+        "test-harness",
+        "headers",
+        "no source, example or test names a headers type; the word only appears in prose",
+    ),
+    (
+        "differential-sweep",
+        "dash-runtime",
+        "the sweep's source names no dash-runtime item in either arm",
+    ),
+];
+
+#[test]
+fn deleted_dependency_entries_are_nonempty_and_name_live_members() {
+    assert!(!DELETED.is_empty());
+    let meta = metadata();
+    let members: Vec<&str> = meta["packages"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|package| package["name"].as_str())
+        .collect();
+    for (member, dep, reason) in DELETED {
+        assert!(!reason.is_empty(), "{member}: {dep}");
+        if *member == "differential-sweep" {
+            continue; // detached helper crate, not in cargo metadata
+        }
+        assert!(
+            members.contains(member),
+            "{member} is not a workspace member"
+        );
+    }
+}
+
+#[test]
+fn deleted_dependencies_stay_deleted() {
+    let meta = metadata();
+    let mut problems = Vec::new();
+    for package in meta["packages"].as_array().map_or(&[][..], Vec::as_slice) {
+        let member = package["name"].as_str().unwrap_or_default();
+        for (name, _, reason) in DELETED {
+            if *name != member {
+                continue;
+            }
+            let present = package["dependencies"].as_array().is_some_and(|deps| {
+                deps.iter().any(|dep| {
+                    dep["name"].as_str() == Some(*name) || dep["rename"].as_str() == Some(*name)
+                })
+            });
+            if present {
+                problems.push(format!("{member}: {name} ({reason})"));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "dependencies deleted as dead weight came back:\n{}",
+        problems.join("\n")
+    );
+    let sweep =
+        std::fs::read_to_string(workspace_root().join("tools/differential-sweep/Cargo.toml"))
+            .expect("read differential-sweep manifest");
+    assert!(
+        !sweep.contains("dash-runtime"),
+        "the differential sweep no longer uses dash-runtime"
+    );
+}

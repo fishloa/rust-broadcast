@@ -877,7 +877,6 @@ dependencies = [
  "broadcast-core",
  "isobmff",
  "mpeg-pes",
- "mpeg-ps",
  "mpeg-ts",
  "st377-1",
  "test-alloc",
@@ -2422,6 +2421,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "transmux",
+ "url",
 ]
 
 [[package]]
@@ -2446,7 +2446,6 @@ dependencies = [
  "parking_lot",
  "rtmp-runtime",
  "scte35-splice",
- "serde",
  "test-alloc",
  "test-fixtures",
  "test-harness",
@@ -4242,7 +4241,6 @@ dependencies = [
  "bytes",
  "container-probe",
  "dash-runtime",
- "headers",
  "hls-runtime",
  "isobmff",
  "jiff",
@@ -5124,6 +5122,7 @@ name = "workspace-guards"
 version = "0.1.0"
 dependencies = [
  "broadcast-auth",
+ "broadcast-bitstream",
  "broadcast-client",
  "broadcast-common",
  "broadcast-core",
@@ -5149,6 +5148,7 @@ dependencies = [
  "proc-macro2",
  "rist-runtime",
  "rtmp-runtime",
+ "rtp-packet",
  "rtsp-runtime",
  "scte35-splice",
  "serde_json",

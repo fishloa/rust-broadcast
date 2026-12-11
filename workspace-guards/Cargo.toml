@@ -45,6 +45,8 @@ scte35-splice = { path = "../scte35-splice", version = "9.2.0" }
 srt-runtime = { path = "../srt-runtime", version = "0.14.0", features = ["tokio"] }
 ssai-runtime = { path = "../ssai-runtime", version = "0.10.0" }
 rist-runtime = { path = "../rist-runtime", version = "0.11.0", features = ["psk"] }
+rtp-packet = { path = "../rtp-packet", version = "0.11.0" }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", features = ["av1"] }
 transmux = { path = "../transmux", version = "0.35.0" }
 ts-remux = { path = "../ts-remux", version = "0.2.0" }
 ttml-subtitle = { path = "../ttml-subtitle", version = "0.11.0" }

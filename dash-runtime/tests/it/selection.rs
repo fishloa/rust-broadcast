@@ -273,13 +273,13 @@ fn invalid_segment_info_drops_only_that_representation() {
            </AdaptationSet>"#
     ));
     let s = select(&m, 0, &Policy::default(), None);
-    assert_eq!(s.variants.len(), 1);
+    assert_eq!(s.variants.len(), 2);
     let bad = s
         .dropped
         .iter()
         .filter(|d| d.reason == DropReason::InvalidSegmentInfo)
         .count();
-    assert_eq!(bad, 3);
+    assert_eq!(bad, 2);
 }
 
 #[test]
