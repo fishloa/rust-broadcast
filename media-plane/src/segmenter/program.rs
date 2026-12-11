@@ -5163,6 +5163,40 @@ mod segmenter_tests {
     }
 
     #[test]
+    fn idr_wait_exhaustion_replays_held_samples_and_opens_the_gate() {
+        let (trunk, writer) = counted_trunk();
+        writer.set_tracks(vec![track_spec(TrackId::new(1))]);
+        let mut segmenter = segmenter_for(
+            &trunk,
+            ts_config().with_ts_cut_policy(transmux::SegmentCutPolicy::IdrOnly),
+        );
+        segmenter.hold_for_fallback(true, TrackId::new(1), non_idr_sample_at(0, true));
+        for index in 1..=TEST_START_GATE_MAX_VIDEO_DROPPED + 4 {
+            writer.publish(
+                TrackId::new(1),
+                RetentionClass::Timed,
+                non_idr_sample_at(u32::try_from(index).unwrap(), false),
+            );
+        }
+        let mut events = Vec::new();
+        segmenter.pump(
+            ProgramId::new(0),
+            &trunk,
+            &mut events,
+            &NO_SIBLINGS,
+            stage::Instant::ZERO,
+        );
+
+        assert!(segmenter.idr_hold.is_empty());
+        assert_eq!(segmenter.idr_hold_bytes, 0);
+        assert!(segmenter.start_gate_open);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            SegmenterEvent::TsIdrMissing(TsHlsIdrStatus::FellBack)
+        )));
+    }
+
+    #[test]
     fn idr_wait_exhaustion_reports_fell_back_or_awaiting_and_counts_every_call() {
         let (trunk, writer) = counted_trunk();
         writer.set_tracks(vec![track_spec(TrackId::new(1))]);
