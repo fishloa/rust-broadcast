@@ -463,7 +463,7 @@ fn named_const_blocks_ascending() {
     );
     consts_ascending(
         &r,
-        "isobmff/src/mp4esds.rs",
+        "isobmff/src/mp4esds/mod.rs",
         "const OTI_MPEG4_AUDIO",
         "const OTI_MPEG2_AUDIO",
     );

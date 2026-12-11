@@ -289,7 +289,7 @@ fixture.** Root cause, isolated:
   `AVCSampleEntry::bare_parse` → `SampleDescriptionBox::parse`, where
   `isobmff::init_segment::parse_stbl_children`'s
   `.unwrap_or_else(|_| SampleDescriptionBox { entries: Vec::new(), .. })`
-  (`isobmff/src/init_segment.rs`, the `b"stsd"` arm, ~line 2174) **silently
+  (`isobmff/src/init_segment/sample_entries.rs`, the `b"stsd"` arm) **silently
   swallows the error into zero `stsd` entries**, which makes
   `track_spec_from_trak` fail with `UnexpectedBox { expected: "stsd entry"
   }`, which makes the **entire video track** get dropped into
