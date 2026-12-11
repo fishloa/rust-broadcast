@@ -801,3 +801,19 @@ fn a_period_renumbered_by_an_update_keeps_its_own_events() {
         files(&run)
     );
 }
+
+/// An `@uri` that does not form a URL is reported and the main presentation
+/// plays on (the event is dropped, not left blocking).
+#[test]
+fn an_unusable_uri_is_reported_and_skipped() {
+    let run = play(
+        with_events(&replace("maxDuration=\"1000\"").replace(AD, "http://[::1")),
+        None,
+    );
+    assert!(run.fatal.is_none() && run.ended, "{:?}", run.errors);
+    assert!(started(&run).is_empty());
+    assert!(run.outputs.iter().any(|o| matches!(
+        o,
+        Output::Notice(dash_runtime::client::Notice::AlternativeMpdFailed)
+    )));
+}

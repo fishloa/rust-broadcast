@@ -90,15 +90,21 @@ fn a_seek_before_the_mpd_is_refused() {
 const AST_UNIX_S: i64 = 1_767_225_600;
 
 fn live() -> DashClient {
-    let mpd = "<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\" \
+    live_with("")
+}
+
+fn live_with(attrs: &str) -> DashClient {
+    let mpd = format!(
+        "<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\" \
          profiles=\"urn:mpeg:dash:profile:isoff-live:2011\" availabilityStartTime=\"2026-01-01T00:00:00Z\" \
          publishTime=\"2026-01-01T00:01:00Z\" minimumUpdatePeriod=\"PT2S\" minBufferTime=\"PT2S\" \
-         timeShiftBufferDepth=\"PT30S\"><Period id=\"0\" start=\"PT0S\">\
+         timeShiftBufferDepth=\"PT30S\" {attrs}><Period id=\"0\" start=\"PT0S\">\
          <AdaptationSet mimeType=\"video/mp4\" contentType=\"video\">\
          <SegmentTemplate timescale=\"1000\" duration=\"2000\" startNumber=\"1\" \
          initialization=\"init.mp4\" media=\"seg$Number$.m4s\"/>\
          <Representation id=\"V\" bandwidth=\"1000\" codecs=\"avc1.4d400d\" width=\"320\" height=\"240\"/>\
-         </AdaptationSet></Period></MPD>";
+         </AdaptationSet></Period></MPD>"
+    );
     let mut c = client("http://dash.test/live/manifest.mpd");
     let wall = jiff::Timestamp::from_second(AST_UNIX_S + 60).unwrap();
     c.set_wall_clock(wall, now(0));
@@ -144,4 +150,19 @@ fn a_live_seek_outside_the_window_is_a_typed_error() {
             other => panic!("{at}: {other:?}"),
         }
     }
+}
+
+/// The newest segment is available only at its end: with
+/// `@maxSegmentDuration` 2 s the latest reachable time is the live edge
+/// minus 2 s.
+#[test]
+fn a_live_seek_stops_a_segment_short_of_the_edge() {
+    let mut c = live_with("maxSegmentDuration=\"PT2S\"");
+    match c.seek_to(Duration::from_secs(59), now(0)) {
+        Err(Error::SeekOutOfRange { latest, .. }) => {
+            assert_eq!(latest, Some(Duration::from_secs(58)));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(c.seek_to(Duration::from_secs(57), now(0)).is_ok());
 }
