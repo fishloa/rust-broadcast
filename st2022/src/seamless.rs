@@ -2567,6 +2567,63 @@ mod tests {
         );
     }
 
+    /// Every reading refuted by a stream packet is rejected by `settle`,
+    /// with the path report and the retry delay that follows.
+    #[test]
+    fn settle_rejects_when_the_last_reading_is_refuted() {
+        let mut m = started_on_one_path(4);
+        m.paths[1].standing = Standing::Joining(Joining {
+            next: 100,
+            first: 0,
+            last: 0,
+            refuted: BTreeSet::new(),
+            trial: BTreeMap::new(),
+            ambiguous: false,
+        });
+        m.paths[1].in_stream = true;
+        m.settle(1, 0, false, at(31));
+        assert!(matches!(m.paths[1].standing, Standing::Rejected { retry } if retry == at(41)));
+        assert_eq!(drain(&mut m), [DEPARTED]);
+    }
+
+    /// A path with no reading inside the window and nothing on trial is
+    /// rejected by `join` itself, not left to accumulate packets.
+    #[test]
+    fn join_rejects_an_unreachable_path() {
+        let mut m = started_on_one_path(4);
+        feed_stale(&mut m, 1, FIRST - 20, 31);
+        assert!(
+            matches!(m.paths[1].standing, Standing::Rejected { .. }),
+            "{:?}",
+            m.paths[1].standing
+        );
+        assert_eq!(drain(&mut m), [TRIAL, DEPARTED]);
+    }
+
+    /// A rejected path cycling back on trial cannot grow the trial or the
+    /// delivered fingerprint map without bound.
+    #[test]
+    fn rejected_retries_keep_the_trial_and_delivered_maps_bounded() {
+        let mut m = started_on_one_path(4);
+        for cycle in 0..40u64 {
+            let seq = FIRST.wrapping_sub(20 + cycle as u16);
+            feed_stale(&mut m, 1, seq, 31 + cycle * 20);
+            m.on_deadline(at(31 + cycle * 20 + SKEW)).unwrap();
+            drain(&mut m);
+        }
+        let window = m.bounds().max_held;
+        assert!(
+            m.joining_trial_len(1) <= window + 1,
+            "trial len {} exceeds the window",
+            m.joining_trial_len(1)
+        );
+        assert!(
+            m.delivered_len() <= window,
+            "delivered len {} exceeds the window",
+            m.delivered_len()
+        );
+    }
+
     #[test]
     fn a_window_far_above_the_class_is_refused() {
         let huge = 1usize << 24;
