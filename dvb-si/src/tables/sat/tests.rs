@@ -1722,3 +1722,95 @@ fn reserved_zero_runs_cannot_hold_more_than_their_width() {
     assert_eq!(frag.reserved_zero_future_use_new.get(), 0x3F);
     assert_eq!(frag.reserved_zero_future_use_obsolescent.get(), 0x3F);
 }
+
+#[test]
+fn position_v3_shortfall_labels() {
+    let body = SatBody::PositionV3(PositionV3Body {
+        oem_version_major: 2,
+        oem_version_minor: 1,
+        creation_date_year: 26,
+        creation_date_day: 42,
+        creation_date_day_fraction: 0,
+        satellites: vec![PositionV3Satellite {
+            satellite_id: 0xABCDEF,
+            usable_start_time_flag: true,
+            usable_stop_time_flag: true,
+            ephemeris_accel_flag: true,
+            covariance_flag: true,
+            metadata: Some(PositionV3Metadata {
+                total_start_time_year: 26,
+                total_start_time_day: 1,
+                total_start_time_day_fraction: 0,
+                total_stop_time_year: 27,
+                total_stop_time_day: 100,
+                total_stop_time_day_fraction: 0,
+                interpolation_flag: true,
+                interpolation_type: InterpolationType::Linear,
+                interpolation_degree: 2,
+                usable_start_time: Some(UsableTime {
+                    year: 26,
+                    day: 10,
+                    day_fraction: 0,
+                    reserved_zero_future_use: ReservedZero::from_bits(0),
+                }),
+                usable_stop_time: Some(UsableTime {
+                    year: 26,
+                    day: 11,
+                    day_fraction: 0,
+                    reserved_zero_future_use: ReservedZero::from_bits(0),
+                }),
+                total_start_time_reserved_zero_future_use: ReservedZero::from_bits(0),
+                total_stop_time_reserved_zero_future_use: ReservedZero::from_bits(0),
+                reserved_zero_future_use: ReservedZero::from_bits(0),
+            }),
+            ephemeris_data: vec![EphemerisData {
+                epoch_year: 26,
+                epoch_day: 1,
+                epoch_day_fraction: 0,
+                ephemeris_x: 1,
+                ephemeris_y: 2,
+                ephemeris_z: 3,
+                ephemeris_x_dot: 4,
+                ephemeris_y_dot: 5,
+                ephemeris_z_dot: 6,
+                acceleration: Some(EphemerisAccel {
+                    ephemeris_x_ddot: 7,
+                    ephemeris_y_ddot: 8,
+                    ephemeris_z_ddot: 9,
+                }),
+                reserved_zero_future_use: ReservedZero::from_bits(0),
+            }],
+            covariance: Some(CovarianceData {
+                covariance_epoch_year: 26,
+                covariance_epoch_day: 1,
+                covariance_epoch_day_fraction: 0,
+                covariance_elements: [0; COVARIANCE_ELEMENTS],
+                covariance_epoch_reserved_zero_future_use: ReservedZero::from_bits(0),
+            }),
+            reserved_zero_future_use: ReservedZero::from_bits(0),
+        }],
+        creation_date_reserved_zero_future_use: ReservedZero::from_bits(0),
+    });
+    let bytes = build_sat(4, 0, &body);
+    let body_bytes = &bytes[HEADER_LEN..bytes.len() - CRC_LEN];
+    let mut labels = alloc::collections::BTreeSet::new();
+    for end in 0..body_bytes.len() {
+        let mut reader = BitReader::new(&body_bytes[..end], "test");
+        if let Err(Error::BufferTooShort(short)) = sat_parse_position_v3(&mut reader) {
+            if short.what != "test" {
+                labels.insert(short.what);
+            }
+        }
+    }
+    assert_eq!(
+        labels.into_iter().collect::<alloc::vec::Vec<_>>(),
+        alloc::vec![
+            "SatSection PositionV3 body header",
+            "SatSection PositionV3 covariance",
+            "SatSection PositionV3 ephemeris_data entry",
+            "SatSection PositionV3 metadata",
+            "SatSection PositionV3 usable_start_time",
+            "SatSection PositionV3 usable_stop_time",
+        ]
+    );
+}
