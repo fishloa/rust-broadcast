@@ -295,3 +295,62 @@ fn eflv_oracle_a_second_audio_track_is_multitrack() {
         "ffmpeg decode of our multitrack FLV: {errors}"
     );
 }
+
+/// The tags of an FLV file: `(TagType, body)` in file order.
+fn flv_tags(flv: &[u8]) -> Vec<(u8, &[u8])> {
+    const HEADER_AND_FIRST_SIZE: usize = 13;
+    const TAG_HEADER: usize = 11;
+    const PREVIOUS_TAG_SIZE: usize = 4;
+    let mut tags = Vec::new();
+    let mut at = HEADER_AND_FIRST_SIZE;
+    while at + TAG_HEADER <= flv.len() {
+        let size = usize::from(flv[at + 1]) << 16
+            | usize::from(flv[at + 2]) << 8
+            | usize::from(flv[at + 3]);
+        let body = &flv[at + TAG_HEADER..at + TAG_HEADER + size];
+        tags.push((flv[at] & 0x1F, body));
+        at += TAG_HEADER + size + PREVIOUS_TAG_SIZE;
+    }
+    tags
+}
+
+/// With the AC-3 track announced before the AAC one, the AAC (the codec a
+/// legacy reader plays) is still audio track 0, written in the legacy
+/// Annex E layout, and the AC-3 is the multitrack track 1: a reader that
+/// knows no E-RTMP still gets playable audio.
+#[test]
+fn eflv_oracle_the_legacy_codec_is_track_zero_whatever_the_announcement_order() {
+    let Some(source) =
+        test_fixtures::require_bytes("rtmp/enhanced/gen-h264-aac-ac3.mp4", "eflv_oracle")
+    else {
+        return;
+    };
+    let mut input =
+        collect::media_from_mp4(&source, collect::CollectMode::Seekable).expect("demux");
+    input.tracks.reverse();
+    assert!(
+        matches!(input.tracks[0].spec.config, CodecConfig::Ac3 { .. }),
+        "the source's AC-3 is announced first"
+    );
+    let mut stage = transmux::FlvMuxStage::new();
+    let flv = crate::mux_bytes::mux_result(&mut stage, &input).expect("mux FLV");
+    const AUDIO: u8 = 8;
+    const LEGACY_AAC_SEQUENCE_HEADER: [u8; 2] = [0xAF, 0x00];
+    let audio: Vec<&[u8]> = flv_tags(&flv)
+        .into_iter()
+        .filter(|(kind, _)| *kind == AUDIO)
+        .map(|(_, body)| body)
+        .collect();
+    assert!(
+        audio
+            .iter()
+            .any(|body| body.starts_with(&LEGACY_AAC_SEQUENCE_HEADER)),
+        "the AAC goes out as the legacy audio track 0"
+    );
+    let back = collect::media_from_flv(&flv).expect("read back");
+    assert_eq!(
+        back.tracks.len(),
+        input.tracks.len(),
+        "every track read back"
+    );
+}
