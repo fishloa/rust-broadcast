@@ -720,6 +720,9 @@ pub struct SeamlessMerger<D> {
     paths: Vec<Path<D>>,
     edge: i64,
     last_new: Option<Instant>,
+    last_feed: Option<Instant>,
+    feed_after_quiet: bool,
+    quiet_resume: bool,
     newest: Option<(i64, Instant)>,
     gap: Duration,
     delivered: BTreeMap<i64, (Fingerprint, Instant)>,
@@ -787,6 +790,9 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 .collect(),
             edge: 0,
             last_new: None,
+            last_feed: None,
+            feed_after_quiet: false,
+            quiet_resume: false,
             newest: None,
             gap: Duration::ZERO,
             delivered: BTreeMap::new(),
@@ -855,6 +861,13 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     }
 
     fn arrive(&mut self, path: PathId, datagram: D, now: Instant) -> Result<(), MergeError> {
+        self.feed_after_quiet = self
+            .last_feed
+            .is_some_and(|last| now.saturating_duration_since(last) <= GAP_DECAY_PERIOD);
+        if !self.feed_after_quiet && self.last_feed.is_some() {
+            self.quiet_resume = true;
+        }
+        self.last_feed = Some(now);
         if path.0 >= self.paths.len() {
             return Err(MergeError::UnknownPath {
                 path,
@@ -1101,6 +1114,20 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 }
                 return;
             }
+            if self.ssrc == Some(held.ssrc)
+                && !self.emitted_print.contains_key(&held.seq.get())
+                && self.feed_after_quiet
+                && !self.quiet_resume
+            {
+                let expected = self.expected();
+                let label = self.label_from(expected - REORDER_SPAN, held.seq);
+                if label >= expected && label <= expected.saturating_add(self.window) {
+                    if let Ok(target) = u64::try_from(label.saturating_add(1)) {
+                        self.skip_to(target);
+                    }
+                    return;
+                }
+            }
             self.outside(held, true);
             return;
         }
@@ -1221,6 +1248,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
 
     /// The first copy of the packet at `label`, inside the window.
     fn new_packet(&mut self, held: Held<D>, label: i64, distance: i64) {
+        self.quiet_resume = false;
         let now = held.arrived;
         self.last_new = self.last_new.max(Some(now));
         self.newest = Some((label, now));
