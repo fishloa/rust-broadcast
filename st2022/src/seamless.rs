@@ -229,6 +229,10 @@ const GAP_DECAY_PERIOD: Duration = Duration::from_secs(1);
 /// all-path outage can carry the sequence number past the window, while a
 /// sender's ordinary idle fits in one stated gap.
 const OUTAGE_COUNT_GAPS: u32 = 4;
+/// The largest window accepted: 2^24 packets is about 256 wraps of the
+/// 16-bit sequence space, far above every Table 1 class at its listed rate
+/// (class C HBR at 4.1 Mpps needs about 615 000).
+const MAX_HELD: usize = 1 << 24;
 const RTP_DATAGRAM: &str = "RTP datagram";
 const RTCP_PACKET: &str = "RTCP packet";
 const RTP_SEQUENCE: &str = "RTP sequence";
@@ -443,6 +447,16 @@ pub enum MergeError {
     HeldOutOfRange {
         /// The refused window.
         max_held: usize,
+    },
+    /// [`MergeBounds::max_held`] is far beyond any Table 1 class: opening
+    /// one reading per wrap would make a join unbounded.
+    #[error("max_held {max_held} is beyond the class-derived limit {limit}")]
+    #[non_exhaustive]
+    HeldTooLarge {
+        /// The refused window.
+        max_held: usize,
+        /// The largest window accepted.
+        limit: usize,
     },
     /// [`MergeBounds::max_skew`] is longer than the monotonic clock can
     /// count, so no wait could ever end.
@@ -714,6 +728,12 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         }
         if bounds.max_held == 0 {
             return Err(MergeError::ZeroHeld);
+        }
+        if bounds.max_held > MAX_HELD {
+            return Err(MergeError::HeldTooLarge {
+                max_held: bounds.max_held,
+                limit: MAX_HELD,
+            });
         }
         let Some(window) = i64::try_from(bounds.max_held)
             .ok()
@@ -2338,9 +2358,11 @@ mod tests {
         let beyond = i64::MAX as usize / 2 + 1;
         assert_eq!(
             SeamlessMerger::<Vec<u8>>::new(2, bounds(beyond)).unwrap_err(),
-            MergeError::HeldOutOfRange { max_held: beyond }
+            MergeError::HeldTooLarge {
+                max_held: beyond,
+                limit: MAX_HELD,
+            }
         );
-        assert!(SeamlessMerger::<Vec<u8>>::new(2, bounds(beyond - 1)).is_ok());
         assert_eq!(
             SeamlessMerger::<Vec<u8>>::new(2, bounds(8).with_max_skew(Duration::MAX)).unwrap_err(),
             MergeError::SkewOutOfRange {
@@ -2357,10 +2379,14 @@ mod tests {
     #[test]
     fn a_window_far_above_the_class_is_refused() {
         let huge = 1usize << 24;
-        assert!(
-            SeamlessMerger::<Vec<u8>>::new(2, bounds(huge + 1)).is_err(),
-            "a 16 M packet window is not a Table 1 class"
+        assert_eq!(
+            SeamlessMerger::<Vec<u8>>::new(2, bounds(huge + 1)).unwrap_err(),
+            MergeError::HeldTooLarge {
+                max_held: huge + 1,
+                limit: huge,
+            }
         );
+        assert!(SeamlessMerger::<Vec<u8>>::new(2, bounds(huge)).is_ok());
     }
 
     #[test]
