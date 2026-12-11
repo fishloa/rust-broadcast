@@ -48,10 +48,14 @@ mod vvc;
 #[cfg(feature = "vvc")]
 pub use vvc::*;
 
+#[cfg(feature = "h264")]
 mod avc;
+#[cfg(feature = "hevc")]
 mod hevc;
 
+#[cfg(feature = "h264")]
 pub use avc::*;
+#[cfg(feature = "hevc")]
 pub use hevc::*;
 
 // ---------------------------------------------------------------------------

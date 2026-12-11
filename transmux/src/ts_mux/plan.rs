@@ -1,3 +1,4 @@
+#[cfg(feature = "hls")]
 use super::psi::*;
 use super::*;
 

@@ -1368,12 +1368,14 @@ mod psi;
 use psi::*;
 
 use pacing::*;
+#[cfg(feature = "hls")]
+pub(crate) use plan::mux_tracks_at_continuing;
+pub(crate) use plan::plan_elementary_streams;
 pub use plan::*;
 use plan::{
     DroppedDescriptor, IdAllocator, insert_packet, insert_psi_marker, insertion_point, pcr_gap_at,
     plan_plans_with,
 };
-pub(crate) use plan::{mux_tracks_at_continuing, plan_elementary_streams};
 
 #[cfg(test)]
 mod tests;
