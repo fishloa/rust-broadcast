@@ -54,8 +54,9 @@
 //! packets that puts them within the window, one per wrap, is open. A
 //! reading is confirmed when one of the path's datagrams equals the stream's
 //! datagram at the same position (a held one byte for byte, a delivered one
-//! by the CRC-32 kept for the last window of positions while a path is on
-//! trial and for `max_skew` after startup), and refuted when it differs.
+//! by two CRC-32s, of the datagram read forwards and backwards, kept for
+//! the last window of positions while a path is on trial and for
+//! `max_skew` after startup), and refuted when it differs.
 //! Only a confirmed path's packets are merged. A path on trial for a
 //! position the stream has not reached keeps up to a window of its packets
 //! and they are merged the moment it is confirmed; it is confirmed within
@@ -213,9 +214,9 @@ const WRAP: i64 = SEQ_SPACE.modulus().cast_signed();
 /// The most distinct packets collected at startup: one path's packets are
 /// ordered within [`REORDER_SPAN`] of each other.
 const STARTUP_PACKETS: usize = REORDER_SPAN.cast_unsigned() as usize;
-/// Half the sequence space: the nearest reading of a sequence number lies
-/// within it.
-const HALF: i64 = SEQ_SPACE.half().cast_signed();
+/// How far from a position the nearest reading of a sequence number lies
+/// at most: half the sequence space.
+const NEAREST_SPAN: i64 = SEQ_SPACE.half().cast_signed();
 /// A path's lag against the others can go from one window behind to one
 /// window ahead: two windows.
 const LAG_SWING: i64 = 2;
@@ -579,6 +580,28 @@ struct Startup<D> {
     copies: BTreeSet<(usize, u32, u16)>,
 }
 
+/// What the merger keeps of a datagram it delivered, to match a later copy
+/// against: its CRC-32 read forwards and read backwards. Two different
+/// datagrams share one CRC about once in 2^32; the two readings are
+/// different codes, so they share both about once in 2^64.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Fingerprint {
+    forward: u32,
+    backward: u32,
+}
+
+impl Fingerprint {
+    fn of(bytes: &[u8]) -> Self {
+        let backward = bytes.iter().rev().fold(crc32_mpeg2::INIT, |state, byte| {
+            crc32_mpeg2::update(state, core::slice::from_ref(byte))
+        });
+        Self {
+            forward: crc32_mpeg2::compute(bytes),
+            backward: crc32_mpeg2::finish(backward),
+        }
+    }
+}
+
 /// A path's newest packets outside the stream, kept while RFC 3550 §A.1
 /// validation decides whether they move the stream ahead (`beyond`, the
 /// position of the newest one on a confirmed path) or start a stream to
@@ -663,7 +686,7 @@ pub struct SeamlessMerger<D> {
     last_new: Option<Instant>,
     newest: Option<(i64, Instant)>,
     gap: Duration,
-    delivered: BTreeMap<i64, u32>,
+    delivered: BTreeMap<i64, Fingerprint>,
     match_until: Option<Instant>,
     out: VecDeque<MergeOutput<D>>,
 }
@@ -1074,7 +1097,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             return verdicts;
         }
         let bytes = held.datagram.as_ref();
-        self.delivered.insert(label, crc32_mpeg2::compute(bytes));
+        self.delivered.insert(label, Fingerprint::of(bytes));
         let oldest = self.expected().saturating_sub(self.window);
         while self
             .delivered
@@ -1169,7 +1192,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             expected.saturating_add(self.window),
         );
         if !matches!(self.paths[index].standing, Standing::Joining(_)) {
-            let nearest = self.label_from(expected - HALF, held.seq);
+            let nearest = self.label_from(expected - NEAREST_SPAN, held.seq);
             self.paths[index].standing = Standing::Joining(Joining {
                 next: nearest,
                 first: -(nearest.saturating_sub(low)).div_euclid(WRAP),
@@ -1183,7 +1206,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         };
         let base = self.label_from(joining.next - REORDER_SPAN, held.seq);
         let bytes = held.datagram.as_ref();
-        let mut crc = None;
+        let mut print = None;
         let mut confirmed = None;
         let mut refuted = Vec::new();
         let mut reachable = false;
@@ -1191,7 +1214,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         for wrap in joining.open() {
             let label = base.saturating_add(wrap.saturating_mul(WRAP));
             let same = if let Some(delivered) = self.delivered.get(&label) {
-                Some(*delivered == *crc.get_or_insert_with(|| crc32_mpeg2::compute(bytes)))
+                Some(*delivered == *print.get_or_insert_with(|| Fingerprint::of(bytes)))
             } else {
                 self.held_at(label)
                     .map(|other| other.datagram.as_ref() == bytes)

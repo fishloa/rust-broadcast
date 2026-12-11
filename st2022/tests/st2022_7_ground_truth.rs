@@ -408,7 +408,7 @@ fn a_stale_path_fills_no_hole() {
     let lag = 65_536u64;
     let n = lag + 20_000;
     let gap = 100 * US;
-    let lost_on_a = |i: u64| i > lag && i % 997 == 0;
+    let lost_on_a = |i: u64| i > lag && i.is_multiple_of(997);
     let mut arrivals = Vec::new();
     for i in 0..n {
         let d = packet(i as u16, (i as u32) * 2, SSRC, i);
