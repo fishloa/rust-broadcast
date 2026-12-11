@@ -1186,7 +1186,10 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             self.outside(held, true);
             return;
         }
-        if !copy && self.late_copy(&held, self.passed_before.saturating_add_signed(label)) {
+        if !copy
+            && self.remembers_earlier_streams()
+            && self.late_copy(&held, self.passed_before.saturating_add_signed(label))
+        {
             self.report_excess(index);
             return;
         }
@@ -1622,6 +1625,15 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 .emitted_prints
                 .get(&Fingerprint::of(held.datagram.as_ref()))
                 .is_some_and(|emitted| emitted.saturating_add(EMITTED_SPAN) > at)
+    }
+
+    /// Whether a datagram emitted before the current stream was adopted is
+    /// still remembered. Within one stream a new position never equals one
+    /// emitted less than a wrap before it (their sequence numbers differ).
+    fn remembers_earlier_streams(&self) -> bool {
+        self.emitted
+            .front()
+            .is_some_and(|(at, _)| *at < self.passed_before)
     }
 
     /// A path's copies arrive too late to be used: reported once each time

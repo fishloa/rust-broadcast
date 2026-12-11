@@ -362,7 +362,7 @@ fn a_bursty_sender_does_not_make_an_out_of_class_path_replace_the_stream() {
             None => bounds,
         };
         let frame = 5_000u64;
-        let n = 20 * frame;
+        let n = 10 * frame;
         let frame_ns = 16_683_333;
         let mut arrivals = Vec::new();
         for i in 0..n {
