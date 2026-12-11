@@ -5,10 +5,16 @@
 //!
 //! DASH-IF Live Media Ingest v1.3
 //! (`private/specs-verified/dash/dashif-ingest/dashif-live-media-ingest-v1.3.md`):
-//! - §6.2 item 1: the session starts with an empty request to the
-//!   publishing point. It only tests the receiver: a failure is reported
-//!   and the session goes on (a challenge, a redirect and a `403` are
-//!   handled as for any object).
+//! - §6.2 item 1: the session starts with one request alone, the CMAF
+//!   header of the first track that has one, at that track's own name (the
+//!   form of item 1 every receiver takes: the DASH-IF reference receiver
+//!   refuses the empty request to the publishing point). It tests the
+//!   receiver: a failure is reported and the session goes on, the track's
+//!   header then going up again as any header does (a challenge, a
+//!   redirect and a `403` are handled as for any object). With
+//!   [`CmafNaming::Manifest`] the header goes up again after the manifest
+//!   in any case: a receiver that groups by the manifest can place no
+//!   track before it has one.
 //! - §6.2 item 2: with [`CmafNaming::Manifest`], a DASH manifest with a
 //!   `.mpd` extension goes up to the publishing point next, once every
 //!   track's first segment is known (or one segment duration after the
@@ -314,6 +320,12 @@ impl CmafSenderConfig {
         &self.publishing_point
     }
 
+    /// The limits, for the producer's own bookkeeping.
+    #[must_use]
+    pub fn limits(&self) -> &SenderLimits {
+        &self.limits
+    }
+
     /// The timings, for the host's connection setup.
     #[must_use]
     pub fn timings(&self) -> &SenderTimings {
@@ -460,6 +472,7 @@ pub struct CmafSender {
     authenticator: Option<Authenticator>,
     session: VecDeque<Pending>,
     session_in_flight: Option<(RequestId, Pending)>,
+    probed: bool,
     tracks: Vec<TrackState>,
     manifest_queued: bool,
     manifest_settled: bool,
@@ -550,12 +563,13 @@ fn measured_bandwidth(bytes: usize, duration: Duration) -> Option<u64> {
 }
 
 impl CmafSender {
-    /// A session for `tracks`: the probe (§6.2 item 1) is queued first and,
+    /// A session for `tracks`: the first CMAF header given goes up alone
+    /// first (§6.2 item 1) and,
     /// with [`CmafNaming::Manifest`], the manifest (item 2) follows once
     /// every track's first segment is known. A track whose id is not one
     /// path segment is refused ([`CmafSenderEvent::TrackRefused`]).
     #[must_use]
-    pub fn new(config: CmafSenderConfig, tracks: Vec<CmafTrack>, now: Instant) -> Self {
+    pub fn new(config: CmafSenderConfig, tracks: Vec<CmafTrack>, _now: Instant) -> Self {
         let authenticator = match &config.credentials {
             Some(credentials @ Credentials::Bearer { .. }) => {
                 Authenticator::from_challenge("", credentials.clone()).ok()
@@ -571,18 +585,12 @@ impl CmafSender {
             }
             states.push(TrackState::new(track));
         }
-        let probe = Pending::new(
-            Kind::Probe,
-            config.publishing_point.clone(),
-            Bytes::new(),
-            None,
-            now,
-        );
         let manifest_queued = config.naming != CmafNaming::Manifest;
         Self {
             config,
             authenticator,
-            session: VecDeque::from([probe]),
+            session: VecDeque::new(),
+            probed: false,
             session_in_flight: None,
             tracks: states,
             manifest_queued,
@@ -796,6 +804,7 @@ impl CmafSender {
             return None;
         }
         self.reap(now);
+        self.queue_probe(now);
         self.queue_manifest(now);
         if self.session_in_flight.is_none()
             && self.session.front().is_some_and(|p| p.not_before <= now)
@@ -828,12 +837,36 @@ impl CmafSender {
     /// answer (item 2); a manifest tried again later does not hold them.
     fn session_blocks(&self) -> bool {
         let probe = |p: &Pending| p.kind == Kind::Probe;
-        self.session.iter().any(probe)
+        !self.probed
+            || self.session.iter().any(probe)
             || self
                 .session_in_flight
                 .as_ref()
                 .is_some_and(|(_, p)| probe(p))
             || !self.manifest_settled
+    }
+
+    /// §6.2 item 1: queue the session's first request once a track has a
+    /// CMAF header: that header, at the track's own name.
+    fn queue_probe(&mut self, now: Instant) {
+        if self.probed {
+            return;
+        }
+        let Some(state) = self
+            .tracks
+            .iter()
+            .find(|t| !t.closing && t.header.is_some())
+        else {
+            return;
+        };
+        let Some(body) = state.header.clone() else {
+            return;
+        };
+        let url = object_url(&self.config, &state.track, None);
+        let mime = state.track.media.mime_type();
+        self.probed = true;
+        self.session
+            .push_front(Pending::new(Kind::Probe, url, body, Some(mime), now));
     }
 
     /// Drop the removed tracks whose last objects have gone up or been
@@ -1194,6 +1227,17 @@ impl CmafSender {
     }
 
     fn complete(&mut self, track: Option<usize>, pending: Pending) {
+        if pending.kind == Kind::Probe
+            && self.config.naming == CmafNaming::Streams
+            && let Some(state) = self
+                .tracks
+                .iter_mut()
+                .find(|t| t.header.as_ref() == Some(&pending.body))
+        {
+            state.header_sent = true;
+            state.header_ever_sent = true;
+            state.header_failed = false;
+        }
         if let Some(index) = track
             && pending.kind == Kind::Header
         {

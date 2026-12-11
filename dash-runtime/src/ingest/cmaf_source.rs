@@ -9,9 +9,15 @@
 //!   and its first fragment after lost media, open on a sync sample; the
 //!   samples before it are dropped ([`transmux::live_join::SyncGate`], one
 //!   gate per track).
-//! - §6.2 items 10 and 11: one `transmux` CMAF muxer per track, cut before
-//!   a sync sample once the target duration has passed, one fragment per
-//!   CMAF segment. The `mfhd` sequence number goes up by one for every
+//! - §6.2 items 10 and 11: one `transmux` CMAF muxer per track, one
+//!   fragment per CMAF segment. A video track is cut before a sync sample
+//!   once the target duration has passed. Every other track is cut where
+//!   the first video track was (§6.9: one segment duration for all the
+//!   tracks, their boundaries together), at its first sample from that
+//!   boundary on, and by the target duration itself when there is no video
+//!   or the video has stalled; no track starts before the first video
+//!   track has (one [`transmux::live_join::SyncGate`] over the session,
+//!   and nothing decoded before the sample that opened it). The `mfhd` sequence number goes up by one for every
 //!   fragment of a track for the whole session, across lost media and a
 //!   changed track, while `tfdt` is the decode time the media really has:
 //!   a receiver that sees the sequence go on and the decode time jump has
@@ -39,7 +45,7 @@
 //! The host reads the samples and performs the requests the sender asks
 //! for ([`CmafSource::sender`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use broadcast_core::Serialize;
@@ -71,6 +77,10 @@ const LAST_SEGMENT_BRAND: [u8; isobmff::box_types::BOX_TYPE_SIZE] =
 /// A filler run is cut into pieces of the target duration; the last piece
 /// takes what is left when that is less than this many target durations.
 const LAST_FILLER_TARGETS: u64 = 2;
+
+/// A track that follows the video's boundaries is cut by itself once its
+/// open fragment is this many target durations long: the video has stalled.
+const STALLED_TARGETS: u64 = 2;
 
 /// Nanoseconds in a second, for the epoch offset.
 const NANOS_PER_SEC: i128 = broadcast_core::units::NANOS_PER_SEC as i128;
@@ -134,6 +144,11 @@ struct TrackMux {
     keyframe: Option<Sample>,
     /// The open fragment holds replacement content.
     slate: bool,
+    /// The decode time the open fragment started at.
+    open: Option<u64>,
+    /// The video boundaries this track has not reached yet, in its own
+    /// timescale (a track that is not video).
+    cuts: VecDeque<u64>,
 }
 
 /// What the source refused, dropped or had to do about lost media.
@@ -174,6 +189,14 @@ pub struct CmafSource {
     sender: CmafSender,
     muxes: HashMap<TrackId, TrackMux>,
     skipped: HashSet<TrackId>,
+    /// Holds every track back until the first video sync sample.
+    gate: SyncGate,
+    /// The media time, in nanoseconds on the source's own timeline, of the
+    /// video sync sample that opened the session gate: a track that is not
+    /// video starts there, not before.
+    origin: Option<i128>,
+    /// How many video boundaries a track keeps ahead of itself.
+    max_cuts: usize,
     target: Duration,
     max_fill: Duration,
     limits: isobmff::Limits,
@@ -266,7 +289,7 @@ fn with_brand(segment: Bytes, brand: [u8; isobmff::box_types::BOX_TYPE_SIZE]) ->
 /// Hand the muxer's finished output to the sender: the header, and each
 /// segment labelled `slat` when it holds replacement content and `lmsg`
 /// when `last` and it is the final one.
-fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant) {
+fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant) -> usize {
     let mut outputs = Vec::new();
     while let Some(output) = state.mux.poll() {
         outputs.push(output);
@@ -274,10 +297,12 @@ fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant
     let final_segment = outputs
         .iter()
         .rposition(|o| matches!(o, MuxOutput::Segment(_)));
+    let mut segments = 0;
     for (index, output) in outputs.into_iter().enumerate() {
         match output {
             MuxOutput::Init(bytes) => sender.on_header(&state.id, bytes, now),
             MuxOutput::Segment(segment) => {
+                segments += 1;
                 let summary = &segment.summary;
                 let duration = ticks_to_duration(summary.duration, summary.timescale);
                 let mut bytes = segment.bytes.clone();
@@ -294,6 +319,10 @@ fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant
             _ => {}
         }
     }
+    if segments > 0 {
+        state.open = None;
+    }
+    segments
 }
 
 impl CmafSource {
@@ -307,10 +336,14 @@ impl CmafSource {
         wall: jiff::Timestamp,
         now: Instant,
     ) -> Self {
+        let max_cuts = config.sender.limits().max_queued.max(1);
         let mut source = Self {
             sender: CmafSender::new(config.sender, Vec::new(), now),
             muxes: HashMap::new(),
             skipped: HashSet::new(),
+            gate: SyncGate::new(specs.iter().any(|s| s.config.is_video())),
+            origin: None,
+            max_cuts,
             target: config.target,
             max_fill: config.max_fill,
             limits: config.limits,
@@ -332,11 +365,16 @@ impl CmafSource {
         }
     }
 
-    /// A muxer for `spec` whose first fragment is numbered `sequence`.
+    /// A muxer for `spec` whose first fragment is numbered `sequence`: a
+    /// video track cuts itself, any other is cut by [`Self::feed`].
     fn muxer(&self, spec: &TrackSpec, sequence: u32, now: Instant) -> Option<CmafMuxStage> {
-        let cut = FragmentCut::AnchorKeyframe {
-            track: spec.track_id,
-            target: self.target,
+        let cut = if spec.config.is_video() {
+            FragmentCut::AnchorKeyframe {
+                track: spec.track_id,
+                target: self.target,
+            }
+        } else {
+            FragmentCut::OnFlush
         };
         let mut mux = CmafMuxStage::new(spec.timescale, cut, sequence, self.limits);
         mux.feed(MuxInput::Track(Box::new(spec.clone())), now)
@@ -371,6 +409,8 @@ impl CmafSource {
                 rebase: false,
                 keyframe: None,
                 slate: false,
+                open: None,
+                cuts: VecDeque::new(),
             },
         );
     }
@@ -409,6 +449,8 @@ impl CmafSource {
         state.gate = SyncGate::new(state.video);
         state.mux = mux;
         state.spec = spec.clone();
+        state.open = None;
+        state.cuts.clear();
         state.offset = None;
         state.resync = true;
         state.rebase = true;
@@ -505,7 +547,19 @@ impl CmafSource {
         let Some(state) = self.muxes.get_mut(&track) else {
             return;
         };
-        if !state.gate.admit(state.video, sample.flags.is_sync) {
+        let waiting = self.gate.is_awaiting();
+        if !self.gate.admit(state.video, sample.flags.is_sync)
+            || !state.gate.admit(state.video, sample.flags.is_sync)
+        {
+            return;
+        }
+        if waiting {
+            self.origin = Some(nanos(dts));
+        }
+        if !state.video
+            && state.end.is_none()
+            && self.origin.is_some_and(|origin| nanos(dts) < origin)
+        {
             return;
         }
         let mut offset = state.offset.unwrap_or_else(|| ticks(session));
@@ -600,17 +654,54 @@ impl CmafSource {
         };
         let _ = state.mux.finish();
         drain(&mut state, &mut self.sender, false, now);
+        state.open = None;
         if let Some(mux) = self.muxer(&state.spec, state.sequence, now) {
             state.mux = mux;
         }
         self.muxes.insert(track, state);
     }
 
-    /// Feed one sample to `track`'s muxer and pass on what it finished.
+    /// The first video track: the one whose fragment boundaries the tracks
+    /// that are not video follow.
+    fn leader(&self) -> Option<TrackId> {
+        self.muxes
+            .iter()
+            .filter(|(_, t)| t.video)
+            .map(|(id, _)| *id)
+            .min()
+    }
+
+    /// Feed one sample to `track`'s muxer and pass on what it finished. A
+    /// track that is not video is cut first when the sample has reached a
+    /// video boundary, or the target duration when it follows none.
     fn feed(&mut self, track: TrackId, sample: Sample, filler: bool, now: Instant) {
+        let leader = self.leader();
         let Some(state) = self.muxes.get_mut(&track) else {
             return;
         };
+        let timescale = state.spec.timescale.get();
+        let at = sample
+            .timing
+            .and_then(|t| t.dts())
+            .and_then(|dts| u64::try_from(dts).ok());
+        if !state.video
+            && let Some(at) = at
+        {
+            let mut cut = false;
+            while state.cuts.front().is_some_and(|boundary| *boundary <= at) {
+                state.cuts.pop_front();
+                cut = true;
+            }
+            let own = duration_to_ticks(self.target, timescale)
+                .saturating_mul(leader.map_or(1, |_| STALLED_TARGETS));
+            cut |= state
+                .open
+                .is_some_and(|open| at.saturating_sub(open) >= own);
+            if cut {
+                let _ = state.mux.feed(MuxInput::Flush, now);
+                drain(state, &mut self.sender, false, now);
+            }
+        }
         if state.video && sample.flags.is_sync && !filler {
             state.keyframe = Some(sample.clone());
         }
@@ -624,6 +715,25 @@ impl CmafSource {
         drain(state, &mut self.sender, false, now);
         state.slate |= filler;
         state.end = state.mux.next_decode_time(track).or(state.end);
+        let opened = state.open.is_none();
+        if opened {
+            state.open = at;
+        }
+        let boundary = at
+            .filter(|_| opened && leader == Some(track))
+            .map(|at| u128::from(at) * NANOS_PER_SEC.unsigned_abs() / u128::from(timescale.max(1)));
+        if let Some(boundary) = boundary {
+            for other in self.muxes.values_mut().filter(|t| !t.video) {
+                let scale = u128::from(other.spec.timescale.get());
+                let ticks = boundary * scale / NANOS_PER_SEC.unsigned_abs();
+                other
+                    .cuts
+                    .push_back(u64::try_from(ticks).unwrap_or(u64::MAX));
+                while other.cuts.len() > self.max_cuts {
+                    other.cuts.pop_front();
+                }
+            }
+        }
     }
 
     /// Samples were lost before they reached the source: each video track

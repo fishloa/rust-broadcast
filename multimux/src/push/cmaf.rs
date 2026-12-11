@@ -128,8 +128,9 @@ pub(crate) async fn drive_cmaf_push(
         tracks = specs.len(),
         "dashif cmaf push starting"
     );
-    let wall = jiff::Timestamp::from_microsecond(i64::try_from(clock.unix_us()).unwrap_or(i64::MAX))
-        .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    let wall =
+        jiff::Timestamp::from_microsecond(i64::try_from(clock.unix_us()).unwrap_or(i64::MAX))
+            .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
     let mut source = CmafSource::new(
         CmafSourceConfig::new(
             config,

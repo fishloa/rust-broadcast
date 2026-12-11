@@ -957,6 +957,7 @@ async fn dashif_handler(
         meta.content_length = content_length;
         meta.chunked = chunked;
         meta.body_empty = body_empty;
+        let meta = meta.with_body(&body);
 
         let grouping = state.grouping.lock().clone();
         let kind = match classify(&meta, grouping.as_ref()) {

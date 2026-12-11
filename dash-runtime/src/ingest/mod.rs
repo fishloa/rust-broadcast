@@ -166,6 +166,10 @@ pub struct RequestMeta<'a> {
     pub chunked: bool,
     /// Whether the request arrived with no body; this makes it a probe.
     pub body_empty: bool,
+    /// Whether the body is a CMAF header (it starts with a `ftyp` or a
+    /// `moov`): before any manifest, such a request is the session's first
+    /// one (§6.2 item 1) and is taken as a probe.
+    pub body_header: bool,
 }
 
 impl<'a> RequestMeta<'a> {
@@ -180,6 +184,7 @@ impl<'a> RequestMeta<'a> {
             content_length: None,
             chunked: false,
             body_empty: false,
+            body_header: false,
         }
     }
 
@@ -187,6 +192,20 @@ impl<'a> RequestMeta<'a> {
     #[must_use]
     pub fn with_content_length(mut self, content_length: u64) -> Self {
         self.content_length = Some(content_length);
+        self
+    }
+
+    /// Say what the body starts with: a CMAF header makes a request before
+    /// any manifest the session's first one (§6.2 item 1).
+    #[must_use]
+    pub fn with_body(mut self, body: &[u8]) -> Self {
+        self.body_header = isobmff::BoxIter::new(body)
+            .next()
+            .and_then(Result::ok)
+            .is_some_and(|first| {
+                first.header.box_type.is(&isobmff::segments::FTYP)
+                    || first.header.box_type.is(&isobmff::init_segment::MOOV)
+            });
         self
     }
 
@@ -480,8 +499,10 @@ fn count_ident(template: &str, name: &str) -> usize {
 }
 
 /// Classify one ingest request as a probe, manifest, init segment or
-/// media segment. Paths are matched against `grouping`'s templates;
-/// a non-manifest request before an MPD is [`IngestError::NoManifest`].
+/// media segment. Paths are matched against `grouping`'s templates; before
+/// an MPD a CMAF header is the session's first request (§6.2 item 1), a
+/// probe like the empty one, and anything else that is not a manifest is
+/// [`IngestError::NoManifest`].
 pub fn classify(
     req: &RequestMeta<'_>,
     grouping: Option<&ManifestGrouping>,
@@ -497,7 +518,13 @@ pub fn classify(
         return Ok(ObjectKind::Manifest(ManifestFormat::Hls));
     }
 
-    let g = grouping.ok_or(IngestError::NoManifest)?;
+    let Some(g) = grouping else {
+        return if req.body_header {
+            Ok(ObjectKind::Probe)
+        } else {
+            Err(IngestError::NoManifest)
+        };
+    };
 
     let known: Vec<&str> = g
         .switching_sets
