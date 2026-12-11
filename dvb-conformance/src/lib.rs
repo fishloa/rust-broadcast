@@ -1179,7 +1179,7 @@ pub struct ConformanceMonitor {
     next_timeout_check: Duration,
     timeout_sweep_due: bool,
     #[cfg(test)]
-    use_oracle_sweeps: bool,
+    force_sweep_every_packet: bool,
 
     // T-STD buffer model (3.3, 3.9, 3.10)
     tstd: TstdModel,
@@ -1245,7 +1245,7 @@ impl ConformanceMonitor {
             next_timeout_check: Duration::ZERO,
             timeout_sweep_due: true,
             #[cfg(test)]
-            use_oracle_sweeps: false,
+            force_sweep_every_packet: false,
             tstd: TstdModel::new(Duration::ZERO),
             tstd_anchored: false,
             main_tstd: MainTstdDriver::new(config_tstd_program, config_tstd_held),
@@ -1417,14 +1417,6 @@ impl ConformanceMonitor {
 
         // ── Presence-timeout evaluation (1.3.a, 1.5.a, 1.6, 3.4) ────────
         // ── EIT P/F pairing evaluation (3.6.c) ──────────────────────────
-        #[cfg(test)]
-        if self.use_oracle_sweeps {
-            self.oracle_check_presence_timeouts(t);
-            self.oracle_check_eit_pf_pairs(t);
-        } else {
-            self.check_timeouts(t);
-        }
-        #[cfg(not(test))]
         self.check_timeouts(t);
 
         &self.events
@@ -2880,6 +2872,10 @@ impl ConformanceMonitor {
 
     /// Run the presence and pairing sweeps only when a timer can have expired.
     fn check_timeouts(&mut self, t: Duration) {
+        #[cfg(test)]
+        if self.force_sweep_every_packet {
+            self.timeout_sweep_due = true;
+        }
         if !self.timeout_sweep_due && t < self.next_timeout_check {
             return;
         }
