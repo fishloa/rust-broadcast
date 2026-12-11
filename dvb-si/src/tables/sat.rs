@@ -993,9 +993,12 @@ fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Resul
         w.write_u(LOOP_COUNT_BITS, frag.new_delivery_systems.len() as u64)?;
         for nds in &frag.new_delivery_systems {
             w.write_u(WORD_BITS, nds.new_delivery_system_id as u64)?;
-            w.write_u(BASE_BITS, nds.time_of_application_base)?;
-            w.write_u(RESERVED_FUTURE_USE_BITS, nds.reserved_zero_future_use.get())?;
-            w.write_u(EXTENSION_BITS, nds.time_of_application_ext as u64)?;
+            write_time(
+                w,
+                nds.time_of_application_base,
+                nds.reserved_zero_future_use.get(),
+                nds.time_of_application_ext as u64,
+            )?;
         }
         w.write_u(
             RESERVED_FUTURE_USE_BITS,
@@ -1007,9 +1010,12 @@ fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Resul
         )?;
         for ods in &frag.obsolescent_delivery_systems {
             w.write_u(WORD_BITS, ods.obsolescent_delivery_system_id as u64)?;
-            w.write_u(BASE_BITS, ods.time_of_obsolescence_base)?;
-            w.write_u(RESERVED_FUTURE_USE_BITS, ods.reserved_zero_future_use.get())?;
-            w.write_u(EXTENSION_BITS, ods.time_of_obsolescence_ext as u64)?;
+            write_time(
+                w,
+                ods.time_of_obsolescence_base,
+                ods.reserved_zero_future_use.get(),
+                ods.time_of_obsolescence_ext as u64,
+            )?;
         }
     }
     Ok(())
@@ -1029,14 +1035,60 @@ fn sat_write_time_association(b: &TimeAssociationBody, w: &mut BitWriter<'_>) ->
     } else {
         w.write_u(RESERVED_FIELD_BITS, b.reserved_zero_future_use_4.get())?;
     }
-    w.write_u(BASE_BITS, b.ncr_base)?;
-    w.write_u(
-        RESERVED_FUTURE_USE_BITS,
+    write_time(
+        w,
+        b.ncr_base,
         b.ncr_reserved_zero_future_use.get(),
+        b.ncr_ext as u64,
     )?;
-    w.write_u(EXTENSION_BITS, b.ncr_ext as u64)?;
     w.write_u(TIMESTAMP_SECONDS_BITS, b.association_timestamp_seconds)?;
     w.write_u(WORD_BITS, b.association_timestamp_nanoseconds as u64)?;
+    Ok(())
+}
+
+type Reserved6 = ReservedZero<{ RESERVED_FUTURE_USE_BITS as u32 }>;
+
+fn write_mode0(
+    w: &mut BitWriter<'_>,
+    dwell: (u64, Reserved6, u16),
+    on_time: (u64, Reserved6, u16),
+) -> Result<()> {
+    write_time(w, dwell.0, dwell.1.get(), dwell.2 as u64)?;
+    write_time(w, on_time.0, on_time.1.get(), on_time.2 as u64)
+}
+
+fn write_mode1(
+    w: &mut BitWriter<'_>,
+    bit_map_size: u16,
+    current_slot: u16,
+    slot_transmission_on: &[bool],
+    reserved_size: ReservedZero<1>,
+    reserved_slot: ReservedZero<1>,
+) -> Result<()> {
+    w.write_u(1, reserved_size.get())?;
+    w.write_u(BIT_MAP_BITS, bit_map_size as u64)?;
+    w.write_u(1, reserved_slot.get())?;
+    w.write_u(BIT_MAP_BITS, current_slot as u64)?;
+    for &on in slot_transmission_on {
+        w.write_u(1, on as u64)?;
+    }
+    let total = MODE1_HEADER_BITS + bit_map_size as usize;
+    for _ in 0..pad_to_byte(total) {
+        w.write_zero(1)?;
+    }
+    Ok(())
+}
+
+fn write_mode2(
+    w: &mut BitWriter<'_>,
+    grid: (u64, Reserved6, u16),
+    revisit: (u64, Reserved6, u16),
+    sleep_time: (u64, Reserved6, u16),
+    sleep_duration: (u64, Reserved6, u16),
+) -> Result<()> {
+    for (base, reserved, extension) in [grid, revisit, sleep_time, sleep_duration] {
+        write_time(w, base, reserved.get(), extension as u64)?;
+    }
     Ok(())
 }
 
@@ -1065,18 +1117,18 @@ fn sat_write_beamhopping_time_plan(
             plan.reserved_zero_future_use_mode.get(),
         )?;
         w.write_u(TIME_PLAN_MODE_BITS, plan.time_plan_mode.to_u8() as u64)?;
-        w.write_u(BASE_BITS, plan.time_of_application_base)?;
-        w.write_u(
-            RESERVED_FUTURE_USE_BITS,
+        write_time(
+            w,
+            plan.time_of_application_base,
             plan.time_of_application_reserved_zero_future_use.get(),
+            plan.time_of_application_ext as u64,
         )?;
-        w.write_u(EXTENSION_BITS, plan.time_of_application_ext as u64)?;
-        w.write_u(BASE_BITS, plan.cycle_duration_base)?;
-        w.write_u(
-            RESERVED_FUTURE_USE_BITS,
+        write_time(
+            w,
+            plan.cycle_duration_base,
             plan.cycle_duration_reserved_zero_future_use.get(),
+            plan.cycle_duration_ext as u64,
         )?;
-        w.write_u(EXTENSION_BITS, plan.cycle_duration_ext as u64)?;
         match &plan.mode {
             BeamhoppingMode::Mode0 {
                 dwell_duration_base,
@@ -1085,39 +1137,33 @@ fn sat_write_beamhopping_time_plan(
                 on_time_ext,
                 dwell_duration_reserved_zero_future_use,
                 on_time_reserved_zero_future_use,
-            } => {
-                w.write_u(BASE_BITS, *dwell_duration_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    dwell_duration_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *dwell_duration_ext as u64)?;
-                w.write_u(BASE_BITS, *on_time_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    on_time_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *on_time_ext as u64)?;
-            }
+            } => write_mode0(
+                w,
+                (
+                    *dwell_duration_base,
+                    *dwell_duration_reserved_zero_future_use,
+                    *dwell_duration_ext,
+                ),
+                (
+                    *on_time_base,
+                    *on_time_reserved_zero_future_use,
+                    *on_time_ext,
+                ),
+            )?,
             BeamhoppingMode::Mode1 {
                 bit_map_size,
                 current_slot,
                 slot_transmission_on,
                 reserved_zero_future_use_size,
                 reserved_zero_future_use_slot,
-            } => {
-                w.write_u(1, reserved_zero_future_use_size.get())?;
-                w.write_u(BIT_MAP_BITS, *bit_map_size as u64)?;
-                w.write_u(1, reserved_zero_future_use_slot.get())?;
-                w.write_u(BIT_MAP_BITS, *current_slot as u64)?;
-                for &on in slot_transmission_on {
-                    w.write_u(1, on as u64)?;
-                }
-                let total = MODE1_HEADER_BITS + *bit_map_size as usize;
-                for _ in 0..pad_to_byte(total) {
-                    w.write_zero(1)?;
-                }
-            }
+            } => write_mode1(
+                w,
+                *bit_map_size,
+                *current_slot,
+                slot_transmission_on,
+                *reserved_zero_future_use_size,
+                *reserved_zero_future_use_slot,
+            )?,
             BeamhoppingMode::Mode2 {
                 grid_size_base,
                 grid_size_ext,
@@ -1131,32 +1177,29 @@ fn sat_write_beamhopping_time_plan(
                 revisit_duration_reserved_zero_future_use,
                 sleep_time_reserved_zero_future_use,
                 sleep_duration_reserved_zero_future_use,
-            } => {
-                w.write_u(BASE_BITS, *grid_size_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    grid_size_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *grid_size_ext as u64)?;
-                w.write_u(BASE_BITS, *revisit_duration_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    revisit_duration_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *revisit_duration_ext as u64)?;
-                w.write_u(BASE_BITS, *sleep_time_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    sleep_time_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *sleep_time_ext as u64)?;
-                w.write_u(BASE_BITS, *sleep_duration_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    sleep_duration_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *sleep_duration_ext as u64)?;
-            }
+            } => write_mode2(
+                w,
+                (
+                    *grid_size_base,
+                    *grid_size_reserved_zero_future_use,
+                    *grid_size_ext,
+                ),
+                (
+                    *revisit_duration_base,
+                    *revisit_duration_reserved_zero_future_use,
+                    *revisit_duration_ext,
+                ),
+                (
+                    *sleep_time_base,
+                    *sleep_time_reserved_zero_future_use,
+                    *sleep_time_ext,
+                ),
+                (
+                    *sleep_duration_base,
+                    *sleep_duration_reserved_zero_future_use,
+                    *sleep_duration_ext,
+                ),
+            )?,
             BeamhoppingMode::Reserved(v) => {
                 for &b in v {
                     w.write_u(u8::BITS as u8, b as u64)?;
@@ -1165,6 +1208,12 @@ fn sat_write_beamhopping_time_plan(
         }
     }
     Ok(())
+}
+
+fn write_time(w: &mut BitWriter<'_>, base: u64, reserved: u64, extension: u64) -> Result<()> {
+    w.write_u(BASE_BITS, base)?;
+    w.write_u(RESERVED_FUTURE_USE_BITS, reserved)?;
+    w.write_u(EXTENSION_BITS, extension)
 }
 
 fn write_date(
@@ -1486,9 +1535,7 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
             Vec::with_capacity(nds_count.min(r.remaining_bits() / DELIVERY_SYSTEM_ENTRY_BITS));
         for _ in 0..nds_count {
             let new_delivery_system_id = r.bits64(WORD_BITS)? as u32;
-            let time_of_application_base = r.bits64(BASE_BITS)?;
-            let nds_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-            let time_of_application_ext = r.bits64(EXTENSION_BITS)? as u16;
+            let (time_of_application_base, nds_r, time_of_application_ext) = read_time(r)?;
             new_delivery_systems.push(NewDeliverySystem {
                 new_delivery_system_id,
                 time_of_application_base,
@@ -1507,9 +1554,7 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
             Vec::with_capacity(ods_count.min(r.remaining_bits() / DELIVERY_SYSTEM_ENTRY_BITS));
         for _ in 0..ods_count {
             let obsolescent_delivery_system_id = r.bits64(WORD_BITS)? as u32;
-            let time_of_obsolescence_base = r.bits64(BASE_BITS)?;
-            let ods_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-            let time_of_obsolescence_ext = r.bits64(EXTENSION_BITS)? as u16;
+            let (time_of_obsolescence_base, ods_r, time_of_obsolescence_ext) = read_time(r)?;
             obsolescent_delivery_systems.push(ObsolescentDeliverySystem {
                 obsolescent_delivery_system_id,
                 time_of_obsolescence_base,
@@ -1548,9 +1593,7 @@ fn sat_parse_time_association(r: &mut BitReader<'_>) -> Result<SatBody> {
         assoc_r4 = r.bits64(RESERVED_FIELD_BITS)? as u8;
         None
     };
-    let ncr_base = r.bits64(BASE_BITS)?;
-    let ncr_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-    let ncr_ext = r.bits64(EXTENSION_BITS)? as u16;
+    let (ncr_base, ncr_r, ncr_ext) = read_time(r)?;
     let association_timestamp_seconds = r.bits64(TIMESTAMP_SECONDS_BITS)?;
     let association_timestamp_nanoseconds = r.bits64(WORD_BITS)? as u32;
     Ok(SatBody::TimeAssociation(TimeAssociationBody {
@@ -1565,6 +1608,69 @@ fn sat_parse_time_association(r: &mut BitReader<'_>) -> Result<SatBody> {
     }))
 }
 
+fn parse_mode0(r: &mut BitReader<'_>) -> Result<BeamhoppingMode> {
+    need_bits(r, MODE0_BITS, "SatSection Beamhopping Mode0")?;
+    let (dwell_duration_base, dwell_r, dwell_duration_ext) = read_time(r)?;
+    let (on_time_base, on_time_r, on_time_ext) = read_time(r)?;
+    Ok(BeamhoppingMode::Mode0 {
+        dwell_duration_base,
+        dwell_duration_ext,
+        on_time_base,
+        on_time_ext,
+        dwell_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(dwell_r)),
+        on_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(on_time_r)),
+    })
+}
+
+fn parse_mode1(r: &mut BitReader<'_>) -> Result<BeamhoppingMode> {
+    need_bits(r, MODE1_HEADER_BITS, "SatSection Beamhopping Mode1 header")?;
+    let m1_size_r = r.bits64(1)? as u8;
+    let bit_map_size = r.bits64(BIT_MAP_BITS)? as u16;
+    let m1_slot_r = r.bits64(1)? as u8;
+    let current_slot = r.bits64(BIT_MAP_BITS)? as u16;
+    need_bits(
+        r,
+        bit_map_size as usize,
+        "SatSection Beamhopping Mode1 bitmap",
+    )?;
+    let mut slot_transmission_on =
+        Vec::with_capacity((bit_map_size as usize).min(r.remaining_bits()));
+    for _ in 0..bit_map_size {
+        slot_transmission_on.push(r.bits64(1)? != 0);
+    }
+    let total = MODE1_HEADER_BITS + bit_map_size as usize;
+    r.skip(pad_to_byte(total) as u8)?;
+    Ok(BeamhoppingMode::Mode1 {
+        bit_map_size,
+        current_slot,
+        slot_transmission_on,
+        reserved_zero_future_use_size: ReservedZero::from_bits(u64::from(m1_size_r)),
+        reserved_zero_future_use_slot: ReservedZero::from_bits(u64::from(m1_slot_r)),
+    })
+}
+
+fn parse_mode2(r: &mut BitReader<'_>) -> Result<BeamhoppingMode> {
+    need_bits(r, MODE2_BITS, "SatSection Beamhopping Mode2")?;
+    let (grid_size_base, grid_r, grid_size_ext) = read_time(r)?;
+    let (revisit_duration_base, revisit_r, revisit_duration_ext) = read_time(r)?;
+    let (sleep_time_base, sleep_time_r, sleep_time_ext) = read_time(r)?;
+    let (sleep_duration_base, sleep_dur_r, sleep_duration_ext) = read_time(r)?;
+    Ok(BeamhoppingMode::Mode2 {
+        grid_size_base,
+        grid_size_ext,
+        revisit_duration_base,
+        revisit_duration_ext,
+        sleep_time_base,
+        sleep_time_ext,
+        sleep_duration_base,
+        sleep_duration_ext,
+        grid_size_reserved_zero_future_use: ReservedZero::from_bits(u64::from(grid_r)),
+        revisit_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(revisit_r)),
+        sleep_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(sleep_time_r)),
+        sleep_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(sleep_dur_r)),
+    })
+}
+
 fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result<SatBody> {
     let mut plans = Vec::new();
     while r.remaining_bits()
@@ -1576,93 +1682,12 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
         let plan_end_bits = r.bits_consumed() + plan_length * u8::BITS as usize;
         let plan_mode_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
         let time_plan_mode = TimePlanMode::from_u8(r.bits64(TIME_PLAN_MODE_BITS)? as u8);
-        let time_of_application_base = r.bits64(BASE_BITS)?;
-        let toa_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-        let time_of_application_ext = r.bits64(EXTENSION_BITS)? as u16;
-        let cycle_duration_base = r.bits64(BASE_BITS)?;
-        let cycle_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-        let cycle_duration_ext = r.bits64(EXTENSION_BITS)? as u16;
+        let (time_of_application_base, toa_r, time_of_application_ext) = read_time(r)?;
+        let (cycle_duration_base, cycle_r, cycle_duration_ext) = read_time(r)?;
         let mode = match time_plan_mode {
-            TimePlanMode::DwellOnTime => {
-                need_bits(r, MODE0_BITS, "SatSection Beamhopping Mode0")?;
-                let dwell_duration_base = r.bits64(BASE_BITS)?;
-                let dwell_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let dwell_duration_ext = r.bits64(EXTENSION_BITS)? as u16;
-                let on_time_base = r.bits64(BASE_BITS)?;
-                let on_time_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let on_time_ext = r.bits64(EXTENSION_BITS)? as u16;
-                BeamhoppingMode::Mode0 {
-                    dwell_duration_base,
-                    dwell_duration_ext,
-                    on_time_base,
-                    on_time_ext,
-                    dwell_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(
-                        dwell_r,
-                    )),
-                    on_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(on_time_r)),
-                }
-            }
-            TimePlanMode::Bitmap => {
-                need_bits(r, MODE1_HEADER_BITS, "SatSection Beamhopping Mode1 header")?;
-                let m1_size_r = r.bits64(1)? as u8;
-                let bit_map_size = r.bits64(BIT_MAP_BITS)? as u16;
-                let m1_slot_r = r.bits64(1)? as u8;
-                let current_slot = r.bits64(BIT_MAP_BITS)? as u16;
-                need_bits(
-                    r,
-                    bit_map_size as usize,
-                    "SatSection Beamhopping Mode1 bitmap",
-                )?;
-                let mut slot_transmission_on =
-                    Vec::with_capacity((bit_map_size as usize).min(r.remaining_bits()));
-                for _ in 0..bit_map_size {
-                    slot_transmission_on.push(r.bits64(1)? != 0);
-                }
-                let total = MODE1_HEADER_BITS + bit_map_size as usize;
-                r.skip(pad_to_byte(total) as u8)?;
-                BeamhoppingMode::Mode1 {
-                    bit_map_size,
-                    current_slot,
-                    slot_transmission_on,
-                    reserved_zero_future_use_size: ReservedZero::from_bits(u64::from(m1_size_r)),
-                    reserved_zero_future_use_slot: ReservedZero::from_bits(u64::from(m1_slot_r)),
-                }
-            }
-            TimePlanMode::GridRevisitSleep => {
-                need_bits(r, MODE2_BITS, "SatSection Beamhopping Mode2")?;
-                let grid_size_base = r.bits64(BASE_BITS)?;
-                let grid_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let grid_size_ext = r.bits64(EXTENSION_BITS)? as u16;
-                let revisit_duration_base = r.bits64(BASE_BITS)?;
-                let revisit_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let revisit_duration_ext = r.bits64(EXTENSION_BITS)? as u16;
-                let sleep_time_base = r.bits64(BASE_BITS)?;
-                let sleep_time_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let sleep_time_ext = r.bits64(EXTENSION_BITS)? as u16;
-                let sleep_duration_base = r.bits64(BASE_BITS)?;
-                let sleep_dur_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let sleep_duration_ext = r.bits64(EXTENSION_BITS)? as u16;
-                BeamhoppingMode::Mode2 {
-                    grid_size_base,
-                    grid_size_ext,
-                    revisit_duration_base,
-                    revisit_duration_ext,
-                    sleep_time_base,
-                    sleep_time_ext,
-                    sleep_duration_base,
-                    sleep_duration_ext,
-                    grid_size_reserved_zero_future_use: ReservedZero::from_bits(u64::from(grid_r)),
-                    revisit_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(
-                        revisit_r,
-                    )),
-                    sleep_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(
-                        sleep_time_r,
-                    )),
-                    sleep_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(
-                        sleep_dur_r,
-                    )),
-                }
-            }
+            TimePlanMode::DwellOnTime => parse_mode0(r)?,
+            TimePlanMode::Bitmap => parse_mode1(r)?,
+            TimePlanMode::GridRevisitSleep => parse_mode2(r)?,
             _ => {
                 let start_byte = r.bits_consumed().div_ceil(u8::BITS as usize);
                 let end_byte = plan_end_bits / u8::BITS as usize;
@@ -1727,6 +1752,14 @@ fn need_bits(r: &BitReader<'_>, bits: usize, what: &'static str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+fn read_time(r: &mut BitReader<'_>) -> Result<(u64, u8, u16)> {
+    Ok((
+        r.bits64(BASE_BITS)?,
+        r.bits64(RESERVED_FUTURE_USE_BITS)? as u8,
+        r.bits64(EXTENSION_BITS)? as u16,
+    ))
 }
 
 fn read_date(r: &mut BitReader<'_>) -> Result<(u8, u8, u16, u32)> {
