@@ -227,7 +227,7 @@ pub(super) struct ReadyFragment {
     pub(super) emitted: bool,
 }
 
-/// The sans-IO MP4 reader. See the [module docs](self).
+/// The sans-IO MP4 reader. See the [module docs](crate::reader).
 ///
 /// # What is structural, and what degrades
 ///
