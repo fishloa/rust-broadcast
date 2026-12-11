@@ -530,6 +530,32 @@ fn the_track_count_is_the_callers() {
     assert_eq!(damage(&events), [DamageKind::TrackDropped]);
 }
 
+/// An encoder resends its sequence header on every keyframe: a track that
+/// was refused for the caller's limit is reported once, not once per header.
+#[test]
+fn a_dropped_track_is_reported_once_when_its_header_is_resent() {
+    let starts: Vec<_> = (0..3u8).map(|id| av1_start(ExTrackId::new(id))).collect();
+    let packet = multitrack(VideoPacketType::SequenceStart, starts);
+    let file = File::new()
+        .video(0, &packet)
+        .video(0, &packet)
+        .video(0, &packet);
+    let mut demux = StreamingFlvDemux::new(LIMITS.with_max_tracks(NonZeroUsize::new(2).unwrap()));
+    demux.feed(&file.0).expect("a dropped track is not fatal");
+    let _ = demux.finish();
+    let mut events = Vec::new();
+    while let Some(event) = demux.poll_event() {
+        events.push(event);
+    }
+    assert_eq!(
+        damage(&events)
+            .iter()
+            .filter(|kind| **kind == DamageKind::TrackDropped)
+            .count(),
+        1
+    );
+}
+
 /// A non-default video track takes its size from `videoTrackIdInfoMap`.
 #[test]
 fn a_non_default_track_takes_its_info_map_size() {
