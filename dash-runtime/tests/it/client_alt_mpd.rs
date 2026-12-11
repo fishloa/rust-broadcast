@@ -122,7 +122,7 @@ fn hand_built_insertion_plays_the_ad_and_resumes_where_it_left() {
             Some(Duration::from_secs(2))
         )]
     );
-    assert_eq!(resumed(&run), [Duration::from_micros(1_023_000)]);
+    assert_eq!(resumed(&run), [Duration::from_secs(1)]);
     let urls = files(&run);
     assert!(urls.iter().any(|u| u == AD), "ad MPD fetched");
     let ad_at = urls
@@ -170,24 +170,24 @@ fn hand_built_insertion_plays_the_ad_and_resumes_where_it_left() {
     assert!(discontinuities >= 2, "one at each switch");
 }
 
-/// Table 57: clip true, no `@returnOffset`: RT = PRT + APDA with APDA =
-/// min(APD, APDmax - (PRTA - PRT)) = min(3, 2 - 0.023) = 1.977 s.
+/// Table 62: no `@returnOffset`: RT = PRTA + APDA; on time PRTA = PRT =
+/// 1 s and APDA = min(APD, APDmax) = min(3, 1.5) = 1.5 s.
 #[test]
-fn a_clipped_replacement_resumes_at_prt_plus_apda() {
-    let run = play(with_events(&replace("maxDuration=\"2000\"")), None);
+fn a_clipped_replacement_resumes_at_prta_plus_apda() {
+    let run = play(with_events(&replace("maxDuration=\"1500\"")), None);
     assert_eq!(
         started(&run),
         [(
             7,
             AltKind::Replace,
             Duration::ZERO,
-            Some(Duration::from_micros(1_977_000))
+            Some(Duration::from_millis(1500))
         )]
     );
-    assert_eq!(resumed(&run), [Duration::from_micros(2_977_000)]);
+    assert_eq!(resumed(&run), [Duration::from_millis(2500)]);
 }
 
-/// Table 57: `@returnOffset` 1.5 s: RT = PRT + RO = 2.5 s.
+/// Table 62: `@returnOffset` 1.5 s: RT = PRT + RO = 2.5 s.
 #[test]
 fn a_return_offset_sets_the_resumption_time() {
     let run = play(
@@ -197,25 +197,46 @@ fn a_return_offset_sets_the_resumption_time() {
     assert_eq!(resumed(&run), [Duration::from_millis(2500)]);
 }
 
-/// Table 57: clip false: APDA = min(APD, APDmax) = 1.5 s and RT = PRTA +
-/// APDA = 1.023 + 1.5 s.
+/// Table 62: clip false: APDA = min(APD, APDmax) = 1.2 s and RT = PRTA +
+/// APDA = 1 + 1.2 s.
 #[test]
 fn an_unclipped_replacement_resumes_after_prta_plus_apda() {
     let run = play(
-        with_events(&replace("maxDuration=\"1500\" clip=\"false\"")),
+        with_events(&replace("maxDuration=\"1200\" clip=\"false\"")),
         None,
     );
-    assert_eq!(resumed(&run), [Duration::from_micros(2_523_000)]);
+    assert_eq!(resumed(&run), [Duration::from_millis(2200)]);
 }
 
-/// `@startWithOffset`: ASO = PRTA - PRT = 23 ms into the ad.
+/// A seek to 1.5 s enters the active interval late: PRTA = 1.5 s and
+/// `@startWithOffset` gives ASO = PRTA - PRT = 0.5 s; clip true makes APDA
+/// = min(APD - ASO, APDmax - 0.5) = 1.5 s. On time (no seek) ASO is 0.
 #[test]
 fn start_with_offset_starts_the_ad_late() {
+    let hook: common::loopback::Hook = Box::new(|c, step| {
+        if step == 1 {
+            c.seek_to(Duration::from_millis(1500), Instant::from_micros(0))
+                .unwrap();
+        }
+    });
     let run = play(
+        with_events(&replace("maxDuration=\"2000\" startWithOffset=\"true\"")),
+        Some(hook),
+    );
+    assert_eq!(
+        started(&run),
+        [(
+            7,
+            AltKind::Replace,
+            Duration::from_millis(500),
+            Some(Duration::from_millis(1500))
+        )]
+    );
+    let on_time = play(
         with_events(&replace("maxDuration=\"2000\" startWithOffset=\"true\"")),
         None,
     );
-    assert_eq!(started(&run)[0].2, Duration::from_millis(23));
+    assert_eq!(started(&on_time)[0].2, Duration::ZERO);
 }
 
 #[test]
@@ -386,10 +407,10 @@ fn iso_g23_preroll_executes_at_join_and_resumes_after_the_ad() {
 /// first Linked Period imports the 3 s fixture, whose last audio segment
 /// ends at 134144/44100 = 3.041813 s; the second Linked Period starts at
 /// 15 s, past APDA = 15 - 0.042 s, so the alternative presentation ends
-/// there with APDE = 3.041813 s, and with clip true RT = PRT + APDE =
-/// 45.041813 s (Table 57, `min(APDE, APDA)`).
+/// there with APDE = 3.041813 s, and RT = PRTA + min(APDE, APDA) = 42.042 +
+/// 3.041813 = 45.083813 s (Table 62).
 #[test]
-fn iso_g29_executes_the_list_mpd_and_returns_per_table_57() {
+fn iso_g29_executes_the_list_mpd_and_returns_per_table_62() {
     let (Some(main), Some(list)) = (
         private("dash/iso-23009-1-ed6-examples/example_G29-1.mpd"),
         private("dash/iso-23009-1-ed6-examples/example_G29-2.mpd"),
@@ -452,7 +473,7 @@ fn iso_g29_executes_the_list_mpd_and_returns_per_table_57() {
     );
     assert_eq!(
         resumed(&run),
-        [Duration::from_micros(45_041_813)],
+        [Duration::from_micros(45_083_813)],
         "{starts:?} {:?} {:?} stuck={}",
         files(&run),
         run.outputs
@@ -465,12 +486,12 @@ fn iso_g29_executes_the_list_mpd_and_returns_per_table_57() {
 }
 
 /// livesim2 `sgai_30:15`: `useMPDUrlQuery` with `$querypart$` appends the
-/// (empty) MPD query after the delta. Joined 40 s in, the event executes late
-/// at the join point; clip true, APD 3 s: APDA = min(3, 15 - late) = 3 s and
-/// RT = PRT + 3 s = 33 s, inside the time-shift window. (Joined at 32 s, RT
-/// would be in the future and is clipped to the live edge, 5.16.4.)
+/// (empty) MPD query after the delta. Joined 40 s in, the event executes
+/// late at the join point PRTA = 32 s (`prta=2`); APD 3 s: APDA = min(3,
+/// 15 - 2) = 3 s and RT = PRTA + APDA = 35 s (Table 62), inside the
+/// time-shift window.
 #[test]
-fn livesim2_replace_requests_with_its_template_and_returns_at_prt_plus_apda() {
+fn livesim2_replace_requests_with_its_template_and_returns_at_prta_plus_apda() {
     let Some(main) = private("dash/alt-mpd/livesim2-sgai_30_15-replace.mpd") else {
         return;
     };
@@ -512,7 +533,7 @@ fn livesim2_replace_requests_with_its_template_and_returns_at_prt_plus_apda() {
     );
     assert_eq!(
         resumed(&run),
-        [Duration::from_secs(33)],
+        [Duration::from_secs(35)],
         "{starts:?} {:?} {:?}",
         files(&run),
         run.outputs
@@ -520,5 +541,245 @@ fn livesim2_replace_requests_with_its_template_and_returns_at_prt_plus_apda() {
             .filter(|o| !matches!(o, Output::Samples { .. }))
             .map(|o| format!("{o:?}").chars().take(100).collect::<String>())
             .collect::<Vec<_>>()
+    );
+}
+
+fn dts_of(o: &Output) -> Vec<(u32, i64, i64)> {
+    match o {
+        Output::Samples { track_id, samples } => samples
+            .iter()
+            .filter_map(|s| {
+                let t = s.timing?;
+                Some((track_id.value(), t.dts()?, t.pts()?))
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The main presentation's samples around an insertion: none at or after
+/// PRT before the ad, none before RT after it, and no sample twice.
+#[test]
+fn main_samples_around_an_ad_are_cut_at_prt_and_rt_without_repeats() {
+    let run = play(
+        with_events(&format!(
+            "<EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:insert:2025\" timescale=\"1000\"><Event presentationTime=\"1000\" duration=\"2000\" id=\"7\"><InsertPresentation uri=\"{AD}\" maxDuration=\"2000\"/></Event></EventStream>"
+        )),
+        None,
+    );
+    let mut main: Vec<(u32, i64, i64)> = Vec::new();
+    let mut in_ad = false;
+    let mut before_end = 0;
+    for o in &run.outputs {
+        match o {
+            Output::AlternativeStarted { .. } => {
+                in_ad = true;
+                before_end = main.len();
+            }
+            Output::AlternativeEnded { .. } => in_ad = false,
+            _ if !in_ad => main.extend(dts_of(o)),
+            _ => {}
+        }
+    }
+    assert!(before_end > 0 && main.len() > before_end);
+    let secs = |track: u32, pts: i64| {
+        let timescale = if track == 1 { 90_000 } else { 44_100 };
+        pts as f64 / f64::from(timescale)
+    };
+    for &(track, _, pts) in &main[..before_end] {
+        assert!(
+            secs(track, pts) < 1.0,
+            "track {track} pts {pts} at or past PRT before the ad"
+        );
+    }
+    for &(track, _, pts) in &main[before_end..] {
+        assert!(
+            secs(track, pts) >= 1.0 - 0.0001,
+            "track {track} pts {pts} before RT after the ad"
+        );
+    }
+    for track in [1u32, 2] {
+        let dts: Vec<i64> = main.iter().filter(|m| m.0 == track).map(|m| m.1).collect();
+        assert!(
+            dts.windows(2).all(|w| w[0] < w[1]),
+            "track {track}: decode times repeat or go back: {dts:?}"
+        );
+    }
+}
+
+/// A forward seek over a no-jump event whose ERT was never reached: its
+/// alternative MPD is requested after the seek and the event executes.
+#[test]
+fn a_seek_over_an_unresolved_no_jump_event_still_plays_it() {
+    let hook: common::loopback::Hook = Box::new(|c, step| {
+        if step == 1 {
+            c.seek_to(Duration::from_millis(2900), Instant::from_micros(0))
+                .unwrap();
+        }
+    });
+    let run = play(
+        with_events(&format!(
+            "<EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\" timescale=\"1000\"><Event presentationTime=\"1000\" duration=\"1000\" id=\"7\"><ReplacePresentation uri=\"{AD}\" maxDuration=\"500\" clip=\"false\" noJump=\"1\" earliestResolutionTimeOffset=\"0\"/></Event></EventStream>"
+        )),
+        Some(hook),
+    );
+    assert!(files(&run).iter().any(|u| u == AD), "{:?}", files(&run));
+    assert_eq!(started(&run).len(), 1);
+}
+
+/// A seek during an alternative presentation abandons it; a later event of
+/// the same Period still plays.
+#[test]
+fn a_seek_during_an_ad_does_not_block_later_events() {
+    let seeked = std::rc::Rc::new(std::cell::Cell::new(false));
+    let flag = seeked.clone();
+    let hook: common::loopback::Hook = Box::new(move |c, _| {
+        if !flag.get() && c.alternative_playing() {
+            flag.set(true);
+            c.seek_to(Duration::from_millis(2000), Instant::from_micros(0))
+                .unwrap();
+        }
+    });
+    let run = play(
+        with_events(&format!(
+            "<EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:insert:2025\" timescale=\"1000\"><Event presentationTime=\"500\" duration=\"500\" id=\"1\"><InsertPresentation uri=\"{AD}\" maxDuration=\"1000\"/></Event><Event presentationTime=\"2500\" duration=\"400\" id=\"2\"><InsertPresentation uri=\"{AD}\" maxDuration=\"1000\"/></Event></EventStream>"
+        )),
+        Some(hook),
+    );
+    assert!(seeked.get());
+    let ids: Vec<u64> = started(&run).iter().map(|s| s.0).collect();
+    assert_eq!(ids, [1, 2], "{:?}", files(&run));
+}
+
+/// 5.16.2.2.4 NOTE 1: an MPD update during the replacement that shortens
+/// `@maxDuration` ends it early. G.23 with `@minimumUpdatePeriod` cut from
+/// 5 min to 1 s so a refresh lands inside the ad (the clock advances 300 ms
+/// per request).
+#[test]
+fn an_update_during_the_ad_ends_it_early() {
+    let Some(main) = private("dash/iso-23009-1-ed6-examples/example_G23.mpd") else {
+        return;
+    };
+    let text = String::from_utf8(main)
+        .unwrap()
+        .replace("minimumUpdatePeriod=\"PT5M\"", "minimumUpdatePeriod=\"PT1S\"");
+    let main = text.clone().into_bytes();
+    let updated = text
+        .replace(
+            "<Event presentationTime=\"0\"",
+            "<Event status=\"update\" presentationTime=\"0\"",
+        )
+        .replace("maxDuration=\"1350000\"", "maxDuration=\"45000\"")
+        .replace(
+            "publishTime=\"2019-03-12T01:17:30Z\"",
+            "publishTime=\"2019-03-12T01:17:31Z\"",
+        );
+    let main_url = "http://liveserver.com/live/main.mpd";
+    let mut origin = Origin::new()
+        .doc(main_url, updated.into_bytes())
+        .fault(common::loopback::Fault {
+            needle: main_url.to_owned(),
+            kind: common::loopback::FaultKind::Replace(main),
+            times: Some(1),
+            offset: None,
+        })
+        .doc("http://cdn1.example.com/preroll.mpd", ad_mpd())
+        .doc("http://liveserver.com/live/live1/V300/init.mp4", init(0))
+        .doc("http://liveserver.com/live/live1/V600/init.mp4", init(0))
+        .mount("ads.test", "");
+    let w = wall("1970-01-01T00:01:40Z");
+    let mut opts = Drive {
+        hook: Some(Box::new(move |c, step| {
+            if step == 0 {
+                c.set_wall_clock(w, Instant::from_micros(0));
+            }
+        })),
+        max_steps: 400,
+        step_us: 300_000,
+        ..Drive::default()
+    };
+    let run = drive(
+        main_url,
+        test_harness::dash::pull_limits(),
+        &mut origin,
+        &mut opts,
+    );
+    let starts = alt_starts(&run);
+    assert_eq!(starts.len(), 1, "{:?}", files(&run));
+    let (_, prta, apda) = starts[0];
+    assert_eq!(apda, Some(Duration::from_secs(3)));
+    let back = resumed(&run);
+    assert_eq!(back.len(), 1);
+    assert!(
+        back[0] < prta + Duration::from_secs(3),
+        "the update to a 0.5 s maximum ended the ad early: {back:?} {prta:?}"
+    );
+    assert!(
+        !files(&run)
+            .iter()
+            .any(|u| u == "http://ads.test/chunk-stream0-00003.m4s"),
+        "the ad stopped where the update put its end: {:?}",
+        files(&run)
+    );
+}
+
+/// Schedulers follow the Period, not its index: after a live update drops
+/// the first Period, the second becomes index 0 and must not take the
+/// first Period's events.
+#[test]
+fn a_period_renumbered_by_an_update_keeps_its_own_events() {
+    let mpd = |periods: &str| {
+        format!(
+            "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\" availabilityStartTime=\"1970-01-01T00:00:00Z\" publishTime=\"1970-01-01T00:00:00Z\" minimumUpdatePeriod=\"PT1S\" timeShiftBufferDepth=\"PT60S\" minBufferTime=\"PT1S\">{periods}</MPD>"
+        )
+    };
+    let set = "<AdaptationSet mimeType=\"video/mp4\" contentType=\"video\"><SegmentTemplate timescale=\"1\" duration=\"2\" startNumber=\"0\" initialization=\"init.mp4\" media=\"$Number$.m4s\"/><Representation id=\"v\" bandwidth=\"1000\" codecs=\"avc1.4d400d\"/></AdaptationSet>";
+    let a = format!(
+        "<Period id=\"a\" start=\"PT0S\"><EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\"><Event presentationTime=\"50\" duration=\"10\" id=\"1\"><ReplacePresentation uri=\"http://ads.test/x.mpd\"/></Event></EventStream>{set}</Period>"
+    );
+    let b = format!("<Period id=\"b\" start=\"PT30S\">{set}</Period>");
+    let c = format!("<Period id=\"c\" start=\"PT300S\">{set}</Period>");
+    let v1 = mpd(&format!("{a}{b}"));
+    let v2 = mpd(&format!("{b}{c}"));
+    let main_url = "http://dash.test/live.mpd";
+    let mut origin = Origin::new()
+        .doc(main_url, v2.into_bytes())
+        .fault(common::loopback::Fault {
+            needle: main_url.to_owned(),
+            kind: common::loopback::FaultKind::Replace(v1.into_bytes()),
+            times: Some(1),
+            offset: None,
+        })
+        .doc("http://dash.test/init.mp4", init(0));
+    let w = wall("1970-01-01T00:00:40Z");
+    let mut opts = Drive {
+        hook: Some(Box::new(move |c, step| {
+            if step == 0 {
+                c.set_wall_clock(w, Instant::from_micros(0));
+            }
+        })),
+        max_steps: 400,
+        step_us: 300_000,
+        ..Drive::default()
+    };
+    let run = drive(
+        main_url,
+        test_harness::dash::pull_limits(),
+        &mut origin,
+        &mut opts,
+    );
+    assert!(
+        files(&run)
+            .iter()
+            .filter(|u| u.as_str() == main_url)
+            .count()
+            >= 2,
+        "the update was fetched: {:?}",
+        files(&run)
+    );
+    assert!(
+        !files(&run).iter().any(|u| u.contains("x.mpd")),
+        "Period a's event fired in Period b: {:?}",
+        files(&run)
     );
 }

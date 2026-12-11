@@ -232,6 +232,8 @@ pub struct Drive {
     pub retry: bool,
     pub skip_instead: bool,
     pub hook: Option<Hook>,
+    /// Microseconds the clock advances per delivered request.
+    pub step_us: u64,
 }
 
 impl Default for Drive {
@@ -244,6 +246,7 @@ impl Default for Drive {
             retry: true,
             skip_instead: false,
             hook: None,
+            step_us: 1_000,
         }
     }
 }
@@ -334,7 +337,7 @@ pub fn drive(url: &str, cfg: PullLimits, origin: &mut Origin, opts: &mut Drive) 
             }
         };
         let action = pending.remove(idx).expect("pending");
-        now += 1_000;
+        now += opts.step_us;
         let req = Req {
             url: action.url().to_string(),
             range: action.byte_range().map(|s| (s.offset(), s.len())),
