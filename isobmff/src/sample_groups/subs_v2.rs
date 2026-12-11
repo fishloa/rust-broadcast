@@ -367,7 +367,7 @@ impl Serialize for SubSampleInformationBoxV2 {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "SubSampleInformationBoxV2")?;
-        let mut c = crate::box_types::write_full_box_header(
+        let start = crate::box_types::write_full_box_header(
             buf,
             b"subs",
             need,
@@ -375,9 +375,11 @@ impl Serialize for SubSampleInformationBoxV2 {
             self.flags,
             false,
         )?;
-        let entry_count = broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?;
-        Writer::at(buf, c).u32(entry_count, "subs entry_count")?;
-        c += core::mem::size_of::<u32>();
+        let mut writer = Writer::at(buf, start);
+        writer.u32(
+            broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?,
+            "subs entry_count",
+        )?;
         let mut cfg = fit_mask(self.reserved, SUBS_CFG_RESERVED_MASK, "reserved")?;
         if self.is_size_16_bits {
             cfg |= SUBS_SIZE16_BIT;
@@ -385,28 +387,28 @@ impl Serialize for SubSampleInformationBoxV2 {
         if self.is_short_ref {
             cfg |= SUBS_SHORT_REF_BIT;
         }
-        buf[c] = cfg;
-        c += 1;
+        writer.u8(cfg, "subs config")?;
         let ref_bits = if self.is_short_ref {
             SHORT_REF_BITS
         } else {
             LONG_REF_BITS
         };
-        for e in &self.entries {
-            Writer::at(buf, c).u32(e.sample_delta, "subs sample_delta")?;
-            let count = broadcast_core::len::fit_u16(e.subsamples.len(), "subsample_count")?;
-            Writer::at(buf, c + core::mem::size_of::<u32>()).u16(count, "subsample_count")?;
-            c += SUBS_ENTRY_HEADER_LEN;
-            for s in &e.subsamples {
+        for entry in &self.entries {
+            writer.u32(entry.sample_delta, "subs sample_delta")?;
+            writer.u16(
+                broadcast_core::len::fit_u16(entry.subsamples.len(), "subsample_count")?,
+                "subsample_count",
+            )?;
+            for ss in &entry.subsamples {
                 if self.is_size_16_bits {
-                    let v =
-                        broadcast_core::len::fit_u16(s.subsample_size as usize, "subsample_size")?;
-                    Writer::at(buf, c).u16(v, "subs subsample_size")?;
+                    writer.u16(
+                        broadcast_core::len::fit_u16(ss.subsample_size as usize, "subsample_size")?,
+                        "subs subsample_size",
+                    )?;
                 } else {
-                    Writer::at(buf, c).u32(s.subsample_size, "subs subsample_size")?;
+                    writer.u32(ss.subsample_size, "subs subsample_size")?;
                 }
-                c += self.size_len();
-                match s.source {
+                match ss.source {
                     SubsV2Source::Reference { reference_idx } => {
                         let idx = broadcast_core::len::fit_bits(
                             u64::from(reference_idx),
@@ -414,22 +416,24 @@ impl Serialize for SubSampleInformationBoxV2 {
                             "reference_idx",
                         )? as u16;
                         if self.is_short_ref {
-                            buf[c] = HAS_REFERENCE_BIT | idx as u8;
+                            writer.u8(HAS_REFERENCE_BIT | idx as u8, "subs reference_idx")?;
                         } else {
-                            let w = u16::from(HAS_REFERENCE_BIT) << u8::BITS | idx;
-                            Writer::at(buf, c).u16(w, "subs reference_idx")?;
+                            writer.u16(
+                                u16::from(HAS_REFERENCE_BIT) << u8::BITS | idx,
+                                "subs reference_idx",
+                            )?;
                         }
-                        c += self.ref_len();
                     }
-                    SubsV2Source::Explicit(p) => {
-                        buf[c] = p.flags_byte(PropertyLayout::Subs)?;
-                        c += 1;
-                        c += p.write_after_flags(&mut buf[c..])?;
+                    SubsV2Source::Explicit(property) => {
+                        let mut bytes = alloc::vec![0u8; 1 + property.wire_len_after_flags()];
+                        bytes[0] = property.flags_byte(PropertyLayout::Subs)?;
+                        let written = 1 + property.write_after_flags(&mut bytes[1..])?;
+                        writer.bytes(&bytes[..written], "subs property")?;
                     }
                 }
             }
         }
-        Ok(c)
+        Ok(writer.position())
     }
 }
 
@@ -521,7 +525,7 @@ impl Serialize for SubSampleReferenceTableBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "SubSampleReferenceTableBox")?;
-        let mut c = crate::box_types::write_full_box_header(
+        let start = crate::box_types::write_full_box_header(
             buf,
             b"ssrt",
             need,
@@ -529,6 +533,7 @@ impl Serialize for SubSampleReferenceTableBox {
             self.flags,
             false,
         )?;
+        let mut writer = Writer::at(buf, start);
         let bits = if self.is_short_ref {
             SHORT_REF_BITS
         } else {
@@ -537,18 +542,17 @@ impl Serialize for SubSampleReferenceTableBox {
         let count =
             broadcast_core::len::fit_bits(self.entries.len() as u64, bits, "entry_count")? as u16;
         if self.is_short_ref {
-            buf[c] = HAS_REFERENCE_BIT | count as u8;
-            c += 1;
+            writer.u8(HAS_REFERENCE_BIT | count as u8, "ssrt entry_count")?;
         } else {
-            Writer::at(buf, c).u16(count, "ssrt entry_count")?;
-            c += core::mem::size_of::<u16>();
+            writer.u16(count, "ssrt entry_count")?;
         }
-        for p in &self.entries {
-            buf[c] = p.flags_byte(PropertyLayout::Ssrt)?;
-            c += 1;
-            c += p.write_after_flags(&mut buf[c..])?;
+        for property in &self.entries {
+            let mut bytes = alloc::vec![0u8; 1 + property.wire_len_after_flags()];
+            bytes[0] = property.flags_byte(PropertyLayout::Ssrt)?;
+            let written = 1 + property.write_after_flags(&mut bytes[1..])?;
+            writer.bytes(&bytes[..written], "ssrt property")?;
         }
-        Ok(c)
+        Ok(writer.position())
     }
 }
 
