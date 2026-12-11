@@ -1390,29 +1390,12 @@ pub(super) fn read_hevc_vui(
     // vui_parameters() — ITU-T H.265 §E.2.1.  Walk in syntax order to reach
     // vui_timing_info_present_flag; stop after reading vui_time_scale.
 
-    // aspect_ratio_info_present_flag  u(1)
-    let ari_present = r.read_flag("aspect_ratio_info_present_flag")?;
-    if ari_present {
-        colour.aspect_ratio = Some(read_aspect_ratio(r)?);
-    }
-
-    // overscan_info_present_flag / overscan_appropriate_flag  u(1), u(1)
-    // (H.265 §E.2.1: overscan precedes video_signal_type).
-    if r.read_flag("overscan_info_present_flag")? {
-        colour.overscan_appropriate = Some(r.read_flag("overscan_appropriate_flag")?);
-    }
-
-    // video_signal_type_present_flag  u(1) — see read_video_signal_type.
-    if r.read_flag("video_signal_type_present_flag")? {
-        colour.video_signal = Some(read_video_signal_type(r)?);
-    }
-
-    // chroma_loc_info_present_flag  u(1)
-    let cli_present = r.read_flag("chroma_loc_info_present_flag")?;
-    if cli_present {
-        let _ = r.read_ue("chroma_sample_loc_type_top_field")?;
-        let _ = r.read_ue("chroma_sample_loc_type_bottom_field")?;
-    }
+    read_vui_picture(
+        r,
+        &mut colour.aspect_ratio,
+        &mut colour.overscan_appropriate,
+        &mut colour.video_signal,
+    )?;
 
     // neutral_chroma_indication_flag  u(1)
     let _ = r.read_flag("neutral_chroma_indication_flag")?;

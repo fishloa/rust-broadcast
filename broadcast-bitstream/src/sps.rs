@@ -260,6 +260,92 @@ fn crop_rect(
     })
 }
 
+/// Read the aspect-ratio, overscan and video-signal prefix of `vui_parameters()`
+/// (H.264 §E.1.1 / H.265 §E.2.1); each fact is stored as soon as it is read.
+#[cfg(any(feature = "h264", feature = "hevc"))]
+pub(super) fn read_vui_picture(
+    r: &mut BitReader,
+    aspect_ratio: &mut Option<AspectRatioIdc>,
+    overscan: &mut Option<bool>,
+    video_signal: &mut Option<VideoSignalType>,
+) -> Result<()> {
+    if r.read_flag("aspect_ratio_info_present_flag")? {
+        *aspect_ratio = Some(read_aspect_ratio(r)?);
+    }
+    if r.read_flag("overscan_info_present_flag")? {
+        *overscan = Some(r.read_flag("overscan_appropriate_flag")?);
+    }
+    if r.read_flag("video_signal_type_present_flag")? {
+        *video_signal = Some(read_video_signal_type(r)?);
+    }
+    let cli_present = r.read_flag("chroma_loc_info_present_flag")?;
+    if cli_present {
+        let _ = r.read_ue("chroma_sample_loc_type_top_field")?;
+        let _ = r.read_ue("chroma_sample_loc_type_bottom_field")?;
+    }
+    Ok(())
+}
+
+/// Read `aspect_ratio_idc` and, for Extended_SAR, `sar_width`/`sar_height`
+/// (H.264 §E.1.1 / H.265 §E.2.1; identical syntax in both). Truncation
+/// mid-field is an `Err`, so the caller never records a half-read value.
+#[cfg(any(feature = "h264", feature = "hevc"))]
+pub(super) fn read_aspect_ratio(r: &mut BitReader) -> Result<AspectRatioIdc> {
+    let idc = r.read_bits(ASPECT_RATIO_IDC_BITS, "aspect_ratio_idc")? as u8;
+    let extended = if idc == EXTENDED_SAR_IDC {
+        let w = r.read_bits(SAR_DIMENSION_BITS, "sar_width")? as u16;
+        let h = r.read_bits(SAR_DIMENSION_BITS, "sar_height")? as u16;
+        Some((w, h))
+    } else {
+        None
+    };
+    Ok(AspectRatioIdc::from_wire(idc, extended))
+}
+
+/// Width of `aspect_ratio_idc`, `u(8)` (H.264 §E.1.1, H.265 §E.2.1).
+#[cfg(any(feature = "h264", feature = "hevc"))]
+pub(super) const ASPECT_RATIO_IDC_BITS: usize = 8;
+/// Width of `sar_width` / `sar_height`, `u(16)`.
+#[cfg(any(feature = "h264", feature = "hevc"))]
+pub(super) const SAR_DIMENSION_BITS: usize = 16;
+/// Width of `video_format`, `u(3)` (H.264 §E.1.1, H.265 §E.2.1).
+#[cfg(any(feature = "h264", feature = "hevc"))]
+pub(super) const VIDEO_FORMAT_BITS: usize = 3;
+/// Width of `colour_primaries` / `transfer_characteristics` /
+/// `matrix_coefficients`, `u(8)` (H.264 §E.1.1, H.265 §E.2.1).
+#[cfg(any(feature = "h264", feature = "hevc"))]
+pub(super) const COLOUR_CODE_BITS: usize = 8;
+
+/// Read `video_signal_type()` (H.264 §E.1.1 / H.265 §E.2.1; identical syntax
+/// in both, Tables E-2 / E-3..E-5 and E.2 / E.3..E.5): `video_format` `u(3)`,
+/// `video_full_range_flag` `u(1)`, `colour_description_present_flag` `u(1)`
+/// and, when set, `colour_primaries`, `transfer_characteristics` and
+/// `matrix_coefficients` (H.265: `matrix_coeffs`) `u(8)` each.
+///
+/// Truncation mid-field is an `Err`, so the caller records nothing half-read.
+/// A `video_format` the `u(3)` field cannot produce is a decode error rather
+/// than a silent clamp.
+#[cfg(any(feature = "h264", feature = "hevc"))]
+pub(super) fn read_video_signal_type(r: &mut BitReader) -> Result<VideoSignalType> {
+    let code = r.read_bits(VIDEO_FORMAT_BITS, "video_format")? as u8;
+    let video_format =
+        VideoFormat::from_wire(code).ok_or(Error::InvalidValue(InvalidValue::new(
+            "video_format",
+            u64::from(code),
+            "not a u(3) value (H.264 Table E-2 / H.265 Table E.2)",
+        )))?;
+    let full_range = r.read_flag("video_full_range_flag")?;
+    let colour = if r.read_flag("colour_description_present_flag")? {
+        let primaries = r.read_bits(COLOUR_CODE_BITS, "colour_primaries")? as u8;
+        let transfer = r.read_bits(COLOUR_CODE_BITS, "transfer_characteristics")? as u8;
+        let matrix = r.read_bits(COLOUR_CODE_BITS, "matrix_coefficients")? as u8;
+        Some(ColourDescription::from_wire(primaries, transfer, matrix))
+    } else {
+        None
+    };
+    Ok(VideoSignalType::new(video_format, full_range, colour))
+}
+
 /// Computed SubWidthC / SubHeightC from `chroma_format_idc`
 /// (ITU-T H.264 Table 6-1).
 #[cfg(any(feature = "h264", feature = "hevc"))]
