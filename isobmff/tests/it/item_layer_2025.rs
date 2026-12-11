@@ -1478,3 +1478,26 @@ fn a_signalled_but_empty_stereo_sub_type_uri_round_trips() {
     assert!(aggressor.sub_type_uri().is_empty());
     assert_eq!(parsed.try_to_bytes().expect("stag serializes"), wire);
 }
+
+#[test]
+fn reveal_and_ndwt_keep_their_exact_wire_fields() {
+    let reveal = ReferenceViewingEnvironmentProperty::new(0x0102_0304, 0x0506, 0x0708, 0x0910_1112, 0x1314, 0x1516);
+    let mut out = vec![0u8; reveal.serialized_len()];
+    let written = reveal.serialize_into(&mut out).expect("serialize reve");
+    assert_eq!(written, out.len());
+    assert_eq!(
+        &out[12..],
+        &[
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x10, 0x11, 0x12, 0x13,
+            0x14, 0x15, 0x16
+        ]
+    );
+    assert_eq!(&out[8..12], &0u32.to_be_bytes());
+
+    let ndwt = NominalDiffuseWhiteProperty::new(0x0A0B_0C0D);
+    let mut out = vec![0u8; ndwt.serialized_len()];
+    let written = ndwt.serialize_into(&mut out).expect("serialize ndwt");
+    assert_eq!(written, out.len());
+    assert_eq!(&out[12..], &0x0A0B_0C0Du32.to_be_bytes());
+    assert_eq!(&out[8..12], &0u32.to_be_bytes());
+}
