@@ -243,7 +243,8 @@ fn path_b_late_beyond_the_class_maximum_fills_no_hole() {
     assert_eq!(packets(&out), source_minus(&f.source, &lost_on_a));
     let (losses, damage) = reports(&out);
     assert_eq!(losses, single_losses(&f.source, &lost_on_a));
-    assert!(damage.is_empty(), "late copies are not damage: {damage:?}");
+    assert_eq!(damage.len(), 1, "the out-of-class path is reported");
+    assert_eq!(damage[0].what(), "RTP path");
 }
 
 #[test]

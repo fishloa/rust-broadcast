@@ -99,9 +99,9 @@
 //! outage: no new packet of the stream for [`SeamlessMerger::outage_after`],
 //! or no path left that kept its count. `outage_after` is `max_skew` plus
 //! `MIN_SEQUENTIAL` times a recent packet gap: the gap between consecutive
-//! packets, taken at once when it grows and decaying by a sixteenth per
-//! packet when it shrinks (the gain of RFC 3550 §6.4.1's jitter estimate),
-//! never above [`MergeBounds::max_gap`]. A restarted sender is therefore
+//! packets, taken at once when it grows and decaying in proportion to
+//! elapsed time over one second when it shrinks (a bounded memory of the
+//! sender's own idle between frames), never above [`MergeBounds::max_gap`]. A restarted sender is therefore
 //! adopted at its second packet arriving `max_skew + 2 x max_gap` or more
 //! after the old stream's last, whatever pauses came before, and its output
 //! starts one startup window later. Datagrams whose marker and payload type
@@ -221,9 +221,10 @@ const NEAREST_SPAN: i64 = SEQ_SPACE.half().cast_signed();
 /// A path's lag against the others can go from one window behind to one
 /// window ahead: two windows.
 const LAG_SWING: i64 = 2;
-/// The share of the difference by which the packet-gap estimate decays per
-/// packet: the gain of the interarrival jitter estimate, RFC 3550 §6.4.1.
-const GAP_DECAY: u32 = 16;
+/// How long the packet-gap estimate remembers a longer gap: the estimate
+/// decays in proportion to elapsed time over this period, so a sender's idle
+/// between frames is not lost after a few packets of the next burst.
+const GAP_DECAY_PERIOD: Duration = Duration::from_secs(1);
 const RTP_DATAGRAM: &str = "RTP datagram";
 const RTCP_PACKET: &str = "RTCP packet";
 const RTP_SEQUENCE: &str = "RTP sequence";
@@ -665,6 +666,7 @@ struct Path<D> {
     in_stream: bool,
     seen: Option<Instant>,
     edge_seen: i64,
+    excess_reported: bool,
 }
 
 /// The ST 2022-7 merger: redundant RTP paths in, one RTP stream out. See the
@@ -686,7 +688,7 @@ pub struct SeamlessMerger<D> {
     last_new: Option<Instant>,
     newest: Option<(i64, Instant)>,
     gap: Duration,
-    delivered: BTreeMap<i64, Fingerprint>,
+    delivered: BTreeMap<i64, (Fingerprint, Instant)>,
     match_until: Option<Instant>,
     out: VecDeque<MergeOutput<D>>,
 }
@@ -735,6 +737,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                     in_stream: true,
                     seen: None,
                     edge_seen: 0,
+                    excess_reported: false,
                 })
                 .collect(),
             edge: 0,
@@ -963,13 +966,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         if advanced.saturating_add(self.window.saturating_mul(LAG_SWING)) < FORWARD_SPAN {
             return true;
         }
-        let silence = now.saturating_duration_since(seen).as_nanos();
-        silence.saturating_mul(self.window.unsigned_abs().into())
-            < self
-                .bounds
-                .max_skew
-                .as_nanos()
-                .saturating_mul(FORWARD_SPAN.unsigned_abs().into())
+        let allowance = self.bounds.max_skew.saturating_add(self.bounds.max_gap);
+        now.saturating_duration_since(seen) <= allowance
     }
 
     fn is_live_member(&self, index: usize, now: Instant) -> bool {
@@ -1017,9 +1015,27 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         match self.paths[index].standing {
             Standing::Member { next } => {
                 let label = self.label_from(next - REORDER_SPAN, held.seq);
+                self.observe_gap(label, now);
                 self.member(held, label);
             }
             _ => self.join(held),
+        }
+    }
+
+    /// Take the interval at once when consecutive packets of a confirmed
+    /// path arrive, before any outage decision is made: a sender's idle
+    /// between bursts is a packet gap, not an outage. The estimate decays in
+    /// proportion to elapsed time and never exceeds `max_gap`.
+    fn observe_gap(&mut self, label: i64, now: Instant) {
+        if let Some((previous, at)) = self.newest
+            && label == previous.saturating_add(1)
+        {
+            let gap = now.saturating_duration_since(at);
+            let elapsed = gap.as_nanos().min(GAP_DECAY_PERIOD.as_nanos());
+            let decayed = (self.gap.as_nanos() * (GAP_DECAY_PERIOD.as_nanos() - elapsed))
+                / GAP_DECAY_PERIOD.as_nanos();
+            let decayed = Duration::from_nanos(u64::try_from(decayed).unwrap_or(u64::MAX));
+            self.gap = gap.max(decayed).min(self.bounds.max_gap);
         }
     }
 
@@ -1035,15 +1051,43 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             self.outside(held, true);
             return;
         }
+        if let Standing::Member { next } = &mut self.paths[index].standing {
+            *next = (*next).max(label.saturating_add(1));
+        }
         let copy = distance < 0 || self.held_at(label).is_some();
+        if copy && distance < 0 && self.in_outage(held.arrived) {
+            // Under the old count this run lies behind what the output
+            // already emitted: it is stale content, not a restart. Never
+            // validate it into a new stream.
+            self.depart(index);
+            return;
+        }
+        if copy && distance < 0 {
+            let original = self
+                .held_at(label)
+                .map(|held| held.arrived)
+                .or_else(|| self.delivered.get(&label).map(|(_, at)| *at));
+            if original
+                .is_some_and(|at| held.arrived.saturating_duration_since(at) > self.bounds.max_skew)
+                && !self.paths[index].excess_reported
+            {
+                self.paths[index].excess_reported = true;
+                self.report(
+                    Severity::Informational,
+                    DamageKind::MediaUnitDropped,
+                    RTP_PATH,
+                );
+            }
+            return;
+        }
         if copy && self.in_outage(held.arrived) {
             self.outside(held, true);
             return;
         }
-        if let Standing::Member { next } = &mut self.paths[index].standing {
-            *next = (*next).max(label.saturating_add(1));
-        }
         self.paths[index].in_stream = true;
+        if !copy {
+            self.paths[index].excess_reported = false;
+        }
         self.drop_run(index);
         if !copy {
             self.new_packet(held, label, distance);
@@ -1054,15 +1098,6 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     fn new_packet(&mut self, held: Held<D>, label: i64, distance: i64) {
         let now = held.arrived;
         self.last_new = self.last_new.max(Some(now));
-        if let Some((previous, at)) = self.newest
-            && label == previous.saturating_add(1)
-        {
-            let gap = now.saturating_duration_since(at);
-            let decayed = self
-                .gap
-                .saturating_sub(self.gap.saturating_sub(gap) / GAP_DECAY);
-            self.gap = gap.max(decayed).min(self.bounds.max_gap);
-        }
         self.newest = Some((label, now));
         self.edge = self.edge.max(label);
         let verdicts = self.match_trials(&held, label);
@@ -1097,7 +1132,8 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             return verdicts;
         }
         let bytes = held.datagram.as_ref();
-        self.delivered.insert(label, Fingerprint::of(bytes));
+        self.delivered
+            .insert(label, (Fingerprint::of(bytes), held.arrived));
         let oldest = self.expected().saturating_sub(self.window);
         while self
             .delivered
@@ -1214,7 +1250,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         for wrap in joining.open() {
             let label = base.saturating_add(wrap.saturating_mul(WRAP));
             let same = if let Some(delivered) = self.delivered.get(&label) {
-                Some(*delivered == *print.get_or_insert_with(|| Fingerprint::of(bytes)))
+                Some(delivered.0 == *print.get_or_insert_with(|| Fingerprint::of(bytes)))
             } else {
                 self.held_at(label)
                     .map(|other| other.datagram.as_ref() == bytes)
@@ -1679,7 +1715,11 @@ mod tests {
         feed(&mut m, 1, FIRST, 11);
         feed(&mut m, 1, 101, 12);
         feed(&mut m, 0, 101, 13);
-        assert_eq!(drain(&mut m), [Seen::Packet(101, 1)]);
+        assert_eq!(
+            drain(&mut m),
+            [DEPARTED, Seen::Packet(101, 1)],
+            "B's copy of 100 is 11 ms late, outside class A, so B is reported"
+        );
         assert_eq!(m.next_deadline(), None);
         feed(&mut m, 0, 103, 14);
         feed(&mut m, 1, 103, 15);
@@ -2135,7 +2175,7 @@ mod tests {
         let within = (FORWARD_SPAN - LAG_SWING * WINDOW - 2) as u64;
         for (advance, spacing, filled) in [
             (within - 1, 3 * MS, true),
-            (within, MS, true),
+            (within, MS, false),
             (within, 3 * MS, false),
         ] {
             let mut m = started(2, WINDOW as usize);
@@ -2153,6 +2193,8 @@ mod tests {
                 .unwrap();
             m.feed((PathId::new(1), rtp(seq(advance + 2), SSRC)), resumed)
                 .unwrap();
+            m.on_deadline(resumed.checked_add(m.bounds().max_skew).unwrap())
+                .unwrap();
             let seen = drain(&mut m);
             let expected = if filled {
                 vec![
@@ -2160,7 +2202,10 @@ mod tests {
                     Seen::Packet(seq(advance + 3), 0),
                 ]
             } else {
-                vec![]
+                vec![
+                    Seen::Lost(seq(advance + 2), 1),
+                    Seen::Packet(seq(advance + 3), 0),
+                ]
             };
             assert_eq!(seen, expected, "advance {advance} spacing {spacing}");
         }
@@ -2171,9 +2216,8 @@ mod tests {
     #[test]
     fn a_stream_resuming_at_its_next_sequence_number_continues() {
         let b = bounds(40_000);
-        let limit = SKEW * MS * FORWARD_SPAN as u64 / 40_000;
         for (silence, skipped, resync) in
-            [(limit - 1, 1, false), (limit, 0, false), (limit, 1, true)]
+            [(11 * MS, 1, false), (12 * MS, 0, false), (40 * MS, 1, true)]
         {
             let mut m = merger(1, b);
             let ns = Instant::from_nanos;
@@ -2272,18 +2316,18 @@ mod tests {
     }
 
     #[test]
-    fn a_path_outside_the_window_is_reported_once_per_departure() {
+    fn a_path_outside_the_window_is_reported_once() {
         let mut m = started(2, 4);
         feed(&mut m, 1, 90, 11);
         feed(&mut m, 1, 91, 12);
         feed(&mut m, 0, 101, 13);
         assert_eq!(drain(&mut m), [DEPARTED, Seen::Packet(101, 0)]);
-        feed(&mut m, 1, 99, 14);
-        feed(&mut m, 1, 80, 15);
+        feed(&mut m, 1, 99, 22);
+        feed(&mut m, 1, 80, 23);
         assert_eq!(
             drain(&mut m),
-            [DEPARTED],
-            "a path back in the window is reported again when it leaves"
+            [],
+            "a rejected path already left: it leaves again only after rejoining"
         );
     }
 
@@ -2349,10 +2393,11 @@ mod tests {
         assert_eq!(drain(&mut m), [DEPARTED, Seen::Packet(101, 0)]);
     }
 
-    /// This SSRC restarting at a sequence number just behind the output
-    /// reads as late copies; in an outage it is adopted as a new stream.
+    /// This SSRC resuming at a sequence number just behind the output reads
+    /// as stale content: it is reported and dropped, never adopted during an
+    /// outage. A restart whose count is ahead is still adopted (below).
     #[test]
-    fn the_same_ssrc_restarting_behind_the_output_is_adopted_after_an_outage() {
+    fn the_same_ssrc_restarting_behind_the_output_is_not_adopted() {
         let mut m = started(1, 4);
         feed(&mut m, 0, 101, 11);
         feed(&mut m, 0, 98, 12);
@@ -2365,9 +2410,13 @@ mod tests {
         assert_eq!(m.outage_after(), Duration::from_millis(3 * SKEW));
         feed(&mut m, 0, 98, 50);
         feed(&mut m, 0, 99, 51);
-        assert_eq!(drain(&mut m), [DEPARTED, RESYNC]);
+        assert_eq!(
+            drain(&mut m),
+            [DEPARTED],
+            "the stale path leaves, but no stream is adopted"
+        );
         m.on_deadline(at(60)).unwrap();
-        assert_eq!(drain(&mut m), [Seen::Packet(98, 0), Seen::Packet(99, 0)]);
+        assert_eq!(drain(&mut m), []);
     }
 
     /// RFC 3550 packet times longer than a class's `PD` do not read as an
@@ -2397,38 +2446,58 @@ mod tests {
     }
 
     /// The gap estimate takes a longer gap at once, never exceeds `max_gap`,
-    /// decays by a sixteenth of the difference per packet, and reads only
-    /// consecutive packets (a gap across a loss is not a packet interval).
+    /// and decays in proportion to elapsed time rather than to packet count:
+    /// a bursty sender's idle between frames stays remembered through the
+    /// next burst. Only consecutive positions count as packet intervals.
     #[test]
-    fn the_packet_gap_estimate_is_capped_and_decays() {
+    fn the_packet_gap_estimate_is_capped_and_decays_with_time() {
         let ms = Duration::from_millis;
-        let mut m = started(1, 4);
-        assert_eq!(bounds(4).max_gap, ms(SKEW));
-        assert_eq!(m.outage_after(), ms(SKEW));
-        feed(&mut m, 0, 101, 5_000);
+        let mut m = merger(1, bounds(4).with_max_gap(ms(1_000)));
+        let observe = |m: &mut SeamlessMerger<Vec<u8>>, label: i64, at_ms: u64| {
+            m.observe_gap(label, at(at_ms));
+            m.newest = Some((label, at(at_ms)));
+        };
+        m.newest = Some((0, at(0)));
+        observe(&mut m, 1, 32);
+        assert_eq!(m.outage_after(), ms(SKEW + 2 * 32));
+        observe(&mut m, 2, 64);
         assert_eq!(
             m.outage_after(),
-            ms(3 * SKEW),
+            ms(SKEW + 2 * 32),
+            "a second 32 ms interval keeps the estimate"
+        );
+        observe(&mut m, 3, 564);
+        assert_eq!(m.outage_after(), ms(SKEW + 1_000), "capped by 2 x max_gap");
+        for label in 4..504 {
+            observe(&mut m, label, 564 + (label - 3) as u64);
+        }
+        let after_burst = m.outage_after();
+        assert!(
+            after_burst > ms(SKEW + 500) && after_burst < ms(SKEW + 700),
+            "500 ms of 1 ms packets decay the 500 ms estimate: {after_burst:?}"
+        );
+        for label in 504..2_504 {
+            observe(&mut m, label, 1_064 + (label - 503) as u64);
+        }
+        assert!(
+            m.outage_after() < ms(SKEW + 100),
+            "another 2 s of 1 ms packets decay it further: {:?}",
+            m.outage_after()
+        );
+        let mut m = started(1, 4);
+        m.newest = Some((i64::from(FIRST), at(SKEW)));
+        m.observe_gap(i64::from(FIRST) + 1, at(5_000));
+        assert_eq!(
+            m.outage_after(),
+            Duration::from_millis(3 * SKEW),
             "a 5 s pause counts as max_gap"
         );
-
-        let mut m = SeamlessMerger::new(1, bounds(4).with_max_gap(ms(1_000))).unwrap();
-        feed(&mut m, 0, FIRST, 0);
-        m.on_deadline(at(SKEW)).unwrap();
-        feed(&mut m, 0, 101, 32);
-        assert_eq!(m.outage_after(), ms(SKEW + 2 * 32));
-        feed(&mut m, 0, 102, 32);
-        assert_eq!(m.outage_after(), ms(SKEW + 2 * 30));
-        feed(&mut m, 0, 104, 500);
+        m.newest = Some((i64::from(FIRST) + 1, at(5_000)));
+        m.observe_gap(i64::from(FIRST) - 2, at(5_001));
         assert_eq!(
             m.outage_after(),
-            ms(SKEW + 2 * 30),
-            "103 was lost: 102 to 104 is no packet interval"
-        );
-        feed(&mut m, 0, 105, 500);
-        assert_eq!(
-            m.outage_after(),
-            ms(SKEW) + 2 * Duration::from_micros(28_125)
+            Duration::from_millis(3 * SKEW),
+            "a gap across a loss is no packet interval"
         );
     }
 
