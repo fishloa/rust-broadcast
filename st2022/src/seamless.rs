@@ -732,6 +732,7 @@ pub struct SeamlessMerger<D> {
     match_until: Option<Instant>,
     resync_at: Option<Instant>,
     resync_same_ssrc: bool,
+    loss_since_resync: bool,
     out: VecDeque<MergeOutput<D>>,
 }
 
@@ -803,6 +804,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             match_until: None,
             resync_at: None,
             resync_same_ssrc: false,
+            loss_since_resync: false,
             out: VecDeque::new(),
         })
     }
@@ -1599,11 +1601,13 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         adopted.sort_by_key(|held| held.arrived);
         self.flush();
         let recently = self.resync_same_ssrc
+            && !self.loss_since_resync
             && self
                 .resync_at
                 .is_some_and(|at| now.saturating_duration_since(at) <= GAP_DECAY_PERIOD);
         if !recently {
             self.report(Severity::Degraded, DamageKind::Resynchronised, RTP_SEQUENCE);
+            self.loss_since_resync = false;
         }
         self.resync_at = Some(now);
         self.resync_same_ssrc = self.ssrc == Some(ssrc);
@@ -1709,11 +1713,18 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     fn skip_to(&mut self, target: u64) {
         let skipped = self.buffer.skip_to(target);
         if skipped.lost() > 0 {
+            let extended = SEQ_SPACE.add_signed(
+                u64::from(self.origin.get()),
+                i64::try_from(skipped.from_ext).unwrap_or(i64::MAX),
+            );
+            let first =
+                SeqNo::new(u16::try_from(extended & u64::from(u16::MAX)).unwrap_or_default());
             self.out.push_back(MergeOutput::Lost(Loss {
-                first: SeqNo::new(skipped.from_seq),
+                first,
                 count: skipped.lost(),
                 ordinal: skipped.from_ext,
             }));
+            self.loss_since_resync = true;
         }
         self.drain();
     }
