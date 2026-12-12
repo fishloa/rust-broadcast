@@ -530,6 +530,19 @@ mod tests {
     }
 
     #[test]
+    fn a_backward_step_inside_100_ms_is_still_backward() {
+        let fifty = PCR_TICKS_PER_MILLISECOND * 50;
+        assert_eq!(
+            pcr_discontinuity(fifty, 0, false),
+            PcrDiscontinuity::Backward { ticks: fifty }
+        );
+        assert_eq!(
+            pcr_discontinuity(fifty, 0, true),
+            PcrDiscontinuity::WithinRange
+        );
+    }
+
+    #[test]
     fn pcr_wrap_is_a_forward_step_of_the_wrapped_distance() {
         let near_top = clock33::PCR_WRAP_27MHZ - 3;
         assert_eq!(

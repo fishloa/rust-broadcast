@@ -264,3 +264,53 @@ pub fn build_two_program_ts(cycles: usize) -> Vec<u8> {
 pub fn build_two_program_ts_with_cycled_psi(cycles: usize) -> Vec<u8> {
     build_two_program_core(cycles, true)
 }
+
+const PCR_TICKS_PER_MS: i64 = (broadcast_common::clock33::PCR_HZ / 1_000) as i64;
+
+/// The PID with the most PCRs, and the indices of its PCR packets.
+pub fn busiest_pcr_pid(bytes: &[u8]) -> (Pid, Vec<usize>) {
+    let mut by_pid: std::collections::BTreeMap<Pid, Vec<usize>> = Default::default();
+    for (i, p) in bytes.chunks_exact(188).enumerate() {
+        if pcr_27mhz(p).is_some() {
+            by_pid.entry(extract_pid(p)).or_default().push(i);
+        }
+    }
+    by_pid
+        .into_iter()
+        .max_by_key(|(_, v)| v.len())
+        .expect("a PCR PID")
+}
+
+/// Rewrites the PCRs of `pid` from its `nth` onward so the step into the `nth` is `step_ms`
+/// (signed) and every later step stays as captured. Returns the packet index of that PCR.
+pub fn with_pcr_step(bytes: &mut [u8], pid: Pid, nth: usize, step_ms: i64) -> usize {
+    use broadcast_common::clock33::{PCR_WRAP_27MHZ, pcr_signed_distance};
+    let mut seen = 0usize;
+    let mut previous = 0u64;
+    let mut shift = 0i64;
+    let mut stepped = 0usize;
+    for (i, chunk) in bytes.chunks_exact_mut(188).enumerate() {
+        if extract_pid(chunk) != pid {
+            continue;
+        }
+        let Some(pcr) = pcr_27mhz(chunk) else {
+            continue;
+        };
+        if seen == nth {
+            shift = pcr_signed_distance(previous, pcr) - step_ms * PCR_TICKS_PER_MS;
+            stepped = i;
+        }
+        if seen >= nth {
+            let moved = (pcr as i64 - shift).rem_euclid(PCR_WRAP_27MHZ as i64);
+            let packet: &mut [u8; 188] = chunk.try_into().expect("188");
+            mpeg_ts::OwnedTsPacket::set_pcr(
+                packet,
+                mpeg_ts::Pcr::from_27mhz(moved as u64).expect("range"),
+            )
+            .expect("pcr slot");
+        }
+        previous = pcr;
+        seen += 1;
+    }
+    stepped
+}

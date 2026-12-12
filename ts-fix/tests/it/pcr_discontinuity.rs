@@ -225,3 +225,56 @@ fn honor_mode_is_noop_on_clean_stream() {
         "honor mode must not perturb a stream with no PCR discontinuity"
     );
 }
+
+// ── A backward step inside 100 ms is still 2.3b (#4902) ─────────────────
+
+const BACKWARD_FIXTURE: &str = "ts/france-tnt-pcr.ts";
+const BACKWARD_STEP_MS: i64 = -50;
+const STEPPED_PCR: usize = 2;
+
+fn backward_stepped() -> (Vec<u8>, usize, Pid) {
+    let mut bytes = load(BACKWARD_FIXTURE);
+    let (pid, _) = crate::support::busiest_pcr_pid(&bytes);
+    let at = crate::support::with_pcr_step(&mut bytes, pid, STEPPED_PCR, BACKWARD_STEP_MS);
+    (bytes, at, pid)
+}
+
+#[test]
+fn honor_mode_flags_a_backward_step_inside_100_ms() {
+    let (input, at, pid) = backward_stepped();
+    assert_eq!(
+        pcr_disc_errors(&input),
+        vec![(at, Some(pid))],
+        "the injected 50 ms backward step is exactly one 2.3b finding"
+    );
+    let out = run(&input, |b| b.honor_pcr_discontinuity());
+    let differing: Vec<usize> = input
+        .chunks_exact(PKT)
+        .zip(out.chunks_exact(PKT))
+        .enumerate()
+        .filter_map(|(i, (a, b))| (a != b).then_some(i))
+        .collect();
+    assert_eq!(differing, vec![at]);
+    assert_eq!(
+        out[at * PKT + AF_FLAGS_OFFSET],
+        input[at * PKT + AF_FLAGS_OFFSET] | AF_DISCONTINUITY
+    );
+    assert!(pcr_disc_errors(&out).is_empty());
+}
+
+#[test]
+fn restamp_repairs_a_backward_step_inside_100_ms() {
+    let (input, _, wanted) = backward_stepped();
+    let out = run(&input, |b| b.restamp_pcr(PcrRestamp::interpolate()));
+    assert!(
+        pcr_disc_errors(&out).is_empty(),
+        "{:?}",
+        pcr_disc_errors(&out)
+    );
+    let pcrs: Vec<u64> = out
+        .chunks_exact(PKT)
+        .filter(|p| self::pid(p) == wanted)
+        .filter_map(pcr_27mhz)
+        .collect();
+    assert!(pcrs.windows(2).all(|w| w[1] > w[0]), "{pcrs:?}");
+}
