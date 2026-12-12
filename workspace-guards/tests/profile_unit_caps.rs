@@ -303,6 +303,12 @@ fn check_runtimes(run: &mut Run) {
         |l| l.max_buffered_object_bytes,
     );
     run.all(dash_runtime::limits::AddressBounds::for_profile);
+    let receiver = run.all(dash_runtime::ingest::interface2::receiver::ReceiverLimits::for_profile);
+    run.media("ReceiverLimits::max_object_bytes", &receiver, |l| {
+        l.max_object_bytes
+    });
+    run.all(dash_runtime::ingest::interface2::sender::SenderLimits::for_profile);
+    run.all(dash_runtime::ingest::interface2::sender::SenderTimings::for_profile);
 
     let cache = run.all(dvr_runtime::fs::CacheLimits::for_profile);
     run.non_media("CacheLimits::playlist.max_playlist_bytes", &cache, |l| {
@@ -388,6 +394,13 @@ fn check_media_plane(run: &mut Run) {
     run.media("HeldLimits::bytes", &held, |l| l.bytes);
     let session = run.all(media_plane::ts_session::TsSessionLimits::for_profile);
     run.media("TsSessionLimits::held.bytes", &session, |l| l.held.bytes);
+    run.all(|p| {
+        st2022::seamless::MergeBounds::for_profile(
+            p,
+            st2022::seamless::ReceiverClass::A,
+            st2022::seamless::StreamClass::Hbr,
+        )
+    });
 }
 
 fn check_protocol_runtimes(run: &mut Run) {

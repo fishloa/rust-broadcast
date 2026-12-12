@@ -90,7 +90,7 @@ pub(crate) mod segmenter_tests {
     /// capacity and pins precisely.
     pub(crate) fn bare_segmenter(trunk: &Arc<Trunk>) -> ProgramSegmenter {
         let segment_writer = trunk.segment_writer().expect("first take succeeds");
-        let seg = AnySegmenter::Ts(
+        let seg = AnySegmenter::Ts(Box::new(
             StreamingTsHlsSegmenter::new(
                 vec![track_spec(TrackId::new(1))],
                 core::time::Duration::from_secs(1),
@@ -99,7 +99,7 @@ pub(crate) mod segmenter_tests {
                 test_harness::limits::ts_hls_timings(),
             )
             .expect("valid placeholder TS segmenter"),
-        );
+        ));
         let mut ps = ProgramSegmenter {
             config: SegmenterConfig::new(test_limits(), test_targets()),
             extra_damage: parking_lot::Mutex::new(Vec::new()),
@@ -1685,7 +1685,7 @@ pub(crate) mod segmenter_tests {
     fn any_segmenter(container: Container) -> AnySegmenter {
         let tracks = vec![track_spec(TrackId::new(1))];
         match container {
-            Container::Fmp4 => AnySegmenter::Fmp4(
+            Container::Fmp4 => AnySegmenter::Fmp4(Box::new(
                 LlHlsSegmenter::with_part_target(
                     tracks,
                     transmux::VIDEO_CLOCK_TIMESCALE,
@@ -1694,8 +1694,8 @@ pub(crate) mod segmenter_tests {
                     test_harness::pending_limits(),
                 )
                 .expect("fmp4 segmenter"),
-            ),
-            Container::MpegTs => AnySegmenter::Ts(
+            )),
+            Container::MpegTs => AnySegmenter::Ts(Box::new(
                 StreamingTsHlsSegmenter::new(
                     tracks,
                     core::time::Duration::from_secs(1),
@@ -1704,7 +1704,7 @@ pub(crate) mod segmenter_tests {
                     test_harness::limits::ts_hls_timings(),
                 )
                 .expect("ts segmenter"),
-            ),
+            )),
             _ => panic!("test builds only the two delegated containers"),
         }
     }
@@ -3703,7 +3703,7 @@ pub(crate) mod segmenter_tests {
             test_harness::pending_limits(),
         )
         .expect("a data track can be admitted to the segmenter");
-        let fmp4 = AnySegmenter::Fmp4(seg);
+        let fmp4 = AnySegmenter::Fmp4(Box::new(seg));
         let mut damage = Vec::new();
         assert!(fmp4.init_segment(&mut damage).is_none());
         assert!(

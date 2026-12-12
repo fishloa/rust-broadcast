@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `DamageLocation::count`/`with_count` and `Damage::with_count`: how many consecutive units from the ordinal a report covers, so a run of lost packets is one report that keeps its size (#4536). The serialised location gains a `count` field.
+
 ## [0.1.1] - 2026-12-05
 
 ### Added

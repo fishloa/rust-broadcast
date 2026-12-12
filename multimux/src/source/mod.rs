@@ -24,6 +24,7 @@
 
 pub mod dash_pull;
 pub mod dashif_ingest;
+pub mod dashif_interface2;
 pub(crate) mod driver;
 pub mod file_reader;
 pub mod hls_pull;
