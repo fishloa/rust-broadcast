@@ -216,15 +216,7 @@ impl ChunkAssembler {
     /// must be able to count this one.
     pub fn abort(&mut self, csid: ChunkStreamId) {
         let aborted = self.in_progress_timestamp(csid);
-        if let Some(state) = self.csids.get_mut(&csid) {
-            if state.in_progress {
-                let released = state.reserved.take().unwrap_or(0) as usize;
-                self.in_progress_bytes = self.in_progress_bytes.saturating_sub(released);
-            }
-            state.payload = Vec::new();
-            state.in_progress = false;
-            state.discarding = 0;
-        }
+        self.abandon(csid);
         if let Some(timestamp) = aborted {
             self.damage.push(crate::damage::message_aborted(timestamp));
         }
@@ -308,8 +300,9 @@ impl ChunkAssembler {
                 what: "chunk committed but its csid entry is missing",
             })?;
         state.in_progress = false;
-        let released = state.reserved.take().unwrap_or(0) as usize;
-        self.in_progress_bytes = self.in_progress_bytes.saturating_sub(released);
+        self.in_progress_bytes = self
+            .in_progress_bytes
+            .saturating_sub(state.take_reservation());
         Ok(Message {
             chunk_stream_id: parsed.csid,
             timestamp: state.timestamp,
@@ -433,15 +426,7 @@ impl ChunkAssembler {
                         break Ok(None);
                     }
                     let rest = &pending[cursor..];
-                    match Self::try_parse_one(
-                        rest,
-                        &mut self.csids,
-                        self.chunk_size,
-                        &mut self.in_progress_bytes,
-                        &mut self.skip,
-                        limits,
-                        &mut self.damage,
-                    ) {
+                    match self.try_parse_one(rest) {
                         Ok(Some(parsed)) => {
                             cursor += parsed.consumed;
                             if parsed.discarded {
@@ -508,224 +493,42 @@ impl ChunkAssembler {
     /// Attempt to parse exactly one chunk (basic header + message header +
     /// any extended timestamp + its payload slice) from the front of `buf`,
     /// committing its resolved header fields and payload bytes directly into
-    /// the owning csid's entry in `states`. Returns:
+    /// the owning csid's entry. Returns:
     /// - `Ok(Some(_))` — a full chunk was parsed and committed; `consumed`
     ///   bytes should be dropped from the front of the caller's buffer
     ///   (batched — see [`Self::compact`] — not per chunk).
     /// - `Ok(None)` — not enough bytes yet for a full chunk (structurally
-    ///   plausible so far); caller should wait for more input. `states` is
-    ///   left untouched.
-    /// - `Err(_)` — structurally invalid input. `states` is left untouched.
-    fn try_parse_one(
-        buf: &[u8],
-        states: &mut BTreeMap<ChunkStreamId, CsidState>,
-        chunk_size: ChunkSize,
-        in_progress_bytes: &mut usize,
-        skip: &mut usize,
-        limits: ChunkLimits,
-        damage: &mut Vec<broadcast_core::damage::Damage>,
-    ) -> Result<Option<ParsedChunk>> {
-        let max_in_progress_bytes = limits.max_in_progress_bytes;
-        let bh = match BasicHeader::parse(buf) {
-            Ok(bh) => bh,
+    ///   plausible so far); caller should wait for more input.
+    /// - `Err(_)` — structurally invalid input.
+    fn try_parse_one(&mut self, buf: &[u8]) -> Result<Option<ParsedChunk>> {
+        let (bh, header_len) = match BasicHeader::parse_with_len(buf) {
+            Ok(parsed) => parsed,
             Err(RtmpError::BufferTooShort(..)) => return Ok(None),
             Err(e) => return Err(e),
         };
-        // `BasicHeader::parse` having succeeded means `buf` holds at least
-        // as many bytes as this form needs; re-derive that count from the
-        // marker bits actually on the wire (not from `basic_header_form`,
-        // which reflects the *minimal* form for the csid and may disagree
-        // with a wire that legally used a longer form for a csid in the
-        // 64..=319 overlap range).
-        let marker = buf[0] & BASIC_HEADER_MARKER_MASK;
-        let header_len = match marker {
-            BASIC_HEADER_2BYTE_MARKER => 2,
-            BASIC_HEADER_3BYTE_MARKER => 3,
-            _ => 1,
-        };
-
-        // Extract just the small, `Copy` header-inheritance fields (never
-        // the payload itself — that would clone the whole accumulated
-        // buffer just to *read* it) so this immutable peek at `states` ends
-        // before the mutable commit further down needs it.
-        let existing = states.get(&bh.chunk_stream_id).map(|s| ExistingHeader {
-            timestamp: s.timestamp,
-            timestamp_delta: s.timestamp_delta,
-            message_length: s.message_length,
-            message_type_id: s.message_type_id,
-            message_stream_id: s.message_stream_id,
-            extended: s.extended,
-            in_progress: s.in_progress,
-            accumulated_len: s.payload.len(),
-            discarding: s.discarding,
-        });
+        let csid = bh.chunk_stream_id;
+        let existing = self.csids.get(&csid).map(CsidState::existing);
 
         // Remote-DoS guard: a flood of chunks opening distinct, previously
-        // unseen csids would otherwise grow `states` without bound (one
+        // unseen csids would otherwise grow `csids` without bound (one
         // `CsidState`, each with its own payload buffer, per bogus csid).
-        // Reject before the caller ever inserts a new entry for this csid.
-        if existing.is_none() && states.len() >= limits.max_csids {
+        if existing.is_none() && self.csids.len() >= self.limits.max_csids {
             return Err(RtmpError::TooManyChunkStreams {
-                max: limits.max_csids,
+                max: self.limits.max_csids,
             });
         }
 
-        let rest = &buf[header_len..];
-        let (mh, mh_consumed) = match MessageHeader::parse(bh.fmt, rest) {
+        let (mh, mh_consumed) = match MessageHeader::parse(bh.fmt, &buf[header_len..]) {
             Ok(v) => v,
             Err(RtmpError::BufferTooShort(..)) => return Ok(None),
             Err(e) => return Err(e),
         };
         let mut consumed = header_len + mh_consumed;
 
-        // Resolve this chunk's header fields (timestamp/length/type/stream
-        // id/extended-flag) and whether it begins a new message or
-        // continues the one already in progress on this csid.
-        let (resolved, starts_new) = match (bh.fmt, mh) {
-            (
-                Fmt::Type0,
-                MessageHeader::Type0 {
-                    timestamp,
-                    message_length,
-                    message_type_id,
-                    message_stream_id,
-                },
-            ) => {
-                let used_extended = mh_consumed > TYPE0_LEN;
-                (
-                    ResolvedHeader {
-                        // §3.1.2: a Type 3 immediately following this Type 0
-                        // (no intervening Type 1/2) implies a delta equal to
-                        // this Type 0's own absolute timestamp.
-                        timestamp_delta: timestamp.span(),
-                        timestamp,
-                        message_length,
-                        message_type_id,
-                        message_stream_id,
-                        extended: used_extended,
-                    },
-                    true,
-                )
-            }
-            // #1108/RTMP-W3 (was TODO #738 follow-up): a Type 1/2 header
-            // arriving while a message is already `in_progress` on this
-            // csid (a header interleaved mid-message, rather than at a
-            // message boundary) used to go undetected here — it silently
-            // reset `payload`/state and dropped the in-flight bytes rather
-            // than erroring. Real streams shouldn't do this, but a
-            // malformed/desynced one could, and (combined with RTMP-W2's
-            // Abort bug) the two resync paths disagreed with each other.
-            (
-                Fmt::Type1,
-                MessageHeader::Type1 {
-                    timestamp_delta,
-                    message_length,
-                    message_type_id,
-                },
-            ) => {
-                let existing = existing.ok_or(RtmpError::ChunkStreamState {
-                    chunk_stream_id: bh.chunk_stream_id.get(),
-                    what: "type 1 header with no prior chunk to inherit from",
-                })?;
-                let used_extended = mh_consumed > TYPE1_LEN;
-                (
-                    ResolvedHeader {
-                        timestamp: existing.timestamp.wrapping_add(timestamp_delta),
-                        timestamp_delta,
-                        message_length,
-                        message_type_id,
-                        message_stream_id: existing.message_stream_id,
-                        extended: used_extended,
-                    },
-                    true,
-                )
-            }
-            (Fmt::Type2, MessageHeader::Type2 { timestamp_delta }) => {
-                let existing = existing.ok_or(RtmpError::ChunkStreamState {
-                    chunk_stream_id: bh.chunk_stream_id.get(),
-                    what: "type 2 header with no prior chunk to inherit from",
-                })?;
-                let used_extended = mh_consumed > TYPE2_LEN;
-                let message_type_id =
-                    existing
-                        .message_type_id
-                        .ok_or(RtmpError::ChunkStreamState {
-                            chunk_stream_id: bh.chunk_stream_id.get(),
-                            what: "type 2 header with no message type id to inherit",
-                        })?;
-                (
-                    ResolvedHeader {
-                        timestamp: existing.timestamp.wrapping_add(timestamp_delta),
-                        timestamp_delta,
-                        message_length: existing.message_length,
-                        message_type_id,
-                        message_stream_id: existing.message_stream_id,
-                        extended: used_extended,
-                    },
-                    true,
-                )
-            }
-            (Fmt::Type3, MessageHeader::Type3) => {
-                let existing = existing.ok_or(RtmpError::ChunkStreamState {
-                    chunk_stream_id: bh.chunk_stream_id.get(),
-                    what: "type 3 header with no prior chunk to inherit from",
-                })?;
-                let continuation = existing.in_progress;
-                let message_type_id =
-                    existing
-                        .message_type_id
-                        .ok_or(RtmpError::ChunkStreamState {
-                            chunk_stream_id: bh.chunk_stream_id.get(),
-                            what: "type 3 header with no message type id to inherit",
-                        })?;
-                if existing.extended {
-                    if buf.len() < consumed + EXTENDED_TIMESTAMP_LEN {
-                        return Ok(None);
-                    }
-                    // Present per §3.1.3 whenever the most recent Type 0/1/2
-                    // on this csid used one. A continuation chunk's message
-                    // timestamp is already fixed (ignore the value); a
-                    // new-message Type 3 re-applies the inherited delta
-                    // (also ignoring the value: Type 3 has nothing of its
-                    // own to contribute, by definition it inherits).
-                    consumed += EXTENDED_TIMESTAMP_LEN;
-                }
-                if continuation {
-                    (
-                        ResolvedHeader {
-                            timestamp: existing.timestamp,
-                            timestamp_delta: existing.timestamp_delta,
-                            message_length: existing.message_length,
-                            message_type_id,
-                            message_stream_id: existing.message_stream_id,
-                            extended: existing.extended,
-                        },
-                        false,
-                    )
-                } else {
-                    (
-                        ResolvedHeader {
-                            timestamp: existing.timestamp.wrapping_add(existing.timestamp_delta),
-                            timestamp_delta: existing.timestamp_delta,
-                            message_length: existing.message_length,
-                            message_type_id,
-                            message_stream_id: existing.message_stream_id,
-                            extended: existing.extended,
-                        },
-                        true,
-                    )
-                }
-            }
-            // `MessageHeader::parse` is called with `bh.fmt` above, so it
-            // returns the variant that matches that `Fmt`; any other pairing
-            // is a programming error, surfaced as a typed state error rather
-            // than a panic.
-            _ => {
-                return Err(RtmpError::ChunkStreamState {
-                    chunk_stream_id: bh.chunk_stream_id.get(),
-                    what: "message header variant does not match its fmt",
-                });
-            }
+        let Some((resolved, starts_new)) =
+            resolve_header(&bh, mh, mh_consumed, existing, buf, &mut consumed)?
+        else {
+            return Ok(None);
         };
 
         // A header that starts a new message while one is still in progress
@@ -734,14 +537,8 @@ impl ChunkAssembler {
         // never fatal — the new header frames every later chunk correctly,
         // so a single bad message costs only itself.
         if let Some(interrupted) = existing.filter(|s| starts_new && s.in_progress) {
-            if let Some(state) = states.get_mut(&bh.chunk_stream_id) {
-                let released = state.reserved.take().unwrap_or(0) as usize;
-                *in_progress_bytes = in_progress_bytes.saturating_sub(released);
-                state.payload = Vec::new();
-                state.in_progress = false;
-                state.discarding = 0;
-            }
-            damage.push(crate::damage::message_dropped(
+            self.abandon(csid);
+            self.damage.push(crate::damage::message_dropped(
                 interrupted.timestamp.millis(),
             ));
         }
@@ -752,65 +549,39 @@ impl ChunkAssembler {
         // chunk-size rule as any other message, so the next message is still
         // located, and a peer cannot hold this session's buffer open with a
         // declaration it never fills. Reported once, when its header opens.
-        let prior_reservation = states
-            .get(&bh.chunk_stream_id)
-            .and_then(|s| s.reserved)
-            .unwrap_or(0) as usize;
+        let prior_reservation =
+            self.csids.get(&csid).and_then(|s| s.reserved).unwrap_or(0) as usize;
+        let declared = resolved.message_length as usize;
         let over_budget = starts_new
-            && in_progress_bytes
+            && self
+                .in_progress_bytes
                 .saturating_sub(prior_reservation)
-                .saturating_add(resolved.message_length as usize)
-                > max_in_progress_bytes;
+                .saturating_add(declared)
+                > self.limits.max_in_progress_bytes;
         let opens_discard =
-            starts_new && (resolved.message_length > limits.max_message_len || over_budget);
+            starts_new && (resolved.message_length > self.limits.max_message_len || over_budget);
         let continuing_discard = !starts_new && existing.is_some_and(|s| s.discarding != 0);
         if opens_discard || continuing_discard {
             let remaining = if opens_discard {
                 resolved.message_length
             } else {
-                existing.map(|s| s.discarding).unwrap_or(0)
+                existing.map_or(0, |s| s.discarding)
             };
-            let take = usize::try_from(chunk_size.value())
-                .unwrap_or(usize::MAX)
-                .min(remaining as usize);
-            let dropped = take.min(buf.len() - consumed);
-            *skip = take - dropped;
-            let state = states.entry(bh.chunk_stream_id).or_default();
-            if let Some(released) = state.reserved.take() {
-                *in_progress_bytes = in_progress_bytes.saturating_sub(released as usize);
-            }
-            state.timestamp = resolved.timestamp;
-            state.timestamp_delta = resolved.timestamp_delta;
-            state.message_length = resolved.message_length;
-            state.message_type_id = Some(resolved.message_type_id);
-            state.message_stream_id = resolved.message_stream_id;
-            state.extended = resolved.extended;
-            state.initialized = true;
-            state.payload = Vec::new();
-            state.discarding = remaining.saturating_sub(take as u32);
-            state.in_progress = state.discarding != 0;
-            if opens_discard {
-                damage.push(crate::damage::message_over_limit(
-                    resolved.timestamp.millis(),
-                ));
-            }
-            return Ok(Some(ParsedChunk {
-                csid: bh.chunk_stream_id,
-                consumed: consumed.saturating_add(dropped),
-                discarded: true,
-            }));
+            return Ok(Some(self.open_discard(
+                csid,
+                &resolved,
+                remaining,
+                opens_discard,
+                (consumed, buf.len() - consumed),
+            )));
         }
 
         let already_accumulated = if starts_new {
             0
         } else {
-            existing.map(|s| s.accumulated_len).unwrap_or(0)
+            existing.map_or(0, |s| s.accumulated_len)
         };
-        let remaining_needed =
-            (resolved.message_length as usize).saturating_sub(already_accumulated);
-        let take = usize::try_from(chunk_size.value())
-            .unwrap_or(usize::MAX)
-            .min(remaining_needed);
+        let take = self.chunk_take(declared.saturating_sub(already_accumulated));
 
         // #1108/RTMP-W1 aggregate budget. A new message reserves its full
         // declared length when its header validates (before the payload
@@ -820,10 +591,11 @@ impl ChunkAssembler {
         // its payload was incomplete finds `reserved` equal to its own
         // declaration and nets zero.
         if starts_new {
-            *in_progress_bytes = in_progress_bytes
+            self.in_progress_bytes = self
+                .in_progress_bytes
                 .saturating_sub(prior_reservation)
-                .saturating_add(resolved.message_length as usize);
-            states.entry(bh.chunk_stream_id).or_default().reserved = Some(resolved.message_length);
+                .saturating_add(declared);
+            self.csids.entry(csid).or_default().reserved = Some(resolved.message_length);
         }
 
         if buf.len() < consumed + take {
@@ -831,23 +603,12 @@ impl ChunkAssembler {
         }
 
         // Commit: append this chunk's bytes directly into the owning
-        // csid's own persistent payload buffer — no
-        // `Vec::with_capacity(resolved.message_length)` (that would
-        // pre-reserve up to the caller's `max_message_len` bytes off a single peer-
-        // supplied header field before a single payload byte has actually
-        // arrived) and, critically, no clone of the bytes already
-        // accumulated (the previous version built a brand-new Vec by
-        // cloning the whole in-progress payload on every continuation
-        // chunk, which is what made reassembly O(`message_length`^2 /
-        // `chunk_size`)).
-        let state = states.entry(bh.chunk_stream_id).or_default();
-        state.timestamp = resolved.timestamp;
-        state.timestamp_delta = resolved.timestamp_delta;
-        state.message_length = resolved.message_length;
-        state.message_type_id = Some(resolved.message_type_id);
-        state.message_stream_id = resolved.message_stream_id;
-        state.extended = resolved.extended;
-        state.initialized = true;
+        // csid's own persistent payload buffer — no pre-reservation of the
+        // declared length off a single peer-supplied header field, and no
+        // clone of the bytes already accumulated (which made reassembly
+        // O(`message_length`^2 / `chunk_size`)).
+        let state = self.csids.entry(csid).or_default();
+        state.apply(&resolved);
         if starts_new {
             state.payload.clear();
         }
@@ -857,13 +618,256 @@ impl ChunkAssembler {
         #[cfg(test)]
         record_payload_bytes_copied_for_test(take);
         state.in_progress = state.payload.len() as u32 != state.message_length;
-        consumed += take;
 
         Ok(Some(ParsedChunk {
-            csid: bh.chunk_stream_id,
-            consumed,
+            csid,
+            consumed: consumed + take,
             discarded: false,
         }))
+    }
+
+    fn chunk_take(&self, wanted: usize) -> usize {
+        usize::try_from(self.chunk_size.value())
+            .unwrap_or(usize::MAX)
+            .min(wanted)
+    }
+
+    fn open_discard(
+        &mut self,
+        csid: ChunkStreamId,
+        resolved: &ResolvedHeader,
+        remaining: u32,
+        opens: bool,
+        (consumed, available): (usize, usize),
+    ) -> ParsedChunk {
+        let take = self.chunk_take(remaining as usize);
+        let dropped = take.min(available);
+        self.skip = take - dropped;
+        let state = self.csids.entry(csid).or_default();
+        self.in_progress_bytes = self
+            .in_progress_bytes
+            .saturating_sub(state.take_reservation());
+        state.apply(resolved);
+        state.payload = Vec::new();
+        state.discarding = remaining.saturating_sub(take as u32);
+        state.in_progress = state.discarding != 0;
+        if opens {
+            self.damage.push(crate::damage::message_over_limit(
+                resolved.timestamp.millis(),
+            ));
+        }
+        ParsedChunk {
+            csid,
+            consumed: consumed.saturating_add(dropped),
+            discarded: true,
+        }
+    }
+
+    fn abandon(&mut self, csid: ChunkStreamId) {
+        if let Some(state) = self.csids.get_mut(&csid) {
+            self.in_progress_bytes = self.in_progress_bytes.saturating_sub(state.abandon());
+        }
+    }
+}
+
+fn inherit(
+    existing: Option<ExistingHeader>,
+    csid: ChunkStreamId,
+    what: &'static str,
+) -> Result<ExistingHeader> {
+    existing.ok_or(RtmpError::ChunkStreamState {
+        chunk_stream_id: csid.get(),
+        what,
+    })
+}
+
+/// Resolve one chunk's header fields and whether it begins a new message or
+/// continues the one in progress on its csid. `Ok(None)` when a Type 3
+/// chunk's Extended Timestamp has not fully arrived.
+fn resolve_header(
+    bh: &BasicHeader,
+    mh: MessageHeader,
+    mh_consumed: usize,
+    existing: Option<ExistingHeader>,
+    buf: &[u8],
+    consumed: &mut usize,
+) -> Result<Option<(ResolvedHeader, bool)>> {
+    let csid = bh.chunk_stream_id;
+    let resolved = match (bh.fmt, mh) {
+        (
+            Fmt::Type0,
+            MessageHeader::Type0 {
+                timestamp,
+                message_length,
+                message_type_id,
+                message_stream_id,
+            },
+        ) => (
+            ResolvedHeader {
+                // §3.1.2: a Type 3 immediately following this Type 0
+                // (no intervening Type 1/2) implies a delta equal to
+                // this Type 0's own absolute timestamp.
+                timestamp_delta: timestamp.span(),
+                timestamp,
+                message_length,
+                message_type_id,
+                message_stream_id,
+                extended: mh_consumed > TYPE0_LEN,
+            },
+            true,
+        ),
+        (
+            Fmt::Type1,
+            MessageHeader::Type1 {
+                timestamp_delta,
+                message_length,
+                message_type_id,
+            },
+        ) => {
+            let existing = inherit(
+                existing,
+                csid,
+                "type 1 header with no prior chunk to inherit from",
+            )?;
+            (
+                existing.resolved(
+                    existing.timestamp.wrapping_add(timestamp_delta),
+                    timestamp_delta,
+                    message_length,
+                    message_type_id,
+                    mh_consumed > TYPE1_LEN,
+                ),
+                true,
+            )
+        }
+        (Fmt::Type2, MessageHeader::Type2 { timestamp_delta }) => {
+            let existing = inherit(
+                existing,
+                csid,
+                "type 2 header with no prior chunk to inherit from",
+            )?;
+            let message_type_id = existing
+                .inherited_type(csid, "type 2 header with no message type id to inherit")?;
+            (
+                existing.resolved(
+                    existing.timestamp.wrapping_add(timestamp_delta),
+                    timestamp_delta,
+                    existing.message_length,
+                    message_type_id,
+                    mh_consumed > TYPE2_LEN,
+                ),
+                true,
+            )
+        }
+        (Fmt::Type3, MessageHeader::Type3) => {
+            let existing = inherit(
+                existing,
+                csid,
+                "type 3 header with no prior chunk to inherit from",
+            )?;
+            let message_type_id = existing
+                .inherited_type(csid, "type 3 header with no message type id to inherit")?;
+            if existing.extended {
+                if buf.len() < *consumed + EXTENDED_TIMESTAMP_LEN {
+                    return Ok(None);
+                }
+                // Present per §3.1.3 whenever the most recent Type 0/1/2
+                // on this csid used one. Type 3 has nothing of its own to
+                // contribute, so the value is ignored.
+                *consumed += EXTENDED_TIMESTAMP_LEN;
+            }
+            let continuation = existing.in_progress;
+            let timestamp = if continuation {
+                existing.timestamp
+            } else {
+                existing.timestamp.wrapping_add(existing.timestamp_delta)
+            };
+            (
+                existing.resolved(
+                    timestamp,
+                    existing.timestamp_delta,
+                    existing.message_length,
+                    message_type_id,
+                    existing.extended,
+                ),
+                !continuation,
+            )
+        }
+        // `MessageHeader::parse` is called with `bh.fmt`, so it returns the
+        // variant that matches that `Fmt`; any other pairing is a programming
+        // error, surfaced as a typed state error rather than a panic.
+        _ => {
+            return Err(RtmpError::ChunkStreamState {
+                chunk_stream_id: csid.get(),
+                what: "message header variant does not match its fmt",
+            });
+        }
+    };
+    Ok(Some(resolved))
+}
+
+impl ExistingHeader {
+    fn inherited_type(&self, csid: ChunkStreamId, what: &'static str) -> Result<MessageTypeId> {
+        self.message_type_id.ok_or(RtmpError::ChunkStreamState {
+            chunk_stream_id: csid.get(),
+            what,
+        })
+    }
+
+    fn resolved(
+        &self,
+        timestamp: Timestamp,
+        timestamp_delta: Duration,
+        message_length: u32,
+        message_type_id: MessageTypeId,
+        extended: bool,
+    ) -> ResolvedHeader {
+        ResolvedHeader {
+            timestamp,
+            timestamp_delta,
+            message_length,
+            message_type_id,
+            message_stream_id: self.message_stream_id,
+            extended,
+        }
+    }
+}
+
+impl CsidState {
+    fn existing(&self) -> ExistingHeader {
+        ExistingHeader {
+            timestamp: self.timestamp,
+            timestamp_delta: self.timestamp_delta,
+            message_length: self.message_length,
+            message_type_id: self.message_type_id,
+            message_stream_id: self.message_stream_id,
+            extended: self.extended,
+            in_progress: self.in_progress,
+            accumulated_len: self.payload.len(),
+            discarding: self.discarding,
+        }
+    }
+
+    fn apply(&mut self, resolved: &ResolvedHeader) {
+        self.timestamp = resolved.timestamp;
+        self.timestamp_delta = resolved.timestamp_delta;
+        self.message_length = resolved.message_length;
+        self.message_type_id = Some(resolved.message_type_id);
+        self.message_stream_id = resolved.message_stream_id;
+        self.extended = resolved.extended;
+        self.initialized = true;
+    }
+
+    fn take_reservation(&mut self) -> usize {
+        self.reserved.take().unwrap_or(0) as usize
+    }
+
+    fn abandon(&mut self) -> usize {
+        let released = self.take_reservation();
+        self.payload = Vec::new();
+        self.in_progress = false;
+        self.discarding = 0;
+        released
     }
 }
 

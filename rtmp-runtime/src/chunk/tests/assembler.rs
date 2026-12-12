@@ -1750,3 +1750,13 @@ fn a_non_minimal_basic_header_form_is_framed_by_its_wire_marker() {
         vec![msg(100, 7, MessageTypeId::Audio, 1, vec![0xAA, 0xBB, 0xCC])]
     );
 }
+
+#[test]
+fn a_basic_header_reports_the_bytes_its_wire_form_took() {
+    let two = BasicHeader::parse_with_len(&[0x00, 36]).unwrap();
+    assert_eq!(two.1, 2);
+    let three = BasicHeader::parse_with_len(&[0x01, 0, 1]).unwrap();
+    assert_eq!(three.1, 3);
+    let one = BasicHeader::parse_with_len(&[0x05]).unwrap();
+    assert_eq!(one.1, 1);
+}

@@ -99,23 +99,30 @@ pub struct BasicHeader {
     pub chunk_stream_id: ChunkStreamId,
 }
 
-impl<'a> Parse<'a> for BasicHeader {
-    type Error = RtmpError;
-
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
+impl BasicHeader {
+    /// Parse a basic header, also returning the bytes its wire form took. The
+    /// form is the one the marker bits name, which for a csid in the 64..=319
+    /// overlap range may be longer than the minimal one.
+    ///
+    /// # Errors
+    /// [`RtmpError::BufferTooShort`] when `bytes` ends inside the header.
+    pub fn parse_with_len(bytes: &[u8]) -> Result<(Self, usize)> {
         need_in(bytes, 1, "chunk basic header")?;
         let byte0 = bytes[0];
         let fmt = Fmt::from_bits((byte0 >> BASIC_HEADER_FMT_SHIFT) & BASIC_HEADER_FMT_MASK)?;
         let marker = byte0 & BASIC_HEADER_MARKER_MASK;
 
-        let chunk_stream_id = ChunkStreamId::new(match marker {
+        let (csid, len) = match marker {
             BASIC_HEADER_2BYTE_MARKER => {
                 need_in(
                     bytes,
                     BASIC_HEADER_2BYTE_LEN,
                     "chunk basic header (2-byte form)",
                 )?;
-                u32::from(bytes[1]) + BASIC_HEADER_CSID_OFFSET
+                (
+                    u32::from(bytes[1]) + BASIC_HEADER_CSID_OFFSET,
+                    BASIC_HEADER_2BYTE_LEN,
+                )
             }
             BASIC_HEADER_3BYTE_MARKER => {
                 need_in(
@@ -125,17 +132,31 @@ impl<'a> Parse<'a> for BasicHeader {
                 )?;
                 // §5.3.1.1: csid = (byte2 * 256) + byte1 + 64 — byte 1 is
                 // the low byte, byte 2 the high byte (little-endian).
-                u32::from(bytes[1])
-                    + u32::from(bytes[BASIC_HEADER_2BYTE_LEN]) * CSID_HIGH_BYTE_RADIX
-                    + BASIC_HEADER_CSID_OFFSET
+                (
+                    u32::from(bytes[1])
+                        + u32::from(bytes[BASIC_HEADER_2BYTE_LEN]) * CSID_HIGH_BYTE_RADIX
+                        + BASIC_HEADER_CSID_OFFSET,
+                    BASIC_HEADER_3BYTE_LEN,
+                )
             }
-            literal => u32::from(literal),
-        });
+            literal => (u32::from(literal), 1),
+        };
 
-        Ok(BasicHeader {
-            fmt,
-            chunk_stream_id,
-        })
+        Ok((
+            BasicHeader {
+                fmt,
+                chunk_stream_id: ChunkStreamId::new(csid),
+            },
+            len,
+        ))
+    }
+}
+
+impl<'a> Parse<'a> for BasicHeader {
+    type Error = RtmpError;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        Self::parse_with_len(bytes).map(|(header, _)| header)
     }
 }
 
