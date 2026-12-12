@@ -82,8 +82,6 @@
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests;
 
-#[cfg(test)]
-use crate::route::RouteConfig;
 use broadcast_core::ids::TrackId;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -655,7 +653,7 @@ async fn serve_read_load_inner(
 
     let policy = handshake_policy(handshake_timeout);
     let route_handle = Arc::new(RouteHandle::new(
-        RouteConfig::default()
+        crate::route::RouteConfig::default()
             .with_target_duration(HARNESS_TARGET_DURATION)
             .with_part_target(HARNESS_PART_TARGET)
             .with_window_segments(HARNESS_WINDOW_SEGMENTS),
