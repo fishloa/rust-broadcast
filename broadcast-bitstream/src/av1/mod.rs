@@ -655,6 +655,213 @@ fn read_uvlc(reader: &mut BitReader<'_>) -> Result<u32> {
     Ok(value as u32)
 }
 
+fn read_timing_and_decoder_model(
+    reader: &mut BitReader,
+) -> Result<(Option<TimingInfo>, Option<DecoderModelInfo>, bool)> {
+    let mut timing_info = None;
+    let mut decoder_model = None;
+    let mut equal_picture_interval = false;
+    let timing_present = read_flag(reader, "timing_info_present_flag")?;
+    let mut decoder_model_present = false;
+    if timing_present {
+        let num_units_in_display_tick =
+            read_field(reader, u32::BITS, "num_units_in_display_tick")? as u32;
+        let time_scale = read_field(reader, u32::BITS, "time_scale")? as u32;
+        equal_picture_interval = read_flag(reader, "equal_picture_interval")?;
+        let num_ticks_per_picture_minus_1 = if equal_picture_interval {
+            Some(read_uvlc(reader)?)
+        } else {
+            None
+        };
+        timing_info = Some(TimingInfo {
+            num_units_in_display_tick,
+            time_scale,
+            equal_picture_interval,
+            num_ticks_per_picture_minus_1,
+        });
+        decoder_model_present = read_flag(reader, "decoder_model_info_present_flag")?;
+    }
+    if decoder_model_present {
+        decoder_model = Some(DecoderModelInfo {
+            buffer_delay_length_minus_1: read_field(
+                reader,
+                OPERATING_POINT_BITS,
+                "buffer_delay_length_minus_1",
+            )? as u8,
+            num_units_in_decoding_tick: read_field(reader, u32::BITS, "num_units_in_decoding_tick")?
+                as u32,
+            buffer_removal_time_length_minus_1: read_field(
+                reader,
+                OPERATING_POINT_BITS,
+                "buffer_removal_time_length_minus_1",
+            )? as u8,
+            frame_presentation_time_length_minus_1: read_field(
+                reader,
+                OPERATING_POINT_BITS,
+                "frame_presentation_time_length_minus_1",
+            )? as u8,
+        });
+    }
+    Ok((timing_info, decoder_model, equal_picture_interval))
+}
+
+fn read_operating_points(
+    reader: &mut BitReader,
+    limits: &Av1Limits,
+    decoder_model: &Option<DecoderModelInfo>,
+) -> Result<Vec<OperatingPoint>> {
+    let mut points = Vec::new();
+    let initial_delay_present = read_flag(reader, "initial_display_delay_present_flag")?;
+    let count_minus_1 =
+        read_field(reader, OPERATING_POINT_BITS, "operating_points_cnt_minus_1")? as usize;
+    if count_minus_1 >= limits.max_operating_points {
+        return Err(Error::InvalidInput(
+            "operating_points_cnt_minus_1 exceeds caller limit",
+        ));
+    }
+    for _ in 0..=count_minus_1 {
+        let idc = read_field(reader, OPERATING_POINT_IDC_BITS, "operating_point_idc")? as u16;
+        let level_idx = read_field(reader, OPERATING_POINT_BITS, "seq_level_idx")? as u8;
+        let tier = if level_idx > TIER_LEVEL_MIN - 1 {
+            read_field(reader, 1, "seq_tier")? as u8
+        } else {
+            0
+        };
+        let mut decoder_model_present = false;
+        if decoder_model.is_some() {
+            decoder_model_present = read_flag(reader, "decoder_model_present_for_this_op")?;
+            if decoder_model_present {
+                let n = decoder_model
+                    .as_ref()
+                    .ok_or(Error::InvalidInput("missing decoder model"))?
+                    .buffer_delay_length_minus_1
+                    .saturating_add(1);
+                skip_field(
+                    reader,
+                    n.saturating_mul(OPERATING_PARAM_DELAYS).saturating_add(1) as usize,
+                    "operating_parameters_info",
+                )?;
+            }
+        }
+        let initial_display_delay_minus_1 = if initial_delay_present
+            && read_flag(reader, "initial_display_delay_present_for_this_op")?
+        {
+            Some(read_field(
+                reader,
+                OPERATING_POINT_BITS - 1,
+                "initial_display_delay_minus_1",
+            )? as u8)
+        } else {
+            None
+        };
+        points.push(OperatingPoint {
+            idc,
+            level_idx,
+            tier,
+            decoder_model_present,
+            initial_display_delay_minus_1,
+        });
+    }
+    Ok(points)
+}
+
+fn read_frame_size_and_id_fields(
+    reader: &mut BitReader,
+    reduced: bool,
+) -> Result<(u32, u32, u32, u32, bool, u32, u8)> {
+    let width_bits = read_field(reader, FRAME_SIZE_BITS, "frame_width_bits_minus_1")? as u32 + 1;
+    let height_bits = read_field(reader, FRAME_SIZE_BITS, "frame_height_bits_minus_1")? as u32 + 1;
+    let max_frame_width = read_field(reader, width_bits, "max_frame_width_minus_1")? as u32 + 1;
+    let max_frame_height = read_field(reader, height_bits, "max_frame_height_minus_1")? as u32 + 1;
+    let frame_id_numbers_present = if reduced {
+        false
+    } else {
+        read_flag(reader, "frame_id_numbers_present_flag")?
+    };
+    let (mut id_bits, mut delta_frame_id_length_minus_2) = (0u32, 0u8);
+    if frame_id_numbers_present {
+        let delta = read_field(
+            reader,
+            DELTA_FRAME_ID_LENGTH_BITS,
+            "delta_frame_id_length_minus_2",
+        )?;
+        let additional = read_field(
+            reader,
+            SMALL_LENGTH_BITS,
+            "additional_frame_id_length_minus_1",
+        )?;
+        delta_frame_id_length_minus_2 = delta as u8;
+        id_bits = delta + additional + FRAME_ID_LENGTH_EXTRA;
+    }
+    Ok((
+        width_bits,
+        height_bits,
+        max_frame_width,
+        max_frame_height,
+        frame_id_numbers_present,
+        id_bits,
+        delta_frame_id_length_minus_2,
+    ))
+}
+
+fn read_tool_flags(
+    reader: &mut BitReader,
+    reduced: bool,
+) -> Result<(bool, bool, u32, bool, bool, bool, bool, bool, u8, u8)> {
+    let use_128x128_superblock = read_flag(reader, "use_128x128_superblock")?;
+    skip_field(reader, 1, "enable_filter_intra")?;
+    let enable_intra_edge_filter = read_flag(reader, "enable_intra_edge_filter")?;
+    let (mut order_hint_bits, mut enable_ref_frame_mvs, mut enable_warped_motion) =
+        (0, false, false);
+    let (mut force_tools, mut force_integer_mv) = (SELECT_TOOLS, SELECT_TOOLS);
+    if !reduced {
+        skip_field(
+            reader,
+            COMPOUND_TOOL_FLAGS,
+            "enable_interintra_compound and enable_masked_compound",
+        )?;
+        enable_warped_motion = read_flag(reader, "enable_warped_motion")?;
+        skip_field(reader, 1, "enable_dual_filter")?;
+        let order_hint = read_flag(reader, "enable_order_hint")?;
+        if order_hint {
+            skip_field(reader, 1, "enable_jnt_comp")?;
+            enable_ref_frame_mvs = read_flag(reader, "enable_ref_frame_mvs")?;
+        }
+        let choose_tools = read_flag(reader, "seq_choose_screen_content_tools")?;
+        force_tools = if choose_tools {
+            SELECT_TOOLS
+        } else {
+            read_field(reader, 1, "seq_force_screen_content_tools")? as u8
+        };
+        force_integer_mv = SELECT_TOOLS;
+        if force_tools > 0 {
+            let choose_mv = read_flag(reader, "seq_choose_integer_mv")?;
+            if !choose_mv {
+                force_integer_mv = read_field(reader, 1, "seq_force_integer_mv")? as u8;
+            }
+        }
+        if order_hint {
+            order_hint_bits =
+                read_field(reader, SMALL_LENGTH_BITS, "order_hint_bits_minus_1")? as u32 + 1;
+        }
+    }
+    let enable_superres = read_flag(reader, "enable_superres")?;
+    let enable_cdef = read_flag(reader, "enable_cdef")?;
+    let enable_restoration = read_flag(reader, "enable_restoration")?;
+    Ok((
+        use_128x128_superblock,
+        enable_intra_edge_filter,
+        order_hint_bits,
+        enable_ref_frame_mvs,
+        enable_warped_motion,
+        enable_superres,
+        enable_cdef,
+        enable_restoration,
+        force_tools,
+        force_integer_mv,
+    ))
+}
+
 impl SequenceHeader {
     /// Parse a `sequence_header_obu()` payload (§5.5.1) bounded by `limits`.
     pub fn parse(bytes: &[u8], limits: &Av1Limits) -> Result<Self> {
@@ -662,8 +869,11 @@ impl SequenceHeader {
         let seq_profile = read_field(&mut reader, SEQ_PROFILE_BITS, "seq_profile")? as u8;
         let still_picture = read_flag(&mut reader, "still_picture")?;
         let reduced = read_flag(&mut reader, "reduced_still_picture_header")?;
-        let (mut timing_info, mut decoder_model) = (None, None);
-        let mut equal_picture_interval = false;
+        let (timing_info, decoder_model, equal_picture_interval) = if reduced {
+            (None, None, false)
+        } else {
+            read_timing_and_decoder_model(&mut reader)?
+        };
         let mut operating_points = Vec::new();
         if reduced {
             let level = read_field(&mut reader, OPERATING_POINT_BITS, "seq_level_idx")? as u8;
@@ -675,177 +885,29 @@ impl SequenceHeader {
                 initial_display_delay_minus_1: None,
             });
         } else {
-            let timing_present = read_flag(&mut reader, "timing_info_present_flag")?;
-            let mut decoder_model_present = false;
-            if timing_present {
-                let num_units_in_display_tick =
-                    read_field(&mut reader, u32::BITS, "num_units_in_display_tick")? as u32;
-                let time_scale = read_field(&mut reader, u32::BITS, "time_scale")? as u32;
-                equal_picture_interval = read_flag(&mut reader, "equal_picture_interval")?;
-                let num_ticks_per_picture_minus_1 = if equal_picture_interval {
-                    Some(read_uvlc(&mut reader)?)
-                } else {
-                    None
-                };
-                timing_info = Some(TimingInfo {
-                    num_units_in_display_tick,
-                    time_scale,
-                    equal_picture_interval,
-                    num_ticks_per_picture_minus_1,
-                });
-                decoder_model_present = read_flag(&mut reader, "decoder_model_info_present_flag")?;
-            }
-            if decoder_model_present {
-                decoder_model = Some(DecoderModelInfo {
-                    buffer_delay_length_minus_1: read_field(
-                        &mut reader,
-                        OPERATING_POINT_BITS,
-                        "buffer_delay_length_minus_1",
-                    )? as u8,
-                    num_units_in_decoding_tick: read_field(
-                        &mut reader,
-                        u32::BITS,
-                        "num_units_in_decoding_tick",
-                    )? as u32,
-                    buffer_removal_time_length_minus_1: read_field(
-                        &mut reader,
-                        OPERATING_POINT_BITS,
-                        "buffer_removal_time_length_minus_1",
-                    )? as u8,
-                    frame_presentation_time_length_minus_1: read_field(
-                        &mut reader,
-                        OPERATING_POINT_BITS,
-                        "frame_presentation_time_length_minus_1",
-                    )? as u8,
-                });
-            }
-            let initial_delay_present =
-                read_flag(&mut reader, "initial_display_delay_present_flag")?;
-            let count_minus_1 = read_field(
-                &mut reader,
-                OPERATING_POINT_BITS,
-                "operating_points_cnt_minus_1",
-            )? as usize;
-            if count_minus_1 >= limits.max_operating_points {
-                return Err(Error::InvalidInput(
-                    "operating_points_cnt_minus_1 exceeds caller limit",
-                ));
-            }
-            for _ in 0..=count_minus_1 {
-                let idc = read_field(&mut reader, OPERATING_POINT_IDC_BITS, "operating_point_idc")?
-                    as u16;
-                let level_idx =
-                    read_field(&mut reader, OPERATING_POINT_BITS, "seq_level_idx")? as u8;
-                let tier = if level_idx > TIER_LEVEL_MIN - 1 {
-                    read_field(&mut reader, 1, "seq_tier")? as u8
-                } else {
-                    0
-                };
-                let mut decoder_model_present = false;
-                if decoder_model.is_some() {
-                    let present = read_flag(&mut reader, "decoder_model_present_for_this_op")?;
-                    decoder_model_present = present;
-                    if present {
-                        let n = decoder_model
-                            .ok_or(Error::InvalidInput("missing decoder model"))?
-                            .buffer_delay_length_minus_1
-                            .saturating_add(1);
-                        skip_field(
-                            &mut reader,
-                            n.saturating_mul(OPERATING_PARAM_DELAYS).saturating_add(1) as usize,
-                            "operating_parameters_info",
-                        )?;
-                    }
-                }
-                let initial_display_delay_minus_1 = if initial_delay_present
-                    && read_flag(&mut reader, "initial_display_delay_present_for_this_op")?
-                {
-                    Some(read_field(
-                        &mut reader,
-                        OPERATING_POINT_BITS - 1,
-                        "initial_display_delay_minus_1",
-                    )? as u8)
-                } else {
-                    None
-                };
-                operating_points.push(OperatingPoint {
-                    idc,
-                    level_idx,
-                    tier,
-                    decoder_model_present,
-                    initial_display_delay_minus_1,
-                });
-            }
+            operating_points = read_operating_points(&mut reader, limits, &decoder_model)?;
         }
-        let width_bits =
-            read_field(&mut reader, FRAME_SIZE_BITS, "frame_width_bits_minus_1")? as u32 + 1;
-        let height_bits =
-            read_field(&mut reader, FRAME_SIZE_BITS, "frame_height_bits_minus_1")? as u32 + 1;
-        let max_frame_width =
-            read_field(&mut reader, width_bits, "max_frame_width_minus_1")? as u32 + 1;
-        let max_frame_height =
-            read_field(&mut reader, height_bits, "max_frame_height_minus_1")? as u32 + 1;
-        let frame_id_numbers_present = if reduced {
-            false
-        } else {
-            read_flag(&mut reader, "frame_id_numbers_present_flag")?
-        };
-        let (mut id_bits, mut delta_frame_id_length_minus_2) = (0u32, 0u8);
-        if frame_id_numbers_present {
-            let delta = read_field(
-                &mut reader,
-                DELTA_FRAME_ID_LENGTH_BITS,
-                "delta_frame_id_length_minus_2",
-            )?;
-            let additional = read_field(
-                &mut reader,
-                SMALL_LENGTH_BITS,
-                "additional_frame_id_length_minus_1",
-            )?;
-            delta_frame_id_length_minus_2 = delta as u8;
-            id_bits = delta + additional + FRAME_ID_LENGTH_EXTRA;
-        }
-        let use_128x128_superblock = read_flag(&mut reader, "use_128x128_superblock")?;
-        skip_field(&mut reader, 1, "enable_filter_intra")?;
-        let enable_intra_edge_filter = read_flag(&mut reader, "enable_intra_edge_filter")?;
-        let (mut order_hint_bits, mut enable_ref_frame_mvs, mut enable_warped_motion) =
-            (0, false, false);
-        let (mut force_tools, mut force_integer_mv) = (SELECT_TOOLS, SELECT_TOOLS);
-        if !reduced {
-            skip_field(
-                &mut reader,
-                COMPOUND_TOOL_FLAGS,
-                "enable_interintra_compound and enable_masked_compound",
-            )?;
-            enable_warped_motion = read_flag(&mut reader, "enable_warped_motion")?;
-            skip_field(&mut reader, 1, "enable_dual_filter")?;
-            let order_hint = read_flag(&mut reader, "enable_order_hint")?;
-            if order_hint {
-                skip_field(&mut reader, 1, "enable_jnt_comp")?;
-                enable_ref_frame_mvs = read_flag(&mut reader, "enable_ref_frame_mvs")?;
-            }
-            let choose_tools = read_flag(&mut reader, "seq_choose_screen_content_tools")?;
-            force_tools = if choose_tools {
-                SELECT_TOOLS
-            } else {
-                read_field(&mut reader, 1, "seq_force_screen_content_tools")? as u8
-            };
-            force_integer_mv = SELECT_TOOLS;
-            if force_tools > 0 {
-                let choose_mv = read_flag(&mut reader, "seq_choose_integer_mv")?;
-                if !choose_mv {
-                    force_integer_mv = read_field(&mut reader, 1, "seq_force_integer_mv")? as u8;
-                }
-            }
-            if order_hint {
-                order_hint_bits =
-                    read_field(&mut reader, SMALL_LENGTH_BITS, "order_hint_bits_minus_1")? as u32
-                        + 1;
-            }
-        }
-        let enable_superres = read_flag(&mut reader, "enable_superres")?;
-        let enable_cdef = read_flag(&mut reader, "enable_cdef")?;
-        let enable_restoration = read_flag(&mut reader, "enable_restoration")?;
+        let (
+            width_bits,
+            height_bits,
+            max_frame_width,
+            max_frame_height,
+            frame_id_numbers_present,
+            id_bits,
+            delta_frame_id_length_minus_2,
+        ) = read_frame_size_and_id_fields(&mut reader, reduced)?;
+        let (
+            use_128x128_superblock,
+            enable_intra_edge_filter,
+            order_hint_bits,
+            enable_ref_frame_mvs,
+            enable_warped_motion,
+            enable_superres,
+            enable_cdef,
+            enable_restoration,
+            force_tools,
+            force_integer_mv,
+        ) = read_tool_flags(&mut reader, reduced)?;
         let color_config = parse_color_config(&mut reader, seq_profile)?;
         let film_grain_params_present = read_flag(&mut reader, "film_grain_params_present")?;
         Ok(Self {
