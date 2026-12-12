@@ -473,7 +473,7 @@ pub const TABLE: &[Crate] = &[
                 "payload_type is rejected above MAX_PAYLOAD_TYPE earlier in serialize_into",
             ),
             (
-                "packet/mod.rs",
+                "packet/report.rs",
                 "Ok((self.cumulative_lost as u32) & LOST_FIELD_MASK)",
                 "cumulative_lost is range-checked to the signed 24-bit range just above; the mask drops only the sign extension",
             ),
