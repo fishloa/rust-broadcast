@@ -8,27 +8,26 @@ fn write_entry(
     data_reference_index: u16,
     hint_track_version: u16,
     highest_compatible_version: u16,
-    write_fixed: impl FnOnce(&mut [u8], usize) -> Result<usize>,
+    write_fixed: impl FnOnce(&mut Writer<'_>) -> Result<()>,
     children: &[impl Serialize<Error = Error>],
 ) -> Result<usize> {
-    let mut cursor = crate::meta_track::write_sample_entry_base(
+    let start = crate::meta_track::write_sample_entry_base(
         buf,
         format,
         need,
         reserved,
         data_reference_index,
     )?;
-    cursor = {
-        let mut writer = Writer::at(buf, cursor);
-        writer.u16(hint_track_version, "hint_track_version")?;
-        writer.u16(highest_compatible_version, "highest_compatible_version")?;
-        writer.position()
-    };
-    cursor = write_fixed(buf, cursor)?;
+    let mut writer = Writer::at(buf, start);
+    writer.u16(hint_track_version, "hint_track_version")?;
+    writer.u16(highest_compatible_version, "highest_compatible_version")?;
+    write_fixed(&mut writer)?;
     for child in children {
-        cursor += child.serialize_into(&mut buf[cursor..])?;
+        let mut bytes = alloc::vec![0u8; child.serialized_len()];
+        child.serialize_into(&mut bytes)?;
+        writer.bytes(&bytes, "hint entry child")?;
     }
-    Ok(cursor)
+    Ok(writer.position())
 }
 
 fn entry_len(fixed: usize, children: &[impl Serialize<Error = Error>]) -> usize {
@@ -309,10 +308,9 @@ impl Serialize for RtpSampleEntry {
             self.data_reference_index,
             self.hint_track_version,
             self.highest_compatible_version,
-            |buf, cursor| {
-                let mut writer = Writer::at(buf, cursor);
+            |writer| {
                 writer.u32(self.max_packet_size, "maxpacketsize")?;
-                Ok(writer.position())
+                Ok(())
             },
             &self.children,
         )
@@ -566,8 +564,7 @@ impl Serialize for Mpeg2TsHintSampleEntry {
             self.data_reference_index,
             self.hint_track_version,
             self.highest_compatible_version,
-            |buf, cursor| {
-                let mut writer = Writer::at(buf, cursor);
+            |writer| {
                 writer.u8(self.preceding_bytes_len, "preceding_bytes_len")?;
                 writer.u8(self.trailing_bytes_len, "trailing_bytes_len")?;
                 let flag = if self.precomputed_only_flag {
@@ -579,7 +576,7 @@ impl Serialize for Mpeg2TsHintSampleEntry {
                     flag | fit_mask(self.reserved_bits, MPEG2TS_RESERVED_MASK, "reserved")?,
                     "reserved",
                 )?;
-                Ok(writer.position())
+                Ok(())
             },
             &self.children,
         )
@@ -746,11 +743,10 @@ impl Serialize for FdHintSampleEntry {
             self.data_reference_index,
             self.hint_track_version,
             self.highest_compatible_version,
-            |buf, cursor| {
-                let mut writer = Writer::at(buf, cursor);
+            |writer| {
                 writer.u16(self.partition_entry_id, "partition_entry_id")?;
                 writer.u16(self.fec_overhead, "fec_overhead")?;
-                Ok(writer.position())
+                Ok(())
             },
             &self.children,
         )
