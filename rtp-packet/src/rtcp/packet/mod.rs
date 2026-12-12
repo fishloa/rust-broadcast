@@ -331,6 +331,32 @@ fn split_padding<'a>(
     Ok((unpadded, Some(padding.clone())))
 }
 
+fn write_blocks_and_ext(
+    buf: &mut [u8],
+    mut off: usize,
+    blocks: &[ReportBlock],
+    extensions: &[u8],
+) -> Result<usize> {
+    for block in blocks {
+        block.serialize_into(&mut buf[off..off + REPORT_BLOCK_LEN])?;
+        off += REPORT_BLOCK_LEN;
+    }
+    buf[off..off + extensions.len()].copy_from_slice(extensions);
+    Ok(off + extensions.len())
+}
+
+fn report_blocks_and_ext(
+    body: &[u8],
+    off: usize,
+    count: u8,
+) -> Result<(Vec<ReportBlock>, Vec<u8>)> {
+    let blocks = parse_report_blocks(&body[off..], usize::from(count))?;
+    let ext_off = off + blocks.len() * REPORT_BLOCK_LEN;
+    let extensions = body[ext_off..].to_vec();
+    check_profile_extensions(&extensions)?;
+    Ok((blocks, extensions))
+}
+
 fn open_packet<'a>(
     bytes: &'a [u8],
     pt: u8,
@@ -784,11 +810,8 @@ impl<'a> Parse<'a> for SenderReport {
             .u32("SR packet count")?;
         let octet_count =
             broadcast_core::wire::Reader::at(body, SR_OCTET_COUNT_OFFSET).u32("SR octet count")?;
-        let blocks_off = WORD_LEN + SR_SENDER_INFO_LEN;
-        let report_blocks = parse_report_blocks(&body[blocks_off..], hdr.count as usize)?;
-        let ext_off = blocks_off + report_blocks.len() * REPORT_BLOCK_LEN;
-        let profile_extensions = body[ext_off..].to_vec();
-        check_profile_extensions(&profile_extensions)?;
+        let (report_blocks, profile_extensions) =
+            report_blocks_and_ext(body, WORD_LEN + SR_SENDER_INFO_LEN, hdr.count)?;
         Ok(SenderReport {
             ssrc,
             ntp_msw,
@@ -837,12 +860,7 @@ impl Serialize for SenderReport {
         buf[off + SR_OCTET_COUNT_OFFSET..off + WORD_LEN + SR_SENDER_INFO_LEN]
             .copy_from_slice(&self.octet_count.to_be_bytes());
         off += WORD_LEN + SR_SENDER_INFO_LEN;
-        for block in &self.report_blocks {
-            block.serialize_into(&mut buf[off..off + REPORT_BLOCK_LEN])?;
-            off += REPORT_BLOCK_LEN;
-        }
-        buf[off..off + self.profile_extensions.len()].copy_from_slice(&self.profile_extensions);
-        off += self.profile_extensions.len();
+        off = write_blocks_and_ext(buf, off, &self.report_blocks, &self.profile_extensions)?;
         write_padding_tail(buf, off, &self.padding);
         Ok(len)
     }
@@ -907,10 +925,7 @@ impl<'a> Parse<'a> for ReceiverReport {
             "RTCP RR padding",
         )?;
         let ssrc = Ssrc::new(broadcast_core::wire::Reader::at(body, 0).u32("RR ssrc")?);
-        let report_blocks = parse_report_blocks(&body[WORD_LEN..], hdr.count as usize)?;
-        let ext_off = WORD_LEN + report_blocks.len() * REPORT_BLOCK_LEN;
-        let profile_extensions = body[ext_off..].to_vec();
-        check_profile_extensions(&profile_extensions)?;
+        let (report_blocks, profile_extensions) = report_blocks_and_ext(body, WORD_LEN, hdr.count)?;
         Ok(ReceiverReport {
             ssrc,
             report_blocks,
@@ -942,12 +957,7 @@ impl Serialize for ReceiverReport {
         let mut off = RTCP_HEADER_LEN;
         buf[off..off + WORD_LEN].copy_from_slice(&self.ssrc.get().to_be_bytes());
         off += WORD_LEN;
-        for block in &self.report_blocks {
-            block.serialize_into(&mut buf[off..off + REPORT_BLOCK_LEN])?;
-            off += REPORT_BLOCK_LEN;
-        }
-        buf[off..off + self.profile_extensions.len()].copy_from_slice(&self.profile_extensions);
-        off += self.profile_extensions.len();
+        off = write_blocks_and_ext(buf, off, &self.report_blocks, &self.profile_extensions)?;
         write_padding_tail(buf, off, &self.padding);
         Ok(len)
     }
