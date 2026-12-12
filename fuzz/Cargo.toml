@@ -937,3 +937,9 @@ name = "transmux_segmenters"
 path = "fuzz_targets/transmux_segmenters.rs"
 test = false
 doc  = false
+
+[[bin]]
+name = "st2022_seamless"
+path = "fuzz_targets/st2022_seamless.rs"
+test = false
+doc  = false

@@ -394,6 +394,13 @@ fn check_media_plane(run: &mut Run) {
     run.media("HeldLimits::bytes", &held, |l| l.bytes);
     let session = run.all(media_plane::ts_session::TsSessionLimits::for_profile);
     run.media("TsSessionLimits::held.bytes", &session, |l| l.held.bytes);
+    run.all(|p| {
+        st2022::seamless::MergeBounds::for_profile(
+            p,
+            st2022::seamless::ReceiverClass::A,
+            st2022::seamless::StreamClass::Hbr,
+        )
+    });
 }
 
 fn check_protocol_runtimes(run: &mut Run) {

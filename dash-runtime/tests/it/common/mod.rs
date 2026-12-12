@@ -301,11 +301,18 @@ pub fn ffmpeg_decode(who: &str, header: &[u8], segments: &[&[u8]]) -> Option<Dec
         let fields: Vec<&str> = line.split(',').collect();
         match fields.as_slice() {
             ["packet", dts, duration, flags, ..] => packets.push((
-                dts.parse().unwrap(),
-                duration.parse().unwrap(),
+                dts.parse()
+                    .unwrap_or_else(|e| panic!("ffprobe packet dts in {line:?}: {e}")),
+                duration
+                    .parse()
+                    .unwrap_or_else(|e| panic!("ffprobe packet duration in {line:?}: {e}")),
                 flags.contains('K'),
             )),
-            ["stream", count, ..] => frames = count.parse().unwrap(),
+            ["stream", count, ..] => {
+                frames = count
+                    .parse()
+                    .unwrap_or_else(|e| panic!("ffprobe nb_read_frames in {line:?}: {e}"))
+            }
             _ => {}
         }
     }

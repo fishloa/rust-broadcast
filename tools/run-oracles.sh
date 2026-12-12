@@ -188,6 +188,8 @@ suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffm
 RUST_BROADCAST_FFMPEG="$RUST_BROADCAST_FFMPEG_WHIP" \
   suite rtp-packet -p rtp-packet "${common[@]}" --test it -- "${nocap[@]}" st2110
 suite dash-runtime -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" cmcd_oracle
+suite st2022 -p st2022 "${common[@]}" --test st2022_7_merge -- "${nocap[@]}" \
+  merged_l24_samples_match_ffmpeg_pcm
 suite caption-convert -p caption-convert "${common[@]}" --test it -- "${nocap[@]}" webvtt_cc_fixture
 suite multimux -p multimux "${common[@]}" --test it -- "${nocap[@]}" \
   emsg_mp4box dovi_route hdr10_route hdr10plus_route smooth_oracle smooth_output \
@@ -204,7 +206,12 @@ suite dash-runtime-xsd -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}"
 # What the DASH-IF Interface-1 producer pushes, decoded by FFmpeg: a mid-GOP
 # start, lost media filled or left as a gap, the last segment
 # (REQUIRE_FFMPEG / REQUIRE_FFPROBE, set above, make a missing tool a failure).
-suite dash-runtime-cmaf-decode -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" cmaf_source
+# The CMAF decode oracle reads the packets back with the pinned ffmpeg 8.1
+# (the WHIP build): the distribution's 6.1 prints a packet field this suite
+# does not read as a number.
+RUST_BROADCAST_FFMPEG="$RUST_BROADCAST_FFMPEG_WHIP" \
+  RUST_BROADCAST_FFPROBE="${RUST_BROADCAST_FFMPEG_WHIP:+${RUST_BROADCAST_FFMPEG_WHIP%/*}/ffprobe}" \
+  suite dash-runtime-cmaf-decode -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" cmaf_source
 # livesim2's cmaf-ingest-receiver (go install
 # github.com/Dash-Industry-Forum/livesim2/cmd/cmaf-ingest-receiver@v1.15.3, the
 # version, module hash and Go toolchain the CI oracles job pins) is the DASH-IF
