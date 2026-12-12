@@ -1,15 +1,5 @@
 use super::*;
 
-struct TrackBuild {
-    info: TrackInfo,
-    cursor: Option<CursorSlot>,
-    crypto: Option<TrackCrypto>,
-    iv_size: Option<u8>,
-    decode_time: u64,
-    sample_count: u32,
-    references: Vec<DataReferenceBase>,
-}
-
 impl Reader {
     pub(super) fn accept_moov(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
         if self.movie.is_some() {
@@ -96,34 +86,31 @@ impl Reader {
                 "the movie states no track, so no sample can be played",
             ));
         }
-        let mut builds = Vec::with_capacity(movie.tracks.len());
+        let mut tracks = Vec::with_capacity(movie.tracks.len());
+        let mut cursors = Vec::new();
+        let mut crypto = Vec::with_capacity(movie.tracks.len());
+        let mut progressive_iv_sizes = Vec::with_capacity(movie.tracks.len());
+        let mut decode_times = Vec::with_capacity(movie.tracks.len());
+        let mut sample_counts = Vec::with_capacity(movie.tracks.len());
+        let mut sample_references = Vec::with_capacity(movie.tracks.len());
         let mut dropped_tracks = Vec::new();
         for (index, trak) in movie.tracks.iter().enumerate() {
-            if let Some(build) =
-                self.build_one_track(source, index, trak, range, movie.mvex.is_some(), &builds)?
-            {
-                builds.push(build);
-            } else {
+            if !self.build_one_track(
+                source,
+                index,
+                trak,
+                range,
+                movie.mvex.is_some(),
+                &mut tracks,
+                &mut cursors,
+                &mut crypto,
+                &mut progressive_iv_sizes,
+                &mut decode_times,
+                &mut sample_counts,
+                &mut sample_references,
+            )? {
                 dropped_tracks.push(index);
             }
-        }
-        let mut tracks = Vec::with_capacity(builds.len());
-        let mut cursors = Vec::new();
-        let mut crypto = Vec::with_capacity(builds.len());
-        let mut progressive_iv_sizes = Vec::with_capacity(builds.len());
-        let mut decode_times = Vec::with_capacity(builds.len());
-        let mut sample_counts = Vec::with_capacity(builds.len());
-        let mut sample_references = Vec::with_capacity(builds.len());
-        for build in builds {
-            tracks.push(build.info);
-            if let Some(cursor) = build.cursor {
-                cursors.push(cursor);
-            }
-            crypto.push(build.crypto);
-            progressive_iv_sizes.push(build.iv_size);
-            decode_times.push(build.decode_time);
-            sample_counts.push(build.sample_count);
-            sample_references.push(build.references);
         }
         for index in dropped_tracks.into_iter().rev() {
             movie.tracks.remove(index);
@@ -425,16 +412,19 @@ impl Reader {
         trak: &TrackBox,
         range: ByteRange,
         has_mvex: bool,
-        tracks: &[TrackBuild],
-    ) -> Result<Option<TrackBuild>> {
-        // A track whose own description, sample entries or sample table
-        // cannot be read costs that track: it is reported and the others
-        // still play.
+        tracks: &mut Vec<TrackInfo>,
+        cursors: &mut Vec<CursorSlot>,
+        crypto_out: &mut Vec<Option<TrackCrypto>>,
+        iv_sizes: &mut Vec<Option<u8>>,
+        decode_times: &mut Vec<u64>,
+        sample_counts: &mut Vec<u32>,
+        sample_references: &mut Vec<Vec<DataReferenceBase>>,
+    ) -> Result<bool> {
         let built =
             raw_stsd_entries(source, index, &self.config.limits, range.offset()).and_then(|raw| {
                 if tracks
                     .iter()
-                    .any(|seen| seen.info.track_id == trak.tkhd.track_id)
+                    .any(|seen| seen.track_id == trak.tkhd.track_id)
                 {
                     return Err(Error::InvalidInput(
                         "two tracks state the same track_ID (ISO/IEC 14496-12:2026 §8.3.2)",
@@ -466,7 +456,7 @@ impl Reader {
                         .with_track(trak.tkhd.track_id);
                 }
                 self.reports.push_back(report);
-                return Ok(None);
+                return Ok(false);
             }
             Err(err) => return Err(err),
         };
@@ -482,7 +472,6 @@ impl Reader {
         }
         let kept_index = tracks.len();
         let mut declared_samples = 0u32;
-        let mut cursor = None;
         let bases = track_data_references(trak, &info.entries);
         let external = bases.contains(&DataReferenceBase::External);
         if uses_unknown_data_entry(trak, &info.entries) {
@@ -533,7 +522,7 @@ impl Reader {
             self.report_table_defects(&info, table_range, &defects);
             if let Some(state) = state {
                 declared_samples = state.remaining();
-                cursor = Some(CursorSlot {
+                cursors.push(CursorSlot {
                     track_index: kept_index,
                     state,
                 });
@@ -552,16 +541,13 @@ impl Reader {
             has_mvex,
             &mut self.reports,
         );
-        let iv_size = track_crypto.as_ref().map(TrackCrypto::default_iv_size);
-        Ok(Some(TrackBuild {
-            info,
-            cursor,
-            crypto: track_crypto,
-            iv_size,
-            decode_time: sample_table(trak).map_or(0, table_decode_end),
-            sample_count: declared_samples,
-            references: bases,
-        }))
+        iv_sizes.push(track_crypto.as_ref().map(TrackCrypto::default_iv_size));
+        crypto_out.push(track_crypto);
+        decode_times.push(sample_table(trak).map_or(0, table_decode_end));
+        sample_counts.push(declared_samples);
+        sample_references.push(bases);
+        tracks.push(info);
+        Ok(true)
     }
 
     fn report_with_dref(
