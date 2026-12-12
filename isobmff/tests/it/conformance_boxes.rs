@@ -83,79 +83,32 @@ fn hint_statistics_are_plain_boxes() {
 
 #[test]
 fn hint_statistics_keep_trailing_bytes() {
+    macro_rules! stat_case {
+        ($ty:ty, $fourcc:expr, $value:expr, $accessor:ident) => {
+            (
+                $fourcc,
+                $value.to_be_bytes().to_vec(),
+                $value as i64,
+                |wire| round_trip::<$ty>(wire).$accessor() as i64,
+            )
+        };
+    }
+    const U64_VALUE: u64 = 0x0102_0304_0506_0708;
+    const U32_VALUE: u32 = 0x0102_0304;
     let cases: [(&[u8; 4], Vec<u8>, i64, fn(&[u8]) -> i64); 13] = [
-        (
-            b"trpy",
-            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
-            0x0102_0304_0506_0708,
-            |wire| round_trip::<TrpyBox>(wire).bytes_sent() as i64,
-        ),
-        (
-            b"nump",
-            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
-            0x0102_0304_0506_0708,
-            |wire| round_trip::<NumpBox>(wire).packets_sent() as i64,
-        ),
-        (
-            b"tpyl",
-            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
-            0x0102_0304_0506_0708,
-            |wire| round_trip::<isobmff::hint::TpylBox>(wire).bytes_sent() as i64,
-        ),
-        (
-            b"dmed",
-            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
-            0x0102_0304_0506_0708,
-            |wire| round_trip::<isobmff::hint::DmedBox>(wire).bytes_sent() as i64,
-        ),
-        (
-            b"dimm",
-            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
-            0x0102_0304_0506_0708,
-            |wire| round_trip::<isobmff::hint::DimmBox>(wire).bytes_sent() as i64,
-        ),
-        (
-            b"drep",
-            0x0102_0304_0506_0708_u64.to_be_bytes().to_vec(),
-            0x0102_0304_0506_0708,
-            |wire| round_trip::<isobmff::hint::DrepBox>(wire).bytes_sent() as i64,
-        ),
-        (
-            b"totl",
-            0x0102_0304_u32.to_be_bytes().to_vec(),
-            0x0102_0304,
-            |wire| round_trip::<TotlBox>(wire).bytes_sent() as i64,
-        ),
-        (
-            b"npck",
-            0x0102_0304_u32.to_be_bytes().to_vec(),
-            0x0102_0304,
-            |wire| round_trip::<NpckBox>(wire).packets_sent() as i64,
-        ),
-        (
-            b"tpay",
-            0x0102_0304_u32.to_be_bytes().to_vec(),
-            0x0102_0304,
-            |wire| round_trip::<isobmff::hint::TpayBox>(wire).bytes_sent() as i64,
-        ),
-        (
-            b"pmax",
-            0x0102_0304_u32.to_be_bytes().to_vec(),
-            0x0102_0304,
-            |wire| round_trip::<isobmff::hint::PmaxBox>(wire).bytes() as i64,
-        ),
-        (
-            b"dmax",
-            0x0102_0304_u32.to_be_bytes().to_vec(),
-            0x0102_0304,
-            |wire| round_trip::<DmaxBox>(wire).time() as i64,
-        ),
-        (b"tmin", (-7_i32).to_be_bytes().to_vec(), -7, |wire| {
-            round_trip::<TminBox>(wire).time() as i64
-        }),
-        (b"tmax", (-7_i32).to_be_bytes().to_vec(), -7, |wire| {
-            round_trip::<isobmff::hint::TmaxBox>(wire).time() as i64
-        }),
+        stat_case!(TrpyBox, b"trpy", U64_VALUE, bytes_sent),
+        stat_case!(NumpBox, b"nump", U64_VALUE, packets_sent),
+        stat_case!(isobmff::hint::TpylBox, b"tpyl", U64_VALUE, bytes_sent),
+        stat_case!(isobmff::hint::DmedBox, b"dmed", U64_VALUE, bytes_sent),
+        stat_case!(isobmff::hint::DimmBox, b"dimm", U64_VALUE, bytes_sent),
+        stat_case!(isobmff::hint::DrepBox, b"drep", U64_VALUE, bytes_sent),
+        stat_case!(TotlBox, b"totl", U32_VALUE, bytes_sent),
+        stat_case!(NpckBox, b"npck", U32_VALUE, packets_sent),
+        stat_case!(isobmff::hint::TpayBox, b"tpay", U32_VALUE, bytes_sent),
+        stat_case!(isobmff::hint::PmaxBox, b"pmax", U32_VALUE, bytes),
+        stat_case!(DmaxBox, b"dmax", U32_VALUE, time),
+        stat_case!(TminBox, b"tmin", -7_i32, time),
+        stat_case!(isobmff::hint::TmaxBox, b"tmax", -7_i32, time),
     ];
     for (fourcc, body, expected, check) in cases {
         let mut with_trailing = body;
