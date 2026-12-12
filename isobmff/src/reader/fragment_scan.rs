@@ -139,18 +139,229 @@ impl Reader {
         Ok(range)
     }
 
+    fn queue_whole_box(
+        &mut self,
+        offset: u64,
+        size: u64,
+        end: u64,
+        label: &'static str,
+        limit: u64,
+        pending: fn(ByteRange) -> Pending,
+    ) -> Result<()> {
+        if size > limit {
+            return Err(Error::limit_exceeded(label, limit, size));
+        }
+        let range = ByteRange::new(offset, size);
+        self.request(offset, size)?;
+        self.pending = Some(pending(range));
+        self.pos = end;
+        Ok(())
+    }
+
+    fn dispatch_box(
+        &mut self,
+        header: crate::box_types::BoxHeader,
+        offset: u64,
+        size: u64,
+        end: u64,
+    ) -> Result<()> {
+        if header.box_type.is(b"ftyp") {
+            return self.queue_whole_box(
+                offset,
+                size,
+                end,
+                "ftyp size",
+                self.config.limits.max_moov_bytes,
+                Pending::Ftyp,
+            );
+        }
+        if header.box_type.is(b"moov") {
+            if self.config.source == Source::ForwardOnly && self.saw_mdat {
+                return Err(Error::MoovAfterMdatForwardOnly);
+            }
+            return self.queue_whole_box(
+                offset,
+                size,
+                end,
+                "moov size",
+                self.config.limits.max_moov_bytes,
+                Pending::Moov,
+            );
+        }
+        if header.box_type.is(b"ssix") {
+            return self.queue_whole_box(
+                offset,
+                size,
+                end,
+                "subsegment index size",
+                self.config.limits.max_moov_bytes,
+                Pending::Subsegment,
+            );
+        }
+        if header.box_type.is(b"sidx") {
+            return self.queue_whole_box(
+                offset,
+                size,
+                end,
+                "index size",
+                self.config.limits.max_moov_bytes,
+                Pending::Index,
+            );
+        }
+        if header.box_type.is(b"moof") {
+            if let Some(request) = self
+                .seek
+                .filter(|request| matches!(request.phase, SeekPhase::Scanning))
+            {
+                if let Some(resume) = request.resume.filter(|resume| *resume > offset) {
+                    self.pos = resume;
+                    return Ok(());
+                }
+                // No `sidx` precedes the fragments: nothing is consumed here,
+                // so the walk reads this header again once it has a position.
+                self.pos = offset;
+                return self.seek_via_mfra(request).map(|_| ());
+            }
+            // A `moof` ends only a queued fragment whose `mdat` has already
+            // arrived; a run of `moof`s ahead of their shared `mdat` (the CMF2
+            // shape, one `moof` per track, §8.8.4) stays queued.
+            if self
+                .fragments
+                .front()
+                .is_some_and(FragmentState::has_following_mdat)
+            {
+                self.finish_fragment(Unresolved::Fail)?;
+                self.pos = offset;
+                return Ok(());
+            }
+            let limit = self.config.limits.max_fragment_bytes;
+            let held: u64 = self.fragments.iter().fold(0u64, |total, fragment| {
+                total.saturating_add(fragment.range.len())
+            });
+            if held.saturating_add(size) > limit {
+                return Err(Error::limit_exceeded(
+                    "fragment size",
+                    limit,
+                    held.saturating_add(size),
+                ));
+            }
+            let fragment = ByteRange::new(offset, size);
+            self.request(offset, size)?;
+            self.pending = Some(Pending::Moof(fragment));
+            self.saw_moof = true;
+            self.identified_media.clear();
+            self.fragment_truncation_reported = false;
+            let mdats: Vec<MdatRange> = self
+                .last_mdat
+                .take()
+                .filter(|_| self.config.source == Source::Seekable)
+                .into_iter()
+                .collect();
+            self.pre_moov_between = 0;
+            let mdats_preceding = !mdats.is_empty();
+            self.fragments.push_back(FragmentState {
+                offset,
+                range: fragment,
+                moof: None,
+                preceding: mdats.len(),
+                tried_preceding: false,
+                tried_mdats: 0,
+                mdats,
+                before_split: if mdats_preceding {
+                    self.between_at_mdat.min(self.between.len())
+                } else {
+                    self.between.len()
+                },
+                before: core::mem::take(&mut self.between),
+                layout: None,
+            });
+            self.pos = end;
+            return Ok(());
+        }
+        if header.box_type.is(b"meta") {
+            self.saw_file_meta = true;
+        }
+        if header.box_type.is(b"mfra") && size <= self.config.limits.max_metadata_item_bytes {
+            return self.queue_whole_box(
+                offset,
+                size,
+                end,
+                "mfra size",
+                self.config.limits.max_metadata_item_bytes,
+                Pending::MfraForm,
+            );
+        }
+        if header.box_type.is(b"mdat") {
+            self.saw_mdat = true;
+            let payload = offset.saturating_add(header.header_size() as u64);
+            self.between_at_mdat = self.between.len();
+            let mut range = MdatRange::new(payload, end).with_box_start(offset);
+            if header.size == 0 {
+                range = range.with_to_end();
+            }
+            self.last_mdat = Some(range);
+            self.remember_mdat(range);
+            self.remember_mdat_span(range, offset, size, header);
+            self.note_media_lead(range);
+            self.note_leading_mdats();
+            self.push_mdat_range(range)?;
+        } else if header.box_type.is(&crate::segments::IMDA) {
+            self.saw_mdat = true;
+            let payload = offset.saturating_add(
+                (header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64,
+            );
+            self.last_mdat = Some(MdatRange::new(payload, end));
+            self.remember_mdat(MdatRange::new(payload, end));
+            self.push_mdat_range(MdatRange::new(payload, end))?;
+            let head = ByteRange::new(
+                offset,
+                ((header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64).min(size),
+            );
+            self.request(offset, head.len())?;
+            self.pos = end;
+            self.pending = Some(Pending::Imda {
+                head,
+                payload_end: end,
+            });
+            return Ok(());
+        } else if self
+            .fragments
+            .front()
+            .is_some_and(FragmentState::has_following_mdat)
+            && !header.box_type.is(b"free")
+        {
+            // A box other than `mdat`/`free` after a fragment's media ends that
+            // fragment; nothing is consumed here, so the walk reads this header
+            // again as the next step's first box.
+            self.finish_fragment(Unresolved::Fail)?;
+            self.pos = offset;
+            return Ok(());
+        }
+        self.pos = end;
+        if !header.box_type.is(b"mdat")
+            && size <= self.config.limits.max_metadata_item_bytes
+            && (carried_top_level(&header.box_type.get()) || header.box_type.is(b"styp"))
+            && (self.config.limits.max_carried_box_bytes > 0
+                || typed_top_level(&header.box_type.get()))
+        {
+            let range = ByteRange::new(offset, size);
+            self.pending = Some(Pending::TopLevel(range));
+        }
+        Ok(())
+    }
+
     pub(super) fn accept_header(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
         let offset = range.offset();
         if bytes.len() < BOX_HEADER_MIN_SIZE {
             // The input ends inside a box header: the bytes cannot describe a
             // box, so the walk stops and reports the tail.
-            let end = offset.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+            let end = offset.saturating_add(crate::reader::helpers::len_u64(bytes));
             if self.at_end(end) {
                 if !bytes.is_empty() {
                     self.warn(Warning::TrailingBytes {
                         box_type: [0u8; BOX_TYPE_SIZE],
                         offset,
-                        carried: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                        carried: crate::reader::helpers::len_u64(bytes),
                     });
                 }
                 self.done = true;
@@ -179,7 +390,7 @@ impl Reader {
                 0
             })
             .min(MAX_BOX_HEADER_BYTES);
-        let supplied = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let supplied = crate::reader::helpers::len_u64(bytes);
         if supplied < required && range.len() < required {
             let len = match self.config.total_len {
                 Some(total) => total.saturating_sub(offset).min(required),
@@ -269,204 +480,8 @@ impl Reader {
             }
         }
         self.open_box = Some(ByteRange::new(offset, size));
-        if header.box_type.is(b"ftyp") {
-            if size > self.config.limits.max_moov_bytes {
-                return Err(Error::limit_exceeded(
-                    "ftyp size",
-                    self.config.limits.max_moov_bytes,
-                    size,
-                ));
-            }
-            let range = ByteRange::new(offset, size);
-            self.request(offset, size)?;
-            self.pending = Some(Pending::Ftyp(range));
-            self.pos = end;
-            return Ok(());
-        }
-        if header.box_type.is(b"moov") {
-            if self.config.source == Source::ForwardOnly && self.saw_mdat {
-                return Err(Error::MoovAfterMdatForwardOnly);
-            }
-            if size > self.config.limits.max_moov_bytes {
-                return Err(Error::limit_exceeded(
-                    "moov size",
-                    self.config.limits.max_moov_bytes,
-                    size,
-                ));
-            }
-            let range = ByteRange::new(offset, size);
-            self.request(offset, size)?;
-            self.pending = Some(Pending::Moov(range));
-            self.pos = end;
-            return Ok(());
-        }
-        if header.box_type.is(b"ssix") {
-            if size > self.config.limits.max_moov_bytes {
-                return Err(Error::limit_exceeded(
-                    "subsegment index size",
-                    self.config.limits.max_moov_bytes,
-                    size,
-                ));
-            }
-            let index = ByteRange::new(offset, size);
-            self.request(offset, size)?;
-            self.pending = Some(Pending::Subsegment(index));
-            self.pos = end;
-            return Ok(());
-        }
-        if header.box_type.is(b"sidx") {
-            if size > self.config.limits.max_moov_bytes {
-                return Err(Error::limit_exceeded(
-                    "index size",
-                    self.config.limits.max_moov_bytes,
-                    size,
-                ));
-            }
-            let index = ByteRange::new(offset, size);
-            self.request(offset, size)?;
-            self.pending = Some(Pending::Index(index));
-            self.pos = end;
-            return Ok(());
-        }
-        if header.box_type.is(b"moof") {
-            if let Some(request) = self
-                .seek
-                .filter(|request| matches!(request.phase, SeekPhase::Scanning))
-            {
-                if let Some(resume) = request.resume.filter(|resume| *resume > offset) {
-                    self.pos = resume;
-                    return Ok(());
-                }
-                // No `sidx` precedes the fragments: nothing is consumed here,
-                // so the walk reads this header again once it has a position.
-                self.pos = offset;
-                return self.seek_via_mfra(request).map(|_| ());
-            }
-            // A `moof` ends only a queued fragment whose `mdat` has already
-            // arrived; a run of `moof`s ahead of their shared `mdat` (the CMF2
-            // shape, one `moof` per track, §8.8.4) stays queued.
-            if self
-                .fragments
-                .front()
-                .is_some_and(FragmentState::has_following_mdat)
-            {
-                self.finish_fragment(Unresolved::Fail)?;
-                self.pos = offset;
-                return Ok(());
-            }
-            let limit = self.config.limits.max_fragment_bytes;
-            let held: u64 = self.fragments.iter().fold(0u64, |total, fragment| {
-                total.saturating_add(fragment.range.len())
-            });
-            if held.saturating_add(size) > limit {
-                return Err(Error::limit_exceeded(
-                    "fragment size",
-                    limit,
-                    held.saturating_add(size),
-                ));
-            }
-            let fragment = ByteRange::new(offset, size);
-            self.request(offset, size)?;
-            self.pending = Some(Pending::Moof(fragment));
-            self.saw_moof = true;
-            self.identified_media.clear();
-            self.fragment_truncation_reported = false;
-            let mdats: Vec<MdatRange> = self
-                .last_mdat
-                .take()
-                .filter(|_| self.config.source == Source::Seekable)
-                .into_iter()
-                .collect();
-            self.pre_moov_between = 0;
-            let mdats_preceding = !mdats.is_empty();
-            self.fragments.push_back(FragmentState {
-                offset,
-                range: fragment,
-                moof: None,
-                preceding: mdats.len(),
-                tried_preceding: false,
-                tried_mdats: 0,
-                mdats,
-                before_split: if mdats_preceding {
-                    self.between_at_mdat.min(self.between.len())
-                } else {
-                    self.between.len()
-                },
-                before: core::mem::take(&mut self.between),
-                layout: None,
-            });
-            self.pos = end;
-            return Ok(());
-        }
-        if header.box_type.is(b"meta") {
-            self.saw_file_meta = true;
-        }
-        if header.box_type.is(b"mfra") && size <= self.config.limits.max_metadata_item_bytes {
-            let range = ByteRange::new(offset, size);
-            self.request(offset, size)?;
-            self.pos = end;
-            self.pending = Some(Pending::MfraForm(range));
-            return Ok(());
-        }
-        if header.box_type.is(b"mdat") {
-            self.saw_mdat = true;
-            let payload = offset.saturating_add(header.header_size() as u64);
-            self.between_at_mdat = self.between.len();
-            let mut range = MdatRange::new(payload, end).with_box_start(offset);
-            if header.size == 0 {
-                range = range.with_to_end();
-            }
-            self.last_mdat = Some(range);
-            self.remember_mdat(range);
-            self.remember_mdat_span(range, offset, size, header);
-            self.note_media_lead(range);
-            self.note_leading_mdats();
-            self.push_mdat_range(range)?;
-        } else if header.box_type.is(&crate::segments::IMDA) {
-            self.saw_mdat = true;
-            let payload = offset.saturating_add(
-                (header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64,
-            );
-            self.last_mdat = Some(MdatRange::new(payload, end));
-            self.remember_mdat(MdatRange::new(payload, end));
-            self.push_mdat_range(MdatRange::new(payload, end))?;
-            let head = ByteRange::new(
-                offset,
-                ((header.header_size() + crate::segments::IMDA_IDENTIFIER_LEN) as u64).min(size),
-            );
-            self.request(offset, head.len())?;
-            self.pos = end;
-            self.pending = Some(Pending::Imda {
-                head,
-                payload_end: end,
-            });
-            return Ok(());
-        } else if self
-            .fragments
-            .front()
-            .is_some_and(FragmentState::has_following_mdat)
-            && !header.box_type.is(b"free")
-        {
-            // A box other than `mdat`/`free` after a fragment's media ends that
-            // fragment; nothing is consumed here, so the walk reads this header
-            // again as the next step's first box.
-            self.finish_fragment(Unresolved::Fail)?;
-            self.pos = offset;
-            return Ok(());
-        }
-        self.pos = end;
-        if !header.box_type.is(b"mdat")
-            && size <= self.config.limits.max_metadata_item_bytes
-            && (carried_top_level(&header.box_type.get()) || header.box_type.is(b"styp"))
-            && (self.config.limits.max_carried_box_bytes > 0
-                || typed_top_level(&header.box_type.get()))
-        {
-            let range = ByteRange::new(offset, size);
-            self.pending = Some(Pending::TopLevel(range));
-        }
-        Ok(())
+        self.dispatch_box(header, offset, size, end)
     }
-
     /// Record an `mdat` for a rewrite, bounded by the caller's mdat-range
     /// budget. Beyond it the reader still parses the samples; the writer keeps
     /// only the spans it was given.

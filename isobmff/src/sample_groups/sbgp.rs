@@ -104,20 +104,14 @@ impl SampleToGroupBox {
 impl<'a> Parse<'a> for SampleToGroupBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        need_in(
+        let body = parse_typed_body(
             bytes,
+            SBGP_TYPE,
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "sbgp box",
+            "expected sbgp",
         )?;
-        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
-        if ty != SBGP_TYPE {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "box_type",
-                ty as u64,
-                "expected sbgp",
-            )));
-        }
-        Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
+        Self::parse_body(body)
     }
 }
 

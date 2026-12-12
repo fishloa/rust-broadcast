@@ -710,15 +710,15 @@ impl ItemInfoEntry {
         buf[1..FULLBOX_EXTRA_SIZE].copy_from_slice(&flags[1..]);
         let mut cursor = FULLBOX_EXTRA_SIZE;
         if self.version == INFE_VERSION_WIDE_ID {
-            buf[cursor..cursor + U32_LEN].copy_from_slice(&self.item_id.get().to_be_bytes());
+            Writer::at(buf, cursor).u32(self.item_id.get(), "infe item_ID")?;
             cursor += U32_LEN;
         } else {
             let id = u16::try_from(self.item_id.get())
                 .map_err(|_| Error::InvalidInput("infe item_ID exceeds u16"))?;
-            buf[cursor..cursor + U16_LEN].copy_from_slice(&id.to_be_bytes());
+            Writer::at(buf, cursor).u16(id, "infe item_ID")?;
             cursor += U16_LEN;
         }
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.item_protection_index.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.item_protection_index, "infe item_protection_index")?;
         cursor += U16_LEN;
         if self.is_typed() {
             buf[cursor..cursor + BOX_TYPE_SIZE].copy_from_slice(&self.item_type.fourcc());
@@ -930,11 +930,13 @@ impl Serialize for ItemInfoBox {
         if self.version == 0 {
             let count = u16::try_from(self.entries.len())
                 .map_err(|_| Error::InvalidInput("iinf entry_count exceeds u16"))?;
-            buf[cursor..cursor + U16_LEN].copy_from_slice(&count.to_be_bytes());
+            Writer::at(buf, cursor).u16(count, "iinf entry_count")?;
             cursor += U16_LEN;
         } else {
-            buf[cursor..cursor + U32_LEN]
-                .copy_from_slice(&fit_u32(self.entries.len(), "iinf entry_count")?.to_be_bytes());
+            Writer::at(buf, cursor).u32(
+                fit_u32(self.entries.len(), "iinf entry_count")?,
+                "iinf entry_count",
+            )?;
             cursor += U32_LEN;
         }
         for entry in &self.entries {

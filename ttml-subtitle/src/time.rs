@@ -104,6 +104,16 @@ impl TimeBase {
             TimeBase::Clock => "clock",
         }
     }
+
+    /// Parse the `ttp:timeBase` attribute, defaulting to `media`.
+    #[must_use]
+    pub fn from_attr(value: &str) -> Self {
+        match value {
+            "smpte" => Self::Smpte,
+            "clock" => Self::Clock,
+            _ => Self::Media,
+        }
+    }
 }
 
 broadcast_core::impl_spec_display!(TimeBase);
@@ -129,6 +139,16 @@ impl DropMode {
             DropMode::DropPal => "dropPAL",
         }
     }
+
+    /// Parse the `ttp:dropMode` attribute, defaulting to `nonDrop`.
+    #[must_use]
+    pub fn from_attr(value: &str) -> Self {
+        match value {
+            "dropNTSC" => Self::DropNtsc,
+            "dropPAL" => Self::DropPal,
+            _ => Self::NonDrop,
+        }
+    }
 }
 
 broadcast_core::impl_spec_display!(DropMode);
@@ -149,6 +169,16 @@ impl MarkerMode {
         match self {
             MarkerMode::Continuous => "continuous",
             MarkerMode::Discontinuous => "discontinuous",
+        }
+    }
+
+    /// Parse the `ttp:markerMode` attribute, defaulting to `discontinuous`.
+    #[must_use]
+    pub fn from_attr(value: &str) -> Self {
+        if value == Self::Continuous.name() {
+            Self::Continuous
+        } else {
+            Self::Discontinuous
         }
     }
 }
@@ -174,6 +204,16 @@ impl ClockMode {
             ClockMode::Local => "local",
             ClockMode::Utc => "utc",
             ClockMode::Gps => "gps",
+        }
+    }
+
+    /// Parse the `ttp:clockMode` attribute, defaulting to `utc`.
+    #[must_use]
+    pub fn from_attr(value: &str) -> Self {
+        match value {
+            "local" => Self::Local,
+            "gps" => Self::Gps,
+            _ => Self::Utc,
         }
     }
 }
@@ -1040,6 +1080,26 @@ mod tests {
 
     fn default_ctx() -> TimeContext {
         TimeContext::default()
+    }
+
+    #[test]
+    fn parameter_attributes_invert_their_labels() {
+        for base in [TimeBase::Media, TimeBase::Smpte, TimeBase::Clock] {
+            assert_eq!(TimeBase::from_attr(base.name()), base);
+        }
+        for mode in [DropMode::NonDrop, DropMode::DropNtsc, DropMode::DropPal] {
+            assert_eq!(DropMode::from_attr(mode.name()), mode);
+        }
+        for mode in [MarkerMode::Continuous, MarkerMode::Discontinuous] {
+            assert_eq!(MarkerMode::from_attr(mode.name()), mode);
+        }
+        for mode in [ClockMode::Local, ClockMode::Utc, ClockMode::Gps] {
+            assert_eq!(ClockMode::from_attr(mode.name()), mode);
+        }
+        assert_eq!(TimeBase::from_attr("other"), TimeBase::Media);
+        assert_eq!(DropMode::from_attr("other"), DropMode::NonDrop);
+        assert_eq!(MarkerMode::from_attr("other"), MarkerMode::Discontinuous);
+        assert_eq!(ClockMode::from_attr("other"), ClockMode::Utc);
     }
 
     #[test]

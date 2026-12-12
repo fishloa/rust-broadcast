@@ -1,4 +1,5 @@
 use super::*;
+use broadcast_core::wire::Writer;
 
 // SampleGroupDescriptionBox — sgpd (ISO/IEC 14496-12:2026 §8.9.3)
 // ---------------------------------------------------------------------------
@@ -137,81 +138,74 @@ impl SgpdEntry {
     pub fn encode(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.wire_len();
         need_out(buf, need, "SgpdEntry")?;
+        let mut writer = Writer::new(buf);
         match self {
-            Self::Roll { roll_distance } => {
-                buf[..ROLL_ENTRY_LEN].copy_from_slice(&roll_distance.to_be_bytes());
-            }
-            Self::Prol { roll_distance } => {
-                buf[..PROL_ENTRY_LEN].copy_from_slice(&roll_distance.to_be_bytes());
+            Self::Roll { roll_distance } | Self::Prol { roll_distance } => {
+                writer.i16(*roll_distance, "roll_distance")?;
             }
             Self::Eqiv {
                 time_offset,
                 timescale_multiplier,
             } => {
-                buf[..core::mem::size_of::<u16>()].copy_from_slice(&time_offset.to_be_bytes());
-                buf[core::mem::size_of::<u16>()..EQIV_ENTRY_LEN]
-                    .copy_from_slice(&timescale_multiplier.to_be_bytes());
+                writer.i16(*time_offset, "time_offset")?;
+                writer.u16(*timescale_multiplier, "timescale_multiplier")?;
             }
             Self::Aebr {
                 exposure_step,
                 exposure_numerator,
+            }
+            | Self::Afbr {
+                flash_exposure_numerator: exposure_step,
+                flash_exposure_denominator: exposure_numerator,
+            }
+            | Self::Dobr {
+                f_stop_numerator: exposure_step,
+                f_stop_denominator: exposure_numerator,
             } => {
-                buf[0] = *exposure_step as u8;
-                buf[1] = *exposure_numerator as u8;
+                writer.u8(*exposure_step as u8, "numerator")?;
+                writer.u8(*exposure_numerator as u8, "denominator")?;
             }
             Self::Wbbr {
                 blue_amber,
                 green_magenta,
             } => {
-                buf[..core::mem::size_of::<u16>()].copy_from_slice(&blue_amber.to_be_bytes());
-                buf[core::mem::size_of::<u16>()] = *green_magenta as u8;
+                writer.u16(*blue_amber, "blue_amber")?;
+                writer.u8(*green_magenta as u8, "green_magenta")?;
             }
             Self::Fobr {
                 focus_distance_numerator,
                 focus_distance_denominator,
             } => {
-                buf[..core::mem::size_of::<u16>()]
-                    .copy_from_slice(&focus_distance_numerator.to_be_bytes());
-                buf[core::mem::size_of::<u16>()..FOBR_ENTRY_LEN]
-                    .copy_from_slice(&focus_distance_denominator.to_be_bytes());
+                writer.u16(*focus_distance_numerator, "focus_distance_numerator")?;
+                writer.u16(*focus_distance_denominator, "focus_distance_denominator")?;
             }
-            Self::Afbr {
-                flash_exposure_numerator,
-                flash_exposure_denominator,
-            } => {
-                buf[0] = *flash_exposure_numerator as u8;
-                buf[1] = *flash_exposure_denominator as u8;
-            }
-            Self::Dobr {
-                f_stop_numerator,
-                f_stop_denominator,
-            } => {
-                buf[0] = *f_stop_numerator as u8;
-                buf[1] = *f_stop_denominator as u8;
-            }
-            Self::Pano { frame_number } => {
-                buf[..PANO_ENTRY_LEN].copy_from_slice(&frame_number.to_be_bytes());
-            }
+            Self::Pano { frame_number } => writer.u16(*frame_number, "frame_number")?,
             Self::Refs(value) => {
-                value.serialize_into(buf)?;
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
+            }
+            Self::Trif(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
+            }
+            Self::Oinf(value) => {
+                let mut bytes = alloc::vec![0u8; need];
+                let written = value.serialize_into(&mut bytes)?;
+                writer.bytes(&bytes[..written], "sgpd entry")?;
             }
             Self::Regm(value) => {
                 let bytes = value.to_bytes()?;
-                buf[..bytes.len()].copy_from_slice(&bytes);
+                writer.bytes(&bytes, "sgpd entry")?;
             }
             Self::Udes(value) => {
                 let bytes = value.to_bytes()?;
-                buf[..bytes.len()].copy_from_slice(&bytes);
+                writer.bytes(&bytes, "sgpd entry")?;
             }
-            Self::Trif(value) => {
-                value.serialize_into(buf)?;
-            }
-            Self::Oinf(value) => {
-                value.serialize_into(buf)?;
-            }
-            Self::Unknown(v) => buf[..v.len()].copy_from_slice(v),
+            Self::Unknown(v) => writer.bytes(v, "sgpd entry")?,
         }
-        Ok(need)
+        Ok(writer.position())
     }
 }
 
@@ -376,33 +370,36 @@ impl SampleGroupDescriptionBox {
         )?;
         let version = body[0];
         let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
-        let mut c = FULLBOX_EXTRA_SIZE;
-        let grouping_type = Reader::at(body, c).u32("sample group field")?;
-        c += core::mem::size_of::<u32>();
+        let mut reader = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        let grouping_type = reader.u32("sample group field")?;
         let mut default_group_description_index = None;
 
         let default_length = if version >= SGPD_VERSION_DEFAULT_LENGTH {
-            need_in(body, c + core::mem::size_of::<u32>(), "sgpd default_length")?;
-            let dl = Reader::at(body, c).u32("sample group field")?;
-            c += core::mem::size_of::<u32>();
-            dl
+            need_in(
+                body,
+                body.len() - reader.remaining() + core::mem::size_of::<u32>(),
+                "sgpd default_length",
+            )?;
+            reader.u32("sample group field")?
         } else {
             0
         };
         if version >= SGPD_VERSION_GROUP_INDEX {
             need_in(
                 body,
-                c + core::mem::size_of::<u32>(),
+                body.len() - reader.remaining() + core::mem::size_of::<u32>(),
                 "sgpd default_group_description_index",
             )?;
-            let idx = Reader::at(body, c).u32("sample group field")?;
-            c += core::mem::size_of::<u32>();
-            default_group_description_index = Some(idx);
+            default_group_description_index = Some(reader.u32("sample group field")?);
         }
 
-        need_in(body, c + core::mem::size_of::<u32>(), "sgpd entry_count")?;
-        let entry_count = Reader::at(body, c).u32("sample group field")? as usize;
-        c += core::mem::size_of::<u32>();
+        need_in(
+            body,
+            body.len() - reader.remaining() + core::mem::size_of::<u32>(),
+            "sgpd entry_count",
+        )?;
+        let entry_count = reader.u32("sample group field")? as usize;
+        let c = body.len() - reader.remaining();
 
         // Minimum bytes each entry can possibly consume, for bounding the
         // up-front allocation against a hostile `entry_count` (#988): a v1
@@ -443,10 +440,12 @@ impl SampleGroupDescriptionBox {
         for _ in 0..entry_count {
             let entry_len: usize = if version >= SGPD_VERSION_DEFAULT_LENGTH && default_length == 0
             {
-                need_in(body, c + SGPD_ENTRY_PREFIX_LEN, "sgpd description_length")?;
-                let dl = Reader::at(body, c).u32("sample group field")? as usize;
-                c += SGPD_ENTRY_PREFIX_LEN;
-                dl
+                need_in(
+                    body,
+                    body.len() - reader.remaining() + SGPD_ENTRY_PREFIX_LEN,
+                    "sgpd description_length",
+                )?;
+                reader.u32("sample group field")? as usize
             } else if version >= SGPD_VERSION_DEFAULT_LENGTH {
                 default_length as usize
             } else {
@@ -474,8 +473,12 @@ impl SampleGroupDescriptionBox {
                     rest
                 }
             };
-            need_in(body, c + entry_len, "sgpd entry body")?;
-            let entry_bytes = &body[c..c + entry_len];
+            need_in(
+                body,
+                body.len() - reader.remaining() + entry_len,
+                "sgpd entry body",
+            )?;
+            let entry_bytes = reader.bytes(entry_len, "sgpd entry body")?;
             // A `roll` description is exactly the 2-byte `roll_distance`
             // (§10.1.2). A box whose v1 `default_length` or per-entry
             // `description_length` is larger therefore carries something this
@@ -486,7 +489,6 @@ impl SampleGroupDescriptionBox {
             let entry = typed_entry(grouping_type, entry_bytes)
                 .unwrap_or_else(|| SgpdEntry::Unknown(entry_bytes.to_vec()));
             entries.push(entry);
-            c += entry_len;
         }
 
         Ok(Self {
@@ -503,20 +505,14 @@ impl SampleGroupDescriptionBox {
 impl<'a> Parse<'a> for SampleGroupDescriptionBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        need_in(
+        let body = parse_typed_body(
             bytes,
+            SGPD_TYPE,
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>(),
             "sgpd box",
+            "expected sgpd",
         )?;
-        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
-        if ty != SGPD_TYPE {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "box_type",
-                ty as u64,
-                "expected sgpd",
-            )));
-        }
-        Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
+        Self::parse_body(body)
     }
 }
 
@@ -559,8 +555,7 @@ impl Serialize for SampleGroupDescriptionBox {
         need_out(buf, need, "SampleGroupDescriptionBox")?;
         let per_entry_prefix = self.per_entry_length();
         self.validate_default_length()?;
-        let mut c = 0;
-        c += crate::box_types::write_full_box_header(
+        let start = crate::box_types::write_full_box_header(
             buf,
             b"sgpd",
             need,
@@ -568,34 +563,33 @@ impl Serialize for SampleGroupDescriptionBox {
             self.flags,
             false,
         )?;
-        buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&self.grouping_type.to_be_bytes());
-        c += core::mem::size_of::<u32>();
+        let mut writer = Writer::at(buf, start);
+        writer.u32(self.grouping_type, "grouping_type")?;
         if self.version >= SGPD_VERSION_DEFAULT_LENGTH {
-            buf[c..c + core::mem::size_of::<u32>()]
-                .copy_from_slice(&self.default_length.to_be_bytes());
-            c += core::mem::size_of::<u32>();
+            writer.u32(self.default_length, "default_length")?;
         }
         if self.version >= SGPD_VERSION_GROUP_INDEX {
             let index = self.default_group_description_index.ok_or(Error::InvalidInput(
                 "sgpd version 2 and later require default_group_description_index (ISO/IEC 14496-12:2026 §8.9.3.2)",
             ))?;
-            buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&index.to_be_bytes());
-            c += core::mem::size_of::<u32>();
+            writer.u32(index, "default_group_description_index")?;
         }
-        let entry_count = broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?;
-        buf[c..c + core::mem::size_of::<u32>()].copy_from_slice(&entry_count.to_be_bytes());
-        c += core::mem::size_of::<u32>();
+        writer.u32(
+            broadcast_core::len::fit_u32(self.entries.len(), "entry_count")?,
+            "entry_count",
+        )?;
         for entry in &self.entries {
             if per_entry_prefix {
-                let description_length =
-                    broadcast_core::len::fit_u32(entry.wire_len(), "description_length")?;
-                buf[c..c + core::mem::size_of::<u32>()]
-                    .copy_from_slice(&description_length.to_be_bytes());
-                c += core::mem::size_of::<u32>();
+                writer.u32(
+                    broadcast_core::len::fit_u32(entry.wire_len(), "description_length")?,
+                    "description_length",
+                )?;
             }
-            c += entry.encode(&mut buf[c..])?;
+            let mut bytes = alloc::vec![0u8; entry.wire_len()];
+            entry.encode(&mut bytes)?;
+            writer.bytes(&bytes, "sgpd entry")?;
         }
-        Ok(c)
+        Ok(writer.position())
     }
 }
 
