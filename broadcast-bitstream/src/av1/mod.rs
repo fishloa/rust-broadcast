@@ -2063,6 +2063,95 @@ impl FrameReader<'_, '_> {
         (diff & (m - 1)) - (diff & m)
     }
 
+    fn previous_primary_state(
+        &mut self,
+        primary_ref_frame: u8,
+        ref_frame_idx: [u8; REFS_PER_FRAME],
+    ) -> (
+        [Option<GmParams>; REFS_PER_FRAME],
+        Option<SegmentationFeatures>,
+    ) {
+        if primary_ref_frame == PRIMARY_REF_NONE {
+            self.saved.loop_filter = LoopFilterDeltas::defaults();
+            return (
+                [Some(default_gm_params()); REFS_PER_FRAME],
+                Some(SegmentationFeatures::CLEARED),
+            );
+        }
+        match ref_frame_idx
+            .get(usize::from(primary_ref_frame))
+            .and_then(|index| self.slot(*index))
+        {
+            Some(slot) => {
+                self.saved.loop_filter = slot.loop_filter;
+                (slot.gm_params, slot.segmentation)
+            }
+            None => ([None; REFS_PER_FRAME], None),
+        }
+    }
+
+    fn intra_frame_size(
+        &mut self,
+        frame_size_override: bool,
+        allow_screen_content_tools: bool,
+    ) -> Step<(FrameSize, bool)> {
+        let size = self.frame_size(frame_size_override)?;
+        let size = self.render_size(size)?;
+        let allow_intrabc = allow_screen_content_tools
+            && size.upscaled_width == size.frame_width
+            && self.flag("allow_intrabc")?;
+        Ok((size, allow_intrabc))
+    }
+
+    fn inter_refs_and_size(
+        &mut self,
+        frame_size_override: bool,
+        error_resilient: bool,
+        force_integer_mv: bool,
+        order_hint: u32,
+    ) -> Step<(FrameSize, [u8; REFS_PER_FRAME])> {
+        let seq = self.seq;
+        let mut ref_frame_idx = [0u8; REFS_PER_FRAME];
+        let short_signaling = seq.order_hint_bits > 0 && self.flag("frame_refs_short_signaling")?;
+        if short_signaling {
+            let last = self.field(REF_INDEX_BITS, "last_frame_idx")? as u8;
+            let gold = self.field(REF_INDEX_BITS, "gold_frame_idx")? as u8;
+            ref_frame_idx = self.set_frame_refs(last, gold, order_hint)?;
+        }
+        for entry in &mut ref_frame_idx {
+            if !short_signaling {
+                *entry = self.field(REF_INDEX_BITS, "ref_frame_idx")? as u8;
+            }
+            if seq.frame_id_numbers_present {
+                let width = u32::from(seq.delta_frame_id_length_minus_2) + DELTA_FRAME_ID_EXTRA;
+                self.field(width, "delta_frame_id_minus_1")?;
+            }
+        }
+        self.header.coded.ref_frame_idx = Some(ref_frame_idx);
+        let size = if frame_size_override && !error_resilient {
+            self.frame_size_with_refs(ref_frame_idx)?
+        } else {
+            let size = self.frame_size(frame_size_override)?;
+            self.render_size(size)?
+        };
+        let high_precision = !force_integer_mv && self.flag("allow_high_precision_mv")?;
+        self.header.coded.allow_high_precision_mv = Some(high_precision);
+        if !self.flag("is_filter_switchable")? {
+            self.field(INTERPOLATION_FILTER_BITS, "interpolation_filter")?;
+        }
+        self.flag("is_motion_mode_switchable")?;
+        let use_ref_frame_mvs =
+            !error_resilient && seq.enable_ref_frame_mvs && self.flag("use_ref_frame_mvs")?;
+        self.header.coded.use_ref_frame_mvs = Some(use_ref_frame_mvs);
+        for (hint, index) in self.order_hints.iter_mut().zip(ref_frame_idx) {
+            *hint = self
+                .state
+                .slot(usize::from(index))
+                .map(|slot| slot.order_hint);
+        }
+        Ok((size, ref_frame_idx))
+    }
+
     fn uncompressed_header(&mut self) -> Step<()> {
         let seq = self.seq;
         let (frame_type, show_frame) = if seq.reduced_still_picture_header {
@@ -2162,55 +2251,18 @@ impl FrameReader<'_, '_> {
                 }
             }
         }
-        let mut allow_intrabc = false;
-        let mut ref_frame_idx = [0u8; REFS_PER_FRAME];
-        let size = if intra {
-            let size = self.frame_size(frame_size_override)?;
-            let size = self.render_size(size)?;
-            if allow_screen_content_tools && size.upscaled_width == size.frame_width {
-                allow_intrabc = self.flag("allow_intrabc")?;
-            }
-            size
+        let (size, allow_intrabc, ref_frame_idx) = if intra {
+            let (size, allow_intrabc) =
+                self.intra_frame_size(frame_size_override, allow_screen_content_tools)?;
+            (size, allow_intrabc, [0u8; REFS_PER_FRAME])
         } else {
-            let short_signaling =
-                seq.order_hint_bits > 0 && self.flag("frame_refs_short_signaling")?;
-            if short_signaling {
-                let last = self.field(REF_INDEX_BITS, "last_frame_idx")? as u8;
-                let gold = self.field(REF_INDEX_BITS, "gold_frame_idx")? as u8;
-                ref_frame_idx = self.set_frame_refs(last, gold, order_hint)?;
-            }
-            for entry in &mut ref_frame_idx {
-                if !short_signaling {
-                    *entry = self.field(REF_INDEX_BITS, "ref_frame_idx")? as u8;
-                }
-                if seq.frame_id_numbers_present {
-                    let width = u32::from(seq.delta_frame_id_length_minus_2) + DELTA_FRAME_ID_EXTRA;
-                    self.field(width, "delta_frame_id_minus_1")?;
-                }
-            }
-            self.header.coded.ref_frame_idx = Some(ref_frame_idx);
-            let size = if frame_size_override && !error_resilient {
-                self.frame_size_with_refs(ref_frame_idx)?
-            } else {
-                let size = self.frame_size(frame_size_override)?;
-                self.render_size(size)?
-            };
-            let high_precision = !force_integer_mv && self.flag("allow_high_precision_mv")?;
-            self.header.coded.allow_high_precision_mv = Some(high_precision);
-            if !self.flag("is_filter_switchable")? {
-                self.field(INTERPOLATION_FILTER_BITS, "interpolation_filter")?;
-            }
-            self.flag("is_motion_mode_switchable")?;
-            let use_ref_frame_mvs =
-                !error_resilient && seq.enable_ref_frame_mvs && self.flag("use_ref_frame_mvs")?;
-            self.header.coded.use_ref_frame_mvs = Some(use_ref_frame_mvs);
-            for (hint, index) in self.order_hints.iter_mut().zip(ref_frame_idx) {
-                *hint = self
-                    .state
-                    .slot(usize::from(index))
-                    .map(|slot| slot.order_hint);
-            }
-            size
+            let (size, ref_frame_idx) = self.inter_refs_and_size(
+                frame_size_override,
+                error_resilient,
+                force_integer_mv,
+                order_hint,
+            )?;
+            (size, false, ref_frame_idx)
         };
         self.order_hints_final = true;
         self.header.coded.allow_intrabc = Some(allow_intrabc);
@@ -2219,24 +2271,8 @@ impl FrameReader<'_, '_> {
             || self.header.coded.disable_cdf_update == Some(true)
             || self.flag("disable_frame_end_update_cdf")?;
         self.header.coded.disable_frame_end_update_cdf = Some(disable_frame_end_update_cdf);
-        let (previous_gm, previous_segmentation) = if primary_ref_frame == PRIMARY_REF_NONE {
-            self.saved.loop_filter = LoopFilterDeltas::defaults();
-            (
-                [Some(default_gm_params()); REFS_PER_FRAME],
-                Some(SegmentationFeatures::CLEARED),
-            )
-        } else {
-            let previous = ref_frame_idx
-                .get(usize::from(primary_ref_frame))
-                .and_then(|index| self.slot(*index));
-            match previous {
-                Some(slot) => {
-                    self.saved.loop_filter = slot.loop_filter;
-                    (slot.gm_params, slot.segmentation)
-                }
-                None => ([None; REFS_PER_FRAME], None),
-            }
-        };
+        let (previous_gm, previous_segmentation) =
+            self.previous_primary_state(primary_ref_frame, ref_frame_idx);
         let tile_info = parse_tile_info(self.reader, seq, &size, self.limits)?;
         self.header.coded.tile_info = Some(tile_info);
         let quantizer = self.quantization_params()?;
