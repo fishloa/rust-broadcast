@@ -11,9 +11,8 @@
 //! reported as.
 
 use alloc::collections::BTreeMap;
-use broadcast_common::modular::Modulus;
 
-const SEQ_SPACE: Modulus = Modulus::new::<{ u16::BITS }>();
+use crate::seq::SEQ_SPACE;
 
 /// What [`ReorderBuffer::skip_to`] gave up on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +157,12 @@ impl<T> ReorderBuffer<T> {
     #[must_use]
     pub fn first_held(&self) -> Option<(u64, &T)> {
         self.held.first_key_value().map(|(&ext, item)| (ext, item))
+    }
+
+    /// The item held for the packet with extended count `ext`, if any.
+    #[must_use]
+    pub fn get(&self, ext: u64) -> Option<&T> {
+        self.held.get(&ext)
     }
 
     /// The held items, nearest the expected packet first.

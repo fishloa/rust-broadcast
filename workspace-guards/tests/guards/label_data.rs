@@ -1822,15 +1822,19 @@ pub const TABLE: &[Crate] = &[
         name: "st2022",
         scope: Scope::Crate,
         matcher: Matcher::Loose,
-        skip: &["Error", "ExtensionItem"],
+        // `MergeError` is an error; `MergeOutput` is the merger's
+        // data-carrying output ADT, not a label.
+        skip: &["Error", "ExtensionItem", "MergeError", "MergeOutput"],
         expected: Some(&[
             "ClockFrequency",
             "FecUsage",
             "FrameRate",
             "FrameStructure",
             "MapStructure",
+            "ReceiverClass",
             "SampleStructure",
             "Scrambling",
+            "StreamClass",
             "TimestampRef",
             "VideoSourceId",
         ]),

@@ -2453,6 +2453,7 @@ dependencies = [
  "parking_lot",
  "rtmp-runtime",
  "scte35-splice",
+ "st2022",
  "test-alloc",
  "test-fixtures",
  "test-harness",
@@ -4093,6 +4094,7 @@ version = "0.7.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "rtp-packet",
  "serde",
  "test-fixtures",
  "thiserror 2.0.21",
@@ -5163,6 +5165,7 @@ dependencies = [
  "smooth-runtime",
  "srt-runtime",
  "ssai-runtime",
+ "st2022",
  "syn 3.0.10",
  "test-fixtures",
  "test-harness",

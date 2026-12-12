@@ -170,6 +170,7 @@ NO_SEEDS: dict[str, str] = {
     "demux_damage": "seeds are compiled into the target",
     "isobmff_writer_roundtrip": "synthetic track parameters, not a capture",
     "media_plane_byte_merge": STATE,
+    "st2022_seamless": STATE,
     "media_plane_byte_tap": STATE,
     "media_plane_ingest_driver": STATE,
     "rdd29": "no Dolby Atmos capture exists",

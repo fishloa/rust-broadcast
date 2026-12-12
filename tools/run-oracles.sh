@@ -188,6 +188,8 @@ suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffm
 RUST_BROADCAST_FFMPEG="$RUST_BROADCAST_FFMPEG_WHIP" \
   suite rtp-packet -p rtp-packet "${common[@]}" --test it -- "${nocap[@]}" st2110
 suite dash-runtime -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" cmcd_oracle
+suite st2022 -p st2022 "${common[@]}" --test st2022_7_merge -- "${nocap[@]}" \
+  merged_l24_samples_match_ffmpeg_pcm
 suite caption-convert -p caption-convert "${common[@]}" --test it -- "${nocap[@]}" webvtt_cc_fixture
 suite multimux -p multimux "${common[@]}" --test it -- "${nocap[@]}" \
   emsg_mp4box dovi_route hdr10_route hdr10plus_route smooth_oracle smooth_output \
