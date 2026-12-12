@@ -1278,3 +1278,34 @@ impl Reader {
         self.reposition(offset)
     }
 }
+
+#[cfg(test)]
+mod repeated_sidx_tests {
+    use super::*;
+
+    #[test]
+    fn a_repeated_sidx_is_counted_once_in_the_carried_index() {
+        let file = test_fixtures::read("dash/ondemand-sidx/v_dashinit.mp4");
+        let sidx = crate::box_types::BoxIter::new(&file)
+            .find_map(|item| item.ok().filter(|item| item.four_cc() == *b"sidx"))
+            .expect("a real sidx box");
+        let bytes = sidx.bytes.to_vec();
+        let mut reader = Reader::new(ReaderConfig::new(crate::limits::TEST_LIMITS));
+        let range = ByteRange::new(0, bytes.len() as u64);
+        reader.accept_index(range, &bytes).expect("first index");
+        reader.accept_index(range, &bytes).expect("repeated index");
+        assert_eq!(reader.sidx_count, 2);
+        assert_eq!(reader.seen_sidx_offsets, [0, 0]);
+        assert!(
+            reader.index.per_fragment_index.is_empty(),
+            "a repeated index does not open another carried slot"
+        );
+        assert!(
+            reader
+                .first_sidx
+                .as_ref()
+                .is_some_and(|carried| carried.data == bytes[BOX_HEADER_MIN_SIZE..]),
+            "the last carried index is remembered"
+        );
+    }
+}
