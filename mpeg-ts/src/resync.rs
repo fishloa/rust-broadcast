@@ -1465,6 +1465,8 @@ mod tests {
         (out, resync.stats(), resync.take_losses(), resync.consumed)
     }
 
+    type DamageCase = (Vec<u8>, Vec<[u8; TS_PACKET_SIZE]>, Option<u64>);
+
     #[test]
     fn damaged_streams_emit_the_generated_packets_minus_the_damaged_one() {
         for (all_strides, config) in [(true, cfg()), (false, two_ts_only())] {
@@ -1506,7 +1508,7 @@ mod tests {
                 one_byte_dropped.extend_from_slice(&stream[..split]);
                 one_byte_dropped.extend_from_slice(&stream[split + 1..]);
 
-                let cases: Vec<(Vec<u8>, Vec<[u8; TS_PACKET_SIZE]>, Option<u64>)> = vec![
+                let cases: Vec<DamageCase> = vec![
                     (stream.to_vec(), expected, None),
                     (corrupt, without_damaged.clone(), Some(stride as u64)),
                     (one_byte_dropped, without_damaged, Some(stride as u64 - 1)),
