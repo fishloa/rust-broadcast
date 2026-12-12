@@ -668,12 +668,21 @@ fn a_zero_timescale_track_with_samples_is_dropped_and_reported() {
         "a zero track timescale costs that track, not the file: {:?}",
         result.error
     );
+    let dropped = result
+        .damages
+        .iter()
+        .find(|damage| damage.kind() == DamageKind::TrackDropped)
+        .expect("the dropped track is reported");
+    assert_eq!(
+        dropped.location().track(),
+        Some(broadcast_core::ids::TrackId::new(1)),
+        "the report names the track: {dropped:?}"
+    );
     assert!(
-        result
-            .damages
-            .iter()
-            .any(|damage| damage.kind() == DamageKind::TrackDropped),
-        "the dropped track is reported: {:?}",
-        result.damages
+        dropped
+            .location()
+            .byte_range()
+            .is_some_and(|range| range.offset() > 0 && range.len() > 0),
+        "the report locates the track: {dropped:?}"
     );
 }
