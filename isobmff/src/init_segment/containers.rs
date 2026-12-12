@@ -832,13 +832,7 @@ impl<'a> Parse<'a> for EditBox {
                 order.push(child.four_cc());
                 elst = Some(crate::timing::EditListBox::parse(child.bytes)?);
             } else {
-                order.push_opaque(child.four_cc());
-                opaque.push(OpaqueBox {
-                    box_type: child.four_cc(),
-                    data: child.payload().to_vec(),
-                    to_end: child.to_end(),
-                    largesize: child.has_largesize(),
-                });
+                order.keep_or_opaque(&mut opaque, &child, None::<()>);
             }
         }
         Ok(Self {

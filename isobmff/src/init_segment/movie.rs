@@ -545,46 +545,47 @@ impl MovieBox {
                     }
                     Err(err) => return Err(err),
                 },
-                b"trak" => match TrackBox::parse_notes(child.bytes, notes.as_deref_mut(), limits) {
-                    Ok(track) => {
-                        order.push(child.four_cc());
+                b"trak" => {
+                    let parsed =
+                        match TrackBox::parse_notes(child.bytes, notes.as_deref_mut(), limits) {
+                            Ok(track) => Some(track),
+                            // A track whose own structure cannot be read costs that
+                            // track, not the file: it is carried opaque in its own
+                            // position and the walk's notes report it. A caller's cap
+                            // is never a fault to read past.
+                            Err(err)
+                                if notes.as_deref().is_some_and(|notes| notes.degrades())
+                                    && !matches!(err, Error::LimitExceeded(_)) =>
+                            {
+                                if let Some(notes) = notes.as_deref_mut() {
+                                    notes.unrepresentable(child.bytes, &err);
+                                }
+                                None
+                            }
+                            Err(err) => return Err(err),
+                        };
+                    if let Some(track) = order.keep_or_opaque(&mut opaque, &child, parsed) {
                         tracks.push(track);
                     }
-                    // A track whose own structure cannot be read costs that
-                    // track, not the file: it is carried opaque in its own
-                    // position and the walk's notes report it. A caller's cap
-                    // is never a fault to read past.
-                    Err(err)
-                        if notes.as_deref().is_some_and(|notes| notes.degrades())
-                            && !matches!(err, Error::LimitExceeded(_)) =>
-                    {
-                        if let Some(notes) = notes.as_deref_mut() {
-                            notes.unrepresentable(child.bytes, &err);
+                }
+                b"mvex" => {
+                    let parsed = match MovieExtendsBox::parse(child.bytes) {
+                        Ok(extends) => Some(extends),
+                        // Without `mvex` the fragment defaults are unknown; the
+                        // fragments that need one report it themselves.
+                        Err(err)
+                            if notes.as_deref().is_some_and(|notes| notes.degrades())
+                                && !matches!(err, Error::LimitExceeded(_)) =>
+                        {
+                            if let Some(notes) = notes.as_deref_mut() {
+                                notes.unrepresentable(child.bytes, &err);
+                            }
+                            None
                         }
-                        order.push_opaque(child.four_cc());
-                        opaque.push(crate::box_support::opaque_child(&child));
-                    }
-                    Err(err) => return Err(err),
-                },
-                b"mvex" => match MovieExtendsBox::parse(child.bytes) {
-                    Ok(extends) => {
-                        order.push(child.four_cc());
-                        mvex = Some(extends);
-                    }
-                    // Without `mvex` the fragment defaults are unknown; the
-                    // fragments that need one report it themselves.
-                    Err(err)
-                        if notes.as_deref().is_some_and(|notes| notes.degrades())
-                            && !matches!(err, Error::LimitExceeded(_)) =>
-                    {
-                        if let Some(notes) = notes.as_deref_mut() {
-                            notes.unrepresentable(child.bytes, &err);
-                        }
-                        order.push_opaque(child.four_cc());
-                        opaque.push(crate::box_support::opaque_child(&child));
-                    }
-                    Err(err) => return Err(err),
-                },
+                        Err(err) => return Err(err),
+                    };
+                    mvex = order.keep_or_opaque(&mut opaque, &child, parsed);
+                }
                 // `pssh`/`udta`/`meta`/`iods` stay opaque, in place: the
                 // conventional layout writes `pssh` ahead of the `trak`s, and the
                 // old serializer always emitted it last.
