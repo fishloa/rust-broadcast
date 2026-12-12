@@ -504,7 +504,7 @@ impl Mpeg2TsHintSampleEntry {
         let header_bytes = reader.bytes(MPEG2TS_FLAGS_LEN, "mpeg2ts flags")?;
         let preceding_bytes_len = header_bytes[0];
         let trailing_bytes_len = header_bytes[1];
-        let flags = header_bytes[2];
+        let flags = header_bytes[MPEG2TS_FLAGS_INDEX];
         let mut children = Vec::new();
         for child in crate::box_types::BoxIter::new(reader.rest()) {
             let child = child?;
@@ -830,6 +830,7 @@ pub const HINT_TRACK_VERSION: u16 = 1;
 pub const FD_HINT_SAMPLE_ENTRY: [u8; BOX_TYPE_SIZE] = *b"fdp ";
 
 const MPEG2TS_FLAGS_LEN: usize = 3 * U8_LEN;
+const MPEG2TS_FLAGS_INDEX: usize = 2;
 pub(super) const RTP_PACKET_FIXED_LEN: usize = U32_LEN + U16_LEN + U16_LEN + U16_LEN + U16_LEN;
 pub(super) const RTP_CONSTRUCTOR_LEN: usize = 16;
 pub(super) const RTP_VERSION_MASK: u8 = 0xC0;
