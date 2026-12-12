@@ -963,3 +963,17 @@ impl Reader {
         Ok(Some(sample))
     }
 }
+
+#[cfg(test)]
+mod cursor_slot_tests {
+    use super::*;
+
+    #[test]
+    fn a_cursor_slot_is_selected_by_track_index_and_keeps_time_and_count() {
+        let slots = [(0, 1000, 2), (1, 5000, 7), (2, 9000, 11)];
+        assert_eq!(Reader::cursor_slot(&slots, 0), Some((1000, 2)));
+        assert_eq!(Reader::cursor_slot(&slots, 1), Some((5000, 7)));
+        assert_eq!(Reader::cursor_slot(&slots, 2), Some((9000, 11)));
+        assert_eq!(Reader::cursor_slot(&slots, 3), None);
+    }
+}
