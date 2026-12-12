@@ -1032,7 +1032,8 @@ fn build_dtls_config(
         .with_insecure_skip_verify(true)
         .with_verify_peer_certificate(Some(verify_peer_certificate));
     // The passive/server role must REQUIRE a client certificate: the
-    // fingerprint check is the only authentication either side gets.
+    // fingerprint check is the only authentication either side gets, so without
+    // one an anonymous peer could complete the handshake.
     let builder = if is_client {
         builder
     } else {
