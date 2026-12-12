@@ -866,14 +866,16 @@ pub(super) fn mux_tracks_timed_with_cc(
                 pcr_gap_breaks += u64::from(gap_over);
                 build_pes_bytes(plan, &es_payload, pts90, dts90, &mut pes)?;
                 packetise_pes(
-                    plan,
                     &pes,
-                    dts90,
-                    carry_pcr,
-                    gap_over,
-                    plan.kind == EsKind::Ac4 && sample.flags.is_sync,
+                    &PesPacketing {
+                        plan,
+                        dts90,
+                        carry_pcr,
+                        discontinuity: gap_over,
+                        random_access: plan.kind == EsKind::Ac4 && sample.flags.is_sync,
+                        sort_key,
+                    },
                     &mut cc,
-                    sort_key,
                     &mut tagged,
                 )?;
                 if carry_pcr {
