@@ -856,3 +856,36 @@ fn tenc_with_nonzero_reserved_bytes_flags_and_tail_rewrites_exactly() {
         assert_eq!(parsed.try_to_bytes().unwrap(), bytes, "version {version}");
     }
 }
+
+#[test]
+fn fragmented_senc_subsamples_reach_the_reader() {
+    use isobmff::driver::{DriverStep, FileReader};
+    use isobmff::ReaderConfig;
+
+    let path = test_fixtures::conformance("isobmff/tests/it/cenc.rs")
+        .expect("the conformance corpus is checked out");
+    let file = std::fs::File::open(path.join("data/file_features").join("under_consideration/cenc/video_cenc_roll_frag1s.mp4"))
+        .expect("open the fragmented CENC file");
+    let mut reader = FileReader::new(
+        file,
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(None),
+    )
+    .expect("wrap file");
+    let mut with_subsamples = 0usize;
+    loop {
+        match reader.step().expect("driver step") {
+            DriverStep::Sample(sample) => {
+                if sample
+                    .aux
+                    .as_ref()
+                    .is_some_and(|aux| !aux.subsamples.is_empty())
+                {
+                    with_subsamples += 1;
+                }
+            }
+            DriverStep::Done => break,
+            _ => {}
+        }
+    }
+    assert!(with_subsamples > 0, "the senc subsample flag must reach the reader");
+}
