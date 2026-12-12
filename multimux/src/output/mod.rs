@@ -137,6 +137,18 @@ pub enum OutputKind {
         /// Reconnect timing for a dropped RTSP push; omitted uses the route's policy.
         reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
     },
+    /// Push the route as an HLS presentation of its fMP4 segments to a
+    /// DASH-IF Live Media Ingest Interface-2 receiving entity (#4538), driven
+    /// by `dash_runtime::ingest::interface2::sender::Sender`. Each run
+    /// uploads under `<url>/<start time in Unix seconds>/` so object names
+    /// never repeat across sessions (§7.1.2). Needs an fMP4 route.
+    #[serde(rename = "dashif_push")]
+    DashifPush(crate::config::DashifPushSpec),
+    /// Push the route's tracks as CMAF tracks to a DASH-IF Live Media
+    /// Ingest Interface-1 receiving entity (#4882), driven by
+    /// `dash_runtime::ingest::cmaf_sender::CmafSender`. Needs an fMP4 route.
+    #[serde(rename = "dashif_cmaf_push")]
+    DashifCmafPush(crate::config::DashifCmafPushSpec),
     /// External output scheme resolved at runtime via
     /// [`crate::registry::SchemeRegistry`]. `type_tag` selects the registered
     /// factory; `params` is passed opaquely to it. JSON (this variant is not
@@ -217,6 +229,10 @@ impl std::fmt::Debug for OutputKind {
                 .field("format", format)
                 .field("reconnect", reconnect)
                 .finish(),
+            OutputKind::DashifPush(spec) => f.debug_tuple("DashifPush").field(spec).finish(),
+            OutputKind::DashifCmafPush(spec) => {
+                f.debug_tuple("DashifCmafPush").field(spec).finish()
+            }
             OutputKind::Custom { type_tag, .. } => f
                 .debug_struct("Custom")
                 .field("type_tag", type_tag)
@@ -246,19 +262,25 @@ impl OutputKind {
             OutputKind::SrtPush { .. } => "srt_push",
             OutputKind::RtmpPush { .. } => "rtmp_push",
             OutputKind::RtspPush { .. } => "rtsp_push",
+            OutputKind::DashifPush(_) => "dashif_push",
+            OutputKind::DashifCmafPush(_) => "dashif_cmaf_push",
             OutputKind::Custom { type_tag, .. } => type_tag,
             #[cfg(feature = "whep")]
             OutputKind::Whep { .. } => "whep",
         }
     }
 
-    /// Whether this output is a push output (SRT/RTMP/RTSP push) rather than
-    /// an HTTP-served output — push outputs are driven by
-    /// [`crate::push::drive_push`], not built into an [`Output`] trait object.
+    /// Whether this output is a push output (SRT, RTMP, RTSP or DASH-IF
+    /// push) rather than an HTTP-served output — push outputs are driven by
+    /// [`crate::push::drive_push`] (DASH-IF: `crate::push::dashif`), not built into an [`Output`] trait object.
     pub fn is_push(&self) -> bool {
         matches!(
             self,
-            OutputKind::SrtPush { .. } | OutputKind::RtmpPush { .. } | OutputKind::RtspPush { .. }
+            OutputKind::SrtPush { .. }
+                | OutputKind::RtmpPush { .. }
+                | OutputKind::RtspPush { .. }
+                | OutputKind::DashifPush(_)
+                | OutputKind::DashifCmafPush(_)
         )
     }
 
@@ -313,7 +335,9 @@ impl OutputKind {
             OutputKind::Catchup => Ok(Arc::new(catchup::CatchupOutput)),
             OutputKind::SrtPush { .. }
             | OutputKind::RtmpPush { .. }
-            | OutputKind::RtspPush { .. } => Err(crate::MultimuxError::OutputNotBuildable {
+            | OutputKind::RtspPush { .. }
+            | OutputKind::DashifPush(_)
+            | OutputKind::DashifCmafPush(_) => Err(crate::MultimuxError::OutputNotBuildable {
                 kind: self.name().to_string(),
             }),
             OutputKind::Custom { .. } => Err(crate::MultimuxError::OutputNotBuildable {
@@ -455,6 +479,46 @@ mod tests {
             assert_eq!(kind.name(), label);
             assert_eq!(kind.to_string(), label);
         }
+    }
+
+    /// Characterization (#4538): the label, `Debug` and `build` refusal of
+    /// every non-HTTP kind, pinned before a push kind is added.
+    #[test]
+    fn non_http_kinds_have_their_labels_and_are_not_buildable() {
+        let srt = OutputKind::SrtPush {
+            socket: crate::config::UdpSocketSpec::default(),
+            url: "srt://h:9000".into(),
+            format: None,
+            reconnect: None,
+        };
+        let rtmp = OutputKind::RtmpPush {
+            url: "rtmp://h/app/key".into(),
+            format: None,
+            reconnect: None,
+        };
+        let rtsp = OutputKind::RtspPush {
+            url: "rtsp://h/x".into(),
+            format: None,
+            reconnect: None,
+        };
+        let whep = OutputKind::Whep {
+            listen: "127.0.0.1:0".into(),
+        };
+        for (kind, label) in [
+            (&srt, "srt_push"),
+            (&rtmp, "rtmp_push"),
+            (&rtsp, "rtsp_push"),
+            (&whep, "whep"),
+        ] {
+            assert_eq!(kind.name(), label);
+            assert!(matches!(
+                kind.build(),
+                Err(crate::MultimuxError::OutputNotBuildable { kind }) if kind == label
+            ));
+        }
+        assert_eq!(format!("{:?}", OutputKind::Dash), "Dash");
+        assert_eq!(format!("{:?}", OutputKind::Catchup), "Catchup");
+        assert_eq!(format!("{whep:?}"), "Whep { listen: \"127.0.0.1:0\" }");
     }
 
     /// Merging every output's manifest routes must not panic.

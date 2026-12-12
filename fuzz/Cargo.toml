@@ -315,6 +315,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "dash_interface2_receiver"
+path = "fuzz_targets/dash_interface2_receiver.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "rtsp_headers"
 path = "fuzz_targets/rtsp_headers.rs"
 test = false

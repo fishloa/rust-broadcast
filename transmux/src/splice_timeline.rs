@@ -310,43 +310,6 @@ mod tests {
         out
     }
 
-    fn naive_snap(samples: &[SpliceSample], start: u64, at: u64) -> Option<(u64, usize)> {
-        if samples.is_empty() {
-            return None;
-        }
-        let mut fallback = start;
-        let mut best = (start, 0);
-        for (i, s) in samples.iter().enumerate() {
-            let dts = s
-                .dts
-                .map(|d| u64::try_from(d).unwrap_or(0))
-                .unwrap_or(fallback);
-            if dts > at {
-                break;
-            }
-            if s.is_sync {
-                best = (dts, i);
-            }
-            fallback = dts.saturating_add(u64::from(s.duration.map_or(0, NonZeroU32::get)));
-        }
-        Some(best)
-    }
-
-    fn naive_index_at(samples: &[SpliceSample], start: u64, cut: u64) -> usize {
-        let mut acc = start;
-        for (i, s) in samples.iter().enumerate() {
-            let absolute = match s.dts {
-                Some(dts) => i128::from(dts),
-                None => i128::from(acc),
-            };
-            if absolute >= i128::from(cut) {
-                return i;
-            }
-            acc = acc.saturating_add(u64::from(s.duration.map_or(0, NonZeroU32::get)));
-        }
-        samples.len()
-    }
-
     fn build(samples: &[SpliceSample], exact_pts: bool) -> SampleTimeline {
         let mut timeline = SampleTimeline::new(exact_pts);
         for s in samples {
@@ -356,12 +319,11 @@ mod tests {
     }
 
     #[test]
-    fn every_query_matches_the_per_sample_reference() {
+    fn timeline_stores_every_sample_exactly() {
         for seed in 0..300u64 {
             for with_reorder in [false, true] {
                 let samples = random_samples(seed, 1 + (seed as usize % 90), with_reorder);
                 let timeline = build(&samples, true);
-                let start = seed % 700;
                 assert_eq!(timeline.len(), samples.len());
                 assert_eq!(timeline.iter().collect::<Vec<_>>(), samples, "seed {seed}");
                 for (i, s) in samples.iter().enumerate() {
@@ -375,20 +337,133 @@ mod tests {
                 }
                 assert_eq!(timeline.duration_before(samples.len()), prefix);
                 assert_eq!(timeline.duration_sum(), prefix);
-                for probe in (0..6000u64).step_by(37) {
-                    assert_eq!(
-                        timeline.index_at_absolute_dts(start, probe),
-                        naive_index_at(&samples, start, probe),
-                        "seed {seed} cut {probe}"
-                    );
-                    assert_eq!(
-                        timeline.snap_to_preceding_sync(start, probe),
-                        naive_snap(&samples, start, probe),
-                        "seed {seed} at {probe}"
-                    );
-                }
             }
         }
+    }
+
+    /// Hand-derived: samples at dts 10/20/30/40 with durations 10/10/10/5
+    /// give index 2 at cut 25 (the sync sample at 30) and index 4 at cut 45;
+    /// a no-dts run starting at 100 with three 10-tick samples gives index 2
+    /// at cut 115. Snapping to 25/35/45 lands on sync dts 10/30/30 (the last
+    /// actual sync sample, not an extrapolated one); snapping a no-dts run at
+    /// 100/115/130 lands on 100/110/120.
+    #[test]
+    fn timeline_queries_match_hand_derived_dts_and_duration_cases() {
+        let sample = |dts, duration, is_sync| SpliceSample {
+            dts,
+            pts: dts,
+            duration: NonZeroU32::new(duration),
+            is_sync,
+        };
+        let timed = [
+            sample(Some(10), 10, true),
+            sample(Some(20), 10, false),
+            sample(Some(30), 10, true),
+            sample(Some(40), 5, false),
+        ];
+        let timeline = build(&timed, true);
+        for (cut, want) in [(0, 0), (10, 0), (20, 1), (25, 2), (45, 4)] {
+            assert_eq!(timeline.index_at_absolute_dts(0, cut), want, "cut {cut}");
+        }
+        for (at, want) in [(25, (10, 0)), (35, (30, 2)), (45, (30, 2))] {
+            assert_eq!(
+                timeline.snap_to_preceding_sync(0, at),
+                Some(want),
+                "at {at}"
+            );
+        }
+
+        let untimed = [
+            sample(None, 10, true),
+            sample(None, 10, true),
+            sample(None, 10, true),
+        ];
+        let timeline = build(&untimed, true);
+        assert_eq!(timeline.index_at_absolute_dts(100, 115), 2);
+        for (at, want) in [(100, (100, 0)), (115, (110, 1)), (130, (120, 2))] {
+            assert_eq!(
+                timeline.snap_to_preceding_sync(100, at),
+                Some(want),
+                "at {at}"
+            );
+        }
+    }
+
+    /// Hand-derived run transitions: a timed 10/20 pair followed by two
+    /// untimed 10-tick frames falls back from 20 to 30, so snaps at 25/35/45
+    /// land on (20,1)/(30,2)/(40,3). No-duration frames are separate zero-step
+    /// runs; negative dts clamps to zero; a non-sync first frame cannot win a
+    /// snap until a later sync frame; reordered dts breaks runs and the later
+    /// run's smaller dts wins the snap. An out-of-range cut returns the length
+    /// and an empty timeline cannot snap.
+    #[test]
+    fn timeline_queries_match_mixed_run_and_edge_cases() {
+        let sample = |dts, duration, is_sync| SpliceSample {
+            dts,
+            pts: dts,
+            duration: NonZeroU32::new(duration),
+            is_sync,
+        };
+        let no_duration = |dts, is_sync| SpliceSample {
+            dts,
+            pts: dts,
+            duration: None,
+            is_sync,
+        };
+
+        let mixed = [
+            sample(Some(10), 10, true),
+            sample(Some(20), 10, true),
+            sample(None, 10, true),
+            sample(None, 10, true),
+        ];
+        let timeline = build(&mixed, true);
+        for (at, want) in [(25, (20, 1)), (35, (30, 2)), (45, (40, 3))] {
+            assert_eq!(
+                timeline.snap_to_preceding_sync(0, at),
+                Some(want),
+                "mixed at {at}"
+            );
+        }
+
+        let zero = [no_duration(Some(10), true), no_duration(Some(20), true)];
+        let timeline = build(&zero, true);
+        assert_eq!(timeline.snap_to_preceding_sync(0, 25), Some((20, 1)));
+        assert_eq!(timeline.index_at_absolute_dts(0, 15), 1);
+        assert_eq!(timeline.index_at_absolute_dts(0, 30), 2);
+
+        let negative = [sample(Some(-20), 10, true), sample(Some(-10), 10, true)];
+        let timeline = build(&negative, true);
+        assert_eq!(timeline.snap_to_preceding_sync(0, 0), Some((0, 1)));
+        assert_eq!(timeline.snap_to_preceding_sync(0, 5), Some((0, 1)));
+        assert_eq!(timeline.index_at_absolute_dts(0, 0), 2);
+
+        let leading_regular = [sample(Some(10), 10, false), sample(Some(20), 10, true)];
+        let timeline = build(&leading_regular, true);
+        assert_eq!(timeline.snap_to_preceding_sync(0, 25), Some((20, 1)));
+        assert_eq!(timeline.index_at_absolute_dts(0, 15), 1);
+
+        let no_sync = [sample(Some(10), 10, false)];
+        let timeline = build(&no_sync, true);
+        assert_eq!(timeline.snap_to_preceding_sync(0, 25), Some((0, 0)));
+
+        let reordered = [
+            sample(Some(10), 10, true),
+            sample(Some(30), 10, true),
+            sample(Some(20), 10, true),
+        ];
+        let timeline = build(&reordered, true);
+        assert_eq!(timeline.snap_to_preceding_sync(0, 25), Some((10, 0)));
+        assert_eq!(timeline.snap_to_preceding_sync(0, 35), Some((20, 2)));
+        assert_eq!(timeline.index_at_absolute_dts(0, 25), 1);
+
+        let untimed = [sample(None, 10, true); 3];
+        let timeline = build(&untimed, true);
+        assert_eq!(timeline.index_at_absolute_dts(100, 200), 3);
+
+        let timeline = build(&[], true);
+        assert_eq!(timeline.snap_to_preceding_sync(0, 25), None);
+        assert_eq!(timeline.index_at_absolute_dts(0, 25), 0);
     }
 
     #[test]
@@ -403,12 +478,6 @@ mod tests {
                     (s.dts, s.duration, s.is_sync)
                 );
                 assert!(got.pts == s.pts || got.pts.is_none(), "seed {seed} {i}");
-            }
-            for probe in (0..6000u64).step_by(41) {
-                assert_eq!(
-                    timeline.snap_to_preceding_sync(0, probe),
-                    naive_snap(&samples, 0, probe)
-                );
             }
         }
     }

@@ -293,6 +293,45 @@ impl LiveJoin {
     }
 }
 
+/// The sync-sample gate of an output joined mid-flight: nothing is admitted
+/// until the first sync sample of a video track, so the output opens on a
+/// random-access point; a selection with no video track admits everything.
+///
+/// One gate over a whole multiplex holds every track back until the first
+/// video sync sample (audio does not run ahead of video); one gate per track
+/// starts each video track on its own sync sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyncGate {
+    awaiting: bool,
+}
+
+impl SyncGate {
+    /// A gate that waits for a video sync sample when `has_video`, and is
+    /// open otherwise.
+    #[must_use]
+    pub const fn new(has_video: bool) -> Self {
+        Self {
+            awaiting: has_video,
+        }
+    }
+
+    /// Whether the gate still waits for a video sync sample.
+    #[must_use]
+    pub const fn is_awaiting(&self) -> bool {
+        self.awaiting
+    }
+
+    /// Whether a sample of a `video` track with sync flag `sync` passes: the
+    /// first video sync sample opens the gate and passes; every sample
+    /// before it does not.
+    pub fn admit(&mut self, video: bool, sync: bool) -> bool {
+        if self.awaiting && video && sync {
+            self.awaiting = false;
+        }
+        !self.awaiting
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
