@@ -159,6 +159,50 @@ fn timeout_gate_matches_forced_sweeps_on_epoch_clock() {
 }
 
 #[test]
+fn timeout_gate_matches_forced_sweeps_on_pmt_and_pid_timeouts() {
+    let mut steps: Vec<(Duration, [u8; TS_PACKET_SIZE])> = Vec::new();
+    let mut packetisers: BTreeMap<u16, SectionPacketiser> = BTreeMap::new();
+    let mut add = |steps: &mut Vec<_>, pid: u16, sections: Vec<Vec<u8>>, t: Duration| {
+        let packetiser = packetisers
+            .entry(pid)
+            .or_insert_with(|| SectionPacketiser::new(Pid::from_wire_masked(pid)));
+        let refs: Vec<&[u8]> = sections.iter().map(Vec::as_slice).collect();
+        for packet in packetiser.packetise(&refs) {
+            steps.push((t, packet));
+        }
+    };
+    for index in 0..40u64 {
+        let t = Duration::from_millis(index * 10);
+        match index {
+            0 => {
+                add(&mut steps, 0x0000, vec![pat_section()], t);
+                add(&mut steps, 0x0100, vec![pmt_section()], t);
+                let mut es = [0xFFu8; TS_PACKET_SIZE];
+                es[0] = 0x47;
+                es[1] = 0x41;
+                es[2] = 0x01;
+                es[3] = 0x10;
+                steps.push((t, es));
+            }
+            n if n % 3 == 0 => add(&mut steps, 0x0000, vec![pat_section()], t),
+            _ => {
+                let mut null = [0xFFu8; TS_PACKET_SIZE];
+                null[0] = 0x47;
+                null[1] = 0x1F;
+                null[2] = 0xFF;
+                null[3] = 0x10;
+                steps.push((t, null));
+            }
+        }
+    }
+    compare_streams(
+        "pmt-and-pid-timeouts",
+        &steps,
+        config().with_pmt_max_interval(Duration::from_millis(25)),
+    );
+}
+
+#[test]
 fn timeout_gate_matches_forced_sweeps_on_real_captures() {
     for rel in [
         "ts/france2.ts",
