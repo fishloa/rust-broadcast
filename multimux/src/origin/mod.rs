@@ -1484,6 +1484,69 @@ pub(crate) fn route_handle_for(
     )
 }
 
+async fn route_startup(
+    config: &crate::config::Config,
+    registry: &SchemeRegistry,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> crate::Result<(
+    HashMap<String, StreamRoute>,
+    Vec<Arc<RouteHandle>>,
+    Vec<(String, tokio::task::JoinHandle<()>)>,
+    Option<Arc<Verifier>>,
+)> {
+    let mut streams = HashMap::new();
+    let mut supervisor_handles = Vec::new();
+    let mut stores = Vec::new();
+
+    // Resolved once, ahead of the per-route loop, so `spawn_whep_outputs`
+    // gates viewers with the same `Verifier` `AppState::output_auth` holds
+    // (issue r07-C11) — previously this was only built after every route's
+    // WHEP listener had already been spawned unauthenticated.
+    let output_auth: Option<Arc<Verifier>> = config
+        .output_auth
+        .as_ref()
+        .map(|spec| resolve_verifier(spec, OUTPUT_AUTH_REALM, registry))
+        .transpose()?
+        .map(Arc::new);
+
+    for route in &config.routes {
+        // Segment numbers must stay above what the DVR archive already holds
+        // (a previous process's), or the archive and any HTTP cache would
+        // see numbers reused for different media (audit r07-C5, #1083).
+        let archive_floor = admin::archive_floor_of(route).await?;
+        let store = route_handle_for(route, config, archive_floor);
+        let outputs: Vec<Arc<dyn Output>> = route
+            .outputs
+            .iter()
+            .filter(|k| !k.is_push() && !k.is_whep())
+            .map(|k| build_output(k, &config.playlist_name, registry))
+            .collect::<crate::Result<Vec<_>>>()?;
+        streams.insert(route.name.clone(), (store.clone(), outputs));
+        stores.push(Arc::clone(&store));
+
+        let push_handles = spawn_push_outputs(route, Arc::clone(&store), cancel)?;
+        for h in push_handles {
+            supervisor_handles.push((route.name.clone(), h));
+        }
+        let whep_handles = spawn_whep_outputs(
+            route,
+            Arc::clone(&store),
+            cancel,
+            output_auth.clone(),
+            config,
+        );
+        for h in whep_handles {
+            supervisor_handles.push((route.name.clone(), h));
+        }
+
+        let name = route.name.clone();
+        let handle = spawn_ingest(route, store, config, registry, cancel.clone())?;
+        supervisor_handles.push((name, handle));
+    }
+
+    Ok((streams, stores, supervisor_handles, output_auth))
+}
+
 async fn serve_with_registry_impl(
     config: crate::config::Config,
     registry: SchemeRegistry,
@@ -1503,56 +1566,9 @@ async fn serve_with_registry_impl(
         "multimux origin starting"
     );
 
-    let mut streams: HashMap<String, StreamRoute> = HashMap::new();
     let cancel = tokio_util::sync::CancellationToken::new();
-    let mut supervisor_handles: Vec<(String, tokio::task::JoinHandle<()>)> = Vec::new();
-    let mut stores: Vec<Arc<RouteHandle>> = Vec::new();
-
-    // Resolved once, ahead of the per-route loop, so `spawn_whep_outputs`
-    // gates viewers with the same `Verifier` `AppState::output_auth` holds
-    // (issue r07-C11) — previously this was only built after every route's
-    // WHEP listener had already been spawned unauthenticated.
-    let output_auth: Option<Arc<Verifier>> = config
-        .output_auth
-        .as_ref()
-        .map(|spec| resolve_verifier(spec, OUTPUT_AUTH_REALM, &registry))
-        .transpose()?
-        .map(Arc::new);
-
-    for route in &config.routes {
-        // Segment numbers must stay above what the DVR archive already holds
-        // (a previous process's), or the archive and any HTTP cache would
-        // see numbers reused for different media (audit r07-C5, #1083).
-        let archive_floor = admin::archive_floor_of(route).await?;
-        let store = route_handle_for(route, &config, archive_floor);
-        let outputs: Vec<Arc<dyn Output>> = route
-            .outputs
-            .iter()
-            .filter(|k| !k.is_push() && !k.is_whep())
-            .map(|k| build_output(k, &config.playlist_name, &registry))
-            .collect::<crate::Result<Vec<_>>>()?;
-        streams.insert(route.name.clone(), (store.clone(), outputs));
-        stores.push(Arc::clone(&store));
-
-        let push_handles = spawn_push_outputs(route, Arc::clone(&store), &cancel)?;
-        for h in push_handles {
-            supervisor_handles.push((route.name.clone(), h));
-        }
-        let whep_handles = spawn_whep_outputs(
-            route,
-            Arc::clone(&store),
-            &cancel,
-            output_auth.clone(),
-            &config,
-        );
-        for h in whep_handles {
-            supervisor_handles.push((route.name.clone(), h));
-        }
-
-        let name = route.name.clone();
-        let handle = spawn_ingest(route, store, &config, &registry, cancel.clone())?;
-        supervisor_handles.push((name, handle));
-    }
+    let (streams, stores, supervisor_handles, output_auth) =
+        route_startup(&config, &registry, &cancel).await?;
 
     let mut app_state = AppState::new(streams).with_limits(HttpLimits::from(&config));
     if let Some(verifier) = output_auth {
