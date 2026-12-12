@@ -70,21 +70,19 @@ const TR290_PCR_DISCONTINUITY_MS: f64 = 100.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct PcrStat {
-    /// Largest absolute signed step between consecutive PCRs, in milliseconds.
-    max_step_ms: f64,
+    /// Largest forward step between consecutive PCRs, in milliseconds.
+    max_forward_ms: f64,
+    /// Largest backward step magnitude, in milliseconds (0 when none).
+    max_backward_ms: f64,
     discontinuity_indicator_seen: bool,
+    #[allow(dead_code)]
     pcr_count: usize,
 }
 
 /// Run the Python oracle once over all fixtures. Its parsing shares no code
 /// with this crate or with `mpeg-ts`; it is the only PCR measurement used here.
 fn python_pcr_stats(fixtures: &[PathBuf]) -> Option<BTreeMap<(String, u16), PcrStat>> {
-    if std::process::Command::new("python3")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
-        eprintln!("SKIP PCR oracle: python3 is not on PATH");
+    if !test_fixtures::process::require_tool("python3", "--version", "REQUIRE_PYTHON3") {
         return None;
     }
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/tools/max_pcr_step.py");
@@ -108,12 +106,15 @@ fn python_pcr_stats(fixtures: &[PathBuf]) -> Option<BTreeMap<(String, u16), PcrS
         let (pid_hex, rest) = rest
             .split_once(' ')
             .expect("pid field has a following space");
-        let step = rest
-            .split("max_step_ms=")
-            .nth(1)
-            .and_then(|s| s.split_whitespace().next())
-            .and_then(|s| s.parse::<f64>().ok())
-            .expect("max_step_ms printed by the oracle");
+        let number = |key: &str| {
+            rest.split(key)
+                .nth(1)
+                .and_then(|s| s.split_whitespace().next())
+                .and_then(|s| s.parse::<f64>().ok())
+                .expect("oracle prints the field")
+        };
+        let max_forward_ms = number("max_forward_ms=");
+        let max_backward_ms = number("max_backward_ms=");
         let count = rest
             .split("pcr_n=")
             .nth(1)
@@ -126,7 +127,8 @@ fn python_pcr_stats(fixtures: &[PathBuf]) -> Option<BTreeMap<(String, u16), PcrS
         stats.insert(
             (key, pid),
             PcrStat {
-                max_step_ms: step.abs(),
+                max_forward_ms,
+                max_backward_ms,
                 discontinuity_indicator_seen: disc,
                 pcr_count: count,
             },
@@ -233,7 +235,8 @@ fn pcr_indicators_match_the_tr101290_definition_on_every_fixture() {
 
         // Oracle verdict: a signed step outside 0..100 ms without an indicator.
         let expect_discontinuity = stats.iter().any(|(_, s)| {
-            !s.discontinuity_indicator_seen && s.max_step_ms > TR290_PCR_DISCONTINUITY_MS
+            !s.discontinuity_indicator_seen
+                && (s.max_forward_ms > TR290_PCR_DISCONTINUITY_MS || s.max_backward_ms > 0.0)
         });
 
         let mut report = Report::with_cap(10_000);
