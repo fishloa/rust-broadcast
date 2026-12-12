@@ -599,8 +599,8 @@ fn duration_from_ticks(ticks: u64, timescale: u32) -> Duration {
 /// `HashMap<ProgramId, ProgramSegmenter>` stay a single concrete type
 /// regardless of which container any given route is configured for.
 pub(crate) enum AnySegmenter {
-    Fmp4(LlHlsSegmenter),
-    Ts(StreamingTsHlsSegmenter),
+    Fmp4(Box<LlHlsSegmenter>),
+    Ts(Box<StreamingTsHlsSegmenter>),
 }
 
 fn report_track_change_failure(events: &mut Vec<SegmenterEvent>, what: &'static str) {
@@ -625,12 +625,16 @@ impl AnySegmenter {
     fn discontinuity(&mut self) -> transmux::Result<()> {
         let input = transmux::mux_stage::MuxInput::Discontinuity { track: None };
         match self {
-            AnySegmenter::Fmp4(seg) => {
-                broadcast_core::stage::Stage::feed(seg, input, broadcast_core::stage::Instant::ZERO)
-            }
-            AnySegmenter::Ts(seg) => {
-                broadcast_core::stage::Stage::feed(seg, input, broadcast_core::stage::Instant::ZERO)
-            }
+            AnySegmenter::Fmp4(seg) => broadcast_core::stage::Stage::feed(
+                &mut **seg,
+                input,
+                broadcast_core::stage::Instant::ZERO,
+            ),
+            AnySegmenter::Ts(seg) => broadcast_core::stage::Stage::feed(
+                &mut **seg,
+                input,
+                broadcast_core::stage::Instant::ZERO,
+            ),
         }
     }
 
@@ -638,7 +642,7 @@ impl AnySegmenter {
         match self {
             AnySegmenter::Fmp4(seg) => seg.push(track_id, sample),
             AnySegmenter::Ts(seg) => broadcast_core::stage::Stage::feed(
-                seg,
+                &mut **seg,
                 transmux::mux_stage::MuxInput::Sample {
                     track: track_id,
                     sample,
@@ -662,7 +666,7 @@ impl AnySegmenter {
     fn finish(&mut self) -> transmux::Result<()> {
         match self {
             AnySegmenter::Fmp4(seg) => seg.flush(),
-            AnySegmenter::Ts(seg) => broadcast_core::stage::Stage::finish(seg),
+            AnySegmenter::Ts(seg) => broadcast_core::stage::Stage::finish(&mut **seg),
         }
     }
 
@@ -730,7 +734,7 @@ impl AnySegmenter {
                 .collect(),
             AnySegmenter::Ts(seg) => {
                 let mut out = Vec::new();
-                while let Some(item) = broadcast_core::stage::Stage::poll(seg) {
+                while let Some(item) = broadcast_core::stage::Stage::poll(&mut **seg) {
                     if let transmux::mux_stage::MuxOutput::Segment(segment) = item {
                         out.push(ReadySegment::from(*segment));
                     }
@@ -1192,7 +1196,7 @@ impl ProgramSegmenter {
                     next_seq.value(),
                     config.limits.pending,
                 ) {
-                    Ok(seg) => AnySegmenter::Fmp4(seg),
+                    Ok(seg) => AnySegmenter::Fmp4(Box::new(seg)),
                     Err(e) => {
                         tracing::warn!(error = %e, "driver-backed fMP4 segmenter build failed");
                         return (None, Vec::new());
@@ -1230,7 +1234,9 @@ impl ProgramSegmenter {
                     config.limits.pending,
                     config.limits.ts,
                 ) {
-                    Ok(seg) => AnySegmenter::Ts(seg.with_cut_policy(config.ts_cut_policy)),
+                    Ok(seg) => {
+                        AnySegmenter::Ts(Box::new(seg.with_cut_policy(config.ts_cut_policy)))
+                    }
                     Err(e) => {
                         tracing::warn!(error = %e, "driver-backed TS-HLS segmenter build failed");
                         return (None, Vec::new());
@@ -2009,7 +2015,7 @@ impl ProgramSegmenter {
                                     first_segment: new_init_first_segment,
                                 });
                             }
-                            self.seg = AnySegmenter::Fmp4(seg);
+                            self.seg = AnySegmenter::Fmp4(Box::new(seg));
                             self.part_target_published = None;
                             self.followers.clear();
                             self.followers = siblings.build_audio_followers(
@@ -2075,13 +2081,14 @@ impl ProgramSegmenter {
                             if self.idr_fallback_active {
                                 seg.fall_back_to_any_rap();
                             }
-                            let replaced = std::mem::replace(&mut self.seg, AnySegmenter::Ts(seg));
+                            let replaced =
+                                std::mem::replace(&mut self.seg, AnySegmenter::Ts(Box::new(seg)));
                             if let AnySegmenter::Ts(mut old) = replaced {
-                                if let Err(e) = broadcast_core::stage::Stage::finish(&mut old) {
+                                if let Err(e) = broadcast_core::stage::Stage::finish(&mut *old) {
                                     tracing::warn!(error = %e, "old TS segmenter finish on rebuild failed");
                                 }
                                 let mut segments: Vec<ReadySegment> = Vec::new();
-                                while let Some(item) = broadcast_core::stage::Stage::poll(&mut old)
+                                while let Some(item) = broadcast_core::stage::Stage::poll(&mut *old)
                                 {
                                     if let transmux::mux_stage::MuxOutput::Segment(segment) = item {
                                         segments.push(ReadySegment::from(*segment));
@@ -2580,7 +2587,7 @@ mod segmenter_tests {
     /// capacity and pins precisely.
     pub(super) fn bare_segmenter(trunk: &Arc<Trunk>) -> ProgramSegmenter {
         let segment_writer = trunk.segment_writer().expect("first take succeeds");
-        let seg = AnySegmenter::Ts(
+        let seg = AnySegmenter::Ts(Box::new(
             StreamingTsHlsSegmenter::new(
                 vec![track_spec(TrackId::new(1))],
                 core::time::Duration::from_secs(1),
@@ -2589,7 +2596,7 @@ mod segmenter_tests {
                 test_harness::limits::ts_hls_timings(),
             )
             .expect("valid placeholder TS segmenter"),
-        );
+        ));
         let mut ps = ProgramSegmenter {
             config: SegmenterConfig::new(test_limits(), test_targets()),
             extra_damage: parking_lot::Mutex::new(Vec::new()),
@@ -4130,7 +4137,7 @@ mod segmenter_tests {
     fn any_segmenter(container: Container) -> AnySegmenter {
         let tracks = vec![track_spec(TrackId::new(1))];
         match container {
-            Container::Fmp4 => AnySegmenter::Fmp4(
+            Container::Fmp4 => AnySegmenter::Fmp4(Box::new(
                 LlHlsSegmenter::with_part_target(
                     tracks,
                     transmux::VIDEO_CLOCK_TIMESCALE,
@@ -4139,8 +4146,8 @@ mod segmenter_tests {
                     test_harness::pending_limits(),
                 )
                 .expect("fmp4 segmenter"),
-            ),
-            Container::MpegTs => AnySegmenter::Ts(
+            )),
+            Container::MpegTs => AnySegmenter::Ts(Box::new(
                 StreamingTsHlsSegmenter::new(
                     tracks,
                     core::time::Duration::from_secs(1),
@@ -4149,7 +4156,7 @@ mod segmenter_tests {
                     test_harness::limits::ts_hls_timings(),
                 )
                 .expect("ts segmenter"),
-            ),
+            )),
             _ => panic!("test builds only the two delegated containers"),
         }
     }
@@ -6071,7 +6078,7 @@ mod segmenter_tests {
             test_harness::pending_limits(),
         )
         .expect("a data track can be admitted to the segmenter");
-        let fmp4 = AnySegmenter::Fmp4(seg);
+        let fmp4 = AnySegmenter::Fmp4(Box::new(seg));
         let mut damage = Vec::new();
         assert!(fmp4.init_segment(&mut damage).is_none());
         assert!(

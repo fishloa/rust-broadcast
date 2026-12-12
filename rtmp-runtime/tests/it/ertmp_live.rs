@@ -48,32 +48,14 @@ fn timeouts() -> Timeouts {
         .with_write(Duration::from_secs(10))
 }
 
-/// Whether `ffmpeg` runs and has every encoder in `encoders`.
-fn ffmpeg_with(encoders: &[&str]) -> bool {
-    let listed = output_bounded(
-        Command::new(test_fixtures::process::tool("ffmpeg")).args(["-hide_banner", "-encoders"]),
-        TOOL_DEADLINE,
-    )
-    .ok()
-    .filter(|out| out.status.success())
-    .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-    .unwrap_or_default();
-    let present = encoders
-        .iter()
-        .all(|e| listed.split_whitespace().any(|w| w == *e));
-    test_fixtures::process::require_tool_probed(
-        present,
-        "ffmpeg (with libx265 and libopus)",
-        REQUIRE_EXTERNAL_TOOLS,
-    );
-    present
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn ffmpeg_publishes_ertmp_hevc_and_opus_this_server_reads() {
-    if !ffmpeg_with(&["libx265", "libopus"]) {
+    let Some(ffmpeg_program) = test_fixtures::process::require_capability(
+        test_fixtures::process::ffmpeg_ertmp(),
+        REQUIRE_EXTERNAL_TOOLS,
+    ) else {
         return;
-    }
+    };
     let server = AsyncRtmpServer::bind(
         "127.0.0.1:0",
         RtmpServerConfig::new(crate::support::server_config(), timeouts()),
@@ -81,7 +63,7 @@ async fn ffmpeg_publishes_ertmp_hevc_and_opus_this_server_reads() {
     .await
     .expect("bind");
     let port = server.local_addr().expect("local_addr").port();
-    let mut ffmpeg = Command::new(test_fixtures::process::tool("ffmpeg"))
+    let mut ffmpeg = Command::new(ffmpeg_program)
         .args([
             "-loglevel",
             "error",
