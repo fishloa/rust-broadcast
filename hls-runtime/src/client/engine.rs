@@ -1554,8 +1554,94 @@ impl HlsClient {
         outcome
     }
 
-    fn accept_playlist(&mut self, bytes: &[u8]) -> Result<()> {
-        let text = core::str::from_utf8(bytes)?;
+    fn finish_playlist(&mut self, playlist: MediaPlaylist, next_msn: broadcast_hls::MediaSequence) {
+        if playlist.endlist {
+            self.saw_endlist = true;
+        } else {
+            // Issue #717 slice 1 fix: block only when the origin actually
+            // advertises `CAN-BLOCK-RELOAD=YES` — `low_latency.is_some()`
+            // alone is not enough (an origin sending `CAN-BLOCK-RELOAD=NO`
+            // still carries parts/PART-INF, e.g. while ramping up support).
+            let open_parts = playlist.open_segment.as_ref().map_or(0, |o| o.parts.len());
+            let has_parts = playlist
+                .low_latency
+                .as_ref()
+                .is_some_and(|ll| ll.part_target.is_some())
+                || open_parts > 0
+                || playlist.segments.iter().any(|seg| !seg.parts.is_empty());
+            let blocking = playlist
+                .low_latency
+                .as_ref()
+                .filter(|ll| ll.can_block_reload)
+                .map(|_| BlockingReload {
+                    msn: next_msn,
+                    part: has_parts.then(|| {
+                        broadcast_hls::PartIndex::new(u32::try_from(open_parts).unwrap_or(u32::MAX))
+                    }),
+                });
+            let position = (next_msn, open_parts);
+            let unchanged = self.last_position == Some(position);
+            self.last_position = Some(position);
+            let can_skip = playlist
+                .low_latency
+                .as_ref()
+                .and_then(|ll| ll.can_skip_until)
+                .is_some();
+            let skip = can_skip && self.last_full_playlist.is_some();
+            self.pending_actions
+                .push_back(Action::FetchPlaylist(super::action::PlaylistRequest {
+                    url: self.playlist_url.clone(),
+                    blocking,
+                    skip,
+                }));
+            if blocking.is_none() || unchanged {
+                self.pending_actions.push_back(Action::Wait(reload_wait(
+                    playlist.target_duration,
+                    &self.bounds,
+                )));
+            }
+        }
+
+        self.prune(&playlist);
+        self.last_full_playlist = Some(playlist);
+        self.pump_fetch_slots();
+    }
+
+    fn plan_join_and_lag(
+        &mut self,
+        playlist: &MediaPlaylist,
+    ) -> Result<Option<broadcast_hls::MediaSequence>> {
+        // An older view of the same stream must never make the client deliver
+        // backwards: its segments below the previous window are skipped.
+        let mut lag_floor: Option<broadcast_hls::MediaSequence> = None;
+        if self.last_media_sequence.is_some() {
+            match self.continuity(&playlist) {
+                Continuity::Restart => self.restart_after_regression()?,
+                Continuity::OlderWindow => {
+                    lag_floor = self.last_full_playlist.as_ref().map(|p| p.msn);
+                }
+                // A window that continues forwards but starts past the next
+                // Media Sequence Number has jumped over segments: nothing
+                // requests them, so they are lost and reported here.
+                Continuity::Continues => self.report_media_sequence_gap(&playlist)?,
+                Continuity::Lagging => {}
+            }
+        }
+        // A lagging copy never lowers the high-water mark.
+        self.last_media_sequence = Some(
+            self.last_media_sequence
+                .map_or(playlist.msn, |p| p.max(playlist.msn)),
+        );
+        self.forget_keys_below(playlist.msn);
+
+        if !self.joined {
+            self.joined = true;
+            self.join_start(&playlist)?;
+        }
+        Ok(lag_floor)
+    }
+
+    fn accept_master_playlist(&mut self, text: &str) -> Result<bool> {
         if PlaylistKind::of(text) == PlaylistKind::Multivariant {
             let master = MasterPlaylist::parse(text, &self.limits).map_err(Self::playlist_error)?;
             if !master.defines.is_empty() {
@@ -1630,6 +1716,14 @@ impl HlsClient {
                     blocking: None,
                     skip: false,
                 }));
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn accept_playlist(&mut self, bytes: &[u8]) -> Result<()> {
+        let text = core::str::from_utf8(bytes)?;
+        if self.accept_master_playlist(text)? {
             return Ok(());
         }
         let playlist = MediaPlaylist::parse(text, &self.limits).map_err(Self::playlist_error)?;
@@ -1686,34 +1780,7 @@ impl HlsClient {
                 segments: playlist.segments.len(),
             })?;
         let mut first_error: Option<Error> = None;
-        // An older view of the same stream must never make the client deliver
-        // backwards: its segments below the previous window are skipped.
-        let mut lag_floor: Option<broadcast_hls::MediaSequence> = None;
-        if self.last_media_sequence.is_some() {
-            match self.continuity(&playlist) {
-                Continuity::Restart => self.restart_after_regression()?,
-                Continuity::OlderWindow => {
-                    lag_floor = self.last_full_playlist.as_ref().map(|p| p.msn);
-                }
-                // A window that continues forwards but starts past the next
-                // Media Sequence Number has jumped over segments: nothing
-                // requests them, so they are lost and reported here.
-                Continuity::Continues => self.report_media_sequence_gap(&playlist)?,
-                Continuity::Lagging => {}
-            }
-        }
-        // A lagging copy never lowers the high-water mark.
-        self.last_media_sequence = Some(
-            self.last_media_sequence
-                .map_or(playlist.msn, |p| p.max(playlist.msn)),
-        );
-        self.forget_keys_below(playlist.msn);
-
-        if !self.joined {
-            self.joined = true;
-            self.join_start(&playlist)?;
-        }
-
+        let lag_floor = self.plan_join_and_lag(&playlist)?;
         self.playlist_maps = self.map_entries(&playlist, text, next_msn);
 
         self.deferred = None;
@@ -1803,57 +1870,7 @@ impl HlsClient {
             }
         }
 
-        if playlist.endlist {
-            self.saw_endlist = true;
-        } else {
-            // Issue #717 slice 1 fix: block only when the origin actually
-            // advertises `CAN-BLOCK-RELOAD=YES` — `low_latency.is_some()`
-            // alone is not enough (an origin sending `CAN-BLOCK-RELOAD=NO`
-            // still carries parts/PART-INF, e.g. while ramping up support).
-            let open_parts = playlist.open_segment.as_ref().map_or(0, |o| o.parts.len());
-            let has_parts = playlist
-                .low_latency
-                .as_ref()
-                .is_some_and(|ll| ll.part_target.is_some())
-                || open_parts > 0
-                || playlist.segments.iter().any(|seg| !seg.parts.is_empty());
-            let blocking = playlist
-                .low_latency
-                .as_ref()
-                .filter(|ll| ll.can_block_reload)
-                .map(|_| BlockingReload {
-                    msn: next_msn,
-                    part: has_parts.then(|| {
-                        broadcast_hls::PartIndex::new(u32::try_from(open_parts).unwrap_or(u32::MAX))
-                    }),
-                });
-            let position = (next_msn, open_parts);
-            let unchanged = self.last_position == Some(position);
-            self.last_position = Some(position);
-            let can_skip = playlist
-                .low_latency
-                .as_ref()
-                .and_then(|ll| ll.can_skip_until)
-                .is_some();
-            let skip = can_skip && self.last_full_playlist.is_some();
-            self.pending_actions
-                .push_back(Action::FetchPlaylist(super::action::PlaylistRequest {
-                    url: self.playlist_url.clone(),
-                    blocking,
-                    skip,
-                }));
-            if blocking.is_none() || unchanged {
-                self.pending_actions.push_back(Action::Wait(reload_wait(
-                    playlist.target_duration,
-                    &self.bounds,
-                )));
-            }
-        }
-
-        self.prune(&playlist);
-        self.last_full_playlist = Some(playlist);
-        self.pump_fetch_slots();
-
+        self.finish_playlist(playlist.clone(), next_msn);
         self.maybe_emit_end_of_stream()?;
         match first_error {
             Some(e) => Err(e),
@@ -4985,6 +5002,26 @@ mod tests {
                 .iter()
                 .map(|(id, _)| id)
                 .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_lagging_playlist_copy_does_not_lower_the_high_water_mark() {
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
+        let fresh = playlist_of(10, vec![seg("a.ts"), seg("b.ts"), seg("c.ts")]);
+        client
+            .on_playlist(fresh.to_m3u8().unwrap().as_bytes())
+            .expect("fresh playlist");
+        let stale = playlist_of(
+            9,
+            vec![seg("old.ts"), seg("a.ts"), seg("b.ts"), seg("c.ts")],
+        );
+        client
+            .on_playlist(stale.to_m3u8().unwrap().as_bytes())
+            .expect("stale copy");
+        assert_eq!(
+            client.last_media_sequence,
+            Some(broadcast_hls::MediaSequence::new(10))
         );
     }
 
