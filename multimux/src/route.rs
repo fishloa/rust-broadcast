@@ -590,6 +590,128 @@ impl ProgramServing {
     /// segment is cut, and its DASH Period carries on: a byte-identical init stays in that
     /// generation and Period, a different one opens the next of each at this program's first
     /// segment (see [`PeriodCursor`]).
+    fn build_audio_siblings(
+        route: &RouteHandle,
+        params: SiblingParams,
+        decls: &[hls_runtime::server::AudioRenditionDecl],
+    ) -> Result<
+        (Vec<AudioServing>, Vec<Arc<hls_runtime::server::HlsOrigin>>),
+        hls_runtime::server::HlsOriginBuildError,
+    > {
+        let mut servings = Vec::with_capacity(decls.len());
+        let mut origins = Vec::with_capacity(decls.len());
+        for (idx, decl) in decls.iter().enumerate() {
+            let trunk = Arc::new(Trunk::new(route.trunk_config));
+            let track_id = broadcast_core::ids::TrackId::new(
+                u32::try_from(idx + SIBLING_TRACK_ID_BASE).unwrap_or(u32::MAX),
+            );
+            let config = Self::base_hls_config(params, Arc::clone(&trunk), Container::Fmp4)
+                .with_playlist_uri(decl.uri.clone());
+            let origin = Arc::new(HlsOrigin::new(config)?);
+            origins.push(Arc::clone(&origin));
+            servings.push(AudioServing {
+                decl: decl.clone(),
+                track_id,
+                trunk: Arc::clone(&trunk),
+                origin,
+            });
+        }
+        Ok((servings, origins))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_dvr_slot(
+        route_name: &str,
+        program: ProgramId,
+        archive: Option<crate::dvr::ProgramArchive>,
+        container: Container,
+        target_duration: Duration,
+        hls_continuation: hls_runtime::server::HlsContinuation,
+        dvr_config: Option<crate::dvr::DvrConfig>,
+        previous: Option<&ProgramContinuation>,
+        trunk: &Arc<Trunk>,
+    ) -> (
+        Option<dvr_runtime::fs::RecorderSlot>,
+        Option<dvr_runtime::RecorderFeed>,
+        u8,
+    ) {
+        let dvr_config = dvr_config.filter(|config| config.enabled);
+        if dvr_config.is_some() && archive.is_none() {
+            tracing::warn!(
+                route = %route_name,
+                ?program,
+                "DVR: this program has no program_number to name its archive by; not recorded"
+            );
+        }
+        let described = dvr_config.as_ref().zip(archive).and_then(|(cfg, archive)| {
+            describe_archive(
+                cfg,
+                route_name,
+                archive,
+                container,
+                target_duration,
+                hls_continuation.media_sequence_offset(),
+            )
+            .map(|(name, config)| (cfg.archive_root.clone(), name, config, cfg.lock_retry()))
+        });
+        let final_polls = dvr_config
+            .as_ref()
+            .map_or(crate::dvr::DEFAULT_FINAL_POLL_ATTEMPTS, |config| {
+                config.final_poll_attempts
+            });
+        let feed = described.as_ref().map(|(_, _, config, _)| {
+            let feed =
+                dvr_runtime::RecorderFeed::new(config.programme_service, config.max_queued_inits);
+            if let Some(init) = previous.and_then(|p| p.init.clone()) {
+                feed.on_init(media_plane::ids::SegmentSeq::new(0), init);
+            }
+            feed
+        });
+        let slot = described
+            .zip(feed.clone())
+            .map(|((root, name, config, lock_retry), feed)| {
+                RecorderSlot::new(
+                    std::path::Path::new(&root),
+                    name,
+                    config,
+                    trunk,
+                    feed,
+                    lock_retry,
+                )
+            });
+        (slot, feed, final_polls)
+    }
+
+    fn base_hls_config(
+        params: SiblingParams,
+        trunk: Arc<Trunk>,
+        container: Container,
+    ) -> HlsOriginConfig {
+        let mut config = HlsOriginConfig::for_profile(
+            broadcast_core::Profile::Headend,
+            trunk,
+            params.target_duration,
+            params.window_segments,
+            next_instance_token(),
+            isobmff::Limits::for_profile(broadcast_core::Profile::Server),
+        )
+        .with_max_cached_renders(HLS_CACHED_RENDERS)
+        .with_init_history(HLS_INIT_HISTORY)
+        .with_max_frame_rate_millihertz(HLS_MAX_FRAME_RATE_MILLIHERTZ)
+        .with_container(container)
+        .with_continuation(params.continuation)
+        .with_hold_cold_playlist(params.hold_cold_playlist);
+        if params.program_date_time == crate::config::ProgramDateTimeSource::Arrival {
+            config = config.with_program_date_time_arrival(Arc::new(|| {
+                jiff::Timestamp::now().as_millisecond()
+            }));
+        }
+        if matches!(container, Container::Fmp4 | Container::WebVtt) {
+            config = config.with_low_latency(params.part_target);
+        }
+        config
+    }
+
     fn new(
         program: ProgramId,
         program_number: Option<u16>,
@@ -613,28 +735,15 @@ impl ProgramServing {
         let split_audio = !route.audio_rendition_sources.is_empty();
         let hold_cold_playlist = route.hold_cold_playlist;
         let warms = Arc::clone(&route.warms);
-        let mut builder = HlsOriginConfig::for_profile(
-            broadcast_core::Profile::Headend,
-            Arc::clone(&trunk),
+        let params = SiblingParams {
             target_duration,
+            part_target,
             window_segments,
-            next_instance_token(),
-            isobmff::Limits::for_profile(broadcast_core::Profile::Server),
-        )
-        .with_max_cached_renders(HLS_CACHED_RENDERS)
-        .with_init_history(HLS_INIT_HISTORY)
-        .with_max_frame_rate_millihertz(HLS_MAX_FRAME_RATE_MILLIHERTZ)
-        .with_container(container)
-        .with_continuation(hls_continuation)
-        .with_hold_cold_playlist(hold_cold_playlist);
-        if program_date_time == crate::config::ProgramDateTimeSource::Arrival {
-            builder = builder.with_program_date_time_arrival(Arc::new(|| {
-                jiff::Timestamp::now().as_millisecond()
-            }));
-        }
-        if container == Container::Fmp4 {
-            builder = builder.with_low_latency(part_target);
-        }
+            continuation: hls_continuation,
+            program_date_time,
+            hold_cold_playlist,
+        };
+        let mut builder = Self::base_hls_config(params, Arc::clone(&trunk), container);
         if let Some(declared) = declared_bandwidth_bps {
             builder = builder.with_declared_bandwidth_bps(declared);
         }
@@ -651,44 +760,8 @@ impl ProgramServing {
         // tracks.
         let sibling_decls: &[hls_runtime::server::AudioRenditionDecl] =
             if split_audio { audio_renditions } else { &[] };
-        let mut audio_servings = Vec::with_capacity(sibling_decls.len());
-        let mut sibling_origins: Vec<Arc<hls_runtime::server::HlsOrigin>> =
-            Vec::with_capacity(sibling_decls.len());
-        for (idx, decl) in sibling_decls.iter().enumerate() {
-            let sibling_trunk = Arc::new(Trunk::new(route.trunk_config));
-            let track_id = broadcast_core::ids::TrackId::new(
-                u32::try_from(idx + SIBLING_TRACK_ID_BASE).unwrap_or(u32::MAX),
-            );
-            let mut ab = HlsOriginConfig::for_profile(
-                broadcast_core::Profile::Headend,
-                Arc::clone(&sibling_trunk),
-                target_duration,
-                window_segments,
-                next_instance_token(),
-                isobmff::Limits::for_profile(broadcast_core::Profile::Server),
-            )
-            .with_max_cached_renders(HLS_CACHED_RENDERS)
-            .with_init_history(HLS_INIT_HISTORY)
-            .with_max_frame_rate_millihertz(HLS_MAX_FRAME_RATE_MILLIHERTZ)
-            .with_container(Container::Fmp4)
-            .with_continuation(hls_continuation)
-            .with_hold_cold_playlist(hold_cold_playlist);
-            if program_date_time == crate::config::ProgramDateTimeSource::Arrival {
-                ab = ab.with_program_date_time_arrival(Arc::new(|| {
-                    jiff::Timestamp::now().as_millisecond()
-                }));
-            }
-            ab = ab.with_low_latency(part_target);
-            ab = ab.with_playlist_uri(decl.uri.clone());
-            let origin = Arc::new(HlsOrigin::new(ab)?);
-            sibling_origins.push(Arc::clone(&origin));
-            audio_servings.push(AudioServing {
-                decl: decl.clone(),
-                track_id,
-                trunk: Arc::clone(&sibling_trunk),
-                origin,
-            });
-        }
+        let (audio_servings, sibling_origins) =
+            Self::build_audio_siblings(route, params, sibling_decls)?;
 
         if !sibling_origins.is_empty() {
             builder = builder.with_audio_sibling_origins(sibling_origins);
@@ -719,51 +792,17 @@ impl ProgramServing {
             previous.map_or(&[][..], |p| p.window.as_slice()),
         );
 
-        let dvr_config = dvr_config.filter(|c| c.enabled);
-        if dvr_config.is_some() && archive.is_none() {
-            tracing::warn!(
-                route = %route_name,
-                ?program,
-                "DVR: this program has no program_number to name its archive by; not recorded"
-            );
-        }
-        let described = dvr_config.as_ref().zip(archive).and_then(|(cfg, archive)| {
-            describe_archive(
-                cfg,
-                route_name,
-                archive,
-                container,
-                target_duration,
-                hls_continuation.media_sequence_offset(),
-            )
-            .map(|(name, config)| (cfg.archive_root.clone(), name, config, cfg.lock_retry()))
-        });
-        let dvr_final_polls = dvr_config
-            .as_ref()
-            .map_or(crate::dvr::DEFAULT_FINAL_POLL_ATTEMPTS, |cfg| {
-                cfg.final_poll_attempts
-            });
-        let dvr_feed = described.as_ref().map(|(_, _, config, _)| {
-            let feed =
-                dvr_runtime::RecorderFeed::new(config.programme_service, config.max_queued_inits);
-            if let Some(init) = previous.and_then(|p| p.init.clone()) {
-                feed.on_init(media_plane::ids::SegmentSeq::new(0), init);
-            }
-            feed
-        });
-        let slot =
-            described
-                .zip(dvr_feed.clone())
-                .map(|((root, name, config, lock_retry), feed)| {
-                    RecorderSlot::new(
-                        std::path::Path::new(&root),
-                        name,
-                        config,
-                        &trunk,
-                        feed,
-                        lock_retry,
-                    )
-                });
+        let (slot, dvr_feed, dvr_final_polls) = Self::build_dvr_slot(
+            route_name,
+            program,
+            archive,
+            container,
+            target_duration,
+            hls_continuation,
+            dvr_config,
+            previous,
+            &trunk,
+        );
 
         Ok(Arc::new(ProgramServing {
             warms,
@@ -1055,27 +1094,9 @@ impl ProgramServing {
         let mut built = Vec::with_capacity(decls.len());
         for (slot, (decl, identity)) in decls.iter().zip(identities).enumerate() {
             let trunk = Trunk::new(crate::source::live_trunk_config(params.window_segments));
-            let mut builder = HlsOriginConfig::for_profile(
-                broadcast_core::Profile::Headend,
-                Arc::clone(&trunk),
-                params.target_duration,
-                params.window_segments,
-                next_instance_token(),
-                isobmff::Limits::for_profile(broadcast_core::Profile::Server),
-            )
-            .with_max_cached_renders(HLS_CACHED_RENDERS)
-            .with_init_history(HLS_INIT_HISTORY)
-            .with_max_frame_rate_millihertz(HLS_MAX_FRAME_RATE_MILLIHERTZ)
-            .with_container(Container::WebVtt)
-            .with_continuation(params.continuation)
-            .with_hold_cold_playlist(params.hold_cold_playlist)
-            .with_low_latency(params.part_target)
-            .with_playlist_uri(decl.uri.clone());
-            if params.program_date_time == crate::config::ProgramDateTimeSource::Arrival {
-                builder = builder.with_program_date_time_arrival(Arc::new(|| {
-                    jiff::Timestamp::now().as_millisecond()
-                }));
-            }
+            let builder =
+                ProgramServing::base_hls_config(params, Arc::clone(&trunk), Container::WebVtt)
+                    .with_playlist_uri(decl.uri.clone());
             let origin = match HlsOrigin::new(builder) {
                 Ok(origin) => Arc::new(origin),
                 Err(error) => {
