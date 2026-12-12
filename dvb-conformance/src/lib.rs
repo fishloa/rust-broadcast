@@ -1188,6 +1188,12 @@ pub struct ConformanceMonitor {
     tstd_findings: Vec<tstd_model::Event>,
 }
 
+struct SiTableInfo {
+    limit: Duration,
+    pid: Pid,
+    name: &'static str,
+    group: Option<Indicator>,
+}
 impl ConformanceMonitor {
     /// Create a monitor with the TR 101 290 thresholds and the caller's bound
     /// on the wire-keyed tables (see [`Config::max_tracked_si_keys`]).
@@ -2417,14 +2423,11 @@ impl ConformanceMonitor {
         timer.last_seen = t;
         timer.reported = false;
         timer.armed = true;
-        let limit = match table_id {
-            NIT_ACTUAL_TABLE_ID => self.config.si_nit_interval,
-            SDT_ACTUAL_TABLE_ID => self.config.si_sdt_interval,
-            EIT_PF_ACTUAL_TABLE_ID => self.config.si_eit_pf_interval,
-            TDT_TABLE_ID => self.config.si_tdt_interval,
-            _ => Duration::ZERO,
-        };
-        self.note_timeout_at(t, limit);
+        self.note_timeout_at(
+            t,
+            self.si_table_info(table_id)
+                .map_or(Duration::ZERO, |i| i.limit),
+        );
 
         if table_id == EIT_PF_ACTUAL_TABLE_ID
             && let Some(timer) = self
@@ -2880,14 +2883,10 @@ impl ConformanceMonitor {
             if !timer.armed || timer.reported {
                 continue;
             }
-            let limit = match table_id {
-                NIT_ACTUAL_TABLE_ID => self.config.si_nit_interval,
-                SDT_ACTUAL_TABLE_ID => self.config.si_sdt_interval,
-                EIT_PF_ACTUAL_TABLE_ID => self.config.si_eit_pf_interval,
-                TDT_TABLE_ID => self.config.si_tdt_interval,
-                _ => continue,
+            let Some(info) = self.si_table_info(table_id) else {
+                continue;
             };
-            consider(timer.last_seen, limit);
+            consider(timer.last_seen, info.limit);
         }
         for timer in &self.eit_pf_section_timers {
             if timer.armed && !timer.reported {
@@ -2909,6 +2908,42 @@ impl ConformanceMonitor {
         self.next_timeout_check = next;
     }
 
+    fn si_table_info(&self, table_id: u8) -> Option<SiTableInfo> {
+        let info = match table_id {
+            NIT_ACTUAL_TABLE_ID => (
+                self.config.si_nit_interval,
+                PID_NIT,
+                "NIT_actual",
+                Some(Indicator::NitError),
+            ),
+            SDT_ACTUAL_TABLE_ID => (
+                self.config.si_sdt_interval,
+                PID_SDT_BAT,
+                "SDT_actual",
+                Some(Indicator::SdtError),
+            ),
+            EIT_PF_ACTUAL_TABLE_ID => (
+                self.config.si_eit_pf_interval,
+                PID_EIT,
+                "EIT_P/F_actual",
+                Some(Indicator::EitError),
+            ),
+            TDT_TABLE_ID => (
+                self.config.si_tdt_interval,
+                PID_TDT_TOT,
+                "TDT",
+                Some(Indicator::TdtError),
+            ),
+            _ => return None,
+        };
+        Some(SiTableInfo {
+            limit: info.0,
+            pid: info.1,
+            name: info.2,
+            group: info.3,
+        })
+    }
+
     /// Pull a newly armed or refreshed deadline into the next-sweep gate.
     fn note_timeout_at(&mut self, base: Duration, limit: Duration) {
         let deadline = base
@@ -2919,18 +2954,7 @@ impl ConformanceMonitor {
         }
     }
 
-    /// Evaluate all presence/absence timeouts against the current time `t`.
-    fn check_presence_timeouts(&mut self, t: Duration) {
-        // 1.3.a: PAT presence timeout.
-        //
-        // W-CONF-4 (#1096): the timer is armed from the first in-sync packet,
-        // not from `Duration::ZERO`, because the caller clock may start at the
-        // UNIX epoch or at a PCR-derived value — a zero baseline against an
-        // epoch clock makes the first packet look like an unbounded absence.
-        //
-        // W-CONF-1 (#1096): the *refresh* still happens only for a completed,
-        // CRC-valid table_id 0x00 section, so a stream whose sections all fail
-        // CRC or carry a different table_id does time out.
+    fn check_pat_timeout(&mut self, t: Duration) {
         if !self.pat_timer.armed {
             self.pat_timer.anchor(t);
         }
@@ -2948,6 +2972,11 @@ impl ConformanceMonitor {
                 ),
             );
         }
+    }
+
+    /// Evaluate all presence/absence timeouts against the current time `t`.
+    fn check_presence_timeouts(&mut self, t: Duration) {
+        self.check_pat_timeout(t);
 
         // 1.5.a: PMT presence timeout per program_map_PID
         // Collect PIDs that need events, then emit outside the iteration.
@@ -3017,20 +3046,15 @@ impl ConformanceMonitor {
 
         // 3.2: SI_repetition_error — maximum interval for tracked SI tables.
         // Collect table_ids that need events, then emit outside the iteration.
-        let si_timeouts: Vec<(u8, u64, Pid, u64)> = self
+        let si_timeouts: Vec<(u8, u64, Pid, u64, &'static str, Option<Indicator>)> = self
             .si_timers
             .iter()
             .filter_map(|(&table_id, timer)| {
                 if !timer.armed || timer.reported {
                     return None;
                 }
-                let (limit, pid) = match table_id {
-                    NIT_ACTUAL_TABLE_ID => (self.config.si_nit_interval, PID_NIT),
-                    SDT_ACTUAL_TABLE_ID => (self.config.si_sdt_interval, PID_SDT_BAT),
-                    EIT_PF_ACTUAL_TABLE_ID => (self.config.si_eit_pf_interval, PID_EIT),
-                    TDT_TABLE_ID => (self.config.si_tdt_interval, PID_TDT_TOT),
-                    _ => return None,
-                };
+                let info = self.si_table_info(table_id)?;
+                let (limit, pid) = (info.limit, info.pid);
                 let interval = t.saturating_sub(timer.last_seen);
                 if interval > limit {
                     Some((
@@ -3038,13 +3062,15 @@ impl ConformanceMonitor {
                         interval.as_millis() as u64,
                         pid,
                         limit.as_millis() as u64,
+                        info.name,
+                        info.group,
                     ))
                 } else {
                     None
                 }
             })
             .collect();
-        for (table_id, interval_ms, pid, limit_ms) in si_timeouts {
+        for (table_id, interval_ms, pid, limit_ms, table_name, group_indicator) in si_timeouts {
             if let Some(timer) = self.si_timers.get_mut(&table_id) {
                 timer.reported = true;
             }
@@ -3057,13 +3083,6 @@ impl ConformanceMonitor {
             // — the same underlying absence, per the spec's historical
             // combined indicator vs. the split `_actual` variants (see
             // private/specs-verified/dvb/dvb-conformance/tr_101_290.md notes 2-4).
-            let (table_name, group_indicator) = match table_id {
-                NIT_ACTUAL_TABLE_ID => ("NIT_actual", Some(Indicator::NitError)),
-                SDT_ACTUAL_TABLE_ID => ("SDT_actual", Some(Indicator::SdtError)),
-                EIT_PF_ACTUAL_TABLE_ID => ("EIT_P/F_actual", Some(Indicator::EitError)),
-                TDT_TABLE_ID => ("TDT", Some(Indicator::TdtError)),
-                _ => ("unknown", None),
-            };
             self.emit(
                 Indicator::SiRepetitionError,
                 Some(pid),
