@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+
+### Fixed
+
+- `pcr_step_exceeds` and `PcrDiscDetector` now follow TR 101 290 indicator 2.3b as written: the PCR difference is signed and the range is `0..=limit`, so a backward step of any size without `discontinuity_indicator` is reported (#4902). Before, only the magnitude was compared and a backward step of 100 ms or less passed. Forward steps across the 33-bit wrap are still forward. `dvb-conformance`, `ts-fix` and `ts-remux` share this predicate.
+
 ### Dependencies
 
 - Uses `broadcast_common::crc32_mpeg2::{INIT, update, finish}`, new in the next broadcast-common release: the `broadcast-common` requirement must move to that version (15.3.0) when this ships.

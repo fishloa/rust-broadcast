@@ -441,11 +441,10 @@ pub fn pcr_discontinuity_with_limit(
         .unwrap_or_default();
     let ticks = u64::try_from(exact).unwrap_or(u64::MAX);
     let magnitude = signed.unsigned_abs();
-    if magnitude <= ticks {
-        return PcrDiscontinuity::WithinRange;
-    }
     if signed < 0 {
         PcrDiscontinuity::Backward { ticks: magnitude }
+    } else if magnitude <= ticks {
+        PcrDiscontinuity::WithinRange
     } else {
         PcrDiscontinuity::Forward { ticks: magnitude }
     }

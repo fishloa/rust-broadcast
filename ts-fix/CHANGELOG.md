@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- Honor and interpolate-restamp modes treat a backward PCR step of 100 ms or less without `discontinuity_indicator` as the 2.3b break it is (#4902): honor sets the indicator, restamp no longer adopts the step. Needs the `mpeg-ts` release carrying the signed 2.3b predicate.
+
 - `regen_psi` splits a PAT longer than one section at program boundaries and packetises every section, instead of dropping the PAT when the list passed 253 programs. A split PAT is emitted once per input PAT repetition, not once per packet; a damaged first packet no longer loses its repetition. A failed PAT build is reported and no longer consumes a version number.
 
 ### Documentation

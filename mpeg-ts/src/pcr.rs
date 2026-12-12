@@ -26,13 +26,17 @@ use broadcast_core::units::MICROS_PER_SEC;
 use crate::pid::Pid;
 use crate::ts::TsPacket;
 
-/// Whether the step from `previous` to `current` PCR, in either direction and
-/// across the PCR wrap, is wider than `limit`. The caller decides what a
-/// signalled `discontinuity_indicator` excuses.
+/// Whether the step from `previous` to `current` PCR lies outside `0..=limit`
+/// (ETSI TR 101 290 v1.4.1 Table 5.0b indicator 2.3b,
+/// `private/specs-verified/dvb/dvb-conformance/tr_101_290.md`): the difference
+/// is signed and read across the PCR wrap, so a backward step of any size
+/// exceeds, and a forward step across the wrap does not. The caller decides
+/// what a signalled `discontinuity_indicator` excuses.
 #[must_use]
 pub fn pcr_step_exceeds(previous: Clock27, current: Clock27, limit: Duration) -> bool {
     let limit_ticks = (limit.as_micros() as u64).saturating_mul(PCR_HZ) / MICROS_PER_SEC;
-    previous.signed_distance_to(current).unsigned_abs() > limit_ticks
+    let step = previous.signed_distance_to(current);
+    u64::try_from(step).map_or(true, |forward| forward > limit_ticks)
 }
 
 /// Incremental indicator 2.3b classifier: one previous PCR per PID.
@@ -43,8 +47,8 @@ pub struct PcrDiscDetector {
 }
 
 impl PcrDiscDetector {
-    /// A detector that flags a step wider than `limit` (TR 101 290 states
-    /// 100 ms for indicator 2.3b).
+    /// A detector that flags a step outside `0..=limit` (TR 101 290 states
+    /// 100 ms for indicator 2.3b), so any backward step too.
     #[must_use]
     pub fn new(limit: Duration) -> Self {
         Self {
@@ -56,7 +60,8 @@ impl PcrDiscDetector {
     /// Feed one original, unmodified 188-byte TS packet.
     ///
     /// Returns `Some(pid)` when the packet carries a PCR on `pid` that differs
-    /// from the previous PCR on that PID by more than the limit with
+    /// from the previous PCR on that PID by a backward step or a forward one past
+    /// the limit, with
     /// `discontinuity_indicator == 0` (a genuine, unflagged break; a flagged
     /// one never qualifies). Returns `None` otherwise.
     ///
@@ -93,10 +98,10 @@ mod tests {
     }
 
     #[test]
-    fn step_is_symmetric_wrap_safe_and_strict() {
+    fn step_is_signed_wrap_safe_and_strict() {
         assert!(!pcr_step_exceeds(at(0), at(100), LIMIT));
         assert!(pcr_step_exceeds(at(0), at(101), LIMIT));
-        assert!(!pcr_step_exceeds(at(100), at(0), LIMIT));
+        assert!(pcr_step_exceeds(at(100), at(0), LIMIT));
         assert!(pcr_step_exceeds(at(101), at(0), LIMIT));
         let before_wrap =
             Clock27::from_27mhz(PCR_WRAP_27MHZ - 10 * TICKS_PER_MS).expect("in range");
