@@ -622,15 +622,11 @@ impl ProgramServing {
         Ok((servings, origins))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn build_dvr_slot(
-        route_name: &str,
+        route: &RouteHandle,
+        params: SiblingParams,
         program: ProgramId,
         archive: Option<crate::dvr::ProgramArchive>,
-        container: Container,
-        target_duration: Duration,
-        hls_continuation: hls_runtime::server::HlsContinuation,
-        dvr_config: Option<crate::dvr::DvrConfig>,
         previous: Option<&ProgramContinuation>,
         trunk: &Arc<Trunk>,
     ) -> (
@@ -638,7 +634,8 @@ impl ProgramServing {
         Option<dvr_runtime::RecorderFeed>,
         u8,
     ) {
-        let dvr_config = dvr_config.filter(|config| config.enabled);
+        let route_name = route.name.as_str();
+        let dvr_config = route.dvr_config.clone().filter(|config| config.enabled);
         if dvr_config.is_some() && archive.is_none() {
             tracing::warn!(
                 route = %route_name,
@@ -651,9 +648,9 @@ impl ProgramServing {
                 cfg,
                 route_name,
                 archive,
-                container,
-                target_duration,
-                hls_continuation.media_sequence_offset(),
+                route.container,
+                params.target_duration,
+                params.continuation.media_sequence_offset(),
             )
             .map(|(name, config)| (cfg.archive_root.clone(), name, config, cfg.lock_retry()))
         });
@@ -729,7 +726,6 @@ impl ProgramServing {
         let part_target = route.part_target;
         let window_segments = route.window_segments_cap;
         let container = route.container;
-        let dvr_config = route.dvr_config.clone();
         let route_name = route.name.as_str();
         let program_date_time = route.program_date_time;
         let declared_bandwidth_bps = route.declared_bandwidth_bps;
@@ -795,17 +791,8 @@ impl ProgramServing {
             previous.map_or(&[][..], |p| p.window.as_slice()),
         );
 
-        let (slot, dvr_feed, dvr_final_polls) = Self::build_dvr_slot(
-            route_name,
-            program,
-            archive,
-            container,
-            target_duration,
-            hls_continuation,
-            dvr_config,
-            previous,
-            &trunk,
-        );
+        let (slot, dvr_feed, dvr_final_polls) =
+            Self::build_dvr_slot(route, params, program, archive, previous, &trunk);
 
         Ok(Arc::new(ProgramServing {
             warms,
