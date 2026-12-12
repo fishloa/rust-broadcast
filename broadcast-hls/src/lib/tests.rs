@@ -10,6 +10,32 @@ pub(crate) fn test_limits() -> crate::limits::Limits {
 }
 
 #[test]
+fn media_rendition_validation_reports_the_same_reason_on_parse_and_render() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g,NAME=n,FORCED=YES\n",
+            "EXT-X-MEDIA FORCED MUST NOT be present unless TYPE is SUBTITLES",
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=g,NAME=n,BIT-DEPTH=16\n",
+            "EXT-X-MEDIA BIT-DEPTH MUST NOT be present unless TYPE is AUDIO",
+        ),
+    ];
+    for (input, reason) in cases {
+        let parsed = MasterPlaylist::parse(input, &test_limits());
+        assert!(parsed.is_err(), "expected parse rejection: {input}");
+        assert!(parsed.unwrap_err().to_string().contains(reason), "{input}");
+    }
+
+    let valid = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g,NAME=n\n";
+    let mut playlist = MasterPlaylist::parse(valid, &test_limits()).expect("valid rendition");
+    playlist.media[0].forced = true;
+    let rendered = playlist.to_m3u8();
+    assert!(rendered.is_err());
+    assert!(rendered.unwrap_err().to_string().contains(cases[0].1));
+}
+
+#[test]
 fn render_iv_is_lowercase_zero_padded_hex() {
     let mut iv = [0u8; KEY_MATERIAL_LEN];
     iv[0] = 0x0a;
