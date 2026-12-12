@@ -888,6 +888,29 @@ impl ChunkAssembler {
         previous.get(consumed..).unwrap_or_default().to_vec()
     }
 
+    fn complete_message(&mut self, parsed: &ParsedChunk) -> Result<Message> {
+        let state = self
+            .csids
+            .get_mut(&parsed.csid)
+            .ok_or(RtmpError::ChunkStreamState {
+                chunk_stream_id: parsed.csid.get(),
+                what: "chunk committed but its csid entry is missing",
+            })?;
+        state.in_progress = false;
+        let released = state.reserved.take().unwrap_or(0) as usize;
+        self.in_progress_bytes = self.in_progress_bytes.saturating_sub(released);
+        Ok(Message {
+            chunk_stream_id: parsed.csid,
+            timestamp: state.timestamp,
+            message_type_id: state.message_type_id.ok_or(RtmpError::ChunkStreamState {
+                chunk_stream_id: parsed.csid.get(),
+                what: "completed message has no message type id",
+            })?,
+            message_stream_id: state.message_stream_id,
+            payload: core::mem::take(&mut state.payload),
+        })
+    }
+
     /// Parse and return the next complete [`Message`] out of the
     /// previously-[`feed`](Self::feed) bytes, or `Ok(None)` if what remains
     /// buffered isn't (yet) a complete message. Internally keeps parsing
@@ -990,72 +1013,44 @@ impl ChunkAssembler {
             // unconsumed bytes to make the memmove worthwhile.
             let pending = core::mem::take(&mut self.pending);
             let mut cursor = self.cursor;
-            let outcome = loop {
-                let dropped = self.skip.min(pending.len() - cursor);
-                cursor += dropped;
-                self.skip -= dropped;
-                if self.skip != 0 {
-                    break Ok(None);
-                }
-                let rest = &pending[cursor..];
-                match Self::try_parse_one(
-                    rest,
-                    &mut self.csids,
-                    self.chunk_size,
-                    &mut self.in_progress_bytes,
-                    &mut self.skip,
-                    limits,
-                    &mut self.damage,
-                ) {
-                    Ok(Some(parsed)) => {
-                        cursor += parsed.consumed;
-                        if parsed.discarded {
-                            // A chunk of a message consumed without being
-                            // buffered: there is no message to hand back,
-                            // so keep looking for one that can be.
-                            continue;
-                        }
-                        // `try_parse_one` commits (inserts or updates)
-                        // `parsed.csid`'s entry before returning `Ok(Some(_))`,
-                        // so the entry exists; guard the borrow the same way
-                        // the message-type-id field is below.
-                        let state = self.csids.get_mut(&parsed.csid).ok_or(
-                            RtmpError::ChunkStreamState {
-                                chunk_stream_id: parsed.csid.get(),
-                                what: "chunk committed but its csid entry is missing",
-                            },
-                        )?;
-                        if state.payload.len() as u32 != state.message_length {
-                            // This chunk only partially filled its message
-                            // (or belongs to a different, interleaved csid)
-                            // — keep looping to try the next chunk already
-                            // in `pending`.
-                            continue;
-                        }
-                        state.in_progress = false;
-                        // #1108/RTMP-W1: a completed message's reservation
-                        // (its declared length, charged when it opened)
-                        // leaves the budget the moment it is handed over.
-                        let released = state.reserved.take().unwrap_or(0) as usize;
-                        self.in_progress_bytes = self.in_progress_bytes.saturating_sub(released);
-                        let msg = Message {
-                            chunk_stream_id: parsed.csid,
-                            timestamp: state.timestamp,
-                            message_type_id: state.message_type_id.ok_or(
-                                RtmpError::ChunkStreamState {
-                                    chunk_stream_id: parsed.csid.get(),
-                                    what: "completed message has no message type id",
-                                },
-                            )?,
-                            message_stream_id: state.message_stream_id,
-                            payload: core::mem::take(&mut state.payload),
-                        };
-                        break Ok(Some((msg, cursor)));
+            let outcome =
+                loop {
+                    let dropped = self.skip.min(pending.len() - cursor);
+                    cursor += dropped;
+                    self.skip -= dropped;
+                    if self.skip != 0 {
+                        break Ok(None);
                     }
-                    Ok(None) => break Ok(None),
-                    Err(e) => break Err(e),
-                }
-            };
+                    let rest = &pending[cursor..];
+                    match Self::try_parse_one(
+                        rest,
+                        &mut self.csids,
+                        self.chunk_size,
+                        &mut self.in_progress_bytes,
+                        &mut self.skip,
+                        limits,
+                        &mut self.damage,
+                    ) {
+                        Ok(Some(parsed)) => {
+                            cursor += parsed.consumed;
+                            if parsed.discarded {
+                                // A chunk of a message consumed without being
+                                // buffered: there is no message to hand back,
+                                // so keep looking for one that can be.
+                                continue;
+                            }
+                            if self.csids.get(&parsed.csid).is_none_or(|state| {
+                                state.payload.len() as u32 != state.message_length
+                            }) {
+                                continue;
+                            }
+                            let msg = self.complete_message(&parsed)?;
+                            break Ok(Some((msg, cursor)));
+                        }
+                        Ok(None) => break Ok(None),
+                        Err(e) => break Err(e),
+                    }
+                };
             self.pending = pending;
             self.cursor = cursor;
             match outcome {
