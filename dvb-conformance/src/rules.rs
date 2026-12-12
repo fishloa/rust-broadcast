@@ -441,11 +441,10 @@ pub fn pcr_discontinuity_with_limit(
         .unwrap_or_default();
     let ticks = u64::try_from(exact).unwrap_or(u64::MAX);
     let magnitude = signed.unsigned_abs();
-    if magnitude <= ticks {
-        return PcrDiscontinuity::WithinRange;
-    }
     if signed < 0 {
         PcrDiscontinuity::Backward { ticks: magnitude }
+    } else if magnitude <= ticks {
+        PcrDiscontinuity::WithinRange
     } else {
         PcrDiscontinuity::Forward { ticks: magnitude }
     }
@@ -527,6 +526,19 @@ mod tests {
             Some(150)
         );
         assert_eq!(PcrDiscontinuity::WithinRange.step_ticks(), None);
+    }
+
+    #[test]
+    fn a_backward_step_inside_100_ms_is_still_backward() {
+        let fifty = PCR_TICKS_PER_MILLISECOND * 50;
+        assert_eq!(
+            pcr_discontinuity(fifty, 0, false),
+            PcrDiscontinuity::Backward { ticks: fifty }
+        );
+        assert_eq!(
+            pcr_discontinuity(fifty, 0, true),
+            PcrDiscontinuity::WithinRange
+        );
     }
 
     #[test]

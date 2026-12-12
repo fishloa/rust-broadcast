@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Indicator 2.3b fires on a backward PCR step of any size without `discontinuity_indicator` (#4902); `rules::pcr_discontinuity` returns `Backward` for it instead of `WithinRange` when the step is 100 ms or less.
+
+
 ### Added
 
 - `tstd_model`: a sans-IO H.222.0 §2.4.2 model of Bsys, the audio Bn and the video MBn/EBn (#4532). Each access unit is removed from EBn or Bn at its own decoding time by `Tstd::advance_to`, so bytes that arrive late are an underflow at `tdn(j)`, with the missing byte count. MBn leaks into EBn at Rbxn by the leak method (MPEG-2, H.264, H.265, H.266) with PES header bytes discarded; Bn sizes follow §2.4.2.4 and, for DVB AC-3/Enhanced AC-3 and DTS, ETSI TS 101 154 §4.1.6.11; the one-second MBn empty rule and the 1/10/60 s data-delay limits are checked. Codec level tables are the caller's `LevelValues`; anything the model cannot size is a typed `Event::Unmodelled`, never a guess.

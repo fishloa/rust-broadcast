@@ -87,3 +87,45 @@ fn pcrs_that_cross_the_wrap_are_a_small_forward_step_and_stay_monotonic() {
     assert_clean(&run.bytes, CBR);
     assert_es_identity(&bytes, &run, InputId::new(0));
 }
+
+const BACKWARD_STEP_MS: i64 = -50;
+const STEPPED_PCR: usize = 2;
+const UNFLAGGED_JUMP: &str = "unflagged PCR jump not adopted";
+
+fn unflagged_step(step_ms: i64) -> Run {
+    let original = fx::read("ts/france-tnt-pcr.ts");
+    let mut by_pid = std::collections::BTreeMap::<u16, usize>::new();
+    for (_, pid, _, _) in pcrs(&original) {
+        *by_pid.entry(pid).or_default() += 1;
+    }
+    let pid = by_pid
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .expect("pcr pid")
+        .0;
+    let bytes = with_pcr_step(&original, pid, STEPPED_PCR, step_ms);
+    run_free(
+        config(CBR),
+        vec![(InputId::new(0), input(Selection::All), bytes)],
+    )
+}
+
+#[test]
+fn an_unflagged_backward_step_inside_100_ms_is_reported_as_a_jump() {
+    let run = unflagged_step(BACKWARD_STEP_MS);
+    assert!(
+        run.damage.iter().any(|d| d.what() == UNFLAGGED_JUMP),
+        "{:?}",
+        run.damage
+    );
+}
+
+#[test]
+fn an_unflagged_forward_step_inside_100_ms_is_not_a_jump() {
+    let run = unflagged_step(-BACKWARD_STEP_MS);
+    assert!(
+        !run.damage.iter().any(|d| d.what() == UNFLAGGED_JUMP),
+        "{:?}",
+        run.damage
+    );
+}
