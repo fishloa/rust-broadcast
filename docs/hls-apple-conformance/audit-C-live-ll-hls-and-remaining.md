@@ -5,7 +5,7 @@ Checkout: /Volumes/External/Projects/rust-broadcast/.worktree/audit @ 90a30b58e.
 Cross-cutting facts that drive many rows (all read in code):
 - multimux serves **HTTP/1 only, plaintext**: `hyper` built with only `http1` (multimux/Cargo.toml:82-87), connections served by `http1::Builder::new()` (multimux/src/origin/mod.rs:629, :726). There is no TLS acceptor (`tokio-rustls` in Cargo.toml:140 is only for `rtsps://` ingest) and no HTTP/2, so no RFC 9218 priorities.
 - **No response compression anywhere**: `tower-http` features are `timeout, limit, cors` only (Cargo.toml:92); no `Content-Encoding`/gzip in multimux/src or hls-runtime/src (grep clean).
-- The origin renders **one variant, muxed A/V, one media playlist** (hls-runtime/src/server/engine.rs:1278-1289: `variants: vec![Variant{..}]`; the only extra attr is VIDEO-RANGE). No EXT-X-KEY, SESSION-KEY, HDCP-LEVEL, ALLOWED-CPC, REQ-VIDEO-LAYOUT, STABLE-*-ID, PROGRAM-DATE-TIME is emitted by the served path (`MediaSegment` has no PDT field, broadcast-hls/src/lib.rs:535-584; engine media playlist at engine.rs:1722-1790 uses `extra_tags` for MAP/DATERANGE only).
+- The origin renders **one variant, muxed A/V, one media playlist** (hls-runtime/src/server/engine/mod.rs:1278-1289: `variants: vec![Variant{..}]`; the only extra attr is VIDEO-RANGE). No EXT-X-KEY, SESSION-KEY, HDCP-LEVEL, ALLOWED-CPC, REQ-VIDEO-LAYOUT, STABLE-*-ID, PROGRAM-DATE-TIME is emitted by the served path (`MediaSegment` has no PDT field, broadcast-hls/src/lib.rs:535-584; engine media playlist at engine.rs:1722-1790 uses `extra_tags` for MAP/DATERANGE only).
 - Header middleware: multimux/src/origin/mod.rs:865-914 (`add_response_headers`), cache policy :932-1000.
 
 ## Section 11 Privacy

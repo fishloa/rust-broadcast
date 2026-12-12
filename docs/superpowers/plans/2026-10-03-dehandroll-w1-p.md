@@ -333,7 +333,7 @@ git commit -m "bench(media-plane): trunk publisher-vs-N-cursors contention bench
 
 **Files:**
 - Modify: `media-plane/Cargo.toml` (deps lines 13–22, features line 34)
-- Modify: `media-plane/src/trunk.rs`: imports 587–588; `Trunk` struct 1425–1469; `Trunk::new` 1485–1505; `lock_state` 1510–1528; `publish_segment` wait loop 2379–2383; module docs 103, 137, 159–177, 431; the poison test at 5256–5290
+- Modify: `media-plane/src/trunk/mod.rs`: imports 587–588; `Trunk` struct 1425–1469; `Trunk::new` 1485–1505; `lock_state` 1510–1528; `publish_segment` wait loop 2379–2383; module docs 103, 137, 159–177, 431; the poison test at 5256–5290
 - Modify: `media-plane/src/lib.rs` (crate-root "no_std note" that says `std::sync::Mutex`)
 - Modify: `media-plane/benches/RESULTS.md`
 
@@ -434,7 +434,7 @@ In `publish_segment` replace the `remaining`/`wait_timeout` block (lines 2358–
             self.trunk.segment_pin_released.wait_until(&mut state, deadline);
 ```
 
-`state` is now `let mut state` guard used via `&mut state`; the `state = next_state;` line is deleted. Update every `//!` doc line that names `std::sync::{Arc, Mutex}` / `std::sync::Condvar::wait_timeout` (lines 159, 2299) to name `parking_lot`; update the `lib.rs` no_std note equally. `grep -n 'PoisonError\|std::sync::Mutex\|poison' media-plane/src/trunk.rs media-plane/src/lib.rs` must show only the rewritten test's comment.
+`state` is now `let mut state` guard used via `&mut state`; the `state = next_state;` line is deleted. Update every `//!` doc line that names `std::sync::{Arc, Mutex}` / `std::sync::Condvar::wait_timeout` (lines 159, 2299) to name `parking_lot`; update the `lib.rs` no_std note equally. `grep -n 'PoisonError\|std::sync::Mutex\|poison' media-plane/src/trunk/mod.rs media-plane/src/lib.rs` must show only the rewritten test's comment.
 
 multimux: it does not name `Trunk`'s lock (grep `PoisonError\|lock_state` in `multimux/src` shows nothing for media-plane types) — no multimux change needed. Confirm with `cargo build --locked -p multimux --all-features` in Step 4.
 
@@ -473,7 +473,7 @@ git commit -m "refactor(media-plane): Trunk lock and StallIngest Condvar on park
 
 **Files:**
 - Modify: `media-plane/benches/RESULTS.md`
-- Modify: `media-plane/src/trunk.rs` module docs at 160–200 (the "benchmark verdict" and "why the one lock is kept" paragraphs)
+- Modify: `media-plane/src/trunk/mod.rs` module docs at 160–200 (the "benchmark verdict" and "why the one lock is kept" paragraphs)
 
 **Decision rule (numeric, fixed before looking at the numbers).** Let `t(N)` be the median ns per publish from the **after-parking_lot** table (Task 3 step 5).
 
@@ -504,14 +504,14 @@ git commit -m "docs(media-plane): record Trunk contention numbers and the lock-s
 If the verdict is `NO-SPLIT`, skip this entire task, write "Task 5 skipped: NO-SPLIT, see benches/RESULTS.md" in `.delegate/w1-p-report.md`, and go to Task 6.
 
 **Files:**
-- Modify: `media-plane/src/trunk.rs` (struct 1425; `new` 1485; `lock_state` and all 43 `lock_state()` call sites listed by `grep -n 'lock_state()' media-plane/src/trunk.rs`; module docs 96–148)
+- Modify: `media-plane/src/trunk/mod.rs` (struct 1425; `new` 1485; `lock_state` and all 43 `lock_state()` call sites listed by `grep -n 'lock_state()' media-plane/src/trunk/mod.rs`; module docs 96–148)
 - Modify: `media-plane/benches/RESULTS.md`
 
 **Interfaces:** none public. Private: `Trunk::samples: Mutex<SampleState>` (`timed`, `sparse`, `handovers`) and `Trunk::rest: Mutex<RestState>` (`segments`, `events`, `parts`, `tracks`, `track_generation`); `lock_samples()`, `lock_rest()`. The `StallIngest` Condvar pairs with `rest`.
 
 Design that preserves the documented causal guarantee (a segment never overtakes its samples; `trunk.rs:96-130`): the guarantee relied on one lock. With two locks it holds by this argument, which the new test exercises: the segmenter's `SampleCursor::poll` acquires the **sample** lock (observing samples), then `publish_segment` acquires the **rest** lock; any reader that observes the segment (acquired `rest` after the segmenter released it) and then acquires `samples` sees at least those samples (happens-before via program order + the `rest` release/acquire, plus per-location coherence on the sample lock). Rule: **no method holds both locks; any method that reads both reads `rest` first, then `samples`.** `Trunk::writer`'s handover log spans both sample classes — both live in `SampleState`, so it takes only the sample lock.
 
-- [ ] **Step 1: Classify every call site** (write the list in `.delegate/w1-p-report.md`): each of the 43 `lock_state()` sites becomes `lock_samples()` or `lock_rest()`; any site that touches fields of both is split into two sequential critical sections (rest first) or the task is escalated. Print: `grep -n 'lock_state()' media-plane/src/trunk.rs`.
+- [ ] **Step 1: Classify every call site** (write the list in `.delegate/w1-p-report.md`): each of the 43 `lock_state()` sites becomes `lock_samples()` or `lock_rest()`; any site that touches fields of both is split into two sequential critical sections (rest first) or the task is escalated. Print: `grep -n 'lock_state()' media-plane/src/trunk/mod.rs`.
 
 - [ ] **Step 2: Write the failing ordering stress test**
 
@@ -581,7 +581,7 @@ Design that preserves the documented causal guarantee (a segment never overtakes
 
 - [ ] **Step 5: Mutation check.** Swap the order in one reader so it reads `samples` before `rest` (e.g. in `SegmentCursor::poll`, read `lock_samples()` first when computing something that needs both) or move `publish_segment`'s push before the stall loop's sample observation; confirm the new test or an existing one fails; restore. Record the output.
 
-- [ ] **Step 6: Apply the acceptance bar.** If `t'(16) > 0.7 × t(16)`: `git checkout media-plane/src/trunk.rs`, write "split attempted, below 30 % gain bar, reverted" with both tables in `RESULTS.md`, and keep only the RESULTS/doc commit.
+- [ ] **Step 6: Apply the acceptance bar.** If `t'(16) > 0.7 × t(16)`: `git checkout media-plane/src/trunk/mod.rs`, write "split attempted, below 30 % gain bar, reverted" with both tables in `RESULTS.md`, and keep only the RESULTS/doc commit.
 
 - [ ] **Step 7: Commit** (`refactor(media-plane): split Trunk state lock into sample and rest groups (measured)`), or the revert note commit.
 
@@ -590,7 +590,7 @@ Design that preserves the documented causal guarantee (a segment never overtakes
 ### Task 6: media-plane tests — remove sleep-based waits (SP7)
 
 **Files:**
-- Modify: `media-plane/src/trunk.rs`: `Trunk` struct + `publish_segment` (add a test-only counter); tests at 3795–3815, 3932–3950, 4900–4930, 5236–5252
+- Modify: `media-plane/src/trunk/mod.rs`: `Trunk` struct + `publish_segment` (add a test-only counter); tests at 3795–3815, 3932–3950, 4900–4930, 5236–5252
 - Modify: `media-plane/src/retention.rs` test at 724–770
 
 **Interfaces:** `#[cfg(test)] Trunk::stalled_publishers: AtomicUsize` (private) and `#[cfg(test)] fn wait_until_stalled(trunk: &Trunk, n: usize)` in `trunk::tests`, re-exported `pub(crate)` for `retention::tests`.

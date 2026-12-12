@@ -834,7 +834,7 @@ mod tests {
         // the segment close must not 404. Both behaviours below shipped as
         // multimux 0.2.1/0.2.2 bug fixes and are now asserted directly
         // against the live camera's own regression shape (see
-        // `hls-runtime/src/server/engine.rs`'s own tests for the same
+        // `hls-runtime/src/server/engine/mod.rs`'s own tests for the same
         // property at the `ServedEgress` layer; this test proves the axum
         // adapter preserves it end to end).
         let route = make_route();

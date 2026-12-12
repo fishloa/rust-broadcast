@@ -1092,7 +1092,7 @@ fn preload_hinted_part_blocks_until_produced_then_serves() {
     let woken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let woken2 = std::sync::Arc::clone(&woken);
     // HANG GUARD (issue #807): deliberately generous, same reasoning as
-    // `media-plane/src/trunk.rs`'s own `Trunk::listen()` wake tests --
+    // `media-plane/src/trunk/mod.rs`'s own `Trunk::listen()` wake tests --
     // the claim is "wakes rather than parking forever", not "wakes
     // within N seconds"; the publish happens on another thread, so a
     // tight bound would measure the machine's scheduler, not this code.
@@ -1170,7 +1170,7 @@ fn awaiting_part_is_bounded_by_await_policy_deadline() {
 // --- 3. a just-closed segment's final part still serves ---------------
 
 /// MUTATION VERIFIED: this behaviour depends entirely on
-/// `media_plane::trunk::SegmentWriter::publish_segment` (`media-plane/src/trunk.rs`) never
+/// `media_plane::trunk::SegmentWriter::publish_segment` (`media-plane/src/trunk/mod.rs`) never
 /// touching the live-part log. Simulating the old `MediaStore` bug here
 /// by having `resolve_resource` check `last_closed_segment() >= seq`
 /// ("this segment already closed -> NotFound") **before** checking

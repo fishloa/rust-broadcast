@@ -2,7 +2,7 @@
 
 Checkout: detached origin/main at `.worktree/audit` (HEAD 90a30b58e). Paths below are relative to that tree. Read-only audit; no cargo run, code read only.
 
-Reading guide. The origin that serves HLS is `multimux` (axum) over `hls_runtime::server::HlsOrigin` (`hls-runtime/src/server/engine.rs`, abbreviated EN) over a `media_plane::Trunk`. Segments are cut by `transmux` (`LlHlsSegmenter`, `StreamingTsHlsSegmenter`, `Segmenter`). Facts that drive many rows:
+Reading guide. The origin that serves HLS is `multimux` (axum) over `hls_runtime::server::HlsOrigin` (`hls-runtime/src/server/engine/mod.rs`, abbreviated EN) over a `media_plane::Trunk`. Segments are cut by `transmux` (`LlHlsSegmenter`, `StreamingTsHlsSegmenter`, `Segmenter`). Facts that drive many rows:
 
 - F1. The origin master playlist has exactly ONE `EXT-X-STREAM-INF` variant (EN:1278-1290). `broadcast_hls::MasterPlaylist` has no model for `EXT-X-MEDIA` renditions (broadcast-hls/src/lib.rs:3217-3262, only `variants`, `iframe_variants`, `extra_tags`). No origin code emits `EXT-X-MEDIA`, `CLOSED-CAPTIONS`, `SUBTITLES`, `CHARACTERISTICS` or `AUTOSELECT` (`git grep` over multimux/src and hls-runtime/src: zero non-test hits).
 - F2. All tracks of a program are muxed into every segment (LlHlsSegmenter and TS segmenter take every track; `CODECS` is the join of every track, EN:1227). There is no audio/video/subtitle rendition split and no track selection config in multimux.
