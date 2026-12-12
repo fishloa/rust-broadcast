@@ -998,6 +998,65 @@ impl Reader {
         Ok(())
     }
 
+    fn remember_carried_sidx(
+        &mut self,
+        index: &SegmentIndexBox,
+        range: ByteRange,
+        bytes: &[u8],
+        carried: OpaqueBox,
+    ) {
+        let repeated = self.seen_sidx_offsets.contains(&range.offset());
+        self.seen_sidx_times.push(index.earliest_presentation_time);
+        self.seen_sidx_offsets.push(range.offset());
+        let repeated = repeated
+            || self
+                .seen_sidx_times
+                .contains(&index.earliest_presentation_time)
+            || self
+                .index
+                .per_fragment_index
+                .iter()
+                .any(|slot| slot.first().is_some_and(|first| first.data == carried.data));
+
+        if self.sidx_count > 0 && !repeated {
+            if self.index.per_fragment_index.len() < self.config.limits.max_remembered_indexes {
+                if self.index.sidx.is_some() {
+                    self.index.sidx = None;
+                    let mut first_boxes = Vec::new();
+                    if let Some(first) = self.first_sidx.take() {
+                        first_boxes.push(first);
+                    }
+                    if let Some(first) = self.first_ssix.take() {
+                        first_boxes.push(first);
+                    }
+                    self.index.per_fragment_index.push(first_boxes);
+                    self.index.index_prefix.clear();
+                    self.index.index_suffix.clear();
+                }
+                if self
+                    .index
+                    .per_fragment_index
+                    .last()
+                    .is_some_and(|slot| slot.len() == 1)
+                {
+                    if let Some(slot) = self.index.per_fragment_index.last_mut() {
+                        slot[0] = carried.clone();
+                    }
+                } else {
+                    self.index
+                        .per_fragment_index
+                        .push(alloc::vec![carried.clone()]);
+                }
+            } else {
+                self.warn(Warning::CarryBudgetExceeded {
+                    box_type: *b"sidx",
+                    offset: range.offset(),
+                    size: bytes.len() as u64,
+                });
+            }
+        }
+    }
+
     fn carried_sidx(bytes: &[u8]) -> OpaqueBox {
         OpaqueBox::new(
             *b"sidx",
@@ -1060,55 +1119,7 @@ impl Reader {
             });
         }
         let carried = Self::carried_sidx(bytes);
-        let repeated = self.seen_sidx_offsets.contains(&range.offset());
-        self.seen_sidx_offsets.push(range.offset());
-        let repeated = repeated
-            || self
-                .seen_sidx_times
-                .contains(&index.earliest_presentation_time)
-            || self
-                .index
-                .per_fragment_index
-                .iter()
-                .any(|slot| slot.first().is_some_and(|first| first.data == carried.data));
-        self.seen_sidx_times.push(index.earliest_presentation_time);
-        if self.sidx_count > 0 && !repeated {
-            if self.index.per_fragment_index.len() < self.config.limits.max_remembered_indexes {
-                if self.index.sidx.is_some() {
-                    self.index.sidx = None;
-                    let mut first_boxes = Vec::new();
-                    if let Some(first) = self.first_sidx.take() {
-                        first_boxes.push(first);
-                    }
-                    if let Some(first) = self.first_ssix.take() {
-                        first_boxes.push(first);
-                    }
-                    self.index.per_fragment_index.push(first_boxes);
-                    self.index.index_prefix.clear();
-                    self.index.index_suffix.clear();
-                }
-                if self
-                    .index
-                    .per_fragment_index
-                    .last()
-                    .is_some_and(|slot| slot.len() == 1)
-                {
-                    if let Some(slot) = self.index.per_fragment_index.last_mut() {
-                        slot[0] = carried.clone();
-                    }
-                } else {
-                    self.index
-                        .per_fragment_index
-                        .push(alloc::vec![carried.clone()]);
-                }
-            } else {
-                self.warn(Warning::CarryBudgetExceeded {
-                    box_type: *b"sidx",
-                    offset: range.offset(),
-                    size: bytes.len() as u64,
-                });
-            }
-        }
+        self.remember_carried_sidx(&index, range, bytes, carried.clone());
         self.sidx_count = self.sidx_count.saturating_add(1);
         self.first_sidx = Some(carried);
         if self.index.sidx.is_none() {
@@ -1296,6 +1307,7 @@ mod repeated_sidx_tests {
         reader.accept_index(range, &bytes).expect("repeated index");
         assert_eq!(reader.sidx_count, 2);
         assert_eq!(reader.seen_sidx_offsets, [0, 0]);
+        assert_eq!(reader.seen_sidx_times.len(), 2);
         assert!(
             reader.index.per_fragment_index.is_empty(),
             "a repeated index does not open another carried slot"
