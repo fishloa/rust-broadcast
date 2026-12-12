@@ -869,6 +869,9 @@ struct SiTableInfo {
     name: &'static str,
     group: Option<Indicator>,
 }
+
+type SiTimeout = (u8, u64, Pid, u64, &'static str, Option<Indicator>);
+
 impl ConformanceMonitor {
     /// Create a monitor with the TR 101 290 thresholds and the caller's bound
     /// on the wire-keyed tables (see [`Config::max_tracked_si_keys`]).
@@ -2726,7 +2729,7 @@ impl ConformanceMonitor {
 
         // 3.2: SI_repetition_error — maximum interval for tracked SI tables.
         // Collect table_ids that need events, then emit outside the iteration.
-        let si_timeouts: Vec<(u8, u64, Pid, u64, &'static str, Option<Indicator>)> = self
+        let si_timeouts: Vec<SiTimeout> = self
             .si_timers
             .iter()
             .filter_map(|(&table_id, timer)| {
