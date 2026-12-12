@@ -1,7 +1,7 @@
 # dash-runtime: the live-origin engine (`server`, issue #4229)
 
 Status: shipped. `server` holds what an HTTP origin needs to serve a dynamic MPD, moved out of
-`multimux/src/output/dash.rs` and `multimux/src/route.rs`, which keep only the axum route. The
+`multimux/src/output/dash.rs` and `multimux/src/route/mod.rs`, which keep only the axum route. The
 MPD bytes are unchanged by the move: every multimux DASH golden and end-to-end test passes as it
 was written. Line numbers below are the moved code's new homes.
 
@@ -34,7 +34,7 @@ dash-runtime/tests/it/server_engine.rs   the owner-crate tests (cursor, Period s
 `multimux/src/output/dash.rs` keeps `DashOutput`, the `manifest.mpd` route, `MpdOrigin` (the
 `ServedEgress`), `render_mpd_at`/`render_ll_dash_mpd_at` (the route glue: resolve the program,
 take its `DashState` and window, answer `DashServing` from `RouteDash`) and the golden tests.
-`multimux/src/route.rs` keeps `ProgramServing::dash` (a `DashState`), the segment drain it feeds
+`multimux/src/route/mod.rs` keeps `ProgramServing::dash` (a `DashState`), the segment drain it feeds
 it from (`dash_cursor`, drained at the top of `dash_window_segments`), the track-spec accessors and
 the `cached_mpd` wrapper carrying the render counter.
 

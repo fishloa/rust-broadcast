@@ -76,12 +76,12 @@ let config: Config = serde_json::from_str(json).expect("valid JSON");
 (`multimux/examples/custom_scheme.rs`, `main`; there is **no** `Route::with_*`
 builder — `outputs`, `dvr`, `ts_hls_cut`, `subtitles` and friends are struct
 fields, not builder methods. The only `with_*` builders in this crate are
-`RouteConfig::with_*`/`RouteHandle::with_*` in `multimux/src/route.rs`, plus
+`RouteConfig::with_*`/`RouteHandle::with_*` in `multimux/src/route/mod.rs`, plus
 `DvrConfig` field assignment in `multimux/src/dvr.rs`.)
 
 - **Ingest credentials** ride on the input: `"auth": { "username", "password" }`
   or `{ "bearer_token" }` on `rtsp`/`ts_http`/`hls_pull`/`dash_pull`/
-  `smooth_pull` (`InputSpec` in `multimux/src/config.rs`).
+  `smooth_pull` (`InputSpec` in `multimux/src/config/mod.rs`).
 - **Output auth** is one `output_auth` for every route and every output
   (`OutputAuthSpec`: `basic`, `digest`, `bearer`, `forwarded`, `signed_url`,
   `custom`). `null` (the default) leaves everything open.
