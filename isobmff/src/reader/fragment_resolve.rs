@@ -1,5 +1,15 @@
 use super::*;
 
+struct TrackVectors {
+    tracks: Vec<TrackInfo>,
+    cursors: Vec<CursorSlot>,
+    crypto: Vec<Option<TrackCrypto>>,
+    iv_sizes: Vec<Option<u8>>,
+    decode_times: Vec<u64>,
+    sample_counts: Vec<u32>,
+    references: Vec<Vec<DataReferenceBase>>,
+}
+
 impl Reader {
     pub(super) fn accept_moov(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
         if self.movie.is_some() {
@@ -86,13 +96,15 @@ impl Reader {
                 "the movie states no track, so no sample can be played",
             ));
         }
-        let mut tracks = Vec::with_capacity(movie.tracks.len());
-        let mut cursors = Vec::new();
-        let mut crypto = Vec::with_capacity(movie.tracks.len());
-        let mut progressive_iv_sizes = Vec::with_capacity(movie.tracks.len());
-        let mut decode_times = Vec::with_capacity(movie.tracks.len());
-        let mut sample_counts = Vec::with_capacity(movie.tracks.len());
-        let mut sample_references = Vec::with_capacity(movie.tracks.len());
+        let mut vectors = TrackVectors {
+            tracks: Vec::with_capacity(movie.tracks.len()),
+            cursors: Vec::new(),
+            crypto: Vec::with_capacity(movie.tracks.len()),
+            iv_sizes: Vec::with_capacity(movie.tracks.len()),
+            decode_times: Vec::with_capacity(movie.tracks.len()),
+            sample_counts: Vec::with_capacity(movie.tracks.len()),
+            references: Vec::with_capacity(movie.tracks.len()),
+        };
         let mut dropped_tracks = Vec::new();
         for (index, trak) in movie.tracks.iter().enumerate() {
             if !self.build_one_track(
@@ -101,17 +113,20 @@ impl Reader {
                 trak,
                 range,
                 movie.mvex.is_some(),
-                &mut tracks,
-                &mut cursors,
-                &mut crypto,
-                &mut progressive_iv_sizes,
-                &mut decode_times,
-                &mut sample_counts,
-                &mut sample_references,
+                &mut vectors,
             )? {
                 dropped_tracks.push(index);
             }
         }
+        let TrackVectors {
+            mut tracks,
+            cursors,
+            crypto,
+            iv_sizes: progressive_iv_sizes,
+            decode_times,
+            sample_counts,
+            references: sample_references,
+        } = vectors;
         for index in dropped_tracks.into_iter().rev() {
             movie.tracks.remove(index);
         }
@@ -411,17 +426,12 @@ impl Reader {
         trak: &TrackBox,
         range: ByteRange,
         has_mvex: bool,
-        tracks: &mut Vec<TrackInfo>,
-        cursors: &mut Vec<CursorSlot>,
-        crypto_out: &mut Vec<Option<TrackCrypto>>,
-        iv_sizes: &mut Vec<Option<u8>>,
-        decode_times: &mut Vec<u64>,
-        sample_counts: &mut Vec<u32>,
-        sample_references: &mut Vec<Vec<DataReferenceBase>>,
+        vectors: &mut TrackVectors,
     ) -> Result<bool> {
         let built =
             raw_stsd_entries(source, index, &self.config.limits, range.offset()).and_then(|raw| {
-                if tracks
+                if vectors
+                    .tracks
                     .iter()
                     .any(|seen| seen.track_id == trak.tkhd.track_id)
                 {
@@ -469,7 +479,7 @@ impl Reader {
                 .map(|entry| SampleEncryptionGroupEntry::clone(entry))
                 .collect();
         }
-        let kept_index = tracks.len();
+        let kept_index = vectors.tracks.len();
         let mut declared_samples = 0u32;
         let bases = track_data_references(trak, &info.entries);
         let external = bases.contains(&DataReferenceBase::External);
@@ -519,7 +529,7 @@ impl Reader {
             self.report_table_defects(&info, table_range, &defects);
             if let Some(state) = state {
                 declared_samples = state.remaining();
-                cursors.push(CursorSlot {
+                vectors.cursors.push(CursorSlot {
                     track_index: kept_index,
                     state,
                 });
@@ -538,12 +548,16 @@ impl Reader {
             has_mvex,
             &mut self.reports,
         );
-        iv_sizes.push(track_crypto.as_ref().map(TrackCrypto::default_iv_size));
-        crypto_out.push(track_crypto);
-        decode_times.push(sample_table(trak).map_or(0, table_decode_end));
-        sample_counts.push(declared_samples);
-        sample_references.push(bases);
-        tracks.push(info);
+        vectors
+            .iv_sizes
+            .push(track_crypto.as_ref().map(TrackCrypto::default_iv_size));
+        vectors.crypto.push(track_crypto);
+        vectors
+            .decode_times
+            .push(sample_table(trak).map_or(0, table_decode_end));
+        vectors.sample_counts.push(declared_samples);
+        vectors.references.push(bases);
+        vectors.tracks.push(info);
         Ok(true)
     }
 

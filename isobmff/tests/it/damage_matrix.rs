@@ -682,7 +682,7 @@ fn a_zero_timescale_track_with_samples_is_dropped_and_reported() {
         dropped
             .location()
             .byte_range()
-            .is_some_and(|range| range.offset() > 0 && range.len() > 0),
+            .is_some_and(|range| range.offset() > 0 && !range.is_empty()),
         "the report locates the track: {dropped:?}"
     );
 }

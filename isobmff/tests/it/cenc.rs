@@ -877,14 +877,13 @@ fn fragmented_senc_subsamples_reach_the_reader() {
     let mut with_subsamples = 0usize;
     loop {
         match reader.step().expect("driver step") {
-            DriverStep::Sample(sample) => {
+            DriverStep::Sample(sample)
                 if sample
                     .aux
                     .as_ref()
-                    .is_some_and(|aux| !aux.subsamples.is_empty())
-                {
-                    with_subsamples += 1;
-                }
+                    .is_some_and(|aux| !aux.subsamples.is_empty()) =>
+            {
+                with_subsamples += 1;
             }
             DriverStep::Done => break,
             _ => {}
