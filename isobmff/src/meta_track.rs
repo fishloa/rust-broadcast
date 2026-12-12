@@ -39,8 +39,8 @@ use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, take_c_string, write_c_string};
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK,
-    box_len, parse_box, write_box_header, write_full_box_header,
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK, box_len, parse_box,
+    write_box_header, write_full_box_header,
 };
 use crate::error::{Error, Result};
 
