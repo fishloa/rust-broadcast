@@ -2658,9 +2658,7 @@ impl ConformanceMonitor {
     }
 
     /// Evaluate all presence/absence timeouts against the current time `t`.
-    fn check_presence_timeouts(&mut self, t: Duration) {
-        self.check_pat_timeout(t);
-
+    fn check_pmt_timeouts(&mut self, t: Duration) {
         // 1.5.a: PMT presence timeout per program_map_PID
         // Collect PIDs that need events, then emit outside the iteration.
         // A program_map_PID discovered in process_pat_section is armed from
@@ -2694,7 +2692,9 @@ impl ConformanceMonitor {
                 format!("no PMT section on program_map_PID 0x{pid:04X} within {interval_ms} ms"),
             );
         }
+    }
 
+    fn check_pid_timeouts(&mut self, t: Duration) {
         // 1.6: PID_error — referenced PID absence
         let pid_timeouts: Vec<(Pid, u64)> = self
             .es_trackings
@@ -2726,7 +2726,9 @@ impl ConformanceMonitor {
                 format!("referenced PID 0x{pid:04X} absent for > {period_secs} s"),
             );
         }
+    }
 
+    fn check_si_repetition(&mut self, t: Duration) {
         // 3.2: SI_repetition_error — maximum interval for tracked SI tables.
         // Collect table_ids that need events, then emit outside the iteration.
         let si_timeouts: Vec<SiTimeout> = self
@@ -2781,7 +2783,9 @@ impl ConformanceMonitor {
                 );
             }
         }
+    }
 
+    fn check_eit_pf_section_timers(&mut self, t: Duration) {
         // 3.6.a: one EIT_PF_actual section ('0' or '1') absent while its
         // partner keeps arriving. Both absent is the table-level 3.2 timer's.
         let eit_limit = self.config.si_eit_pf_interval;
@@ -2808,7 +2812,9 @@ impl ConformanceMonitor {
                 );
             }
         }
+    }
 
+    fn check_unreferenced_pids(&mut self, t: Duration) {
         // 3.4: Unreferenced_PID — a PID persisting beyond the presence
         // threshold without being referenced by the PAT/CAT/a PMT or one of
         // the well-known SI PIDs.
@@ -2840,6 +2846,15 @@ impl ConformanceMonitor {
                 ),
             );
         }
+    }
+
+    fn check_presence_timeouts(&mut self, t: Duration) {
+        self.check_pat_timeout(t);
+        self.check_pmt_timeouts(t);
+        self.check_pid_timeouts(t);
+        self.check_si_repetition(t);
+        self.check_eit_pf_section_timers(t);
+        self.check_unreferenced_pids(t);
     }
 }
 
