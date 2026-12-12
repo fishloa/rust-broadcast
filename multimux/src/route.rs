@@ -2639,6 +2639,67 @@ impl RouteHandle {
         self.window_segments_cap
     }
 
+    fn continue_numbering(
+        &self,
+        previous: Option<&ProgramContinuation>,
+        lower_bounds: &[u64],
+        program: ProgramId,
+        trunk: &Arc<Trunk>,
+    ) -> Option<(
+        hls_runtime::server::HlsContinuation,
+        dash_runtime::server::PresentationEpoch,
+    )> {
+        hls_runtime::server::HlsContinuation::after(previous.map(|p| p.tail), lower_bounds)
+            .map_err(|e| e.to_string())
+            .and_then(|hls| {
+                dash_runtime::server::PresentationEpoch::successor(
+                    previous.map(|p| p.epoch),
+                    hls.media_sequence_offset(),
+                    self.target_duration,
+                    jiff::Timestamp::now(),
+                )
+                .map(|epoch| (hls, epoch))
+                .map_err(|e| e.to_string())
+            })
+            .map_err(|error| {
+                tracing::error!(
+                    route = %self.name,
+                    ?program,
+                    %error,
+                    "cannot continue this program's numbering; program not published"
+                );
+                self.release_publisher(program, trunk);
+            })
+            .ok()
+    }
+
+    fn relocate_default_archives(
+        &self,
+        programs: &BTreeMap<ProgramId, Arc<ProgramServing>>,
+        program: ProgramId,
+        multi_program: bool,
+        dvb_service_id: Option<u16>,
+    ) {
+        if !multi_program || dvb_service_id.is_some() {
+            return;
+        }
+        let Some(config) = self.dvr_config() else {
+            return;
+        };
+        for (id, other) in programs {
+            if *id != program
+                && other.archive() == Some(crate::dvr::ProgramArchive::Default)
+                && let Some(number) = other.program_number
+            {
+                other.move_archive(
+                    crate::dvr::ProgramArchive::Program(number),
+                    config,
+                    self.container,
+                );
+            }
+        }
+    }
+
     fn release_publisher(&self, program: ProgramId, trunk: &Arc<Trunk>) {
         let mut active = self.active_publisher.write();
         if active
@@ -2746,33 +2807,10 @@ impl RouteHandle {
             .into_iter()
             .chain(archive_floors)
             .collect();
-        let continued = hls_runtime::server::HlsContinuation::after(
-            previous.as_ref().map(|p| p.tail),
-            &lower_bounds,
-        )
-        .map_err(|e| e.to_string())
-        .and_then(|hls| {
-            dash_runtime::server::PresentationEpoch::successor(
-                previous.as_ref().map(|p| p.epoch),
-                hls.media_sequence_offset(),
-                self.target_duration,
-                jiff::Timestamp::now(),
-            )
-            .map(|epoch| (hls, epoch))
-            .map_err(|e| e.to_string())
-        });
-        let (hls_continuation, epoch) = match continued {
-            Ok(continued) => continued,
-            Err(error) => {
-                tracing::error!(
-                    route = %self.name,
-                    ?program,
-                    %error,
-                    "cannot continue this program's numbering; program not published"
-                );
-                self.release_publisher(program, &trunk);
-                return;
-            }
+        let Some((hls_continuation, epoch)) =
+            self.continue_numbering(previous.as_ref(), &lower_bounds, program, &trunk)
+        else {
+            return;
         };
         let serving = match ProgramServing::new(
             program,
@@ -2807,23 +2845,7 @@ impl RouteHandle {
         {
             *serving.predecessor.lock() = Some(previous);
         }
-        if multi_program
-            && dvb_service_id.is_none()
-            && let Some(config) = self.dvr_config()
-        {
-            for (id, other) in programs.iter() {
-                if *id != program
-                    && other.archive() == Some(crate::dvr::ProgramArchive::Default)
-                    && let Some(program_number) = other.program_number
-                {
-                    other.move_archive(
-                        crate::dvr::ProgramArchive::Program(program_number),
-                        config,
-                        self.container,
-                    );
-                }
-            }
-        }
+        self.relocate_default_archives(&programs, program, multi_program, dvb_service_id);
         if let Some(displaced) = programs.insert(program, serving)
             && let Some(displaced_archive) = displaced.archive()
             && archive != Some(displaced_archive)
