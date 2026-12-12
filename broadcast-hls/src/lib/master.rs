@@ -274,95 +274,8 @@ impl MasterPlaylist {
             }
         }
         check_rendition_groups(&self.media)?;
-        // EXT-X-MEDIA rendition validation (RFC 8216bis §4.4.6.1).
-        for m in &self.media {
-            if m.group_id.is_empty() {
-                return Err(Error::hls_parse(
-                    0,
-                    "",
-                    "EXT-X-MEDIA GROUP-ID must be non-empty".to_string(),
-                ));
-            }
-            validate_quoted_string(&m.group_id, "EXT-X-MEDIA GROUP-ID")?;
-            if m.name.is_empty() {
-                return Err(Error::hls_parse(
-                    0,
-                    "",
-                    "EXT-X-MEDIA NAME must be non-empty".to_string(),
-                ));
-            }
-            validate_quoted_string(&m.name, "EXT-X-MEDIA NAME")?;
-            if m.media_type == MediaType::ClosedCaptions {
-                if m.uri.is_some() {
-                    return Err(Error::hls_parse(
-                        0,
-                        "",
-                        "EXT-X-MEDIA URI MUST NOT be present when TYPE is CLOSED-CAPTIONS"
-                            .to_string(),
-                    ));
-                }
-                if m.instream_id.is_none() {
-                    return Err(Error::hls_parse(
-                        0,
-                        "",
-                        "EXT-X-MEDIA INSTREAM-ID REQUIRED when TYPE is CLOSED-CAPTIONS".to_string(),
-                    ));
-                }
-            } else {
-                // URI allowed; instream_id optional
-            }
-            if m.forced && m.media_type != MediaType::Subtitles {
-                return Err(Error::hls_parse(
-                    0,
-                    "",
-                    "EXT-X-MEDIA FORCED MUST NOT be present unless TYPE is SUBTITLES".to_string(),
-                ));
-            }
-            if m.bit_depth.is_some() && m.media_type != MediaType::Audio {
-                return Err(Error::hls_parse(
-                    0,
-                    "",
-                    "EXT-X-MEDIA BIT-DEPTH MUST NOT be present unless TYPE is AUDIO".to_string(),
-                ));
-            }
-            if m.sample_rate.is_some() && m.media_type != MediaType::Audio {
-                return Err(Error::hls_parse(
-                    0,
-                    "",
-                    "EXT-X-MEDIA SAMPLE-RATE MUST NOT be present unless TYPE is AUDIO".to_string(),
-                ));
-            }
-            if m.channels.is_some() && m.media_type != MediaType::Audio {
-                return Err(Error::hls_parse(
-                    0,
-                    "",
-                    "EXT-X-MEDIA CHANNELS MUST NOT be present unless TYPE is AUDIO".to_string(),
-                ));
-            }
-            if let Some(uri) = &m.uri {
-                validate_uri(uri, "EXT-X-MEDIA URI")?;
-            }
-            if let Some(sri) = &m.stable_rendition_id {
-                validate_quoted_string(sri, "EXT-X-MEDIA STABLE-RENDITION-ID")?;
-            }
-            if let Some(ii) = &m.instream_id {
-                let v = ii.render();
-                validate_quoted_string(&v, "EXT-X-MEDIA INSTREAM-ID")?;
-                let closed_captions = m.media_type == MediaType::ClosedCaptions;
-                let cc_form = !matches!(ii, InstreamId::Other(_));
-                if closed_captions != cc_form {
-                    return Err(Error::InstreamIdTypeMismatch {
-                        media_type: m.media_type,
-                        value: v,
-                    });
-                }
-                if closed_captions {
-                    InstreamId::parse_closed_captions(&v)?;
-                }
-            }
-            if let Some(ch) = &m.channels {
-                validate_quoted_string(ch, "EXT-X-MEDIA CHANNELS")?;
-            }
+        for media_rendition in &self.media {
+            validate_media_rendition(media_rendition, (0, ""))?;
         }
         // CLOSED-CAPTIONS=NONE consistency.
         let none_used = self
@@ -909,24 +822,8 @@ pub(super) fn parse_media_rendition(
     };
 
     let group_id = require_attr(&attrs, "GROUP-ID", line_no, line, "EXT-X-MEDIA")?;
-    if group_id.is_empty() {
-        return Err(Error::hls_parse(
-            line_no,
-            line,
-            "EXT-X-MEDIA GROUP-ID must be non-empty".to_string(),
-        ));
-    }
-    validate_quoted_string(&group_id, "EXT-X-MEDIA GROUP-ID")?;
 
     let name = require_attr(&attrs, "NAME", line_no, line, "EXT-X-MEDIA")?;
-    if name.is_empty() {
-        return Err(Error::hls_parse(
-            line_no,
-            line,
-            "EXT-X-MEDIA NAME must be non-empty".to_string(),
-        ));
-    }
-    validate_quoted_string(&name, "EXT-X-MEDIA NAME")?;
 
     // URI
     let uri = attrs.get("URI").cloned();
@@ -936,9 +833,6 @@ pub(super) fn parse_media_rendition(
             line,
             "EXT-X-MEDIA URI MUST NOT be present when TYPE is CLOSED-CAPTIONS".to_string(),
         ));
-    }
-    if let Some(u) = &uri {
-        validate_uri(u, "EXT-X-MEDIA URI")?;
     }
 
     let language = attrs.get("LANGUAGE").cloned();
@@ -951,9 +845,6 @@ pub(super) fn parse_media_rendition(
     }
 
     let stable_rendition_id = attrs.get("STABLE-RENDITION-ID").cloned();
-    if let Some(s) = &stable_rendition_id {
-        validate_quoted_string(s, "EXT-X-MEDIA STABLE-RENDITION-ID")?;
-    }
 
     // DEFAULT / AUTOSELECT
     let default = parse_yes_no(&attrs, "DEFAULT")?.unwrap_or(false);
@@ -988,52 +879,17 @@ pub(super) fn parse_media_rendition(
     } else {
         None
     };
-    if media_type == MediaType::ClosedCaptions && instream_id.is_none() {
-        return Err(Error::hls_parse(
-            line_no,
-            line,
-            "EXT-X-MEDIA INSTREAM-ID REQUIRED when TYPE is CLOSED-CAPTIONS".to_string(),
-        ));
-    }
 
     // BIT-DEPTH / SAMPLE-RATE / CHANNELS only for AUDIO
-    let bit_depth = if let Some(v) = attrs.get("BIT-DEPTH") {
-        if media_type != MediaType::Audio {
-            return Err(Error::hls_parse(
-                line_no,
-                line,
-                "EXT-X-MEDIA BIT-DEPTH MUST NOT be present unless TYPE is AUDIO".to_string(),
-            ));
-        }
-        Some(parse_decimal_int(v, line_no, line, "BIT-DEPTH")?)
-    } else {
-        None
-    };
-    let sample_rate = if let Some(v) = attrs.get("SAMPLE-RATE") {
-        if media_type != MediaType::Audio {
-            return Err(Error::hls_parse(
-                line_no,
-                line,
-                "EXT-X-MEDIA SAMPLE-RATE MUST NOT be present unless TYPE is AUDIO".to_string(),
-            ));
-        }
-        Some(parse_decimal_int(v, line_no, line, "SAMPLE-RATE")?)
-    } else {
-        None
-    };
-    let channels = if let Some(v) = attrs.get("CHANNELS") {
-        if media_type != MediaType::Audio {
-            return Err(Error::hls_parse(
-                line_no,
-                line,
-                "EXT-X-MEDIA CHANNELS MUST NOT be present unless TYPE is AUDIO".to_string(),
-            ));
-        }
-        validate_quoted_string(v, "EXT-X-MEDIA CHANNELS")?;
-        Some(v.clone())
-    } else {
-        None
-    };
+    let bit_depth = attrs
+        .get("BIT-DEPTH")
+        .map(|v| parse_decimal_int(v, line_no, line, "BIT-DEPTH"))
+        .transpose()?;
+    let sample_rate = attrs
+        .get("SAMPLE-RATE")
+        .map(|v| parse_decimal_int(v, line_no, line, "SAMPLE-RATE"))
+        .transpose()?;
+    let channels = attrs.get("CHANNELS").cloned();
 
     // CHARACTERISTICS
     let characteristics = attrs
@@ -1070,7 +926,7 @@ pub(super) fn parse_media_rendition(
 
     // INSTREAM-ID version row 13 for non-CC is handled in version derivation.
 
-    Ok(MediaRendition {
+    let rendition = MediaRendition {
         media_type,
         uri,
         group_id,
@@ -1087,7 +943,9 @@ pub(super) fn parse_media_rendition(
         characteristics,
         channels,
         extra_attrs,
-    })
+    };
+    validate_media_rendition(&rendition, (line_no, line))?;
+    Ok(rendition)
 }
 
 /// Auto-detect init-segment changes across a sequence of segments and mark the
@@ -1136,4 +994,73 @@ pub fn mark_init_discontinuities(entries: &mut [(&[u8], &mut MediaSegment)]) {
             cur.1.discontinuous = true;
         }
     }
+}
+
+fn validate_media_rendition(rendition: &MediaRendition, at: (usize, &str)) -> Result<()> {
+    let fail = |reason: &'static str| Error::hls_parse(at.0, at.1, reason);
+    if rendition.group_id.is_empty() {
+        return Err(fail("EXT-X-MEDIA GROUP-ID must be non-empty"));
+    }
+    validate_quoted_string(&rendition.group_id, "EXT-X-MEDIA GROUP-ID")?;
+    if rendition.name.is_empty() {
+        return Err(fail("EXT-X-MEDIA NAME must be non-empty"));
+    }
+    validate_quoted_string(&rendition.name, "EXT-X-MEDIA NAME")?;
+    if rendition.media_type == MediaType::ClosedCaptions {
+        if rendition.uri.is_some() {
+            return Err(fail(
+                "EXT-X-MEDIA URI MUST NOT be present when TYPE is CLOSED-CAPTIONS",
+            ));
+        }
+        if rendition.instream_id.is_none() {
+            return Err(fail(
+                "EXT-X-MEDIA INSTREAM-ID REQUIRED when TYPE is CLOSED-CAPTIONS",
+            ));
+        }
+    }
+    if rendition.forced && rendition.media_type != MediaType::Subtitles {
+        return Err(fail(
+            "EXT-X-MEDIA FORCED MUST NOT be present unless TYPE is SUBTITLES",
+        ));
+    }
+    if rendition.bit_depth.is_some() && rendition.media_type != MediaType::Audio {
+        return Err(fail(
+            "EXT-X-MEDIA BIT-DEPTH MUST NOT be present unless TYPE is AUDIO",
+        ));
+    }
+    if rendition.sample_rate.is_some() && rendition.media_type != MediaType::Audio {
+        return Err(fail(
+            "EXT-X-MEDIA SAMPLE-RATE MUST NOT be present unless TYPE is AUDIO",
+        ));
+    }
+    if rendition.channels.is_some() && rendition.media_type != MediaType::Audio {
+        return Err(fail(
+            "EXT-X-MEDIA CHANNELS MUST NOT be present unless TYPE is AUDIO",
+        ));
+    }
+    if let Some(uri) = &rendition.uri {
+        validate_uri(uri, "EXT-X-MEDIA URI")?;
+    }
+    if let Some(sri) = &rendition.stable_rendition_id {
+        validate_quoted_string(sri, "EXT-X-MEDIA STABLE-RENDITION-ID")?;
+    }
+    if let Some(instream_id) = &rendition.instream_id {
+        let value = instream_id.render();
+        validate_quoted_string(&value, "EXT-X-MEDIA INSTREAM-ID")?;
+        let closed_captions = rendition.media_type == MediaType::ClosedCaptions;
+        let cc_form = !matches!(instream_id, InstreamId::Other(_));
+        if closed_captions != cc_form {
+            return Err(Error::InstreamIdTypeMismatch {
+                media_type: rendition.media_type,
+                value,
+            });
+        }
+        if closed_captions {
+            InstreamId::parse_closed_captions(&value)?;
+        }
+    }
+    if let Some(channels) = &rendition.channels {
+        validate_quoted_string(channels, "EXT-X-MEDIA CHANNELS")?;
+    }
+    Ok(())
 }
