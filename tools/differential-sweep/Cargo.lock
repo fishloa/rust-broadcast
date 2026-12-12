@@ -733,6 +733,7 @@ dependencies = [
  "isobmff",
  "parking_lot",
  "rtmp-runtime",
+ "st2022",
  "thiserror",
  "timed-metadata",
  "tracing",
@@ -1008,6 +1009,17 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "st2022"
+version = "0.7.0"
+dependencies = [
+ "broadcast-common",
+ "broadcast-core",
+ "rtp-packet",
+ "serde",
+ "thiserror",
+]
 
 [[package]]
 name = "st291"

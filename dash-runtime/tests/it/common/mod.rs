@@ -202,3 +202,123 @@ const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds =
     dash_runtime::limits::AddressBounds::for_profile(broadcast_core::Profile::Headend)
         .with_max_timeline_segments(1_000_000)
         .with_max_base_candidates(64);
+
+/// The `baseMediaDecodeTime` of a CMAF segment's first track fragment.
+pub fn tfdt(segment: &[u8]) -> u64 {
+    let child = |body: &[u8], kind: &[u8; 4]| {
+        isobmff::BoxIter::new(body)
+            .filter_map(Result::ok)
+            .find(|b| b.header.box_type.is(kind))
+            .map(|b| b.body.to_vec())
+            .unwrap()
+    };
+    let moof = child(segment, &isobmff::segments::MOOF);
+    let traf = child(&moof, &isobmff::movie_fragment::TRAF);
+    let body = child(&traf, &isobmff::movie_fragment::TFDT);
+    isobmff::movie_fragment::TrackFragmentBaseMediaDecodeTimeBox::parse_body(&body)
+        .unwrap()
+        .base_media_decode_time()
+}
+
+/// The `mfhd` sequence number of a CMAF segment's first movie fragment.
+pub fn mfhd_sequence(segment: &[u8]) -> u32 {
+    let moof = isobmff::BoxIter::new(segment)
+        .filter_map(Result::ok)
+        .find(|b| b.header.box_type.is(&isobmff::segments::MOOF))
+        .unwrap();
+    let mfhd = isobmff::BoxIter::new(moof.body)
+        .filter_map(Result::ok)
+        .find(|b| b.header.box_type.is(&isobmff::movie_fragment::MFHD))
+        .unwrap();
+    u32::from_be_bytes(mfhd.body[4..8].try_into().unwrap())
+}
+
+/// Whether the segment's leading `styp` lists `brand` (read from the raw
+/// bytes of the box, not through the box parser the producer wrote it with).
+pub fn styp_lists(segment: &[u8], brand: &[u8; 4]) -> bool {
+    let size = u32::from_be_bytes(segment[..4].try_into().unwrap()) as usize;
+    assert_eq!(&segment[4..8], b"styp", "a segment starts with styp");
+    segment[8..size].chunks(4).skip(2).any(|b| b == brand)
+}
+
+/// What FFmpeg makes of a CMAF track.
+pub struct Decoded {
+    /// Everything `ffmpeg -v error -f null` wrote to stderr.
+    pub errors: String,
+    /// Each packet's `(dts, duration, is key frame)` in file order.
+    pub packets: Vec<(i64, i64, bool)>,
+    /// How many frames the decoder returned.
+    pub frames: usize,
+}
+
+/// Decode `header` + `segments` with FFmpeg and read the packets back with
+/// ffprobe. `None` (after a loud skip) when the tools are absent and no
+/// require switch is set.
+pub fn ffmpeg_decode(who: &str, header: &[u8], segments: &[&[u8]]) -> Option<Decoded> {
+    use test_fixtures::process::{output_bounded, require_tool, tool};
+    if !require_tool("ffmpeg", "-version", "REQUIRE_FFMPEG")
+        || !require_tool("ffprobe", "-version", "REQUIRE_FFPROBE")
+    {
+        return None;
+    }
+    let dir = test_fixtures::process::scratch_dir(who);
+    let file = dir.path().join("track.mp4");
+    let mut image = header.to_vec();
+    for segment in segments {
+        image.extend_from_slice(segment);
+    }
+    std::fs::write(&file, image).unwrap();
+    let wait = std::time::Duration::from_secs(60);
+    let decode = output_bounded(
+        std::process::Command::new(tool("ffmpeg"))
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(&file)
+            .args(["-f", "null", "-"]),
+        wait,
+    )
+    .expect("ffmpeg runs");
+    assert!(decode.status.success(), "ffmpeg failed: {decode:?}");
+    let probe = output_bounded(
+        std::process::Command::new(tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-count_frames",
+                "-show_entries",
+                "packet=dts,duration,flags:stream=nb_read_frames",
+                "-of",
+                "csv=p=1",
+            ])
+            .arg(&file),
+        wait,
+    )
+    .expect("ffprobe runs");
+    assert!(probe.status.success(), "ffprobe failed: {probe:?}");
+    let text = String::from_utf8_lossy(&probe.stdout).into_owned();
+    let mut packets = Vec::new();
+    let mut frames = 0;
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split(',').collect();
+        match fields.as_slice() {
+            ["packet", dts, duration, flags, ..] => packets.push((
+                dts.parse()
+                    .unwrap_or_else(|e| panic!("ffprobe packet dts in {line:?}: {e}")),
+                duration
+                    .parse()
+                    .unwrap_or_else(|e| panic!("ffprobe packet duration in {line:?}: {e}")),
+                flags.contains('K'),
+            )),
+            ["stream", count, ..] => {
+                frames = count
+                    .parse()
+                    .unwrap_or_else(|e| panic!("ffprobe nb_read_frames in {line:?}: {e}"))
+            }
+            _ => {}
+        }
+    }
+    Some(Decoded {
+        errors: String::from_utf8_lossy(&decode.stderr).into_owned(),
+        packets,
+        frames,
+    })
+}

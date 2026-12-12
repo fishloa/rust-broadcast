@@ -1173,6 +1173,7 @@ pub(crate) fn input_kind_name(input: &crate::config::InputSpec) -> &'static str 
         #[cfg(feature = "whip")]
         Whip { .. } => "whip",
         DashifIngest { .. } => "dashif_ingest",
+        DashifInterface2 { .. } => "dashif_interface2",
         Srt { .. } => "srt",
         Custom { .. } => "custom",
         File { .. } => "file",

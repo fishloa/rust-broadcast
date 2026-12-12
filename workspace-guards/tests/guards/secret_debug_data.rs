@@ -19,6 +19,27 @@ pub const TABLE: &[Crate] = &[
         ct_compare: true,
     },
     Crate {
+        name: "dash-runtime",
+        allow: &[
+            (
+                "src/ingest/mod.rs",
+                "IngestState",
+                "`headers` is the set of Interface-1 representation ids whose init segment arrived, not HTTP headers",
+            ),
+            (
+                "src/cmcd.rs",
+                "CmcdError",
+                "`key` names the CMCD key (CTA-5004 `br`, `sid`, ...) a value was refused for, not a secret",
+            ),
+            (
+                "src/client/cmcd.rs",
+                "CmcdPlan",
+                "`keys` and `request_types` are the MPD's CMCD key list and request-type filter (ed6 5.13.7), not secrets",
+            ),
+        ],
+        ct_compare: true,
+    },
+    Crate {
         name: "dvb-ci-runtime",
         allow: &[],
         ct_compare: false,

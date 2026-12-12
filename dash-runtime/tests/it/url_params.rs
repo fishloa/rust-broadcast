@@ -420,3 +420,35 @@ fn same_origin_only_is_per_element() {
         "only the init parameter is same-origin"
     );
 }
+
+/// Review 3 m3: with `UrlQueryInfo@useMPDUrlQuery` and `ExtHttpHeaderInfo`
+/// the MPD request's query (where CDN tokens live) is copied into a request
+/// header, so an action's `Debug` names its headers and never prints their
+/// values.
+#[test]
+fn an_actions_debug_never_prints_a_header_value() {
+    let url = url::Url::parse("https://cdn.test/live/seg-1.m4s").unwrap();
+    let headers = vec![(
+        "X-Mpd-Query".to_owned(),
+        "hdnts=exp=1765000000~hmac=5ecre7".to_owned(),
+    )];
+    let actions = [
+        Action::FetchMpd {
+            url: url.clone(),
+            validators: Default::default(),
+            headers: headers.clone(),
+        },
+        Action::FetchImportedMpd {
+            id: 1,
+            url: url.clone(),
+            headers: headers.clone(),
+        },
+    ];
+    for action in actions {
+        let text = format!("{action:?} {action:#?}");
+        assert!(!text.contains("5ecre7"), "{text}");
+        assert!(!text.contains("hdnts"), "{text}");
+        assert!(text.contains("X-Mpd-Query"), "the header is named: {text}");
+        assert!(text.contains("seg-1.m4s"), "the URL stays: {text}");
+    }
+}

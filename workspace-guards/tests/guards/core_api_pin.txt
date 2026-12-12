@@ -65,6 +65,7 @@ damage::Damage::severity | #[must_use] pub const fn severity(&self) -> Severity
 damage::Damage::what | #[must_use] pub const fn what(&self) -> &'static str
 damage::Damage::with_byte_range | #[must_use] pub const fn with_byte_range(mut self, range: ByteRange) -> Self
 damage::Damage::with_cause | #[must_use] pub const fn with_cause(mut self, cause: WireError) -> Self
+damage::Damage::with_count | #[must_use] pub const fn with_count(mut self, count: u64) -> Self
 damage::Damage::with_fourcc | #[must_use] pub const fn with_fourcc(mut self, fourcc: [u8; FOURCC_LEN]) -> Self
 damage::Damage::with_location | #[must_use] pub const fn with_location(mut self, location: DamageLocation) -> Self
 damage::Damage::with_media_time | #[must_use] pub const fn with_media_time(mut self, range: MediaTimeRange) -> Self
@@ -88,11 +89,13 @@ damage::DamageKind::TrackDropped | TrackDropped
 damage::DamageKind::name | #[must_use] pub const fn name(&self) -> &'static str
 damage::DamageLocation | #[non_exhaustive] #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub struct DamageLocation
 damage::DamageLocation::byte_range | #[must_use] pub const fn byte_range(&self) -> Option<ByteRange>
+damage::DamageLocation::count | #[must_use] pub const fn count(&self) -> Option<u64>
 damage::DamageLocation::media_time | #[must_use] pub const fn media_time(&self) -> Option<MediaTimeRange>
 damage::DamageLocation::new | #[must_use] pub const fn new() -> Self
 damage::DamageLocation::ordinal | #[must_use] pub const fn ordinal(&self) -> Option<u64>
 damage::DamageLocation::track | #[must_use] pub const fn track(&self) -> Option<TrackId>
 damage::DamageLocation::with_byte_range | #[must_use] pub const fn with_byte_range(mut self, range: ByteRange) -> Self
+damage::DamageLocation::with_count | #[must_use] pub const fn with_count(mut self, count: u64) -> Self
 damage::DamageLocation::with_media_time | #[must_use] pub const fn with_media_time(mut self, range: MediaTimeRange) -> Self
 damage::DamageLocation::with_ordinal | #[must_use] pub const fn with_ordinal(mut self, ordinal: u64) -> Self
 damage::DamageLocation::with_track | #[must_use] pub const fn with_track(mut self, track: TrackId) -> Self
