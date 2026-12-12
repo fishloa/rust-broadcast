@@ -75,7 +75,6 @@ struct PcrStat {
     /// Largest backward step magnitude, in milliseconds (0 when none).
     max_backward_ms: f64,
     discontinuity_indicator_seen: bool,
-    #[allow(dead_code)]
     pcr_count: usize,
 }
 
@@ -234,6 +233,7 @@ fn pcr_indicators_match_the_tr101290_definition_on_every_fixture() {
         with_pcr += 1;
 
         // Oracle verdict: a signed step outside 0..100 ms without an indicator.
+        assert!(stats.iter().all(|(_, stat)| stat.pcr_count > 0));
         let expect_discontinuity = stats.iter().any(|(_, s)| {
             !s.discontinuity_indicator_seen
                 && (s.max_forward_ms > TR290_PCR_DISCONTINUITY_MS || s.max_backward_ms > 0.0)
