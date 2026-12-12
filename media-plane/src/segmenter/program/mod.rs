@@ -2522,9 +2522,6 @@ fn test_limits() -> SegmenterLimits {
     }
 }
 
-#[cfg(test)]
-mod tests;
-
 /// The third insertion site the pipeline property names: `media-plane`'s ingest
 /// path (`IngestSession` → `TrunkWriter` → `Trunk` → `ProgramSegmenter`).
 ///
@@ -3053,3 +3050,6 @@ impl SegmenterLimits {
         self
     }
 }
+
+#[cfg(test)]
+mod tests;

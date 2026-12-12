@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod trunk_limits_presets {
-    use crate::trunk::*;
     use crate::trunk::presets_impl::*;
+    use crate::trunk::*;
     use broadcast_core::Profile;
 
     #[test]

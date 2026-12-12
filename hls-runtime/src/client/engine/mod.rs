@@ -1615,7 +1615,7 @@ impl HlsClient {
         // backwards: its segments below the previous window are skipped.
         let mut lag_floor: Option<broadcast_hls::MediaSequence> = None;
         if self.last_media_sequence.is_some() {
-            match self.continuity(&playlist) {
+            match self.continuity(playlist) {
                 Continuity::Restart => self.restart_after_regression()?,
                 Continuity::OlderWindow => {
                     lag_floor = self.last_full_playlist.as_ref().map(|p| p.msn);
@@ -1623,7 +1623,7 @@ impl HlsClient {
                 // A window that continues forwards but starts past the next
                 // Media Sequence Number has jumped over segments: nothing
                 // requests them, so they are lost and reported here.
-                Continuity::Continues => self.report_media_sequence_gap(&playlist)?,
+                Continuity::Continues => self.report_media_sequence_gap(playlist)?,
                 Continuity::Lagging => {}
             }
         }
@@ -1636,7 +1636,7 @@ impl HlsClient {
 
         if !self.joined {
             self.joined = true;
-            self.join_start(&playlist)?;
+            self.join_start(playlist)?;
         }
         Ok(lag_floor)
     }

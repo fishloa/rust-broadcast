@@ -4110,10 +4110,10 @@ impl HlsOrigin {
         if let Some(response) = self.check_blocking_query(&query, self.public_msn(last_closed)) {
             return response;
         }
-        if let Some(msn) = query.hls_msn {
-            if !self.window_reaches(broadcast_hls::MediaSequence::new(msn)) {
-                return EgressResponse::pending(await_policy, now, now);
-            }
+        if let Some(msn) = query.hls_msn
+            && !self.window_reaches(broadcast_hls::MediaSequence::new(msn))
+        {
+            return EgressResponse::pending(await_policy, now, now);
         }
         match self.render_iframe_playlist(track_id, &media_playlist_name) {
             Ok(playlist) => EgressResponse::Ready {
