@@ -515,32 +515,33 @@ impl Serialize for ItemLocationBox {
             | fit_mask(fourth, NIBBLE_MASK, "index_size")?;
         cursor += 1;
         if self.super_type() == ILOC_VERSION_WIDE_ID {
-            buf[cursor..cursor + U32_LEN]
-                .copy_from_slice(&fit_u32(self.items.len(), "iloc item_count")?.to_be_bytes());
+            Writer::at(buf, cursor).u32(
+                fit_u32(self.items.len(), "iloc item_count")?,
+                "iloc item_count",
+            )?;
             cursor += U32_LEN;
         } else {
             let count = u16::try_from(self.items.len())
                 .map_err(|_| Error::InvalidInput("iloc item_count exceeds u16"))?;
-            buf[cursor..cursor + U16_LEN].copy_from_slice(&count.to_be_bytes());
+            Writer::at(buf, cursor).u16(count, "iloc item_count")?;
             cursor += U16_LEN;
         }
         for entry in &self.items {
             if self.super_type() == ILOC_VERSION_WIDE_ID {
-                buf[cursor..cursor + U32_LEN].copy_from_slice(&entry.item_id.get().to_be_bytes());
+                Writer::at(buf, cursor).u32(entry.item_id.get(), "iloc item_ID")?;
                 cursor += U32_LEN;
             } else {
                 let id = u16::try_from(entry.item_id.get())
                     .map_err(|_| Error::InvalidInput("iloc item_ID exceeds u16"))?;
-                buf[cursor..cursor + U16_LEN].copy_from_slice(&id.to_be_bytes());
+                Writer::at(buf, cursor).u16(id, "iloc item_ID")?;
                 cursor += U16_LEN;
             }
             if self.has_construction() {
                 let packed = u16::from(entry.construction_method.value());
-                buf[cursor..cursor + U16_LEN].copy_from_slice(&packed.to_be_bytes());
+                Writer::at(buf, cursor).u16(packed, "iloc construction_method")?;
                 cursor += U16_LEN;
             }
-            buf[cursor..cursor + U16_LEN]
-                .copy_from_slice(&entry.data_reference_index.to_be_bytes());
+            Writer::at(buf, cursor).u16(entry.data_reference_index, "iloc data_reference_index")?;
             cursor += U16_LEN;
             write_sized(
                 buf,
@@ -551,7 +552,7 @@ impl Serialize for ItemLocationBox {
             )?;
             let extents = u16::try_from(entry.extents.len())
                 .map_err(|_| Error::InvalidInput("iloc extent_count exceeds u16"))?;
-            buf[cursor..cursor + U16_LEN].copy_from_slice(&extents.to_be_bytes());
+            Writer::at(buf, cursor).u16(extents, "iloc extent_count")?;
             cursor += U16_LEN;
             for extent in &entry.extents {
                 if self.has_construction() && self.index_size > 0 {

@@ -3,29 +3,29 @@ use super::*;
 // hinf — Hint Statistics Box (§9.1.5)
 // ---------------------------------------------------------------------------
 
-macro_rules! stat_u64_box {
-    ($( $ty:ident , $fourcc:expr , $accessor:ident , $doc:literal ),* $(,)?) => {
+macro_rules! stat_box {
+    ($( $ty:ident , $fourcc:expr , $value:ty , $accessor:ident , $doc:literal ),* $(,)?) => {
         $(
             #[doc = $doc]
             #[derive(Debug, Clone, PartialEq, Eq, Default)]
             #[cfg_attr(feature = "serde", derive(serde::Serialize))]
             #[non_exhaustive]
             pub struct $ty {
-                value: u64,
+                value: $value,
                 #[cfg_attr(feature = "serde", serde(skip))]
                 trailing: Box<[u8]>,
             }
 
             impl $ty {
-                /// Build one with the given 64-bit value.
+                /// Build one with the given value.
                 #[must_use]
-                pub fn new(value: u64) -> Self {
+                pub fn new(value: $value) -> Self {
                     Self { value, trailing: Box::default() }
                 }
 
-                /// The 64-bit counter.
+                /// The counter value.
                 #[must_use]
-                pub const fn $accessor(&self) -> u64 {
+                pub const fn $accessor(&self) -> $value {
                     self.value
                 }
 
@@ -37,10 +37,15 @@ macro_rules! stat_u64_box {
 
                 /// Parse the payload after the 8-byte box header.
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
-                    need_in(body, U64_LEN, stringify!($ty))?;
+                    let len = core::mem::size_of::<$value>();
+                    need_in(body, len, stringify!($ty))?;
                     Ok(Self {
-                        trailing: body[U64_LEN..].into(),
-                        value: Reader::at(body, 0).u64(stringify!($ty))?,
+                        trailing: body[len..].into(),
+                        value: if core::mem::size_of::<$value>() == core::mem::size_of::<u64>() {
+                            Reader::at(body, 0).u64(stringify!($ty))? as $value
+                        } else {
+                            Reader::at(body, 0).u32(stringify!($ty))? as $value
+                        },
                     })
                 }
             }
@@ -57,15 +62,16 @@ macro_rules! stat_u64_box {
                 type Error = Error;
 
                 fn serialized_len(&self) -> usize {
-                    box_len(BOX_HEADER_MIN_SIZE + U64_LEN + self.trailing.len())
+                    box_len(BOX_HEADER_MIN_SIZE + core::mem::size_of::<$value>() + self.trailing.len())
                 }
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
                     let need = self.serialized_len();
                     need_out(buf, need, stringify!($ty))?;
                     let mut cursor = write_box_header(buf, &$fourcc, need)?;
-                    buf[cursor..cursor + U64_LEN].copy_from_slice(&self.value.to_be_bytes());
-                    cursor += U64_LEN;
+                    let len = core::mem::size_of::<$value>();
+                    buf[cursor..cursor + len].copy_from_slice(&self.value.to_be_bytes());
+                    cursor += len;
                     buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
                     cursor += self.trailing.len();
                     Ok(cursor)
@@ -75,170 +81,20 @@ macro_rules! stat_u64_box {
     };
 }
 
-stat_u64_box! {
-    TrpyBox, *b"trpy", bytes_sent, "Total bytes sent including the 12-byte RTP headers (`trpy`, §9.1.5).",
-    NumpBox, *b"nump", packets_sent, "Total packets sent (`nump`, §9.1.5).",
-    TpylBox, *b"tpyl", bytes_sent, "Total bytes sent excluding the RTP headers (`tpyl`, §9.1.5).",
-    DmedBox, *b"dmed", bytes_sent, "Total bytes sent from media tracks (`dmed`, §9.1.5).",
-    DimmBox, *b"dimm", bytes_sent, "Total bytes sent in immediate mode (`dimm`, §9.1.5).",
-    DrepBox, *b"drep", bytes_sent, "Total bytes in repeated packets (`drep`, §9.1.5).",
-}
-
-macro_rules! stat_u32_box {
-    ($( $ty:ident , $fourcc:expr , $accessor:ident , $doc:literal ),* $(,)?) => {
-        $(
-            #[doc = $doc]
-            #[derive(Debug, Clone, PartialEq, Eq, Default)]
-            #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-            #[non_exhaustive]
-            pub struct $ty {
-                value: u32,
-                #[cfg_attr(feature = "serde", serde(skip))]
-                trailing: Box<[u8]>,
-            }
-
-            impl $ty {
-                /// Build one with the given 32-bit value.
-                #[must_use]
-                pub fn new(value: u32) -> Self {
-                    Self { value, trailing: Box::default() }
-                }
-
-                /// The 32-bit value.
-                #[must_use]
-                pub const fn $accessor(&self) -> u32 {
-                    self.value
-                }
-
-                /// The bytes after the field, kept for rewrite.
-                #[must_use]
-                pub fn trailing(&self) -> &[u8] {
-                    &self.trailing
-                }
-
-                /// Parse the payload after the 8-byte box header.
-                pub fn parse_body(body: &[u8]) -> Result<Self> {
-                    need_in(body, U32_LEN, stringify!($ty))?;
-                    Ok(Self {
-                        trailing: body[U32_LEN..].into(),
-                        value: Reader::at(body, 0).u32(stringify!($ty))?,
-                    })
-                }
-            }
-
-            impl<'a> Parse<'a> for $ty {
-                type Error = Error;
-
-                fn parse(bytes: &'a [u8]) -> Result<Self> {
-                    Self::parse_body(typed_box(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?.payload())
-                }
-            }
-
-            impl Serialize for $ty {
-                type Error = Error;
-
-                fn serialized_len(&self) -> usize {
-                    box_len(BOX_HEADER_MIN_SIZE + U32_LEN + self.trailing.len())
-                }
-
-                fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-                    let need = self.serialized_len();
-                    need_out(buf, need, stringify!($ty))?;
-                    let mut cursor = write_box_header(buf, &$fourcc, need)?;
-                    buf[cursor..cursor + U32_LEN].copy_from_slice(&self.value.to_be_bytes());
-                    cursor += U32_LEN;
-                    buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
-                    cursor += self.trailing.len();
-                    Ok(cursor)
-                }
-            }
-        )*
-    };
-}
-
-stat_u32_box! {
-    TotlBox, *b"totl", bytes_sent, "Total bytes sent including the RTP headers as a 32-bit count (`totl`, §9.1.5).",
-    NpckBox, *b"npck", packets_sent, "Total packets sent as a 32-bit count (`npck`, §9.1.5).",
-    TpayBox, *b"tpay", bytes_sent, "Total bytes sent excluding the RTP headers as a 32-bit count (`tpay`, §9.1.5).",
-    PmaxBox, *b"pmax", bytes, "Largest packet sent including the RTP header (`pmax`, §9.1.5).",
-    DmaxBox, *b"dmax", time, "Longest packet duration in milliseconds (`dmax`, §9.1.5).",
-}
-
-macro_rules! stat_i32_box {
-    ($( $ty:ident , $fourcc:expr , $accessor:ident , $doc:literal ),* $(,)?) => {
-        $(
-            #[doc = $doc]
-            #[derive(Debug, Clone, PartialEq, Eq, Default)]
-            #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-            #[non_exhaustive]
-            pub struct $ty {
-                value: i32,
-                #[cfg_attr(feature = "serde", serde(skip))]
-                trailing: Box<[u8]>,
-            }
-
-            impl $ty {
-                /// Build one with the given signed value.
-                #[must_use]
-                pub fn new(value: i32) -> Self {
-                    Self { value, trailing: Box::default() }
-                }
-
-                /// The signed value.
-                #[must_use]
-                pub const fn $accessor(&self) -> i32 {
-                    self.value
-                }
-
-                /// The bytes after the field, kept for rewrite.
-                #[must_use]
-                pub fn trailing(&self) -> &[u8] {
-                    &self.trailing
-                }
-
-                /// Parse the payload after the 8-byte box header.
-                pub fn parse_body(body: &[u8]) -> Result<Self> {
-                    need_in(body, U32_LEN, stringify!($ty))?;
-                    Ok(Self {
-                        trailing: body[U32_LEN..].into(),
-                        value: Reader::at(body, 0).u32(stringify!($ty))? as i32,
-                    })
-                }
-            }
-
-            impl<'a> Parse<'a> for $ty {
-                type Error = Error;
-
-                fn parse(bytes: &'a [u8]) -> Result<Self> {
-                    Self::parse_body(typed_box(bytes, &$fourcc, concat!("expected ", stringify!($ty)))?.payload())
-                }
-            }
-
-            impl Serialize for $ty {
-                type Error = Error;
-
-                fn serialized_len(&self) -> usize {
-                    box_len(BOX_HEADER_MIN_SIZE + U32_LEN + self.trailing.len())
-                }
-
-                fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-                    let need = self.serialized_len();
-                    need_out(buf, need, stringify!($ty))?;
-                    let mut cursor = write_box_header(buf, &$fourcc, need)?;
-                    buf[cursor..cursor + U32_LEN].copy_from_slice(&self.value.to_be_bytes());
-                    cursor += U32_LEN;
-                    buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
-                    cursor += self.trailing.len();
-                    Ok(cursor)
-                }
-            }
-        )*
-    };
-}
-
-stat_i32_box! {
-    TminBox, *b"tmin", time, "Smallest relative transmission time in milliseconds (`tmin`, §9.1.5).",
-    TmaxBox, *b"tmax", time, "Largest relative transmission time in milliseconds (`tmax`, §9.1.5).",
+stat_box! {
+    TrpyBox, *b"trpy", u64, bytes_sent, "Total bytes sent including the 12-byte RTP headers (`trpy`, §9.1.5).",
+    NumpBox, *b"nump", u64, packets_sent, "Total packets sent (`nump`, §9.1.5).",
+    TpylBox, *b"tpyl", u64, bytes_sent, "Total bytes sent excluding the RTP headers (`tpyl`, §9.1.5).",
+    DmedBox, *b"dmed", u64, bytes_sent, "Total bytes sent from media tracks (`dmed`, §9.1.5).",
+    DimmBox, *b"dimm", u64, bytes_sent, "Total bytes sent in immediate mode (`dimm`, §9.1.5).",
+    DrepBox, *b"drep", u64, bytes_sent, "Total bytes in repeated packets (`drep`, §9.1.5).",
+    TotlBox, *b"totl", u32, bytes_sent, "Total bytes sent including the RTP headers as a 32-bit count (`totl`, §9.1.5).",
+    NpckBox, *b"npck", u32, packets_sent, "Total packets sent as a 32-bit count (`npck`, §9.1.5).",
+    TpayBox, *b"tpay", u32, bytes_sent, "Total bytes sent excluding the RTP headers as a 32-bit count (`tpay`, §9.1.5).",
+    PmaxBox, *b"pmax", u32, bytes, "Largest packet sent including the RTP header (`pmax`, §9.1.5).",
+    DmaxBox, *b"dmax", u32, time, "Longest packet duration in milliseconds (`dmax`, §9.1.5).",
+    TminBox, *b"tmin", i32, time, "Smallest relative transmission time in milliseconds (`tmin`, §9.1.5).",
+    TmaxBox, *b"tmax", i32, time, "Largest relative transmission time in milliseconds (`tmax`, §9.1.5).",
 }
 
 /// Maximum data rate over a period (`maxr`, §9.1.5).
