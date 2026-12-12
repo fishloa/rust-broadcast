@@ -245,6 +245,7 @@ name = "serve_rtsp"
 name = "custom_scheme"
 
 [dev-dependencies]
+rcgen            = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.0", default-features = false, features = ["h264", "hevc", "isobmff"] }
 quick-xml         = { workspace = true }
 test-fixtures = { path = "../test-fixtures" }

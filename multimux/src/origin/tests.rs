@@ -2499,6 +2499,7 @@ mod origin_tests {
             #[cfg(feature = "whip")]
             crate::config::InputSpec::Whip { .. } => true,
             crate::config::InputSpec::DashifIngest { .. } => true,
+            crate::config::InputSpec::DashifInterface2 { .. } => true,
             crate::config::InputSpec::File { .. } => true,
             crate::config::InputSpec::Custom { .. } => true,
         }

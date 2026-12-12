@@ -331,10 +331,15 @@ fn chain(links: u32, splitting: bool) -> Vec<u8> {
 
 #[test]
 fn a_long_construction_chain_resolves_without_deep_recursion() {
+    const SMALL_STACK: usize = 256 * 1024;
     let bytes = chain(ITEMS * 2, false);
-    let started = Instant::now();
-    let image = load(&bytes, limits()).expect("read");
-    assert!(started.elapsed() < WALL_BOUND);
+    let image = std::thread::Builder::new()
+        .stack_size(SMALL_STACK)
+        .spawn(move || load(&bytes, limits()))
+        .expect("spawn")
+        .join()
+        .expect("resolves the chain on a small stack")
+        .expect("read");
     let last = image
         .items()
         .iter()

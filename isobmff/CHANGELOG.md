@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `Vp9ConfigurationBox::rfc6381` and `rfc6381_for` write the optional codecs-string fields (`.CC.cp.tc.mc.FF`) when one of them states something other than its default, so a 4:4:4 or full-range stream is no longer named by the short form that stands for 4:2:0 legal range (VP Codec ISO Media File Format Binding, "Codecs Parameter String"; #4880).
+
 ### Changed
 
 - `ItemWriter::add_item_from_range` takes its already-bounded in-memory file image as `file_bytes`; the error text now names the image instead of a source (#4560).

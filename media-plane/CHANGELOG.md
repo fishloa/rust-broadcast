@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - The unused optional `serde` dependency is gone; the feature remains a no-op so enabling it does not break the current epoch. Its only user was the already-removed `TsHlsIdrFallback` `Deserialize` impl (#4566).
+### Added
+- `MergePolicy::Hitless2022_7 { bounds }`: SMPTE ST 2022-7 seamless protection switching in `ByteMerge` (#4536), over `st2022::seamless::SeamlessMerger`. Each source is a path; the merged messages are the reconstructed RTP stream in sequence order. `ByteMerge::take_damage` returns each run of packets no path delivered and each message the merger skipped; `ByteMerge::finish` gives up the holes still waited on at the end of input. A hitless merge counts the packets it holds against `max_queued` (`MergeConfigError::HitlessQueueTooSmall` when the queue cannot hold `MergeBounds::max_waiting(num_sources) + 1`); reports are kept apart, at most `max_queued` of them, the oldest dropped and counted by `ByteMerge::damage_dropped` when `take_damage` is not called, so an unread report never blocks the stream. `MergeConfigError::Hitless` carries a bounds error from the merger. Depends on `st2022`.
 
 ### Documentation
 

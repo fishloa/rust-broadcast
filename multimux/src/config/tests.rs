@@ -43,7 +43,7 @@ mod damage_policy_config_tests {
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-mod config_tests {
+mod tests {
     use super::super::*;
 
     fn config_with_input(input: &str, allow_open_ingest: bool) -> Config {
@@ -2522,6 +2522,167 @@ mod config_tests {
         }
         // The 1 GiB bound itself is allowed.
         dashif_cfg(r#", "max_object_bytes": 1073741824"#).expect("1 GiB allowed");
+    }
+
+    fn interface2_cfg(input_extra: &str, route_extra: &str) -> Result<Config> {
+        let json = format!(
+            r#"{{ "routes": [ {{ "name": "store", "input": {{ "type": "dashif_interface2", "listen": "127.0.0.1:8082" {input_extra} }} {route_extra} }} ] }}"#
+        );
+        let cfg: Config = serde_json::from_str(&json).expect("parses");
+        cfg.validate().map(|()| cfg)
+    }
+
+    /// A `dashif_interface2` route has no outputs: the defaults are kept, an
+    /// output is refused, and each bad limit names its field.
+    #[test]
+    fn dashif_interface2_input_defaults_and_validation() {
+        let cfg = interface2_cfg("", r#", "outputs": []"#).expect("valid");
+        let InputSpec::DashifInterface2 {
+            publishing_point,
+            on_full,
+            max_stored_objects,
+            ..
+        } = &cfg.routes[0].input
+        else {
+            panic!("wrong input");
+        };
+        assert_eq!(publishing_point, "/");
+        assert_eq!(*on_full, Interface2StoreFull::EvictOldestMedia);
+        assert_eq!(*max_stored_objects, None);
+        assert_eq!(
+            cfg.routes[0].input.open_ingest_listen(),
+            Some("127.0.0.1:8082")
+        );
+
+        let cfg = interface2_cfg(r#", "on_full": "refuse""#, r#", "outputs": []"#).unwrap();
+        let InputSpec::DashifInterface2 { on_full, .. } = &cfg.routes[0].input else {
+            panic!("wrong input");
+        };
+        assert_eq!(
+            on_full.policy(),
+            dash_runtime::ingest::interface2::receiver::StoreFull::Refuse
+        );
+        assert_eq!(on_full.to_string(), "refuse");
+
+        for (input_extra, route_extra, field) in [
+            ("", "", ConfigField::RoutesOutputs),
+            ("", r#", "outputs": ["llhls"]"#, ConfigField::RoutesOutputs),
+            (
+                r#", "max_stored_objects": 0"#,
+                r#", "outputs": []"#,
+                ConfigField::RoutesInputMaxStoredObjects,
+            ),
+            (
+                r#", "max_stored_bytes": 0"#,
+                r#", "outputs": []"#,
+                ConfigField::RoutesInputMaxStoredBytes,
+            ),
+            (
+                r#", "max_object_bytes": 0"#,
+                r#", "outputs": []"#,
+                ConfigField::RoutesInputMaxObjectBytes,
+            ),
+            (
+                r#", "publishing_point": "x""#,
+                r#", "outputs": []"#,
+                ConfigField::RoutesInputPublishingPoint,
+            ),
+        ] {
+            match interface2_cfg(input_extra, route_extra) {
+                Err(MultimuxError::ConfigInvalid { field: f, .. }) => {
+                    assert_eq!(f, field, "{input_extra} {route_extra}");
+                }
+                other => panic!("{input_extra} {route_extra}: got {other:?}"),
+            }
+        }
+        let debug = format!(
+            "{:?}",
+            interface2_cfg("", r#", "outputs": []"#).unwrap().routes[0].input
+        );
+        assert!(debug.starts_with("DashifInterface2"), "{debug}");
+    }
+
+    /// Every other input still needs an output.
+    #[test]
+    fn an_ordinary_route_still_needs_an_output() {
+        let json = r#"{ "routes": [ { "name": "cam", "input": { "type": "dashif_ingest", "listen": "127.0.0.1:8081" }, "outputs": [] } ] }"#;
+        let cfg: Config = serde_json::from_str(json).unwrap();
+        assert!(matches!(
+            cfg.validate(),
+            Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesOutputs,
+                ..
+            })
+        ));
+    }
+
+    /// A `dashif_push` output is checked by the engine's own rules at
+    /// config time.
+    #[test]
+    fn dashif_push_output_is_validated() {
+        let cfg_with = |output: &str| -> Result<Config> {
+            let json = format!(
+                r#"{{ "routes": [ {{ "name": "cam", "input": {{ "type": "dashif_ingest", "listen": "127.0.0.1:8081" }}, "outputs": ["llhls", {output}] }} ] }}"#
+            );
+            let cfg: Config = serde_json::from_str(&json).expect("parses");
+            cfg.validate().map(|()| cfg)
+        };
+        let cfg =
+            cfg_with(r#"{ "dashif_push": { "url": "http://rx/live", "delete_after_secs": 10 } }"#)
+                .expect("valid");
+        assert!(cfg.routes[0].outputs[1].is_push());
+        for (output, field) in [
+            (
+                r#"{ "dashif_push": { "url": "not a url" } }"#,
+                ConfigField::RoutesOutputsUrl,
+            ),
+            (
+                r#"{ "dashif_push": { "url": "rtmp://rx/live" } }"#,
+                ConfigField::RoutesOutputsUrl,
+            ),
+            (
+                r#"{ "dashif_push": { "url": "http://rx/live", "playlist_name": "a/b" } }"#,
+                ConfigField::RoutesOutputsPlaylistName,
+            ),
+            (
+                r#"{ "dashif_push": { "url": "http://rx/live", "delete_after_secs": -1 } }"#,
+                ConfigField::RoutesOutputsDeleteAfterSecs,
+            ),
+        ] {
+            match cfg_with(output) {
+                Err(MultimuxError::ConfigInvalid { field: f, .. }) => {
+                    assert_eq!(f, field, "{output}")
+                }
+                other => panic!("{output}: got {other:?}"),
+            }
+        }
+    }
+
+    /// Review m10: a body deadline `Duration` cannot hold is a config error,
+    /// not a panic when the route starts.
+    #[test]
+    fn dashif_body_timeout_out_of_duration_range_is_refused() {
+        match dashif_cfg(r#", "body_timeout_secs": 1e300"#) {
+            Err(MultimuxError::ConfigInvalid { field, .. }) => {
+                assert_eq!(field, ConfigField::RoutesInputBodyTimeoutSecs);
+            }
+            other => panic!("expected ConfigInvalid, got {other:?}"),
+        }
+    }
+
+    /// Characterization (#4538): each malformed publishing point is refused
+    /// naming the field.
+    #[test]
+    fn dashif_ingest_publishing_point_is_validated() {
+        for point in ["live", "/live?x=1", "/a//b"] {
+            match dashif_cfg(&format!(r#", "publishing_point": "{point}""#)) {
+                Err(MultimuxError::ConfigInvalid { field, .. }) => {
+                    assert_eq!(field, ConfigField::RoutesInputPublishingPoint, "{point}");
+                }
+                other => panic!("{point}: expected ConfigInvalid, got {other:?}"),
+            }
+        }
+        dashif_cfg(r#", "publishing_point": "/live""#).expect("valid point");
     }
 
     /// The route's `Debug` never prints an ingest credential.

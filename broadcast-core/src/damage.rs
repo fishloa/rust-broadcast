@@ -108,6 +108,7 @@ pub struct DamageLocation {
     track: Option<TrackId>,
     media_time: Option<MediaTimeRange>,
     ordinal: Option<u64>,
+    count: Option<u64>,
 }
 
 impl DamageLocation {
@@ -119,6 +120,7 @@ impl DamageLocation {
             track: None,
             media_time: None,
             ordinal: None,
+            count: None,
         }
     }
 
@@ -147,6 +149,13 @@ impl DamageLocation {
         self.ordinal
     }
 
+    /// How many consecutive units, from [`ordinal`](Self::ordinal), the
+    /// damage covers, when the reader counted them.
+    #[must_use]
+    pub const fn count(&self) -> Option<u64> {
+        self.count
+    }
+
     /// Record a byte range.
     #[must_use]
     pub const fn with_byte_range(mut self, range: ByteRange) -> Self {
@@ -172,6 +181,13 @@ impl DamageLocation {
     #[must_use]
     pub const fn with_ordinal(mut self, ordinal: u64) -> Self {
         self.ordinal = Some(ordinal);
+        self
+    }
+
+    /// Record how many consecutive units the damage covers.
+    #[must_use]
+    pub const fn with_count(mut self, count: u64) -> Self {
+        self.count = Some(count);
         self
     }
 }
@@ -385,6 +401,14 @@ impl Damage {
         self
     }
 
+    /// Record how many consecutive units, from the ordinal, the damage
+    /// covers.
+    #[must_use]
+    pub const fn with_count(mut self, count: u64) -> Self {
+        self.location = self.location.with_count(count);
+        self
+    }
+
     /// Record a four-character box/atom type.
     #[must_use]
     pub const fn with_fourcc(mut self, fourcc: [u8; FOURCC_LEN]) -> Self {
@@ -421,6 +445,9 @@ impl core::fmt::Display for Damage {
         }
         if let Some(ordinal) = self.location.ordinal() {
             write!(f, " #{ordinal}")?;
+        }
+        if let Some(count) = self.location.count() {
+            write!(f, " ({count} units)")?;
         }
         if let Some(fourcc) = self.fourcc {
             f.write_str(" [")?;
@@ -763,6 +790,16 @@ mod tests {
             DamageError::new(damage).to_string(),
             alloc::format!("damage policy refused: {text}")
         );
+    }
+
+    #[test]
+    fn a_count_records_how_many_units_from_the_ordinal() {
+        let damage = dropped().with_count(3);
+        assert_eq!(damage.location().count(), Some(3));
+        assert_eq!(damage.location().ordinal(), Some(7));
+        assert_eq!(dropped().location().count(), None);
+        assert_eq!(DamageLocation::new().with_count(2).count(), Some(2));
+        assert!(damage.to_string().contains(" #7 (3 units)"), "{damage}");
     }
 
     #[test]

@@ -108,7 +108,7 @@ pub struct PushTransportEgress<T: PushTransport> {
     /// Every sample before that first sync sample is dropped (all tracks, so
     /// audio does not run ahead of video). Never set when the selection has no
     /// video track.
-    awaiting_sync: bool,
+    sync_gate: transmux::live_join::SyncGate,
     /// Samples offered for a track outside the negotiated selection, dropped
     /// by [`PushEgress::send`].
     unselected_samples: u64,
@@ -140,7 +140,7 @@ impl<T: PushTransport> PushTransportEgress<T> {
             specs: Vec::new(),
             committed: false,
             outbound: VecDeque::new(),
-            awaiting_sync: false,
+            sync_gate: transmux::live_join::SyncGate::new(false),
             unselected_samples: 0,
             bytes_sent: 0,
         }
@@ -254,7 +254,8 @@ impl<T: PushTransport> PushEgress for PushTransportEgress<T> {
             return NegotiationOutcome::Error(SendMediaError::Mux(MuxError::NoCarriableTrack));
         }
         self.selection = TrackSelection::new(carriable.iter().map(|t| t.track_id).collect());
-        self.awaiting_sync = carriable.iter().any(|t| t.config.is_video());
+        self.sync_gate =
+            transmux::live_join::SyncGate::new(carriable.iter().any(|t| t.config.is_video()));
         self.specs = carriable;
         if let Some(muxer) = self.transport.media_muxer()
             && let Err(error) = muxer.set_tracks(&self.specs)
@@ -345,12 +346,8 @@ impl<T: PushTransport> PushEgress for PushTransportEgress<T> {
             );
             return Ok(());
         };
-        if self.awaiting_sync {
-            if carried_video && sample.flags.is_sync {
-                self.awaiting_sync = false;
-            } else {
-                return Ok(());
-            }
+        if !self.sync_gate.admit(carried_video, sample.flags.is_sync) {
+            return Ok(());
         }
         // The connection's muxer frames this sample directly, one message at a
         // time: no batch is built for it.

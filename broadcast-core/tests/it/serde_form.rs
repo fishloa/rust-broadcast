@@ -22,6 +22,7 @@ fn a_full_damage_report_serialises_to_its_pinned_form() {
         1_800,
     ))
     .with_ordinal(7)
+    .with_count(2)
     .with_fourcc(*b"trun")
     .with_cause(WireError::from(BufferTooShort::new(188, 100, "PES packet")))
     .with_recoverable_bytes(true);
@@ -35,7 +36,8 @@ fn a_full_damage_report_serialises_to_its_pinned_form() {
                 "byte_range": { "offset": 1880, "len": 188 },
                 "track": 3,
                 "media_time": { "timescale": 90000, "start": 900, "end": 1800 },
-                "ordinal": 7
+                "ordinal": 7,
+                "count": 2
             },
             "what": "PES packet",
             "fourcc": [116, 114, 117, 110],

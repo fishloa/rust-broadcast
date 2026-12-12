@@ -367,7 +367,54 @@ pub fn ffmpeg_whip() -> Result<OsString, String> {
     }
 }
 
-/// The gate for a capability lookup ([`ffprobe_dash`], [`ffmpeg_whip`]):
+/// Variable naming the `ffmpeg` build that publishes Enhanced RTMP (see
+/// [`ffmpeg_ertmp`]).
+pub const FFMPEG_ERTMP_ENV: &str = "RUST_BROADCAST_FFMPEG_ERTMP";
+
+/// An `ffmpeg` that publishes HEVC and Opus as Enhanced RTMP: it lists the
+/// `libx265` encoder and muxes `libopus` audio into FLV (FFmpeg 6.1 lists
+/// both encoders but refuses Opus in FLV). [`FFMPEG_ERTMP_ENV`], else
+/// `RUST_BROADCAST_FFMPEG`, else `ffmpeg` on `PATH`.
+///
+/// # Errors
+/// The candidate does not run, lacks `libx265`, or cannot mux Opus into FLV.
+pub fn ffmpeg_ertmp() -> Result<OsString, String> {
+    let program = capability_candidate(FFMPEG_ERTMP_ENV, "ffmpeg");
+    let encoders = probe_stdout(&program, "-encoders");
+    if !encoders.split_whitespace().any(|w| w == "libx265") {
+        return Err(format!(
+            "{program:?} has no libx265 encoder (or does not run); point {FFMPEG_ERTMP_ENV} at an ffmpeg with libx265 and libopus"
+        ));
+    }
+    let muxes_opus_in_flv = output_bounded(
+        Command::new(&program).args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=0.1",
+            "-c:a",
+            "libopus",
+            "-f",
+            "flv",
+            "-",
+        ]),
+        PROBE_DEADLINE,
+    )
+    .is_ok_and(|out| out.status.success());
+    if muxes_opus_in_flv {
+        Ok(program)
+    } else {
+        Err(format!(
+            "{program:?} cannot mux libopus into FLV (Enhanced RTMP audio; FFmpeg 6.1 cannot); point {FFMPEG_ERTMP_ENV} at a newer ffmpeg"
+        ))
+    }
+}
+
+/// The gate for a capability lookup ([`ffprobe_dash`], [`ffmpeg_whip`],
+/// [`ffmpeg_ertmp`]):
 /// returns the program when found. When it was not, panics if `env_name` or
 /// [`REQUIRE_EXTERNAL_TOOLS`] is set, and otherwise prints `SKIP` with the
 /// reason and returns `None`, so the caller returns.

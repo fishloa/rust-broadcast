@@ -45,18 +45,60 @@ const MESSAGE_QUEUE: usize = 64;
 /// The one HTTP client every pull uses: redirects are the session's to follow, and TLS is
 /// ring-backed with the platform trust roots (reqwest's own default, minus the aws-lc-rs provider).
 pub(crate) fn http_client() -> Result<reqwest::Client, String> {
+    http_client_with(None, None)
+}
+
+/// A TLS client certificate chain and its key, read from PEM files.
+pub(crate) type ClientIdentity = (
+    Vec<rustls::pki_types::CertificateDer<'static>>,
+    rustls::pki_types::PrivateKeyDer<'static>,
+);
+
+/// Read the certificate chain and key `spec` names, or say why they cannot
+/// be used.
+pub(crate) fn client_identity(
+    spec: &crate::config::ClientCertificateSpec,
+) -> Result<ClientIdentity, String> {
+    use rustls::pki_types::pem::PemObject;
+    let chain = rustls::pki_types::CertificateDer::pem_file_iter(&spec.certificate_pem_file)
+        .and_then(|certs| certs.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| format!("certificate {}: {e}", spec.certificate_pem_file))?;
+    if chain.is_empty() {
+        return Err(format!(
+            "certificate {}: no certificate",
+            spec.certificate_pem_file
+        ));
+    }
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&spec.private_key_pem_file)
+        .map_err(|e| format!("private key {}: {e}", spec.private_key_pem_file))?;
+    Ok((chain, key))
+}
+
+/// [`http_client`] presenting `identity` to a server that asks for a client
+/// certificate, and bounding connection setup by `connect_timeout`.
+pub(crate) fn http_client_with(
+    identity: Option<ClientIdentity>,
+    connect_timeout: Option<Duration>,
+) -> Result<reqwest::Client, String> {
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-    let tls = rustls::ClientConfig::builder_with_provider(provider)
+    let verified = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
         .with_platform_verifier()
-        .map_err(|e| e.to_string())?
-        .with_no_client_auth();
-    reqwest::Client::builder()
+        .map_err(|e| e.to_string())?;
+    let tls = match identity {
+        Some((chain, key)) => verified
+            .with_client_auth_cert(chain, key)
+            .map_err(|e| e.to_string())?,
+        None => verified.with_no_client_auth(),
+    };
+    let mut builder = reqwest::Client::builder()
         .use_preconfigured_tls(tls)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(timeout) = connect_timeout {
+        builder = builder.connect_timeout(timeout);
+    }
+    builder.build().map_err(|e| e.to_string())
 }
 
 /// Events handed to the driver between two yields to the runtime, so a large queued burst cannot

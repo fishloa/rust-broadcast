@@ -424,6 +424,11 @@ jobs:
       FFMPEG_WHIP_ARCHIVE: ffmpeg-n8.1.3-27-g8dca1586f4-linux64-gpl-8.1.tar.xz
       FFMPEG_WHIP_SHA256: 41e9c565594c390622cf968d82fa4135d9e9a11d06c1515644288cbc844e3380
       MULTIMUX_ALLOW_ORACLE_SKIP: ""
+      CMAF_INGEST_RECEIVER_VERSION: v1.15.3
+      # The module's `h1:` hash as sum.golang.org records it.
+      CMAF_INGEST_RECEIVER_SUM: "h1:s7Es7Ie3zHNQqcgwq21XkFZOFb7+2g4citOm3RFQKv0="
+      # livesim2 v1.15.3 states `go 1.27.3`; the build uses exactly this toolchain.
+      CMAF_INGEST_RECEIVER_GO: "1.27.5"
     steps:
       - uses: actions/checkout@v5
       - name: Private fixtures (Dolby Vision / HDR10 captures)
@@ -495,12 +500,35 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/mediamtx-bin"
           tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${RUNNER_TEMP}/mediamtx-bin" mediamtx
           echo "${RUNNER_TEMP}/mediamtx-bin" >> "$GITHUB_PATH"
+      # livesim2's cmaf-ingest-receiver is the DASH-IF Interface-1 reference
+      # receiver the dashif_cmaf_push suite pushes to: a pinned module version
+      # whose hash is checked against the one recorded here before it is
+      # built, with an exact Go toolchain (`GOTOOLCHAIN=local`: no other one
+      # is downloaded in its place).
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.CMAF_INGEST_RECEIVER_GO }}
+          cache: false
+      - name: Install cmaf-ingest-receiver (livesim2, pinned, hash-verified)
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          test "$(go env GOVERSION)" = "go${CMAF_INGEST_RECEIVER_GO}"
+          MODULE="github.com/Dash-Industry-Forum/livesim2@${CMAF_INGEST_RECEIVER_VERSION}"
+          SUM="$(go mod download -json "${MODULE}" | jq -r .Sum)"
+          test "${SUM}" = "${CMAF_INGEST_RECEIVER_SUM}"
+          go install "github.com/Dash-Industry-Forum/livesim2/cmd/cmaf-ingest-receiver@${CMAF_INGEST_RECEIVER_VERSION}"
+          test "$(go version -m "$(go env GOPATH)/bin/cmaf-ingest-receiver" | awk '$1 == "mod" { print $4 }')" = "${CMAF_INGEST_RECEIVER_SUM}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       # Ubuntu 24.04's ffmpeg is 6.1 and has no `whip` muxer (added in 7.1), so
       # the WHIP publisher suite gets its own ffmpeg: BtbN's month-end
       # autobuild (OpenSSL, no GnuTLS, `whip` muxer; the month-end releases are
       # the ones the project keeps), checked against the SHA-256 in that
-      # release's own `checksums.sha256`. Only `RUST_BROADCAST_FFMPEG_WHIP`
-      # points at it; every other suite keeps the distribution's ffmpeg.
+      # release's own `checksums.sha256`. `RUST_BROADCAST_FFMPEG_WHIP` and
+      # `RUST_BROADCAST_FFMPEG_ERTMP` (6.1 cannot mux Opus into FLV, which the
+      # Enhanced RTMP publish test needs) point at it; every other suite keeps
+      # the distribution's ffmpeg.
       - name: Install ffmpeg with the whip muxer (pinned, checksum-verified)
         run: |
           set -euo pipefail
@@ -509,6 +537,7 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/ffmpeg-whip"
           tar -xJf "${RUNNER_TEMP}/${FFMPEG_WHIP_ARCHIVE}" -C "${RUNNER_TEMP}/ffmpeg-whip" --strip-components=1
           echo "RUST_BROADCAST_FFMPEG_WHIP=${RUNNER_TEMP}/ffmpeg-whip/bin/ffmpeg" >> "$GITHUB_ENV"
+          echo "RUST_BROADCAST_FFMPEG_ERTMP=${RUNNER_TEMP}/ffmpeg-whip/bin/ffmpeg" >> "$GITHUB_ENV"
       # bun runs the SVTA `@svta/cml-cmcd` CMCD oracle (dash-runtime
       # `cmcd_oracle`), installed with `bun install --frozen-lockfile` from
       # the committed dash-runtime/tests/oracle/cmcd/bun.lock.

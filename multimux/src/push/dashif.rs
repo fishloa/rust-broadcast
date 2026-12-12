@@ -1,0 +1,290 @@
+//! DASH-IF Live Media Ingest Interface-2 push output (#4538, #4880): the
+//! route's fMP4 segments uploaded as an HLS or DASH presentation to a
+//! receiving entity.
+//!
+//! [`dash_runtime::ingest::interface2::sender::Sender`] decides every
+//! request, retry, give-up, redirect, challenge answer, discontinuity and
+//! delete; this driver feeds it the `Trunk`'s finished segments, the route's
+//! init segment and any loss its cursor reports, performs the requests it
+//! asks for with an HTTP client that follows no redirect itself (the engine
+//! does, §5.3 item 6) and presents the configured TLS client certificate,
+//! and logs what it reports. When the output stops it ends the stream
+//! (`EXT-X-ENDLIST`) and sends what is left before it returns.
+
+use std::sync::Arc;
+
+use bytes::Bytes;
+use dash_runtime::ingest::interface2::sender::{
+    DashManifest, DeletePolicy, OutboundRequest, OutgoingSegment, ResponseHead, Sender,
+    SenderConfig, SenderEvent, SenderLimits, SenderTimings, TransportFailure,
+};
+use media_plane::trunk::{SegmentCursorItem, Trunk};
+use tokio_util::sync::CancellationToken;
+
+use crate::clock::{HostClock, SystemHostClock};
+use crate::config::DashifPushSpec;
+use crate::defaults::TRUNK_WAKE_CAP;
+
+/// The media playlist name when the config gives none.
+const DEFAULT_PLAYLIST_NAME: &str = "media";
+
+/// The `User-Agent` every request carries (§5.1).
+const USER_AGENT: &str = concat!("multimux/", env!("CARGO_PKG_VERSION"));
+
+/// How long a stopping output keeps sending what is left: the end-of-stream
+/// playlist and anything queued before it.
+const END_DRAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The engine configuration of a `dashif_push` output whose session started
+/// at `started`, or the config field and reason it is refused for.
+pub(crate) fn sender_config(
+    spec: &DashifPushSpec,
+    started: jiff::Timestamp,
+) -> Result<SenderConfig, (crate::error::ConfigField, String)> {
+    use crate::error::ConfigField;
+    let publishing_point = url::Url::parse(&spec.url)
+        .map_err(|e| (ConfigField::RoutesOutputsUrl, format!("bad URL: {e}")))?;
+    let session = SenderConfig::session_url_at(&publishing_point, started)
+        .map_err(|e| (ConfigField::RoutesOutputsUrl, e.to_string()))?;
+    let delete = match spec.delete_after_secs {
+        None => DeletePolicy::Never,
+        Some(secs) => {
+            DeletePolicy::After(std::time::Duration::try_from_secs_f64(secs).map_err(|_| {
+                (
+                    ConfigField::RoutesOutputsDeleteAfterSecs,
+                    "must be finite and not negative".to_owned(),
+                )
+            })?)
+        }
+    };
+    let config = SenderConfig::new(
+        session,
+        spec.playlist_name
+            .as_deref()
+            .unwrap_or(DEFAULT_PLAYLIST_NAME),
+        USER_AGENT,
+        SenderTimings::for_profile(broadcast_core::Profile::Server),
+        SenderLimits::for_profile(broadcast_core::Profile::Server),
+        delete,
+    )
+    .map_err(|e| {
+        let field = match e {
+            dash_runtime::ingest::interface2::sender::SenderConfigError::InvalidSessionUrl => {
+                ConfigField::RoutesOutputsUrl
+            }
+            dash_runtime::ingest::interface2::sender::SenderConfigError::DeleteWaitOutOfRange => {
+                ConfigField::RoutesOutputsDeleteAfterSecs
+            }
+            _ => ConfigField::RoutesOutputsPlaylistName,
+        };
+        (field, e.to_string())
+    })?;
+    let config = match spec.manifest {
+        crate::config::PushManifest::Dash => config.with_dash(DashManifest::new(started)),
+        _ => config,
+    };
+    Ok(match &spec.auth {
+        Some(auth) => config.with_credentials(auth.to_credentials()),
+        None => config,
+    })
+}
+
+/// Run one `dashif_push` output over `trunk`, its init segment read from
+/// `init`, until `cancel` fires or an authentication failure stops it.
+pub(crate) async fn run_dashif_push<I>(
+    spec: &DashifPushSpec,
+    trunk: Arc<Trunk>,
+    init: I,
+    cancel: CancellationToken,
+) where
+    I: Fn() -> Option<Bytes>,
+{
+    let config = match sender_config(spec, jiff::Timestamp::now()) {
+        Ok(config) => config,
+        Err((field, reason)) => {
+            tracing::error!(%field, reason, "dashif push output skipped");
+            return;
+        }
+    };
+    let identity = match spec
+        .client_certificate
+        .as_ref()
+        .map(crate::source::client_host::client_identity)
+        .transpose()
+    {
+        Ok(identity) => identity,
+        Err(reason) => {
+            tracing::error!(reason, "dashif push output skipped: client certificate");
+            return;
+        }
+    };
+    let client = match crate::source::client_host::http_client_with(
+        identity,
+        Some(config.timings().connect_timeout),
+    ) {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::error!(%error, "dashif push: no HTTP client");
+            return;
+        }
+    };
+    drive_dashif_push(&client, trunk, init, config, cancel).await;
+}
+
+/// Drive one Interface-2 push session.
+pub(crate) async fn drive_dashif_push<I>(
+    client: &reqwest::Client,
+    trunk: Arc<Trunk>,
+    init: I,
+    config: SenderConfig,
+    cancel: CancellationToken,
+) where
+    I: Fn() -> Option<Bytes>,
+{
+    let clock = SystemHostClock::new();
+    let now = || broadcast_core::stage::Instant::from_micros(clock.mono_us());
+    tracing::info!(
+        session = %crate::redact::redact_destination(config.session_url().as_str()),
+        "dashif push starting"
+    );
+    let mut sender = Sender::new(config);
+    let mut cursor = trunk.subscribe_segments();
+    loop {
+        if sender.is_stopped() {
+            return;
+        }
+        if cancel.is_cancelled() {
+            finish(client, &mut sender, &now).await;
+            return;
+        }
+        while let Some(item) = cursor.poll() {
+            match item {
+                SegmentCursorItem::Segment(entry) => {
+                    if let Some(bytes) = init() {
+                        sender.on_init(bytes, now());
+                    }
+                    let segment = OutgoingSegment::new(entry.bytes.clone(), entry.duration)
+                        .with_discontinuous(entry.discontinuous);
+                    sender.on_segment(segment, now());
+                }
+                SegmentCursorItem::Terminated => {
+                    finish(client, &mut sender, &now).await;
+                    return;
+                }
+                other => {
+                    if let Some(damage) = other.damage() {
+                        tracing::warn!(?damage, "dashif push: segments lost before upload");
+                    }
+                    sender.on_lost();
+                }
+            }
+        }
+        while let Some(request) = sender.poll(now()) {
+            perform(client, &mut sender, request, &now).await;
+        }
+        log_events(&mut sender);
+        let wait = sender
+            .next_deadline()
+            .map(|at| at.saturating_duration_since(now()))
+            .unwrap_or(TRUNK_WAKE_CAP)
+            .min(TRUNK_WAKE_CAP);
+        tokio::select! {
+            () = cancel.cancelled() => {}
+            () = tokio::time::sleep(wait) => {}
+            () = async {
+                if let Some(listener) = trunk.listen() {
+                    listener.await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {}
+        }
+    }
+}
+
+/// End the stream and send what is left, for at most [`END_DRAIN`].
+async fn finish<F>(client: &reqwest::Client, sender: &mut Sender, now: &F)
+where
+    F: Fn() -> broadcast_core::stage::Instant,
+{
+    sender.on_end(now());
+    let drain = async {
+        while !sender.is_stopped() {
+            match sender.poll(now()) {
+                Some(request) => perform(client, sender, request, now).await,
+                None => match sender.next_deadline() {
+                    Some(at) => tokio::time::sleep(at.saturating_duration_since(now())).await,
+                    None => break,
+                },
+            }
+        }
+    };
+    let _ = tokio::time::timeout(END_DRAIN, drain).await;
+    log_events(sender);
+}
+
+async fn perform<F>(
+    client: &reqwest::Client,
+    sender: &mut Sender,
+    request: OutboundRequest,
+    now: &F,
+) where
+    F: Fn() -> broadcast_core::stage::Instant,
+{
+    let mut builder = client
+        .request(request.method.clone(), request.url.clone())
+        .header(reqwest::header::USER_AGENT, request.user_agent.as_str())
+        .body(request.body.clone());
+    if let Some(content_type) = request.content_type {
+        builder = builder.header(reqwest::header::CONTENT_TYPE, content_type);
+    }
+    if let Some(authorization) = request.authorization.as_deref() {
+        builder = builder.header(reqwest::header::AUTHORIZATION, authorization);
+    }
+    if let Some(deadline) = request.deadline {
+        builder = builder.timeout(deadline.saturating_duration_since(now()));
+    }
+    match builder.send().await {
+        Ok(response) => {
+            let header = |name: reqwest::header::HeaderName| {
+                response
+                    .headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let location = header(reqwest::header::LOCATION);
+            let challenge = header(reqwest::header::WWW_AUTHENTICATE);
+            let mut head = ResponseHead::new(response.status());
+            if let Some(location) = location.as_deref() {
+                head = head.with_location(location);
+            }
+            if let Some(challenge) = challenge.as_deref() {
+                head = head.with_www_authenticate(challenge);
+            }
+            sender.on_response(request.id, &head, now());
+        }
+        Err(error) => {
+            let failure = if error.is_timeout() {
+                TransportFailure::Timeout
+            } else {
+                TransportFailure::Aborted
+            };
+            sender.on_failure(request.id, failure, now());
+        }
+    }
+}
+
+fn log_events(sender: &mut Sender) {
+    while let Some(event) = sender.next_event() {
+        match &event {
+            SenderEvent::Uploaded { .. } | SenderEvent::Deleted { .. } => {
+                tracing::debug!(?event, "dashif push");
+            }
+            SenderEvent::Stopped { status } => {
+                tracing::error!(%status, "dashif push stopped: the receiver refused the credentials");
+            }
+            other => tracing::warn!(event = ?other, "dashif push"),
+        }
+    }
+}

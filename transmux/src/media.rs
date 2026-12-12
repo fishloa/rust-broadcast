@@ -223,6 +223,19 @@ impl CmafMuxStage {
         )?))
     }
 
+    /// The decode time `track`'s next sample continues from (the end of its
+    /// timeline so far), or `None` before its first sample.
+    #[must_use]
+    pub fn next_decode_time(&self, track: TrackId) -> Option<u64> {
+        let index = self.tracks.iter().position(|t| t.track_id == track)?;
+        self.track_started
+            .get(index)
+            .copied()
+            .unwrap_or(false)
+            .then(|| self.track_next_decode.get(index).copied())
+            .flatten()
+    }
+
     fn announce(&mut self, spec: TrackSpec) -> Result<()> {
         if self.writer.is_some() {
             return match self.tracks.iter().find(|t| t.track_id == spec.track_id) {

@@ -34,7 +34,7 @@ const CHANNEL_CAPACITY: usize = 64;
 /// Hard cap on one ingested object's body unless the route sets one.
 pub(crate) const DEFAULT_MAX_OBJECT_BYTES: usize = 64 * 1024 * 1024;
 const DEFAULT_MAX_BUFFERED_OBJECT_BYTES: usize = 8 * 1024 * 1024;
-const DEFAULT_BUFFERED_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const DEFAULT_BUFFERED_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 const DEFAULT_MAX_BUFFERED_SAMPLES: usize = 64;
 const DEFAULT_MAX_READ_BYTES: usize = 65_536;
 
@@ -327,7 +327,7 @@ impl IngestSession for TolerantSession {
 }
 
 /// Why reading a request body stopped.
-enum ReadBodyError {
+pub(crate) enum ReadBodyError {
     /// More than the cap.
     TooLarge,
     /// The route's buffered-bytes budget is spent by other requests.
@@ -351,7 +351,7 @@ const REFUSED_DRAIN_TIME: tokio::time::Duration = tokio::time::Duration::from_se
 /// then never learns why it was refused. Draining first means the answer is
 /// followed by an orderly close. A client that keeps sending past either
 /// bound is cut off.
-async fn discard_refused_body<B>(mut body: std::pin::Pin<&mut B>)
+pub(crate) async fn discard_refused_body<B>(mut body: std::pin::Pin<&mut B>)
 where
     B: http_body::Body,
 {
@@ -376,7 +376,7 @@ where
 
 /// The buffered bytes a request holds against its route's budget; dropping it
 /// returns them.
-struct BudgetHold(Option<OwnedSemaphorePermit>);
+pub(crate) struct BudgetHold(Option<OwnedSemaphorePermit>);
 
 impl BudgetHold {
     /// Reserve `n` more bytes, or `false` when the route's budget is spent.
@@ -400,14 +400,35 @@ impl BudgetHold {
 /// and more than `budget` allows across this route's concurrent requests.
 /// The returned hold keeps the bytes reserved until it is dropped. A refused
 /// body is drained (bounded) first, so the refusal is not lost to a reset.
-async fn read_limited(
+pub(crate) async fn read_limited(
     body: axum::body::Body,
     max: usize,
     budget: &Arc<Semaphore>,
 ) -> Result<(Bytes, BudgetHold), ReadBodyError> {
+    let mut buf: Vec<u8> = Vec::new();
+    let hold = read_frames(body, max, budget, |data| {
+        buf.extend_from_slice(&data);
+        Ok(())
+    })
+    .await?;
+    Ok((Bytes::from(buf), hold))
+}
+
+/// Hand each frame of `body` to `on_data` as it arrives, under the same
+/// per-frame `max` and `budget` checks as [`read_limited`]; a refusal of
+/// `on_data` ends the read like a refusal of the checks.
+pub(crate) async fn read_frames<F>(
+    body: axum::body::Body,
+    max: usize,
+    budget: &Arc<Semaphore>,
+    mut on_data: F,
+) -> Result<BudgetHold, ReadBodyError>
+where
+    F: FnMut(Bytes) -> Result<(), ReadBodyError>,
+{
     let mut body = std::pin::pin!(body);
     let mut hold = BudgetHold(None);
-    let mut buf: Vec<u8> = Vec::new();
+    let mut total = 0usize;
     while let Some(frame) =
         std::future::poll_fn(|cx| http_body::Body::poll_frame(body.as_mut(), cx)).await
     {
@@ -416,21 +437,22 @@ async fn read_limited(
             Err(_) => return Err(ReadBodyError::Broken),
         };
         if let Ok(data) = frame.into_data() {
-            let refusal = if buf.len().saturating_add(data.len()) > max {
+            let len = data.len();
+            let refusal = if total.saturating_add(len) > max {
                 Some(ReadBodyError::TooLarge)
-            } else if !hold.reserve(budget, data.len()) {
+            } else if !hold.reserve(budget, len) {
                 Some(ReadBodyError::OverBudget)
             } else {
-                None
+                on_data(data).err()
             };
             if let Some(refusal) = refusal {
                 discard_refused_body(body.as_mut()).await;
                 return Err(refusal);
             }
-            buf.extend_from_slice(&data);
+            total += len;
         }
     }
-    Ok((Bytes::from(buf), hold))
+    Ok(hold)
 }
 
 #[derive(Clone)]
@@ -935,6 +957,7 @@ async fn dashif_handler(
         meta.content_length = content_length;
         meta.chunked = chunked;
         meta.body_empty = body_empty;
+        let meta = meta.with_body(&body);
 
         let grouping = state.grouping.lock().clone();
         let kind = match classify(&meta, grouping.as_ref()) {

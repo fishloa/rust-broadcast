@@ -25,6 +25,7 @@ assert_eq!(&merge.poll().unwrap().0[..], b"next-packet");
 
 - Observe raw bytes without blocking a source? `ByteTap`, `TapPoint`, `examples/byte_merge_observer.rs`.
 - Reduce several byte inputs to one stream? `ByteMerge`, `MergePolicy`, `examples/byte_merge_observer.rs`.
+- Merge two redundant ST 2022-7 RTP paths without a switch-over gap? `MergePolicy::Hitless2022_7`, `ByteMerge::take_damage`, `st2022::seamless`.
 - Drive a protocol session into a trunk? `IngestDriver`, `ListenDriver`, `AdmittedDriver`, `IngestSession`, `examples/listen_admitted.rs`.
 - Publish and read samples and segments? `Trunk`, `TrunkWriter`, `SegmentCursor`, `SampleCursor`, `examples/segment_egress_retention.rs`.
 - Cut a programme into parts and segments? `ProgramSegmenter`, `examples/program_segmenter.rs`.

@@ -187,6 +187,55 @@ fn violating_differing_media() {
     ));
 }
 
+// The §6.2 items 16b/c identity is byte-exact: a template differing in the
+// CMAF file extension only is two templates and is refused. The DASH-IF
+// reference source used to name each track's objects with its own `.cmf?`
+// extension; this receiver no longer relaxes that difference.
+#[test]
+fn violating_templates_differing_only_in_the_cmaf_extension() {
+    let mpd = build_mpd();
+    let broken = mpd
+        .replace(
+            "chunk-stream$RepresentationID$-$Number$.m4s",
+            "chunk-stream$RepresentationID$-$Number$.cmfv",
+        )
+        .replacen(
+            "chunk-stream$RepresentationID$-$Number$.cmfv",
+            "chunk-stream$RepresentationID$-$Number$.cmfa",
+            1,
+        );
+    let err =
+        ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
+    assert!(matches!(
+        err,
+        IngestError::MpdTemplateMismatch { attr: "media", .. }
+    ));
+}
+
+#[test]
+fn violating_initializers_differing_only_in_the_cmaf_extension() {
+    let mpd = build_mpd();
+    let broken = mpd
+        .replace(
+            "init-stream$RepresentationID$.m4s",
+            "init-stream$RepresentationID$.cmfv",
+        )
+        .replacen(
+            "init-stream$RepresentationID$.cmfv",
+            "init-stream$RepresentationID$.cmfa",
+            1,
+        );
+    let err =
+        ManifestGrouping::from_mpd(broken.as_bytes(), &test_harness::limits::dash()).unwrap_err();
+    assert!(matches!(
+        err,
+        IngestError::MpdTemplateMismatch {
+            attr: "initialization",
+            ..
+        }
+    ));
+}
+
 #[test]
 fn violating_differing_init() {
     let mpd = build_mpd();

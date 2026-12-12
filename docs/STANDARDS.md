@@ -119,7 +119,7 @@ paths; every one of them is private-only now.
 | SMPTE ST 336 | KLV data encoding | 2017 | `st377-1`, `broadcast-common`, `transmux` | Partial | — | KLV framing (`broadcast_common::klv`); RFC 6597 carriage over RTP in `transmux`. |
 | SMPTE ST 378 | MXF Operational Pattern 1a | 378M-2004 | `st377-1` | Partial | `private/specs-verified/smpte/st377-1/st378-op1a.md` | |
 | SMPTE ST 2022-6 | HBRMT (SDI over IP) | 2012 | `st2022` | Full (payload header) | `private/specs-verified/smpte/st2022/st2022-6-framing.md` | |
-| SMPTE ST 2022-7 | Seamless protection switching | ST 2022-7:2019 (revision of ST 2022-7:2013), vendored | — | Not implemented | `private/specs-verified/smpte/st2022/st2022-7-hitless.md` | |
+| SMPTE ST 2022-7 | Seamless protection switching | ST 2022-7:2019 (revision of ST 2022-7:2013), vendored | `st2022` (`seamless`), `media-plane` (`MergePolicy::Hitless2022_7`) | Full for reception (§4, §6, §7 Table 1, Annex A) | `private/specs-verified/smpte/st2022/st2022-7-hitless.md` | No public capture; tested on two paths derived from a real RTP stream |
 | SMPTE RDD 29 | Dolby Atmos bitstream | 2019 | `rdd29` | Partial | `private/specs-verified/smpte/rdd29/rdd29.md` | Frame/element framing, bed and object definitions, audio data DLC. |
 | EBU R 128 | Loudness normalisation | November 2023 | `broadcast-loudness` | Full | `private/specs-verified/loudness/broadcast-loudness/r128-targets.md` | |
 | EBU Tech 3341 | Loudness metering (EBU Mode) | November 2023 | `broadcast-loudness` | Full | `private/specs-verified/loudness/broadcast-loudness/r128-metering.md` | Compliance signals are the test gate. |

@@ -1,6 +1,6 @@
 # DASH-IF Live Media Ingest — receiver design (Interface-1, CMAF ingest)
 
-Status: design, 2026-10-22. Spec: DASH-IF Live Media Ingest Protocol 1.3 (transcribed: `private/specs-md/dashif_live_media_ingest_v1.3.md`; §5 common, §6 Interface-1). Scope of v1 is the **receiver** side of **Interface-1**; sender (push output) and Interface-2 (DASH/HLS ingest) are later increments.
+Status: design, 2026-10-22. Spec: DASH-IF Live Media Ingest Protocol 1.3 (transcribed: `private/specs-md/dashif_live_media_ingest_v1.3.md`; §5 common, §6 Interface-1). Scope of v1 is the **receiver** side of **Interface-1**; the Interface-1 sender is a later increment. Interface-2 (DASH/HLS ingest), both ends, is section 7.
 
 ## 1. What is being built
 
@@ -64,3 +64,27 @@ After a TCP error the source reconnects and re-POSTs the **same POST_URL** (§5.
 * §6.4 switching-set signalling and §6.5/6.6 timed text/metadata track formats: transcribed; P1 only needs grouping, tracks of any kind are passed to the demuxer, but `emsg`/timed-metadata track handling must be checked against §6.6 before P3.
 * CMAF box constraints are referenced, not restated, by the DASH-IF text; the receiver only requires what `Mp4Demux` already parses. No claim of CMAF conformance validation beyond `transmux`'s fMP4/CMAF validator, whose rules rest on DASH-IF IOP v4.3, CTA-5001-E and what GPAC, FFmpeg and Bento4 write (the ISO/IEC 23000-19 text is not held).
 * `Streams(...)` keyword (deprecated, §6.2.9) exact syntax is not defined in the transcribed text; support it only if a real sender emits it (decision deferred to P1 with a fixture).
+
+## 7. Interface-2 (DASH and HLS ingest), #4538
+
+Spec: `private/specs-verified/dash/dashif-ingest/dashif-live-media-ingest-v1.3.md` §5, §7 (the §7.4 identifier still reads `http://dashif.org/ingest/v1.2/interface-2`).
+
+**Placement.** Both ends are sans-IO engines in `dash-runtime::ingest::interface2`, beside the Interface-1 core: the same specification, no I/O, no clock reads, and no `media-plane` dependency (Interface-2 needs no Trunk, so the module is outside the `server` feature). `multimux` holds two thin adapters and no protocol rule:
+
+| Piece | Where | Job |
+|---|---|---|
+| `object::Extension` | dash-runtime | Table 6 extensions, media types, object roles |
+| `receiver::Receiver` | dash-runtime | `admit` a request head (method, path, `Content-Type`, `Content-Length`) to `Store`/`Delete`/`Fetch` or a `Refusal` with its §5.3 status; `store`/`delete`/`fetch` the objects; the §7.3.4 order report; a bounded store (`ReceiverLimits`, `StoreFull::{Refuse, EvictOldestMedia}`) |
+| `sender::Sender` | dash-runtime | `on_init`/`on_segment`/`on_end` in, `poll` out one `OutboundRequest` at a time, `on_response`/`on_failure` back; renders the HLS playlist; retries, redirects, give-ups, discontinuities, deletes, the 403 stop |
+| `source::dashif_interface2` | multimux | axum listener: auth on writes, bounded body read, the engine's status back, GET/HEAD from the store |
+| `push::dashif` | multimux | Trunk segment cursor and init bytes into the sender, reqwest out |
+
+**Receiver decisions.** The order rules (§7.3.4) bind the source, and FFmpeg's DASH output sends the MPD before the segments it names, so the receiver never refuses on order: an HLS media playlist's unknown references are reported in `Stored::missing_references`. A DELETE of a path not held answers `200` (a source resends after a lost answer, §5.3 items 2-3). An oversized object is `400` (§5.3 5e, the catch-all), a full store `507` (§5.3 5d). Stored paths and references share one canonical form. A full store evicts the least recently written object among unnamed media and manifests, never the incoming object or what it names, so a manifest pins media only while it is newer than what it would displace and stale sessions cannot lock the store; an object that cannot fit is refused before anything is removed. Manifests are parsed by `ReceiverConfig::prepare` outside the host's lock and indexed once each. Uploads are held in progress (`begin`/`append`/`finish`) and served while they arrive (#4881): a reader follows one upload (`Receiver::follow`) and ends when another replaces it, never splicing two, and every reader shares the upload's frames. A folder's newest manifest outlives the unnamed media under it. Wrong write credentials are `403` (§5.3 item 4); reads go through the route's output auth; every object is served with this crate's media type and `nosniff`.
+
+**Sender decisions.** CMAF segments with an HLS playlist or (#4880) a DASH MPD whose `SegmentList` names the uploaded window, a Period per initialization segment, `@codecs` read from each. One request in flight (the §7.3.4 serial order, kept for DASH too). Redirects stay on the session's origin or an `https` upgrade; credentials come from `broadcast-auth`; the connect bound is §5.3 item 1's and a segment's upload deadline its duration. A playlist that fails while a segment waits behind it is superseded by the next playlist. A given-up segment goes to a bounded backlog and is sent again when idle; its playlist entry is not restored (the §7.1.3 note).
+
+**Oracles.** The receiver replays FFmpeg 8.1.2's recorded DASH and HLS Interface-2 sessions (`private/fixtures/dash/ingest-interface2/`) and must hold FFmpeg's bytes exactly; FFmpeg pushes live to multimux and ffprobe reads the result back; the sender is driven into the receiver with FFmpeg's own segments and must match FFmpeg's request shape.
+
+## 8. Interface-1 sender, #4882
+
+`dash-runtime::ingest::cmaf_sender::CmafSender`, beside the Interface-1 receiving core: the empty probe (§6.2 item 1, not retried: it only tests the receiver), the item-16 manifest once each track's first segment is known (`startNumber` 1 against the epoch of 16e, a track's first segment numbered from its `tfdt` so numbers and media times agree), or without one `Streams(<id>.<ext>)` for every object of a track (items 2 and 9; livesim2's `cmaf-ingest-receiver` takes it), each track's header before its segments, one numbered segment per body, the header again after an error (item 6) as one pending object with its own retry, redirect and challenge state, three-duration resend (§5.3 item 2), one request in flight per track. `dash-runtime::ingest::cmaf_source::CmafSource` muxes one CMAF track per stream track with `transmux::CmafMuxStage`, treats lost samples as a discontinuity and follows the track set (an added track re-sends the manifest, 16g); `multimux::push::cmaf` only reads the Trunk and performs the requests. The `prft`, `lmsg` and `slat` signalling (§6.2 items 17, 18, 21) is the producer's: the sender passes segments unchanged, and the route's muxer writes none of them yet.
