@@ -7,7 +7,9 @@ adaptation field, and reports the largest modular step between consecutive
 PCRs on each PID.
 
 Usage: max_pcr_step.py FILE [FILE...]
-Prints one line per (file, PID):  FILE pid=0xPPPP pcr_n=N max_step_ms=M discontinuity_indicator_seen=yes/no
+Prints one line per (file, PID): FILE pid=0xPPPP pcr_n=N max_forward_ms=F max_backward_ms=B discontinuity_indicator_seen=yes/no
+
+TR 101 290 2.3b: private/specs-verified/dvb/dvb-conformance/tr_101_290.md, Table 5.0b.
 """
 
 import sys
@@ -45,20 +47,21 @@ def max_step_ms(path):
     out = []
     for pid, seq in sorted(per_pid.items()):
         if len(seq) < 2:
-            out.append((pid, len(seq), 0.0, any(d for _, d in seq)))
+            out.append((pid, len(seq), 0, 0, any(d for _, d in seq)))
             continue
-        worst = 0
+        max_forward = 0
+        max_backward = 0
         disc_seen = False
         for (a, ad), (b, bd) in zip(seq, seq[1:]):
             disc_seen = disc_seen or ad or bd
             step = (b - a) % PCR_MODULUS
-            # A backward step (i.e. a wrapped/negative difference) is reported
-            # as a negative number: 2.3b is defined on the signed difference
-            # being outside 0..100 ms.
+            # TR 101 290 2.3b: the signed difference must lie in 0..100 ms.
             signed = step if step <= PCR_MODULUS // 2 else step - PCR_MODULUS
-            if abs(signed) > abs(worst):
-                worst = signed
-        out.append((pid, len(seq), worst * 1000.0 / CLOCK_27MHZ, disc_seen))
+            if signed > max_forward:
+                max_forward = signed
+            if signed < 0 and -signed > max_backward:
+                max_backward = -signed
+        out.append((pid, len(seq), max_forward, max_backward, disc_seen))
     return out
 
 
@@ -72,9 +75,11 @@ def main(argv):
         if not rows:
             print(f"{path}: no PCR")
             continue
-        for pid, n, step_ms, disc in rows:
+        for pid, n, forward, backward, disc in rows:
             print(
-                f"{path} pid=0x{pid:04X} pcr_n={n} max_step_ms={step_ms:.3f} "
+                f"{path} pid=0x{pid:04X} pcr_n={n} "
+                f"max_forward_ms={forward * 1000.0 / CLOCK_27MHZ:.3f} "
+                f"max_backward_ms={backward * 1000.0 / CLOCK_27MHZ:.3f} "
                 f"discontinuity_indicator_seen={'yes' if disc else 'no'}"
             )
     return 0
