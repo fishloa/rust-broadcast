@@ -4,15 +4,6 @@ use super::*;
 // ``mp4v``/``mp4a``/``mp4s``/``m4ae`` — ISO/IEC 14496-14 §5.6 (2003) / §6.7 (2020)
 // ---------------------------------------------------------------------------
 
-/// Parse an `esds` child box, writing its header back around its payload.
-pub(super) fn esds_from_child(child: &crate::box_support::OpaqueBox) -> Option<EsdsBox> {
-    let len = BOX_HEADER_MIN_SIZE + child.data.len();
-    let mut bytes = alloc::vec![0u8; len];
-    write_box_header(&mut bytes, &child.box_type, len).ok()?;
-    bytes[BOX_HEADER_MIN_SIZE..].copy_from_slice(&child.data);
-    EsdsBox::parse_box(&bytes).ok()
-}
-
 /// An MPEG-4 audio sample entry: the enhancement-layer entry `m4ae`
 /// (ISO/IEC 14496-14:2020 §6.7, read from the published edition,
 /// `private/specs-verified/mpeg/mp4/iso-iec-14496-14-2020-m4ae.md`) or the plain `mp4a` the crate already types
@@ -86,7 +77,7 @@ impl Mp4AudioEnhancementSampleEntry {
             .config_boxes
             .iter()
             .find(|b| b.box_type == Self::ESDS)
-            .and_then(esds_from_child)
+            .and_then(|child| EsdsBox::parse_body(&child.data).ok())
     }
 
     /// Parse an `m4ae` entry, box header included.
@@ -191,7 +182,7 @@ impl Mp4sSampleEntry {
         self.children
             .iter()
             .find(|b| b.box_type == Self::ESDS)
-            .and_then(esds_from_child)
+            .and_then(|child| EsdsBox::parse_body(&child.data).ok())
     }
 
     /// Parse a whole entry, box header included.

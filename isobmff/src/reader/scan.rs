@@ -566,10 +566,7 @@ impl Reader {
                 .with_fourcc(defect.fourcc)
                 .with_track(info.track_id);
             if let Some(range) = table_range {
-                damage = damage.with_byte_range(broadcast_core::range::ByteRange::new(
-                    range.offset(),
-                    range.len(),
-                ));
+                damage = damage.with_byte_range(crate::reader::helpers::to_core_range(range));
             }
             if dropped > 0 {
                 damage = damage.with_ordinal(dropped);
@@ -1001,36 +998,14 @@ impl Reader {
         Ok(())
     }
 
-    pub(super) fn accept_index(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
-        let index = match SegmentIndexBox::parse(bytes) {
-            Ok(index) => index,
-            Err(err) => {
-                // A `sidx` indexes fragments; it is not needed to play them,
-                // and the walk finds them without it.
-                self.skip_faulty(*b"sidx", range, err)?;
-                return Ok(());
-            }
-        };
-        let Some(timescale) = index.timescale else {
-            self.skip_faulty(*b"sidx", range, zero_timescale())?;
-            return Ok(());
-        };
-        if self.tolerated() && !index.trailing().is_empty() {
-            self.warn(Warning::TrailingBytes {
-                box_type: *b"sidx",
-                offset: range.offset(),
-                carried: u64::try_from(index.trailing().len()).unwrap_or(u64::MAX),
-            });
-        }
-        let carried = OpaqueBox::new(
-            *b"sidx",
-            bytes
-                .get(crate::box_types::BOX_HEADER_MIN_SIZE..)
-                .unwrap_or_default()
-                .to_vec(),
-        );
+    fn remember_carried_sidx(
+        &mut self,
+        index: &SegmentIndexBox,
+        range: ByteRange,
+        bytes: &[u8],
+        carried: OpaqueBox,
+    ) {
         let repeated = self.seen_sidx_offsets.contains(&range.offset());
-        self.seen_sidx_offsets.push(range.offset());
         let repeated = repeated
             || self
                 .seen_sidx_times
@@ -1040,7 +1015,9 @@ impl Reader {
                 .per_fragment_index
                 .iter()
                 .any(|slot| slot.first().is_some_and(|first| first.data == carried.data));
+        self.seen_sidx_offsets.push(range.offset());
         self.seen_sidx_times.push(index.earliest_presentation_time);
+
         if self.sidx_count > 0 && !repeated {
             if self.index.per_fragment_index.len() < self.config.limits.max_remembered_indexes {
                 if self.index.sidx.is_some() {
@@ -1078,33 +1055,75 @@ impl Reader {
                 });
             }
         }
+    }
+
+    fn carried_sidx(bytes: &[u8]) -> OpaqueBox {
+        OpaqueBox::new(
+            *b"sidx",
+            bytes
+                .get(crate::box_types::BOX_HEADER_MIN_SIZE..)
+                .unwrap_or_default()
+                .to_vec(),
+        )
+    }
+
+    fn segment_index_form(
+        index: &SegmentIndexBox,
+        timescale: Timescale,
+    ) -> crate::frag_layout::SegmentIndexForm {
+        crate::frag_layout::SegmentIndexForm {
+            version: index.version,
+            flags: index.flags,
+            reference_id: TrackId::new(index.reference_id),
+            timescale,
+            earliest_presentation_time: index.earliest_presentation_time,
+            reference_type: index.references.first().map_or(0, |r| r.reference_type),
+            sap_type: index.references.first().map_or(0, |r| r.sap_type),
+            reserved: index.reserved,
+            first_offset: index.first_offset,
+            references: index
+                .references
+                .iter()
+                .map(|reference| crate::frag_layout::SegmentIndexReference {
+                    reference_type: reference.reference_type,
+                    referenced_size: reference.referenced_size,
+                    duration: reference.subsegment_duration,
+                    starts_with_sap: reference.starts_with_sap,
+                    sap_type: reference.sap_type,
+                    sap_delta_time: reference.sap_delta_time,
+                })
+                .collect(),
+            fragments: index.references.len(),
+        }
+    }
+
+    pub(super) fn accept_index(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
+        let index = match SegmentIndexBox::parse(bytes) {
+            Ok(index) => index,
+            Err(err) => {
+                // A `sidx` indexes fragments; it is not needed to play them,
+                // and the walk finds them without it.
+                self.skip_faulty(*b"sidx", range, err)?;
+                return Ok(());
+            }
+        };
+        let Some(timescale) = index.timescale else {
+            self.skip_faulty(*b"sidx", range, zero_timescale())?;
+            return Ok(());
+        };
+        if self.tolerated() && !index.trailing().is_empty() {
+            self.warn(Warning::TrailingBytes {
+                box_type: *b"sidx",
+                offset: range.offset(),
+                carried: u64::try_from(index.trailing().len()).unwrap_or(u64::MAX),
+            });
+        }
+        let carried = Self::carried_sidx(bytes);
+        self.remember_carried_sidx(&index, range, bytes, carried.clone());
         self.sidx_count = self.sidx_count.saturating_add(1);
         self.first_sidx = Some(carried);
         if self.index.sidx.is_none() {
-            self.index.sidx = Some(crate::frag_layout::SegmentIndexForm {
-                version: index.version,
-                flags: index.flags,
-                reference_id: TrackId::new(index.reference_id),
-                timescale,
-                earliest_presentation_time: index.earliest_presentation_time,
-                reference_type: index.references.first().map_or(0, |r| r.reference_type),
-                sap_type: index.references.first().map_or(0, |r| r.sap_type),
-                reserved: index.reserved,
-                first_offset: index.first_offset,
-                references: index
-                    .references
-                    .iter()
-                    .map(|reference| crate::frag_layout::SegmentIndexReference {
-                        reference_type: reference.reference_type,
-                        referenced_size: reference.referenced_size,
-                        duration: reference.subsegment_duration,
-                        starts_with_sap: reference.starts_with_sap,
-                        sap_type: reference.sap_type,
-                        sap_delta_time: reference.sap_delta_time,
-                    })
-                    .collect(),
-                fragments: index.references.len(),
-            });
+            self.index.sidx = Some(Self::segment_index_form(&index, timescale));
         }
         let current = SegmentIndex {
             index,
@@ -1268,5 +1287,37 @@ impl Reader {
             return self.no_mfra(request);
         };
         self.reposition(offset)
+    }
+}
+
+#[cfg(test)]
+mod repeated_sidx_tests {
+    use super::*;
+
+    #[test]
+    fn a_repeated_sidx_is_counted_once_in_the_carried_index() {
+        let file = test_fixtures::read("dash/ondemand-sidx/v_dashinit.mp4");
+        let sidx = crate::box_types::BoxIter::new(&file)
+            .find_map(|item| item.ok().filter(|item| item.four_cc() == *b"sidx"))
+            .expect("a real sidx box");
+        let bytes = sidx.bytes.to_vec();
+        let mut reader = Reader::new(ReaderConfig::new(crate::limits::TEST_LIMITS));
+        let range = ByteRange::new(0, bytes.len() as u64);
+        reader.accept_index(range, &bytes).expect("first index");
+        reader.accept_index(range, &bytes).expect("repeated index");
+        assert_eq!(reader.sidx_count, 2);
+        assert_eq!(reader.seen_sidx_offsets, [0, 0]);
+        assert_eq!(reader.seen_sidx_times.len(), 2);
+        assert!(
+            reader.index.per_fragment_index.is_empty(),
+            "a repeated index does not open another carried slot"
+        );
+        assert!(
+            reader
+                .first_sidx
+                .as_ref()
+                .is_some_and(|carried| carried.data == bytes[BOX_HEADER_MIN_SIZE..]),
+            "the last carried index is remembered"
+        );
     }
 }
