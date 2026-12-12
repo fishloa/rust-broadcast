@@ -2832,6 +2832,49 @@ pub(crate) mod segmenter_tests {
     }
 
     #[test]
+    fn closed_captions_are_reported_once_across_two_pumps() {
+        let (trunk, writer) = counted_trunk();
+        writer.set_tracks(vec![track_spec(TrackId::new(1))]);
+        let mut segmenter = segmenter_for(&trunk, fmp4_config());
+        segmenter.observe_captions(TrackId::new(1), &cc_data_caption_au(), Some(0));
+        segmenter.observe_captions(TrackId::new(1), &cc_data_caption_au(), Some(90_000));
+        let mut events = Vec::new();
+
+        segmenter.pump(
+            ProgramId::new(0),
+            &trunk,
+            &mut events,
+            &NO_SIBLINGS,
+            stage::Instant::ZERO,
+        );
+        segmenter.pump(
+            ProgramId::new(0),
+            &trunk,
+            &mut events,
+            &NO_SIBLINGS,
+            stage::Instant::ZERO,
+        );
+
+        let reports = events
+            .iter()
+            .filter_map(|event| match event {
+                SegmenterEvent::ClosedCaptions {
+                    detected,
+                    languages,
+                } => Some((detected, languages)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(reports.len(), 1, "one one-shot report: {events:?}");
+        assert!(!reports[0].0.is_empty(), "a caption service was detected");
+        assert!(
+            reports[0].1.is_empty(),
+            "no declared caption languages on this track: {:?}",
+            reports[0].1
+        );
+    }
+
+    #[test]
     fn part_target_is_published_once_and_again_only_when_it_changes() {
         let (trunk, writer) = counted_trunk();
         writer.set_tracks(vec![track_spec(TrackId::new(1))]);
