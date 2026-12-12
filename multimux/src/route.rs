@@ -1511,17 +1511,17 @@ fn describe_archive(
 }
 
 /// Log, and count where a metric exists, one event of a recorder's life.
+fn count(metric: &'static str, route: &str, n: u64) {
+    metrics::counter!(metric, "route" => route.to_string()).increment(n);
+}
+
 pub(crate) fn log_lifecycle_event(route: &str, event: &dvr_runtime::lifecycle::LifecycleEvent) {
     use dvr_runtime::lifecycle::LifecycleEvent;
     match event {
         LifecycleEvent::Writer(event) => log_writer_event(route, *event),
         LifecycleEvent::Started => tracing::info!(route, "DVR recording started"),
         LifecycleEvent::ArchiveLocked { lock, retry_in } => {
-            metrics::counter!(
-                crate::prometheus::DVR_ARCHIVE_LOCKED_TOTAL,
-                "route" => route.to_string(),
-            )
-            .increment(1);
+            count(crate::prometheus::DVR_ARCHIVE_LOCKED_TOTAL, route, 1);
             tracing::warn!(
                 route,
                 lock = %lock.display(),
@@ -1530,11 +1530,7 @@ pub(crate) fn log_lifecycle_event(route: &str, event: &dvr_runtime::lifecycle::L
             );
         }
         LifecycleEvent::ProgrammeRetry { error } => {
-            metrics::counter!(
-                crate::prometheus::DVR_SI_ERRORS_TOTAL,
-                "route" => route.to_string(),
-            )
-            .increment(1);
+            count(crate::prometheus::DVR_SI_ERRORS_TOTAL, route, 1);
             tracing::warn!(
                 route,
                 error = %error,
@@ -1552,11 +1548,7 @@ pub(crate) fn log_lifecycle_event(route: &str, event: &dvr_runtime::lifecycle::L
             "DVR poll failed; the segment is retried on the next poll"
         ),
         LifecycleEvent::Panicked => {
-            metrics::counter!(
-                crate::prometheus::DVR_FAILED_TOTAL,
-                "route" => route.to_string(),
-            )
-            .increment(1);
+            count(crate::prometheus::DVR_FAILED_TOTAL, route, 1);
             tracing::error!(
                 route,
                 "DVR persist panicked; recording stopped for this program \
@@ -1564,11 +1556,7 @@ pub(crate) fn log_lifecycle_event(route: &str, event: &dvr_runtime::lifecycle::L
             );
         }
         LifecycleEvent::FinalFlushPanicked => {
-            metrics::counter!(
-                crate::prometheus::DVR_FAILED_TOTAL,
-                "route" => route.to_string(),
-            )
-            .increment(1);
+            count(crate::prometheus::DVR_FAILED_TOTAL, route, 1);
             tracing::error!(
                 route,
                 "DVR final flush panicked; its archive is released as it stands"
@@ -1580,16 +1568,12 @@ pub(crate) fn log_lifecycle_event(route: &str, event: &dvr_runtime::lifecycle::L
             error,
             cause: FlushCause::Finish,
         } => {
-            metrics::counter!(
+            count(
                 crate::prometheus::DVR_PREDECESSOR_FLUSH_FAILED_TOTAL,
-                "route" => route.to_string(),
-            )
-            .increment(1);
-            metrics::counter!(
-                crate::prometheus::DVR_GAP_SEGMENTS_TOTAL,
-                "route" => route.to_string(),
-            )
-            .increment(*lost);
+                route,
+                1,
+            );
+            count(crate::prometheus::DVR_GAP_SEGMENTS_TOTAL, route, *lost);
             tracing::error!(
                 route,
                 %archive,
@@ -1664,11 +1648,7 @@ fn log_writer_event(route: &str, event: dvr_runtime::WriterEvent) {
             );
         }
         WriterEvent::Gap { skipped } => {
-            metrics::counter!(
-                crate::prometheus::DVR_GAP_SEGMENTS_TOTAL,
-                "route" => route.to_string(),
-            )
-            .increment(skipped);
+            count(crate::prometheus::DVR_GAP_SEGMENTS_TOTAL, route, skipped);
             tracing::warn!(
                 route,
                 skipped,
@@ -1676,11 +1656,7 @@ fn log_writer_event(route: &str, event: dvr_runtime::WriterEvent) {
             );
         }
         WriterEvent::Rearmed { skipped } => {
-            metrics::counter!(
-                crate::prometheus::DVR_PIN_REARMED_TOTAL,
-                "route" => route.to_string(),
-            )
-            .increment(1);
+            count(crate::prometheus::DVR_PIN_REARMED_TOTAL, route, 1);
             tracing::warn!(
                 route,
                 policy = "stall",
