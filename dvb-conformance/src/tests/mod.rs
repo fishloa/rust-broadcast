@@ -4,11 +4,11 @@ mod sync_cc;
 mod timing;
 mod tstd;
 
+use crate::{Config, ConformanceMonitor, Indicator, Priority};
 use alloc::vec;
 use alloc::vec::Vec;
-use core::time::Duration;
-use mpeg_ts::pid::Pid;
 use broadcast_core::Serialize;
+use core::time::Duration;
 use dvb_si::descriptors::any::DescriptorLoop;
 use dvb_si::tables::eit::{EitKind, EitSection};
 use dvb_si::tables::nit::{NitKind, NitSection};
@@ -18,10 +18,10 @@ use dvb_si::tables::rst::RstSection;
 use dvb_si::tables::sdt::{SdtKind, SdtSection};
 use dvb_si::tables::tdt::TdtSection;
 use mpeg_ts::mux::SectionPacketiser;
+use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{
     AdaptationFieldControl, ContinuityCounter, ScramblingControl, TS_PACKET_SIZE, TsHeader,
 };
-use crate::{Config, ConformanceMonitor, Indicator, Priority};
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 const PID_PAT: u16 = 0x0000;
