@@ -859,13 +859,16 @@ fn tenc_with_nonzero_reserved_bytes_flags_and_tail_rewrites_exactly() {
 
 #[test]
 fn fragmented_senc_subsamples_reach_the_reader() {
-    use isobmff::driver::{DriverStep, FileReader};
     use isobmff::ReaderConfig;
+    use isobmff::driver::{DriverStep, FileReader};
 
     let path = test_fixtures::conformance("isobmff/tests/it/cenc.rs")
         .expect("the conformance corpus is checked out");
-    let file = std::fs::File::open(path.join("data/file_features").join("under_consideration/cenc/video_cenc_roll_frag1s.mp4"))
-        .expect("open the fragmented CENC file");
+    let file = std::fs::File::open(
+        path.join("data/file_features")
+            .join("under_consideration/cenc/video_cenc_roll_frag1s.mp4"),
+    )
+    .expect("open the fragmented CENC file");
     let mut reader = FileReader::new(
         file,
         ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(None),
@@ -887,5 +890,8 @@ fn fragmented_senc_subsamples_reach_the_reader() {
             _ => {}
         }
     }
-    assert!(with_subsamples > 0, "the senc subsample flag must reach the reader");
+    assert!(
+        with_subsamples > 0,
+        "the senc subsample flag must reach the reader"
+    );
 }

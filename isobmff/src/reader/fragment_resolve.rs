@@ -545,6 +545,13 @@ impl Reader {
             })
     }
 
+    fn cursor_slot(cursors: &[(usize, u64, u32)], index: usize) -> Option<(u64, u32)> {
+        cursors
+            .iter()
+            .find(|slot| slot.0 == index)
+            .map(|slot| (slot.1, slot.2))
+    }
+
     fn payload_bytes<'a>(mdats: impl IntoIterator<Item = &'a MdatRange>) -> u64 {
         mdats.into_iter().fold(0u64, |total, range| {
             total.saturating_add(range.end().saturating_sub(range.start()))
@@ -632,10 +639,8 @@ impl Reader {
                 continue;
             }
             present.push(track_id);
-            let running = cursors
-                .iter()
-                .find(|slot| slot.0 == index)
-                .map_or(self.decode_times[index], |slot| slot.1);
+            let running =
+                Self::cursor_slot(&cursors, index).map_or(self.decode_times[index], |slot| slot.0);
             let stated = match &traf.tfdt {
                 Some(tfdt) => tfdt.base_media_decode_time(),
                 None => running,
@@ -683,10 +688,8 @@ impl Reader {
                 fragment_aux(traf, self.crypto[index].as_ref(), ranges.len())?;
             key_index_width_unsettled |= !width_settled;
             let mut decode_time = stated;
-            let mut count = cursors
-                .iter()
-                .find(|slot| slot.0 == index)
-                .map_or(self.sample_counts[index], |slot| slot.2);
+            let mut count =
+                Self::cursor_slot(&cursors, index).map_or(self.sample_counts[index], |slot| slot.1);
             for (range, (aux, encryption_group)) in ranges.into_iter().zip(auxes) {
                 let composition_offset = i32::try_from(range.composition_offset).map_err(|_| {
                     Error::InvalidInput("sample composition offset leaves the signed 32-bit range")
