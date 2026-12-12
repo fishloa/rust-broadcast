@@ -104,11 +104,10 @@ fn unflagged_step(step_ms: i64) -> Run {
         .expect("pcr pid")
         .0;
     let bytes = with_pcr_step(&original, pid, STEPPED_PCR, step_ms);
-    let run = run_free(
+    run_free(
         config(CBR),
         vec![(InputId::new(0), input(Selection::All), bytes)],
-    );
-    run
+    )
 }
 
 #[test]
