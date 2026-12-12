@@ -204,7 +204,12 @@ suite dash-runtime-xsd -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}"
 # What the DASH-IF Interface-1 producer pushes, decoded by FFmpeg: a mid-GOP
 # start, lost media filled or left as a gap, the last segment
 # (REQUIRE_FFMPEG / REQUIRE_FFPROBE, set above, make a missing tool a failure).
-suite dash-runtime-cmaf-decode -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" cmaf_source
+# The CMAF decode oracle reads the packets back with the pinned ffmpeg 8.1
+# (the WHIP build): the distribution's 6.1 prints a packet field this suite
+# does not read as a number.
+RUST_BROADCAST_FFMPEG="$RUST_BROADCAST_FFMPEG_WHIP" \
+  RUST_BROADCAST_FFPROBE="${RUST_BROADCAST_FFMPEG_WHIP:+${RUST_BROADCAST_FFMPEG_WHIP%/*}/ffprobe}" \
+  suite dash-runtime-cmaf-decode -p dash-runtime "${common[@]}" --test it -- "${nocap[@]}" cmaf_source
 # livesim2's cmaf-ingest-receiver (go install
 # github.com/Dash-Industry-Forum/livesim2/cmd/cmaf-ingest-receiver@v1.15.3, the
 # version, module hash and Go toolchain the CI oracles job pins) is the DASH-IF
