@@ -1,5 +1,15 @@
 use super::*;
 
+struct TrackBuild {
+    info: TrackInfo,
+    cursor: Option<CursorSlot>,
+    crypto: Option<TrackCrypto>,
+    iv_size: Option<u8>,
+    decode_time: u64,
+    sample_count: u32,
+    references: Vec<DataReferenceBase>,
+}
+
 impl Reader {
     pub(super) fn accept_moov(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
         if self.movie.is_some() {
@@ -86,146 +96,34 @@ impl Reader {
                 "the movie states no track, so no sample can be played",
             ));
         }
-        let mut tracks = Vec::with_capacity(movie.tracks.len());
-        let mut cursors = Vec::new();
-        let mut crypto = Vec::with_capacity(movie.tracks.len());
-        let mut progressive_iv_sizes = Vec::with_capacity(movie.tracks.len());
-        let mut decode_times = Vec::with_capacity(movie.tracks.len());
-        let mut sample_counts = Vec::with_capacity(movie.tracks.len());
-        let mut sample_references = Vec::with_capacity(movie.tracks.len());
-        let mut dropped_tracks: Vec<usize> = Vec::new();
+        let mut builds = Vec::with_capacity(movie.tracks.len());
+        let mut dropped_tracks = Vec::new();
         for (index, trak) in movie.tracks.iter().enumerate() {
-            // A track whose own description, sample entries or sample table
-            // cannot be read costs that track: it is reported and the others
-            // still play.
-            let built = raw_stsd_entries(source, index, &self.config.limits, range.offset())
-                .and_then(|raw| {
-                    if tracks
-                        .iter()
-                        .any(|seen: &TrackInfo| seen.track_id == trak.tkhd.track_id)
-                    {
-                        return Err(Error::InvalidInput(
-                            "two tracks state the same track_ID (ISO/IEC 14496-12:2026 §8.3.2)",
-                        ));
-                    }
-                    self.check_opaque_stsd(trak, &raw)?;
-                    self.check_wave_esds(trak, &raw)?;
-                    self.check_uncompressed_ycbcr(trak, &raw);
-                    self.check_channel_layout(trak, &raw);
-                    let crypto = track_crypto(trak, &raw)?;
-                    let info = build_track_info(
-                        trak,
-                        raw,
-                        self.config.registry.as_ref(),
-                        &self.config.limits,
-                    )?;
-                    Ok((info, crypto))
-                });
-            let (mut info, track_crypto) = match built {
-                Ok(built) => built,
-                // A caller's cap binds in every mode.
-                Err(err) if self.tolerated() && !matches!(err, Error::LimitExceeded(_)) => {
-                    let located = stbl_range(source, index, &self.config.limits, range.offset())
-                        .or_else(|| trak_range(source, index, &self.config.limits, range.offset()));
-                    let mut report = track_dropped(located.map_or(0, |range| range.offset()));
-                    if let Some(range) = located {
-                        report = report
-                            .with_byte_range(crate::reader::helpers::to_core_range(range))
-                            .with_track(trak.tkhd.track_id);
-                    }
-                    self.reports.push_back(report);
-                    dropped_tracks.push(index);
-                    continue;
-                }
-                Err(err) => return Err(err),
-            };
-            if let Some(groups) = track_crypto
-                .as_ref()
-                .and_then(|crypto| crypto.groups.as_ref())
+            if let Some(build) =
+                self.build_one_track(source, index, trak, range, movie.mvex.is_some(), &builds)?
             {
-                info.encryption_groups = groups
-                    .entries()
-                    .iter()
-                    .map(|entry| SampleEncryptionGroupEntry::clone(entry))
-                    .collect();
-            }
-            let kept_index = tracks.len();
-            let mut declared_samples = 0u32;
-            let bases = track_data_references(trak, &info.entries);
-            let external = bases.contains(&DataReferenceBase::External);
-            if uses_unknown_data_entry(trak, &info.entries) {
-                self.report_with_dref(
-                    unknown_data_entry(info.track_id),
-                    source,
-                    index,
-                    range.offset(),
-                );
-            }
-            if external {
-                self.report_with_dref(external_data(info.track_id), source, index, range.offset());
-            }
-            // Offsets of another file say nothing about this one's length.
-            let file_len = if external {
-                None
+                builds.push(build);
             } else {
-                self.config.total_len
-            };
-            sample_references.push(bases);
-            if let Some(stbl) = sample_table(trak) {
-                let iv_size = track_crypto.as_ref().map(|crypto| {
-                    crate::sample_table::AuxInput::new(crypto.default_iv_size())
-                        .with_track_senc(crate::sample_table::track_senc(trak))
-                });
-                let table_range = stbl_range(source, index, &self.config.limits, range.offset());
-                let (state, defects) = if self.tolerated() {
-                    CursorState::tolerant(
-                        stbl,
-                        info.track_id,
-                        &self.config.limits,
-                        file_len,
-                        iv_size,
-                        Some(info.entries.len()),
-                    )?
-                } else {
-                    (
-                        Some(CursorState::new_counted(
-                            stbl,
-                            info.track_id,
-                            &self.config.limits,
-                            file_len,
-                            iv_size,
-                            Some(info.entries.len()),
-                        )?),
-                        Vec::new(),
-                    )
-                };
-                self.report_table_defects(&info, table_range, &defects);
-                if let Some(state) = state {
-                    declared_samples = state.remaining();
-                    cursors.push(CursorSlot {
-                        track_index: kept_index,
-                        state,
-                    });
-                }
+                dropped_tracks.push(index);
             }
-            let table_range = if sample_table(trak).is_some() {
-                stbl_range(source, index, &self.config.limits, range.offset())
-            } else {
-                None
-            };
-            inherit_duration(
-                &mut info,
-                trak,
-                table_range,
-                self.tolerated(),
-                movie.mvex.is_some(),
-                &mut self.reports,
-            );
-            progressive_iv_sizes.push(track_crypto.as_ref().map(TrackCrypto::default_iv_size));
-            crypto.push(track_crypto);
-            decode_times.push(sample_table(trak).map_or(0, table_decode_end));
-            sample_counts.push(declared_samples);
-            tracks.push(info);
+        }
+        let mut tracks = Vec::with_capacity(builds.len());
+        let mut cursors = Vec::new();
+        let mut crypto = Vec::with_capacity(builds.len());
+        let mut progressive_iv_sizes = Vec::with_capacity(builds.len());
+        let mut decode_times = Vec::with_capacity(builds.len());
+        let mut sample_counts = Vec::with_capacity(builds.len());
+        let mut sample_references = Vec::with_capacity(builds.len());
+        for build in builds {
+            tracks.push(build.info);
+            if let Some(cursor) = build.cursor {
+                cursors.push(cursor);
+            }
+            crypto.push(build.crypto);
+            progressive_iv_sizes.push(build.iv_size);
+            decode_times.push(build.decode_time);
+            sample_counts.push(build.sample_count);
+            sample_references.push(build.references);
         }
         for index in dropped_tracks.into_iter().rev() {
             movie.tracks.remove(index);
@@ -238,35 +136,7 @@ impl Reader {
             .map(|mvex| mvex.trex.clone())
             .unwrap_or_default();
         self.level_assignment = movie.mvex.as_ref().and_then(|mvex| mvex.leva.clone());
-        let mut movie_metadata = match movie.metadata(&self.config.limits) {
-            Ok(metadata) => metadata,
-            // The parse-time notes already named the atom that would not
-            // parse; losing the metadata view is all that costs.
-            Err(_) if self.tolerated() => None,
-            Err(err) => return Err(err),
-        };
-        if let Some(metadata) = movie_metadata.take() {
-            self.metadata = Some(MovieMetadata {
-                movie: metadata,
-                tracks: Vec::new(),
-            });
-        }
-        for trak in &movie.tracks {
-            let metadata = match trak.metadata(&self.config.limits) {
-                Ok(metadata) => metadata,
-                Err(_) if self.tolerated() => None,
-                Err(err) => return Err(err),
-            };
-            if let Some(metadata) = metadata {
-                self.metadata
-                    .get_or_insert_with(MovieMetadata::default)
-                    .tracks
-                    .push((trak.tkhd.track_id, metadata));
-            }
-        }
-        if let Some(metadata) = self.metadata.as_ref() {
-            apply_itunsmpb(&mut tracks, metadata);
-        }
+        self.gather_movie_metadata(&movie, &mut tracks)?;
         self.emitted_metadata = false;
         self.sample_references = sample_references;
         self.first_chunk = match crate::plan::first_chunk_offset(&movie) {
@@ -513,6 +383,185 @@ impl Reader {
         }
         self.clear_pending_fragment_meta();
         Ok(())
+    }
+
+    fn gather_movie_metadata(&mut self, movie: &MovieBox, tracks: &mut [TrackInfo]) -> Result<()> {
+        let mut movie_metadata = match movie.metadata(&self.config.limits) {
+            Ok(metadata) => metadata,
+            // The parse-time notes already named the atom that would not
+            // parse; losing the metadata view is all that costs.
+            Err(_) if self.tolerated() => None,
+            Err(err) => return Err(err),
+        };
+        if let Some(metadata) = movie_metadata.take() {
+            self.metadata = Some(MovieMetadata {
+                movie: metadata,
+                tracks: Vec::new(),
+            });
+        }
+        for trak in &movie.tracks {
+            let metadata = match trak.metadata(&self.config.limits) {
+                Ok(metadata) => metadata,
+                Err(_) if self.tolerated() => None,
+                Err(err) => return Err(err),
+            };
+            if let Some(metadata) = metadata {
+                self.metadata
+                    .get_or_insert_with(MovieMetadata::default)
+                    .tracks
+                    .push((trak.tkhd.track_id, metadata));
+            }
+        }
+        if let Some(metadata) = self.metadata.as_ref() {
+            apply_itunsmpb(tracks, metadata);
+        }
+        Ok(())
+    }
+
+    fn build_one_track(
+        &mut self,
+        source: &[u8],
+        index: usize,
+        trak: &TrackBox,
+        range: ByteRange,
+        has_mvex: bool,
+        tracks: &[TrackBuild],
+    ) -> Result<Option<TrackBuild>> {
+        // A track whose own description, sample entries or sample table
+        // cannot be read costs that track: it is reported and the others
+        // still play.
+        let built =
+            raw_stsd_entries(source, index, &self.config.limits, range.offset()).and_then(|raw| {
+                if tracks
+                    .iter()
+                    .any(|seen| seen.info.track_id == trak.tkhd.track_id)
+                {
+                    return Err(Error::InvalidInput(
+                        "two tracks state the same track_ID (ISO/IEC 14496-12:2026 §8.3.2)",
+                    ));
+                }
+                self.check_opaque_stsd(trak, &raw)?;
+                self.check_wave_esds(trak, &raw)?;
+                self.check_uncompressed_ycbcr(trak, &raw);
+                self.check_channel_layout(trak, &raw);
+                let crypto = track_crypto(trak, &raw)?;
+                let info = build_track_info(
+                    trak,
+                    raw,
+                    self.config.registry.as_ref(),
+                    &self.config.limits,
+                )?;
+                Ok((info, crypto))
+            });
+        let (mut info, track_crypto) = match built {
+            Ok(built) => built,
+            // A caller's cap binds in every mode.
+            Err(err) if self.tolerated() && !matches!(err, Error::LimitExceeded(_)) => {
+                let located = stbl_range(source, index, &self.config.limits, range.offset())
+                    .or_else(|| trak_range(source, index, &self.config.limits, range.offset()));
+                let mut report = track_dropped(located.map_or(0, |range| range.offset()));
+                if let Some(range) = located {
+                    report = report
+                        .with_byte_range(crate::reader::helpers::to_core_range(range))
+                        .with_track(trak.tkhd.track_id);
+                }
+                self.reports.push_back(report);
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
+        };
+        if let Some(groups) = track_crypto
+            .as_ref()
+            .and_then(|crypto| crypto.groups.as_ref())
+        {
+            info.encryption_groups = groups
+                .entries()
+                .iter()
+                .map(|entry| SampleEncryptionGroupEntry::clone(entry))
+                .collect();
+        }
+        let kept_index = tracks.len();
+        let mut declared_samples = 0u32;
+        let mut cursor = None;
+        let bases = track_data_references(trak, &info.entries);
+        let external = bases.contains(&DataReferenceBase::External);
+        if uses_unknown_data_entry(trak, &info.entries) {
+            self.report_with_dref(
+                unknown_data_entry(info.track_id),
+                source,
+                index,
+                range.offset(),
+            );
+        }
+        if external {
+            self.report_with_dref(external_data(info.track_id), source, index, range.offset());
+        }
+        // Offsets of another file say nothing about this one's length.
+        let file_len = if external {
+            None
+        } else {
+            self.config.total_len
+        };
+        if let Some(stbl) = sample_table(trak) {
+            let iv_size = track_crypto.as_ref().map(|crypto| {
+                crate::sample_table::AuxInput::new(crypto.default_iv_size())
+                    .with_track_senc(crate::sample_table::track_senc(trak))
+            });
+            let table_range = stbl_range(source, index, &self.config.limits, range.offset());
+            let (state, defects) = if self.tolerated() {
+                CursorState::tolerant(
+                    stbl,
+                    info.track_id,
+                    &self.config.limits,
+                    file_len,
+                    iv_size,
+                    Some(info.entries.len()),
+                )?
+            } else {
+                (
+                    Some(CursorState::new_counted(
+                        stbl,
+                        info.track_id,
+                        &self.config.limits,
+                        file_len,
+                        iv_size,
+                        Some(info.entries.len()),
+                    )?),
+                    Vec::new(),
+                )
+            };
+            self.report_table_defects(&info, table_range, &defects);
+            if let Some(state) = state {
+                declared_samples = state.remaining();
+                cursor = Some(CursorSlot {
+                    track_index: kept_index,
+                    state,
+                });
+            }
+        }
+        let table_range = if sample_table(trak).is_some() {
+            stbl_range(source, index, &self.config.limits, range.offset())
+        } else {
+            None
+        };
+        inherit_duration(
+            &mut info,
+            trak,
+            table_range,
+            self.tolerated(),
+            has_mvex,
+            &mut self.reports,
+        );
+        let iv_size = track_crypto.as_ref().map(TrackCrypto::default_iv_size);
+        Ok(Some(TrackBuild {
+            info,
+            cursor,
+            crypto: track_crypto,
+            iv_size,
+            decode_time: sample_table(trak).map_or(0, table_decode_end),
+            sample_count: declared_samples,
+            references: bases,
+        }))
     }
 
     fn report_with_dref(
