@@ -44,26 +44,91 @@ fn parse_scc(text: &str) -> Vec<SccPair> {
 }
 
 /// Expected caption text, decoded by hand from the SCC byte pairs: strip odd
-/// parity, skip control pairs (`0x10..=0x1F`), and collect ASCII alphanumerics
-/// between EOC pairs (`0x14 0x2F`). Source: the fixture bytes themselves, not
-/// this crate's output. Indices are the caption's order in the file.
-const TOS_EXPECTED: &[(usize, &str)] = &[
-    (0, "YoureajerkThom"),
-    (4, "Imnotfreakedoutbyits"),
-    (5, "alrightFine"),
-    (8, "FourtyyearslaterWhateverThomWeredone"),
-    (10, "Thisisprettyfreaky"),
-    (11, "Shouldntyoubedownthere"),
-    (13, "Itsnotmyfaultyouknow"),
-    (20, "GoMoveyourassesGogogo"),
-    (60, "Imsorry"),
-    (75, "Couldagoneworse"),
+/// parity, skip control pairs (PACs reset the 32-column screen position), and
+/// collect ASCII alphanumerics between EOC pairs. Source: the fixture bytes,
+/// not this crate's output.
+const TOS_EXPECTED: &[&str] = &[
+    "YoureajerkThom",
+    "LookC",
+    "youhaveyourroboticsandIj",
+    "Whydontyoujustadmitthatyo",
+    "Imnotfreakedoutbyits",
+    "alrightFine",
+    "IthatImbeingchased",
+    "by",
+    "FourtyyearslaterWhateverThomWeredone",
+    "R",
+    "Thisisprettyfreaky",
+    "Shouldntyoubedownthere",
+    "I",
+    "Itsnotmyfaultyouknow",
+    "Areyouready",
+    "Ofco",
+    "HowsitlookingBarley",
+    "We",
+    "Wellthatsperfect",
+    "WereoninoneAllsystemsgoYeahyougo",
+    "GoMoveyourassesGogogo",
+    "IloveitComeongo",
+    "Thatsnice",
+    "Nothingtoworryabout",
+    "Thom",
+    "Theresheis",
+    "Now",
+    "Youloveher",
+    "Sheisyourpassion",
+    "Betendertoher",
+    "BehonestEhbetender",
+    "Remindherwhatloveis",
+    "andaction",
+    "Memoryoverwriteinprogress",
+    "YoureajerkThom",
+    "OhpSorrySorry",
+    "LookCelia",
+    "Wehavetofollowourpassions",
+    "Youhaveyourrobotics",
+    "an",
+    "Okay",
+    "SpeeditupThom",
+    "Vivacissimo",
+    "Whfreakedoutbymyrobothand",
+    "ListenCeliaIwasyoung",
+    "andadick",
+    "Butthatsnoreasontodestroytheworld",
+    "Whydoeshedothis",
+    "Wealreadytriedthatone",
+    "Abort",
+    "Cut",
+    "Whoaaa",
+    "Whoaaa",
+    "Nooooo",
+    "Youbrokemyheart",
+    "Iknow",
+    "Youforgotmeonearth",
+    "Iknow",
+    "Ishouldjustcrushyou",
+    "Im",
+    "Imsorry",
+    "Goodadlib",
+    "Notmyfault",
+    "Thistime",
+    "Quietonset",
+    "Wereoutoftime",
+    "Comeon",
+    "RAAAAAAAAH",
+    "Memoryoverwrite90",
+    "CaptainWehavetoabort",
+    "TheworldschangedCelia",
+    "maybewecantoo",
+    "Memoryoverwritecomplete",
+    "Youknow",
+    "There",
+    "Couldagoneworse",
 ];
-
-const PYCAPTION_EXPECTED: &[(usize, &str)] = &[
-    (0, "LetratraducidaalEspaolUooyeVmonos"),
-    (1, "LolelolailolailaiTODOSSesciertoAlma"),
-    (2, "MAMIVamosadivertirno"),
+const PYCAPTION_EXPECTED: &[&str] = &[
+    "LetratraducidaalEspaolUooyeVmonos",
+    "LolelolailolailaiTODOSSesciertoAlma",
+    "MAMIVamosadivertirno",
 ];
 
 fn convert(pairs: &[SccPair]) -> Cea608ToWebVtt {
@@ -77,17 +142,18 @@ fn convert(pairs: &[SccPair]) -> Cea608ToWebVtt {
     conv
 }
 
-fn assert_text_matches(path: &str, expected: &[(usize, &str)]) {
+fn assert_text_matches(path: &str, expected: &[&str]) {
     let pairs = parse_scc(&test_fixtures::read_to_string(path));
     let conv = convert(&pairs);
     let cues = conv.cues();
-    for &(index, want) in expected {
-        let got: String = cues[index]
+    assert_eq!(cues.len(), expected.len(), "{path}: cue count");
+    for (index, (cue, want)) in cues.iter().zip(expected).enumerate() {
+        let got: String = cue
             .text
             .chars()
             .filter(char::is_ascii_alphanumeric)
             .collect();
-        assert_eq!(got, want, "{path}: caption {index}");
+        assert_eq!(got, *want, "{path}: caption {index}");
     }
 }
 
