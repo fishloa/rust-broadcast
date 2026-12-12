@@ -115,6 +115,40 @@ fn ac3_frame_round_trip() {
     assert_eq!(ac3_decrypt_frame(&KEY, &IV, &enc), frame);
 }
 
+/// NIST SP 800-38A F.2.5 CBC-AES128.Encrypt, applied to the AC-3 protected
+/// body: leader stays clear, the one plaintext block becomes the published
+/// ciphertext block.
+#[test]
+fn ac3_frame_encrypt_matches_nist_cbc_vector() {
+    let mut frame = vec![0u8; 16];
+    frame.extend_from_slice(&PT);
+    let enc = ac3_encrypt_frame(&KEY, &IV, &frame);
+    assert_eq!(&enc[..16], &frame[..16], "leader clear");
+    assert_eq!(
+        &enc[16..],
+        &CT,
+        "protected body must be the NIST ciphertext"
+    );
+    assert_eq!(ac3_decrypt_frame(&KEY, &IV, &enc), frame);
+}
+
+/// Same NIST vector through the AAC path: ADTS header and 16-byte leader
+/// clear, then the protected plaintext block encrypted.
+#[test]
+fn aac_frame_encrypt_matches_nist_cbc_vector() {
+    let mut frame = vec![0xFF, 0xF1, 0x00, 0x00, 0x0D, 0x60, 0x00];
+    frame.extend(core::iter::repeat_n(0u8, 16));
+    frame.extend_from_slice(&PT);
+    let enc = aac_encrypt_frame(&KEY, &IV, &frame).unwrap();
+    assert_eq!(&enc[..23], &frame[..23], "header and leader clear");
+    assert_eq!(
+        &enc[23..],
+        &CT,
+        "protected body must be the NIST ciphertext"
+    );
+    assert_eq!(aac_decrypt_frame(&KEY, &IV, &enc).unwrap(), frame);
+}
+
 /// Test 4 — AES-128 full-segment: PKCS#7-padded, block-aligned length, round-trip.
 #[test]
 fn aes128_full_segment_padded_round_trip() {

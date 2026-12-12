@@ -1104,11 +1104,14 @@ dependencies = [
 name = "dash-runtime"
 version = "0.9.0"
 dependencies = [
+ "broadcast-auth",
  "broadcast-bitstream",
  "broadcast-common",
  "broadcast-core",
  "broadcast-dash",
+ "broadcast-hls",
  "broadcast-net",
+ "bytes",
  "container-probe",
  "headers",
  "http",
@@ -1117,6 +1120,8 @@ dependencies = [
  "media-plane",
  "percent-encoding",
  "quick-xml",
+ "serde_json",
+ "sha2 0.11.1",
  "test-alloc",
  "test-fixtures",
  "test-harness",
@@ -2653,6 +2658,7 @@ dependencies = [
  "mpeg-ts",
  "parking_lot",
  "quick-xml",
+ "rcgen",
  "reqwest",
  "rtc-dtls",
  "rtc-stun",
