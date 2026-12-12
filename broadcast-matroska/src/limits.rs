@@ -377,4 +377,14 @@ mod preset_tests {
             [1 << 20, 64 << 20, 256 << 20, 1 << 30]
         );
     }
+
+    #[test]
+    fn file_pipeline_uses_the_larger_caps() {
+        let limits = Limits::for_file_pipeline(Profile::Headend);
+        assert_eq!(limits.max_element_bytes(), 256 * MIB);
+        assert_eq!(limits.max_children(), 1 << 30);
+        assert_eq!(limits.max_cues(), 1 << 24);
+        assert_eq!(limits.max_clusters(), 1 << 24);
+        assert_eq!(limits.max_resync_bytes(), 1 << 30);
+    }
 }
