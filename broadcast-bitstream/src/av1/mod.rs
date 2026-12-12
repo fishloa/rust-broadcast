@@ -804,10 +804,20 @@ fn read_frame_size_and_id_fields(
     ))
 }
 
-fn read_tool_flags(
-    reader: &mut BitReader,
-    reduced: bool,
-) -> Result<(bool, bool, u32, bool, bool, bool, bool, bool, u8, u8)> {
+struct ToolFlags {
+    use_128x128_superblock: bool,
+    enable_intra_edge_filter: bool,
+    order_hint_bits: u32,
+    enable_ref_frame_mvs: bool,
+    enable_warped_motion: bool,
+    enable_superres: bool,
+    enable_cdef: bool,
+    enable_restoration: bool,
+    force_tools: u8,
+    force_integer_mv: u8,
+}
+
+fn read_tool_flags(reader: &mut BitReader, reduced: bool) -> Result<ToolFlags> {
     let use_128x128_superblock = read_flag(reader, "use_128x128_superblock")?;
     skip_field(reader, 1, "enable_filter_intra")?;
     let enable_intra_edge_filter = read_flag(reader, "enable_intra_edge_filter")?;
@@ -848,7 +858,7 @@ fn read_tool_flags(
     let enable_superres = read_flag(reader, "enable_superres")?;
     let enable_cdef = read_flag(reader, "enable_cdef")?;
     let enable_restoration = read_flag(reader, "enable_restoration")?;
-    Ok((
+    Ok(ToolFlags {
         use_128x128_superblock,
         enable_intra_edge_filter,
         order_hint_bits,
@@ -859,7 +869,7 @@ fn read_tool_flags(
         enable_restoration,
         force_tools,
         force_integer_mv,
-    ))
+    })
 }
 
 impl SequenceHeader {
@@ -896,18 +906,7 @@ impl SequenceHeader {
             id_bits,
             delta_frame_id_length_minus_2,
         ) = read_frame_size_and_id_fields(&mut reader, reduced)?;
-        let (
-            use_128x128_superblock,
-            enable_intra_edge_filter,
-            order_hint_bits,
-            enable_ref_frame_mvs,
-            enable_warped_motion,
-            enable_superres,
-            enable_cdef,
-            enable_restoration,
-            force_tools,
-            force_integer_mv,
-        ) = read_tool_flags(&mut reader, reduced)?;
+        let flags = read_tool_flags(&mut reader, reduced)?;
         let color_config = parse_color_config(&mut reader, seq_profile)?;
         let film_grain_params_present = read_flag(&mut reader, "film_grain_params_present")?;
         Ok(Self {
@@ -922,12 +921,12 @@ impl SequenceHeader {
             color_config,
             film_grain_params_present,
             frame_id_numbers_present,
-            use_128x128_superblock,
-            order_hint_bits,
-            enable_ref_frame_mvs,
-            enable_warped_motion,
-            enable_cdef,
-            enable_restoration,
+            use_128x128_superblock: flags.use_128x128_superblock,
+            order_hint_bits: flags.order_hint_bits,
+            enable_ref_frame_mvs: flags.enable_ref_frame_mvs,
+            enable_warped_motion: flags.enable_warped_motion,
+            enable_cdef: flags.enable_cdef,
+            enable_restoration: flags.enable_restoration,
             decoder_model_info_present: decoder_model.is_some(),
             equal_picture_interval,
             buffer_removal_time_length_minus_1: decoder_model
@@ -937,10 +936,10 @@ impl SequenceHeader {
             delta_frame_id_length_minus_2,
             frame_width_bits: width_bits,
             frame_height_bits: height_bits,
-            enable_intra_edge_filter,
-            enable_superres,
-            force_screen_content_tools: force_tools,
-            force_integer_mv,
+            enable_intra_edge_filter: flags.enable_intra_edge_filter,
+            enable_superres: flags.enable_superres,
+            force_screen_content_tools: flags.force_tools,
+            force_integer_mv: flags.force_integer_mv,
         })
     }
 }
