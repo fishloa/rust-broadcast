@@ -1286,43 +1286,48 @@ impl ConformanceMonitor {
     ///
     /// `t` must be monotonic non-decreasing across calls (documented but not
     /// enforced). Returns the events raised by this packet.
+    fn check_sync_and_header<'a>(
+        &mut self,
+        ts_packet: &'a [u8],
+        t: Duration,
+    ) -> Option<TsPacket<'a>> {
+        let sync_ok = !rules::sync_byte_error(ts_packet);
+        if !sync_ok {
+            self.emit(Indicator::SyncByteError, None, t, "sync_byte != 0x47");
+        }
+        self.update_sync_state(sync_ok, t);
+        if !self.in_sync {
+            return None;
+        }
+        let packet = TsPacket::parse(ts_packet).ok()?;
+        if packet.header.tei {
+            self.emit(
+                Indicator::TransportError,
+                Some(packet.header.pid),
+                t,
+                format!(
+                    "transport_error_indicator set on PID 0x{:04X}",
+                    packet.header.pid.value()
+                ),
+            );
+        }
+        Some(packet)
+    }
+
+    /// Feed ONE TS packet (any length; 188 expected) with its arrival time.
+    ///
+    /// `t` must be monotonic non-decreasing across calls. Returns this packet's events.
     pub fn feed(&mut self, ts_packet: &[u8], t: Duration) -> &[ConformanceEvent] {
         self.events.clear();
         self.tstd_findings.clear();
         self.stats.packets += 1;
 
-        // ── Step 2: Sync byte check (1.2) ─────────────────────────────────
-        let sync_ok = !rules::sync_byte_error(ts_packet);
-        if !sync_ok {
-            self.emit(Indicator::SyncByteError, None, t, "sync_byte != 0x47");
-        }
-
-        self.update_sync_state(sync_ok, t);
-
-        // Per the doc: "If indicator 1.1 is activated then all other
-        // indicators are invalid." While not in sync, suppress all other
-        // indicators.
-        if !self.in_sync {
-            return &self.events;
-        }
-
-        // ── Step 4: Parse TS packet ───────────────────────────────────────
-        let packet = match TsPacket::parse(ts_packet) {
-            Ok(p) => p,
-            Err(_) => return &self.events,
+        let packet = match self.check_sync_and_header(ts_packet, t) {
+            Some(packet) => packet,
+            None => return &self.events,
         };
         let header = &packet.header;
         let pid = header.pid;
-
-        // ── 2.1 Transport_error (Table 5.0b indicator 2.1) ──────────────
-        if header.tei {
-            self.emit(
-                Indicator::TransportError,
-                Some(pid),
-                t,
-                format!("transport_error_indicator set on PID 0x{pid:04X}"),
-            );
-        }
 
         // ── Step 5: Continuity_count_error (1.4) ─────────────────────────
         let mut duplicate = false;
