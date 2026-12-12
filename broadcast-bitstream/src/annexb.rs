@@ -414,9 +414,11 @@ mod tests {
         assert!(annexb_from_nals(core::iter::empty()).is_empty());
     }
 
+    type PrefixCase<'a> = (&'a [u8], &'a [(usize, Option<usize>)]);
+
     #[test]
     fn find_start_code_prefix_finds_hand_derived_offsets() {
-        let cases: [(&[u8], &[(usize, Option<usize>)]); 6] = [
+        let cases: [PrefixCase; 6] = [
             (&[], &[(0, None)]),
             (&[0x01], &[(0, None)]),
             (&[0x00, 0x00, 0x01], &[(0, Some(0))]),
