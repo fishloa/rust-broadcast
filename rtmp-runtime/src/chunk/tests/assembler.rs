@@ -1737,3 +1737,16 @@ fn deferred_compaction_matches_per_message_drain() {
     compare_with_oracle(&wire, 251);
     compare_with_oracle_midfeed(&wire);
 }
+
+#[test]
+fn a_non_minimal_basic_header_form_is_framed_by_its_wire_marker() {
+    let rel = 100 - BASIC_HEADER_CSID_OFFSET;
+    let mut wire = vec![BASIC_HEADER_3BYTE_MARKER, rel as u8, (rel >> 8) as u8];
+    wire.extend_from_slice(&[0, 0, 7, 0, 0, 3, MessageTypeId::Audio.to_u8(), 1, 0, 0, 0]);
+    wire.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
+    let out = ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&wire).unwrap();
+    assert_eq!(
+        out,
+        vec![msg(100, 7, MessageTypeId::Audio, 1, vec![0xAA, 0xBB, 0xCC])]
+    );
+}
