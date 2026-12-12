@@ -109,4 +109,14 @@ mod tests {
         ));
         assert!(!pcr_step_exceeds(at(0), at(1_000), Duration::from_secs(1)));
     }
+
+    #[test]
+    fn a_backward_step_of_any_size_exceeds_and_a_forward_step_across_the_wrap_does_not() {
+        assert!(pcr_step_exceeds(at(50), at(0), LIMIT));
+        assert!(pcr_step_exceeds(at(1), at(0), LIMIT));
+        let before_wrap = Clock27::from_27mhz(PCR_WRAP_27MHZ - 20 * TICKS_PER_MS).expect("range");
+        assert!(!pcr_step_exceeds(before_wrap, at(30), LIMIT));
+        assert!(pcr_step_exceeds(at(30), before_wrap, LIMIT));
+        assert!(!pcr_step_exceeds(at(7), at(7), LIMIT));
+    }
 }
