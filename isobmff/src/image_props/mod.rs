@@ -49,7 +49,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_mask, fit_u8, need_in, need_out};
-use broadcast_core::wire::Reader;
+use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_types::{

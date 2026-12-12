@@ -609,3 +609,21 @@ fn fd_item_info_extension_reads_back() {
     assert_eq!(fd.group_ids(), &[1, 2]);
     assert_eq!(entry.try_to_bytes().expect("bytes"), bytes);
 }
+
+#[test]
+fn hint_entry_versions_stay_in_their_wire_fields() {
+    let mut wire = 24u32.to_be_bytes().to_vec();
+    wire.extend_from_slice(b"rtp ");
+    wire.extend_from_slice(&[0u8; 6]);
+    wire.extend_from_slice(&1u16.to_be_bytes());
+    wire.extend_from_slice(&0x1111u16.to_be_bytes());
+    wire.extend_from_slice(&0x2222u16.to_be_bytes());
+    wire.extend_from_slice(&1200u32.to_be_bytes());
+
+    let entry = RtpSampleEntry::parse(&wire).expect("rtp entry");
+    assert_eq!(entry.hint_track_version(), 0x1111);
+    assert_eq!(entry.highest_compatible_version(), 0x2222);
+    let mut out = vec![0u8; entry.serialized_len()];
+    let written = entry.serialize_into(&mut out).expect("serialize");
+    assert_eq!(&out[..written], wire);
+}

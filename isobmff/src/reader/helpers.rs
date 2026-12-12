@@ -53,9 +53,16 @@ pub(super) fn opaque_stsd_has_body(stsd: &[u8]) -> bool {
     false
 }
 
-/// Whether a fragment parse failure is one the permissive mode tolerates.
-///
-/// A `LimitExceeded` is never tolerated: the caps bind both modes.
+/// Convert a byte-slice length to the wire's 64-bit offset domain.
+pub(super) fn len_u64(bytes: &[u8]) -> u64 {
+    u64::try_from(bytes.len()).unwrap_or(u64::MAX)
+}
+
+/// The damage report's resolved range for one reader range.
+pub(super) fn to_core_range(range: ByteRange) -> broadcast_core::range::ByteRange {
+    broadcast_core::range::ByteRange::new(range.offset(), range.len())
+}
+
 /// The `trun` samples one parsed `moof` holds.
 pub(super) fn decoded_samples(moof: &MovieFragmentBox) -> u64 {
     moof.traf
@@ -66,6 +73,9 @@ pub(super) fn decoded_samples(moof: &MovieFragmentBox) -> u64 {
         })
 }
 
+/// Whether a fragment parse failure is one the permissive mode tolerates.
+///
+/// A `LimitExceeded` is never tolerated: the caps bind both modes.
 pub(super) fn tolerable_fragment_error(error: &Error) -> bool {
     matches!(
         error,

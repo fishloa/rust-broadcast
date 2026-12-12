@@ -28,6 +28,7 @@
 
 use alloc::vec::Vec;
 
+use crate::box_types::typed_body as body_of;
 use broadcast_core::len::{fit_u16, fit_u32, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
@@ -92,18 +93,6 @@ const FLAG_BLOCK_LITTLE_ENDIAN: u8 = 0x20;
 const FLAG_BLOCK_REVERSED: u8 = 0x10;
 const FLAG_PAD_UNKNOWN: u8 = 0x08;
 const FLAG_RESERVED_MASK: u8 = 0x07;
-
-fn body_of<'a>(
-    bytes: &'a [u8],
-    fourcc: &[u8; BOX_TYPE_SIZE],
-    what: &'static str,
-) -> Result<&'a [u8]> {
-    let item = parse_box(bytes)?.0;
-    if item.four_cc() != *fourcc || item.to_end() {
-        return Err(Error::InvalidInput(what));
-    }
-    Ok(item.body)
-}
 
 fn count_u32(cursor: &mut Reader<'_>, entry_len: usize, what: &'static str) -> Result<usize> {
     let count = cursor.u32(what)? as usize;

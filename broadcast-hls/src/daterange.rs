@@ -954,10 +954,8 @@ impl DateRange {
     /// the wrong value kind, or a rule §4.4.5.1 states about this tag alone;
     /// [`Error::HlsParse`] for a missing `ID` or an unparsable date.
     pub fn parse_tag_line(line: &str) -> Result<Self> {
-        let rest = line.strip_prefix(TAG).ok_or_else(|| Error::HlsParse {
-            line_no: 0,
-            line: line.to_string(),
-            reason: "not an EXT-X-DATERANGE tag line".to_string(),
+        let rest = line.strip_prefix(TAG).ok_or_else(|| {
+            Error::hls_parse(0, line, "not an EXT-X-DATERANGE tag line".to_string())
         })?;
         let attrs = super::scan_attribute_list_wire(rest)?;
 
@@ -965,10 +963,12 @@ impl DateRange {
             .iter()
             .find(|(name, _)| name == "ID")
             .map(|(_, value)| value)
-            .ok_or_else(|| Error::HlsParse {
-                line_no: 0,
-                line: line.to_string(),
-                reason: "EXT-X-DATERANGE missing required ID attribute".to_string(),
+            .ok_or_else(|| {
+                Error::hls_parse(
+                    0,
+                    line,
+                    "EXT-X-DATERANGE missing required ID attribute".to_string(),
+                )
             })?;
         if !id_value.is_quoted() {
             return Err(invalid("", DateRangeError::WrongAttributeKind));
@@ -1140,10 +1140,12 @@ fn parse_date_attr(value: &AttrValue, id: &str, what: &str) -> Result<ProgramDat
     if !value.is_quoted() {
         return Err(invalid(id, DateRangeError::WrongAttributeKind));
     }
-    ProgramDateTime::parse(value.as_str()).map_err(|_| Error::HlsParse {
-        line_no: 0,
-        line: format!("{TAG}{what}={:?}", value.as_str()),
-        reason: format!("EXT-X-DATERANGE {what} is not a valid ISO 8601 date/time"),
+    ProgramDateTime::parse(value.as_str()).map_err(|_| {
+        Error::hls_parse(
+            0,
+            format!("{TAG}{what}={:?}", value.as_str()),
+            format!("EXT-X-DATERANGE {what} is not a valid ISO 8601 date/time"),
+        )
     })
 }
 

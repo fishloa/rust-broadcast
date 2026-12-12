@@ -11,9 +11,12 @@
 
 use core::time::Duration;
 
+use broadcast_common::clock33::{PCR_HZ, PCR_WRAP_27MHZ, pcr_signed_distance};
 use mpeg_ts::TS_PACKET_SIZE;
 use mpeg_ts::pcr::PcrDiscDetector;
 use mpeg_ts::pid::Pid;
+use mpeg_ts::ts::TsPacket;
+use mpeg_ts::{OwnedTsPacket, Pcr};
 
 const FIXTURE: &str = "ts/france-pcr-discontinuity.ts";
 const DISC_PACKET_INDEX: usize = 1251;
@@ -67,4 +70,75 @@ fn a_flagged_break_is_excused_by_its_indicator_not_by_its_size() {
         .filter(|(i, _)| *i == DISC_PACKET_INDEX)
         .collect();
     assert_eq!(reported, Vec::new());
+}
+
+const STEADY_PID: Pid = Pid::from_const(0x0078);
+const STEP_INDEX: usize = 2;
+const TICKS_PER_MS: i64 = (PCR_HZ / 1_000) as i64;
+
+fn pcr_of(packet: &[u8]) -> Option<u64> {
+    let ts = TsPacket::parse(packet).ok()?;
+    let af = ts.adaptation_field()?.ok()?;
+    Some(af.pcr?.to_clock27().ok()?.ticks())
+}
+
+fn pid_of(packet: &[u8]) -> Pid {
+    TsPacket::parse(packet).expect("packet").header.pid
+}
+
+/// Rewrites the PCRs of `STEADY_PID` from its `STEP_INDEX`-th onward so that the
+/// step into that PCR is `step_ms` (signed), every later step staying as captured.
+/// Returns the bytes and the packet index of the stepped PCR.
+fn with_step(step_ms: i64, flag: bool) -> (Vec<u8>, usize) {
+    let mut bytes = load();
+    let mut seen = 0usize;
+    let mut previous = 0u64;
+    let mut shift = 0i64;
+    let mut stepped = 0usize;
+    for (i, chunk) in bytes.chunks_exact_mut(TS_PACKET_SIZE).enumerate() {
+        if pid_of(chunk) != STEADY_PID {
+            continue;
+        }
+        let Some(pcr) = pcr_of(chunk) else { continue };
+        if seen == STEP_INDEX {
+            shift = pcr_signed_distance(previous, pcr) - step_ms * TICKS_PER_MS;
+            stepped = i;
+        }
+        if seen >= STEP_INDEX {
+            let moved = (pcr as i64 - shift).rem_euclid(PCR_WRAP_27MHZ as i64);
+            let packet: &mut [u8; TS_PACKET_SIZE] = chunk.try_into().expect("188");
+            OwnedTsPacket::set_pcr(packet, Pcr::from_27mhz(moved as u64).expect("range"))
+                .expect("pcr slot");
+            if seen == STEP_INDEX && flag {
+                packet[AF_FLAGS_OFFSET] |= AF_DISCONTINUITY;
+            }
+        }
+        previous = pcr;
+        seen += 1;
+    }
+    (bytes, stepped)
+}
+
+#[test]
+fn a_backward_step_of_50_ms_without_the_indicator_is_reported() {
+    let (bytes, at) = with_step(-50, false);
+    assert_eq!(unflagged_breaks(&bytes), vec![(at, STEADY_PID)]);
+}
+
+#[test]
+fn a_backward_step_of_50_ms_with_the_indicator_is_not_reported() {
+    let (bytes, _) = with_step(-50, true);
+    assert_eq!(unflagged_breaks(&bytes), Vec::new());
+}
+
+#[test]
+fn a_forward_step_of_50_ms_is_not_reported() {
+    let (bytes, _) = with_step(50, false);
+    assert_eq!(unflagged_breaks(&bytes), Vec::new());
+}
+
+#[test]
+fn a_forward_step_of_150_ms_is_reported() {
+    let (bytes, at) = with_step(150, false);
+    assert_eq!(unflagged_breaks(&bytes), vec![(at, STEADY_PID)]);
 }

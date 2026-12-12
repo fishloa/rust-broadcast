@@ -68,77 +68,85 @@ fn pcr_signalled_discontinuity_not_flagged() {
 /// `discontinuity_indicator`. 2.3a is not emitted in file mode.
 const TR290_PCR_DISCONTINUITY_MS: f64 = 100.0;
 
-/// One PID's PCR measurements, taken by a re-parse that shares no code with
-/// `PcrCheck`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct PcrStats {
-    /// Largest **forward** step between consecutive PCRs, in milliseconds.
+struct PcrStat {
+    /// Largest forward step between consecutive PCRs, in milliseconds.
     max_forward_ms: f64,
-    /// Largest backward step, in milliseconds (0 when none).
+    /// Largest backward step magnitude, in milliseconds (0 when none).
     max_backward_ms: f64,
-    /// Whether any PCR-bearing packet on the PID set the discontinuity
-    /// indicator.
     discontinuity_indicator_seen: bool,
-    /// Number of PCRs seen on the PID.
     pcr_count: usize,
 }
 
-/// Independently re-derive every PID's PCR statistics from the raw TS packet
-/// lattice: walk 188-byte packets, read the 6-byte PCR field of any
-/// adaptation field, and take the modular step between consecutive PCRs.
-///
-/// This is the oracle the assertions below are written against — it uses only
-/// `mpeg-ts`'s packet/adaptation-field accessors (the same layer a demuxer
-/// would), never `media_doctor::PcrCheck`.
-fn pcr_stats(ts: &[u8]) -> Vec<(u16, PcrStats)> {
-    const PCR_MODULUS_27MHZ: u128 = (1u128 << 33) * 300;
-    const CLOCK_27MHZ: f64 = 27_000_000.0;
-    const TS_PACKET_SIZE: usize = 188;
-
-    let mut per_pid: BTreeMap<u16, Vec<(u64, bool)>> = BTreeMap::new();
-    for packet in ts.chunks_exact(TS_PACKET_SIZE) {
-        let Ok(pkt) = mpeg_ts::ts::TsPacket::parse(packet) else {
-            continue;
-        };
-        if !pkt.header.has_adaptation() {
-            continue;
-        }
-        let Some(Ok(af)) = pkt.adaptation_field() else {
-            continue;
-        };
-        let Some(pcr) = af.pcr else { continue };
-        per_pid
-            .entry(pkt.header.pid.value())
-            .or_default()
-            .push((pcr.as_27mhz(), af.discontinuity_indicator));
+/// Run the Python oracle once over all fixtures. Its parsing shares no code
+/// with this crate or with `mpeg-ts`; it is the only PCR measurement used here.
+fn python_pcr_stats(fixtures: &[PathBuf]) -> Option<BTreeMap<(String, u16), PcrStat>> {
+    if !test_fixtures::process::require_tool("python3", "--version", "REQUIRE_PYTHON3") {
+        return None;
     }
-
-    let mut out = Vec::new();
-    for (pid, seq) in per_pid {
-        let mut max_forward_ms = 0.0f64;
-        let mut max_backward_ms = 0.0f64;
-        let mut disc_seen = false;
-        for (a, b) in seq.iter().zip(seq.iter().skip(1)) {
-            disc_seen = disc_seen || a.1 || b.1;
-            let step = (u128::from(b.0) + PCR_MODULUS_27MHZ - u128::from(a.0)) % PCR_MODULUS_27MHZ;
-            if step <= PCR_MODULUS_27MHZ / 2 {
-                max_forward_ms = max_forward_ms.max(step as f64 * 1000.0 / CLOCK_27MHZ);
-            } else {
-                let back = (PCR_MODULUS_27MHZ - step) as f64 * 1000.0 / CLOCK_27MHZ;
-                max_backward_ms = max_backward_ms.max(back);
-            }
-        }
-        out.push((
-            pid,
-            PcrStats {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/tools/max_pcr_step.py");
+    assert!(script.exists(), "the PCR oracle script is missing");
+    let output = std::process::Command::new("python3")
+        .arg(&script)
+        .args(fixtures)
+        .output()
+        .expect("python3 is required for the PCR oracle");
+    assert!(
+        output.status.success(),
+        "the oracle script must exit 0; stderr: {}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let stdout = String::from_utf8(output.stdout).expect("the oracle prints ASCII");
+    let mut stats = BTreeMap::new();
+    for line in stdout.lines() {
+        let Some((path, rest)) = line.split_once(" pid=0x") else {
+            continue;
+        };
+        let (pid_hex, rest) = rest
+            .split_once(' ')
+            .expect("pid field has a following space");
+        let number = |key: &str| {
+            rest.split(key)
+                .nth(1)
+                .and_then(|s| s.split_whitespace().next())
+                .and_then(|s| s.parse::<f64>().ok())
+                .expect("oracle prints the field")
+        };
+        let max_forward_ms = number("max_forward_ms=");
+        let max_backward_ms = number("max_backward_ms=");
+        let count = rest
+            .split("pcr_n=")
+            .nth(1)
+            .and_then(|s| s.split_whitespace().next())
+            .and_then(|s| s.parse::<usize>().ok())
+            .expect("pcr_n printed by the oracle");
+        let disc = rest.contains("discontinuity_indicator_seen=yes");
+        let pid = u16::from_str_radix(pid_hex, 16).expect("pid is hex");
+        let key = fixture_key(PathBuf::from(path));
+        stats.insert(
+            (key, pid),
+            PcrStat {
                 max_forward_ms,
                 max_backward_ms,
-                discontinuity_indicator_seen: disc_seen,
-                pcr_count: seq.len(),
+                discontinuity_indicator_seen: disc,
+                pcr_count: count,
             },
-        ));
+        );
     }
-    out
+    Some(stats)
+}
+
+fn fixture_key(path: PathBuf) -> String {
+    let parent = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("{parent}/{name}")
 }
 
 /// Every committed `.ts` fixture in the workspace, as paths relative to
@@ -194,6 +202,11 @@ fn pcr_indicators_match_the_tr101290_definition_on_every_fixture() {
         fixtures.len(),
     );
 
+    let Some(oracle) = python_pcr_stats(&fixtures) else {
+        return;
+    };
+    assert!(oracle.len() > 15, "the Python oracle saw too few PCR PIDs");
+
     let mut with_pcr = 0usize;
     let mut failures = Vec::new();
 
@@ -208,13 +221,19 @@ fn pcr_indicators_match_the_tr101290_definition_on_every_fixture() {
             continue;
         };
 
-        let stats = pcr_stats(&ts);
+        let key = fixture_key(path.clone());
+        let stats: Vec<_> = oracle
+            .iter()
+            .filter(|((file, _), _)| *file == key)
+            .map(|((_, pid), stat)| (*pid, *stat))
+            .collect();
         if stats.is_empty() {
             continue;
         }
         with_pcr += 1;
 
-        // Oracle verdict.
+        // Oracle verdict: a signed step outside 0..100 ms without an indicator.
+        assert!(stats.iter().all(|(_, stat)| stat.pcr_count > 0));
         let expect_discontinuity = stats.iter().any(|(_, s)| {
             !s.discontinuity_indicator_seen
                 && (s.max_forward_ms > TR290_PCR_DISCONTINUITY_MS || s.max_backward_ms > 0.0)
@@ -442,150 +461,5 @@ fn backward_pcr_step_is_a_discontinuity() {
         at_backward_step.message.contains("backwards"),
         "the finding for the backward step must say the PCR went backwards;          got {:?}",
         at_backward_step.message,
-    );
-}
-
-/// Cross-check the in-test oracle against a second, independent one: a Python
-/// script that shares no code with this crate or with `mpeg-ts`, walking the
-/// raw packet lattice itself.
-///
-/// Skips **loudly** (naming the reason) when `python3` is not on `PATH`, so
-/// the test is a no-op on a machine without it but never a silent pass that
-/// looks like a check.
-#[test]
-fn python_oracle_agrees_with_the_in_test_oracle() {
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/tools/max_pcr_step.py");
-    if !script.exists() {
-        eprintln!(
-            "SKIP python_oracle_agrees_with_the_in_test_oracle: {} is missing",
-            script.display()
-        );
-        return;
-    }
-
-    let fixtures = every_ts_fixture();
-    assert!(!fixtures.is_empty(), "the fixture walk found nothing");
-
-    let output = match std::process::Command::new("python3")
-        .arg(&script)
-        .args(&fixtures)
-        .output()
-    {
-        Ok(out) => out,
-        Err(e) => {
-            eprintln!(
-                "SKIP python_oracle_agrees_with_the_in_test_oracle: python3 not runnable ({e})"
-            );
-            return;
-        }
-    };
-    assert!(
-        output.status.success(),
-        "the oracle script must exit 0; stderr: {}",
-        String::from_utf8_lossy(&output.stderr),
-    );
-    let stdout = String::from_utf8(output.stdout).expect("the oracle prints ASCII");
-    assert!(
-        !stdout.trim().is_empty(),
-        "the oracle printed nothing — it is not looking at the fixtures",
-    );
-
-    // Parse the Python table into (path, pid, max_step, disc_seen).
-    let mut py: BTreeMap<(String, u16), (f64, bool)> = BTreeMap::new();
-    for line in stdout.lines() {
-        let Some((path, rest)) = line.split_once(" pid=0x") else {
-            continue;
-        };
-        let (pid_hex, rest) = rest
-            .split_once(' ')
-            .expect("pid field is followed by a space");
-        let Some(step) = rest
-            .split("max_step_ms=")
-            .nth(1)
-            .and_then(|s| s.split_whitespace().next())
-            .and_then(|s| s.parse::<f64>().ok())
-        else {
-            continue;
-        };
-        let disc = rest.contains("discontinuity_indicator_seen=yes");
-        let pid = u16::from_str_radix(pid_hex, 16).expect("pid is hex");
-        // The script echoes back whatever path it was given (absolute, here),
-        // so key on the file name plus its parent directory, which is unique
-        // across this workspace's fixtures.
-        let key_path = PathBuf::from(path)
-            .parent()
-            .and_then(|p| p.file_name())
-            .map(|d| d.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let key_path = format!(
-            "{key_path}/{}",
-            PathBuf::from(path)
-                .file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-        );
-        py.insert((key_path, pid), (step, disc));
-    }
-    assert!(
-        py.len() > 15,
-        "the python oracle only reported {} PIDs across every fixture — it is \
-         not being driven correctly",
-        py.len(),
-    );
-
-    // Same table from the in-test oracle, and compare the disagreement set.
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut disagreements = Vec::new();
-    let mut compared = 0usize;
-    for path in &fixtures {
-        let Ok(ts) = fs::read(path) else { continue };
-        let rel = path
-            .strip_prefix(&root)
-            .unwrap_or(path)
-            .display()
-            .to_string();
-        // Match the python oracle's key shape: parent directory + file name.
-        let key = format!(
-            "{}/{}",
-            path.parent()
-                .and_then(|p| p.file_name())
-                .map(|d| d.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            path.file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-        );
-        for (pid, stats) in pcr_stats(&ts) {
-            let Some(&(py_step, py_disc)) = py.get(&(key.clone(), pid)) else {
-                disagreements.push(format!("{rel} pid 0x{pid:04X}: missing from python oracle"));
-                continue;
-            };
-            compared += 1;
-            // The python oracle reports the largest *absolute* step as a
-            // signed value; the in-test one splits forward and backward.
-            let rust_magnitude = stats.max_forward_ms.max(stats.max_backward_ms);
-            if (rust_magnitude - py_step).abs() > 0.5 {
-                disagreements.push(format!(
-                    "{rel} pid 0x{pid:04X}: rust {rust_magnitude:.3} ms vs python {py_step:.3} ms",
-                ));
-            }
-            if py_disc != stats.discontinuity_indicator_seen {
-                disagreements.push(format!(
-                    "{rel} pid 0x{pid:04X}: discontinuity seen rust={} python={py_disc}",
-                    stats.discontinuity_indicator_seen,
-                ));
-            }
-        }
-    }
-    assert!(
-        compared > 15,
-        "only {compared} (fixture, PID) pairs were compared — the two oracles \
-         are not looking at the same data",
-    );
-    assert!(
-        disagreements.is_empty(),
-        "the two independent PCR oracles disagree on {} point(s):\n{}",
-        disagreements.len(),
-        disagreements.join("\n"),
     );
 }

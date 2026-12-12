@@ -668,12 +668,73 @@ fn a_zero_timescale_track_with_samples_is_dropped_and_reported() {
         "a zero track timescale costs that track, not the file: {:?}",
         result.error
     );
-    assert!(
-        result
-            .damages
-            .iter()
-            .any(|damage| damage.kind() == DamageKind::TrackDropped),
-        "the dropped track is reported: {:?}",
-        result.damages
+    let dropped = result
+        .damages
+        .iter()
+        .find(|damage| damage.kind() == DamageKind::TrackDropped)
+        .expect("the dropped track is reported");
+    assert_eq!(
+        dropped.location().track(),
+        Some(broadcast_core::ids::TrackId::new(1)),
+        "the report names the track: {dropped:?}"
     );
+    assert!(
+        dropped
+            .location()
+            .byte_range()
+            .is_some_and(|range| range.offset() > 0 && !range.is_empty()),
+        "the report locates the track: {dropped:?}"
+    );
+}
+
+fn trunc_whats(fourcc: [u8; 4]) -> (Vec<&'static str>, bool) {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&8u32.to_be_bytes());
+    bytes.extend_from_slice(&fourcc);
+    bytes.extend_from_slice(&100u32.to_be_bytes());
+    bytes.extend_from_slice(&fourcc);
+    let config =
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(bytes.len() as u64));
+    let mut reader = Reader::new(config);
+    let mut whats = Vec::new();
+    loop {
+        let Ok(step) = reader.step() else {
+            return (whats, true);
+        };
+        match step {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("end")).expect("end");
+                if reader
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
+                    .is_err()
+                {
+                    return (whats, true);
+                }
+            }
+            Step::Damage(damage) => whats.push(damage.what()),
+            Step::Done => return (whats, false),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn truncated_top_level_boxes_are_classified_by_type() {
+    for (fourcc, expected, refused) in [
+        (*b"mdat", &["truncated-mdat"][..], true),
+        (
+            *b"moof",
+            &["malformed-fragment", "truncated-fragment"][..],
+            false,
+        ),
+        (*b"moov", &[][..], true),
+        (*b"mfra", &["clamped-box"][..], false),
+        (*b"ftyp", &["buffer-too-short", "resynchronised"][..], false),
+        (*b"sidx", &["buffer-too-short", "resynchronised"][..], false),
+    ] {
+        let (whats, got) = trunc_whats(fourcc);
+        assert_eq!(whats, expected, "{fourcc:?}");
+        assert_eq!(got, refused, "{fourcc:?}");
+    }
 }

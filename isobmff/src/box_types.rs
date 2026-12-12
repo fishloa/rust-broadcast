@@ -477,6 +477,66 @@ pub fn compact_form(bytes: &[u8]) -> Result<alloc::borrow::Cow<'_, [u8]>> {
     Ok(alloc::borrow::Cow::Owned(out))
 }
 
+pub(crate) fn expect_type(
+    bytes: &[u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    what: &'static str,
+) -> Result<()> {
+    need_in(bytes, BOX_HEADER_MIN_SIZE, what)?;
+    if &bytes[BOX_TYPE_RANGE] != fourcc {
+        return Err(Error::InvalidInput(what));
+    }
+    Ok(())
+}
+
+pub(crate) fn typed_body<'a>(
+    bytes: &'a [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    what: &'static str,
+) -> Result<&'a [u8]> {
+    typed_body_form(bytes, fourcc, what, false)
+}
+
+pub(crate) fn typed_body_allow_extended<'a>(
+    bytes: &'a [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    what: &'static str,
+) -> Result<&'a [u8]> {
+    typed_body_form(bytes, fourcc, what, true)
+}
+
+fn typed_body_form<'a>(
+    bytes: &'a [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    what: &'static str,
+    allow_extended: bool,
+) -> Result<&'a [u8]> {
+    let item = parse_box(bytes)?.0;
+    if item.four_cc() != *fourcc || (!allow_extended && item.to_end()) {
+        return Err(Error::InvalidInput(what));
+    }
+    Ok(item.body)
+}
+
+pub(crate) fn typed_body_checked<'a>(
+    bytes: &'a [u8],
+    expected: u32,
+    min_body: usize,
+    short_what: &'static str,
+    expected_what: &'static str,
+) -> Result<&'a [u8]> {
+    need_in(bytes, min_body, short_what)?;
+    let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
+    if ty != expected {
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "box_type",
+            ty as u64,
+            expected_what,
+        )));
+    }
+    Ok(parse_box(bytes)?.0.body)
+}
+
 /// The body of the whole box `bytes` (everything after its 8- or 16-byte
 /// header), checked to hold at least `min_body` bytes.
 ///

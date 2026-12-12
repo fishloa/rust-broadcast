@@ -178,6 +178,16 @@ fn the_iamf_entry_carries_its_descriptor_obus() {
 }
 
 #[test]
+fn iacb_keeps_a_non_canonical_config_obus_size_width() {
+    let mut wire = b"\0\0\0\x0Eiacb".to_vec();
+    wire.extend_from_slice(&[1, 0x83, 0x00, 0xAA, 0xBB, 0xCC]);
+    let boxed = isobmff::iamf::IaConfigurationBox::parse(&wire).expect("padded size");
+    assert_eq!(boxed.size_width(), 2);
+    assert_eq!(boxed.config_obus(), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(bytes_of(&boxed), wire);
+}
+
+#[test]
 fn the_mlpa_entry_reads_a_32_bit_format_info() {
     // MP4Box -diso ffmpeg-truehd.mp4:
     //   <TrueHDSampleEntry Size="74" Type="mlpa" ... SampleRate="48000" Channels="1" BitsPerSample="16">

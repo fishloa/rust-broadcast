@@ -17,7 +17,9 @@ fuzz_target!(|data: &[u8]| {
     };
     let xml = match mpd.to_xml() {
         Ok(xml) => xml,
-        Err(MpdError::Unsupported(Unsupported::EventXmlPayload)) => return,
+        Err(MpdError::Unsupported(
+            Unsupported::EventXmlPayload | Unsupported::EventPayloadInvalid,
+        )) => return,
         Err(e) => panic!("a parsed MPD renders: {e}"),
     };
     let reparsed = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())

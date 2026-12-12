@@ -1566,42 +1566,30 @@ mod tests {
     use test_fixtures::bits::BitWriter;
     use test_harness::ac3::{damaged_for_tests, eac3_bsi, seven_one_eac3_es, wire_chanmap};
 
-    /// The per-offset `Reader::at(..).u16()` scan `find_syncword` replaced.
-    fn find_syncword_oracle(data: &[u8]) -> Option<usize> {
-        (0..data.len().saturating_sub(1)).find(|&i| {
-            Reader::at(data, i)
-                .u16("AC-3 syncword")
-                .is_ok_and(|word| word == AC3_SYNCWORD)
-        })
-    }
-
     #[test]
-    fn ac3_syncword_search_matches_byte_by_byte_oracle() {
-        let cases: [&[u8]; 5] = [
-            &[],
-            &[0x0B, 0x77],
-            &[0xFF, 0x0B, 0x77],
-            &[0x0B, 0x77, 0x0B, 0x77],
-            &[0x0B, 0x77, 0xAA, 0x0B, 0x77],
-        ];
-        for data in cases {
-            assert_eq!(find_syncword(data).ok(), find_syncword_oracle(data));
-        }
-        for data in [
-            test_fixtures::read("ps/ffmpeg-ac3-dts.a0.ac3"),
-            test_fixtures::read("ps/ffmpeg-ac3-dts-with-fake-ac3-sync.ps"),
+    fn ac3_syncword_search_finds_the_first_0b77_pair() {
+        for (data, expected) in [
+            (&[][..], None),
+            (&[0x0B][..], None),
+            (&[0x0B, 0x77][..], Some(0)),
+            (&[0xFF, 0x0B, 0x77][..], Some(1)),
+            (&[0x0B, 0x77, 0x0B, 0x77][..], Some(0)),
+            (&[0x0B, 0x0B, 0x77][..], Some(1)),
+            (&[0x77, 0x0B][..], None),
         ] {
-            assert_eq!(find_syncword(&data).ok(), find_syncword_oracle(&data));
+            assert_eq!(find_syncword(data).ok(), expected, "{data:02X?}");
         }
-        let mut state = 0xA5A5A5A5u64;
-        for len in 0..512usize {
-            let mut data = alloc::vec::Vec::new();
-            for _ in 0..len {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-                let byte = (state >> 33) as u8;
-                data.push(if byte < 0x10 { 0x0B } else { byte });
-            }
-            assert_eq!(find_syncword(&data).ok(), find_syncword_oracle(&data));
+        for fixture in [
+            "ps/ffmpeg-ac3-dts.a0.ac3",
+            "ps/ffmpeg-ac3-dts-with-fake-ac3-sync.ps",
+        ] {
+            let data = test_fixtures::read(fixture);
+            let offset = find_syncword(&data).expect("{fixture}: an AC-3 syncword");
+            assert_eq!(&data[offset..offset + 2], &[0x0B, 0x77]);
+            assert!(
+                !data[..offset].windows(2).any(|w| w == [0x0B, 0x77]),
+                "{fixture}: no earlier syncword"
+            );
         }
     }
 

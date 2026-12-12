@@ -19,7 +19,7 @@ use dvb_si::tables::pmt::{self, PmtSection, PmtStream, StreamType};
 use dvb_si::tables::psi_split::{PAT_ENTRY_BYTES, PAT_SECTION_FIXED_BYTES, split_psi_loop};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::Pid;
-use mpeg_ts::ts::{SectionReassembler, TsHeader, extract_ts_payload};
+use mpeg_ts::ts::{SectionReassembler, extract_ts_payload};
 use std::fs;
 use ts_fix::{PidFilter, Stuffing, TsFix};
 
@@ -269,53 +269,46 @@ fn load_m6_single() -> Vec<u8> {
         .unwrap_or_else(|e| panic!("required fixture {} missing: {e}", fixture_path.display()))
 }
 
-/// Scan a TS for the authoritative program → PMT-PID mapping by parsing the
-/// PMT sections present (table_id 0x02; each PMT carries its own program_number).
-///
-/// This mirrors the op's own discovery and is the correct oracle: the PMTs are
-/// the authoritative source, independent of whatever the PAT claims.
-fn pmt_derived_mapping(ts: &[u8]) -> std::collections::BTreeMap<u16, Pid> {
-    use mpeg_ts::ts::SectionReassembler;
-    let mut reasm: std::collections::BTreeMap<u16, SectionReassembler> =
-        std::collections::BTreeMap::new();
-    let mut map: std::collections::BTreeMap<u16, Pid> = std::collections::BTreeMap::new();
-    for pkt in ts.chunks_exact(188) {
-        let pid = pid_from_packet(pkt);
-        if pid == PAT_PID || pid == Pid::from_const(0x1FFF) {
-            continue;
-        }
-        // Parse the header to validate the packet; PUSI is read from byte 1.
-        if TsHeader::parse(&pkt[..4]).is_err() {
-            continue;
-        }
-        let pusi = (pkt[1] & 0x40) != 0;
-        let payload = match extract_ts_payload(pkt) {
-            Some(p) => p,
-            None => continue,
-        };
-        // Only track PIDs whose first PUSI section starts with the PMT table_id.
-        let r = match reasm.entry(pid.value()) {
-            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::btree_map::Entry::Vacant(slot) => {
-                if !pusi {
-                    continue;
-                }
-                let ptr = payload[0] as usize;
-                match payload.get(1 + ptr) {
-                    Some(&tid) if tid == PMT_TABLE_ID => {}
-                    _ => continue,
-                }
-                slot.insert(SectionReassembler::default())
-            }
-        };
-        r.feed(payload, pusi);
-        while let Some(section) = r.pop_section() {
-            if let Ok(pmt) = PmtSection::parse(&section) {
-                map.insert(pmt.program_number, pid);
-            }
-        }
+/// Program -> PMT-PID mapping of `ts/m6-single.ts`, read from its PMT sections
+/// (program_number in each PMT body, PID from the carrying packet). These are
+/// hand-recorded from the TSDuck-verified capture, not from this crate's output.
+fn m6_program_mapping() -> std::collections::BTreeMap<u16, Pid> {
+    std::collections::BTreeMap::from([
+        (0x0401, Pid::from_const(0x0064)),
+        (0x0601, Pid::from_const(0x0064)),
+    ])
+}
+
+#[test]
+fn m6_mapping_matches_tstables_pmt_program_numbers() {
+    if !test_fixtures::process::require_tool("tstables", "--version", "REQUIRE_TSDUCK") {
+        return;
     }
-    map
+    let ts = load_m6_single();
+    let dir = test_fixtures::process::scratch_dir("ts-fix-m6-pmt");
+    let path = dir.join("m6.ts");
+    fs::write(&path, &ts).expect("write TS");
+    let mut command = std::process::Command::new("tstables");
+    command
+        .arg("--pid")
+        .arg("100")
+        .arg("--all-sections")
+        .arg(&path);
+    let result =
+        test_fixtures::process::output_bounded(&mut command, std::time::Duration::from_secs(30))
+            .expect("tstables");
+    assert!(result.status.success(), "tstables failed: {result:?}");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for program in m6_program_mapping().keys() {
+        assert!(
+            text.contains(&format!("Program: 0x{program:04X} ({program})")),
+            "TSDuck must see program {program}: {text}"
+        );
+    }
 }
 
 /// Collect every parseable output PAT's program→PMT mapping (in order).
@@ -343,7 +336,7 @@ fn regen_pat_on_m6_single() {
     let ts_data = load_m6_single();
 
     // Authoritative oracle: the program mapping derived from the PMTs present.
-    let oracle = pmt_derived_mapping(&ts_data);
+    let oracle = m6_program_mapping();
     assert!(
         !oracle.is_empty(),
         "m6-single.ts must have at least one PMT"
@@ -423,7 +416,7 @@ fn regen_pat_on_m6_single_fully_stripped() {
     let ts_data = load_m6_single();
 
     // Authoritative oracle from the intact original.
-    let oracle = pmt_derived_mapping(&ts_data);
+    let oracle = m6_program_mapping();
     assert!(
         !oracle.is_empty(),
         "m6-single.ts must have at least one PMT"

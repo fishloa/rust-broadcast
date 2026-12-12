@@ -31,7 +31,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_mask, fit_u16, fit_u32, need_in, need_out};
-use broadcast_core::wire::Reader;
+use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;

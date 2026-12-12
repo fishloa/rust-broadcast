@@ -1,5 +1,15 @@
 use super::*;
 
+struct TrackVectors {
+    tracks: Vec<TrackInfo>,
+    cursors: Vec<CursorSlot>,
+    crypto: Vec<Option<TrackCrypto>>,
+    iv_sizes: Vec<Option<u8>>,
+    decode_times: Vec<u64>,
+    sample_counts: Vec<u32>,
+    references: Vec<Vec<DataReferenceBase>>,
+}
+
 impl Reader {
     pub(super) fn accept_moov(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
         if self.movie.is_some() {
@@ -86,163 +96,37 @@ impl Reader {
                 "the movie states no track, so no sample can be played",
             ));
         }
-        let mut tracks = Vec::with_capacity(movie.tracks.len());
-        let mut cursors = Vec::new();
-        let mut crypto = Vec::with_capacity(movie.tracks.len());
-        let mut progressive_iv_sizes = Vec::with_capacity(movie.tracks.len());
-        let mut decode_times = Vec::with_capacity(movie.tracks.len());
-        let mut sample_counts = Vec::with_capacity(movie.tracks.len());
-        let mut sample_references = Vec::with_capacity(movie.tracks.len());
-        let mut dropped_tracks: Vec<usize> = Vec::new();
+        let mut vectors = TrackVectors {
+            tracks: Vec::with_capacity(movie.tracks.len()),
+            cursors: Vec::new(),
+            crypto: Vec::with_capacity(movie.tracks.len()),
+            iv_sizes: Vec::with_capacity(movie.tracks.len()),
+            decode_times: Vec::with_capacity(movie.tracks.len()),
+            sample_counts: Vec::with_capacity(movie.tracks.len()),
+            references: Vec::with_capacity(movie.tracks.len()),
+        };
+        let mut dropped_tracks = Vec::new();
         for (index, trak) in movie.tracks.iter().enumerate() {
-            // A track whose own description, sample entries or sample table
-            // cannot be read costs that track: it is reported and the others
-            // still play.
-            let built = raw_stsd_entries(source, index, &self.config.limits, range.offset())
-                .and_then(|raw| {
-                    if tracks
-                        .iter()
-                        .any(|seen: &TrackInfo| seen.track_id == trak.tkhd.track_id)
-                    {
-                        return Err(Error::InvalidInput(
-                            "two tracks state the same track_ID (ISO/IEC 14496-12:2026 §8.3.2)",
-                        ));
-                    }
-                    self.check_opaque_stsd(trak, &raw)?;
-                    self.check_wave_esds(trak, &raw)?;
-                    self.check_uncompressed_ycbcr(trak, &raw);
-                    self.check_channel_layout(trak, &raw);
-                    let crypto = track_crypto(trak, &raw)?;
-                    let info = build_track_info(
-                        trak,
-                        raw,
-                        self.config.registry.as_ref(),
-                        &self.config.limits,
-                    )?;
-                    Ok((info, crypto))
-                });
-            let (mut info, track_crypto) = match built {
-                Ok(built) => built,
-                // A caller's cap binds in every mode.
-                Err(err) if self.tolerated() && !matches!(err, Error::LimitExceeded(_)) => {
-                    let located = stbl_range(source, index, &self.config.limits, range.offset())
-                        .or_else(|| trak_range(source, index, &self.config.limits, range.offset()));
-                    let mut report = track_dropped(located.map_or(0, |range| range.offset()));
-                    if let (Some(range), Some(tkhd)) = (located, Some(&trak.tkhd)) {
-                        report = report
-                            .with_byte_range(broadcast_core::range::ByteRange::new(
-                                range.offset(),
-                                range.len(),
-                            ))
-                            .with_track(tkhd.track_id);
-                    }
-                    self.reports.push_back(report);
-                    dropped_tracks.push(index);
-                    continue;
-                }
-                Err(err) => return Err(err),
-            };
-            if let Some(groups) = track_crypto
-                .as_ref()
-                .and_then(|crypto| crypto.groups.as_ref())
-            {
-                info.encryption_groups = groups
-                    .entries()
-                    .iter()
-                    .map(|entry| SampleEncryptionGroupEntry::clone(entry))
-                    .collect();
-            }
-            let kept_index = tracks.len();
-            let mut declared_samples = 0u32;
-            let bases = track_data_references(trak, &info.entries);
-            let external = bases.contains(&DataReferenceBase::External);
-            if uses_unknown_data_entry(trak, &info.entries) {
-                let mut report = unknown_data_entry(info.track_id);
-                if let Some(located) =
-                    dref_range(source, index, &self.config.limits, range.offset())
-                {
-                    report = report.with_byte_range(broadcast_core::range::ByteRange::new(
-                        located.offset(),
-                        located.len(),
-                    ));
-                }
-                self.reports.push_back(report);
-            }
-            if external {
-                let mut report = external_data(info.track_id);
-                if let Some(located) =
-                    dref_range(source, index, &self.config.limits, range.offset())
-                {
-                    report = report.with_byte_range(broadcast_core::range::ByteRange::new(
-                        located.offset(),
-                        located.len(),
-                    ));
-                }
-                self.reports.push_back(report);
-            }
-            // Offsets of another file say nothing about this one's length.
-            let file_len = if external {
-                None
-            } else {
-                self.config.total_len
-            };
-            sample_references.push(bases);
-            if let Some(stbl) = sample_table(trak) {
-                let iv_size = track_crypto.as_ref().map(|crypto| {
-                    crate::sample_table::AuxInput::new(crypto.default_iv_size())
-                        .with_track_senc(crate::sample_table::track_senc(trak))
-                });
-                let table_range = stbl_range(source, index, &self.config.limits, range.offset());
-                let (state, defects) = if self.tolerated() {
-                    CursorState::tolerant(
-                        stbl,
-                        info.track_id,
-                        &self.config.limits,
-                        file_len,
-                        iv_size,
-                        Some(info.entries.len()),
-                    )?
-                } else {
-                    (
-                        Some(CursorState::new_counted(
-                            stbl,
-                            info.track_id,
-                            &self.config.limits,
-                            file_len,
-                            iv_size,
-                            Some(info.entries.len()),
-                        )?),
-                        Vec::new(),
-                    )
-                };
-                self.report_table_defects(&info, table_range, &defects);
-                if let Some(state) = state {
-                    declared_samples = state.remaining();
-                    cursors.push(CursorSlot {
-                        track_index: kept_index,
-                        state,
-                    });
-                }
-            }
-            let table_range = if sample_table(trak).is_some() {
-                stbl_range(source, index, &self.config.limits, range.offset())
-            } else {
-                None
-            };
-            inherit_duration(
-                &mut info,
+            if !self.build_one_track(
+                source,
+                index,
                 trak,
-                table_range,
-                self.tolerated(),
+                range,
                 movie.mvex.is_some(),
-                &mut self.reports,
-            );
-            progressive_iv_sizes.push(track_crypto.as_ref().map(TrackCrypto::default_iv_size));
-            crypto.push(track_crypto);
-            decode_times.push(sample_table(trak).map_or(0, table_decode_end));
-            sample_counts.push(declared_samples);
-            tracks.push(info);
+                &mut vectors,
+            )? {
+                dropped_tracks.push(index);
+            }
         }
+        let TrackVectors {
+            mut tracks,
+            cursors,
+            crypto,
+            iv_sizes: progressive_iv_sizes,
+            decode_times,
+            sample_counts,
+            references: sample_references,
+        } = vectors;
         for index in dropped_tracks.into_iter().rev() {
             movie.tracks.remove(index);
         }
@@ -254,35 +138,7 @@ impl Reader {
             .map(|mvex| mvex.trex.clone())
             .unwrap_or_default();
         self.level_assignment = movie.mvex.as_ref().and_then(|mvex| mvex.leva.clone());
-        let mut movie_metadata = match self.movie_metadata(&movie) {
-            Ok(metadata) => metadata,
-            // The parse-time notes already named the atom that would not
-            // parse; losing the metadata view is all that costs.
-            Err(_) if self.tolerated() => None,
-            Err(err) => return Err(err),
-        };
-        if let Some(metadata) = movie_metadata.take() {
-            self.metadata = Some(MovieMetadata {
-                movie: metadata,
-                tracks: Vec::new(),
-            });
-        }
-        for trak in &movie.tracks {
-            let metadata = match trak.metadata(&self.config.limits) {
-                Ok(metadata) => metadata,
-                Err(_) if self.tolerated() => None,
-                Err(err) => return Err(err),
-            };
-            if let Some(metadata) = metadata {
-                self.metadata
-                    .get_or_insert_with(MovieMetadata::default)
-                    .tracks
-                    .push((trak.tkhd.track_id, metadata));
-            }
-        }
-        if let Some(metadata) = self.metadata.as_ref() {
-            apply_itunsmpb(&mut tracks, metadata);
-        }
+        self.gather_movie_metadata(&movie, &mut tracks)?;
         self.emitted_metadata = false;
         self.sample_references = sample_references;
         self.first_chunk = match crate::plan::first_chunk_offset(&movie) {
@@ -332,13 +188,6 @@ impl Reader {
     ) -> Result<MovieBox> {
         let mut sink = crate::box_support::Notes::new(source, offset, self.tolerated(), notes);
         MovieBox::parse_notes(source, Some(&mut sink), &self.config.limits)
-    }
-
-    pub(super) fn movie_metadata(
-        &self,
-        movie: &MovieBox,
-    ) -> Result<Option<crate::metadata::Metadata>> {
-        movie.metadata(&self.config.limits)
     }
 
     /// Resolve the pending fragment's samples into [`Reader::ready`].
@@ -391,9 +240,7 @@ impl Reader {
                 .iter()
                 .map(|sample| u64::from(sample.size))
                 .sum();
-            let allowance = self.earlier_mdats.iter().fold(0u64, |total, range| {
-                total.saturating_add(range.end().saturating_sub(range.start()))
-            });
+            let allowance = Self::payload_bytes(self.earlier_mdats.iter());
             let total = self.behind_claimed.saturating_add(claimed);
             if total <= allowance {
                 self.behind_claimed = total;
@@ -403,14 +250,6 @@ impl Reader {
         let resolved = match first {
             Ok(resolved) => resolved,
             Err(err) => {
-                if let Error::ArithmeticOverflow { what } = &err {
-                    if !self.tolerated() {
-                        return Err(err);
-                    }
-                    self.reports.push_back(overflow_damage(what, *b"trun"));
-                    self.clear_pending_fragment_meta();
-                    return Ok(());
-                }
                 if unresolved == Unresolved::Keep {
                     let mut state = state;
                     state.tried_mdats = state.mdats.len();
@@ -548,6 +387,223 @@ impl Reader {
         Ok(())
     }
 
+    fn tolerant_metadata(
+        &self,
+        parsed: Result<Option<crate::metadata::Metadata>>,
+    ) -> Result<Option<crate::metadata::Metadata>> {
+        match parsed {
+            Ok(metadata) => Ok(metadata),
+            Err(_) if self.tolerated() => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn gather_movie_metadata(&mut self, movie: &MovieBox, tracks: &mut [TrackInfo]) -> Result<()> {
+        if let Some(metadata) = self.tolerant_metadata(movie.metadata(&self.config.limits))? {
+            self.metadata = Some(MovieMetadata {
+                movie: metadata,
+                tracks: Vec::new(),
+            });
+        }
+        for trak in &movie.tracks {
+            if let Some(metadata) = self.tolerant_metadata(trak.metadata(&self.config.limits))? {
+                self.metadata
+                    .get_or_insert_with(MovieMetadata::default)
+                    .tracks
+                    .push((trak.tkhd.track_id, metadata));
+            }
+        }
+        if let Some(metadata) = self.metadata.as_ref() {
+            apply_itunsmpb(tracks, metadata);
+        }
+        Ok(())
+    }
+
+    fn build_one_track(
+        &mut self,
+        source: &[u8],
+        index: usize,
+        trak: &TrackBox,
+        range: ByteRange,
+        has_mvex: bool,
+        vectors: &mut TrackVectors,
+    ) -> Result<bool> {
+        let built =
+            raw_stsd_entries(source, index, &self.config.limits, range.offset()).and_then(|raw| {
+                if vectors
+                    .tracks
+                    .iter()
+                    .any(|seen| seen.track_id == trak.tkhd.track_id)
+                {
+                    return Err(Error::InvalidInput(
+                        "two tracks state the same track_ID (ISO/IEC 14496-12:2026 §8.3.2)",
+                    ));
+                }
+                self.check_opaque_stsd(trak, &raw)?;
+                self.check_wave_esds(trak, &raw)?;
+                self.check_uncompressed_ycbcr(trak, &raw);
+                self.check_channel_layout(trak, &raw);
+                let crypto = track_crypto(trak, &raw)?;
+                let info = build_track_info(
+                    trak,
+                    raw,
+                    self.config.registry.as_ref(),
+                    &self.config.limits,
+                )?;
+                Ok((info, crypto))
+            });
+        let (mut info, track_crypto) = match built {
+            Ok(built) => built,
+            // A caller's cap binds in every mode.
+            Err(err) if self.tolerated() && !matches!(err, Error::LimitExceeded(_)) => {
+                let located = stbl_range(source, index, &self.config.limits, range.offset())
+                    .or_else(|| trak_range(source, index, &self.config.limits, range.offset()));
+                let mut report = track_dropped(located.map_or(0, |range| range.offset()));
+                if let Some(range) = located {
+                    report = report
+                        .with_byte_range(crate::reader::helpers::to_core_range(range))
+                        .with_track(trak.tkhd.track_id);
+                }
+                self.reports.push_back(report);
+                return Ok(false);
+            }
+            Err(err) => return Err(err),
+        };
+        if let Some(groups) = track_crypto
+            .as_ref()
+            .and_then(|crypto| crypto.groups.as_ref())
+        {
+            info.encryption_groups = groups
+                .entries()
+                .iter()
+                .map(|entry| SampleEncryptionGroupEntry::clone(entry))
+                .collect();
+        }
+        let kept_index = vectors.tracks.len();
+        let mut declared_samples = 0u32;
+        let bases = track_data_references(trak, &info.entries);
+        let external = bases.contains(&DataReferenceBase::External);
+        for report in [
+            uses_unknown_data_entry(trak, &info.entries).then(|| unknown_data_entry(info.track_id)),
+            external.then(|| external_data(info.track_id)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.report_with_dref(report, source, index, range.offset());
+        }
+        // Offsets of another file say nothing about this one's length.
+        let file_len = if external {
+            None
+        } else {
+            self.config.total_len
+        };
+        if let Some(stbl) = sample_table(trak) {
+            let iv_size = track_crypto.as_ref().map(|crypto| {
+                crate::sample_table::AuxInput::new(crypto.default_iv_size())
+                    .with_track_senc(crate::sample_table::track_senc(trak))
+            });
+            let table_range = stbl_range(source, index, &self.config.limits, range.offset());
+            let (state, defects) = if self.tolerated() {
+                CursorState::tolerant(
+                    stbl,
+                    info.track_id,
+                    &self.config.limits,
+                    file_len,
+                    iv_size,
+                    Some(info.entries.len()),
+                )?
+            } else {
+                (
+                    Some(CursorState::new_counted(
+                        stbl,
+                        info.track_id,
+                        &self.config.limits,
+                        file_len,
+                        iv_size,
+                        Some(info.entries.len()),
+                    )?),
+                    Vec::new(),
+                )
+            };
+            self.report_table_defects(&info, table_range, &defects);
+            if let Some(state) = state {
+                declared_samples = state.remaining();
+                vectors.cursors.push(CursorSlot {
+                    track_index: kept_index,
+                    state,
+                });
+            }
+        }
+        let table_range = if sample_table(trak).is_some() {
+            stbl_range(source, index, &self.config.limits, range.offset())
+        } else {
+            None
+        };
+        inherit_duration(
+            &mut info,
+            trak,
+            table_range,
+            self.tolerated(),
+            has_mvex,
+            &mut self.reports,
+        );
+        vectors
+            .iv_sizes
+            .push(track_crypto.as_ref().map(TrackCrypto::default_iv_size));
+        vectors.crypto.push(track_crypto);
+        vectors
+            .decode_times
+            .push(sample_table(trak).map_or(0, table_decode_end));
+        vectors.sample_counts.push(declared_samples);
+        vectors.references.push(bases);
+        vectors.tracks.push(info);
+        Ok(true)
+    }
+
+    fn report_with_dref(
+        &mut self,
+        report: broadcast_core::damage::Damage,
+        source: &[u8],
+        index: usize,
+        offset: u64,
+    ) {
+        let report = if let Some(located) = dref_range(source, index, &self.config.limits, offset) {
+            report.with_byte_range(crate::reader::helpers::to_core_range(located))
+        } else {
+            report
+        };
+        self.reports.push_back(report);
+    }
+
+    fn refs_for(&self, index: usize) -> &[DataReferenceBase] {
+        self.sample_references
+            .get(index)
+            .map_or(&[][..], alloc::vec::Vec::as_slice)
+    }
+
+    fn default_description_index(&self, track_id: TrackId) -> u32 {
+        self.trex
+            .iter()
+            .find(|trex| trex.track_id == track_id)
+            .map_or(DEFAULT_DESCRIPTION_INDEX, |trex| {
+                trex.default_sample_description_index
+            })
+    }
+
+    fn cursor_slot(cursors: &[(usize, u64, u32)], index: usize) -> Option<(u64, u32)> {
+        cursors
+            .iter()
+            .find(|slot| slot.0 == index)
+            .map(|slot| (slot.1, slot.2))
+    }
+
+    fn payload_bytes<'a>(mdats: impl IntoIterator<Item = &'a MdatRange>) -> u64 {
+        mdats.into_iter().fold(0u64, |total, range| {
+            total.saturating_add(range.end().saturating_sub(range.start()))
+        })
+    }
+
     /// Where one track fragment's data is addressed from: its sample entry's
     /// data reference (§8.7.2), with an `imda` found among the fragment's
     /// payloads by identifier (`imdt`) or by the fragment's sequence number
@@ -569,17 +625,8 @@ impl Reader {
         let description_index = traf
             .tfhd
             .sample_description_index
-            .or_else(|| {
-                self.trex
-                    .iter()
-                    .find(|trex| trex.track_id == track_id)
-                    .map(|trex| trex.default_sample_description_index)
-            })
-            .unwrap_or(DEFAULT_DESCRIPTION_INDEX);
-        let bases = self
-            .sample_references
-            .get(index)
-            .map_or(&[][..], alloc::vec::Vec::as_slice);
+            .unwrap_or_else(|| self.default_description_index(track_id));
+        let bases = self.refs_for(index);
         let identifier = match description_index
             .checked_sub(1)
             .and_then(|entry| usize::try_from(entry).ok())
@@ -613,9 +660,7 @@ impl Reader {
     ) -> Result<ResolvedFragment> {
         // The fragment's own media: a sample must live inside one of these
         // payloads, so non-overlapping samples cannot total more than they do.
-        let budget = mdats.iter().fold(0u64, |total, range| {
-            total.saturating_add(range.end().saturating_sub(range.start()))
-        });
+        let budget = Self::payload_bytes(mdats);
         let mut copied_bytes = 0u64;
         let mut rows: Vec<(usize, SampleRef)> = Vec::new();
         let mut truncated = false;
@@ -640,10 +685,8 @@ impl Reader {
                 continue;
             }
             present.push(track_id);
-            let running = cursors
-                .iter()
-                .find(|slot| slot.0 == index)
-                .map_or(self.decode_times[index], |slot| slot.1);
+            let running =
+                Self::cursor_slot(&cursors, index).map_or(self.decode_times[index], |slot| slot.0);
             let stated = match &traf.tfdt {
                 Some(tfdt) => tfdt.base_media_decode_time(),
                 None => running,
@@ -652,27 +695,17 @@ impl Reader {
             // kept as stated (a period restart, a splice and a seek all do
             // it, and the file's time is the file's); the reader says so, so a
             // consumer that needs a monotone timeline knows where it breaks.
-            let base = stated;
             if self.played.get(index).copied().unwrap_or(false) && stated < running {
                 regressions.push((track_id, stated, running));
             }
-            let default_description = self
-                .trex
-                .iter()
-                .find(|trex| trex.track_id == track_id)
-                .map_or(DEFAULT_DESCRIPTION_INDEX, |trex| {
-                    trex.default_sample_description_index
-                });
+            let default_description = self.default_description_index(track_id);
             let description_index = traf
                 .tfhd
                 .sample_description_index
                 .unwrap_or(default_description);
-            let bases = self
-                .sample_references
-                .get(index)
-                .map_or(&[][..], alloc::vec::Vec::as_slice);
-            let external =
-                data_reference_location(bases, description_index) == SampleLocation::External;
+            let bases = self.refs_for(index);
+            let location = data_reference_location(bases, description_index);
+            let external = location == SampleLocation::External;
             let (mut ranges, mut cut) = sample_ranges_in_run_located(
                 state.offset,
                 moof,
@@ -700,11 +733,9 @@ impl Reader {
             let (auxes, width_settled) =
                 fragment_aux(traf, self.crypto[index].as_ref(), ranges.len())?;
             key_index_width_unsettled |= !width_settled;
-            let mut decode_time = base;
-            let mut count = cursors
-                .iter()
-                .find(|slot| slot.0 == index)
-                .map_or(self.sample_counts[index], |slot| slot.2);
+            let mut decode_time = stated;
+            let mut count =
+                Self::cursor_slot(&cursors, index).map_or(self.sample_counts[index], |slot| slot.1);
             for (range, (aux, encryption_group)) in ranges.into_iter().zip(auxes) {
                 let composition_offset = i32::try_from(range.composition_offset).map_err(|_| {
                     Error::InvalidInput("sample composition offset leaves the signed 32-bit range")
@@ -722,12 +753,7 @@ impl Reader {
                     description_index: range.description_index.unwrap_or(default_description),
                     aux,
                     encryption_group,
-                    location: data_reference_location(
-                        self.sample_references
-                            .get(index)
-                            .map_or(&[][..], alloc::vec::Vec::as_slice),
-                        description_index,
-                    ),
+                    location,
                 };
                 count = count.saturating_add(1);
                 rows.push((index, sample));
@@ -935,5 +961,19 @@ impl Reader {
             return Err(err);
         }
         Ok(Some(sample))
+    }
+}
+
+#[cfg(test)]
+mod cursor_slot_tests {
+    use super::*;
+
+    #[test]
+    fn a_cursor_slot_is_selected_by_track_index_and_keeps_time_and_count() {
+        let slots = [(0, 1000, 2), (1, 5000, 7), (2, 9000, 11)];
+        assert_eq!(Reader::cursor_slot(&slots, 0), Some((1000, 2)));
+        assert_eq!(Reader::cursor_slot(&slots, 1), Some((5000, 7)));
+        assert_eq!(Reader::cursor_slot(&slots, 2), Some((9000, 11)));
+        assert_eq!(Reader::cursor_slot(&slots, 3), None);
     }
 }

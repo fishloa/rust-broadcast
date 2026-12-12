@@ -15,6 +15,17 @@ mod strings_tests {
     }
 
     #[test]
+    #[cfg(any(feature = "h264", feature = "hevc"))]
+    fn crop_rect_accepts_a_crop_that_leaves_zero_width() {
+        let rect = super::super::crop_rect((64, 64), (2, 2), (32, 0, 0, 0)).expect("equal crop");
+        assert_eq!(
+            (rect.left(), rect.top(), rect.width(), rect.height()),
+            (64, 0, 0, 64)
+        );
+        assert!(super::super::crop_rect((64, 64), (2, 2), (33, 0, 0, 0)).is_none());
+    }
+
+    #[test]
     fn small_sps_field_helpers_refuse_out_of_range_values() {
         assert!(super::super::ue_to_u8(100, 63, "profile_idc").is_err());
         assert!(super::super::ue_bit_depth(255, 255, "bit_depth_luma_minus8").is_err());

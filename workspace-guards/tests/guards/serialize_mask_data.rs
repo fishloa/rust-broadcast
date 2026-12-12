@@ -21,7 +21,7 @@ pub const TABLE: &[Crate] = &[
         name: "broadcast-bitstream",
         min_files: 1,
         allow: &[(
-            "src/av1.rs",
+            "src/av1/obu.rs",
             "let mut first = self.forbidden_bit << FORBIDDEN_BIT_SHIFT;",
             "the one-bit forbidden flag is parsed from a byte and preserved; its width is a coded f(1) field (AV1 5.3.2)",
         )],
@@ -473,7 +473,7 @@ pub const TABLE: &[Crate] = &[
                 "payload_type is rejected above MAX_PAYLOAD_TYPE earlier in serialize_into",
             ),
             (
-                "rtcp/packet.rs",
+                "packet/report.rs",
                 "Ok((self.cumulative_lost as u32) & LOST_FIELD_MASK)",
                 "cumulative_lost is range-checked to the signed 24-bit range just above; the mask drops only the sign extension",
             ),

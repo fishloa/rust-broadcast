@@ -60,7 +60,7 @@ No `unsafe impl Send/Sync`, no raw-pointer dereference, no uninitialised memory 
 
 | # | Location | Finding | Severity |
 |---|---|---|---|
-| P1 | `rtmp-runtime/src/chunk.rs:1427` | `ChunkWriter::write` **panics on a caller precondition** (`valid chunk_stream_id 2..=65599`) in a public API. Return `Err` (the project's own #1129 rule for lengths). | Medium |
+| P1 | `rtmp-runtime/src/chunk/writer.rs` | `ChunkWriter::write` **panics on a caller precondition** (`valid chunk_stream_id 2..=65599`) in a public API. Return `Err` (the project's own #1129 rule for lengths). | Medium |
 | P2 | `multimux/src/origin/admin.rs:153,160,177,441,442,631` | `expect("armed")` x6 and `expect("... called twice")`: a runtime state flag standing in for a type. Use a type-state (`Pending` -> `Armed`) so the invalid state is unrepresentable. | Medium |
 | P3 | `dvb-si/src/tables/*.rs` (76 sites; e.g. `bat.rs:123`, `ait.rs:328`, `compatibility.rs:277`, `demux.rs:449`) | `u16::from_be_bytes(*bytes[..].first_chunk::<2>().unwrap())` after `check_section_length`. Guarded today, but the guard is far from the use and the project parses untrusted broadcast data. Introduce one checked reader (`be_u16(bytes, off) -> Result`) and delete the unwraps. | Medium (robustness) |
 | P4 | `isobmff/src/init_segment/` (then the single file `init_segment.rs`, lines 742-745 and 910-913) | `bytes[a..b].try_into().unwrap()` guarded by `bytes.len() < need` at `:730`. Same pattern as P3. | Low |
@@ -71,7 +71,7 @@ No `unsafe impl Send/Sync`, no raw-pointer dereference, no uninitialised memory 
 
 ## 4. Type safety and domain modelling
 
-- **Primitive obsession.** `Pid` and `ProgramId` newtypes exist, but 31 public signatures still take bare integers: `mpeg-ts/src/mux.rs` (7 x `pid: u16`), `dvb-stream` (3), `dvb-t2mi/src/pump.rs:363`, `transmux/src/ir/media.rs:31`, `transmux` `track_id: u32` (12 sites, e.g. `ll_dash.rs:307`), `media-plane/src/trunk.rs:2180`, `rtmp-runtime/src/chunk.rs:807` (`csid: u32`), and `media-doctor/src/report.rs:52` uses **`pid: u32` where everything else uses `u16`** (a width inconsistency a newtype would remove). Recommend `Pid`, `TrackId` and `Timescale` newtypes at the public boundaries.
+- **Primitive obsession.** `Pid` and `ProgramId` newtypes exist, but 31 public signatures still take bare integers: `mpeg-ts/src/mux.rs` (7 x `pid: u16`), `dvb-stream` (3), `dvb-t2mi/src/pump.rs:363`, `transmux/src/ir/media.rs:31`, `transmux` `track_id: u32` (12 sites, e.g. `ll_dash.rs:307`), `media-plane/src/trunk.rs:2180`, `rtmp-runtime/src/chunk/assembler.rs` (`csid: u32`), and `media-doctor/src/report.rs:52` uses **`pid: u32` where everything else uses `u16`** (a width inconsistency a newtype would remove). Recommend `Pid`, `TrackId` and `Timescale` newtypes at the public boundaries.
 - **Exhaustiveness.** `#[non_exhaustive]` and label-coverage drift guards are enforced per crate; wildcard arms on foreign `#[non_exhaustive]` enums (rtc-ice/dtls/stun) are now deliberate and fail safe (reviewed this release).
 
 ## 5. Dependencies and project hygiene

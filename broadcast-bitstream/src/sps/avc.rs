@@ -442,11 +442,190 @@ pub fn decode_avc_display_facts(sps_bytes: &[u8]) -> Result<SpsDisplayFacts> {
     decode_avc_sps_inner(sps_bytes).map(|(_, _, d, _, _)| d)
 }
 
-/// Decode the [`SpsDisplayFacts`] of an H.265 SPS NAL unit (2-byte NAL header
-/// included).
-#[cfg(feature = "hevc")]
-pub fn decode_hevc_display_facts(sps_bytes: &[u8]) -> Result<SpsDisplayFacts> {
-    decode_hevc_sps_inner(sps_bytes).map(|(_, _, d, _, _, _)| d)
+/// The `seq_parameter_set_id` of an H.264 SPS NAL unit (1-byte NAL header
+/// included), `None` when the NAL unit ends before it.
+#[cfg(feature = "h264")]
+pub(crate) fn peek_avc_sps_id(sps_bytes: &[u8]) -> Option<u8> {
+    let mut r = BitReader::with_unescape(sps_bytes.get(AVC_SPS_HEADER_LEN..)?, "H.264 SPS").ok()?;
+    u8::try_from(r.read_ue("seq_parameter_set_id").ok()?).ok()
+}
+
+fn skip_avc_scaling_matrix(r: &mut BitReader, chroma_format_idc: u8) -> Result<()> {
+    let list_count = if chroma_format_idc != CHROMA_FORMAT_IDC_MAX {
+        SCALING_LIST_COUNT
+    } else {
+        SCALING_LIST_COUNT_SEPARATE_COLOUR_PLANE
+    };
+    for index in 0..list_count {
+        if !r.read_flag("seq_scaling_list_present_flag[i]")? {
+            continue;
+        }
+        let size: usize = if index < SCALING_LIST_LARGE_START_INDEX {
+            SCALING_LIST_SMALL_LEN
+        } else {
+            SCALING_LIST_LEN
+        };
+        let mut last_scale: i64 = DEFAULT_SCALING_VALUE;
+        let mut next_scale: i64 = DEFAULT_SCALING_VALUE;
+        for _ in 0..size {
+            if next_scale != 0 {
+                let delta_scale = r.read_se("delta_scale")?;
+                next_scale = (last_scale + delta_scale + SCALING_MODULUS) % SCALING_MODULUS;
+            }
+            if next_scale != 0 {
+                last_scale = next_scale;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "h264")]
+fn read_avc_high_profile_fields(r: &mut BitReader) -> Result<(u8, bool, u8, u8)> {
+    let chroma_format_idc = ue_to_u8(
+        r.read_ue("chroma_format_idc")?,
+        u64::from(CHROMA_FORMAT_IDC_MAX),
+        "chroma_format_idc",
+    )?;
+    let separate_colour_plane = if chroma_format_idc == CHROMA_FORMAT_IDC_MAX {
+        r.read_flag("separate_colour_plane_flag")?
+    } else {
+        false
+    };
+    let bit_depth_luma = ue_bit_depth(
+        r.read_ue("bit_depth_luma_minus8")?,
+        H264_BIT_DEPTH_MINUS8_MAX,
+        "bit_depth_luma_minus8",
+    )?;
+    let bit_depth_chroma = ue_bit_depth(
+        r.read_ue("bit_depth_chroma_minus8")?,
+        H264_BIT_DEPTH_MINUS8_MAX,
+        "bit_depth_chroma_minus8",
+    )?;
+    let _ = r.read_flag("qpprime_y_zero_transform_bypass_flag")?;
+    if r.read_flag("seq_scaling_matrix_present_flag")? {
+        skip_avc_scaling_matrix(r, chroma_format_idc)?;
+    }
+    Ok((
+        chroma_format_idc,
+        separate_colour_plane,
+        bit_depth_luma,
+        bit_depth_chroma,
+    ))
+}
+
+fn read_avc_poc_params(r: &mut BitReader) -> Result<(u64, u8, bool)> {
+    let pic_order_cnt_type = r.read_ue("pic_order_cnt_type")?;
+    if pic_order_cnt_type == 0 {
+        let lsb = r
+            .read_ue("log2_max_pic_order_cnt_lsb_minus4")?
+            .min(LOG2_MAX_POC_LSB_MINUS4_MAX) as u8
+            + LOG2_MAX_POC_LSB_MINUS4_OFFSET as u8;
+        return Ok((pic_order_cnt_type, lsb, false));
+    }
+    if pic_order_cnt_type == 1 {
+        let delta = r.read_flag("delta_pic_order_always_zero_flag")?;
+        let _ = r.read_se("offset_for_non_ref_pic")?;
+        let _ = r.read_se("offset_for_top_to_bottom_field")?;
+        let count = r.read_ue("num_ref_frames_in_pic_order_cnt_cycle")?;
+        if count > u64::from(u8::MAX) {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "num_ref_frames_in_pic_order_cnt_cycle",
+                count,
+                "out of range 0..=255 (H.264 §7.4.2.1)",
+            )));
+        }
+        for _ in 0..count {
+            let _ = r.read_se("offset_for_ref_frame[i]")?;
+        }
+        return Ok((pic_order_cnt_type, 0, delta));
+    }
+    Ok((pic_order_cnt_type, 0, false))
+}
+
+struct AvcGeometry {
+    coded_width: u64,
+    coded_height: u64,
+    width: u64,
+    height: u64,
+    output_rect: PictureRect,
+    chroma_array_type: u8,
+    frame_mbs_only: bool,
+    mb_adaptive_frame_field: bool,
+    pic_size_in_map_units: u64,
+}
+
+fn read_avc_geometry(
+    r: &mut BitReader,
+    separate_colour_plane: bool,
+    chroma_format_idc: u8,
+) -> Result<AvcGeometry> {
+    let _ = r.read_ue("max_num_ref_frames")?;
+    let _ = r.read_flag("gaps_in_frame_num_value_allowed_flag")?;
+    let pic_width_in_mbs = r.read_ue("pic_width_in_mbs_minus1")? + 1;
+    let pic_height_in_map_units = r.read_ue("pic_height_in_map_units_minus1")? + 1;
+    let frame_mbs_only = r.read_flag("frame_mbs_only_flag")?;
+    let mb_adaptive_frame_field = if frame_mbs_only {
+        false
+    } else {
+        r.read_flag("mb_adaptive_frame_field_flag")?
+    };
+    let _ = r.read_flag("direct_8x8_inference_flag")?;
+    let frame_cropping = r.read_flag("frame_cropping_flag")?;
+    let (crop_left, crop_right, crop_top, crop_bottom) = if frame_cropping {
+        (
+            r.read_ue("frame_crop_left_offset")?,
+            r.read_ue("frame_crop_right_offset")?,
+            r.read_ue("frame_crop_top_offset")?,
+            r.read_ue("frame_crop_bottom_offset")?,
+        )
+    } else {
+        (0, 0, 0, 0)
+    };
+    let frame_height_in_mbs =
+        (FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64) * pic_height_in_map_units;
+    let chroma_array_type = if separate_colour_plane {
+        0
+    } else {
+        chroma_format_idc
+    };
+    let (crop_unit_x, crop_unit_y) = if chroma_array_type == 0 {
+        (1u64, FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64)
+    } else {
+        (
+            u64::from(sub_width_c(chroma_format_idc)),
+            u64::from(sub_height_c(chroma_format_idc))
+                * (FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64),
+        )
+    };
+    let coded_width = pic_width_in_mbs * AVC_MB_SIZE;
+    let coded_height = frame_height_in_mbs * AVC_MB_SIZE;
+    let total_h = crop_unit_x.saturating_mul(crop_left.saturating_add(crop_right));
+    let total_v = crop_unit_y.saturating_mul(crop_top.saturating_add(crop_bottom));
+    let output_rect = crop_rect(
+        (coded_width, coded_height),
+        (crop_unit_x, crop_unit_y),
+        (crop_left, crop_right, crop_top, crop_bottom),
+    )
+    .unwrap_or_else(|| {
+        PictureRect::new(
+            0,
+            0,
+            u32::try_from(coded_width).unwrap_or(u32::MAX),
+            u32::try_from(coded_height).unwrap_or(u32::MAX),
+        )
+    });
+    Ok(AvcGeometry {
+        coded_width,
+        coded_height,
+        width: coded_width.saturating_sub(total_h),
+        height: coded_height.saturating_sub(total_v),
+        output_rect,
+        chroma_array_type,
+        frame_mbs_only,
+        mb_adaptive_frame_field,
+        pic_size_in_map_units: pic_width_in_mbs.saturating_mul(pic_height_in_map_units),
+    })
 }
 
 #[cfg(feature = "h264")]
@@ -474,71 +653,9 @@ pub(super) fn decode_avc_sps_inner(
     // Saturating (not validated): `decode_avc_sps` never rejected these.
     let sps_id = r.read_ue("seq_parameter_set_id")?.min(u8::MAX as u64) as u8;
 
-    // High-profile branch
     let (chroma_format_idc, separate_colour_plane, bit_depth_luma, bit_depth_chroma) =
         if is_high_profile(profile_idc) {
-            // H.264 §7.4.2.1: chroma_format_idc shall be 0..=3.
-            let chroma_format_idc = ue_to_u8(
-                r.read_ue("chroma_format_idc")?,
-                u64::from(CHROMA_FORMAT_IDC_MAX),
-                "chroma_format_idc",
-            )?;
-            let separate_colour_plane = if chroma_format_idc == CHROMA_FORMAT_IDC_MAX {
-                r.read_flag("separate_colour_plane_flag")?
-            } else {
-                false
-            };
-            // H.264 §7.4.2.1: bit_depth_luma_minus8 / bit_depth_chroma_minus8
-            // shall be 0..=6 (max bit depth 14).
-            let bit_depth_luma = ue_bit_depth(
-                r.read_ue("bit_depth_luma_minus8")?,
-                H264_BIT_DEPTH_MINUS8_MAX,
-                "bit_depth_luma_minus8",
-            )?;
-            let bit_depth_chroma = ue_bit_depth(
-                r.read_ue("bit_depth_chroma_minus8")?,
-                H264_BIT_DEPTH_MINUS8_MAX,
-                "bit_depth_chroma_minus8",
-            )?;
-            let _ = r.read_flag("qpprime_y_zero_transform_bypass_flag")?;
-            let scaling_matrix_present = r.read_flag("seq_scaling_matrix_present_flag")?;
-            if scaling_matrix_present {
-                let list_count = if chroma_format_idc != CHROMA_FORMAT_IDC_MAX {
-                    SCALING_LIST_COUNT
-                } else {
-                    SCALING_LIST_COUNT_SEPARATE_COLOUR_PLANE
-                };
-                for _i in 0..list_count {
-                    let list_present = r.read_flag("seq_scaling_list_present_flag[i]")?;
-                    if list_present {
-                        let size: usize = if _i < SCALING_LIST_LARGE_START_INDEX {
-                            SCALING_LIST_SMALL_LEN
-                        } else {
-                            SCALING_LIST_LEN
-                        };
-                        let mut last_scale: i64 = DEFAULT_SCALING_VALUE;
-                        let mut next_scale: i64 = DEFAULT_SCALING_VALUE;
-                        for _j in 0..size {
-                            if next_scale != 0 {
-                                let delta_scale = r.read_se("delta_scale")?;
-                                next_scale =
-                                    (last_scale + delta_scale + SCALING_MODULUS) % SCALING_MODULUS;
-                            }
-                            if next_scale == 0 {
-                                // use default; don't change last_scale
-                            } else {
-                                last_scale = next_scale;
-                            }
-                        }
-                    }
-                }
-            }
-            (
-                chroma_format_idc,
-                separate_colour_plane,
-                bit_depth_luma,
-                bit_depth_chroma,
-            )
+            read_avc_high_profile_fields(&mut r)?
         } else {
             (
                 DEFAULT_CHROMA_FORMAT_IDC,
@@ -554,110 +671,9 @@ pub(super) fn decode_avc_sps_inner(
         .read_ue("log2_max_frame_num_minus4")?
         .min(LOG2_MAX_FRAME_NUM_MINUS4_MAX) as u8
         + LOG2_MAX_FRAME_NUM_MINUS4_OFFSET;
-    // pic_order_cnt_type — ue(v)
-    let pic_order_cnt_type = r.read_ue("pic_order_cnt_type")?;
-    let mut log2_max_poc_lsb = 0u8;
-    let mut delta_pic_order_always_zero = false;
-    if pic_order_cnt_type == 0 {
-        // §7.4.2.1.1: log2_max_pic_order_cnt_lsb_minus4 is 0..=12 (clamped).
-        log2_max_poc_lsb = r
-            .read_ue("log2_max_pic_order_cnt_lsb_minus4")?
-            .min(LOG2_MAX_POC_LSB_MINUS4_MAX) as u8
-            + LOG2_MAX_POC_LSB_MINUS4_OFFSET as u8;
-    } else if pic_order_cnt_type == 1 {
-        delta_pic_order_always_zero = r.read_flag("delta_pic_order_always_zero_flag")?;
-        let _ = r.read_se("offset_for_non_ref_pic")?;
-        let _ = r.read_se("offset_for_top_to_bottom_field")?;
-        let num_ref_frames = r.read_ue("num_ref_frames_in_pic_order_cnt_cycle")?;
-        // H.264 §7.4.2.1: num_ref_frames_in_pic_order_cnt_cycle shall be
-        // 0..=255. Unbounded, this loop is the ~20-byte-SPS demux hang: a
-        // hostile count spins on `read_se` (which used to return Ok(0) at
-        // EOF without consuming) for billions of iterations.
-        if num_ref_frames > u64::from(u8::MAX) {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "num_ref_frames_in_pic_order_cnt_cycle",
-                num_ref_frames,
-                "out of range 0..=255 (H.264 §7.4.2.1)",
-            )));
-        }
-        for _ in 0..num_ref_frames {
-            let _ = r.read_se("offset_for_ref_frame[i]")?;
-        }
-    }
-    // max_num_ref_frames — ue(v)
-    let _ = r.read_ue("max_num_ref_frames")?;
-    // gaps_in_frame_num_value_allowed_flag — 1 bit
-    let _ = r.read_flag("gaps_in_frame_num_value_allowed_flag")?;
-    // pic_width_in_mbs_minus1 — ue(v)
-    let pic_width_in_mbs_minus1 = r.read_ue("pic_width_in_mbs_minus1")?;
-    // pic_height_in_map_units_minus1 — ue(v)
-    let pic_height_in_map_units_minus1 = r.read_ue("pic_height_in_map_units_minus1")?;
-    // frame_mbs_only_flag — 1 bit
-    let frame_mbs_only = r.read_flag("frame_mbs_only_flag")?;
-
-    let mut mb_adaptive_frame_field = false;
-    if !frame_mbs_only {
-        mb_adaptive_frame_field = r.read_flag("mb_adaptive_frame_field_flag")?;
-    }
-
-    // direct_8x8_inference_flag — 1 bit
-    let _ = r.read_flag("direct_8x8_inference_flag")?;
-    // frame_cropping_flag — 1 bit
-    let frame_cropping = r.read_flag("frame_cropping_flag")?;
-
-    let (crop_left, crop_right, crop_top, crop_bottom) = if frame_cropping {
-        let cl = r.read_ue("frame_crop_left_offset")?;
-        let cr = r.read_ue("frame_crop_right_offset")?;
-        let ct = r.read_ue("frame_crop_top_offset")?;
-        let cb = r.read_ue("frame_crop_bottom_offset")?;
-        (cl, cr, ct, cb)
-    } else {
-        (0, 0, 0, 0)
-    };
-
-    let pic_width_in_mbs = pic_width_in_mbs_minus1 + 1;
-    let pic_height_in_map_units = pic_height_in_map_units_minus1 + 1;
-    let frame_height_in_mbs =
-        (FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64) * pic_height_in_map_units;
-
-    let chroma_array_type = if separate_colour_plane {
-        0u8
-    } else {
-        chroma_format_idc
-    };
-    let (crop_unit_x, crop_unit_y) = if chroma_array_type == 0 {
-        (1u64, FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64)
-    } else {
-        let sw = sub_width_c(chroma_format_idc) as u64;
-        let sh = sub_height_c(chroma_format_idc) as u64;
-        (sw, sh * (FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64))
-    };
-
-    let coded_width = pic_width_in_mbs * AVC_MB_SIZE;
-    let coded_height = frame_height_in_mbs * AVC_MB_SIZE;
-
-    let total_h = crop_unit_x.saturating_mul(crop_left.saturating_add(crop_right));
-    let total_v = crop_unit_y.saturating_mul(crop_top.saturating_add(crop_bottom));
-
-    let width = coded_width.saturating_sub(total_h);
-    let height = coded_height.saturating_sub(total_v);
-
-    let output_rect = if total_h > coded_width || total_v > coded_height {
-        PictureRect::new(
-            0,
-            0,
-            u32::try_from(coded_width).unwrap_or(u32::MAX),
-            u32::try_from(coded_height).unwrap_or(u32::MAX),
-        )
-    } else {
-        PictureRect::new(
-            u32::try_from(crop_unit_x * crop_left).unwrap_or(0),
-            u32::try_from(crop_unit_y * crop_top).unwrap_or(0),
-            u32::try_from(coded_width - total_h).unwrap_or(0),
-            u32::try_from(coded_height - total_v).unwrap_or(0),
-        )
-    };
-
+    let (pic_order_cnt_type, log2_max_poc_lsb, delta_pic_order_always_zero) =
+        read_avc_poc_params(&mut r)?;
+    let geometry = read_avc_geometry(&mut r, separate_colour_plane, chroma_format_idc)?;
     // vui_parameters — ITU-T H.264 §E.1.1.  Walk in syntax order to reach
     // timing_info; stop reading after timing_info_present_flag.
     let vui = parse_avc_vui(&mut r);
@@ -673,9 +689,9 @@ pub(super) fn decode_avc_sps_inner(
 
     let clamp_u32 = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
     let display = SpsDisplayFacts {
-        coded_width: clamp_u32(coded_width),
-        coded_height: clamp_u32(coded_height),
-        output_rect,
+        coded_width: clamp_u32(geometry.coded_width),
+        coded_height: clamp_u32(geometry.coded_height),
+        output_rect: geometry.output_rect,
         default_display_rect: None,
         aspect_ratio: vui.aspect_ratio,
         overscan_appropriate: vui.overscan_appropriate,
@@ -691,9 +707,9 @@ pub(super) fn decode_avc_sps_inner(
             separate_colour_plane,
             bit_depth_luma,
             bit_depth_chroma,
-            frame_mbs_only,
-            width as u32,
-            height as u32,
+            geometry.frame_mbs_only,
+            geometry.width as u32,
+            geometry.height as u32,
             (num_units_in_tick, time_scale, fps),
         ),
         AvcSliceSps {
@@ -703,10 +719,10 @@ pub(super) fn decode_avc_sps_inner(
             pic_order_cnt_type: pic_order_cnt_type.min(u8::MAX as u64) as u8,
             log2_max_poc_lsb,
             delta_pic_order_always_zero,
-            frame_mbs_only,
-            mb_adaptive_frame_field,
-            chroma_array_type,
-            pic_size_in_map_units: pic_width_in_mbs.saturating_mul(pic_height_in_map_units),
+            frame_mbs_only: geometry.frame_mbs_only,
+            mb_adaptive_frame_field: geometry.mb_adaptive_frame_field,
+            chroma_array_type: geometry.chroma_array_type,
+            pic_size_in_map_units: geometry.pic_size_in_map_units,
             pic_timing: vui.pic_timing,
         },
         display,
@@ -795,66 +811,6 @@ pub(super) fn parse_avc_hrd(r: &mut BitReader) -> Result<(u8, u8)> {
     Ok((cpb, dpb))
 }
 
-/// Read `aspect_ratio_idc` and, for Extended_SAR, `sar_width`/`sar_height`
-/// (H.264 §E.1.1 / H.265 §E.2.1; identical syntax in both). Truncation
-/// mid-field is an `Err`, so the caller never records a half-read value.
-#[cfg(any(feature = "h264", feature = "hevc"))]
-pub(super) fn read_aspect_ratio(r: &mut BitReader) -> Result<AspectRatioIdc> {
-    let idc = r.read_bits(ASPECT_RATIO_IDC_BITS, "aspect_ratio_idc")? as u8;
-    let extended = if idc == EXTENDED_SAR_IDC {
-        let w = r.read_bits(SAR_DIMENSION_BITS, "sar_width")? as u16;
-        let h = r.read_bits(SAR_DIMENSION_BITS, "sar_height")? as u16;
-        Some((w, h))
-    } else {
-        None
-    };
-    Ok(AspectRatioIdc::from_wire(idc, extended))
-}
-
-/// Width of `aspect_ratio_idc`, `u(8)` (H.264 §E.1.1, H.265 §E.2.1).
-#[cfg(any(feature = "h264", feature = "hevc"))]
-pub(super) const ASPECT_RATIO_IDC_BITS: usize = 8;
-/// Width of `sar_width` / `sar_height`, `u(16)`.
-#[cfg(any(feature = "h264", feature = "hevc"))]
-pub(super) const SAR_DIMENSION_BITS: usize = 16;
-/// Width of `video_format`, `u(3)` (H.264 §E.1.1, H.265 §E.2.1).
-#[cfg(any(feature = "h264", feature = "hevc"))]
-pub(super) const VIDEO_FORMAT_BITS: usize = 3;
-/// Width of `colour_primaries` / `transfer_characteristics` /
-/// `matrix_coefficients`, `u(8)` (H.264 §E.1.1, H.265 §E.2.1).
-#[cfg(any(feature = "h264", feature = "hevc"))]
-pub(super) const COLOUR_CODE_BITS: usize = 8;
-
-/// Read `video_signal_type()` (H.264 §E.1.1 / H.265 §E.2.1; identical syntax
-/// in both, Tables E-2 / E-3..E-5 and E.2 / E.3..E.5): `video_format` `u(3)`,
-/// `video_full_range_flag` `u(1)`, `colour_description_present_flag` `u(1)`
-/// and, when set, `colour_primaries`, `transfer_characteristics` and
-/// `matrix_coefficients` (H.265: `matrix_coeffs`) `u(8)` each.
-///
-/// Truncation mid-field is an `Err`, so the caller records nothing half-read.
-/// A `video_format` the `u(3)` field cannot produce is a decode error rather
-/// than a silent clamp.
-#[cfg(any(feature = "h264", feature = "hevc"))]
-pub(super) fn read_video_signal_type(r: &mut BitReader) -> Result<VideoSignalType> {
-    let code = r.read_bits(VIDEO_FORMAT_BITS, "video_format")? as u8;
-    let video_format =
-        VideoFormat::from_wire(code).ok_or(Error::InvalidValue(InvalidValue::new(
-            "video_format",
-            u64::from(code),
-            "not a u(3) value (H.264 Table E-2 / H.265 Table E.2)",
-        )))?;
-    let full_range = r.read_flag("video_full_range_flag")?;
-    let colour = if r.read_flag("colour_description_present_flag")? {
-        let primaries = r.read_bits(COLOUR_CODE_BITS, "colour_primaries")? as u8;
-        let transfer = r.read_bits(COLOUR_CODE_BITS, "transfer_characteristics")? as u8;
-        let matrix = r.read_bits(COLOUR_CODE_BITS, "matrix_coefficients")? as u8;
-        Some(ColourDescription::from_wire(primaries, transfer, matrix))
-    } else {
-        None
-    };
-    Ok(VideoSignalType::new(video_format, full_range, colour))
-}
-
 #[cfg(feature = "h264")]
 pub(super) fn parse_avc_vui_inner(r: &mut BitReader, facts: &mut AvcVuiFacts) -> Result<()> {
     // vui_parameters_present_flag  u(1)
@@ -863,30 +819,12 @@ pub(super) fn parse_avc_vui_inner(r: &mut BitReader, facts: &mut AvcVuiFacts) ->
         return Ok(());
     }
 
-    // aspect_ratio_info_present_flag  u(1) — §E.1.1
-    let ari_present = r.read_flag("aspect_ratio_info_present_flag")?;
-    if ari_present {
-        facts.aspect_ratio = Some(read_aspect_ratio(r)?);
-    }
-
-    // overscan_info_present_flag / overscan_appropriate_flag  u(1), u(1)
-    // (H.264 §E.1.1: overscan precedes video_signal_type).
-    if r.read_flag("overscan_info_present_flag")? {
-        facts.overscan_appropriate = Some(r.read_flag("overscan_appropriate_flag")?);
-    }
-
-    // video_signal_type_present_flag  u(1) — video_format, full range and the
-    // colour description (H.264 §E.1.1, Tables E-2..E-5).
-    if r.read_flag("video_signal_type_present_flag")? {
-        facts.video_signal = Some(read_video_signal_type(r)?);
-    }
-
-    // chroma_loc_info_present_flag  u(1)
-    let cli_present = r.read_flag("chroma_loc_info_present_flag")?;
-    if cli_present {
-        let _ = r.read_ue("chroma_sample_loc_type_top_field")?;
-        let _ = r.read_ue("chroma_sample_loc_type_bottom_field")?;
-    }
+    read_vui_picture(
+        r,
+        &mut facts.aspect_ratio,
+        &mut facts.overscan_appropriate,
+        &mut facts.video_signal,
+    )?;
 
     // timing_info_present_flag  u(1)
     let timing_present = r.read_flag("timing_info_present_flag")?;

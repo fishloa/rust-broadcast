@@ -36,13 +36,14 @@
 use crate::box_support::bounded_entry_count;
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK,
+    typed_body_checked as parse_typed_body,
 };
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::ids::TrackId;
 use broadcast_core::len::{fit_mask, need_in, need_out};
-use broadcast_core::wire::Reader;
+use broadcast_core::wire::{Reader, Writer};
 
 use broadcast_core::{Parse, Serialize};
 

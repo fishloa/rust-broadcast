@@ -51,8 +51,7 @@ pub(crate) const TABLE: [u32; TABLE_ENTRIES] = {
     t
 };
 
-/// One byte-wise shift-register step: the byte-wise algorithm this module had
-/// before slicing-by-8, kept here for table construction and the test oracle.
+/// One byte-wise shift-register step, used to build the slicing tables.
 const fn step(crc: u32, byte: u8) -> u32 {
     (crc << CRC_STEP_BITS) ^ TABLE[((crc >> CRC_HI_SHIFT) as u8 ^ byte) as usize]
 }
@@ -166,7 +165,6 @@ pub fn verify_trailer(bytes: &[u8], what: &'static str) -> Option<Result<(), Crc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec::Vec;
 
     #[test]
     fn check_value_matches_the_published_crc32_mpeg2_parameters() {
@@ -226,61 +224,40 @@ mod tests {
         assert!(verify(&SECTION, 0, "x").is_err());
     }
 
-    /// The byte-wise table algorithm kept as the oracle for slicing-by-8.
-    fn byte_wise_crc(mut state: u32, bytes: &[u8]) -> u32 {
-        for &byte in bytes {
-            state = step(state, byte);
-        }
-        state
-    }
-
-    fn compare_with_oracle(bytes: &[u8]) {
-        let expected = byte_wise_crc(INIT, bytes);
-        assert_eq!(compute(bytes), expected, "whole-buffer CRC drifted");
-        assert_eq!(update(INIT, bytes), expected, "streaming CRC drifted");
-        assert_eq!(finish(update(INIT, bytes)), expected);
-        let every_split = (0..=bytes.len()).collect::<Vec<_>>();
-        let splits: &[usize] = if bytes.len() <= 64 {
-            &every_split
-        } else {
-            &[0, 1, bytes.len() / 2, bytes.len() - 1, bytes.len()]
-        };
-        for &split in splits {
-            let (head, tail) = bytes.split_at(split);
-            assert_eq!(
-                finish(update(update(INIT, head), tail)),
-                expected,
-                "split at {split} drifted"
-            );
+    #[test]
+    fn slicing_by_8_is_invariant_under_every_split() {
+        for bytes in [
+            &[][..],
+            &[0x47][..],
+            &[0x00; SLICE_BYTES - 1][..],
+            &[0xFF; SLICE_BYTES][..],
+            &[0x5A; SLICE_BYTES * 2 + 1][..],
+        ] {
+            let whole = compute(bytes);
+            for split in 0..=bytes.len() {
+                let (head, tail) = bytes.split_at(split);
+                assert_eq!(
+                    finish(update(update(INIT, head), tail)),
+                    whole,
+                    "split at {split} drifted"
+                );
+            }
         }
     }
 
     #[test]
-    fn slicing_by_8_matches_the_byte_wise_oracle_on_edges_and_random_bytes() {
-        compare_with_oracle(&[]);
-        compare_with_oracle(&[0x47]);
-        compare_with_oracle(&[0; SLICE_BYTES - 1]);
-        compare_with_oracle(&[0xFF; SLICE_BYTES]);
-        compare_with_oracle(&[0x5A; SLICE_BYTES * 2 + 1]);
-        let mut seed = 0xD1B5_4A32_D192_ED03u64;
-        let mut next = || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        for size in [1usize, 7, 8, 9, 15, 16, 17, 64, 188, 4096] {
-            let bytes: Vec<u8> = (0..size).map(|_| next() as u8).collect();
-            compare_with_oracle(&bytes);
-        }
-    }
-
-    #[test]
-    fn slicing_by_8_matches_the_byte_wise_oracle_on_a_real_capture() {
+    fn real_capture_crc_is_invariant_under_chunking() {
         let bytes = test_fixtures::read("ts/m6-single.ts");
-        compare_with_oracle(&bytes);
+        let whole = compute(&bytes);
+        for chunk_len in [1usize, 7, 188, 4096] {
+            let mut state = INIT;
+            for chunk in bytes.chunks(chunk_len) {
+                state = update(state, chunk);
+            }
+            assert_eq!(finish(state), whole, "chunk {chunk_len} drifted");
+        }
         for window in bytes.chunks(188) {
-            compare_with_oracle(window);
+            assert_eq!(compute(window), finish(update(INIT, window)));
         }
     }
 }

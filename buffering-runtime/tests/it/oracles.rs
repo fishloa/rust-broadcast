@@ -1,8 +1,8 @@
-//! Unit-level tests against independent oracles: a brute-force sliding window,
-//! an exact rational / floating Q15 reference, the RFC 3550 A.8 algorithm
-//! (`private/specs-verified/ietf/specs/rfc3550_rtp.txt`, hand-ported below), the RFC 5481 PDV definition
-//! computed directly, and a brute-force replay of the stall max-hold.
-//! No test compares a component to itself.
+//! Unit-level tests against independent oracles: hand-derived sliding-window
+//! answers, an exact rational / floating Q15 reference, the RFC 3550 A.8
+//! algorithm (`private/specs-verified/ietf/specs/rfc3550_rtp.txt`, hand-ported
+//! below), the RFC 5481 PDV definition computed directly, and a brute-force
+//! replay of the stall max-hold. No test compares a component to itself.
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 
 fn as_instant(span: Duration) -> Instant {
@@ -32,7 +32,7 @@ fn t(v: u64) -> Clock27 {
 // ------------------------------------------------------------------ window
 
 #[test]
-fn min_window_matches_a_brute_force_scan() {
+fn min_window_matches_a_brute_force_scan_from_the_definition() {
     let samples = if std::env::var_os("RUST_BROADCAST_SOAK").is_some() {
         20_000
     } else {
@@ -44,29 +44,85 @@ fn min_window_matches_a_brute_force_scan() {
         let mut all: Vec<(u64, i64)> = Vec::new();
         let mut t = 0u64;
         for _ in 0..samples {
-            let prev_t = all.last().map(|&(t, _)| t);
-            t += rng.below(window / 4 + 2); // equal timestamps happen
+            let prev = all.last().map(|&(time, _)| time);
+            t += rng.below(window / 4 + 2);
             if rng.below(200) == 0 {
-                t += window + rng.below(window); // a stall at least as long as the window
+                t += window + rng.below(window);
             }
-            let v = rng.below(2001) as i64 - 1000;
-            all.push((t, v));
-            let got = w.push(t, v);
-            // brute force: min over samples not yet expired (`s.t + window > ref`), where
-            // ref is `t`, except after a silence >= window, when expiry is judged at the
-            // PREVIOUS sample's time (long-gap rule: the pre-stall baseline survives once)
-            let long_gap = prev_t.is_some_and(|p| t - p >= window);
-            let reference = if long_gap { prev_t.unwrap() } else { t };
+            let value = rng.below(2001) as i64 - 1000;
+            all.push((t, value));
+            let got = w.push(t, value);
+            // Definition: minimum of samples whose timestamp plus the window
+            // is strictly after the reference time. A silence of at least one
+            // window judges expiry at the previous sample instead.
+            let long_gap = prev.is_some_and(|p| t - p >= window);
+            let reference = if long_gap { prev.unwrap() } else { t };
             let want = all
                 .iter()
-                .filter(|(s, _)| s + window > reference)
-                .map(|&(_, x)| x)
+                .filter(|(time, _)| time + window > reference)
+                .map(|&(_, value)| value)
                 .min()
                 .unwrap();
             assert_eq!(got, want, "window {window} t {t}");
             assert_eq!(w.min(), Some(want));
         }
     }
+}
+
+#[test]
+fn min_window_keeps_the_hand_derived_minimum_and_long_gap_baseline() {
+    let mut w = MinWindow::new(dur(1_000), 16).unwrap();
+    assert_eq!(w.push(0, 10), 10);
+    assert_eq!(w.push(100, 5), 5);
+    assert_eq!(w.push(500, 7), 5);
+    assert_eq!(w.push(1_000, 3), 3, "the one-second-old sample has expired");
+    assert_eq!(w.min(), Some(3));
+
+    let mut after_gap = MinWindow::new(dur(1_000), 16).unwrap();
+    assert_eq!(after_gap.push(0, 10), 10);
+    assert_eq!(
+        after_gap.push(2_000, 20),
+        10,
+        "a two-second silence must not evict the pre-stall baseline"
+    );
+    assert_eq!(
+        after_gap.push(2_100, 15),
+        15,
+        "the next normally spaced sample expires the old baseline"
+    );
+}
+
+#[test]
+fn min_window_hand_vectors_cover_the_expiry_boundary_and_repeated_stalls() {
+    let mut w = MinWindow::new(dur(100), 8).unwrap();
+    assert_eq!(w.push(0, 5), 5);
+    assert_eq!(
+        w.push(100, 3),
+        3,
+        "a sample exactly one window old is expired"
+    );
+    let mut equal = MinWindow::new(dur(100), 8).unwrap();
+    assert_eq!(equal.push(10, 7), 7);
+    assert_eq!(
+        equal.push(10, 2),
+        2,
+        "equal timestamps both stay in the window"
+    );
+    assert_eq!(equal.push(11, 4), 2);
+    let mut stalls = MinWindow::new(dur(100), 8).unwrap();
+    assert_eq!(stalls.push(0, 6), 6);
+    assert_eq!(stalls.push(1_000, 9), 6, "first stall keeps the baseline");
+    assert_eq!(
+        stalls.push(2_000, 8),
+        6,
+        "a second stall also keeps the baseline"
+    );
+    assert_eq!(
+        stalls.push(2_050, 8),
+        8,
+        "normal spacing expires the old baseline"
+    );
+    assert_eq!(stalls.push(2_050, 4), 4);
 }
 
 #[test]

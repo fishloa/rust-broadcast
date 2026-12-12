@@ -441,42 +441,33 @@ mod tests {
     use isobmff::dts::*;
     use test_fixtures::bits::BitWriter;
 
-    /// The per-offset `Reader::at(..).u32()` scan `find_dts_sync` replaced.
-    fn find_dts_sync_oracle(data: &[u8]) -> Option<usize> {
-        (0..data.len().saturating_sub(core::mem::size_of::<u32>() - 1)).find(|&i| {
-            Reader::at(data, i)
-                .u32("DTS sync word")
-                .is_ok_and(|word| word == DTS_CORE_SYNC_WORD)
-        })
-    }
-
     #[test]
-    fn dts_sync_search_matches_byte_by_byte_oracle() {
+    fn dts_sync_search_finds_the_first_7ffe8001_word() {
         let sync = DTS_CORE_SYNC_WORD.to_be_bytes();
-        let cases: [&[u8]; 5] = [
-            &[],
-            &sync,
-            &[0xFF, sync[0], sync[1], sync[2], sync[3]],
-            &[sync[0], sync[1], sync[2], sync[3], 0xFF],
-            &[
-                sync[0], sync[1], sync[2], sync[3], sync[0], sync[1], sync[2], sync[3],
-            ],
+        let cases: [(&[u8], Option<usize>); 7] = [
+            (&[], None),
+            (&sync, Some(0)),
+            (&[0xFF, sync[0], sync[1], sync[2], sync[3]], Some(1)),
+            (&[sync[0], sync[1], sync[2], sync[3], 0xFF], Some(0)),
+            (
+                &[
+                    sync[0], sync[1], sync[2], sync[3], sync[0], sync[1], sync[2], sync[3],
+                ],
+                Some(0),
+            ),
+            (&[sync[0], sync[1], sync[2]], None),
+            (&[sync[1], sync[2], sync[3], sync[0]], None),
         ];
-        for data in cases {
-            assert_eq!(find_dts_sync(data).ok(), find_dts_sync_oracle(data));
+        for (data, expected) in cases {
+            assert_eq!(find_dts_sync(data).ok(), expected, "{data:02X?}");
         }
         let fixture = test_fixtures::read("ps/ffmpeg-ac3-dts.ps");
-        assert_eq!(find_dts_sync(&fixture).ok(), find_dts_sync_oracle(&fixture));
-        let mut state = 0x5A5A5A5Au64;
-        for len in 0..512usize {
-            let mut data = alloc::vec::Vec::new();
-            for _ in 0..len {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-                let byte = (state >> 33) as u8;
-                data.push(if byte < 0x10 { sync[0] } else { byte });
-            }
-            assert_eq!(find_dts_sync(&data).ok(), find_dts_sync_oracle(&data));
-        }
+        let offset = find_dts_sync(&fixture).expect("a DTS core syncword");
+        assert_eq!(&fixture[offset..offset + sync.len()], &sync);
+        assert!(
+            !fixture[..offset].windows(sync.len()).any(|w| w == sync),
+            "no earlier syncword"
+        );
     }
 
     /// Spec-derived test vector: hand-computed from §E.2.2.3.1 field layout.

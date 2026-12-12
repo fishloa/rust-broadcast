@@ -269,6 +269,15 @@ fn pcr_discontinuity_is_strict_at_its_limit() {
         "one tick past the limit is an error"
     );
 }
+
+#[test]
+fn pcr_discontinuity_fires_on_a_backward_step_of_50_ms() {
+    assert!(
+        pcr_discontinuity_fires(27_000_000 - 1_350_000),
+        "TR 101 290 2.3b: PCRi+1 - PCRi outside 0..100 ms, so any backward step is an error"
+    );
+}
+
 /// The PCR discontinuity detail must report the delta in milliseconds; the
 /// 1000/27 000 000 scaling and its operand order are pinned by literal text.
 #[test]

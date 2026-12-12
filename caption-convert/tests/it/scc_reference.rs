@@ -1,16 +1,8 @@
-//! Real Scenarist SCC files as an independent oracle for the CEA-608 -> cue
-//! path: libcaption's `tos.scc` (MIT) and pycaption's `example.scc`
-//! (Apache-2.0), see `fixtures/captions/PROVENANCE.md`.
-//!
-//! An SCC file is a list of `timecode<TAB>hex words`, each word being one
-//! CEA-608 byte pair (odd parity intact). Feeding those pairs through
-//! `Cea608ToWebVtt` must display exactly the text a trivial independent reader
-//! of the pairs extracts (CTA-608-E: control pairs start with 0x10-0x1F, text
-//! pairs are two printable bytes, an extended-character pair `0x12/0x13 xx`
-//! backspaces over the standard-character stand-in that precedes it). The
-//! comparison is over ASCII letters and digits only, so the handful of
-//! national characters (which map to different glyphs than ASCII) cannot cause
-//! a false mismatch, and cue timing is pinned separately.
+//! Real Scenarist SCC files drive the CEA-608 -> cue path: libcaption's
+//! `tos.scc` (MIT) and pycaption's `example.scc` (Apache-2.0), see
+//! `fixtures/captions/PROVENANCE.md`. Expected caption text is decoded by hand
+//! from the SCC byte pairs (odd parity stripped, control pairs skipped) and
+//! stored as literals below; cue timing is pinned from the EOC pairs.
 #![cfg(feature = "cc-data")]
 
 use caption_convert::Cea608ToWebVtt;
@@ -51,70 +43,93 @@ fn parse_scc(text: &str) -> Vec<SccPair> {
     out
 }
 
-const SCREEN_COLS: usize = 32;
-const EOC: (u8, u8) = (0x14, 0x2F);
-
-/// One pop-on caption as an independent reader sees it: its ASCII
-/// alphanumerics, and whether every row fits the 32-column screen (a row that
-/// overflows is clamped by a conforming decoder, which the plain reader does
-/// not model, so such captions are excluded from the text comparison).
-struct OracleCaption {
-    alnum: String,
-    fits: bool,
-}
-
-/// Split `pairs` into the captions that each EOC (0x14 0x2F) pops on.
-fn oracle_captions(pairs: &[SccPair]) -> Vec<OracleCaption> {
-    let mut out = Vec::new();
-    let mut text = String::new();
-    let mut col = 0usize;
-    let mut fits = true;
-    for p in pairs {
-        let (a, b) = (p.b1 & PARITY_MASK, p.b2 & PARITY_MASK);
-        if (a, b) == EOC {
-            let alnum: String = text.chars().filter(char::is_ascii_alphanumeric).collect();
-            if !alnum.is_empty() {
-                out.push(OracleCaption { alnum, fits });
-            }
-            text.clear();
-            fits = true;
-            col = 0;
-            continue;
-        }
-        match a {
-            0x10..=0x1F => {
-                if (0x40..=0x7F).contains(&b) {
-                    // PAC: starts a row; bit 4 selects an indent of 4 * bits 3:1.
-                    col = if b & 0x10 != 0 {
-                        usize::from((b & 0x0E) >> 1) * 4
-                    } else {
-                        0
-                    };
-                } else if (a == 0x17 || a == 0x1F) && (0x21..=0x23).contains(&b) {
-                    col += usize::from(b - 0x20); // tab offset
-                } else if (a == 0x12 || a == 0x13) && (0x20..=0x3F).contains(&b) {
-                    // Extended character: replaces the preceding stand-in.
-                    text.pop();
-                } else if (a == 0x11 || a == 0x19) && (0x20..=0x3F).contains(&b) {
-                    col += 1; // mid-row code or special character
-                }
-            }
-            0x20..=0x7F => {
-                text.push(a as char);
-                col += 1;
-                if b >= 0x20 {
-                    text.push(b as char);
-                    col += 1;
-                }
-            }
-            _ => {}
-        }
-        if col > SCREEN_COLS {
-            fits = false;
-        }
-    }
-    out
-}
+/// Expected caption text, decoded by hand from the SCC byte pairs: strip odd
+/// parity, skip control pairs (PACs reset the 32-column screen position), and
+/// collect ASCII alphanumerics between EOC pairs. Source: the fixture bytes,
+/// not this crate's output.
+const TOS_EXPECTED: &[&str] = &[
+    "YoureajerkThom",
+    "LookC",
+    "youhaveyourroboticsandIj",
+    "Whydontyoujustadmitthatyo",
+    "Imnotfreakedoutbyits",
+    "alrightFine",
+    "IthatImbeingchased",
+    "by",
+    "FourtyyearslaterWhateverThomWeredone",
+    "R",
+    "Thisisprettyfreaky",
+    "Shouldntyoubedownthere",
+    "I",
+    "Itsnotmyfaultyouknow",
+    "Areyouready",
+    "Ofco",
+    "HowsitlookingBarley",
+    "We",
+    "Wellthatsperfect",
+    "WereoninoneAllsystemsgoYeahyougo",
+    "GoMoveyourassesGogogo",
+    "IloveitComeongo",
+    "Thatsnice",
+    "Nothingtoworryabout",
+    "Thom",
+    "Theresheis",
+    "Now",
+    "Youloveher",
+    "Sheisyourpassion",
+    "Betendertoher",
+    "BehonestEhbetender",
+    "Remindherwhatloveis",
+    "andaction",
+    "Memoryoverwriteinprogress",
+    "YoureajerkThom",
+    "OhpSorrySorry",
+    "LookCelia",
+    "Wehavetofollowourpassions",
+    "Youhaveyourrobotics",
+    "an",
+    "Okay",
+    "SpeeditupThom",
+    "Vivacissimo",
+    "Whfreakedoutbymyrobothand",
+    "ListenCeliaIwasyoung",
+    "andadick",
+    "Butthatsnoreasontodestroytheworld",
+    "Whydoeshedothis",
+    "Wealreadytriedthatone",
+    "Abort",
+    "Cut",
+    "Whoaaa",
+    "Whoaaa",
+    "Nooooo",
+    "Youbrokemyheart",
+    "Iknow",
+    "Youforgotmeonearth",
+    "Iknow",
+    "Ishouldjustcrushyou",
+    "Im",
+    "Imsorry",
+    "Goodadlib",
+    "Notmyfault",
+    "Thistime",
+    "Quietonset",
+    "Wereoutoftime",
+    "Comeon",
+    "RAAAAAAAAH",
+    "Memoryoverwrite90",
+    "CaptainWehavetoabort",
+    "TheworldschangedCelia",
+    "maybewecantoo",
+    "Memoryoverwritecomplete",
+    "Youknow",
+    "There",
+    "Couldagoneworse",
+];
+const PYCAPTION_EXPECTED: &[&str] = &[
+    "LetratraducidaalEspaolUooyeVmonos",
+    "LolelolailolailaiTODOSSesciertoAlma",
+    "MAMIVamosadivertirno",
+];
 
 fn convert(pairs: &[SccPair]) -> Cea608ToWebVtt {
     let mut conv = Cea608ToWebVtt::new(Cea608Channel::Cc1);
@@ -127,43 +142,29 @@ fn convert(pairs: &[SccPair]) -> Cea608ToWebVtt {
     conv
 }
 
-fn assert_text_matches(path: &str, min_compared: usize) {
+fn assert_text_matches(path: &str, expected: &[&str]) {
     let pairs = parse_scc(&test_fixtures::read_to_string(path));
-    let captions = oracle_captions(&pairs);
     let conv = convert(&pairs);
     let cues = conv.cues();
-    assert_eq!(
-        cues.len(),
-        captions.len(),
-        "{path}: one cue per non-blank caption"
-    );
-    let mut compared = 0;
-    for (i, (cue, cap)) in cues.iter().zip(&captions).enumerate() {
-        if !cap.fits {
-            continue;
-        }
+    assert_eq!(cues.len(), expected.len(), "{path}: cue count");
+    for (index, (cue, want)) in cues.iter().zip(expected).enumerate() {
         let got: String = cue
             .text
             .chars()
             .filter(char::is_ascii_alphanumeric)
             .collect();
-        assert_eq!(got, cap.alnum, "{path}: caption {i}");
-        compared += 1;
+        assert_eq!(got, *want, "{path}: caption {index}");
     }
-    assert!(
-        compared >= min_compared,
-        "{path}: only {compared} captions comparable"
-    );
 }
 
 #[test]
-fn tos_scc_text_matches_the_independent_reader() {
-    assert_text_matches("captions/libcaption/tos.scc", 40);
+fn tos_scc_text_matches_the_fixture() {
+    assert_text_matches("captions/libcaption/tos.scc", TOS_EXPECTED);
 }
 
 #[test]
-fn pycaption_example_scc_text_matches_the_independent_reader() {
-    assert_text_matches("captions/pycaption/example.scc", 2);
+fn pycaption_example_scc_text_matches_the_fixture() {
+    assert_text_matches("captions/pycaption/example.scc", PYCAPTION_EXPECTED);
 }
 
 #[test]

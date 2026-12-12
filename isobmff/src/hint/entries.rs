@@ -1,5 +1,66 @@
 use super::*;
 
+fn write_entry(
+    buf: &mut [u8],
+    format: &[u8; BOX_TYPE_SIZE],
+    need: usize,
+    reserved: &[u8; crate::meta_track::SAMPLE_ENTRY_RESERVED_LEN],
+    data_reference_index: u16,
+    hint_track_version: u16,
+    highest_compatible_version: u16,
+    write_fixed: impl FnOnce(&mut Writer<'_>) -> Result<()>,
+    children: &[impl Serialize<Error = Error>],
+) -> Result<usize> {
+    let start = crate::meta_track::write_sample_entry_base(
+        buf,
+        format,
+        need,
+        reserved,
+        data_reference_index,
+    )?;
+    let mut writer = Writer::at(buf, start);
+    writer.u16(hint_track_version, "hint_track_version")?;
+    writer.u16(highest_compatible_version, "highest_compatible_version")?;
+    write_fixed(&mut writer)?;
+    for child in children {
+        let mut bytes = alloc::vec![0u8; child.serialized_len()];
+        child.serialize_into(&mut bytes)?;
+        writer.bytes(&bytes, "hint entry child")?;
+    }
+    Ok(writer.position())
+}
+
+fn entry_len(fixed: usize, children: &[impl Serialize<Error = Error>]) -> usize {
+    box_len(
+        BOX_HEADER_MIN_SIZE
+            + fixed
+            + children
+                .iter()
+                .map(Serialize::serialized_len)
+                .sum::<usize>(),
+    )
+}
+
+macro_rules! forward_serialize {
+    ($ty:ident { $($variant:ident),* $(,)? }) => {
+        impl Serialize for $ty {
+            type Error = Error;
+
+            fn serialized_len(&self) -> usize {
+                match self {
+                    $(Self::$variant(b) => b.serialized_len(),)*
+                }
+            }
+
+            fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+                match self {
+                    $(Self::$variant(b) => b.serialize_into(buf),)*
+                }
+            }
+        }
+    };
+}
+
 /// A child of an RTP/SRTP/reception hint sample entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -25,37 +86,17 @@ pub enum RtpEntryChild {
     Opaque(OpaqueBox),
 }
 
-impl Serialize for RtpEntryChild {
-    type Error = Error;
-
-    fn serialized_len(&self) -> usize {
-        match self {
-            Self::Timescale(b) => b.serialized_len(),
-            Self::TimeOffset(b) => b.serialized_len(),
-            Self::SequenceOffset(b) => b.serialized_len(),
-            Self::TimestampSynchrony(b) => b.serialized_len(),
-            Self::ReceivedSsrc(b) => b.serialized_len(),
-            Self::SrtpProcess(b) => b.serialized_len(),
-            Self::ReceivedCryptoContextId(b) => b.serialized_len(),
-            Self::SchemeInformation(b) => b.serialized_len(),
-            Self::Opaque(o) => o.serialized_len(),
-        }
-    }
-
-    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        match self {
-            Self::Timescale(b) => b.serialize_into(buf),
-            Self::TimeOffset(b) => b.serialize_into(buf),
-            Self::SequenceOffset(b) => b.serialize_into(buf),
-            Self::TimestampSynchrony(b) => b.serialize_into(buf),
-            Self::ReceivedSsrc(b) => b.serialize_into(buf),
-            Self::SrtpProcess(b) => b.serialize_into(buf),
-            Self::ReceivedCryptoContextId(b) => b.serialize_into(buf),
-            Self::SchemeInformation(b) => b.serialize_into(buf),
-            Self::Opaque(o) => o.serialize_into(buf),
-        }
-    }
-}
+forward_serialize!(RtpEntryChild {
+    Timescale,
+    TimeOffset,
+    SequenceOffset,
+    TimestampSynchrony,
+    ReceivedSsrc,
+    SrtpProcess,
+    ReceivedCryptoContextId,
+    SchemeInformation,
+    Opaque,
+});
 
 /// An RTP, SRTP, RTCP or SRTP-reception hint sample entry (§9.1.2, §9.4.1–9.4.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,11 +236,11 @@ impl RtpSampleEntry {
         let (reserved, data_reference_index, rest) =
             crate::meta_track::parse_sample_entry_base(bytes, "hint sample entry")?;
         need_in(rest, RTP_SAMPLE_ENTRY_FIXED_LEN, "RTP hint sample entry")?;
-        let hint_track_version = Reader::at(rest, 0).u16("hinttrackversion")?;
-        let highest_compatible_version =
-            Reader::at(rest, U16_LEN).u16("highestcompatibleversion")?;
-        let max_packet_size = Reader::at(rest, U16_LEN + U16_LEN).u32("maxpacketsize")?;
-        let children = parse_rtp_children(&rest[RTP_SAMPLE_ENTRY_FIXED_LEN..])?;
+        let mut reader = Reader::at(rest, 0);
+        let hint_track_version = reader.u16("hinttrackversion")?;
+        let highest_compatible_version = reader.u16("highestcompatibleversion")?;
+        let max_packet_size = reader.u32("maxpacketsize")?;
+        let children = parse_rtp_children(reader.rest())?;
         Ok(Self {
             format,
             reserved,
@@ -255,37 +296,24 @@ impl Serialize for RtpSampleEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + self.fixed_len()
-                + self
-                    .children
-                    .iter()
-                    .map(Serialize::serialized_len)
-                    .sum::<usize>(),
-        )
+        entry_len(self.fixed_len(), &self.children)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
-        let mut cursor = crate::meta_track::write_sample_entry_base(
+        write_entry(
             buf,
             &self.format,
-            need,
+            self.serialized_len(),
             &self.reserved,
             self.data_reference_index,
-        )?;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.hint_track_version.to_be_bytes());
-        cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN]
-            .copy_from_slice(&self.highest_compatible_version.to_be_bytes());
-        cursor += U16_LEN;
-        buf[cursor..cursor + U32_LEN].copy_from_slice(&self.max_packet_size.to_be_bytes());
-        cursor += U32_LEN;
-        for child in &self.children {
-            cursor += child.serialize_into(&mut buf[cursor..])?;
-        }
-        Ok(cursor)
+            self.hint_track_version,
+            self.highest_compatible_version,
+            |writer| {
+                writer.u32(self.max_packet_size, "maxpacketsize")?;
+                Ok(())
+            },
+            &self.children,
+        )
     }
 }
 
@@ -310,33 +338,15 @@ pub enum Mpeg2TsEntryChild {
     Opaque(OpaqueBox),
 }
 
-impl Serialize for Mpeg2TsEntryChild {
-    type Error = Error;
-
-    fn serialized_len(&self) -> usize {
-        match self {
-            Self::Pat(b) => b.serialized_len(),
-            Self::Pmt(b) => b.serialized_len(),
-            Self::ObjectDescriptor(b) => b.serialized_len(),
-            Self::TsTiming(b) => b.serialized_len(),
-            Self::InitialSampleTime(b) => b.serialized_len(),
-            Self::SchemeInformation(b) => b.serialized_len(),
-            Self::Opaque(o) => o.serialized_len(),
-        }
-    }
-
-    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        match self {
-            Self::Pat(b) => b.serialize_into(buf),
-            Self::Pmt(b) => b.serialize_into(buf),
-            Self::ObjectDescriptor(b) => b.serialize_into(buf),
-            Self::TsTiming(b) => b.serialize_into(buf),
-            Self::InitialSampleTime(b) => b.serialize_into(buf),
-            Self::SchemeInformation(b) => b.serialize_into(buf),
-            Self::Opaque(o) => o.serialize_into(buf),
-        }
-    }
-}
+forward_serialize!(Mpeg2TsEntryChild {
+    Pat,
+    Pmt,
+    ObjectDescriptor,
+    TsTiming,
+    InitialSampleTime,
+    SchemeInformation,
+    Opaque,
+});
 
 /// An MPEG-2 TS hint sample entry (`rm2t`, `sm2t` or `pm2t`, §9.3.3, §9.3.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -488,14 +498,15 @@ impl Mpeg2TsHintSampleEntry {
             MPEG2TS_SAMPLE_ENTRY_FIXED_LEN,
             "MPEG-2 TS hint sample entry",
         )?;
-        let hint_track_version = Reader::at(rest, 0).u16("hinttrackversion")?;
-        let highest_compatible_version =
-            Reader::at(rest, U16_LEN).u16("highestcompatibleversion")?;
-        let preceding_bytes_len = rest[MPEG2TS_FIELDS_OFFSET];
-        let trailing_bytes_len = rest[MPEG2TS_TRAILING_OFFSET];
-        let flags = rest[MPEG2TS_FLAGS_OFFSET];
+        let mut reader = Reader::at(rest, 0);
+        let hint_track_version = reader.u16("hinttrackversion")?;
+        let highest_compatible_version = reader.u16("highestcompatibleversion")?;
+        let header_bytes = reader.bytes(MPEG2TS_FLAGS_LEN, "mpeg2ts flags")?;
+        let preceding_bytes_len = header_bytes[0];
+        let trailing_bytes_len = header_bytes[1];
+        let flags = header_bytes[MPEG2TS_FLAGS_INDEX];
         let mut children = Vec::new();
-        for child in crate::box_types::BoxIter::new(&rest[MPEG2TS_SAMPLE_ENTRY_FIXED_LEN..]) {
+        for child in crate::box_types::BoxIter::new(reader.rest()) {
             let child = child?;
             children.push(match child.four_cc() {
                 TPAT => Mpeg2TsEntryChild::Pat(PatBox::parse_body(child.payload())?),
@@ -542,46 +553,34 @@ impl Serialize for Mpeg2TsHintSampleEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + self.fixed_len()
-                + self
-                    .children
-                    .iter()
-                    .map(Serialize::serialized_len)
-                    .sum::<usize>(),
-        )
+        entry_len(self.fixed_len(), &self.children)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
-        let mut cursor = crate::meta_track::write_sample_entry_base(
+        write_entry(
             buf,
             &self.format,
-            need,
+            self.serialized_len(),
             &self.reserved,
             self.data_reference_index,
-        )?;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.hint_track_version.to_be_bytes());
-        cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN]
-            .copy_from_slice(&self.highest_compatible_version.to_be_bytes());
-        cursor += U16_LEN;
-        buf[cursor] = self.preceding_bytes_len;
-        cursor += U8_LEN;
-        buf[cursor] = self.trailing_bytes_len;
-        cursor += U8_LEN;
-        let flag = if self.precomputed_only_flag {
-            MPEG2TS_PRECOMPUTED_ONLY
-        } else {
-            0
-        };
-        buf[cursor] = flag | fit_mask(self.reserved_bits, MPEG2TS_RESERVED_MASK, "reserved")?;
-        cursor += U8_LEN;
-        for child in &self.children {
-            cursor += child.serialize_into(&mut buf[cursor..])?;
-        }
-        Ok(cursor)
+            self.hint_track_version,
+            self.highest_compatible_version,
+            |writer| {
+                writer.u8(self.preceding_bytes_len, "preceding_bytes_len")?;
+                writer.u8(self.trailing_bytes_len, "trailing_bytes_len")?;
+                let flag = if self.precomputed_only_flag {
+                    MPEG2TS_PRECOMPUTED_ONLY
+                } else {
+                    0
+                };
+                writer.u8(
+                    flag | fit_mask(self.reserved_bits, MPEG2TS_RESERVED_MASK, "reserved")?,
+                    "reserved",
+                )?;
+                Ok(())
+            },
+            &self.children,
+        )
     }
 }
 
@@ -596,23 +595,7 @@ pub enum FdHintEntryChild {
     Opaque(OpaqueBox),
 }
 
-impl Serialize for FdHintEntryChild {
-    type Error = Error;
-
-    fn serialized_len(&self) -> usize {
-        match self {
-            Self::Timescale(b) => b.serialized_len(),
-            Self::Opaque(o) => o.serialized_len(),
-        }
-    }
-
-    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        match self {
-            Self::Timescale(b) => b.serialize_into(buf),
-            Self::Opaque(o) => o.serialize_into(buf),
-        }
-    }
-}
+forward_serialize!(FdHintEntryChild { Timescale, Opaque });
 
 /// The FD hint sample entry (`fdp `, §9.2.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -710,14 +693,13 @@ impl FdHintSampleEntry {
         let (reserved, data_reference_index, rest) =
             crate::meta_track::parse_sample_entry_base(bytes, "fdp sample entry")?;
         need_in(rest, FD_HINT_SAMPLE_ENTRY_FIXED_LEN, "fdp sample entry")?;
-        let hint_track_version = Reader::at(rest, 0).u16("hinttrackversion")?;
-        let highest_compatible_version =
-            Reader::at(rest, U16_LEN).u16("highestcompatibleversion")?;
-        let partition_entry_id =
-            Reader::at(rest, FD_PARTITION_ID_OFFSET).u16("partition_entry_ID")?;
-        let fec_overhead = Reader::at(rest, FD_OVERHEAD_OFFSET).u16("FEC_overhead")?;
+        let mut reader = Reader::at(rest, 0);
+        let hint_track_version = reader.u16("hinttrackversion")?;
+        let highest_compatible_version = reader.u16("highestcompatibleversion")?;
+        let partition_entry_id = reader.u16("partition_entry_ID")?;
+        let fec_overhead = reader.u16("FEC_overhead")?;
         let mut children = Vec::new();
-        for child in crate::box_types::BoxIter::new(&rest[FD_HINT_SAMPLE_ENTRY_FIXED_LEN..]) {
+        for child in crate::box_types::BoxIter::new(reader.rest()) {
             let child = child?;
             children.push(if child.four_cc() == TIMS {
                 FdHintEntryChild::Timescale(TimescaleEntryBox::parse_body(child.payload())?)
@@ -749,39 +731,25 @@ impl Serialize for FdHintSampleEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + self.fixed_len()
-                + self
-                    .children
-                    .iter()
-                    .map(Serialize::serialized_len)
-                    .sum::<usize>(),
-        )
+        entry_len(self.fixed_len(), &self.children)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
-        let mut cursor = crate::meta_track::write_sample_entry_base(
+        write_entry(
             buf,
             &FD_HINT_SAMPLE_ENTRY,
-            need,
+            self.serialized_len(),
             &self.reserved,
             self.data_reference_index,
-        )?;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.hint_track_version.to_be_bytes());
-        cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN]
-            .copy_from_slice(&self.highest_compatible_version.to_be_bytes());
-        cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.partition_entry_id.to_be_bytes());
-        cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.fec_overhead.to_be_bytes());
-        cursor += U16_LEN;
-        for child in &self.children {
-            cursor += child.serialize_into(&mut buf[cursor..])?;
-        }
-        Ok(cursor)
+            self.hint_track_version,
+            self.highest_compatible_version,
+            |writer| {
+                writer.u16(self.partition_entry_id, "partition_entry_id")?;
+                writer.u16(self.fec_overhead, "fec_overhead")?;
+                Ok(())
+            },
+            &self.children,
+        )
     }
 }
 
@@ -861,6 +829,8 @@ pub const HINT_TRACK_VERSION: u16 = 1;
 /// Four-CC of the FD hint sample entry (`fdp `, §9.2.3).
 pub const FD_HINT_SAMPLE_ENTRY: [u8; BOX_TYPE_SIZE] = *b"fdp ";
 
+const MPEG2TS_FLAGS_LEN: usize = 3 * U8_LEN;
+const MPEG2TS_FLAGS_INDEX: usize = 2;
 pub(super) const RTP_PACKET_FIXED_LEN: usize = U32_LEN + U16_LEN + U16_LEN + U16_LEN + U16_LEN;
 pub(super) const RTP_CONSTRUCTOR_LEN: usize = 16;
 pub(super) const RTP_VERSION_MASK: u8 = 0xC0;
@@ -888,10 +858,5 @@ pub(super) const RTP_DESCRIPTION_RESERVED_OFFSET: usize = 12;
 pub(super) const TSSY_RESERVED_SHIFT: u32 = 2;
 pub(super) const TSSY_RESERVED_MASK: u8 = 0xFC;
 pub(super) const TSTI_METHOD_MASK: u16 = 0x8000;
-pub(super) const MPEG2TS_FIELDS_OFFSET: usize = 2 * U16_LEN;
-pub(super) const MPEG2TS_TRAILING_OFFSET: usize = MPEG2TS_FIELDS_OFFSET + U8_LEN;
-pub(super) const MPEG2TS_FLAGS_OFFSET: usize = MPEG2TS_FIELDS_OFFSET + 2 * U8_LEN;
-pub(super) const FD_PARTITION_ID_OFFSET: usize = 2 * U16_LEN;
-pub(super) const FD_OVERHEAD_OFFSET: usize = 3 * U16_LEN;
 pub(super) const RTP_SAMPLE_CONSTRUCTOR_TYPE: u8 = 2;
 pub(super) const RTP_DESCRIPTION_CONSTRUCTOR_TYPE: u8 = 3;

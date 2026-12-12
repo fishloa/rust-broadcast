@@ -14,6 +14,7 @@
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_common::wire_enum;
+use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::reserved::ReservedZero;
@@ -148,6 +149,24 @@ const PLAN_FIELDS_BITS: usize = RESERVED_FUTURE_USE_BITS as usize
     + EXTENSION_BITS as usize;
 use super::CRC_LEN;
 use crate::bit_io::{BitReader, BitWriter};
+
+fn short(what: &'static str, need: usize, have: usize) -> Error {
+    Error::BufferTooShort(BufferTooShort::new(need, have, what))
+}
+
+fn write_fields(w: &mut BitWriter<'_>, fields: &[(u8, u64)]) -> Result<()> {
+    for &(bits, value) in fields {
+        w.write_u(bits, value)?;
+    }
+    Ok(())
+}
+
+fn write_words(w: &mut BitWriter<'_>, words: &[u32]) -> Result<()> {
+    for &word in words {
+        w.write_u(WORD_BITS, u64::from(word))?;
+    }
+    Ok(())
+}
 
 fn pad_to_byte(bits: usize) -> usize {
     (u8::BITS as usize - (bits % u8::BITS as usize)) % u8::BITS as usize
@@ -912,18 +931,28 @@ fn sat_body_write(body: &SatBody, w: &mut BitWriter<'_>) -> Result<()> {
 
 fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter<'_>) -> Result<()> {
     for sat in &b.satellites {
-        w.write_u(SATELLITE_ID_BITS, sat.satellite_id as u64)?;
-        w.write_u(TRAILING_RESERVED_BITS, sat.reserved_zero_future_use.get())?;
+        write_fields(
+            w,
+            &[
+                (SATELLITE_ID_BITS, sat.satellite_id as u64),
+                (TRAILING_RESERVED_BITS, sat.reserved_zero_future_use.get()),
+            ],
+        )?;
         match &sat.position {
             PositionSystem::Orbital {
                 orbital_position,
                 west_east_flag,
                 reserved_zero_future_use,
             } => {
-                w.write_u(1, 0)?;
-                w.write_u(ORBITAL_POSITION_BITS, *orbital_position as u64)?;
-                w.write_u(1, *west_east_flag as u64)?;
-                w.write_u(TRAILING_RESERVED_BITS, reserved_zero_future_use.get())?;
+                write_fields(
+                    w,
+                    &[
+                        (1, 0),
+                        (ORBITAL_POSITION_BITS, *orbital_position as u64),
+                        (1, *west_east_flag as u64),
+                        (TRAILING_RESERVED_BITS, reserved_zero_future_use.get()),
+                    ],
+                )?;
             }
             PositionSystem::Sgp4 {
                 epoch_year,
@@ -939,19 +968,29 @@ fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter<'_>) -> Result<()
                 mean_anomaly,
                 mean_motion,
             } => {
-                w.write_u(1, 1)?;
-                w.write_u(YEAR_BITS, *epoch_year as u64)?;
-                w.write_u(DAY_OF_YEAR_BITS, *day_of_the_year as u64)?;
-                w.write_u(WORD_BITS, *day_fraction as u64)?;
-                w.write_u(WORD_BITS, *mean_motion_first_derivative as u64)?;
-                w.write_u(WORD_BITS, *mean_motion_second_derivative as u64)?;
-                w.write_u(WORD_BITS, *drag_term as u64)?;
-                w.write_u(WORD_BITS, *inclination as u64)?;
-                w.write_u(WORD_BITS, *right_ascension as u64)?;
-                w.write_u(WORD_BITS, *eccentricity as u64)?;
-                w.write_u(WORD_BITS, *argument_of_perigree as u64)?;
-                w.write_u(WORD_BITS, *mean_anomaly as u64)?;
-                w.write_u(WORD_BITS, *mean_motion as u64)?;
+                write_fields(
+                    w,
+                    &[
+                        (1, 1),
+                        (YEAR_BITS, *epoch_year as u64),
+                        (DAY_OF_YEAR_BITS, *day_of_the_year as u64),
+                    ],
+                )?;
+                write_words(
+                    w,
+                    &[
+                        *day_fraction,
+                        *mean_motion_first_derivative,
+                        *mean_motion_second_derivative,
+                        *drag_term,
+                        *inclination,
+                        *right_ascension,
+                        *eccentricity,
+                        *argument_of_perigree,
+                        *mean_anomaly,
+                        *mean_motion,
+                    ],
+                )?;
             }
         }
     }
@@ -960,9 +999,14 @@ fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter<'_>) -> Result<()
 
 fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Result<()> {
     for frag in &b.fragments {
-        w.write_u(WORD_BITS, frag.cell_fragment_id as u64)?;
-        w.write_u(1, frag.first_occurrence as u64)?;
-        w.write_u(1, frag.last_occurrence as u64)?;
+        write_fields(
+            w,
+            &[
+                (WORD_BITS, frag.cell_fragment_id as u64),
+                (1, frag.first_occurrence as u64),
+                (1, frag.last_occurrence as u64),
+            ],
+        )?;
         if frag.first_occurrence {
             let Some(ref c) = frag.centre else {
                 return Err(Error::ValueOutOfRange {
@@ -977,15 +1021,18 @@ fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Resul
                 c.reserved_zero_future_use_5.get(),
             )?;
             w.write_i(LONGITUDE_BITS, c.centre_longitude as i64)?;
-            w.write_u(MAX_DISTANCE_BITS, c.max_distance as u64)?;
-            w.write_u(RESERVED_FUTURE_USE_BITS, c.reserved_zero_future_use_6.get())?;
+            write_fields(
+                w,
+                &[
+                    (MAX_DISTANCE_BITS, c.max_distance as u64),
+                    (RESERVED_FUTURE_USE_BITS, c.reserved_zero_future_use_6.get()),
+                ],
+            )?;
         } else {
             w.write_u(RESERVED_FIELD_BITS, frag.reserved_zero_future_use_4.get())?;
         }
         w.write_u(LOOP_COUNT_BITS, frag.delivery_system_ids.len() as u64)?;
-        for id in &frag.delivery_system_ids {
-            w.write_u(WORD_BITS, *id as u64)?;
-        }
+        write_words(w, &frag.delivery_system_ids)?;
         w.write_u(
             RESERVED_FUTURE_USE_BITS,
             frag.reserved_zero_future_use_new.get(),
@@ -993,9 +1040,12 @@ fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Resul
         w.write_u(LOOP_COUNT_BITS, frag.new_delivery_systems.len() as u64)?;
         for nds in &frag.new_delivery_systems {
             w.write_u(WORD_BITS, nds.new_delivery_system_id as u64)?;
-            w.write_u(BASE_BITS, nds.time_of_application_base)?;
-            w.write_u(RESERVED_FUTURE_USE_BITS, nds.reserved_zero_future_use.get())?;
-            w.write_u(EXTENSION_BITS, nds.time_of_application_ext as u64)?;
+            write_time(
+                w,
+                nds.time_of_application_base,
+                nds.reserved_zero_future_use.get(),
+                nds.time_of_application_ext as u64,
+            )?;
         }
         w.write_u(
             RESERVED_FUTURE_USE_BITS,
@@ -1007,9 +1057,12 @@ fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Resul
         )?;
         for ods in &frag.obsolescent_delivery_systems {
             w.write_u(WORD_BITS, ods.obsolescent_delivery_system_id as u64)?;
-            w.write_u(BASE_BITS, ods.time_of_obsolescence_base)?;
-            w.write_u(RESERVED_FUTURE_USE_BITS, ods.reserved_zero_future_use.get())?;
-            w.write_u(EXTENSION_BITS, ods.time_of_obsolescence_ext as u64)?;
+            write_time(
+                w,
+                ods.time_of_obsolescence_base,
+                ods.reserved_zero_future_use.get(),
+                ods.time_of_obsolescence_ext as u64,
+            )?;
         }
     }
     Ok(())
@@ -1019,24 +1072,75 @@ fn sat_write_time_association(b: &TimeAssociationBody, w: &mut BitWriter<'_>) ->
     w.write_u(ASSOCIATION_TYPE_BITS, b.association_type.to_u8() as u64)?;
     if b.association_type.to_u8() == 1 {
         if let Some(ref li) = b.leap_info {
-            w.write_u(1, li.leap59 as u64)?;
-            w.write_u(1, li.leap61 as u64)?;
-            w.write_u(1, li.pastleap59 as u64)?;
-            w.write_u(1, li.pastleap61 as u64)?;
+            write_fields(
+                w,
+                &[
+                    (1, li.leap59 as u64),
+                    (1, li.leap61 as u64),
+                    (1, li.pastleap59 as u64),
+                    (1, li.pastleap61 as u64),
+                ],
+            )?;
         } else {
             w.write_u(RESERVED_FIELD_BITS, b.reserved_zero_future_use_4.get())?;
         }
     } else {
         w.write_u(RESERVED_FIELD_BITS, b.reserved_zero_future_use_4.get())?;
     }
-    w.write_u(BASE_BITS, b.ncr_base)?;
-    w.write_u(
-        RESERVED_FUTURE_USE_BITS,
+    write_time(
+        w,
+        b.ncr_base,
         b.ncr_reserved_zero_future_use.get(),
+        b.ncr_ext as u64,
     )?;
-    w.write_u(EXTENSION_BITS, b.ncr_ext as u64)?;
     w.write_u(TIMESTAMP_SECONDS_BITS, b.association_timestamp_seconds)?;
     w.write_u(WORD_BITS, b.association_timestamp_nanoseconds as u64)?;
+    Ok(())
+}
+
+type Reserved6 = ReservedZero<{ RESERVED_FUTURE_USE_BITS as u32 }>;
+
+fn write_mode0(
+    w: &mut BitWriter<'_>,
+    dwell: (u64, Reserved6, u16),
+    on_time: (u64, Reserved6, u16),
+) -> Result<()> {
+    write_time(w, dwell.0, dwell.1.get(), dwell.2 as u64)?;
+    write_time(w, on_time.0, on_time.1.get(), on_time.2 as u64)
+}
+
+fn write_mode1(
+    w: &mut BitWriter<'_>,
+    bit_map_size: u16,
+    current_slot: u16,
+    slot_transmission_on: &[bool],
+    reserved_size: ReservedZero<1>,
+    reserved_slot: ReservedZero<1>,
+) -> Result<()> {
+    w.write_u(1, reserved_size.get())?;
+    w.write_u(BIT_MAP_BITS, bit_map_size as u64)?;
+    w.write_u(1, reserved_slot.get())?;
+    w.write_u(BIT_MAP_BITS, current_slot as u64)?;
+    for &on in slot_transmission_on {
+        w.write_u(1, on as u64)?;
+    }
+    let total = MODE1_HEADER_BITS + bit_map_size as usize;
+    for _ in 0..pad_to_byte(total) {
+        w.write_zero(1)?;
+    }
+    Ok(())
+}
+
+fn write_mode2(
+    w: &mut BitWriter<'_>,
+    grid: (u64, Reserved6, u16),
+    revisit: (u64, Reserved6, u16),
+    sleep_time: (u64, Reserved6, u16),
+    sleep_duration: (u64, Reserved6, u16),
+) -> Result<()> {
+    for (base, reserved, extension) in [grid, revisit, sleep_time, sleep_duration] {
+        write_time(w, base, reserved.get(), extension as u64)?;
+    }
     Ok(())
 }
 
@@ -1065,18 +1169,18 @@ fn sat_write_beamhopping_time_plan(
             plan.reserved_zero_future_use_mode.get(),
         )?;
         w.write_u(TIME_PLAN_MODE_BITS, plan.time_plan_mode.to_u8() as u64)?;
-        w.write_u(BASE_BITS, plan.time_of_application_base)?;
-        w.write_u(
-            RESERVED_FUTURE_USE_BITS,
+        write_time(
+            w,
+            plan.time_of_application_base,
             plan.time_of_application_reserved_zero_future_use.get(),
+            plan.time_of_application_ext as u64,
         )?;
-        w.write_u(EXTENSION_BITS, plan.time_of_application_ext as u64)?;
-        w.write_u(BASE_BITS, plan.cycle_duration_base)?;
-        w.write_u(
-            RESERVED_FUTURE_USE_BITS,
+        write_time(
+            w,
+            plan.cycle_duration_base,
             plan.cycle_duration_reserved_zero_future_use.get(),
+            plan.cycle_duration_ext as u64,
         )?;
-        w.write_u(EXTENSION_BITS, plan.cycle_duration_ext as u64)?;
         match &plan.mode {
             BeamhoppingMode::Mode0 {
                 dwell_duration_base,
@@ -1085,39 +1189,33 @@ fn sat_write_beamhopping_time_plan(
                 on_time_ext,
                 dwell_duration_reserved_zero_future_use,
                 on_time_reserved_zero_future_use,
-            } => {
-                w.write_u(BASE_BITS, *dwell_duration_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    dwell_duration_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *dwell_duration_ext as u64)?;
-                w.write_u(BASE_BITS, *on_time_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    on_time_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *on_time_ext as u64)?;
-            }
+            } => write_mode0(
+                w,
+                (
+                    *dwell_duration_base,
+                    *dwell_duration_reserved_zero_future_use,
+                    *dwell_duration_ext,
+                ),
+                (
+                    *on_time_base,
+                    *on_time_reserved_zero_future_use,
+                    *on_time_ext,
+                ),
+            )?,
             BeamhoppingMode::Mode1 {
                 bit_map_size,
                 current_slot,
                 slot_transmission_on,
                 reserved_zero_future_use_size,
                 reserved_zero_future_use_slot,
-            } => {
-                w.write_u(1, reserved_zero_future_use_size.get())?;
-                w.write_u(BIT_MAP_BITS, *bit_map_size as u64)?;
-                w.write_u(1, reserved_zero_future_use_slot.get())?;
-                w.write_u(BIT_MAP_BITS, *current_slot as u64)?;
-                for &on in slot_transmission_on {
-                    w.write_u(1, on as u64)?;
-                }
-                let total = MODE1_HEADER_BITS + *bit_map_size as usize;
-                for _ in 0..pad_to_byte(total) {
-                    w.write_zero(1)?;
-                }
-            }
+            } => write_mode1(
+                w,
+                *bit_map_size,
+                *current_slot,
+                slot_transmission_on,
+                *reserved_zero_future_use_size,
+                *reserved_zero_future_use_slot,
+            )?,
             BeamhoppingMode::Mode2 {
                 grid_size_base,
                 grid_size_ext,
@@ -1131,32 +1229,29 @@ fn sat_write_beamhopping_time_plan(
                 revisit_duration_reserved_zero_future_use,
                 sleep_time_reserved_zero_future_use,
                 sleep_duration_reserved_zero_future_use,
-            } => {
-                w.write_u(BASE_BITS, *grid_size_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    grid_size_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *grid_size_ext as u64)?;
-                w.write_u(BASE_BITS, *revisit_duration_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    revisit_duration_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *revisit_duration_ext as u64)?;
-                w.write_u(BASE_BITS, *sleep_time_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    sleep_time_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *sleep_time_ext as u64)?;
-                w.write_u(BASE_BITS, *sleep_duration_base)?;
-                w.write_u(
-                    RESERVED_FUTURE_USE_BITS,
-                    sleep_duration_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(EXTENSION_BITS, *sleep_duration_ext as u64)?;
-            }
+            } => write_mode2(
+                w,
+                (
+                    *grid_size_base,
+                    *grid_size_reserved_zero_future_use,
+                    *grid_size_ext,
+                ),
+                (
+                    *revisit_duration_base,
+                    *revisit_duration_reserved_zero_future_use,
+                    *revisit_duration_ext,
+                ),
+                (
+                    *sleep_time_base,
+                    *sleep_time_reserved_zero_future_use,
+                    *sleep_time_ext,
+                ),
+                (
+                    *sleep_duration_base,
+                    *sleep_duration_reserved_zero_future_use,
+                    *sleep_duration_ext,
+                ),
+            )?,
             BeamhoppingMode::Reserved(v) => {
                 for &b in v {
                     w.write_u(u8::BITS as u8, b as u64)?;
@@ -1167,16 +1262,145 @@ fn sat_write_beamhopping_time_plan(
     Ok(())
 }
 
+fn write_time(w: &mut BitWriter<'_>, base: u64, reserved: u64, extension: u64) -> Result<()> {
+    w.write_u(BASE_BITS, base)?;
+    w.write_u(RESERVED_FUTURE_USE_BITS, reserved)?;
+    w.write_u(EXTENSION_BITS, extension)
+}
+
+fn write_date(
+    w: &mut BitWriter<'_>,
+    year: u8,
+    reserved: ReservedZero<{ TRAILING_RESERVED_BITS as u32 }>,
+    day: u16,
+    fraction: u32,
+) -> Result<()> {
+    w.write_u(YEAR_BITS, year as u64)?;
+    w.write_u(TRAILING_RESERVED_BITS, reserved.get())?;
+    w.write_u(DAY_BITS, day as u64)?;
+    w.write_u(WORD_BITS, fraction as u64)
+}
+
+fn write_date_zero(w: &mut BitWriter<'_>) -> Result<()> {
+    w.write_zero(YEAR_BITS)?;
+    w.write_zero(TRAILING_RESERVED_BITS)?;
+    w.write_zero(DAY_BITS)?;
+    w.write_zero(WORD_BITS)
+}
+
+fn write_v3_metadata(
+    w: &mut BitWriter<'_>,
+    md: &PositionV3Metadata,
+    sat: &PositionV3Satellite,
+) -> Result<()> {
+    write_date(
+        w,
+        md.total_start_time_year,
+        md.total_start_time_reserved_zero_future_use,
+        md.total_start_time_day,
+        md.total_start_time_day_fraction,
+    )?;
+    write_date(
+        w,
+        md.total_stop_time_year,
+        md.total_stop_time_reserved_zero_future_use,
+        md.total_stop_time_day,
+        md.total_stop_time_day_fraction,
+    )?;
+    w.write_u(1, md.reserved_zero_future_use.get())?;
+    w.write_u(1, md.interpolation_flag as u64)?;
+    w.write_u(INTERPOLATION_BITS, md.interpolation_type.to_u8() as u64)?;
+    w.write_u(INTERPOLATION_BITS, md.interpolation_degree as u64)?;
+    if sat.usable_start_time_flag {
+        match &md.usable_start_time {
+            Some(time) => write_date(
+                w,
+                time.year,
+                time.reserved_zero_future_use,
+                time.day,
+                time.day_fraction,
+            )?,
+            None => write_date_zero(w)?,
+        }
+    }
+    if sat.usable_stop_time_flag {
+        match &md.usable_stop_time {
+            Some(time) => write_date(
+                w,
+                time.year,
+                time.reserved_zero_future_use,
+                time.day,
+                time.day_fraction,
+            )?,
+            None => write_date_zero(w)?,
+        }
+    }
+    Ok(())
+}
+
+fn write_ephemeris(w: &mut BitWriter<'_>, ed: &EphemerisData, accel_flag: bool) -> Result<()> {
+    write_date(
+        w,
+        ed.epoch_year,
+        ed.reserved_zero_future_use,
+        ed.epoch_day,
+        ed.epoch_day_fraction,
+    )?;
+    write_words(
+        w,
+        &[
+            ed.ephemeris_x,
+            ed.ephemeris_y,
+            ed.ephemeris_z,
+            ed.ephemeris_x_dot,
+            ed.ephemeris_y_dot,
+            ed.ephemeris_z_dot,
+        ],
+    )?;
+    if accel_flag {
+        match &ed.acceleration {
+            Some(acc) => {
+                write_words(
+                    w,
+                    &[
+                        acc.ephemeris_x_ddot,
+                        acc.ephemeris_y_ddot,
+                        acc.ephemeris_z_ddot,
+                    ],
+                )?;
+            }
+            None => {
+                for _ in 0..EPHEMERIS_ACCEL_FIELDS {
+                    w.write_zero(WORD_BITS)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_covariance(w: &mut BitWriter<'_>, cov: &CovarianceData) -> Result<()> {
+    write_date(
+        w,
+        cov.covariance_epoch_year,
+        cov.covariance_epoch_reserved_zero_future_use,
+        cov.covariance_epoch_day,
+        cov.covariance_epoch_day_fraction,
+    )?;
+    write_words(w, &cov.covariance_elements)?;
+    Ok(())
+}
+
 fn sat_write_position_v3(b: &PositionV3Body, w: &mut BitWriter<'_>) -> Result<()> {
     w.write_u(OEM_VERSION_BITS, b.oem_version_major as u64)?;
     w.write_u(OEM_VERSION_BITS, b.oem_version_minor as u64)?;
-    w.write_u(YEAR_BITS, b.creation_date_year as u64)?;
-    w.write_u(
-        TRAILING_RESERVED_BITS,
-        b.creation_date_reserved_zero_future_use.get(),
+    write_date(
+        w,
+        b.creation_date_year,
+        b.creation_date_reserved_zero_future_use,
+        b.creation_date_day,
+        b.creation_date_day_fraction,
     )?;
-    w.write_u(DAY_BITS, b.creation_date_day as u64)?;
-    w.write_u(WORD_BITS, b.creation_date_day_fraction as u64)?;
     for sat in &b.satellites {
         w.write_u(SATELLITE_ID_BITS, sat.satellite_id as u64)?;
         w.write_u(
@@ -1188,95 +1412,21 @@ fn sat_write_position_v3(b: &PositionV3Body, w: &mut BitWriter<'_>) -> Result<()
         w.write_u(1, sat.usable_stop_time_flag as u64)?;
         w.write_u(1, sat.ephemeris_accel_flag as u64)?;
         w.write_u(1, sat.covariance_flag as u64)?;
-        if let Some(ref md) = sat.metadata {
-            w.write_u(YEAR_BITS, md.total_start_time_year as u64)?;
-            w.write_u(
-                TRAILING_RESERVED_BITS,
-                md.total_start_time_reserved_zero_future_use.get(),
-            )?;
-            w.write_u(DAY_BITS, md.total_start_time_day as u64)?;
-            w.write_u(WORD_BITS, md.total_start_time_day_fraction as u64)?;
-            w.write_u(YEAR_BITS, md.total_stop_time_year as u64)?;
-            w.write_u(
-                TRAILING_RESERVED_BITS,
-                md.total_stop_time_reserved_zero_future_use.get(),
-            )?;
-            w.write_u(DAY_BITS, md.total_stop_time_day as u64)?;
-            w.write_u(WORD_BITS, md.total_stop_time_day_fraction as u64)?;
-            w.write_u(1, md.reserved_zero_future_use.get())?;
-            w.write_u(1, md.interpolation_flag as u64)?;
-            w.write_u(INTERPOLATION_BITS, md.interpolation_type.to_u8() as u64)?;
-            w.write_u(INTERPOLATION_BITS, md.interpolation_degree as u64)?;
-            if sat.usable_start_time_flag {
-                if let Some(ref ut) = md.usable_start_time {
-                    w.write_u(YEAR_BITS, ut.year as u64)?;
-                    w.write_u(TRAILING_RESERVED_BITS, ut.reserved_zero_future_use.get())?;
-                    w.write_u(DAY_BITS, ut.day as u64)?;
-                    w.write_u(WORD_BITS, ut.day_fraction as u64)?;
-                } else {
-                    w.write_zero(YEAR_BITS)?;
-                    w.write_zero(TRAILING_RESERVED_BITS)?;
-                    w.write_zero(DAY_BITS)?;
-                    w.write_zero(WORD_BITS)?;
-                }
-            }
-            if sat.usable_stop_time_flag {
-                if let Some(ref ut) = md.usable_stop_time {
-                    w.write_u(YEAR_BITS, ut.year as u64)?;
-                    w.write_u(TRAILING_RESERVED_BITS, ut.reserved_zero_future_use.get())?;
-                    w.write_u(DAY_BITS, ut.day as u64)?;
-                    w.write_u(WORD_BITS, ut.day_fraction as u64)?;
-                } else {
-                    w.write_zero(YEAR_BITS)?;
-                    w.write_zero(TRAILING_RESERVED_BITS)?;
-                    w.write_zero(DAY_BITS)?;
-                    w.write_zero(WORD_BITS)?;
-                }
-            }
+        if let Some(md) = &sat.metadata {
+            write_v3_metadata(w, md, sat)?;
         }
         w.write_u(EPHEMERIS_COUNT_BITS, sat.ephemeris_data.len() as u64)?;
         for ed in &sat.ephemeris_data {
-            w.write_u(YEAR_BITS, ed.epoch_year as u64)?;
-            w.write_u(TRAILING_RESERVED_BITS, ed.reserved_zero_future_use.get())?;
-            w.write_u(DAY_BITS, ed.epoch_day as u64)?;
-            w.write_u(WORD_BITS, ed.epoch_day_fraction as u64)?;
-            w.write_u(WORD_BITS, ed.ephemeris_x as u64)?;
-            w.write_u(WORD_BITS, ed.ephemeris_y as u64)?;
-            w.write_u(WORD_BITS, ed.ephemeris_z as u64)?;
-            w.write_u(WORD_BITS, ed.ephemeris_x_dot as u64)?;
-            w.write_u(WORD_BITS, ed.ephemeris_y_dot as u64)?;
-            w.write_u(WORD_BITS, ed.ephemeris_z_dot as u64)?;
-            if sat.ephemeris_accel_flag {
-                if let Some(ref acc) = ed.acceleration {
-                    w.write_u(WORD_BITS, acc.ephemeris_x_ddot as u64)?;
-                    w.write_u(WORD_BITS, acc.ephemeris_y_ddot as u64)?;
-                    w.write_u(WORD_BITS, acc.ephemeris_z_ddot as u64)?;
-                } else {
-                    w.write_zero(WORD_BITS)?;
-                    w.write_zero(WORD_BITS)?;
-                    w.write_zero(WORD_BITS)?;
-                }
-            }
+            write_ephemeris(w, ed, sat.ephemeris_accel_flag)?;
         }
         if sat.covariance_flag {
-            if let Some(ref cov) = sat.covariance {
-                w.write_u(YEAR_BITS, cov.covariance_epoch_year as u64)?;
-                w.write_u(
-                    TRAILING_RESERVED_BITS,
-                    cov.covariance_epoch_reserved_zero_future_use.get(),
-                )?;
-                w.write_u(DAY_BITS, cov.covariance_epoch_day as u64)?;
-                w.write_u(WORD_BITS, cov.covariance_epoch_day_fraction as u64)?;
-                for elem in &cov.covariance_elements {
-                    w.write_u(WORD_BITS, *elem as u64)?;
-                }
-            } else {
-                w.write_zero(YEAR_BITS)?;
-                w.write_zero(TRAILING_RESERVED_BITS)?;
-                w.write_zero(DAY_BITS)?;
-                w.write_zero(WORD_BITS)?;
-                for _ in 0..COVARIANCE_ELEMENTS {
-                    w.write_zero(WORD_BITS)?;
+            match &sat.covariance {
+                Some(cov) => write_covariance(w, cov)?,
+                None => {
+                    write_date_zero(w)?;
+                    for _ in 0..COVARIANCE_ELEMENTS {
+                        w.write_zero(WORD_BITS)?;
+                    }
                 }
             }
         }
@@ -1291,12 +1441,10 @@ fn sat_body_parse(sat_table_id: u8, data: &[u8]) -> Result<SatBody> {
     let body = sat_body_parse_entries(sat_table_id, data)?;
     let used = sat_body_serialized_len(&body);
     if used != data.len() {
-        return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort::new(
-                data.len().saturating_sub(used),
-                0,
-                "SatSection trailing body bytes after the last whole entry",
-            ),
+        return Err(short(
+            "SatSection trailing body bytes after the last whole entry",
+            data.len().saturating_sub(used),
+            0,
         ));
     }
     Ok(body)
@@ -1313,13 +1461,7 @@ fn sat_body_parse_entries(sat_table_id: u8, data: &[u8]) -> Result<SatBody> {
             }),
             3 => SatBody::BeamhoppingTimePlan(BeamhoppingTimePlanBody { plans: Vec::new() }),
             _ => {
-                return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort::new(
-                        1,
-                        0,
-                        "SatSection body (non-loop type requires data)",
-                    ),
-                ));
+                return Err(short("SatSection body (non-loop type requires data)", 1, 0));
             }
         });
     }
@@ -1341,15 +1483,7 @@ fn sat_parse_position_v2(r: &mut BitReader<'_>) -> Result<SatBody> {
         let sat_reserved = r.bits64(TRAILING_RESERVED_BITS)? as u8;
         let position_system = r.bits64(1)?;
         let position = if position_system == 0 {
-            if r.remaining_bits() < ORBITAL_BITS {
-                return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort::new(
-                        (ORBITAL_BITS).div_ceil(u8::BITS as usize),
-                        r.remaining_bits() / u8::BITS as usize,
-                        "SatSection PositionV2 Orbital fields",
-                    ),
-                ));
-            }
+            need_bits(r, ORBITAL_BITS, "SatSection PositionV2 Orbital fields")?;
             let orbital_position = r.bits64(ORBITAL_POSITION_BITS)? as u16;
             let west_east_flag = r.bits64(1)? != 0;
             let orbital_reserved = r.bits64(TRAILING_RESERVED_BITS)? as u8;
@@ -1359,15 +1493,7 @@ fn sat_parse_position_v2(r: &mut BitReader<'_>) -> Result<SatBody> {
                 reserved_zero_future_use: ReservedZero::from_bits(u64::from(orbital_reserved)),
             }
         } else {
-            if r.remaining_bits() < SGP4_BITS {
-                return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort::new(
-                        (SGP4_BITS).div_ceil(u8::BITS as usize),
-                        r.remaining_bits() / u8::BITS as usize,
-                        "SatSection PositionV2 SGP4 fields",
-                    ),
-                ));
-            }
+            need_bits(r, SGP4_BITS, "SatSection PositionV2 SGP4 fields")?;
             let epoch_year = r.bits64(YEAR_BITS)? as u8;
             let day_of_the_year = r.bits64(DAY_OF_YEAR_BITS)? as u16;
             let day_fraction = r.bits64(WORD_BITS)? as u32;
@@ -1412,15 +1538,7 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
         let last_occurrence = r.bits64(1)? != 0;
         let mut frag_r4 = 0u8;
         let centre = if first_occurrence {
-            if r.remaining_bits() < CELL_CENTRE_BITS {
-                return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort::new(
-                        (CELL_CENTRE_BITS).div_ceil(u8::BITS as usize),
-                        r.remaining_bits() / u8::BITS as usize,
-                        "SatSection CellFragment centre",
-                    ),
-                ));
-            }
+            need_bits(r, CELL_CENTRE_BITS, "SatSection CellFragment centre")?;
             let center_r4 = r.bits64(RESERVED_FIELD_BITS)? as u8;
             let centre_latitude = r.signed(LATITUDE_BITS)? as i32;
             let center_r5 = r.bits64(CELL_CENTRE_RESERVED_BITS)? as u8;
@@ -1440,15 +1558,11 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
             None
         };
         let dsid_count = r.bits64(LOOP_COUNT_BITS)? as usize;
-        if r.remaining_bits() < dsid_count * usize::from(WORD_BITS) {
-            return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    (dsid_count * usize::from(WORD_BITS)).div_ceil(u8::BITS as usize),
-                    r.remaining_bits() / u8::BITS as usize,
-                    "SatSection CellFragment delivery_system_ids",
-                ),
-            ));
-        }
+        need_bits(
+            r,
+            dsid_count * usize::from(WORD_BITS),
+            "SatSection CellFragment delivery_system_ids",
+        )?;
         let mut delivery_system_ids =
             Vec::with_capacity(dsid_count.min(r.remaining_bits() / usize::from(WORD_BITS)));
         for _ in 0..dsid_count {
@@ -1456,22 +1570,16 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
         }
         let frag_new_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
         let nds_count = r.bits64(LOOP_COUNT_BITS)? as usize;
-        if r.remaining_bits() < nds_count * DELIVERY_SYSTEM_ENTRY_BITS {
-            return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    (nds_count * DELIVERY_SYSTEM_ENTRY_BITS).div_ceil(u8::BITS as usize),
-                    r.remaining_bits() / u8::BITS as usize,
-                    "SatSection CellFragment new_delivery_systems",
-                ),
-            ));
-        }
+        need_bits(
+            r,
+            nds_count * DELIVERY_SYSTEM_ENTRY_BITS,
+            "SatSection CellFragment new_delivery_systems",
+        )?;
         let mut new_delivery_systems =
             Vec::with_capacity(nds_count.min(r.remaining_bits() / DELIVERY_SYSTEM_ENTRY_BITS));
         for _ in 0..nds_count {
             let new_delivery_system_id = r.bits64(WORD_BITS)? as u32;
-            let time_of_application_base = r.bits64(BASE_BITS)?;
-            let nds_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-            let time_of_application_ext = r.bits64(EXTENSION_BITS)? as u16;
+            let (time_of_application_base, nds_r, time_of_application_ext) = read_time(r)?;
             new_delivery_systems.push(NewDeliverySystem {
                 new_delivery_system_id,
                 time_of_application_base,
@@ -1481,22 +1589,16 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
         }
         let frag_obs_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
         let ods_count = r.bits64(LOOP_COUNT_BITS)? as usize;
-        if r.remaining_bits() < ods_count * DELIVERY_SYSTEM_ENTRY_BITS {
-            return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    (ods_count * DELIVERY_SYSTEM_ENTRY_BITS).div_ceil(u8::BITS as usize),
-                    r.remaining_bits() / u8::BITS as usize,
-                    "SatSection CellFragment obsolescent_delivery_systems",
-                ),
-            ));
-        }
+        need_bits(
+            r,
+            ods_count * DELIVERY_SYSTEM_ENTRY_BITS,
+            "SatSection CellFragment obsolescent_delivery_systems",
+        )?;
         let mut obsolescent_delivery_systems =
             Vec::with_capacity(ods_count.min(r.remaining_bits() / DELIVERY_SYSTEM_ENTRY_BITS));
         for _ in 0..ods_count {
             let obsolescent_delivery_system_id = r.bits64(WORD_BITS)? as u32;
-            let time_of_obsolescence_base = r.bits64(BASE_BITS)?;
-            let ods_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-            let time_of_obsolescence_ext = r.bits64(EXTENSION_BITS)? as u16;
+            let (time_of_obsolescence_base, ods_r, time_of_obsolescence_ext) = read_time(r)?;
             obsolescent_delivery_systems.push(ObsolescentDeliverySystem {
                 obsolescent_delivery_system_id,
                 time_of_obsolescence_base,
@@ -1521,15 +1623,7 @@ fn sat_parse_cell_fragment(r: &mut BitReader<'_>) -> Result<SatBody> {
 }
 
 fn sat_parse_time_association(r: &mut BitReader<'_>) -> Result<SatBody> {
-    if r.remaining_bits() < TIME_ASSOC_MIN_BITS {
-        return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort::new(
-                (TIME_ASSOC_MIN_BITS).div_ceil(u8::BITS as usize),
-                r.remaining_bits() / u8::BITS as usize,
-                "SatSection TimeAssociation body",
-            ),
-        ));
-    }
+    need_bits(r, TIME_ASSOC_MIN_BITS, "SatSection TimeAssociation body")?;
     let association_type = AssociationType::from_u8(r.bits64(ASSOCIATION_TYPE_BITS)? as u8);
     let mut assoc_r4 = 0u8;
     let leap_info = if association_type.to_u8() == 1 {
@@ -1543,9 +1637,7 @@ fn sat_parse_time_association(r: &mut BitReader<'_>) -> Result<SatBody> {
         assoc_r4 = r.bits64(RESERVED_FIELD_BITS)? as u8;
         None
     };
-    let ncr_base = r.bits64(BASE_BITS)?;
-    let ncr_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-    let ncr_ext = r.bits64(EXTENSION_BITS)? as u16;
+    let (ncr_base, ncr_r, ncr_ext) = read_time(r)?;
     let association_timestamp_seconds = r.bits64(TIMESTAMP_SECONDS_BITS)?;
     let association_timestamp_nanoseconds = r.bits64(WORD_BITS)? as u32;
     Ok(SatBody::TimeAssociation(TimeAssociationBody {
@@ -1560,6 +1652,69 @@ fn sat_parse_time_association(r: &mut BitReader<'_>) -> Result<SatBody> {
     }))
 }
 
+fn parse_mode0(r: &mut BitReader<'_>) -> Result<BeamhoppingMode> {
+    need_bits(r, MODE0_BITS, "SatSection Beamhopping Mode0")?;
+    let (dwell_duration_base, dwell_r, dwell_duration_ext) = read_time(r)?;
+    let (on_time_base, on_time_r, on_time_ext) = read_time(r)?;
+    Ok(BeamhoppingMode::Mode0 {
+        dwell_duration_base,
+        dwell_duration_ext,
+        on_time_base,
+        on_time_ext,
+        dwell_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(dwell_r)),
+        on_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(on_time_r)),
+    })
+}
+
+fn parse_mode1(r: &mut BitReader<'_>) -> Result<BeamhoppingMode> {
+    need_bits(r, MODE1_HEADER_BITS, "SatSection Beamhopping Mode1 header")?;
+    let m1_size_r = r.bits64(1)? as u8;
+    let bit_map_size = r.bits64(BIT_MAP_BITS)? as u16;
+    let m1_slot_r = r.bits64(1)? as u8;
+    let current_slot = r.bits64(BIT_MAP_BITS)? as u16;
+    need_bits(
+        r,
+        bit_map_size as usize,
+        "SatSection Beamhopping Mode1 bitmap",
+    )?;
+    let mut slot_transmission_on =
+        Vec::with_capacity((bit_map_size as usize).min(r.remaining_bits()));
+    for _ in 0..bit_map_size {
+        slot_transmission_on.push(r.bits64(1)? != 0);
+    }
+    let total = MODE1_HEADER_BITS + bit_map_size as usize;
+    r.skip(pad_to_byte(total) as u8)?;
+    Ok(BeamhoppingMode::Mode1 {
+        bit_map_size,
+        current_slot,
+        slot_transmission_on,
+        reserved_zero_future_use_size: ReservedZero::from_bits(u64::from(m1_size_r)),
+        reserved_zero_future_use_slot: ReservedZero::from_bits(u64::from(m1_slot_r)),
+    })
+}
+
+fn parse_mode2(r: &mut BitReader<'_>) -> Result<BeamhoppingMode> {
+    need_bits(r, MODE2_BITS, "SatSection Beamhopping Mode2")?;
+    let (grid_size_base, grid_r, grid_size_ext) = read_time(r)?;
+    let (revisit_duration_base, revisit_r, revisit_duration_ext) = read_time(r)?;
+    let (sleep_time_base, sleep_time_r, sleep_time_ext) = read_time(r)?;
+    let (sleep_duration_base, sleep_dur_r, sleep_duration_ext) = read_time(r)?;
+    Ok(BeamhoppingMode::Mode2 {
+        grid_size_base,
+        grid_size_ext,
+        revisit_duration_base,
+        revisit_duration_ext,
+        sleep_time_base,
+        sleep_time_ext,
+        sleep_duration_base,
+        sleep_duration_ext,
+        grid_size_reserved_zero_future_use: ReservedZero::from_bits(u64::from(grid_r)),
+        revisit_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(revisit_r)),
+        sleep_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(sleep_time_r)),
+        sleep_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(sleep_dur_r)),
+    })
+}
+
 fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result<SatBody> {
     let mut plans = Vec::new();
     while r.remaining_bits()
@@ -1571,121 +1726,12 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
         let plan_end_bits = r.bits_consumed() + plan_length * u8::BITS as usize;
         let plan_mode_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
         let time_plan_mode = TimePlanMode::from_u8(r.bits64(TIME_PLAN_MODE_BITS)? as u8);
-        let time_of_application_base = r.bits64(BASE_BITS)?;
-        let toa_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-        let time_of_application_ext = r.bits64(EXTENSION_BITS)? as u16;
-        let cycle_duration_base = r.bits64(BASE_BITS)?;
-        let cycle_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-        let cycle_duration_ext = r.bits64(EXTENSION_BITS)? as u16;
+        let (time_of_application_base, toa_r, time_of_application_ext) = read_time(r)?;
+        let (cycle_duration_base, cycle_r, cycle_duration_ext) = read_time(r)?;
         let mode = match time_plan_mode {
-            TimePlanMode::DwellOnTime => {
-                if r.remaining_bits() < MODE0_BITS {
-                    return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort::new(
-                            (MODE0_BITS).div_ceil(u8::BITS as usize),
-                            r.remaining_bits() / u8::BITS as usize,
-                            "SatSection Beamhopping Mode0",
-                        ),
-                    ));
-                }
-                let dwell_duration_base = r.bits64(BASE_BITS)?;
-                let dwell_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let dwell_duration_ext = r.bits64(EXTENSION_BITS)? as u16;
-                let on_time_base = r.bits64(BASE_BITS)?;
-                let on_time_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let on_time_ext = r.bits64(EXTENSION_BITS)? as u16;
-                BeamhoppingMode::Mode0 {
-                    dwell_duration_base,
-                    dwell_duration_ext,
-                    on_time_base,
-                    on_time_ext,
-                    dwell_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(
-                        dwell_r,
-                    )),
-                    on_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(on_time_r)),
-                }
-            }
-            TimePlanMode::Bitmap => {
-                if r.remaining_bits() < MODE1_HEADER_BITS {
-                    return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort::new(
-                            (MODE1_HEADER_BITS).div_ceil(u8::BITS as usize),
-                            r.remaining_bits() / u8::BITS as usize,
-                            "SatSection Beamhopping Mode1 header",
-                        ),
-                    ));
-                }
-                let m1_size_r = r.bits64(1)? as u8;
-                let bit_map_size = r.bits64(BIT_MAP_BITS)? as u16;
-                let m1_slot_r = r.bits64(1)? as u8;
-                let current_slot = r.bits64(BIT_MAP_BITS)? as u16;
-                if r.remaining_bits() < bit_map_size as usize {
-                    return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort::new(
-                            (bit_map_size as usize).div_ceil(u8::BITS as usize),
-                            r.remaining_bits() / u8::BITS as usize,
-                            "SatSection Beamhopping Mode1 bitmap",
-                        ),
-                    ));
-                }
-                let mut slot_transmission_on =
-                    Vec::with_capacity((bit_map_size as usize).min(r.remaining_bits()));
-                for _ in 0..bit_map_size {
-                    slot_transmission_on.push(r.bits64(1)? != 0);
-                }
-                let total = MODE1_HEADER_BITS + bit_map_size as usize;
-                r.skip(pad_to_byte(total) as u8)?;
-                BeamhoppingMode::Mode1 {
-                    bit_map_size,
-                    current_slot,
-                    slot_transmission_on,
-                    reserved_zero_future_use_size: ReservedZero::from_bits(u64::from(m1_size_r)),
-                    reserved_zero_future_use_slot: ReservedZero::from_bits(u64::from(m1_slot_r)),
-                }
-            }
-            TimePlanMode::GridRevisitSleep => {
-                if r.remaining_bits() < MODE2_BITS {
-                    return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort::new(
-                            (MODE2_BITS).div_ceil(u8::BITS as usize),
-                            r.remaining_bits() / u8::BITS as usize,
-                            "SatSection Beamhopping Mode2",
-                        ),
-                    ));
-                }
-                let grid_size_base = r.bits64(BASE_BITS)?;
-                let grid_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let grid_size_ext = r.bits64(EXTENSION_BITS)? as u16;
-                let revisit_duration_base = r.bits64(BASE_BITS)?;
-                let revisit_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let revisit_duration_ext = r.bits64(EXTENSION_BITS)? as u16;
-                let sleep_time_base = r.bits64(BASE_BITS)?;
-                let sleep_time_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let sleep_time_ext = r.bits64(EXTENSION_BITS)? as u16;
-                let sleep_duration_base = r.bits64(BASE_BITS)?;
-                let sleep_dur_r = r.bits64(RESERVED_FUTURE_USE_BITS)? as u8;
-                let sleep_duration_ext = r.bits64(EXTENSION_BITS)? as u16;
-                BeamhoppingMode::Mode2 {
-                    grid_size_base,
-                    grid_size_ext,
-                    revisit_duration_base,
-                    revisit_duration_ext,
-                    sleep_time_base,
-                    sleep_time_ext,
-                    sleep_duration_base,
-                    sleep_duration_ext,
-                    grid_size_reserved_zero_future_use: ReservedZero::from_bits(u64::from(grid_r)),
-                    revisit_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(
-                        revisit_r,
-                    )),
-                    sleep_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(
-                        sleep_time_r,
-                    )),
-                    sleep_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(
-                        sleep_dur_r,
-                    )),
-                }
-            }
+            TimePlanMode::DwellOnTime => parse_mode0(r)?,
+            TimePlanMode::Bitmap => parse_mode1(r)?,
+            TimePlanMode::GridRevisitSleep => parse_mode2(r)?,
             _ => {
                 let start_byte = r.bits_consumed().div_ceil(u8::BITS as usize);
                 let end_byte = plan_end_bits / u8::BITS as usize;
@@ -1702,21 +1748,17 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
         // re-reading part of this plan's own body as the next plan
         // (r02-W14) — reject it instead.
         if r.bits_consumed() > plan_end_bits {
-            return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    r.bits_consumed() - plan_end_bits,
-                    0,
-                    "SatSection Beamhopping plan_length shorter than plan fields",
-                ),
+            return Err(short(
+                "SatSection Beamhopping plan_length shorter than plan fields",
+                r.bits_consumed() - plan_end_bits,
+                0,
             ));
         }
         if !matches!(mode, BeamhoppingMode::Reserved(_)) && r.bits_consumed() < plan_end_bits {
-            return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    plan_end_bits - r.bits_consumed(),
-                    0,
-                    "SatSection Beamhopping plan_length longer than plan fields",
-                ),
+            return Err(short(
+                "SatSection Beamhopping plan_length longer than plan fields",
+                plan_end_bits - r.bits_consumed(),
+                0,
             ));
         }
         r.seek_forward(plan_end_bits);
@@ -1739,22 +1781,159 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
     }))
 }
 
-fn sat_parse_position_v3(r: &mut BitReader<'_>) -> Result<SatBody> {
-    if r.remaining_bits() < POS_V3_HEADER_BITS {
-        return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort::new(
-                (POS_V3_HEADER_BITS).div_ceil(u8::BITS as usize),
-                r.remaining_bits() / u8::BITS as usize,
-                "SatSection PositionV3 body header",
-            ),
+fn need_bits(r: &BitReader<'_>, bits: usize, what: &'static str) -> Result<()> {
+    if r.remaining_bits() < bits {
+        return Err(short(
+            what,
+            bits.div_ceil(u8::BITS as usize),
+            r.remaining_bits() / u8::BITS as usize,
         ));
     }
+    Ok(())
+}
+
+fn read_time(r: &mut BitReader<'_>) -> Result<(u64, u8, u16)> {
+    Ok((
+        r.bits64(BASE_BITS)?,
+        r.bits64(RESERVED_FUTURE_USE_BITS)? as u8,
+        r.bits64(EXTENSION_BITS)? as u16,
+    ))
+}
+
+fn read_date(r: &mut BitReader<'_>) -> Result<(u8, u8, u16, u32)> {
+    Ok((
+        r.bits64(YEAR_BITS)? as u8,
+        r.bits64(TRAILING_RESERVED_BITS)? as u8,
+        r.bits64(DAY_BITS)? as u16,
+        r.bits64(WORD_BITS)? as u32,
+    ))
+}
+
+fn read_words<const N: usize>(r: &mut BitReader<'_>) -> Result<[u32; N]> {
+    let mut words = [0u32; N];
+    for word in &mut words {
+        *word = r.bits64(WORD_BITS)? as u32;
+    }
+    Ok(words)
+}
+
+fn parse_v3_metadata(
+    r: &mut BitReader<'_>,
+    flags: &PositionV3Satellite,
+) -> Result<PositionV3Metadata> {
+    need_bits(r, METADATA_FIXED_BITS, "SatSection PositionV3 metadata")?;
+    let (start_year, start_r, start_day, start_fraction) = read_date(r)?;
+    let (stop_year, stop_r, stop_day, stop_fraction) = read_date(r)?;
+    let interp_r = r.bits64(1)? as u8;
+    let interpolation_flag = r.bits64(1)? != 0;
+    let interpolation_type = InterpolationType::from_u8(r.bits64(INTERPOLATION_BITS)? as u8);
+    let interpolation_degree = r.bits64(INTERPOLATION_BITS)? as u8;
+    fn usable_time(
+        r: &mut BitReader<'_>,
+        flag: bool,
+        what: &'static str,
+    ) -> Result<Option<UsableTime>> {
+        if !flag {
+            return Ok(None);
+        }
+        need_bits(r, USABLE_TIME_BITS, what)?;
+        let (year, reserved, day, fraction) = read_date(r)?;
+        Ok(Some(UsableTime {
+            year,
+            day,
+            day_fraction: fraction,
+            reserved_zero_future_use: ReservedZero::from_bits(u64::from(reserved)),
+        }))
+    }
+    Ok(PositionV3Metadata {
+        total_start_time_year: start_year,
+        total_start_time_day: start_day,
+        total_start_time_day_fraction: start_fraction,
+        total_stop_time_year: stop_year,
+        total_stop_time_day: stop_day,
+        total_stop_time_day_fraction: stop_fraction,
+        interpolation_flag,
+        interpolation_type,
+        interpolation_degree,
+        usable_start_time: usable_time(
+            r,
+            flags.usable_start_time_flag,
+            "SatSection PositionV3 usable_start_time",
+        )?,
+        usable_stop_time: usable_time(
+            r,
+            flags.usable_stop_time_flag,
+            "SatSection PositionV3 usable_stop_time",
+        )?,
+        total_start_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(start_r)),
+        total_stop_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(stop_r)),
+        reserved_zero_future_use: ReservedZero::from_bits(u64::from(interp_r)),
+    })
+}
+
+fn parse_v3_ephemeris(
+    r: &mut BitReader<'_>,
+    accel_flag: bool,
+    entry_bits: usize,
+) -> Result<EphemerisData> {
+    need_bits(r, entry_bits, "SatSection PositionV3 ephemeris_data entry")?;
+    let (epoch_year, epoch_r, epoch_day, epoch_fraction) = read_date(r)?;
+    let [
+        ephemeris_x,
+        ephemeris_y,
+        ephemeris_z,
+        ephemeris_x_dot,
+        ephemeris_y_dot,
+        ephemeris_z_dot,
+    ] = read_words::<EPHEMERIS_VECTOR_FIELDS>(r)?;
+    let acceleration = if accel_flag {
+        let [ephemeris_x_ddot, ephemeris_y_ddot, ephemeris_z_ddot] =
+            read_words::<EPHEMERIS_ACCEL_FIELDS>(r)?;
+        Some(EphemerisAccel {
+            ephemeris_x_ddot,
+            ephemeris_y_ddot,
+            ephemeris_z_ddot,
+        })
+    } else {
+        None
+    };
+    Ok(EphemerisData {
+        epoch_year,
+        epoch_day,
+        epoch_day_fraction: epoch_fraction,
+        ephemeris_x,
+        ephemeris_y,
+        ephemeris_z,
+        ephemeris_x_dot,
+        ephemeris_y_dot,
+        ephemeris_z_dot,
+        acceleration,
+        reserved_zero_future_use: ReservedZero::from_bits(u64::from(epoch_r)),
+    })
+}
+
+fn parse_v3_covariance(r: &mut BitReader<'_>) -> Result<CovarianceData> {
+    need_bits(r, COV_BITS, "SatSection PositionV3 covariance")?;
+    let (year, reserved, day, fraction) = read_date(r)?;
+    let mut covariance_elements = [0u32; COVARIANCE_ELEMENTS];
+    for elem in &mut covariance_elements {
+        *elem = r.bits64(WORD_BITS)? as u32;
+    }
+    Ok(CovarianceData {
+        covariance_epoch_year: year,
+        covariance_epoch_day: day,
+        covariance_epoch_day_fraction: fraction,
+        covariance_elements,
+        covariance_epoch_reserved_zero_future_use: ReservedZero::from_bits(u64::from(reserved)),
+    })
+}
+
+fn sat_parse_position_v3(r: &mut BitReader<'_>) -> Result<SatBody> {
+    need_bits(r, POS_V3_HEADER_BITS, "SatSection PositionV3 body header")?;
     let oem_version_major = r.bits64(OEM_VERSION_BITS)? as u8;
     let oem_version_minor = r.bits64(OEM_VERSION_BITS)? as u8;
-    let creation_date_year = r.bits64(YEAR_BITS)? as u8;
-    let creation_r = r.bits64(TRAILING_RESERVED_BITS)? as u8;
-    let creation_date_day = r.bits64(DAY_BITS)? as u16;
-    let creation_date_day_fraction = r.bits64(WORD_BITS)? as u32;
+    let (creation_date_year, creation_r, creation_date_day, creation_date_day_fraction) =
+        read_date(r)?;
     let mut satellites = Vec::new();
     while r.remaining_bits()
         >= SATELLITE_ID_BITS as usize
@@ -1768,95 +1947,19 @@ fn sat_parse_position_v3(r: &mut BitReader<'_>) -> Result<SatBody> {
         let usable_stop_time_flag = r.bits64(1)? != 0;
         let ephemeris_accel_flag = r.bits64(1)? != 0;
         let covariance_flag = r.bits64(1)? != 0;
+        let header = PositionV3Satellite {
+            satellite_id,
+            usable_start_time_flag,
+            usable_stop_time_flag,
+            ephemeris_accel_flag,
+            covariance_flag,
+            metadata: None,
+            ephemeris_data: Vec::new(),
+            covariance: None,
+            reserved_zero_future_use: ReservedZero::from_bits(u64::from(v3sat_r)),
+        };
         let metadata = if metadata_flag {
-            if r.remaining_bits() < METADATA_FIXED_BITS {
-                return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort::new(
-                        (METADATA_FIXED_BITS).div_ceil(u8::BITS as usize),
-                        r.remaining_bits() / u8::BITS as usize,
-                        "SatSection PositionV3 metadata",
-                    ),
-                ));
-            }
-            let total_start_time_year = r.bits64(YEAR_BITS)? as u8;
-            let start_r = r.bits64(TRAILING_RESERVED_BITS)? as u8;
-            let total_start_time_day = r.bits64(DAY_BITS)? as u16;
-            let total_start_time_day_fraction = r.bits64(WORD_BITS)? as u32;
-            let total_stop_time_year = r.bits64(YEAR_BITS)? as u8;
-            let stop_r = r.bits64(TRAILING_RESERVED_BITS)? as u8;
-            let total_stop_time_day = r.bits64(DAY_BITS)? as u16;
-            let total_stop_time_day_fraction = r.bits64(WORD_BITS)? as u32;
-            let interp_r = r.bits64(1)? as u8;
-            let interpolation_flag = r.bits64(1)? != 0;
-            let interpolation_type =
-                InterpolationType::from_u8(r.bits64(INTERPOLATION_BITS)? as u8);
-            let interpolation_degree = r.bits64(INTERPOLATION_BITS)? as u8;
-            let usable_start_time = if usable_start_time_flag {
-                if r.remaining_bits() < USABLE_TIME_BITS {
-                    return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort::new(
-                            (USABLE_TIME_BITS).div_ceil(u8::BITS as usize),
-                            r.remaining_bits() / u8::BITS as usize,
-                            "SatSection PositionV3 usable_start_time",
-                        ),
-                    ));
-                }
-                let year = r.bits64(YEAR_BITS)? as u8;
-                let ustart_r = r.bits64(TRAILING_RESERVED_BITS)? as u8;
-                let day = r.bits64(DAY_BITS)? as u16;
-                let day_fraction = r.bits64(WORD_BITS)? as u32;
-                Some(UsableTime {
-                    year,
-                    day,
-                    day_fraction,
-                    reserved_zero_future_use: ReservedZero::from_bits(u64::from(ustart_r)),
-                })
-            } else {
-                None
-            };
-            let usable_stop_time = if usable_stop_time_flag {
-                if r.remaining_bits() < USABLE_TIME_BITS {
-                    return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort::new(
-                            (USABLE_TIME_BITS).div_ceil(u8::BITS as usize),
-                            r.remaining_bits() / u8::BITS as usize,
-                            "SatSection PositionV3 usable_stop_time",
-                        ),
-                    ));
-                }
-                let year = r.bits64(YEAR_BITS)? as u8;
-                let ustop_r = r.bits64(TRAILING_RESERVED_BITS)? as u8;
-                let day = r.bits64(DAY_BITS)? as u16;
-                let day_fraction = r.bits64(WORD_BITS)? as u32;
-                Some(UsableTime {
-                    year,
-                    day,
-                    day_fraction,
-                    reserved_zero_future_use: ReservedZero::from_bits(u64::from(ustop_r)),
-                })
-            } else {
-                None
-            };
-            Some(PositionV3Metadata {
-                total_start_time_year,
-                total_start_time_day,
-                total_start_time_day_fraction,
-                total_stop_time_year,
-                total_stop_time_day,
-                total_stop_time_day_fraction,
-                interpolation_flag,
-                interpolation_type,
-                interpolation_degree,
-                usable_start_time,
-                usable_stop_time,
-                total_start_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(
-                    start_r,
-                )),
-                total_stop_time_reserved_zero_future_use: ReservedZero::from_bits(u64::from(
-                    stop_r,
-                )),
-                reserved_zero_future_use: ReservedZero::from_bits(u64::from(interp_r)),
-            })
+            Some(parse_v3_metadata(r, &header)?)
         } else {
             None
         };
@@ -1873,88 +1976,18 @@ fn sat_parse_position_v3(r: &mut BitReader<'_>) -> Result<SatBody> {
                 .min(r.remaining_bits().saturating_sub(entry_bits) / entry_bits + 1),
         );
         for _ in 0..ephemeris_data_count {
-            if r.remaining_bits() < entry_bits {
-                return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort::new(
-                        (entry_bits).div_ceil(u8::BITS as usize),
-                        r.remaining_bits() / u8::BITS as usize,
-                        "SatSection PositionV3 ephemeris_data entry",
-                    ),
-                ));
-            }
-            let epoch_year = r.bits64(YEAR_BITS)? as u8;
-            let eph_r = r.bits64(TRAILING_RESERVED_BITS)? as u8;
-            let epoch_day = r.bits64(DAY_BITS)? as u16;
-            let epoch_day_fraction = r.bits64(WORD_BITS)? as u32;
-            let ephemeris_x = r.bits64(WORD_BITS)? as u32;
-            let ephemeris_y = r.bits64(WORD_BITS)? as u32;
-            let ephemeris_z = r.bits64(WORD_BITS)? as u32;
-            let ephemeris_x_dot = r.bits64(WORD_BITS)? as u32;
-            let ephemeris_y_dot = r.bits64(WORD_BITS)? as u32;
-            let ephemeris_z_dot = r.bits64(WORD_BITS)? as u32;
-            let acceleration = if ephemeris_accel_flag {
-                Some(EphemerisAccel {
-                    ephemeris_x_ddot: r.bits64(WORD_BITS)? as u32,
-                    ephemeris_y_ddot: r.bits64(WORD_BITS)? as u32,
-                    ephemeris_z_ddot: r.bits64(WORD_BITS)? as u32,
-                })
-            } else {
-                None
-            };
-            ephemeris_data.push(EphemerisData {
-                epoch_year,
-                epoch_day,
-                epoch_day_fraction,
-                ephemeris_x,
-                ephemeris_y,
-                ephemeris_z,
-                ephemeris_x_dot,
-                ephemeris_y_dot,
-                ephemeris_z_dot,
-                acceleration,
-                reserved_zero_future_use: ReservedZero::from_bits(u64::from(eph_r)),
-            });
+            ephemeris_data.push(parse_v3_ephemeris(r, ephemeris_accel_flag, entry_bits)?);
         }
         let covariance = if covariance_flag {
-            if r.remaining_bits() < COV_BITS {
-                return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort::new(
-                        (COV_BITS).div_ceil(u8::BITS as usize),
-                        r.remaining_bits() / u8::BITS as usize,
-                        "SatSection PositionV3 covariance",
-                    ),
-                ));
-            }
-            let covariance_epoch_year = r.bits64(YEAR_BITS)? as u8;
-            let cov_r = r.bits64(TRAILING_RESERVED_BITS)? as u8;
-            let covariance_epoch_day = r.bits64(DAY_BITS)? as u16;
-            let covariance_epoch_day_fraction = r.bits64(WORD_BITS)? as u32;
-            let mut covariance_elements = [0u32; COVARIANCE_ELEMENTS];
-            for elem in &mut covariance_elements {
-                *elem = r.bits64(WORD_BITS)? as u32;
-            }
-            Some(CovarianceData {
-                covariance_epoch_year,
-                covariance_epoch_day,
-                covariance_epoch_day_fraction,
-                covariance_elements,
-                covariance_epoch_reserved_zero_future_use: ReservedZero::from_bits(u64::from(
-                    cov_r,
-                )),
-            })
+            Some(parse_v3_covariance(r)?)
         } else {
             None
         };
         satellites.push(PositionV3Satellite {
-            satellite_id,
-            usable_start_time_flag,
-            usable_stop_time_flag,
-            ephemeris_accel_flag,
-            covariance_flag,
             metadata,
             ephemeris_data,
             covariance,
-            reserved_zero_future_use: ReservedZero::from_bits(u64::from(v3sat_r)),
+            ..header
         });
     }
     Ok(SatBody::PositionV3(PositionV3Body {

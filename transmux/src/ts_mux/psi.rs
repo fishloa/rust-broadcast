@@ -1,9 +1,12 @@
 use super::*;
 
-/// Surface dvb-si's typed PSI caps as this crate's buffer-cap error, keeping
-/// the same `BufferCapExceeded` shape callers saw before the check moved.
-pub(super) fn map_psi_serialize_error(what: &'static str, error: dvb_si::Error) -> Error {
-    match error {
+/// Serialize a dvb-si section into TS-ready bytes with this crate's typed
+/// buffer-cap error. PAT and PMT share this so the cap mapping lives once.
+fn finish_psi(
+    what: &'static str,
+    result: core::result::Result<Vec<u8>, dvb_si::Error>,
+) -> Result<Vec<u8>> {
+    result.map_err(|error| match error {
         dvb_si::Error::LimitExceeded(exceeded) => {
             let Ok(cap) = usize::try_from(exceeded.limit) else {
                 return Error::InvalidInput(what);
@@ -14,16 +17,7 @@ pub(super) fn map_psi_serialize_error(what: &'static str, error: dvb_si::Error) 
             }
         }
         _ => Error::InvalidInput(what),
-    }
-}
-
-/// Serialize a dvb-si section into TS-ready bytes with this crate's typed
-/// buffer-cap error. PAT and PMT share this so the cap mapping lives once.
-pub(super) fn finish_psi(
-    what: &'static str,
-    result: core::result::Result<Vec<u8>, dvb_si::Error>,
-) -> Result<Vec<u8>> {
-    result.map_err(|e| map_psi_serialize_error(what, e))
+    })
 }
 
 /// Build a PAT section (one program → `pmt_pid`) with its trailing CRC_32.

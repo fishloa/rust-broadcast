@@ -1157,14 +1157,16 @@ impl TsMuxStage {
             let carry_pcr = self.pcr_pid == Some(plan.pid);
             build_pes_bytes(plan, &es_payload, pts90, dts90, pes_buf)?;
             packetise_pes(
-                plan,
                 pes_buf,
-                dts90,
-                carry_pcr,
-                marked,
-                plan.kind == EsKind::Ac4 && sample.flags.is_sync,
+                &PesPacketing {
+                    plan,
+                    dts90,
+                    carry_pcr,
+                    discontinuity: marked,
+                    random_access: plan.kind == EsKind::Ac4 && sample.flags.is_sync,
+                    sort_key,
+                },
                 &mut cc,
-                sort_key,
                 &mut tagged,
             )?;
         }

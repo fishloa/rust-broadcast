@@ -408,6 +408,19 @@ pub(super) fn first_hevc_nal_type(annexb: &[u8]) -> Option<u8> {
         .and_then(|n| nal_unit_type(NalCodec::Hevc, n))
 }
 
+/// How one PES is packetised: its PID plan, the DTS its PCR is derived from,
+/// the sort key its packets interleave under, and which first-packet
+/// adaptation-field features it carries.
+#[derive(Clone, Copy)]
+pub(super) struct PesPacketing<'a> {
+    pub(super) plan: &'a EsPlan,
+    pub(super) dts90: u64,
+    pub(super) carry_pcr: bool,
+    pub(super) discontinuity: bool,
+    pub(super) random_access: bool,
+    pub(super) sort_key: u64,
+}
+
 /// Packetise one PES payload (already framed as its `stream_id` payload) into
 /// 188-byte TS packets on `plan.pid`, appended to `tagged` (each tagged with
 /// `sort_key`, the interleave-order key — see [`rescale_for_ordering`], NOT
@@ -418,16 +431,19 @@ pub(super) fn first_hevc_nal_type(annexb: &[u8]) -> Option<u8> {
 /// `discontinuity_indicator`, gaining one if it has none (§2.4.3.5).
 /// ISO/IEC 13818-1 §2.4.3.
 pub(super) fn packetise_pes(
-    plan: &EsPlan,
     pes: &[u8],
-    dts90: u64,
-    carry_pcr: bool,
-    discontinuity: bool,
-    random_access: bool,
+    spec: &PesPacketing<'_>,
     cc: &mut u8,
-    sort_key: u64,
     tagged: &mut Vec<TaggedPacket>,
 ) -> Result<()> {
+    let PesPacketing {
+        plan,
+        dts90,
+        carry_pcr,
+        discontinuity,
+        random_access,
+        sort_key,
+    } = *spec;
     let mut pos = 0usize;
     let mut first = true;
     while pos < pes.len() {

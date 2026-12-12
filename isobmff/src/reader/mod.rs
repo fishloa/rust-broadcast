@@ -160,7 +160,9 @@ fn track_dropped(offset: u64) -> broadcast_core::damage::Damage {
         WHAT_TRACK_DROPPED,
     )
     .with_fourcc(*b"trak")
-    .with_byte_range(broadcast_core::range::ByteRange::new(offset, 0))
+    .with_byte_range(crate::reader::helpers::to_core_range(ByteRange::new(
+        offset, 0,
+    )))
 }
 
 /// The report for a track whose sample data is in another file: its samples

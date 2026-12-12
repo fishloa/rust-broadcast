@@ -481,3 +481,43 @@ pub fn run_free_random(
     drain(&mut r, &mut run);
     run
 }
+
+const PCR_TICKS_PER_MS: i64 = (broadcast_common::clock33::PCR_HZ / 1_000) as i64;
+
+/// Rewrites the PCRs of `pid` from its `nth` onward so the step into the `nth` is `step_ms`
+/// (signed) and every later step stays as captured.
+pub fn with_pcr_step(bytes: &[u8], pid: u16, nth: usize, step_ms: i64) -> Vec<u8> {
+    use broadcast_common::clock33::{PCR_WRAP_27MHZ, pcr_signed_distance};
+    let mut out = bytes.to_vec();
+    let mut seen = 0usize;
+    let mut previous = 0u64;
+    let mut shift = 0i64;
+    for chunk in out.chunks_exact_mut(TS_PACKET_SIZE) {
+        let pkt: &mut [u8; TS_PACKET_SIZE] = chunk.try_into().expect("188");
+        let Some(pcr) = TsPacket::parse(pkt)
+            .ok()
+            .filter(|t| t.header.pid.value() == pid)
+            .and_then(|t| t.adaptation_field())
+            .and_then(Result::ok)
+            .and_then(|af| af.pcr)
+            .and_then(|p| p.to_clock27().ok())
+            .map(|c| c.ticks())
+        else {
+            continue;
+        };
+        if seen == nth {
+            shift = pcr_signed_distance(previous, pcr) - step_ms * PCR_TICKS_PER_MS;
+        }
+        if seen >= nth {
+            let moved = (pcr as i64 - shift).rem_euclid(PCR_WRAP_27MHZ as i64);
+            mpeg_ts::OwnedTsPacket::set_pcr(
+                pkt,
+                mpeg_ts::Pcr::from_27mhz(moved as u64).expect("range"),
+            )
+            .expect("pcr slot");
+        }
+        previous = pcr;
+        seen += 1;
+    }
+    out
+}

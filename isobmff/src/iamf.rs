@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::len::need_out;
 use broadcast_core::wire::Reader;
+use broadcast_core::wire::{leb128_width, read_leb128, write_leb128_padded};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{OpaqueBox, put};
@@ -28,59 +29,6 @@ pub const CONFIGURATION_VERSION_1: u8 = 1;
 
 /// `configurationVersion` is one byte.
 const CONFIGURATION_VERSION_LEN: usize = 1;
-/// LEB128 carries seven value bits per byte.
-const LEB128_VALUE_BITS: u32 = 7;
-/// The continuation bit of a LEB128 byte.
-const LEB128_MORE: u8 = 0x80;
-/// The value bits of a LEB128 byte.
-const LEB128_VALUE_MASK: u8 = 0x7F;
-/// The longest `leb128()` encoding IAMF allows: 8 bytes
-/// (`private/specs/mp4-registered/iamf/iamf-index.bs`, `leb128()`).
-const LEB128_MAX_LEN: usize = 8;
-
-fn read_leb128(c: &mut Reader<'_>, what: &'static str) -> Result<(u64, usize)> {
-    let mut value = 0u64;
-    for i in 0..LEB128_MAX_LEN {
-        let byte = c.u8(what)?;
-        let shift = LEB128_VALUE_BITS * u32::try_from(i).map_err(|_| Error::InvalidInput(what))?;
-        value |= u64::from(byte & LEB128_VALUE_MASK) << shift;
-        if byte & LEB128_MORE == 0 {
-            return Ok((value, i + 1));
-        }
-    }
-    Err(Error::InvalidInput(what))
-}
-
-fn write_leb128(
-    buf: &mut [u8],
-    c: &mut usize,
-    value: u64,
-    width: usize,
-    what: &'static str,
-) -> Result<()> {
-    if width == 0 || width > LEB128_MAX_LEN {
-        return Err(Error::InvalidInput(what));
-    }
-    let mut rest = value;
-    for i in 0..width {
-        let mut byte = u8::try_from(rest & u64::from(LEB128_VALUE_MASK))
-            .map_err(|_| Error::InvalidInput(what))?;
-        rest >>= LEB128_VALUE_BITS;
-        if i + 1 < width {
-            byte |= LEB128_MORE;
-        }
-        put(buf, c, &[byte]);
-    }
-    if rest != 0 {
-        return Err(Error::InvalidInput(what));
-    }
-    Ok(())
-}
-
-fn leb128_width(value: u64) -> usize {
-    let bits = u64::BITS - value.leading_zeros();
-    usize::try_from(bits.div_ceil(LEB128_VALUE_BITS).max(1)).unwrap_or(LEB128_MAX_LEN)
-}
 
 /// `iacb`, the IA configuration box.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,7 +90,11 @@ impl<'a> Parse<'a> for IaConfigurationBox {
         let body = item.body;
         let mut c = Reader::new(body);
         let configuration_version = c.u8(what)?;
-        let (size, size_width) = read_leb128(&mut c, what)?;
+        let (size, size_width, continued) = read_leb128(body, c.position(), what)?;
+        if continued {
+            return Err(Error::InvalidInput(what));
+        }
+        c.skip(size_width, what)?;
         let size = usize::try_from(size).map_err(|_| Error::InvalidInput(what))?;
         let config_obus = c.bytes(size, what)?.to_vec();
         Ok(Self {
@@ -174,7 +126,9 @@ impl Serialize for IaConfigurationBox {
         let mut c = write_box_header(buf, &IACB, need)?;
         put(buf, &mut c, &[self.configuration_version]);
         let size = u64::try_from(self.config_obus.len()).map_err(|_| Error::InvalidInput(what))?;
-        write_leb128(buf, &mut c, size, self.size_width, what)?;
+        let (bytes, width) =
+            write_leb128_padded(size, self.size_width).ok_or(Error::InvalidInput(what))?;
+        put(buf, &mut c, &bytes[..width]);
         put(buf, &mut c, &self.config_obus);
         put(buf, &mut c, &self.trailing);
         Ok(c)

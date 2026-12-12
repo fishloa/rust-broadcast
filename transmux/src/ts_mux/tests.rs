@@ -30,6 +30,18 @@ fn psi_sections_keep_their_wire_header_shape() {
 }
 
 #[test]
+#[cfg(feature = "hls")]
+fn psi_pair_advances_each_continuity_counter_by_one() {
+    let mut out = Vec::new();
+    let (mut pat_cc, mut pmt_cc) = (3u8, 7u8);
+    super::plan::emit_psi_pair(&mut out, &[0u8; 8], &[1u8; 8], &mut pat_cc, &mut pmt_cc);
+    assert_eq!(out.len(), TS_PACKET_SIZE * 2);
+    assert_eq!(out[3] & CC_MASK, 3);
+    assert_eq!(out[TS_PACKET_SIZE + 3] & CC_MASK, 7);
+    assert_eq!((pat_cc, pmt_cc), (4, 8));
+}
+
+#[test]
 fn es_kind_stream_types_mirror_demux() {
     assert_eq!(EsKind::Avc.stream_type(), 0x1B);
     assert_eq!(EsKind::Hevc.stream_type(), 0x24);

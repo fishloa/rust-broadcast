@@ -325,11 +325,7 @@ impl TtElement {
     pub fn time_context(&self) -> crate::time::TimeContext {
         use crate::time::{ClockMode, DEFAULT_FRAME_RATE, DropMode, MarkerMode, TimeBase};
 
-        let time_base = match self.ttp_time_base.as_deref() {
-            Some("smpte") => TimeBase::Smpte,
-            Some("clock") => TimeBase::Clock,
-            _ => TimeBase::Media,
-        };
+        let time_base = TimeBase::from_attr(self.ttp_time_base.as_deref().unwrap_or_default());
 
         let frame_rate: u32 = self
             .ttp_frame_rate
@@ -378,22 +374,10 @@ impl TtElement {
                     .min(u64::from(u32::MAX)) as u32
             });
 
-        let drop_mode = match self.ttp_drop_mode.as_deref() {
-            Some("dropNTSC") => DropMode::DropNtsc,
-            Some("dropPAL") => DropMode::DropPal,
-            _ => DropMode::NonDrop,
-        };
-
-        let marker_mode = match self.ttp_marker_mode.as_deref() {
-            Some("continuous") => MarkerMode::Continuous,
-            _ => MarkerMode::Discontinuous,
-        };
-
-        let clock_mode = match self.ttp_clock_mode.as_deref() {
-            Some("local") => ClockMode::Local,
-            Some("gps") => ClockMode::Gps,
-            _ => ClockMode::Utc,
-        };
+        let drop_mode = DropMode::from_attr(self.ttp_drop_mode.as_deref().unwrap_or_default());
+        let marker_mode =
+            MarkerMode::from_attr(self.ttp_marker_mode.as_deref().unwrap_or_default());
+        let clock_mode = ClockMode::from_attr(self.ttp_clock_mode.as_deref().unwrap_or_default());
 
         crate::time::TimeContext {
             time_base,

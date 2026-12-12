@@ -417,17 +417,19 @@ impl Serialize for ItemPropertyAssociationBox {
         let need = self.serialized_len();
         need_out(buf, need, "ItemPropertyAssociationBox")?;
         let mut cursor = write_full_box_header(buf, &IPMA, need, self.version, self.flags, false)?;
-        buf[cursor..cursor + U32_LEN]
-            .copy_from_slice(&fit_u32(self.entries.len(), "ipma entry_count")?.to_be_bytes());
+        Writer::at(buf, cursor).u32(
+            fit_u32(self.entries.len(), "ipma entry_count")?,
+            "ipma entry_count",
+        )?;
         cursor += U32_LEN;
         for entry in &self.entries {
             if self.id_width() == U32_LEN {
-                buf[cursor..cursor + U32_LEN].copy_from_slice(&entry.item_id.get().to_be_bytes());
+                Writer::at(buf, cursor).u32(entry.item_id.get(), "ipma item_ID")?;
                 cursor += U32_LEN;
             } else {
                 let id = u16::try_from(entry.item_id.get())
                     .map_err(|_| Error::InvalidInput("ipma item_ID exceeds u16"))?;
-                buf[cursor..cursor + U16_LEN].copy_from_slice(&id.to_be_bytes());
+                Writer::at(buf, cursor).u16(id, "ipma item_ID")?;
                 cursor += U16_LEN;
             }
             let count = u8::try_from(entry.associations.len())
@@ -443,7 +445,7 @@ impl Serialize for ItemPropertyAssociationBox {
                         IPMA_WIDE_INDEX_BITS + IPMA_ESSENTIAL_BITS,
                         "ipma association",
                     )?;
-                    buf[cursor..cursor + U16_LEN].copy_from_slice(&bits.to_be_bytes());
+                    Writer::at(buf, cursor).u16(bits, "ipma association")?;
                     cursor += U16_LEN;
                 } else {
                     if index >= (1u16 << IPMA_NARROW_INDEX_BITS) {
@@ -935,17 +937,14 @@ impl Serialize for FdItemInfoExtension {
         let mut cursor = 0usize;
         cursor += crate::box_support::write_c_string(buf, cursor, &self.content_location)?;
         cursor += crate::box_support::write_c_string(buf, cursor, &self.content_md5)?;
-        buf[cursor..cursor + core::mem::size_of::<u64>()]
-            .copy_from_slice(&self.content_length.to_be_bytes());
+        Writer::at(buf, cursor).u64(self.content_length, "fdel content_length")?;
         cursor += core::mem::size_of::<u64>();
-        buf[cursor..cursor + core::mem::size_of::<u64>()]
-            .copy_from_slice(&self.transfer_length.to_be_bytes());
+        Writer::at(buf, cursor).u64(self.transfer_length, "fdel transfer_length")?;
         cursor += core::mem::size_of::<u64>();
         buf[cursor] = broadcast_core::len::fit_u8(self.group_ids.len(), "fdel entry_count")?;
         cursor += 1;
         for group_id in &self.group_ids {
-            buf[cursor..cursor + core::mem::size_of::<u32>()]
-                .copy_from_slice(&group_id.to_be_bytes());
+            Writer::at(buf, cursor).u32(*group_id, "fdel group_id")?;
             cursor += core::mem::size_of::<u32>();
         }
         Ok(cursor)

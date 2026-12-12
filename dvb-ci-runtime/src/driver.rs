@@ -599,6 +599,44 @@ impl<D: CaDevice> Driver<D> {
         self.run(actions)
     }
 
+    fn finish_settle(&mut self, now: Instant) -> io::Result<bool> {
+        if let Some(until) = self.settle_until {
+            if now < until {
+                self.run(vec![Action::QuerySlot])?;
+                return Ok(false);
+            }
+            self.settle_until = None;
+            if std::mem::take(&mut self.awaiting_present) {
+                let info = self.device.slot_info()?;
+                self.handle_slot_info(info)?;
+            }
+            let mut pending = std::mem::take(&mut self.deferred_writes).into_iter();
+            while let Some(write) = pending.next() {
+                match self.device.write(&write) {
+                    Ok(()) => {}
+                    // EINVAL here means the slot is not RUNNING yet, so retry the write later.
+                    Err(e)
+                        if e.kind() == io::ErrorKind::InvalidInput
+                            && self.slot_ready_deadline.is_some_and(|d| now < d) =>
+                    {
+                        self.deferred_writes = std::iter::once(write).chain(pending).collect();
+                        self.settle_until = Some(now + self.bounds.slot_retry);
+                        return Ok(false);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            self.slot_ready_deadline = None;
+        }
+        Ok(true)
+    }
+
+    fn tick(&mut self, elapsed: Duration) -> io::Result<()> {
+        let actions = self.stack.handle(Event::Tick { elapsed });
+        self.run(actions)?;
+        self.requery_tick(elapsed)
+    }
+
     /// One pump step: if the device is readable within `timeout`, read a frame
     /// and feed it; otherwise advance the stack's timers by `timeout` (driving
     /// the poll cadence). Returns whether a frame was processed.
@@ -629,38 +667,11 @@ impl<D: CaDevice> Driver<D> {
         // traffic and no timer advance — only the slot-status sample, so a
         // hot-plug edge (which restarts the settle) is still seen. Returns
         // immediately; the caller's loop owns pacing.
-        if let Some(until) = self.settle_until {
-            if now < until {
-                self.run(vec![Action::QuerySlot])?;
-                return Ok(false);
-            }
-            self.settle_until = None;
-            if std::mem::take(&mut self.awaiting_present) {
-                let info = self.device.slot_info()?;
-                self.handle_slot_info(info)?;
-            }
-            let mut pending = std::mem::take(&mut self.deferred_writes).into_iter();
-            while let Some(w) = pending.next() {
-                match self.device.write(&w) {
-                    Ok(()) => {}
-                    // `EINVAL` (`InvalidInput`) from the post-reset write means
-                    // the slot is not RUNNING yet, not that the frame is bad:
-                    // keep this write and the rest, and try again shortly -
-                    // until the grace window runs out, then report it.
-                    Err(e)
-                        if e.kind() == io::ErrorKind::InvalidInput
-                            && self.slot_ready_deadline.is_some_and(|d| now < d) =>
-                    {
-                        self.deferred_writes = std::iter::once(w).chain(pending).collect();
-                        self.settle_until = Some(now + self.bounds.slot_retry);
-                        return Ok(false);
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            self.slot_ready_deadline = None;
-            // The settle period must not count against the transport's
-            // reply timeout.
+        let settling = self.settle_until.is_some();
+        if !self.finish_settle(now)? {
+            return Ok(false);
+        }
+        if settling {
             elapsed = Duration::ZERO;
         }
 
@@ -674,16 +685,12 @@ impl<D: CaDevice> Driver<D> {
                 let actions = self.stack.handle(Event::Readable(&self.buf[..n]));
                 self.run(actions)?;
                 if measured && !elapsed.is_zero() {
-                    let actions = self.stack.handle(Event::Tick { elapsed });
-                    self.run(actions)?;
-                    self.requery_tick(elapsed)?;
+                    self.tick(elapsed)?;
                 }
                 return Ok(true);
             }
         }
-        let actions = self.stack.handle(Event::Tick { elapsed });
-        self.run(actions)?;
-        self.requery_tick(elapsed)?;
+        self.tick(elapsed)?;
         Ok(false)
     }
 

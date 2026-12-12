@@ -46,6 +46,7 @@
 
 use alloc::vec::Vec;
 
+pub(crate) use crate::box_types::{box_body as body_of, expect_type};
 use broadcast_core::len::{fit_u8, need_in, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
@@ -53,7 +54,7 @@ use broadcast_core::{Parse, Serialize};
 use crate::av1::Av1ConfigurationBox;
 use crate::avc_config::AVCConfigurationBox;
 use crate::box_support::OpaqueBox;
-use crate::box_types::{
+pub(crate) use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK, box_len,
     write_box_header, write_full_box_header,
 };
@@ -237,28 +238,6 @@ pub fn is_still_image_brand(brand: [u8; BOX_TYPE_SIZE]) -> bool {
         &brand,
         b"mif1" | b"msf1" | b"heic" | b"heix" | b"heim" | b"heis" | b"avif" | b"avis"
     )
-}
-
-pub(crate) fn body_of<'a>(
-    bytes: &'a [u8],
-    min_body: usize,
-    what: &'static str,
-) -> Result<&'a [u8]> {
-    crate::box_types::box_body(bytes, min_body, what)
-}
-
-pub(crate) fn expect_type(
-    bytes: &[u8],
-    fourcc: &[u8; BOX_TYPE_SIZE],
-    what: &'static str,
-) -> Result<()> {
-    need_in(bytes, BOX_HEADER_MIN_SIZE, what)?;
-    if Reader::at(bytes, crate::box_types::BOX_TYPE_OFFSET).u32("u32 field")?
-        != u32::from_be_bytes(*fourcc)
-    {
-        return Err(Error::InvalidInput(what));
-    }
-    Ok(())
 }
 
 pub(crate) fn full_flags(body: &[u8]) -> Result<u32> {

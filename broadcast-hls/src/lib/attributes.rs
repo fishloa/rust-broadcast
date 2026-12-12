@@ -81,11 +81,11 @@ pub(super) fn parse_define(rest: &str, line_no: usize, line: &str) -> Result<Def
     .filter(|&&b| b)
     .count();
     if present != 1 {
-        return Err(Error::HlsParse {
+        return Err(Error::hls_parse(
             line_no,
-            line: line.to_string(),
-            reason: "EXT-X-DEFINE must contain exactly one of NAME, IMPORT, QUERYPARAM".to_string(),
-        });
+            line,
+            "EXT-X-DEFINE must contain exactly one of NAME, IMPORT, QUERYPARAM".to_string(),
+        ));
     }
     if let Some(name) = attrs.get("NAME") {
         let value = require_attr(&attrs, "VALUE", line_no, line, "EXT-X-DEFINE")?;
@@ -629,18 +629,18 @@ pub(super) fn parse_session_data(rest: &str, line_no: usize, line: &str) -> Resu
             }
         }
         (Some(_), Some(_)) => {
-            return Err(Error::HlsParse {
+            return Err(Error::hls_parse(
                 line_no,
-                line: line.to_string(),
-                reason: "EXT-X-SESSION-DATA must not contain both VALUE and URI".to_string(),
-            });
+                line,
+                "EXT-X-SESSION-DATA must not contain both VALUE and URI".to_string(),
+            ));
         }
         (None, None) => {
-            return Err(Error::HlsParse {
+            return Err(Error::hls_parse(
                 line_no,
-                line: line.to_string(),
-                reason: "EXT-X-SESSION-DATA must contain either VALUE or URI".to_string(),
-            });
+                line,
+                "EXT-X-SESSION-DATA must contain either VALUE or URI".to_string(),
+            ));
         }
     };
     let language = attrs.get("LANGUAGE").cloned();
@@ -709,33 +709,30 @@ pub(super) fn parse_key_attributes(
     let method = match method_str.as_str() {
         "NONE" if allow_none => EncryptionMethod::None,
         "NONE" => {
-            return Err(Error::HlsParse {
+            return Err(Error::hls_parse(
                 line_no,
-                line: line.to_string(),
-                reason: "EXT-X-SESSION-KEY METHOD MUST NOT be NONE (RFC 8216bis §4.4.6.5)"
-                    .to_string(),
-            });
+                line,
+                "EXT-X-SESSION-KEY METHOD MUST NOT be NONE (RFC 8216bis §4.4.6.5)".to_string(),
+            ));
         }
         "AES-128" => EncryptionMethod::Aes128,
         "SAMPLE-AES" => EncryptionMethod::SampleAes,
         "SAMPLE-AES-CTR" => EncryptionMethod::SampleAesCtr,
         "AES-256-GCM" => EncryptionMethod::Aes256Gcm,
         other => {
-            return Err(Error::HlsParse {
+            return Err(Error::hls_parse(
                 line_no,
-                line: line.to_string(),
-                reason: format!("{tag} METHOD value {other:?} is not recognized"),
-            });
+                line,
+                format!("{tag} METHOD value {other:?} is not recognized"),
+            ));
         }
     };
     if method == EncryptionMethod::None && attrs.len() > 1 {
-        return Err(Error::HlsParse {
+        return Err(Error::hls_parse(
             line_no,
-            line: line.to_string(),
-            reason: format!(
-                "{tag} METHOD=NONE MUST NOT carry other attributes (RFC 8216bis §4.4.4.4)"
-            ),
-        });
+            line,
+            format!("{tag} METHOD=NONE MUST NOT carry other attributes (RFC 8216bis §4.4.4.4)"),
+        ));
     }
     let uri = attrs.get("URI").cloned();
     let iv = match attrs.get("IV") {
@@ -905,18 +902,20 @@ pub(super) fn parse_decimal_float(
 ) -> Result<f64> {
     let t = s.trim();
     if !is_valid_decimal_token(t, signed) {
-        return Err(Error::HlsParse {
+        return Err(Error::hls_parse(
             line_no,
-            line: line.to_string(),
-            reason: format!("{what} value {s:?} is not a valid decimal number"),
-        });
+            line,
+            format!("{what} value {s:?} is not a valid decimal number"),
+        ));
     }
     // The grammar above accepts only finite values (non-negative unless
     // `signed`).
-    t.parse::<f64>().map_err(|_| Error::HlsParse {
-        line_no,
-        line: line.to_string(),
-        reason: format!("{what} value {s:?} is not a valid number"),
+    t.parse::<f64>().map_err(|_| {
+        Error::hls_parse(
+            line_no,
+            line,
+            format!("{what} value {s:?} is not a valid number"),
+        )
     })
 }
 
@@ -934,16 +933,18 @@ pub(super) fn parse_decimal_int<T: core::str::FromStr>(
 ) -> Result<T> {
     let t = s.trim();
     if !is_valid_decimal_token(t, false) {
-        return Err(Error::HlsParse {
+        return Err(Error::hls_parse(
             line_no,
-            line: line.to_string(),
-            reason: format!("{what} value {s:?} is not a valid decimal integer"),
-        });
+            line,
+            format!("{what} value {s:?} is not a valid decimal integer"),
+        ));
     }
-    t.parse::<T>().map_err(|_| Error::HlsParse {
-        line_no,
-        line: line.to_string(),
-        reason: format!("{what} value {s:?} is not a valid number"),
+    t.parse::<T>().map_err(|_| {
+        Error::hls_parse(
+            line_no,
+            line,
+            format!("{what} value {s:?} is not a valid number"),
+        )
     })
 }
 
@@ -1469,10 +1470,12 @@ pub(super) fn require_attr(
     line: &str,
     tag: &str,
 ) -> Result<String> {
-    attrs.get(key).cloned().ok_or_else(|| Error::HlsParse {
-        line_no,
-        line: line.to_string(),
-        reason: format!("{tag} missing required {key} attribute"),
+    attrs.get(key).cloned().ok_or_else(|| {
+        Error::hls_parse(
+            line_no,
+            line,
+            format!("{tag} missing required {key} attribute"),
+        )
     })
 }
 

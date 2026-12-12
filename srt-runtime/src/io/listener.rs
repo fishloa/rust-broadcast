@@ -339,6 +339,10 @@ impl SrtListener {
 }
 
 impl ListenerCore {
+    fn queue(&mut self, src: std::net::SocketAddr, bytes: Vec<u8>) {
+        self.outbound_queue.entry(src).or_default().push_back(bytes);
+    }
+
     /// Next instant a pending handshake needs a tick; `None` when nothing is
     /// pending (an idle listener has no timer at all).
     pub(super) fn poll_timeout(&self) -> Option<Instant> {
@@ -452,10 +456,7 @@ impl ListenerCore {
                         && recent.accepted_at.elapsed() < self.io.listener.recent_accept_ttl
                     {
                         let response = recent.response.clone();
-                        self.outbound_queue
-                            .entry(src)
-                            .or_default()
-                            .push_back(response);
+                        self.queue(src, response);
                         return Ok(());
                     }
                 }
@@ -487,10 +488,7 @@ impl ListenerCore {
                 // source; `own_socket_id` is 0 because no socket was ever
                 // assigned to this refused connection.
                 let rejection = build_encryption_rejection(hp, 0, &self.config)?;
-                self.outbound_queue
-                    .entry(src)
-                    .or_default()
-                    .push_back(rejection);
+                self.queue(src, rejection);
                 self.pending.remove(&src);
                 return Ok(());
             }
@@ -612,7 +610,7 @@ impl ListenerCore {
         let mut handshake = ListenerHandshake::new(own_socket_id, syn_cookie, per_conn_config);
         for outcome in handshake.feed(&ControlPacket::Handshake(hp.clone()))? {
             if let HandshakeOutput::Send(bytes) = outcome {
-                self.outbound_queue.entry(src).or_default().push_back(bytes);
+                self.queue(src, bytes);
             }
         }
         Ok(())

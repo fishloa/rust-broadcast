@@ -56,6 +56,12 @@ pub(super) const VERSION_MEDIA_INSTREAM_ID_NON_CC: u8 = 13;
 /// not a modeled `EXT-X-DEFINE` parser.
 pub(super) const VARIABLE_SUBSTITUTION_MARKER: &str = "{$";
 
+pub(super) fn defines_use_queryparam(defines: &[Define]) -> bool {
+    defines
+        .iter()
+        .any(|d| matches!(d, Define::QueryParam { .. }))
+}
+
 /// Fold `n` into the running maximum `v` — §8's rule is that the highest
 /// version required by any single triggered feature governs the whole
 /// Playlist.
@@ -125,7 +131,9 @@ pub(super) fn contains_variable_substitution(s: &str) -> bool {
 /// `any_media_typed_req_attr` scans those fields so `REQ-` attributes reach
 /// the version derivation whether they appear on a modeled or an unmodeled
 /// tag.
-pub(super) fn scan_tag_lines_for_version(tags: &[String]) -> Option<u8> {
+pub(super) fn scan_tag_lines_for_version<'a>(
+    tags: impl IntoIterator<Item = &'a str>,
+) -> Option<u8> {
     let mut v: Option<u8> = None;
     for tag in tags {
         if let Some(rest) = tag.strip_prefix("#EXT-X-KEY:") {
@@ -356,11 +364,7 @@ impl MediaPlaylist {
         // typed `defines` (issue #872) — before that, `EXT-X-DEFINE` was
         // unmodeled and this row could only be reached by string-scanning
         // `extra_tags`, which now never sees the tag at all.
-        if self
-            .defines
-            .iter()
-            .any(|d| matches!(d, Define::QueryParam { .. }))
-        {
+        if defines_use_queryparam(&self.defines) {
             bump_version(&mut v, VERSION_DEFINE_QUERYPARAM);
         }
 
@@ -398,8 +402,8 @@ impl MediaPlaylist {
             if let Some(open) = &self.open_segment {
                 opaque_tags.extend(open.pre_tags.iter());
             }
-            let owned: Vec<String> = opaque_tags.into_iter().cloned().collect();
-            if let Some(m) = scan_tag_lines_for_version(&owned) {
+            if let Some(m) = scan_tag_lines_for_version(opaque_tags.into_iter().map(String::as_str))
+            {
                 bump_version(&mut v, m);
             }
         }
