@@ -602,9 +602,7 @@ fn parse_p_element(p: &mut Pull<'_>, node: &StartTag) -> Result<PElement> {
                     content.push(InlineContent::Audio(parse_audio_element(p, &child)?));
                 }
                 ("metadata", Some(NS_TT)) => {
-                    metadata.push(MetadataChild::Metadata(*parse_metadata_element_impl(
-                        p, &child,
-                    )?));
+                    metadata.push(MetadataChild::Metadata(*parse_metadata_element(p, &child)?));
                 }
                 ("set", Some(NS_TT)) => {
                     animations.push(AnimationChild::Set(*parse_set_element(p, &child)?));
@@ -643,14 +641,6 @@ fn parse_p_element(p: &mut Pull<'_>, node: &StartTag) -> Result<PElement> {
 }
 
 fn parse_span_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<SpanElement>> {
-    // The nested-content parse is boxed one level deep (see
-    // `parse_span_element_impl`'s own note): each recursion level returns a
-    // ~1.8 KB struct, and every level the caller's `XmlLimits::max_depth`
-    // allows would otherwise put that much on the stack (#1110).
-    parse_span_element_impl(p, node)
-}
-
-fn parse_span_element_impl(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<SpanElement>> {
     // The walk is an explicit stack of partially-built spans (`open`), not
     // recursion: `SpanElement` is ~1.8 KB and the child *build* must live in the
     // parent's frame, so recursion would put ~1.8 KB per level on the stack
@@ -894,13 +884,6 @@ fn parse_image_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<ImageEle
     }))
 }
 
-fn parse_metadata_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<MetadataElement>> {
-    // The return value is boxed one level deep (see
-    // `parse_span_element_impl`): the nesting this parser allows would put a
-    // full `MetadataElement` return slot in every frame otherwise (#1110).
-    parse_metadata_element_impl(p, node)
-}
-
 /// What a structurally-modeled metadata child turned out to be: the typed
 /// element when it is well-formed, or — when it has foreign attributes,
 /// unmodeled child elements, or an element-only subtree where only text was
@@ -978,7 +961,7 @@ fn parse_document_metadata_child(p: &mut Pull<'_>, node: &StartTag) -> Result<Me
     }
 }
 
-fn parse_metadata_element_impl(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<MetadataElement>> {
+fn parse_metadata_element(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<MetadataElement>> {
     let mut children = Vec::new();
     let mut unknown_children = Vec::new();
 
@@ -987,9 +970,7 @@ fn parse_metadata_element_impl(p: &mut Pull<'_>, node: &StartTag) -> Result<Box<
             ("metadata", Some(NS_TT)) => {
                 // Moves the boxed child in; drop of a structurally deep
                 // tree is a pre-existing concern (see the span drop note).
-                MetaOutcome::Child(MetadataChild::Metadata(*parse_metadata_element_impl(
-                    p, &child,
-                )?))
+                MetaOutcome::Child(MetadataChild::Metadata(*parse_metadata_element(p, &child)?))
             }
             ("title", Some(NS_TTM)) => parse_pure_text_child(p, &child, |n, text| {
                 MetadataChild::TtmTitle(build_ttm_text(n, text, Vec::new()))

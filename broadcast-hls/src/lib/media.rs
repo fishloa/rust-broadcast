@@ -699,13 +699,11 @@ impl MediaPlaylist {
                     "EVENT" => PlaylistType::Event,
                     "VOD" => PlaylistType::Vod,
                     other => {
-                        return Err(Error::HlsParse {
+                        return Err(Error::hls_parse(
                             line_no,
-                            line: line.to_string(),
-                            reason: format!(
-                                "EXT-X-PLAYLIST-TYPE value {other:?} is neither EVENT nor VOD"
-                            ),
-                        });
+                            line,
+                            format!("EXT-X-PLAYLIST-TYPE value {other:?} is neither EVENT nor VOD"),
+                        ));
                     }
                 });
             } else if line == "#EXT-X-ENDLIST" {
@@ -785,9 +783,8 @@ impl MediaPlaylist {
                     can_skip_until =
                         Some(parse_decimal_seconds(v, line_no, line, "CAN-SKIP-UNTIL")?);
                 }
-                can_skip_dateranges =
-                    attrs.get("CAN-SKIP-DATERANGES").map(String::as_str) == Some("YES");
-                can_block_reload = attrs.get("CAN-BLOCK-RELOAD").map(String::as_str) == Some("YES");
+                can_skip_dateranges = attr_yes(&attrs, "CAN-SKIP-DATERANGES");
+                can_block_reload = attr_yes(&attrs, "CAN-BLOCK-RELOAD");
                 if let Some(v) = attrs.get("HOLD-BACK") {
                     hold_back = Some(parse_decimal_seconds(v, line_no, line, "HOLD-BACK")?);
                 }
@@ -809,19 +806,21 @@ impl MediaPlaylist {
             } else if let Some(rest) = line.strip_prefix("#EXT-X-PART:") {
                 let (attrs, quoted) = attributes_strict(rest)?;
                 let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-PART")?;
-                let duration_str = attrs.get("DURATION").ok_or_else(|| Error::HlsParse {
-                    line_no,
-                    line: line.to_string(),
-                    reason: "EXT-X-PART missing required DURATION attribute".to_string(),
+                let duration_str = attrs.get("DURATION").ok_or_else(|| {
+                    Error::hls_parse(
+                        line_no,
+                        line,
+                        "EXT-X-PART missing required DURATION attribute".to_string(),
+                    )
                 })?;
                 let duration =
                     parse_decimal_seconds(duration_str, line_no, line, "EXT-X-PART DURATION")?;
-                let independent = attrs.get("INDEPENDENT").map(String::as_str) == Some("YES");
-                let gap = attrs.get("GAP").map(String::as_str) == Some("YES");
-                let byte_range = match attrs.get("BYTERANGE") {
-                    Some(v) => Some(SubRange::parse(v, line_no, line)?),
-                    None => None,
-                };
+                let independent = attr_yes(&attrs, "INDEPENDENT");
+                let gap = attr_yes(&attrs, "GAP");
+                let byte_range = attrs
+                    .get("BYTERANGE")
+                    .map(|v| SubRange::parse(v, line_no, line))
+                    .transpose()?;
                 let extra_attrs = filter_extra_attrs(
                     &attrs,
                     &["URI", "DURATION", "INDEPENDENT", "GAP", "BYTERANGE"],
@@ -880,15 +879,10 @@ impl MediaPlaylist {
                     line,
                     "LAST-MSN",
                 )?);
-                let last_part = match attrs.get("LAST-PART") {
-                    Some(v) => Some(PartIndex::new(parse_decimal_int(
-                        v,
-                        line_no,
-                        line,
-                        "LAST-PART",
-                    )?)),
-                    None => None,
-                };
+                let last_part = attrs
+                    .get("LAST-PART")
+                    .map(|v| parse_decimal_int(v, line_no, line, "LAST-PART").map(PartIndex::new))
+                    .transpose()?;
                 let extra_attrs =
                     filter_extra_attrs(&attrs, &["URI", "LAST-MSN", "LAST-PART"], &quoted)?;
                 rendition_reports.push(RenditionReport {
@@ -933,17 +927,15 @@ impl MediaPlaylist {
                             line_no,
                             line: line.to_string(),
                         });
-                        pending_pre_tags.push(line.to_string());
-                        if !pending_parts.is_empty() {
-                            pending_trailing_tags.push(OpenTag {
-                                pre_tag_index: pending_pre_tags.len() - 1,
-                                parts_before: pending_parts.len(),
-                            });
-                        }
+                        push_pre_tag(
+                            line,
+                            &mut pending_pre_tags,
+                            pending_parts.len(),
+                            &mut pending_trailing_tags,
+                        );
                     }
                 }
-            } else if let Some(rest) = line.strip_prefix("#EXT") {
-                let _ = rest;
+            } else if line.starts_with("#EXT") {
                 // A well-formed but unrecognized tag: preserve verbatim
                 // (forward-compat) rather than error or drop. A
                 // segment-defining tag (`EXT-X-KEY`/`EXT-X-PROGRAM-DATE-TIME`/
@@ -952,13 +944,12 @@ impl MediaPlaylist {
                 // else is playlist-level and goes in the header block
                 // (audit BH-W5, issue #1111).
                 if is_segment_defining_tag(line) || options.is_segment_scoped(tag_name(line)) {
-                    pending_pre_tags.push(line.to_string());
-                    if !pending_parts.is_empty() {
-                        pending_trailing_tags.push(OpenTag {
-                            pre_tag_index: pending_pre_tags.len() - 1,
-                            parts_before: pending_parts.len(),
-                        });
-                    }
+                    push_pre_tag(
+                        line,
+                        &mut pending_pre_tags,
+                        pending_parts.len(),
+                        &mut pending_trailing_tags,
+                    );
                 } else {
                     extra_tags.push(line.to_string());
                 }
@@ -967,10 +958,12 @@ impl MediaPlaylist {
             } else {
                 // A bare (non-'#') line is always a Media Segment URI; parts
                 // have no URI line of their own (their URI is an attribute).
-                let duration = pending_duration.take().ok_or_else(|| Error::HlsParse {
-                    line_no,
-                    line: line.to_string(),
-                    reason: "media segment URI with no preceding #EXTINF".to_string(),
+                let duration = pending_duration.take().ok_or_else(|| {
+                    Error::hls_parse(
+                        line_no,
+                        line,
+                        "media segment URI with no preceding #EXTINF".to_string(),
+                    )
                 })?;
                 if segments.len() >= limits.max_segments {
                     return Err(Error::TooLarge {
@@ -1002,16 +995,14 @@ impl MediaPlaylist {
         }
 
         if !saw_extm3u {
-            return Err(Error::HlsParse {
-                line_no: 1,
-                line: String::new(),
-                reason: "missing #EXTM3U header".to_string(),
-            });
+            return Err(Error::hls_parse(
+                1,
+                "",
+                "missing #EXTM3U header".to_string(),
+            ));
         }
-        let target_duration = target_duration.ok_or_else(|| Error::HlsParse {
-            line_no: 0,
-            line: String::new(),
-            reason: "missing required #EXT-X-TARGETDURATION".to_string(),
+        let target_duration = target_duration.ok_or_else(|| {
+            Error::hls_parse(0, "", "missing required #EXT-X-TARGETDURATION".to_string())
         })?;
 
         let mut leftover = [pending_extinf_line, pending_byte_range_line]
@@ -1104,4 +1095,18 @@ impl MediaPlaylist {
             playlist_type,
         })
     }
+}
+
+fn push_pre_tag(line: &str, tags: &mut Vec<String>, parts_len: usize, trailing: &mut Vec<OpenTag>) {
+    tags.push(line.to_string());
+    if parts_len > 0 {
+        trailing.push(OpenTag {
+            pre_tag_index: tags.len() - 1,
+            parts_before: parts_len,
+        });
+    }
+}
+
+fn attr_yes(attrs: &alloc::collections::BTreeMap<String, String>, key: &str) -> bool {
+    attrs.get(key).is_some_and(|value| value == "YES")
 }
