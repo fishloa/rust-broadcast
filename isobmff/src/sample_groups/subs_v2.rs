@@ -79,10 +79,9 @@ impl SubsampleProperties {
     }
 
     fn write_after_flags(&self, buf: &mut [u8]) -> Result<usize> {
-        let mut c = 0;
-        if let Some(p) = self.subsample_priority {
-            buf[c] = p;
-            c += 1;
+        let mut writer = Writer::new(buf);
+        if let Some(priority) = self.subsample_priority {
+            writer.u8(priority, "subsample_priority")?;
         }
         if let Some(csp) = self.codec_specific_parameters {
             let n = usize::from(csp.len);
@@ -91,13 +90,12 @@ impl SubsampleProperties {
                 u8::BITS * n as u32,
                 "codec_specific_parameters",
             )?;
-            Writer::at(buf, c).bytes(
+            writer.bytes(
                 &csp.value.to_be_bytes()[MAX_CSP_LEN - n..],
                 "codec_specific_parameters",
             )?;
-            c += n;
         }
-        Ok(c)
+        Ok(writer.position())
     }
 
     fn parse(body: &[u8], c: &mut usize, flags: u8, layout: PropertyLayout) -> Result<Self> {
