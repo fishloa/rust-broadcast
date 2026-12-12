@@ -962,6 +962,89 @@ fn stamp_at(epoch: Instant, at: Instant) -> stage::Instant {
     stage::Instant::from_instant(epoch, at)
 }
 
+fn media_err(ctx: &'static str, error: impl core::fmt::Display) -> Error {
+    Error::Media(MediaError::Other(format!("{ctx}: {error}")))
+}
+
+fn build_ice_agent(
+    config: &MediaTransportConfig,
+    crypto_provider: Arc<dyn RTCCryptoProvider>,
+    now: Instant,
+) -> Result<IceAgent, Error> {
+    let agent_config = AgentConfig {
+        local_ufrag: config.local_ice_ufrag.clone(),
+        local_pwd: config.local_ice_pwd.clone(),
+        is_controlling: config.is_controlling,
+        multicast_dns_mode: MulticastDnsMode::Disabled,
+        candidate_types: vec![CandidateType::Host, CandidateType::ServerReflexive],
+        ..Default::default()
+    };
+    let mut ice = IceAgent::new(now, Arc::new(agent_config), crypto_provider)
+        .map_err(|e| media_err("new ice agent", e))?;
+    let host_candidate = CandidateHostConfig {
+        base_config: CandidateConfig {
+            network: "udp".to_string(),
+            address: config.local_addr.ip().to_string(),
+            port: config.local_addr.port(),
+            component: 1,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+    .new_candidate_host()
+    .map_err(|e| media_err("build host candidate", e))?;
+    ice.add_local_candidate(host_candidate)
+        .map_err(|e| media_err("add host candidate", e))?;
+    ice.start_connectivity_checks(
+        now,
+        config.is_controlling,
+        config.remote_ice_ufrag.clone(),
+        config.remote_ice_pwd.clone(),
+    )
+    .map_err(|e| media_err("start connectivity checks", e))?;
+    Ok(ice)
+}
+
+fn build_dtls_config(
+    certificate: Certificate,
+    expected_remote_digest: [u8; FINGERPRINT_LEN],
+    is_client: bool,
+    crypto_provider: Arc<dyn RTCCryptoProvider>,
+) -> Result<Arc<HandshakeConfig>, Error> {
+    // RFC 5764 §4.1: is_client picks which handshake role rtc-dtls
+    // builds this config for. `remote_addr: None` — this cut never sets
+    // an explicit `server_name`. `with_insecure_skip_verify(true)` only
+    // disables CA-chain verification (WebRTC has none — peers are
+    // authenticated by the SDP-signalled fingerprint, RFC 8122 §5 /
+    // RFC 5764 §5); the verify callback runs for both roles and accepts
+    // only a leaf hashing to the configured remote-fingerprint digest.
+    let verify_peer_certificate: VerifyPeerCertificateFn = Arc::new(move |certs, _chains| {
+        if peer_cert_fingerprint_ok(certs, &expected_remote_digest) {
+            Ok(())
+        } else {
+            Err(SharedError::ErrInvalidCertificate)
+        }
+    });
+    let builder = ConfigBuilder::default()
+        .with_crypto_provider(crypto_provider)
+        .with_certificates(vec![certificate])
+        .with_srtp_protection_profiles(vec![OFFERED_SRTP_PROFILE])
+        .with_insecure_skip_verify(true)
+        .with_verify_peer_certificate(Some(verify_peer_certificate));
+    // The passive/server role must REQUIRE a client certificate: the
+    // fingerprint check is the only authentication either side gets, so without
+    // one an anonymous peer could complete the handshake.
+    let builder = if is_client {
+        builder
+    } else {
+        builder.with_client_auth(ClientAuthType::RequireAnyClientCert)
+    };
+    builder
+        .build(is_client, None)
+        .map(Arc::new)
+        .map_err(|e| media_err("build dtls handshake config", e))
+}
+
 impl MediaTransport {
     /// Build a transport for one peer connection.
     ///
@@ -1086,86 +1169,18 @@ impl MediaTransport {
         let is_client = config.local_setup == SetupRole::Active;
 
         let local_fingerprint = sha256_fingerprint(certificate.certificate[0].as_ref());
-
-        let agent_config = AgentConfig {
-            local_ufrag: config.local_ice_ufrag.clone(),
-            local_pwd: config.local_ice_pwd.clone(),
-            is_controlling: config.is_controlling,
-            multicast_dns_mode: MulticastDnsMode::Disabled,
-            candidate_types: vec![CandidateType::Host, CandidateType::ServerReflexive],
-            ..Default::default()
-        };
-        let mut ice = IceAgent::new(now, Arc::new(agent_config), crypto_provider.clone())
-            .map_err(|e| Error::Media(MediaError::Other(format!("new ice agent: {e}"))))?;
-
-        let host_candidate = CandidateHostConfig {
-            base_config: CandidateConfig {
-                network: "udp".to_string(),
-                address: config.local_addr.ip().to_string(),
-                port: config.local_addr.port(),
-                component: 1,
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-        .new_candidate_host()
-        .map_err(|e| Error::Media(MediaError::Other(format!("build host candidate: {e}"))))?;
-        ice.add_local_candidate(host_candidate)
-            .map_err(|e| Error::Media(MediaError::Other(format!("add host candidate: {e}"))))?;
-
-        ice.start_connectivity_checks(
-            now,
-            config.is_controlling,
-            config.remote_ice_ufrag.clone(),
-            config.remote_ice_pwd.clone(),
-        )
-        .map_err(|e| Error::Media(MediaError::Other(format!("start connectivity checks: {e}"))))?;
-
-        // RFC 5764 §4.1: is_client picks which handshake role rtc-dtls
-        // builds this config for. `remote_addr: None` — this cut never sets
-        // an explicit `server_name`. `with_insecure_skip_verify(true)` only
-        // disables CA-chain verification (WebRTC has none — peers are
-        // authenticated by the SDP-signalled fingerprint, RFC 8122 §5 /
-        // RFC 5764 §5); the actual identity check is the verify callback
-        // below, which runs for both roles regardless of that flag and
-        // accepts only a leaf certificate hashing to the configured
-        // remote-fingerprint digest.
-        let expected_remote_digest = remote_fingerprint_digest;
-        let verify_peer_certificate: VerifyPeerCertificateFn = Arc::new(move |certs, _chains| {
-            if peer_cert_fingerprint_ok(certs, &expected_remote_digest) {
-                Ok(())
-            } else {
-                Err(SharedError::ErrInvalidCertificate)
-            }
-        });
-        let builder = ConfigBuilder::default()
-            .with_crypto_provider(crypto_provider.clone())
-            .with_certificates(vec![certificate])
-            .with_srtp_protection_profiles(vec![OFFERED_SRTP_PROFILE])
-            .with_insecure_skip_verify(true)
-            .with_verify_peer_certificate(Some(verify_peer_certificate));
-        // The passive/server role must REQUIRE a client certificate: the
-        // fingerprint check is the only authentication either side gets, so
-        // without a client certificate there would be nothing to verify and
-        // an anonymous peer could complete the handshake.
-        let builder = if is_client {
-            builder
-        } else {
-            builder.with_client_auth(ClientAuthType::RequireAnyClientCert)
-        };
-        let handshake_config = Arc::new(builder.build(is_client, None).map_err(|e| {
-            Error::Media(MediaError::Other(format!(
-                "build dtls handshake config: {e}"
-            )))
-        })?);
+        let ice = build_ice_agent(&config, crypto_provider.clone(), now)?;
+        let handshake_config = build_dtls_config(
+            certificate,
+            remote_fingerprint_digest,
+            is_client,
+            crypto_provider.clone(),
+        )?;
 
         // Passive (DTLS server): the config is installed as the endpoint's
-        // server_config, so an inbound ClientHello from the peer implicitly
-        // starts an association (RFC 5764 §5.1.2's "forward to DTLS" band).
-        // Active (DTLS client): no server_config — this side must dial out
-        // itself via `DtlsEndpoint::connect`, which happens once ICE
-        // nominates a pair (see `Self::maybe_start_active_dtls`); the
-        // config is retained in `dtls_client_config` for that call.
+        // server_config, so an inbound ClientHello implicitly starts an
+        // association. Active (DTLS client): `DtlsEndpoint::connect` dials
+        // once ICE nominates a pair (see `Self::maybe_start_active_dtls`).
         let (dtls_server_config, dtls_client_config) = if is_client {
             (None, Some(handshake_config))
         } else {

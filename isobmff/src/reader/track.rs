@@ -129,9 +129,7 @@ pub(super) fn fragment_aux(
             ),
         ));
     }
-    let version_and_flags =
-        broadcast_core::wire::Reader::at(data, 0).u32("senc version and flags")?;
-    let flags = version_and_flags & crate::box_types::FULLBOX_FLAGS_MASK;
+    let flags = crate::cenc::fullbox_flags(data);
     let default_iv = crypto.default_iv_size();
     let layouts: Vec<crate::cenc::SencLayout<'_>> = groups
         .iter()

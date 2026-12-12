@@ -160,9 +160,9 @@ impl Serialize for ConstrainedExtentsGridProperty {
         let body_len =
             CEXG_GRID_FIELDS * U16_LEN + CEXG_GRID_FIELDS * width + self.extent_config.len();
         let mut cursor = begin_fullbox(buf, &CEXG, 0, self.flags, body_len)?;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.rows_minus_one.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.rows_minus_one, "derived property field")?;
         cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.columns_minus_one.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.columns_minus_one, "derived property field")?;
         cursor += U16_LEN;
         for value in [self.image_tile_width, self.image_tile_height] {
             write_unsigned(buf, cursor, value, width)?;
@@ -203,11 +203,11 @@ pub(super) fn write_unsigned(
 ) -> Result<()> {
     if width == U32_LEN {
         need_out(buf, offset + U32_LEN, "write_unsigned")?;
-        buf[offset..offset + U32_LEN].copy_from_slice(&value.to_be_bytes());
+        Writer::at(buf, offset).u32(value, "write_unsigned")?;
     } else {
         let narrowed = u16::try_from(value).map_err(|_| Error::InvalidInput("cexg tile size"))?;
         need_out(buf, offset + U16_LEN, "write_unsigned")?;
-        buf[offset..offset + U16_LEN].copy_from_slice(&narrowed.to_be_bytes());
+        Writer::at(buf, offset).u16(narrowed, "write_unsigned")?;
     }
     Ok(())
 }
@@ -645,17 +645,17 @@ impl Serialize for ReferenceViewingEnvironmentProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let mut cursor = begin_fullbox(buf, &REVE, 0, 0, REVE_LEN)?;
-        buf[cursor..cursor + U32_LEN].copy_from_slice(&self.surround_luminance.to_be_bytes());
+        Writer::at(buf, cursor).u32(self.surround_luminance, "derived property field")?;
         cursor += U32_LEN;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.surround_light_x.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.surround_light_x, "derived property field")?;
         cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.surround_light_y.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.surround_light_y, "derived property field")?;
         cursor += U16_LEN;
-        buf[cursor..cursor + U32_LEN].copy_from_slice(&self.periphery_luminance.to_be_bytes());
+        Writer::at(buf, cursor).u32(self.periphery_luminance, "derived property field")?;
         cursor += U32_LEN;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.periphery_light_x.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.periphery_light_x, "derived property field")?;
         cursor += U16_LEN;
-        buf[cursor..cursor + U16_LEN].copy_from_slice(&self.periphery_light_y.to_be_bytes());
+        Writer::at(buf, cursor).u16(self.periphery_light_y, "derived property field")?;
         cursor += U16_LEN;
         Ok(cursor)
     }
@@ -707,7 +707,7 @@ impl Serialize for NominalDiffuseWhiteProperty {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let mut cursor = begin_fullbox(buf, &NDWT, 0, 0, NDWT_LEN)?;
-        buf[cursor..cursor + NDWT_LEN].copy_from_slice(&self.diffuse_white_luminance.to_be_bytes());
+        Writer::at(buf, cursor).u32(self.diffuse_white_luminance, "diffuse_white_luminance")?;
         cursor += NDWT_LEN;
         Ok(cursor)
     }

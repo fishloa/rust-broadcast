@@ -23,13 +23,13 @@ use alloc::vec::Vec;
 
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{fit_mask, fit_u32, need_in, need_out};
-use broadcast_core::wire::Reader;
+use broadcast_core::wire::{Reader, Writer};
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::OpaqueBox;
 use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK,
-    box_len, write_box_header, write_full_box_header,
+    box_body as body_of, box_len, expect_type, write_box_header, write_full_box_header,
 };
 use crate::error::{Error, Result};
 use crate::segments::FileTypeBox;
@@ -114,20 +114,6 @@ pub const ITEM_TYPE_MIME: [u8; BOX_TYPE_SIZE] = *b"mime";
 /// Four-CC of the `uri ` item type (§8.11.6.3).
 pub const ITEM_TYPE_URI: [u8; BOX_TYPE_SIZE] = *b"uri ";
 
-/// Parse a whole box's body after its header, borrowing nothing.
-fn body_of<'a>(bytes: &'a [u8], min_body: usize, what: &'static str) -> Result<&'a [u8]> {
-    crate::box_types::box_body(bytes, min_body, what)
-}
-
-/// Check that a whole box carries `fourcc` at `[4:8]`.
-fn expect_type(bytes: &[u8], fourcc: &[u8; BOX_TYPE_SIZE], what: &'static str) -> Result<()> {
-    need_in(bytes, BOX_HEADER_MIN_SIZE, what)?;
-    if Reader::at(bytes, BOX_TYPE_OFFSET).u32("box_type")? != u32::from_be_bytes(*fourcc) {
-        return Err(Error::InvalidInput(what));
-    }
-    Ok(())
-}
-
 /// Bytes a field of the declared `size` occupies, refusing anything but the
 /// §8.11.3.2.1 set.
 fn field_width(size: u8, what: &'static str) -> Result<usize> {
@@ -188,9 +174,9 @@ fn write_sized(
     match width {
         U32_LEN => {
             let narrow = u32::try_from(value).map_err(|_| Error::InvalidInput(what))?;
-            buf[*cursor..*cursor + U32_LEN].copy_from_slice(&narrow.to_be_bytes());
+            Writer::at(buf, *cursor).u32(narrow, "write_sized")?;
         }
-        U64_LEN => buf[*cursor..*cursor + U64_LEN].copy_from_slice(&value.to_be_bytes()),
+        U64_LEN => Writer::at(buf, *cursor).u64(value, "write_sized")?,
         _ => {}
     }
     *cursor += width;

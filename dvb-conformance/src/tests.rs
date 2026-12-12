@@ -4030,6 +4030,14 @@ fn pcr_discontinuity_is_strict_at_its_limit() {
     );
 }
 
+#[test]
+fn pcr_discontinuity_fires_on_a_backward_step_of_50_ms() {
+    assert!(
+        pcr_discontinuity_fires(27_000_000 - 1_350_000),
+        "TR 101 290 2.3b: PCRi+1 - PCRi outside 0..100 ms, so any backward step is an error"
+    );
+}
+
 fn pts_gap_fires(second_ms: u64) -> bool {
     let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);
     let es_pid: u16 = 0x0200;

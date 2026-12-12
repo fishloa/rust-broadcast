@@ -392,14 +392,14 @@ impl Serialize for EntityToGroupBox {
                 false,
             )?,
         };
-        buf[cursor..cursor + U32_LEN].copy_from_slice(&self.group_id.get().to_be_bytes());
+        Writer::at(buf, cursor).u32(self.group_id.get(), "grpl group_ID")?;
         cursor += U32_LEN;
         buf[cursor..cursor + U32_LEN].copy_from_slice(
             &fit_u32(self.entity_ids.len(), "num_entities_in_group")?.to_be_bytes(),
         );
         cursor += U32_LEN;
         for entity in &self.entity_ids {
-            buf[cursor..cursor + U32_LEN].copy_from_slice(&entity.to_be_bytes());
+            Writer::at(buf, cursor).u32(*entity, "grpl entity_ID")?;
             cursor += U32_LEN;
         }
         buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
