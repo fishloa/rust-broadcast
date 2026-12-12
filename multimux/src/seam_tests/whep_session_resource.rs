@@ -7,6 +7,8 @@
 //! The browser-driven WHEP playback test (`whep_egress.rs`) is separate and
 //! skips without Node/Chromium; nothing in this file needs either.
 
+use crate::seam_tests::support::fragment;
+
 use crate::seam_tests::support::wait_until;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -43,13 +45,6 @@ fn etag_of(resp: &Resp) -> String {
     resp.header("etag")
         .expect("201 carries an ETag")
         .to_string()
-}
-
-fn fragment(ufrag: &str, candidate: &str) -> String {
-    format!(
-        "a=ice-ufrag:{ufrag}\r\na=ice-pwd:whatever-is-ignored-here\r\n\
-         m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:0\r\na=candidate:{candidate}\r\n"
-    )
 }
 
 /// The WHEP test offer's own ICE ufrag.

@@ -423,29 +423,15 @@ mod instant {
 
     use crate::config::DEFAULT_HEALTHY_CONNECTION;
     use crate::route::RouteHandle;
+    use crate::seam_tests::support::track_spec;
     use crate::source::{DriverProgress, advance_route};
     use crate::{Backoff, InputCtx, InputFactory, SchemeRegistry};
-    use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
+    use transmux::pipeline::Sample;
 
-    #[doc = "Test-only item."]
-    pub const SPROP: &str = "Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
     const VIDEO_TIMESCALE: broadcast_core::timescale::Timescale =
         broadcast_core::timescale!(90_000);
     const FRAME_DUR: u32 = VIDEO_TIMESCALE.get() / 30;
     const FRAME_COUNT: u32 = 24;
-
-    fn track_spec() -> TrackSpec {
-        let config = transmux::avc_config_from_sprop(SPROP).expect("valid sprop");
-        TrackSpec::new(
-            TrackId::new(1),
-            VIDEO_TIMESCALE,
-            CodecConfig::Avc {
-                config,
-                width: 64,
-                height: 64,
-            },
-        )
-    }
 
     struct Session {
         pending: VecDeque<SessionEvent>,
