@@ -742,6 +742,11 @@ fn policy_follower_rises_at_once_and_slews_down_one_step_per_second() {
         max_us - 2 * step_us,
         "no time passed: no second step"
     );
+    assert_eq!(
+        p.follow(min_us, Instant::from_micros(2_500_000)),
+        max_us - 2 * step_us - step_us / 2,
+        "half a second allows half the slew step"
+    );
     assert_eq!(p.follow(0, Instant::from_micros(60_000_000)), min_us);
     assert_eq!(p.follow(u64::MAX, Instant::from_micros(60_000_000)), max_us);
 }

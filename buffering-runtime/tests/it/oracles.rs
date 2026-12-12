@@ -32,6 +32,44 @@ fn t(v: u64) -> Clock27 {
 // ------------------------------------------------------------------ window
 
 #[test]
+fn min_window_matches_a_brute_force_scan_from_the_definition() {
+    let samples = if std::env::var_os("RUST_BROADCAST_SOAK").is_some() {
+        20_000
+    } else {
+        3_000
+    };
+    for (window, seed) in [(1_000u64, 1u64), (2_000_000, 2), (17, 3), (500, 4)] {
+        let mut w = MinWindow::new(dur(window), 4096).unwrap();
+        let mut rng = Rng(seed);
+        let mut all: Vec<(u64, i64)> = Vec::new();
+        let mut t = 0u64;
+        for _ in 0..samples {
+            let prev = all.last().map(|&(time, _)| time);
+            t += rng.below(window / 4 + 2);
+            if rng.below(200) == 0 {
+                t += window + rng.below(window);
+            }
+            let value = rng.below(2001) as i64 - 1000;
+            all.push((t, value));
+            let got = w.push(t, value);
+            // Definition: minimum of samples whose timestamp plus the window
+            // is strictly after the reference time. A silence of at least one
+            // window judges expiry at the previous sample instead.
+            let long_gap = prev.is_some_and(|p| t - p >= window);
+            let reference = if long_gap { prev.unwrap() } else { t };
+            let want = all
+                .iter()
+                .filter(|(time, _)| time + window > reference)
+                .map(|&(_, value)| value)
+                .min()
+                .unwrap();
+            assert_eq!(got, want, "window {window} t {t}");
+            assert_eq!(w.min(), Some(want));
+        }
+    }
+}
+
+#[test]
 fn min_window_keeps_the_hand_derived_minimum_and_long_gap_baseline() {
     let mut w = MinWindow::new(dur(1_000), 16).unwrap();
     assert_eq!(w.push(0, 10), 10);
@@ -52,6 +90,39 @@ fn min_window_keeps_the_hand_derived_minimum_and_long_gap_baseline() {
         15,
         "the next normally spaced sample expires the old baseline"
     );
+}
+
+#[test]
+fn min_window_hand_vectors_cover_the_expiry_boundary_and_repeated_stalls() {
+    let mut w = MinWindow::new(dur(100), 8).unwrap();
+    assert_eq!(w.push(0, 5), 5);
+    assert_eq!(
+        w.push(100, 3),
+        3,
+        "a sample exactly one window old is expired"
+    );
+    let mut equal = MinWindow::new(dur(100), 8).unwrap();
+    assert_eq!(equal.push(10, 7), 7);
+    assert_eq!(
+        equal.push(10, 2),
+        2,
+        "equal timestamps both stay in the window"
+    );
+    assert_eq!(equal.push(11, 4), 2);
+    let mut stalls = MinWindow::new(dur(100), 8).unwrap();
+    assert_eq!(stalls.push(0, 6), 6);
+    assert_eq!(stalls.push(1_000, 9), 6, "first stall keeps the baseline");
+    assert_eq!(
+        stalls.push(2_000, 8),
+        6,
+        "a second stall also keeps the baseline"
+    );
+    assert_eq!(
+        stalls.push(2_050, 8),
+        8,
+        "normal spacing expires the old baseline"
+    );
+    assert_eq!(stalls.push(2_050, 4), 4);
 }
 
 #[test]
