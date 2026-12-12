@@ -964,6 +964,45 @@ async fn whip_post(
     }
 }
 
+async fn bind_media_socket(
+    advertise_ip: std::net::IpAddr,
+) -> crate::Result<(tokio::net::UdpSocket, std::net::SocketAddr)> {
+    let socket = UdpSocket::bind((advertise_ip, 0))
+        .await
+        .map_err(|e| MultimuxError::Connect {
+            reason: format!("whip: bind media socket on {advertise_ip}: {e}"),
+        })?;
+    let local_addr = socket.local_addr().map_err(|e| MultimuxError::Connect {
+        reason: format!("whip: media socket local_addr: {e}"),
+    })?;
+    Ok((socket, local_addr))
+}
+
+fn build_media_transport(
+    parsed: &ParsedOffer,
+    local_addr: std::net::SocketAddr,
+) -> crate::Result<(MediaTransport, String, String)> {
+    let local_ice_ufrag = crate::secure_random::token(webrtc_runtime::offer::ICE_UFRAG_BYTES);
+    let local_ice_pwd = crate::secure_random::token(webrtc_runtime::offer::ICE_PASSWORD_BYTES);
+    MediaTransport::new(
+        MediaTransportConfig::new(
+            local_addr,
+            local_ice_ufrag.clone(),
+            local_ice_pwd.clone(),
+            parsed.remote_ufrag.clone(),
+            parsed.remote_pwd.clone(),
+            webrtc_runtime::offer::negotiate_setup(parsed.setup.as_deref()),
+            parsed.remote_fingerprint.clone(),
+        ),
+        stage::Instant::ZERO,
+        crate::webrtc_session::transport_bounds(),
+    )
+    .map(|media| (media, local_ice_ufrag, local_ice_pwd))
+    .map_err(|e| MultimuxError::Connect {
+        reason: format!("whip: build media transport: {e}"),
+    })
+}
+
 async fn whip_post_inner(
     state: Arc<WhipServeState>,
     peer: std::net::SocketAddr,
@@ -997,33 +1036,8 @@ async fn whip_post_inner(
     // A `oneshot` test harness has no accepted stream, so fall back to the
     // peer's family's unspecified address (the media socket still binds).
     let advertise_ip = local_bind_ip(local, peer);
-    let socket = UdpSocket::bind((advertise_ip, 0))
-        .await
-        .map_err(|e| MultimuxError::Connect {
-            reason: format!("whip: bind media socket on {advertise_ip}: {e}"),
-        })?;
-    let local_addr = socket.local_addr().map_err(|e| MultimuxError::Connect {
-        reason: format!("whip: media socket local_addr: {e}"),
-    })?;
-
-    let local_ice_ufrag = crate::secure_random::token(webrtc_runtime::offer::ICE_UFRAG_BYTES);
-    let local_ice_pwd = crate::secure_random::token(webrtc_runtime::offer::ICE_PASSWORD_BYTES);
-    let mut media = MediaTransport::new(
-        MediaTransportConfig::new(
-            local_addr,
-            local_ice_ufrag.clone(),
-            local_ice_pwd.clone(),
-            parsed.remote_ufrag.clone(),
-            parsed.remote_pwd.clone(),
-            webrtc_runtime::offer::negotiate_setup(parsed.setup.as_deref()),
-            parsed.remote_fingerprint.clone(),
-        ),
-        stage::Instant::ZERO,
-        crate::webrtc_session::transport_bounds(),
-    )
-    .map_err(|e| MultimuxError::Connect {
-        reason: format!("whip: build media transport: {e}"),
-    })?;
+    let (socket, local_addr) = bind_media_socket(advertise_ip).await?;
+    let (mut media, local_ice_ufrag, local_ice_pwd) = build_media_transport(&parsed, local_addr)?;
 
     for raw in &parsed.candidates {
         // A candidate this side can't parse is skipped, not fatal — ICE
@@ -1601,9 +1615,7 @@ async fn fire_timer<S: DatagramIo>(
     let events = media.on_deadline(clock_at(media));
     shared.timer_fires.fetch_add(1, Ordering::Relaxed);
     shared.timer_notify.notify_waiters();
-    for Datagram { peer, bytes } in drain_transmit(media) {
-        let _ = socket.send_to(&bytes, peer).await;
-    }
+    flush_transmit(media, socket).await;
     match first_timer_error(&events) {
         Some(err) => {
             tracing::warn!(error = %err, "whip: transport timer failed; ending session");
@@ -1681,10 +1693,7 @@ fn read_one<S: DatagramIo>(
                 Ok((n, peer)) => {
                     match media.handle_datagram(peer, &buf[..n], clock_at(&media)) {
                         Ok(events) => {
-                            let outbound = drain_transmit(&mut media);
-                            for Datagram { peer, bytes } in outbound {
-                                let _ = socket.send_to(&bytes, peer).await;
-                            }
+                            flush_transmit(&mut media, socket.as_ref()).await;
                             let wire: Vec<Vec<u8>> = events
                                 .into_iter()
                                 .filter_map(|e| match e {
@@ -1710,10 +1719,7 @@ fn read_one<S: DatagramIo>(
                         }
                         Err(e) => {
                             tracing::debug!(error = %e, %peer, "whip: datagram rejected, skipping");
-                            let outbound = drain_transmit(&mut media);
-                            for Datagram { peer, bytes } in outbound {
-                                let _ = socket.send_to(&bytes, peer).await;
-                            }
+                            flush_transmit(&mut media, socket.as_ref()).await;
                             ReadOutcome::Events(Vec::new())
                         }
                     }
@@ -1727,10 +1733,7 @@ fn read_one<S: DatagramIo>(
             // "vanished publisher" reap.
             () = sleep_until_opt(Some(media.now_at(idle_deadline))) => {
                 media.on_deadline(clock_at(&media));
-                let outbound = drain_transmit(&mut media);
-                for Datagram { peer, bytes } in outbound {
-                    let _ = socket.send_to(&bytes, peer).await;
-                }
+                flush_transmit(&mut media, socket.as_ref()).await;
                 ReadOutcome::TimedOut
             },
             // Defect 1: the transport's own timer fired. Run `on_deadline`
@@ -1753,6 +1756,12 @@ fn read_one<S: DatagramIo>(
             last_fire,
         }
     })
+}
+
+async fn flush_transmit<S: DatagramIo>(media: &mut MediaTransport, socket: &S) {
+    for Datagram { peer, bytes } in drain_transmit(media) {
+        let _ = socket.send_to(&bytes, peer).await;
+    }
 }
 
 /// Drain everything the transport currently wants to send, returned as a
