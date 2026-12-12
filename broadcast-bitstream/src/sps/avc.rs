@@ -514,6 +514,120 @@ fn read_avc_high_profile_fields(r: &mut BitReader) -> Result<(u8, bool, u8, u8)>
     ))
 }
 
+fn read_avc_poc_params(r: &mut BitReader) -> Result<(u64, u8, bool)> {
+    let pic_order_cnt_type = r.read_ue("pic_order_cnt_type")?;
+    if pic_order_cnt_type == 0 {
+        let lsb = r
+            .read_ue("log2_max_pic_order_cnt_lsb_minus4")?
+            .min(LOG2_MAX_POC_LSB_MINUS4_MAX) as u8
+            + LOG2_MAX_POC_LSB_MINUS4_OFFSET as u8;
+        return Ok((pic_order_cnt_type, lsb, false));
+    }
+    if pic_order_cnt_type == 1 {
+        let delta = r.read_flag("delta_pic_order_always_zero_flag")?;
+        let _ = r.read_se("offset_for_non_ref_pic")?;
+        let _ = r.read_se("offset_for_top_to_bottom_field")?;
+        let count = r.read_ue("num_ref_frames_in_pic_order_cnt_cycle")?;
+        if count > u64::from(u8::MAX) {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "num_ref_frames_in_pic_order_cnt_cycle",
+                count,
+                "out of range 0..=255 (H.264 §7.4.2.1)",
+            )));
+        }
+        for _ in 0..count {
+            let _ = r.read_se("offset_for_ref_frame[i]")?;
+        }
+        return Ok((pic_order_cnt_type, 0, delta));
+    }
+    Ok((pic_order_cnt_type, 0, false))
+}
+
+struct AvcGeometry {
+    coded_width: u64,
+    coded_height: u64,
+    width: u64,
+    height: u64,
+    output_rect: PictureRect,
+    chroma_array_type: u8,
+    frame_mbs_only: bool,
+    mb_adaptive_frame_field: bool,
+    pic_size_in_map_units: u64,
+}
+
+fn read_avc_geometry(
+    r: &mut BitReader,
+    separate_colour_plane: bool,
+    chroma_format_idc: u8,
+) -> Result<AvcGeometry> {
+    let _ = r.read_ue("max_num_ref_frames")?;
+    let _ = r.read_flag("gaps_in_frame_num_value_allowed_flag")?;
+    let pic_width_in_mbs = r.read_ue("pic_width_in_mbs_minus1")? + 1;
+    let pic_height_in_map_units = r.read_ue("pic_height_in_map_units_minus1")? + 1;
+    let frame_mbs_only = r.read_flag("frame_mbs_only_flag")?;
+    let mb_adaptive_frame_field = if frame_mbs_only {
+        false
+    } else {
+        r.read_flag("mb_adaptive_frame_field_flag")?
+    };
+    let _ = r.read_flag("direct_8x8_inference_flag")?;
+    let frame_cropping = r.read_flag("frame_cropping_flag")?;
+    let (crop_left, crop_right, crop_top, crop_bottom) = if frame_cropping {
+        (
+            r.read_ue("frame_crop_left_offset")?,
+            r.read_ue("frame_crop_right_offset")?,
+            r.read_ue("frame_crop_top_offset")?,
+            r.read_ue("frame_crop_bottom_offset")?,
+        )
+    } else {
+        (0, 0, 0, 0)
+    };
+    let frame_height_in_mbs =
+        (FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64) * pic_height_in_map_units;
+    let chroma_array_type = if separate_colour_plane {
+        0
+    } else {
+        chroma_format_idc
+    };
+    let (crop_unit_x, crop_unit_y) = if chroma_array_type == 0 {
+        (1u64, FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64)
+    } else {
+        (
+            u64::from(sub_width_c(chroma_format_idc)),
+            u64::from(sub_height_c(chroma_format_idc))
+                * (FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64),
+        )
+    };
+    let coded_width = pic_width_in_mbs * AVC_MB_SIZE;
+    let coded_height = frame_height_in_mbs * AVC_MB_SIZE;
+    let total_h = crop_unit_x.saturating_mul(crop_left.saturating_add(crop_right));
+    let total_v = crop_unit_y.saturating_mul(crop_top.saturating_add(crop_bottom));
+    let output_rect = crop_rect(
+        (coded_width, coded_height),
+        (crop_unit_x, crop_unit_y),
+        (crop_left, crop_right, crop_top, crop_bottom),
+    )
+    .unwrap_or_else(|| {
+        PictureRect::new(
+            0,
+            0,
+            u32::try_from(coded_width).unwrap_or(u32::MAX),
+            u32::try_from(coded_height).unwrap_or(u32::MAX),
+        )
+    });
+    Ok(AvcGeometry {
+        coded_width,
+        coded_height,
+        width: coded_width.saturating_sub(total_h),
+        height: coded_height.saturating_sub(total_v),
+        output_rect,
+        chroma_array_type,
+        frame_mbs_only,
+        mb_adaptive_frame_field,
+        pic_size_in_map_units: pic_width_in_mbs.saturating_mul(pic_height_in_map_units),
+    })
+}
+
 #[cfg(feature = "h264")]
 pub(super) fn decode_avc_sps_inner(
     sps_bytes: &[u8],
@@ -557,108 +671,9 @@ pub(super) fn decode_avc_sps_inner(
         .read_ue("log2_max_frame_num_minus4")?
         .min(LOG2_MAX_FRAME_NUM_MINUS4_MAX) as u8
         + LOG2_MAX_FRAME_NUM_MINUS4_OFFSET;
-    // pic_order_cnt_type — ue(v)
-    let pic_order_cnt_type = r.read_ue("pic_order_cnt_type")?;
-    let mut log2_max_poc_lsb = 0u8;
-    let mut delta_pic_order_always_zero = false;
-    if pic_order_cnt_type == 0 {
-        // §7.4.2.1.1: log2_max_pic_order_cnt_lsb_minus4 is 0..=12 (clamped).
-        log2_max_poc_lsb = r
-            .read_ue("log2_max_pic_order_cnt_lsb_minus4")?
-            .min(LOG2_MAX_POC_LSB_MINUS4_MAX) as u8
-            + LOG2_MAX_POC_LSB_MINUS4_OFFSET as u8;
-    } else if pic_order_cnt_type == 1 {
-        delta_pic_order_always_zero = r.read_flag("delta_pic_order_always_zero_flag")?;
-        let _ = r.read_se("offset_for_non_ref_pic")?;
-        let _ = r.read_se("offset_for_top_to_bottom_field")?;
-        let num_ref_frames = r.read_ue("num_ref_frames_in_pic_order_cnt_cycle")?;
-        // H.264 §7.4.2.1: num_ref_frames_in_pic_order_cnt_cycle shall be
-        // 0..=255. Unbounded, this loop is the ~20-byte-SPS demux hang: a
-        // hostile count spins on `read_se` (which used to return Ok(0) at
-        // EOF without consuming) for billions of iterations.
-        if num_ref_frames > u64::from(u8::MAX) {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "num_ref_frames_in_pic_order_cnt_cycle",
-                num_ref_frames,
-                "out of range 0..=255 (H.264 §7.4.2.1)",
-            )));
-        }
-        for _ in 0..num_ref_frames {
-            let _ = r.read_se("offset_for_ref_frame[i]")?;
-        }
-    }
-    // max_num_ref_frames — ue(v)
-    let _ = r.read_ue("max_num_ref_frames")?;
-    // gaps_in_frame_num_value_allowed_flag — 1 bit
-    let _ = r.read_flag("gaps_in_frame_num_value_allowed_flag")?;
-    // pic_width_in_mbs_minus1 — ue(v)
-    let pic_width_in_mbs_minus1 = r.read_ue("pic_width_in_mbs_minus1")?;
-    // pic_height_in_map_units_minus1 — ue(v)
-    let pic_height_in_map_units_minus1 = r.read_ue("pic_height_in_map_units_minus1")?;
-    // frame_mbs_only_flag — 1 bit
-    let frame_mbs_only = r.read_flag("frame_mbs_only_flag")?;
-
-    let mut mb_adaptive_frame_field = false;
-    if !frame_mbs_only {
-        mb_adaptive_frame_field = r.read_flag("mb_adaptive_frame_field_flag")?;
-    }
-
-    // direct_8x8_inference_flag — 1 bit
-    let _ = r.read_flag("direct_8x8_inference_flag")?;
-    // frame_cropping_flag — 1 bit
-    let frame_cropping = r.read_flag("frame_cropping_flag")?;
-
-    let (crop_left, crop_right, crop_top, crop_bottom) = if frame_cropping {
-        let cl = r.read_ue("frame_crop_left_offset")?;
-        let cr = r.read_ue("frame_crop_right_offset")?;
-        let ct = r.read_ue("frame_crop_top_offset")?;
-        let cb = r.read_ue("frame_crop_bottom_offset")?;
-        (cl, cr, ct, cb)
-    } else {
-        (0, 0, 0, 0)
-    };
-
-    let pic_width_in_mbs = pic_width_in_mbs_minus1 + 1;
-    let pic_height_in_map_units = pic_height_in_map_units_minus1 + 1;
-    let frame_height_in_mbs =
-        (FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64) * pic_height_in_map_units;
-
-    let chroma_array_type = if separate_colour_plane {
-        0u8
-    } else {
-        chroma_format_idc
-    };
-    let (crop_unit_x, crop_unit_y) = if chroma_array_type == 0 {
-        (1u64, FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64)
-    } else {
-        let sw = sub_width_c(chroma_format_idc) as u64;
-        let sh = sub_height_c(chroma_format_idc) as u64;
-        (sw, sh * (FRAME_MBS_ONLY_FACTOR - frame_mbs_only as u64))
-    };
-
-    let coded_width = pic_width_in_mbs * AVC_MB_SIZE;
-    let coded_height = frame_height_in_mbs * AVC_MB_SIZE;
-
-    let total_h = crop_unit_x.saturating_mul(crop_left.saturating_add(crop_right));
-    let total_v = crop_unit_y.saturating_mul(crop_top.saturating_add(crop_bottom));
-
-    let width = coded_width.saturating_sub(total_h);
-    let height = coded_height.saturating_sub(total_v);
-
-    let output_rect = crop_rect(
-        (coded_width, coded_height),
-        (crop_unit_x, crop_unit_y),
-        (crop_left, crop_right, crop_top, crop_bottom),
-    )
-    .unwrap_or_else(|| {
-        PictureRect::new(
-            0,
-            0,
-            u32::try_from(coded_width).unwrap_or(u32::MAX),
-            u32::try_from(coded_height).unwrap_or(u32::MAX),
-        )
-    });
-
+    let (pic_order_cnt_type, log2_max_poc_lsb, delta_pic_order_always_zero) =
+        read_avc_poc_params(&mut r)?;
+    let geometry = read_avc_geometry(&mut r, separate_colour_plane, chroma_format_idc)?;
     // vui_parameters — ITU-T H.264 §E.1.1.  Walk in syntax order to reach
     // timing_info; stop reading after timing_info_present_flag.
     let vui = parse_avc_vui(&mut r);
@@ -674,9 +689,9 @@ pub(super) fn decode_avc_sps_inner(
 
     let clamp_u32 = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
     let display = SpsDisplayFacts {
-        coded_width: clamp_u32(coded_width),
-        coded_height: clamp_u32(coded_height),
-        output_rect,
+        coded_width: clamp_u32(geometry.coded_width),
+        coded_height: clamp_u32(geometry.coded_height),
+        output_rect: geometry.output_rect,
         default_display_rect: None,
         aspect_ratio: vui.aspect_ratio,
         overscan_appropriate: vui.overscan_appropriate,
@@ -692,9 +707,9 @@ pub(super) fn decode_avc_sps_inner(
             separate_colour_plane,
             bit_depth_luma,
             bit_depth_chroma,
-            frame_mbs_only,
-            width as u32,
-            height as u32,
+            geometry.frame_mbs_only,
+            geometry.width as u32,
+            geometry.height as u32,
             (num_units_in_tick, time_scale, fps),
         ),
         AvcSliceSps {
@@ -704,10 +719,10 @@ pub(super) fn decode_avc_sps_inner(
             pic_order_cnt_type: pic_order_cnt_type.min(u8::MAX as u64) as u8,
             log2_max_poc_lsb,
             delta_pic_order_always_zero,
-            frame_mbs_only,
-            mb_adaptive_frame_field,
-            chroma_array_type,
-            pic_size_in_map_units: pic_width_in_mbs.saturating_mul(pic_height_in_map_units),
+            frame_mbs_only: geometry.frame_mbs_only,
+            mb_adaptive_frame_field: geometry.mb_adaptive_frame_field,
+            chroma_array_type: geometry.chroma_array_type,
+            pic_size_in_map_units: geometry.pic_size_in_map_units,
             pic_timing: vui.pic_timing,
         },
         display,
