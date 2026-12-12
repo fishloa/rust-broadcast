@@ -2117,9 +2117,7 @@ impl Route {
     /// validated before any of them touch the live registry. Includes
     /// [`Self::validate_dvr`], so a route added at runtime meets the same
     /// DVR rules as one in the startup config.
-    pub(crate) fn validate_standalone(&self, playlist_name: &str) -> Result<()> {
-        self.validate_audio_rendition_sources(playlist_name)?;
-        self.validate_audio_profiles()?;
+    fn validate_route_name(&self) -> Result<()> {
         if self.name.is_empty() {
             return Err(invalid(ConfigField::RoutesName, "must not be empty"));
         }
@@ -2187,20 +2185,10 @@ impl Route {
                 ),
             ));
         }
-        if self.outputs.is_empty() {
-            return Err(invalid(
-                ConfigField::RoutesOutputs,
-                format!("route {:?} has no outputs configured", self.name),
-            ));
-        }
-        if let Some(declared) = self.declared_bandwidth_bps
-            && (declared == 0 || declared > u64::from(u32::MAX))
-        {
-            return Err(invalid(
-                ConfigField::RoutesDeclaredBandwidthBps,
-                "must be > 0 and <= u32::MAX",
-            ));
-        }
+        Ok(())
+    }
+
+    fn validate_container_exclusivity(&self) -> Result<()> {
         // Issue #887: `ts_hls` is mutually exclusive with `llhls`/`dash`/
         // `ll_dash` on the same route. Container (fMP4 vs. classic TS) is a
         // per-*route* property (`crate::route::RouteHandle::with_container`),
@@ -2252,6 +2240,10 @@ impl Route {
                 ),
             ));
         }
+        Ok(())
+    }
+
+    fn validate_push_outputs(&self) -> Result<()> {
         // Issue #744/M1c: `PushFormat::Mp4`/`PushFormat::Mkv` are declared
         // config surface with no muxer behind them — `crate::push::drive_push`
         // only ever builds a `transmux::TsMuxStage` and silently ignores the
@@ -2326,6 +2318,10 @@ impl Route {
                 validate_listen_addr(listen)?;
             }
         }
+        Ok(())
+    }
+
+    fn validate_unique_paths(&self, playlist_name: &str) -> Result<()> {
         // Two outputs that mount the SAME axum path panic `Router::merge`
         // with "Overlapping method route" at BUILD time (audit run 7, W5),
         // which for a startup route is a process panic and for
@@ -2352,6 +2348,30 @@ impl Route {
                 ));
             }
         }
+        Ok(())
+    }
+
+    pub(crate) fn validate_standalone(&self, playlist_name: &str) -> Result<()> {
+        self.validate_audio_rendition_sources(playlist_name)?;
+        self.validate_audio_profiles()?;
+        self.validate_route_name()?;
+        if self.outputs.is_empty() {
+            return Err(invalid(
+                ConfigField::RoutesOutputs,
+                format!("route {:?} has no outputs configured", self.name),
+            ));
+        }
+        if let Some(declared) = self.declared_bandwidth_bps
+            && (declared == 0 || declared > u64::from(u32::MAX))
+        {
+            return Err(invalid(
+                ConfigField::RoutesDeclaredBandwidthBps,
+                "must be > 0 and <= u32::MAX",
+            ));
+        }
+        self.validate_container_exclusivity()?;
+        self.validate_push_outputs()?;
+        self.validate_unique_paths(playlist_name)?;
         self.validate_dvr()?;
         self.input.validate()
     }
