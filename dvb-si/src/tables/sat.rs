@@ -154,6 +154,13 @@ fn short(what: &'static str, need: usize, have: usize) -> Error {
     Error::BufferTooShort(BufferTooShort::new(need, have, what))
 }
 
+fn write_fields(w: &mut BitWriter<'_>, fields: &[(u8, u64)]) -> Result<()> {
+    for &(bits, value) in fields {
+        w.write_u(bits, value)?;
+    }
+    Ok(())
+}
+
 fn write_words(w: &mut BitWriter<'_>, words: &[u32]) -> Result<()> {
     for &word in words {
         w.write_u(WORD_BITS, u64::from(word))?;
@@ -924,18 +931,28 @@ fn sat_body_write(body: &SatBody, w: &mut BitWriter<'_>) -> Result<()> {
 
 fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter<'_>) -> Result<()> {
     for sat in &b.satellites {
-        w.write_u(SATELLITE_ID_BITS, sat.satellite_id as u64)?;
-        w.write_u(TRAILING_RESERVED_BITS, sat.reserved_zero_future_use.get())?;
+        write_fields(
+            w,
+            &[
+                (SATELLITE_ID_BITS, sat.satellite_id as u64),
+                (TRAILING_RESERVED_BITS, sat.reserved_zero_future_use.get()),
+            ],
+        )?;
         match &sat.position {
             PositionSystem::Orbital {
                 orbital_position,
                 west_east_flag,
                 reserved_zero_future_use,
             } => {
-                w.write_u(1, 0)?;
-                w.write_u(ORBITAL_POSITION_BITS, *orbital_position as u64)?;
-                w.write_u(1, *west_east_flag as u64)?;
-                w.write_u(TRAILING_RESERVED_BITS, reserved_zero_future_use.get())?;
+                write_fields(
+                    w,
+                    &[
+                        (1, 0),
+                        (ORBITAL_POSITION_BITS, *orbital_position as u64),
+                        (1, *west_east_flag as u64),
+                        (TRAILING_RESERVED_BITS, reserved_zero_future_use.get()),
+                    ],
+                )?;
             }
             PositionSystem::Sgp4 {
                 epoch_year,
@@ -951,9 +968,14 @@ fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter<'_>) -> Result<()
                 mean_anomaly,
                 mean_motion,
             } => {
-                w.write_u(1, 1)?;
-                w.write_u(YEAR_BITS, *epoch_year as u64)?;
-                w.write_u(DAY_OF_YEAR_BITS, *day_of_the_year as u64)?;
+                write_fields(
+                    w,
+                    &[
+                        (1, 1),
+                        (YEAR_BITS, *epoch_year as u64),
+                        (DAY_OF_YEAR_BITS, *day_of_the_year as u64),
+                    ],
+                )?;
                 write_words(
                     w,
                     &[
@@ -977,9 +999,14 @@ fn sat_write_position_v2(b: &PositionV2Body, w: &mut BitWriter<'_>) -> Result<()
 
 fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Result<()> {
     for frag in &b.fragments {
-        w.write_u(WORD_BITS, frag.cell_fragment_id as u64)?;
-        w.write_u(1, frag.first_occurrence as u64)?;
-        w.write_u(1, frag.last_occurrence as u64)?;
+        write_fields(
+            w,
+            &[
+                (WORD_BITS, frag.cell_fragment_id as u64),
+                (1, frag.first_occurrence as u64),
+                (1, frag.last_occurrence as u64),
+            ],
+        )?;
         if frag.first_occurrence {
             let Some(ref c) = frag.centre else {
                 return Err(Error::ValueOutOfRange {
@@ -994,8 +1021,13 @@ fn sat_write_cell_fragment(b: &CellFragmentBody, w: &mut BitWriter<'_>) -> Resul
                 c.reserved_zero_future_use_5.get(),
             )?;
             w.write_i(LONGITUDE_BITS, c.centre_longitude as i64)?;
-            w.write_u(MAX_DISTANCE_BITS, c.max_distance as u64)?;
-            w.write_u(RESERVED_FUTURE_USE_BITS, c.reserved_zero_future_use_6.get())?;
+            write_fields(
+                w,
+                &[
+                    (MAX_DISTANCE_BITS, c.max_distance as u64),
+                    (RESERVED_FUTURE_USE_BITS, c.reserved_zero_future_use_6.get()),
+                ],
+            )?;
         } else {
             w.write_u(RESERVED_FIELD_BITS, frag.reserved_zero_future_use_4.get())?;
         }
@@ -1040,10 +1072,15 @@ fn sat_write_time_association(b: &TimeAssociationBody, w: &mut BitWriter<'_>) ->
     w.write_u(ASSOCIATION_TYPE_BITS, b.association_type.to_u8() as u64)?;
     if b.association_type.to_u8() == 1 {
         if let Some(ref li) = b.leap_info {
-            w.write_u(1, li.leap59 as u64)?;
-            w.write_u(1, li.leap61 as u64)?;
-            w.write_u(1, li.pastleap59 as u64)?;
-            w.write_u(1, li.pastleap61 as u64)?;
+            write_fields(
+                w,
+                &[
+                    (1, li.leap59 as u64),
+                    (1, li.leap61 as u64),
+                    (1, li.pastleap59 as u64),
+                    (1, li.pastleap61 as u64),
+                ],
+            )?;
         } else {
             w.write_u(RESERVED_FIELD_BITS, b.reserved_zero_future_use_4.get())?;
         }
