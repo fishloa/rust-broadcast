@@ -126,7 +126,7 @@ impl TrackEncryptionBox {
             BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE,
             "tenc header",
         )?;
-        let (version, flags) = fullbox_version_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
+        let (version, flags) = super::fullbox_version_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
         let mut parsed =
             Self::parse_body(&bytes[BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE..], version)?;
         if flags != 0 {

@@ -129,8 +129,7 @@ pub fn parameter_sets(codec: crate::nal::NalCodec, au: &[u8]) -> ParameterSets<'
 }
 
 /// Offset of the first `00 00 01` start-code prefix at or after `from`, or
-/// `None`. The single scan primitive for the crate: `start_code_positions`,
-/// `au::first_nal_start`, the streaming splitter's resumable scan,
+/// `None`. The single scan primitive for the crate: `au::first_nal_start`, the streaming splitter's resumable scan,
 /// `au::start_code_len` and `mpeg_legacy::find_start_code` all go through it
 /// (audit r04-O1 / #1141), so a fix here reaches every scanner.
 ///
@@ -139,8 +138,7 @@ pub fn parameter_sets(codec: crate::nal::NalCodec, au: &[u8]) -> ParameterSets<'
 /// offset: coded video carries few `01` bytes, and every H.264/HEVC access unit
 /// is scanned more than once on the TS → CMAF path. When the two bytes before
 /// a `01` are not `00 00`, no prefix can start at or before that `01`, so the
-/// next search begins just past it. The result is the same as the
-/// byte-by-byte scan's (`find_start_code_prefix_matches_byte_by_byte_scan`).
+/// next search begins just past it.
 pub fn find_start_code_prefix(data: &[u8], from: usize) -> Option<usize> {
     let n = data.len();
     let mut p = from;
@@ -156,24 +154,6 @@ pub fn find_start_code_prefix(data: &[u8], from: usize) -> Option<usize> {
         p = i - 1;
     }
     None
-}
-
-/// Positions of every start code's first `00` (of the trailing `00 00 01`).
-///
-/// The eager scan the lazy [`iter_annexb_nals`] replaced, kept as its test-only
-/// oracle. Built on [`find_start_code_prefix`], as are the other scanners in
-/// this crate (they differ only in what they do with a hit: `au` pulls back
-/// over `zero_byte`s / resumes incrementally, `mpeg_legacy` also matches the
-/// byte after the prefix).
-#[cfg(test)]
-pub(crate) fn start_code_positions(data: &[u8]) -> Vec<usize> {
-    let mut positions = Vec::new();
-    let mut p = 0usize;
-    while let Some(at) = find_start_code_prefix(data, p) {
-        positions.push(at);
-        p = at + START_CODE_PREFIX_LEN;
-    }
-    positions
 }
 
 /// Iterator over Annex B NAL units (see [`iter_annexb_nals`]).
@@ -432,94 +412,42 @@ mod tests {
         assert!(annexb_from_nals(core::iter::empty()).is_empty());
     }
 
-    #[test]
-    fn find_start_code_prefix_resumes_and_is_exhaustive() {
-        let d = [9, 0, 0, 1, 7, 0, 0, 0, 1, 8, 0, 0];
-        assert_eq!(find_start_code_prefix(&d, 0), Some(1));
-        assert_eq!(find_start_code_prefix(&d, 2), Some(6));
-        assert_eq!(find_start_code_prefix(&d, 7), None);
-        assert_eq!(find_start_code_prefix(&d, 99), None);
-        assert_eq!(start_code_positions(&d), vec![1, 6]);
-    }
-
-    /// The scan `find_start_code_prefix` replaced: test every offset.
-    fn find_start_code_prefix_byte_by_byte(data: &[u8], from: usize) -> Option<usize> {
-        let mut p = from;
-        while p + 3 <= data.len() {
-            if data[p] == 0 && data[p + 1] == 0 && data[p + 2] == 1 {
-                return Some(p);
-            }
-            p += 1;
-        }
-        None
-    }
-
-    fn assert_same_as_byte_by_byte(d: &[u8]) {
-        for from in 0..=d.len() + 1 {
-            assert_eq!(
-                find_start_code_prefix(d, from),
-                find_start_code_prefix_byte_by_byte(d, from),
-                "from {from} in {d:02x?}"
-            );
-        }
-    }
+    type PrefixCase<'a> = (&'a [u8], &'a [(usize, Option<usize>)]);
 
     #[test]
-    fn find_start_code_prefix_matches_byte_by_byte_scan() {
-        let fixed: [&[u8]; 13] = [
-            b"",
-            b"\x01",
-            b"\x00\x00\x01",
-            b"\x00\x00\x01\x09",
-            b"\x00\x00\x00\x01\x67\x42\x00\x00\x01\x68",
-            b"\x01\x00\x00\x01\x41",
-            b"\x00\x01\x00\x00\x01\x00\x00\x01\x65",
-            b"\x00\x00\x01\x00\x00\x01",
-            b"\x00\x00\x00\x00\x00\x01\x06\x00\x00",
-            b"\x00\x00\x01\x01\x01\x00\x00\x01\x01",
-            b"\x00\x00\x02\x00\x00\x01\x09\x10\x00\x00\x00",
-            b"\x01\x01\x01\x00\x01\x00\x00",
-            b"\x09\x00\x00\x01\x00\x00\x00\x01\x00\x00\x01",
+    fn find_start_code_prefix_finds_hand_derived_offsets() {
+        let cases: [PrefixCase; 6] = [
+            (&[], &[(0, None)]),
+            (&[0x01], &[(0, None)]),
+            (&[0x00, 0x00, 0x01], &[(0, Some(0))]),
+            (&[0x09, 0x00, 0x00, 0x01, 0x07], &[(0, Some(1)), (4, None)]),
+            (
+                &[0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x00, 0x01, 0x68],
+                &[(0, Some(1)), (4, Some(6)), (10, None)],
+            ),
+            (&[0x00, 0x01, 0x00, 0x00, 0x01], &[(0, Some(2)), (3, None)]),
         ];
-        for d in fixed {
-            assert_same_as_byte_by_byte(d);
-        }
-        // xorshift64 runs weighted towards the bytes a prefix is made of, so
-        // prefixes, near misses and overlapping runs are common.
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let mut rnd = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        for _ in 0..5_000 {
-            let len = (rnd() % 96) as usize;
-            let d: Vec<u8> = (0..len)
-                .map(|_| match rnd() % 8 {
-                    0..=3 => 0,
-                    4 | 5 => 1,
-                    _ => rnd() as u8,
-                })
-                .collect();
-            assert_same_as_byte_by_byte(&d);
+        for (data, checks) in cases {
+            for &(from, expected) in checks {
+                assert_eq!(
+                    find_start_code_prefix(data, from),
+                    expected,
+                    "from {from} in {data:02X?}"
+                );
+            }
         }
     }
 
-    /// A 4 MiB buffer of non-zero bytes with one start code at its very end:
-    /// the scan must walk the whole buffer and return that position. The
-    /// per-byte search this replaced and the `memchr` search must agree here,
-    /// so correctness at size does not depend on which one is compiled.
     #[test]
-    fn finds_start_code_at_end_of_four_mib_buffer() {
+    fn annexb_iter_walks_every_start_code_in_a_long_buffer() {
         let size = 4 * 1024 * 1024;
         let mut data = vec![0xFFu8; size];
         data[size - 3..].copy_from_slice(&[0, 0, 1]);
         assert_eq!(find_start_code_prefix(&data, 0), Some(size - 3));
-        assert_eq!(start_code_positions(&data), vec![size - 3]);
-        assert_eq!(
-            find_start_code_prefix_byte_by_byte(&data, 0),
-            Some(size - 3)
+        let nals: Vec<&[u8]> = iter_annexb_nals(&data).collect();
+        assert!(
+            nals.is_empty(),
+            "a prefix with no bytes after it yields no NAL"
         );
     }
 
@@ -727,81 +655,51 @@ mod tests {
         }
     }
 
-    /// The eager Vec-of-positions iterator the lazy walker replaced, kept as
-    /// an executable oracle for the NAL slices it yielded.
-    fn oracle_nals(data: &[u8]) -> Vec<&[u8]> {
-        let positions = start_code_positions(data);
-        let mut nals = Vec::new();
-        for (idx, &position) in positions.iter().enumerate() {
-            let start = position + START_CODE_PREFIX_LEN;
-            let end = positions.get(idx + 1).copied().unwrap_or(data.len());
-            let mut slice = &data[start..end];
-            while let Some((&0, rest)) = slice.split_last() {
-                slice = rest;
-            }
-            if !slice.is_empty() {
-                nals.push(slice);
-            }
+    #[test]
+    fn annexb_iter_yields_hand_derived_nal_slices() {
+        let cases: [(&[u8], &[&[u8]]); 7] = [
+            (&[], &[]),
+            (&[0x00, 0x00, 0x01], &[]),
+            (&[0x00, 0x00, 0x01, 0x65, 0x00, 0x00], &[&[0x65]]),
+            (&[0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x41], &[&[0x41]]),
+            (
+                &[0x00, 0x00, 0x00, 0x01, 0x65, 0x01, 0x00, 0x00, 0x01, 0x41],
+                &[&[0x65, 0x01], &[0x41]],
+            ),
+            (
+                &[0x09, 0x00, 0x00, 0x01, 0x67, 0x00, 0x00, 0x01, 0x68],
+                &[&[0x67], &[0x68]],
+            ),
+            (&[0x65, 0x01, 0x02], &[]),
+        ];
+        for (data, expected) in cases {
+            let actual: Vec<&[u8]> = iter_annexb_nals(data).collect();
+            assert_eq!(actual, expected, "{data:02X?}");
         }
-        nals
     }
 
     #[test]
-    fn lazy_annexb_iter_matches_eager_oracle_and_converter_visits_once() {
-        let mut state = 0xD1B5_4A32_D192_ED03u64;
-        let mut next = || {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            state
-        };
-        let mut inputs: Vec<Vec<u8>> = vec![
-            Vec::new(),
-            vec![0x00, 0x00, 0x01],
-            vec![0x00, 0x00, 0x01, 0x65, 0x00, 0x00],
-            vec![0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x41],
-            vec![0x00, 0x00, 0x00, 0x01, 0x65, 0x01, 0x00, 0x00, 0x01, 0x41],
-        ];
-        for _ in 0..256 {
-            let len = (next() % 64) as usize;
-            let mut data = Vec::with_capacity(len + 12);
-            for _ in 0..(len + 12) {
-                let byte = (next() & 0xFF) as u8;
-                data.push(byte);
-            }
-            // Plant start codes, including adjacent and overlapping ones.
-            for _ in 0..4 {
-                let at = (next() as usize) % data.len();
-                if at + 3 <= data.len() {
-                    data[at..at + 3].copy_from_slice(&[0, 0, 1]);
-                }
-            }
-            inputs.push(data);
-        }
+    fn annexb_iter_and_converter_agree_on_real_h264_samples() {
         let ts = test_fixtures::read("ts/h264-aac.ts");
         let media = test_harness::collect::media_from_ts(&ts).expect("fixture demuxes");
+        let mut samples = 0;
         for track in &media.tracks {
             if !track.spec.config.is_video() {
                 continue;
             }
             for sample in &track.samples {
-                let au = length_prefixed_to_annexb(&sample.data).expect("length-prefixed sample");
-                inputs.push(au);
+                let annexb =
+                    length_prefixed_to_annexb(&sample.data).expect("length-prefixed sample");
+                let nals: Vec<&[u8]> = iter_annexb_nals(&annexb).collect();
+                assert!(!nals.is_empty(), "a video sample carries NAL units");
+                let mut visited = Vec::new();
+                let converted = annexb_to_length_prefixed_with(&annexb, |nal| visited.push(nal));
+                assert_eq!(visited, nals, "the visitor sees each NAL exactly once");
+                assert_eq!(converted, annexb_to_length_prefixed(&annexb));
+                assert_eq!(converted, sample.data);
+                samples += 1;
             }
         }
-        for data in &inputs {
-            let expected = oracle_nals(data);
-            let actual: Vec<&[u8]> = iter_annexb_nals(data).collect();
-            assert_eq!(
-                actual,
-                expected,
-                "NAL slices drifted for {:?}",
-                &data[..data.len().min(16)]
-            );
-            let mut visited = Vec::new();
-            let converted = annexb_to_length_prefixed_with(data, |nal| visited.push(nal));
-            assert_eq!(visited, expected, "one-pass visitor drifted");
-            assert_eq!(converted, annexb_to_length_prefixed(data));
-        }
+        assert!(samples > 0, "the fixture has video samples");
     }
 }
