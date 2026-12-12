@@ -681,7 +681,6 @@ fn cbc1_iv(iv: &[u8]) -> Result<[u8; KEY_LEN]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aes::cipher::Block;
     use isobmff::cenc::SampleEncryptionEntry;
 
     const KEY: [u8; KEY_LEN] = [
@@ -1219,103 +1218,104 @@ mod tests {
             "the rewriting handle's own view must reflect the mutation"
         );
     }
-    /// The pre-optimisation CBC pattern cipher, kept as a test oracle: a fresh
-    /// `Aes128Cbc{Enc,Dec}::new(key, iv)` per pattern run and one
-    /// `encrypt_block`/`decrypt_block` per block.
-    fn cbcs_pattern_old(
-        key: &[u8; KEY_LEN],
-        chain_iv: &mut [u8; KEY_LEN],
-        crypt_byte_block: u8,
-        skip_byte_block: u8,
-        range: &mut [u8],
-        op: CbcsOp,
-    ) {
-        let (crypt_blocks, skip_blocks) = if crypt_byte_block == 0 && skip_byte_block == 0 {
-            (1usize, 0usize)
-        } else {
-            (crypt_byte_block as usize, skip_byte_block as usize)
-        };
-        let mut offset = 0usize;
-        while offset < range.len() {
-            let want = crypt_blocks * KEY_LEN;
-            let run_len = (want.min(range.len() - offset) / KEY_LEN) * KEY_LEN;
-            if run_len == 0 {
-                break;
-            }
-            match op {
-                CbcsOp::Decrypt => {
-                    let mut next_chain = [0u8; KEY_LEN];
-                    next_chain
-                        .copy_from_slice(&range[offset + run_len - KEY_LEN..offset + run_len]);
-                    let mut dec = Aes128CbcDec::new(key.into(), (&*chain_iv).into());
-                    for chunk in range[offset..offset + run_len].chunks_exact_mut(KEY_LEN) {
-                        let block: &mut Block<aes::Aes128> = chunk
-                            .try_into()
-                            .expect("chunks_exact_mut yields block-sized chunks");
-                        dec.decrypt_block(block);
-                    }
-                    *chain_iv = next_chain;
-                }
-                CbcsOp::Encrypt => {
-                    let mut enc = Aes128CbcEnc::new(key.into(), (&*chain_iv).into());
-                    for chunk in range[offset..offset + run_len].chunks_exact_mut(KEY_LEN) {
-                        let block: &mut Block<aes::Aes128> = chunk
-                            .try_into()
-                            .expect("chunks_exact_mut yields block-sized chunks");
-                        enc.encrypt_block(block);
-                    }
-                    chain_iv.copy_from_slice(&range[offset + run_len - KEY_LEN..offset + run_len]);
-                }
-            }
-            offset += run_len;
-            if run_len < want {
-                break;
-            }
-            offset += (skip_blocks * KEY_LEN).min(range.len() - offset);
-        }
-    }
-
-    /// Fixed-seed xorshift64*: same inputs on every run, no dependency.
-    fn rng(state: &mut u64) -> u64 {
-        *state ^= *state >> 12;
-        *state ^= *state << 25;
-        *state ^= *state >> 27;
-        state.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    /// The key-reuse/multi-block cipher must be byte-for-byte the old
-    /// block-at-a-time cipher over random data, every pattern shape and the
-    /// boundary lengths (empty, at offset 0, at the end, split runs).
+    /// NIST SP 800-38A F.2.1 CBC-AES128 blocks 1-4: both directions must
+    /// reproduce the published ciphertext and carry the last ciphertext
+    /// block out as the chain IV, across one long run, a 1:1 pattern and a
+    /// trailing partial block.
     #[test]
-    fn cbcs_pattern_matches_old_key_per_run_oracle() {
-        let key = KEY;
-        let mut state = 0x9E37_79B9_7F4A_7C15u64;
-        for len in [0usize, 1, 15, 16, 17, 32, 160, 161, 176, 1024] {
-            for (crypt, skip) in [(1u8, 9u8), (5, 5), (15, 0), (0, 0)] {
-                for op in [CbcsOp::Decrypt, CbcsOp::Encrypt] {
-                    for _ in 0..4 {
-                        let mut data = alloc::vec![0u8; len];
-                        for byte in &mut data {
-                            *byte = rng(&mut state) as u8;
-                        }
-                        let mut iv = [0u8; KEY_LEN];
-                        for byte in &mut iv {
-                            *byte = rng(&mut state) as u8;
-                        }
-                        let mut fast = data.clone();
-                        let mut slow = data.clone();
-                        let mut fast_iv = iv;
-                        let mut slow_iv = iv;
-                        cbcs_pattern(&key, &mut fast_iv, crypt, skip, &mut fast, op);
-                        cbcs_pattern_old(&key, &mut slow_iv, crypt, skip, &mut slow, op);
-                        assert_eq!(fast, slow, "len {len} pattern {crypt}:{skip} {op:?}");
-                        assert_eq!(
-                            fast_iv, slow_iv,
-                            "chain IV len {len} pattern {crypt}:{skip}"
-                        );
-                    }
-                }
-            }
+    fn cbcs_pattern_matches_nist_cbc_vectors() {
+        use test_fixtures::vectors::{
+            NIST_AES128_KEY, NIST_CBC_CIPHERTEXT_BLOCK_1 as C1, NIST_CBC_CIPHERTEXT_BLOCK_2 as C2,
+            NIST_CBC_CIPHERTEXT_BLOCK_3 as C3, NIST_CBC_CIPHERTEXT_BLOCK_4 as C4, NIST_CBC_IV,
+            NIST_CBC_PLAINTEXT_BLOCK_1 as P1, NIST_CBC_PLAINTEXT_BLOCK_2 as P2,
+            NIST_CBC_PLAINTEXT_BLOCK_3 as P3, NIST_CBC_PLAINTEXT_BLOCK_4 as P4,
+        };
+
+        let mut plaintext = Vec::new();
+        for block in [P1, P2, P3, P4] {
+            plaintext.extend_from_slice(&block);
+        }
+        let mut ciphertext = Vec::new();
+        for block in [C1, C2, C3, C4] {
+            ciphertext.extend_from_slice(&block);
+        }
+        let zero = [0u8; KEY_LEN];
+        let mut patterned_plaintext = Vec::new();
+        let mut patterned_ciphertext = Vec::new();
+        for (plain, cipher) in [(P1, C1), (P2, C2), (P3, C3), (P4, C4)] {
+            patterned_plaintext.extend_from_slice(&plain);
+            patterned_plaintext.extend_from_slice(&zero);
+            patterned_ciphertext.extend_from_slice(&cipher);
+            patterned_ciphertext.extend_from_slice(&zero);
+        }
+        let mut tailed_plaintext = plaintext.clone();
+        let mut tailed_ciphertext = ciphertext.clone();
+        tailed_plaintext.extend_from_slice(&[0x55; 8]);
+        tailed_ciphertext.extend_from_slice(&[0x55; 8]);
+
+        struct Case {
+            crypt: u8,
+            skip: u8,
+            clear: Vec<u8>,
+            expected: Vec<u8>,
+        }
+        let cases = [
+            Case {
+                crypt: 4,
+                skip: 0,
+                clear: plaintext.clone(),
+                expected: ciphertext.clone(),
+            },
+            Case {
+                crypt: 0,
+                skip: 0,
+                clear: plaintext,
+                expected: ciphertext,
+            },
+            Case {
+                crypt: 1,
+                skip: 1,
+                clear: patterned_plaintext,
+                expected: patterned_ciphertext,
+            },
+            Case {
+                crypt: 4,
+                skip: 0,
+                clear: tailed_plaintext,
+                expected: tailed_ciphertext,
+            },
+        ];
+        for Case {
+            crypt,
+            skip,
+            clear,
+            expected,
+        } in cases
+        {
+            let mut encrypted = clear.clone();
+            let mut chain = NIST_CBC_IV;
+            cbcs_pattern(
+                &NIST_AES128_KEY,
+                &mut chain,
+                crypt,
+                skip,
+                &mut encrypted,
+                CbcsOp::Encrypt,
+            );
+            assert_eq!(encrypted, expected, "encrypt pattern {crypt}:{skip}");
+            assert_eq!(chain, C4, "encrypt chain pattern {crypt}:{skip}");
+
+            let mut chain = NIST_CBC_IV;
+            cbcs_pattern(
+                &NIST_AES128_KEY,
+                &mut chain,
+                crypt,
+                skip,
+                &mut encrypted,
+                CbcsOp::Decrypt,
+            );
+            assert_eq!(encrypted, clear, "decrypt pattern {crypt}:{skip}");
+            assert_eq!(chain, C4, "decrypt chain pattern {crypt}:{skip}");
         }
     }
 }

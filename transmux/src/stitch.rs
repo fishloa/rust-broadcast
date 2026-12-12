@@ -126,7 +126,6 @@ impl Stitcher {
 mod tests {
     use super::*;
     use broadcast_core::Parse;
-    use broadcast_core::units::MICROS_PER_SEC;
 
     fn spec(id: u32, timescale: u32) -> TrackSpec {
         let init = std::fs::read(test_fixtures::path("dash/init-stream1.m4s")).expect("init");
@@ -152,33 +151,36 @@ mod tests {
             .collect()
     }
 
-    fn old_us_to_ticks(us: i128, timescale: u32) -> i64 {
-        let ticks = (us * i128::from(timescale) + (MICROS_PER_SEC as i128) / 2)
-            .div_euclid(MICROS_PER_SEC as i128);
-        i64::try_from(ticks.clamp(i128::from(i64::MIN), i128::from(i64::MAX))).unwrap_or(0)
-    }
-
+    /// Rounding is nearest with halves away from zero: `us * timescale`
+    /// divided by 1e6 after adding half the denominator (subtracting for
+    /// negative values), then clamped to the i64 range. A half at 1 Hz and
+    /// i128 extremes pin both the tie rule and the clamp.
     #[test]
-    fn us_to_ticks_agrees_with_the_old_arithmetic() {
+    fn us_to_ticks_rounds_nearest_with_hand_derived_values() {
         let cases = [
-            (0i128, 1u32),
-            (500, 1),
-            (1_500, 1),
-            (-500, 1),
-            (-1_500, 1),
-            (1_000, 1),
-            (1_500, 90_000),
-            (33_333, 90_000),
-            (1_000_000, 90_000),
-            (4_200_000, 90_000),
-            (-1_500, 90_000),
-            (1_000_000, 48_000),
-            (2_500, 48_000),
+            (0i128, 1u32, 0i64),
+            (500, 1, 0),
+            (1_500, 1, 0),
+            (-500, 1, 0),
+            (-1_500, 1, 0),
+            (1_000, 1, 0),
+            (1_500, 90_000, 135),
+            (33_333, 90_000, 3_000),
+            (1_000_000, 90_000, 90_000),
+            (4_200_000, 90_000, 378_000),
+            (-1_500, 90_000, -135),
+            (1_000_000, 48_000, 48_000),
+            (2_500, 48_000, 120),
+            (500_000, 1, 1),
+            (-500_000, 1, -1),
+            (1_500_000, 1, 2),
+            (i128::MAX, 48_000, i64::MAX),
+            (i128::MIN, 48_000, i64::MIN),
         ];
-        for (us, timescale) in cases {
+        for (us, timescale, expected) in cases {
             assert_eq!(
                 us_to_ticks(us, Timescale::try_new(timescale).expect("non-zero")),
-                old_us_to_ticks(us, timescale),
+                expected,
                 "us={us} timescale={timescale}"
             );
         }
