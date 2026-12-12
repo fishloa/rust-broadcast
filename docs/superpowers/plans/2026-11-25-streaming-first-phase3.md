@@ -76,7 +76,7 @@
 
 ### Slice 2: hls-runtime
 
-**Files:** `hls-runtime/src/client/engine.rs` (`demux_and_emit`), `hls-runtime/src/server/engine.rs` (`set_init_from`), their tests.
+**Files:** `hls-runtime/src/client/engine/mod.rs` (`demux_and_emit`), `hls-runtime/src/server/engine/mod.rs` (`set_init_from`), their tests.
 
 One `Mp4Demux::sequential` per init slot; the init is fed when stored, each segment or part body when fetched. `progressive_movie` refusal kept. Outputs (`Output::Samples`, `FragmentDamaged`, `TrackSkipped`) byte-for-byte as before.
 

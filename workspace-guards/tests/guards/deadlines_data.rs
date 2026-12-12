@@ -63,14 +63,14 @@ pub const CLOCK_TABLE: &[ClockCrate] = &[
         name: "media-plane",
         allow: &[
             (
-                "src/trunk.rs",
-                2811,
+                "src/trunk/mod.rs",
+                2087,
                 "Instant::now",
                 "publish_segment is a blocking API by design; the caller has no clock argument",
             ),
             (
-                "src/trunk.rs",
-                2842,
+                "src/trunk/mod.rs",
+                2118,
                 "Instant::now",
                 "publish_segment is a blocking API by design; the caller has no clock argument",
             ),

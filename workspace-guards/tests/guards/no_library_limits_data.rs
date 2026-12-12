@@ -613,7 +613,7 @@ pub const TABLE: &[Crate] = &[
                 SENTINEL,
             ),
             (
-                "src/server/engine.rs",
+                "src/server/engine/mod.rs",
                 "const UNDRAINED: u64 = u64::MAX;",
                 SENTINEL,
             ),

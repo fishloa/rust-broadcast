@@ -347,9 +347,7 @@ pub struct DashClient {
 
 fn output_weight(output: &Output) -> usize {
     match output {
-        Output::Samples { samples, .. } => samples
-            .iter()
-            .fold(1usize, |sum, s| sum.saturating_add(s.data.len())),
+        Output::Samples { samples, .. } => transmux::samples_weight(samples),
         _ => 1,
     }
 }
@@ -2296,34 +2294,13 @@ impl DashClient {
         let rotate_after = self.dash.rotate_after_failures;
         if let Some(rep) = self.rep_mut(id.rep()) {
             rep.cand_failures += 1;
-            if rep.cand_failures >= rotate_after && rep.candidates.len() > 1 {
-                let len = rep.candidates.len();
-                let mut next = (rep.cand + 1) % len;
-                let mut found = false;
-                for _ in 0..len {
-                    let ok = cross
-                        || doc.as_ref().is_none_or(|d| {
-                            rep.candidates[next]
-                                .resolve(Some(d), "")
-                                .ok()
-                                .and_then(|r| match r {
-                                    crate::mpd::base_url::ResolvedRef::Absolute(u) => Some(u),
-                                    crate::mpd::base_url::ResolvedRef::Relative(_) => None,
-                                })
-                                .map(|p| url_ref::same_origin(d, &p))
-                                .unwrap_or(false)
-                        });
-                    if ok {
-                        found = true;
-                        break;
-                    }
-                    next = (next + 1) % len;
-                }
-                if found && next != rep.cand {
-                    rep.cand = next;
-                    rep.cand_failures = 0;
-                    rotated = true;
-                }
+            if rep.cand_failures >= rotate_after
+                && rep.candidates.len() > 1
+                && let Some(next) = next_same_origin_candidate(rep, doc.as_ref(), cross)
+            {
+                rep.cand = next;
+                rep.cand_failures = 0;
+                rotated = true;
             }
         }
         if rotated {
@@ -2935,6 +2912,21 @@ impl DashClient {
         }
     }
 
+    fn announce_rep_init(&mut self, pi: usize, li: usize, rep_idx: usize) {
+        if self.periods[pi].lanes[li].announced_rep == Some(rep_idx) {
+            return;
+        }
+        let key = self.periods[pi].lanes[li].reps[rep_idx].init_key.clone();
+        if self.periods[pi].lanes[li].announced_init.as_ref() != Some(&key) {
+            if let Some(bytes) = self.inits.get(&key).and_then(|e| e.bytes.as_ref()) {
+                self.outputs.push_back(Output::Init(bytes.as_ref().clone()));
+            }
+            self.periods[pi].lanes[li].announced_init = Some(key);
+        }
+        self.periods[pi].lanes[li].announced_rep = Some(rep_idx);
+        self.announce_tracks(pi);
+    }
+
     fn emit_staged(
         &mut self,
         pi: usize,
@@ -2943,17 +2935,7 @@ impl DashClient {
         id: Option<ResourceId>,
         staged: Staged,
     ) {
-        if self.periods[pi].lanes[li].announced_rep != Some(rep_idx) {
-            let key = self.periods[pi].lanes[li].reps[rep_idx].init_key.clone();
-            if self.periods[pi].lanes[li].announced_init.as_ref() != Some(&key) {
-                if let Some(bytes) = self.inits.get(&key).and_then(|e| e.bytes.as_ref()) {
-                    self.outputs.push_back(Output::Init(bytes.as_ref().clone()));
-                }
-                self.periods[pi].lanes[li].announced_init = Some(key);
-            }
-            self.periods[pi].lanes[li].announced_rep = Some(rep_idx);
-            self.announce_tracks(pi);
-        }
+        self.announce_rep_init(pi, li, rep_idx);
         let lane = &self.periods[pi].lanes[li];
         let key = &lane.reps[rep_idx].init_key;
         let locals: Vec<u32> = self
@@ -3015,50 +2997,17 @@ impl DashClient {
                 .iter()
                 .find(|(t, _)| *t == local)
                 .map(|(_, ts)| *ts);
-            let mut present_from = None;
-            if let Some(ts) = ts {
-                let at = |s: &transmux::Sample| {
-                    s.timing
-                        .and_then(|t| t.pts())
-                        .and_then(|p| u64::try_from(p).ok())
-                        .map(|p| ticks_micros(p, ts) - offset_us)
-                };
-                if from.is_some() || until.is_some() {
-                    samples.retain(|s| at(s).is_some());
-                }
-                if let Some(f) = from {
-                    match samples.iter().position(|s| at(s).is_some_and(|p| p >= f)) {
-                        None => samples.clear(),
-                        Some(k) => {
-                            let head = samples[..=k]
-                                .iter()
-                                .rposition(|s| s.flags.is_sync)
-                                .unwrap_or(0);
-                            samples.drain(..head);
-                            if samples.iter().any(|s| at(s).is_some_and(|p| p < f)) {
-                                present_from = Some(micros_ticks(f + offset_us, ts));
-                            }
-                        }
-                    }
-                }
-                if let Some(u) = until
-                    && let Some(j) = samples.iter().position(|s| at(s).is_some_and(|p| p >= u))
-                {
-                    samples.truncate(j);
-                    self.periods[pi].cut_dropped = true;
-                }
-                let end = samples
-                    .iter()
-                    .filter_map(|s| {
-                        let d = s.timing.and_then(|t| t.duration()).unwrap_or(0);
-                        Some(at(s)? + ticks_micros(u64::from(d), ts))
-                    })
-                    .max();
-                if let Some(end) = end {
-                    let run = &mut self.periods[pi];
-                    run.emitted_until_us = run.emitted_until_us.max(end);
-                }
+            let trimmed = ts.map_or(Trimmed::default(), |ts| {
+                trim_to_window(&mut samples, ts, offset_us, from, until)
+            });
+            if trimmed.cut {
+                self.periods[pi].cut_dropped = true;
             }
+            if let Some(end) = trimmed.end_us {
+                let run = &mut self.periods[pi];
+                run.emitted_until_us = run.emitted_until_us.max(end);
+            }
+            let present_from = trimmed.present_from;
             if samples.is_empty() {
                 continue;
             }
@@ -3339,6 +3288,88 @@ impl DashClient {
     }
 }
 
+fn next_same_origin_candidate(rep: &RepState, doc: Option<&Url>, cross: bool) -> Option<usize> {
+    let len = rep.candidates.len();
+    if len <= 1 {
+        return None;
+    }
+    let mut next = (rep.cand + 1) % len;
+    for _ in 0..len {
+        let ok = cross
+            || doc.is_none_or(|d| {
+                rep.candidates[next]
+                    .resolve(Some(d), "")
+                    .ok()
+                    .and_then(|r| match r {
+                        crate::mpd::base_url::ResolvedRef::Absolute(u) => Some(u),
+                        crate::mpd::base_url::ResolvedRef::Relative(_) => None,
+                    })
+                    .map(|p| url_ref::same_origin(d, &p))
+                    .unwrap_or(false)
+            });
+        if ok && next != rep.cand {
+            return Some(next);
+        }
+        next = (next + 1) % len;
+    }
+    None
+}
+
+#[derive(Default)]
+struct Trimmed {
+    present_from: Option<i64>,
+    cut: bool,
+    end_us: Option<i128>,
+}
+
+fn trim_to_window(
+    samples: &mut Vec<transmux::Sample>,
+    ts: u32,
+    offset_us: i128,
+    from: Option<i128>,
+    until: Option<i128>,
+) -> Trimmed {
+    let mut result = Trimmed::default();
+    let at = |s: &transmux::Sample| {
+        s.timing
+            .and_then(|t| t.pts())
+            .and_then(|p| u64::try_from(p).ok())
+            .map(|p| ticks_micros(p, ts) - offset_us)
+    };
+    if from.is_some() || until.is_some() {
+        samples.retain(|s| at(s).is_some());
+    }
+    if let Some(f) = from {
+        match samples.iter().position(|s| at(s).is_some_and(|p| p >= f)) {
+            None => samples.clear(),
+            Some(k) => {
+                let head = samples[..=k]
+                    .iter()
+                    .rposition(|s| s.flags.is_sync)
+                    .unwrap_or(0);
+                samples.drain(..head);
+                if samples.iter().any(|s| at(s).is_some_and(|p| p < f)) {
+                    result.present_from = Some(micros_ticks(f + offset_us, ts));
+                }
+            }
+        }
+    }
+    if let Some(u) = until
+        && let Some(j) = samples.iter().position(|s| at(s).is_some_and(|p| p >= u))
+    {
+        samples.truncate(j);
+        result.cut = true;
+    }
+    result.end_us = samples
+        .iter()
+        .filter_map(|s| {
+            let d = s.timing.and_then(|t| t.duration()).unwrap_or(0);
+            Some(at(s)? + ticks_micros(u64::from(d), ts))
+        })
+        .max();
+    result
+}
+
 /// Microseconds as ticks of a `timescale` clock.
 fn micros_ticks(us: i128, timescale: u32) -> i64 {
     i64::try_from(us * i128::from(timescale) / i128::from(MICROS_PER_SECOND)).unwrap_or(i64::MAX)
@@ -3394,276 +3425,4 @@ fn prune_track_ids<'a>(
 }
 
 #[cfg(test)]
-mod track_id_allocation_tests {
-    use super::*;
-
-    #[test]
-    fn two_same_identity_lanes_get_unique_bases() {
-        let mut track_ids: BTreeMap<TrackIdentity, (u32, u32)> = BTreeMap::new();
-        let mut next = 1u32;
-        let mut used = Vec::new();
-        let id = TrackIdentity {
-            kind: SetClass::Audio,
-            set_id: None,
-            group: None,
-            lang: Some("en".to_string()),
-            roles: Vec::new(),
-        };
-        let a = allocate_track_base(&mut track_ids, &mut next, &mut used, id.clone(), 1);
-        let b = allocate_track_base(&mut track_ids, &mut next, &mut used, id, 1);
-        assert_ne!(a, b, "duplicate base for two lanes with equal identity");
-    }
-
-    #[test]
-    fn growing_identity_does_not_overlap_neighbor() {
-        let mut track_ids: BTreeMap<TrackIdentity, (u32, u32)> = BTreeMap::new();
-        let mut next = 1u32;
-        let mut used = Vec::new();
-        let a = TrackIdentity {
-            kind: SetClass::Video,
-            set_id: None,
-            group: None,
-            lang: None,
-            roles: Vec::new(),
-        };
-        let b = TrackIdentity {
-            kind: SetClass::Audio,
-            set_id: None,
-            group: None,
-            lang: Some("en".to_string()),
-            roles: Vec::new(),
-        };
-        // Period 1: A has 1 track.
-        let a1 = allocate_track_base(&mut track_ids, &mut next, &mut used, a.clone(), 1);
-        // B allocated in between.
-        let b1 = allocate_track_base(&mut track_ids, &mut next, &mut used, b.clone(), 1);
-        // Period 2: A needs 2 tracks; used reset for the new Period.
-        let mut used2 = Vec::new();
-        let a2 = allocate_track_base(&mut track_ids, &mut next, &mut used2, a.clone(), 2);
-        // All allocated ids unique.
-        let mut ids = std::collections::BTreeSet::new();
-        ids.insert(a1);
-        ids.insert(b1);
-        ids.insert(a2);
-        ids.insert(a2 + 1);
-        assert_eq!(ids.len(), 4, "range overlap or duplicate ids");
-    }
-
-    fn video(set_id: u64) -> TrackIdentity {
-        TrackIdentity {
-            kind: SetClass::Video,
-            set_id: Some(set_id),
-            group: None,
-            lang: None,
-            roles: Vec::new(),
-        }
-    }
-
-    fn audio(set_id: u64) -> TrackIdentity {
-        TrackIdentity {
-            kind: SetClass::Audio,
-            set_id: Some(set_id),
-            group: None,
-            lang: None,
-            roles: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn renumbered_periods_keep_the_identity_map_bounded_and_ids_unique_per_kind() {
-        let mut track_ids: BTreeMap<TrackIdentity, (u32, u32)> = BTreeMap::new();
-        let mut next = 1u32;
-        let mut owner: BTreeMap<u32, SetClass> = BTreeMap::new();
-        let mut previous: Vec<TrackIdentity> = Vec::new();
-        let mut peak = 0usize;
-        for period in 0..200u64 {
-            let current = vec![video(period), audio(period)];
-            let mut used = Vec::new();
-            for identity in &current {
-                let base =
-                    allocate_track_base(&mut track_ids, &mut next, &mut used, identity.clone(), 1);
-                let kind = owner.entry(base).or_insert(identity.kind);
-                assert_eq!(*kind, identity.kind, "id {base} announced for two kinds");
-            }
-            prune_track_ids(&mut track_ids, current.iter().chain(previous.iter()));
-            peak = peak.max(track_ids.len());
-            previous = current;
-        }
-        assert!(peak <= 4, "identity map grew to {peak}");
-        assert_eq!(next, 401, "ids must stay monotonic, never recycled");
-    }
-}
-
-#[cfg(test)]
-mod fault_label_tests {
-    use super::{address_name, plan_error_name, ranges_overlap};
-    use crate::address::AddressError;
-    use crate::address::PlanError;
-    use broadcast_dash::error::Unsupported;
-    use broadcast_dash::inherit::InheritError;
-    use broadcast_dash::template::TemplateFault;
-
-    fn transmux_error() -> transmux::Error {
-        transmux::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
-            "field", 0, "reason",
-        ))
-    }
-
-    #[test]
-    fn every_addressing_fault_has_its_stable_label() {
-        let cases: Vec<(AddressError, &'static str)> = vec![
-            (
-                AddressError::InvalidTemplate {
-                    template: "t".to_owned(),
-                    fault: TemplateFault::UnknownIdentifier,
-                },
-                "invalid_template",
-            ),
-            (
-                AddressError::MissingTemplateValue {
-                    template: "t".to_owned(),
-                    which: "number",
-                },
-                "missing_template_value",
-            ),
-            (AddressError::Unsupported(Unsupported::DataUrl), "data_url"),
-            (AddressError::MissingMediaTemplate, "missing_media_template"),
-            (AddressError::MissingDuration, "missing_duration"),
-            (
-                AddressError::TimelineNotIncreasing { t: 1, floor: 2 },
-                "timeline_not_increasing",
-            ),
-            (
-                AddressError::NumberNotIncreasing { n: 1, expected: 2 },
-                "number_not_increasing",
-            ),
-            (AddressError::ZeroSegmentDuration, "zero_segment_duration"),
-            (
-                AddressError::TimelineTooLong { count_hint: 9 },
-                "timeline_too_long",
-            ),
-            (
-                AddressError::ListTimelineMismatch {
-                    urls: 1,
-                    segments: 2,
-                },
-                "list_timeline_mismatch",
-            ),
-            (AddressError::Sidx(transmux_error()), "bad_sidx"),
-            (AddressError::Overflow, "overflow"),
-            (AddressError::IndexRequired, "index_required"),
-            (AddressError::EmptySegmentUrl, "empty_segment_url"),
-            (AddressError::UnsupportedFeature, "unsupported_feature"),
-        ];
-        for (error, label) in cases {
-            assert_eq!(address_name(&error), label, "{error:?}");
-        }
-    }
-
-    #[test]
-    fn every_planning_fault_has_its_stable_label() {
-        assert_eq!(
-            plan_error_name(&PlanError::NoSuchRepresentation),
-            "no_such_representation"
-        );
-        assert_eq!(
-            plan_error_name(&PlanError::Inherit(InheritError::TemplateAndList)),
-            "inherit"
-        );
-        assert_eq!(
-            plan_error_name(&PlanError::Address(AddressError::Overflow)),
-            "overflow"
-        );
-        assert_eq!(
-            plan_error_name(&PlanError::PeriodUnresolved),
-            "period_unresolved"
-        );
-        assert_eq!(
-            plan_error_name(&PlanError::MissingAvailabilityStartTime),
-            "missing_availability_start_time"
-        );
-    }
-
-    #[test]
-    fn the_remembered_deliveries_stay_at_the_callers_cap() {
-        const CAP: usize = 7;
-        let mut dash = crate::client::test_support::dash_config();
-        dash.max_remembered_done = CAP;
-        let mut c = super::DashClient::new(super::DashClientConfig::new(
-            url::Url::parse("http://dash.test/manifest.mpd").unwrap(),
-            dash,
-            (crate::client::test_support::pull_limits())
-                .with_max_queued_output_bytes(core::num::NonZeroUsize::MAX),
-        ));
-        for n in 0..(CAP as u64 + 100) {
-            c.mark_done(super::ResourceId::Segment {
-                rep: super::RepId(0),
-                number: n,
-            });
-        }
-        assert_eq!(c.remembered_done.len(), CAP);
-        assert_eq!(c.done.len(), CAP);
-        assert_eq!(c.state_size().done, CAP);
-    }
-
-    #[test]
-    fn adjacent_byte_ranges_do_not_overlap() {
-        assert!(ranges_overlap(0, 10, 5, 10));
-        assert!(ranges_overlap(5, 10, 0, 10));
-        assert!(ranges_overlap(0, 10, 0, 10));
-        assert!(!ranges_overlap(0, 10, 10, 10), "touching, not overlapping");
-        assert!(!ranges_overlap(10, 10, 0, 10));
-        assert!(!ranges_overlap(0, 10, 20, 5));
-        assert!(!ranges_overlap(0, 0, 0, 0), "two empty ranges");
-    }
-}
-
-#[cfg(test)]
-mod boundary_tests {
-    use std::collections::BTreeSet;
-
-    use super::{BoundaryKey, boundary_key, retain_current_boundaries};
-    use crate::selection::RepRef;
-
-    const REFRESHES: u64 = 100_000;
-
-    fn rep(period: usize) -> RepRef {
-        RepRef {
-            period,
-            set: 0,
-            rep: 0,
-        }
-    }
-
-    #[test]
-    fn a_standing_gap_in_a_sliding_window_keeps_the_reported_set_at_one_key() {
-        let at = rep(0);
-        let mut reported: BTreeSet<BoundaryKey> = BTreeSet::new();
-        let mut peak = 0;
-        for refresh in 0..REFRESHES {
-            let index = 50u64.saturating_sub(refresh % 50);
-            let current: BTreeSet<BoundaryKey> = [boundary_key(at, index + refresh, 90_000)]
-                .into_iter()
-                .collect();
-            retain_current_boundaries(&mut reported, at, &current);
-            reported.extend(current);
-            peak = peak.max(reported.len());
-        }
-        assert_eq!(peak, 1);
-    }
-
-    #[test]
-    fn another_representations_reports_are_left_alone() {
-        let mut reported: BTreeSet<BoundaryKey> = [
-            boundary_key(rep(1), 3, 90_000),
-            boundary_key(rep(0), 4, 90_000),
-        ]
-        .into_iter()
-        .collect();
-        retain_current_boundaries(&mut reported, rep(0), &BTreeSet::new());
-        assert_eq!(
-            reported.into_iter().collect::<Vec<_>>(),
-            vec![boundary_key(rep(1), 3, 90_000)]
-        );
-    }
-}
+mod tests;
