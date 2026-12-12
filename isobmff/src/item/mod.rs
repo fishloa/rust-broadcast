@@ -114,10 +114,6 @@ pub const ITEM_TYPE_MIME: [u8; BOX_TYPE_SIZE] = *b"mime";
 /// Four-CC of the `uri ` item type (§8.11.6.3).
 pub const ITEM_TYPE_URI: [u8; BOX_TYPE_SIZE] = *b"uri ";
 
-/// Parse a whole box's body after its header, borrowing nothing.
-
-/// Check that a whole box carries `fourcc` at `[4:8]`.
-
 /// Bytes a field of the declared `size` occupies, refusing anything but the
 /// §8.11.3.2.1 set.
 fn field_width(size: u8, what: &'static str) -> Result<usize> {

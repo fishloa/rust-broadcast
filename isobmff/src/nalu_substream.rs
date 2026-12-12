@@ -122,8 +122,6 @@ fn invalid_input<E>(what: &'static str) -> impl FnOnce(E) -> Error {
     move |_| Error::InvalidInput(what)
 }
 
-/// Parse a box's body after checking its type.
-
 /// Write a box header and then the body through `body`.
 pub(crate) fn emit(
     buf: &mut [u8],
