@@ -339,11 +339,10 @@ impl ReceivedCsrcBox {
                 "rcsr CSRC list",
             )));
         }
+        let mut reader = Reader::at(body, 0);
         let mut csrc = Vec::with_capacity(body.len() / U32_LEN);
-        for chunk in body.chunks_exact(U32_LEN) {
-            let mut word = [0u8; U32_LEN];
-            word.copy_from_slice(chunk);
-            csrc.push(u32::from_be_bytes(word));
+        while reader.remaining() >= U32_LEN {
+            csrc.push(reader.u32("rcsr CSRC list")?);
         }
         Ok(Self { csrc })
     }
@@ -511,21 +510,13 @@ impl SrtpProcessBox {
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, FULLBOX_EXTRA_SIZE + SRPP_FIXED_LEN, "srpp")?;
-        let mut cursor = FULLBOX_EXTRA_SIZE;
-        let encryption_algorithm_rtp =
-            Reader::at(body, cursor).u32("srpp encryption_algorithm_rtp")?;
-        cursor += U32_LEN;
-        let encryption_algorithm_rtcp =
-            Reader::at(body, cursor).u32("srpp encryption_algorithm_rtcp")?;
-        cursor += U32_LEN;
-        let integrity_algorithm_rtp =
-            Reader::at(body, cursor).u32("srpp integrity_algorithm_rtp")?;
-        cursor += U32_LEN;
-        let integrity_algorithm_rtcp =
-            Reader::at(body, cursor).u32("srpp integrity_algorithm_rtcp")?;
-        cursor += U32_LEN;
+        let mut reader = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        let encryption_algorithm_rtp = reader.u32("srpp encryption_algorithm_rtp")?;
+        let encryption_algorithm_rtcp = reader.u32("srpp encryption_algorithm_rtcp")?;
+        let integrity_algorithm_rtp = reader.u32("srpp integrity_algorithm_rtp")?;
+        let integrity_algorithm_rtcp = reader.u32("srpp integrity_algorithm_rtcp")?;
         let mut children = Vec::new();
-        for child in crate::box_types::BoxIter::new(&body[cursor..]) {
+        for child in crate::box_types::BoxIter::new(reader.rest()) {
             let child = child?;
             children.push(if child.four_cc() == *b"schm" {
                 let payload = child.payload();

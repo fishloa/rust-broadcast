@@ -91,9 +91,8 @@ impl SubSampleInformationBox {
             )));
         }
         let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
-        let mut c = FULLBOX_EXTRA_SIZE;
-        let entry_count = Reader::at(body, c).u32("sample group field")? as usize;
-        c += core::mem::size_of::<u32>();
+        let mut reader = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        let entry_count = reader.u32("sample group field")? as usize;
         let ss_size_field = if version == 1 {
             core::mem::size_of::<u32>()
         } else {
@@ -103,44 +102,42 @@ impl SubSampleInformationBox {
         // bytes; the variable-length subsample list is bounded separately
         // below, per entry.
         let mut entries = Vec::with_capacity(bounded_entry_count(
-            body.len().saturating_sub(c),
+            reader.remaining(),
             SUBS_ENTRY_HEADER_LEN,
             entry_count,
         ));
         for _ in 0..entry_count {
-            if body.len() < c + SUBS_ENTRY_HEADER_LEN {
+            let at = body.len() - reader.remaining();
+            if body.len() < at + SUBS_ENTRY_HEADER_LEN {
                 return Err(Error::BufferTooShort(BufferTooShort::new(
-                    c + SUBS_ENTRY_HEADER_LEN,
+                    at + SUBS_ENTRY_HEADER_LEN,
                     body.len(),
                     "subs entry header",
                 )));
             }
-            let sample_delta = Reader::at(body, c).u32("sample group field")?;
-            c += core::mem::size_of::<u32>();
-            let subsample_count = Reader::at(body, c).u16("sample group field")? as usize;
-            c += core::mem::size_of::<u16>();
+            let sample_delta = reader.u32("sample group field")?;
+            let subsample_count = reader.u16("sample group field")? as usize;
             let ss_wire = ss_size_field + core::mem::size_of::<u16>() + core::mem::size_of::<u32>();
             let mut subsamples = Vec::with_capacity(bounded_entry_count(
-                body.len().saturating_sub(c),
+                reader.remaining(),
                 ss_wire,
                 subsample_count,
             ));
             for _ in 0..subsample_count {
-                need_in(body, c + ss_wire, "subs subsample")?;
+                need_in(
+                    body,
+                    body.len() - reader.remaining() + ss_wire,
+                    "subs subsample",
+                )?;
                 let subsample_size = if version == 1 {
-                    let v = Reader::at(body, c).u32("sample group field")?;
-                    c += core::mem::size_of::<u32>();
-                    v
+                    reader.u32("sample group field")?
                 } else {
-                    let v = Reader::at(body, c).u16("sample group field")? as u32;
-                    c += core::mem::size_of::<u16>();
-                    v
+                    u32::from(reader.u16("sample group field")?)
                 };
-                let subsample_priority = body[c];
-                let discardable = body[c + 1];
-                c += core::mem::size_of::<u16>();
-                let codec_specific_parameters = Reader::at(body, c).u32("sample group field")?;
-                c += core::mem::size_of::<u32>();
+                let flags = reader.bytes(core::mem::size_of::<u16>(), "subs sample flags")?;
+                let subsample_priority = flags[0];
+                let discardable = flags[1];
+                let codec_specific_parameters = reader.u32("sample group field")?;
                 subsamples.push(SubSampleDescriptor {
                     subsample_size,
                     subsample_priority,

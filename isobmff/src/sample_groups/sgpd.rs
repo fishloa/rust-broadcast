@@ -370,33 +370,36 @@ impl SampleGroupDescriptionBox {
         )?;
         let version = body[0];
         let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
-        let mut c = FULLBOX_EXTRA_SIZE;
-        let grouping_type = Reader::at(body, c).u32("sample group field")?;
-        c += core::mem::size_of::<u32>();
+        let mut reader = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        let grouping_type = reader.u32("sample group field")?;
         let mut default_group_description_index = None;
 
         let default_length = if version >= SGPD_VERSION_DEFAULT_LENGTH {
-            need_in(body, c + core::mem::size_of::<u32>(), "sgpd default_length")?;
-            let dl = Reader::at(body, c).u32("sample group field")?;
-            c += core::mem::size_of::<u32>();
-            dl
+            need_in(
+                body,
+                body.len() - reader.remaining() + core::mem::size_of::<u32>(),
+                "sgpd default_length",
+            )?;
+            reader.u32("sample group field")?
         } else {
             0
         };
         if version >= SGPD_VERSION_GROUP_INDEX {
             need_in(
                 body,
-                c + core::mem::size_of::<u32>(),
+                body.len() - reader.remaining() + core::mem::size_of::<u32>(),
                 "sgpd default_group_description_index",
             )?;
-            let idx = Reader::at(body, c).u32("sample group field")?;
-            c += core::mem::size_of::<u32>();
-            default_group_description_index = Some(idx);
+            default_group_description_index = Some(reader.u32("sample group field")?);
         }
 
-        need_in(body, c + core::mem::size_of::<u32>(), "sgpd entry_count")?;
-        let entry_count = Reader::at(body, c).u32("sample group field")? as usize;
-        c += core::mem::size_of::<u32>();
+        need_in(
+            body,
+            body.len() - reader.remaining() + core::mem::size_of::<u32>(),
+            "sgpd entry_count",
+        )?;
+        let entry_count = reader.u32("sample group field")? as usize;
+        let c = body.len() - reader.remaining();
 
         // Minimum bytes each entry can possibly consume, for bounding the
         // up-front allocation against a hostile `entry_count` (#988): a v1
@@ -437,10 +440,12 @@ impl SampleGroupDescriptionBox {
         for _ in 0..entry_count {
             let entry_len: usize = if version >= SGPD_VERSION_DEFAULT_LENGTH && default_length == 0
             {
-                need_in(body, c + SGPD_ENTRY_PREFIX_LEN, "sgpd description_length")?;
-                let dl = Reader::at(body, c).u32("sample group field")? as usize;
-                c += SGPD_ENTRY_PREFIX_LEN;
-                dl
+                need_in(
+                    body,
+                    body.len() - reader.remaining() + SGPD_ENTRY_PREFIX_LEN,
+                    "sgpd description_length",
+                )?;
+                reader.u32("sample group field")? as usize
             } else if version >= SGPD_VERSION_DEFAULT_LENGTH {
                 default_length as usize
             } else {
@@ -468,8 +473,12 @@ impl SampleGroupDescriptionBox {
                     rest
                 }
             };
-            need_in(body, c + entry_len, "sgpd entry body")?;
-            let entry_bytes = &body[c..c + entry_len];
+            need_in(
+                body,
+                body.len() - reader.remaining() + entry_len,
+                "sgpd entry body",
+            )?;
+            let entry_bytes = reader.bytes(entry_len, "sgpd entry body")?;
             // A `roll` description is exactly the 2-byte `roll_distance`
             // (§10.1.2). A box whose v1 `default_length` or per-entry
             // `description_length` is larger therefore carries something this
@@ -480,7 +489,6 @@ impl SampleGroupDescriptionBox {
             let entry = typed_entry(grouping_type, entry_bytes)
                 .unwrap_or_else(|| SgpdEntry::Unknown(entry_bytes.to_vec()));
             entries.push(entry);
-            c += entry_len;
         }
 
         Ok(Self {

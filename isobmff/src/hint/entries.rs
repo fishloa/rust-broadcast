@@ -236,11 +236,11 @@ impl RtpSampleEntry {
         let (reserved, data_reference_index, rest) =
             crate::meta_track::parse_sample_entry_base(bytes, "hint sample entry")?;
         need_in(rest, RTP_SAMPLE_ENTRY_FIXED_LEN, "RTP hint sample entry")?;
-        let hint_track_version = Reader::at(rest, 0).u16("hinttrackversion")?;
-        let highest_compatible_version =
-            Reader::at(rest, U16_LEN).u16("highestcompatibleversion")?;
-        let max_packet_size = Reader::at(rest, U16_LEN + U16_LEN).u32("maxpacketsize")?;
-        let children = parse_rtp_children(&rest[RTP_SAMPLE_ENTRY_FIXED_LEN..])?;
+        let mut reader = Reader::at(rest, 0);
+        let hint_track_version = reader.u16("hinttrackversion")?;
+        let highest_compatible_version = reader.u16("highestcompatibleversion")?;
+        let max_packet_size = reader.u32("maxpacketsize")?;
+        let children = parse_rtp_children(reader.rest())?;
         Ok(Self {
             format,
             reserved,
@@ -498,14 +498,15 @@ impl Mpeg2TsHintSampleEntry {
             MPEG2TS_SAMPLE_ENTRY_FIXED_LEN,
             "MPEG-2 TS hint sample entry",
         )?;
-        let hint_track_version = Reader::at(rest, 0).u16("hinttrackversion")?;
-        let highest_compatible_version =
-            Reader::at(rest, U16_LEN).u16("highestcompatibleversion")?;
-        let preceding_bytes_len = rest[MPEG2TS_FIELDS_OFFSET];
-        let trailing_bytes_len = rest[MPEG2TS_TRAILING_OFFSET];
-        let flags = rest[MPEG2TS_FLAGS_OFFSET];
+        let mut reader = Reader::at(rest, 0);
+        let hint_track_version = reader.u16("hinttrackversion")?;
+        let highest_compatible_version = reader.u16("highestcompatibleversion")?;
+        let header_bytes = reader.bytes(MPEG2TS_FLAGS_LEN, "mpeg2ts flags")?;
+        let preceding_bytes_len = header_bytes[0];
+        let trailing_bytes_len = header_bytes[1];
+        let flags = header_bytes[2];
         let mut children = Vec::new();
-        for child in crate::box_types::BoxIter::new(&rest[MPEG2TS_SAMPLE_ENTRY_FIXED_LEN..]) {
+        for child in crate::box_types::BoxIter::new(reader.rest()) {
             let child = child?;
             children.push(match child.four_cc() {
                 TPAT => Mpeg2TsEntryChild::Pat(PatBox::parse_body(child.payload())?),
@@ -692,14 +693,13 @@ impl FdHintSampleEntry {
         let (reserved, data_reference_index, rest) =
             crate::meta_track::parse_sample_entry_base(bytes, "fdp sample entry")?;
         need_in(rest, FD_HINT_SAMPLE_ENTRY_FIXED_LEN, "fdp sample entry")?;
-        let hint_track_version = Reader::at(rest, 0).u16("hinttrackversion")?;
-        let highest_compatible_version =
-            Reader::at(rest, U16_LEN).u16("highestcompatibleversion")?;
-        let partition_entry_id =
-            Reader::at(rest, FD_PARTITION_ID_OFFSET).u16("partition_entry_ID")?;
-        let fec_overhead = Reader::at(rest, FD_OVERHEAD_OFFSET).u16("FEC_overhead")?;
+        let mut reader = Reader::at(rest, 0);
+        let hint_track_version = reader.u16("hinttrackversion")?;
+        let highest_compatible_version = reader.u16("highestcompatibleversion")?;
+        let partition_entry_id = reader.u16("partition_entry_ID")?;
+        let fec_overhead = reader.u16("FEC_overhead")?;
         let mut children = Vec::new();
-        for child in crate::box_types::BoxIter::new(&rest[FD_HINT_SAMPLE_ENTRY_FIXED_LEN..]) {
+        for child in crate::box_types::BoxIter::new(reader.rest()) {
             let child = child?;
             children.push(if child.four_cc() == TIMS {
                 FdHintEntryChild::Timescale(TimescaleEntryBox::parse_body(child.payload())?)
@@ -829,6 +829,7 @@ pub const HINT_TRACK_VERSION: u16 = 1;
 /// Four-CC of the FD hint sample entry (`fdp `, §9.2.3).
 pub const FD_HINT_SAMPLE_ENTRY: [u8; BOX_TYPE_SIZE] = *b"fdp ";
 
+const MPEG2TS_FLAGS_LEN: usize = 3 * U8_LEN;
 pub(super) const RTP_PACKET_FIXED_LEN: usize = U32_LEN + U16_LEN + U16_LEN + U16_LEN + U16_LEN;
 pub(super) const RTP_CONSTRUCTOR_LEN: usize = 16;
 pub(super) const RTP_VERSION_MASK: u8 = 0xC0;
@@ -856,10 +857,5 @@ pub(super) const RTP_DESCRIPTION_RESERVED_OFFSET: usize = 12;
 pub(super) const TSSY_RESERVED_SHIFT: u32 = 2;
 pub(super) const TSSY_RESERVED_MASK: u8 = 0xFC;
 pub(super) const TSTI_METHOD_MASK: u16 = 0x8000;
-pub(super) const MPEG2TS_FIELDS_OFFSET: usize = 2 * U16_LEN;
-pub(super) const MPEG2TS_TRAILING_OFFSET: usize = MPEG2TS_FIELDS_OFFSET + U8_LEN;
-pub(super) const MPEG2TS_FLAGS_OFFSET: usize = MPEG2TS_FIELDS_OFFSET + 2 * U8_LEN;
-pub(super) const FD_PARTITION_ID_OFFSET: usize = 2 * U16_LEN;
-pub(super) const FD_OVERHEAD_OFFSET: usize = 3 * U16_LEN;
 pub(super) const RTP_SAMPLE_CONSTRUCTOR_TYPE: u8 = 2;
 pub(super) const RTP_DESCRIPTION_CONSTRUCTOR_TYPE: u8 = 3;

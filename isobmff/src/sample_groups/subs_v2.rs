@@ -98,7 +98,7 @@ impl SubsampleProperties {
         Ok(writer.position())
     }
 
-    fn parse(body: &[u8], c: &mut usize, flags: u8, layout: PropertyLayout) -> Result<Self> {
+    fn parse(reader: &mut Reader<'_>, flags: u8, layout: PropertyLayout) -> Result<Self> {
         let (disc, prio, csp, shift) = match layout {
             PropertyLayout::Subs => (
                 PROP_DISCARDABLE_BIT,
@@ -114,19 +114,14 @@ impl SubsampleProperties {
             ),
         };
         let subsample_priority = if flags & prio != 0 {
-            need_in(body, *c + 1, "subsample_priority")?;
-            let p = body[*c];
-            *c += 1;
-            Some(p)
+            Some(reader.bytes(1, "subsample_priority")?[0])
         } else {
             None
         };
         let codec_specific_parameters = if flags & csp != 0 {
             let n = usize::from((flags >> shift) & PROP_CSP_LEN_MASK) + 1;
-            need_in(body, *c + n, "codec_specific_parameters")?;
             let mut v = [0u8; MAX_CSP_LEN];
-            v[MAX_CSP_LEN - n..].copy_from_slice(&body[*c..*c + n]);
-            *c += n;
+            v[MAX_CSP_LEN - n..].copy_from_slice(reader.bytes(n, "codec_specific_parameters")?);
             Some(CodecSpecificParameters {
                 len: n as u8,
                 value: u32::from_be_bytes(v),
@@ -248,14 +243,12 @@ impl SubSampleInformationBoxV2 {
             )));
         }
         let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
-        let mut c = FULLBOX_EXTRA_SIZE;
-        let entry_count = Reader::at(body, c).u32("sample group field")? as usize;
-        c += core::mem::size_of::<u32>();
-        let config = body[c];
+        let mut reader = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        let entry_count = reader.u32("sample group field")? as usize;
+        let config = reader.bytes(1, "subs config")?[0];
         let is_size_16_bits = config & SUBS_SIZE16_BIT != 0;
         let is_short_ref = config & SUBS_SHORT_REF_BIT != 0;
         let reserved = config & SUBS_CFG_RESERVED_MASK;
-        c += 1;
         let mut out = Self {
             flags,
             is_size_16_bits,
@@ -266,51 +259,51 @@ impl SubSampleInformationBoxV2 {
         let size_len = out.size_len();
         let min_subsample = size_len + 1;
         out.entries = Vec::with_capacity(bounded_entry_count(
-            body.len().saturating_sub(c),
+            reader.remaining(),
             SUBS_ENTRY_HEADER_LEN,
             entry_count,
         ));
         for _ in 0..entry_count {
-            need_in(body, c + SUBS_V2_ENTRY_HEADER_LEN, "subs v2 entry header")?;
-            let sample_delta = Reader::at(body, c).u32("sample group field")?;
-            let count = usize::from(
-                Reader::at(body, c + core::mem::size_of::<u32>()).u16("sample group field")?,
-            );
-            c += SUBS_ENTRY_HEADER_LEN;
+            need_in(
+                body,
+                body.len() - reader.remaining() + SUBS_V2_ENTRY_HEADER_LEN,
+                "subs v2 entry header",
+            )?;
+            let sample_delta = reader.u32("sample group field")?;
+            let count = usize::from(reader.u16("sample group field")?);
             let mut subsamples = Vec::with_capacity(bounded_entry_count(
-                body.len().saturating_sub(c),
+                reader.remaining(),
                 min_subsample,
                 count,
             ));
             for _ in 0..count {
-                need_in(body, c + min_subsample, "subs v2 subsample")?;
+                need_in(
+                    body,
+                    body.len() - reader.remaining() + min_subsample,
+                    "subs v2 subsample",
+                )?;
                 let subsample_size = if is_size_16_bits {
-                    u32::from(Reader::at(body, c).u16("sample group field")?)
+                    u32::from(reader.u16("sample group field")?)
                 } else {
-                    Reader::at(body, c).u32("sample group field")?
+                    reader.u32("sample group field")?
                 };
-                c += size_len;
-                let first = body[c];
+                let first = reader.bytes(1, "subs v2 property flags")?[0];
                 let source = if first & HAS_REFERENCE_BIT != 0 {
                     let reference_idx = if is_short_ref {
-                        c += 1;
                         u16::from(first & !HAS_REFERENCE_BIT)
                     } else {
                         need_in(
                             body,
-                            c + core::mem::size_of::<u16>(),
+                            body.len() - reader.remaining() + 1,
                             "subs v2 reference_idx",
                         )?;
-                        let v = u16::from_be_bytes([first & !HAS_REFERENCE_BIT, body[c + 1]]);
-                        c += core::mem::size_of::<u16>();
-                        v
+                        let low = reader.bytes(1, "subs v2 reference_idx")?[0];
+                        u16::from(first & !HAS_REFERENCE_BIT) << u8::BITS | u16::from(low)
                     };
                     SubsV2Source::Reference { reference_idx }
                 } else {
-                    c += 1;
                     SubsV2Source::Explicit(SubsampleProperties::parse(
-                        body,
-                        &mut c,
+                        &mut reader,
                         first,
                         PropertyLayout::Subs,
                     )?)
@@ -464,33 +457,26 @@ impl<'a> Parse<'a> for SubSampleReferenceTableBox {
         need_in(body, FULLBOX_EXTRA_SIZE + 1, "ssrt body")?;
         let version = body[0];
         let flags = Reader::at(body, 0).u32("full box header")? & FULLBOX_FLAGS_MASK;
-        let mut c = FULLBOX_EXTRA_SIZE;
-        let is_short_ref = body[c] & HAS_REFERENCE_BIT != 0;
+        let mut reader = Reader::at(body, FULLBOX_EXTRA_SIZE);
+        let first = reader.bytes(1, "ssrt count")?[0];
+        let is_short_ref = first & HAS_REFERENCE_BIT != 0;
         let entry_count = if is_short_ref {
-            let v = usize::from(body[c] & !HAS_REFERENCE_BIT);
-            c += 1;
-            v
+            usize::from(first & !HAS_REFERENCE_BIT)
         } else {
-            need_in(body, c + core::mem::size_of::<u16>(), "ssrt entry_count")?;
-            let v = usize::from(u16::from_be_bytes([
-                body[c] & !HAS_REFERENCE_BIT,
-                body[c + 1],
-            ]));
-            c += core::mem::size_of::<u16>();
-            v
-        };
-        let mut entries = Vec::with_capacity(bounded_entry_count(
-            body.len().saturating_sub(c),
-            1,
-            entry_count,
-        ));
-        for _ in 0..entry_count {
-            need_in(body, c + 1, "ssrt entry")?;
-            let first = body[c];
-            c += 1;
-            entries.push(SubsampleProperties::parse(
+            need_in(
                 body,
-                &mut c,
+                FULLBOX_EXTRA_SIZE + core::mem::size_of::<u16>(),
+                "ssrt entry_count",
+            )?;
+            let low = reader.bytes(1, "ssrt entry_count")?[0];
+            usize::from(u16::from(first & !HAS_REFERENCE_BIT) << u8::BITS | u16::from(low))
+        };
+        let mut entries =
+            Vec::with_capacity(bounded_entry_count(reader.remaining(), 1, entry_count));
+        for _ in 0..entry_count {
+            let first = reader.bytes(1, "ssrt entry")?[0];
+            entries.push(SubsampleProperties::parse(
+                &mut reader,
                 first,
                 PropertyLayout::Ssrt,
             )?);
