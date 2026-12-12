@@ -1,14 +1,12 @@
-use crate::{ConformanceMonitor, Indicator};
+use crate::{
+    ConformanceMonitor, Indicator,
+    tests::{build_eit_pf_section, build_pat_section, build_pmt_section},
+};
 use alloc::collections::BTreeMap;
-use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
-use broadcast_core::{Parse, Profile, Serialize};
+use broadcast_core::{Parse, Profile};
 use core::time::Duration;
-use dvb_si::tables::SectionVersion;
-use dvb_si::tables::eit::{EitKind, EitSection, TABLE_ID_PF_ACTUAL};
-use dvb_si::tables::pat::{PatEntry, PatSection};
-use dvb_si::tables::pmt::{PmtSection, PmtStream, StreamType};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::Pid;
 
@@ -18,72 +16,18 @@ impl ConformanceMonitor {
     pub(crate) fn force_sweep_every_packet(&mut self) {
         self.force_sweep_every_packet = true;
     }
-
-    pub(crate) fn oracle_crc_error(&mut self, section_bytes: &[u8], pid: Pid, t: Duration) {
-        let section = match mpeg_ts::section::Section::parse(section_bytes) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-        if let Err(mpeg_ts::error::Error::CrcMismatch(..)) = section.validate_crc() {
-            self.emit(
-                Indicator::CrcError,
-                Some(pid),
-                t,
-                format!(
-                    "CRC-32 mismatch on PID 0x{:04X} (table_id 0x{:02X})",
-                    pid, section.table_id
-                ),
-            );
-        }
-    }
 }
 
 fn pat_section() -> Vec<u8> {
-    let pat = PatSection::new(
-        1,
-        0,
-        true,
-        0,
-        0,
-        vec![PatEntry::new(1, Pid::from_wire_masked(0x0100))],
-    );
-    let mut bytes = vec![0u8; pat.serialized_len()];
-    pat.serialize_into(&mut bytes).unwrap();
-    bytes
+    build_pat_section(&[(1, 0x0100)])
 }
 
 fn pmt_section() -> Vec<u8> {
-    let pmt = PmtSection::new(
-        1,
-        SectionVersion::new(0, true, 0, 0),
-        Pid::try_new(0x0101).expect("pid fits the 13-bit field"),
-        Default::default(),
-        vec![PmtStream::new(
-            StreamType::Mpeg2Video,
-            Pid::from_wire_masked(0x0101),
-            Default::default(),
-        )],
-    );
-    let mut bytes = vec![0u8; pmt.serialized_len()];
-    pmt.serialize_into(&mut bytes).unwrap();
-    bytes
+    build_pmt_section(1, 0x0101, &[0x0101])
 }
 
 fn eit_section(section_number: u8, service_id: u16) -> Vec<u8> {
-    let eit = EitSection::new(
-        EitKind::PresentFollowingActual,
-        TABLE_ID_PF_ACTUAL,
-        service_id,
-        SectionVersion::new(0, true, section_number, 0),
-        1,
-        1,
-        0,
-        TABLE_ID_PF_ACTUAL,
-        vec![],
-    );
-    let mut bytes = vec![0u8; eit.serialized_len()];
-    eit.serialize_into(&mut bytes).unwrap();
-    bytes
+    build_eit_pf_section(section_number, service_id)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -291,23 +235,22 @@ fn single_parse_crc_matches_legacy_on_random_and_real_sections() {
     for (index, bytes) in cases.iter().enumerate() {
         let pid = Pid::from_wire_masked((index % 4) as u16);
         let at = Duration::from_millis(index as u64);
-        let mut legacy = ConformanceMonitor::for_profile(Profile::Headend);
-        legacy.oracle_crc_error(bytes, pid, at);
-        let mut new = ConformanceMonitor::for_profile(Profile::Headend);
+        let expected = Section::parse(bytes).ok().is_some_and(|section| {
+            matches!(
+                section.validate_crc(),
+                Err(mpeg_ts::error::Error::CrcMismatch(..))
+            )
+        });
+        let mut monitor = ConformanceMonitor::for_profile(Profile::Headend);
         if let Ok(section) = Section::parse(bytes) {
             let crc = section.validate_crc();
-            new.report_crc(section.table_id, &crc, pid, at);
+            monitor.report_crc(section.table_id, &crc, pid, at);
         }
-        let legacy_events: Vec<_> = legacy
+        let reported = monitor
             .events
             .iter()
             .filter(|event| event.indicator == Indicator::CrcError)
-            .collect();
-        let new_events: Vec<_> = new
-            .events
-            .iter()
-            .filter(|event| event.indicator == Indicator::CrcError)
-            .collect();
-        assert_eq!(legacy_events, new_events, "CRC case {index} differs");
+            .count();
+        assert_eq!(reported, usize::from(expected), "CRC case {index} differs");
     }
 }

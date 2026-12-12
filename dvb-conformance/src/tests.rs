@@ -158,7 +158,7 @@ fn make_pcr_adaptation(
 }
 
 /// Build a PAT section's wire bytes.
-fn build_pat_section(program_map_pids: &[(u16, u16)]) -> Vec<u8> {
+pub(crate) fn build_pat_section(program_map_pids: &[(u16, u16)]) -> Vec<u8> {
     build_pat_section_versioned(program_map_pids, 0)
 }
 
@@ -181,7 +181,7 @@ fn build_pat_section_versioned(program_map_pids: &[(u16, u16)], version: u8) -> 
 }
 
 /// Build a PMT section's wire bytes.
-fn build_pmt_section(program_number: u16, pcr_pid: u16, es_pids: &[u16]) -> Vec<u8> {
+pub(crate) fn build_pmt_section(program_number: u16, pcr_pid: u16, es_pids: &[u16]) -> Vec<u8> {
     build_pmt_section_versioned(program_number, pcr_pid, es_pids, 0)
 }
 
@@ -1179,11 +1179,16 @@ fn build_nit_actual_section() -> Vec<u8> {
 
 /// Build an EIT P/F actual section's wire bytes.
 fn build_eit_pf_actual_section() -> Vec<u8> {
+    build_eit_pf_section(0, 1)
+}
+
+/// Build an EIT P/F actual section with an explicit section number and service.
+pub(crate) fn build_eit_pf_section(section_number: u8, service_id: u16) -> Vec<u8> {
     let eit = EitSection::new(
         EitKind::PresentFollowingActual,
         dvb_si::tables::eit::TABLE_ID_PF_ACTUAL,
-        1,
-        dvb_si::tables::SectionVersion::new(0, true, 0, 0),
+        service_id,
+        dvb_si::tables::SectionVersion::new(0, true, section_number, 0),
         1,
         1,
         0,
