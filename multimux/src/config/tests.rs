@@ -43,7 +43,7 @@ mod damage_policy_config_tests {
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-mod tests {
+mod config_tests {
     use super::super::*;
 
     fn config_with_input(input: &str, allow_open_ingest: bool) -> Config {

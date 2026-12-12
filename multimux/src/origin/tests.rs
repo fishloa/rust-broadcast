@@ -1,5 +1,5 @@
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-mod tests {
+mod origin_tests {
     use super::super::*;
 
     use crate::dvr::DvrConfig;

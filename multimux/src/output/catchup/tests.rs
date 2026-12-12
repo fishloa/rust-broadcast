@@ -1,5 +1,5 @@
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-mod tests {
+mod catchup_tests {
     use super::super::*;
     use broadcast_core::ids::TrackId;
 

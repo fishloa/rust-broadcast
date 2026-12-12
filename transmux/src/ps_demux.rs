@@ -2347,8 +2347,6 @@ mod h264_config_tests {
         out
     }
 
-    /// Drive the stage over `data` and return its events.
-
     /// The real SPS, PPS and first coded slice of the committed PS fixture.
     fn fixture_parts() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         let data = test_fixtures::read("ps/h264-ac3.ps");
@@ -2658,8 +2656,6 @@ mod interpolate_tests {
 #[cfg(test)]
 mod private1_tests {
     use super::*;
-
-    /// Drive the stage over `data` and return its events.
 
     fn header(substream_id: u8, number_of_frames: u8, pointer: u16) -> PrivateStream1Header {
         PrivateStream1Header {

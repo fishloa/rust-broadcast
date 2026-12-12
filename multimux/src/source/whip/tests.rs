@@ -1,5 +1,5 @@
 #[cfg(all(test, feature = "whip", feature = "whep"))]
-mod tests {
+mod whip_tests {
     #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn the_session_drains_the_depacketisers_loss_events_after_every_packet() {
