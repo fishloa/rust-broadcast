@@ -129,8 +129,7 @@ pub fn parameter_sets(codec: crate::nal::NalCodec, au: &[u8]) -> ParameterSets<'
 }
 
 /// Offset of the first `00 00 01` start-code prefix at or after `from`, or
-/// `None`. The single scan primitive for the crate: `start_code_positions`,
-/// `au::first_nal_start`, the streaming splitter's resumable scan,
+/// `None`. The single scan primitive for the crate: `au::first_nal_start`, the streaming splitter's resumable scan,
 /// `au::start_code_len` and `mpeg_legacy::find_start_code` all go through it
 /// (audit r04-O1 / #1141), so a fix here reaches every scanner.
 ///
@@ -139,8 +138,7 @@ pub fn parameter_sets(codec: crate::nal::NalCodec, au: &[u8]) -> ParameterSets<'
 /// offset: coded video carries few `01` bytes, and every H.264/HEVC access unit
 /// is scanned more than once on the TS → CMAF path. When the two bytes before
 /// a `01` are not `00 00`, no prefix can start at or before that `01`, so the
-/// next search begins just past it. The result is the same as the
-/// byte-by-byte scan's (`find_start_code_prefix_matches_byte_by_byte_scan`).
+/// next search begins just past it.
 pub fn find_start_code_prefix(data: &[u8], from: usize) -> Option<usize> {
     let n = data.len();
     let mut p = from;
