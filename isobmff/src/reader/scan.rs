@@ -1006,8 +1006,6 @@ impl Reader {
         carried: OpaqueBox,
     ) {
         let repeated = self.seen_sidx_offsets.contains(&range.offset());
-        self.seen_sidx_times.push(index.earliest_presentation_time);
-        self.seen_sidx_offsets.push(range.offset());
         let repeated = repeated
             || self
                 .seen_sidx_times
@@ -1017,6 +1015,8 @@ impl Reader {
                 .per_fragment_index
                 .iter()
                 .any(|slot| slot.first().is_some_and(|first| first.data == carried.data));
+        self.seen_sidx_offsets.push(range.offset());
+        self.seen_sidx_times.push(index.earliest_presentation_time);
 
         if self.sidx_count > 0 && !repeated {
             if self.index.per_fragment_index.len() < self.config.limits.max_remembered_indexes {
