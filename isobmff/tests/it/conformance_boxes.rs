@@ -95,7 +95,8 @@ fn hint_statistics_keep_trailing_bytes() {
     }
     const U64_VALUE: u64 = 0x0102_0304_0506_0708;
     const U32_VALUE: u32 = 0x0102_0304;
-    let cases: [(&[u8; 4], Vec<u8>, i64, fn(&[u8]) -> i64); 13] = [
+    type StatCase = (&'static [u8; 4], Vec<u8>, i64, fn(&[u8]) -> i64);
+    let cases: [StatCase; 13] = [
         stat_case!(TrpyBox, b"trpy", U64_VALUE, bytes_sent),
         stat_case!(NumpBox, b"nump", U64_VALUE, packets_sent),
         stat_case!(isobmff::hint::TpylBox, b"tpyl", U64_VALUE, bytes_sent),
