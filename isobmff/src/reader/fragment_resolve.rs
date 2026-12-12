@@ -372,27 +372,26 @@ impl Reader {
         Ok(())
     }
 
+    fn tolerant_metadata(
+        &self,
+        parsed: Result<Option<crate::metadata::Metadata>>,
+    ) -> Result<Option<crate::metadata::Metadata>> {
+        match parsed {
+            Ok(metadata) => Ok(metadata),
+            Err(_) if self.tolerated() => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     fn gather_movie_metadata(&mut self, movie: &MovieBox, tracks: &mut [TrackInfo]) -> Result<()> {
-        let mut movie_metadata = match movie.metadata(&self.config.limits) {
-            Ok(metadata) => metadata,
-            // The parse-time notes already named the atom that would not
-            // parse; losing the metadata view is all that costs.
-            Err(_) if self.tolerated() => None,
-            Err(err) => return Err(err),
-        };
-        if let Some(metadata) = movie_metadata.take() {
+        if let Some(metadata) = self.tolerant_metadata(movie.metadata(&self.config.limits))? {
             self.metadata = Some(MovieMetadata {
                 movie: metadata,
                 tracks: Vec::new(),
             });
         }
         for trak in &movie.tracks {
-            let metadata = match trak.metadata(&self.config.limits) {
-                Ok(metadata) => metadata,
-                Err(_) if self.tolerated() => None,
-                Err(err) => return Err(err),
-            };
-            if let Some(metadata) = metadata {
+            if let Some(metadata) = self.tolerant_metadata(trak.metadata(&self.config.limits))? {
                 self.metadata
                     .get_or_insert_with(MovieMetadata::default)
                     .tracks
@@ -474,16 +473,14 @@ impl Reader {
         let mut declared_samples = 0u32;
         let bases = track_data_references(trak, &info.entries);
         let external = bases.contains(&DataReferenceBase::External);
-        if uses_unknown_data_entry(trak, &info.entries) {
-            self.report_with_dref(
-                unknown_data_entry(info.track_id),
-                source,
-                index,
-                range.offset(),
-            );
-        }
-        if external {
-            self.report_with_dref(external_data(info.track_id), source, index, range.offset());
+        for report in [
+            uses_unknown_data_entry(trak, &info.entries).then(|| unknown_data_entry(info.track_id)),
+            external.then(|| external_data(info.track_id)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.report_with_dref(report, source, index, range.offset());
         }
         // Offsets of another file say nothing about this one's length.
         let file_len = if external {

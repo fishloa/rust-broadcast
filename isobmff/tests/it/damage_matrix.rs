@@ -687,59 +687,54 @@ fn a_zero_timescale_track_with_samples_is_dropped_and_reported() {
     );
 }
 
+fn trunc_whats(fourcc: [u8; 4]) -> (Vec<&'static str>, bool) {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&8u32.to_be_bytes());
+    bytes.extend_from_slice(&fourcc);
+    bytes.extend_from_slice(&100u32.to_be_bytes());
+    bytes.extend_from_slice(&fourcc);
+    let config =
+        ReaderConfig::new(test_harness::isobmff_limits()).with_total_len(Some(bytes.len() as u64));
+    let mut reader = Reader::new(config);
+    let mut whats = Vec::new();
+    loop {
+        let Ok(step) = reader.step() else {
+            return (whats, true);
+        };
+        match step {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("end")).expect("end");
+                if reader
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
+                    .is_err()
+                {
+                    return (whats, true);
+                }
+            }
+            Step::Damage(damage) => whats.push(damage.what()),
+            Step::Done => return (whats, false),
+            _ => {}
+        }
+    }
+}
+
 #[test]
 fn truncated_top_level_boxes_are_classified_by_type() {
-    for (fourcc, expected) in [
-        (*b"mdat", &["truncated-mdat"][..]),
-        (*b"moof", &["malformed-fragment", "truncated-fragment"][..]),
-        (*b"moov", &[][..]),
-        (*b"mfra", &["clamped-box"][..]),
-        (*b"ftyp", &["buffer-too-short", "resynchronised"][..]),
-        (*b"sidx", &["buffer-too-short", "resynchronised"][..]),
+    for (fourcc, expected, refused) in [
+        (*b"mdat", &["truncated-mdat"][..], true),
+        (
+            *b"moof",
+            &["malformed-fragment", "truncated-fragment"][..],
+            false,
+        ),
+        (*b"moov", &[][..], true),
+        (*b"mfra", &["clamped-box"][..], false),
+        (*b"ftyp", &["buffer-too-short", "resynchronised"][..], false),
+        (*b"sidx", &["buffer-too-short", "resynchronised"][..], false),
     ] {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&8u32.to_be_bytes());
-        bytes.extend_from_slice(&fourcc);
-        bytes.extend_from_slice(&100u32.to_be_bytes());
-        bytes.extend_from_slice(&fourcc);
-        let config = ReaderConfig::new(test_harness::isobmff_limits())
-            .with_total_len(Some(bytes.len() as u64));
-        let mut reader = Reader::new(config);
-        let mut whats = Vec::new();
-        let mut refused = false;
-        loop {
-            let Ok(step) = reader.step() else {
-                refused = true;
-                break;
-            };
-            match step {
-                Step::Need(range) => {
-                    let start = usize::try_from(range.offset()).expect("offset");
-                    let end = usize::try_from(range.end().expect("end")).expect("end");
-                    if reader
-                        .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
-                        .is_err()
-                    {
-                        refused = true;
-                        break;
-                    }
-                }
-                Step::Damage(damage) => whats.push(damage.what()),
-                Step::Done => break,
-                _ => {}
-            }
-        }
-        assert_eq!(
-            whats,
-            expected,
-            "{}: refused {refused}",
-            String::from_utf8_lossy(&fourcc)
-        );
-        assert_eq!(
-            refused,
-            fourcc == *b"moov" || fourcc == *b"mdat",
-            "{}",
-            String::from_utf8_lossy(&fourcc)
-        );
+        let (whats, got) = trunc_whats(fourcc);
+        assert_eq!(whats, expected, "{fourcc:?}");
+        assert_eq!(got, refused, "{fourcc:?}");
     }
 }
