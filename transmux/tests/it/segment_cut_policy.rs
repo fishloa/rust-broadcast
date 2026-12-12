@@ -137,38 +137,24 @@ fn run(spec: &TrackSpec, samples: &[Sample], policy: SegmentCutPolicy) -> Run {
     run_with(spec, samples, seg)
 }
 
-/// Verbatim copy of the cut predicate as it was before `SegmentCutPolicy`
-/// existed (`ts_hls::is_cut_point`), kept here as the independent oracle.
-fn old_is_cut_point(
-    has_pending: bool,
-    is_sync: bool,
-    buffered_ticks: u64,
-    target_ticks: u64,
-) -> bool {
-    has_pending && is_sync && buffered_ticks >= target_ticks
-}
-
-fn oracle_cuts(samples: &[Sample], timescale: u32) -> Vec<usize> {
-    let target_ticks = u64::from(TARGET_SECS) * u64::from(timescale);
-    let mut buffered = 0u64;
-    let mut prev_dts: Option<i64> = None;
+/// Cut indices derived from the media timeline: a segment spans the durations
+/// of the samples it holds, so the first sync sample of the next segment is the
+/// one whose preceding samples have accumulated at least one target duration.
+fn expected_cuts(samples: &[Sample], timescale: u32) -> Vec<usize> {
+    let target = u64::from(TARGET_SECS) * u64::from(timescale);
+    let mut accumulated = 0u64;
     let mut cuts = Vec::new();
-    for (i, s) in samples.iter().enumerate() {
-        if old_is_cut_point(i > 0, s.flags.is_sync, buffered, target_ticks) {
-            cuts.push(i);
-            buffered = 0;
+    for (index, sample) in samples.iter().enumerate() {
+        if accumulated >= target && sample.flags.is_sync {
+            cuts.push(index);
+            accumulated = 0;
         }
-        let tick = match (
-            s.timing.and_then(|t| t.duration()),
-            s.timing.and_then(|t| t.dts()),
-            prev_dts,
-        ) {
-            (Some(d), _, _) if d > 0 => u64::from(d),
-            (_, Some(now), Some(prev)) => (now - prev).max(0) as u64,
-            _ => 0,
-        };
-        buffered += tick;
-        prev_dts = s.timing.and_then(|t| t.dts());
+        accumulated += u64::from(
+            sample
+                .timing
+                .and_then(|timing| timing.duration())
+                .expect("demuxed fixture sample has a duration"),
+        );
     }
     cuts
 }
@@ -288,7 +274,7 @@ fn idr_only_cuts_only_on_idr() {
 }
 
 #[test]
-fn any_rap_cut_points_equal_the_pre_change_predicate() {
+fn any_rap_cut_points_equal_the_duration_boundary() {
     let mut fixtures: Vec<(String, Video)> = PUBLIC_FIXTURES
         .iter()
         .map(|rel| ((*rel).to_owned(), require_video(rel)))
@@ -305,15 +291,15 @@ fn any_rap_cut_points_equal_the_pre_change_predicate() {
     let mut non_idr_cuts = 0usize;
     for (rel, v) in &fixtures {
         let stream = looped_to_seconds(v);
-        let want = oracle_cuts(&stream, v.spec.timescale.get());
+        let want = expected_cuts(&stream, v.spec.timescale.get());
         assert!(
             !want.is_empty(),
-            "{rel}: oracle found no cut; fixture too weak"
+            "{rel}: timeline found no cut; fixture too weak"
         );
         let got = run(&v.spec, &stream, SegmentCutPolicy::AnyRap);
         assert_eq!(
             got.cuts, want,
-            "{rel}: AnyRap cut points differ from the old predicate"
+            "{rel}: AnyRap cut points differ from the duration boundaries"
         );
         assert_eq!(got.dropped, 0, "{rel}: AnyRap must never drop leading AUs");
         total += want.len();
@@ -608,7 +594,7 @@ fn default_policy_is_any_rap() {
     .expect("segmenter");
     assert_eq!(seg.cut_policy(), SegmentCutPolicy::AnyRap);
     let stream = looped_to_seconds(&v);
-    let want = oracle_cuts(&stream, v.spec.timescale.get());
+    let want = expected_cuts(&stream, v.spec.timescale.get());
     assert!(!want.is_empty());
     let got = run_with(&v.spec, &stream, seg);
     assert_eq!(

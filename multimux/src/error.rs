@@ -394,6 +394,12 @@ pub enum ConfigField {
     RoutesInputListen,
     /// The config field `routes.input.max_object_bytes` failed validation.
     RoutesInputMaxObjectBytes,
+    /// The config field `routes.input.max_in_flight_bytes` failed validation.
+    RoutesInputMaxInFlightBytes,
+    /// The config field `routes.input.max_stored_objects` failed validation.
+    RoutesInputMaxStoredObjects,
+    /// The config field `routes.input.max_stored_bytes` failed validation.
+    RoutesInputMaxStoredBytes,
     /// The config field `routes.input.multicast_group` failed validation.
     RoutesInputMulticastGroup,
     /// The config field `routes.input.multicast_interface` failed validation.
@@ -424,6 +430,12 @@ pub enum ConfigField {
     RoutesOutputsReconnectBackoffSteps,
     /// The config field `routes.outputs[].url` failed validation.
     RoutesOutputsUrl,
+    /// The config field `routes.outputs[].client_certificate` failed validation.
+    RoutesOutputsClientCertificate,
+    /// The config field `routes.outputs[].delete_after_secs` failed validation.
+    RoutesOutputsDeleteAfterSecs,
+    /// The config field `routes.outputs[].playlist_name` failed validation.
+    RoutesOutputsPlaylistName,
     /// The config field `target_duration_secs` failed validation.
     TargetDurationSecs,
     /// The config field `whep_media_sockets_per_ip` failed validation.
@@ -485,6 +497,9 @@ impl ConfigField {
             Self::RoutesInputBodyTimeoutSecs => "routes.input.body_timeout_secs",
             Self::RoutesInputListen => "routes.input.listen",
             Self::RoutesInputMaxObjectBytes => "routes.input.max_object_bytes",
+            Self::RoutesInputMaxInFlightBytes => "routes.input.max_in_flight_bytes",
+            Self::RoutesInputMaxStoredObjects => "routes.input.max_stored_objects",
+            Self::RoutesInputMaxStoredBytes => "routes.input.max_stored_bytes",
             Self::RoutesInputMulticastGroup => "routes.input.multicast_group",
             Self::RoutesInputMulticastInterface => "routes.input.multicast_interface",
             Self::RoutesInputPath => "routes.input.path",
@@ -500,6 +515,9 @@ impl ConfigField {
             Self::RoutesOutputsReconnectBackoffCap => "routes.outputs[].reconnect.backoff.cap",
             Self::RoutesOutputsReconnectBackoffSteps => "routes.outputs[].reconnect.backoff.steps",
             Self::RoutesOutputsUrl => "routes.outputs[].url",
+            Self::RoutesOutputsClientCertificate => "routes.outputs[].client_certificate",
+            Self::RoutesOutputsDeleteAfterSecs => "routes.outputs[].delete_after_secs",
+            Self::RoutesOutputsPlaylistName => "routes.outputs[].playlist_name",
             Self::TargetDurationSecs => "target_duration_secs",
             Self::WhepMediaSocketsPerIp => "whep_media_sockets_per_ip",
             Self::WindowSegments => "window_segments",
