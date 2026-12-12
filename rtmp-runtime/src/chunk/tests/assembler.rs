@@ -1,600 +1,4 @@
-use crate::test_support::MAX_CHUNK_SIZE;
-use broadcast_core::error::BufferTooShort;
-use broadcast_core::wire::U24_LEN;
-
 use super::*;
-
-const MAX_MESSAGE_LEN: u32 = 8 * 1024 * 1024;
-const MAX_CSIDS: usize = 64;
-
-// ── u24 helper ───────────────────────────────────────────────────────
-
-#[test]
-fn u24_round_trip_zero() {
-    let mut buf = [0xFFu8; U24_LEN];
-    Writer::new(&mut buf).u24::<RtmpError>(0, "t").unwrap();
-    assert_eq!(buf, [0, 0, 0]);
-    assert_eq!(Reader::new(&buf).u24("t").unwrap(), 0);
-}
-
-#[test]
-fn u24_round_trip_max() {
-    let mut buf = [0u8; U24_LEN];
-    Writer::new(&mut buf)
-        .u24::<RtmpError>(0x00FF_FFFF, "t")
-        .unwrap();
-    assert_eq!(buf, [0xFF, 0xFF, 0xFF]);
-    assert_eq!(Reader::new(&buf).u24("t").unwrap(), 0x00FF_FFFF);
-}
-
-/// #2269: a too-small output buffer is an output-buffer error, not a
-/// parse-side input-truncation error.
-#[test]
-fn serialize_into_too_small_output_reports_output_buffer_error() {
-    let basic = BasicHeader {
-        fmt: Fmt::Type0,
-        chunk_stream_id: ChunkStreamId::new(9),
-    };
-    let mut buf = [0u8; 0];
-    assert!(matches!(
-        basic.serialize_into(&mut buf),
-        Err(RtmpError::OutputBufferTooSmall(_))
-    ));
-
-    let hdr = MessageHeader::Type0 {
-        timestamp: Timestamp::from_millis(0),
-        message_length: 16,
-        message_type_id: MessageTypeId::Video,
-        message_stream_id: MessageStreamId::new(1),
-    };
-    let mut buf = [0u8; TYPE0_LEN - 1];
-    assert!(matches!(
-        hdr.serialize_into(&mut buf),
-        Err(RtmpError::OutputBufferTooSmall(_))
-    ));
-
-    let hdr = MessageHeader::Type1 {
-        timestamp_delta: Duration::from_millis(0),
-        message_length: 16,
-        message_type_id: MessageTypeId::Video,
-    };
-    let mut buf = [0u8; TYPE1_LEN - 1];
-    assert!(matches!(
-        hdr.serialize_into(&mut buf),
-        Err(RtmpError::OutputBufferTooSmall(_))
-    ));
-
-    let hdr = MessageHeader::Type2 {
-        timestamp_delta: Duration::ZERO,
-    };
-    let mut buf = [0u8; TYPE2_LEN - 1];
-    assert!(matches!(
-        hdr.serialize_into(&mut buf),
-        Err(RtmpError::OutputBufferTooSmall(_))
-    ));
-}
-
-/// #1129: a `message_length` above 24 bits is an error, not masked.
-#[test]
-fn message_length_over_24_bits_is_rejected_not_masked() {
-    let mut buf = [0u8; 16];
-    for hdr in [
-        MessageHeader::Type0 {
-            timestamp: Timestamp::from_millis(0),
-            message_length: 0x0100_0000,
-            message_type_id: MessageTypeId::Video,
-            message_stream_id: MessageStreamId::new(1),
-        },
-        MessageHeader::Type1 {
-            timestamp_delta: Duration::from_millis(0),
-            message_length: 0x0100_0000,
-            message_type_id: MessageTypeId::Video,
-        },
-    ] {
-        assert!(matches!(
-            hdr.serialize_into(&mut buf),
-            Err(RtmpError::FieldOverflow(_))
-        ));
-    }
-    let ok = MessageHeader::Type1 {
-        timestamp_delta: Duration::from_millis(0),
-        message_length: 0x00FF_FFFF,
-        message_type_id: MessageTypeId::Video,
-    };
-    assert!(ok.serialize_into(&mut buf).is_ok());
-}
-
-#[test]
-fn u24_round_trip_mid_value() {
-    let mut buf = [0u8; U24_LEN];
-    Writer::new(&mut buf)
-        .u24::<RtmpError>(0x0012_3456, "t")
-        .unwrap();
-    assert_eq!(buf, [0x12, 0x34, 0x56]);
-    assert_eq!(Reader::new(&buf).u24("t").unwrap(), 0x0012_3456);
-}
-
-// ── Fmt ──────────────────────────────────────────────────────────────
-
-#[test]
-fn fmt_from_bits_round_trip() {
-    for (bits, fmt) in [
-        (0u8, Fmt::Type0),
-        (1, Fmt::Type1),
-        (2, Fmt::Type2),
-        (3, Fmt::Type3),
-    ] {
-        let parsed = Fmt::from_bits(bits).unwrap();
-        assert_eq!(parsed, fmt);
-        assert_eq!(parsed.to_bits(), bits);
-    }
-}
-
-#[test]
-fn fmt_from_bits_out_of_range_is_malformed() {
-    assert!(matches!(
-        Fmt::from_bits(4),
-        Err(RtmpError::Malformed { .. })
-    ));
-}
-
-#[test]
-fn fmt_display_matches_name() {
-    assert_eq!(Fmt::Type0.to_string(), "type 0");
-    assert_eq!(Fmt::Type3.to_string(), "type 3");
-}
-
-// ── BasicHeader: 1-byte form ─────────────────────────────────────────
-
-#[test]
-fn basic_header_one_byte_form_round_trip_build_serialize_parse() {
-    for csid in [BASIC_HEADER_1BYTE_MIN_CSID, 5, BASIC_HEADER_1BYTE_MAX_CSID] {
-        let bh = BasicHeader {
-            fmt: Fmt::Type1,
-            chunk_stream_id: ChunkStreamId::new(csid),
-        };
-        let mut buf = [0u8; 1];
-        let n = bh.serialize_into(&mut buf).unwrap();
-        assert_eq!(n, 1, "csid {csid} must use the 1-byte form");
-        let parsed = BasicHeader::parse(&buf).unwrap();
-        assert_eq!(parsed, bh);
-    }
-}
-
-#[test]
-fn basic_header_one_byte_form_parse_serialize_byte_identical() {
-    // fmt=1 (bits 01), csid=5: byte0 = 0b01_000101 = 0x45.
-    let bytes = [0x45u8];
-    let bh = BasicHeader::parse(&bytes).unwrap();
-    assert_eq!(bh.fmt, Fmt::Type1);
-    assert_eq!(bh.chunk_stream_id.get(), 5);
-    let mut buf = [0u8; 1];
-    bh.serialize_into(&mut buf).unwrap();
-    assert_eq!(buf, bytes);
-}
-
-// ── BasicHeader: 2-byte form ─────────────────────────────────────────
-
-#[test]
-fn basic_header_two_byte_form_round_trip_boundaries() {
-    for csid in [
-        BASIC_HEADER_2BYTE_MIN_CSID,
-        200,
-        BASIC_HEADER_2BYTE_MAX_CSID,
-    ] {
-        let bh = BasicHeader {
-            fmt: Fmt::Type2,
-            chunk_stream_id: ChunkStreamId::new(csid),
-        };
-        let mut buf = [0u8; 2];
-        let n = bh.serialize_into(&mut buf).unwrap();
-        assert_eq!(n, 2, "csid {csid} must use the minimal 2-byte form");
-        let parsed = BasicHeader::parse(&buf).unwrap();
-        assert_eq!(parsed, bh);
-    }
-}
-
-#[test]
-fn basic_header_two_byte_form_parse_serialize_byte_identical() {
-    // fmt=2 (bits 10), marker 0, csid-64 = 0 => csid 64.
-    let bytes = [0b10_000000u8, 0x00];
-    let bh = BasicHeader::parse(&bytes).unwrap();
-    assert_eq!(bh.fmt, Fmt::Type2);
-    assert_eq!(bh.chunk_stream_id.get(), 64);
-    let mut buf = [0u8; 2];
-    bh.serialize_into(&mut buf).unwrap();
-    assert_eq!(buf, bytes);
-}
-
-// ── BasicHeader: 3-byte form ─────────────────────────────────────────
-
-#[test]
-fn basic_header_three_byte_form_round_trip_boundaries() {
-    for csid in [
-        BASIC_HEADER_3BYTE_MIN_CSID,
-        40000,
-        BASIC_HEADER_3BYTE_MAX_CSID,
-    ] {
-        let bh = BasicHeader {
-            fmt: Fmt::Type3,
-            chunk_stream_id: ChunkStreamId::new(csid),
-        };
-        let mut buf = [0u8; 3];
-        let n = bh.serialize_into(&mut buf).unwrap();
-        assert_eq!(n, 3, "csid {csid} must use the 3-byte form");
-        let parsed = BasicHeader::parse(&buf).unwrap();
-        assert_eq!(parsed, bh);
-    }
-}
-
-#[test]
-fn basic_header_three_byte_form_parse_serialize_byte_identical() {
-    // fmt=0, marker 1, csid-64 = 0xFFFF (LE: byte1=0xFF, byte2=0xFF) => csid 65599.
-    let bytes = [0b00_000001u8, 0xFF, 0xFF];
-    let bh = BasicHeader::parse(&bytes).unwrap();
-    assert_eq!(bh.fmt, Fmt::Type0);
-    assert_eq!(bh.chunk_stream_id.get(), BASIC_HEADER_3BYTE_MAX_CSID);
-    let mut buf = [0u8; 3];
-    bh.serialize_into(&mut buf).unwrap();
-    assert_eq!(buf, bytes);
-}
-
-#[test]
-fn basic_header_2byte_and_3byte_csid_are_little_endian() {
-    // csid = 64 + 0x0102 = 0x0142 = 322. 3-byte form: byte1=low=0x02, byte2=high=0x01.
-    let bh = BasicHeader {
-        fmt: Fmt::Type0,
-        chunk_stream_id: ChunkStreamId::new(64 + 0x0102),
-    };
-    let mut buf = [0u8; 3];
-    bh.serialize_into(&mut buf).unwrap();
-    assert_eq!(buf[1], 0x02, "low byte of csid-64 must come first");
-    assert_eq!(buf[2], 0x01, "high byte of csid-64 must come second");
-    assert_eq!(BasicHeader::parse(&buf).unwrap(), bh);
-}
-
-// ── BasicHeader: errors ──────────────────────────────────────────────
-
-#[test]
-fn basic_header_csid_zero_is_malformed_on_serialize() {
-    let bh = BasicHeader {
-        fmt: Fmt::Type0,
-        chunk_stream_id: ChunkStreamId::new(0),
-    };
-    let mut buf = [0u8; 3];
-    assert!(matches!(
-        bh.serialize_into(&mut buf),
-        Err(RtmpError::Malformed { .. })
-    ));
-}
-
-#[test]
-fn basic_header_csid_one_is_malformed_on_serialize() {
-    let bh = BasicHeader {
-        fmt: Fmt::Type0,
-        chunk_stream_id: ChunkStreamId::new(1),
-    };
-    let mut buf = [0u8; 3];
-    assert!(matches!(
-        bh.serialize_into(&mut buf),
-        Err(RtmpError::Malformed { .. })
-    ));
-}
-
-#[test]
-fn basic_header_csid_above_max_is_malformed_on_serialize() {
-    let bh = BasicHeader {
-        fmt: Fmt::Type0,
-        chunk_stream_id: ChunkStreamId::new(BASIC_HEADER_3BYTE_MAX_CSID + 1),
-    };
-    let mut buf = [0u8; 3];
-    assert!(matches!(
-        bh.serialize_into(&mut buf),
-        Err(RtmpError::Malformed { .. })
-    ));
-}
-
-#[test]
-fn basic_header_empty_input_is_buffer_too_short() {
-    assert!(matches!(
-        BasicHeader::parse(&[]),
-        Err(RtmpError::BufferTooShort(BufferTooShort {
-            need: 1,
-            have: 0,
-            ..
-        }))
-    ));
-}
-
-#[test]
-fn basic_header_truncated_two_byte_form_is_buffer_too_short() {
-    let bytes = [0b00_000000u8]; // marker=0 (2-byte form) but only 1 byte given.
-    assert!(matches!(
-        BasicHeader::parse(&bytes),
-        Err(RtmpError::BufferTooShort(BufferTooShort {
-            need: 2,
-            have: 1,
-            ..
-        }))
-    ));
-}
-
-#[test]
-fn basic_header_truncated_three_byte_form_is_buffer_too_short() {
-    let bytes = [0b00_000001u8, 0xAB]; // marker=1 (3-byte form) but only 2 bytes given.
-    assert!(matches!(
-        BasicHeader::parse(&bytes),
-        Err(RtmpError::BufferTooShort(BufferTooShort {
-            need: 3,
-            have: 2,
-            ..
-        }))
-    ));
-}
-
-// ── MessageHeader: Type 0 ────────────────────────────────────────────
-
-#[test]
-fn type0_round_trip_build_serialize_parse_no_extended() {
-    let mh = MessageHeader::Type0 {
-        timestamp: Timestamp::from_millis(0x0011_2233),
-        message_length: 0x0004_5566,
-        message_type_id: MessageTypeId::Video,
-        message_stream_id: MessageStreamId::new(0xAABB_CCDD),
-    };
-    let mut buf = [0u8; TYPE0_LEN];
-    let n = mh.serialize_into(&mut buf).unwrap();
-    assert_eq!(n, TYPE0_LEN);
-    let (parsed, consumed) = MessageHeader::parse(Fmt::Type0, &buf).unwrap();
-    assert_eq!(consumed, TYPE0_LEN);
-    assert_eq!(parsed, mh);
-}
-
-#[test]
-fn type0_parse_serialize_byte_identical_no_extended_and_le_stream_id() {
-    // timestamp = 0x001122 (< marker, no extension).
-    // message_length = 0x334455.
-    // message_type_id = 0x09.
-    // message_stream_id = 0xAABBCCDD, wire LE => DD CC BB AA.
-    let bytes: [u8; TYPE0_LEN] = [
-        0x00, 0x11, 0x22, // timestamp
-        0x33, 0x44, 0x55, // message_length
-        0x09, // message_type_id
-        0xDD, 0xCC, 0xBB, 0xAA, // message_stream_id, little-endian
-    ];
-    let (mh, consumed) = MessageHeader::parse(Fmt::Type0, &bytes).unwrap();
-    assert_eq!(consumed, TYPE0_LEN);
-    assert_eq!(
-        mh,
-        MessageHeader::Type0 {
-            timestamp: Timestamp::from_millis(0x0000_1122),
-            message_length: 0x0033_4455,
-            message_type_id: MessageTypeId::Video,
-            message_stream_id: MessageStreamId::new(0xAABB_CCDD),
-        }
-    );
-    let mut buf = [0u8; TYPE0_LEN];
-    mh.serialize_into(&mut buf).unwrap();
-    assert_eq!(
-        buf, bytes,
-        "byte-identical round trip, LE stream id included"
-    );
-}
-
-#[test]
-fn type0_extended_timestamp_parse_serialize_byte_identical() {
-    // 24-bit timestamp field = sentinel 0xFFFFFF => extended 4-byte BE
-    // timestamp follows, value 0x01020304 (chosen so BE != LE, catching
-    // an endianness bug in the extended field).
-    let bytes: [u8; TYPE0_LEN + 4] = [
-        0xFF, 0xFF, 0xFF, // timestamp sentinel
-        0x00, 0x00, 0x10, // message_length
-        0x08, // message_type_id
-        0x01, 0x00, 0x00, 0x00, // message_stream_id = 1, LE
-        0x01, 0x02, 0x03, 0x04, // extended timestamp, big-endian
-    ];
-    let (mh, consumed) = MessageHeader::parse(Fmt::Type0, &bytes).unwrap();
-    assert_eq!(consumed, TYPE0_LEN + 4);
-    assert_eq!(
-        mh,
-        MessageHeader::Type0 {
-            timestamp: Timestamp::from_millis(0x0102_0304),
-            message_length: 0x0000_0010,
-            message_type_id: MessageTypeId::Audio,
-            message_stream_id: MessageStreamId::new(1),
-        }
-    );
-    let mut buf = [0u8; TYPE0_LEN + 4];
-    let n = mh.serialize_into(&mut buf).unwrap();
-    assert_eq!(n, TYPE0_LEN + 4);
-    assert_eq!(
-        buf, bytes,
-        "extended timestamp path must round-trip byte-identically"
-    );
-}
-
-#[test]
-fn type0_timestamp_exactly_at_marker_boundary_uses_extended_path() {
-    // timestamp == EXTENDED_TIMESTAMP_MARKER exactly: per spec this MUST
-    // still go through the extended-timestamp path (">=", not ">").
-    let mh = MessageHeader::Type0 {
-        timestamp: Timestamp::from_millis(EXTENDED_TIMESTAMP_MARKER),
-        message_length: 10,
-        message_type_id: MessageTypeId::SetChunkSize,
-        message_stream_id: MessageStreamId::new(0),
-    };
-    assert_eq!(mh.serialized_len(), TYPE0_LEN + 4);
-    let mut buf = [0u8; TYPE0_LEN + 4];
-    let n = mh.serialize_into(&mut buf).unwrap();
-    assert_eq!(n, TYPE0_LEN + 4);
-    assert_eq!(
-        &buf[0..3],
-        [0xFF, 0xFF, 0xFF],
-        "24-bit field must be the sentinel"
-    );
-    assert_eq!(
-        &buf[11..15],
-        &EXTENDED_TIMESTAMP_MARKER.to_be_bytes()[..],
-        "extended field carries the real value"
-    );
-    let (parsed, consumed) = MessageHeader::parse(Fmt::Type0, &buf).unwrap();
-    assert_eq!(consumed, TYPE0_LEN + 4);
-    assert_eq!(parsed, mh);
-}
-
-// ── MessageHeader: Type 1 ────────────────────────────────────────────
-
-#[test]
-fn type1_round_trip_build_serialize_parse_no_extended() {
-    let mh = MessageHeader::Type1 {
-        timestamp_delta: Duration::from_millis(20),
-        message_length: 32,
-        message_type_id: MessageTypeId::Audio,
-    };
-    let mut buf = [0u8; TYPE1_LEN];
-    let n = mh.serialize_into(&mut buf).unwrap();
-    assert_eq!(n, TYPE1_LEN);
-    let (parsed, consumed) = MessageHeader::parse(Fmt::Type1, &buf).unwrap();
-    assert_eq!(consumed, TYPE1_LEN);
-    assert_eq!(parsed, mh);
-}
-
-#[test]
-fn type1_extended_timestamp_parse_serialize_byte_identical() {
-    let bytes: [u8; TYPE1_LEN + 4] = [
-        0xFF, 0xFF, 0xFF, // timestamp_delta sentinel
-        0x00, 0x00, 0x20, // message_length
-        0x09, // message_type_id
-        0x0A, 0x0B, 0x0C, 0x0D, // extended timestamp delta, big-endian
-    ];
-    let (mh, consumed) = MessageHeader::parse(Fmt::Type1, &bytes).unwrap();
-    assert_eq!(consumed, TYPE1_LEN + 4);
-    assert_eq!(
-        mh,
-        MessageHeader::Type1 {
-            timestamp_delta: Duration::from_millis(0x0A0B_0C0D),
-            message_length: 0x0000_0020,
-            message_type_id: MessageTypeId::Video,
-        }
-    );
-    let mut buf = [0u8; TYPE1_LEN + 4];
-    mh.serialize_into(&mut buf).unwrap();
-    assert_eq!(buf, bytes);
-}
-
-// ── MessageHeader: Type 2 ────────────────────────────────────────────
-
-#[test]
-fn type2_round_trip_build_serialize_parse_no_extended() {
-    let mh = MessageHeader::Type2 {
-        timestamp_delta: Duration::from_millis(20),
-    };
-    let mut buf = [0u8; TYPE2_LEN];
-    let n = mh.serialize_into(&mut buf).unwrap();
-    assert_eq!(n, TYPE2_LEN);
-    let (parsed, consumed) = MessageHeader::parse(Fmt::Type2, &buf).unwrap();
-    assert_eq!(consumed, TYPE2_LEN);
-    assert_eq!(parsed, mh);
-}
-
-#[test]
-fn type2_extended_timestamp_parse_serialize_byte_identical() {
-    let bytes: [u8; TYPE2_LEN + 4] = [
-        0xFF, 0xFF, 0xFF, // timestamp_delta sentinel
-        0x11, 0x22, 0x33, 0x44, // extended timestamp delta, big-endian
-    ];
-    let (mh, consumed) = MessageHeader::parse(Fmt::Type2, &bytes).unwrap();
-    assert_eq!(consumed, TYPE2_LEN + 4);
-    assert_eq!(
-        mh,
-        MessageHeader::Type2 {
-            timestamp_delta: Duration::from_millis(0x1122_3344),
-        }
-    );
-    let mut buf = [0u8; TYPE2_LEN + 4];
-    mh.serialize_into(&mut buf).unwrap();
-    assert_eq!(buf, bytes);
-}
-
-// ── MessageHeader: Type 3 ────────────────────────────────────────────
-
-#[test]
-fn type3_round_trip_is_zero_bytes() {
-    let mh = MessageHeader::Type3;
-    assert_eq!(mh.serialized_len(), 0);
-    let mut buf: [u8; 0] = [];
-    let n = mh.serialize_into(&mut buf).unwrap();
-    assert_eq!(n, 0);
-    let (parsed, consumed) = MessageHeader::parse(Fmt::Type3, &[]).unwrap();
-    assert_eq!(consumed, 0);
-    assert_eq!(parsed, MessageHeader::Type3);
-}
-
-// ── MessageHeader: errors ────────────────────────────────────────────
-
-#[test]
-fn type0_truncated_input_is_buffer_too_short() {
-    let bytes = [0u8; TYPE0_LEN - 1];
-    assert!(matches!(
-        MessageHeader::parse(Fmt::Type0, &bytes),
-        Err(RtmpError::BufferTooShort(BufferTooShort {
-            need: TYPE0_LEN,
-            ..
-        }))
-    ));
-}
-
-#[test]
-fn type0_extended_marker_but_truncated_extended_field_is_buffer_too_short() {
-    let mut bytes = [0u8; TYPE0_LEN + 2]; // only 2 of the 4 extended bytes.
-    bytes[0] = 0xFF;
-    bytes[1] = 0xFF;
-    bytes[2] = 0xFF;
-    assert!(matches!(
-        MessageHeader::parse(Fmt::Type0, &bytes),
-        Err(RtmpError::BufferTooShort(BufferTooShort {
-            need,
-            ..
-        })) if need == TYPE0_LEN + 4
-    ));
-}
-
-// ── Mutation-check sentinels ─────────────────────────────────────────
-// These pin exact wire-byte expectations (not just self-round-trip),
-// so a serializer that silently drops the extended-timestamp tail, or
-// mis-orders the little-endian message_stream_id, fails a test above:
-// `type0_parse_serialize_byte_identical_no_extended_and_le_stream_id`
-// hand-builds its expected bytes with the stream id reversed from host
-// order, and `type0_extended_timestamp_parse_serialize_byte_identical`
-// hand-builds a 15-byte fixture whose length alone (`TYPE0_LEN + 4`)
-// fails if the extended tail is ever omitted.
-
-#[test]
-fn message_stream_id_le_differs_from_be_for_asymmetric_value() {
-    // Sanity check that our fixture value's LE and BE encodings differ,
-    // so the byte-identical test above truly exercises endianness (a
-    // palindromic value like 0x01010101 would pass either order).
-    let v: u32 = 0xAABB_CCDD;
-    assert_ne!(v.to_le_bytes(), v.to_be_bytes());
-}
-
-// ── ChunkAssembler / ChunkWriter ─────────────────────────────────────
-
-fn msg(
-    csid: u32,
-    timestamp_millis: u32,
-    type_id: MessageTypeId,
-    stream_id: u32,
-    payload: Vec<u8>,
-) -> Message {
-    Message {
-        chunk_stream_id: ChunkStreamId::new(csid),
-        timestamp: Timestamp::from_millis(timestamp_millis),
-        message_type_id: type_id,
-        message_stream_id: MessageStreamId::new(stream_id),
-        payload,
-    }
-}
 
 #[test]
 fn writer_assembler_round_trip_small_message_single_chunk() {
@@ -606,42 +10,6 @@ fn writer_assembler_round_trip_small_message_single_chunk() {
     let out = assembler.push(&bytes).unwrap();
     assert_eq!(out.len(), 1, "one message must come back out");
     assert_eq!(out[0], original);
-}
-
-/// A 16 MiB (2^24) payload cannot fit the 24-bit `message_length` field
-/// (#1129): unfixed, `payload.len() as u32` then the UI24 writer kept
-/// only the low 24 bits, silently misframing the chunk stream with `Ok`.
-#[test]
-fn write_oversized_payload_errors() {
-    let original = msg(4, 0, MessageTypeId::Video, 1, vec![0xABu8; 1 << 24]);
-    let err = ChunkWriter::new().write(&original).unwrap_err();
-    assert!(
-        matches!(
-            err,
-            RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "message_length",
-                ..
-            })
-        ),
-        "expected FieldOverflow for message_length, got {err:?}"
-    );
-}
-
-/// The boundary: exactly (2^24 - 1) bytes still writes and reassembles.
-#[test]
-fn write_max_payload_message_length_field_is_exact() {
-    // ChunkAssembler has its own, separate 8 MiB reassembly cap
-    // (MAX_MESSAGE_LEN) below this field's 16 MiB wire max, so this
-    // checks the written header bytes directly rather than
-    // round-tripping through the assembler.
-    let payload = vec![0xCDu8; (1 << 24) - 1];
-    let original = msg(4, 0, MessageTypeId::Video, 1, payload.clone());
-    let bytes = ChunkWriter::new().write(&original).unwrap();
-
-    // BasicHeader (1 byte, csid 4) + timestamp (3 bytes) precede
-    // message_length (3 bytes, §5.3.1.2.1).
-    let message_length = Reader::at(&bytes, 4).u24("message length").unwrap();
-    assert_eq!(message_length, (1 << 24) - 1);
 }
 
 #[test]
@@ -1980,4 +1348,392 @@ fn reassembling_an_8mib_message_at_chunk_size_one_is_linear_not_quadratic() {
              size 1 — quadratic behaviour crept back in",
         payload.len()
     );
+}
+
+fn msg_on_csid(csid: u32) -> Message {
+    Message {
+        chunk_stream_id: ChunkStreamId::new(csid),
+        timestamp: Timestamp::from_millis(0),
+        message_type_id: MessageTypeId::CommandAmf0,
+        message_stream_id: MessageStreamId::new(1),
+        payload: vec![1, 2, 3],
+    }
+}
+
+#[test]
+fn write_rejects_out_of_range_chunk_stream_id_without_panicking() {
+    let mut w = ChunkWriter::new();
+    for bad in [0u32, 1, 65600, u32::MAX] {
+        match w.write(&msg_on_csid(bad)) {
+            Err(RtmpError::InvalidChunkStreamId { chunk_stream_id }) => {
+                assert_eq!(chunk_stream_id, bad);
+            }
+            other => panic!("csid {bad}: expected InvalidChunkStreamId, got {other:?}"),
+        }
+    }
+    for ok in [2u32, 63, 64, 319, 320, 65599] {
+        assert!(
+            w.write(&msg_on_csid(ok)).is_ok(),
+            "csid {ok} must be accepted"
+        );
+    }
+}
+
+/// csid 320 needs the three-byte basic header form; the assembler derives
+/// the header length from the wire marker.
+#[test]
+fn csid_320_three_byte_basic_header_reassembles() {
+    let mut writer = ChunkWriter::new();
+    let original = Message {
+        chunk_stream_id: ChunkStreamId::new(320),
+        timestamp: Timestamp::from_millis(5),
+        message_type_id: MessageTypeId::Video,
+        message_stream_id: MessageStreamId::new(1),
+        payload: vec![0xAB; 300],
+    };
+    let bytes = writer.write(&original).unwrap();
+    let rel = 320 - BASIC_HEADER_CSID_OFFSET;
+    assert_eq!(bytes[0], BASIC_HEADER_3BYTE_MARKER);
+    assert_eq!(bytes[1], rel as u8);
+    assert_eq!(bytes[2], (rel >> 8) as u8);
+
+    let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+    let out = assembler.push(&bytes).unwrap();
+    assert_eq!(out, vec![original]);
+}
+
+/// Type 1/2 headers that used the Extended Timestamp must make their
+/// Type 3 continuation consume it too, or every later byte mis-frames.
+#[test]
+fn type1_type2_and_type3_extended_timestamp_chunks_reassemble() {
+    const EXT: u32 = 0x0100_0000;
+
+    let mut a = Vec::new();
+    a.push(0x04);
+    a.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0x00, 0x00, 200, 9, 1, 0, 0, 0]);
+    a.extend_from_slice(&EXT.to_be_bytes());
+    a.extend_from_slice(&[0xAAu8; 128]);
+    a.push(0xC4);
+    a.extend_from_slice(&EXT.to_be_bytes());
+    a.extend_from_slice(&[0xABu8; 72]);
+
+    let mut b = Vec::new();
+    b.push(0x44);
+    b.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0x00, 0x00, 200, 8]);
+    b.extend_from_slice(&EXT.to_be_bytes());
+    b.extend_from_slice(&[0xB0u8; 128]);
+    b.push(0xC4);
+    b.extend_from_slice(&EXT.to_be_bytes());
+    b.extend_from_slice(&[0xB1u8; 72]);
+
+    let mut c = Vec::new();
+    c.push(0x84);
+    c.extend_from_slice(&[0xFF, 0xFF, 0xFF]);
+    c.extend_from_slice(&EXT.to_be_bytes());
+    c.extend_from_slice(&[0xC0u8; 128]);
+    c.push(0xC4);
+    c.extend_from_slice(&EXT.to_be_bytes());
+    c.extend_from_slice(&[0xC1u8; 72]);
+
+    let mut wire = Vec::new();
+    wire.extend_from_slice(&a);
+    wire.extend_from_slice(&b);
+    wire.extend_from_slice(&c);
+
+    let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+    let out = assembler.push(&wire).unwrap();
+    assert_eq!(out.len(), 3);
+    assert_eq!(out[0].chunk_stream_id, ChunkStreamId::new(4));
+    assert_eq!(out[0].timestamp.millis(), 0x0100_0000);
+    assert_eq!(out[0].message_type_id, MessageTypeId::Video);
+    assert_eq!(out[0].message_stream_id, MessageStreamId::new(1));
+    assert_eq!(&out[0].payload[..128], &vec![0xAAu8; 128][..]);
+    assert_eq!(&out[0].payload[128..], &vec![0xABu8; 72][..]);
+
+    assert_eq!(out[1].timestamp.millis(), 0x0200_0000);
+    assert_eq!(out[1].message_type_id, MessageTypeId::Audio);
+    assert_eq!(out[1].payload.len(), 200);
+    assert_eq!(&out[1].payload[128..], &vec![0xB1u8; 72][..]);
+
+    assert_eq!(out[2].timestamp.millis(), 0x0300_0000);
+    assert_eq!(out[2].message_type_id, MessageTypeId::Audio);
+    assert_eq!(out[2].message_stream_id, MessageStreamId::new(1));
+    assert_eq!(&out[2].payload[128..], &vec![0xC1u8; 72][..]);
+
+    // The writer's Type 0 + Type 3 framing for the first message is
+    // byte-for-byte the hand-written chunk stream above.
+    let mut writer = ChunkWriter::new();
+    assert_eq!(writer.write(&out[0]).unwrap(), a);
+}
+
+#[test]
+fn message_header_serialized_len_counts_the_extended_timestamp() {
+    let type0_ext = MessageHeader::Type0 {
+        timestamp: Timestamp::from_millis(EXTENDED_TIMESTAMP_MARKER),
+        message_length: 1,
+        message_type_id: MessageTypeId::Video,
+        message_stream_id: MessageStreamId::new(1),
+    };
+    assert_eq!(type0_ext.serialized_len(), 15);
+    let type0 = MessageHeader::Type0 {
+        timestamp: Timestamp::from_millis(EXTENDED_TIMESTAMP_MARKER - 1),
+        message_length: 1,
+        message_type_id: MessageTypeId::Video,
+        message_stream_id: MessageStreamId::new(1),
+    };
+    assert_eq!(type0.serialized_len(), 11);
+
+    let type1_ext = MessageHeader::Type1 {
+        timestamp_delta: Duration::from_millis(u64::from(EXTENDED_TIMESTAMP_MARKER)),
+        message_length: 1,
+        message_type_id: MessageTypeId::Audio,
+    };
+    assert_eq!(type1_ext.serialized_len(), 11);
+    let type1 = MessageHeader::Type1 {
+        timestamp_delta: Duration::from_millis(u64::from(EXTENDED_TIMESTAMP_MARKER - 1)),
+        message_length: 1,
+        message_type_id: MessageTypeId::Audio,
+    };
+    assert_eq!(type1.serialized_len(), 7);
+
+    let type2_ext = MessageHeader::Type2 {
+        timestamp_delta: Duration::from_millis(u64::from(EXTENDED_TIMESTAMP_MARKER)),
+    };
+    assert_eq!(type2_ext.serialized_len(), 7);
+    let type2 = MessageHeader::Type2 {
+        timestamp_delta: Duration::from_millis(u64::from(EXTENDED_TIMESTAMP_MARKER - 1)),
+    };
+    assert_eq!(type2.serialized_len(), 3);
+
+    let mut buf = [0u8; 11];
+    assert_eq!(type1_ext.serialize_into(&mut buf).unwrap(), 11);
+    let mut buf = [0u8; 7];
+    assert_eq!(type2_ext.serialize_into(&mut buf).unwrap(), 7);
+}
+
+/// A Type 1/2 header whose delta passes the top of the 32-bit timestamp
+/// wraps to the sum modulo 2^32.
+#[test]
+fn a_type1_or_type2_delta_past_the_top_wraps_to_the_sum_modulo_2_pow_32() {
+    const MAX_MS: u32 = u32::MAX;
+    let type0 = |length: u32| {
+        let mut bytes = Vec::new();
+        bytes.push(0x04);
+        bytes.extend_from_slice(&[0xFF, 0xFF, 0xFF]);
+        bytes.extend_from_slice(&[0, 0, length as u8]);
+        bytes.push(9);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&MAX_MS.to_be_bytes());
+        bytes
+    };
+    let mut base = type0(1);
+    base.push(0x00); // one payload byte completes the message
+
+    let mut type1 = base.clone();
+    type1.push(0x44);
+    type1.extend_from_slice(&[0x00, 0x00, 0x02, 0x00, 0x00, 0x01, 0x09, 0x00]);
+    let out = ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&type1).unwrap();
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[1].timestamp.millis(), 1);
+
+    let mut type2 = base;
+    type2.push(0x84);
+    type2.extend_from_slice(&[0x00, 0x00, 0x02, 0x00]);
+    let out = ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&type2).unwrap();
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[1].timestamp.millis(), 1);
+}
+
+/// A Type 3 chunk that starts a new message re-applies the inherited
+/// delta; the sum wraps modulo 2^32.
+#[test]
+fn type3_new_message_timestamp_past_the_top_wraps_to_the_sum_modulo_2_pow_32() {
+    const MAX_MS: u32 = u32::MAX;
+    let mut wire = Vec::new();
+    wire.push(0x04);
+    wire.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x01, 0x09, 1, 0, 0, 0]);
+    wire.extend_from_slice(&MAX_MS.to_be_bytes());
+    wire.push(0x00); // completes the one-byte message
+    wire.push(0xC4);
+    wire.extend_from_slice(&MAX_MS.to_be_bytes()); // inherited extended field
+    wire.push(0x00);
+    let out = ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&wire).unwrap();
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[1].timestamp.millis(), u32::MAX - 1);
+}
+
+/// The receive-buffer backstop trips one byte past twice the
+/// in-progress budget.
+#[test]
+fn receive_buffer_backstop_is_twice_the_in_progress_budget() {
+    let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS).with_max_in_progress_bytes(8);
+    assembler.feed(&[0u8; 16]);
+    assert!(assembler.next_message().is_ok());
+
+    let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS).with_max_in_progress_bytes(8);
+    assembler.feed(&[0u8; 17]);
+    match assembler.next_message() {
+        Err(RtmpError::InputBudgetExceeded { max }) => assert_eq!(max, 16),
+        other => panic!("expected InputBudgetExceeded, got {other:?}"),
+    }
+}
+
+#[test]
+fn compact_drops_only_the_consumed_prefix() {
+    let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+    assembler.pending.extend_from_slice(b"abcdef");
+    assembler.cursor = 4;
+    assembler.compact();
+    assert_eq!(assembler.pending.as_slice(), b"ef");
+    assert_eq!(assembler.cursor, 0);
+}
+
+#[test]
+fn swap_pending_returns_only_the_unconsumed_bytes() {
+    let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+    assembler.pending.extend_from_slice(b"abcde");
+    assembler.cursor = 2;
+    let restored = assembler.swap_pending(b"xyz");
+    assert_eq!(restored.as_slice(), b"cde");
+    assert_eq!(assembler.pending.as_slice(), b"xyz");
+    assert_eq!(assembler.cursor, 0);
+}
+
+#[test]
+fn pending_len_counts_the_unparsed_bytes() {
+    let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+    assembler.feed(b"abc");
+    assert_eq!(assembler.pending_len(), 3);
+    assembler.feed(b"de");
+    assert_eq!(assembler.pending_len(), 5);
+}
+
+/// Pre-fix compaction: drain the consumed prefix after every returned
+/// message, before the next one is parsed. Kept as the oracle for the
+/// deferred-compaction path.
+struct OldCompaction {
+    inner: ChunkAssembler,
+}
+
+impl OldCompaction {
+    fn next_message(&mut self) -> Result<Option<Message>> {
+        let message = self.inner.next_message()?;
+        self.inner.compact();
+        Ok(message)
+    }
+}
+
+fn random_u64(state: &mut u64) -> u64 {
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    *state
+}
+
+fn generated_message(csid: u32, timestamp: u32, payload: Vec<u8>) -> Message {
+    Message {
+        chunk_stream_id: ChunkStreamId::new(csid),
+        timestamp: Timestamp::from_millis(timestamp),
+        message_type_id: MessageTypeId::Audio,
+        message_stream_id: MessageStreamId::new(1),
+        payload,
+    }
+}
+
+fn generated_wire(seed: u64, count: usize) -> Vec<u8> {
+    let mut state = seed;
+    let mut writer = ChunkWriter::new();
+    let mut wire = Vec::new();
+    for index in 0..count {
+        let length = (random_u64(&mut state) % 400) as usize;
+        let csid = 3 + (random_u64(&mut state) % 5) as u32;
+        let payload = (0..length).map(|_| random_u64(&mut state) as u8).collect();
+        wire.extend_from_slice(
+            &writer
+                .write(&generated_message(csid, index as u32, payload))
+                .unwrap(),
+        );
+    }
+    wire
+}
+
+fn compare_with_oracle(wire: &[u8], step: usize) {
+    let mut new = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+    let mut old = OldCompaction {
+        inner: ChunkAssembler::new(TEST_CHUNK_LIMITS),
+    };
+    let mut offset = 0usize;
+    while offset < wire.len() || new.pending_len() > 0 {
+        let take = step.min(wire.len() - offset);
+        new.feed(&wire[offset..offset + take]);
+        old.inner.feed(&wire[offset..offset + take]);
+        offset += take;
+        assert_eq!(new.pending_len(), old.inner.pending_len());
+        loop {
+            let got = format!("{:?}", new.next_message());
+            let want = format!("{:?}", old.next_message());
+            assert_eq!(got, want, "message mismatch at offset {offset}");
+            assert_eq!(new.pending_len(), old.inner.pending_len());
+            assert_eq!(new.take_damage(), old.inner.take_damage());
+            if got == "Ok(None)" || got.starts_with("Err(") {
+                break;
+            }
+        }
+        if take == 0 {
+            break;
+        }
+    }
+}
+
+/// A message drained before the next `feed` leaves a deferred cursor in
+/// place; both assemblers must still agree on pending bytes and the
+/// messages that follow.
+fn compare_with_oracle_midfeed(wire: &[u8]) {
+    let mut new = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+    let mut old = OldCompaction {
+        inner: ChunkAssembler::new(TEST_CHUNK_LIMITS),
+    };
+    let split = wire.len() / 2;
+    new.feed(&wire[..split]);
+    old.inner.feed(&wire[..split]);
+    assert_eq!(
+        format!("{:?}", new.next_message()),
+        format!("{:?}", old.next_message())
+    );
+    new.feed(&wire[split..]);
+    old.inner.feed(&wire[split..]);
+    assert_eq!(new.pending_len(), old.inner.pending_len());
+    loop {
+        let got = format!("{:?}", new.next_message());
+        let want = format!("{:?}", old.next_message());
+        assert_eq!(got, want);
+        assert_eq!(new.take_damage(), old.inner.take_damage());
+        if got == "Ok(None)" || got.starts_with("Err(") {
+            break;
+        }
+    }
+}
+
+#[test]
+fn deferred_compaction_matches_per_message_drain() {
+    let generated = generated_wire(0xC0FFEE, 64);
+    compare_with_oracle(&generated, generated.len());
+    compare_with_oracle(&generated, 1);
+    compare_with_oracle(&generated, 97);
+    compare_with_oracle_midfeed(&generated);
+
+    let fixture = test_fixtures::read("flv/av.flv");
+    let mut writer = ChunkWriter::new();
+    let mut wire = Vec::new();
+    for (index, chunk) in fixture.chunks(97).enumerate() {
+        wire.extend_from_slice(
+            &writer
+                .write(&generated_message(6, index as u32, chunk.to_vec()))
+                .unwrap(),
+        );
+    }
+    compare_with_oracle(&wire, wire.len());
+    compare_with_oracle(&wire, 1);
+    compare_with_oracle(&wire, 251);
+    compare_with_oracle_midfeed(&wire);
 }
