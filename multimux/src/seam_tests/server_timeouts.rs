@@ -643,3 +643,44 @@ async fn the_service_factory_listener_enforces_the_per_ip_cap() {
     token.cancel();
     let _ = serve.await;
 }
+
+/// A client that sends its request and half-closes before the response is
+/// ready still receives that response from the admin service-factory path.
+#[tokio::test]
+async fn a_half_closed_client_gets_the_response_from_the_service_listener() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let token = tokio_util::sync::CancellationToken::new();
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_service_with(
+        listener,
+        |_peer| async {
+            tower::service_fn(|_req: hyper::Request<hyper::body::Incoming>| async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                Ok::<_, std::convert::Infallible>(axum::response::Response::new(
+                    axum::body::Body::from("half-close-ok"),
+                ))
+            })
+        },
+        token.clone(),
+        crate::origin::ServeOptions::new(Duration::from_secs(5), Duration::from_secs(5)),
+    ));
+
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    client
+        .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        .await
+        .unwrap();
+    client.shutdown().await.unwrap();
+
+    let mut body = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), client.read_to_end(&mut body))
+        .await
+        .expect("the half-closed client must get a response")
+        .unwrap();
+    let text = String::from_utf8_lossy(&body);
+    assert!(text.starts_with("HTTP/1.1 200"), "response status: {text}");
+    assert!(text.ends_with("half-close-ok"), "response body: {text}");
+
+    token.cancel();
+    let _ = serve.await;
+}
