@@ -461,12 +461,7 @@ impl ObjectDescriptorMember {
         Ok(match tag {
             TAG_ES_DESCRIPTOR => Self::Es(ESDescriptor::parse(bytes)?),
             TAG_ES_ID_INC => Self::EsIdInc(EsIdInc::parse_body(body, width)?),
-            other => Self::Other(UnknownDescriptor {
-                tag: other,
-                size_width: width,
-                data: body.to_vec(),
-                position: 0,
-            }),
+            other => Self::Other(carry_unknown(bytes, other)?),
         })
     }
 }

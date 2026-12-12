@@ -180,12 +180,10 @@ pub(super) fn fullbox_header<'a>(
     fourcc: &[u8; crate::box_types::BOX_TYPE_SIZE],
     what: &'static str,
 ) -> Result<(alloc::borrow::Cow<'a, [u8]>, u8, u32)> {
-    let compact = crate::box_types::compact_form(bytes)?;
-    need_in(&compact, BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE, what)?;
+    let (compact, version, flags) = super::fullbox_compact(bytes, what)?;
     if compact[crate::box_types::BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE] != *fourcc {
         return Err(Error::InvalidInput(what));
     }
-    let (version, flags) = fullbox_version_flags(&compact[FULLBOX_VERSION_OFFSET..]);
     Ok((compact, version, flags))
 }
 

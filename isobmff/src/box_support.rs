@@ -200,6 +200,23 @@ impl ChildOrder {
         self.push_opaque(four_cc);
     }
 
+    /// Keep a parsed child typed or record it as opaque, in both cases in its
+    /// wire position.
+    pub fn keep_or_opaque<T>(
+        &mut self,
+        opaque: &mut Vec<OpaqueBox>,
+        child: &crate::box_types::BoxItem<'_>,
+        parsed: Option<T>,
+    ) -> Option<T> {
+        if parsed.is_some() {
+            self.push(child.four_cc());
+        } else {
+            self.push_opaque(child.four_cc());
+            opaque.push(opaque_child(child));
+        }
+        parsed
+    }
+
     /// Resolve this order into the typed children to emit, in sequence, each
     /// named by its **position** in `typed_four_ccs`.
     ///
@@ -603,6 +620,20 @@ pub(crate) fn keep_or_note<T>(
             None => Err(err),
         },
     }
+}
+
+/// Walk a container's children, reporting an unwalkable tail to `notes`.
+pub(crate) fn open_container<'a>(
+    bytes: &'a [u8],
+    notes: Option<&mut Notes<'_>>,
+) -> Result<Vec<crate::box_types::BoxItem<'a>>> {
+    let parsed = crate::box_types::parse_box(bytes)?.0;
+    let degrade = notes.as_deref().is_some_and(Notes::degrades);
+    let (children, tail) = container_children(parsed.body, degrade)?;
+    if let (Some(tail), Some(notes)) = (tail, notes) {
+        notes.trailing(tail, tail.len());
+    }
+    Ok(children)
 }
 
 /// Capture a sample entry's child region, complete boxes and an unwalkable

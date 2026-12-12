@@ -69,24 +69,18 @@ impl ProducerReferenceTimeBox {
 impl<'a> Parse<'a> for ProducerReferenceTimeBox {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        need_in(
+        let body = parse_typed_body(
             bytes,
+            PRFT_TYPE,
             BOX_HEADER_MIN_SIZE
                 + FULLBOX_EXTRA_SIZE
                 + core::mem::size_of::<u32>()
                 + core::mem::size_of::<u64>()
                 + core::mem::size_of::<u32>(),
             "prft box",
+            "expected prft",
         )?;
-        let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("box header")?;
-        if ty != PRFT_TYPE {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "box_type",
-                ty as u64,
-                "expected prft",
-            )));
-        }
-        Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
+        Self::parse_body(body)
     }
 }
 

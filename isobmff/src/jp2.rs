@@ -18,6 +18,7 @@
 
 use alloc::vec::Vec;
 
+use crate::box_types::typed_body as body_of;
 use broadcast_core::len::{fit_u16, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
@@ -100,18 +101,6 @@ const TYP_COLOUR: u16 = 0;
 const TYP_OPACITY: u16 = 1;
 const TYP_PREMULTIPLIED: u16 = 2;
 const TYP_UNSPECIFIED: u16 = u16::MAX;
-
-fn body_of<'a>(
-    bytes: &'a [u8],
-    fourcc: &[u8; BOX_TYPE_SIZE],
-    what: &'static str,
-) -> Result<&'a [u8]> {
-    let item = parse_box(bytes)?.0;
-    if item.four_cc() != *fourcc || item.to_end() {
-        return Err(Error::InvalidInput(what));
-    }
-    Ok(item.body)
-}
 
 fn emit(
     buf: &mut [u8],
