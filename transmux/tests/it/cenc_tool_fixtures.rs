@@ -26,6 +26,21 @@ const KEY: [u8; 16] = [
     0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
 ];
 
+fn private_demux(rel: &str) -> Option<Collected> {
+    let Some(path) = test_fixtures::private(rel) else {
+        if test_fixtures::private_root().is_some() {
+            panic!("private/fixtures/{rel} is missing from the pinned checkout");
+        }
+        eprintln!("skipping {rel}: private fixtures are not checked out");
+        return None;
+    };
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    Some(
+        media_from_mp4(bytes.as_slice(), CollectMode::Seekable)
+            .unwrap_or_else(|e| panic!("{rel}: {e}")),
+    )
+}
+
 fn demux(name: &str) -> Collected {
     let bytes = test_fixtures::read(&format!("{DIR}/{name}"));
     media_from_mp4(bytes.as_slice(), CollectMode::Seekable)
@@ -665,6 +680,75 @@ fn av1_cbcs_rejects_patterns_outside_the_binding() {
             config(CencScheme::Cbcs, true, true).with_pattern(pattern),
         );
         assert!(stage.is_ok(), "{pattern:?}: {stage:?}");
+    }
+}
+
+/// GPAC's maps of the frame-header plus separate-tile-group clip cover the
+/// path an `OBU_FRAME` alone does not take.
+#[test]
+fn av1_svc_tile_groups_map_equals_gpac() {
+    let Some(clear) = private_demux("video/av1/cenc/src-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+        let Some(oracle) = private_demux(&format!(
+            "video/av1/cenc/gp-{}-av1-svc-L1T2.mp4",
+            scheme.name()
+        )) else {
+            return;
+        };
+        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, true)).expect("config");
+        let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+        assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+        for (index, (have, want)) in ours.tracks[0]
+            .samples
+            .iter()
+            .zip(&oracle.tracks[0].samples)
+            .enumerate()
+        {
+            assert_eq!(
+                subsample_map(have),
+                subsample_map(want),
+                "{scheme} svc sample {index}"
+            );
+        }
+    }
+}
+
+/// Shaka Packager is an independent encryptor; its published AV1 cenc maps
+/// must agree with ours sample for sample.
+#[test]
+fn av1_shaka_packager_map_equals_ours() {
+    for pair in [
+        (
+            "video/av1/cenc/bear-av1.mp4",
+            "video/av1/cenc/bear-av1-cenc.mp4",
+        ),
+        (
+            "video/av1/cenc/bear-av1-320x180-10bit.mp4",
+            "video/av1/cenc/bear-av1-320x180-10bit-cenc.mp4",
+        ),
+    ] {
+        let (Some(clear), Some(oracle)) = (private_demux(pair.0), private_demux(pair.1)) else {
+            return;
+        };
+        let mut stage =
+            CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+        let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+        assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+        for (index, (have, want)) in ours.tracks[0]
+            .samples
+            .iter()
+            .zip(&oracle.tracks[0].samples)
+            .enumerate()
+        {
+            assert_eq!(
+                subsample_map(have),
+                subsample_map(want),
+                "{} sample {index}",
+                pair.1
+            );
+        }
     }
 }
 
