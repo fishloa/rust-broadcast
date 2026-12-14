@@ -48,8 +48,7 @@ assert_eq!(doc, parse_str(std::str::from_utf8(&canonical)?, &limits)?);
 The reader accepts UTF-8 with/without a BOM and UTF-16LE/BE with a BOM.
 Every count is a caller-supplied bound; there is no `Limits::default()`.
 `Profile::Embedded`/`Profile::Server` are preset selectors, not CPIX spec
-enums, so they intentionally have no `name()`/`Display`
-(guard-facing note for whoever wires the label guard).
+enums, so they intentionally have no `name()`/`Display`.
 
 Output differences from input are deliberate: comments are dropped, attribute
 order is normalised, prefixes are fixed (`cpix`, `pskc`, `enc`, `ds`), whitespace

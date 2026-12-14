@@ -5174,6 +5174,7 @@ dependencies = [
  "broadcast-client",
  "broadcast-common",
  "broadcast-core",
+ "broadcast-cpix",
  "broadcast-dash",
  "broadcast-hls",
  "broadcast-matroska",

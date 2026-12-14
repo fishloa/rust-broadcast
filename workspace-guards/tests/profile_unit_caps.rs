@@ -145,6 +145,14 @@ fn check_wire_and_manifest_crates(run: &mut Run) {
         l.xml.max_attribute_bytes
     });
 
+    run.all(|p| match p {
+        Profile::Embedded => broadcast_cpix::Limits::for_profile(broadcast_cpix::Profile::Embedded),
+        Profile::Device => broadcast_cpix::Limits::for_profile(broadcast_cpix::Profile::Embedded),
+        Profile::Server => broadcast_cpix::Limits::for_profile(broadcast_cpix::Profile::Server),
+        Profile::Headend => broadcast_cpix::Limits::for_profile(broadcast_cpix::Profile::Server),
+        _ => broadcast_cpix::Limits::for_profile(broadcast_cpix::Profile::Server),
+    });
+
     let hls = run.all(broadcast_hls::limits::Limits::for_profile);
     run.non_media("hls Limits::max_playlist_bytes", &hls, |l| {
         l.max_playlist_bytes
