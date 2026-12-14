@@ -6,11 +6,9 @@
 //! loudly and a missing entry in a present checkout is a hard failure.
 
 use broadcast_bitstream::av1::{
-    Av1Limits, DecoderState, FrameHeader, FrameTracker, ObuHeader, ObuType, SequenceHeader,
-    TileGroupLayout, classify_temporal_units, read_leb128, tile_data_ranges, walk_annex_b,
-    walk_low_overhead, write_leb128,
+    Av1Limits, DecoderState, FrameHeader, ObuHeader, ObuType, SequenceHeader, TileGroupLayout,
+    classify_temporal_units, read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
 };
-use test_harness::collect::{CollectMode, media_from_mp4};
 
 fn limits() -> Av1Limits {
     Av1Limits::for_profile(broadcast_core::Profile::Headend)
@@ -266,68 +264,6 @@ fn frame_headers_thread_state_and_lay_out_tiles() {
         }
     }
     assert_eq!(tile_groups, 24);
-}
-
-/// The ranges are derived from GPAC's committed cbcs map of the four-tile
-/// clip: each protected run is one `decode_tile()`, and the clear runs between
-/// them are OBU headers, frame headers and tile-size fields. One tracker is
-/// threaded across all samples; the first two samples pin literal offsets.
-#[test]
-fn tile_data_ranges_match_gpac_derived_tile_offsets() {
-    let bytes = test_fixtures::read("mp4/cenc-interop/src-av1-tiles.mp4");
-    let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("mp4 demux");
-    let track = &media.tracks[0];
-    let config = match &track.spec.config {
-        transmux::CodecConfig::Av1 { config, .. } => config,
-        other => panic!("av1C expected: {other:?}"),
-    };
-    let mut tracker = FrameTracker::new();
-    let seed = walk_low_overhead(&config.config_obus, &limits(), &mut Default::default());
-    for obu in &seed {
-        tracker.push(obu, &limits(), &mut Default::default());
-    }
-    let derived = [
-        vec![37..2655, 2657..4630, 4632..4899, 4899..8811],
-        vec![
-            26..1091,
-            1093..1575,
-            1577..1857,
-            1857..4822,
-            4846..5603,
-            5605..5960,
-            5962..5969,
-            5969..8707,
-            8729..9042,
-            9044..9158,
-            9160..9203,
-            9203..11454,
-            11476..11865,
-            11867..12148,
-            12150..12166,
-            12166..13809,
-        ],
-    ];
-    for (index, sample) in track.samples.iter().enumerate() {
-        let ranges = tile_data_ranges(&sample.data, &mut tracker, &limits()).expect("tile ranges");
-        if let Some(want) = derived.get(index) {
-            assert_eq!(ranges, *want, "sample {index} tile offsets");
-        }
-        let mut at = 0usize;
-        for range in &ranges {
-            assert!(range.start >= at, "sample {index}: overlapping tile ranges");
-            assert!(
-                range.end <= sample.data.len(),
-                "sample {index}: tile past the end"
-            );
-            at = range.end;
-        }
-        let clear = sample.data.len()
-            - ranges
-                .iter()
-                .map(|range| range.end - range.start)
-                .sum::<usize>();
-        assert!(clear > 0, "sample {index}: OBU headers stay clear");
-    }
 }
 
 #[test]

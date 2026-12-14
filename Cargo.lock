@@ -402,7 +402,6 @@ dependencies = [
  "test-fixtures",
  "test-harness",
  "thiserror 2.0.21",
- "transmux",
 ]
 
 [[package]]
