@@ -36,11 +36,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use broadcast_core::ids::TrackId;
+use broadcast_core::stage::{Instant, Stage};
 use serde_json::Value;
-use test_harness::cli_run::{Output, run_bytes, run_bytes_forward};
+use test_harness::cli_run::{Output, run_bytes, run_bytes_forward, run_bytes_with};
 use test_harness::collect::{self, CollectMode, Collected, CollectedTrack};
 use transmux::CodecConfig;
 use transmux::UnitLossPolicy;
+use transmux::mux_stage::MuxInput;
 use transmux::cli::{CliError, Container, Opts, OutputFormat, detect_container};
 use transmux::error::Error;
 use transmux::flv::FlvError;
@@ -2765,4 +2767,93 @@ fn cli_matrix_doubled_lossless_ll_hls_msv_agrees() {
         .filter(|(_, level, comment)| *level <= 1 && comment != MSV_RENDITION_REPORT_COMMENT)
         .collect();
     assert!(errors.is_empty(), "mediastreamvalidator: {errors:?}");
+}
+
+struct DropSamples {
+    target: Option<TrackId>,
+    ready: std::collections::VecDeque<MuxInput>,
+    announced: usize,
+    drop_index: usize,
+}
+
+impl DropSamples {
+    fn new(drop_index: usize) -> Self {
+        Self {
+            target: None,
+            ready: std::collections::VecDeque::new(),
+            announced: 0,
+            drop_index,
+        }
+    }
+}
+
+impl Stage for DropSamples {
+    type In<'a> = MuxInput;
+    type Out = MuxInput;
+    type Error = transmux::Error;
+
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> transmux::Result<()> {
+        match input {
+            MuxInput::Track(ref spec) => {
+                if self.announced == self.drop_index {
+                    self.target = Some(spec.track_id);
+                }
+                self.announced += 1;
+                self.ready.push_back(input);
+            }
+            MuxInput::Sample { track, .. } if Some(track) == self.target => {}
+            other => self.ready.push_back(other),
+        }
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Option<MuxInput> {
+        self.ready.pop_front()
+    }
+
+    fn finish(&mut self) -> transmux::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn mkv_empty_track_is_readable() {
+    if !test_fixtures::process::tool_available("ffprobe", "-version") {
+        assert!(!require_tools(), "REQUIRE_FFPROBE=1 but ffprobe is missing");
+        eprintln!("SKIP mkv_empty_track_is_readable: ffprobe is not installed");
+        return;
+    }
+    let input = read("mkv/vorbis.webm");
+    let source = collect::media_from_matroska(&input, CollectMode::Seekable).expect("demux source");
+    assert_eq!(source.tracks.len(), 1, "fixture must have one track");
+    let output = run_bytes_with(
+        &input,
+        &opts(OUTPUTS[7]),
+        DropSamples::new(0),
+        u64::try_from(input.len()).unwrap_or(u64::MAX),
+    )
+    .expect("MKV packaging with an empty track");
+    let Output::Bytes(bytes) = output else {
+        panic!("MKV output is not a byte stream");
+    };
+    let dir = scratch("mkv-empty-track");
+    let path = dir.join("out.mkv");
+    std::fs::write(&path, &bytes).expect("write MKV");
+    let probe = ffprobe(&path).expect("ffprobe opens the MKV with an empty track");
+    let streams = probe
+        .get("streams")
+        .and_then(Value::as_array)
+        .expect("ffprobe streams");
+    assert_eq!(
+        streams.len(),
+        source.tracks.len(),
+        "ffprobe must list the empty track"
+    );
+    let read_back =
+        collect::media_from_matroska(&bytes, CollectMode::Seekable).expect("Matroska read-back");
+    assert_eq!(
+        read_back.tracks.len(),
+        source.tracks.len(),
+        "MatroskaDemux must announce the empty track"
+    );
 }

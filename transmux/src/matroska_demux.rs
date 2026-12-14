@@ -1140,9 +1140,11 @@ impl MatroskaDemux {
                 continue;
             }
             if !self.tracks[index].has_frames() {
-                if !self.tracks[index].announced
-                    && let Some(error) = self.tracks[index].config_error.take()
-                {
+                if self.tracks[index].announced {
+                    self.tracks[index].released = true;
+                    continue;
+                }
+                if let Some(error) = self.tracks[index].config_error.take() {
                     if self.tracks.len() == 1 {
                         return Err(error);
                     }
