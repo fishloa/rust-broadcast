@@ -4,6 +4,8 @@
 
 ### Added
 
+- `vpcc-bitstream-mismatch`: compare a `vpcC` record with the VP9 bitstream of its track (profile, bit depth, chroma subsampling, full range and frame dimensions) (#4543).
+
 - DVB-DASH profile rules: `check_dash_mpd` applies twenty-four rules of ETSI TS 103 285 V1.4.1 clause 4 (dimensions, segment lists, xlink, video Role main, live and On Demand AdaptationSet and Representation constraints, `@availabilityTimeOffset` and the low-latency ServiceDescription, video attributes, UTCTiming) to an MPD whose `@profiles` names a DVB DASH profile. Each rule is a typed `DvbDashRule` with its clause and severity (#4539).
 
 ### Changed

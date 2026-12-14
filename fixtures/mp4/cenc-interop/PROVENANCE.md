@@ -35,3 +35,22 @@ Multi-tile AV1 clip (each temporal unit carries four tiles per frame, some carry
   -svtav1-params tile-columns=1:tile-rows=1 -pix_fmt yuv420p`, fragmented with Bento4 `mp4fragment --fragment-duration 500`.
 - `gp-cenc-av1-tiles.mp4`, `gp-cbcs-av1-tiles.mp4`: GPAC 26.07 `cecrypt` over the progressive FFmpeg output, with the
   `cenc` and `cbcs` DRM files described above (same key, KID and first IV).
+
+VP9 clip (`src-vp9-superframe.mp4`, `src-vp9-progressive.mp4`, `src-vp9.mp4`:
+
+- `src-vp9-progressive.mp4`: FFmpeg 8.1.2,
+  `ffmpeg -f lavfi -i testsrc2=size=640x360:rate=25 -t 1 -c:v libvpx-vp9
+  -auto-alt-ref 1 -lag-in-frames 16 -tile-columns 1 -g 12 -b:v 500k -pix_fmt yuv420p`.
+- `src-vp9-superframe.mp4`: Bento4 `mp4fragment --fragment-duration 500
+  src-vp9-progressive.mp4 src-vp9-superframe.mp4`; `src-vp9.mp4` is a copy
+  under the name the shared decrypt loop uses. The clip carries one frame per
+  sample (0 superframe-indexed samples in 25 packets) because libvpx 1.14 in
+  this FFmpeg build emits no hidden altrefs with these options; the parser
+  still splits a superframe when one is present.
+- `gp-cenc-vp9-superframe.mp4`: GPAC 26.07 `gpac -i src-vp9-progressive.mp4
+  cecrypt:cfile=cenc.xml -o gp-cenc-vp9-superframe.mp4:frag:cdur=0.5` with
+  `CENC AES-CTR`, 8-byte IV, KID `ffeeddccbbaa99887766554433221100`, key
+  `00112233445566778899aabbccddeeff`, first IV `0123456789abcdef`.
+- GPAC 26.07 refuses `cbcs` for VP9 ("Encryption mode cbcs is not supported
+  with VP8/VP9, only cenc is"), so the `cbcs` clear-header map is checked by
+  the unit test in `cenc_encrypt.rs` rather than by a GPAC file.

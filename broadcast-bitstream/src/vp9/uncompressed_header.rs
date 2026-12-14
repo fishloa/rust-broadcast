@@ -460,6 +460,16 @@ impl Vp9StreamState {
         Ok(())
     }
 
+    /// Record only the frame size a reference slot carries. Colour stays
+    /// unknown when the caller has no `vpcC` facts for it.
+    pub fn observe_size(&mut self, slot: usize, size: FrameSize) -> Result<()> {
+        if slot >= REF_SLOTS {
+            return Err(invalid("ref_frame_idx", slot as u64, "0..=7"));
+        }
+        self.sizes[slot] = Some(size);
+        Ok(())
+    }
+
     /// Colour inherited from a reference slot.
     #[must_use]
     pub const fn slot_color(&self, slot: usize) -> Option<ColorConfig> {
@@ -783,6 +793,7 @@ impl Vp9FrameHeader {
             )
         });
         header.tile_info = Some(read_tile_info(&mut reader, mi)?);
+
         let declared = read_field(&mut reader, HEADER_SIZE_BITS, "header_size_in_bytes")?;
         header.header_size_in_bytes = declared as u16;
         while !reader.is_byte_aligned() {
@@ -966,7 +977,7 @@ fn read_inter_header(
         if let Some(dimensions) = dimensions.as_mut() {
             read_render_size(reader, dimensions)?;
         }
-        header.allow_high_precision_mv = Some(read_flag(reader, "allow_high_precision_mv")?);
+                header.allow_high_precision_mv = Some(read_flag(reader, "allow_high_precision_mv")?);
         let switchable = read_flag(reader, "is_filter_switchable")?;
         let filter = if switchable {
             INTERP_SWITCHABLE

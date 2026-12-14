@@ -1,0 +1,261 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--MP4Box dump trace-->
+<IsoMediaFile xmlns="urn:mpeg:isobmff:schema:file:2016" Name="gp-cenc-vp9-superframe.mp4">
+<FileTypeBox Size="24" Type="ftyp" Specification="p12" Container="file otyp" MajorBrand="isom" MinorVersion="1">
+<BrandEntry AlternateBrand="isom"/>
+<BrandEntry AlternateBrand="iso5"/>
+</FileTypeBox>
+<FreeSpaceBox Size="58" Type="free" Specification="p12" Container="*" dataSize="50">
+</FreeSpaceBox>
+<MovieBox Size="839" Type="moov" Specification="p12" Container="file" >
+<MovieHeaderBox Size="108" Type="mvhd" Version="0" Flags="0" Specification="p12" Container="moov" CreationTime="3880133776" ModificationTime="3880133776" TimeScale="1000" Duration="0" NextTrackID="2">
+</MovieHeaderBox>
+<MovieExtendsBox Size="56" Type="mvex" Specification="p12" Container="moov" >
+<MovieExtendsHeaderBox Size="16" Type="mehd" Version="0" Flags="0" Specification="p12" Container="mvex" fragmentDuration="1000" >
+</MovieExtendsHeaderBox>
+<TrackExtendsBox Size="32" Type="trex" Version="0" Flags="0" Specification="p12" Container="mvex" TrackID="1" SampleDescriptionIndex="1" SampleDuration="512" SampleSize="0">
+<DefaultSampleFlags IsLeading="0" SampleDependsOn="0" SampleIsDependedOn="0" SampleHasRedundancy="0" SamplePadding="0" SampleSync="0" SampleDegradationPriority="0"/>
+</TrackExtendsBox>
+</MovieExtendsBox>
+<TrackBox Size="561" Type="trak" Specification="p12" Container="moov" >
+<TrackHeaderBox Size="92" Type="tkhd" Version="0" Flags="7" Specification="p12" Container="trak extk" CreationTime="0" ModificationTime="3880133776" TrackID="1" Duration="0" Width="640.00" Height="360.00">
+<Matrix m11="0x00010000" m12="0x00000000" m13="0x00000000" m21="0x00000000" m22="0x00010000" m23="0x00000000" m31="0x00000000" m32="0x00000000" m33="0x40000000"/>
+</TrackHeaderBox>
+<MediaBox Size="461" Type="mdia" Specification="p12" Container="trak" >
+<MediaHeaderBox Size="32" Type="mdhd" Version="0" Flags="0" Specification="p12" Container="mdia" CreationTime="0" ModificationTime="3880133776" TimeScale="12800" Duration="0" LanguageCode="und">
+</MediaHeaderBox>
+<HandlerBox Size="53" Type="hdlr" Version="0" Flags="0" Specification="p12" Container="mdia meta minf" hdlrType="vide" Name="Bento4 Video Handler" reserved1="0" reserved2="data:application/octet-string,000000000000000000000000">
+</HandlerBox>
+<MediaInformationBox Size="368" Type="minf" Specification="p12" Container="mdia" >
+<VideoMediaHeaderBox Size="20" Type="vmhd" Version="0" Flags="1" Specification="p12" Container="minf" >
+</VideoMediaHeaderBox>
+<DataInformationBox Size="36" Type="dinf" Specification="p12" Container="minf meta" >
+<DataReferenceBox Size="28" Type="dref" Version="0" Flags="0" Specification="p12" Container="dinf" >
+<URLDataEntryBox Size="12" Type="url " Version="0" Flags="1" Specification="p12" Container="dref" >
+<!--Data is contained in the movie file-->
+</URLDataEntryBox>
+</DataReferenceBox>
+</DataInformationBox>
+<SampleTableBox Size="304" Type="stbl" Specification="p12" Container="minf" >
+<SampleDescriptionBox Size="228" Type="stsd" Version="0" Flags="0" Specification="p12" Container="stbl" >
+<MPEGVisualSampleDescriptionBox Size="212" Type="encv" Specification="p12" Container="stsd"  DataReferenceIndex="1" Width="640" Height="360" XDPI="72" YDPI="72" BitDepth="24" CompressorName="VPC Coding"
+>
+<VPConfigurationBox>
+<VPConfig profile="0" level="21" bit_depth="8" chroma_subsampling="1" video_fullRange_flag="0" colour_primaries="2" transfer_characteristics="2" matrix_coefficients="2" codec_initdata_size="0">
+</VPConfig>
+</VPConfigurationBox>
+<FieldInfoBox Size="10" Type="fiel" Specification="apple" Container="video_sample_entry" count="1" order="0">
+</FieldInfoBox>
+<PixelAspectRatioBox Size="16" Type="pasp" Specification="p12" Container="video_sample_entry ipco" hSpacing="1" vSpacing="1" >
+</PixelAspectRatioBox>
+<ProtectionSchemeInfoBox Size="80" Type="sinf" Specification="p12" Container="ipro sample_entry" >
+<OriginalFormatBox Size="12" Type="frma" Specification="p12" Container="sinf rinf" data_format="vp09">
+</OriginalFormatBox>
+<SchemeTypeBox Size="20" Type="schm" Version="0" Flags="0" Specification="p12" Container="sinf rinf" scheme_type="cenc" scheme_version="65536" >
+</SchemeTypeBox>
+<SchemeInformationBox Size="40" Type="schi" Specification="p12" Container="sinf rinf" >
+<TrackEncryptionBox Size="32" Type="tenc" Version="0" Flags="0" Specification="cenc" Container="schi" isEncrypted="1" IV_size="8" KID="0xFFEEDDCCBBAA99887766554433221100">
+</TrackEncryptionBox>
+</SchemeInformationBox>
+</ProtectionSchemeInfoBox>
+</MPEGVisualSampleDescriptionBox>
+</SampleDescriptionBox>
+<TimeToSampleBox Size="16" Type="stts" Version="0" Flags="0" Specification="p12" Container="stbl" EntryCount="0">
+<!-- counted 0 samples in STTS entries -->
+</TimeToSampleBox>
+<SampleToChunkBox Size="16" Type="stsc" Version="0" Flags="0" Specification="p12" Container="stbl" EntryCount="0">
+<!-- counted 0 samples in STSC entries (could be less than sample count) -->
+</SampleToChunkBox>
+<SampleSizeBox Size="20" Type="stsz" Version="0" Flags="0" Specification="p12" Container="stbl" SampleCount="0">
+<!--WARNING: No Sample Size indications-->
+</SampleSizeBox>
+<ChunkOffsetBox Size="16" Type="stco" Version="0" Flags="0" Specification="p12" Container="stbl" EntryCount="0">
+<!--Warning: No Chunk Offsets indications-->
+</ChunkOffsetBox>
+</SampleTableBox>
+</MediaInformationBox>
+</MediaBox>
+</TrackBox>
+<UserDataBox Size="106" Type="udta" Specification="p12" Container="moov trak moof traf" >
+<MetaBox Size="98" Type="meta" Version="0" Flags="0" Specification="p12" Container="file moov trak moof traf udta" >
+<HandlerBox Size="33" Type="hdlr" Version="0" Flags="0" Specification="p12" Container="mdia meta minf" hdlrType="mdir" Name="" reserved1="0" reserved2="data:application/octet-string,000000000000000000000000">
+</HandlerBox>
+<ItemListBox Size="53" Type="ilst" Specification="apple" Container="meta" >
+<tool Size="45" Type="©too" Specification="apple" Container="ilst data"  value="GPAC-26.07-revrelease" >
+<data Size="37" Type="data" Version="0" Flags="1" Specification="apple" Container="ilst *" >
+</data>
+</tool>
+</ItemListBox>
+</MetaBox>
+</UserDataBox>
+</MovieBox>
+<MovieFragmentBox Size="453" Type="moof" Specification="p12" Container="file" TrackFragments="1">
+<MovieFragmentHeaderBox Size="16" Type="mfhd" Version="0" Flags="0" Specification="p12" Container="moof" FragmentSequenceNumber="1">
+</MovieFragmentHeaderBox>
+<TrackFragmentBox Size="429" Type="traf" Specification="p12" Container="moof" >
+<TrackFragmentHeaderBox Size="16" Type="tfhd" Version="0" Flags="131072" Specification="p12" Container="traf" TrackID="1" BaseDataOffset="moof">
+</TrackFragmentHeaderBox>
+<SampleAuxiliaryInfoSizeBox Size="17" Type="saiz" Version="0" Flags="0" Specification="p12" Container="stbl traf" default_sample_info_size="16" sample_count="13">
+</SampleAuxiliaryInfoSizeBox>
+<SampleAuxiliaryInfoOffsetBox Size="24" Type="saio" Version="1" Flags="0" Specification="p12" Container="stbl traf" entry_count="1">
+<SAIChunkOffset offset="105"/>
+</SampleAuxiliaryInfoOffsetBox>
+<SampleEncryptionBox Size="224" Type="senc" Specification="cenc" Container="trak traf" sampleCount="13">
+<FullBoxInfo Version="0" Flags="0x2"/>
+<SampleEncryptionEntry sampleNumber="1" IV_size="8" IV="0x0123456789ABCDEF" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="21" NumEncryptedBytes="10656"/>
+<!-- counted 10677 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="2" IV_size="8" IV="0x0123456789ABCDF0" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="23" NumEncryptedBytes="4656"/>
+<!-- counted 4679 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="3" IV_size="8" IV="0x0123456789ABCDF1" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="22" NumEncryptedBytes="1072"/>
+<!-- counted 1094 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="4" IV_size="8" IV="0x0123456789ABCDF2" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="23" NumEncryptedBytes="704"/>
+<!-- counted 727 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="5" IV_size="8" IV="0x0123456789ABCDF3" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="13" NumEncryptedBytes="592"/>
+<!-- counted 605 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="6" IV_size="8" IV="0x0123456789ABCDF4" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="12" NumEncryptedBytes="640"/>
+<!-- counted 652 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="7" IV_size="8" IV="0x0123456789ABCDF5" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="10" NumEncryptedBytes="3312"/>
+<!-- counted 3322 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="8" IV_size="8" IV="0x0123456789ABCDF6" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="21" NumEncryptedBytes="944"/>
+<!-- counted 965 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="9" IV_size="8" IV="0x0123456789ABCDF7" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="22" NumEncryptedBytes="912"/>
+<!-- counted 934 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="10" IV_size="8" IV="0x0123456789ABCDF8" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="17" NumEncryptedBytes="896"/>
+<!-- counted 913 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="11" IV_size="8" IV="0x0123456789ABCDF9" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="12" NumEncryptedBytes="912"/>
+<!-- counted 924 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="12" IV_size="8" IV="0x0123456789ABCDFA" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="18" NumEncryptedBytes="1104"/>
+<!-- counted 1122 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="13" IV_size="8" IV="0x0123456789ABCDFB" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="21" NumEncryptedBytes="11312"/>
+<!-- counted 11333 bytes for entry -->
+</SampleEncryptionEntry>
+</SampleEncryptionBox>
+<TrackRunBox Size="116" Type="trun" Version="0" Flags="1537" Specification="p12" Container="traf" SampleCount="12" DataOffset="461">
+<TrackRunEntry Size="10677" SamplePadding="0" Sync="1" DegradationPriority="0" IsLeading="0" DependsOn="2" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="4679" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="1094" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="727" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="605" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="652" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="3322" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="965" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="934" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="913" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="924" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="1122" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+</TrackRunBox>
+<TrackRunBox Size="24" Type="trun" Version="0" Flags="1536" Specification="p12" Container="traf" SampleCount="1">
+<TrackRunEntry Size="11333" SamplePadding="0" Sync="1" DegradationPriority="0" IsLeading="0" DependsOn="2" IsDependedOn="0" HasRedundancy="0"/>
+</TrackRunBox>
+</TrackFragmentBox>
+</MovieFragmentBox>
+<MediaDataBox Size="37955" Type="mdat" Specification="p12" Container="file" dataSize="37947">
+</MediaDataBox>
+<MovieFragmentBox Size="429" Type="moof" Specification="p12" Container="file" TrackFragments="1">
+<MovieFragmentHeaderBox Size="16" Type="mfhd" Version="0" Flags="0" Specification="p12" Container="moof" FragmentSequenceNumber="2">
+</MovieFragmentHeaderBox>
+<TrackFragmentBox Size="405" Type="traf" Specification="p12" Container="moof" >
+<TrackFragmentHeaderBox Size="16" Type="tfhd" Version="0" Flags="131072" Specification="p12" Container="traf" TrackID="1" BaseDataOffset="moof">
+</TrackFragmentHeaderBox>
+<SampleAuxiliaryInfoSizeBox Size="17" Type="saiz" Version="0" Flags="0" Specification="p12" Container="stbl traf" default_sample_info_size="16" sample_count="12">
+</SampleAuxiliaryInfoSizeBox>
+<SampleAuxiliaryInfoOffsetBox Size="24" Type="saio" Version="1" Flags="0" Specification="p12" Container="stbl traf" entry_count="1">
+<SAIChunkOffset offset="105"/>
+</SampleAuxiliaryInfoOffsetBox>
+<SampleEncryptionBox Size="208" Type="senc" Specification="cenc" Container="trak traf" sampleCount="12">
+<FullBoxInfo Version="0" Flags="0x2"/>
+<SampleEncryptionEntry sampleNumber="1" IV_size="8" IV="0x0123456789ABCDFC" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="15" NumEncryptedBytes="1024"/>
+<!-- counted 1039 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="2" IV_size="8" IV="0x0123456789ABCDFD" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="23" NumEncryptedBytes="1152"/>
+<!-- counted 1175 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="3" IV_size="8" IV="0x0123456789ABCDFE" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="20" NumEncryptedBytes="992"/>
+<!-- counted 1012 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="4" IV_size="8" IV="0x0123456789ABCDFF" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="11" NumEncryptedBytes="1056"/>
+<!-- counted 1067 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="5" IV_size="8" IV="0x0123456789ABCE00" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="15" NumEncryptedBytes="1008"/>
+<!-- counted 1023 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="6" IV_size="8" IV="0x0123456789ABCE01" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="25" NumEncryptedBytes="4512"/>
+<!-- counted 4537 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="7" IV_size="8" IV="0x0123456789ABCE02" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="20" NumEncryptedBytes="1120"/>
+<!-- counted 1140 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="8" IV_size="8" IV="0x0123456789ABCE03" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="21" NumEncryptedBytes="912"/>
+<!-- counted 933 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="9" IV_size="8" IV="0x0123456789ABCE04" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="18" NumEncryptedBytes="880"/>
+<!-- counted 898 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="10" IV_size="8" IV="0x0123456789ABCE05" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="18" NumEncryptedBytes="912"/>
+<!-- counted 930 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="11" IV_size="8" IV="0x0123456789ABCE06" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="25" NumEncryptedBytes="944"/>
+<!-- counted 969 bytes for entry -->
+</SampleEncryptionEntry>
+<SampleEncryptionEntry sampleNumber="12" IV_size="8" IV="0x0123456789ABCE07" SubsampleCount="1">
+<SubSampleEncryptionEntry NumClearBytes="31" NumEncryptedBytes="11120"/>
+<!-- counted 11151 bytes for entry -->
+</SampleEncryptionEntry>
+</SampleEncryptionBox>
+<TrackRunBox Size="108" Type="trun" Version="0" Flags="1537" Specification="p12" Container="traf" SampleCount="11" DataOffset="437">
+<TrackRunEntry Size="1039" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="1175" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="1012" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="1067" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="1023" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="4537" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="1140" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="933" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="898" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="930" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+<TrackRunEntry Size="969" SamplePadding="0" Sync="0" DegradationPriority="0" IsLeading="0" DependsOn="1" IsDependedOn="0" HasRedundancy="0"/>
+</TrackRunBox>
+<TrackRunBox Size="24" Type="trun" Version="0" Flags="1536" Specification="p12" Container="traf" SampleCount="1">
+<TrackRunEntry Size="11151" SamplePadding="0" Sync="1" DegradationPriority="0" IsLeading="0" DependsOn="2" IsDependedOn="0" HasRedundancy="0"/>
+</TrackRunBox>
+</TrackFragmentBox>
+</MovieFragmentBox>
+<MediaDataBox Size="25882" Type="mdat" Specification="p12" Container="file" dataSize="25874">
+</MediaDataBox>
+</IsoMediaFile>

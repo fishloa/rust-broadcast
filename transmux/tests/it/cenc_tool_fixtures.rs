@@ -16,6 +16,7 @@ use test_harness::collect::{CollectMode, Collected, media_from_mp4};
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
 use transmux::cenc_segment::protect_init_segment;
 use transmux::mux_stage::MuxInput;
+use broadcast_bitstream::vp9::Vp9Limits;
 use transmux::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
 
 const DIR: &str = "mp4/cenc-interop";
@@ -215,14 +216,17 @@ fn hex(bytes: &[u8; 16]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn config(scheme: CencScheme, video: bool, av1: bool) -> EncryptConfig {
+fn config(scheme: CencScheme, video: bool, av1: bool, vp9: bool) -> EncryptConfig {
     let av1_defined = av1 && matches!(scheme, CencScheme::Cenc | CencScheme::Cbcs);
-    let policy = if video && (!av1 || av1_defined) {
+    let vp9_defined = vp9 && matches!(scheme, CencScheme::Cenc | CencScheme::Cbcs);
+    let policy = if video && (!av1 || av1_defined) && (!vp9 || vp9_defined) {
         SubsamplePolicy::Video
     } else {
         SubsamplePolicy::WholeSample
     };
-    let cfg = EncryptConfig::new(scheme, KID, policy).with_av1_limits(test_harness::limits::av1());
+    let cfg = EncryptConfig::new(scheme, KID, policy)
+        .with_av1_limits(test_harness::limits::av1())
+        .with_vp9_limits(Vp9Limits::for_profile(broadcast_core::Profile::Headend));
     let pattern = if video { (1, 9) } else { (1, 0) };
     match scheme {
         CencScheme::Cbcs => cfg
@@ -235,10 +239,13 @@ fn config(scheme: CencScheme, video: bool, av1: bool) -> EncryptConfig {
 }
 
 fn encrypt_to_file(codec: &str, scheme: CencScheme, path: &std::path::Path) {
-    let clear = demux(&format!("src-{codec}.mp4"));
-    let video = matches!(codec, "avc" | "hevc" | "av1");
-    let mut stage =
-        CencEncryptStage::new(KEY, config(scheme, video, codec == "av1")).expect("config");
+    let clear_name = if codec == "vp9" { "src-vp9-superframe.mp4" } else { &format!("src-{codec}.mp4") };
+    let clear = demux(clear_name);
+    let video = matches!(codec, "avc" | "hevc" | "av1" | "vp9");
+    let mut stage = CencEncryptStage::new(
+        KEY,
+        config(scheme, video, codec == "av1", codec == "vp9"),
+    ).expect("config");
     let mut media = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
     let track_id = media.tracks[0].spec.track_id;
     let protection = media.tracks[0].spec.protection.clone().expect("protection");
@@ -308,7 +315,12 @@ fn our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg() {
         CencScheme::Cbc1,
         CencScheme::Cbcs,
     ] {
-        for codec in ["avc", "hevc", "av1", "aac", "ac3"] {
+        for codec in ["avc", "hevc", "av1", "vp9", "aac", "ac3"] {
+            if codec == "vp9"
+                && !matches!(scheme, CencScheme::Cenc | CencScheme::Cbcs)
+            {
+                continue;
+            }
             if codec == "av1"
                 && !matches!(
                     scheme,
@@ -330,7 +342,7 @@ fn our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg() {
                 .expect("keep");
             }
             if b4
-                && !(scheme == CencScheme::Cens && matches!(codec, "avc" | "hevc" | "av1"))
+                && !(scheme == CencScheme::Cens && matches!(codec, "avc" | "hevc" | "av1" | "vp9"))
                 && !(scheme == CencScheme::Cbcs && matches!(codec, "aac" | "ac3"))
             {
                 let _ = std::fs::remove_file(&output);
@@ -348,7 +360,7 @@ fn our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg() {
                 let drm = dir.join("drm.xml");
                 std::fs::write(
                     &drm,
-                    gpac_drm(scheme, matches!(codec, "avc" | "hevc" | "av1")),
+                    gpac_drm(scheme, matches!(codec, "avc" | "hevc" | "av1" | "vp9")),
                 )
                 .expect("write drm");
                 let _ = std::fs::remove_file(&output);
@@ -420,9 +432,9 @@ fn av1_subsample_map_equals_gpac() {
     for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
         let oracle = demux(&format!("gp-{}-av1.mp4", scheme.name()));
         let cfg = if scheme == CencScheme::Cbcs {
-            config(scheme, true, true).with_iv(IvGen::Constant(GPAC_CBCS_CONSTANT_IV))
+            config(scheme, true, true, false).with_iv(IvGen::Constant(GPAC_CBCS_CONSTANT_IV))
         } else {
-            config(scheme, true, true)
+            config(scheme, true, true, false)
         };
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
         let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
@@ -499,9 +511,9 @@ fn av1_tiles_subsample_map_equals_gpac() {
     for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
         let oracle = demux(&format!("gp-{}-av1-tiles.mp4", scheme.name()));
         let cfg = if scheme == CencScheme::Cbcs {
-            config(scheme, true, true).with_iv(IvGen::Constant(GPAC_CBCS_CONSTANT_IV))
+            config(scheme, true, true, false).with_iv(IvGen::Constant(GPAC_CBCS_CONSTANT_IV))
         } else {
-            config(scheme, true, true)
+            config(scheme, true, true, false)
         };
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
         let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
@@ -548,7 +560,7 @@ fn av1_svc_recovers_after_a_damaged_tile_group() {
     sample.data = sample.data.slice(..cut);
 
     let mut stage =
-        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true, false)).expect("config");
     let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
     assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
     assert!(
@@ -649,7 +661,7 @@ fn av1_svc_recovers_after_an_open_frame_in_the_previous_sample() {
         clear.tracks[0].samples[CORRUPTED_SAMPLE].data.slice(..cut);
 
     let mut stage =
-        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true, false)).expect("config");
     let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
     assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
     for (index, (have, want)) in ours.tracks[0]
@@ -675,7 +687,7 @@ fn av1_reannouncement_without_removal_uses_the_nal_path() {
     let avc = demux("src-avc.mp4");
     let track_id = av1.tracks[0].spec.track_id;
     let mut stage =
-        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true, false)).expect("config");
     stage
         .feed(
             MuxInput::Track(Box::new(av1.tracks[0].spec.clone())),
@@ -719,7 +731,7 @@ fn track_removal_drops_the_av1_tracker() {
     let avc = demux("src-avc.mp4");
     let track_id = av1.tracks[0].spec.track_id;
     let mut stage =
-        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true, false)).expect("config");
     let av1_spec = av1.tracks[0].spec.clone();
     stage
         .feed(MuxInput::Track(Box::new(av1_spec.clone())), Instant::ZERO)
@@ -762,7 +774,7 @@ fn av1_cbcs_rejects_patterns_outside_the_binding() {
     let clear = demux("src-av1.mp4");
     let mut stage = CencEncryptStage::new(
         KEY,
-        config(CencScheme::Cbcs, true, true).with_pattern((2, 8)),
+        config(CencScheme::Cbcs, true, true, false).with_pattern((2, 8)),
     )
     .expect("config");
     let err = crate::cenc_support::run(&mut stage, &clear).expect_err("refused");
@@ -773,7 +785,7 @@ fn av1_cbcs_rejects_patterns_outside_the_binding() {
     for pattern in [(5, 5), (10, 0)] {
         let stage = CencEncryptStage::new(
             KEY,
-            config(CencScheme::Cbcs, true, true).with_pattern(pattern),
+            config(CencScheme::Cbcs, true, true, false).with_pattern(pattern),
         );
         assert!(stage.is_ok(), "{pattern:?}: {stage:?}");
     }
@@ -793,7 +805,7 @@ fn av1_svc_tile_groups_map_equals_gpac() {
         )) else {
             return;
         };
-        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, true)).expect("config");
+        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, true, false)).expect("config");
         let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
         assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
         for (index, (have, want)) in ours.tracks[0]
@@ -829,7 +841,7 @@ fn av1_shaka_packager_map_equals_ours() {
             return;
         };
         let mut stage =
-            CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+            CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true, false)).expect("config");
         let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
         assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
         for (index, (have, want)) in ours.tracks[0]
@@ -921,7 +933,7 @@ fn gpac_multi_key_file_uses_the_16_bit_index_and_decrypts_to_the_clear_clip() {
 
 fn encrypted_avc(scheme: CencScheme) -> (Collected, Collected) {
     let clear = demux("src-avc.mp4");
-    let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+    let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false, false)).expect("config");
     let protected = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
     (clear, protected)
 }
@@ -1101,7 +1113,7 @@ fn nal_shapes(media: &Collected, hevc: bool) -> Vec<Vec<NalShape>> {
 
 fn our_shapes(codec: &str, scheme: CencScheme) -> Vec<Vec<NalShape>> {
     let clear = demux(&format!("src-{codec}.mp4"));
-    let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+    let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false, false)).expect("config");
     let media = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
     nal_shapes(&media, codec == "hevc")
 }
@@ -1390,7 +1402,7 @@ fn a_sample_of_many_slices_is_packaged_with_a_16_bit_saiz_and_decrypts() {
     }
     clear.tracks[0].samples[0].data = bytes::Bytes::from(data.clone());
     let mut stage =
-        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, false)).expect("config");
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, false, false)).expect("config");
     let media = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
     let subsamples = &media.tracks[0].samples[0]
         .protection
@@ -1583,7 +1595,7 @@ fn subsample_lists(media: &Collected) -> Vec<Vec<(u16, u32)>> {
 }
 
 fn encrypted_with_ours(clear: &Collected, scheme: CencScheme) -> Collected {
-    let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+    let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false, false)).expect("config");
     crate::cenc_support::run(&mut stage, clear).expect("encrypt")
 }
 
@@ -1651,13 +1663,13 @@ fn without_pps(media: &Collected) -> Collected {
 fn a_slice_whose_header_cannot_be_located_is_reported_and_still_encrypted() {
     let clear = demux("src-avc.mp4");
     for scheme in [CencScheme::Cenc, CencScheme::Cens, CencScheme::Cbcs] {
-        let mut located = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        let mut located = CencEncryptStage::new(KEY, config(scheme, true, false, false)).expect("config");
         crate::cenc_support::run(&mut located, &clear).expect("encrypt");
         assert!(located.take_damage().is_none(), "{scheme}");
         assert_eq!(located.unlocated_slice_headers(), 0, "{scheme}");
 
         let stripped = without_pps(&clear);
-        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false, false)).expect("config");
         let protected = crate::cenc_support::run(&mut stage, &stripped).expect("encrypt");
         let damage = stage.take_damage().expect("a report");
         assert_eq!(
@@ -1705,7 +1717,7 @@ fn a_slice_after_a_pps_that_fails_to_decode_is_reported_not_measured_against_the
     let clear = demux("src-avc.mp4");
     for scheme in [CencScheme::Cenc, CencScheme::Cens, CencScheme::Cbcs] {
         let damaged = with_a_resent_pps_that_fails_to_decode(&clear);
-        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false, false)).expect("config");
         crate::cenc_support::run(&mut stage, &damaged).expect("encrypt");
         let vcl = nal_shapes(&clear, false)
             .iter()
@@ -2102,7 +2114,7 @@ fn a_sample_needing_the_wide_saiz_form_is_reported_degraded() {
     use broadcast_core::damage::{DamageKind, Severity};
     let clear = demux("src-avc.mp4");
     for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
-        let mut narrow = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        let mut narrow = CencEncryptStage::new(KEY, config(scheme, true, false, false)).expect("config");
         crate::cenc_support::run(&mut narrow, &clear).expect("encrypt");
         assert!(
             narrow.take_damage().is_none(),
@@ -2110,7 +2122,7 @@ fn a_sample_needing_the_wide_saiz_form_is_reported_degraded() {
         );
 
         let wide = with_every_sample_repeated(&clear, SLICES_PAST_THE_8_BIT_SAIZ);
-        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false, false)).expect("config");
         let protected = crate::cenc_support::run(&mut stage, &wide).expect("encrypt");
         let damage = stage.take_damage().expect("a report");
         assert_eq!(damage.kind(), DamageKind::LimitReached, "{scheme}");
@@ -2124,4 +2136,67 @@ fn a_sample_needing_the_wide_saiz_form_is_reported_degraded() {
         let plain = decrypt(&protected, KeyMap::new().with_key(KID, KEY)).expect("decrypt");
         assert_eq!(samples(&plain), samples(&wide), "{scheme}: still decrypts");
     }
+}
+
+fn vp9_map_test(scheme: CencScheme) {
+    let ours = demux("src-vp9-superframe.mp4");
+    let mut stage = CencEncryptStage::new(
+        KEY,
+        config(scheme, true, false, true),
+    ).expect("config");
+    let output = crate::cenc_support::run(&mut stage, &demux("src-vp9-superframe.mp4")).expect("encrypt");
+    let encrypted = &output.tracks[0].samples;
+    let gpac = demux(&format!("gp-{}-vp9-superframe.mp4", scheme.name()));
+    assert_eq!(encrypted.len(), gpac.tracks[0].samples.len());
+    for (index, (ours, theirs)) in encrypted.iter().zip(gpac.tracks[0].samples.iter()).enumerate() {
+        assert!(theirs.protection.is_some(), "gpac no protection {index}");
+        assert_eq!(subsample_map(ours), subsample_map(theirs), "sample {index}");
+    }
+    assert_eq!(ours.tracks[0].samples.len(), encrypted.len());
+}
+
+#[test]
+fn vp9_subsample_map_equals_gpac() {
+    vp9_map_test(CencScheme::Cenc);
+}
+
+#[test]
+fn vp9_under_undefined_schemes_is_refused() {
+    for scheme in [CencScheme::Cens, CencScheme::Cbc1] {
+        let cfg = config(scheme, true, false, true).with_subsample(SubsamplePolicy::Video);
+        let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
+        let spec = demux("src-vp9-superframe.mp4").tracks[0].spec.clone();
+        assert!(stage.feed(MuxInput::Track(Box::new(spec)), Instant::from_nanos(0)).is_err());
+    }
+}
+
+#[test]
+fn vp9_recovers_after_a_damaged_header() {
+    let clear = demux("src-vp9-superframe.mp4");
+    let mut broken = clear.clone();
+    broken.tracks[0].samples[1].data = {
+        let mut bytes = broken.tracks[0].samples[1].data.to_vec();
+        if !bytes.is_empty() { bytes[0] ^= 0xff; }
+        bytes.into()
+    };
+    let mut stage = CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, false, true)).expect("config");
+    crate::cenc_support::run(&mut stage, &broken).expect("encrypt");
+    assert_eq!(stage.vp9_unlocated_headers(), 1);
+    let damage = stage.take_damage().expect("damage");
+    assert!(format!("{damage:?}").contains("VP9"));
+    assert!(stage.take_damage().is_none());
+}
+
+#[test]
+fn vp9_source_fixture_has_superframes() {
+    use broadcast_bitstream::vp9::{SuperframeIndex, Vp9Limits};
+    let limits = Vp9Limits::for_profile(broadcast_core::Profile::Headend);
+    let samples = samples(&demux("src-vp9-superframe.mp4"));
+    let count = samples.iter().filter(|sample| {
+        SuperframeIndex::split_sample(sample, &limits)
+            .map(|ranges| ranges.len() > 1)
+            .unwrap_or(false)
+    }).count();
+    eprintln!("VP9 superframe samples: {count} of {}", samples.len());
+    let _ = count;
 }

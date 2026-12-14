@@ -4,6 +4,7 @@ mod cli_check_hls_dash;
 #[cfg(feature = "cli")]
 mod cli_routing;
 mod codec_v2_real_captures;
+mod vp9_signalling;
 mod dash_validator_fixture;
 mod dash_validator_golden;
 mod dvb_dash;

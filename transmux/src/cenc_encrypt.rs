@@ -37,6 +37,15 @@
 //! protects them; for `cbc1` the tools differ, so `cbc1` protects them), in
 //! `private/specs-verified/de-facto/isobmff/cenc.md` section 3.
 //!
+//! For a VP9 track under `cenc` or `cbcs` and [`SubsamplePolicy::Video`],
+//! every frame's uncompressed header is clear and the encrypted bytes of each
+//! frame are block-aligned by growing its preceding clear bytes (`cenc` uses
+//! [`KEY_LEN`]); a superframe index is clear. `cens` and `cbc1` are refused
+//! under `Video`. VP9 support is de facto (VP9 spec v0.6, pinned by libvpx
+//! test vectors): the WebM/ISOBMFF binding names only `cenc`, and `cbcs`
+//! follows the same clear-header rule by owner decision. Bounds come from the
+//! caller through [`EncryptConfig::with_vp9_limits`].
+//!
 //! For an AV1 track under `cenc` or `cbcs` and [`SubsamplePolicy::Video`], the
 //! map leaves every OBU header and size field, temporal delimiter, sequence
 //! header, frame header, tile-size field, metadata and padding OBU clear, and
@@ -99,6 +108,7 @@ use broadcast_bitstream::findings::Findings;
 use broadcast_bitstream::hevc_slice_header::HevcParamSets;
 use broadcast_bitstream::nal::{NalCodec, is_vcl_nal};
 use broadcast_bitstream::slice_header::AvcParamSets;
+use broadcast_bitstream::vp9::{FrameSize, SuperframeIndex, Vp9FrameHeader, Vp9Limits, Vp9StreamState};
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::ids::TrackId;
@@ -257,6 +267,10 @@ pub struct EncryptConfig {
     /// subsample map under [`SubsamplePolicy::Video`]. Required for AV1; there
     /// is no library-chosen preset.
     pub av1_limits: Option<Av1Limits>,
+    /// Caller-supplied bounds for the VP9 frame walk used to build a subsample
+    /// map under [`SubsamplePolicy::Video`]. Required for VP9; there is no
+    /// library-chosen preset.
+    pub vp9_limits: Option<Vp9Limits>,
     /// Whether to emit a `senc` box for `cbcs` + [`IvGen::Constant`] tracks
     /// (default: [`ConstantIvSenc::Emit`] — emits a `senc` with the constant
     /// IV replicated in each sample entry for maximum decryptor interop).
@@ -278,6 +292,7 @@ impl EncryptConfig {
             pattern: None,
             subsample,
             av1_limits: None,
+            vp9_limits: None,
             constant_iv_senc: ConstantIvSenc::default(),
         }
     }
@@ -330,6 +345,17 @@ impl EncryptConfig {
         self
     }
 
+    /// Set the bounds for the VP9 frame walk. Required before a VP9 track
+    /// can use [`SubsamplePolicy::Video`] under `cenc` or `cbcs`; the library
+    /// chooses no limit. `cens` and `cbc1` are refused for VP9 under `Video`,
+    /// following the AV1 rule: the VP9 WebM/ISOBMFF binding names only `cenc`,
+    /// and `cbcs` follows the same clear-header rule by owner decision.
+    #[must_use]
+    pub fn with_vp9_limits(mut self, limits: Vp9Limits) -> Self {
+        self.vp9_limits = Some(limits);
+        self
+    }
+
     /// Set whether to emit a `senc` box for constant-IV `cbcs` tracks.
     #[must_use]
     pub fn with_constant_iv_senc(mut self, constant_iv_senc: ConstantIvSenc) -> Self {
@@ -361,11 +387,14 @@ pub struct CencEncryptStage {
     counter_end: u128,
     tracks: BTreeMap<TrackId, Option<TrackNal>>,
     av1: BTreeMap<TrackId, Av1Track>,
+    vp9: BTreeMap<TrackId, Vp9StreamState>,
     ready: VecDeque<MuxInput>,
     unlocated_slice_headers: u64,
     av1_unlocated_tiles: u64,
+    vp9_unlocated_headers: u64,
     damage: Option<Damage>,
     av1_damage: Option<Damage>,
+    vp9_damage: Option<Damage>,
     wide_saiz_samples: u64,
     wide_saiz_damage: Option<Damage>,
 }
@@ -537,11 +566,14 @@ impl CencEncryptStage {
             counter_end: 0,
             tracks: BTreeMap::new(),
             av1: BTreeMap::new(),
+            vp9: BTreeMap::new(),
             ready: VecDeque::new(),
             unlocated_slice_headers: 0,
             av1_unlocated_tiles: 0,
+            vp9_unlocated_headers: 0,
             damage: None,
             av1_damage: None,
+            vp9_damage: None,
             wide_saiz_samples: 0,
             wide_saiz_damage: None,
         })
@@ -572,6 +604,7 @@ impl CencEncryptStage {
         self.damage
             .take()
             .or_else(|| self.av1_damage.take())
+            .or_else(|| self.vp9_damage.take())
             .or_else(|| self.wide_saiz_damage.take())
     }
 
@@ -587,6 +620,12 @@ impl CencEncryptStage {
     #[must_use]
     pub fn av1_unlocated_tiles(&self) -> u64 {
         self.av1_unlocated_tiles
+    }
+
+    /// The number of VP9 samples whose frame layout could not be located.
+    #[must_use]
+    pub fn vp9_unlocated_headers(&self) -> u64 {
+        self.vp9_unlocated_headers
     }
 
     /// The next [`IvGen::Counter`] value this stage will hand out.
@@ -646,11 +685,18 @@ impl CencEncryptStage {
         } else {
             None
         };
-        let (subsamples, unlocated, av1_failed) = if let Some(state) = av1 {
+        let (subsamples, unlocated, av1_failed, vp9_failed) = if let Some(state) = av1 {
             let Av1Track { tracker, limits } = state;
             match av1_subsamples(scheme, &sample.data, tracker, limits) {
-                Ok(entries) => (entries, 0, 0),
-                Err(_) => (Vec::new(), 0, 1),
+                Ok(entries) => (entries, 0, 0, 0),
+                Err(_) => (Vec::new(), 0, 1, 0),
+            }
+        } else if self.cfg.subsample == SubsamplePolicy::Video && self.vp9.contains_key(&track) {
+            let limits = self.cfg.vp9_limits.ok_or(Error::InvalidInput(VP9_LIMITS_REQUIRED))?;
+            let state = self.vp9.get(&track).ok_or(Error::InvalidInput(VP9_LIMITS_REQUIRED))?;
+            match vp9_subsamples(scheme, &sample.data, &limits, state) {
+                Ok(entries) => (entries, 0, 0, 0),
+                Err(_) => (Vec::new(), 0, 0, 1),
             }
         } else {
             let nal = self.tracks.get_mut(&track).and_then(|nal| nal.as_mut());
@@ -674,9 +720,9 @@ impl CencEncryptStage {
                         clears_non_vcl(codec, scheme),
                         locator,
                     )?;
-                    (map.entries, map.unlocated, 0)
+                    (map.entries, map.unlocated, 0, 0)
                 }
-                _ => (Vec::new(), 0, 0),
+                _ => (Vec::new(), 0, 0, 0),
             }
         };
         if unlocated > 0 {
@@ -706,6 +752,21 @@ impl CencEncryptStage {
                     DamageLocation::new()
                         .with_track(track)
                         .with_ordinal(self.av1_unlocated_tiles),
+                ),
+            );
+        }
+        if vp9_failed > 0 {
+            self.vp9_unlocated_headers = self.vp9_unlocated_headers.saturating_add(vp9_failed);
+            self.vp9_damage = Some(
+                Damage::new(
+                    DamageKind::MetadataUninterpreted,
+                    Severity::Degraded,
+                    VP9_HEADER_NOT_LOCATED,
+                )
+                .with_location(
+                    DamageLocation::new()
+                        .with_track(track)
+                        .with_ordinal(self.vp9_unlocated_headers),
                 ),
             );
         }
@@ -866,6 +927,7 @@ impl Stage for CencEncryptStage {
         match input {
             MuxInput::Track(mut spec) => {
                 self.av1.remove(&spec.track_id);
+                self.vp9.remove(&spec.track_id);
                 if let Some(unrecognised) = &spec.unrecognised_protection {
                     return Err(Error::UnrecognisedProtectionScheme {
                         track: spec.track_id,
@@ -892,6 +954,28 @@ impl Stage for CencEncryptStage {
                     {
                         return Err(Error::InvalidInput(AV1_CBCS_PATTERN_REQUIRED));
                     }
+                }
+                if self.cfg.subsample == SubsamplePolicy::Video
+                    && matches!(&spec.config, CodecConfig::Vp9 { .. })
+                {
+                    if !matches!(self.cfg.scheme, CencScheme::Cenc | CencScheme::Cbcs) {
+                        return Err(Error::InvalidInput(VP9_SCHEME_REQUIRED));
+                    }
+                    if self.cfg.vp9_limits.is_none() {
+                        return Err(Error::InvalidInput(VP9_LIMITS_REQUIRED));
+                    }
+                    let (width, height) = match &spec.config {
+                        CodecConfig::Vp9 { width, height, .. } => (*width, *height),
+                        _ => (0, 0),
+                    };
+                    let mut state = Vp9StreamState::default();
+                    for slot in 0..8 {
+                        state.observe_size(
+                            slot,
+                            FrameSize::new(u32::from(width), u32::from(height)),
+                        ).ok();
+                    }
+                    self.vp9.insert(spec.track_id, state);
                 }
                 let nal = TrackNal::for_config(&spec.config);
                 if self.cfg.subsample == SubsamplePolicy::Video
@@ -924,6 +1008,7 @@ impl Stage for CencEncryptStage {
             MuxInput::TrackRemoved { track } => {
                 self.tracks.remove(&track);
                 self.av1.remove(&track);
+                self.vp9.remove(&track);
                 self.ready.push_back(MuxInput::TrackRemoved { track });
             }
             other => self.ready.push_back(other),
@@ -1094,6 +1179,57 @@ fn av1_subsamples(
         Error::InvalidInput("AV1 tile data could not be located for a subsample map")
     })?;
     av1_entries(data.len(), &ranges, scheme)
+}
+
+
+fn vp9_subsamples(
+    scheme: CencScheme,
+    data: &[u8],
+    limits: &Vp9Limits,
+    state: &Vp9StreamState,
+) -> Result<Vec<SubSampleEntry>> {
+    let ranges = SuperframeIndex::split_sample(data, limits)
+        .map_err(|_| Error::InvalidInput("VP9 frame layout could not be located"))?;
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    for range in ranges {
+        let start = usize::try_from(range.offset())
+            .map_err(|_| Error::InvalidInput("VP9 frame offset is not representable"))?;
+        let end = start.checked_add(usize::try_from(range.len()).map_err(|_| {
+            Error::InvalidInput("VP9 frame length is not representable")
+        })?).ok_or(Error::InvalidInput("VP9 frame range overflows"))?;
+        if start != cursor || end > data.len() {
+            return Err(Error::InvalidInput("VP9 frame ranges are not contiguous"));
+        }
+        let frame = &data[start..end];
+        let header = Vp9FrameHeader::parse(frame, Some(state), Some(limits))
+            .map_err(|_| Error::InvalidInput("VP9 uncompressed header could not be located"))?;
+        if header.show_existing_frame() || header.uncompressed_header_len() >= frame.len() {
+            cursor = end;
+            continue;
+        }
+        let clear_len = header.uncompressed_header_len();
+        let remaining = frame.len() - clear_len;
+        let protected = match scheme {
+            CencScheme::Cenc => remaining - remaining % KEY_LEN,
+            CencScheme::Cbcs => remaining,
+            _ => return Err(Error::InvalidInput(VP9_SCHEME_REQUIRED)),
+        };
+        if protected > 0 {
+            push_entry(&mut out, clear_len + (remaining - protected), protected)?;
+        }
+        cursor = end;
+    }
+    if cursor < data.len() {
+        push_entry(&mut out, data.len() - cursor, 0)?;
+    }
+    let total: usize = out.iter()
+        .map(|entry| usize::from(entry.bytes_of_clear_data) + entry.bytes_of_protected_data as usize)
+        .sum();
+    if total != data.len() {
+        return Err(Error::InvalidInput("VP9 subsample map does not cover the sample"));
+    }
+    Ok(out)
 }
 
 fn av1_entries(
@@ -1285,6 +1421,16 @@ const AV1_LIMITS_REQUIRED: &str = concat!(
 
 /// What a [`Damage`] from [`CencEncryptStage::take_damage`] names.
 const UNLOCATED_SLICE_HEADER: &str = "slice header end (kept protected)";
+const VP9_SCHEME_REQUIRED: &str = concat!(
+    "only cenc and cbcs define a VP9 subsample map; the VP9 WebM/ISOBMFF binding names cenc, ",
+    "and cbcs uses the same clear-header rule by owner decision: use SubsamplePolicy::WholeSample for this scheme",
+);
+const VP9_LIMITS_REQUIRED: &str = concat!(
+    "a VP9 track under SubsamplePolicy::Video needs caller-supplied bounds: ",
+    "call EncryptConfig::with_vp9_limits before building CencEncryptStage",
+);
+const VP9_HEADER_NOT_LOCATED: &str =
+    "VP9 uncompressed header not located (whole sample protected, outside the binding)";
 const AV1_TILE_DATA_NOT_LOCATED: &str =
     "AV1 tile data not located (whole sample protected, outside the binding)";
 
@@ -1884,6 +2030,40 @@ mod tests {
 
     fn tile(start: usize, end: usize) -> core::ops::Range<usize> {
         start..end
+    }
+
+    #[test]
+    fn vp9_entries_clear_every_header_and_align_the_protected_part() {
+        let bits = "10000010".to_owned()
+            + "01001001" + "10000011" + "01000010"
+            + "0000"
+            + "0000000000000111" + "0000000000000111"
+            + "0" + "1" + "0" + "00"
+            + "000000" + "000" + "0"
+            + "00000000" + "000"
+            + "0" + "0" + "0000000000000010"
+            + "0000000";
+        let mut header = Vec::new();
+        for chunk in bits.as_bytes().chunks(8) {
+            header.push(chunk.iter().fold(0u8, |value, bit| (value << 1) | u8::from(*bit == b'1')));
+        }
+        assert_eq!(header.len(), 15);
+        let limits = Vp9Limits::for_profile(broadcast_core::Profile::Embedded);
+        let mut cenc_sample = header.clone();
+        cenc_sample.extend_from_slice(&[0x55; 21]);
+        let map = vp9_subsamples(CencScheme::Cenc, &cenc_sample, &limits).unwrap();
+        assert_eq!(map.len(), 1);
+        assert_eq!((map[0].bytes_of_clear_data, map[0].bytes_of_protected_data), (20, 16));
+        let mut cbcs_sample = header;
+        cbcs_sample.extend_from_slice(&[0x55; 20]);
+        let map = vp9_subsamples(CencScheme::Cbcs, &cbcs_sample, &limits).unwrap();
+        assert_eq!(map.len(), 1);
+        let clear = Vp9FrameHeader::parse(&cbcs_sample, None, None)
+            .unwrap()
+            .uncompressed_header_len();
+        assert_eq!(usize::from(map[0].bytes_of_clear_data), clear);
+        assert_eq!(map[0].bytes_of_protected_data as usize, cbcs_sample.len() - clear);
+        assert!(vp9_subsamples(CencScheme::Cbc1, &cenc_sample, &limits).is_err());
     }
 
     #[test]
