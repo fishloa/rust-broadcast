@@ -161,6 +161,21 @@ impl FrameTracker {
         &self.state
     }
 
+    /// The header of the frame the last pushed OBU belongs to, `None` when
+    /// no frame is open or its header could not be read.
+    #[must_use]
+    pub fn current(&self) -> Option<&FrameHeader> {
+        self.current.as_ref()
+    }
+
+    /// Forget the open frame without losing the sequence header or reference
+    /// slots, so a new sample can start with its own tile groups.
+    pub fn reset_open_frame(&mut self) {
+        self.current = None;
+        self.next_tile = None;
+        self.seen_frame_header = false;
+    }
+
     /// Take one OBU. Returns the frame header when this OBU started a new
     /// frame (a frame header before any sequence header is not read).
     ///

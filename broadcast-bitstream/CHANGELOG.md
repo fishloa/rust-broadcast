@@ -15,6 +15,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- `av1::tile_data_ranges` reports every `decode_tile()` byte range of a
+  temporal unit in low-overhead OBU format, including `OBU_FRAME`, multiple
+  tile groups and multiple frames, for the AV1 CENC subsample map of binding
+  1.3.0 §4.1 (#4659).
 - AV1 coded-size lookups for FLV/RTMP `av1C` records (#4534): callers use the
   sequence header facts in this crate's `av1` module instead of a separate
   max-frame-size reader.

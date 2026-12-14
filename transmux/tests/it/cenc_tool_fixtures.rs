@@ -9,11 +9,13 @@
 #![cfg(feature = "std")]
 
 use broadcast_core::cenc::CencScheme;
+use broadcast_core::stage::{Instant, Stage};
 use std::process::Command;
 use test_fixtures::process::{output_bounded, require_tool, require_tool_lenient, tool};
 use test_harness::collect::{CollectMode, Collected, media_from_mp4};
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
 use transmux::cenc_segment::protect_init_segment;
+use transmux::mux_stage::MuxInput;
 use transmux::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
 
 const DIR: &str = "mp4/cenc-interop";
@@ -23,6 +25,21 @@ const KID: [u8; 16] = [
 const KEY: [u8; 16] = [
     0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
 ];
+
+fn private_demux(rel: &str) -> Option<Collected> {
+    let Some(path) = test_fixtures::private(rel) else {
+        if test_fixtures::private_root().is_some() {
+            panic!("private/fixtures/{rel} is missing from the pinned checkout");
+        }
+        eprintln!("skipping {rel}: private fixtures are not checked out");
+        return None;
+    };
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    Some(
+        media_from_mp4(bytes.as_slice(), CollectMode::Seekable)
+            .unwrap_or_else(|e| panic!("{rel}: {e}")),
+    )
+}
 
 fn demux(name: &str) -> Collected {
     let bytes = test_fixtures::read(&format!("{DIR}/{name}"));
@@ -199,12 +216,13 @@ fn hex(bytes: &[u8; 16]) -> String {
 }
 
 fn config(scheme: CencScheme, video: bool, av1: bool) -> EncryptConfig {
-    let policy = if video && !av1 {
+    let av1_defined = av1 && matches!(scheme, CencScheme::Cenc | CencScheme::Cbcs);
+    let policy = if video && (!av1 || av1_defined) {
         SubsamplePolicy::Video
     } else {
         SubsamplePolicy::WholeSample
     };
-    let cfg = EncryptConfig::new(scheme, KID, policy);
+    let cfg = EncryptConfig::new(scheme, KID, policy).with_av1_limits(test_harness::limits::av1());
     let pattern = if video { (1, 9) } else { (1, 0) };
     match scheme {
         CencScheme::Cbcs => cfg
@@ -291,7 +309,12 @@ fn our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg() {
         CencScheme::Cbcs,
     ] {
         for codec in ["avc", "hevc", "av1", "aac", "ac3"] {
-            if codec == "av1" && !matches!(scheme, CencScheme::Cenc | CencScheme::Cbc1) {
+            if codec == "av1"
+                && !matches!(
+                    scheme,
+                    CencScheme::Cenc | CencScheme::Cbc1 | CencScheme::Cbcs
+                )
+            {
                 continue;
             }
             let clear = samples(&demux(&format!("src-{codec}.mp4")));
@@ -370,20 +393,496 @@ fn our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg() {
     }
 }
 
-/// The AV1 ISOBMFF binding (v1.3.0, private/specs/aom_av1_isobmff_binding.html,
-/// section 4.1) requires OBU headers, frame headers and tile-size fields to stay
-/// clear; this crate builds no such map, so `SubsamplePolicy::Video` on an AV1
-/// track is refused instead of writing a whole-sample map under that name.
+/// GPAC 26.07 is the oracle for AV1 subsample maps: its files carry the
+/// binding's per-tile clear/protected ranges, which our encryptor must match
+/// for every sample, not only for the first one.
+fn subsample_map(sample: &transmux::ir::Sample) -> Vec<(u16, u32)> {
+    sample
+        .protection
+        .as_ref()
+        .expect("protected sample")
+        .subsamples
+        .iter()
+        .map(|entry| (entry.bytes_of_clear_data, entry.bytes_of_protected_data))
+        .collect()
+}
+
+/// The constant IV read from GPAC's `gp-cbcs-av1.mp4` `tenc`; the decrypt
+/// coverage below uses the suite's own IV, so only this byte-exact comparison
+/// needs to use the oracle's.
+const GPAC_CBCS_CONSTANT_IV: [u8; 16] = [
+    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+];
+
 #[test]
-fn av1_under_the_video_subsample_policy_is_refused() {
+fn av1_subsample_map_equals_gpac() {
+    let clear = demux("src-av1.mp4");
+    for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+        let oracle = demux(&format!("gp-{}-av1.mp4", scheme.name()));
+        let cfg = if scheme == CencScheme::Cbcs {
+            config(scheme, true, true).with_iv(IvGen::Constant(GPAC_CBCS_CONSTANT_IV))
+        } else {
+            config(scheme, true, true)
+        };
+        let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
+        let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+        assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+        for (index, (have, want)) in ours.tracks[0]
+            .samples
+            .iter()
+            .zip(&oracle.tracks[0].samples)
+            .enumerate()
+        {
+            assert_eq!(
+                subsample_map(have),
+                subsample_map(want),
+                "{scheme} sample {index}"
+            );
+        }
+        if scheme == CencScheme::Cbcs {
+            for (index, (have, want)) in ours.tracks[0]
+                .samples
+                .iter()
+                .zip(&oracle.tracks[0].samples)
+                .enumerate()
+            {
+                assert_eq!(
+                    ours.tracks[0]
+                        .spec
+                        .protection
+                        .as_ref()
+                        .unwrap()
+                        .tenc
+                        .default_constant_iv,
+                    oracle.tracks[0]
+                        .spec
+                        .protection
+                        .as_ref()
+                        .unwrap()
+                        .tenc
+                        .default_constant_iv,
+                    "the constant IV must match before comparing ciphertext"
+                );
+                assert_eq!(
+                    have.data, want.data,
+                    "{scheme} sample {index} ciphertext (same key and constant IV)"
+                );
+            }
+        }
+    }
+}
+
+/// The AV1 ISOBMFF binding (v1.3.0, private/specs/aom_av1_isobmff_binding.html,
+/// section 4.1) defines only `cenc` and `cbcs` subsample maps. `cens` and
+/// `cbc1` refuse `SubsamplePolicy::Video` rather than write a whole-sample map
+/// under that name.
+#[test]
+fn av1_under_undefined_schemes_is_refused() {
+    let clear = demux("src-av1.mp4");
+    for scheme in [CencScheme::Cens, CencScheme::Cbc1] {
+        let mut stage =
+            CencEncryptStage::new(KEY, EncryptConfig::new(scheme, KID, SubsamplePolicy::Video))
+                .expect("config");
+        let err = crate::cenc_support::run(&mut stage, &clear).expect_err("refused");
+        assert!(
+            matches!(err, transmux::Error::InvalidInput(_)),
+            "{scheme}: {err:?}"
+        );
+    }
+}
+
+/// The four-tile fixture carries several frames in one temporal unit; the
+/// frame tracker must be threaded across all samples and reset between them.
+#[test]
+fn av1_tiles_subsample_map_equals_gpac() {
+    let clear = demux("src-av1-tiles.mp4");
+    for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+        let oracle = demux(&format!("gp-{}-av1-tiles.mp4", scheme.name()));
+        let cfg = if scheme == CencScheme::Cbcs {
+            config(scheme, true, true).with_iv(IvGen::Constant(GPAC_CBCS_CONSTANT_IV))
+        } else {
+            config(scheme, true, true)
+        };
+        let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
+        let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+        assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+        for (index, (have, want)) in ours.tracks[0]
+            .samples
+            .iter()
+            .zip(&oracle.tracks[0].samples)
+            .enumerate()
+        {
+            assert_eq!(
+                subsample_map(have),
+                subsample_map(want),
+                "{scheme} tiles sample {index}"
+            );
+        }
+    }
+}
+
+/// Truncating the last tile group of a frame leaves that frame open. The
+/// next sample must not inherit it, and must still match GPAC's map.
+#[test]
+fn av1_svc_recovers_after_a_damaged_tile_group() {
+    const CORRUPTED_SAMPLE: usize = 1;
+    let Some(mut clear) = private_demux("video/av1/cenc/src-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    let Some(oracle) = private_demux("video/av1/cenc/gp-cenc-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    let limits = broadcast_bitstream::av1::Av1Limits::for_profile(broadcast_core::Profile::Headend);
+    let cut = {
+        let data = &clear.tracks[0].samples[CORRUPTED_SAMPLE].data;
+        let obus =
+            broadcast_bitstream::av1::walk_low_overhead(data, &limits, &mut Default::default());
+        obus.iter()
+            .rev()
+            .find(|obu| obu.header().obu_type() == broadcast_bitstream::av1::ObuType::TileGroup)
+            .expect("a tile group to damage")
+            .offset()
+            + 1
+    };
+    let sample = &mut clear.tracks[0].samples[CORRUPTED_SAMPLE];
+    sample.data = sample.data.slice(..cut);
+
+    let mut stage =
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+    let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+    assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+    assert!(
+        ours.tracks[0].samples[CORRUPTED_SAMPLE]
+            .protection
+            .as_ref()
+            .is_some_and(|p| p.subsamples.is_empty()),
+        "the damaged sample stays whole-sample protected"
+    );
+    let damage = stage.take_damage().expect("AV1 damage");
+    assert_eq!(
+        damage.severity(),
+        broadcast_core::damage::Severity::Degraded
+    );
+    assert!(
+        damage.what().contains("AV1 tile data not located"),
+        "{}",
+        damage.what()
+    );
+    assert_eq!(stage.av1_unlocated_tiles(), 1);
+    assert!(stage.take_damage().is_none());
+    for (index, (have, want)) in ours.tracks[0]
+        .samples
+        .iter()
+        .zip(&oracle.tracks[0].samples)
+        .enumerate()
+        .skip(CORRUPTED_SAMPLE + 1)
+    {
+        assert_eq!(
+            subsample_map(have),
+            subsample_map(want),
+            "sample {index} after the damaged one"
+        );
+    }
+}
+
+/// An error inside the walk clears the open frame before returning, so a
+/// caller can reuse the tracker without seeing the partial frame.
+#[test]
+fn av1_tile_map_error_clears_the_open_frame_immediately() {
+    let Some(clear) = private_demux("video/av1/cenc/src-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    let limits = broadcast_bitstream::av1::Av1Limits::for_profile(broadcast_core::Profile::Headend);
+    let config = match &clear.tracks[0].spec.config {
+        transmux::CodecConfig::Av1 { config, .. } => config,
+        other => panic!("av1C expected: {other:?}"),
+    };
+    let mut tracker = broadcast_bitstream::av1::FrameTracker::new();
+    let seed = broadcast_bitstream::av1::walk_low_overhead(
+        &config.config_obus,
+        &limits,
+        &mut Default::default(),
+    );
+    for obu in &seed {
+        tracker.push(obu, &limits, &mut Default::default());
+    }
+    let data = &clear.tracks[0].samples[1].data;
+    let obus = broadcast_bitstream::av1::walk_low_overhead(data, &limits, &mut Default::default());
+    let cut = obus
+        .iter()
+        .rev()
+        .find(|obu| obu.header().obu_type() == broadcast_bitstream::av1::ObuType::TileGroup)
+        .expect("a tile group to damage")
+        .offset()
+        + 1;
+    let damaged = data.slice(..cut);
+    assert!(broadcast_bitstream::av1::tile_data_ranges(&damaged, &mut tracker, &limits).is_err());
+    assert!(
+        tracker.current().is_none(),
+        "the partial frame was discarded"
+    );
+}
+
+/// A sample can end with a frame still waiting for its last tile group
+/// without any parse error; the next sample must still start clean.
+#[test]
+fn av1_svc_recovers_after_an_open_frame_in_the_previous_sample() {
+    const CORRUPTED_SAMPLE: usize = 1;
+    let Some(mut clear) = private_demux("video/av1/cenc/src-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    let Some(oracle) = private_demux("video/av1/cenc/gp-cenc-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    let limits = broadcast_bitstream::av1::Av1Limits::for_profile(broadcast_core::Profile::Headend);
+    let cut = {
+        let data = &clear.tracks[0].samples[CORRUPTED_SAMPLE].data;
+        let obus =
+            broadcast_bitstream::av1::walk_low_overhead(data, &limits, &mut Default::default());
+        obus.iter()
+            .rev()
+            .find(|obu| obu.header().obu_type() == broadcast_bitstream::av1::ObuType::TileGroup)
+            .expect("a tile group to drop")
+            .offset()
+    };
+    clear.tracks[0].samples[CORRUPTED_SAMPLE].data =
+        clear.tracks[0].samples[CORRUPTED_SAMPLE].data.slice(..cut);
+
+    let mut stage =
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+    let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+    assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+    for (index, (have, want)) in ours.tracks[0]
+        .samples
+        .iter()
+        .zip(&oracle.tracks[0].samples)
+        .enumerate()
+        .skip(CORRUPTED_SAMPLE + 1)
+    {
+        assert_eq!(
+            subsample_map(have),
+            subsample_map(want),
+            "sample {index} after the open frame"
+        );
+    }
+}
+
+/// A track announcement replaces earlier state for the same id, so an
+/// AV1 -> AVC change without TrackRemoved takes the NAL path.
+#[test]
+fn av1_reannouncement_without_removal_uses_the_nal_path() {
+    let av1 = demux("src-av1.mp4");
+    let avc = demux("src-avc.mp4");
+    let track_id = av1.tracks[0].spec.track_id;
+    let mut stage =
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+    stage
+        .feed(
+            MuxInput::Track(Box::new(av1.tracks[0].spec.clone())),
+            Instant::ZERO,
+        )
+        .expect("av1 announcement");
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: track_id,
+                sample: av1.tracks[0].samples[0].clone(),
+            },
+            Instant::ZERO,
+        )
+        .expect("av1 sample");
+
+    let mut avc_spec = avc.tracks[0].spec.clone();
+    avc_spec.track_id = track_id;
+    stage
+        .feed(MuxInput::Track(Box::new(avc_spec)), Instant::ZERO)
+        .expect("avc re-announcement");
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: track_id,
+                sample: avc.tracks[0].samples[0].clone(),
+            },
+            Instant::ZERO,
+        )
+        .expect("avc sample");
+    while stage.poll().is_some() {}
+    assert_eq!(stage.av1_unlocated_tiles(), 0);
+    assert!(stage.take_damage().is_none());
+}
+
+/// Removing a track drops its AV1 frame tracker; re-announcing the same id
+/// with AVC must take the NAL path, not the stale AV1 map.
+#[test]
+fn track_removal_drops_the_av1_tracker() {
+    let av1 = demux("src-av1.mp4");
+    let avc = demux("src-avc.mp4");
+    let track_id = av1.tracks[0].spec.track_id;
+    let mut stage =
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+    let av1_spec = av1.tracks[0].spec.clone();
+    stage
+        .feed(MuxInput::Track(Box::new(av1_spec.clone())), Instant::ZERO)
+        .expect("av1 announcement");
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: track_id,
+                sample: av1.tracks[0].samples[0].clone(),
+            },
+            Instant::ZERO,
+        )
+        .expect("av1 sample");
+    stage
+        .feed(MuxInput::TrackRemoved { track: track_id }, Instant::ZERO)
+        .expect("removal");
+
+    let mut avc_spec = avc.tracks[0].spec.clone();
+    avc_spec.track_id = track_id;
+    stage
+        .feed(MuxInput::Track(Box::new(avc_spec)), Instant::ZERO)
+        .expect("avc re-announcement");
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: track_id,
+                sample: avc.tracks[0].samples[0].clone(),
+            },
+            Instant::ZERO,
+        )
+        .expect("avc sample");
+    while stage.poll().is_some() {}
+    assert_eq!(stage.av1_unlocated_tiles(), 0);
+    assert!(stage.take_damage().is_none());
+}
+
+/// Binding §4 makes the cbcs block pattern a SHALL requirement for AV1.
+#[test]
+fn av1_cbcs_rejects_patterns_outside_the_binding() {
     let clear = demux("src-av1.mp4");
     let mut stage = CencEncryptStage::new(
         KEY,
-        EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::Video),
+        config(CencScheme::Cbcs, true, true).with_pattern((2, 8)),
     )
     .expect("config");
     let err = crate::cenc_support::run(&mut stage, &clear).expect_err("refused");
-    assert!(matches!(err, transmux::Error::InvalidInput(_)), "{err:?}");
+    let transmux::Error::InvalidInput(message) = &err else {
+        panic!("{err:?}");
+    };
+    assert!(message.contains("1:9"), "{message}");
+    for pattern in [(5, 5), (10, 0)] {
+        let stage = CencEncryptStage::new(
+            KEY,
+            config(CencScheme::Cbcs, true, true).with_pattern(pattern),
+        );
+        assert!(stage.is_ok(), "{pattern:?}: {stage:?}");
+    }
+}
+
+/// GPAC's maps of the frame-header plus separate-tile-group clip cover the
+/// path an `OBU_FRAME` alone does not take.
+#[test]
+fn av1_svc_tile_groups_map_equals_gpac() {
+    let Some(clear) = private_demux("video/av1/cenc/src-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+        let Some(oracle) = private_demux(&format!(
+            "video/av1/cenc/gp-{}-av1-svc-L1T2.mp4",
+            scheme.name()
+        )) else {
+            return;
+        };
+        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, true)).expect("config");
+        let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+        assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+        for (index, (have, want)) in ours.tracks[0]
+            .samples
+            .iter()
+            .zip(&oracle.tracks[0].samples)
+            .enumerate()
+        {
+            assert_eq!(
+                subsample_map(have),
+                subsample_map(want),
+                "{scheme} svc sample {index}"
+            );
+        }
+    }
+}
+
+/// Shaka Packager is an independent encryptor; its published AV1 cenc maps
+/// must agree with ours sample for sample.
+#[test]
+fn av1_shaka_packager_map_equals_ours() {
+    for pair in [
+        (
+            "video/av1/cenc/bear-av1.mp4",
+            "video/av1/cenc/bear-av1-cenc.mp4",
+        ),
+        (
+            "video/av1/cenc/bear-av1-320x180-10bit.mp4",
+            "video/av1/cenc/bear-av1-320x180-10bit-cenc.mp4",
+        ),
+    ] {
+        let (Some(clear), Some(oracle)) = (private_demux(pair.0), private_demux(pair.1)) else {
+            return;
+        };
+        let mut stage =
+            CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+        let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+        assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+        for (index, (have, want)) in ours.tracks[0]
+            .samples
+            .iter()
+            .zip(&oracle.tracks[0].samples)
+            .enumerate()
+        {
+            assert_eq!(
+                subsample_map(have),
+                subsample_map(want),
+                "{} sample {index}",
+                pair.1
+            );
+        }
+    }
+}
+
+/// The library chooses no bound for the AV1 tile-data walk: an AV1 `Video`
+/// configuration without `with_av1_limits` is refused at track announcement.
+#[test]
+fn av1_video_without_caller_limits_is_refused() {
+    let clear = demux("src-av1.mp4");
+    for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+        let mut stage =
+            CencEncryptStage::new(KEY, EncryptConfig::new(scheme, KID, SubsamplePolicy::Video))
+                .expect("config");
+        let err = crate::cenc_support::run(&mut stage, &clear).expect_err("refused");
+        let transmux::Error::InvalidInput(message) = &err else {
+            panic!("{scheme}: {err:?}");
+        };
+        assert!(message.contains("with_av1_limits"), "{scheme}: {message}");
+    }
+}
+
+/// Whole-sample protection has no tile walk, so it needs no AV1 limits.
+#[test]
+fn av1_whole_sample_needs_no_limits_and_decrypts() {
+    let clear = demux("src-av1.mp4");
+    let mut stage = CencEncryptStage::new(
+        KEY,
+        EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::WholeSample),
+    )
+    .expect("config");
+    let protected = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+    assert!(protected.tracks[0].samples.iter().all(|sample| {
+        sample
+            .protection
+            .as_ref()
+            .is_some_and(|p| p.subsamples.is_empty())
+    }));
+    let plain = decrypt(&protected, KeyMap::new().with_key(KID, KEY)).expect("decrypt");
+    assert_eq!(samples(&plain), samples(&clear));
 }
 
 const MULTI_KID_A: [u8; 16] = [

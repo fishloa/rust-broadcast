@@ -1,3 +1,7 @@
+pub fn av1() -> broadcast_bitstream::av1::Av1Limits {
+    broadcast_bitstream::av1::Av1Limits::for_profile(broadcast_core::Profile::Headend)
+}
+
 pub fn hls() -> broadcast_hls::limits::Limits {
     broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Headend)
         .with_max_playlist_bytes(4 << 20)

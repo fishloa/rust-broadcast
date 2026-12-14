@@ -9,7 +9,9 @@
 //! OBU), §5.11.1 and §6.10.1 (`tile_group_obu()`), §6.2 and §6.7.1 (OBU and metadata
 //! types), §7.5 (ordering of OBUs, random access), §7.8 (`set_frame_refs`),
 //! §7.12.2 (`get_qindex`), §7.20/§7.21 (reference frame update and loading)
-//! and Annex B (length-delimited format).
+//! and Annex B (length-delimited format). The AV1 Codec ISO Media File Format
+//! Binding 1.3.0 §4.1 (`private/specs/aom_av1_isobmff_binding.html`) governs
+//! the tile-data ranges in [`tile_data_ranges`].
 //!
 //! This module reads facts, never decodes tiles. [`FrameHeader::parse`] reads
 //! every syntax element of the uncompressed header with a caller-threaded
@@ -321,6 +323,7 @@ mod frame_reader;
 mod frame_types;
 mod obu;
 mod sequence;
+mod subsample;
 mod temporal;
 mod tile;
 
@@ -329,5 +332,6 @@ pub use self::frame_header::*;
 pub use self::frame_types::*;
 pub use self::obu::*;
 pub use self::sequence::*;
+pub use self::subsample::*;
 pub use self::temporal::*;
 pub use self::tile::*;

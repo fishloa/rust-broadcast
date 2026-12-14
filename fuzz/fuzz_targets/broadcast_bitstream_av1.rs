@@ -2,7 +2,7 @@
 
 use broadcast_bitstream::av1::{
     Av1Limits, DecoderState, FrameHeader, FrameTracker, ObuHeader, ObuType, SequenceHeader,
-    TileGroupLayout, classify_temporal_units, walk_annex_b, walk_low_overhead,
+    TileGroupLayout, classify_temporal_units, tile_data_ranges, walk_annex_b, walk_low_overhead,
 };
 use broadcast_bitstream::findings::Findings;
 use broadcast_core::Profile;
@@ -53,5 +53,12 @@ fuzz_target!(|data: &[u8]| {
             }
         }
         let _ = classify_temporal_units(obus, &limits, &mut findings);
+    }
+    if !data.is_empty() {
+        let mut tracker = FrameTracker::new();
+        let chunk = (data.len() / 4).max(1);
+        for sample in data.chunks(chunk) {
+            let _ = tile_data_ranges(sample, &mut tracker, &limits);
+        }
     }
 });
