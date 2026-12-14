@@ -279,16 +279,17 @@ fn totals() -> Totals {
 /// files and 4 tracks; their media segments carry no samples in `moov`.
 /// The Enhanced RTMP two-audio source (H.264 + AAC + AC-3, ffmpeg 8.1.2) adds
 /// 1 file, 3 tracks and 311 samples. The four-tile AV1 clip and its two GPAC
-/// encryptions add 3 files, 3 tracks and 75 samples.
+/// encryptions add 3 files, 3 tracks and 75 samples; the pinned private AV1
+/// CENC set adds three more clips (8 + 2 x 82 samples) in the same commit.
 const EXPECTED: Totals = Totals {
-    files: 597,
-    movie_reads: 597,
+    files: 600,
+    movie_reads: 600,
     item_reads: 27,
-    tracks: 474,
-    samples: 276_642,
+    tracks: 477,
+    samples: 276_666,
     items: 179,
     properties: 573,
-    digest: 1_055_531_496_610_578_207,
+    digest: 14_715_367_378_354_284_993,
 };
 
 #[test]
