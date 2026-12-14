@@ -338,20 +338,13 @@ pub struct CencEncryptStage {
     explicit_pos: usize,
     ranges: BTreeMap<u128, u128>,
     counter_end: u128,
-    tracks: BTreeMap<TrackId, TrackCenc>,
+    tracks: BTreeMap<TrackId, Option<TrackNal>>,
+    av1: BTreeMap<TrackId, FrameTracker>,
     ready: VecDeque<MuxInput>,
     unlocated_slice_headers: u64,
     damage: Option<Damage>,
     wide_saiz_samples: u64,
     wide_saiz_damage: Option<Damage>,
-}
-
-/// The NAL layout and parameter sets a NAL-carried track needs, or the
-/// sequence header state an AV1 track needs, for its subsample map.
-#[derive(Debug)]
-struct TrackCenc {
-    nal: Option<TrackNal>,
-    av1: Option<FrameTracker>,
 }
 
 /// The NAL layout of a track and the parameter sets its slice headers need.
@@ -520,6 +513,7 @@ impl CencEncryptStage {
             ranges: BTreeMap::new(),
             counter_end: 0,
             tracks: BTreeMap::new(),
+            av1: BTreeMap::new(),
             ready: VecDeque::new(),
             unlocated_slice_headers: 0,
             damage: None,
@@ -609,39 +603,40 @@ impl CencEncryptStage {
             });
         }
         let scheme = self.cfg.scheme;
-        let codec_state = self.tracks.get_mut(&track);
-        let (subsamples, unlocated) = match (self.cfg.subsample, codec_state) {
-            (SubsamplePolicy::Video, Some(state)) if state.av1.is_some() => {
-                let tracker = state.av1.as_mut().expect("AV1 track state");
+        let (subsamples, unlocated) =
+            if self.cfg.subsample == SubsamplePolicy::Video && self.av1.contains_key(&track) {
+                let tracker = self.av1.get_mut(&track).expect("AV1 track state");
                 match av1_subsamples(scheme, &sample.data, tracker) {
                     Ok(entries) => (entries, 0),
                     Err(_) => (Vec::new(), 1),
                 }
-            }
-            (SubsamplePolicy::Video, Some(state)) if state.nal.is_some() => {
-                let nal = state.nal.as_mut().expect("NAL track state");
-                let codec = nal.codec;
-                let mut locate = |unit: &[u8], vcl: bool| {
-                    if vcl {
-                        nal.slice_header_len(unit)
-                    } else {
-                        nal.observe(unit);
-                        None
+            } else {
+                let nal = self.tracks.get_mut(&track).and_then(|nal| nal.as_mut());
+                match (self.cfg.subsample, nal) {
+                    (SubsamplePolicy::Video, Some(nal)) => {
+                        let codec = nal.codec;
+                        let mut locate = |unit: &[u8], vcl: bool| {
+                            if vcl {
+                                nal.slice_header_len(unit)
+                            } else {
+                                nal.observe(unit);
+                                None
+                            }
+                        };
+                        let locator: Option<&mut SliceHeaderLocator<'_>> =
+                            clears_slice_header(codec, scheme).then_some(&mut locate);
+                        let map = nal_subsamples(
+                            codec,
+                            &sample.data,
+                            alignment_for(scheme),
+                            clears_non_vcl(codec, scheme),
+                            locator,
+                        )?;
+                        (map.entries, map.unlocated)
                     }
-                };
-                let locator: Option<&mut SliceHeaderLocator<'_>> =
-                    clears_slice_header(codec, scheme).then_some(&mut locate);
-                let map = nal_subsamples(
-                    codec,
-                    &sample.data,
-                    alignment_for(scheme),
-                    clears_non_vcl(codec, scheme),
-                    locator,
-                )?;
-                (map.entries, map.unlocated)
-            }
-            _ => (Vec::new(), 0),
-        };
+                    _ => (Vec::new(), 0),
+                }
+            };
         if unlocated > 0 {
             self.unlocated_slice_headers = self.unlocated_slice_headers.saturating_add(unlocated);
             self.damage = Some(
@@ -828,19 +823,16 @@ impl Stage for CencEncryptStage {
                         "section 4.1): use SubsamplePolicy::WholeSample for this scheme",
                     )));
                 }
-                let state = TrackCenc {
-                    nal: TrackNal::for_config(&spec.config),
-                    av1: match &spec.config {
-                        CodecConfig::Av1 { config, .. } => Some(av1_tracker(config)),
-                        _ => None,
-                    },
-                };
+                let nal = TrackNal::for_config(&spec.config);
+                if let CodecConfig::Av1 { config, .. } = &spec.config {
+                    self.av1.insert(spec.track_id, av1_tracker(config));
+                }
                 spec.protection = Some(TrackProtection::new(
                     self.cfg.scheme,
                     self.tenc.clone(),
                     self.cfg.constant_iv_senc,
                 ));
-                self.tracks.insert(spec.track_id, state);
+                self.tracks.insert(spec.track_id, nal);
                 self.ready.push_back(MuxInput::Track(spec));
             }
             MuxInput::Sample { track, sample } => self.encrypt_sample(track, sample)?,

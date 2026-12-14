@@ -63,8 +63,12 @@ pub fn tile_data_ranges(
     if !findings.is_empty() {
         return Err(Error::InvalidInput("AV1 sample could not be walked"));
     }
-    if ranges.windows(2).any(|pair| pair[0].end > pair[1].start) {
-        return Err(Error::InvalidInput("AV1 tile data ranges overlap"));
+    let mut previous_end = None;
+    for range in &ranges {
+        if previous_end.is_some_and(|end: usize| end > range.start) {
+            return Err(Error::InvalidInput("AV1 tile data ranges overlap"));
+        }
+        previous_end = Some(range.end);
     }
     Ok(ranges)
 }
