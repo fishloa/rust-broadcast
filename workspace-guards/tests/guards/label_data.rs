@@ -195,6 +195,7 @@ pub const TABLE: &[Crate] = &[
         expected: Some(&[
             "ActiveFormatDescription",
             "FrameType",
+            "InterpolationFilter",
             "MetadataType",
             "ObuType",
             "AfdSignal",

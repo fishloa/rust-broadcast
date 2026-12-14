@@ -15,6 +15,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Added
 
+- VP9 frame and superframe facts (`vp9`, default-on, #4543): de facto (VP9
+  spec v0.6, pinned by libvpx test vectors) `uncompressed_header()` with
+  caller-threaded reference state, an Annex B superframe index parser and
+  serializer, and caller-supplied `Vp9Limits`.
+
 - `av1::tile_data_ranges` reports every `decode_tile()` byte range of a
   temporal unit in low-overhead OBU format, including `OBU_FRAME`, multiple
   tile groups and multiple frames, for the AV1 CENC subsample map of binding

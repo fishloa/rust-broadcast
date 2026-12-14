@@ -392,6 +392,7 @@ name = "broadcast-bitstream"
 version = "0.2.0"
 dependencies = [
  "broadcast-core",
+ "broadcast-matroska",
  "criterion",
  "isobmff",
  "memchr",
