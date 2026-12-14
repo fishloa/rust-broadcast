@@ -2594,6 +2594,7 @@ impl HlsOrigin {
                 extra_attrs: extra_attrs.clone(),
                 resolution: *locked(&self.resolution),
                 frame_rate: self.effective_frame_rate(),
+                ..Default::default()
             });
         } else {
             for group in &audio_groups {
@@ -2656,6 +2657,7 @@ impl HlsOrigin {
                     extra_attrs: extra_attrs.clone(),
                     resolution: *locked(&self.resolution),
                     frame_rate: self.effective_frame_rate(),
+                    ..Default::default()
                 });
             }
         }
@@ -2695,6 +2697,7 @@ impl HlsOrigin {
                     resolution: *locked(&self.resolution),
                     uri: iframe_name.to_string(),
                     extra_attrs: iframe_extra,
+                    ..Default::default()
                 });
             }
         }

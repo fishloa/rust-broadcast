@@ -85,6 +85,7 @@ fn master_playlist_structure() {
                 subtitles: None,
                 closed_captions: None,
                 extra_attrs: vec![],
+                ..Default::default()
             },
             Variant {
                 bandwidth: 800_000,
@@ -98,6 +99,7 @@ fn master_playlist_structure() {
                 subtitles: None,
                 closed_captions: None,
                 extra_attrs: vec![],
+                ..Default::default()
             },
         ],
         iframe_variants: vec![],

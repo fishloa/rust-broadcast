@@ -1694,7 +1694,7 @@ pub enum ClosedCaptionsRef {
 
 /// A single `#EXT-X-MEDIA` rendition entry in a multivariant playlist
 /// (RFC 8216bis §4.4.6.1).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct MediaRendition {
     /// `TYPE` attribute (REQUIRED).
@@ -1729,10 +1729,18 @@ pub struct MediaRendition {
     pub channels: Option<String>,
     /// Unmodeled attributes, retained for forward-compat / `REQ-` scanning.
     pub extra_attrs: Vec<(String, AttrValue)>,
+    /// 1-based source line of the `#EXT-X-MEDIA` tag this entry came from
+    /// (`0` for a programmatically constructed entry). Ignored by
+    /// [`PartialEq`] so parse -> render -> parse stays equal.
+    pub source_line: usize,
+    /// Every attribute on the source tag, sorted by name, with its original
+    /// quoted-vs-bare form. A validator reads this to report a specific
+    /// finding even when the typed fields hold a safe default.
+    pub source_attrs: Vec<(String, AttrValue)>,
 }
 
 /// A variant stream entry in a master playlist.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Variant {
     /// `BANDWIDTH` in bits per second.
     pub bandwidth: u32,
@@ -1773,6 +1781,13 @@ pub struct Variant {
     /// Unmodeled attributes, retained so `REQ-` prefixed names can fire
     /// RFC 8216bis §8 row 12. Sorted by name on parse (deterministic).
     pub extra_attrs: Vec<(String, AttrValue)>,
+    /// 1-based source line of the `#EXT-X-STREAM-INF` tag (and its URI
+    /// line) this entry came from (`0` when constructed). Ignored by
+    /// [`PartialEq`] so parse -> render -> parse stays equal.
+    pub source_line: usize,
+    /// Every attribute on the source tag, sorted by name, with its original
+    /// quoted-vs-bare form.
+    pub source_attrs: Vec<(String, AttrValue)>,
 }
 
 /// An I-frame-only rendition entry for a master playlist — RFC 8216 §4.3.4.3
@@ -1783,7 +1798,7 @@ pub struct Variant {
 /// ```text
 /// #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=<n>[,CODECS="<c>"][,RESOLUTION=<w>x<h>],URI="<uri>"
 /// ```
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct IFrameVariant {
     /// `BANDWIDTH` in bits per second (required).
     pub bandwidth: u32,
@@ -1800,6 +1815,64 @@ pub struct IFrameVariant {
     /// Unmodeled attributes, retained so `REQ-` prefixed names can fire
     /// RFC 8216bis §8 row 12. Sorted by name on parse (deterministic).
     pub extra_attrs: Vec<(String, AttrValue)>,
+    /// 1-based source line of the `#EXT-X-I-FRAME-STREAM-INF` tag this
+    /// entry came from (`0` when constructed). Ignored by [`PartialEq`] so
+    /// parse -> render -> parse stays equal.
+    pub source_line: usize,
+    /// Every attribute on the source tag, sorted by name, with its original
+    /// quoted-vs-bare form.
+    pub source_attrs: Vec<(String, AttrValue)>,
+}
+
+impl PartialEq for MediaRendition {
+    fn eq(&self, other: &Self) -> bool {
+        self.media_type == other.media_type
+            && self.uri == other.uri
+            && self.group_id == other.group_id
+            && self.language == other.language
+            && self.assoc_language == other.assoc_language
+            && self.name == other.name
+            && self.stable_rendition_id == other.stable_rendition_id
+            && self.default == other.default
+            && self.autoselect == other.autoselect
+            && self.forced == other.forced
+            && self.instream_id == other.instream_id
+            && self.bit_depth == other.bit_depth
+            && self.sample_rate == other.sample_rate
+            && self.characteristics == other.characteristics
+            && self.channels == other.channels
+            && self.extra_attrs == other.extra_attrs
+            && self.source_attrs == other.source_attrs
+    }
+}
+
+impl PartialEq for Variant {
+    fn eq(&self, other: &Self) -> bool {
+        self.bandwidth == other.bandwidth
+            && self.average_bandwidth == other.average_bandwidth
+            && self.frame_rate == other.frame_rate
+            && self.codecs == other.codecs
+            && self.resolution == other.resolution
+            && self.uri == other.uri
+            && self.audio == other.audio
+            && self.video == other.video
+            && self.subtitles == other.subtitles
+            && self.closed_captions == other.closed_captions
+            && self.extra_attrs == other.extra_attrs
+            && self.source_attrs == other.source_attrs
+    }
+}
+
+impl PartialEq for IFrameVariant {
+    fn eq(&self, other: &Self) -> bool {
+        self.bandwidth == other.bandwidth
+            && self.average_bandwidth == other.average_bandwidth
+            && self.codecs == other.codecs
+            && self.resolution == other.resolution
+            && self.uri == other.uri
+            && self.extra_attrs == other.extra_attrs
+            && self.source_attrs == other.source_attrs
+    }
 }
 
 /// A master playlist (`#EXTM3U` / `#EXT-X-STREAM-INF` / ...).
@@ -1869,5 +1942,7 @@ pub(super) type PendingStreamInf = (
     Option<FrameRate>,
     Option<String>,
     Option<(u32, u32)>,
+    Vec<(String, AttrValue)>,
+    usize,
     Vec<(String, AttrValue)>,
 );

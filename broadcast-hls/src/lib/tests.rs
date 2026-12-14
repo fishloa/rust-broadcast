@@ -10,48 +10,111 @@ pub(crate) fn test_limits() -> crate::limits::Limits {
 }
 
 #[test]
-fn master_validation_reads_the_real_rendition_model_without_losing_round_trip() {
+fn tolerant_master_read_round_trips_through_strict_parse() {
     let text = "#EXTM3U\n\
+#EXT-X-VERSION:6\n\
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a1\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,URI=\"a1.m3u8\"\n\
-#EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO=\"a1\"\nlow.m3u8\n";
-    let validation = MasterValidation::parse(text, &test_limits()).expect("validation read");
-    assert!(
-        validation.diagnostics.is_empty(),
-        "{:?}",
-        validation.diagnostics
-    );
-    assert_eq!(validation.renditions.len(), 1);
-    let rendered = MasterPlaylist {
-        media: validation.renditions,
-        variants: vec![Variant {
-            bandwidth: 1_000_000,
-            audio: Some(String::from("a1")),
-            uri: String::from("low.m3u8"),
-            ..Default::default()
-        }],
-        ..Default::default()
+#EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS=\"avc1.64001e,mp4a.40.2\",AUDIO=\"a1\",CLOSED-CAPTIONS=NONE\n\
+low.m3u8\n\
+#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100000,URI=\"iframe.m3u8\"\n";
+    let options = MasterPlaylistParseOptions::tolerant();
+    assert!(options.is_tolerant());
+    let tolerant =
+        MasterPlaylist::parse_with_options(text, &test_limits(), &options).expect("tolerant read");
+    assert_eq!(tolerant.media[0].source_line, 3);
+    assert_eq!(tolerant.variants[0].source_line, 4);
+    assert_eq!(tolerant.iframe_variants[0].source_line, 6);
+    let rendered = tolerant.to_m3u8().expect("render");
+    let strict = MasterPlaylist::parse(&rendered, &test_limits()).expect("strict parse");
+    // Strict parse does not record provenance; compare the typed model.
+    let mut typed = tolerant.clone();
+    for m in &mut typed.media {
+        m.source_line = 0;
+        m.source_attrs.clear();
     }
-    .to_m3u8()
-    .expect("render");
-    let twice = MasterPlaylist::parse(&rendered, &test_limits())
-        .expect("reparse")
-        .to_m3u8()
-        .expect("render again");
-    assert_eq!(rendered, twice);
+    for v in &mut typed.variants {
+        v.source_line = 0;
+        v.source_attrs.clear();
+    }
+    for v in &mut typed.iframe_variants {
+        v.source_line = 0;
+        v.source_attrs.clear();
+    }
+    assert_eq!(strict, typed);
 }
 
 #[test]
-fn master_validation_reports_duplicate_name_without_dropping_renditions() {
+fn tolerant_master_read_keeps_invalid_attribute_values_and_quoting() {
     let text = "#EXTM3U\n\
-#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a1\",LANGUAGE=\"en\",NAME=\"English\"\n\
-#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a1\",LANGUAGE=\"fr\",NAME=\"English\"\n";
-    let validation = MasterValidation::parse(text, &test_limits()).expect("validation read");
-    assert_eq!(validation.renditions.len(), 2);
-    assert!(
-        validation
-            .diagnostics
-            .iter()
-            .any(|d| matches!(d, MasterValidationDiagnostic::DuplicateName { .. }))
+#EXT-X-MEDIA:TYPE=BOGUS,GROUP-ID=\"\",NAME=\"\",DEFAULT=MAYBE,AUTOSELECT=NO,URI=\"cc.m3u8\",BIT-DEPTH=word,SAMPLE-RATE=zero,INSTREAM-ID=\"CC99\"\n\
+#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",NAME=\"CC1\",INSTREAM-ID=CC1\n\
+#EXT-X-STREAM-INF:BANDWIDTH=bad,FRAME-RATE=nope,CLOSED-CAPTIONS=\"NONE\"\n\
+bad.m3u8\n";
+    let parsed = MasterPlaylist::parse_with_options(
+        text,
+        &test_limits(),
+        &MasterPlaylistParseOptions::tolerant(),
+    )
+    .expect("tolerant read");
+    assert_eq!(parsed.media.len(), 2);
+    let raw = &parsed.media[0].source_attrs;
+    let get =
+        |name: &str| -> &crate::AttrValue { &raw.iter().find(|(k, _)| k == name).expect(name).1 };
+    assert_eq!(get("TYPE").as_str(), "BOGUS");
+    assert!(!get("TYPE").is_quoted());
+    assert_eq!(get("GROUP-ID").as_str(), "");
+    assert!(get("GROUP-ID").is_quoted());
+    assert_eq!(get("NAME").as_str(), "");
+    assert_eq!(get("DEFAULT").as_str(), "MAYBE");
+    assert!(!get("DEFAULT").is_quoted());
+    assert_eq!(get("BIT-DEPTH").as_str(), "word");
+    assert_eq!(get("INSTREAM-ID").as_str(), "CC99");
+    assert!(get("INSTREAM-ID").is_quoted());
+    assert_eq!(parsed.media[0].source_line, 2);
+    assert_eq!(parsed.media[0].uri.as_deref(), Some("cc.m3u8"));
+    assert!(!parsed.media[0].default);
+    assert_eq!(parsed.media[0].bit_depth, Some(0));
+    assert_eq!(parsed.variants[0].source_line, 4);
+    assert_eq!(parsed.variants[0].bandwidth, 0);
+    assert_eq!(
+        parsed.variants[0].frame_rate,
+        Some(FrameRate::from_millihertz(0))
+    );
+    match &parsed.variants[0].closed_captions {
+        Some(ClosedCaptionsRef::Group(group)) => assert_eq!(group, "NONE"),
+        other => panic!("quoted CLOSED-CAPTIONS must stay a group: {other:?}"),
+    }
+    let cc = &parsed.variants[0].source_attrs;
+    let cc_none = &cc.iter().find(|(k, _)| k == "CLOSED-CAPTIONS").unwrap().1;
+    assert_eq!(cc_none.as_str(), "NONE");
+    assert!(cc_none.is_quoted());
+    assert_eq!(parsed.media[1].instream_id, Some(InstreamId::Cc(1)));
+}
+
+#[test]
+fn tolerant_master_read_keeps_duplicate_groups_and_bare_cc_none() {
+    let text = "#EXTM3U\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"one\",DEFAULT=YES,AUTOSELECT=YES\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"one\",DEFAULT=YES,AUTOSELECT=YES\n\
+#EXT-X-STREAM-INF:BANDWIDTH=1000,CLOSED-CAPTIONS=NONE\nlow.m3u8\n";
+    let parsed = MasterPlaylist::parse_with_options(
+        text,
+        &test_limits(),
+        &MasterPlaylistParseOptions::tolerant(),
+    )
+    .expect("tolerant read");
+    assert_eq!(parsed.media.len(), 2);
+    let cc = parsed.variants[0]
+        .source_attrs
+        .iter()
+        .find(|(name, _)| name == "CLOSED-CAPTIONS")
+        .map(|(_, value)| value)
+        .expect("raw CLOSED-CAPTIONS");
+    assert_eq!(cc.as_str(), "NONE");
+    assert!(!cc.is_quoted());
+    assert_eq!(
+        parsed.variants[0].closed_captions,
+        Some(ClosedCaptionsRef::None)
     );
 }
 
@@ -301,6 +364,7 @@ fn master_playlist_no_resolution() {
             subtitles: None,
             closed_captions: None,
             extra_attrs: Vec::new(),
+            ..Default::default()
         }],
         iframe_variants: vec![],
         ..Default::default()
@@ -390,6 +454,7 @@ fn iframe_variant_renders_average_bandwidth_after_bandwidth() {
             resolution: Some((320, 240)),
             uri: "iframe.m3u8".into(),
             extra_attrs: Vec::new(),
+            ..Default::default()
         }],
         ..Default::default()
     };
@@ -415,6 +480,7 @@ fn iframe_variant_omits_absent_average_bandwidth_and_round_trips_none() {
             resolution: Some((320, 240)),
             uri: "iframe.m3u8".into(),
             extra_attrs: Vec::new(),
+            ..Default::default()
         }],
         ..Default::default()
     };
@@ -1661,6 +1727,7 @@ fn round_trip_multivariant_playlist() {
             resolution: Some((640, 360)),
             uri: "v300/iframe.m3u8".into(),
             extra_attrs: Vec::new(),
+            ..Default::default()
         }],
         ..Default::default()
     };
@@ -1756,6 +1823,7 @@ fn round_trip_multivariant_playlist_with_new_872_tags() {
             subtitles: None,
             closed_captions: None,
             extra_attrs: Vec::new(),
+            ..Default::default()
         }],
         iframe_variants: vec![],
         extra_tags: vec![],
@@ -2186,6 +2254,7 @@ fn version_row7_media_service_instream_id_triggers_v7_multivariant_only() {
             subtitles: None,
             closed_captions: None,
             extra_attrs: Vec::new(),
+            ..Default::default()
         }],
         iframe_variants: vec![],
         extra_tags: vec![],
@@ -2225,6 +2294,7 @@ fn version_row8_variable_substitution_triggers_v8_multivariant() {
             subtitles: None,
             closed_captions: None,
             extra_attrs: Vec::new(),
+            ..Default::default()
         }],
         iframe_variants: vec![],
         extra_tags: vec![],

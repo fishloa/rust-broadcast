@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `MasterValidation` reads every `#EXT-X-MEDIA` and variant attribute list once and reports one `MasterValidationDiagnostic` per broken alternate-rendition rule, leaving the typed rendition model available to validators (#4878).
+- `MasterPlaylist::parse_with_options` and `MasterPlaylistParseOptions::tolerant` extend the existing parser with a tolerant read of `#EXT-X-MEDIA`, `#EXT-X-STREAM-INF` and `#EXT-X-I-FRAME-STREAM-INF`: typed fields keep safe defaults while `source_line` and `source_attrs` preserve the wire values and quoted/bare form for validators. Strict `parse` is unchanged (#4878).
 
 ### Documentation
 
@@ -22,7 +22,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `MasterValidation` reads every `#EXT-X-MEDIA` and variant attribute list once and reports one `MasterValidationDiagnostic` per broken alternate-rendition rule, leaving the typed rendition model available to validators (#4878).
 - `LowLatencyConfig::with_preload_hint_byte_range_start`, `with_preload_hint_byte_range_length`, `with_sc_extra_attrs`, `with_pi_extra_attrs` and `with_ph_extra_attrs`: every field now has a setter.
 
 ## [0.10.1] - 2026-12-05
