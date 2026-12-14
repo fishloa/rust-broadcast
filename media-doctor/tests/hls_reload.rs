@@ -1,5 +1,11 @@
 //! Cross-reload HLS rules, exercised by sliding the RFC §9.2 live Media
 //! Playlist into successive windows and introducing one violation per test.
+//!
+//! Oracle: Apple's `mediastreamvalidator` needs a served live playlist that
+//! actually changes between reloads; `test_fixtures::process::msv` replays one
+//! static playlist per run and cannot serve successive windows. These rules
+//! are therefore checked against RFC 8216bis §6.2.1/§6.2.2 alone, with no
+//! claimed tool agreement.
 
 use broadcast_hls::{MediaPlaylist, MediaSequence, PlaylistType};
 use media_doctor::{HlsReloadLimits, HlsReloadState};
@@ -133,6 +139,7 @@ fn vod_playlist_may_not_change() {
     assert!(rules(&first, &second).contains(&"hls-reload-vod-immutable".to_string()));
 }
 
+#[cfg(feature = "metrics")]
 #[test]
 fn watch_state_reports_reload_findings_through_the_metrics_snapshot() {
     let (first, second) = two_windows();

@@ -318,6 +318,8 @@ const CLOSED_CAPTION_SERVICE: &str = "SERVICE";
 const CC_FIRST: u8 = 1;
 const CC_LAST: u8 = 4;
 const SERVICE_LAST: u8 = 63;
+const LANGUAGE_TAG_MIN_LEN: usize = 2;
+const LANGUAGE_TAG_MAX_LEN: usize = 8;
 fn read_rendition(
     line_no: usize,
     attrs: &BTreeMap<String, String>,
@@ -443,13 +445,13 @@ fn is_bcp47_language_tag(value: &str) -> bool {
     let Some(primary) = subtags.next() else {
         return false;
     };
-    let primary_ok = primary.len() >= 2
-        && primary.len() <= 8
+    let primary_ok = primary.len() >= LANGUAGE_TAG_MIN_LEN
+        && primary.len() <= LANGUAGE_TAG_MAX_LEN
         && primary.bytes().all(|byte| byte.is_ascii_alphabetic());
     primary_ok
         && subtags.into_iter().all(|subtag| {
             !subtag.is_empty()
-                && subtag.len() <= 8
+                && subtag.len() <= LANGUAGE_TAG_MAX_LEN
                 && subtag.bytes().all(|byte| byte.is_ascii_alphanumeric())
         })
 }

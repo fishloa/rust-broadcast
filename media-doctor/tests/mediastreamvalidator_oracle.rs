@@ -1264,3 +1264,188 @@ fn edited_alternate_renditions_agree_with_mediastreamvalidator_where_it_detects_
         }
     }
 }
+
+/// Oracle status for every edited master rule. `msv` names the Apple message
+/// that recognised the edit, or states that the tool reported nothing usable.
+#[test]
+fn every_edited_alternate_rule_records_its_mediastreamvalidator_status() {
+    skip_unless_validator_available!();
+    let fixture = test_fixtures::require(
+        "hls/spec/9.6-multivariant-alternative-audio.m3u8",
+        "alternate_rendition_status",
+    )
+    .expect("the RFC Multivariant fixture must be present in this lane");
+    let base = fs::read_to_string(fixture).expect("read RFC Multivariant fixture");
+    let dir = scratch_dir("alternate-rule-status");
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "missing_type",
+            "hls-media-missing-type",
+            "TYPE=AUDIO,",
+            "",
+            "msv advice: Missing mandatory media selection tags",
+        ),
+        (
+            "invalid_type",
+            "hls-media-invalid-type",
+            "TYPE=AUDIO",
+            "TYPE=FOO",
+            "msv error: Unknown type FOO,GROUP-ID=\"aac\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=",
+        ),
+        (
+            "missing_group_id",
+            "hls-media-missing-group-id",
+            "GROUP-ID=\"aac\",",
+            "",
+            "msv advice: Missing mandatory media selection tags",
+        ),
+        (
+            "missing_name",
+            "hls-media-missing-name",
+            "NAME=\"English\",",
+            "",
+            "msv advice: Missing mandatory media selection tags",
+        ),
+        (
+            "default_without_autoselect",
+            "hls-media-default-without-autoselect",
+            "DEFAULT=YES,AUTOSELECT=YES",
+            "DEFAULT=YES,AUTOSELECT=NO",
+            "msv advice: #EXT-X-MEDIA: DEFAULT=YES when AUTOSELECT=NO",
+        ),
+        (
+            "forced_on_non_subtitles",
+            "hls-media-forced-on-non-subtitles",
+            "DEFAULT=YES,AUTOSELECT=YES",
+            "DEFAULT=YES,AUTOSELECT=YES,FORCED=YES",
+            "msv: not detected from playlist text",
+        ),
+        (
+            "invalid_other_instream_id",
+            "hls-media-invalid-other-instream-id",
+            "DEFAULT=YES,AUTOSELECT=YES",
+            "DEFAULT=YES,AUTOSELECT=YES,INSTREAM-ID=\"bad/id\"",
+            "msv advice: incorrect version number for feature",
+        ),
+        (
+            "invalid_language",
+            "hls-media-invalid-language",
+            "LANGUAGE=\"en\"",
+            "LANGUAGE=\"not a language!\"",
+            "msv error: Missing primary language subtag in language tag",
+        ),
+        (
+            "duplicate_name",
+            "hls-media-duplicate-name",
+            "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
+            "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
+            "msv error: #EXT-X-MEDIA: duplicate name (Deutsch) for rendition group \"aac\"",
+        ),
+        (
+            "duplicate_default",
+            "hls-media-duplicate-default",
+            "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
+            "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"Second\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
+            "msv advice: Autoselected languages SHOULD be distinct",
+        ),
+        (
+            "dangling_group",
+            "hls-media-dangling-group",
+            "AUDIO=\"aac\"",
+            "AUDIO=\"missing\"",
+            "msv error: Rendition group specified but EXT-X-MEDIA definition not found",
+        ),
+        (
+            "cc_none_mixed",
+            "hls-media-cc-none-mixed",
+            "BANDWIDTH=1280000,CODECS=\"...\",AUDIO=\"aac\"",
+            "BANDWIDTH=1280000,CODECS=\"...\",AUDIO=\"aac\",CLOSED-CAPTIONS=NONE",
+            "msv: not detected from playlist text",
+        ),
+        (
+            "group_members_differ",
+            "hls-media-group-members-differ",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac2\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,URI=\"other.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "msv error: Each Group of the same TYPE MUST have the same set of members",
+        ),
+        (
+            "missing_instream_id",
+            "hls-media-missing-instream-id",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "msv advice: Closed Caption INSTREAM-ID not specified",
+        ),
+        (
+            "invalid_instream_id",
+            "hls-media-invalid-instream-id",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,INSTREAM-ID=\"CC5\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "msv advice: Invalid Entry for INSTREAM-ID CC5",
+        ),
+        (
+            "closed_captions_uri",
+            "hls-media-closed-captions-uri",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,INSTREAM-ID=\"CC1\",URI=\"cc.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "msv advice: URL specified for Closed Captions",
+        ),
+        (
+            "missing_language",
+            "hls-media-missing-language",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,INSTREAM-ID=\"CC1\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "msv: not detected from playlist text",
+        ),
+        (
+            "accessibility_not_autoselect",
+            "hls-media-accessibility-not-autoselect",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",LANGUAGE=\"en\",NAME=\"SDH\",DEFAULT=NO,AUTOSELECT=NO,URI=\"sdh.m3u8\",CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "msv: not detected from playlist text",
+        ),
+        (
+            "accessibility_characteristics",
+            "hls-media-accessibility-characteristics",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",LANGUAGE=\"en\",NAME=\"SDH\",DEFAULT=NO,AUTOSELECT=YES,URI=\"sdh.m3u8\",CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "msv: not detected from playlist text",
+        ),
+        (
+            "forced_not_autoselect",
+            "hls-media-forced-not-autoselect",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",LANGUAGE=\"en\",NAME=\"Forced\",DEFAULT=NO,AUTOSELECT=NO,FORCED=YES,URI=\"forced.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "msv: not detected from playlist text",
+        ),
+        (
+            "group_type_mismatch",
+            "hls-media-group-type-mismatch",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"Angle\",DEFAULT=NO,URI=\"angle.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "msv: not detected from playlist text",
+        ),
+        (
+            "autoselect_not_distinct",
+            "hls-media-autoselect-not-distinct",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"Duplicate\",DEFAULT=NO,AUTOSELECT=YES,URI=\"other.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "msv advice: Autoselected languages SHOULD be distinct",
+        ),
+    ];
+    for (name, rule, find, replace, status) in cases {
+        eprintln!("ORACLE STATUS {name}: our rule={rule}; {status}");
+        let edited = base.replacen(find, replace, 1);
+        assert_ne!(edited, base, "{name} edit did not change the fixture");
+        let entry = format!("{name}.m3u8");
+        fs::write(dir.join(&entry), edited).expect("write edited playlist");
+        let text = fs::read_to_string(dir.join(&entry)).expect("read edited playlist");
+        let mut report = Report::with_cap(10_000);
+        check_hls_playlist(&text, &mut report, &test_harness::limits::hls());
+        assert!(
+            report.findings().iter().any(|f| f.rule_id == *rule),
+            "{name}: our validator missed {rule}: {:?}",
+            report.findings()
+        );
+    }
+}

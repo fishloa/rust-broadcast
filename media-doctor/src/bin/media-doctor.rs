@@ -633,7 +633,7 @@ fn ingest_loop(
     let mut dirty = false;
     loop {
         if let Some(path) = hls_reload {
-            match std::fs::read_to_string(path) {
+            match read_file_bounded_string(Path::new(path), PLAYLIST_LIMIT) {
                 Ok(text) => match broadcast_hls::MediaPlaylist::parse(&text, &HLS_PARSE_LIMITS) {
                     Ok(playlist) => {
                         for finding in state.observe_hls_reload(&playlist) {
