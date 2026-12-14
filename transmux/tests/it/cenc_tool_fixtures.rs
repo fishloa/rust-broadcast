@@ -474,6 +474,86 @@ fn av1_under_undefined_schemes_is_refused() {
     }
 }
 
+/// The four-tile fixture carries several frames in one temporal unit; the
+/// frame tracker must be threaded across all samples and reset between them.
+#[test]
+fn av1_tiles_subsample_map_equals_gpac() {
+    let clear = demux("src-av1-tiles.mp4");
+    for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+        let oracle = demux(&format!("gp-{}-av1-tiles.mp4", scheme.name()));
+        let cfg = if scheme == CencScheme::Cbcs {
+            config(scheme, true, true).with_iv(IvGen::Constant(GPAC_CBCS_CONSTANT_IV))
+        } else {
+            config(scheme, true, true)
+        };
+        let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
+        let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+        assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+        for (index, (have, want)) in ours.tracks[0]
+            .samples
+            .iter()
+            .zip(&oracle.tracks[0].samples)
+            .enumerate()
+        {
+            assert_eq!(
+                subsample_map(have),
+                subsample_map(want),
+                "{scheme} tiles sample {index}"
+            );
+        }
+    }
+}
+
+/// A truncated tile group leaves an open frame; the next sample must not
+/// inherit it, and must still match GPAC's map.
+#[test]
+fn av1_tiles_recover_after_a_damaged_sample() {
+    const CORRUPTED_SAMPLE: usize = 1;
+    const TILE_TAIL_BYTES: usize = 8;
+    let mut clear = demux("src-av1-tiles.mp4");
+    let sample = &mut clear.tracks[0].samples[CORRUPTED_SAMPLE];
+    let shorter = sample.data.len() - TILE_TAIL_BYTES;
+    sample.data = sample.data.slice(..shorter);
+
+    let mut stage =
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+    let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+    let oracle = demux("gp-cenc-av1-tiles.mp4");
+    assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+    assert!(
+        ours.tracks[0].samples[CORRUPTED_SAMPLE]
+            .protection
+            .as_ref()
+            .is_some_and(|p| p.subsamples.is_empty()),
+        "the damaged sample stays whole-sample protected"
+    );
+    let damage = stage.take_damage().expect("AV1 damage");
+    assert_eq!(
+        damage.severity(),
+        broadcast_core::damage::Severity::Degraded
+    );
+    assert!(
+        damage.what().contains("AV1 tile data not located"),
+        "{}",
+        damage.what()
+    );
+    assert_eq!(stage.av1_unlocated_tiles(), 1);
+    assert!(stage.take_damage().is_none());
+    for (index, (have, want)) in ours.tracks[0]
+        .samples
+        .iter()
+        .zip(&oracle.tracks[0].samples)
+        .enumerate()
+        .skip(CORRUPTED_SAMPLE + 1)
+    {
+        assert_eq!(
+            subsample_map(have),
+            subsample_map(want),
+            "sample {index} after the damaged one"
+        );
+    }
+}
+
 /// The library chooses no bound for the AV1 tile-data walk: an AV1 `Video`
 /// configuration without `with_av1_limits` is refused at track announcement.
 #[test]
@@ -501,12 +581,12 @@ fn av1_whole_sample_needs_no_limits_and_decrypts() {
     )
     .expect("config");
     let protected = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
-    assert!(
-        protected.tracks[0]
-            .samples
-            .iter()
-            .all(|sample| sample.protection.as_ref().is_some_and(|p| p.subsamples.is_empty()))
-    );
+    assert!(protected.tracks[0].samples.iter().all(|sample| {
+        sample
+            .protection
+            .as_ref()
+            .is_some_and(|p| p.subsamples.is_empty())
+    }));
     let plain = decrypt(&protected, KeyMap::new().with_key(KID, KEY)).expect("decrypt");
     assert_eq!(samples(&plain), samples(&clear));
 }
