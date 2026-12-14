@@ -146,6 +146,8 @@ mod ll_packager;
 #[cfg(feature = "matroska")]
 mod matroska_demux_ac3;
 #[cfg(feature = "matroska")]
+mod matroska_demux_codec_private;
+#[cfg(feature = "matroska")]
 mod matroska_demux_dts;
 #[cfg(feature = "matroska")]
 mod matroska_demux_empty_lace;

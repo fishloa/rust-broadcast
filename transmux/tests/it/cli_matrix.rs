@@ -42,10 +42,10 @@ use test_harness::cli_run::{Output, run_bytes, run_bytes_forward, run_bytes_with
 use test_harness::collect::{self, CollectMode, Collected, CollectedTrack};
 use transmux::CodecConfig;
 use transmux::UnitLossPolicy;
-use transmux::mux_stage::MuxInput;
 use transmux::cli::{CliError, Container, Opts, OutputFormat, detect_container};
 use transmux::error::Error;
 use transmux::flv::FlvError;
+use transmux::mux_stage::MuxInput;
 
 #[derive(Clone, Copy)]
 struct OutputKind {
@@ -2769,39 +2769,26 @@ fn cli_matrix_doubled_lossless_ll_hls_msv_agrees() {
     assert!(errors.is_empty(), "mediastreamvalidator: {errors:?}");
 }
 
-struct DropSamples {
-    target: Option<TrackId>,
+struct DropAllSamples {
     ready: std::collections::VecDeque<MuxInput>,
-    announced: usize,
-    drop_index: usize,
 }
 
-impl DropSamples {
-    fn new(drop_index: usize) -> Self {
+impl DropAllSamples {
+    fn new() -> Self {
         Self {
-            target: None,
             ready: std::collections::VecDeque::new(),
-            announced: 0,
-            drop_index,
         }
     }
 }
 
-impl Stage for DropSamples {
+impl Stage for DropAllSamples {
     type In<'a> = MuxInput;
     type Out = MuxInput;
     type Error = transmux::Error;
 
     fn feed(&mut self, input: MuxInput, _now: Instant) -> transmux::Result<()> {
         match input {
-            MuxInput::Track(ref spec) => {
-                if self.announced == self.drop_index {
-                    self.target = Some(spec.track_id);
-                }
-                self.announced += 1;
-                self.ready.push_back(input);
-            }
-            MuxInput::Sample { track, .. } if Some(track) == self.target => {}
+            MuxInput::Sample { .. } => {}
             other => self.ready.push_back(other),
         }
         Ok(())
@@ -2823,13 +2810,13 @@ fn mkv_empty_track_is_readable() {
         eprintln!("SKIP mkv_empty_track_is_readable: ffprobe is not installed");
         return;
     }
-    let input = read("mkv/vorbis.webm");
+    let input = read("mkv/h264-aac.mkv");
     let source = collect::media_from_matroska(&input, CollectMode::Seekable).expect("demux source");
-    assert_eq!(source.tracks.len(), 1, "fixture must have one track");
+    assert!(source.tracks.len() > 1, "fixture must have two tracks");
     let output = run_bytes_with(
         &input,
         &opts(OUTPUTS[7]),
-        DropSamples::new(0),
+        DropAllSamples::new(),
         u64::try_from(input.len()).unwrap_or(u64::MAX),
     )
     .expect("MKV packaging with an empty track");

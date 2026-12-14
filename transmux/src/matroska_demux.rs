@@ -22,11 +22,14 @@
 //! `Cues` that does not type are all reported as
 //! [`DemuxEvent::InputDegraded`] and the walk resumes at the next Cluster (or
 //! Cluster child when the damaged Cluster is the last one). A truncated final
-//! Cluster or frame is reported and ends the walk cleanly. A single track
-//! whose known codec's `CodecPrivate` cannot be reconstructed is
-//! [`DemuxEvent::TrackAbandoned`] when another track survives, and the error
-//! when it is the only track (playback is impossible); a Block whose NAL
-//! length prefixes do not fit is one dropped sample with a finding.
+//! Cluster or frame is reported and ends the walk cleanly. A track whose
+//! known codec's `CodecPrivate` cannot be reconstructed is
+//! [`DemuxEvent::TrackAbandoned`] plus one `Damage` naming that track and the
+//! failure, when another track survives; the track is never announced and no
+//! in-band sequence header is used to recover it. A sole track with no
+//! recoverable configuration is still an error, because playback is
+//! impossible. A Block whose NAL length prefixes do not fit is one dropped
+//! sample with a finding.
 //!
 //! The errors that remain are the caller's configured `Limits` being
 //! exceeded inside a master this walk cannot skip (too many tracks or cues),
@@ -83,7 +86,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, DamagePolicy, Severity};
-use broadcast_core::error::{BufferTooShort, InvalidValue};
+use broadcast_core::error::{BufferTooShort, InvalidField, InvalidValue, WireError};
 use broadcast_core::len::need_in;
 use broadcast_core::range::ByteRange;
 use broadcast_core::stage::Stage;
@@ -865,10 +868,7 @@ impl MatroskaDemux {
                         Ok(Some(mapped)) => mapped,
                         Ok(None) => (data_config(&self.tracks[index].info), None),
                         Err(error) => {
-                            if self.tracks.len() == 1 {
-                                return Err(error);
-                            }
-                            self.abandon(index, AbandonReason::UnsupportedCodec);
+                            self.tracks[index].config_error = Some(error);
                             continue;
                         }
                     };
@@ -966,6 +966,22 @@ impl MatroskaDemux {
         )));
     }
 
+    fn abandon_config_failure(&mut self, index: usize, error: crate::Error) {
+        let id = self.reserve_track_id(index);
+        let what = codec_config_name(&self.tracks[index].info);
+        self.tracks[index].abandoned = true;
+        self.events.push_back(DemuxEvent::TrackAbandoned {
+            track_id: None,
+            reason: AbandonReason::ConfigUnrecoverable,
+            provenance: EventProvenance::default(),
+        });
+        self.events.push_back(DemuxEvent::damage(
+            Damage::new(DamageKind::TrackDropped, Severity::Degraded, what)
+                .with_track(id)
+                .with_cause(config_failure_cause(&error)),
+        ));
+    }
+
     /// Emit the queued [`DemuxEvent::TrackAdded`] events in track order, so a
     /// deferred codec config (VP8's in-band dimensions) never reorders the
     /// track set.
@@ -1022,6 +1038,19 @@ impl MatroskaDemux {
         };
         let ordinal = self.tracks[index].blocks_seen;
         self.tracks[index].blocks_seen = ordinal.saturating_add(1);
+        if !self.tracks[index].announced
+            && !self.tracks[index].requires_frame_config
+            && let Some(error) = self.tracks[index].config_error.take()
+        {
+            if self.tracks.len() == 1 {
+                return Err(error);
+            }
+            self.abandon_config_failure(index, error);
+            self.drop_unconfigured_block(index, ordinal);
+            self.flush_announcements();
+            self.maybe_resolve();
+            return Ok(());
+        }
         if self.tracks[index].info.is_content_encrypted() {
             return Ok(());
         }
@@ -1055,7 +1084,7 @@ impl MatroskaDemux {
                     if self.tracks.len() == 1 {
                         return Err(error);
                     }
-                    self.abandon(index, AbandonReason::UnsupportedCodec);
+                    self.abandon_config_failure(index, error);
                     self.flush_announcements();
                     self.maybe_resolve();
                     return Ok(());
@@ -1134,22 +1163,19 @@ impl MatroskaDemux {
             return Ok(());
         }
         self.flushed = true;
+        let any_frames = self.tracks.iter().any(TrackState::has_frames);
         for index in 0..self.tracks.len() {
             self.report_unconfigured_blocks(index);
             if self.tracks[index].emitted {
                 continue;
             }
             if !self.tracks[index].has_frames() {
-                if self.tracks[index].announced {
+                if self.tracks[index].announced && !any_frames && self.tracks.len() > 1 {
                     self.tracks[index].released = true;
                     continue;
                 }
                 if let Some(error) = self.tracks[index].config_error.take() {
-                    if self.tracks.len() == 1 {
-                        return Err(error);
-                    }
-                    self.abandon(index, AbandonReason::UnsupportedCodec);
-                    continue;
+                    return Err(error);
                 }
                 self.tracks[index].abandoned = true;
                 continue;
@@ -1164,13 +1190,18 @@ impl MatroskaDemux {
                 .or_else(|| self.tracks[index].blocks.front())
                 .and_then(|block| block.frames.first())
                 .cloned();
-            let (config, nal_length_size) = match codec_config_for(
-                &self.tracks[index].info,
-                first.as_deref().unwrap_or(&[]),
-            )? {
-                Some(mapped) => mapped,
-                None => (data_config(&self.tracks[index].info), None),
-            };
+            let (config, nal_length_size) =
+                match codec_config_for(&self.tracks[index].info, first.as_deref().unwrap_or(&[])) {
+                    Ok(Some(mapped)) => mapped,
+                    Ok(None) => (data_config(&self.tracks[index].info), None),
+                    Err(error) => {
+                        if self.tracks.len() == 1 {
+                            return Err(error);
+                        }
+                        self.abandon_config_failure(index, error);
+                        continue;
+                    }
+                };
             self.announce(index, config, nal_length_size)?;
         }
         self.flush_announcements();
@@ -1500,6 +1531,34 @@ fn data_config(info: &TrackInfo) -> CodecConfig {
             codec_id: String::from(info.codec_id()),
             codec_private: Bytes::copy_from_slice(info.codec_private()),
         },
+    }
+}
+
+fn codec_config_name(info: &TrackInfo) -> &'static str {
+    match info.codec_id() {
+        CODEC_V_AV1 => "AV1 CodecPrivate",
+        CODEC_V_AVC => "AVC CodecPrivate",
+        CODEC_V_HEVC => "HEVC CodecPrivate",
+        CODEC_V_VP8 => "VP8 key-frame header",
+        CODEC_V_VP9 => "VP9 CodecPrivate",
+        CODEC_A_OPUS => "Opus CodecPrivate",
+        CODEC_A_VORBIS => "Vorbis CodecPrivate",
+        CODEC_A_AAC => "AAC CodecPrivate",
+        CODEC_A_AC3 => "AC-3 first frame",
+        CODEC_A_EAC3 => "E-AC-3 first frame",
+        _ => "Matroska codec configuration",
+    }
+}
+
+fn config_failure_cause(error: &crate::Error) -> WireError {
+    match error {
+        crate::Error::BufferTooShort(short) => WireError::BufferTooShort(*short),
+        crate::Error::InvalidValue(invalid) => WireError::InvalidValue(*invalid),
+        crate::Error::InvalidField(invalid) => WireError::InvalidField(*invalid),
+        _ => WireError::InvalidField(InvalidField::new(
+            "CodecPrivate",
+            "codec configuration could not be reconstructed",
+        )),
     }
 }
 
