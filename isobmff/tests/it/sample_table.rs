@@ -189,7 +189,11 @@ fn cursor_matches_the_pre_move_digest_table() {
 }
 
 const DIGESTS: &[(&str, u32, u64)] = &[
-    ("public/cenc-interop/src-vp9-progressive.mp4", 25, 11402798969097690441),
+    (
+        "public/cenc-interop/src-vp9-progressive.mp4",
+        25,
+        11402798969097690441,
+    ),
     (
         "public/avc-slice-headers/cabac-444.mp4",
         24,
