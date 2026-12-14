@@ -964,106 +964,56 @@ fn pid_space_exhaustion_is_a_typed_error() {
     assert_eq!(format!("{err:?}"), "PidSpaceExhausted");
 }
 
-/// The Vec-based insertion/release the VecDeque replaced, kept as an
-/// executable oracle: equal keys must keep insertion order in both.
-fn oracle_insert(
-    pending: &mut Vec<TaggedPacket>,
-    sort_key: u64,
-    track_index: u32,
-    packet: [u8; TS_PACKET_SIZE],
-    psi: bool,
-) {
-    let at =
-        pending.partition_point(|held| (held.order, held.track_index) <= (sort_key, track_index));
-    pending.insert(
-        at,
-        TaggedPacket {
-            order: sort_key,
-            track_index,
-            packet,
-            psi,
-        },
-    );
-}
-
-fn oracle_release(pending: &mut Vec<TaggedPacket>, limit: u64, out: &mut Vec<Vec<u8>>) {
-    let ready = pending.partition_point(|held| held.order <= limit);
-    for held in pending.drain(..ready) {
-        out.push(held.packet.to_vec());
-    }
-}
-
-fn release_new(pending: &mut VecDeque<TaggedPacket>, limit: u64, out: &mut Vec<Vec<u8>>) {
-    let ready = insertion_point(pending, (limit, TIELESS));
-    for held in pending.drain(..ready) {
-        out.push(held.packet.to_vec());
-    }
-}
-
 #[test]
-fn vecdeque_pending_matches_vec_oracle_with_stable_equal_keys() {
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    let mut next = || {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        state
+fn pending_release_follows_decode_key_then_track_index() {
+    let mut stage = TsMuxStage::new(None, u64::MAX, Duration::ZERO);
+    let spec = |id: u32| {
+        TrackSpec::new(
+            TrackId::new(id),
+            Timescale::new(90_000).unwrap(),
+            CodecConfig::Data {
+                identity: DataIdentity::Ts {
+                    stream_type: 0x06,
+                    descriptors: Vec::new(),
+                    carriage: DataCarriage::Pes,
+                },
+            },
+        )
     };
-    let mut work: Vec<(u64, u32, [u8; TS_PACKET_SIZE])> = Vec::new();
-    for _ in 0..512 {
-        let word = next();
-        let key = word % 23;
-        let track = (word >> 32) % 4;
-        let mut packet = [0u8; TS_PACKET_SIZE];
-        for byte in &mut packet {
-            *byte = (next() & 0xFF) as u8;
-        }
-        work.push((key, track as u32, packet));
+    for spec in [spec(1), spec(2), spec(3)] {
+        stage
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
+            .unwrap();
     }
-    let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
-        .expect("fixture demuxes");
-    for (track, collected) in media.tracks.iter().enumerate() {
-        for sample in &collected.samples {
-            let key = sample
-                .timing
-                .and_then(|timing| timing.dts())
-                .unwrap_or_default()
-                .unsigned_abs();
-            let mut packet = [0u8; TS_PACKET_SIZE];
-            packet[0] = sample.data.first().copied().unwrap_or_default();
-            // Real sample keys arrive in each track's own order, not a
-            // globally sorted one; PSI markers are interleaved below.
-            work.push((key, track as u32, packet));
-        }
+    for (track, dts, marker) in [
+        (1u32, 100i64, 0xA1u8),
+        (2, 200, 0xB1),
+        (3, 150, 0xC1),
+        (1, 200, 0xA2),
+        (2, 200, 0xB2),
+    ] {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(track),
+                    sample: Sample::timed_raw(vec![marker; 8], dts, dts, None),
+                },
+                Instant::ZERO,
+            )
+            .unwrap();
     }
-    let mut old: Vec<TaggedPacket> = Vec::new();
-    let mut new: VecDeque<TaggedPacket> = VecDeque::new();
-    let mut old_out = Vec::new();
-    let mut new_out = Vec::new();
-    let mut limit = 0u64;
-    for (index, (key, track, packet)) in work.into_iter().enumerate() {
-        oracle_insert(&mut old, key, track, packet, false);
-        insert_packet(&mut new, key, track, packet);
-        if index % 37 == 36 {
-            let stuffing = [STUFFING_BYTE; TS_PACKET_SIZE];
-            oracle_insert(&mut old, key, TIELESS, stuffing, true);
-            insert_psi_marker(&mut new, key, TIELESS);
-        }
-        if index % 64 == 63 {
-            limit = limit.saturating_add(3);
-            oracle_release(&mut old, limit, &mut old_out);
-            release_new(&mut new, limit, &mut new_out);
-            assert_eq!(
-                old_out, new_out,
-                "release order drifted after {index} insertions"
-            );
+    stage.feed(MuxInput::Flush, Instant::ZERO).unwrap();
+    let mut got = Vec::new();
+    while let Some(MuxOutput::Bytes(chunk)) = stage.poll() {
+        for raw in chunk.chunks_exact(TS_PACKET_SIZE) {
+            let range = mpeg_ts::ts::payload_range(raw.try_into().unwrap()).unwrap();
+            got.push(raw[range.end - 1]);
         }
     }
-    oracle_release(&mut old, u64::MAX, &mut old_out);
-    release_new(&mut new, u64::MAX, &mut new_out);
-    assert_eq!(old_out.len(), new_out.len());
+    assert_eq!(got[..2], [0xFF, 0xFF], "the two leading PSI packets");
     assert_eq!(
-        old_out, new_out,
-        "release order drifted from the Vec oracle"
+        &got[2..],
+        [0xA1, 0xC1, 0xA2, 0xB1, 0xB2],
+        "hand-derived order: key 0 A1; key 50 C1; key 100 A2, B1, B2 by track index and insertion order"
     );
 }

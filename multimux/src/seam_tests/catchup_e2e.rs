@@ -1,13 +1,14 @@
 use std::time::Duration;
 
 const WINDOW_SECS: f64 = 1.0;
+const READY_DEADLINE: Duration = Duration::from_secs(30);
 
 use crate::config::{Config, InputSpec, Route};
 use crate::dvr::DvrConfig;
 use crate::output::OutputKind;
 use crate::registry::SchemeRegistry;
 use crate::support::listener::bind_tcp;
-use crate::support::shared_it::{fixture_string, poll_until_extinf};
+use crate::support::shared_it::fixture_string;
 use axum::http::StatusCode;
 use broadcast_hls::MediaPlaylist;
 use transmux::validate::{SegmentOrigin, Severity, validate_media_segment};
@@ -47,6 +48,43 @@ fn file_config(bind: std::net::SocketAddr, path: String, tmp: &std::path::Path) 
         }])
 }
 
+async fn wait_for_archived_segment(root: &std::path::Path) {
+    let dir = root.join("cam");
+    let deadline = tokio::time::Instant::now() + READY_DEADLINE;
+    loop {
+        let archived = std::fs::read_dir(&dir).is_ok_and(|entries| {
+            entries.filter_map(Result::ok).any(|entry| {
+                let path = entry.path();
+                let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                    return false;
+                };
+                path.extension().and_then(|ext| ext.to_str()) == Some("m3u8")
+                    && std::fs::read_to_string(&path).is_ok_and(|text| text.contains("#EXTINF:"))
+                    && [format!("{stem}.ts"), format!("{stem}.m4s")]
+                        .iter()
+                        .any(|media| {
+                            std::fs::metadata(dir.join(media)).is_ok_and(|meta| meta.len() > 0)
+                        })
+            })
+        });
+        if archived {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no archived segment appeared in {}",
+            dir.display()
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
+async fn get_playlist(client: &reqwest::Client, url: &str) -> String {
+    let resp = client.get(url).send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "GET {url}");
+    resp.text().await.unwrap()
+}
+
 #[tokio::test]
 async fn catchup_output_end_to_end() {
     let tmp = test_fixtures::process::scratch_dir("catchup-e2e");
@@ -65,8 +103,8 @@ async fn catchup_output_end_to_end() {
     let client = crate::support::http::client();
     let playlist_url = format!("http://{bind_addr}/cam/catchup.m3u8");
 
-    // Let the archive accumulate past at least one segment boundary.
-    let body = poll_until_extinf(&client, &playlist_url).await;
+    wait_for_archived_segment(&tmp).await;
+    let body = get_playlist(&client, &playlist_url).await;
     assert!(body.contains("#EXTINF:"), "playlist: {body}");
 
     // Request a catch-up window and the full playlist back to back until both
@@ -79,22 +117,8 @@ async fn catchup_output_end_to_end() {
             tokio::time::Instant::now() < deadline,
             "full and windowed playlists never shared a live edge"
         );
-        let full_text = client
-            .get(&playlist_url)
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
-        let windowed_text = client
-            .get(&windowed_url)
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap();
+        let full_text = get_playlist(&client, &playlist_url).await;
+        let windowed_text = get_playlist(&client, &windowed_url).await;
         let full = MediaPlaylist::parse(&full_text, &test_harness::limits::hls())
             .expect("full catch-up playlist parses");
         let windowed = MediaPlaylist::parse(&windowed_text, &test_harness::limits::hls())

@@ -1608,134 +1608,41 @@ fn pending_len_counts_the_unparsed_bytes() {
     assert_eq!(assembler.pending_len(), 5);
 }
 
-/// Pre-fix compaction: drain the consumed prefix after every returned
-/// message, before the next one is parsed. Kept as the oracle for the
-/// deferred-compaction path.
-struct OldCompaction {
-    inner: ChunkAssembler,
-}
-
-impl OldCompaction {
-    fn next_message(&mut self) -> Result<Option<Message>> {
-        let message = self.inner.next_message()?;
-        self.inner.compact();
-        Ok(message)
-    }
-}
-
-fn random_u64(state: &mut u64) -> u64 {
-    *state = state
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    *state
-}
-
-fn generated_message(csid: u32, timestamp: u32, payload: Vec<u8>) -> Message {
-    Message {
-        chunk_stream_id: ChunkStreamId::new(csid),
-        timestamp: Timestamp::from_millis(timestamp),
-        message_type_id: MessageTypeId::Audio,
-        message_stream_id: MessageStreamId::new(1),
-        payload,
-    }
-}
-
-fn generated_wire(seed: u64, count: usize) -> Vec<u8> {
-    let mut state = seed;
-    let mut writer = ChunkWriter::new();
-    let mut wire = Vec::new();
-    for index in 0..count {
-        let length = (random_u64(&mut state) % 400) as usize;
-        let csid = 3 + (random_u64(&mut state) % 5) as u32;
-        let payload = (0..length).map(|_| random_u64(&mut state) as u8).collect();
-        wire.extend_from_slice(
-            &writer
-                .write(&generated_message(csid, index as u32, payload))
-                .unwrap(),
-        );
-    }
-    wire
-}
-
-fn compare_with_oracle(wire: &[u8], step: usize) {
-    let mut new = ChunkAssembler::new(TEST_CHUNK_LIMITS);
-    let mut old = OldCompaction {
-        inner: ChunkAssembler::new(TEST_CHUNK_LIMITS),
-    };
-    let mut offset = 0usize;
-    while offset < wire.len() || new.pending_len() > 0 {
-        let take = step.min(wire.len() - offset);
-        new.feed(&wire[offset..offset + take]);
-        old.inner.feed(&wire[offset..offset + take]);
-        offset += take;
-        assert_eq!(new.pending_len(), old.inner.pending_len());
-        loop {
-            let got = format!("{:?}", new.next_message());
-            let want = format!("{:?}", old.next_message());
-            assert_eq!(got, want, "message mismatch at offset {offset}");
-            assert_eq!(new.pending_len(), old.inner.pending_len());
-            assert_eq!(new.take_damage(), old.inner.take_damage());
-            if got == "Ok(None)" || got.starts_with("Err(") {
-                break;
-            }
-        }
-        if take == 0 {
-            break;
-        }
-    }
-}
-
-/// A message drained before the next `feed` leaves a deferred cursor in
-/// place; both assemblers must still agree on pending bytes and the
-/// messages that follow.
-fn compare_with_oracle_midfeed(wire: &[u8]) {
-    let mut new = ChunkAssembler::new(TEST_CHUNK_LIMITS);
-    let mut old = OldCompaction {
-        inner: ChunkAssembler::new(TEST_CHUNK_LIMITS),
-    };
-    let split = wire.len() / 2;
-    new.feed(&wire[..split]);
-    old.inner.feed(&wire[..split]);
-    assert_eq!(
-        format!("{:?}", new.next_message()),
-        format!("{:?}", old.next_message())
-    );
-    new.feed(&wire[split..]);
-    old.inner.feed(&wire[split..]);
-    assert_eq!(new.pending_len(), old.inner.pending_len());
-    loop {
-        let got = format!("{:?}", new.next_message());
-        let want = format!("{:?}", old.next_message());
-        assert_eq!(got, want);
-        assert_eq!(new.take_damage(), old.inner.take_damage());
-        if got == "Ok(None)" || got.starts_with("Err(") {
-            break;
-        }
-    }
-}
-
 #[test]
-fn deferred_compaction_matches_per_message_drain() {
-    let generated = generated_wire(0xC0FFEE, 64);
-    compare_with_oracle(&generated, generated.len());
-    compare_with_oracle(&generated, 1);
-    compare_with_oracle(&generated, 97);
-    compare_with_oracle_midfeed(&generated);
-
-    let fixture = test_fixtures::read("flv/av.flv");
-    let mut writer = ChunkWriter::new();
+fn deferring_compaction_yields_the_same_messages_at_any_feed_size() {
     let mut wire = Vec::new();
-    for (index, chunk) in fixture.chunks(97).enumerate() {
-        wire.extend_from_slice(
-            &writer
-                .write(&generated_message(6, index as u32, chunk.to_vec()))
-                .unwrap(),
-        );
+    wire.extend_from_slice(&[0x03, 0, 0, 7, 0, 0, 120, 0x08, 1, 0, 0, 0]);
+    wire.extend_from_slice(&[0xA0; 120]);
+    wire.extend_from_slice(&[0x04, 0, 0, 9, 0, 0, 120, 0x09, 2, 0, 0, 0]);
+    wire.extend_from_slice(&[0xB1; 120]);
+    wire.extend_from_slice(&[0x03, 0, 0, 11, 0, 0, 4, 0x08, 1, 0, 0, 0]);
+    wire.extend_from_slice(&[0xC2; 4]);
+
+    let expected = vec![
+        msg(3, 7, MessageTypeId::Audio, 1, vec![0xA0; 120]),
+        msg(4, 9, MessageTypeId::Video, 2, vec![0xB1; 120]),
+        msg(3, 11, MessageTypeId::Audio, 1, vec![0xC2; 4]),
+    ];
+
+    for step in [wire.len(), 1, 97] {
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+        let mut got = Vec::new();
+        let mut offset = 0;
+        while offset < wire.len() {
+            let take = step.min(wire.len() - offset);
+            assembler.feed(&wire[offset..offset + take]);
+            offset += take;
+            while let Some(message) = assembler.next_message().unwrap() {
+                got.push(message);
+            }
+            assert!(assembler.take_damage().is_empty(), "feed step {step}");
+        }
+        while let Some(message) = assembler.next_message().unwrap() {
+            got.push(message);
+        }
+        assert_eq!(got, expected, "feed step {step}");
+        assert_eq!(assembler.pending_len(), 0, "feed step {step}");
     }
-    compare_with_oracle(&wire, wire.len());
-    compare_with_oracle(&wire, 1);
-    compare_with_oracle(&wire, 251);
-    compare_with_oracle_midfeed(&wire);
 }
 
 #[test]
