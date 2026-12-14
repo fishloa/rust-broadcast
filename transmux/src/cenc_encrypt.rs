@@ -899,6 +899,11 @@ impl Stage for CencEncryptStage {
                 self.ready.push_back(MuxInput::Track(spec));
             }
             MuxInput::Sample { track, sample } => self.encrypt_sample(track, sample)?,
+            MuxInput::TrackRemoved { track } => {
+                self.tracks.remove(&track);
+                self.av1.remove(&track);
+                self.ready.push_back(MuxInput::TrackRemoved { track });
+            }
             other => self.ready.push_back(other),
         }
         Ok(())

@@ -9,11 +9,13 @@
 #![cfg(feature = "std")]
 
 use broadcast_core::cenc::CencScheme;
+use broadcast_core::stage::{Instant, Stage};
 use std::process::Command;
 use test_fixtures::process::{output_bounded, require_tool, require_tool_lenient, tool};
 use test_harness::collect::{CollectMode, Collected, media_from_mp4};
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
 use transmux::cenc_segment::protect_init_segment;
+use transmux::mux_stage::MuxInput;
 use transmux::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
 
 const DIR: &str = "mp4/cenc-interop";
@@ -552,6 +554,51 @@ fn av1_tiles_recover_after_a_damaged_sample() {
             "sample {index} after the damaged one"
         );
     }
+}
+
+/// Removing a track drops its AV1 frame tracker; re-announcing the same id
+/// with AVC must take the NAL path, not the stale AV1 map.
+#[test]
+fn track_removal_drops_the_av1_tracker() {
+    let av1 = demux("src-av1.mp4");
+    let avc = demux("src-avc.mp4");
+    let track_id = av1.tracks[0].spec.track_id;
+    let mut stage =
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+    let av1_spec = av1.tracks[0].spec.clone();
+    stage
+        .feed(MuxInput::Track(Box::new(av1_spec.clone())), Instant::ZERO)
+        .expect("av1 announcement");
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: track_id,
+                sample: av1.tracks[0].samples[0].clone(),
+            },
+            Instant::ZERO,
+        )
+        .expect("av1 sample");
+    stage
+        .feed(MuxInput::TrackRemoved { track: track_id }, Instant::ZERO)
+        .expect("removal");
+
+    let mut avc_spec = avc.tracks[0].spec.clone();
+    avc_spec.track_id = track_id;
+    stage
+        .feed(MuxInput::Track(Box::new(avc_spec)), Instant::ZERO)
+        .expect("avc re-announcement");
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: track_id,
+                sample: avc.tracks[0].samples[0].clone(),
+            },
+            Instant::ZERO,
+        )
+        .expect("avc sample");
+    while stage.poll().is_some() {}
+    assert_eq!(stage.av1_unlocated_tiles(), 0);
+    assert!(stage.take_damage().is_none());
 }
 
 /// The library chooses no bound for the AV1 tile-data walk: an AV1 `Video`
