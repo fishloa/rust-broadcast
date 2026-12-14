@@ -280,7 +280,7 @@ fn totals() -> Totals {
 /// The Enhanced RTMP two-audio source (H.264 + AAC + AC-3, ffmpeg 8.1.2) adds
 /// 1 file, 3 tracks and 311 samples. The four-tile AV1 clip and its two GPAC
 /// encryptions add 3 files, 3 tracks and 75 samples; the pinned private AV1
-/// CENC set adds three more clips (8 + 2 x 82 samples) in the same commit.
+/// CENC svc-L1T2 set adds three more clips of 8 samples each.
 const EXPECTED: Totals = Totals {
     files: 600,
     movie_reads: 600,
