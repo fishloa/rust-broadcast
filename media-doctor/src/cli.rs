@@ -114,9 +114,10 @@ pub struct WatchArgs {
     #[arg(long = "udp-interface")]
     pub udp_interface: Option<String>,
 
-    /// Local Media Playlist to re-read on each watch tick. Successive
-    /// reloads of this file are fed to the cross-reload HLS rules and their
-    /// findings are counted in the metrics exposition.
+    /// Local Media Playlist re-read at the paced reload interval while
+    /// `watch` receives datagrams. Successive reloads of this file are fed
+    /// to the cross-reload HLS rules; findings land in the bounded report
+    /// and the per-rule metrics exposition.
     #[arg(long = "hls-reload")]
     pub hls_reload: Option<String>,
 }

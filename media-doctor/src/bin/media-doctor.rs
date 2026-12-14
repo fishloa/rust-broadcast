@@ -632,25 +632,36 @@ fn ingest_loop(
     let mut buf = [0u8; STREAM_CHUNK_LEN];
     let mut dirty = false;
     loop {
-        if let Some(path) = hls_reload {
-            match read_file_bounded_string(Path::new(path), PLAYLIST_LIMIT) {
-                Ok(text) => match broadcast_hls::MediaPlaylist::parse(&text, &HLS_PARSE_LIMITS) {
-                    Ok(playlist) => {
-                        for finding in state.observe_hls_reload(&playlist) {
-                            eprintln!("media-doctor watch: HLS reload finding: {finding}");
-                        }
-                        dirty = true;
-                    }
-                    Err(error) => eprintln!("media-doctor watch: HLS reload parse failed: {error}"),
-                },
-                Err(error) => eprintln!("media-doctor watch: HLS reload read failed: {error}"),
-            }
-        }
         match socket.recv_from(&mut buf) {
             Ok((n, _src)) => {
                 let clock = start.elapsed();
                 state.feed_datagram(&buf[..n], clock);
-                dirty = !publisher.maybe_publish(state, clock);
+                // Re-read only on the watch clock's reload tick. A reload is
+                // counted only when the file was actually re-read and parsed.
+                if hls_reload.is_some_and(|_| state.hls_reload_due(clock)) {
+                    let path = hls_reload.expect("checked above");
+                    match read_file_bounded_string(Path::new(path), PLAYLIST_LIMIT) {
+                        Ok(text) => {
+                            match broadcast_hls::MediaPlaylist::parse(&text, &HLS_PARSE_LIMITS) {
+                                Ok(playlist) => {
+                                    let _ = state.observe_hls_reload_at(&playlist, clock);
+                                    dirty = true;
+                                }
+                                Err(error) => {
+                                    state.note_hls_reload_attempt(clock);
+                                    eprintln!(
+                                        "media-doctor watch: HLS reload parse failed: {error}"
+                                    )
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            state.note_hls_reload_attempt(clock);
+                            eprintln!("media-doctor watch: HLS reload read failed: {error}")
+                        }
+                    }
+                }
+                dirty = !publisher.maybe_publish(state, clock) || dirty;
             }
             Err(e)
                 if matches!(

@@ -7,6 +7,8 @@
 //! are therefore checked against RFC 8216bis §6.2.1/§6.2.2 alone, with no
 //! claimed tool agreement.
 
+use std::time::Duration;
+
 use broadcast_hls::{MediaPlaylist, MediaSequence, PlaylistType};
 use media_doctor::{HlsReloadLimits, HlsReloadState};
 
@@ -14,11 +16,28 @@ fn limits() -> HlsReloadLimits {
     HlsReloadLimits::for_profile(broadcast_core::Profile::Embedded)
 }
 
+fn fixture(rel: &str) -> String {
+    let path = test_fixtures::require(rel, "hls_reload")
+        .unwrap_or_else(|| panic!("missing fixture {rel}"));
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {rel}: {e}"))
+}
+
+fn parse(text: &str) -> MediaPlaylist {
+    MediaPlaylist::parse(text, &test_harness::limits::hls())
+        .unwrap_or_else(|e| panic!("parse fixture text: {e}"))
+}
+
+/// EXT-X-PLAYLIST-TYPE belongs after the #EXTM3U header.
+fn with_type(text: &str, kind: &str) -> String {
+    text.replacen(
+        "#EXTM3U\n",
+        &format!("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:{kind}\n"),
+        1,
+    )
+}
+
 fn base() -> MediaPlaylist {
-    let path = test_fixtures::require("hls/spec/9.2-live-media-playlist-https.m3u8", "hls_reload")
-        .unwrap_or_else(|| panic!("missing live Media fixture"));
-    let text = std::fs::read_to_string(path).expect("read live Media fixture");
-    MediaPlaylist::parse(&text, &test_harness::limits::hls()).expect("parse live Media fixture")
+    parse(&fixture("hls/spec/9.2-live-media-playlist-https.m3u8"))
 }
 
 fn two_windows() -> (MediaPlaylist, MediaPlaylist) {
@@ -81,8 +100,9 @@ fn discontinuity_sequence_tracks_a_leaving_discontinuity() {
     second.discontinuity_sequence = first.discontinuity_sequence + 1;
     let mut state = HlsReloadState::new(limits());
     let _ = state.observe(&first);
+    let f = state.observe(&second);
     assert!(
-        state.observe(&second).is_empty(),
+        f.is_empty(),
         "a discontinuity tag leaving the window may increase DSN"
     );
 }
@@ -92,7 +112,9 @@ fn changed_segment_identity_is_flagged() {
     let (first, second) = two_windows();
     let mut bad = second.clone();
     bad.segments.first_mut().expect("segment").uri = "changed.ts".into();
-    assert!(rules(&first, &bad).contains(&"hls-reload-segment-immutable".to_string()));
+    let findings = rules(&first, &bad);
+    assert!(findings.contains(&"hls-reload-segment-immutable".to_string()));
+    assert!(!findings.contains(&"hls-reload-msn-removal-count".to_string()));
 }
 
 #[test]
@@ -157,9 +179,16 @@ fn watch_state_reports_reload_findings_through_the_metrics_snapshot() {
     let snapshot = state.snapshot();
     assert_eq!(snapshot.hls_reload_reloads, 2);
     assert_eq!(snapshot.hls_reload_findings, 1);
+    assert!(
+        snapshot
+            .hls_reload_rule_findings
+            .contains(&("hls-reload-target-duration".to_string(), 1))
+    );
     let text = media_doctor::render_metrics(&state);
     assert!(
-        text.contains("media_doctor_hls_reload_findings_total 1"),
+        text.contains(
+            "media_doctor_hls_reload_findings_total{rule_id=\"hls-reload-target-duration\"} 1"
+        ),
         "{text}"
     );
 }
@@ -174,5 +203,343 @@ fn caller_tracking_limit_is_reported() {
     assert!(
         findings.iter().any(|f| f.rule_id == "hls-reload-limit"),
         "the caller's tracking bound must be reported: {findings:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Playlist Delta Updates (EXT-X-SKIP, RFC 8216bis §4.4.5.2)
+// ---------------------------------------------------------------------------
+
+/// The committed low-latency playlist (derived from the RFC §9.11 example)
+/// is edited in TEXT: add CAN-SKIP-UNTIL, drop the first two segments and
+/// replace them with a real EXT-X-SKIP delta. No fixture file is created.
+fn ll_hls_text() -> String {
+    fixture("hls/handbuilt/low-latency-parts-preload-report.m3u8")
+}
+
+fn with_can_skip(text: &str) -> String {
+    text.replace(
+        "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=3.0",
+        "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,CAN-SKIP-UNTIL=24.0,PART-HOLD-BACK=3.0",
+    )
+}
+
+/// Build a delta from the committed playlist text by removing the first
+/// `skipped` complete `#EXTINF`/URI pairs and inserting `EXT-X-SKIP`.
+fn delta_text(full: &str, skipped: usize) -> String {
+    let mut out = Vec::new();
+    let mut dropping = 0usize;
+    let lines: Vec<&str> = full.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if line.starts_with("#EXTINF:") && dropping < skipped {
+            // EXTINF plus its following URI line are one segment.
+            i += 2;
+            dropping += 1;
+            continue;
+        }
+        out.push(line.to_string());
+        if line.starts_with("#EXT-X-PART-INF:") {
+            out.push(format!("#EXT-X-SKIP:SKIPPED-SEGMENTS={skipped}"));
+        }
+        i += 1;
+    }
+    out.join("\n") + "\n"
+}
+
+#[test]
+fn skip_delta_numbers_segments_after_the_skipped_window() {
+    let full = with_can_skip(&ll_hls_text());
+    let delta = delta_text(&full, 2);
+    assert!(delta.contains("CAN-SKIP-UNTIL=24.0"));
+    assert!(delta.contains("#EXT-X-SKIP:SKIPPED-SEGMENTS=2"));
+    assert!(!delta.contains("fileSequence268.mp4"));
+    let full = parse(&full);
+    let delta = parse(&delta);
+    assert_eq!(delta.skip.as_ref().unwrap().skipped_segments, 2);
+    // First listed segment is MSN + SKIPPED-SEGMENTS, not plain MSN.
+    assert_eq!(full.msn.value(), 268);
+    assert_eq!(delta.msn.value(), 268);
+    assert_eq!(delta.segments[0].uri, "fileSequence270.mp4");
+    let mut state = HlsReloadState::new(limits());
+    let _ = state.observe(&full);
+    let findings = state.observe(&delta);
+    assert!(
+        findings.is_empty(),
+        "a legal CAN-SKIP-UNTIL delta must not invent findings: {findings:?}"
+    );
+}
+
+#[test]
+fn violation_in_the_delta_is_found() {
+    let full = with_can_skip(&ll_hls_text());
+    let delta = delta_text(&full, 2).replace("midRoll273.mp4", "changed.mp4");
+    let full = parse(&full);
+    let delta = parse(&delta);
+    let mut state = HlsReloadState::new(limits());
+    let _ = state.observe(&full);
+    let findings = state.observe(&delta);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.rule_id == "hls-reload-segment-immutable"),
+        "a changed segment in a delta must be found: {findings:?}"
+    );
+    assert!(
+        findings.iter().all(|f| f.location.packet < 1_000_000),
+        "segment findings must not cast a media sequence number into a line: {findings:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Bounds
+// ---------------------------------------------------------------------------
+
+#[test]
+fn tracking_bound_caps_the_stored_window() {
+    let (first, second) = two_windows();
+    let small = limits().with_max_tracked_segments(1);
+    let mut state = HlsReloadState::new(small);
+    let _ = state.observe(&first);
+    let _ = state.observe(&second);
+    // The next reload must compare against ONE stored segment, not the
+    // playlist's full window; a missing bound would report no limit here.
+    let third = second.clone();
+    let findings = state.observe(&third);
+    assert!(findings.iter().any(|f| f.rule_id == "hls-reload-limit"));
+}
+
+#[test]
+fn truncation_reserves_the_last_slot_and_keeps_the_limit_finding() {
+    // A cap of two leaves one real finding and the truncation finding; the
+    // limit finding is added after the others and must never be dropped.
+    let small = limits()
+        .with_max_findings_per_reload(2)
+        .with_max_tracked_segments(1);
+    let (first, second) = two_windows();
+    let mut state = HlsReloadState::new(small);
+    let _ = state.observe(&first);
+    let mut bad = second.clone();
+    bad.target_duration = first.target_duration + 1;
+    bad.discontinuity_sequence = first.discontinuity_sequence + 1;
+    let findings = state.observe(&bad);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(
+        findings.iter().any(|f| f.rule_id == "hls-reload-truncated"),
+        "{findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f.rule_id == "hls-reload-limit"),
+        "the limit finding must survive truncation: {findings:?}"
+    );
+    assert!(
+        findings
+            .iter()
+            .find(|f| f.rule_id == "hls-reload-truncated")
+            .unwrap()
+            .message
+            .chars()
+            .any(|c| c.is_ascii_digit()),
+        "the truncation finding must state how many findings were dropped"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// DSN and MSN rules
+// ---------------------------------------------------------------------------
+
+#[test]
+fn legal_dsn_jump_without_window_overlap_is_not_flagged() {
+    // A missed reload advanced MSN beyond the whole previous window. The DSN
+    // jump is legal because the discontinuity tags left with that window.
+    let (first, _second) = two_windows();
+    let mut later = first.clone();
+    later.msn = MediaSequence::new(first.msn.value() + first.segments.len() as u64);
+    later.segments.clear();
+    later.discontinuity_sequence = first.discontinuity_sequence + 2;
+    let findings = rules(&first, &later);
+    assert!(
+        !findings.contains(&"hls-reload-discontinuity-sequence".to_string()),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn dsn_rise_with_overlap_without_a_leaving_tag_is_flagged() {
+    let (first, second) = two_windows();
+    let mut bad = second.clone();
+    bad.discontinuity_sequence = first.discontinuity_sequence + 1;
+    let findings = rules(&first, &bad);
+    assert!(findings.contains(&"hls-reload-discontinuity-sequence".to_string()));
+}
+
+#[test]
+fn msn_decrease_does_not_add_a_dsn_side_effect() {
+    let (first, second) = two_windows();
+    let mut bad = second.clone();
+    bad.msn = MediaSequence::new(first.msn.value() - 1);
+    let findings = rules(&first, &bad);
+    assert!(findings.contains(&"hls-reload-media-sequence".to_string()));
+    assert!(
+        !findings.contains(&"hls-reload-discontinuity-sequence".to_string()),
+        "MSN decrease is covered by its own rule: {findings:?}"
+    );
+}
+
+#[test]
+fn msn_must_rise_by_the_number_of_segments_removed() {
+    // The previous document is a delta: its first listed segment is at
+    // 268 + 2. The next document moves MSN by one although no segment
+    // numbered below the new MSN left the window, violating [6.2.2-M2].
+    let full = with_can_skip(&ll_hls_text());
+    let prev = parse(&delta_text(&full, 2));
+    let mut current = parse(&full);
+    current.msn = MediaSequence::new(prev.msn.value() + 1);
+    current.segments = parse(&full).segments[1..].to_vec();
+    let findings = rules(&prev, &current);
+    assert!(
+        findings.contains(&"hls-reload-msn-removal-count".to_string()),
+        "{findings:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ENDLIST and playlist type stability
+// ---------------------------------------------------------------------------
+
+#[test]
+fn appended_segment_after_endlist_is_flagged_even_without_a_type() {
+    let text = fixture("hls/spec/9.2-live-media-playlist-https.m3u8");
+    let closed = format!("{text}#EXT-X-ENDLIST\n");
+    let changed = format!("{text}#EXTINF:8.0,\nafter-endlist.ts\n#EXT-X-ENDLIST\n");
+    let first = parse(&closed);
+    let second = parse(&changed);
+    let findings = rules(&first, &second);
+    assert!(
+        findings.contains(&"hls-reload-after-endlist-immutable".to_string()),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn changed_segment_after_endlist_is_flagged_for_event_playlist() {
+    let text = with_can_skip(&ll_hls_text());
+    let first = parse(&format!("{}\n#EXT-X-ENDLIST\n", with_type(&text, "EVENT")));
+    let second = parse(&format!(
+        "{}\n#EXT-X-ENDLIST\n",
+        with_type(&text, "EVENT").replace("midRoll273.mp4", "changed.mp4")
+    ));
+    let findings = rules(&first, &second);
+    assert!(
+        findings.contains(&"hls-reload-after-endlist-immutable".to_string()),
+        "ENDLIST immutability must outrank the type rule: {findings:?}"
+    );
+}
+
+#[test]
+fn playlist_type_may_neither_appear_nor_disappear() {
+    let text = fixture("hls/spec/9.2-live-media-playlist-https.m3u8");
+    let untyped = parse(&text);
+    let event = parse(&with_type(&text, "EVENT"));
+    assert!(rules(&untyped, &event).contains(&"hls-reload-playlist-type".to_string()));
+    assert!(rules(&event, &untyped).contains(&"hls-reload-playlist-type".to_string()));
+}
+
+#[test]
+fn event_playlist_may_append_without_findings() {
+    let text = with_can_skip(&ll_hls_text());
+    let first = parse(&with_type(&text, "EVENT"));
+    let second = parse(&format!(
+        "{}#EXTINF:4.0,\nappended.m4s\n",
+        with_type(&text, "EVENT")
+    ));
+    let findings = rules(&first, &second);
+    assert!(
+        findings.is_empty(),
+        "EVENT playlists may append segments: {findings:?}"
+    );
+}
+
+#[test]
+fn vod_playlist_may_not_change_but_an_unchanged_reload_is_clean() {
+    let text = fixture("hls/spec/9.2-live-media-playlist-https.m3u8");
+    let first = parse(&format!("{}#EXT-X-ENDLIST\n", with_type(&text, "VOD")));
+    let second = first.clone();
+    assert!(rules(&first, &second).is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Watch pacing and reporting
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "metrics")]
+#[test]
+fn watch_reloads_are_paced_by_the_ingest_clock() {
+    use std::path::Path;
+
+    let scratch = test_fixtures::scratch::scratch_dir("hls-reload-pacing");
+    let path = scratch.path().join("playlist.m3u8");
+    let text = fixture("hls/spec/9.2-live-media-playlist-https.m3u8");
+    std::fs::write(&path, &text).expect("write initial playlist");
+    let interval = Duration::from_secs(10);
+    let watch_limits = media_doctor::WatchLimits::for_profile(broadcast_core::Profile::Embedded)
+        .with_hls_reload(limits().with_reload_interval(interval))
+        .with_report_cap(8);
+    let mut state = media_doctor::WatchState::new(watch_limits);
+    let packet = [0u8; 188];
+    let mut clock = Duration::ZERO;
+    let mut reads = 0u64;
+    // Ten datagrams a second for 35 seconds. The file changes at 15 s (a
+    // target-duration edit) and at 25 s, but a reload must happen only on
+    // the interval boundary, never more than once per interval.
+    for tick in 0..350 {
+        state.feed_datagram(&packet, clock);
+        if tick == 150 || tick == 250 {
+            std::fs::write(
+                &path,
+                text.replace(
+                    "#EXT-X-TARGETDURATION:8\n",
+                    if tick == 150 {
+                        "#EXT-X-TARGETDURATION:9\n"
+                    } else {
+                        "#EXT-X-TARGETDURATION:10\n"
+                    },
+                ),
+            )
+            .expect("edit playlist text");
+        }
+        if state.hls_reload_due(clock) {
+            let current = parse(&std::fs::read_to_string(Path::new(&path)).expect("read playlist"));
+            let f = state.observe_hls_reload_at(&current, clock);
+            let _ = f;
+            reads += 1;
+        }
+        clock += Duration::from_millis(100);
+    }
+    assert_eq!(state.snapshot().datagrams, 350);
+    assert_eq!(state.snapshot().hls_reload_reloads, reads);
+    assert!(
+        reads <= 4,
+        "one reload per interval, not one per datagram: {reads}"
+    );
+    assert_eq!(reads, 4, "clock 0/10/20/30 should each reload once");
+    assert!(state.snapshot().hls_reload_findings > 0);
+    let report = state.report();
+    assert!(!report.is_empty());
+    assert!(
+        report
+            .findings()
+            .iter()
+            .any(|f| f.rule_id == "hls-reload-target-duration"),
+        "findings must land in the bounded Report: {:?}",
+        report.findings()
+    );
+    let metrics = media_doctor::render_metrics(&state);
+    assert!(
+        metrics.contains(
+            "media_doctor_hls_reload_findings_total{rule_id=\"hls-reload-target-duration\"}"
+        ),
+        "{metrics}"
     );
 }

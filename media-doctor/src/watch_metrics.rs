@@ -26,7 +26,7 @@ const CODEC_SIGNALLING_MISMATCH: &str = "media_doctor_codec_signalling_mismatch"
 const PTS_DTS_ANOMALY: &str = "media_doctor_pts_dts_anomaly";
 const LAST_PACKET_CLOCK_SECONDS: &str = "media_doctor_last_packet_clock_seconds";
 const HLS_RELOAD_TOTAL: &str = "media_doctor_hls_reload_total";
-const HLS_RELOAD_FINDINGS_TOTAL: &str = "media_doctor_hls_reload_findings_total";
+const HLS_RELOAD_RULE_FINDINGS_TOTAL: &str = "media_doctor_hls_reload_findings_total";
 
 /// Render `state` as Prometheus text exposition format (a `GET /metrics` body).
 #[must_use]
@@ -96,8 +96,8 @@ pub fn publish(s: &WatchSnapshot) {
         "Successive HLS Media Playlist reloads observed by the watch state (RFC 8216bis section 6.2.1)."
     );
     describe_counter!(
-        HLS_RELOAD_FINDINGS_TOTAL,
-        "Cross-reload HLS findings observed by the watch state (RFC 8216bis section 6.2.2)."
+        HLS_RELOAD_RULE_FINDINGS_TOTAL,
+        "Cross-reload HLS findings observed by the watch state, by rule id (RFC 8216bis sections 6.2.1 and 6.2.2)."
     );
 
     counter!(PACKETS_TOTAL).absolute(s.packets);
@@ -125,7 +125,9 @@ pub fn publish(s: &WatchSnapshot) {
     }
     gauge!(LAST_PACKET_CLOCK_SECONDS).set(s.last_packet_clock_seconds);
     counter!(HLS_RELOAD_TOTAL).absolute(s.hls_reload_reloads);
-    counter!(HLS_RELOAD_FINDINGS_TOTAL).absolute(s.hls_reload_findings);
+    for (rule_id, count) in &s.hls_reload_rule_findings {
+        counter!(HLS_RELOAD_RULE_FINDINGS_TOTAL, "rule_id" => rule_id.clone()).absolute(*count);
+    }
 }
 
 #[cfg(test)]
@@ -150,7 +152,7 @@ mod tests {
         const ADDED_SINCE_GOLDEN: &[&str] = &[
             SCTE35_CUES_TOTAL,
             HLS_RELOAD_TOTAL,
-            HLS_RELOAD_FINDINGS_TOTAL,
+            HLS_RELOAD_RULE_FINDINGS_TOTAL,
         ];
         for name in new_meta.keys() {
             assert!(
