@@ -163,3 +163,16 @@ fn watch_state_reports_reload_findings_through_the_metrics_snapshot() {
         "{text}"
     );
 }
+
+#[test]
+fn caller_tracking_limit_is_reported() {
+    let (first, second) = two_windows();
+    let small = limits().with_max_tracked_segments(1);
+    let mut state = HlsReloadState::new(small);
+    let _ = state.observe(&first);
+    let findings = state.observe(&second);
+    assert!(
+        findings.iter().any(|f| f.rule_id == "hls-reload-limit"),
+        "the caller's tracking bound must be reported: {findings:?}"
+    );
+}
