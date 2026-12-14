@@ -29,32 +29,35 @@ pub fn tile_data_ranges(
     limits: &Av1Limits,
 ) -> Result<Vec<core::ops::Range<usize>>> {
     tracker.reset_open_frame();
+    let ranges = walk_tile_data(sample, tracker, limits);
+    if ranges.is_err() {
+        tracker.reset_open_frame();
+    }
+    ranges
+}
+
+fn walk_tile_data(
+    sample: &[u8],
+    tracker: &mut FrameTracker,
+    limits: &Av1Limits,
+) -> Result<Vec<core::ops::Range<usize>>> {
     let mut findings = Findings::new();
     let obus = walk_low_overhead(sample, limits, &mut findings);
     let mut ranges = Vec::new();
     for obu in &obus {
         let header = tracker.push(obu, limits, &mut findings);
-        let found = match obu.header.obu_type {
-            ObuType::Frame => frame_ranges(obu, header, limits),
-            ObuType::TileGroup => tile_group_ranges(obu, tracker.current(), limits),
-            _ => Ok(Vec::new()),
-        };
-        match found {
-            Ok(mut tiles) => ranges.append(&mut tiles),
-            Err(error) => {
-                tracker.reset_open_frame();
-                return Err(error);
-            }
+        match obu.header.obu_type {
+            ObuType::Frame => ranges.extend(frame_ranges(obu, header, limits)?),
+            ObuType::TileGroup => ranges.extend(tile_group_ranges(obu, tracker.current(), limits)?),
+            _ => {}
         }
     }
     if !findings.is_empty() {
-        tracker.reset_open_frame();
         return Err(Error::InvalidInput("AV1 sample could not be walked"));
     }
     let mut previous_end = None;
     for range in &ranges {
         if previous_end.is_some_and(|end: usize| end > range.start) {
-            tracker.reset_open_frame();
             return Err(Error::InvalidInput("AV1 tile data ranges overlap"));
         }
         previous_end = Some(range.end);

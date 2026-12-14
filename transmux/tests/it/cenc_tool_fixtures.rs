@@ -521,21 +521,35 @@ fn av1_tiles_subsample_map_equals_gpac() {
     }
 }
 
-/// A truncated tile group leaves an open frame; the next sample must not
-/// inherit it, and must still match GPAC's map.
+/// Truncating the last tile group of a frame leaves that frame open. The
+/// next sample must not inherit it, and must still match GPAC's map.
 #[test]
-fn av1_tiles_recover_after_a_damaged_sample() {
+fn av1_svc_recovers_after_a_damaged_tile_group() {
     const CORRUPTED_SAMPLE: usize = 1;
-    const TILE_TAIL_BYTES: usize = 8;
-    let mut clear = demux("src-av1-tiles.mp4");
+    let Some(mut clear) = private_demux("video/av1/cenc/src-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    let Some(oracle) = private_demux("video/av1/cenc/gp-cenc-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    let limits = broadcast_bitstream::av1::Av1Limits::for_profile(broadcast_core::Profile::Headend);
+    let cut = {
+        let data = &clear.tracks[0].samples[CORRUPTED_SAMPLE].data;
+        let obus =
+            broadcast_bitstream::av1::walk_low_overhead(data, &limits, &mut Default::default());
+        obus.iter()
+            .rev()
+            .find(|obu| obu.header().obu_type() == broadcast_bitstream::av1::ObuType::TileGroup)
+            .expect("a tile group to damage")
+            .offset()
+            + 1
+    };
     let sample = &mut clear.tracks[0].samples[CORRUPTED_SAMPLE];
-    let shorter = sample.data.len() - TILE_TAIL_BYTES;
-    sample.data = sample.data.slice(..shorter);
+    sample.data = sample.data.slice(..cut);
 
     let mut stage =
         CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
     let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
-    let oracle = demux("gp-cenc-av1-tiles.mp4");
     assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
     assert!(
         ours.tracks[0].samples[CORRUPTED_SAMPLE]
@@ -567,6 +581,88 @@ fn av1_tiles_recover_after_a_damaged_sample() {
             subsample_map(have),
             subsample_map(want),
             "sample {index} after the damaged one"
+        );
+    }
+}
+
+/// An error inside the walk clears the open frame before returning, so a
+/// caller can reuse the tracker without seeing the partial frame.
+#[test]
+fn av1_tile_map_error_clears_the_open_frame_immediately() {
+    let Some(clear) = private_demux("video/av1/cenc/src-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    let limits = broadcast_bitstream::av1::Av1Limits::for_profile(broadcast_core::Profile::Headend);
+    let config = match &clear.tracks[0].spec.config {
+        transmux::CodecConfig::Av1 { config, .. } => config,
+        other => panic!("av1C expected: {other:?}"),
+    };
+    let mut tracker = broadcast_bitstream::av1::FrameTracker::new();
+    let seed = broadcast_bitstream::av1::walk_low_overhead(
+        &config.config_obus,
+        &limits,
+        &mut Default::default(),
+    );
+    for obu in &seed {
+        tracker.push(obu, &limits, &mut Default::default());
+    }
+    let data = &clear.tracks[0].samples[1].data;
+    let obus = broadcast_bitstream::av1::walk_low_overhead(data, &limits, &mut Default::default());
+    let cut = obus
+        .iter()
+        .rev()
+        .find(|obu| obu.header().obu_type() == broadcast_bitstream::av1::ObuType::TileGroup)
+        .expect("a tile group to damage")
+        .offset()
+        + 1;
+    let damaged = data.slice(..cut);
+    assert!(broadcast_bitstream::av1::tile_data_ranges(&damaged, &mut tracker, &limits).is_err());
+    assert!(
+        tracker.current().is_none(),
+        "the partial frame was discarded"
+    );
+}
+
+/// A sample can end with a frame still waiting for its last tile group
+/// without any parse error; the next sample must still start clean.
+#[test]
+fn av1_svc_recovers_after_an_open_frame_in_the_previous_sample() {
+    const CORRUPTED_SAMPLE: usize = 1;
+    let Some(mut clear) = private_demux("video/av1/cenc/src-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    let Some(oracle) = private_demux("video/av1/cenc/gp-cenc-av1-svc-L1T2.mp4") else {
+        return;
+    };
+    let limits = broadcast_bitstream::av1::Av1Limits::for_profile(broadcast_core::Profile::Headend);
+    let cut = {
+        let data = &clear.tracks[0].samples[CORRUPTED_SAMPLE].data;
+        let obus =
+            broadcast_bitstream::av1::walk_low_overhead(data, &limits, &mut Default::default());
+        obus.iter()
+            .rev()
+            .find(|obu| obu.header().obu_type() == broadcast_bitstream::av1::ObuType::TileGroup)
+            .expect("a tile group to drop")
+            .offset()
+    };
+    clear.tracks[0].samples[CORRUPTED_SAMPLE].data =
+        clear.tracks[0].samples[CORRUPTED_SAMPLE].data.slice(..cut);
+
+    let mut stage =
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+    let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+    assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+    for (index, (have, want)) in ours.tracks[0]
+        .samples
+        .iter()
+        .zip(&oracle.tracks[0].samples)
+        .enumerate()
+        .skip(CORRUPTED_SAMPLE + 1)
+    {
+        assert_eq!(
+            subsample_map(have),
+            subsample_map(want),
+            "sample {index} after the open frame"
         );
     }
 }
