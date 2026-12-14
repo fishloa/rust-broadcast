@@ -82,6 +82,14 @@ use broadcast_hls::{
 /// Rounding term for a seconds value that must land on a whole number.
 const ROUND_TO_NEAREST: f64 = 0.5;
 
+const CC_CHANNEL_MIN: u8 = 1;
+const CC_CHANNEL_MAX: u8 = 4;
+const CC_CHANNEL_DIGITS: usize = 1;
+const CC_SERVICE_MIN: u8 = 1;
+const CC_SERVICE_MAX: u8 = 63;
+const BCP47_PRIMARY_MIN_LEN: usize = 2;
+const BCP47_SUBTAG_MAX_LEN: usize = 8;
+
 /// Validate an HLS playlist text, appending findings for each violation.
 ///
 /// `limits` are the caller's parse bounds; a playlist past one is reported as
@@ -791,15 +799,17 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
 
 fn is_cc_instream_id(value: &str) -> bool {
     if let Some(n) = value.strip_prefix("CC") {
-        return n.len() == 1
+        return n.len() == CC_CHANNEL_DIGITS
             && n.bytes().all(|b| b.is_ascii_digit())
-            && n.parse::<u8>().is_ok_and(|n| (1..=4).contains(&n));
+            && n.parse::<u8>()
+                .is_ok_and(|n| (CC_CHANNEL_MIN..=CC_CHANNEL_MAX).contains(&n));
     }
     if let Some(n) = value.strip_prefix("SERVICE") {
         return !n.is_empty()
             && !n.starts_with('0')
             && n.bytes().all(|b| b.is_ascii_digit())
-            && n.parse::<u8>().is_ok_and(|n| (1..=63).contains(&n));
+            && n.parse::<u8>()
+                .is_ok_and(|n| (CC_SERVICE_MIN..=CC_SERVICE_MAX).contains(&n));
     }
     false
 }
@@ -821,13 +831,18 @@ fn is_bcp47_language_tag(value: &str) -> bool {
     let primary = subtags.next().unwrap_or_default();
     if primary == "x" || primary == "i" {
         return value.split('-').skip(1).all(|s| {
-            !s.is_empty() && s.len() <= 8 && s.bytes().all(|b| b.is_ascii_alphanumeric())
+            !s.is_empty()
+                && s.len() <= BCP47_SUBTAG_MAX_LEN
+                && s.bytes().all(|b| b.is_ascii_alphanumeric())
         });
     }
-    (2..=8).contains(&primary.len())
+    (BCP47_PRIMARY_MIN_LEN..=BCP47_SUBTAG_MAX_LEN).contains(&primary.len())
         && primary.bytes().all(|b| b.is_ascii_alphabetic())
-        && subtags
-            .all(|s| !s.is_empty() && s.len() <= 8 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+        && subtags.all(|s| {
+            !s.is_empty()
+                && s.len() <= BCP47_SUBTAG_MAX_LEN
+                && s.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
 }
 
 /// A `(TYPE, GROUP-ID)` key. Different TYPEs with the same GROUP-ID are
