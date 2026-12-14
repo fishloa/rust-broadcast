@@ -80,13 +80,10 @@ pub struct Vp9Limits {
     max_sample_bytes: usize,
 }
 
-/// Cap on one VP9 sample at each deployment profile. A coded frame at the
-/// largest VP9 level (level 6.1, 8192x4320) is bounded by its uncompressed
-/// luma and chroma bytes; these presets bound only what the parser holds.
-const VP9_SAMPLE_BYTES_EMBEDDED: usize = 8 * 1024 * 1024;
-const VP9_SAMPLE_BYTES_DEVICE: usize = 32 * 1024 * 1024;
-const VP9_SAMPLE_BYTES_SERVER: usize = 128 * 1024 * 1024;
-const VP9_SAMPLE_BYTES_HEADEND: usize = 512 * 1024 * 1024;
+/// One VP9 sample cap for every profile: a level 6.1 picture carries at most
+/// 8192x4320 luma samples (VP9 spec v0.6 Annex A level table), and a compressed
+/// sample never exceeds its decoded size (the workspace media-cap rule).
+const VP9_SAMPLE_BYTES: usize = 512 * 1024 * 1024;
 
 impl Vp9Limits {
     /// Caller's deployment profile preset (`broadcast_core::Profile`).
@@ -94,10 +91,10 @@ impl Vp9Limits {
     pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_sample_bytes: profile.select(
-                VP9_SAMPLE_BYTES_EMBEDDED,
-                VP9_SAMPLE_BYTES_DEVICE,
-                VP9_SAMPLE_BYTES_SERVER,
-                VP9_SAMPLE_BYTES_HEADEND,
+                VP9_SAMPLE_BYTES,
+                VP9_SAMPLE_BYTES,
+                VP9_SAMPLE_BYTES,
+                VP9_SAMPLE_BYTES,
             ),
         }
     }
