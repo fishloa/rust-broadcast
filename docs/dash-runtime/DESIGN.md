@@ -99,7 +99,7 @@ the named cases above; (3) mutation list, each mutant killed: backoff index off 
 deadline compare `>` vs `>=`, lease released on `Req` clone, window cap `<` vs `<=`, held-body order, oversize check on the wrong length; (4) the 6-gate suite plus Apple-target `cargo check`.
 Because behaviour must not change, W-a is a pure refactor PR (committed working state first, per the repo rule), size M.
 
-**NotMedia check (D3).** `hls-runtime/src/client/engine.rs` keeps `has_ts_structure` (>= half of the 188-byte lanes start with `0x47`, ISO/IEC 13818-1 2.4.3.2),
+**NotMedia check (D3).** `hls-runtime/src/client/engine/mod.rs` keeps `has_ts_structure` (>= half of the 188-byte lanes start with `0x47`, ISO/IEC 13818-1 2.4.3.2),
 `has_media_fragment` (a complete `moof` followed by a complete `mdat`, ISO/IEC 14496-12:2026 8.8.4) and `is_progressive_movie` as private functions. They move into `container-probe`
 (`no_std`+`alloc`, additive minor release, version 0.2 -> 0.3 under 0.x rules) as `container_probe::segment::{ts_structure, media_fragment, progressive_movie}`; hls-runtime calls them (internal change, patch
 release, same tests) and dash-runtime uses `media_fragment` for `.m4s` and `progressive_movie` only to report `non_fragmented_mp4` exactly as HLS F9a. Gate: the existing hls-runtime

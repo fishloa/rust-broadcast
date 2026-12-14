@@ -65,7 +65,9 @@ fn primary_video(manifest: &SmoothManifest) -> Option<&StreamIndex> {
 
 fn output_weight(output: &Output) -> usize {
     match output {
-        Output::Sample { sample, .. } => sample.data.len().max(1),
+        Output::Sample { sample, .. } => {
+            transmux::samples_weight(core::slice::from_ref(sample)).max(1)
+        }
         _ => 1,
     }
 }

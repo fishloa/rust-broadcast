@@ -40,7 +40,11 @@ fn the_scanner_bites_on_each_needle() {
 #[test]
 fn the_scan_covers_the_client_module() {
     let files = common::scan::src_files();
-    for name in ["client/engine.rs", "client/action.rs", "client/output.rs"] {
+    for name in [
+        "client/engine/mod.rs",
+        "client/action.rs",
+        "client/output.rs",
+    ] {
         assert!(
             files.iter().any(|(path, _)| path.ends_with(name)),
             "{name} is not scanned"

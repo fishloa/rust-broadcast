@@ -1,6 +1,6 @@
 # Audit B — Apple HLS Authoring Spec sections 6, 8, 9, 10 (origin-facing core)
 
-Read-only code audit of origin/main @ `90a30b58e` (hls-runtime `HlsOrigin` + multimux). Spec: `private/specs-md/apple_hls_authoring_specification_for_apple_devices.md`. Condensed from the auditor's report (85 rows: 14 MET-VERIFIED, 3 MET-UNVERIFIED, 6 PARTIAL, 24 GAP, 38 NOT-APPLICABLE). `E` = `hls-runtime/src/server/engine.rs`, `BH` = `broadcast-hls/src/lib.rs`.
+Read-only code audit of origin/main @ `90a30b58e` (hls-runtime `HlsOrigin` + multimux). Spec: `private/specs-md/apple_hls_authoring_specification_for_apple_devices.md`. Condensed from the auditor's report (85 rows: 14 MET-VERIFIED, 3 MET-UNVERIFIED, 6 PARTIAL, 24 GAP, 38 NOT-APPLICABLE). `E` = `hls-runtime/src/server/engine/mod.rs`, `BH` = `broadcast-hls/src/lib.rs`.
 
 ## Headline facts
 

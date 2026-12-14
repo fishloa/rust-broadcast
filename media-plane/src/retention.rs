@@ -699,7 +699,7 @@ mod tests {
     // --- 2. A failing sink does not stall `publish_segment` ---------------
 
     /// This is a *structural* property, not one a mutation can meaningfully
-    /// break: `SegmentWriter::publish_segment` (see `src/trunk.rs`) has no
+    /// break: `SegmentWriter::publish_segment` (see `src/trunk/mod.rs`) has no
     /// reference to `SegmentSink`, `RetentionDriver`, or this module at all
     /// — there is no code path from the writer into a sink for a mutation to
     /// introduce a stall into. This test still exercises the real scenario
@@ -893,7 +893,7 @@ mod tests {
     ///
     /// No fresh mutation is recorded for this test: the blocking logic
     /// itself is `SegmentWriter::publish_segment`'s existing `must_wait`/
-    /// `Condvar::wait` code in `src/trunk.rs`, entirely unmodified by this
+    /// `Condvar::wait` code in `src/trunk/mod.rs`, entirely unmodified by this
     /// module — see that file's own
     /// `archive_overrun_stall_ingest_actually_blocks_the_writer`, which
     /// already carries the mutation transcript for that mechanism. This

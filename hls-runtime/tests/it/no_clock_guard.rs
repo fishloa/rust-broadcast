@@ -52,7 +52,7 @@ fn the_scanner_bites_on_each_needle() {
 #[test]
 fn the_scan_covers_the_client_module() {
     let files = workspace_guards::src_files("hls-runtime");
-    for name in ["client/engine.rs", "server/engine.rs"] {
+    for name in ["client/engine/mod.rs", "server/engine/mod.rs"] {
         assert!(
             files.iter().any(|(p, _)| p.ends_with(name)),
             "{name} is not scanned"

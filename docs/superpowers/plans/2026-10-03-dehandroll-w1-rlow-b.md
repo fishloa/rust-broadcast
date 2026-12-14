@@ -2189,7 +2189,7 @@ git commit -m "fix(hls-runtime): resolve HLS references with Url::join (.. segme
 ### Task 12: hls dates via `jiff` (SP5)
 
 **Files:**
-- Modify: `hls-runtime/src/client/engine.rs` lines 80-174 (`program_date_time`, `days_from_civil`, `parse_rfc3339_ms`) and the test at 1615-1660
+- Modify: `hls-runtime/src/client/engine/mod.rs` lines 80-174 (`program_date_time`, `days_from_civil`, `parse_rfc3339_ms`) and the test at 1615-1660
 
 **Interfaces:** `fn parse_rfc3339_ms(text: &str) -> Option<i64>` keeps its private signature; `days_from_civil` is deleted.
 
@@ -2245,7 +2245,7 @@ Expected: all ok (`rfc3339_parses_to_literal_epoch_milliseconds` unchanged: offs
 
 - [ ] **Step 5: Revert-check**
 
-Restore the old function from `git show $BASE:hls-runtime/src/client/engine.rs` for one run: `a_leap_second_is_clamped...` FAILS (that is the behaviour difference, listed in the CHANGELOG). Restore.
+Restore the old function from `git show $BASE:hls-runtime/src/client/engine/mod.rs` for one run: `a_leap_second_is_clamped...` FAILS (that is the behaviour difference, listed in the CHANGELOG). Restore.
 
 - [ ] **Step 6: Commit**
 
@@ -2259,7 +2259,7 @@ git commit -m "refactor(hls-runtime): EXT-X-PROGRAM-DATE-TIME via jiff::Timestam
 ### Task 13: hls `TokioClient`: `headers::Range`, `backon`, cancellation, no 10 ms sleep; `HlsClient::next_wait`/`poll_timeout` (SP1.2-1.5, SP2.6)
 
 **Files:**
-- Modify: `hls-runtime/src/client/engine.rs`: add `next_wait` and `poll_timeout` after `poll` (line 340)
+- Modify: `hls-runtime/src/client/engine/mod.rs`: add `next_wait` and `poll_timeout` after `poll` (line 340)
 - Modify: `hls-runtime/src/client/tokio_client.rs`: `TokioError` (57-92), `TokioClientConfig` (94-135), `next_output` (170-260: the `WaitMs` sleep and the `None => sleep(10ms)` arm), `fetch_playlist_resilient` (400-420), `fetch_resource_bounded` (421-445), `build_request` (467-490), `with_config` (140-168); tests at 495-690
 - Modify: `hls-runtime/src/client/mod.rs` docs (74 lines)
 - Test: unit tests in `engine.rs` and `tokio_client.rs`, `hls-runtime/tests/tokio_client_cancel.rs` (new)

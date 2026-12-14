@@ -64,7 +64,7 @@ fn both_crates_are_scanned() {
     let files = scanned_files();
     for suffix in [
         "broadcast-client/src/source/dash.rs",
-        "dash-runtime/src/client/engine.rs",
+        "dash-runtime/src/client/engine/mod.rs",
     ] {
         assert!(
             files.iter().any(|(p, _)| p.contains(suffix)),

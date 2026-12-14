@@ -53,7 +53,7 @@
 //! own `feed`/`on_deadline`/`finish` convenience wrappers (pinned to `&[u8]`)
 //! don't fit; [`run_rtmp`] instead uses `ListenDriver::driver_mut`/`driver`/
 //! `reap_if_terminal` (added alongside this port — see that method's own doc
-//! in `media-plane/src/ingress.rs` for why).
+//! in `media-plane/src/ingress/mod.rs` for why).
 //!
 //! # Why listener mode *is* a `Listener` here, unlike SRT
 //!

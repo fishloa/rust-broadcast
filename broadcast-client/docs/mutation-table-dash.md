@@ -1,6 +1,6 @@
 # Mutation table: the DASH source (design step W-e)
 
-Each mutant is a small change to production source (`source/dash.rs`, `session.rs`, and for `E` rows `dash-runtime/src/client/engine.rs`), applied on its own
+Each mutant is a small change to production source (`source/dash.rs`, `session.rs`, and for `E` rows `dash-runtime/src/client/engine/mod.rs`), applied on its own
 and followed by `cargo test -p broadcast-client --all-features --locked --no-fail-fast` over the DASH test binaries (`dash_static`, `dash_live`, `dash_select`,
 `dash_errors`, `dash_http`, `dash_muxed`, `dash_source_kind`, `dash_matrix`, plus `dash_clock_surface` and `label_coverage`; `E` rows first run
 `dash-runtime`'s `client_select_audio` and `client_static`), then reverted. `mutants_dash.py` in this directory holds the exact edits (`--dry` checks that every

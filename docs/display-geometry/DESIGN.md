@@ -139,7 +139,7 @@ existing paths (`TrackSpec`, `DemuxEvent`, `Sample`), the same way
   (SN §5); no new SEI framing is needed.
 - `media-plane` stores `transmux::Sample` in the `Trunk` sample ring and
   translates track changes into a full `TracksChanged { tracks: Vec<TrackSpec> }`
-  snapshot (`media-plane/src/ingress.rs`). It does not mirror `TrackUpdated`.
+  snapshot (`media-plane/src/ingress/mod.rs`). It does not mirror `TrackUpdated`.
   Anything on `Sample` or `TrackSpec` reaches egress with no media-plane change.
 
 ## 3. Scope decision
