@@ -93,7 +93,7 @@ fn ffprobe(path: &std::path::Path, args: &[&str]) -> String {
     let mut command = Command::new(test_fixtures::process::tool("ffprobe"));
     command
         .args(args)
-        .arg(&path)
+        .arg(path)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let output = test_fixtures::process::output_bounded(&mut command, Duration::from_secs(30))
