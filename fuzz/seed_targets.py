@@ -127,6 +127,7 @@ TARGETS: dict[str, dict] = {
     "subtitle": {"recipes": (("ts_pes_private1", "20-20"),)},
     "t2mi_pump": {"recipes": TS_RECIPES},
     "timed_metadata_convert": {"recipes": (("bin", "emsg"), ("m3u8_lines", "#EXT-X-DATERANGE"))},
+    "transmux_cpix": {"recipes": (("text", "cpix"),), **FILE_CAP},
     "transmux_flv_stream": {"recipes": (("flv_head", ""),)},
     "transmux_interlace_join": {"recipes": (("nal", "avc"), ("nal", "hevc"))},
     "transmux_matroska_demux": {"recipes": (("mkv_file", ""),)},

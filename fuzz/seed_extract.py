@@ -1452,7 +1452,7 @@ def x_mxf_klv(src: Source, arg: str) -> list[tuple[str, bytes]]:
 
 
 def x_text(src: Source, arg: str) -> list[tuple[str, bytes]]:
-    """A whole text document of class `arg` (m3u8, mpd, smooth, ttml, vtt, srt, sdp, mabr), else its head."""
+    """A whole text document of class `arg` (m3u8, mpd, cpix, smooth, ttml, vtt, srt, sdp, mabr), else its head."""
     if src.kind != f"text:{arg}":
         return []
     data = src.read_all(TEXT_SOURCE_MAX + 1)
@@ -1713,6 +1713,8 @@ def classify(path: pathlib.Path, head: bytes, size: int) -> str | None:
     if text.startswith(b"v=0") or ext in (".sdp", ".sdpfrag"):
         return "text:sdp"
     if text.startswith(b"<"):
+        if b"<CPIX" in head[:4096] or b":CPIX" in head[:4096]:
+            return "text:cpix"
         if b"<MPD" in head[:4096]:
             return "text:mpd"
         if b"SmoothStreamingMedia" in head[:4096]:
