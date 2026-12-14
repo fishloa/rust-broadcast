@@ -44,7 +44,9 @@
 //! Binding 1.3.0 §4.1 (`private/specs/aom_av1_isobmff_binding.html`). A sample
 //! whose tile data cannot be located keeps the whole sample protected and is
 //! counted for [`CencEncryptStage::take_damage`]. `cens` and `cbc1` have no AV1
-//! map in the binding and are refused under `Video`.
+//! map in the binding and are refused under `Video`. The bounds of the AV1
+//! OBU and tile walk are the caller's: [`EncryptConfig::with_av1_limits`] must
+//! be set before the track is announced, or the announcement is refused.
 //!
 //! The slice header of an AVC slice is found with
 //! [`broadcast_bitstream::slice_header::AvcParamSets::slice_header_len`] from the
@@ -97,7 +99,6 @@ use broadcast_bitstream::findings::Findings;
 use broadcast_bitstream::hevc_slice_header::HevcParamSets;
 use broadcast_bitstream::nal::{NalCodec, is_vcl_nal};
 use broadcast_bitstream::slice_header::AvcParamSets;
-use broadcast_core::Profile;
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::ids::TrackId;
@@ -250,6 +251,10 @@ pub struct EncryptConfig {
     pub pattern: Option<(u8, u8)>,
     /// How the subsample map is chosen.
     pub subsample: SubsamplePolicy,
+    /// Caller-supplied bounds for the AV1 tile-data walk used to build a
+    /// subsample map under [`SubsamplePolicy::Video`]. Required for AV1; there
+    /// is no library-chosen preset.
+    pub av1_limits: Option<Av1Limits>,
     /// Whether to emit a `senc` box for `cbcs` + [`IvGen::Constant`] tracks
     /// (default: [`ConstantIvSenc::Emit`] — emits a `senc` with the constant
     /// IV replicated in each sample entry for maximum decryptor interop).
@@ -270,6 +275,7 @@ impl EncryptConfig {
             iv: IvGen::Counter,
             pattern: None,
             subsample,
+            av1_limits: None,
             constant_iv_senc: ConstantIvSenc::default(),
         }
     }
@@ -306,6 +312,14 @@ impl EncryptConfig {
     #[must_use]
     pub fn with_subsample(mut self, subsample: SubsamplePolicy) -> Self {
         self.subsample = subsample;
+        self
+    }
+
+    /// Set the bounds for the AV1 tile-data walk. Required before an AV1
+    /// track can use [`SubsamplePolicy::Video`]; the library chooses no limit.
+    #[must_use]
+    pub fn with_av1_limits(mut self, limits: Av1Limits) -> Self {
+        self.av1_limits = Some(limits);
         self
     }
 
@@ -430,17 +444,12 @@ impl TrackNal {
     }
 }
 
-fn av1_limits() -> Av1Limits {
-    Av1Limits::for_profile(Profile::Headend)
-}
-
-fn av1_tracker(config: &isobmff::av1::Av1ConfigurationBox) -> FrameTracker {
-    let limits = av1_limits();
+fn av1_tracker(config: &isobmff::av1::Av1ConfigurationBox, limits: &Av1Limits) -> FrameTracker {
     let mut findings = Findings::new();
-    let obus = walk_low_overhead(&config.config_obus, &limits, &mut findings);
+    let obus = walk_low_overhead(&config.config_obus, limits, &mut findings);
     let mut tracker = FrameTracker::new();
     for obu in &obus {
-        tracker.push(obu, &limits, &mut findings);
+        tracker.push(obu, limits, &mut findings);
     }
     tracker
 }
@@ -605,8 +614,12 @@ impl CencEncryptStage {
         let scheme = self.cfg.scheme;
         let (subsamples, unlocated) =
             if self.cfg.subsample == SubsamplePolicy::Video && self.av1.contains_key(&track) {
+                let limits = self
+                    .cfg
+                    .av1_limits
+                    .ok_or(Error::InvalidInput(AV1_LIMITS_REQUIRED))?;
                 let tracker = self.av1.get_mut(&track).expect("AV1 track state");
-                match av1_subsamples(scheme, &sample.data, tracker) {
+                match av1_subsamples(scheme, &sample.data, tracker, &limits) {
                     Ok(entries) => (entries, 0),
                     Err(_) => (Vec::new(), 1),
                 }
@@ -816,16 +829,24 @@ impl Stage for CencEncryptStage {
                 }
                 if self.cfg.subsample == SubsamplePolicy::Video
                     && matches!(&spec.config, CodecConfig::Av1 { .. })
-                    && !matches!(self.cfg.scheme, CencScheme::Cenc | CencScheme::Cbcs)
                 {
-                    return Err(Error::InvalidInput(concat!(
-                        "only cenc and cbcs define an AV1 subsample map (AV1 ISOBMFF binding 1.3.0 ",
-                        "section 4.1): use SubsamplePolicy::WholeSample for this scheme",
-                    )));
+                    if !matches!(self.cfg.scheme, CencScheme::Cenc | CencScheme::Cbcs) {
+                        return Err(Error::InvalidInput(concat!(
+                            "only cenc and cbcs define an AV1 subsample map (AV1 ISOBMFF binding 1.3.0 ",
+                            "section 4.1): use SubsamplePolicy::WholeSample for this scheme",
+                        )));
+                    }
+                    if self.cfg.av1_limits.is_none() {
+                        return Err(Error::InvalidInput(AV1_LIMITS_REQUIRED));
+                    }
                 }
                 let nal = TrackNal::for_config(&spec.config);
                 if let CodecConfig::Av1 { config, .. } = &spec.config {
-                    self.av1.insert(spec.track_id, av1_tracker(config));
+                    let limits = self
+                        .cfg
+                        .av1_limits
+                        .ok_or(Error::InvalidInput(AV1_LIMITS_REQUIRED))?;
+                    self.av1.insert(spec.track_id, av1_tracker(config, &limits));
                 }
                 spec.protection = Some(TrackProtection::new(
                     self.cfg.scheme,
@@ -998,8 +1019,9 @@ fn av1_subsamples(
     scheme: CencScheme,
     data: &[u8],
     tracker: &mut FrameTracker,
+    limits: &Av1Limits,
 ) -> Result<Vec<SubSampleEntry>> {
-    let ranges = tile_data_ranges(data, tracker, &av1_limits()).map_err(|_| {
+    let ranges = tile_data_ranges(data, tracker, limits).map_err(|_| {
         Error::InvalidInput("AV1 tile data could not be located for a subsample map")
     })?;
     let mut out = Vec::new();
@@ -1173,6 +1195,11 @@ fn clears_slice_header(codec: NalCodec, scheme: CencScheme) -> bool {
 const HEADER_PROBE_BYTES: usize = 16;
 /// The factor the probe window grows by while the header runs past it.
 const HEADER_PROBE_GROWTH: usize = 2;
+
+const AV1_LIMITS_REQUIRED: &str = concat!(
+    "an AV1 track under SubsamplePolicy::Video needs caller-supplied bounds: ",
+    "call EncryptConfig::with_av1_limits before building CencEncryptStage",
+);
 
 /// What a [`Damage`] from [`CencEncryptStage::take_damage`] names.
 const UNLOCATED_SLICE_HEADER: &str = "subsample clear ranges (kept protected)";

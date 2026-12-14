@@ -9,7 +9,8 @@ Any-to-any media **container** muxing hub. Demux TS, fMP4/CMAF, progressive MP4,
 
 **Does:** parse containers into one streaming IR and write it into any other container, so every input composes with every output except the codecs a container has no published carriage for (Vorbis outside WebM/Matroska; AV1, VP9, Opus, FLAC and subtitles in TS; the [coverage matrix](docs/COVERAGE.md) lists each). Around that it provides streaming segmenters (CMAF, LL-HLS parts, TS-HLS, LL-DASH chunks), IR timeline transforms (rebase, offset, discontinuity gap, splice and concat for SSAI, trick-play track derivation), CENC (`cenc`, `cens`, `cbc1`, `cbcs`) decrypt and encrypt with DASH and HLS DRM signalling, HLS Sample-AES, RTP and RTCP packetising with SDP helpers, KLV metadata, and a structural fMP4/CMAF conformance validator. A `cli`-gated `transmux` binary wires it into a packager.
 
-AV1 subsample encryption follows the AV1 ISO Media binding v1.3.0 §4.1:
+AV1 subsample encryption follows the AV1 ISO Media binding v1.3.0 §4.1.
+Callers supply the OBU/tile walk bounds with `EncryptConfig::with_av1_limits`;
 `CencEncryptStage` writes per-tile clear/protected ranges under `cenc` and
 `cbcs`, with GPAC's `gp-cenc-av1.mp4` and `gp-cbcs-av1.mp4` maps as the oracle
 and Bento4, GPAC and FFmpeg decryption of our output as the interop gate.

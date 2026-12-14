@@ -205,7 +205,7 @@ fn config(scheme: CencScheme, video: bool, av1: bool) -> EncryptConfig {
     } else {
         SubsamplePolicy::WholeSample
     };
-    let cfg = EncryptConfig::new(scheme, KID, policy);
+    let cfg = EncryptConfig::new(scheme, KID, policy).with_av1_limits(test_harness::limits::av1());
     let pattern = if video { (1, 9) } else { (1, 0) };
     match scheme {
         CencScheme::Cbcs => cfg
@@ -471,6 +471,23 @@ fn av1_under_undefined_schemes_is_refused() {
             matches!(err, transmux::Error::InvalidInput(_)),
             "{scheme}: {err:?}"
         );
+    }
+}
+
+/// The library chooses no bound for the AV1 tile-data walk: an AV1 `Video`
+/// configuration without `with_av1_limits` is refused at track announcement.
+#[test]
+fn av1_video_without_caller_limits_is_refused() {
+    let clear = demux("src-av1.mp4");
+    for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+        let mut stage =
+            CencEncryptStage::new(KEY, EncryptConfig::new(scheme, KID, SubsamplePolicy::Video))
+                .expect("config");
+        let err = crate::cenc_support::run(&mut stage, &clear).expect_err("refused");
+        let transmux::Error::InvalidInput(message) = &err else {
+            panic!("{scheme}: {err:?}");
+        };
+        assert!(message.contains("with_av1_limits"), "{scheme}: {message}");
     }
 }
 

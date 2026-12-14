@@ -498,11 +498,6 @@ pub const TABLE: &[Crate] = &[
         name: "transmux",
         app_paths: &[],
         allow: &[
-            (
-                "src/cenc_encrypt.rs",
-                "Av1Limits::for_profile(Profile::Headend)",
-                ALGORITHMIC_BOUND,
-            ),
             ("src/ll_dash.rs", "u64::MAX", SENTINEL),
             ("src/ll_hls.rs", "u64::MAX", SENTINEL),
             (
