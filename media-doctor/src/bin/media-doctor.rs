@@ -607,7 +607,12 @@ fn run_watch(args: &WatchArgs) -> Result<(), Box<dyn std::error::Error>> {
             });
         })?;
 
-    let result = ingest_loop(&socket, &mut state, &mut publisher);
+    let result = ingest_loop(
+        &socket,
+        &mut state,
+        &mut publisher,
+        args.hls_reload.as_deref(),
+    );
     shutdown.cancel();
     let _ = server.join();
     result
@@ -621,11 +626,26 @@ fn ingest_loop(
     socket: &UdpSocket,
     state: &mut WatchState,
     publisher: &mut MetricsPublisher,
+    hls_reload: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     let mut buf = [0u8; STREAM_CHUNK_LEN];
     let mut dirty = false;
     loop {
+        if let Some(path) = hls_reload {
+            match std::fs::read_to_string(path) {
+                Ok(text) => match broadcast_hls::MediaPlaylist::parse(&text, &HLS_PARSE_LIMITS) {
+                    Ok(playlist) => {
+                        for finding in state.observe_hls_reload(&playlist) {
+                            eprintln!("media-doctor watch: HLS reload finding: {finding}");
+                        }
+                        dirty = true;
+                    }
+                    Err(error) => eprintln!("media-doctor watch: HLS reload parse failed: {error}"),
+                },
+                Err(error) => eprintln!("media-doctor watch: HLS reload read failed: {error}"),
+            }
+        }
         match socket.recv_from(&mut buf) {
             Ok((n, _src)) => {
                 let clock = start.elapsed();

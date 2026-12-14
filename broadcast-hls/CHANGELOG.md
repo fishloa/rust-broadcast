@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `MasterValidation` reads every `#EXT-X-MEDIA` and variant attribute list once and reports one `MasterValidationDiagnostic` per broken alternate-rendition rule, leaving the typed rendition model available to validators (#4878).
+
 ### Documentation
 
 - README example reads its one small document through `broadcast_common::bounded` with an explicit limit instead of `std::fs::read`.
@@ -18,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `MasterValidation` reads every `#EXT-X-MEDIA` and variant attribute list once and reports one `MasterValidationDiagnostic` per broken alternate-rendition rule, leaving the typed rendition model available to validators (#4878).
 - `LowLatencyConfig::with_preload_hint_byte_range_start`, `with_preload_hint_byte_range_length`, `with_sc_extra_attrs`, `with_pi_extra_attrs` and `with_ph_extra_attrs`: every field now has a setter.
 
 ## [0.10.1] - 2026-12-05

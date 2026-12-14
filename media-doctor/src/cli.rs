@@ -113,6 +113,12 @@ pub struct WatchArgs {
     /// interface index (IPv6 groups).
     #[arg(long = "udp-interface")]
     pub udp_interface: Option<String>,
+
+    /// Local Media Playlist to re-read on each watch tick. Successive
+    /// reloads of this file are fed to the cross-reload HLS rules and their
+    /// findings are counted in the metrics exposition.
+    #[arg(long = "hls-reload")]
+    pub hls_reload: Option<String>,
 }
 
 impl WatchArgs {

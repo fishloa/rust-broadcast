@@ -25,6 +25,8 @@ const PTS_DTS_ANOMALIES_TOTAL: &str = "media_doctor_pts_dts_anomalies_total";
 const CODEC_SIGNALLING_MISMATCH: &str = "media_doctor_codec_signalling_mismatch";
 const PTS_DTS_ANOMALY: &str = "media_doctor_pts_dts_anomaly";
 const LAST_PACKET_CLOCK_SECONDS: &str = "media_doctor_last_packet_clock_seconds";
+const HLS_RELOAD_TOTAL: &str = "media_doctor_hls_reload_total";
+const HLS_RELOAD_FINDINGS_TOTAL: &str = "media_doctor_hls_reload_findings_total";
 
 /// Render `state` as Prometheus text exposition format (a `GET /metrics` body).
 #[must_use]
@@ -89,6 +91,14 @@ pub fn publish(s: &WatchSnapshot) {
         LAST_PACKET_CLOCK_SECONDS,
         "Elapsed ingest wall-clock time (seconds) of the most recently processed TS packet."
     );
+    describe_counter!(
+        HLS_RELOAD_TOTAL,
+        "Successive HLS Media Playlist reloads observed by the watch state (RFC 8216bis section 6.2.1)."
+    );
+    describe_counter!(
+        HLS_RELOAD_FINDINGS_TOTAL,
+        "Cross-reload HLS findings observed by the watch state (RFC 8216bis section 6.2.2)."
+    );
 
     counter!(PACKETS_TOTAL).absolute(s.packets);
     counter!(DATAGRAMS_TOTAL).absolute(s.datagrams);
@@ -114,6 +124,8 @@ pub fn publish(s: &WatchSnapshot) {
             .set(f64::from(u8::from(f.set)));
     }
     gauge!(LAST_PACKET_CLOCK_SECONDS).set(s.last_packet_clock_seconds);
+    counter!(HLS_RELOAD_TOTAL).absolute(s.hls_reload_reloads);
+    counter!(HLS_RELOAD_FINDINGS_TOTAL).absolute(s.hls_reload_findings);
 }
 
 #[cfg(test)]
@@ -135,7 +147,11 @@ mod tests {
         drop_header_only_families(&mut golden_meta, &golden_series);
         let (mut new_meta, new_series) = parse_exposition(&render(&state));
         drop_header_only_families(&mut new_meta, &new_series);
-        const ADDED_SINCE_GOLDEN: &[&str] = &[SCTE35_CUES_TOTAL];
+        const ADDED_SINCE_GOLDEN: &[&str] = &[
+            SCTE35_CUES_TOTAL,
+            HLS_RELOAD_TOTAL,
+            HLS_RELOAD_FINDINGS_TOTAL,
+        ];
         for name in new_meta.keys() {
             assert!(
                 golden_meta.contains_key(name) || ADDED_SINCE_GOLDEN.contains(&name.as_str()),

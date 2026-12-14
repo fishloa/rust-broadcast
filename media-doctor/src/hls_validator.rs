@@ -34,6 +34,7 @@
 //! | `hls-skip-without-can-skip-until` | Error | EXT-X-SKIP without CAN-SKIP-UNTIL in SERVER-CONTROL | §4.4.5.2, §4.4.3.8 |
 //! | `hls-malformed-daterange` | Error | DATERANGE line fails `DateRange::parse_tag_line` | §4.4.5.1 |
 //! | `hls-program-date-time-invalid` | Warning | EXT-X-PROGRAM-DATE-TIME is not an ISO 8601 date-time (a bare date is not one): the parser drops the tag and the segment has no program date time | RFC 8216 §4.3.2.6 |
+//! | `hls-media-*` | Error / Warning | EXT-X-MEDIA attribute and rendition-group rules; the `hls-media-*` rules are emitted from `broadcast_hls::MasterValidation` | §4.4.6.1, §4.4.6.1.1, §4.4.6.2, Apple authoring items 4.4–4.7, 5.11, 8.9–8.10 |
 
 use crate::report::{Finding, Location, Report, Severity};
 use broadcast_hls::PlaylistSignature;
@@ -84,10 +85,17 @@ pub fn check_hls_playlist(text: &str, report: &mut Report, limits: &broadcast_hl
                 }
             }
         }
-        PlaylistSignature::Multivariant => match master_attempt {
-            Ok(master) => validate_master_playlist(&master, report),
-            Err(err) => report_parse_error(&err, "Multivariant", report),
-        },
+        PlaylistSignature::Multivariant => {
+            match broadcast_hls::MasterValidation::parse(text, limits) {
+                Ok(validation) => {
+                    validate_master_playlist(&validation, report);
+                    if let Err(err) = &master_attempt {
+                        report_parse_error(err, "Multivariant", report);
+                    }
+                }
+                Err(err) => report_parse_error(&err, "Multivariant", report),
+            }
+        }
         // Neither kind's signature tags are present. If one of the parses
         // nonetheless succeeds, trust it (the tags may be spelled in a way
         // the classifier does not look for); otherwise report whichever
@@ -282,9 +290,20 @@ fn check_part_durations(
 // Master Playlist structured validation (RFC 8216bis)
 // ---------------------------------------------------------------------------
 
-fn validate_master_playlist(_pl: &broadcast_hls::MasterPlaylist, _report: &mut Report) {
-    // Master playlist rules: the structured parser already validates required
-    // attributes. Future rules (cross-referential integrity) can be added here.
+fn validate_master_playlist(validation: &broadcast_hls::MasterValidation, report: &mut Report) {
+    use broadcast_hls::MasterValidationDiagnostic as D;
+    for diagnostic in &validation.diagnostics {
+        let severity = match diagnostic {
+            D::ForcedNotAutoselect { .. } | D::AutoselectNotDistinct { .. } => Severity::Warning,
+            _ => Severity::Error,
+        };
+        report.push(Finding::new(
+            severity,
+            Location::new(diagnostic.line_no()),
+            diagnostic.name(),
+            diagnostic.message(),
+        ));
+    }
 }
 
 // ---------------------------------------------------------------------------

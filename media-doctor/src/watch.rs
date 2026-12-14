@@ -177,6 +177,9 @@ pub struct WatchLimits {
     pub conformance: ConformanceConfig,
     /// Bound of each SCTE-35 PID's splice tracker.
     pub scte35: scte35_splice::TrackerLimits,
+    /// Bound of the observed HLS reload window, when `watch` is fed
+    /// successive Media Playlists.
+    pub hls_reload: crate::HlsReloadLimits,
 }
 
 impl WatchLimits {
@@ -207,6 +210,7 @@ impl WatchLimits {
                     WATCH_SCTE35_OPEN_EVENTS_HEADEND,
                 ),
             ),
+            hls_reload: crate::HlsReloadLimits::for_profile(profile),
         }
     }
     /// Replace [`Self::si`].
@@ -241,6 +245,13 @@ impl WatchLimits {
     #[must_use]
     pub const fn with_scte35(mut self, scte35: scte35_splice::TrackerLimits) -> Self {
         self.scte35 = scte35;
+        self
+    }
+
+    /// Replace [`Self::hls_reload`].
+    #[must_use]
+    pub const fn with_hls_reload(mut self, hls_reload: crate::HlsReloadLimits) -> Self {
+        self.hls_reload = hls_reload;
         self
     }
 }
@@ -370,6 +381,11 @@ pub struct WatchSnapshot {
     pub pts_dts_anomaly: Vec<PidFlag>,
     /// Ingest clock of the most recently processed packet, in seconds.
     pub last_packet_clock_seconds: f64,
+    /// Successive Media Playlists observed through
+    /// [`WatchState::observe_hls_reload`].
+    pub hls_reload_reloads: u64,
+    /// Cross-reload HLS findings observed.
+    pub hls_reload_findings: u64,
 }
 
 /// The continuous ingest + metrics accumulator driving `media-doctor watch`.
@@ -403,6 +419,7 @@ pub struct WatchState {
     scte35_in_past_total: u64,
     scte35_immediate_total: u64,
     pts_dts_anomalies_total: u64,
+    hls_reload: crate::HlsReloadState,
     last_clock: Duration,
 }
 
@@ -425,8 +442,22 @@ impl WatchState {
             scte35_in_past_total: 0,
             scte35_immediate_total: 0,
             pts_dts_anomalies_total: 0,
+            hls_reload: crate::HlsReloadState::new(limits.hls_reload),
             last_clock: Duration::ZERO,
         }
+    }
+
+    /// Offer one successive Media Playlist reload of the same live stream.
+    ///
+    /// Findings come from the cross-reload rules of RFC 8216bis §6.2.1 and
+    /// §6.2.2 and are accumulated in the metrics snapshot as well as
+    /// returned to the caller.
+    #[must_use]
+    pub fn observe_hls_reload(
+        &mut self,
+        playlist: &broadcast_hls::MediaPlaylist,
+    ) -> alloc::vec::Vec<crate::Finding> {
+        self.hls_reload.observe(playlist)
     }
 
     /// Feed one raw byte chunk (a UDP datagram payload, or any other framing
@@ -836,6 +867,8 @@ impl WatchState {
                 })
                 .collect(),
             last_packet_clock_seconds: self.last_clock.as_secs_f64(),
+            hls_reload_reloads: self.hls_reload.reloads(),
+            hls_reload_findings: self.hls_reload.findings_total(),
         }
     }
 }

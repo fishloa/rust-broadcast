@@ -291,9 +291,8 @@ impl MasterValidation {
                 let (attrs, quoted) = crate::parse_attribute_list_strict(rest)?;
                 views.push(read_rendition(line_no, &attrs, &quoted, &mut diagnostics));
             } else if line.starts_with(STREAM_INF_PREFIX) {
-                let (attrs, _) = crate::parse_attribute_list_strict(
-                    line.trim_start_matches(STREAM_INF_PREFIX),
-                )?;
+                let (attrs, _) =
+                    crate::parse_attribute_list_strict(line.trim_start_matches(STREAM_INF_PREFIX))?;
                 variants.push(read_variant(line_no, &attrs));
             }
         }
@@ -412,17 +411,15 @@ fn read_rendition(
         && characteristics.iter().any(|c| c == ACCESSIBILITY_SOUND)
         && !autoselect
     {
-        diagnostics.push(MasterValidationDiagnostic::AccessibilitySubtitlesNotAutoselect {
-            line_no,
-        });
+        diagnostics
+            .push(MasterValidationDiagnostic::AccessibilitySubtitlesNotAutoselect { line_no });
     }
     if media_type == Some(MediaType::Subtitles)
         && characteristics.iter().any(|c| c == ACCESSIBILITY_DIALOG)
-        != characteristics.iter().any(|c| c == ACCESSIBILITY_SOUND)
+            != characteristics.iter().any(|c| c == ACCESSIBILITY_SOUND)
     {
-        diagnostics.push(MasterValidationDiagnostic::AccessibilityCharacteristicsIncomplete {
-            line_no,
-        });
+        diagnostics
+            .push(MasterValidationDiagnostic::AccessibilityCharacteristicsIncomplete { line_no });
     }
     let _ = quoted;
     RenditionView {
@@ -461,7 +458,9 @@ fn is_cc_instream_id(value: &str) -> bool {
     if let Some(number) = value.strip_prefix("CC") {
         return number.len() == 1
             && number.bytes().all(|byte| byte.is_ascii_digit())
-            && number.parse::<u8>().is_ok_and(|n| (CC_FIRST..=CC_LAST).contains(&n));
+            && number
+                .parse::<u8>()
+                .is_ok_and(|n| (CC_FIRST..=CC_LAST).contains(&n));
     }
     if let Some(number) = value.strip_prefix(CLOSED_CAPTION_SERVICE) {
         return !number.is_empty()
@@ -564,7 +563,10 @@ fn check_groups(views: &[RenditionView], diagnostics: &mut Vec<MasterValidationD
     }
     let mut by_type: BTreeMap<&'static str, Vec<(String, BTreeSet<String>)>> = BTreeMap::new();
     for ((media_type, group), set) in &members {
-        by_type.entry(media_type).or_default().push((group.clone(), set.clone()));
+        by_type
+            .entry(media_type)
+            .or_default()
+            .push((group.clone(), set.clone()));
     }
     for groups in by_type.values() {
         for (group, named) in groups {

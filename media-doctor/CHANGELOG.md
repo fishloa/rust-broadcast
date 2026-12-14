@@ -4,6 +4,8 @@
 
 ### Added
 
+- `HlsReloadState` applies the cross-reload Media Playlist rules of RFC 8216bis §6.2.1/§6.2.2 to successive reloads of one playlist: media/discontinuity sequence monotonicity, segment identity, target-duration stability, start-only removal, ENDLIST stability and EVENT/VOD append-only. `watch --hls-reload <FILE>` observes a local playlist on each tick and publishes the totals as Prometheus counters (#4878).
+- `check_hls_playlist` now applies the EXT-X-MEDIA alternate-rendition rules of §4.4.6.1, §4.4.6.1.1 and §4.4.6.2 plus the applicable Apple HLS authoring items, reading the whole tag through `broadcast_hls::MasterValidation` (#4878).
 - DVB-DASH profile rules: `check_dash_mpd` applies twenty-four rules of ETSI TS 103 285 V1.4.1 clause 4 (dimensions, segment lists, xlink, video Role main, live and On Demand AdaptationSet and Representation constraints, `@availabilityTimeOffset` and the low-latency ServiceDescription, video attributes, UTCTiming) to an MPD whose `@profiles` names a DVB DASH profile. Each rule is a typed `DvbDashRule` with its clause and severity (#4539).
 
 ### Changed

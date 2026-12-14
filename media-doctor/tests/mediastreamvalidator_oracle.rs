@@ -82,6 +82,7 @@ use broadcast_hls::{
     AttrValue, DecimalSeconds, IFrameVariant, LowLatencyConfig, MasterPlaylist, MediaPlaylist,
     MediaSegment, PartSpec, Variant, cenc_ext_x_key,
 };
+use media_doctor::{Report, check_hls_playlist};
 use serde_json::Value;
 use test_harness::cli_run::{Output, run_bytes};
 use transmux::cli::{Opts, OutputFormat};
@@ -1159,4 +1160,107 @@ fn daterange_with_unknown_attrs_validates_clean() {
 
     let findings = run_validator(&dir, "out.m3u8", true, 5);
     assert_zero_errors(&findings, "DATERANGE with unknown attributes");
+}
+
+/// Alternate-rendition edits of the RFC §9.6 Multivariant Playlist, checked
+/// against Apple's validator. `msv_text` is the substring of an msv message
+/// that proves it recognised the same violation; `None` records a rule the
+/// tool does not report from playlist text, where the spec clause alone is
+/// the oracle. `msv_error` states whether msv assigns RFC MUST level 1.
+#[test]
+fn edited_alternate_renditions_agree_with_mediastreamvalidator_where_it_detects_them() {
+    skip_unless_validator_available!();
+    let fixture = test_fixtures::require(
+        "hls/spec/9.6-multivariant-alternative-audio.m3u8",
+        "alternate_rendition_oracle",
+    )
+    .expect("the RFC Multivariant fixture must be present in this lane");
+    let base = fs::read_to_string(fixture).expect("read RFC Multivariant fixture");
+    let dir = scratch_dir("edited-alternates");
+    let cases = [
+        (
+            "duplicate_name",
+            "hls-media-duplicate-name",
+            "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
+            "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
+            Some("duplicate name"),
+            true,
+        ),
+        (
+            "invalid_language",
+            "hls-media-invalid-language",
+            "LANGUAGE=\"en\"",
+            "LANGUAGE=\"not a language!\"",
+            Some("Missing primary language subtag"),
+            true,
+        ),
+        (
+            "default_without_autoselect",
+            "hls-media-default-without-autoselect",
+            "DEFAULT=YES,AUTOSELECT=YES",
+            "DEFAULT=YES,AUTOSELECT=NO",
+            Some("DEFAULT=YES when AUTOSELECT=NO"),
+            false,
+        ),
+        (
+            "missing_instream_id",
+            "hls-media-missing-instream-id",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            Some("INSTREAM-ID not specified"),
+            false,
+        ),
+        (
+            "duplicate_default",
+            "hls-media-duplicate-default",
+            "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
+            "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"Second\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
+            None,
+            false,
+        ),
+    ];
+    for (name, rule, find, replace, msv_text, msv_error) in cases {
+        eprintln!(
+            "ORACLE alternate {name}: our rule={rule}; msv={}; msv_error_level={msv_error}",
+            msv_text.unwrap_or("not detected from playlist text")
+        );
+        let edited = base.replacen(find, replace, 1);
+        assert_ne!(edited, base, "{name} edit did not change the fixture");
+        let entry = format!("{name}.m3u8");
+        fs::write(dir.join(&entry), edited).expect("write edited Multivariant Playlist");
+        let mut report = Report::with_cap(10_000);
+        check_hls_playlist(
+            &fs::read_to_string(dir.join(&entry)).expect("read edited playlist"),
+            &mut report,
+            &test_harness::limits::hls(),
+        );
+        assert!(
+            report.findings().iter().any(|f| f.rule_id == rule),
+            "{name}: our validator missed {rule}: {:?}",
+            report.findings()
+        );
+        let findings = run_validator(&dir, &entry, true, 5);
+        match msv_text {
+            Some(text) => {
+                let matching: Vec<_> = findings
+                    .iter()
+                    .filter(|f| f.comment.contains(text))
+                    .collect();
+                assert!(
+                    !matching.is_empty(),
+                    "{name}: msv did not report {text:?}: {findings:?}"
+                );
+                if msv_error {
+                    assert!(
+                        matching.iter().any(|f| f.is_error()),
+                        "{name}: msv did not grade {text:?} as a MUST: {matching:?}"
+                    );
+                }
+            }
+            None => assert!(
+                !findings.iter().any(|f| f.comment.contains("DEFAULT=YES")),
+                "{name}: msv unexpectedly reported the rule the spec oracle supplies: {findings:?}"
+            ),
+        }
+    }
 }
