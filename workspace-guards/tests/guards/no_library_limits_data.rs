@@ -698,6 +698,32 @@ pub const TABLE: &[Crate] = &[
         ],
     },
     Crate {
+        name: "broadcast-cpix",
+        app_paths: &[],
+        allow: &[
+            (
+                "src/model.rs",
+                "pub max_pixels: Option<u64>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_fps: Option<u64>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_channels: Option<u64>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
+                "pub max_bitrate: Option<u64>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+        ],
+    },
+    Crate {
         name: "broadcast-dash",
         app_paths: &[],
         allow: &[

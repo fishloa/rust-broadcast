@@ -186,6 +186,7 @@ pub const TABLE: &[Crate] = &[
     plain!("ttml-subtitle"),
     plain!("broadcast-hls"),
     plain!("broadcast-dash"),
+    plain!("broadcast-cpix"),
     plain!("broadcast-loudness"),
     plain!("buffering-runtime"),
     plain!("broadcast-client"),

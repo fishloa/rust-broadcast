@@ -12,6 +12,7 @@ const fn plain(name: &'static str) -> Crate {
 pub const TABLE: &[Crate] = &[
     plain("broadcast-matroska"),
     plain("broadcast-bitstream"),
+    plain("broadcast-cpix"),
     plain("broadcast-smooth"),
     plain("smooth-runtime"),
     plain("caption-convert"),

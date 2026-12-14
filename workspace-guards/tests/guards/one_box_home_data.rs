@@ -39,6 +39,7 @@ pub const TABLE: &[Crate] = &[
     plain("broadcast-codec"),
     plain("broadcast-bitstream"),
     plain("broadcast-dash"),
+    plain("broadcast-cpix"),
     plain("broadcast-hls"),
     plain("broadcast-loudness"),
     plain("broadcast-smooth"),

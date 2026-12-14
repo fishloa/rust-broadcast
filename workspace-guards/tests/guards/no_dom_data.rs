@@ -138,6 +138,14 @@ pub const TABLE: &[Crate] = &[
         needs_xml_module: false,
     },
     Crate {
+        name: "broadcast-cpix",
+        allowed_types: &[],
+        allowed_fns: &[],
+        // reads through `broadcast_common::xml` and writes quick-xml events;
+        // every XML element is a typed CPIX field, never a DOM tree or escaper
+        needs_xml_module: true,
+    },
+    Crate {
         name: "broadcast-smooth",
         allowed_types: &[],
         allowed_fns: &[],

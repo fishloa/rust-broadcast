@@ -94,6 +94,7 @@ pub const TABLE: &[Crate] = &[
         struct_extra: &[],
     },
     plain("broadcast-dash"),
+    plain("broadcast-cpix"),
     // `StreamType` is the closed `StreamIndex@Type` token set (video/audio/text):
     // a caller matches all three and the packager converts between it and
     // `transmux`'s `SmoothStreamType` exhaustively, so a fourth token must be a
