@@ -342,7 +342,6 @@ parser does not carry the field).
 |---|---|---|
 | EXT-X-MAP cross-reference validity | §4.4.4.5 | Information not in manifest: needs the init segment |
 | Open-segment closure / PART-HOLD-BACK consistency | §4.4.4.9 | Information not in manifest: cross-reload state and wall-clock |
-| Discontinuity accounting across reloads, segment immutability, target-duration and playlist-type stability | §4.4.3.3, §6.2.1, §6.2.2 | Implemented by `HlsReloadState::observe`, fed by `watch --hls-reload`; not a per-reload text rule |
 | Variant URI cross-reference (master to media) | §4.4.4.1, §6.2.4 | Information not in manifest: needs referenced playlists |
 
 ### DASH (ISO/IEC 23009-1)
