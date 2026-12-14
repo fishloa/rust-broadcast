@@ -292,6 +292,30 @@ fn violation_in_the_delta_is_found() {
     );
 }
 
+#[test]
+fn delta_violation_uses_the_skipped_media_sequence_base() {
+    let full = with_can_skip(&ll_hls_text());
+    let delta = delta_text(&full, 2)
+        .replace("fileSequence270.mp4", "fileSequence268.mp4")
+        .replace("fileSequence271.mp4", "fileSequence269.mp4");
+    let full = parse(&full);
+    let delta = parse(&delta);
+    let mut state = HlsReloadState::new(limits());
+    let _ = state.observe(&full);
+    let findings = state.observe(&delta);
+    assert_eq!(
+        findings.len(),
+        2,
+        "only the two edited delta segments may be flagged: {findings:?}"
+    );
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.rule_id == "hls-reload-segment-immutable"),
+        "the second delta segment is media sequence 271, not 269: {findings:?}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Bounds
 // ---------------------------------------------------------------------------
