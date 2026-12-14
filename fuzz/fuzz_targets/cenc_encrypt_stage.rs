@@ -1,5 +1,7 @@
 #![no_main]
 
+use broadcast_bitstream::av1::Av1Limits;
+use broadcast_core::Profile;
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
@@ -78,4 +80,47 @@ fuzz_target!(|data: &[u8]| {
     }
     let _ = stage.finish();
     while stage.poll().is_some() {}
+
+    const CONFIG_OBUS: &[u8] = &[
+        0x0a, 0x0b, 0x00, 0x00, 0x00, 0x04, 0x3c, 0xff, 0xbc, 0x02, 0xf8, 0x00, 0x40,
+    ];
+    let limits = Av1Limits::for_profile(Profile::Embedded)
+        .with_max_obus(64)
+        .with_max_tiles(16);
+    for (index, scheme) in [CencScheme::Cenc, CencScheme::Cbcs].into_iter().enumerate() {
+        let cfg = EncryptConfig::new(scheme, kid, SubsamplePolicy::Video).with_av1_limits(limits);
+        let Ok(mut stage) = CencEncryptStage::new(key, cfg) else {
+            continue;
+        };
+        let track_id = TrackId::new(u32::try_from(index).expect("index") + 2);
+        let spec = TrackSpec::new(
+            track_id,
+            broadcast_core::timescale::Timescale::try_new(90_000).expect("nonzero"),
+            CodecConfig::Av1 {
+                config: isobmff::av1::Av1ConfigurationBox {
+                    version: 1,
+                    seq_profile: 0,
+                    seq_level_idx_0: 10,
+                    seq_tier_0: false,
+                    high_bitdepth: false,
+                    twelve_bit: false,
+                    monochrome: false,
+                    chroma_subsampling_x: true,
+                    chroma_subsampling_y: true,
+                    chroma_sample_position: 0,
+                    initial_presentation_delay_minus_one: None,
+                    reserved: 0,
+                    config_obus: CONFIG_OBUS.to_vec(),
+                },
+                width: 0,
+                height: 0,
+            },
+        );
+        let _ = stage.feed(MuxInput::Track(Box::new(spec)), Instant::ZERO);
+        if let Ok(sample) = Sample::new(data.to_vec(), Some(0), Some(0), Some(1), true) {
+            let _ = stage.feed(MuxInput::Sample { track: track_id, sample }, Instant::ZERO);
+        }
+        let _ = stage.finish();
+        while stage.poll().is_some() {}
+    }
 });

@@ -54,6 +54,11 @@ fuzz_target!(|data: &[u8]| {
         }
         let _ = classify_temporal_units(obus, &limits, &mut findings);
     }
-    let mut tracker = FrameTracker::new();
-    let _ = tile_data_ranges(data, &mut tracker, &limits);
+    if !data.is_empty() {
+        let mut tracker = FrameTracker::new();
+        let chunk = (data.len() / 4).max(1);
+        for sample in data.chunks(chunk) {
+            let _ = tile_data_ranges(sample, &mut tracker, &limits);
+        }
+    }
 });
