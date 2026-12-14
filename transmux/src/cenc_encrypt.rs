@@ -1066,6 +1066,14 @@ fn av1_subsamples(
     let ranges = tile_data_ranges(data, tracker, limits).map_err(|_| {
         Error::InvalidInput("AV1 tile data could not be located for a subsample map")
     })?;
+    av1_entries(data.len(), &ranges, scheme)
+}
+
+fn av1_entries(
+    sample_len: usize,
+    ranges: &[core::ops::Range<usize>],
+    scheme: CencScheme,
+) -> Result<Vec<SubSampleEntry>> {
     let mut out = Vec::new();
     let mut cursor = 0usize;
     for range in ranges {
@@ -1081,8 +1089,8 @@ fn av1_subsamples(
         push_entry(&mut out, clear, protected)?;
         cursor = range.end;
     }
-    if cursor < data.len() {
-        push_entry(&mut out, data.len() - cursor, 0)?;
+    if cursor < sample_len {
+        push_entry(&mut out, sample_len - cursor, 0)?;
     }
     let total: usize = out
         .iter()
@@ -1090,7 +1098,7 @@ fn av1_subsamples(
             usize::from(entry.bytes_of_clear_data) + entry.bytes_of_protected_data as usize
         })
         .sum();
-    if total != data.len() {
+    if total != sample_len {
         return Err(Error::InvalidInput(
             "AV1 subsample map does not cover the whole sample",
         ));
@@ -1829,5 +1837,45 @@ mod tests {
                 iv
             })
             .collect()
+    }
+    fn av1_map(
+        scheme: CencScheme,
+        sample_len: usize,
+        ranges: &[core::ops::Range<usize>],
+    ) -> Vec<(u16, u32)> {
+        av1_entries(sample_len, ranges, scheme)
+            .expect("map")
+            .iter()
+            .map(|entry| (entry.bytes_of_clear_data, entry.bytes_of_protected_data))
+            .collect()
+    }
+
+    #[test]
+    fn av1_entries_follow_the_binding_per_tile_rules() {
+        assert_eq!(
+            av1_map(CencScheme::Cenc, 20, &[5..15]),
+            vec![(20, 0)],
+            "a ten-byte tile joins the clear run"
+        );
+        assert_eq!(
+            av1_map(CencScheme::Cenc, 24, &[3..19]),
+            vec![(3, 16), (5, 0)]
+        );
+        assert_eq!(
+            av1_map(CencScheme::Cenc, 24, &[2..19]),
+            vec![(3, 16), (5, 0)]
+        );
+        assert_eq!(
+            av1_map(CencScheme::Cenc, 40, &[4..20, 20..37]),
+            vec![(4, 16), (1, 16), (3, 0)]
+        );
+        assert_eq!(
+            av1_map(CencScheme::Cenc, 70_020, &[70_000..70_016]),
+            vec![(u16::MAX, 0), (4_465, 16), (4, 0)]
+        );
+        assert_eq!(
+            av1_map(CencScheme::Cbcs, 30, &[7..24]),
+            vec![(7, 17), (6, 0)]
+        );
     }
 }

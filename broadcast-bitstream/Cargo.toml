@@ -103,6 +103,7 @@ test-alloc = { path = "../test-alloc" }
 # share with the demuxer suites: one copy of the §E.1.2.2 generator, never a
 # second hand-built bit layout.
 test-harness = { path = "../test-harness" }
+transmux = { path = "../transmux" }
 # The real-fixture SPS test walks a broadcast capture's transport layer itself
 # (`tests/h264_capture_sps.rs`), so its elementary stream is real bytes rather
 # than a hand-built bitstream. Dev-only: the library keeps only its four deps.

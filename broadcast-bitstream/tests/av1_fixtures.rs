@@ -10,6 +10,7 @@ use broadcast_bitstream::av1::{
     TileGroupLayout, classify_temporal_units, read_leb128, tile_data_ranges, walk_annex_b,
     walk_low_overhead, write_leb128,
 };
+use test_harness::collect::{CollectMode, media_from_mp4};
 
 fn limits() -> Av1Limits {
     Av1Limits::for_profile(broadcast_core::Profile::Headend)
@@ -267,76 +268,66 @@ fn frame_headers_thread_state_and_lay_out_tiles() {
     assert_eq!(tile_groups, 24);
 }
 
-/// §4.1 of the AV1 ISOBMFF binding: tile data is the only protectable part of
-/// a sample. The libaom svc vector carries three tile columns across several
-/// frames, so its `TileSpan` ranges exercise multiple tile groups and frames.
+/// The ranges are derived from GPAC's committed cbcs map of the four-tile
+/// clip: each protected run is one `decode_tile()`, and the clear runs between
+/// them are OBU headers, frame headers and tile-size fields. One tracker is
+/// threaded across all samples; the first two samples pin literal offsets.
 #[test]
-fn tile_data_ranges_match_the_tile_spans_and_cover_each_sample() {
-    let bytes = fixture("video/av1/av1-1-b8-22-svc-L1T2.ivf");
-    let frames = ivf_frames(&bytes);
-    let seed = walk_low_overhead(frames[0], &limits(), &mut Default::default());
-    let seq_obu = seed
-        .iter()
-        .find(|obu| obu.header().obu_type() == ObuType::SequenceHeader)
-        .expect("sequence header");
-    let mut multi_tile_samples = 0usize;
-    for sample in frames {
-        let mut tracker = FrameTracker::new();
-        tracker.push(seq_obu, &limits(), &mut Default::default());
-        let ranges = tile_data_ranges(sample, &mut tracker, &limits()).expect("tile ranges");
-        let obus = walk_low_overhead(sample, &limits(), &mut Default::default());
-        let mut expected = Vec::new();
-        let mut state = DecoderState::new();
-        let mut current = None;
-        for obu in &obus {
-            match obu.header().obu_type() {
-                ObuType::FrameHeader | ObuType::Frame => {
-                    let header = FrameHeader::parse(obu, &sequence(&seed), &limits(), &mut state)
-                        .expect("frame header");
-                    current = Some(header);
-                    if obu.header().obu_type() == ObuType::Frame {
-                        let layout = TileGroupLayout::parse_frame(
-                            obu.payload(),
-                            current.as_ref().expect("header"),
-                            &limits(),
-                        )
-                        .expect("layout");
-                        for tile in layout.tiles() {
-                            let start = obu.payload_offset() + tile.offset();
-                            expected.push(start..start + tile.len());
-                        }
-                    }
-                }
-                ObuType::TileGroup => {
-                    let header = current.as_ref().expect("frame header first");
-                    let tile_info = header.tile_info().expect("tile info");
-                    let layout = TileGroupLayout::parse(obu.payload(), &tile_info, &limits())
-                        .expect("layout");
-                    for tile in layout.tiles() {
-                        let start = obu.payload_offset() + tile.offset();
-                        expected.push(start..start + tile.len());
-                    }
-                }
-                _ => {}
-            }
+fn tile_data_ranges_match_gpac_derived_tile_offsets() {
+    let bytes = test_fixtures::read("mp4/cenc-interop/src-av1-tiles.mp4");
+    let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("mp4 demux");
+    let track = &media.tracks[0];
+    let config = match &track.spec.config {
+        transmux::CodecConfig::Av1 { config, .. } => config,
+        other => panic!("av1C expected: {other:?}"),
+    };
+    let mut tracker = FrameTracker::new();
+    let seed = walk_low_overhead(&config.config_obus, &limits(), &mut Default::default());
+    for obu in &seed {
+        tracker.push(obu, &limits(), &mut Default::default());
+    }
+    let derived = [
+        vec![37..2655, 2657..4630, 4632..4899, 4899..8811],
+        vec![
+            26..1091,
+            1093..1575,
+            1577..1857,
+            1857..4822,
+            4846..5603,
+            5605..5960,
+            5962..5969,
+            5969..8707,
+            8729..9042,
+            9044..9158,
+            9160..9203,
+            9203..11454,
+            11476..11865,
+            11867..12148,
+            12150..12166,
+            12166..13809,
+        ],
+    ];
+    for (index, sample) in track.samples.iter().enumerate() {
+        let ranges = tile_data_ranges(&sample.data, &mut tracker, &limits()).expect("tile ranges");
+        if let Some(want) = derived.get(index) {
+            assert_eq!(ranges, *want, "sample {index} tile offsets");
         }
-        assert_eq!(ranges, expected);
-        assert!(expected.windows(2).all(|pair| pair[0].end <= pair[1].start));
         let mut at = 0usize;
-        for range in &expected {
-            assert!(range.start >= at && range.end <= sample.len());
+        for range in &ranges {
+            assert!(range.start >= at, "sample {index}: overlapping tile ranges");
+            assert!(
+                range.end <= sample.data.len(),
+                "sample {index}: tile past the end"
+            );
             at = range.end;
         }
-        assert!(at <= sample.len(), "tile ranges exceed the sample");
-        let clear_bytes = sample.len()
-            - expected
+        let clear = sample.data.len()
+            - ranges
                 .iter()
                 .map(|range| range.end - range.start)
                 .sum::<usize>();
-        assert!(clear_bytes > 0, "headers and tile-size fields stay clear");
-        multi_tile_samples += usize::from(expected.len() > 1);
+        assert!(clear > 0, "sample {index}: OBU headers stay clear");
     }
-    assert!(multi_tile_samples > 0, "a multi-tile fixture is required");
 }
 
 #[test]
