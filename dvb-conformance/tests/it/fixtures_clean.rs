@@ -117,7 +117,7 @@ fn m6_single_no_non_cc_priority1_events() {
     // property of the invented timing applied to a PCR-less capture, not of
     // the T-STD buffer model itself (see
     // `buffer_error_absent_when_large_section_paced_realistically` in
-    // `src/tests.rs` for the same model proving no false positive at
+    // `src/tests/mod.rs` for the same model proving no false positive at
     // realistic pacing).
     let other_tstd_errors: Vec<_> = events
         .iter()

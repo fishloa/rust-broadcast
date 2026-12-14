@@ -268,7 +268,7 @@ tokio            = { version = "1", features = ["test-util"] }
 # tower-http/compression-gzip (async-compression -> flate2), so no new entry.
 flate2            = "1"
 # Adds `reqwest`'s `json` feature (`Response::json`/`RequestBuilder::json`)
-# for test-only use (`multimux/src/seam_tests/admin_api.rs`, issue #749) — Cargo unifies this
+# for test-only use (`multimux/src/seam_tests/admin_api/mod.rs`, issue #749) — Cargo unifies this
 # into the one `reqwest` dependency only for test builds, never for the
 # library target itself.
 reqwest          = { version = "0.13", default-features = false, features = ["json", "http2"] }

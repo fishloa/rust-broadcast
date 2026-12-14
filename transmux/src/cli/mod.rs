@@ -1,0 +1,1393 @@
+//! `transmux` command-line packager — the any-to-any hub as a CLI (issue #482).
+//!
+//! Drives the existing streaming demux stages ([`StreamingTsDemux`],
+//! [`Mp4Demux`], [`StreamingFlvDemux`], [`StreamingPsDemux`], [`MatroskaDemux`]) into the
+//! existing mux stages ([`CmafMuxStage`], [`StreamingTsHlsSegmenter`],
+//! [`DashPackager`], [`ProgressiveMuxStage`], [`TsMuxStage`], [`MkvMuxStage`],
+//! [`FlvMuxStage`], [`SmoothSegmenter`], [`LlHlsSegmenter`]) as
+//! `MuxOutput` arrives. It writes **no** new demux/mux logic — it is a
+//! front-end that autodetects the input container, streams it through the hub,
+//! and writes the chosen output. Samples are merged by decode time as the
+//! hub's decode-order interleave does, so a streamed output is the same bytes
+//! the former whole-input path produced.
+//!
+//! Follows the workspace CLI standard (see `docs/CLI-STANDARD.md`): `clap`
+//! derive, named flags (a single obvious positional `<IN>` input), auto
+//! `--help`/`--version`, human output to stdout / diagnostics to stderr, exit `0`
+//! on success and non-zero on error.
+//!
+//! ```text
+//! transmux in.ts  -o out.cmaf   -f cmaf
+//! transmux in.mp4 -o out.m3u8   -f hls   --segment-duration 4
+//! transmux in.ts  -o out.m3u8   -f ts-hls
+//! transmux in.webm -o out.mp4   -f progressive
+//! transmux in.ts  -o out.mkv
+//! transmux in.ts  -o out.flv
+//! transmux in.ts  -o out.ismc   --segment-duration 2
+//! transmux in.ts  -o out.m3u8   -f ll-hls
+//! ```
+//!
+//! Only this module (and `main.rs`) is `std`; the library stays `no_std`.
+
+mod args;
+mod drive;
+mod limits;
+mod specs;
+pub(crate) use specs::*;
+mod stream;
+use limits::*;
+pub(crate) use stream::*;
+mod emit;
+use drive::{drive_forward, drive_seekable};
+mod error;
+use args::redact_key_spec;
+pub use args::*;
+pub use emit::Emit;
+use emit::{FileEmit, StdoutEmit};
+pub use error::*;
+#[cfg(test)]
+mod tests;
+
+use broadcast_core::ids::TrackId;
+use std::fmt;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use broadcast_core::stage::{Demand, Instant, Stage};
+use broadcast_core::timescale::Timescale;
+
+use crate::UnitLossPolicy;
+use crate::dash::DashPackager;
+use crate::data_identity::{DataIdentityMap, DataIdentityStage};
+use crate::flv::{FlvError, FlvMuxStage};
+use crate::flv_stream::StreamingFlvDemux;
+use crate::ir::{CodecConfig, DataCarriage, DataIdentity, DemuxEvent, Sample, TrackSpec};
+use crate::ll_hls::{LlHlsSegmenter, LlHlsStageOutput};
+use crate::matroska_demux::{IR_TIMESCALE, MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
+use crate::media::{CmafMuxStage, FragmentCut, TimelineOrigin};
+use crate::mkv_mux::MkvMuxStage;
+use crate::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
+use crate::mux_stage::{
+    InterleaveLimits, InterleaveOrder, InterleaveStage, MuxChain, MuxInput, MuxOutput, SegmentOut,
+    TrackPart,
+};
+use crate::pipeline::{FragmentTrackData, build_init_segment, build_media_segment};
+use crate::plan_pass::PlanPass;
+use crate::progressive::ProgressiveMuxStage;
+use crate::ps_demux::{PsDemuxLimits, StreamingPsDemux};
+use crate::rebase::{RebaseOrigin, RebaseStage};
+use crate::segment_log::{PeriodBoundary, SegmentSummaryLog};
+use crate::segmenter::{MediaClock, PendingLimits, Segmenter, choose_anchor};
+use crate::smooth::{SmoothOrigin, SmoothPackager, SmoothSegmenter};
+use crate::ts_demux::{StreamingTsDemux, TsDemuxLimits};
+use crate::ts_hls::StreamingTsHlsSegmenter;
+use crate::ts_mux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
+#[cfg(feature = "cenc")]
+use isobmff::box_types::KEY_ID_LEN;
+use std::time::Duration;
+
+// ---------------------------------------------------------------------------
+// Container detection is delegated to `container-probe` (issue #960, audit
+// r05-W29).
+// ---------------------------------------------------------------------------
+//
+// An earlier `detect_container` here matched fixed byte offsets (a `0x47` at
+// offset 0 *and* 188, a fourcc at offset 4, the EBML magic at 0). That silently
+// missed a 192-byte M2TS capture and any capture that starts mid-packet, and it
+// duplicated work `container-probe` was written to do properly — a stride×phase
+// lattice search over 188/192/204/208, structural scoring, and an explicit
+// `Insufficient` ("read more") answer instead of a guess. `container-probe` is a
+// `cli`-only optional dependency, so this detection is available exactly where
+// it is used: the `transmux` binary, never the `no_std` library.
+
+/// The deployment profile every limit of this binary is sized for: a packager
+/// handed whole multiplexes.
+/// Default segment duration in seconds when `--segment-duration` is omitted.
+const DEFAULT_SEGMENT_DURATION_SECS: u32 = 6;
+
+/// What the `transmux` binary lets its TS muxer hold back while the PCR track
+/// is silent: 64 MiB, its own documented default.
+const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
+
+/// The most one Matroska `Cluster` spans.
+const MKV_CLUSTER_SPAN: Duration = Duration::from_secs(5);
+/// The part target of the LL-HLS output (`#EXT-X-PART-INF:PART-TARGET`), cut
+/// down to the segment target when that is shorter.
+const LL_HLS_PART_TARGET: Duration = Duration::from_millis(500);
+/// `PART-HOLD-BACK` as a multiple of the part target (RFC 8216bis §4.4.3.8
+/// requires at least three).
+const LL_HLS_PART_HOLD_BACK_TARGETS: f64 = 3.0;
+/// Chunks per segment in the LL-DASH profile: the chunk is half a segment.
+const LL_DASH_CHUNKS_PER_SEGMENT: u32 = 2;
+/// Hex digits in the KID half of a `--key` argument.
+#[cfg(feature = "cenc")]
+const KEY_ID_HEX_LEN: usize = KEY_ID_LEN * 2;
+
+/// Default LL-DASH target latency in milliseconds (`Latency@target`), used when
+/// `--ll` selects the DASH low-latency profile.
+const LL_DASH_LATENCY_TARGET: Duration = Duration::from_secs(3);
+
+/// `MPD@minBufferTime` the packager CLI declares in every MPD it writes.
+const DASH_MIN_BUFFER_TIME: Duration = Duration::from_secs(2);
+/// The wall-clock length of one interleaved progressive chunk — half a second.
+///
+/// An interleaved file lets a player that can only read strictly forward start
+/// decoding as soon as it has the first chunk of every track; one chunk per
+/// track (what this CLI wrote before, audit r05-W25) means downloading
+/// essentially the whole video track before the first audio sample arrives, so
+/// fast start bought nothing on a simple HTTP-progressive client. Half a second
+/// is the usual trade (chunk headers are 4-8 bytes per chunk).
+const PROGRESSIVE_INTERLEAVE_MILLIS: u32 = 500;
+/// `#EXT-X-VERSION` for the CMAF-HLS playlist: 7 is the floor for the
+/// `#EXT-X-MAP` tag on an fMP4 playlist (RFC 8216 §7).
+const HLS_CMAF_VERSION: u8 = 7;
+/// The Media Initialization Section file the CMAF-HLS playlist's `#EXT-X-MAP`
+/// points at, written beside the segments.
+const HLS_INIT_FILE: &str = "init.mp4";
+
+/// The current UTC time as an ISO-8601 `YYYY-MM-DDThh:mm:ssZ` string, for
+/// `MPD@availabilityStartTime`.
+///
+/// The CLI cannot know the moment the stream *starts*, but a `dynamic` MPD whose
+/// `availabilityStartTime` is the epoch (the previous placeholder) puts the live
+/// edge 56 years in the past, so every player computes a segment number that
+/// does not exist and the output is unplayable by construction (audit r05-W29).
+/// "Now at packaging time" is the honest choice for a file-based CLI: the media
+/// segments this run writes are available from roughly then.
+fn availability_start_time_now() -> String {
+    availability_start_time(jiff::Timestamp::now().as_second())
+}
+
+/// `YYYY-MM-DDThh:mm:ssZ` for `unix_secs` (whole seconds, UTC); an instant
+/// outside `jiff`'s range falls back to the epoch rather than panicking.
+fn availability_start_time(unix_secs: i64) -> String {
+    let ts = jiff::Timestamp::from_second(unix_secs).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    // `Instant`'s Display is RFC 3339 UTC with a `Z` and, for a whole-second
+    // instant, no fractional digits.
+    format!("{ts}")
+}
+
+// ---------------------------------------------------------------------------
+
+/// CLI result alias.
+pub type CliResult<T> = Result<T, CliError>;
+
+// ---------------------------------------------------------------------------
+// Autodetect
+// ---------------------------------------------------------------------------
+
+/// Recognise the input container from its leading bytes, via
+/// [`container_probe::probe`] (issue #960).
+///
+/// Every format this CLI can demux maps to exactly one
+/// [`container_probe::Format`]; anything the prober identifies but this CLI has
+/// no demuxer for (MXF, WAV, Ogg, ADTS, MP3, Annex B) is reported as
+/// [`CliError::UnsupportedContainer`], and an inconclusive probe (the
+/// `Insufficient`/`Ambiguous`/`Unknown` outcomes) as
+/// [`CliError::UnknownContainer`] — never a guess.
+///
+/// # Errors
+/// [`CliError::UnsupportedContainer`] / [`CliError::UnknownContainer`].
+pub fn detect_container(data: &[u8]) -> CliResult<Container> {
+    let format = match container_probe::probe(data) {
+        container_probe::Probe::Identified { format, .. } => format,
+        // A tie or an inconclusive read is not a decision: the caller (or a
+        // user) must supply the format explicitly.
+        _ => return Err(CliError::UnknownContainer),
+    };
+    container_from_format(format)
+}
+
+/// Map a probed format to the demuxer this CLI drives for it.
+fn container_from_format(format: container_probe::Format) -> CliResult<Container> {
+    use container_probe::Format;
+    match format {
+        Format::MpegTs => Ok(Container::MpegTs),
+        Format::Isobmff => Ok(Container::Mp4),
+        Format::MpegPs => Ok(Container::MpegPs),
+        Format::WebM => Ok(Container::WebM),
+        Format::Flv => Ok(Container::Flv),
+        // Matroska and WebM are one EBML family (WebM is a Matroska profile),
+        // so both map to the one Matroska stage.
+        Format::Matroska => Ok(Container::WebM),
+        other => Err(CliError::UnsupportedContainer(other.name())),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Core: streamed input → demux stage → decode-order interleave → mux stage
+// ---------------------------------------------------------------------------
+
+/// Default movie (`mvhd`) timescale for a container that does not declare one.
+const DEFAULT_MOVIE_TIMESCALE: u32 = 1_000;
+/// Bytes read from an input per feed.
+const READ_CHUNK_BYTES: usize = 256 * 1024;
+/// Sample bytes buffered from a forward-only FLV before its track set is taken
+/// as settled (FLV declares no track set up front).
+const FLV_TRACK_SETTLE_BYTES: u64 = 1024 * 1024;
+
+/// Options for a run (decoupled from clap and I/O): the streaming entry points
+/// [`run_seekable`], [`run_seekable_with`] and [`run_forward`] take them.
+#[derive(Debug, Clone)]
+pub struct Opts {
+    /// The output packaging format.
+    pub format: OutputFormat,
+    /// Target segment duration in seconds.
+    pub segment_duration: u32,
+    /// Low-latency mode where supported.
+    pub low_latency: bool,
+    /// `MPD/UTCTiming@value` for DASH output (ISO/IEC 23009-1 §5.8.4.11): the
+    /// URL whose HTTP `Date` header is the wall-clock source. `None` **omits**
+    /// the element — the default, because this CLI writes static files and must
+    /// not bake a third-party time server into an offline artefact.
+    pub utc_timing_url: Option<String>,
+    /// Track-ID selection; empty = all tracks.
+    pub tracks: Vec<TrackId>,
+    /// Data-track identity mappings applied before the muxer.
+    pub data_identity: DataIdentityMap,
+    /// What the MPEG-TS demuxer does with a unit that lost packets.
+    pub damaged_units: UnitLossPolicy,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Self {
+            format: OutputFormat::Cmaf,
+            segment_duration: DEFAULT_SEGMENT_DURATION_SECS,
+            low_latency: false,
+            utc_timing_url: None,
+            tracks: Vec::new(),
+            data_identity: DataIdentityMap::new(),
+            damaged_units: UnitLossPolicy::default(),
+        }
+    }
+}
+
+/// Drain every output a stage has queued.
+fn drain_stage<S>(stage: &mut S, out: &mut Vec<MuxOutput>)
+where
+    S: for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput>,
+{
+    while let Some(output) = stage.poll() {
+        out.push(output);
+    }
+}
+
+/// The movie timescale used when a container declares none.
+const DEFAULT_MOVIE_TIMESCALE_TS: Timescale = broadcast_core::timescale!(DEFAULT_MOVIE_TIMESCALE);
+/// Bytes read from an input to answer one container probe step.
+const PROBE_STEP_BYTES: usize = 4096;
+
+/// `SegmentTemplate@tolerance` when absent: the percentage of `@duration` a
+/// segment's MPD start time may differ from its presentation time (ISO/IEC
+/// 23009-1:2026 Table 19).
+const DASH_DEFAULT_TOLERANCE_PERCENT: u64 = 50;
+const PERCENT: u64 = 100;
+
+/// The CLI's read window for a forward-only MP4 (standard input): samples are
+/// emitted once their batch spans 1 MiB.
+const CLI_MP4_READ_WINDOW: usize = 1 << 20;
+
+/// The CLI's bound on Matroska Blocks held behind an earlier track that has
+/// not been announced: 64 MiB.
+const CLI_MATROSKA_MAX_HELD_BYTES: usize = 64 << 20;
+
+/// Probe `reader`'s leading bytes until the container is decided, returning the
+/// bytes consumed (they are replayed when the input cannot seek).
+fn probe_reader<R: Read>(reader: &mut R) -> CliResult<(Container, Vec<u8>)> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; PROBE_STEP_BYTES];
+    loop {
+        match container_probe::probe_with_budget(&buf, container_probe::DEFAULT_BUDGET) {
+            container_probe::Probe::Identified { format, .. } => {
+                return Ok((container_from_format(format)?, buf));
+            }
+            container_probe::Probe::Ambiguous { .. } | container_probe::Probe::Unknown => {
+                return Err(CliError::UnknownContainer);
+            }
+            container_probe::Probe::Insufficient { need_at_least, .. } => {
+                if buf.len() >= container_probe::DEFAULT_BUDGET {
+                    return Err(CliError::UnknownContainer);
+                }
+                let target = need_at_least
+                    .max(buf.len() + 1)
+                    .min(container_probe::DEFAULT_BUDGET);
+                let mut want = target - buf.len();
+                while want > 0 {
+                    let step = want.min(chunk.len());
+                    let read = reader.read(&mut chunk[..step])?;
+                    if read == 0 {
+                        return Err(CliError::UnknownContainer);
+                    }
+                    buf.extend_from_slice(&chunk[..read]);
+                    want -= read;
+                }
+            }
+            _ => return Err(CliError::UnknownContainer),
+        }
+    }
+}
+
+/// A reader that yields an already-consumed probe prefix first.
+struct PrefixReader<R> {
+    prefix: Vec<u8>,
+    pos: usize,
+    inner: R,
+}
+
+impl<R: Read> Read for PrefixReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos < self.prefix.len() {
+            let available = self.prefix.len() - self.pos;
+            let take = available.min(buf.len());
+            buf[..take].copy_from_slice(&self.prefix[self.pos..self.pos + take]);
+            self.pos += take;
+            return Ok(take);
+        }
+        self.inner.read(buf)
+    }
+}
+
+/// Restart a seekable input at its beginning.
+fn rewind<R: Seek>(reader: &mut R) -> CliResult<()> {
+    reader.seek(SeekFrom::Start(0))?;
+    Ok(())
+}
+
+/// Read `want` bytes at absolute `offset`.
+fn read_at<R: Read + Seek>(reader: &mut R, offset: u64, want: usize) -> CliResult<bytes::Bytes> {
+    reader.seek(SeekFrom::Start(offset))?;
+    let mut buf = Vec::new();
+    isobmff::driver::read_up_to(reader, &mut buf, want)?;
+    Ok(bytes::Bytes::from(buf))
+}
+
+/// The event sink a demux driver calls as it produces events.
+type EventSink<'a> = dyn FnMut(DemuxEvent, Option<Timescale>) -> CliResult<()> + 'a;
+
+/// Collect the track set and movie timescale a demux announces.
+#[derive(Default)]
+struct SpecCollector {
+    specs: Vec<TrackSpec>,
+    movie: Option<Timescale>,
+    starts: TrackStarts,
+}
+
+/// Where each track's first sample sits on the one timeline the tracks of a
+/// programme share: the first decode time of each track, in its own timescale.
+/// The earliest of them is the timeline's origin, and every other track starts
+/// after it by the gap it had in the input (ISO/IEC 14496-12:2026 §8.8.12: a
+/// fragment states its track's start as `baseMediaDecodeTime`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TrackStarts {
+    first_dts: Vec<(TrackId, i64)>,
+}
+
+impl TrackStarts {
+    fn note(&mut self, track: TrackId, sample: &Sample) {
+        if self.first_dts.iter().any(|(seen, _)| *seen == track) {
+            return;
+        }
+        if let Some(dts) = sample.timing.and_then(|timing| timing.dts()) {
+            self.first_dts.push((track, dts));
+        }
+    }
+
+    /// Whether every one of `specs` has given its first timed sample.
+    fn covers(&self, specs: &[TrackSpec]) -> bool {
+        specs.iter().all(|spec| self.first(spec.track_id).is_some())
+    }
+
+    fn first(&self, track: TrackId) -> Option<i64> {
+        self.first_dts
+            .iter()
+            .find(|(seen, _)| *seen == track)
+            .map(|(_, dts)| *dts)
+    }
+
+    /// The origin of `specs`: the earliest first decode time among them.
+    fn origin(&self, specs: &[TrackSpec]) -> TimelineOrigin {
+        TimelineOrigin::from_first_decode_times(
+            specs
+                .iter()
+                .map(|spec| (self.first(spec.track_id), spec.timescale)),
+        )
+    }
+
+    /// How long after the origin each of `specs` starts, in its own timescale
+    /// ticks, in `specs` order; a track with no timed sample starts at the
+    /// origin.
+    fn offsets(&self, specs: &[TrackSpec]) -> Vec<u64> {
+        let origin = self.origin(specs);
+        specs
+            .iter()
+            .map(|spec| {
+                self.first(spec.track_id).map_or(0, |first| {
+                    u64::try_from(first.saturating_sub(origin.in_timescale(spec.timescale)))
+                        .unwrap_or(0)
+                })
+            })
+            .collect()
+    }
+}
+
+impl SpecCollector {
+    fn movie(&mut self, movie: Option<Timescale>) {
+        if self.movie.is_none() {
+            self.movie = movie;
+        }
+    }
+
+    fn event(&mut self, event: &DemuxEvent) {
+        match event {
+            DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
+                if let Some(existing) = self
+                    .specs
+                    .iter_mut()
+                    .find(|existing| existing.track_id == spec.track_id)
+                {
+                    *existing = spec.clone();
+                } else {
+                    self.specs.push(spec.clone());
+                }
+            }
+            DemuxEvent::Sample { track_id, sample } => self.starts.note(*track_id, sample),
+            _ => {}
+        }
+    }
+}
+
+/// The movie timescale a container's muxers build their `moov` with.
+fn movie_timescale(container: Container, declared: Option<Timescale>) -> Timescale {
+    match container {
+        Container::Mp4 => declared.unwrap_or(DEFAULT_MOVIE_TIMESCALE_TS),
+        Container::MpegTs => crate::rtp::VIDEO_CLOCK_TIMESCALE,
+        Container::Flv => crate::flv::FLV_TIMESCALE,
+        Container::MpegPs => crate::rtp::VIDEO_CLOCK_TIMESCALE,
+        Container::WebM => DEFAULT_MOVIE_TIMESCALE_TS,
+    }
+}
+
+/// `true` when the format writes ISOBMFF, so opaque `Data`/`Subtitle` tracks
+/// that the builder cannot place must be dropped first.
+fn is_bmff_format(format: OutputFormat) -> bool {
+    matches!(
+        format,
+        OutputFormat::Cmaf
+            | OutputFormat::Hls
+            | OutputFormat::LlHls
+            | OutputFormat::Dash
+            | OutputFormat::Smooth
+            | OutputFormat::Progressive
+    )
+}
+
+/// Apply `--tracks` and the ISOBMFF track filter to an announced track set.
+fn apply_specs(
+    specs: Vec<TrackSpec>,
+    opts: &Opts,
+    format: OutputFormat,
+) -> CliResult<Vec<TrackSpec>> {
+    let mut specs = specs;
+    if !opts.tracks.is_empty() {
+        specs.retain(|spec| opts.tracks.contains(&spec.track_id));
+        if specs.is_empty() {
+            return Err(CliError::NoTracksSelected);
+        }
+    }
+    let carries_data_identity = is_bmff_format(format) || matches!(format, OutputFormat::Mkv);
+    if carries_data_identity || format == OutputFormat::Flv {
+        let keeps = |spec: &TrackSpec| -> bool {
+            match &spec.config {
+                // A data track crosses into another container family only
+                // when the caller maps it to that family's identity; its own
+                // identity may be another container's (the long-standing
+                // "drop opaque data from CMAF" behaviour). FLV has no data
+                // carriage at all.
+                CodecConfig::Data { .. } => match opts.data_identity.get(spec.track_id) {
+                    Some(DataIdentity::Mp4 { .. }) => is_bmff_format(format),
+                    Some(DataIdentity::Matroska { .. }) => format == OutputFormat::Mkv,
+                    _ => false,
+                },
+                _ => !is_bmff_format(format) || spec.config.is_muxable_in_bmff(),
+            }
+        };
+        let dropped: Vec<TrackId> = specs
+            .iter()
+            .filter(|spec| !keeps(spec))
+            .map(|spec| spec.track_id)
+            .collect();
+        if !dropped.is_empty() {
+            eprintln!(
+                "warning: dropping track(s) {dropped:?} from {format} output \
+                 (no carriage in this crate for their codec; map one with \
+                 --data-identity <track>=mp4:<handler>:<sample-entry-hex> or \
+                 matroska:<codec_id>[:<codec-private-hex>])"
+            );
+            specs.retain(keeps);
+            if specs.is_empty() {
+                return Err(crate::Error::InvalidInput("track filter kept no track").into());
+            }
+        }
+    }
+    Ok(specs)
+}
+
+/// Apply the caller's [`DataIdentityMap`] to every announcement through the
+/// one [`DataIdentityStage`], returning the track specs the muxer must use.
+fn apply_identity(specs: &[TrackSpec], map: &DataIdentityMap) -> CliResult<Vec<TrackSpec>> {
+    if map.is_empty() {
+        return Ok(specs.to_vec());
+    }
+    let mut stage = DataIdentityStage::new(map.clone());
+    let mut out = Vec::with_capacity(specs.len());
+    for spec in specs {
+        stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
+        match stage.poll() {
+            Some(MuxInput::Track(spec)) => out.push(*spec),
+            _ => {
+                return Err(crate::Error::InvalidInput(
+                    "data identity stage produced no track announcement",
+                )
+                .into());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Parse a `--data-identity <track>=<spec>` argument.
+fn parse_data_identity_argument(argument: &str) -> CliResult<(TrackId, DataIdentity)> {
+    let bad = || CliError::BadDataIdentity(argument.to_string());
+    let (track_text, rest) = argument.split_once('=').ok_or_else(bad)?;
+    let track: u32 = track_text.trim().parse().map_err(|_| bad())?;
+    let identity = parse_data_identity(rest).ok_or_else(bad)?;
+    Ok((TrackId::new(track), identity))
+}
+
+/// Parse the `<spec>` half of a `--data-identity` argument.
+fn parse_data_identity(spec: &str) -> Option<DataIdentity> {
+    let (family, tail) = spec.split_once(':')?;
+    match family {
+        "ts" => {
+            let (stream_type, descriptors) = match tail.split_once(':') {
+                Some((stream_type, hex)) => (
+                    stream_type.parse::<u8>().ok()?,
+                    broadcast_common::hex::hex_decode(hex)?,
+                ),
+                None => (tail.parse::<u8>().ok()?, Vec::new()),
+            };
+            Some(DataIdentity::Ts {
+                stream_type,
+                descriptors,
+                carriage: DataCarriage::Pes,
+            })
+        }
+        "mp4" => {
+            let (handler_text, entry_hex) = tail.split_once(':')?;
+            let handler_bytes = handler_text.as_bytes();
+            if handler_bytes.len() != isobmff::box_types::BOX_TYPE_SIZE {
+                return None;
+            }
+            let mut handler = [0u8; isobmff::box_types::BOX_TYPE_SIZE];
+            handler.copy_from_slice(handler_bytes);
+            let sample_entry = hex_bytes(entry_hex)?;
+            if sample_entry.is_empty() {
+                return None;
+            }
+            Some(DataIdentity::Mp4 {
+                handler,
+                sample_entry,
+            })
+        }
+        "matroska" => {
+            let (codec_id, codec_private) = match tail.split_once(':') {
+                Some((codec_id, hex)) => (codec_id, hex_bytes(hex)?),
+                None => (tail, bytes::Bytes::new()),
+            };
+            if codec_id.is_empty() {
+                return None;
+            }
+            Some(DataIdentity::Matroska {
+                codec_id: codec_id.to_string(),
+                codec_private,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Decode a hex string's bytes, or `None` when it is not hex.
+fn hex_bytes(text: &str) -> Option<bytes::Bytes> {
+    broadcast_common::hex::hex_decode(text).map(bytes::Bytes::from)
+}
+
+// ---------------------------------------------------------------------------
+// The run drivers
+// ---------------------------------------------------------------------------
+
+/// A demux-to-mux stage chain over one run: the caller's transform, the
+/// mux stage built from the transform's track set, and the decode-order
+/// interleave between them.
+struct Transformed<T> {
+    chain: MuxChain<T>,
+    stream: Option<CliStream>,
+    movie: Timescale,
+}
+
+impl<T> Transformed<T>
+where
+    T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = crate::Error>,
+{
+    /// Chain `transform`, expecting `specs` — the tracks `opts` keeps.
+    fn new(
+        transform: T,
+        specs: &[TrackSpec],
+        movie: Timescale,
+        hold_limit: u64,
+    ) -> CliResult<Self> {
+        let mut chain = MuxChain::new(
+            transform,
+            specs.iter().map(|spec| spec.track_id),
+            hold_limit,
+        );
+        for spec in specs {
+            chain.feed(MuxInput::Track(Box::new(spec.clone())))?;
+        }
+        Ok(Self {
+            chain,
+            stream: None,
+            movie,
+        })
+    }
+
+    /// Feed one demux event through the transform and release what it allows.
+    fn event(&mut self, event: DemuxEvent, opts: &Opts, emit: &mut dyn Emit) -> CliResult<()> {
+        if let Some(input) = MuxInput::from_demux(event) {
+            self.chain.feed(input)?;
+        }
+        self.drain(opts, emit)
+    }
+
+    /// Build the mux stage once the track set has settled, then feed it the
+    /// transform's output in order.
+    fn drain(&mut self, opts: &Opts, emit: &mut dyn Emit) -> CliResult<()> {
+        if self.stream.is_none() && self.chain.is_open() {
+            self.stream = Some(CliStream::start(
+                self.chain.specs(),
+                self.movie,
+                &TrackStarts::default(),
+                opts,
+                emit,
+                None,
+                no_keys(),
+            )?);
+        }
+        let Some(stream) = self.stream.as_mut() else {
+            return Ok(());
+        };
+        while let Some(input) = self.chain.poll() {
+            stream.transformed(input, emit)?;
+        }
+        Ok(())
+    }
+
+    /// Flush the transform, release its tail, and finish the mux stage.
+    fn finish(&mut self, opts: &Opts, emit: &mut dyn Emit) -> CliResult<()> {
+        self.chain.finish()?;
+        self.drain(opts, emit)?;
+        match self.stream.as_mut() {
+            Some(stream) => stream.finish(emit),
+            None => Err(CliError::NoTracksSelected),
+        }
+    }
+}
+
+/// Run over a seekable input.
+fn run_seekable_keyed<R: Read + Seek>(
+    reader: &mut R,
+    container: Container,
+    total_len: Option<u64>,
+    opts: &Opts,
+    emit: &mut dyn Emit,
+    keys: DecryptKeys,
+) -> CliResult<()> {
+    #[cfg(feature = "cenc")]
+    if container == Container::WebM && keys.is_some() {
+        return Err(crate::Error::InvalidInput(
+            "--decrypt only applies to CENC-protected MP4/CMAF input",
+        )
+        .into());
+    }
+    if opts.format == OutputFormat::Progressive {
+        if !emit.seekable() {
+            return Err(CliError::ProgressiveNeedsSeekableOutput);
+        }
+        return run_progressive(reader, container, total_len, opts, emit, keys);
+    }
+    let (specs, movie, starts) = discover_seekable(reader, container, total_len, opts)?;
+    rewind(reader)?;
+    let mut stream = CliStream::start(specs, movie, &starts, opts, emit, None, keys)?;
+    drive_seekable(
+        reader,
+        container,
+        total_len,
+        opts.damaged_units,
+        &mut |event, _| stream.event(event, emit),
+    )?;
+    stream.finish(emit)
+}
+
+/// Stream a seekable input through the hub into `emit`, holding no whole
+/// input and no whole output.
+///
+/// `total_len` is the input's length when the caller knows it. `container` is
+/// what [`detect_container`] reported for the input's first bytes. A
+/// progressive output replays the input, so it needs a seekable `reader` and a
+/// seekable `emit`.
+///
+/// # Errors
+/// A [`CliError`] for an unusable input or output, a refused combination, or
+/// the sink's own failure.
+pub fn run_seekable<R: Read + Seek>(
+    reader: &mut R,
+    container: Container,
+    total_len: Option<u64>,
+    opts: &Opts,
+    emit: &mut dyn Emit,
+) -> CliResult<()> {
+    run_seekable_keyed(reader, container, total_len, opts, emit, no_keys())
+}
+
+/// Stream a forward-only input through the hub into `emit`.
+///
+/// A progressive output needs a replayable input and is refused with
+/// [`crate::Error::ProgressiveNeedsReplayableInput`].
+///
+/// # Errors
+/// As [`run_seekable`].
+pub fn run_forward<R: Read>(
+    reader: &mut R,
+    container: Container,
+    opts: &Opts,
+    emit: &mut dyn Emit,
+) -> CliResult<()> {
+    run_forward_keyed(reader, container, opts, emit, no_keys())
+}
+
+/// [`run_seekable`] with the caller's transform between the demuxer and the
+/// mux stage.
+///
+/// The caller supplies the stage; this assembly supplies the seam. The
+/// transform is fed every demux event for the tracks `opts` keeps, and its
+/// output is held until it has re-announced each of them, so the muxer's init
+/// segment, PMT or media playlist describes the transform's tracks rather than
+/// the source's. A track the caller dropped with [`Opts::tracks`] never reaches
+/// the transform. `hold_limit` is the most the chain holds before the
+/// transform has re-announced its tracks (see [`MuxChain::new`]).
+///
+/// A progressive output replays the input twice against a recorded sample
+/// plan, so it cannot take a transform. A transform owns its timeline: the
+/// tracks it emits start where it puts them, not at the offsets the input had.
+///
+/// # Errors
+/// [`CliError::TransformNeedsReplayableInput`] for a progressive output;
+/// otherwise as [`run_seekable`], plus the transform's own errors and
+/// [`crate::Error::TransformHoldExceeded`].
+pub fn run_seekable_with<R: Read + Seek, T>(
+    reader: &mut R,
+    container: Container,
+    total_len: Option<u64>,
+    opts: &Opts,
+    emit: &mut dyn Emit,
+    transform: T,
+    hold_limit: u64,
+) -> CliResult<()>
+where
+    T: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = crate::Error>,
+{
+    if opts.format == OutputFormat::Progressive {
+        return Err(CliError::TransformNeedsReplayableInput);
+    }
+    let (specs, movie, _) = discover_seekable(reader, container, total_len, opts)?;
+    rewind(reader)?;
+    let mut transformed = Transformed::new(transform, &specs, movie, hold_limit)?;
+    drive_seekable(
+        reader,
+        container,
+        total_len,
+        opts.damaged_units,
+        &mut |event, _| transformed.event(event, opts, emit),
+    )?;
+    transformed.finish(opts, emit)
+}
+
+fn run_forward_keyed<R: Read>(
+    reader: &mut R,
+    container: Container,
+    opts: &Opts,
+    emit: &mut dyn Emit,
+    keys: DecryptKeys,
+) -> CliResult<()> {
+    if opts.format == OutputFormat::Progressive {
+        return Err(crate::Error::ProgressiveNeedsReplayableInput.into());
+    }
+    let mut collector = SpecCollector::default();
+    let mut pending: Vec<DemuxEvent> = Vec::new();
+    let mut pending_bytes = 0u64;
+    let mut resolved = false;
+    let mut stream: Option<CliStream> = None;
+    let mut keys = keys;
+    drive_forward(
+        reader,
+        container,
+        opts.damaged_units,
+        &mut |event, movie| {
+            collector.movie(movie);
+            if let Some(stream) = stream.as_mut() {
+                if let DemuxEvent::TrackAdded(spec) = &event
+                    && !collector
+                        .specs
+                        .iter()
+                        .any(|seen| seen.track_id == spec.track_id)
+                {
+                    eprintln!(
+                        "warning: track {} first appeared after the output began and is dropped",
+                        spec.track_id.value()
+                    );
+                }
+                return stream.event(event, emit);
+            }
+            collector.event(&event);
+            if let DemuxEvent::Sample { sample, .. } = &event {
+                pending_bytes = pending_bytes.saturating_add(sample.data.len() as u64);
+            }
+            resolved |= matches!(event, DemuxEvent::TracksResolved { .. });
+            let settled = pending_bytes >= FLV_TRACK_SETTLE_BYTES;
+            let trigger = match container {
+                Container::Flv | Container::MpegPs => settled,
+                _ => settled || (resolved && collector.starts.covers(&collector.specs)),
+            };
+            pending.push(event);
+            if trigger {
+                let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
+                let movie = movie_timescale(container, collector.movie);
+                let mut started = CliStream::start(
+                    specs,
+                    movie,
+                    &collector.starts,
+                    opts,
+                    emit,
+                    None,
+                    keys.take(),
+                )?;
+                for event in pending.drain(..) {
+                    if !is_track_event(&event) {
+                        started.event(event, emit)?;
+                    }
+                }
+                stream = Some(started);
+            }
+            Ok(())
+        },
+    )?;
+    match stream {
+        Some(mut stream) => stream.finish(emit),
+        None => {
+            let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
+            let movie = movie_timescale(container, collector.movie);
+            let mut started = CliStream::start(
+                specs,
+                movie,
+                &collector.starts,
+                opts,
+                emit,
+                None,
+                keys.take(),
+            )?;
+            for event in pending {
+                if !is_track_event(&event) {
+                    started.event(event, emit)?;
+                }
+            }
+            started.finish(emit)
+        }
+    }
+}
+
+fn is_track_event(event: &DemuxEvent) -> bool {
+    matches!(
+        event,
+        DemuxEvent::TrackAdded(_) | DemuxEvent::TrackUpdated(_)
+    )
+}
+
+/// Read the announced track set, the movie timescale and where each track
+/// starts from a seekable input.
+fn discover_seekable<R: Read + Seek>(
+    reader: &mut R,
+    container: Container,
+    total_len: Option<u64>,
+    opts: &Opts,
+) -> CliResult<(Vec<TrackSpec>, Timescale, TrackStarts)> {
+    let mut collector = SpecCollector::default();
+    drive_seekable(
+        reader,
+        container,
+        total_len,
+        opts.damaged_units,
+        &mut |event, movie| {
+            collector.movie(movie);
+            collector.event(&event);
+            Ok(())
+        },
+    )?;
+    let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
+    let movie = movie_timescale(container, collector.movie);
+    Ok((specs, movie, collector.starts))
+}
+
+/// Three passes over a seekable input: the track set (a demuxer may announce a
+/// track after the first samples of another, and the plan and the file header
+/// both need the whole set before their first sample), a descriptor-only plan
+/// pass, then the progressive writer at the offsets that plan fixed.
+fn run_progressive<R: Read + Seek>(
+    reader: &mut R,
+    container: Container,
+    total_len: Option<u64>,
+    opts: &Opts,
+    emit: &mut dyn Emit,
+    keys: DecryptKeys,
+) -> CliResult<()> {
+    let (specs, movie, starts) = discover_seekable(reader, container, total_len, opts)?;
+    rewind(reader)?;
+    let plan = progressive_plan(
+        reader,
+        container,
+        total_len,
+        opts.damaged_units,
+        &specs,
+        movie,
+    )?;
+    rewind(reader)?;
+    let mut stream = CliStream::start(specs, movie, &starts, opts, emit, Some(plan), keys)?;
+    drive_seekable(
+        reader,
+        container,
+        total_len,
+        opts.damaged_units,
+        &mut |event, _| stream.event(event, emit),
+    )?;
+    stream.finish(emit)
+}
+
+/// The progressive plan's view of one demux event: a kept track's sample, or a
+/// timeline break, which the plan maps onto the continuing `stts` timeline
+/// ([`PlanPass`]) exactly as the mux stage it plans for maps it in-band.
+fn plan_input(kept: &[TrackId], event: DemuxEvent) -> Option<MuxInput> {
+    match event {
+        DemuxEvent::Sample { track_id, sample } if kept.contains(&track_id) => {
+            Some(MuxInput::Sample {
+                track: track_id,
+                sample,
+            })
+        }
+        DemuxEvent::Discontinuity { track, .. } => Some(MuxInput::Discontinuity { track }),
+        _ => None,
+    }
+}
+
+/// The plan pass: record every sample's descriptor of the `specs` tracks (no
+/// coded bytes held).
+fn progressive_plan<R: Read + Seek>(
+    reader: &mut R,
+    container: Container,
+    total_len: Option<u64>,
+    damaged_units: UnitLossPolicy,
+    specs: &[TrackSpec],
+    movie: Timescale,
+) -> CliResult<isobmff::plan::OwnedPlan> {
+    let mut pass = PlanPass::new(movie, isobmff_limits());
+    for spec in specs {
+        pass.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
+    }
+    let kept: Vec<TrackId> = specs.iter().map(|spec| spec.track_id).collect();
+    let mut failure: Option<CliError> = None;
+    drive_seekable(
+        reader,
+        container,
+        total_len,
+        damaged_units,
+        &mut |event, _| {
+            if failure.is_none()
+                && let Some(input) = plan_input(&kept, event)
+                && let Err(error) = pass.feed(input, Instant::ZERO)
+            {
+                failure = Some(error.into());
+            }
+            Ok(())
+        },
+    )?;
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    pass.finish()?;
+    Ok(pass.poll().ok_or(crate::Error::InvalidInput(
+        "progressive: the plan pass produced no plan",
+    ))?)
+}
+
+// ---------------------------------------------------------------------------
+// Manifest rendering and measurement
+// ---------------------------------------------------------------------------
+
+/// Render the CMAF-HLS media playlist for `segments`: one `#EXTINF` per
+/// segment, each pointing at `seg{i}.m4s` (a media-only `styp`+`moof`+`mdat`
+/// file) with an `#EXT-X-MAP` naming the init segment.
+///
+/// Each `#EXTINF` is the segment's own duration as the segmenter states it
+/// (the preferred media type's span, see
+/// [`crate::segmenter::choose_anchor`]) and `#EXT-X-TARGETDURATION` is the
+/// ceiling of the largest of them (RFC 8216 §4.3.3.1). A segment the segmenter
+/// cut after a timeline break carries `#EXT-X-DISCONTINUITY` (RFC 8216
+/// §4.3.2.3); the playlist is complete (`#EXT-X-ENDLIST`), so
+/// `#EXT-X-DISCONTINUITY-SEQUENCE` stays `0` — no discontinuous segment has
+/// rolled off (RFC 8216 §4.3.3.3).
+///
+/// # Errors
+/// [`Error::InvalidInput`](crate::Error::InvalidInput) if a duration does not
+/// fit [`broadcast_hls::DecimalSeconds`], or if there are no segments.
+fn render_cmaf_hls_playlist(segments: &[MeasuredSegment]) -> CliResult<String> {
+    use broadcast_hls::{DecimalSeconds, MediaPlaylist, MediaSegment};
+
+    if segments.is_empty() {
+        return Err(
+            crate::Error::InvalidInput("cannot render an HLS playlist with no segments").into(),
+        );
+    }
+
+    let segs = segments
+        .iter()
+        .enumerate()
+        .map(|(i, segment)| {
+            Ok(MediaSegment {
+                uri: format!("seg{i}.m4s"),
+                duration: DecimalSeconds::new(segment.secs).map_err(|_| {
+                    crate::Error::invalid_config(
+                        "segment duration",
+                        "must be finite and non-negative",
+                    )
+                })?,
+                discontinuous: segment.discontinuous,
+                map: Some(broadcast_hls::MapTag {
+                    uri: String::from(HLS_INIT_FILE),
+                    byte_range: None,
+                    extra_attrs: Vec::new(),
+                }),
+                ..Default::default()
+            })
+        })
+        .collect::<CliResult<Vec<_>>>()?;
+
+    let max_secs = segments
+        .iter()
+        .map(|segment| segment.secs)
+        .fold(0.0f64, f64::max)
+        .max(1.0);
+    let target_duration = u32::try_from(max_secs.ceil() as u64).unwrap_or(u32::MAX);
+
+    let playlist = MediaPlaylist {
+        version: HLS_CMAF_VERSION,
+        target_duration,
+        msn: broadcast_hls::MediaSequence::new(0),
+        discontinuity_sequence: 0,
+        segments: segs,
+        endlist: true,
+        ..Default::default()
+    };
+    playlist
+        .to_m3u8()
+        .map_err(|error| crate::Error::HlsAttrValue(error).into())
+}
+
+fn render_ll_hls_playlist(
+    segments: &[broadcast_hls::MediaSegment],
+    part_target: Duration,
+) -> CliResult<String> {
+    use broadcast_hls::{DecimalSeconds, LowLatencyConfig, MediaPlaylist};
+
+    let first = segments.first().ok_or(crate::Error::InvalidInput(
+        "cannot render an HLS playlist with no segments",
+    ))?;
+    let first_seq = first
+        .uri
+        .strip_prefix("seg")
+        .and_then(|rest| rest.strip_suffix(".m4s"))
+        .and_then(|number| number.parse::<u64>().ok())
+        .ok_or(crate::Error::InvalidInput(
+            "ll-hls: a segment URI does not carry its sequence number",
+        ))?;
+    let max_secs = segments
+        .iter()
+        .map(|segment| segment.duration.get())
+        .fold(0.0f64, f64::max)
+        .max(1.0);
+    let target_duration = u32::try_from(max_secs.ceil() as u64).unwrap_or(u32::MAX);
+    let low_latency = LowLatencyConfig::default()
+        .with_part_target(DecimalSeconds::from_duration(part_target))
+        .with_part_hold_back(DecimalSeconds::from_duration_scaled(
+            part_target,
+            LL_HLS_PART_HOLD_BACK_TARGETS,
+        ))
+        .with_can_block_reload(false);
+    let playlist = MediaPlaylist {
+        version: HLS_CMAF_VERSION,
+        target_duration,
+        msn: broadcast_hls::MediaSequence::new(first_seq),
+        segments: segments.to_vec(),
+        endlist: true,
+        low_latency: Some(low_latency),
+        ..Default::default()
+    };
+    playlist
+        .to_m3u8()
+        .map_err(|error| crate::Error::HlsAttrValue(error).into())
+}
+
+/// The largest `trun` sample-duration sum in a media segment, in its track's
+/// media timescale — the segment's own decoded span.
+///
+/// # Errors
+/// [`Error::InvalidInput`](crate::Error::InvalidInput) when no `moof`/`trun`
+/// can be parsed.
+/// How far past its first decode time a run of samples is still presented: the
+/// latest of each sample's decode position plus composition offset plus
+/// duration, in the track's timescale. A reordered video track presents its
+/// last picture later than its last decode time ends.
+fn presentation_ticks(samples: &[Sample]) -> CliResult<u64> {
+    let mut position = 0u64;
+    let mut latest = 0u64;
+    for sample in samples {
+        let duration = u64::from(
+            sample
+                .timing
+                .and_then(|timing| timing.duration())
+                .unwrap_or(0),
+        );
+        let offset = i64::from(sample.composition_offset()?.unwrap_or(0));
+        let presented = position
+            .saturating_add_signed(offset)
+            .saturating_add(duration);
+        latest = latest.max(presented);
+        position = position.saturating_add(duration);
+    }
+    Ok(latest)
+}
+
+fn segment_ticks(segment: &[u8]) -> CliResult<u64> {
+    use isobmff::box_types::parse_box;
+    use isobmff::movie_fragment::MovieFragmentBox;
+
+    let mut remaining = segment;
+    while !remaining.is_empty() {
+        let (bx, consumed) = parse_box(remaining)
+            .map_err(|_| crate::Error::InvalidInput("media segment box could not be parsed"))?;
+        if bx.header.box_type.is(&isobmff::segments::MOOF) {
+            let moof = MovieFragmentBox::parse_body_budgeted(bx.body, &mut {
+                isobmff_limits().max_zero_width_trun_samples
+            })
+            .map_err(|_| crate::Error::InvalidInput("moof box could not be parsed"))?;
+            let mut longest = 0u64;
+            for traf in &moof.traf {
+                let mut ticks = 0u64;
+                for run in &traf.trun {
+                    for sample in &run.samples {
+                        ticks += u64::from(sample.sample_duration.unwrap_or(0));
+                    }
+                }
+                if ticks > longest {
+                    longest = ticks;
+                }
+            }
+            return Ok(longest);
+        }
+        if consumed == 0 || consumed > remaining.len() {
+            break;
+        }
+        remaining = &remaining[consumed..];
+    }
+    Err(
+        crate::Error::InvalidInput("media segment carries no moof: cannot derive its duration")
+            .into(),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// I/O driver (called by main.rs)
+// ---------------------------------------------------------------------------
+
+/// The path that means standard input, or standard output.
+const STDIN_INPUT: &str = "-";
+
+/// Resolve the input path from the positional or `-i` flag.
+fn input_path(args: &Args) -> &Path {
+    args.in_positional
+        .as_deref()
+        .or(args.input.as_deref())
+        .unwrap_or_else(|| Path::new(STDIN_INPUT))
+}
+
+/// Resolve the output format from `-f` or the output extension.
+fn resolve_format(args: &Args) -> CliResult<OutputFormat> {
+    if let Some(format) = args.format {
+        return Ok(format.into());
+    }
+    args.output
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .and_then(OutputFormat::from_extension)
+        .ok_or(CliError::UndeterminedFormat)
+}
+
+/// Stream the input through the hub and write the output(s) as they arrive.
+/// Returns the detected container + chosen format for the caller to report.
+pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
+    let format = resolve_format(&args)?;
+    let mut data_identity = DataIdentityMap::new();
+    for argument in &args.data_identity {
+        let (track, identity) = parse_data_identity_argument(argument)?;
+        data_identity.insert(track, identity);
+    }
+    let opts = Opts {
+        format,
+        segment_duration: args.segment_duration,
+        low_latency: args.ll,
+        utc_timing_url: args.utc_timing_url.clone(),
+        tracks: args.tracks.iter().copied().map(TrackId::new).collect(),
+        data_identity,
+        damaged_units: args.damaged_units,
+    };
+    let in_path = input_path(&args).to_path_buf();
+    let from_stdin = in_path == Path::new(STDIN_INPUT);
+    let to_stdout = args.output == Path::new(STDIN_INPUT);
+    let manifest = matches!(
+        format,
+        OutputFormat::Hls
+            | OutputFormat::LlHls
+            | OutputFormat::TsHls
+            | OutputFormat::Dash
+            | OutputFormat::Smooth
+    );
+    let mut emit: Box<dyn Emit> = if to_stdout {
+        if manifest {
+            return Err(CliError::ManifestToStdout);
+        }
+        Box::new(StdoutEmit::new())
+    } else {
+        Box::new(FileEmit::new(&args.output))
+    };
+
+    #[cfg(feature = "cenc")]
+    let keys = if args.decrypt {
+        Some(decrypt_keys::key_map(&args.keys)?)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "cenc"))]
+    let keys = no_keys();
+
+    let container;
+    if from_stdin {
+        if format == OutputFormat::Progressive {
+            return Err(crate::Error::ProgressiveNeedsReplayableInput.into());
+        }
+        let mut stdin = std::io::stdin();
+        let (detected, prefix) = probe_reader(&mut stdin)?;
+        container = detected;
+        #[cfg(feature = "cenc")]
+        if keys.is_some() && container != Container::Mp4 {
+            return Err(crate::Error::InvalidInput(
+                "--decrypt only applies to CENC-protected MP4/CMAF input",
+            )
+            .into());
+        }
+        let mut reader = PrefixReader {
+            prefix,
+            pos: 0,
+            inner: stdin,
+        };
+        run_forward_keyed(&mut reader, container, &opts, &mut *emit, keys)?;
+    } else {
+        let mut file = File::open(&in_path)?;
+        let len = file.metadata().ok().map(|metadata| metadata.len());
+        let (detected, _prefix) = probe_reader(&mut file)?;
+        container = detected;
+        #[cfg(feature = "cenc")]
+        if keys.is_some() && container != Container::Mp4 {
+            return Err(crate::Error::InvalidInput(
+                "--decrypt only applies to CENC-protected MP4/CMAF input",
+            )
+            .into());
+        }
+        rewind(&mut file)?;
+        run_seekable_keyed(&mut file, container, len, &opts, &mut *emit, keys)?;
+    }
+    Ok((container, format))
+}
+
+/// Content-key handling for `--decrypt`.
+#[cfg(feature = "cenc")]
+mod decrypt_keys {
+    use super::{CliResult, parse_key};
+    use crate::cenc_decrypt::KeyMap;
+
+    /// Parse every `--key <KID>:<key>` argument into a [`KeyMap`].
+    pub(super) fn key_map(keys: &[String]) -> CliResult<KeyMap> {
+        let mut map = KeyMap::new();
+        for spec in keys {
+            let (kid, key) = parse_key(spec)?;
+            map.insert(kid, key);
+        }
+        Ok(map)
+    }
+}
+
+/// The no-`--decrypt` key set.
+#[cfg(feature = "cenc")]
+fn no_keys() -> DecryptKeys {
+    None
+}
+
+/// The no-`--decrypt` key set (the `cenc` feature is off, so there is none).
+#[cfg(not(feature = "cenc"))]
+fn no_keys() -> DecryptKeys {
+    None
+}
+
+// ---------------------------------------------------------------------------
+// CENC decrypt (feature-gated)
+// ---------------------------------------------------------------------------
+
+/// Parse a `<32-hex-KID>:<32-hex-key>` string into a `(kid, key)` byte pair.
+#[cfg(feature = "cenc")]
+fn parse_key(spec: &str) -> CliResult<([u8; KEY_ID_LEN], [u8; KEY_ID_LEN])> {
+    let (kid_hex, key_hex) = spec
+        .split_once(':')
+        .ok_or_else(|| CliError::BadKey(redact_key_spec(spec)))?;
+    let kid = parse_hex16(kid_hex).ok_or_else(|| CliError::BadKey(redact_key_spec(spec)))?;
+    let key = parse_hex16(key_hex).ok_or_else(|| CliError::BadKey(redact_key_spec(spec)))?;
+    Ok((kid, key))
+}
+
+/// Parse exactly [`KEY_ID_HEX_LEN`] hex chars into a [`KEY_ID_LEN`]-byte array.
+#[cfg(feature = "cenc")]
+fn parse_hex16(s: &str) -> Option<[u8; KEY_ID_LEN]> {
+    let mut out = [0u8; KEY_ID_LEN];
+    broadcast_common::hex::hex_decode_into(s.trim(), &mut out).ok()?;
+    Some(out)
+}
+
+fn matroska_limits() -> broadcast_matroska::Limits {
+    broadcast_matroska::Limits::for_file_pipeline(broadcast_core::Profile::Headend)
+}

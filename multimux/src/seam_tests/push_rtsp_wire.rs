@@ -27,6 +27,7 @@
 //!
 //! `GOLDEN_BLESS=<dir>` writes the recording instead of comparing it.
 
+use crate::seam_tests::support::mux_ts;
 use std::time::{Duration, Instant};
 
 use crate::push::rtsp::RtpWireState;
@@ -143,23 +144,6 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
         (ntp_ticks - rtp_delta).abs() <= NTP_RTP_TOLERANCE_TICKS,
         "NTP/RTP pair drifted: {ntp_ticks} vs {rtp_delta}"
     );
-}
-
-fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
-    let mut stage = transmux::TsMuxStage::new(
-        Some(transmux::DEFAULT_PSI_INTERVAL),
-        u64::MAX,
-        test_harness::limits::ts_max_pcr_fill(),
-    );
-    let out = test_harness::collect::drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
-        .expect("mux to TS");
-    let mut bytes = Vec::new();
-    for output in out {
-        if let transmux::mux_stage::MuxOutput::Bytes(chunk) = output {
-            bytes.extend_from_slice(&chunk);
-        }
-    }
-    bytes
 }
 
 const BEFORE_MEDIA: Duration = Duration::from_millis(100);

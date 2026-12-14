@@ -123,11 +123,12 @@ pub fn bind_options(
             .unwrap_or_else(|| MulticastJoin::new(group));
         bind = bind.with_join(join.with_group(group));
     }
-    bind.validate()
-        .map_err(|mismatch| MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputMulticastInterface,
-            reason: mismatch.reason().to_string(),
-        })?;
+    bind.validate().map_err(|mismatch| {
+        crate::config::invalid(
+            ConfigField::RoutesInputMulticastInterface,
+            mismatch.reason().to_string(),
+        )
+    })?;
     Ok(bind)
 }
 

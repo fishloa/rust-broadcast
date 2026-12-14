@@ -306,10 +306,10 @@ impl SessionStep {
             stage::Instant::from_micros(0),
         )
         .map_err(|e| match e {
-            Error::InvalidConfig(field) => MultimuxError::ConfigInvalid {
-                field: ConfigField::RoutesInput,
-                reason: format!("{}: {}: {e}", labels.what, field.name()),
-            },
+            Error::InvalidConfig(field) => crate::config::invalid(
+                ConfigField::RoutesInput,
+                format!("{}: {}: {e}", labels.what, field.name()),
+            ),
             other => MultimuxError::Connect {
                 reason: format!("{}: {other}", labels.what),
             },

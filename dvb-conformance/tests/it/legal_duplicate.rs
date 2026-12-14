@@ -55,7 +55,7 @@ fn inert_packet() -> [u8; TS_PACKET_SIZE] {
 /// events at all regardless of the CC logic under test, which would
 /// silently mask a bug rather than exercise it. Feed a 5-packet inert
 /// preamble on an unrelated PID first, exactly as
-/// `dvb-conformance/src/tests.rs`'s own `acquire_sync` helper does, so the
+/// `dvb-conformance/src/tests/mod.rs`'s own `acquire_sync` helper does, so the
 /// packets under test are actually evaluated.
 fn cc_error_count(packets: &[[u8; TS_PACKET_SIZE]]) -> usize {
     let mut monitor = ConformanceMonitor::new(core::num::NonZeroUsize::MAX);

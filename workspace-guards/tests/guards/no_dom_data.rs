@@ -134,7 +134,8 @@ pub const TABLE: &[Crate] = &[
         name: "multimux",
         allowed_types: &[],
         allowed_fns: &[],
-        needs_xml_module: true,
+        // XML is rendered by broadcast-dash; only tests use quick-xml directly.
+        needs_xml_module: false,
     },
     Crate {
         name: "broadcast-smooth",

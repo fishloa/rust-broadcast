@@ -38,19 +38,19 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
         "FileReader::spawn -> SpawnedReader (owns a CancellationToken; Drop cancels)",
     ),
     (
-        "route.rs",
+        "route/mod.rs",
         "poll_dvr",
         1,
         "spawn_blocking DVR persist; awaited inline",
     ),
     (
-        "route.rs",
+        "route/mod.rs",
         "finish_dvr",
         1,
         "spawn_blocking final DVR flush and archive retirement of a removed or shut-down route; awaited inline by remove_route and the shutdown paths",
     ),
     (
-        "route.rs",
+        "route/mod.rs",
         "settle_archive_predecessors",
         1,
         "spawn_blocking final archive flush and recorder release of programs gone after a replace; bounded (two polls per program), detached by the ingest loop, the handle returned to tests",
@@ -190,12 +190,6 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
     (
         "origin/mod.rs",
         "serve_impl_with_task_gauge",
-        1,
-        "per-connection task on the listener's TaskTracker (serve_hyper_util reaps finished tasks)",
-    ),
-    (
-        "origin/mod.rs",
-        "serve_hyper_util_service",
         1,
         "per-connection task on the listener's TaskTracker (serve_hyper_util reaps finished tasks)",
     ),

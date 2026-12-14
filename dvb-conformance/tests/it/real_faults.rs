@@ -13,7 +13,7 @@
 //!   must raise none of that indicator, so the injected fault is the cause.
 //!
 //! Indicators with no real or derived stream are listed in `UNPROVED` with the
-//! reason; they remain proved on hand-built streams only (`src/tests.rs`).
+//! reason; they remain proved on hand-built streams only (`src/tests/mod.rs`).
 //! Packet arrival time is the capture's own PCR timeline (linear between
 //! consecutive PCRs of the first PCR PID), not an invented bitrate.
 
