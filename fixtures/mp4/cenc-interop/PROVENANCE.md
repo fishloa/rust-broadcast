@@ -28,3 +28,10 @@ Further variants of the AVC clip:
 - `gp-cenc-roll-avc.mp4`, `gpprog-cenc-roll-avc.mp4`, `gp-cbcs-constiv-roll-avc.mp4`, `gpprog-cbcs-constiv-roll-avc.mp4`:
   as above with two keys (KID `...1100` and `...1101`, keys `...eeff` and `...1102`) and `keyRoll="roll=7"` (key rotation
   through `seig` groups, every seventh sample).
+
+Multi-tile AV1 clip (each temporal unit carries four tiles per frame, some carry two frames):
+
+- `src-av1-tiles.mp4`: FFmpeg 8.1.2 with SVT-AV1 4.2.0, `-f lavfi -i testsrc2=size=640x360:rate=25 -t 1 -c:v libsvtav1 -preset 8 -g 12
+  -svtav1-params tile-columns=1:tile-rows=1 -pix_fmt yuv420p`, fragmented with Bento4 `mp4fragment --fragment-duration 500`.
+- `gp-cenc-av1-tiles.mp4`, `gp-cbcs-av1-tiles.mp4`: GPAC 26.07 `cecrypt` over the progressive FFmpeg output, with the
+  `cenc` and `cbcs` DRM files described above (same key, KID and first IV).
