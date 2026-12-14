@@ -6,8 +6,9 @@
 //! loudly and a missing entry in a present checkout is a hard failure.
 
 use broadcast_bitstream::av1::{
-    Av1Limits, DecoderState, FrameHeader, ObuHeader, ObuType, SequenceHeader, TileGroupLayout,
-    classify_temporal_units, read_leb128, walk_annex_b, walk_low_overhead, write_leb128,
+    Av1Limits, DecoderState, FrameHeader, FrameTracker, ObuHeader, ObuType, SequenceHeader,
+    TileGroupLayout, classify_temporal_units, read_leb128, tile_data_ranges, walk_annex_b,
+    walk_low_overhead, write_leb128,
 };
 
 fn limits() -> Av1Limits {
@@ -264,6 +265,74 @@ fn frame_headers_thread_state_and_lay_out_tiles() {
         }
     }
     assert_eq!(tile_groups, 24);
+}
+
+/// §4.1 of the AV1 ISOBMFF binding: tile data is the only protectable part of
+/// a sample. The libaom svc vector carries three tile columns across several
+/// frames, so its `TileSpan` ranges exercise multiple tile groups and frames.
+#[test]
+fn tile_data_ranges_match_the_tile_spans_and_cover_each_sample() {
+    let bytes = fixture("video/av1/av1-1-b8-22-svc-L1T2.ivf");
+    let frames = ivf_frames(&bytes);
+    let seed = walk_low_overhead(frames[0], &limits(), &mut Default::default());
+    let seq_obu = seed
+        .iter()
+        .find(|obu| obu.header().obu_type() == ObuType::SequenceHeader)
+        .expect("sequence header");
+    let mut multi_tile_samples = 0usize;
+    for sample in frames {
+        let mut tracker = FrameTracker::new();
+        tracker.push(seq_obu, &limits(), &mut Default::default());
+        let ranges = tile_data_ranges(sample, &mut tracker, &limits()).expect("tile ranges");
+        let obus = walk_low_overhead(sample, &limits(), &mut Default::default());
+        let mut expected = Vec::new();
+        let mut state = DecoderState::new();
+        let mut current = None;
+        for obu in &obus {
+            match obu.header().obu_type() {
+                ObuType::FrameHeader | ObuType::Frame => {
+                    let header = FrameHeader::parse(obu, &sequence(&seed), &limits(), &mut state)
+                        .expect("frame header");
+                    current = Some(header);
+                    if obu.header().obu_type() == ObuType::Frame {
+                        let layout = TileGroupLayout::parse_frame(
+                            obu.payload(),
+                            current.as_ref().expect("header"),
+                            &limits(),
+                        )
+                        .expect("layout");
+                        for tile in layout.tiles() {
+                            let start = obu.payload_offset() + tile.offset();
+                            expected.push(start..start + tile.len());
+                        }
+                    }
+                }
+                ObuType::TileGroup => {
+                    let header = current.as_ref().expect("frame header first");
+                    let tile_info = header.tile_info().expect("tile info");
+                    let layout =
+                        TileGroupLayout::parse(obu.payload(), &tile_info, &limits()).expect("layout");
+                    for tile in layout.tiles() {
+                        let start = obu.payload_offset() + tile.offset();
+                        expected.push(start..start + tile.len());
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(ranges, expected);
+        assert!(expected.windows(2).all(|pair| pair[0].end <= pair[1].start));
+        let mut at = 0usize;
+        for range in &expected {
+            assert!(range.start >= at && range.end <= sample.len());
+            at = range.end;
+        }
+        assert!(at <= sample.len(), "tile ranges exceed the sample");
+        let clear_bytes = sample.len() - expected.iter().map(|range| range.end - range.start).sum::<usize>();
+        assert!(clear_bytes > 0, "headers and tile-size fields stay clear");
+        multi_tile_samples += usize::from(expected.len() > 1);
+    }
+    assert!(multi_tile_samples > 0, "a multi-tile fixture is required");
 }
 
 #[test]

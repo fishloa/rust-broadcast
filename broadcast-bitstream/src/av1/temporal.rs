@@ -161,6 +161,13 @@ impl FrameTracker {
         &self.state
     }
 
+    /// The header of the frame the last pushed OBU belongs to, `None` when
+    /// no frame is open or its header could not be read.
+    #[must_use]
+    pub fn current(&self) -> Option<&FrameHeader> {
+        self.current.as_ref()
+    }
+
     /// Take one OBU. Returns the frame header when this OBU started a new
     /// frame (a frame header before any sequence header is not read).
     ///
