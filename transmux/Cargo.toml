@@ -82,6 +82,8 @@ motion-imagery-metadata = { version = "0.4", default-features = false, optional 
 # frame types a `TranscodeStage` maps `Sample`s to and back. It holds no codec,
 # and this crate gains no dependency on a codec implementation.
 broadcast-codec = { path = "../broadcast-codec", version = "0.1.1", default-features = false, optional = true }
+# CPIX 2.3 document model and content-key decryption behind the `cpix` spoke.
+broadcast-cpix = { path = "../broadcast-cpix", version = "0.1.0", default-features = false, optional = true }
 
 [[bin]]
 name = "transmux"
@@ -125,6 +127,9 @@ matroska = ["dep:broadcast-matroska"]
 # `HlsPackager` playlist renderer, and the HLS `INSTREAM-ID` half of caption
 # detection, all over `broadcast-hls`'s playlist syntax.
 hls    = ["dep:broadcast-hls"]
+# `cpix` converts a DASH-IF CPIX 2.3 document into CENC stage facts over
+# `broadcast-cpix`'s reader and key decryptor. Off by default.
+cpix     = ["dep:broadcast-cpix", "std", "cenc"]
 # `captions` enables caption presence detection (`caption_detect`): the
 # `cc_data()` triplet walk and the CEA-608/708 service decoders from `cc-data`.
 captions = ["dep:cc-data"]

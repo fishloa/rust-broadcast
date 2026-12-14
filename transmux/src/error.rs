@@ -775,6 +775,55 @@ pub enum Error {
     #[error("unsupported feature: {0}")]
     UnsupportedFeature(&'static str),
 
+    /// A CPIX content key could not be decrypted.
+    #[cfg(feature = "cpix")]
+    #[error("cpix: content key decryption failed: {detail}")]
+    #[non_exhaustive]
+    CpixDecryptionFailed {
+        /// The underlying `broadcast_cpix` crypto error, rendered as text.
+        detail: alloc::string::String,
+    },
+
+    /// A CPIX document's `DeliveryData` needs a real document key and MAC key.
+    #[cfg(feature = "cpix")]
+    #[error(
+        "cpix: encrypted content keys with DeliveryData need a real document key and MAC key; use plan_with_mac_key"
+    )]
+    CpixEncryptedKeysNeedMacKey,
+
+    /// A decrypted CPIX content key was not 16 bytes.
+    #[cfg(feature = "cpix")]
+    #[error("cpix: content key must be 16 bytes, got {len}")]
+    #[non_exhaustive]
+    CpixKeyLength {
+        /// The actual key length in bytes.
+        len: usize,
+    },
+
+    /// A CPIX `pssh` box could not be parsed as an ISOBMFF box.
+    #[cfg(feature = "cpix")]
+    #[error("cpix: malformed pssh box")]
+    CpixPssh,
+
+    /// More than one CPIX usage rule matched the same track.
+    #[cfg(feature = "cpix")]
+    #[error("cpix: usage rules match more than one content key for a track")]
+    CpixAmbiguousKey,
+
+    /// No CPIX usage rule matched a track.
+    #[cfg(feature = "cpix")]
+    #[error("cpix: no content key for track {track}")]
+    #[non_exhaustive]
+    CpixNoKeyForTrack {
+        /// Zero-based index of the track whose rule set matched no key.
+        track: usize,
+    },
+
+    /// A CPIX usage rule needs key periods, which CENC stages cannot carry.
+    #[cfg(feature = "cpix")]
+    #[error("cpix: key-period usage rules cannot be carried by CENC stages")]
+    CpixKeyRotationNotCarried,
+
     /// An HLS attribute value (`URI`/`KEYFORMAT`/`KEYFORMATVERSIONS`, e.g. a
     /// key-server URL) could not be represented as an RFC 8216 §4.2
     /// quoted-string (contains `"`, CR or LF) — issue #1140 / audit
