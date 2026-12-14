@@ -330,5 +330,4 @@ mod tests {
         assert_eq!((ranges[0].offset(), ranges[0].end()), (0, Some(4)));
         assert_eq!((ranges[1].offset(), ranges[1].end()), (4, Some(10)));
     }
-
 }

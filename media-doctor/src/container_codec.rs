@@ -183,9 +183,13 @@ fn drive_mp4(
     Ok(())
 }
 
-
 fn check_vp9_signalling(spec: &TrackSpec, index: usize, sample: &Sample, report: &mut Report) {
-    let CodecConfig::Vp9 { config, width, height } = &spec.config else {
+    let CodecConfig::Vp9 {
+        config,
+        width,
+        height,
+    } = &spec.config
+    else {
         return;
     };
     let Ok(header) = Vp9FrameHeader::parse(&sample.data, None, None) else {
@@ -256,7 +260,8 @@ fn check_vp9_signalling(spec: &TrackSpec, index: usize, sample: &Sample, report:
         }
     }
     if let Some(size) = header.frame_size()
-        && (u64::from(size.width()) > u64::from(*width) || u64::from(size.height()) > u64::from(*height))
+        && (u64::from(size.width()) > u64::from(*width)
+            || u64::from(size.height()) > u64::from(*height))
     {
         report.push(Finding::new(
             Severity::Error,
@@ -264,7 +269,10 @@ fn check_vp9_signalling(spec: &TrackSpec, index: usize, sample: &Sample, report:
             "vpcc-bitstream-mismatch",
             alloc::format!(
                 "bitstream frame {}x{} on track {track_id} exceeds the sample entry's {}x{}",
-                size.width(), size.height(), width, height,
+                size.width(),
+                size.height(),
+                width,
+                height,
             ),
         ));
     }

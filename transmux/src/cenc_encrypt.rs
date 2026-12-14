@@ -108,7 +108,9 @@ use broadcast_bitstream::findings::Findings;
 use broadcast_bitstream::hevc_slice_header::HevcParamSets;
 use broadcast_bitstream::nal::{NalCodec, is_vcl_nal};
 use broadcast_bitstream::slice_header::AvcParamSets;
-use broadcast_bitstream::vp9::{FrameSize, SuperframeIndex, Vp9FrameHeader, Vp9Limits, Vp9StreamState};
+use broadcast_bitstream::vp9::{
+    FrameSize, SuperframeIndex, Vp9FrameHeader, Vp9Limits, Vp9StreamState,
+};
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::ids::TrackId;
@@ -692,8 +694,14 @@ impl CencEncryptStage {
                 Err(_) => (Vec::new(), 0, 1, 0),
             }
         } else if self.cfg.subsample == SubsamplePolicy::Video && self.vp9.contains_key(&track) {
-            let limits = self.cfg.vp9_limits.ok_or(Error::InvalidInput(VP9_LIMITS_REQUIRED))?;
-            let state = self.vp9.get(&track).ok_or(Error::InvalidInput(VP9_LIMITS_REQUIRED))?;
+            let limits = self
+                .cfg
+                .vp9_limits
+                .ok_or(Error::InvalidInput(VP9_LIMITS_REQUIRED))?;
+            let state = self
+                .vp9
+                .get(&track)
+                .ok_or(Error::InvalidInput(VP9_LIMITS_REQUIRED))?;
             match vp9_subsamples(scheme, &sample.data, &limits, state) {
                 Ok(entries) => (entries, 0, 0, 0),
                 Err(_) => (Vec::new(), 0, 0, 1),
@@ -970,10 +978,9 @@ impl Stage for CencEncryptStage {
                     };
                     let mut state = Vp9StreamState::default();
                     for slot in 0..8 {
-                        state.observe_size(
-                            slot,
-                            FrameSize::new(u32::from(width), u32::from(height)),
-                        ).ok();
+                        state
+                            .observe_size(slot, FrameSize::new(u32::from(width), u32::from(height)))
+                            .ok();
                     }
                     self.vp9.insert(spec.track_id, state);
                 }
@@ -1181,7 +1188,6 @@ fn av1_subsamples(
     av1_entries(data.len(), &ranges, scheme)
 }
 
-
 fn vp9_subsamples(
     scheme: CencScheme,
     data: &[u8],
@@ -1195,9 +1201,12 @@ fn vp9_subsamples(
     for range in ranges {
         let start = usize::try_from(range.offset())
             .map_err(|_| Error::InvalidInput("VP9 frame offset is not representable"))?;
-        let end = start.checked_add(usize::try_from(range.len()).map_err(|_| {
-            Error::InvalidInput("VP9 frame length is not representable")
-        })?).ok_or(Error::InvalidInput("VP9 frame range overflows"))?;
+        let end = start
+            .checked_add(
+                usize::try_from(range.len())
+                    .map_err(|_| Error::InvalidInput("VP9 frame length is not representable"))?,
+            )
+            .ok_or(Error::InvalidInput("VP9 frame range overflows"))?;
         if start != cursor || end > data.len() {
             return Err(Error::InvalidInput("VP9 frame ranges are not contiguous"));
         }
@@ -1223,11 +1232,16 @@ fn vp9_subsamples(
     if cursor < data.len() {
         push_entry(&mut out, data.len() - cursor, 0)?;
     }
-    let total: usize = out.iter()
-        .map(|entry| usize::from(entry.bytes_of_clear_data) + entry.bytes_of_protected_data as usize)
+    let total: usize = out
+        .iter()
+        .map(|entry| {
+            usize::from(entry.bytes_of_clear_data) + entry.bytes_of_protected_data as usize
+        })
         .sum();
     if total != data.len() {
-        return Err(Error::InvalidInput("VP9 subsample map does not cover the sample"));
+        return Err(Error::InvalidInput(
+            "VP9 subsample map does not cover the sample",
+        ));
     }
     Ok(out)
 }
@@ -2035,17 +2049,32 @@ mod tests {
     #[test]
     fn vp9_entries_clear_every_header_and_align_the_protected_part() {
         let bits = "10000010".to_owned()
-            + "01001001" + "10000011" + "01000010"
+            + "01001001"
+            + "10000011"
+            + "01000010"
             + "0000"
-            + "0000000000000111" + "0000000000000111"
-            + "0" + "1" + "0" + "00"
-            + "000000" + "000" + "0"
-            + "00000000" + "000"
-            + "0" + "0" + "0000000000000010"
+            + "0000000000000111"
+            + "0000000000000111"
+            + "0"
+            + "1"
+            + "0"
+            + "00"
+            + "000000"
+            + "000"
+            + "0"
+            + "00000000"
+            + "000"
+            + "0"
+            + "0"
+            + "0000000000000010"
             + "0000000";
         let mut header = Vec::new();
         for chunk in bits.as_bytes().chunks(8) {
-            header.push(chunk.iter().fold(0u8, |value, bit| (value << 1) | u8::from(*bit == b'1')));
+            header.push(
+                chunk
+                    .iter()
+                    .fold(0u8, |value, bit| (value << 1) | u8::from(*bit == b'1')),
+            );
         }
         assert_eq!(header.len(), 15);
         let limits = Vp9Limits::for_profile(broadcast_core::Profile::Embedded);
@@ -2053,7 +2082,10 @@ mod tests {
         cenc_sample.extend_from_slice(&[0x55; 21]);
         let map = vp9_subsamples(CencScheme::Cenc, &cenc_sample, &limits).unwrap();
         assert_eq!(map.len(), 1);
-        assert_eq!((map[0].bytes_of_clear_data, map[0].bytes_of_protected_data), (20, 16));
+        assert_eq!(
+            (map[0].bytes_of_clear_data, map[0].bytes_of_protected_data),
+            (20, 16)
+        );
         let mut cbcs_sample = header;
         cbcs_sample.extend_from_slice(&[0x55; 20]);
         let map = vp9_subsamples(CencScheme::Cbcs, &cbcs_sample, &limits).unwrap();
@@ -2062,7 +2094,10 @@ mod tests {
             .unwrap()
             .uncompressed_header_len();
         assert_eq!(usize::from(map[0].bytes_of_clear_data), clear);
-        assert_eq!(map[0].bytes_of_protected_data as usize, cbcs_sample.len() - clear);
+        assert_eq!(
+            map[0].bytes_of_protected_data as usize,
+            cbcs_sample.len() - clear
+        );
         assert!(vp9_subsamples(CencScheme::Cbc1, &cenc_sample, &limits).is_err());
     }
 

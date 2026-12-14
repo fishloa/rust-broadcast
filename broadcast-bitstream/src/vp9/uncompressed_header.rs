@@ -977,7 +977,7 @@ fn read_inter_header(
         if let Some(dimensions) = dimensions.as_mut() {
             read_render_size(reader, dimensions)?;
         }
-                header.allow_high_precision_mv = Some(read_flag(reader, "allow_high_precision_mv")?);
+        header.allow_high_precision_mv = Some(read_flag(reader, "allow_high_precision_mv")?);
         let switchable = read_flag(reader, "is_filter_switchable")?;
         let filter = if switchable {
             INTERP_SWITCHABLE
