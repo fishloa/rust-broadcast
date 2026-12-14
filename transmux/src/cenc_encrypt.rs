@@ -219,8 +219,10 @@ pub enum SubsamplePolicy {
     /// header of every NAL unit and protect the remainder, except that
     /// under `cenc`, `cens` and `cbcs` an AVC or HEVC slice header and every
     /// non-VCL NAL unit are left clear too (see the module docs); `cbc1` and
-    /// VVC keep the NAL header only. Any other track falls back to
-    /// whole-sample protection.
+    /// VVC keep the NAL header only. An AV1 track under `cenc` or `cbcs`
+    /// protects only tile data, needs [`EncryptConfig::with_av1_limits`], and
+    /// protects the whole sample with a Degraded report when its tile data
+    /// cannot be located. Any other track falls back to whole-sample protection.
     Video,
     /// Protect every sample in full (no subsample structure).
     WholeSample,
@@ -316,7 +318,10 @@ impl EncryptConfig {
     }
 
     /// Set the bounds for the AV1 tile-data walk. Required before an AV1
-    /// track can use [`SubsamplePolicy::Video`]; the library chooses no limit.
+    /// track can use [`SubsamplePolicy::Video`] under `cenc` or `cbcs`; the
+    /// library chooses no limit. A sample whose walk fails keeps the whole
+    /// sample protected and is reported through
+    /// [`CencEncryptStage::take_damage`] as [`Severity::Degraded`].
     #[must_use]
     pub fn with_av1_limits(mut self, limits: Av1Limits) -> Self {
         self.av1_limits = Some(limits);
@@ -356,7 +361,9 @@ pub struct CencEncryptStage {
     av1: BTreeMap<TrackId, FrameTracker>,
     ready: VecDeque<MuxInput>,
     unlocated_slice_headers: u64,
+    av1_unlocated_tiles: u64,
     damage: Option<Damage>,
+    av1_damage: Option<Damage>,
     wide_saiz_samples: u64,
     wide_saiz_damage: Option<Damage>,
 }
@@ -525,17 +532,22 @@ impl CencEncryptStage {
             av1: BTreeMap::new(),
             ready: VecDeque::new(),
             unlocated_slice_headers: 0,
+            av1_unlocated_tiles: 0,
             damage: None,
+            av1_damage: None,
             wide_saiz_samples: 0,
             wide_saiz_damage: None,
         })
     }
 
-    /// The report of slice headers whose end could not be found since the last
-    /// call, or `None` when every one was located.
+    /// Reports since the last call: an AVC/HEVC slice header whose end could
+    /// not be found, or an AV1 sample whose tile data could not be located, or
+    /// `None` when neither happened.
     ///
     /// Each such NAL unit keeps its slice header protected (the map of the
-    /// NAL header only) and the sample is encrypted as usual. Reports
+    /// NAL header only) and the sample is encrypted as usual; an AV1 sample
+    /// whose tile map cannot be built protects the whole sample and is
+    /// [`Severity::Degraded`]. Reports
     /// coalesce: one report covers every such NAL unit since the previous
     /// call, names the track of the latest, and its ordinal is the running
     /// count, so a stream whose parameter sets never arrive costs one pending
@@ -550,7 +562,10 @@ impl CencEncryptStage {
     /// the other report and returned after it; the ordinal is the running
     /// count of such samples.
     pub fn take_damage(&mut self) -> Option<Damage> {
-        self.damage.take().or_else(|| self.wide_saiz_damage.take())
+        self.damage
+            .take()
+            .or_else(|| self.av1_damage.take())
+            .or_else(|| self.wide_saiz_damage.take())
     }
 
     /// The number of slice headers whose end could not be found, over the
@@ -558,6 +573,13 @@ impl CencEncryptStage {
     #[must_use]
     pub fn unlocated_slice_headers(&self) -> u64 {
         self.unlocated_slice_headers
+    }
+
+    /// The number of AV1 samples whose tile data could not be located, over
+    /// the stage's life.
+    #[must_use]
+    pub fn av1_unlocated_tiles(&self) -> u64 {
+        self.av1_unlocated_tiles
     }
 
     /// The next [`IvGen::Counter`] value this stage will hand out.
@@ -612,7 +634,7 @@ impl CencEncryptStage {
             });
         }
         let scheme = self.cfg.scheme;
-        let (subsamples, unlocated) =
+        let (subsamples, unlocated, av1_failed) =
             if self.cfg.subsample == SubsamplePolicy::Video && self.av1.contains_key(&track) {
                 let limits = self
                     .cfg
@@ -620,8 +642,8 @@ impl CencEncryptStage {
                     .ok_or(Error::InvalidInput(AV1_LIMITS_REQUIRED))?;
                 let tracker = self.av1.get_mut(&track).expect("AV1 track state");
                 match av1_subsamples(scheme, &sample.data, tracker, &limits) {
-                    Ok(entries) => (entries, 0),
-                    Err(_) => (Vec::new(), 1),
+                    Ok(entries) => (entries, 0, 0),
+                    Err(_) => (Vec::new(), 0, 1),
                 }
             } else {
                 let nal = self.tracks.get_mut(&track).and_then(|nal| nal.as_mut());
@@ -645,9 +667,9 @@ impl CencEncryptStage {
                             clears_non_vcl(codec, scheme),
                             locator,
                         )?;
-                        (map.entries, map.unlocated)
+                        (map.entries, map.unlocated, 0)
                     }
-                    _ => (Vec::new(), 0),
+                    _ => (Vec::new(), 0, 0),
                 }
             };
         if unlocated > 0 {
@@ -662,6 +684,21 @@ impl CencEncryptStage {
                     DamageLocation::new()
                         .with_track(track)
                         .with_ordinal(self.unlocated_slice_headers),
+                ),
+            );
+        }
+        if av1_failed > 0 {
+            self.av1_unlocated_tiles = self.av1_unlocated_tiles.saturating_add(av1_failed);
+            self.av1_damage = Some(
+                Damage::new(
+                    DamageKind::MetadataUninterpreted,
+                    Severity::Degraded,
+                    AV1_TILE_DATA_NOT_LOCATED,
+                )
+                .with_location(
+                    DamageLocation::new()
+                        .with_track(track)
+                        .with_ordinal(self.av1_unlocated_tiles),
                 ),
             );
         }
@@ -1207,7 +1244,9 @@ const AV1_LIMITS_REQUIRED: &str = concat!(
 );
 
 /// What a [`Damage`] from [`CencEncryptStage::take_damage`] names.
-const UNLOCATED_SLICE_HEADER: &str = "subsample clear ranges (kept protected)";
+const UNLOCATED_SLICE_HEADER: &str = "slice header end (kept protected)";
+const AV1_TILE_DATA_NOT_LOCATED: &str =
+    "AV1 tile data not located (whole sample protected, outside the binding)";
 
 /// What the [`Damage`] for a sample whose auxiliary information needs `saiz`'s
 /// 16-bit form names: written, but not read by Bento4 1.6 or GPAC 26.07.
