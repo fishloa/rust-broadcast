@@ -601,6 +601,29 @@ fn track_removal_drops_the_av1_tracker() {
     assert!(stage.take_damage().is_none());
 }
 
+/// Binding §4 makes the cbcs block pattern a SHALL requirement for AV1.
+#[test]
+fn av1_cbcs_rejects_patterns_outside_the_binding() {
+    let clear = demux("src-av1.mp4");
+    let mut stage = CencEncryptStage::new(
+        KEY,
+        config(CencScheme::Cbcs, true, true).with_pattern((2, 8)),
+    )
+    .expect("config");
+    let err = crate::cenc_support::run(&mut stage, &clear).expect_err("refused");
+    let transmux::Error::InvalidInput(message) = &err else {
+        panic!("{err:?}");
+    };
+    assert!(message.contains("1:9"), "{message}");
+    for pattern in [(5, 5), (10, 0)] {
+        let stage = CencEncryptStage::new(
+            KEY,
+            config(CencScheme::Cbcs, true, true).with_pattern(pattern),
+        );
+        assert!(stage.is_ok(), "{pattern:?}: {stage:?}");
+    }
+}
+
 /// The library chooses no bound for the AV1 tile-data walk: an AV1 `Video`
 /// configuration without `with_av1_limits` is refused at track announcement.
 #[test]

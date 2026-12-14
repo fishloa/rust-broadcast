@@ -321,7 +321,9 @@ impl EncryptConfig {
     /// track can use [`SubsamplePolicy::Video`] under `cenc` or `cbcs`; the
     /// library chooses no limit. A sample whose walk fails keeps the whole
     /// sample protected and is reported through
-    /// [`CencEncryptStage::take_damage`] as [`Severity::Degraded`].
+    /// [`CencEncryptStage::take_damage`] as [`Severity::Degraded`]. Under
+    /// `cbcs`, AV1 also requires one of the binding's 1:9, 5:5 or 10:0
+    /// patterns (§4).
     #[must_use]
     pub fn with_av1_limits(mut self, limits: Av1Limits) -> Self {
         self.av1_limits = Some(limits);
@@ -876,6 +878,14 @@ impl Stage for CencEncryptStage {
                     if self.cfg.av1_limits.is_none() {
                         return Err(Error::InvalidInput(AV1_LIMITS_REQUIRED));
                     }
+                    if self.cfg.scheme == CencScheme::Cbcs
+                        && !AV1_CBCS_PATTERNS.contains(&(
+                            self.tenc.default_crypt_byte_block,
+                            self.tenc.default_skip_byte_block,
+                        ))
+                    {
+                        return Err(Error::InvalidInput(AV1_CBCS_PATTERN_REQUIRED));
+                    }
                 }
                 let nal = TrackNal::for_config(&spec.config);
                 if self.cfg.subsample == SubsamplePolicy::Video
@@ -1251,6 +1261,11 @@ const HEADER_PROBE_BYTES: usize = 16;
 /// The factor the probe window grows by while the header runs past it.
 const HEADER_PROBE_GROWTH: usize = 2;
 
+const AV1_CBCS_PATTERNS: [(u8, u8); 3] = [(1, 9), (5, 5), (10, 0)];
+const AV1_CBCS_PATTERN_REQUIRED: &str = concat!(
+    "AV1 cbcs requires crypt_byte_block:skip_byte_block of 1:9, 5:5 or 10:0 ",
+    "(AV1 ISOBMFF binding 1.3.0 section 4)",
+);
 const AV1_LIMITS_REQUIRED: &str = concat!(
     "an AV1 track under SubsamplePolicy::Video needs caller-supplied bounds: ",
     "call EncryptConfig::with_av1_limits before building CencEncryptStage",
