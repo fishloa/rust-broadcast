@@ -199,7 +199,8 @@ fn hex(bytes: &[u8; 16]) -> String {
 }
 
 fn config(scheme: CencScheme, video: bool, av1: bool) -> EncryptConfig {
-    let policy = if video && !av1 {
+    let av1_defined = av1 && matches!(scheme, CencScheme::Cenc | CencScheme::Cbcs);
+    let policy = if video && (!av1 || av1_defined) {
         SubsamplePolicy::Video
     } else {
         SubsamplePolicy::WholeSample
@@ -291,7 +292,12 @@ fn our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg() {
         CencScheme::Cbcs,
     ] {
         for codec in ["avc", "hevc", "av1", "aac", "ac3"] {
-            if codec == "av1" && !matches!(scheme, CencScheme::Cenc | CencScheme::Cbc1) {
+            if codec == "av1"
+                && !matches!(
+                    scheme,
+                    CencScheme::Cenc | CencScheme::Cbc1 | CencScheme::Cbcs
+                )
+            {
                 continue;
             }
             let clear = samples(&demux(&format!("src-{codec}.mp4")));
@@ -370,20 +376,102 @@ fn our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg() {
     }
 }
 
-/// The AV1 ISOBMFF binding (v1.3.0, private/specs/aom_av1_isobmff_binding.html,
-/// section 4.1) requires OBU headers, frame headers and tile-size fields to stay
-/// clear; this crate builds no such map, so `SubsamplePolicy::Video` on an AV1
-/// track is refused instead of writing a whole-sample map under that name.
+/// GPAC 26.07 is the oracle for AV1 subsample maps: its files carry the
+/// binding's per-tile clear/protected ranges, which our encryptor must match
+/// for every sample, not only for the first one.
+fn subsample_map(sample: &transmux::ir::Sample) -> Vec<(u16, u32)> {
+    sample
+        .protection
+        .as_ref()
+        .expect("protected sample")
+        .subsamples
+        .iter()
+        .map(|entry| (entry.bytes_of_clear_data, entry.bytes_of_protected_data))
+        .collect()
+}
+
+/// The constant IV read from GPAC's `gp-cbcs-av1.mp4` `tenc`; the decrypt
+/// coverage below uses the suite's own IV, so only this byte-exact comparison
+/// needs to use the oracle's.
+const GPAC_CBCS_CONSTANT_IV: [u8; 16] = [
+    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+];
+
 #[test]
-fn av1_under_the_video_subsample_policy_is_refused() {
+fn av1_subsample_map_equals_gpac() {
     let clear = demux("src-av1.mp4");
-    let mut stage = CencEncryptStage::new(
-        KEY,
-        EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::Video),
-    )
-    .expect("config");
-    let err = crate::cenc_support::run(&mut stage, &clear).expect_err("refused");
-    assert!(matches!(err, transmux::Error::InvalidInput(_)), "{err:?}");
+    for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+        let oracle = demux(&format!("gp-{}-av1.mp4", scheme.name()));
+        let cfg = if scheme == CencScheme::Cbcs {
+            config(scheme, true, true).with_iv(IvGen::Constant(GPAC_CBCS_CONSTANT_IV))
+        } else {
+            config(scheme, true, true)
+        };
+        let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
+        let ours = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+        assert_eq!(ours.tracks[0].samples.len(), oracle.tracks[0].samples.len());
+        for (index, (have, want)) in ours.tracks[0]
+            .samples
+            .iter()
+            .zip(&oracle.tracks[0].samples)
+            .enumerate()
+        {
+            assert_eq!(
+                subsample_map(have),
+                subsample_map(want),
+                "{scheme} sample {index}"
+            );
+        }
+        if scheme == CencScheme::Cbcs {
+            for (index, (have, want)) in ours.tracks[0]
+                .samples
+                .iter()
+                .zip(&oracle.tracks[0].samples)
+                .enumerate()
+            {
+                assert_eq!(
+                    ours.tracks[0]
+                        .spec
+                        .protection
+                        .as_ref()
+                        .unwrap()
+                        .tenc
+                        .default_constant_iv,
+                    oracle.tracks[0]
+                        .spec
+                        .protection
+                        .as_ref()
+                        .unwrap()
+                        .tenc
+                        .default_constant_iv,
+                    "the constant IV must match before comparing ciphertext"
+                );
+                assert_eq!(
+                    have.data, want.data,
+                    "{scheme} sample {index} ciphertext (same key and constant IV)"
+                );
+            }
+        }
+    }
+}
+
+/// The AV1 ISOBMFF binding (v1.3.0, private/specs/aom_av1_isobmff_binding.html,
+/// section 4.1) defines only `cenc` and `cbcs` subsample maps. `cens` and
+/// `cbc1` refuse `SubsamplePolicy::Video` rather than write a whole-sample map
+/// under that name.
+#[test]
+fn av1_under_undefined_schemes_is_refused() {
+    let clear = demux("src-av1.mp4");
+    for scheme in [CencScheme::Cens, CencScheme::Cbc1] {
+        let mut stage =
+            CencEncryptStage::new(KEY, EncryptConfig::new(scheme, KID, SubsamplePolicy::Video))
+                .expect("config");
+        let err = crate::cenc_support::run(&mut stage, &clear).expect_err("refused");
+        assert!(
+            matches!(err, transmux::Error::InvalidInput(_)),
+            "{scheme}: {err:?}"
+        );
+    }
 }
 
 const MULTI_KID_A: [u8; 16] = [
