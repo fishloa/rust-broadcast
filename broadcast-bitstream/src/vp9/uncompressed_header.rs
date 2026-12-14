@@ -699,14 +699,14 @@ impl Vp9FrameHeader {
         limits: Option<&Vp9Limits>,
     ) -> Result<Self> {
         let mut reader = broadcast_core::bits::BitReader::new(frame);
-        if let Some(limits) = limits {
-            if frame.len() > limits.max_sample_bytes() {
-                return Err(invalid(
-                    "frame length",
-                    frame.len() as u64,
-                    "the caller's frame limit",
-                ));
-            }
+        if let Some(limits) = limits
+            && frame.len() > limits.max_sample_bytes()
+        {
+            return Err(invalid(
+                "frame length",
+                frame.len() as u64,
+                "the caller's frame limit",
+            ));
         }
         let mut header = Self {
             frame_marker: 0,
@@ -788,8 +788,8 @@ impl Vp9FrameHeader {
         header.segmentation_params = Some(read_segmentation(&mut reader)?);
         let mi = size.map(|size| {
             (
-                (size.width() + MI_BLOCK_SIZE - 1) / MI_BLOCK_SIZE,
-                (size.height() + MI_BLOCK_SIZE - 1) / MI_BLOCK_SIZE,
+                size.width().div_ceil(MI_BLOCK_SIZE),
+                size.height().div_ceil(MI_BLOCK_SIZE),
             )
         });
         header.tile_info = Some(read_tile_info(&mut reader, mi)?);
@@ -849,10 +849,11 @@ fn read_color_config(
         read_flag(reader, "color_range")?
     };
     let (x, y) = if rgb {
-        if profile % FIRST_HIGH_DEPTH_PROFILE == 1 && profile <= LAST_CHROMA_PROFILE {
-            if read_flag(reader, "reserved_zero")? {
-                return Err(invalid("reserved_zero", 1, "0"));
-            }
+        if profile % FIRST_HIGH_DEPTH_PROFILE == 1
+            && profile <= LAST_CHROMA_PROFILE
+            && read_flag(reader, "reserved_zero")?
+        {
+            return Err(invalid("reserved_zero", 1, "0"));
         }
         (false, false)
     } else if profile % FIRST_HIGH_DEPTH_PROFILE == 1 && profile <= LAST_CHROMA_PROFILE {
@@ -958,10 +959,10 @@ fn read_inter_header(
         header.ref_frame_sign_bias = Some(bias);
         let mut found = None;
         let mut used_ref = false;
-        for slot in 0..REF_CANDIDATES {
+        for ref_index in &idx {
             if read_flag(reader, "found_ref")? {
                 used_ref = true;
-                found = state.and_then(|state| state.slot_size(idx[slot] as usize));
+                found = state.and_then(|state| state.slot_size(usize::from(*ref_index)));
                 break;
             }
         }

@@ -114,6 +114,8 @@ use broadcast_bitstream::vp9::{
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::ids::TrackId;
+#[cfg(test)]
+use broadcast_core::traits::Serialize;
 use bytes::Bytes;
 use isobmff::cenc::{KEY_LEN, SampleEncryptionEntry, SubSampleEntry, TrackEncryptionBox};
 
@@ -2080,7 +2082,13 @@ mod tests {
         let limits = Vp9Limits::for_profile(broadcast_core::Profile::Embedded);
         let mut cenc_sample = header.clone();
         cenc_sample.extend_from_slice(&[0x55; 21]);
-        let map = vp9_subsamples(CencScheme::Cenc, &cenc_sample, &limits).unwrap();
+        let map = vp9_subsamples(
+            CencScheme::Cenc,
+            &cenc_sample,
+            &limits,
+            &Vp9StreamState::default(),
+        )
+        .unwrap();
         assert_eq!(map.len(), 1);
         assert_eq!(
             (map[0].bytes_of_clear_data, map[0].bytes_of_protected_data),
@@ -2088,7 +2096,13 @@ mod tests {
         );
         let mut cbcs_sample = header;
         cbcs_sample.extend_from_slice(&[0x55; 20]);
-        let map = vp9_subsamples(CencScheme::Cbcs, &cbcs_sample, &limits).unwrap();
+        let map = vp9_subsamples(
+            CencScheme::Cbcs,
+            &cbcs_sample,
+            &limits,
+            &Vp9StreamState::default(),
+        )
+        .unwrap();
         assert_eq!(map.len(), 1);
         let clear = Vp9FrameHeader::parse(&cbcs_sample, None, None)
             .unwrap()
@@ -2098,7 +2112,66 @@ mod tests {
             map[0].bytes_of_protected_data as usize,
             cbcs_sample.len() - clear
         );
-        assert!(vp9_subsamples(CencScheme::Cbc1, &cenc_sample, &limits).is_err());
+        assert!(
+            vp9_subsamples(
+                CencScheme::Cbc1,
+                &cenc_sample,
+                &limits,
+                &Vp9StreamState::default()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn vp9_subsamples_split_a_superframe() {
+        let bits = "10000010".to_owned()
+            + "01001001"
+            + "10000011"
+            + "01000010"
+            + "0000"
+            + "0000000000000111"
+            + "0000000000000111"
+            + "0"
+            + "1"
+            + "0"
+            + "00"
+            + "000000"
+            + "000"
+            + "0"
+            + "00000000"
+            + "000"
+            + "0"
+            + "0"
+            + "0000000000000010"
+            + "0000000";
+        let mut header = Vec::new();
+        for chunk in bits.as_bytes().chunks(8) {
+            header.push(
+                chunk
+                    .iter()
+                    .fold(0u8, |value, bit| (value << 1) | u8::from(*bit == b'1')),
+            );
+        }
+        let limits = Vp9Limits::for_profile(broadcast_core::Profile::Embedded);
+        let mut payload = header;
+        payload.extend_from_slice(&[0x33; 16]);
+        let index = SuperframeIndex::new(&[payload.len(), payload.len()]).unwrap();
+        let mut sample = payload.clone();
+        sample.extend_from_slice(&payload);
+        index.serialize_append(&mut sample).unwrap();
+        let map = vp9_subsamples(
+            CencScheme::Cenc,
+            &sample,
+            &limits,
+            &Vp9StreamState::default(),
+        )
+        .expect("superframe map");
+        assert_eq!(
+            map.len(),
+            3,
+            "one entry per frame plus the trailing clear index"
+        );
     }
 
     #[test]
