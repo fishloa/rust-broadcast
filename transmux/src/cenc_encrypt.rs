@@ -37,6 +37,15 @@
 //! protects them; for `cbc1` the tools differ, so `cbc1` protects them), in
 //! `private/specs-verified/de-facto/isobmff/cenc.md` section 3.
 //!
+//! For an AV1 track under `cenc` or `cbcs` and [`SubsamplePolicy::Video`], the
+//! map leaves every OBU header and size field, temporal delimiter, sequence
+//! header, frame header, tile-size field, metadata and padding OBU clear, and
+//! protects only tile data as required by the AV1 Codec ISO Media File Format
+//! Binding 1.3.0 §4.1 (`private/specs/aom_av1_isobmff_binding.html`). A sample
+//! whose tile data cannot be located keeps the whole sample protected and is
+//! counted for [`CencEncryptStage::take_damage`]. `cens` and `cbc1` have no AV1
+//! map in the binding and are refused under `Video`.
+//!
 //! The slice header of an AVC slice is found with
 //! [`broadcast_bitstream::slice_header::AvcParamSets::slice_header_len`] from the
 //! parameter sets of the track's `avcC` and of the sample itself. A slice whose
@@ -83,9 +92,12 @@ use crate::ir::{SampleProtection, TrackProtection};
 use crate::mux_stage::MuxInput;
 use crate::pipeline::CodecConfig;
 use broadcast_bitstream::annexb::{NAL_LENGTH_SIZE, iter_length_prefixed_nals};
+use broadcast_bitstream::av1::{Av1Limits, FrameTracker, tile_data_ranges, walk_low_overhead};
+use broadcast_bitstream::findings::Findings;
 use broadcast_bitstream::hevc_slice_header::HevcParamSets;
 use broadcast_bitstream::nal::{NalCodec, is_vcl_nal};
 use broadcast_bitstream::slice_header::AvcParamSets;
+use broadcast_core::Profile;
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::ids::TrackId;
@@ -326,12 +338,20 @@ pub struct CencEncryptStage {
     explicit_pos: usize,
     ranges: BTreeMap<u128, u128>,
     counter_end: u128,
-    tracks: BTreeMap<TrackId, Option<TrackNal>>,
+    tracks: BTreeMap<TrackId, TrackCenc>,
     ready: VecDeque<MuxInput>,
     unlocated_slice_headers: u64,
     damage: Option<Damage>,
     wide_saiz_samples: u64,
     wide_saiz_damage: Option<Damage>,
+}
+
+/// The NAL layout and parameter sets a NAL-carried track needs, or the
+/// sequence header state an AV1 track needs, for its subsample map.
+#[derive(Debug)]
+struct TrackCenc {
+    nal: Option<TrackNal>,
+    av1: Option<FrameTracker>,
 }
 
 /// The NAL layout of a track and the parameter sets its slice headers need.
@@ -415,6 +435,21 @@ impl TrackNal {
             }
         }
     }
+}
+
+fn av1_limits() -> Av1Limits {
+    Av1Limits::for_profile(Profile::Headend)
+}
+
+fn av1_tracker(config: &isobmff::av1::Av1ConfigurationBox) -> FrameTracker {
+    let limits = av1_limits();
+    let mut findings = Findings::new();
+    let obus = walk_low_overhead(&config.config_obus, &limits, &mut findings);
+    let mut tracker = FrameTracker::new();
+    for obu in &obus {
+        tracker.push(obu, &limits, &mut findings);
+    }
+    tracker
 }
 
 /// Manual `Debug`: redacts the bound content key (a derived `Debug` would
@@ -574,9 +609,17 @@ impl CencEncryptStage {
             });
         }
         let scheme = self.cfg.scheme;
-        let nal = self.tracks.get_mut(&track).and_then(|nal| nal.as_mut());
-        let (subsamples, unlocated) = match (self.cfg.subsample, nal) {
-            (SubsamplePolicy::Video, Some(nal)) => {
+        let codec_state = self.tracks.get_mut(&track);
+        let (subsamples, unlocated) = match (self.cfg.subsample, codec_state) {
+            (SubsamplePolicy::Video, Some(state)) if state.av1.is_some() => {
+                let tracker = state.av1.as_mut().expect("AV1 track state");
+                match av1_subsamples(scheme, &sample.data, tracker) {
+                    Ok(entries) => (entries, 0),
+                    Err(_) => (Vec::new(), 1),
+                }
+            }
+            (SubsamplePolicy::Video, Some(state)) if state.nal.is_some() => {
+                let nal = state.nal.as_mut().expect("NAL track state");
                 let codec = nal.codec;
                 let mut locate = |unit: &[u8], vcl: bool| {
                     if vcl {
@@ -777,21 +820,27 @@ impl Stage for CencEncryptStage {
                     });
                 }
                 if self.cfg.subsample == SubsamplePolicy::Video
-                    && matches!(spec.config, CodecConfig::Av1 { .. })
+                    && matches!(&spec.config, CodecConfig::Av1 { .. })
+                    && !matches!(self.cfg.scheme, CencScheme::Cenc | CencScheme::Cbcs)
                 {
                     return Err(Error::InvalidInput(concat!(
-                        "an AV1 track needs a subsample map that keeps every OBU header, frame header and ",
-                        "tile-size field clear (AV1 ISOBMFF binding 1.3.0 section 4.1), which this crate ",
-                        "does not build: use SubsamplePolicy::WholeSample to protect it in full",
+                        "only cenc and cbcs define an AV1 subsample map (AV1 ISOBMFF binding 1.3.0 ",
+                        "section 4.1): use SubsamplePolicy::WholeSample for this scheme",
                     )));
                 }
-                let nal = TrackNal::for_config(&spec.config);
+                let state = TrackCenc {
+                    nal: TrackNal::for_config(&spec.config),
+                    av1: match &spec.config {
+                        CodecConfig::Av1 { config, .. } => Some(av1_tracker(config)),
+                        _ => None,
+                    },
+                };
                 spec.protection = Some(TrackProtection::new(
                     self.cfg.scheme,
                     self.tenc.clone(),
                     self.cfg.constant_iv_senc,
                 ));
-                self.tracks.insert(spec.track_id, nal);
+                self.tracks.insert(spec.track_id, state);
                 self.ready.push_back(MuxInput::Track(spec));
             }
             MuxInput::Sample { track, sample } => self.encrypt_sample(track, sample)?,
@@ -943,6 +992,56 @@ pub(crate) struct NalMap {
     pub(crate) unlocated: u64,
 }
 
+/// Build the AV1 subsample map of one sample from the tile-data ranges of its
+/// temporal unit (AV1 Codec ISO Media File Format Binding 1.3.0 §4.1,
+/// `private/specs/aom_av1_isobmff_binding.html`).
+///
+/// Under `cenc` each protected range is the whole 16-byte blocks ending on the
+/// tile's last byte, and a tile shorter than one block joins the clear run;
+/// under `cbcs` the whole tile is the protected range, with the pattern applied
+/// inside it by the cipher core. Every OBU header, size field, frame header,
+/// tile-size field and other OBU stays clear because only the ranges returned
+/// by the bitstream layer are protected.
+fn av1_subsamples(
+    scheme: CencScheme,
+    data: &[u8],
+    tracker: &mut FrameTracker,
+) -> Result<Vec<SubSampleEntry>> {
+    let ranges = tile_data_ranges(data, tracker, &av1_limits()).map_err(|_| {
+        Error::InvalidInput("AV1 tile data could not be located for a subsample map")
+    })?;
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    for range in ranges {
+        let protected = match scheme {
+            CencScheme::Cenc => range.len() - range.len() % KEY_LEN,
+            CencScheme::Cbcs => range.len(),
+            _ => return Err(Error::InvalidInput("no AV1 subsample map for this scheme")),
+        };
+        if protected == 0 {
+            continue;
+        }
+        let clear = range.start.saturating_sub(cursor) + (range.len() - protected);
+        push_entry(&mut out, clear, protected)?;
+        cursor = range.end;
+    }
+    if cursor < data.len() {
+        push_entry(&mut out, data.len() - cursor, 0)?;
+    }
+    let total: usize = out
+        .iter()
+        .map(|entry| {
+            usize::from(entry.bytes_of_clear_data) + entry.bytes_of_protected_data as usize
+        })
+        .sum();
+    if total != data.len() {
+        return Err(Error::InvalidInput(
+            "AV1 subsample map does not cover the whole sample",
+        ));
+    }
+    Ok(out)
+}
+
 /// Build a NAL-aware subsample map for one sample's length-prefixed NAL data:
 /// each VCL NAL's 4-byte length prefix + `codec`'s NAL header is clear, and the
 /// remainder of the NAL (its payload) is protected (Common Encryption, de
@@ -1084,7 +1183,7 @@ const HEADER_PROBE_BYTES: usize = 16;
 const HEADER_PROBE_GROWTH: usize = 2;
 
 /// What a [`Damage`] from [`CencEncryptStage::take_damage`] names.
-const UNLOCATED_SLICE_HEADER: &str = "slice header end (kept protected)";
+const UNLOCATED_SLICE_HEADER: &str = "subsample clear ranges (kept protected)";
 
 /// What the [`Damage`] for a sample whose auxiliary information needs `saiz`'s
 /// 16-bit form names: written, but not read by Bento4 1.6 or GPAC 26.07.

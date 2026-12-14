@@ -310,8 +310,8 @@ fn tile_data_ranges_match_the_tile_spans_and_cover_each_sample() {
                 ObuType::TileGroup => {
                     let header = current.as_ref().expect("frame header first");
                     let tile_info = header.tile_info().expect("tile info");
-                    let layout =
-                        TileGroupLayout::parse(obu.payload(), &tile_info, &limits()).expect("layout");
+                    let layout = TileGroupLayout::parse(obu.payload(), &tile_info, &limits())
+                        .expect("layout");
                     for tile in layout.tiles() {
                         let start = obu.payload_offset() + tile.offset();
                         expected.push(start..start + tile.len());
@@ -328,7 +328,11 @@ fn tile_data_ranges_match_the_tile_spans_and_cover_each_sample() {
             at = range.end;
         }
         assert!(at <= sample.len(), "tile ranges exceed the sample");
-        let clear_bytes = sample.len() - expected.iter().map(|range| range.end - range.start).sum::<usize>();
+        let clear_bytes = sample.len()
+            - expected
+                .iter()
+                .map(|range| range.end - range.start)
+                .sum::<usize>();
         assert!(clear_bytes > 0, "headers and tile-size fields stay clear");
         multi_tile_samples += usize::from(expected.len() > 1);
     }
