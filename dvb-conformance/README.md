@@ -114,7 +114,7 @@ stepped, a packet moved to another PID), and the unfaulted capture must raise
 none of that indicator. Where TSDuck reports the same fault (`tsp -P
 continuity`, `tsanalyze`) the test asserts it agrees. *Hand-built streams only*
 means no real or derived stream raises the indicator yet; those are proved in
-`src/tests.rs` alone. The clean real captures raise no priority-1 or priority-2
+`src/tests/mod.rs` alone. The clean real captures raise no priority-1 or priority-2
 indicator (`clean_real_captures_raise_no_priority_one_or_two_indicator`).
 
 ### Priority 1 (Table 5.0a)

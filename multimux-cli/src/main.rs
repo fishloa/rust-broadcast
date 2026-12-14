@@ -164,7 +164,7 @@ fn build_config(cli: Cli) -> Result<Config> {
     let rtsp_url = cli.rtsp.ok_or_else(|| {
         MultimuxError::config_invalid(
             ConfigField::Rtsp,
-            "either --config <FILE> or --rtsp <URL> --name <NAME> is required".into(),
+            "either --config <FILE> or --rtsp <URL> --name <NAME> is required",
         )
     })?;
     // clap's `requires = "name"` on `--rtsp` guarantees `cli.name` is present

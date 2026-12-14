@@ -306,7 +306,7 @@ const NON_STATIC_NAME_ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "multimux",
-        "src/route.rs",
+        "src/route/mod.rs",
         "Route::name is the route's configured name, not an enum label",
     ),
     (

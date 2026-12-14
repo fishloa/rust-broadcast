@@ -53,12 +53,12 @@ async fn h2c_fetches_playlist_and_blocking_reload_over_one_connection() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         app,
         token.clone(),
-        Duration::from_secs(10),
-        Duration::from_secs(30),
+        crate::origin::ServeOptions::new(Duration::from_secs(10), Duration::from_secs(30)),
+        crate::origin::default_accept_source(),
     ));
 
     wait_for_port(addr).await;
@@ -92,12 +92,12 @@ async fn http1_client_still_works() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
-    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
         listener,
         app,
         token.clone(),
-        Duration::from_secs(10),
-        Duration::from_secs(30),
+        crate::origin::ServeOptions::new(Duration::from_secs(10), Duration::from_secs(30)),
+        crate::origin::default_accept_source(),
     ));
 
     wait_for_port(addr).await;

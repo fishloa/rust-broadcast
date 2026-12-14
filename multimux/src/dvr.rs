@@ -473,22 +473,22 @@ impl DvrConfig {
             return Ok(());
         }
         if self.archive_root.is_empty() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::ArchiveRoot,
-                reason: "archive_root must be set when DVR is enabled".to_string(),
-            });
+            return Err(crate::config::invalid(
+                ConfigField::ArchiveRoot,
+                "archive_root must be set when DVR is enabled".to_string(),
+            ));
         }
         if self.catchup_concurrent_scans == 0 {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::Dvr,
-                reason: "catchup_concurrent_scans must be at least 1".to_string(),
-            });
+            return Err(crate::config::invalid(
+                ConfigField::Dvr,
+                "catchup_concurrent_scans must be at least 1".to_string(),
+            ));
         }
         if self.lock_retry_max_ms < self.lock_retry_first_ms {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::Dvr,
-                reason: "lock_retry_max_ms must not be below lock_retry_first_ms".to_string(),
-            });
+            return Err(crate::config::invalid(
+                ConfigField::Dvr,
+                "lock_retry_max_ms must not be below lock_retry_first_ms".to_string(),
+            ));
         }
         self.archive_config(ArchiveContainer::Ts, Duration::from_secs(1), 0)
             .validate()
@@ -788,10 +788,7 @@ fn family_error(error: FamilyError) -> MultimuxError {
         FamilyError::Read {
             archive, source, ..
         } => MultimuxError::ArchiveRead { archive, source },
-        _ => MultimuxError::ConfigInvalid {
-            field: ConfigField::Dvr,
-            reason: error.to_string(),
-        },
+        _ => crate::config::invalid(ConfigField::Dvr, error.to_string()),
     }
 }
 

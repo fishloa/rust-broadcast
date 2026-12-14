@@ -193,3 +193,7 @@ pub mod push_negotiate;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod push_rtsp_wire;
+#[path = "seam_tests/support.rs"]
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod support;

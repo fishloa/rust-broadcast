@@ -907,9 +907,11 @@ mod tests {
         ));
         let call_count = Arc::new(AtomicUsize::new(0));
         let attempt = always_fails(
-            || MultimuxError::ConfigInvalid {
-                field: crate::error::ConfigField::RoutesInput,
-                reason: "rtp/udp: invalid config: udp.sdp".into(),
+            || {
+                crate::config::invalid(
+                    crate::error::ConfigField::RoutesInput,
+                    "rtp/udp: invalid config: udp.sdp",
+                )
             },
             call_count.clone(),
         );

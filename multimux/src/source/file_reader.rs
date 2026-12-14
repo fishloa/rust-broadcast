@@ -647,32 +647,8 @@ const FILE_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
         None => core::num::NonZeroUsize::MIN,
     };
 
-/// The Matroska hostile-input caps stated here (the library supplies none).
-const MKV_MAX_DEPTH: u32 = 32;
-const MKV_MAX_ELEMENT_BYTES: u64 = 256 * 1024 * 1024;
-const MKV_MAX_CHILDREN: u32 = 1_000_000;
-const MKV_MAX_MASTER_BYTES: u64 = 16 * 1024 * 1024;
-const MKV_MAX_TRACKS: u32 = 256;
-const MKV_MAX_LACE_FRAMES: u32 = 256;
-const MKV_MAX_CUES: u32 = 1_000_000;
-const MKV_MAX_CLUSTERS: u32 = 1_000_000;
-const MKV_MAX_BLOCK_HEADER_BYTES: u64 = 64 * 1024;
-const MKV_MAX_READ_BYTES: u64 = 1024 * 1024;
-const MKV_MAX_RESYNC_BYTES: u64 = 1024 * 1024;
-
 fn matroska_limits() -> broadcast_matroska::Limits {
-    broadcast_matroska::Limits::for_profile(broadcast_core::Profile::Headend)
-        .with_max_depth(MKV_MAX_DEPTH)
-        .with_max_element_bytes(MKV_MAX_ELEMENT_BYTES)
-        .with_max_children(MKV_MAX_CHILDREN)
-        .with_max_master_bytes(MKV_MAX_MASTER_BYTES)
-        .with_max_tracks(MKV_MAX_TRACKS)
-        .with_max_lace_frames(MKV_MAX_LACE_FRAMES)
-        .with_max_cues(MKV_MAX_CUES)
-        .with_max_clusters(MKV_MAX_CLUSTERS)
-        .with_max_block_header_bytes(MKV_MAX_BLOCK_HEADER_BYTES)
-        .with_max_read_bytes(MKV_MAX_READ_BYTES)
-        .with_max_resync_bytes(MKV_MAX_RESYNC_BYTES)
+    broadcast_matroska::Limits::for_file_pipeline(broadcast_core::Profile::Headend)
 }
 
 /// The Matroska stage policy for a file of `total_len` bytes.

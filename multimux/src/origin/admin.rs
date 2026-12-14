@@ -78,7 +78,6 @@
 //! ingest supervisor is told to stop. This is a graceful drain, not an
 //! abrupt disconnect: no in-flight response is ever cut off mid-body.
 
-use crate::route::RouteConfig;
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -472,30 +471,7 @@ impl RouteRegistry {
                 )
             })
             .collect::<crate::Result<Vec<_>>>()?;
-        let route_config = RouteConfig::default()
-            .with_target_duration(self.ctx.base_config.target_duration)
-            .with_part_target(self.ctx.base_config.part_target)
-            .with_window_segments(self.ctx.base_config.window_segments)
-            .with_container(super::route_container(route))
-            .with_ts_cut_policy(route.ts_hls_cut.into())
-            .with_ts_idr_fallback(route.ts_hls_idr_fallback)
-            .with_program_date_time(self.ctx.base_config.program_date_time)
-            .with_hold_cold_playlist(self.ctx.base_config.hold_cold_playlist)
-            .with_declared_bandwidth_bps(route.declared_bandwidth_bps)
-            .with_audio_renditions(route.audio_renditions.clone())
-            .with_closed_caption_overrides(route.closed_caption_overrides.clone())
-            .with_audio_rendition_sources(route.audio_rendition_sources.clone())
-            .with_audio_profiles(route.audio_profiles.clone())
-            .with_subtitles(route.subtitles);
-        // Issue #900 — see the identical fix (and its own doc) in
-        // `super::serve_with_registry_impl`'s per-route loop; this is the
-        // admin-API (`POST /admin/routes`/reload) equivalent.
-        let store = Arc::new(
-            RouteHandle::new(route_config)
-                .with_archive_floors(archive_floors)
-                .with_name(route.name.clone())
-                .with_dvr(route.dvr.clone()),
-        );
+        let store = super::route_handle_for(route, &self.ctx.base_config, archive_floors);
         if let Some(old) = continues {
             store.continue_from(old);
         }
@@ -600,14 +576,14 @@ impl RouteRegistry {
                     route = %route.name,
                     "building the router for a new route panicked; the route was not added"
                 );
-                return Err(crate::MultimuxError::ConfigInvalid {
-                    field: crate::error::ConfigField::Routes,
-                    reason: format!(
+                return Err(crate::config::invalid(
+                    crate::error::ConfigField::Routes,
+                    format!(
                         "route {:?} could not be mounted (its outputs produce a conflicting  \
                         router path)",
                         route.name
                     ),
-                });
+                ));
             }
         };
 
@@ -717,12 +693,11 @@ impl RouteRegistry {
     /// `add_route`.
     pub(crate) async fn reload(&self) -> crate::Result<ReloadSummary> {
         let Some(path) = self.config_path.clone() else {
-            return Err(crate::MultimuxError::ConfigInvalid {
-                field: crate::error::ConfigField::AdminReload,
-                reason: "no config file path known for this process (config was not loaded via \
-                         a `serve_config_file*` entry point)"
-                    .into(),
-            });
+            return Err(crate::config::invalid(
+                crate::error::ConfigField::AdminReload,
+                "no config file path known for this process (config was not loaded via \
+                         a `serve_config_file*` entry point)",
+            ));
         };
         let new_config = Config::from_json_file(&path)?;
         let (_names, global, plan, added_floors) = loop {
@@ -843,11 +818,10 @@ impl RouteRegistry {
                 );
                 drop(prepared);
                 self.restore_retired(&retired_routes, &retired_stores).await;
-                return Err(crate::MultimuxError::ConfigInvalid {
-                    field: crate::error::ConfigField::Routes,
-                    reason: "the reloaded routes could not be mounted (a conflicting router path)"
-                        .into(),
-                });
+                return Err(crate::config::invalid(
+                    crate::error::ConfigField::Routes,
+                    "the reloaded routes could not be mounted (a conflicting router path)",
+                ));
             }
         };
 
@@ -1070,28 +1044,9 @@ impl TestHooks {
 /// lock across it (see this module's own "Concurrency" docs).
 async fn drain_route(runtime: RouteRuntime) {
     runtime.cancel.cancel();
-    let abort_handle = runtime.handle.abort_handle();
-    if tokio::time::timeout(SUPERVISOR_SHUTDOWN_GRACE, runtime.handle)
-        .await
-        .is_err()
-    {
-        tracing::warn!(
-            "admin: route supervisor task did not exit within the shutdown grace period; \
-             aborting"
-        );
-        abort_handle.abort();
-    }
+    super::join_supervisor(runtime.handle, "admin: route supervisor").await;
     for h in runtime.push_handles {
-        let abort_handle = h.abort_handle();
-        if tokio::time::timeout(SUPERVISOR_SHUTDOWN_GRACE, h)
-            .await
-            .is_err()
-        {
-            tracing::warn!(
-                "admin: push task did not exit within the shutdown grace period; aborting"
-            );
-            abort_handle.abort();
-        }
+        super::join_supervisor(h, "admin: push task").await;
     }
 }
 
@@ -1637,6 +1592,7 @@ mod tests {
     use super::*;
     use crate::config::InputSpec;
     use crate::dvr::DvrConfig;
+    use crate::route::RouteConfig;
 
     fn ctx_for_tests() -> RegistryContext {
         let http_limits = HttpLimits::default();
@@ -1678,6 +1634,27 @@ mod tests {
         // The lock must still be usable — this is what the poisoning broke.
         // The lock must still be usable — poisoning is what bricked this.
         let _routes = registry.list_routes();
+    }
+
+    /// A route added through admin must carry the base config's warm limit and
+    /// blocking wait, and name its input kind for damage metrics.
+    #[tokio::test]
+    async fn add_route_carries_the_base_config_route_settings() {
+        let ctx = RegistryContext {
+            base_config: Config::default()
+                .with_blocking_wait_timeout(std::time::Duration::from_secs(11))
+                .with_max_concurrent_warms_per_route(3),
+            ..ctx_for_tests()
+        };
+        let registry = RouteRegistry::new(ctx, None);
+        registry
+            .add_route(rtsp_route("cam", "rtsp://127.0.0.1:554/s"))
+            .await
+            .expect("add");
+        let store = Arc::clone(&registry.inner.read().get("cam").expect("route").store);
+        assert_eq!(store.blocking_wait(), std::time::Duration::from_secs(11));
+        assert_eq!(store.warm_permits(), 3);
+        assert_eq!(store.input_kind(), "rtsp");
     }
 
     /// Lets every spawned task run until it is blocked. On the current-thread test runtime this

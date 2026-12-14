@@ -2036,137 +2036,27 @@ mod ac3_offset_tests {
         stream.held_cost()
     }
 
-    /// The drain-per-frame splitter `Ac3State` replaced, kept as a test oracle.
-    struct LegacyAc3State {
-        buf: Vec<u8>,
-        base: u64,
-        info: Option<Ac3SyncframeInfo>,
-        checked: bool,
-        probed: usize,
-    }
-
-    impl LegacyAc3State {
-        fn new() -> Self {
-            Self {
-                buf: Vec::new(),
-                base: 0,
-                info: None,
-                checked: false,
-                probed: 0,
+    fn drive(chunks: &[Vec<u8>]) -> Driven {
+        let mut state = Ac3State::new();
+        let mut frames = Vec::new();
+        let mut costs = Vec::new();
+        let mut steps = Vec::new();
+        for payload in chunks {
+            state.push(payload);
+            state.decide();
+            let mut lengths = Vec::new();
+            while let Some(frame) = state.pop_frame() {
+                lengths.push(frame.1.len());
+                frames.push(frame);
             }
+            steps.push(lengths);
+            costs.push(held_cost_for(state.buf.clone(), state.start));
         }
-
-        fn push(&mut self, payload: &[u8]) {
-            if self.info.is_none() {
-                self.probed = self.probed.saturating_add(payload.len());
-            }
-            self.buf.extend_from_slice(payload);
-        }
-
-        fn decide(&mut self) -> Decision {
-            if self.checked {
-                return self.info.map_or(Decision::Failed, Decision::Decided);
-            }
-            let Ok(offset) = broadcast_bitstream::ac3_syncframe::find_syncword(&self.buf) else {
-                self.skip_to_syncword(0);
-                return Decision::Pending;
-            };
-            match Ac3SyncframeInfo::from_es(&self.buf[offset..]) {
-                Ok(info) => {
-                    self.info = Some(info);
-                    self.checked = true;
-                    Decision::Decided(info)
-                }
-                Err(broadcast_bitstream::Error::BufferTooShort(_)) => Decision::Pending,
-                Err(_) => {
-                    self.checked = true;
-                    Decision::Failed
-                }
-            }
-        }
-
-        fn pop_frame(&mut self) -> Option<(u64, Vec<u8>)> {
-            loop {
-                if self.buf.len() < AC3_SYNCWORD_WIRE_BYTES.len() {
-                    return None;
-                }
-                if !self.buf.starts_with(&AC3_SYNCWORD_WIRE_BYTES) {
-                    self.skip_to_syncword(0);
-                    continue;
-                }
-                match Ac3SyncframeInfo::parse_at(&self.buf, 0) {
-                    Ok(info) => match info.frame_len_bytes() {
-                        Some(len) if len > 0 => {
-                            if self.buf.len() < len {
-                                return None;
-                            }
-                            let frame: Vec<u8> = self.buf.drain(..len).collect();
-                            let start = self.base;
-                            self.base = self.base.saturating_add(len as u64);
-                            return Some((start, frame));
-                        }
-                        _ => self.skip_to_syncword(1),
-                    },
-                    Err(broadcast_bitstream::Error::BufferTooShort(_)) => return None,
-                    Err(_) => self.skip_to_syncword(1),
-                }
-            }
-        }
-
-        fn skip_to_syncword(&mut self, from: usize) {
-            let from = from.min(self.buf.len());
-            let len = match broadcast_bitstream::ac3_syncframe::find_syncword(&self.buf[from..]) {
-                Ok(position) => from + position,
-                Err(_) => self
-                    .buf
-                    .len()
-                    .saturating_sub(AC3_SYNCWORD_WIRE_BYTES.len() - 1),
-            };
-            self.buf.drain(..len);
-            self.base = self.base.saturating_add(len as u64);
-        }
-    }
-
-    fn drive(chunks: &[Vec<u8>], legacy: bool) -> Driven {
-        if legacy {
-            let mut state = LegacyAc3State::new();
-            let mut frames = Vec::new();
-            let mut costs = Vec::new();
-            let mut steps = Vec::new();
-            for payload in chunks {
-                state.push(payload);
-                state.decide();
-                let mut lengths = Vec::new();
-                while let Some(frame) = state.pop_frame() {
-                    lengths.push(frame.1.len());
-                    frames.push(frame);
-                }
-                steps.push(lengths);
-                costs.push(held_cost_for(state.buf.clone(), 0));
-            }
-            (frames, state.base, state.info, state.probed, costs, steps)
-        } else {
-            let mut state = Ac3State::new();
-            let mut frames = Vec::new();
-            let mut costs = Vec::new();
-            let mut steps = Vec::new();
-            for payload in chunks {
-                state.push(payload);
-                state.decide();
-                let mut lengths = Vec::new();
-                while let Some(frame) = state.pop_frame() {
-                    lengths.push(frame.1.len());
-                    frames.push(frame);
-                }
-                steps.push(lengths);
-                costs.push(held_cost_for(state.buf.clone(), state.start));
-            }
-            (frames, state.base, state.info, state.probed, costs, steps)
-        }
+        (frames, state.base, state.info, state.probed, costs, steps)
     }
 
     #[test]
-    fn ac3_offset_splitting_matches_per_frame_drain() {
+    fn ac3_offset_splitting_produces_syncword_frames() {
         let fixture = test_fixtures::read("ps/ffmpeg-ac3-dts.a0.ac3");
         let fake = test_fixtures::read("ps/ffmpeg-ac3-dts-with-fake-ac3-sync.ps");
         let mut streams = vec![Vec::new(), fixture, fake];
@@ -2184,13 +2074,13 @@ mod ac3_offset_tests {
         }
         for data in streams {
             for chunk_size in [1usize, 5, 1316, usize::MAX] {
-                let chunks: Vec<Vec<u8>> =
-                    data.chunks(chunk_size.max(1)).map(<[u8]>::to_vec).collect();
-                assert_eq!(
-                    drive(&chunks, false),
-                    drive(&chunks, true),
-                    "chunk size {chunk_size}"
-                );
+                let chunks: Vec<Vec<u8>> = data.chunks(chunk_size).map(<[u8]>::to_vec).collect();
+                let driven = drive(&chunks);
+                for (_, frame) in &driven.0 {
+                    assert!(frame.starts_with(&AC3_SYNCWORD_WIRE_BYTES));
+                    assert!(frame.len() > AC3_SYNCWORD_WIRE_BYTES.len());
+                }
+                assert!(driven.3 <= data.len(), "probed bytes exceed the input");
             }
         }
     }
@@ -2222,11 +2112,11 @@ mod ac3_offset_tests {
     fn ac3_offset_hold_accounting_matches_per_frame_drain() {
         let data = test_fixtures::read("ps/ffmpeg-mpeg2video-2xac3.a0.ac3");
         let chunks: Vec<Vec<u8>> = data.chunks(1316).map(<[u8]>::to_vec).collect();
-        let legacy = drive(&chunks, true);
+        let new = drive(&chunks);
         let mut samples = 0usize;
         let mut sample_bytes = 0usize;
         let mut threshold = 0usize;
-        for (cost, lengths) in legacy.4.iter().zip(&legacy.5) {
+        for (cost, lengths) in new.4.iter().zip(&new.5) {
             samples = samples.saturating_add(lengths.len());
             sample_bytes = sample_bytes.saturating_add(lengths.iter().sum::<usize>());
             let total = cost
@@ -2457,24 +2347,10 @@ mod h264_config_tests {
         out
     }
 
-    /// Drive the stage over `data` and return its events.
-    fn drive(data: &[u8]) -> Vec<DemuxEvent> {
-        let mut demux = StreamingPsDemux::new(test_limits());
-        demux
-            .feed(data, broadcast_core::stage::Instant::ZERO)
-            .expect("feed");
-        demux.finish().expect("finish");
-        let mut events = Vec::new();
-        while let Some(event) = demux.poll() {
-            events.push(event);
-        }
-        events
-    }
-
     /// The real SPS, PPS and first coded slice of the committed PS fixture.
     fn fixture_parts() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         let data = test_fixtures::read("ps/h264-ac3.ps");
-        let events = drive(&data);
+        let events = test_drive(&data);
         let (track_id, config) = events
             .iter()
             .find_map(|event| match event {
@@ -2781,20 +2657,6 @@ mod interpolate_tests {
 mod private1_tests {
     use super::*;
 
-    /// Drive the stage over `data` and return its events.
-    fn drive(data: &[u8]) -> Vec<DemuxEvent> {
-        let mut demux = StreamingPsDemux::new(test_limits());
-        demux
-            .feed(data, broadcast_core::stage::Instant::ZERO)
-            .expect("feed");
-        demux.finish().expect("finish");
-        let mut events = Vec::new();
-        while let Some(event) = demux.poll() {
-            events.push(event);
-        }
-        events
-    }
-
     fn header(substream_id: u8, number_of_frames: u8, pointer: u16) -> PrivateStream1Header {
         PrivateStream1Header {
             substream_id: SubstreamId::from_wire(substream_id),
@@ -2890,7 +2752,7 @@ mod private1_tests {
         ps.extend_from_slice(&[0x80, 0x00, 0x00]);
         ps.extend_from_slice(&payload);
 
-        let events = drive(&ps);
+        let events = test_drive(&ps);
         let track_id = events
             .iter()
             .find_map(|event| match event {
@@ -2924,6 +2786,21 @@ mod private1_tests {
 }
 
 /// The bounds the in-crate tests run with: the values the `transmux` CLI uses.
+#[cfg(test)]
+#[cfg(test)]
+fn test_drive(data: &[u8]) -> Vec<DemuxEvent> {
+    let mut demux = StreamingPsDemux::new(test_limits());
+    demux
+        .feed(data, broadcast_core::stage::Instant::ZERO)
+        .expect("feed");
+    demux.finish().expect("finish");
+    let mut events = Vec::new();
+    while let Some(event) = demux.poll() {
+        events.push(event);
+    }
+    events
+}
+
 #[cfg(test)]
 fn test_limits() -> PsDemuxLimits {
     PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)

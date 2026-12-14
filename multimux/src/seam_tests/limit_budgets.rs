@@ -245,12 +245,12 @@ async fn a_whole_body_response_keeps_its_content_length() {
             .expect("bind");
         let addr = listener.local_addr().expect("local addr");
         let token = tokio_util::sync::CancellationToken::new();
-        let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
+        let serve = tokio::spawn(crate::origin::serve_hyper_util_with(
             listener,
             app,
             token.clone(),
-            Duration::from_secs(10),
-            Duration::from_secs(30),
+            crate::origin::ServeOptions::new(Duration::from_secs(10), Duration::from_secs(30)),
+            crate::origin::default_accept_source(),
         ));
         test_fixtures::process::wait_for_port(addr).await;
 
