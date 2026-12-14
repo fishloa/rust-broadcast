@@ -168,6 +168,14 @@ impl FrameTracker {
         self.current.as_ref()
     }
 
+    /// Forget the open frame without losing the sequence header or reference
+    /// slots, so a new sample can start with its own tile groups.
+    pub fn reset_open_frame(&mut self) {
+        self.current = None;
+        self.next_tile = None;
+        self.seen_frame_header = false;
+    }
+
     /// Take one OBU. Returns the frame header when this OBU started a new
     /// frame (a frame header before any sequence header is not read).
     ///

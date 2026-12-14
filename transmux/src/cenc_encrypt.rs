@@ -841,12 +841,17 @@ impl Stage for CencEncryptStage {
                     }
                 }
                 let nal = TrackNal::for_config(&spec.config);
-                if let CodecConfig::Av1 { config, .. } = &spec.config {
+                if self.cfg.subsample == SubsamplePolicy::Video
+                    && matches!(&spec.config, CodecConfig::Av1 { .. })
+                    && matches!(self.cfg.scheme, CencScheme::Cenc | CencScheme::Cbcs)
+                {
                     let limits = self
                         .cfg
                         .av1_limits
                         .ok_or(Error::InvalidInput(AV1_LIMITS_REQUIRED))?;
-                    self.av1.insert(spec.track_id, av1_tracker(config, &limits));
+                    if let CodecConfig::Av1 { config, .. } = &spec.config {
+                        self.av1.insert(spec.track_id, av1_tracker(config, &limits));
+                    }
                 }
                 spec.protection = Some(TrackProtection::new(
                     self.cfg.scheme,

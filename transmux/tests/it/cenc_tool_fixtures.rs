@@ -491,6 +491,26 @@ fn av1_video_without_caller_limits_is_refused() {
     }
 }
 
+/// Whole-sample protection has no tile walk, so it needs no AV1 limits.
+#[test]
+fn av1_whole_sample_needs_no_limits_and_decrypts() {
+    let clear = demux("src-av1.mp4");
+    let mut stage = CencEncryptStage::new(
+        KEY,
+        EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::WholeSample),
+    )
+    .expect("config");
+    let protected = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+    assert!(
+        protected.tracks[0]
+            .samples
+            .iter()
+            .all(|sample| sample.protection.as_ref().is_some_and(|p| p.subsamples.is_empty()))
+    );
+    let plain = decrypt(&protected, KeyMap::new().with_key(KID, KEY)).expect("decrypt");
+    assert_eq!(samples(&plain), samples(&clear));
+}
+
 const MULTI_KID_A: [u8; 16] = [
     0x27, 0x99, 0x26, 0x49, 0x6a, 0x7f, 0x5d, 0x25, 0xda, 0x69, 0xf2, 0xb3, 0xb2, 0x79, 0x9a, 0x7e,
 ];
