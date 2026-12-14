@@ -1870,19 +1870,23 @@ mod tests {
             .collect()
     }
 
+    fn tile(start: usize, end: usize) -> core::ops::Range<usize> {
+        start..end
+    }
+
     #[test]
     fn av1_entries_follow_the_binding_per_tile_rules() {
         assert_eq!(
-            av1_map(CencScheme::Cenc, 20, &[5..15]),
+            av1_map(CencScheme::Cenc, 20, &[tile(5, 15)]),
             vec![(20, 0)],
             "a ten-byte tile joins the clear run"
         );
         assert_eq!(
-            av1_map(CencScheme::Cenc, 24, &[3..19]),
+            av1_map(CencScheme::Cenc, 24, &[tile(3, 19)]),
             vec![(3, 16), (5, 0)]
         );
         assert_eq!(
-            av1_map(CencScheme::Cenc, 24, &[2..19]),
+            av1_map(CencScheme::Cenc, 24, &[tile(2, 19)]),
             vec![(3, 16), (5, 0)]
         );
         assert_eq!(
@@ -1890,11 +1894,11 @@ mod tests {
             vec![(4, 16), (1, 16), (3, 0)]
         );
         assert_eq!(
-            av1_map(CencScheme::Cenc, 70_020, &[70_000..70_016]),
+            av1_map(CencScheme::Cenc, 70_020, &[tile(70_000, 70_016)]),
             vec![(u16::MAX, 0), (4_465, 16), (4, 0)]
         );
         assert_eq!(
-            av1_map(CencScheme::Cbcs, 30, &[7..24]),
+            av1_map(CencScheme::Cbcs, 30, &[tile(7, 24)]),
             vec![(7, 17), (6, 0)]
         );
     }
