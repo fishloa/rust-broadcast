@@ -10,6 +10,52 @@ pub(crate) fn test_limits() -> crate::limits::Limits {
 }
 
 #[test]
+fn master_validation_reads_the_real_rendition_model_without_losing_round_trip() {
+    let text = "#EXTM3U\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a1\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,URI=\"a1.m3u8\"\n\
+#EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO=\"a1\"\nlow.m3u8\n";
+    let validation = MasterValidation::parse(text, &test_limits()).expect("validation read");
+    assert!(
+        validation.diagnostics.is_empty(),
+        "{:?}",
+        validation.diagnostics
+    );
+    assert_eq!(validation.renditions.len(), 1);
+    let rendered = MasterPlaylist {
+        media: validation.renditions,
+        variants: vec![Variant {
+            bandwidth: 1_000_000,
+            audio: Some(String::from("a1")),
+            uri: String::from("low.m3u8"),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+    .to_m3u8()
+    .expect("render");
+    let twice = MasterPlaylist::parse(&rendered, &test_limits())
+        .expect("reparse")
+        .to_m3u8()
+        .expect("render again");
+    assert_eq!(rendered, twice);
+}
+
+#[test]
+fn master_validation_reports_duplicate_name_without_dropping_renditions() {
+    let text = "#EXTM3U\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a1\",LANGUAGE=\"en\",NAME=\"English\"\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a1\",LANGUAGE=\"fr\",NAME=\"English\"\n";
+    let validation = MasterValidation::parse(text, &test_limits()).expect("validation read");
+    assert_eq!(validation.renditions.len(), 2);
+    assert!(
+        validation
+            .diagnostics
+            .iter()
+            .any(|d| matches!(d, MasterValidationDiagnostic::DuplicateName { .. }))
+    );
+}
+
+#[test]
 fn media_rendition_validation_reports_the_same_reason_on_parse_and_render() {
     let cases: &[(&str, &str)] = &[
         (

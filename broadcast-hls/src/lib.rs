@@ -180,6 +180,8 @@ use broadcast_core::cenc::CencScheme;
 mod attributes;
 #[path = "lib/master.rs"]
 mod master;
+#[path = "master_validation.rs"]
+mod master_validation;
 #[path = "lib/media.rs"]
 mod media;
 #[path = "lib/version.rs"]
@@ -187,6 +189,7 @@ mod version;
 
 pub use attributes::*;
 pub use master::*;
+pub use master_validation::{MasterValidation, MasterValidationDiagnostic};
 pub use version::*;
 
 // ---------------------------------------------------------------------------
