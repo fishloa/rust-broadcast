@@ -1,6 +1,9 @@
 //! EXT-X-MEDIA alternate-rendition rules against a real RFC §9 Multivariant
-//! Playlist (RFC 8216bis §4.4.6.1, §4.4.6.1.1, §4.4.6.2 and Apple HLS
-//! authoring items 4.4–4.7, 5.11, 8.10).
+//! Playlist (RFC 8216bis §4.4.6.1, §4.4.6.1.1, §4.4.6.2, §4.4.6.3 and Apple HLS
+//! authoring items 4.5, 4.6, 5.11, 8.10).
+//!
+//! Every case edits the committed real fixture text in memory and goes
+//! through the public `check_hls_playlist` API using the tolerant master read.
 
 use media_doctor::{Report, check_hls_playlist};
 
@@ -25,12 +28,57 @@ fn report_for(text: &str) -> Report {
     report
 }
 
+fn has(report: &Report, rule: &str) -> bool {
+    report.findings().iter().any(|f| f.rule_id == rule)
+}
+
+fn assert_flags(name: &str, text: &str, rule: &str) {
+    let report = report_for(text);
+    assert!(
+        has(&report, rule),
+        "{name}: expected {rule}; got {:?}",
+        report.findings()
+    );
+}
+
+fn assert_no_parse_error(name: &str, text: &str) {
+    let report = report_for(text);
+    assert!(
+        !has(&report, "hls-parse-error"),
+        "{name}: tolerant read must emit specific findings only, got {:?}",
+        report.findings()
+    );
+}
+
 #[test]
 fn unedited_spec_multivariant_playlist_has_no_alternate_findings() {
     let report = report_for(&base());
     assert!(
         report.findings().is_empty(),
         "the RFC's own §9.6 example must be clean: {:?}",
+        report.findings()
+    );
+}
+
+/// The GROUP-ID "aac" is used by AUDIO and SUBTITLES members named English.
+/// A group is (TYPE,GROUP-ID); this is legal and must yield no finding.
+#[test]
+fn same_group_id_with_different_type_and_name_is_clean() {
+    let original = base();
+    let marker = "#EXT-X-STREAM-INF:BANDWIDTH=1280000";
+    assert!(original.contains(marker));
+    let edited = original.replacen(
+        marker,
+        &format!("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,URI=\"english.vtt\"\n{marker}"),
+        1,
+    );
+    let report = report_for(&edited);
+    assert!(
+        report
+            .findings()
+            .iter()
+            .all(|f| !f.rule_id.starts_with("hls-media-")),
+        "same GROUP-ID with different TYPE is not a violation: {:?}",
         report.findings()
     );
 }
@@ -68,22 +116,40 @@ fn changes() -> Vec<Edit> {
             replace: "DEFAULT=YES,AUTOSELECT=NO",
         },
         Edit {
+            name: "invalid_default_boolean",
+            rule: "hls-media-invalid-boolean",
+            find: "DEFAULT=YES",
+            replace: "DEFAULT=MAYBE",
+        },
+        Edit {
+            name: "invalid_autoselect_boolean",
+            rule: "hls-media-invalid-boolean",
+            find: "AUTOSELECT=YES",
+            replace: "AUTOSELECT=MAYBE",
+        },
+        Edit {
             name: "forced_on_non_subtitles",
             rule: "hls-media-forced-on-non-subtitles",
-            find: "DEFAULT=YES,AUTOSELECT=YES",
-            replace: "DEFAULT=YES,AUTOSELECT=YES,FORCED=YES",
+            find: "AUTOSELECT=YES,LANGUAGE=\"en\"",
+            replace: "AUTOSELECT=YES,FORCED=YES,LANGUAGE=\"en\"",
         },
         Edit {
             name: "invalid_other_instream_id",
             rule: "hls-media-invalid-other-instream-id",
-            find: "DEFAULT=YES,AUTOSELECT=YES",
-            replace: "DEFAULT=YES,AUTOSELECT=YES,INSTREAM-ID=\"bad/id\"",
+            find: "AUTOSELECT=YES,LANGUAGE=\"en\"",
+            replace: "AUTOSELECT=YES,INSTREAM-ID=\"bad/id\",LANGUAGE=\"en\"",
         },
         Edit {
             name: "invalid_language",
             rule: "hls-media-invalid-language",
             find: "LANGUAGE=\"en\"",
             replace: "LANGUAGE=\"not a language!\"",
+        },
+        Edit {
+            name: "invalid_assoc_language",
+            rule: "hls-media-invalid-language",
+            find: "LANGUAGE=\"en\"",
+            replace: "LANGUAGE=\"en\",ASSOC-LANGUAGE=\"not a language!\"",
         },
         Edit {
             name: "duplicate_name",
@@ -128,14 +194,8 @@ fn each_edited_spec_multivariant_playlist_is_flagged() {
             edit.name
         );
         let edited = original.replacen(edit.find, edit.replace, 1);
-        let report = report_for(&edited);
-        assert!(
-            report.findings().iter().any(|f| f.rule_id == edit.rule),
-            "{}: expected {}; got {:?}",
-            edit.name,
-            edit.rule,
-            report.findings()
-        );
+        assert_flags(edit.name, &edited, edit.rule);
+        assert_no_parse_error(edit.name, &edited);
     }
 }
 
@@ -158,6 +218,11 @@ fn inserted_changes() -> Vec<Insert> {
             line: "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,INSTREAM-ID=\"CC5\"",
         },
         Insert {
+            name: "invalid_service_instream_id",
+            rule: "hls-media-invalid-instream-id",
+            line: "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,INSTREAM-ID=\"SERVICE64\"",
+        },
+        Insert {
             name: "closed_captions_uri",
             rule: "hls-media-closed-captions-uri",
             line: "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,INSTREAM-ID=\"CC1\",URI=\"cc.m3u8\"",
@@ -168,14 +233,24 @@ fn inserted_changes() -> Vec<Insert> {
             line: "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,INSTREAM-ID=\"CC1\"",
         },
         Insert {
-            name: "accessibility_not_autoselect",
-            rule: "hls-media-accessibility-not-autoselect",
-            line: "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",LANGUAGE=\"en\",NAME=\"SDH\",DEFAULT=NO,AUTOSELECT=NO,URI=\"sdh.m3u8\",CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound\"",
+            name: "invalid_stable_rendition_id",
+            rule: "hls-media-invalid-stable-rendition-id",
+            line: "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,STABLE-RENDITION-ID=\"bad id\",URI=\"stable.m3u8\"",
         },
         Insert {
-            name: "accessibility_characteristics",
-            rule: "hls-media-accessibility-characteristics",
-            line: "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",LANGUAGE=\"en\",NAME=\"SDH\",DEFAULT=NO,AUTOSELECT=YES,URI=\"sdh.m3u8\",CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog\"",
+            name: "bit_depth_on_non_audio",
+            rule: "hls-media-bit-depth-on-non-audio",
+            line: "#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"vid\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,BIT-DEPTH=16,URI=\"video.m3u8\"",
+        },
+        Insert {
+            name: "sample_rate_on_non_audio",
+            rule: "hls-media-sample-rate-on-non-audio",
+            line: "#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"vid\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,SAMPLE-RATE=48000,URI=\"video.m3u8\"",
+        },
+        Insert {
+            name: "instream_id_on_non_cc",
+            rule: "hls-media-instream-id-on-non-cc",
+            line: "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,INSTREAM-ID=\"CC1\",URI=\"other.m3u8\"",
         },
         Insert {
             name: "forced_not_autoselect",
@@ -183,14 +258,14 @@ fn inserted_changes() -> Vec<Insert> {
             line: "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",LANGUAGE=\"en\",NAME=\"Forced\",DEFAULT=NO,AUTOSELECT=NO,FORCED=YES,URI=\"forced.m3u8\"",
         },
         Insert {
-            name: "group_type_mismatch",
-            rule: "hls-media-group-type-mismatch",
-            line: "#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"Angle\",DEFAULT=NO,URI=\"angle.m3u8\"",
-        },
-        Insert {
             name: "autoselect_not_distinct",
             rule: "hls-media-autoselect-not-distinct",
-            line: "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"Duplicate\",DEFAULT=NO,AUTOSELECT=YES,URI=\"other.m3u8\"",
+            line: "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"Other\",DEFAULT=NO,AUTOSELECT=YES,URI=\"other.m3u8\"",
+        },
+        Insert {
+            name: "iframe_dangling_group",
+            rule: "hls-media-dangling-group",
+            line: "#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=1280000,VIDEO=\"missing\",URI=\"iframe.m3u8\"",
         },
     ]
 }
@@ -202,13 +277,150 @@ fn each_inserted_alternate_violation_is_flagged() {
         let original = base();
         assert!(original.contains(marker), "fixture changed: {}", edit.name);
         let edited = original.replacen(marker, &format!("{}\n{marker}", edit.line), 1);
-        let report = report_for(&edited);
-        assert!(
-            report.findings().iter().any(|f| f.rule_id == edit.rule),
-            "{}: expected {}; got {:?}",
-            edit.name,
-            edit.rule,
-            report.findings()
-        );
+        assert_flags(edit.name, &edited, edit.rule);
+        assert_no_parse_error(edit.name, &edited);
     }
+}
+
+/// Apple items 4.5/4.6 need their own fixture edits: they are checked
+/// against a SUBTITLES rendition with the required characteristics.
+#[test]
+fn apple_subtitle_rules_are_flagged() {
+    let original = base();
+    let marker = "#EXT-X-STREAM-INF:BANDWIDTH=1280000";
+    let cases = [
+        (
+            "accessibility_not_autoselect",
+            "hls-media-accessibility-not-autoselect",
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",LANGUAGE=\"en\",NAME=\"SDH\",DEFAULT=NO,AUTOSELECT=NO,URI=\"sdh.m3u8\",CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound\"",
+        ),
+        (
+            "accessibility_characteristics",
+            "hls-media-accessibility-characteristics",
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",LANGUAGE=\"en\",NAME=\"SDH\",DEFAULT=NO,AUTOSELECT=YES,URI=\"sdh.m3u8\",CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog\"",
+        ),
+    ];
+    for (name, rule, line) in cases {
+        let edited = original.replacen(marker, &format!("{line}\n{marker}"), 1);
+        assert_flags(name, &edited, rule);
+        assert_no_parse_error(name, &edited);
+    }
+}
+
+/// Absent AUTOSELECT is NO; DEFAULT=YES alone must not infer AUTOSELECT=YES.
+#[test]
+fn absent_autoselect_is_not_inferred_yes() {
+    let edited = base().replace("DEFAULT=YES,AUTOSELECT=YES", "DEFAULT=YES");
+    let report = report_for(&edited);
+    assert!(
+        !has(&report, "hls-media-forced-not-autoselect"),
+        "absent AUTOSELECT must be NO: {:?}",
+        report.findings()
+    );
+    assert!(
+        report
+            .findings()
+            .iter()
+            .all(|f| f.rule_id != "hls-media-autoselect-not-distinct"),
+        "DEFAULT=YES must not make a rendition AUTOSELECT=YES: {:?}",
+        report.findings()
+    );
+    // DEFAULT=YES with explicit AUTOSELECT=NO is still a violation.
+    assert_flags(
+        "explicit_no",
+        &base().replace("AUTOSELECT=YES", "AUTOSELECT=NO"),
+        "hls-media-default-without-autoselect",
+    );
+}
+
+/// A quoted CLOSED-CAPTIONS="NONE" is a group named NONE, not the
+/// enumerated value. The fixture declares no such group, so the quoted
+/// form is a dangling group reference.
+#[test]
+fn quoted_cc_none_is_a_group_reference() {
+    let edited = base().replace(
+        "BANDWIDTH=1280000,CODECS=\"...\",AUDIO=\"aac\"",
+        "BANDWIDTH=1280000,CODECS=\"...\",AUDIO=\"aac\",CLOSED-CAPTIONS=\"NONE\"",
+    );
+    assert_flags("quoted_none", &edited, "hls-media-dangling-group");
+}
+
+#[test]
+fn findings_use_source_lines_not_media_sequence_numbers() {
+    // The inserted invalid rendition is the second line of the playlist.
+    let marker = "#EXT-X-STREAM-INF:BANDWIDTH=1280000";
+    let line = "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES";
+    let edited = base().replacen(marker, &format!("{line}\n{marker}"), 1);
+    let expected = edited.lines().position(|l| l == line).unwrap() + 1;
+    let report = report_for(&edited);
+    let finding = report
+        .findings()
+        .iter()
+        .find(|f| f.rule_id == "hls-media-missing-instream-id")
+        .expect("missing instream-id finding");
+    assert_eq!(
+        finding.location.packet, expected,
+        "finding must point at the EXT-X-MEDIA source line: {finding:?}"
+    );
+}
+
+/// Same member sets in two same-TYPE groups, but one corresponding member
+/// carries a different non-exempt attribute (§4.4.6.1.1).
+#[test]
+fn corresponding_members_must_have_identical_attributes() {
+    let edited = base().replace(
+        "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+        concat!(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac2\",NAME=\"English\",DEFAULT=YES,",
+            "AUTOSELECT=YES,LANGUAGE=\"fr\",URI=\"other.m3u8\"\n",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac2\",NAME=\"Deutsch\",DEFAULT=NO,",
+            "AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"other.m3u8\"\n",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac2\",NAME=\"Commentary\",DEFAULT=NO,",
+            "AUTOSELECT=NO,LANGUAGE=\"en\",URI=\"other.m3u8\"\n",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000"
+        ),
+    );
+    assert_flags(
+        "member_attributes_differ",
+        &edited,
+        "hls-media-group-members-differ",
+    );
+    assert_no_parse_error("member_attributes_differ", &edited);
+}
+
+/// BCP 47 private-use and grandfathered tags are accepted.
+#[test]
+fn private_use_and_grandfathered_languages_are_valid() {
+    let edited = base()
+        .replace("LANGUAGE=\"en\"", "LANGUAGE=\"x-private\"")
+        .replace("LANGUAGE=\"de\"", "LANGUAGE=\"i-klingon\"");
+    let report = report_for(&edited);
+    assert!(
+        !has(&report, "hls-media-invalid-language"),
+        "x-... and i-... tags are valid BCP 47: {:?}",
+        report.findings()
+    );
+}
+
+/// A strict parse failure with a successful tolerant read emits only the
+/// specific findings; a failure of both emits hls-parse-error.
+#[test]
+fn parse_error_emission_is_not_duplicated() {
+    let edited = base().replace("DEFAULT=YES,AUTOSELECT=YES", "DEFAULT=YES,AUTOSELECT=NO");
+    let report = report_for(&edited);
+    assert!(has(&report, "hls-media-default-without-autoselect"));
+    assert!(
+        !has(&report, "hls-parse-error"),
+        "tolerant success must not also emit a parse error: {:?}",
+        report.findings()
+    );
+
+    // A STREAM-INF with no following URI line is unreadable in both modes.
+    let broken = base().replace("low/video-only.m3u8\n", "");
+    let report = report_for(&broken);
+    assert!(
+        has(&report, "hls-parse-error"),
+        "unreadable attribute list must report a parse error: {:?}",
+        report.findings()
+    );
 }
