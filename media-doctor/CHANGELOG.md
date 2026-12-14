@@ -10,6 +10,7 @@
 
 ### Changed
 
+- Cross-reload HLS segment findings now carry `StreamLocator::HlsMediaSequence` in their `Location`, so a media sequence number is named as a sequence rather than cast into a packet/line index (#4878).
 - `payload::decode_ts` takes `packets` as its byte-slice name: the value is a TS packet stream the caller has already bounded, and the wrapped-signature `bounded_input` guard now names that contract (#4560).
 
 ### Documentation

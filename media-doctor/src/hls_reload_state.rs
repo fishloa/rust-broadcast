@@ -364,13 +364,28 @@ impl Collector {
         self.push_at(severity, rule, message);
     }
 
-    /// Segment findings carry a playlist-coordinate location (line 1), never
-    /// a media sequence number cast into a packet index — see module docs.
-    fn push_segment(&mut self, rule: &str, _msn: u64, message: &str) {
-        self.push_at(Severity::Error, rule, message);
+    /// Segment findings name the media sequence number in their location,
+    /// never as a truncated packet/line index.
+    fn push_segment(&mut self, rule: &str, msn: u64, message: &str) {
+        self.push_with_location(
+            Severity::Error,
+            rule,
+            Location::at_hls_media_sequence(1, msn),
+            message,
+        );
     }
 
     fn push_at(&mut self, severity: Severity, rule: &str, message: &str) {
+        self.push_with_location(severity, rule, Location::new(1), message);
+    }
+
+    fn push_with_location(
+        &mut self,
+        severity: Severity,
+        rule: &str,
+        location: Location,
+        message: &str,
+    ) {
         if self.cap == 0 {
             return;
         }
@@ -391,12 +406,8 @@ impl Collector {
             }
             self.dropped += 1;
         }
-        self.findings.push(Finding::new(
-            severity,
-            Location::new(1),
-            rule,
-            message.to_string(),
-        ));
+        self.findings
+            .push(Finding::new(severity, location, rule, message.to_string()));
     }
 
     fn finish(mut self) -> Vec<Finding> {

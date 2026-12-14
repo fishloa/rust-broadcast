@@ -290,6 +290,13 @@ fn violation_in_the_delta_is_found() {
         findings.iter().all(|f| f.location.packet < 1_000_000),
         "segment findings must not cast a media sequence number into a line: {findings:?}"
     );
+    assert!(
+        findings.iter().all(|f| matches!(
+            f.location.stream,
+            media_doctor::StreamLocator::HlsMediaSequence(_)
+        )),
+        "segment findings must name their media sequence number: {findings:?}"
+    );
 }
 
 #[test]

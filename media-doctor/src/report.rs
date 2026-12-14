@@ -44,6 +44,9 @@ pub enum StreamLocator {
     Ts(Pid),
     /// A container-level media track (ISO/IEC 14496-12:2026 `track_ID`).
     Track(TrackId),
+    /// An HLS Media Sequence Number (RFC 8216bis §4.3.3.2): a segment in a
+    /// Media Playlist, not a transport-stream PID or a container track.
+    HlsMediaSequence(u64),
     /// No stream applies (a playlist line, an MPD element, a container-level
     /// check with no track).
     Unknown,
@@ -55,6 +58,7 @@ impl fmt::Display for StreamLocator {
         match self {
             Self::Ts(pid) => write!(f, "{}", pid.value()),
             Self::Track(id) => write!(f, "{}", id.value()),
+            Self::HlsMediaSequence(msn) => write!(f, "msn:{msn}"),
             Self::Unknown => f.write_str("0"),
         }
     }
@@ -66,20 +70,29 @@ impl fmt::UpperHex for StreamLocator {
         match self {
             Self::Ts(pid) => fmt::UpperHex::fmt(pid, f),
             Self::Track(id) => fmt::UpperHex::fmt(&id.value(), f),
+            Self::HlsMediaSequence(msn) => fmt::UpperHex::fmt(msn, f),
             Self::Unknown => fmt::UpperHex::fmt(&0u16, f),
         }
     }
 }
 
 #[cfg(feature = "serde")]
+const HLS_MSN_PREFIX: &str = "msn:";
+
+#[cfg(feature = "serde")]
 impl serde::Serialize for StreamLocator {
     /// The bare number a report prints, so every JSON document that carried
-    /// the old `pid` integer is byte-identical.
+    /// the old `pid` integer is byte-identical. An HLS media sequence number
+    /// is a typed string, since it has no PID/track-number representation.
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if let Self::HlsMediaSequence(msn) = self {
+            return s.serialize_str(&alloc::format!("{HLS_MSN_PREFIX}{msn}"));
+        }
         let raw = match self {
             Self::Ts(pid) => u32::from(pid.value()),
             Self::Track(id) => id.value(),
             Self::Unknown => 0,
+            Self::HlsMediaSequence(_) => unreachable!(),
         };
         s.serialize_u32(raw)
     }
@@ -93,19 +106,47 @@ impl<'de> serde::Deserialize<'de> for StreamLocator {
     /// …is the one number that cannot round-trip both ways: PID 0 is the
     /// Program Association Table on real transport streams, so a bare `0`
     /// reads back as [`StreamLocator::Unknown`], not a stream on PID 0.
+    /// An `msn:<number>` string reads back as an HLS media sequence number.
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let raw = u32::deserialize(d)?;
-        if raw == 0 {
-            return Ok(Self::Unknown);
+        struct LocatorVisitor;
+        impl<'de> serde::de::Visitor<'de> for LocatorVisitor {
+            type Value = StreamLocator;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a PID/track number or an msn:<number> string")
+            }
+            fn visit_u64<E: serde::de::Error>(self, raw: u64) -> Result<Self::Value, E> {
+                let raw = u32::try_from(raw).map_err(E::custom)?;
+                Ok(from_raw_locator(raw))
+            }
+            fn visit_i64<E: serde::de::Error>(self, raw: i64) -> Result<Self::Value, E> {
+                let raw = u32::try_from(raw).map_err(E::custom)?;
+                Ok(from_raw_locator(raw))
+            }
+            fn visit_str<E: serde::de::Error>(self, raw: &str) -> Result<Self::Value, E> {
+                let Some(text) = raw.strip_prefix(HLS_MSN_PREFIX) else {
+                    return Err(E::custom("a locator string must start with msn:"));
+                };
+                text.parse::<u64>()
+                    .map(StreamLocator::HlsMediaSequence)
+                    .map_err(E::custom)
+            }
         }
-        u16::try_from(raw)
-            .ok()
-            .and_then(|raw_pid| Pid::try_new(raw_pid).ok())
-            .map_or_else(
-                || Ok(Self::Track(TrackId::new(raw))),
-                |pid| Ok(Self::Ts(pid)),
-            )
+        d.deserialize_any(LocatorVisitor)
     }
+}
+
+#[cfg(feature = "serde")]
+fn from_raw_locator(raw: u32) -> StreamLocator {
+    if raw == 0 {
+        return StreamLocator::Unknown;
+    }
+    u16::try_from(raw)
+        .ok()
+        .and_then(|raw_pid| Pid::try_new(raw_pid).ok())
+        .map_or_else(
+            || StreamLocator::Track(TrackId::new(raw)),
+            StreamLocator::Ts,
+        )
 }
 
 /// Packet / byte-stream location for a diagnostic finding.
@@ -146,6 +187,16 @@ impl Location {
         Self {
             packet,
             stream: StreamLocator::Track(track_id),
+        }
+    }
+
+    /// A location on a Media Playlist segment, named by its media sequence
+    /// number (RFC 8216bis §4.3.3.2).
+    #[must_use]
+    pub fn at_hls_media_sequence(line: usize, msn: u64) -> Self {
+        Self {
+            packet: line,
+            stream: StreamLocator::HlsMediaSequence(msn),
         }
     }
 }
