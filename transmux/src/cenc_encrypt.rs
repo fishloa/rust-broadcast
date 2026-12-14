@@ -360,7 +360,7 @@ pub struct CencEncryptStage {
     ranges: BTreeMap<u128, u128>,
     counter_end: u128,
     tracks: BTreeMap<TrackId, Option<TrackNal>>,
-    av1: BTreeMap<TrackId, FrameTracker>,
+    av1: BTreeMap<TrackId, Av1Track>,
     ready: VecDeque<MuxInput>,
     unlocated_slice_headers: u64,
     av1_unlocated_tiles: u64,
@@ -368,6 +368,11 @@ pub struct CencEncryptStage {
     av1_damage: Option<Damage>,
     wide_saiz_samples: u64,
     wide_saiz_damage: Option<Damage>,
+}
+
+struct Av1Track {
+    tracker: FrameTracker,
+    limits: Av1Limits,
 }
 
 /// The NAL layout of a track and the parameter sets its slice headers need.
@@ -636,44 +641,44 @@ impl CencEncryptStage {
             });
         }
         let scheme = self.cfg.scheme;
-        let (subsamples, unlocated, av1_failed) =
-            if self.cfg.subsample == SubsamplePolicy::Video && self.av1.contains_key(&track) {
-                let limits = self
-                    .cfg
-                    .av1_limits
-                    .ok_or(Error::InvalidInput(AV1_LIMITS_REQUIRED))?;
-                let tracker = self.av1.get_mut(&track).expect("AV1 track state");
-                match av1_subsamples(scheme, &sample.data, tracker, &limits) {
-                    Ok(entries) => (entries, 0, 0),
-                    Err(_) => (Vec::new(), 0, 1),
+        let av1 = if self.cfg.subsample == SubsamplePolicy::Video {
+            self.av1.get_mut(&track)
+        } else {
+            None
+        };
+        let (subsamples, unlocated, av1_failed) = if let Some(state) = av1 {
+            let Av1Track { tracker, limits } = state;
+            match av1_subsamples(scheme, &sample.data, tracker, limits) {
+                Ok(entries) => (entries, 0, 0),
+                Err(_) => (Vec::new(), 0, 1),
+            }
+        } else {
+            let nal = self.tracks.get_mut(&track).and_then(|nal| nal.as_mut());
+            match (self.cfg.subsample, nal) {
+                (SubsamplePolicy::Video, Some(nal)) => {
+                    let codec = nal.codec;
+                    let mut locate = |unit: &[u8], vcl: bool| {
+                        if vcl {
+                            nal.slice_header_len(unit)
+                        } else {
+                            nal.observe(unit);
+                            None
+                        }
+                    };
+                    let locator: Option<&mut SliceHeaderLocator<'_>> =
+                        clears_slice_header(codec, scheme).then_some(&mut locate);
+                    let map = nal_subsamples(
+                        codec,
+                        &sample.data,
+                        alignment_for(scheme),
+                        clears_non_vcl(codec, scheme),
+                        locator,
+                    )?;
+                    (map.entries, map.unlocated, 0)
                 }
-            } else {
-                let nal = self.tracks.get_mut(&track).and_then(|nal| nal.as_mut());
-                match (self.cfg.subsample, nal) {
-                    (SubsamplePolicy::Video, Some(nal)) => {
-                        let codec = nal.codec;
-                        let mut locate = |unit: &[u8], vcl: bool| {
-                            if vcl {
-                                nal.slice_header_len(unit)
-                            } else {
-                                nal.observe(unit);
-                                None
-                            }
-                        };
-                        let locator: Option<&mut SliceHeaderLocator<'_>> =
-                            clears_slice_header(codec, scheme).then_some(&mut locate);
-                        let map = nal_subsamples(
-                            codec,
-                            &sample.data,
-                            alignment_for(scheme),
-                            clears_non_vcl(codec, scheme),
-                            locator,
-                        )?;
-                        (map.entries, map.unlocated, 0)
-                    }
-                    _ => (Vec::new(), 0, 0),
-                }
-            };
+                _ => (Vec::new(), 0, 0),
+            }
+        };
         if unlocated > 0 {
             self.unlocated_slice_headers = self.unlocated_slice_headers.saturating_add(unlocated);
             self.damage = Some(
@@ -860,6 +865,7 @@ impl Stage for CencEncryptStage {
     fn feed(&mut self, input: Self::In<'_>, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Track(mut spec) => {
+                self.av1.remove(&spec.track_id);
                 if let Some(unrecognised) = &spec.unrecognised_protection {
                     return Err(Error::UnrecognisedProtectionScheme {
                         track: spec.track_id,
@@ -897,7 +903,13 @@ impl Stage for CencEncryptStage {
                         .av1_limits
                         .ok_or(Error::InvalidInput(AV1_LIMITS_REQUIRED))?;
                     if let CodecConfig::Av1 { config, .. } = &spec.config {
-                        self.av1.insert(spec.track_id, av1_tracker(config, &limits));
+                        self.av1.insert(
+                            spec.track_id,
+                            Av1Track {
+                                tracker: av1_tracker(config, &limits),
+                                limits,
+                            },
+                        );
                     }
                 }
                 spec.protection = Some(TrackProtection::new(

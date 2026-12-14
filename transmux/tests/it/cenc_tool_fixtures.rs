@@ -556,6 +556,50 @@ fn av1_tiles_recover_after_a_damaged_sample() {
     }
 }
 
+/// A track announcement replaces earlier state for the same id, so an
+/// AV1 -> AVC change without TrackRemoved takes the NAL path.
+#[test]
+fn av1_reannouncement_without_removal_uses_the_nal_path() {
+    let av1 = demux("src-av1.mp4");
+    let avc = demux("src-avc.mp4");
+    let track_id = av1.tracks[0].spec.track_id;
+    let mut stage =
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, true)).expect("config");
+    stage
+        .feed(
+            MuxInput::Track(Box::new(av1.tracks[0].spec.clone())),
+            Instant::ZERO,
+        )
+        .expect("av1 announcement");
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: track_id,
+                sample: av1.tracks[0].samples[0].clone(),
+            },
+            Instant::ZERO,
+        )
+        .expect("av1 sample");
+
+    let mut avc_spec = avc.tracks[0].spec.clone();
+    avc_spec.track_id = track_id;
+    stage
+        .feed(MuxInput::Track(Box::new(avc_spec)), Instant::ZERO)
+        .expect("avc re-announcement");
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: track_id,
+                sample: avc.tracks[0].samples[0].clone(),
+            },
+            Instant::ZERO,
+        )
+        .expect("avc sample");
+    while stage.poll().is_some() {}
+    assert_eq!(stage.av1_unlocated_tiles(), 0);
+    assert!(stage.take_damage().is_none());
+}
+
 /// Removing a track drops its AV1 frame tracker; re-announcing the same id
 /// with AVC must take the NAL path, not the stale AV1 map.
 #[test]
