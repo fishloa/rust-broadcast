@@ -98,9 +98,13 @@ pub struct ColorConfig {
 }
 
 impl ColorConfig {
-    /// Build the colour facts a caller already knows (for example from the
-    /// container's sample entry) or the values the spec infers for a profile.
-    pub const fn new(
+    /// The colour VP9 infers for a 4:2:0 frame of this bit depth (§6.2):
+    /// `CS_BT_601`, studio range, `subsampling_x = subsampling_y = 1`.
+    pub const fn for_depth(bit_depth: u8) -> Self {
+        Self::new(bit_depth, COLOR_SPACE_BT601, false, true, true)
+    }
+
+    pub(super) const fn new(
         bit_depth: u8,
         color_space: u8,
         color_range: bool,

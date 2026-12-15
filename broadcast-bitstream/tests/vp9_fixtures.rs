@@ -54,7 +54,7 @@ fn seed_state(name: &str, width: u32, height: u32, depth: u8) -> Vp9StreamState 
 }
 
 fn color_with_depth(depth: u8) -> broadcast_bitstream::vp9::ColorConfig {
-    broadcast_bitstream::vp9::ColorConfig::new(depth, 1, false, true, true)
+    broadcast_bitstream::vp9::ColorConfig::for_depth(depth)
 }
 
 fn max_dimensions(name: &str, width: u32, height: u32) -> (u32, u32) {
