@@ -1,8 +1,8 @@
-//! End-to-end throughput baseline for the streaming container stages.
+//! End-to-end throughput and allocation baseline for the streaming stages.
 //!
-//! Every cell drives the stage a consumer uses, over real fixtures loaded
-//! through `test_fixtures`. Allocation figures come from `test_alloc`'s single
-//! process-wide profile tracker.
+//! Timing runs with allocation counting disarmed; one separate counted pass
+//! supplies the allocation columns. Every row is a two-length pair from the
+//! same content where the container permits it.
 
 use std::hint::black_box;
 use std::io::Write as _;
@@ -10,44 +10,58 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant as WallClock};
 
 use broadcast_core::cenc::CencScheme;
-use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::stage::{Demand, Instant, Stage};
+use core::num::NonZeroUsize;
 use isobmff::reader::{Reader, ReaderConfig, Step};
 use isobmff::writer::{Interleave, Layout, MovieHeader, Sink};
 use test_alloc::ProcessProfile;
-use test_harness::collect::{CollectMode, drive, isobmff_limits, media_from_mp4, media_from_ts};
+use test_harness::big_media::{BigFmp4Options, write_big_fmp4};
+use test_harness::collect::{Collected, drive, isobmff_limits, media_from_ts};
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
 use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, SubsamplePolicy};
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
-use transmux::mux_stage::{MuxInput, MuxOutput};
+use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
+use transmux::mux_stage::{
+    InterleaveLimits, InterleaveOrder, InterleaveStage, MuxInput, MuxOutput,
+};
+use transmux::pipeline::Sample;
 use transmux::{
     CmafMuxStage, FlvMuxStage, FragmentCut, LlHlsSegmenter, LlHlsStageOutput, MkvMuxStage,
     ProgressiveMuxStage, StreamingFlvDemux, StreamingPsDemux, StreamingTsDemux,
-    StreamingTsHlsSegmenter, TsMuxStage,
+    StreamingTsHlsSegmenter, TsDemuxLimits, TsMuxStage,
 };
 
 #[global_allocator]
 static ALLOC: ProcessProfile = ProcessProfile::new();
 
 const CHUNK: usize = 64 * 1024;
-const DEFAULT_RUNS: usize = 5;
+const DEFAULT_RUNS: usize = 3;
 const DEFAULT_MIN_SECS: f64 = 1.0;
-const KEY: [u8; 16] = [
-    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
-];
+const SHORT_BYTES: usize = 4 * 1024 * 1024;
+const LONG_BYTES: usize = 32 * 1024 * 1024;
+const GENERATED_SHORT_BYTES: u64 = 8 * 1024 * 1024;
+const GENERATED_LONG_BYTES: u64 = 32 * 1024 * 1024;
+const GENERATED_SAMPLE_BYTES: u32 = 64 * 1024;
+const KEY: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 const KID: [u8; 16] = [
-    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+    16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
 ];
 const TS_FIXTURE: &str = "ts/orf1-dvbs2-raw-zenith-tv.ts";
-const PROG_FIXTURE: &str = "video/dolby-vision/sollevante-dv-p8.1-1080p24-10s.mp4";
-const FRAG_FIXTURE: &str = "mp4/sarswitch-avc3.mp4";
-const MKV_FIXTURE: &str = "video/vp9/vp90-2-16-intra-only.webm";
+const PROG_SHORT_FIXTURE: &str = "video/dolby-vision/sollevante-dv-p8.1-1080p24-10s.mp4";
+const PROG_LONG_FIXTURE: &str = "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.mp4";
+const MKV_SHORT_FIXTURE: &str = "video/vp9/vp90-2-10-show-existing-frame.webm";
+const MKV_LONG_FIXTURE: &str = "video/vp9/vp90-2-16-intra-only.webm";
 const FLV_FIXTURE: &str = "rtmp/enhanced/mptestsrc.flv";
 const PS_FIXTURE: &str = "ps/sarswitch-h264.ps";
-const AV_FIXTURE: &str = "ts/h264-aac-40s.ts";
+const AV_SHORT_FIXTURE: &str = "ts/h264-aac.ts";
+const AV_LONG_FIXTURE: &str = "ts/h264-aac-40s.ts";
 const TARGET_DURATION: Duration = Duration::from_secs(2);
 const PART_DURATION: Duration = Duration::from_millis(500);
 const HLS_WINDOW: usize = 8;
 const GROUP_MS: u32 = 500;
+const INTERLEAVE_SAMPLE_CAP: usize = 4096;
+const INTERLEAVE_BYTE_CAP: usize = 512 * 1024 * 1024;
+const CBCS_PATTERN: (u8, u8) = (1, 9);
 const HLS_TIMINGS: transmux::ts_hls::TsHlsTimings =
     transmux::ts_hls::TsHlsTimings::for_profile(broadcast_core::Profile::Headend);
 
@@ -84,10 +98,10 @@ fn usage() -> ! {
     eprintln!(
         "usage: stream_throughput [--only <cell>] [--runs N] [--min-secs S] [--out <path.tsv>]"
     );
-    eprintln!("  --only <cell>      run only one cell from the table below");
-    eprintln!("  --runs N           repeat the measured window N times (default {DEFAULT_RUNS})");
-    eprintln!("  --min-secs S       minimum measured seconds per run (default {DEFAULT_MIN_SECS})");
-    eprintln!("  --out <path.tsv>   write the table rows as TSV to this path");
+    eprintln!("  --only <cell>      run only one cell, <cell> from the list below");
+    eprintln!("  --runs N           repeat the timed window N times, default {DEFAULT_RUNS}");
+    eprintln!("  --min-secs S       measured seconds per run, default {DEFAULT_MIN_SECS}");
+    eprintln!("  --out <path.tsv>   write the rows as TSV to <path.tsv>");
     eprintln!("cells: {}", CELLS.join(", "));
     std::process::exit(2);
 }
@@ -106,7 +120,7 @@ fn parse_args() -> Args {
                     .next()
                     .unwrap_or_else(|| usage())
                     .parse()
-                    .unwrap_or_else(|_| usage());
+                    .unwrap_or_else(|_| usage())
             }
             "--min-secs" => {
                 min_secs = it
@@ -133,31 +147,6 @@ fn parse_args() -> Args {
     }
 }
 
-type Prepared<'a> = (
-    &'static str,
-    Option<Vec<u8>>,
-    Box<dyn Fn() -> Work + 'a>,
-    Option<usize>,
-);
-
-struct Row {
-    cell: &'static str,
-    fixture: &'static str,
-    input_bytes: usize,
-    samples: usize,
-    median_secs: f64,
-    mb_per_s: f64,
-    samples_per_s: f64,
-    allocs_per_sample: f64,
-    alloc_bytes_per_input_byte: f64,
-    peak_live_bytes: usize,
-    output_bytes: usize,
-}
-
-fn header() -> &'static str {
-    "| cell | fixture | input_bytes | samples | median_secs | MB_per_s | samples_per_s | allocs_per_sample | alloc_bytes_per_input_byte | peak_live_bytes | output_bytes |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
-}
-
 #[derive(Clone, Copy)]
 struct Work {
     samples: usize,
@@ -168,84 +157,43 @@ struct RunResult {
     elapsed: f64,
     profile: test_alloc::ProfileSample,
     work: Work,
+    timed_samples: usize,
     iterations: usize,
 }
 
-fn measure(
+struct Row {
     cell: &'static str,
-    runs: usize,
-    min_secs: f64,
-    work: impl Fn() -> Work,
-) -> Vec<RunResult> {
-    let mut results = Vec::with_capacity(runs);
-    for _ in 0..runs {
-        let mut total = Work {
-            samples: 0,
-            output_bytes: 0,
-        };
-        let mut profile = test_alloc::ProfileSample {
-            allocs: 0,
-            bytes: 0,
-            peak: 0,
-        };
-        let mut elapsed = Duration::ZERO;
-        let mut iterations = 0usize;
-        while elapsed.as_secs_f64() < min_secs || total.samples == 0 {
-            let (sample, (one, took)) = ALLOC.measure(|| {
-                let start = WallClock::now();
-                let outcome = black_box(work());
-                (outcome, start.elapsed())
-            });
-            profile.allocs = profile.allocs.saturating_add(sample.allocs);
-            profile.bytes = profile.bytes.saturating_add(sample.bytes);
-            profile.peak = profile.peak.max(sample.peak);
-            total.samples = total.samples.saturating_add(one.samples);
-            total.output_bytes = total.output_bytes.saturating_add(one.output_bytes);
-            elapsed = elapsed.saturating_add(took);
-            iterations = iterations.saturating_add(1);
-        }
-        results.push(RunResult {
-            elapsed: elapsed.as_secs_f64(),
-            profile,
-            work: total,
-            iterations,
-        });
-        eprintln!("{cell}: measured {:.3}s", elapsed.as_secs_f64());
-    }
-    results
+    length: &'static str,
+    fixture: String,
+    input_bytes: usize,
+    samples: usize,
+    median_secs: f64,
+    mb_per_s: Option<f64>,
+    samples_per_s: f64,
+    allocs_per_sample: f64,
+    alloc_bytes_per_input_byte: f64,
+    peak_live_bytes: usize,
+    output_bytes: usize,
 }
 
-fn row(cell: &'static str, fixture: &'static str, bytes: usize, results: Vec<RunResult>) -> Row {
-    let mut sorted = results;
-    sorted.sort_by(|left, right| left.elapsed.total_cmp(&right.elapsed));
-    let chosen = &sorted[sorted.len() / 2];
-    let iterations = chosen.iterations.max(1);
-    let total_input = bytes.saturating_mul(iterations).max(1);
-    let total_samples = chosen.work.samples.max(1);
-    Row {
-        cell,
-        fixture,
-        input_bytes: bytes,
-        samples: chosen.work.samples / iterations,
-        median_secs: chosen.elapsed,
-        mb_per_s: total_input as f64 / chosen.elapsed / 1_000_000.0,
-        samples_per_s: total_samples as f64 / chosen.elapsed,
-        allocs_per_sample: chosen.profile.allocs as f64 / total_samples as f64,
-        alloc_bytes_per_input_byte: chosen.profile.bytes as f64 / total_input as f64,
-        peak_live_bytes: chosen.profile.peak,
-        output_bytes: chosen.work.output_bytes / iterations,
-    }
+fn header() -> &'static str {
+    "| cell | length | fixture | input_bytes | samples | median_secs | MB_per_s | samples_per_s | allocs_per_sample | alloc_bytes_per_input_byte | peak_live_bytes | output_bytes |\n|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+}
+
+fn rate(value: Option<f64>) -> String {
+    value.map_or_else(|| "-".to_owned(), |v| format!("{v:.2}"))
 }
 
 fn markdown(row: &Row) -> String {
     format!(
-        "| {} | {} | {} | {} | {:.6} | {:.2} | {:.0} | {:.2} | {:.2} | {} | {} |",
+        "| {} | {} | {} | {} | {} | {:.6} | {} | {:.0} | {:.2} | {:.2} | {} | {} |",
         row.cell,
+        row.length,
         row.fixture,
         row.input_bytes,
         row.samples,
         row.median_secs,
-        row.mb_per_s,
+        rate(row.mb_per_s),
         row.samples_per_s,
         row.allocs_per_sample,
         row.alloc_bytes_per_input_byte,
@@ -256,13 +204,14 @@ fn markdown(row: &Row) -> String {
 
 fn tsv(row: &Row) -> String {
     format!(
-        "{}\t{}\t{}\t{}\t{:.6}\t{:.2}\t{:.0}\t{:.2}\t{:.2}\t{}\t{}",
+        "{}\t{}\t{}\t{}\t{}\t{:.6}\t{}\t{:.0}\t{:.2}\t{:.2}\t{}\t{}",
         row.cell,
+        row.length,
         row.fixture,
         row.input_bytes,
         row.samples,
         row.median_secs,
-        row.mb_per_s,
+        rate(row.mb_per_s),
         row.samples_per_s,
         row.allocs_per_sample,
         row.alloc_bytes_per_input_byte,
@@ -271,10 +220,119 @@ fn tsv(row: &Row) -> String {
     )
 }
 
-fn count_events(events: &[transmux::DemuxEvent]) -> Work {
+fn measure(
+    cell: &'static str,
+    runs: usize,
+    min_secs: f64,
+    work: impl Fn() -> Work,
+) -> Vec<RunResult> {
+    let mut results = Vec::with_capacity(runs);
+    for _ in 0..runs {
+        let mut elapsed = Duration::ZERO;
+        let mut iterations = 0usize;
+        let mut timed_samples = 0usize;
+        while elapsed.as_secs_f64() < min_secs || iterations == 0 {
+            ALLOC.set_armed(false);
+            let start = WallClock::now();
+            let outcome = black_box(work());
+            let took = start.elapsed();
+            ALLOC.set_armed(true);
+            timed_samples = timed_samples.saturating_add(outcome.samples);
+            black_box(outcome);
+            elapsed = elapsed.saturating_add(took);
+            iterations = iterations.saturating_add(1);
+        }
+        ALLOC.set_armed(true);
+        let (profile, counted) = ALLOC.measure(|| black_box(work()));
+        results.push(RunResult {
+            elapsed: elapsed.as_secs_f64(),
+            profile,
+            work: counted,
+            timed_samples,
+            iterations,
+        });
+        eprintln!(
+            "{cell}: timed {iterations} passes in {:.3}s",
+            elapsed.as_secs_f64()
+        );
+    }
+    results
+}
+
+fn row(
+    cell: &'static str,
+    length: &'static str,
+    fixture: &str,
+    bytes: usize,
+    report_mb: bool,
+    results: Vec<RunResult>,
+) -> Row {
+    let mut sorted = results;
+    sorted.sort_by(|left, right| left.elapsed.total_cmp(&right.elapsed));
+    let chosen = &sorted[sorted.len() / 2];
+    let iterations = chosen.iterations.max(1);
+    let total_input = bytes.saturating_mul(iterations).max(1);
+    let counted_samples = chosen.work.samples.max(1);
+    Row {
+        cell,
+        length,
+        fixture: fixture.to_owned(),
+        input_bytes: bytes,
+        samples: chosen.work.samples,
+        median_secs: chosen.elapsed,
+        mb_per_s: report_mb.then(|| total_input as f64 / chosen.elapsed / 1_000_000.0),
+        samples_per_s: chosen.timed_samples as f64 / chosen.elapsed,
+        allocs_per_sample: chosen.profile.allocs as f64 / counted_samples as f64,
+        alloc_bytes_per_input_byte: chosen.profile.bytes as f64 / bytes.max(1) as f64,
+        peak_live_bytes: chosen.profile.peak,
+        output_bytes: chosen.work.output_bytes,
+    }
+}
+
+fn verify(cell: &str, expected: usize, results: &[RunResult]) {
+    assert!(expected > 0, "{cell}: no samples");
+    for result in results {
+        assert_eq!(
+            result.work.samples, expected,
+            "{cell}: sample count drifted"
+        );
+    }
+}
+
+fn load(rel: &str) -> Option<Vec<u8>> {
+    test_fixtures::require_bytes(rel, "stream_throughput")
+}
+
+fn repeat_to(bytes: Vec<u8>, target: usize) -> Vec<u8> {
+    if bytes.len() >= target {
+        return bytes[..target].to_vec();
+    }
+    let mut out = Vec::with_capacity(target);
+    while out.len() < target {
+        out.extend_from_slice(&bytes);
+    }
+    out.truncate(target);
+    out
+}
+
+fn read_ts(bytes: &[u8]) -> Work {
+    let mut demux = StreamingTsDemux::new(
+        TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_max_pes_unit_bytes(std::num::NonZeroUsize::MAX),
+    );
     let mut samples = 0usize;
     let mut output_bytes = 0usize;
-    for event in events {
+    for chunk in bytes.chunks(CHUNK) {
+        demux.feed(chunk).expect("ts feed");
+        while let Some(event) = demux.poll_event() {
+            if let transmux::DemuxEvent::Sample { sample, .. } = event {
+                samples += 1;
+                output_bytes += sample.data.len();
+            }
+        }
+    }
+    demux.finish().expect("ts finish");
+    while let Some(event) = demux.poll_event() {
         if let transmux::DemuxEvent::Sample { sample, .. } = event {
             samples += 1;
             output_bytes += sample.data.len();
@@ -286,32 +344,42 @@ fn count_events(events: &[transmux::DemuxEvent]) -> Work {
     }
 }
 
-fn read_ts(bytes: &[u8]) -> Work {
-    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
-    let mut events = Vec::new();
-    for chunk in bytes.chunks(CHUNK) {
-        demux.feed(chunk).expect("feed");
-        while let Some(event) = demux.poll_event() {
-            events.push(event);
+fn read_mp4(bytes: &[u8]) -> Work {
+    let total_len = u64::try_from(bytes.len()).expect("length fits");
+    let config = Mp4DemuxConfig::new(isobmff_limits()).with_total_len(Some(total_len));
+    let mut demux = Mp4Demux::sequential(config);
+    let mut offset = 0usize;
+    let mut samples = 0usize;
+    let mut output_bytes = 0usize;
+    while offset < bytes.len() {
+        let want = match demux.demand() {
+            Demand::Saturated => break,
+            Demand::Next { hint } => hint.max(1),
+            Demand::At { len, .. } => len.max(1),
+            _ => 1,
+        };
+        let take = want.min(CHUNK).min(bytes.len() - offset);
+        demux
+            .feed(Mp4Input::Next(&bytes[offset..offset + take]), Instant::ZERO)
+            .expect("mp4 feed");
+        offset += take;
+        while let Some(event) = demux.poll() {
+            if let transmux::DemuxEvent::Sample { sample, .. } = event {
+                samples += 1;
+                output_bytes += sample.data.len();
+            }
         }
     }
-    demux.finish().expect("finish");
-    while let Some(event) = demux.poll_event() {
-        events.push(event);
+    demux.finish().expect("mp4 finish");
+    while let Some(event) = demux.poll() {
+        if let transmux::DemuxEvent::Sample { sample, .. } = event {
+            samples += 1;
+            output_bytes += sample.data.len();
+        }
     }
-    count_events(&events)
-}
-
-fn read_mp4(bytes: &[u8], mode: CollectMode) -> Work {
-    let media = media_from_mp4(bytes, mode).expect("mp4 demux");
     Work {
-        samples: media.tracks.iter().map(|t| t.samples.len()).sum(),
-        output_bytes: media
-            .tracks
-            .iter()
-            .flat_map(|t| &t.samples)
-            .map(|s| s.data.len())
-            .sum(),
+        samples,
+        output_bytes,
     }
 }
 
@@ -321,287 +389,146 @@ fn read_matroska(bytes: &[u8]) -> Work {
         .with_max_held_bytes(64 << 20)
         .with_max_unspaced_hold_bytes(64 << 20);
     let mut demux = MatroskaDemux::sequential(config);
-    let mut events = Vec::new();
+    let mut samples = 0usize;
+    let mut output_bytes = 0usize;
     for chunk in bytes.chunks(CHUNK) {
         demux
             .feed(MatroskaInput::Next(chunk), Instant::ZERO)
-            .expect("feed");
+            .expect("mkv feed");
         while let Some(event) = demux.poll() {
-            events.push(event);
+            if let transmux::DemuxEvent::Sample { sample, .. } = event {
+                samples += 1;
+                output_bytes += sample.data.len();
+            }
         }
     }
-    demux.feed(MatroskaInput::Eof, Instant::ZERO).expect("eof");
-    demux.finish().expect("finish");
+    demux
+        .feed(MatroskaInput::Eof, Instant::ZERO)
+        .expect("mkv eof");
+    demux.finish().expect("mkv finish");
     while let Some(event) = demux.poll() {
-        events.push(event);
+        if let transmux::DemuxEvent::Sample { sample, .. } = event {
+            samples += 1;
+            output_bytes += sample.data.len();
+        }
     }
-    count_events(&events)
+    Work {
+        samples,
+        output_bytes,
+    }
 }
 
 fn read_flv(bytes: &[u8]) -> Work {
     let mut demux = StreamingFlvDemux::new(test_harness::collect::flv_demux_limits());
-    let mut events = Vec::new();
+    let mut samples = 0usize;
+    let mut output_bytes = 0usize;
     for chunk in bytes.chunks(CHUNK) {
-        demux.feed(chunk).expect("feed");
+        demux.feed(chunk).expect("flv feed");
         while let Some(event) = demux.poll_event() {
-            events.push(event);
+            if let transmux::DemuxEvent::Sample { sample, .. } = event {
+                samples += 1;
+                output_bytes += sample.data.len();
+            }
         }
     }
-    demux.finish().expect("finish");
+    demux.finish().expect("flv finish");
     while let Some(event) = demux.poll_event() {
-        events.push(event);
+        if let transmux::DemuxEvent::Sample { sample, .. } = event {
+            samples += 1;
+            output_bytes += sample.data.len();
+        }
     }
-    count_events(&events)
+    Work {
+        samples,
+        output_bytes,
+    }
 }
 
 fn read_ps(bytes: &[u8]) -> Work {
     let mut demux = StreamingPsDemux::new(test_harness::collect::ps_limits());
-    let mut events = Vec::new();
+    let mut samples = 0usize;
+    let mut output_bytes = 0usize;
     for chunk in bytes.chunks(CHUNK) {
-        demux.feed(chunk, Instant::ZERO).expect("feed");
+        demux.feed(chunk, Instant::ZERO).expect("ps feed");
         while let Some(event) = demux.poll() {
-            events.push(event);
+            if let transmux::DemuxEvent::Sample { sample, .. } = event {
+                samples += 1;
+                output_bytes += sample.data.len();
+            }
         }
     }
-    demux.finish().expect("finish");
+    demux.finish().expect("ps finish");
     while let Some(event) = demux.poll() {
-        events.push(event);
+        if let transmux::DemuxEvent::Sample { sample, .. } = event {
+            samples += 1;
+            output_bytes += sample.data.len();
+        }
     }
-    count_events(&events)
+    Work {
+        samples,
+        output_bytes,
+    }
 }
 
 fn read_isobmff(bytes: &[u8]) -> Work {
     let config = ReaderConfig::new(isobmff_limits()).with_total_len(Some(bytes.len() as u64));
     let mut reader = Reader::new(config);
     let mut samples = 0usize;
-    let mut output_bytes = 0usize;
     loop {
-        match reader.step().expect("step") {
+        match reader.step().expect("isobmff step") {
             Step::Need(range) => {
                 let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
                 let end =
                     usize::try_from(range.end().unwrap_or(range.offset())).unwrap_or(usize::MAX);
                 reader
                     .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
-                    .expect("supply");
+                    .expect("isobmff supply");
             }
-            Step::Sample(sample) => {
-                samples += 1;
-                output_bytes += usize::try_from(sample.size).unwrap_or(0);
-            }
+            Step::Sample(_) => samples += 1,
             Step::Done => break,
             _ => {}
         }
     }
     Work {
         samples,
-        output_bytes,
+        output_bytes: 0,
     }
 }
 
 fn read_matroska_reader(bytes: &[u8]) -> Work {
-    use broadcast_matroska::reader::{Mode, Source};
+    use broadcast_matroska::reader::{Mode, Source, Step as MkvStep};
     let mut reader = broadcast_matroska::reader::Reader::new(
         Source::ForwardOnly,
         Mode::Permissive,
         test_harness::collect::matroska_limits(),
     );
     let mut samples = 0usize;
-    let mut output_bytes = 0usize;
     loop {
-        match reader.step().expect("step") {
-            broadcast_matroska::reader::Step::Need(range) => {
+        match reader.step().expect("matroska step") {
+            MkvStep::Need(range) => {
                 let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
                 let end =
                     usize::try_from(range.end().unwrap_or(range.offset())).unwrap_or(usize::MAX);
                 reader
                     .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
-                    .expect("supply");
+                    .expect("matroska supply");
             }
-            broadcast_matroska::reader::Step::Block(block) => {
-                samples += 1;
-                output_bytes += usize::try_from(block.frame.len()).unwrap_or(0);
-            }
-            broadcast_matroska::reader::Step::Done => break,
+            MkvStep::Block(_) => samples += 1,
+            MkvStep::Done => break,
             _ => {}
         }
     }
     Work {
         samples,
-        output_bytes,
+        output_bytes: 0,
     }
 }
 
-fn assemble(outputs: &[MuxOutput]) -> Vec<u8> {
-    let mut len = 0usize;
-    for item in outputs {
-        match item {
-            MuxOutput::Bytes(chunk) | MuxOutput::Init(chunk) => len += chunk.len(),
-            MuxOutput::Segment(segment) => len += segment.bytes.len(),
-            MuxOutput::BytesAt { offset, bytes } => {
-                len = len.max(usize::try_from(*offset).unwrap_or(0) + bytes.len());
-            }
-            MuxOutput::Text(_) | MuxOutput::Discontinuity { .. } => {}
-            _ => {}
-        }
-    }
-    let mut bytes = vec![0; len];
-    let mut cursor = 0usize;
-    for item in outputs {
-        match item {
-            MuxOutput::Bytes(chunk) | MuxOutput::Init(chunk) => {
-                bytes[cursor..cursor + chunk.len()].copy_from_slice(chunk);
-                cursor += chunk.len();
-            }
-            MuxOutput::Segment(segment) => {
-                bytes[cursor..cursor + segment.bytes.len()].copy_from_slice(&segment.bytes);
-                cursor += segment.bytes.len();
-            }
-            MuxOutput::BytesAt {
-                offset,
-                bytes: patch,
-            } => {
-                let start = usize::try_from(*offset).unwrap_or(0);
-                bytes[start..start + patch.len()].copy_from_slice(patch);
-            }
-            MuxOutput::Text(_) | MuxOutput::Discontinuity { .. } => {}
-            _ => {}
-        }
-    }
-    bytes
-}
-
-fn write_mux<S>(mut stage: S, media: &test_harness::collect::Collected) -> Vec<u8>
-where
-    S: for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput>,
-    S::Error: std::fmt::Debug,
-{
-    let outputs = drive(&mut stage, media, Instant::ZERO).expect("mux stage");
-    assemble(&outputs)
-}
-
-fn write_cmaf(media: &test_harness::collect::Collected) -> Vec<u8> {
-    let stage = CmafMuxStage::new(
-        media.movie_timescale,
-        FragmentCut::OnFlush,
-        1,
-        isobmff_limits(),
-    );
-    write_mux(stage, media)
-}
-
-fn write_progressive(media: &test_harness::collect::Collected) -> Vec<u8> {
-    let plan = test_harness::collect::plan_from_media(media).expect("plan progressive");
-    let layout = Layout::new(
-        true,
-        Interleave::ByDuration { millis: GROUP_MS },
-        Sink::Seekable,
-    );
-    let movie = MovieHeader::new(media.movie_timescale);
-    let stage = ProgressiveMuxStage::new(plan, layout, movie, isobmff_limits());
-    write_mux(stage, media)
-}
-
-fn write_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
-    let stage = TsMuxStage::new(
-        Some(transmux::DEFAULT_PSI_INTERVAL),
-        u64::MAX,
-        test_harness::limits::ts_max_pcr_fill(),
-    );
-    write_mux(stage, media)
-}
-
-fn write_mkv(media: &test_harness::collect::Collected) -> Vec<u8> {
-    write_mux(MkvMuxStage::new(Duration::from_secs(1)), media)
-}
-
-fn write_flv(media: &test_harness::collect::Collected) -> Vec<u8> {
-    write_mux(FlvMuxStage::new(), media)
-}
-
-fn feed_samples<S, E>(stage: &mut S, media: &test_harness::collect::Collected)
-where
-    S: for<'a> Stage<In<'a> = MuxInput, Error = E>,
-    E: std::fmt::Debug,
-{
-    for track in &media.tracks {
-        for sample in &track.samples {
-            stage
-                .feed(
-                    MuxInput::Sample {
-                        track: track.spec.track_id,
-                        sample: sample.clone(),
-                    },
-                    Instant::ZERO,
-                )
-                .expect("sample");
-        }
-    }
-    stage.feed(MuxInput::Flush, Instant::ZERO).expect("flush");
-    stage.finish().expect("finish");
-}
-
-fn write_ts_hls(media: &test_harness::collect::Collected) -> Vec<u8> {
-    let specs = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let mut stage = StreamingTsHlsSegmenter::new(
-        specs,
-        TARGET_DURATION,
-        HLS_WINDOW,
-        test_harness::pending_limits(),
-        HLS_TIMINGS,
-    )
-    .expect("ts-hls segmenter");
-    feed_samples(&mut stage, media);
-    let mut bytes = Vec::new();
-    while let Some(item) = stage.poll() {
-        if let MuxOutput::Segment(segment) = item {
-            bytes.extend_from_slice(&segment.bytes);
-        }
-    }
-    bytes
-}
-
-fn write_ll_hls(media: &test_harness::collect::Collected) -> Vec<u8> {
-    let specs = media.tracks.iter().map(|t| t.spec.clone()).collect();
-    let mut stage = LlHlsSegmenter::with_part_target(
-        specs,
-        media.movie_timescale,
-        TARGET_DURATION,
-        PART_DURATION,
-        test_harness::pending_limits(),
-    )
-    .expect("ll-hls segmenter");
-    feed_samples(&mut stage, media);
-    let init = stage.init_segment().expect("ll-hls init");
-    let mut bytes = init;
-    while let Some(item) = stage.poll() {
-        match item {
-            LlHlsStageOutput::Segment(segment) => bytes.extend_from_slice(&segment.bytes),
-            LlHlsStageOutput::Part(part) if bytes.is_empty() => {
-                bytes.extend_from_slice(&part.bytes);
-            }
-            _ => {}
-        }
-    }
-    bytes
-}
-
-fn encrypt_config(scheme: CencScheme) -> EncryptConfig {
-    let cfg = EncryptConfig::new(scheme, KID, SubsamplePolicy::Video);
-    if scheme == CencScheme::Cbcs {
-        cfg.with_pattern((1, 9))
-    } else {
-        cfg
-    }
-}
-
-fn transform<S>(
-    mut stage: S,
-    media: &test_harness::collect::Collected,
-) -> test_harness::collect::Collected
-where
-    S: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = transmux::Error>,
-{
+fn ordered_samples(media: &Collected) -> Vec<(broadcast_core::ids::TrackId, Sample)> {
+    let cap = InterleaveLimits::for_profile(broadcast_core::Profile::Headend)
+        .with_max_held_samples(NonZeroUsize::new(INTERLEAVE_SAMPLE_CAP).expect("nonzero"))
+        .with_max_held_bytes(NonZeroUsize::new(INTERLEAVE_BYTE_CAP).expect("nonzero"));
+    let mut stage = InterleaveStage::new(cap, InterleaveOrder::Arrival);
     for track in &media.tracks {
         stage
             .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
@@ -617,8 +544,431 @@ where
                     },
                     Instant::ZERO,
                 )
-                .expect("sample");
+                .expect("interleave sample");
         }
+    }
+    stage.finish().expect("interleave finish");
+    let mut ordered = Vec::new();
+    while let Some(item) = stage.poll() {
+        if let MuxInput::Sample { track, sample } = item {
+            ordered.push((track, sample));
+        }
+    }
+    ordered
+}
+
+fn drive_count<S>(
+    stage: &mut S,
+    media: &Collected,
+    ordered: &[(broadcast_core::ids::TrackId, Sample)],
+) -> Work
+where
+    S: for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput>,
+    S::Error: std::fmt::Debug,
+{
+    for track in &media.tracks {
+        stage
+            .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
+            .expect("track");
+        while stage.poll().is_some() {}
+    }
+    let mut samples = 0usize;
+    let mut output_bytes = 0usize;
+    for (track, sample) in ordered {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: *track,
+                    sample: sample.clone(),
+                },
+                Instant::ZERO,
+            )
+            .expect("mux sample");
+        samples += 1;
+        while let Some(item) = stage.poll() {
+            output_bytes += output_len(&item);
+        }
+    }
+    stage.finish().expect("mux finish");
+    while let Some(item) = stage.poll() {
+        output_bytes += output_len(&item);
+    }
+    Work {
+        samples,
+        output_bytes,
+    }
+}
+
+fn output_len(item: &MuxOutput) -> usize {
+    match item {
+        MuxOutput::Bytes(bytes) | MuxOutput::Init(bytes) => bytes.len(),
+        MuxOutput::Segment(segment) => segment.bytes.len(),
+        MuxOutput::BytesAt { bytes, .. } => bytes.len(),
+        MuxOutput::Text(_) | MuxOutput::Discontinuity { .. } => 0,
+        _ => 0,
+    }
+}
+
+fn assemble(outputs: &[MuxOutput]) -> Vec<u8> {
+    let mut len = 0usize;
+    for item in outputs {
+        match item {
+            MuxOutput::Bytes(bytes) | MuxOutput::Init(bytes) => len += bytes.len(),
+            MuxOutput::Segment(segment) => len += segment.bytes.len(),
+            MuxOutput::BytesAt { offset, bytes } => {
+                len = len.max(usize::try_from(*offset).unwrap_or(0) + bytes.len());
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![0; len];
+    let mut cursor = 0usize;
+    for item in outputs {
+        match item {
+            MuxOutput::Bytes(bytes) | MuxOutput::Init(bytes) => {
+                out[cursor..cursor + bytes.len()].copy_from_slice(bytes);
+                cursor += bytes.len();
+            }
+            MuxOutput::Segment(segment) => {
+                out[cursor..cursor + segment.bytes.len()].copy_from_slice(&segment.bytes);
+                cursor += segment.bytes.len();
+            }
+            MuxOutput::BytesAt { offset, bytes } => {
+                let start = usize::try_from(*offset).unwrap_or(0);
+                out[start..start + bytes.len()].copy_from_slice(bytes);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn package<S>(mut stage: S, media: &Collected) -> Vec<u8>
+where
+    S: for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput>,
+    S::Error: std::fmt::Debug,
+{
+    assemble(&drive(&mut stage, media, Instant::ZERO).expect("package"))
+}
+
+fn package_cmaf(media: &Collected) -> Vec<u8> {
+    package(
+        CmafMuxStage::new(
+            media.movie_timescale,
+            FragmentCut::OnFlush,
+            1,
+            isobmff_limits(),
+        ),
+        media,
+    )
+}
+
+fn package_progressive(media: &Collected) -> Vec<u8> {
+    let plan = test_harness::collect::plan_from_media(media).expect("plan");
+    let layout = Layout::new(
+        true,
+        Interleave::ByDuration { millis: GROUP_MS },
+        Sink::Seekable,
+    );
+    let movie = MovieHeader::new(media.movie_timescale);
+    package(
+        ProgressiveMuxStage::new(plan, layout, movie, isobmff_limits()),
+        media,
+    )
+}
+
+fn package_ts(media: &Collected) -> Vec<u8> {
+    package(
+        TsMuxStage::new(
+            Some(transmux::DEFAULT_PSI_INTERVAL),
+            u64::MAX,
+            test_harness::limits::ts_max_pcr_fill(),
+        ),
+        media,
+    )
+}
+
+fn package_mkv(media: &Collected) -> Vec<u8> {
+    package(MkvMuxStage::new(Duration::from_secs(1)), media)
+}
+
+fn package_flv(media: &Collected) -> Vec<u8> {
+    package(FlvMuxStage::new(), media)
+}
+
+fn drive_ts_hls_count(
+    stage: &mut StreamingTsHlsSegmenter,
+    media: &Collected,
+    ordered: &[(broadcast_core::ids::TrackId, Sample)],
+) -> Work {
+    let mut samples = 0usize;
+    let mut output_bytes = 0usize;
+    for (track, sample) in ordered {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: *track,
+                    sample: sample.clone(),
+                },
+                Instant::ZERO,
+            )
+            .expect("ts-hls sample");
+        samples += 1;
+        while let Some(item) = stage.poll() {
+            output_bytes += output_len(&item);
+        }
+    }
+    stage
+        .feed(MuxInput::Flush, Instant::ZERO)
+        .expect("ts-hls flush");
+    stage.finish().expect("ts-hls finish");
+    while let Some(item) = stage.poll() {
+        output_bytes += output_len(&item);
+    }
+    let _ = media;
+    Work {
+        samples,
+        output_bytes,
+    }
+}
+
+fn write_ts_hls_count(
+    media: &Collected,
+    ordered: &[(broadcast_core::ids::TrackId, Sample)],
+) -> Work {
+    let specs = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let mut stage = StreamingTsHlsSegmenter::new(
+        specs,
+        TARGET_DURATION,
+        HLS_WINDOW,
+        test_harness::pending_limits(),
+        HLS_TIMINGS,
+    )
+    .expect("ts-hls stage");
+    drive_ts_hls_count(&mut stage, media, ordered)
+}
+
+fn drive_ll_hls_count(
+    stage: &mut LlHlsSegmenter,
+    ordered: &[(broadcast_core::ids::TrackId, Sample)],
+) -> Work {
+    let mut output_bytes = stage.init_segment().expect("ll-hls init").len();
+    let mut samples = 0usize;
+    for (track, sample) in ordered {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: *track,
+                    sample: sample.clone(),
+                },
+                Instant::ZERO,
+            )
+            .expect("ll-hls sample");
+        samples += 1;
+        while let Some(item) = stage.poll() {
+            match item {
+                LlHlsStageOutput::Part(part) => output_bytes += part.bytes.len(),
+                LlHlsStageOutput::Segment(segment) => output_bytes += segment.bytes.len(),
+                _ => {}
+            }
+        }
+    }
+    stage
+        .feed(MuxInput::Flush, Instant::ZERO)
+        .expect("ll-hls flush");
+    stage.finish().expect("ll-hls finish");
+    while let Some(item) = stage.poll() {
+        match item {
+            LlHlsStageOutput::Part(part) => output_bytes += part.bytes.len(),
+            LlHlsStageOutput::Segment(segment) => output_bytes += segment.bytes.len(),
+            _ => {}
+        }
+    }
+    Work {
+        samples,
+        output_bytes,
+    }
+}
+
+fn write_ll_hls_count(
+    media: &Collected,
+    ordered: &[(broadcast_core::ids::TrackId, Sample)],
+) -> Work {
+    let specs = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let mut stage = LlHlsSegmenter::with_part_target(
+        specs,
+        media.movie_timescale,
+        TARGET_DURATION,
+        PART_DURATION,
+        test_harness::pending_limits(),
+    )
+    .expect("ll-hls stage");
+    drive_ll_hls_count(&mut stage, ordered)
+}
+
+fn package_ts_hls(media: &Collected) -> Vec<u8> {
+    let specs = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let mut stage = StreamingTsHlsSegmenter::new(
+        specs,
+        TARGET_DURATION,
+        HLS_WINDOW,
+        test_harness::pending_limits(),
+        HLS_TIMINGS,
+    )
+    .expect("ts-hls stage");
+    let mut bytes = Vec::new();
+    for track in &media.tracks {
+        for sample in &track.samples {
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: track.spec.track_id,
+                        sample: sample.clone(),
+                    },
+                    Instant::ZERO,
+                )
+                .expect("sample");
+            while let Some(item) = stage.poll() {
+                if let MuxOutput::Segment(segment) = item {
+                    bytes.extend_from_slice(&segment.bytes);
+                }
+            }
+        }
+    }
+    stage.feed(MuxInput::Flush, Instant::ZERO).expect("flush");
+    stage.finish().expect("finish");
+    while let Some(item) = stage.poll() {
+        if let MuxOutput::Segment(segment) = item {
+            bytes.extend_from_slice(&segment.bytes);
+        }
+    }
+    bytes
+}
+
+fn package_ll_hls(media: &Collected) -> Vec<u8> {
+    let specs = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let mut stage = LlHlsSegmenter::with_part_target(
+        specs,
+        media.movie_timescale,
+        TARGET_DURATION,
+        PART_DURATION,
+        test_harness::pending_limits(),
+    )
+    .expect("ll-hls stage");
+    let mut bytes = stage.init_segment().expect("init");
+    for track in &media.tracks {
+        for sample in &track.samples {
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: track.spec.track_id,
+                        sample: sample.clone(),
+                    },
+                    Instant::ZERO,
+                )
+                .expect("sample");
+            while let Some(item) = stage.poll() {
+                match item {
+                    LlHlsStageOutput::Segment(segment) => bytes.extend_from_slice(&segment.bytes),
+                    LlHlsStageOutput::Part(part) if bytes.is_empty() => {
+                        bytes.extend_from_slice(&part.bytes)
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    stage.feed(MuxInput::Flush, Instant::ZERO).expect("flush");
+    stage.finish().expect("finish");
+    while let Some(item) = stage.poll() {
+        match item {
+            LlHlsStageOutput::Segment(segment) => bytes.extend_from_slice(&segment.bytes),
+            LlHlsStageOutput::Part(part) if bytes.is_empty() => {
+                bytes.extend_from_slice(&part.bytes)
+            }
+            _ => {}
+        }
+    }
+    bytes
+}
+
+fn transform_count<S>(
+    mut stage: S,
+    media: &Collected,
+    ordered: &[(broadcast_core::ids::TrackId, Sample)],
+) -> Work
+where
+    S: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = transmux::Error>,
+{
+    for track in &media.tracks {
+        stage
+            .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
+            .expect("track");
+        while stage.poll().is_some() {}
+    }
+    let mut samples = 0usize;
+    let mut output_bytes = 0usize;
+    for (track, sample) in ordered {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: *track,
+                    sample: sample.clone(),
+                },
+                Instant::ZERO,
+            )
+            .expect("protection sample");
+        samples += 1;
+        while let Some(item) = stage.poll() {
+            if let MuxInput::Sample { sample, .. } = item {
+                output_bytes += sample.data.len();
+            }
+        }
+    }
+    stage.finish().expect("protection finish");
+    while let Some(item) = stage.poll() {
+        if let MuxInput::Sample { sample, .. } = item {
+            output_bytes += sample.data.len();
+        }
+    }
+    Work {
+        samples,
+        output_bytes,
+    }
+}
+
+fn encrypt_config(scheme: CencScheme) -> EncryptConfig {
+    let cfg = EncryptConfig::new(scheme, KID, SubsamplePolicy::Video);
+    if scheme == CencScheme::Cbcs {
+        cfg.with_pattern(CBCS_PATTERN)
+    } else {
+        cfg
+    }
+}
+
+fn transform<S>(
+    mut stage: S,
+    media: &Collected,
+    ordered: &[(broadcast_core::ids::TrackId, Sample)],
+) -> Collected
+where
+    S: for<'a> Stage<In<'a> = MuxInput, Out = MuxInput, Error = transmux::Error>,
+{
+    for track in &media.tracks {
+        stage
+            .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)
+            .expect("track");
+    }
+    for (track, sample) in ordered {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: *track,
+                    sample: sample.clone(),
+                },
+                Instant::ZERO,
+            )
+            .expect("sample");
     }
     stage.finish().expect("finish");
     let mut tracks = Vec::new();
@@ -640,243 +990,315 @@ where
             _ => {}
         }
     }
-    test_harness::collect::Collected::new(tracks, media.movie_timescale)
+    Collected::new(tracks, media.movie_timescale)
 }
 
 fn encrypt(
-    media: &test_harness::collect::Collected,
+    media: &Collected,
+    ordered: &[(broadcast_core::ids::TrackId, Sample)],
     scheme: CencScheme,
-) -> test_harness::collect::Collected {
+) -> Collected {
     let stage = CencEncryptStage::new(KEY, encrypt_config(scheme)).expect("encrypt stage");
-    transform(stage, media)
+    transform(stage, media, ordered)
 }
 
-fn decrypt(media: &test_harness::collect::Collected) -> test_harness::collect::Collected {
+fn decrypt(media: &Collected, ordered: &[(broadcast_core::ids::TrackId, Sample)]) -> Collected {
     let keys = KeyMap::new().with_key(KID, KEY);
     let stage = CencDecryptStage::new(keys, isobmff_limits().max_need_bytes());
-    transform(stage, media)
+    transform(stage, media, ordered)
 }
 
-fn sample_count(work: &Work, iterations: usize) -> usize {
-    work.samples.checked_div(iterations.max(1)).unwrap_or(0)
+struct Input {
+    fixture: String,
+    bytes: Vec<u8>,
+    report_mb: bool,
 }
 
-fn verify(cell: &str, results: &[RunResult], expected: usize) {
-    assert!(expected > 0, "{cell}: no samples in the measured path");
-    for result in results {
-        let got = sample_count(&result.work, result.iterations);
-        assert_eq!(
-            got, expected,
-            "{cell}: sample count drifted across iterations"
-        );
-    }
+fn generate_fmp4(target: u64, fragments: u32) -> Vec<u8> {
+    let dir = test_fixtures::process::scratch_dir("stream_throughput");
+    let path = dir.path().join("generated.fmp4");
+    let opts = BigFmp4Options {
+        target_bytes: target,
+        fragment_count: fragments,
+        sample_bytes: GENERATED_SAMPLE_BYTES,
+        with_mfra: false,
+        protect: false,
+    };
+    write_big_fmp4(&path, &opts);
+    std::fs::read(&path).expect("read generated fmp4")
 }
 
-fn verify_readback(cell: &str, bytes: &[u8], expected: usize, reader: fn(&[u8]) -> Work) {
-    let got = reader(bytes);
-    assert_eq!(got.samples, expected, "{cell}: output demux sample count");
-}
-
-fn readback(cell: &str, bytes: &[u8], expected: usize) {
+fn readback(cell: &str, bytes: &[u8]) -> Work {
     match cell {
         "write_cmaf" | "write_progressive" | "write_ll_hls" | "encrypt_cenc" | "encrypt_cbcs"
-        | "decrypt_cenc" | "decrypt_cbcs" => verify_readback(cell, bytes, expected, read_isobmff),
-        "write_ts" | "write_ts_hls" => verify_readback(cell, bytes, expected, read_ts),
-        "write_mkv" => verify_readback(cell, bytes, expected, read_matroska),
-        "write_flv" => verify_readback(cell, bytes, expected, read_flv),
-        _ => {}
+        | "decrypt_cenc" | "decrypt_cbcs" => read_isobmff(bytes),
+        "write_ts" | "write_ts_hls" => read_ts(bytes),
+        "write_mkv" => read_matroska(bytes),
+        "write_flv" => read_flv(bytes),
+        _ => Work {
+            samples: 0,
+            output_bytes: 0,
+        },
     }
 }
 
-fn load(rel: &'static str) -> Option<Vec<u8>> {
-    test_fixtures::require_bytes(rel, "stream_throughput")
+fn write_bytes(cell: &str, media: &Collected) -> Vec<u8> {
+    match cell {
+        "write_cmaf" => package_cmaf(media),
+        "write_progressive" => package_progressive(media),
+        "write_ts" => package_ts(media),
+        "write_mkv" => package_mkv(media),
+        "write_flv" => package_flv(media),
+        "write_ts_hls" => package_ts_hls(media),
+        "write_ll_hls" => package_ll_hls(media),
+        _ => Vec::new(),
+    }
+}
+
+fn protection_bytes(
+    cell: &str,
+    media: &Collected,
+    ordered: &[(broadcast_core::ids::TrackId, Sample)],
+) -> Vec<u8> {
+    let scheme = if cell.ends_with("cenc") {
+        CencScheme::Cenc
+    } else {
+        CencScheme::Cbcs
+    };
+    let protected = encrypt(media, ordered, scheme);
+    let protected_order = ordered_samples(&protected);
+    let transformed = if cell.starts_with("encrypt_") {
+        protected
+    } else {
+        decrypt(&protected, &protected_order)
+    };
+    package_cmaf(&transformed)
+}
+
+struct Prepared {
+    media: Collected,
+    ordered: Vec<(broadcast_core::ids::TrackId, Sample)>,
+    encrypted: std::collections::HashMap<u8, Collected>,
+    encrypted_order: std::collections::HashMap<u8, Vec<(broadcast_core::ids::TrackId, Sample)>>,
+}
+
+fn run_work(cell: &str, bytes: &[u8], prepared: Option<&Prepared>) -> Work {
+    match cell {
+        "read_ts" => read_ts(bytes),
+        "read_mp4_progressive" | "read_mp4_fragmented" => read_mp4(bytes),
+        "read_matroska" => read_matroska(bytes),
+        "read_flv" => read_flv(bytes),
+        "read_ps" => read_ps(bytes),
+        "read_isobmff" => read_isobmff(bytes),
+        "read_matroska_reader" => read_matroska_reader(bytes),
+        _ => {
+            let state = prepared.expect("prepared write source");
+            let media = &state.media;
+            let ordered = &state.ordered;
+            match cell {
+                "write_cmaf" => {
+                    let mut stage = CmafMuxStage::new(
+                        media.movie_timescale,
+                        FragmentCut::OnFlush,
+                        1,
+                        isobmff_limits(),
+                    );
+                    drive_count(&mut stage, media, ordered)
+                }
+                "write_progressive" => {
+                    let plan = test_harness::collect::plan_from_media(media).expect("plan");
+                    let layout = Layout::new(
+                        true,
+                        Interleave::ByDuration { millis: GROUP_MS },
+                        Sink::Seekable,
+                    );
+                    let movie = MovieHeader::new(media.movie_timescale);
+                    let mut stage = ProgressiveMuxStage::new(plan, layout, movie, isobmff_limits());
+                    drive_count(&mut stage, media, ordered)
+                }
+                "write_ts" => {
+                    let mut stage = TsMuxStage::new(
+                        Some(transmux::DEFAULT_PSI_INTERVAL),
+                        u64::MAX,
+                        test_harness::limits::ts_max_pcr_fill(),
+                    );
+                    drive_count(&mut stage, media, ordered)
+                }
+                "write_mkv" => {
+                    let mut stage = MkvMuxStage::new(Duration::from_secs(1));
+                    drive_count(&mut stage, media, ordered)
+                }
+                "write_flv" => {
+                    let mut stage = FlvMuxStage::new();
+                    drive_count(&mut stage, media, ordered)
+                }
+                "write_ts_hls" => write_ts_hls_count(media, ordered),
+                "write_ll_hls" => write_ll_hls_count(media, ordered),
+                "encrypt_cenc" | "encrypt_cbcs" => {
+                    let scheme = if cell == "encrypt_cenc" {
+                        CencScheme::Cenc
+                    } else {
+                        CencScheme::Cbcs
+                    };
+                    let key = KEY;
+                    let cfg = encrypt_config(scheme);
+                    let stage = CencEncryptStage::new(key, cfg).expect("encrypt stage");
+                    transform_count(stage, media, ordered)
+                }
+                "decrypt_cenc" | "decrypt_cbcs" => {
+                    let scheme = if cell == "decrypt_cenc" {
+                        CencScheme::Cenc
+                    } else {
+                        CencScheme::Cbcs
+                    };
+                    let key = scheme as u8;
+                    let protected = state.encrypted.get(&key).expect("encrypted source");
+                    let order = state.encrypted_order.get(&key).expect("encrypted order");
+                    let keys = KeyMap::new().with_key(KID, KEY);
+                    let stage = CencDecryptStage::new(keys, isobmff_limits().max_need_bytes());
+                    transform_count(stage, protected, order)
+                }
+                _ => unreachable!("cell list"),
+            }
+        }
+    }
+}
+
+fn inputs(
+    cell: &str,
+    length: &'static str,
+    generated: &mut Option<(Vec<u8>, Vec<u8>)>,
+) -> Option<Input> {
+    let target = if length == "short" {
+        SHORT_BYTES
+    } else {
+        LONG_BYTES
+    };
+    let (rel, bytes, report_mb) = match cell {
+        "read_ts" => {
+            let bytes = load(TS_FIXTURE)?;
+            let bytes = if length == "short" {
+                bytes[..bytes.len().min(target)].to_vec()
+            } else {
+                bytes
+            };
+            (TS_FIXTURE, bytes, true)
+        }
+        "read_mp4_progressive" | "read_isobmff" => {
+            let rel = if length == "short" {
+                PROG_SHORT_FIXTURE
+            } else {
+                PROG_LONG_FIXTURE
+            };
+            (rel, load(rel)?, cell != "read_isobmff")
+        }
+        "read_mp4_fragmented" => {
+            if generated.is_none() {
+                *generated = Some((
+                    generate_fmp4(GENERATED_SHORT_BYTES, 128),
+                    generate_fmp4(GENERATED_LONG_BYTES, 512),
+                ));
+            }
+            let pair = generated.as_ref().expect("generated fmp4");
+            let bytes = if length == "short" { &pair.0 } else { &pair.1 };
+            ("generated/fmp4", bytes.clone(), true)
+        }
+        "read_matroska" | "read_matroska_reader" => {
+            let rel = if length == "short" {
+                MKV_SHORT_FIXTURE
+            } else {
+                MKV_LONG_FIXTURE
+            };
+            (rel, load(rel)?, cell != "read_matroska_reader")
+        }
+        "read_flv" => (FLV_FIXTURE, repeat_to(load(FLV_FIXTURE)?, target), true),
+        "read_ps" => (PS_FIXTURE, repeat_to(load(PS_FIXTURE)?, target), true),
+        _ => {
+            let rel = if length == "short" {
+                AV_SHORT_FIXTURE
+            } else {
+                AV_LONG_FIXTURE
+            };
+            (rel, load(rel)?, true)
+        }
+    };
+    Some(Input {
+        fixture: rel.to_owned(),
+        bytes,
+        report_mb,
+    })
+}
+
+fn prepare(input: &Input) -> Prepared {
+    let media = media_from_ts(&input.bytes).expect("write source media");
+    let ordered = ordered_samples(&media);
+    let mut encrypted = std::collections::HashMap::new();
+    let mut encrypted_order = std::collections::HashMap::new();
+    for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+        let key = scheme as u8;
+        let protected = encrypt(&media, &ordered, scheme);
+        encrypted_order.insert(key, ordered_samples(&protected));
+        encrypted.insert(key, protected);
+    }
+    Prepared {
+        media,
+        ordered,
+        encrypted,
+        encrypted_order,
+    }
 }
 
 fn main() {
     let args = parse_args();
     let mut rows = Vec::new();
-    let av = load(AV_FIXTURE);
-    let source = av
-        .as_deref()
-        .map(|bytes| media_from_ts(bytes).expect("source media"));
-    let mut encrypted: std::collections::HashMap<u8, test_harness::collect::Collected> =
-        std::collections::HashMap::new();
-    if let Some(media) = &source {
-        for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
-            encrypted.insert(scheme as u8, encrypt(media, scheme));
-        }
-    }
+    let mut generated = None;
+    let mut cache: std::collections::HashMap<String, Prepared> = std::collections::HashMap::new();
     for &cell in CELLS {
         if args.only.as_deref().is_some_and(|only| only != cell) {
             continue;
         }
-        let (fixture, bytes, work, expected): Prepared<'_> = match cell {
-            "read_ts" => {
-                let bytes = load(TS_FIXTURE);
-                let b = bytes.clone().unwrap();
-                let expected = Some(read_ts(&b).samples);
-                (TS_FIXTURE, bytes, Box::new(move || read_ts(&b)), expected)
-            }
-            "read_mp4_progressive" => {
-                let bytes = load(PROG_FIXTURE);
-                let b = bytes.clone().unwrap();
-                let expected = Some(read_mp4(&b, CollectMode::Sequential { chunk: CHUNK }).samples);
-                (
-                    PROG_FIXTURE,
-                    bytes,
-                    Box::new(move || read_mp4(&b, CollectMode::Sequential { chunk: CHUNK })),
-                    expected,
-                )
-            }
-            "read_mp4_fragmented" => {
-                let bytes = load(FRAG_FIXTURE);
-                let b = bytes.clone().unwrap();
-                let expected = Some(read_mp4(&b, CollectMode::Sequential { chunk: CHUNK }).samples);
-                (
-                    FRAG_FIXTURE,
-                    bytes,
-                    Box::new(move || read_mp4(&b, CollectMode::Sequential { chunk: CHUNK })),
-                    expected,
-                )
-            }
-            "read_matroska" => {
-                let bytes = load(MKV_FIXTURE);
-                let b = bytes.clone().unwrap();
-                let expected = Some(read_matroska(&b).samples);
-                (
-                    MKV_FIXTURE,
-                    bytes,
-                    Box::new(move || read_matroska(&b)),
-                    expected,
-                )
-            }
-            "read_flv" => {
-                let bytes = load(FLV_FIXTURE);
-                let b = bytes.clone().unwrap();
-                let expected = Some(read_flv(&b).samples);
-                (FLV_FIXTURE, bytes, Box::new(move || read_flv(&b)), expected)
-            }
-            "read_ps" => {
-                let bytes = load(PS_FIXTURE);
-                let b = bytes.clone().unwrap();
-                let expected = Some(read_ps(&b).samples);
-                (PS_FIXTURE, bytes, Box::new(move || read_ps(&b)), expected)
-            }
-            "read_isobmff" => {
-                let bytes = load(PROG_FIXTURE);
-                let b = bytes.clone().unwrap();
-                let expected = Some(read_isobmff(&b).samples);
-                (
-                    PROG_FIXTURE,
-                    bytes,
-                    Box::new(move || read_isobmff(&b)),
-                    expected,
-                )
-            }
-            "read_matroska_reader" => {
-                let bytes = load(MKV_FIXTURE);
-                let b = bytes.clone().unwrap();
-                let expected = Some(read_matroska_reader(&b).samples);
-                (
-                    MKV_FIXTURE,
-                    bytes,
-                    Box::new(move || read_matroska_reader(&b)),
-                    expected,
-                )
-            }
-            _ => {
-                if let Some(media) = source.as_ref() {
-                    let count = media.tracks.iter().map(|t| t.samples.len()).sum::<usize>();
-                    let expected = Some(count);
-                    let work: Box<dyn Fn() -> Work> = match cell {
-                        "write_cmaf" => Box::new(move || Work {
-                            samples: count,
-                            output_bytes: write_cmaf(media).len(),
-                        }),
-                        "write_progressive" => Box::new(move || Work {
-                            samples: count,
-                            output_bytes: write_progressive(media).len(),
-                        }),
-                        "write_ts" => Box::new(move || Work {
-                            samples: count,
-                            output_bytes: write_ts(media).len(),
-                        }),
-                        "write_mkv" => Box::new(move || Work {
-                            samples: count,
-                            output_bytes: write_mkv(media).len(),
-                        }),
-                        "write_flv" => Box::new(move || Work {
-                            samples: count,
-                            output_bytes: write_flv(media).len(),
-                        }),
-                        "write_ts_hls" => Box::new(move || Work {
-                            samples: count,
-                            output_bytes: write_ts_hls(media).len(),
-                        }),
-                        "write_ll_hls" => Box::new(move || Work {
-                            samples: count,
-                            output_bytes: write_ll_hls(media).len(),
-                        }),
-                        "encrypt_cenc" | "encrypt_cbcs" => {
-                            let scheme = if cell == "encrypt_cenc" {
-                                CencScheme::Cenc
-                            } else {
-                                CencScheme::Cbcs
-                            };
-                            Box::new(move || Work {
-                                samples: count,
-                                output_bytes: write_cmaf(&encrypt(media, scheme)).len(),
-                            })
-                        }
-                        "decrypt_cenc" | "decrypt_cbcs" => {
-                            let scheme = if cell == "decrypt_cenc" {
-                                CencScheme::Cenc
-                            } else {
-                                CencScheme::Cbcs
-                            };
-                            let protected =
-                                encrypted.get(&(scheme as u8)).expect("encrypted source");
-                            Box::new(move || Work {
-                                samples: count,
-                                output_bytes: write_cmaf(&decrypt(protected)).len(),
-                            })
-                        }
-                        _ => unreachable!("cell list"),
-                    };
-                    (AV_FIXTURE, av.clone(), work, expected)
-                } else {
-                    (
-                        AV_FIXTURE,
-                        None,
-                        Box::new(|| Work {
-                            samples: 0,
-                            output_bytes: 0,
-                        }),
-                        Some(0),
-                    )
+        for length in ["short", "long"] {
+            let Some(input) = inputs(cell, length, &mut generated) else {
+                println!("SKIPPED: {cell}/{length} fixture unavailable");
+                continue;
+            };
+            let is_write = cell.starts_with("write_")
+                || cell.starts_with("encrypt_")
+                || cell.starts_with("decrypt_");
+            let prepared = if is_write {
+                let key = format!("{length}:{}", input.bytes.len());
+                if !cache.contains_key(&key) {
+                    cache.insert(key.clone(), prepare(&input));
                 }
-            }
-        };
-        let Some(bytes) = bytes else {
-            println!("SKIPPED: {cell} fixture `{fixture}` unavailable");
-            continue;
-        };
-        let expected = expected.expect("fixture available");
-        let results = measure(cell, args.runs, args.min_secs, &work);
-        verify(cell, &results, expected);
-        if cell.starts_with("write_")
-            || cell.starts_with("encrypt_")
-            || cell.starts_with("decrypt_")
-        {
-            let output = write_readback_bytes(
-                cell,
-                source.as_ref().expect("source media"),
-                &encrypted,
-                bytes.len(),
+                cache.get(&key)
+            } else {
+                None
+            };
+            let expected = prepared.as_ref().map_or_else(
+                || run_work(cell, &input.bytes, None).samples,
+                |state| state.ordered.len(),
             );
-            readback(cell, &output, expected);
+            let work = || run_work(cell, &input.bytes, prepared);
+            let results = measure(cell, args.runs, args.min_secs, work);
+            verify(cell, expected, &results);
+            if let Some(state) = prepared {
+                let bytes = if cell.starts_with("encrypt_") || cell.starts_with("decrypt_") {
+                    protection_bytes(cell, &state.media, &state.ordered)
+                } else {
+                    write_bytes(cell, &state.media)
+                };
+                let read_back = readback(cell, &bytes);
+                assert_eq!(read_back.samples, expected, "{cell}: readback sample count");
+            }
+            rows.push(row(
+                cell,
+                length,
+                &input.fixture,
+                input.bytes.len(),
+                input.report_mb,
+                results,
+            ));
         }
-        rows.push(row(cell, fixture, bytes.len(), results));
     }
     println!("{}", header());
     for row in &rows {
@@ -887,41 +1309,5 @@ fn main() {
         for row in &rows {
             writeln!(file, "{}", tsv(row)).expect("write TSV row");
         }
-    }
-}
-
-fn write_readback_bytes(
-    cell: &str,
-    media: &test_harness::collect::Collected,
-    encrypted: &std::collections::HashMap<u8, test_harness::collect::Collected>,
-    fallback: usize,
-) -> Vec<u8> {
-    match cell {
-        "write_cmaf" => write_cmaf(media),
-        "write_progressive" => write_progressive(media),
-        "write_ts" => write_ts(media),
-        "write_mkv" => write_mkv(media),
-        "write_flv" => write_flv(media),
-        "write_ts_hls" => write_ts_hls(media),
-        "write_ll_hls" => write_ll_hls(media),
-        "encrypt_cenc" | "decrypt_cenc" => {
-            let protected = &encrypted[&(CencScheme::Cenc as u8)];
-            let transformed = if cell == "encrypt_cenc" {
-                protected.clone()
-            } else {
-                decrypt(protected)
-            };
-            write_cmaf(&transformed)
-        }
-        "encrypt_cbcs" | "decrypt_cbcs" => {
-            let protected = &encrypted[&(CencScheme::Cbcs as u8)];
-            let transformed = if cell == "encrypt_cbcs" {
-                protected.clone()
-            } else {
-                decrypt(protected)
-            };
-            write_cmaf(&transformed)
-        }
-        _ => vec![0; fallback],
     }
 }
