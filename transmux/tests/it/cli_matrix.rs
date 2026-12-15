@@ -2769,27 +2769,46 @@ fn cli_matrix_doubled_lossless_ll_hls_msv_agrees() {
     assert!(errors.is_empty(), "mediastreamvalidator: {errors:?}");
 }
 
-struct DropAllSamples {
+struct DropSamples {
+    target: Option<usize>,
+    target_id: Option<TrackId>,
+    announced: usize,
     ready: std::collections::VecDeque<MuxInput>,
 }
 
-impl DropAllSamples {
-    fn new() -> Self {
+impl DropSamples {
+    fn new(target: Option<usize>) -> Self {
         Self {
+            target,
+            target_id: None,
+            announced: 0,
             ready: std::collections::VecDeque::new(),
         }
     }
 }
 
-impl Stage for DropAllSamples {
+impl Stage for DropSamples {
     type In<'a> = MuxInput;
     type Out = MuxInput;
     type Error = transmux::Error;
 
     fn feed(&mut self, input: MuxInput, _now: Instant) -> transmux::Result<()> {
-        match input {
-            MuxInput::Sample { .. } => {}
-            other => self.ready.push_back(other),
+        let drop = match &input {
+            MuxInput::Track(spec) => {
+                let drop = self.target == Some(self.announced);
+                if drop {
+                    self.target_id = Some(spec.track_id);
+                }
+                self.announced += 1;
+                drop
+            }
+            MuxInput::Sample { track, .. } => {
+                self.target.is_none() || Some(*track) == self.target_id
+            }
+            _ => false,
+        };
+        if !drop {
+            self.ready.push_back(input);
         }
         Ok(())
     }
@@ -2812,35 +2831,34 @@ fn mkv_empty_track_is_readable() {
     }
     let input = read("mkv/h264-aac.mkv");
     let source = collect::media_from_matroska(&input, CollectMode::Seekable).expect("demux source");
-    assert!(source.tracks.len() > 1, "fixture must have two tracks");
-    let output = run_bytes_with(
-        &input,
-        &opts(OUTPUTS[7]),
-        DropAllSamples::new(),
-        u64::try_from(input.len()).unwrap_or(u64::MAX),
-    )
-    .expect("MKV packaging with an empty track");
-    let Output::Bytes(bytes) = output else {
-        panic!("MKV output is not a byte stream");
-    };
+    assert_eq!(source.tracks.len(), 2, "fixture must have two tracks");
     let dir = scratch("mkv-empty-track");
-    let path = dir.join("out.mkv");
-    std::fs::write(&path, &bytes).expect("write MKV");
-    let probe = ffprobe(&path).expect("ffprobe opens the MKV with an empty track");
-    let streams = probe
-        .get("streams")
-        .and_then(Value::as_array)
-        .expect("ffprobe streams");
-    assert_eq!(
-        streams.len(),
-        source.tracks.len(),
-        "ffprobe must list the empty track"
-    );
-    let read_back =
-        collect::media_from_matroska(&bytes, CollectMode::Seekable).expect("Matroska read-back");
-    assert_eq!(
-        read_back.tracks.len(),
-        source.tracks.len(),
-        "MatroskaDemux must announce the empty track"
-    );
+    for case in ["all-empty", "video-empty", "audio-empty"] {
+        let target = match case {
+            "video-empty" => Some(0),
+            "audio-empty" => Some(1),
+            _ => None,
+        };
+        let output = run_bytes_with(
+            &input,
+            &opts(OUTPUTS[7]),
+            DropSamples::new(target),
+            u64::try_from(input.len()).unwrap_or(u64::MAX),
+        )
+        .unwrap_or_else(|error| panic!("{case}: MKV packaging: {error}"));
+        let Output::Bytes(bytes) = output else {
+            panic!("{case}: MKV output is not a byte stream");
+        };
+        let path = dir.join(format!("{case}.mkv"));
+        std::fs::write(&path, &bytes).expect("write MKV");
+        let probe = ffprobe(&path).unwrap_or_else(|error| panic!("{case}: {error}"));
+        let streams = probe
+            .get("streams")
+            .and_then(Value::as_array)
+            .expect("ffprobe streams");
+        assert_eq!(streams.len(), 2, "{case}: ffprobe lists both tracks");
+        let read_back = collect::media_from_matroska(&bytes, CollectMode::Seekable)
+            .unwrap_or_else(|error| panic!("{case}: Matroska read-back: {error}"));
+        assert_eq!(read_back.tracks.len(), 2, "{case}: both tracks announced");
+    }
 }
