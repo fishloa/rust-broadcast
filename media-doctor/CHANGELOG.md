@@ -10,7 +10,7 @@
 
 ### Changed
 
-- Breaking (0.21.0): `check_container_codec` takes a fourth argument, the caller's `&broadcast_bitstream::vp9::Vp9Limits` for the VP9 frame walk, and `ContainerCodecChecker::new` takes the same `&Vp9Limits` (it took nothing); `ContainerCodecChecker` no longer implements `Default`. Pass `Vp9Limits::for_profile(profile)` (#4543).
+- Breaking: `check_container_codec` takes a fourth argument, the caller's `&broadcast_bitstream::vp9::Vp9Limits` for the VP9 frame walk, and `ContainerCodecChecker::new` takes the same `&Vp9Limits` (it took nothing); `ContainerCodecChecker` no longer implements `Default`. Pass `Vp9Limits::for_profile(profile)` (#4543).
 - `payload::decode_ts` takes `packets` as its byte-slice name: the value is a TS packet stream the caller has already bounded, and the wrapped-signature `bounded_input` guard now names that contract (#4560).
 
 ### Documentation

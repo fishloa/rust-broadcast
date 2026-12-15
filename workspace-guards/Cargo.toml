@@ -34,7 +34,7 @@ dvb-t2mi = { path = "../dvb-t2mi", version = "17.2.0" }
 dvr-runtime = { path = "../dvr-runtime", version = "0.3.0", features = ["fs"] }
 hls-runtime = { path = "../hls-runtime", version = "0.18.0", features = ["server"] }
 isobmff = { path = "../isobmff", version = "0.2.0" }
-media-doctor = { path = "../media-doctor", version = "0.21.0", features = ["net"] }
+media-doctor = { path = "../media-doctor", version = "0.20.0", features = ["net"] }
 media-plane = { path = "../media-plane", version = "0.16.0", features = ["std"] }
 mpeg-ps = { path = "../mpeg-ps", version = "0.12.0" }
 multimux = { path = "../multimux", version = "0.23.0" }

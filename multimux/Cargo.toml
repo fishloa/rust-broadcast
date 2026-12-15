@@ -293,7 +293,7 @@ rtc-dtls         = "0.21"
 # The independent DASH MPD validator `multimux/tests/it/dash_sliding_window.rs` runs over
 # every MPD the origin emits as the window slides (#1058). Dev-only;
 # media-doctor does not depend on multimux (no cycle).
-media-doctor     = { path = "../media-doctor", version = "0.21.0", default-features = false, features = ["std"] }
+media-doctor     = { path = "../media-doctor", version = "0.20.0", default-features = false, features = ["std"] }
 
 dvb-conformance  = { path = "../dvb-conformance", version = "17.2.0", default-features = false, features = ["std"] }
 # `socket2` sockets in the test hosts (`SockRef::recv_buffer_size` so

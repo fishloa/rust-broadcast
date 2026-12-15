@@ -1,6 +1,6 @@
 [package]
 name         = "media-doctor"
-version      = "0.21.0"
+version      = "0.20.0"
 edition      = "2024"
 description  = "Streaming DVB/MPEG-TS, fMP4/CMAF, HLS and DASH diagnostics harness with pluggable checks, a CLI and a live UDP watch mode exporting Prometheus metrics."
 license      = "MIT OR Apache-2.0"
