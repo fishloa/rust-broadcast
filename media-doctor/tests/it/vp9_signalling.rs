@@ -15,7 +15,7 @@ fn report(bytes: &[u8]) -> Vec<String> {
 
 #[test]
 fn vp9_vpcc_signalling_matches_the_bitstream() {
-    let bytes = test_fixtures::read("mp4/cenc-interop/src-vp9-superframe.mp4");
+    let bytes = test_fixtures::read("mp4/cenc-interop/src-vp9.mp4");
     assert!(
         report(&bytes).is_empty(),
         "clean VP9 fixture must have no finding"
@@ -24,7 +24,7 @@ fn vp9_vpcc_signalling_matches_the_bitstream() {
 
 #[test]
 fn an_edited_vpcc_bit_depth_is_reported() {
-    let mut bytes = test_fixtures::read("mp4/cenc-interop/src-vp9-superframe.mp4").to_vec();
+    let mut bytes = test_fixtures::read("mp4/cenc-interop/src-vp9.mp4").to_vec();
     let at = bytes
         .windows(4)
         .position(|window| window == b"vpcC")

@@ -291,7 +291,10 @@ impl Serialize for SuperframeIndex {
         let byte = header.encode();
         buf[0] = byte;
         buf[len - 1] = byte;
-        for (frame, size) in buf[1..len - 1].chunks_exact_mut(self.size_bytes).zip(&self.sizes) {
+        for (frame, size) in buf[1..len - 1]
+            .chunks_exact_mut(self.size_bytes)
+            .zip(&self.sizes)
+        {
             for (byte_index, byte) in frame.iter_mut().enumerate() {
                 *byte = (size >> (byte_index * BITS_PER_BYTE)) as u8;
             }

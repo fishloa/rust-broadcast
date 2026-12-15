@@ -8,7 +8,7 @@
 //! from. Evidence table: `private/specs-verified/de-facto/isobmff/cenc.md`.
 #![cfg(feature = "std")]
 
-use broadcast_bitstream::vp9::Vp9Limits;
+use broadcast_bitstream::vp9::{SuperframeIndex, Vp9Limits};
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::stage::{Instant, Stage};
 use std::process::Command;
@@ -238,18 +238,16 @@ fn config(scheme: CencScheme, video: bool, av1: bool, vp9: bool) -> EncryptConfi
     }
 }
 
-fn encrypt_to_file(codec: &str, scheme: CencScheme, path: &std::path::Path) {
-    let clear_name = if codec == "vp9" {
-        "src-vp9-superframe.mp4"
-    } else {
-        &format!("src-{codec}.mp4")
-    };
-    let clear = demux(clear_name);
-    let video = matches!(codec, "avc" | "hevc" | "av1" | "vp9");
-    let mut stage =
-        CencEncryptStage::new(KEY, config(scheme, video, codec == "av1", codec == "vp9"))
-            .expect("config");
-    let mut media = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+fn encrypt_media_to_file(
+    clear: &Collected,
+    scheme: CencScheme,
+    video: bool,
+    av1: bool,
+    vp9: bool,
+    path: &std::path::Path,
+) {
+    let mut stage = CencEncryptStage::new(KEY, config(scheme, video, av1, vp9)).expect("config");
+    let mut media = crate::cenc_support::run(&mut stage, clear).expect("encrypt");
     let track_id = media.tracks[0].spec.track_id;
     let protection = media.tracks[0].spec.protection.clone().expect("protection");
     let raw = crate::cmaf::package(&media).expect("package");
@@ -257,6 +255,12 @@ fn encrypt_to_file(codec: &str, scheme: CencScheme, path: &std::path::Path) {
         .expect("protect init");
     std::fs::write(path, bytes).expect("write");
     media.tracks.clear();
+}
+
+fn encrypt_to_file(codec: &str, scheme: CencScheme, path: &std::path::Path) {
+    let clear = demux(&format!("src-{codec}.mp4"));
+    let video = matches!(codec, "avc" | "hevc" | "av1" | "vp9");
+    encrypt_media_to_file(&clear, scheme, video, codec == "av1", codec == "vp9", path);
 }
 
 fn gpac_drm(scheme: CencScheme, video: bool) -> String {
@@ -2145,28 +2149,111 @@ fn a_sample_needing_the_wide_saiz_form_is_reported_degraded() {
     }
 }
 
-fn vp9_map_test(scheme: CencScheme) {
-    let ours = demux("src-vp9-superframe.mp4");
-    let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false, true)).expect("config");
-    let output =
-        crate::cenc_support::run(&mut stage, &demux("src-vp9-superframe.mp4")).expect("encrypt");
-    let encrypted = &output.tracks[0].samples;
-    let gpac = demux(&format!("gp-{}-vp9-superframe.mp4", scheme.name()));
-    assert_eq!(encrypted.len(), gpac.tracks[0].samples.len());
-    for (index, (ours, theirs)) in encrypted
-        .iter()
-        .zip(gpac.tracks[0].samples.iter())
-        .enumerate()
-    {
-        assert!(theirs.protection.is_some(), "gpac no protection {index}");
-        assert_eq!(subsample_map(ours), subsample_map(theirs), "sample {index}");
+fn vp9_map_test(sources: &[(&str, &str)], scheme: CencScheme) {
+    for (clear_rel, gpac_rel) in sources {
+        let Some(clear) = private_or_public_demux(clear_rel) else {
+            continue;
+        };
+        let Some(gpac) = private_or_public_demux(gpac_rel) else {
+            continue;
+        };
+        let limits = Vp9Limits::for_profile(broadcast_core::Profile::Headend);
+        let mut superframes = 0usize;
+        let mut our_frames = 0usize;
+        for sample in &clear.tracks[0].samples {
+            let ranges = SuperframeIndex::split_sample(&sample.data, &limits)
+                .expect("{clear_rel}: superframe split");
+            if ranges.len() > 1 {
+                superframes += 1;
+            }
+            our_frames += ranges.len();
+        }
+        if clear_rel.starts_with("private/") {
+            assert!(superframes > 0, "{clear_rel}: no superframe samples");
+        }
+        let split_count = superframes_through_ffmpeg(clear_rel).expect("ffmpeg split count");
+        assert_eq!(
+            split_count, our_frames,
+            "{clear_rel}: ffmpeg frame count must match exactly"
+        );
+        let mut stage =
+            CencEncryptStage::new(KEY, config(scheme, true, false, true)).expect("config");
+        let output = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+        let encrypted = &output.tracks[0].samples;
+        assert_eq!(encrypted.len(), gpac.tracks[0].samples.len());
+        for (index, (ours, theirs)) in encrypted
+            .iter()
+            .zip(gpac.tracks[0].samples.iter())
+            .enumerate()
+        {
+            assert!(
+                theirs.protection.is_some(),
+                "{gpac_rel}: no protection {index}"
+            );
+            assert_eq!(
+                subsample_map(ours),
+                subsample_map(theirs),
+                "{clear_rel} sample {index}"
+            );
+        }
     }
-    assert_eq!(ours.tracks[0].samples.len(), encrypted.len());
+}
+
+fn private_or_public_demux(rel: &str) -> Option<Collected> {
+    if let Some(rest) = rel.strip_prefix("private/") {
+        return private_demux(&format!("video/vp9/cenc/{rest}"));
+    }
+    Some(demux(rel.strip_prefix("public/").unwrap_or(rel)))
+}
+
+fn superframes_through_ffmpeg(rel: &str) -> Option<usize> {
+    let path = if let Some(rest) = rel.strip_prefix("private/") {
+        test_fixtures::private(&format!("video/vp9/cenc/{rest}"))?
+    } else {
+        test_fixtures::path(&format!(
+            "mp4/cenc-interop/{}",
+            rel.strip_prefix("public/").unwrap_or(rel)
+        ))
+    };
+    if !test_fixtures::process::require_tool("ffmpeg", "-version", "REQUIRE_FFMPEG") {
+        eprintln!("SKIPPED: ffmpeg not on PATH");
+        return None;
+    }
+    let mut command = Command::new(tool("ffmpeg"));
+    command
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&path)
+        .args([
+            "-c",
+            "copy",
+            "-bsf:v",
+            "vp9_superframe_split",
+            "-f",
+            "framehash",
+        ]);
+    let split = test_fixtures::process::scratch_file("vp9_split", "frames.hash");
+    command.arg(&*split);
+    run_tool(&mut command, "ffmpeg vp9_superframe_split");
+    let text = std::fs::read_to_string(&*split).expect("read split frames");
+    Some(text.lines().filter(|line| line.starts_with("0,")).count())
 }
 
 #[test]
 fn vp9_subsample_map_equals_gpac() {
-    vp9_map_test(CencScheme::Cenc);
+    vp9_map_test(
+        &[
+            ("private/src-vp9-svc.mp4", "private/gp-cenc-vp9-svc.mp4"),
+            (
+                "private/src-vp9-show-existing.mp4",
+                "private/gp-cenc-vp9-show-existing.mp4",
+            ),
+        ],
+        CencScheme::Cenc,
+    );
+    vp9_map_test(
+        &[("public/src-vp9.mp4", "public/gp-cenc-vp9.mp4")],
+        CencScheme::Cenc,
+    );
 }
 
 #[test]
@@ -2174,7 +2261,7 @@ fn vp9_under_undefined_schemes_is_refused() {
     for scheme in [CencScheme::Cens, CencScheme::Cbc1] {
         let cfg = config(scheme, true, false, true).with_subsample(SubsamplePolicy::Video);
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
-        let spec = demux("src-vp9-superframe.mp4").tracks[0].spec.clone();
+        let spec = demux("src-vp9.mp4").tracks[0].spec.clone();
         assert!(
             stage
                 .feed(MuxInput::Track(Box::new(spec)), Instant::from_nanos(0))
@@ -2185,7 +2272,7 @@ fn vp9_under_undefined_schemes_is_refused() {
 
 #[test]
 fn vp9_recovers_after_a_damaged_header() {
-    let clear = demux("src-vp9-superframe.mp4");
+    let clear = demux("src-vp9.mp4");
     let mut broken = clear.clone();
     broken.tracks[0].samples[1].data = {
         let mut bytes = broken.tracks[0].samples[1].data.to_vec();
@@ -2204,18 +2291,74 @@ fn vp9_recovers_after_a_damaged_header() {
 }
 
 #[test]
-fn vp9_source_fixture_has_superframes() {
-    use broadcast_bitstream::vp9::{SuperframeIndex, Vp9Limits};
-    let limits = Vp9Limits::for_profile(broadcast_core::Profile::Headend);
-    let samples = samples(&demux("src-vp9-superframe.mp4"));
-    let count = samples
-        .iter()
-        .filter(|sample| {
-            SuperframeIndex::split_sample(sample, &limits)
-                .map(|ranges| ranges.len() > 1)
-                .unwrap_or(false)
-        })
-        .count();
-    eprintln!("VP9 superframe samples: {count} of {}", samples.len());
-    let _ = count;
+fn private_vp9_superframes_decrypt_with_all_three_tools() {
+    let (b4, gp, ff) = (
+        require_tool_lenient("mp4decrypt", "--version", "REQUIRE_MP4DECRYPT"),
+        require_tool("MP4Box", "-version", "REQUIRE_MP4BOX"),
+        require_tool("ffmpeg", "-version", "REQUIRE_FFMPEG"),
+    );
+    if !(b4 || gp || ff) {
+        return;
+    }
+    let dir = test_fixtures::process::scratch_dir("vp9_superframe_tools");
+    let key_arg = format!("{}:{}", hex(&KID), hex(&KEY));
+    for rel in ["src-vp9-svc.mp4", "src-vp9-show-existing.mp4"] {
+        let Some(clear) = private_demux(&format!("video/vp9/cenc/{rel}")) else {
+            continue;
+        };
+        let expected = samples(&clear);
+        for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+            let label = format!("{}-{rel}", scheme.name());
+            let input = dir.join(format!("{label}.mp4"));
+            encrypt_media_to_file(&clear, scheme, true, false, true, &input);
+            let output = dir.join("out.mp4");
+            if b4 {
+                let _ = std::fs::remove_file(&output);
+                run_tool(
+                    Command::new(tool("mp4decrypt"))
+                        .arg("--key")
+                        .arg(&key_arg)
+                        .arg(&input)
+                        .arg(&output),
+                    &format!("mp4decrypt {label}"),
+                );
+                assert_eq!(plain_samples(&output), expected, "Bento4 {label}");
+            }
+            if gp {
+                let drm = dir.join("drm.xml");
+                std::fs::write(&drm, gpac_drm(scheme, true)).expect("write drm");
+                let _ = std::fs::remove_file(&output);
+                run_tool(
+                    Command::new(tool("MP4Box"))
+                        .arg("-decrypt")
+                        .arg(&drm)
+                        .arg(&input)
+                        .arg("-out")
+                        .arg(&output),
+                    &format!("MP4Box -decrypt {label}"),
+                );
+                assert_eq!(plain_samples(&output), expected, "GPAC {label}");
+            }
+            if ff {
+                let _ = std::fs::remove_file(&output);
+                run_tool(
+                    Command::new(tool("ffmpeg"))
+                        .args([
+                            "-hide_banner",
+                            "-loglevel",
+                            "error",
+                            "-y",
+                            "-decryption_key",
+                        ])
+                        .arg(hex(&KEY))
+                        .arg("-i")
+                        .arg(&input)
+                        .args(["-c", "copy"])
+                        .arg(&output),
+                    &format!("ffmpeg {label}"),
+                );
+                assert_eq!(plain_samples(&output), expected, "FFmpeg {label}");
+            }
+        }
+    }
 }

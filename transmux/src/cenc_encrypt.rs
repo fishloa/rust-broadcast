@@ -979,9 +979,11 @@ impl Stage for CencEncryptStage {
                         _ => (0, 0),
                     };
                     let mut state = Vp9StreamState::default();
-                    for slot in 0..8 {
+                    for (slot, scale) in VP9_REF_SCALE_STEPS.iter().enumerate() {
+                        let sample_width = u32::from(width) << scale;
+                        let sample_height = u32::from(height) << scale;
                         state
-                            .observe_size(slot, FrameSize::new(u32::from(width), u32::from(height)))
+                            .observe_size(slot, FrameSize::new(sample_width, sample_height))
                             .ok();
                     }
                     self.vp9.insert(spec.track_id, state);
@@ -1216,7 +1218,6 @@ fn vp9_subsamples(
         let header = Vp9FrameHeader::parse(frame, Some(state), Some(limits))
             .map_err(|_| Error::InvalidInput("VP9 uncompressed header could not be located"))?;
         if header.show_existing_frame() || header.uncompressed_header_len() >= frame.len() {
-            cursor = end;
             continue;
         }
         let clear_len = header.uncompressed_header_len();
@@ -1437,6 +1438,12 @@ const AV1_LIMITS_REQUIRED: &str = concat!(
 
 /// What a [`Damage`] from [`CencEncryptStage::take_damage`] names.
 const UNLOCATED_SLICE_HEADER: &str = "slice header end (kept protected)";
+/// Power-of-two scale of each reference slot relative to the sample entry's
+/// base-layer size. SVC spatial layers are scaled by powers of two (VP9 spec
+/// v0.6 §6.2.5 allows 0.5x..2x per reference; the layer pattern in libvpx's
+/// SVC vectors is base, 2x, 4x), so slot 0 is the declared size, slot 1 2x
+/// and the remaining slots 4x.
+const VP9_REF_SCALE_STEPS: [u32; 8] = [0, 1, 2, 2, 2, 2, 2, 2];
 const VP9_SCHEME_REQUIRED: &str = concat!(
     "only cenc and cbcs define a VP9 subsample map; the VP9 WebM/ISOBMFF binding names cenc, ",
     "and cbcs uses the same clear-header rule by owner decision: use SubsamplePolicy::WholeSample for this scheme",
