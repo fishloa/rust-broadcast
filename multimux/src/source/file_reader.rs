@@ -96,19 +96,19 @@ static TEST_STOP_PATH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(
 static TEST_STOP_COMPLETE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn test_stop_file_source(path: &str) {
     *TEST_STOP_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.to_owned());
     TEST_STOP_COMPLETE.store(false, std::sync::atomic::Ordering::Release);
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn test_clear_stop_file_source() {
     *TEST_STOP_PATH.lock().unwrap_or_else(|e| e.into_inner()) = None;
     TEST_STOP_COMPLETE.store(false, std::sync::atomic::Ordering::Release);
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn test_stop_complete() -> bool {
     TEST_STOP_COMPLETE.load(std::sync::atomic::Ordering::Acquire)
 }
