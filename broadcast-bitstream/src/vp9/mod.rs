@@ -103,15 +103,6 @@ impl Vp9Limits {
         }
     }
 
-    /// The level 6.1 cap derived above, for a validator that checks a file
-    /// without a caller-chosen deployment profile.
-    #[must_use]
-    pub const fn for_spec_max() -> Self {
-        Self {
-            max_sample_bytes: VP9_SAMPLE_BYTES,
-        }
-    }
-
     /// Replace the largest sample admitted.
     #[must_use]
     pub const fn with_max_sample_bytes(mut self, value: usize) -> Self {

@@ -820,7 +820,7 @@ impl Vp9FrameHeader {
             header.intra_only = Some(true);
             (Some(color), Some(size))
         } else {
-            read_inter_header(&mut reader, &mut header, state, limits, error_resilient)?
+            read_inter_header(&mut reader, &mut header, state, error_resilient)?
         };
         header.color_config = color;
         header.frame_size = size;
@@ -846,31 +846,34 @@ impl Vp9FrameHeader {
         header.tile_info = Some(read_tile_info(&mut reader, mi)?);
 
         let declared = read_field(&mut reader, HEADER_SIZE_BITS, "header_size_in_bytes")?;
-        if declared == 0 {
-            return Err(invalid(
-                "header_size_in_bytes",
-                0,
-                "a nonzero compressed header",
-            ));
-        }
         let header_bits = reader.bits_read();
-        let available = frame
-            .len()
-            .saturating_sub(header_bits.div_ceil(BITS_PER_BYTE));
-        if usize::try_from(declared)
-            .map_err(|_| invalid("header_size_in_bytes", u64::from(declared), "a byte count"))?
-            > available
-        {
-            return Err(invalid(
-                "header_size_in_bytes",
-                u64::from(declared),
-                "compressed header bytes inside the frame",
-            ));
+        if declared == 0 {
+            while reader.bits_read() < frame.len() * BITS_PER_BYTE {
+                if read_flag(&mut reader, "padding_bit")? {
+                    return Err(invalid("padding_bit", 1, "0"));
+                }
+            }
+        } else {
+            let available = frame
+                .len()
+                .saturating_sub(header_bits.div_ceil(BITS_PER_BYTE));
+            if usize::try_from(declared)
+                .map_err(|_| invalid("header_size_in_bytes", u64::from(declared), "a byte count"))?
+                > available
+            {
+                return Err(invalid(
+                    "header_size_in_bytes",
+                    u64::from(declared),
+                    "compressed header bytes inside the frame",
+                ));
+            }
         }
         header.header_size_in_bytes = declared as u16;
-        while !reader.is_byte_aligned() {
-            if read_flag(&mut reader, "trailing_bits")? {
-                return Err(invalid("trailing_bits", 1, "0"));
+        if declared > 0 {
+            while !reader.is_byte_aligned() {
+                if read_flag(&mut reader, "trailing_bits")? {
+                    return Err(invalid("trailing_bits", 1, "0"));
+                }
             }
         }
         header.header_len = reader.bits_read().div_ceil(BITS_PER_BYTE);
@@ -990,7 +993,6 @@ fn read_inter_header(
     reader: &mut broadcast_core::bits::BitReader<'_>,
     header: &mut Vp9FrameHeader,
     state: &Vp9StreamState,
-    limits: &Vp9Limits,
     error_resilient: bool,
 ) -> Result<(Option<ColorConfig>, Option<FrameSize>)> {
     let intra_only = if header.show_frame {
@@ -1050,7 +1052,6 @@ fn read_inter_header(
         if let Some(dimensions) = dimensions.as_mut() {
             read_render_size(reader, dimensions)?;
         }
-        let _ = limits;
         header.allow_high_precision_mv = Some(read_flag(reader, "allow_high_precision_mv")?);
         let switchable = read_flag(reader, "is_filter_switchable")?;
         let filter = if switchable {

@@ -399,6 +399,7 @@ dependencies = [
  "mpeg-pes",
  "mpeg-ts",
  "serde",
+ "serde_json",
  "test-alloc",
  "test-fixtures",
  "test-harness",

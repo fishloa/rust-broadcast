@@ -174,22 +174,9 @@ impl SuperframeIndex {
             )));
         }
         let start = sample.len() - total;
-        let first = match Header::decode(sample[start]) {
-            Some(first) => first,
-            None => {
-                return Some(Err(invalid(
-                    "superframe_header",
-                    u64::from(sample[start]),
-                    "the repeated superframe marker",
-                )));
-            }
-        };
+        let first = Header::decode(sample[start])?;
         if first != header {
-            return Some(Err(invalid(
-                "superframe_header",
-                u64::from(sample[start]),
-                "a header matching the final byte",
-            )));
+            return None;
         }
         Some(Self::decode_sizes(
             &sample[start + 1..sample.len() - 1],
@@ -344,6 +331,23 @@ mod tests {
         assert_eq!(ranges[0].len(), 4682);
         assert_eq!(ranges[1].len(), 1740);
         assert_eq!(ranges[2].len(), 5193);
+    }
+
+    #[test]
+    fn a_marker_without_a_repeated_header_is_one_frame() {
+        let limits = Vp9Limits::for_profile(broadcast_core::Profile::Embedded);
+        let index = SuperframeIndex::new(&[4, 6]).unwrap();
+        let index_bytes = index.try_to_bytes().unwrap();
+        let mut sample = alloc::vec![0x82u8; 10];
+        sample.extend_from_slice(&index_bytes);
+        let start = sample.len() - index.serialized_len();
+        sample[start] ^= 0b001;
+        assert_eq!(
+            SuperframeIndex::split_sample(&sample, &limits)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]

@@ -98,6 +98,7 @@ name = "split_audio_frames"
 required-features = ["std", "aac", "ac3"]
 
 [dev-dependencies]
+serde_json = { workspace = true }
 criterion = { workspace = true, features = ["html_reports"] }
 test-fixtures = { path = "../test-fixtures" }
 test-alloc = { path = "../test-alloc" }
