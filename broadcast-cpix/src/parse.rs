@@ -665,6 +665,14 @@ fn uri_of(result: &ResolveResult<'_>) -> Result<Option<String>, Error> {
     namespace_of(result.clone()).map_err(|e| make_error(e.to_string()))
 }
 
+fn valid_filter_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | ':'))
+        && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '-' | '.'))
+}
+
 fn exceed(budget: usize, cap: usize) -> Error {
     Error::Limit(LimitExceeded::new(
         "unknown usage-rule filter nodes",
@@ -683,12 +691,26 @@ fn read_foreign_node(
     cap: usize,
 ) -> Result<ParsedFilter, Error> {
     let name = start.name().local_name().as_ref().to_owned();
+    if !valid_filter_name(&name) {
+        return Err(Error::InvalidField {
+            field: "unknown filter element name",
+            detail: FieldDetail::Malformed,
+        });
+    }
     let mut attrs = Vec::new();
     for attr in start.attributes().with_checks(false) {
         let attr = attr.map_err(|_| make_error("invalid unknown-filter attribute"))?;
         let qname = QName(attr.key.as_ref());
         let prefix = qname.prefix();
         let key = attr.key.as_ref();
+        let local_name = qname.local_name();
+        let local = local_name.as_ref();
+        if !valid_filter_name(local) {
+            return Err(Error::InvalidField {
+                field: "unknown filter attribute name",
+                detail: FieldDetail::Malformed,
+            });
+        }
         // Namespace declarations bind prefixes; they are not model attributes.
         if key == "xmlns" || key.starts_with("xmlns:") {
             continue;
