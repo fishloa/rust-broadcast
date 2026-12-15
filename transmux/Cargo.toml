@@ -219,6 +219,10 @@ harness = false
 name    = "ts_mux"
 harness = false
 
+[[bench]]
+name    = "stream_throughput"
+harness = false
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
