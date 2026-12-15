@@ -130,7 +130,9 @@ async fn catchup_output_end_to_end() {
     let tmp = test_fixtures::process::scratch_dir("catchup-e2e");
 
     let (bind_addr, bind_listener) = bind_tcp();
-    let fixture = fixture_string("ts/h264-aac.ts");
+    let fixture = tmp.join("source.ts");
+    std::fs::copy(fixture_string("ts/h264-aac.ts"), &fixture).expect("fixture copy");
+    let fixture = fixture.to_string_lossy().into_owned();
     let config = file_config(bind_addr, fixture.clone(), &tmp);
     let server = tokio::spawn(
         crate::Server::new(
