@@ -19,11 +19,22 @@
 //! Vorbis channels/sample_rate from the `CodecPrivate` identification header
 //! (Vorbis I §4.2.2) — never hardcoded into the parse.
 
+use broadcast_core::error::WireError;
 use test_fixtures::ffprobe;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::{CollectMode, media_from_matroska};
 use transmux::error::Error;
 use transmux::pipeline::CodecConfig;
+
+fn sole_cause(err: Error) -> WireError {
+    match err {
+        Error::NoMatroskaPlayableTrack { causes, .. } => causes
+            .first()
+            .map(|abandoned| abandoned.cause.expect("wire cause"))
+            .expect("one dropped track"),
+        other => panic!("expected no playable track, got {other:?}"),
+    }
+}
 
 /// VP8+Opus fixture (video track 0, audio track 1).
 const VP8_FIXTURE: &str = "mkv/vp8-opus.webm";
@@ -192,8 +203,8 @@ fn vp8_non_keyframe_reports_the_isolated_key_frame_bit() {
     let bytes = crate::webm_build::file(&tracks, &[(1, &frame)]);
     let err = media_from_matroska(&bytes, CollectMode::Seekable)
         .expect_err("a non-key first VP8 frame cannot configure the codec");
-    match err {
-        Error::InvalidValue(v) => {
+    match sole_cause(err) {
+        WireError::InvalidValue(v) => {
             assert_eq!(v.field, "VP8 key_frame");
             assert_eq!(v.value, 1, "the isolated key_frame bit, not the tag byte");
         }
@@ -211,8 +222,8 @@ fn vorbis_lace_length_run_ending_on_a_continuation_is_buffer_too_short() {
     let bytes = crate::webm_build::file(&tracks, &[(1, &[0xAA])]);
     let err = media_from_matroska(&bytes, CollectMode::Seekable)
         .expect_err("a truncated Xiph lacing table cannot configure the codec");
-    match err {
-        Error::BufferTooShort(b) => {
+    match sole_cause(err) {
+        WireError::BufferTooShort(b) => {
             assert_eq!(b.need, 4);
             assert_eq!(b.have, 3);
             assert_eq!(b.what, "Vorbis CodecPrivate Xiph lacing length");
@@ -233,8 +244,8 @@ fn vorbis_identification_header_longer_than_the_body_reports_the_full_need() {
     let bytes = crate::webm_build::file(&tracks, &[(1, &[0xAA])]);
     let err = media_from_matroska(&bytes, CollectMode::Seekable)
         .expect_err("a short identification header cannot configure the codec");
-    match err {
-        Error::BufferTooShort(b) => {
+    match sole_cause(err) {
+        WireError::BufferTooShort(b) => {
             assert_eq!(b.need, 33, "id_start 3 + declared header length 30");
             assert_eq!(b.have, 18);
             assert_eq!(b.what, "Vorbis identification header body");

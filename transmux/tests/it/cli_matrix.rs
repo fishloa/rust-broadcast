@@ -36,14 +36,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use broadcast_core::ids::TrackId;
+use broadcast_core::stage::{Instant, Stage};
 use serde_json::Value;
-use test_harness::cli_run::{Output, run_bytes, run_bytes_forward};
+use test_harness::cli_run::{Output, run_bytes, run_bytes_forward, run_bytes_with};
 use test_harness::collect::{self, CollectMode, Collected, CollectedTrack};
 use transmux::CodecConfig;
 use transmux::UnitLossPolicy;
 use transmux::cli::{CliError, Container, Opts, OutputFormat, detect_container};
 use transmux::error::Error;
 use transmux::flv::FlvError;
+use transmux::mux_stage::MuxInput;
 
 #[derive(Clone, Copy)]
 struct OutputKind {
@@ -2765,4 +2767,98 @@ fn cli_matrix_doubled_lossless_ll_hls_msv_agrees() {
         .filter(|(_, level, comment)| *level <= 1 && comment != MSV_RENDITION_REPORT_COMMENT)
         .collect();
     assert!(errors.is_empty(), "mediastreamvalidator: {errors:?}");
+}
+
+struct DropSamples {
+    target: Option<usize>,
+    target_id: Option<TrackId>,
+    announced: usize,
+    ready: std::collections::VecDeque<MuxInput>,
+}
+
+impl DropSamples {
+    fn new(target: Option<usize>) -> Self {
+        Self {
+            target,
+            target_id: None,
+            announced: 0,
+            ready: std::collections::VecDeque::new(),
+        }
+    }
+}
+
+impl Stage for DropSamples {
+    type In<'a> = MuxInput;
+    type Out = MuxInput;
+    type Error = transmux::Error;
+
+    fn feed(&mut self, input: MuxInput, _now: Instant) -> transmux::Result<()> {
+        let drop = match &input {
+            MuxInput::Track(spec) => {
+                let drop = self.target == Some(self.announced);
+                if drop {
+                    self.target_id = Some(spec.track_id);
+                }
+                self.announced += 1;
+                drop
+            }
+            MuxInput::Sample { track, .. } => {
+                self.target.is_none() || Some(*track) == self.target_id
+            }
+            _ => false,
+        };
+        if !drop {
+            self.ready.push_back(input);
+        }
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Option<MuxInput> {
+        self.ready.pop_front()
+    }
+
+    fn finish(&mut self) -> transmux::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn mkv_empty_track_is_readable() {
+    if !test_fixtures::process::tool_available("ffprobe", "-version") {
+        assert!(!require_tools(), "REQUIRE_FFPROBE=1 but ffprobe is missing");
+        eprintln!("SKIP mkv_empty_track_is_readable: ffprobe is not installed");
+        return;
+    }
+    let input = read("mkv/h264-aac.mkv");
+    let source = collect::media_from_matroska(&input, CollectMode::Seekable).expect("demux source");
+    assert_eq!(source.tracks.len(), 2, "fixture must have two tracks");
+    let dir = scratch("mkv-empty-track");
+    for case in ["all-empty", "video-empty", "audio-empty"] {
+        let target = match case {
+            "video-empty" => Some(0),
+            "audio-empty" => Some(1),
+            _ => None,
+        };
+        let output = run_bytes_with(
+            &input,
+            &opts(OUTPUTS[7]),
+            DropSamples::new(target),
+            u64::try_from(input.len()).unwrap_or(u64::MAX),
+        )
+        .unwrap_or_else(|error| panic!("{case}: MKV packaging: {error}"));
+        let Output::Bytes(bytes) = output else {
+            panic!("{case}: MKV output is not a byte stream");
+        };
+        let path = dir.join(format!("{case}.mkv"));
+        std::fs::write(&path, &bytes).expect("write MKV");
+        let probe = ffprobe(&path).unwrap_or_else(|error| panic!("{case}: {error}"));
+        let streams = probe
+            .get("streams")
+            .and_then(Value::as_array)
+            .expect("ffprobe streams");
+        assert_eq!(streams.len(), 2, "{case}: ffprobe lists both tracks");
+        let read_back = collect::media_from_matroska(&bytes, CollectMode::Seekable)
+            .unwrap_or_else(|error| panic!("{case}: Matroska read-back: {error}"));
+        assert_eq!(read_back.tracks.len(), 2, "{case}: both tracks announced");
+    }
 }

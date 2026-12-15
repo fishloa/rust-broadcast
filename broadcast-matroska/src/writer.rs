@@ -350,6 +350,7 @@ pub struct Writer {
     info_duration_offset: u64,
     head: Vec<Write>,
     started: bool,
+    wrote_cluster: bool,
 }
 
 impl Writer {
@@ -421,6 +422,7 @@ impl Writer {
                 .ok_or(Error::SizeOverflow)?,
             head,
             started: false,
+            wrote_cluster: false,
         })
     }
 
@@ -524,6 +526,9 @@ impl Writer {
             let bytes = self.emit_cluster()?;
             writes.push(Write::Append(bytes));
         }
+        if !self.wrote_cluster {
+            writes.push(Write::Append(empty_cluster()?));
+        }
         let cues = self.build_cues()?;
         if !cues.is_empty() {
             writes.push(Write::Append(cues));
@@ -582,6 +587,7 @@ impl Writer {
     }
 
     fn emit_cluster(&mut self) -> Result<Vec<u8>> {
+        self.wrote_cluster = true;
         let base = self.cluster.first().map_or(0, |block| block.pts.max(0));
         let mut rels = Vec::with_capacity(self.cluster.len());
         let mut body_len = timestamp_len(base)?;
@@ -696,6 +702,14 @@ fn simple_block_len(track: u64, data_len: usize) -> Result<usize> {
         )
         .and_then(|len| len.checked_add(body))
         .ok_or(Error::SizeOverflow)
+}
+
+fn empty_cluster() -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let body = timestamp_len(0)?;
+    append_master_start(&mut out, ids::CLUSTER, body)?;
+    append_unsigned(&mut out, ids::TIMESTAMP, 0)?;
+    Ok(out)
 }
 
 fn timestamp_len(base: i64) -> Result<usize> {
