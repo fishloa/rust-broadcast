@@ -44,6 +44,9 @@ pub enum StreamLocator {
     Ts(Pid),
     /// A container-level media track (ISO/IEC 14496-12:2026 `track_ID`).
     Track(TrackId),
+    /// An HLS Media Sequence Number (RFC 8216bis §4.3.3.2): a segment in a
+    /// Media Playlist, not a transport-stream PID or a container track.
+    HlsMediaSequence(u64),
     /// No stream applies (a playlist line, an MPD element, a container-level
     /// check with no track).
     Unknown,
@@ -55,6 +58,7 @@ impl fmt::Display for StreamLocator {
         match self {
             Self::Ts(pid) => write!(f, "{}", pid.value()),
             Self::Track(id) => write!(f, "{}", id.value()),
+            Self::HlsMediaSequence(msn) => write!(f, "msn:{msn}"),
             Self::Unknown => f.write_str("0"),
         }
     }
@@ -66,6 +70,7 @@ impl fmt::UpperHex for StreamLocator {
         match self {
             Self::Ts(pid) => fmt::UpperHex::fmt(pid, f),
             Self::Track(id) => fmt::UpperHex::fmt(&id.value(), f),
+            Self::HlsMediaSequence(msn) => fmt::UpperHex::fmt(msn, f),
             Self::Unknown => fmt::UpperHex::fmt(&0u16, f),
         }
     }
@@ -73,12 +78,14 @@ impl fmt::UpperHex for StreamLocator {
 
 #[cfg(feature = "serde")]
 impl serde::Serialize for StreamLocator {
-    /// The bare number a report prints, so every JSON document that carried
-    /// the old `pid` integer is byte-identical.
+    /// The bare number a report prints, so every pre-branch JSON document
+    /// that carried an integer `pid` is unchanged: TS uses `pid.value()`, a
+    /// track uses `id.value()`, and unknown is `0`.
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let raw = match self {
             Self::Ts(pid) => u32::from(pid.value()),
             Self::Track(id) => id.value(),
+            Self::HlsMediaSequence(_) => 0,
             Self::Unknown => 0,
         };
         s.serialize_u32(raw)
@@ -88,11 +95,13 @@ impl serde::Serialize for StreamLocator {
 #[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for StreamLocator {
     /// A number in the PID range is a [`StreamLocator::Ts`], anything above
-    /// it a [`StreamLocator::Track`], and the old unknown `0`…
+    /// it a [`StreamLocator::Track`].
     ///
-    /// …is the one number that cannot round-trip both ways: PID 0 is the
-    /// Program Association Table on real transport streams, so a bare `0`
-    /// reads back as [`StreamLocator::Unknown`], not a stream on PID 0.
+    /// The old unknown `0` is the one number that cannot round-trip both
+    /// ways: PID 0 is the Program Association Table on real transport
+    /// streams, so a bare `0` reads back as [`StreamLocator::Unknown`].
+    /// An HLS media sequence number is carried separately in the serialized
+    /// `msn` field; it never reaches this field.
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let raw = u32::deserialize(d)?;
         if raw == 0 {
@@ -111,13 +120,68 @@ impl<'de> serde::Deserialize<'de> for StreamLocator {
 /// Packet / byte-stream location for a diagnostic finding.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Location {
     /// 0-based TS packet index within the stream.
     pub packet: usize,
-    /// The stream the issue was detected on.
-    #[cfg_attr(feature = "serde", serde(rename = "pid"))]
+    /// The stream the issue was detected on. For
+    /// [`StreamLocator::HlsMediaSequence`] this is the ONLY source of truth
+    /// for the media sequence number; the serialized `msn` field is derived
+    /// from it, so the two can never disagree.
     pub stream: StreamLocator,
+}
+
+#[cfg(feature = "serde")]
+const LOCATION_FIELDS_WITHOUT_MSN: usize = 2;
+#[cfg(feature = "serde")]
+const LOCATION_FIELDS_WITH_MSN: usize = 3;
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for Location {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let msn = match self.stream {
+            StreamLocator::HlsMediaSequence(msn) => Some(msn),
+            _ => None,
+        };
+        let fields = if msn.is_some() {
+            LOCATION_FIELDS_WITH_MSN
+        } else {
+            LOCATION_FIELDS_WITHOUT_MSN
+        };
+        let mut state = s.serialize_struct("Location", fields)?;
+        state.serialize_field("packet", &self.packet)?;
+        state.serialize_field("pid", &self.stream)?;
+        if let Some(msn) = msn {
+            state.serialize_field("msn", &msn)?;
+        }
+        state.end()
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Location {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct LocationRepr {
+            packet: usize,
+            #[serde(rename = "pid")]
+            stream: StreamLocator,
+            #[serde(default)]
+            msn: Option<u64>,
+        }
+        let repr = LocationRepr::deserialize(d)?;
+        // The new optional field disambiguates an HLS Media Sequence from a
+        // TS PID with the same numeric value. Old JSON has no `msn`, so its
+        // `pid` is read exactly as origin/main read it.
+        let stream = match repr.msn {
+            Some(msn) => StreamLocator::HlsMediaSequence(msn),
+            None => repr.stream,
+        };
+        Ok(Self {
+            packet: repr.packet,
+            stream,
+        })
+    }
 }
 
 impl Location {
@@ -146,6 +210,18 @@ impl Location {
         Self {
             packet,
             stream: StreamLocator::Track(track_id),
+        }
+    }
+
+    /// A location on a Media Playlist segment, named by its media sequence
+    /// number (RFC 8216bis §4.3.3.2). The variant keeps `Display`/`UpperHex`
+    /// useful in the human-readable report; JSON carries the MSN in the new
+    /// optional `msn` field and keeps `pid` numeric for compatibility.
+    #[must_use]
+    pub fn at_hls_media_sequence(line: usize, msn: u64) -> Self {
+        Self {
+            packet: line,
+            stream: StreamLocator::HlsMediaSequence(msn),
         }
     }
 }
@@ -450,8 +526,9 @@ mod tests {
 
     #[cfg(feature = "serde")]
     #[test]
-    fn location_json_still_carries_the_bare_pid_number() {
-        // A TS PID serializes as the integer the old `pid: u32` field held.
+    fn location_json_keeps_the_origin_main_pid_number() {
+        // Origin/main shape: `pid` is a bare JSON number, with no new field
+        // for non-HLS locators. `packet`, `rule_id` and `message` are unchanged.
         let finding = Finding::new(
             Severity::Error,
             Location::at_pid(42, Pid::try_new(0x0100).unwrap()),
@@ -460,18 +537,48 @@ mod tests {
         );
         let json = serde_json::to_value(&finding).unwrap();
         assert_eq!(json["location"]["pid"], serde_json::json!(0x0100));
-        let back: Finding = serde_json::from_value(json).unwrap();
+        assert_eq!(json["location"]["packet"], serde_json::json!(42));
         assert_eq!(
-            back.location.stream,
-            StreamLocator::Ts(Pid::try_new(0x100).unwrap())
+            json.as_object().unwrap().keys().count(),
+            4,
+            "no new fields on old locators: {json}"
         );
+        assert!(json["location"].get("msn").is_none());
+        let back: Finding = serde_json::from_value(json).unwrap();
+        assert_eq!(back, finding);
 
-        // A track id above the PID range is not aliased onto a PID.
+        // A track id above the PID range stays a number too.
         let track = TrackId::new(0x0001_0064);
-        let json = serde_json::to_value(StreamLocator::Track(track)).unwrap();
-        assert_eq!(json, serde_json::json!(0x0001_0064u32));
-        let back: StreamLocator = serde_json::from_value(json).unwrap();
-        assert_eq!(back, StreamLocator::Track(track));
+        let json = serde_json::to_value(Location::at_track(1, track)).unwrap();
+        assert_eq!(json["pid"], serde_json::json!(0x0001_0064u32));
+        let back: Location = serde_json::from_value(json).unwrap();
+        assert_eq!(back, Location::at_track(1, track));
+
+        // Old JSON from origin/main deserialises unchanged.
+        let old = serde_json::json!({
+            "packet": 7,
+            "pid": 0x0100,
+        });
+        let back: Location = serde_json::from_value(old).unwrap();
+        assert_eq!(back, Location::at_pid(7, Pid::try_new(0x0100).unwrap()));
+        let unknown: Location =
+            serde_json::from_value(serde_json::json!({"packet": 1, "pid": 0})).unwrap();
+        assert_eq!(unknown, Location::new(1));
+
+        // Byte-for-byte shape for the old locators: bare integer `pid`, no
+        // new field, in the original field order.
+        assert_eq!(
+            serde_json::to_string(&Location::at_pid(42, Pid::try_new(0x0100).unwrap())).unwrap(),
+            r#"{"packet":42,"pid":256}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Location::at_track(1, track)).unwrap(),
+            r#"{"packet":1,"pid":65636}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Location::new(1)).unwrap(),
+            r#"{"packet":1,"pid":0}"#
+        );
     }
 
     /// The human-readable report is the CLI's default output: its per-severity
@@ -526,5 +633,59 @@ mod tests {
             "0064",
         );
         assert_eq!(alloc::format!("{:04X}", StreamLocator::Unknown), "0000");
+    }
+    /// Every pre-branch locator keeps its JSON number, and HLS findings carry
+    /// their media sequence number in the new optional `msn` field. Round
+    /// trips cover both `Location` and `StreamLocator` so the numeric (non
+    /// self-describing) representation is exercised directly.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn every_stream_locator_round_trips_through_serde() {
+        let pid = Pid::try_new(0x100).unwrap();
+        let track = TrackId::new(0x0001_0064);
+        for locator in [
+            StreamLocator::Ts(pid),
+            StreamLocator::Track(track),
+            StreamLocator::HlsMediaSequence(42),
+            StreamLocator::Unknown,
+        ] {
+            let json = serde_json::to_string(&locator).unwrap();
+            let back: StreamLocator = serde_json::from_str(&json).unwrap();
+            // HLS MSN is carried by Location's `msn`, not by the numeric `pid`
+            // field; a bare HLS StreamLocator writes `pid: 0` and reads back as
+            // Unknown (0 can only mean Unknown on a bare number).
+            if matches!(locator, StreamLocator::HlsMediaSequence(_)) {
+                assert_eq!(back, StreamLocator::Unknown, "JSON {json}");
+                continue;
+            }
+            assert_eq!(back, locator, "JSON {json}");
+        }
+
+        let hls = Location::at_hls_media_sequence(3, 42);
+        let json = serde_json::to_value(hls).unwrap();
+        assert_eq!(json["packet"], serde_json::json!(3));
+        assert_eq!(json["pid"], serde_json::json!(0));
+        assert_eq!(json["msn"], serde_json::json!(42));
+        let back: Location = serde_json::from_value(json).unwrap();
+        assert_eq!(back, hls);
+
+        // Old JSON with no `msn` still reads into its original locator.
+        let old: Location =
+            serde_json::from_value(serde_json::json!({"packet": 1, "pid": 256})).unwrap();
+        assert_eq!(old.stream, StreamLocator::Ts(Pid::try_new(0x100).unwrap()));
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn hls_media_sequence_above_u32_max_round_trips_without_pid_clamping() {
+        let msn = u64::from(u32::MAX) + 1;
+        let hls = Location::at_hls_media_sequence(3, msn);
+        let json = serde_json::to_value(hls).unwrap();
+        assert_eq!(json["pid"], serde_json::json!(0));
+        assert_ne!(json["pid"], serde_json::json!(u32::MAX));
+        assert_eq!(json["msn"], serde_json::json!(msn));
+        let back: Location = serde_json::from_value(json).unwrap();
+        assert_eq!(back, hls);
+        assert_eq!(back.stream, StreamLocator::HlsMediaSequence(msn));
     }
 }

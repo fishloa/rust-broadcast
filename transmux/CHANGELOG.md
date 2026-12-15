@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MatroskaDemux` drops a track whose `CodecPrivate` cannot be parsed instead of failing the whole input: it emits `TrackAbandoned` and a `Damage` naming the same track id, the configuration and the typed cause at once, and never announces or recovers that track (AV1 `av1C`, AVC `avcC`, HEVC `hvcC`, Opus, Vorbis, AAC; #4891). Codecs configured from the first frame (VP8, AC-3, E-AC-3) keep their normal retry: a bad first frame is dropped and reported, a later good frame configures the track, and only a track still unconfigured at EOF is abandoned with the remembered typed cause. A Matroska file whose every track was dropped now ends with `Error::NoMatroskaPlayableTrack` listing each dropped track, its abandonment reason and cause, where it previously returned `Ok` with zero tracks; a declared track with no samples is playable.
+- `MatroskaDemux` announces a track whose `CodecPrivate` configured it but that carried no Block at end of input whatever the other tracks did, so a file with an empty track reads back with every declared track (#4890).
 - VP9 CENC maps carry clear-only frames (show-existing, tiny frames and the superframe index) into the next clear run instead of dropping them; the per-track stream state is updated by every parsed frame, with no guessed reference sizes (#4543).
 
 - VP9 CENC subsamples keep one-byte show-existing frames wholly clear and seed reference sizes from the SVC layer pattern so superframe headers in SVC vectors get the same map as GPAC (#4543).

@@ -373,6 +373,7 @@ fn check_runtimes(run: &mut Run) {
     run.all(buffering_runtime::config::ControllerConfig::for_profile);
     run.all(media_doctor::metrics_server::MetricsServerConfig::for_profile);
     run.all(media_doctor::WatchLimits::for_profile);
+    run.all(media_doctor::HlsReloadLimits::for_profile);
     run.all(multimux::config::SignallingLimits::for_profile);
     run.all(webrtc_runtime::AuthBounds::for_profile);
     let epoch = std::time::Instant::now();

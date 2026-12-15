@@ -578,7 +578,15 @@ fn run_watch(args: &WatchArgs) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let profile = broadcast_core::Profile::Headend;
-    let mut state = WatchState::new(media_doctor::WatchLimits::for_profile(profile));
+    let reload_interval = Duration::from_millis(
+        args.hls_reload_interval
+            .map_or(DEFAULT_HLS_RELOAD_INTERVAL_MS, |d| {
+                u64::try_from(d.as_millis()).unwrap_or(DEFAULT_HLS_RELOAD_INTERVAL_MS)
+            }),
+    );
+    let mut state = WatchState::new(
+        media_doctor::WatchLimits::for_profile(profile).with_hls_reload_interval(reload_interval),
+    );
     let (mut publisher, receiver) = metrics_server::channel(&state, PUBLISH_INTERVAL);
     let shutdown = CancellationToken::new();
     let preset = MetricsServerConfig::for_profile(profile);
@@ -608,20 +616,85 @@ fn run_watch(args: &WatchArgs) -> Result<(), Box<dyn std::error::Error>> {
             });
         })?;
 
-    let result = ingest_loop(&socket, &mut state, &mut publisher);
+    let result = ingest_loop(
+        &socket,
+        &mut state,
+        &mut publisher,
+        args.hls_reload.as_deref(),
+    );
     shutdown.cancel();
     let _ = server.join();
     result
 }
 
+/// The CLI's default HLS playlist re-read interval, in milliseconds. The
+/// library enforces whatever interval the caller sets; the number lives in
+/// the application, not in the library.
+const DEFAULT_HLS_RELOAD_INTERVAL_MS: u64 = 10_000;
+
 /// How often the exposition is re-rendered, and the socket read timeout that
 /// guarantees a flush after the feed goes quiet.
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Print one HLS reload finding on stderr in the watch diagnostic style.
+///
+/// `Finding`'s own `Display` renders the stream locator in a `pid=0x....`
+/// field, which is misleading for a playlist segment: an HLS MSN is not a
+/// TS PID. Watch diagnostics name the MSN explicitly when the finding has
+/// one, while keeping the rule id, severity, message and packet location.
+fn print_watch_finding(finding: &media_doctor::Finding) {
+    let location = &finding.location;
+    let stream = match location.stream {
+        media_doctor::StreamLocator::HlsMediaSequence(msn) => format!("msn={msn}"),
+        other => format!("pid={other}"),
+    };
+    eprintln!(
+        "media-doctor watch: HLS reload finding: [{}] [{}] packet={} {} {}",
+        finding.severity.name(),
+        finding.rule_id,
+        location.packet,
+        stream,
+        finding.message
+    );
+}
+
+/// Re-read the local playlist on the watch clock's reload tick. A reload is
+/// counted only when the file was actually read and parsed; a failed attempt
+/// still advances the tick so one bad file cannot spin the ingest loop.
+fn maybe_reload_hls(state: &mut WatchState, hls_reload: Option<&str>, clock: Duration) -> bool {
+    if !state.hls_reload_due(clock) {
+        return false;
+    }
+    let Some(path) = hls_reload else {
+        return false;
+    };
+    match read_file_bounded_string(Path::new(path), PLAYLIST_LIMIT) {
+        Ok(text) => match broadcast_hls::MediaPlaylist::parse(&text, &HLS_PARSE_LIMITS) {
+            Ok(playlist) => {
+                for finding in state.observe_hls_reload_at(&playlist, clock) {
+                    print_watch_finding(&finding);
+                }
+                true
+            }
+            Err(error) => {
+                state.note_hls_reload_attempt(clock);
+                eprintln!("media-doctor watch: HLS reload parse failed: {error}");
+                false
+            }
+        },
+        Err(error) => {
+            state.note_hls_reload_attempt(clock);
+            eprintln!("media-doctor watch: HLS reload read failed: {error}");
+            false
+        }
+    }
+}
 
 fn ingest_loop(
     socket: &UdpSocket,
     state: &mut WatchState,
     publisher: &mut MetricsPublisher,
+    hls_reload: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     let mut buf = [0u8; STREAM_CHUNK_LEN];
@@ -631,7 +704,8 @@ fn ingest_loop(
             Ok((n, _src)) => {
                 let clock = start.elapsed();
                 state.feed_datagram(&buf[..n], clock);
-                dirty = !publisher.maybe_publish(state, clock);
+                dirty = maybe_reload_hls(state, hls_reload, clock) || dirty;
+                dirty = !publisher.maybe_publish(state, clock) || dirty;
             }
             Err(e)
                 if matches!(
@@ -639,8 +713,13 @@ fn ingest_loop(
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
+                // A quiet feed is still an ingest clock tick: the playlist
+                // must be re-read (and its findings published) even when no
+                // datagram ever arrives to drive the datagram arm.
+                let clock = start.elapsed();
+                dirty = maybe_reload_hls(state, hls_reload, clock) || dirty;
                 if dirty {
-                    publisher.publish_now(state, start.elapsed());
+                    publisher.publish_now(state, clock);
                     dirty = false;
                 }
             }

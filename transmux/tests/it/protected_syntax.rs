@@ -587,13 +587,40 @@ fn a_matroska_track_with_content_encryption_is_not_announced_as_clear() {
     )
     .expect("demux");
     assert_eq!(clear.tracks.len(), 1);
-    let encrypted = test_harness::collect::media_from_matroska(
-        &matroska_with_track_encoding(true),
-        CollectMode::Seekable,
-    )
-    .expect("demux");
-    assert!(encrypted.tracks.is_empty());
-    assert_eq!(encrypted.skipped.len(), 1);
+    let encrypted_bytes = matroska_with_track_encoding(true);
+    let error = test_harness::collect::media_from_matroska(&encrypted_bytes, CollectMode::Seekable)
+        .expect_err("an encrypted-only Matroska file has no playable track");
+    let causes = match error {
+        transmux::error::Error::NoMatroskaPlayableTrack { causes, .. } => causes,
+        other => panic!("the error names the dropped tracks: {other:?}"),
+    };
+    assert_eq!(causes.len(), 1, "{causes:?}");
+    assert_eq!(
+        causes[0].reason,
+        transmux::ir::AbandonReason::ContentEncrypted,
+        "the one skipped track names its reason"
+    );
+    assert!(causes[0].cause.is_none());
+
+    let outcome = test_harness::matroska::drive_sequential(&encrypted_bytes, 512);
+    let skipped = outcome
+        .events
+        .iter()
+        .filter(|event| matches!(event, transmux::DemuxEvent::TrackAbandoned { .. }))
+        .count();
+    assert_eq!(
+        skipped, 1,
+        "the encrypted track is skipped once, not announced"
+    );
+    let eof_causes = match outcome.error.expect("no playable track remains") {
+        transmux::error::Error::NoMatroskaPlayableTrack { causes, .. } => causes,
+        other => panic!("the EOF step names the dropped track: {other:?}"),
+    };
+    assert_eq!(eof_causes.len(), 1);
+    assert_eq!(
+        eof_causes[0].reason,
+        transmux::ir::AbandonReason::ContentEncrypted
+    );
 }
 
 fn cbcs_bytes_under_an_unrecognised_scheme() -> Vec<u8> {
