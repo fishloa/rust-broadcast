@@ -43,7 +43,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_max_mdat_ranges_per_fragment(1 << 10)
         .with_max_top_level_boxes(1 << 16);
     let mut report = Report::with_cap(FINDING_CAP);
-    check_mp4_file(&mut file, len, &mut report, limits)?;
+    check_mp4_file(
+        &mut file,
+        len,
+        &mut report,
+        limits,
+        &broadcast_bitstream::vp9::Vp9Limits::for_profile(broadcast_core::Profile::Headend),
+    )?;
     println!(
         "{}: {} bytes, {} finding(s)",
         path.display(),

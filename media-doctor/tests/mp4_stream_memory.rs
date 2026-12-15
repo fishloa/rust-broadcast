@@ -43,6 +43,7 @@ fn an_eight_gib_mp4_is_checked_in_bounded_memory() {
         made.bytes,
         &mut report,
         test_harness::isobmff_limits(),
+        &test_harness::limits::vp9(),
     )
     .expect("streamed container check");
     let held = A.peak().saturating_sub(baseline);

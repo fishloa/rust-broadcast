@@ -263,6 +263,8 @@ pub mod rfc6381;
 pub mod slice_header;
 pub mod sps;
 pub mod user_data;
+#[cfg(feature = "vp9")]
+pub mod vp9;
 
 #[cfg(feature = "aac")]
 pub use aac_asc::{

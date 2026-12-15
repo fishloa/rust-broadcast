@@ -29,7 +29,7 @@ types themselves are the one table in `src/coverage.rs`.
 | `ac3` | `dac3`, `dec3` |
 | `ac4` | `dac4` (`ac-4` entry) |
 | `av1` | `av1C`, `av01` |
-| `vp9` | `vpcC`, `vp09` |
+| `vp9` | `vpcC`, `vp09` (de facto (VP9 spec v0.6, pinned by libvpx test vectors)) |
 | `vp_codec` | `vp08`, `SmDm`, `CoLL` |
 | `spherical` | `st3d`, `sv3d`, `svhd`, `proj`, `prhd`, `equi`, `cbmp`, `mshp` (Spherical Video V2) |
 | `ffv1` | `FFV1` entry and `glbl` (de facto; RFC 9043 Configuration Record, CRC reported) |

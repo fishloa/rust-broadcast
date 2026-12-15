@@ -253,6 +253,10 @@ const TABLE: &[(&str, &[&str])] = &[
     ("mp4/cenc-interop/b4-cbcs-hevc.mp4", &[]),
     ("mp4/cenc-interop/b4-cenc-aac.mp4", &[]),
     ("mp4/cenc-interop/b4-cenc-ac3.mp4", &[]),
+    ("mp4/cenc-interop/gp-cenc-vp9.mp4", &[]),
+    ("mp4/cenc-interop/src-vp9.mp4", &[]),
+    ("mp4/cenc-interop/src-vp9.mp4", &[]),
+    ("mp4/cenc-interop/src-vp9-progressive.mp4", &[]),
     ("mp4/cenc-interop/src-av1-tiles.mp4", &[]),
     ("mp4/cenc-interop/b4-cenc-av1.mp4", &[]),
     ("mp4/cenc-interop/b4-cenc-avc.mp4", &[]),
@@ -435,7 +439,12 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn digest(bytes: &[u8]) -> Vec<String> {
     let mut report = Report::with_cap(10_000);
-    check_container_codec(bytes, &mut report, test_harness::isobmff_limits());
+    check_container_codec(
+        bytes,
+        &mut report,
+        test_harness::isobmff_limits(),
+        &test_harness::limits::vp9(),
+    );
     report.findings().iter().map(|f| f.to_string()).collect()
 }
 

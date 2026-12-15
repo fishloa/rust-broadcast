@@ -1052,7 +1052,8 @@ fn check_codecs(bytes: &[u8], report: &mut media_doctor::Report) {
         .with_total_len(Some(total_len))
         .with_mode(isobmff::Mode::Strict);
     let mut demux = transmux::mp4_demux::Mp4Demux::seekable(config);
-    let mut checker = media_doctor::ContainerCodecChecker::new();
+    let vp9_limits = broadcast_bitstream::vp9::Vp9Limits::for_profile(broadcast_core::Profile::Headend);
+    let mut checker = media_doctor::ContainerCodecChecker::new(&vp9_limits);
     let _ = transmux::mp4_demux::drive_slice(&mut demux, bytes, |_, event| {
         checker.event(&event, report);
         Ok::<(), transmux::Error>(())

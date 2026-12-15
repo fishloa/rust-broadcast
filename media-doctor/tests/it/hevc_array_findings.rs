@@ -16,7 +16,12 @@ const AUD_NUT: u8 = 35;
 
 fn ids(bytes: &[u8]) -> Vec<(String, Severity)> {
     let mut report = Report::with_cap(10_000);
-    check_container_codec(bytes, &mut report, test_harness::isobmff_limits());
+    check_container_codec(
+        bytes,
+        &mut report,
+        test_harness::isobmff_limits(),
+        &test_harness::limits::vp9(),
+    );
     report
         .findings()
         .iter()

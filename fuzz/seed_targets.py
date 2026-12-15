@@ -43,6 +43,7 @@ TARGETS: dict[str, dict] = {
     "broadcast_bitstream_ac4_syncframe": {"recipes": (("es", "ac4"), ("frames", "ac4"))},
     "broadcast_bitstream_adts": {"recipes": (("frames", "adts"), ("es", "adts"))},
     "broadcast_bitstream_av1": {"recipes": (("file_head", ""),)},
+    "broadcast_bitstream_vp9": {"recipes": (("file_head", ""),)},
     "broadcast_bitstream_avc_slice_header_len": {"recipes": (("es", "avc"),), **SMALL_CAP},
     "broadcast_bitstream_hevc_slice_header_len": {"recipes": (("es", "hevc"),), **SMALL_CAP},
     "broadcast_bitstream_dts_core": {"recipes": (("es", "dts"), ("frames", "dts"))},

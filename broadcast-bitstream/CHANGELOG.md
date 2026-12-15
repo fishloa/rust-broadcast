@@ -9,11 +9,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Changed
 
+- VP9 frame parsing now requires a caller-held `Vp9StreamState` and `Vp9Limits`; every frame applies `refresh_frame_flags`, an inter frame with an unknown reference is a typed error, inferred colour leaves `color_range` unknown, segmentation probabilities and feature data are retained (#4543).
+
 - RBSP emulation-prevention unescape and escape copy clean spans between byte-pattern matches instead of pushing one byte at a time (64 KiB NAL: unescape 423 µs → 15.5 µs, −96%; escape 176 µs → 39.7 µs, −69%; byte-identical output).
 - AC-3 and DTS first-syncword searches use SIMD-backed byte-pattern matching instead of a bounds-checked read at every offset (no dedicated bench; one scan per buffer instead of one cursor construction per byte, byte-identical offsets).
 - Annex B NAL iteration is lazy and length-prefixed conversion can visit each NAL in the same scan, replacing a second position list and scan on the TS → CMAF video path (`h264-aac-40s.ts` conversion 144.9 → 78.7 µs, 45.7% faster; smaller fixtures within noise); trailing zero-byte stripping and every existing signature are unchanged.
 
 ### Added
+
+- VP9 frame and superframe facts (`vp9`, default-on, #4543): de facto (VP9
+  spec v0.6, pinned by libvpx test vectors) `uncompressed_header()` with
+  caller-threaded reference state, an Annex B superframe index parser and
+  serializer, and caller-supplied `Vp9Limits`.
 
 - `av1::tile_data_ranges` reports every `decode_tile()` byte range of a
   temporal unit in low-overhead OBU format, including `OBU_FRAME`, multiple
@@ -51,6 +58,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 - `annexb::annexb_to_length_prefixed_with` converts an access unit to length-prefixed form and visits each NAL in the same scan, so a caller that also needs a per-access-unit flag does not walk the NALs twice.
 
 ### Fixed
+
+- VP9 superframe sizes follow the published vector layout; `header_size_in_bytes == 0` follows the §6.1 padding path; a marker without a repeated index header is one frame (#4543).
+
+- VP9 Annex B superframe sizes are read little-endian (libvpx de facto layout, erratum in `vp9-03`); a malformed index is a typed error and every frame marker is checked (#4543).
+
+- VP9 Annex B superframe sizes are read least-significant byte first, as libvpx writes them and FFmpeg's `vp9_superframe_split` reads them; the byte-exact serializer matches (#4543).
 
 - The crate builds with `aac` off and another codec enabled: the frame walker's `ControlFlow` import is no longer gated on `aac` (#4873).
 
