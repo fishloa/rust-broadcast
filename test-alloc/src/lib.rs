@@ -227,7 +227,8 @@ unsafe impl GlobalAlloc for ProcessPeak {
 pub struct ProfileSample {
     /// `alloc` and `realloc` calls during the measurement window.
     pub allocs: usize,
-    /// Requested bytes from those calls.
+    /// Requested bytes from those calls: a `realloc` contributes its full new
+    /// size, never just the growth delta.
     pub bytes: usize,
     /// Peak live bytes during the window, above live bytes at entry.
     pub peak: usize,
@@ -256,9 +257,16 @@ impl ProcessProfile {
         }
     }
 
-    /// Gate recording on or off (on by default).
+    /// Gate count/byte recording on or off (on by default). Frees always
+    /// adjust live bytes, so a window measured while disarmed cannot corrupt
+    /// the high-water baseline.
     pub fn set_armed(&self, armed: bool) {
         self.armed.store(armed, Ordering::SeqCst);
+    }
+
+    /// Bytes currently allocated and not yet freed, process-wide.
+    pub fn live(&self) -> usize {
+        self.live.load(Ordering::SeqCst)
     }
 
     /// Lower the high-water mark to the current live total.
@@ -283,19 +291,16 @@ impl ProcessProfile {
     }
 
     fn record_alloc(&self, size: usize) {
-        if !self.armed.load(Ordering::Relaxed) {
-            return;
-        }
-        self.allocs.fetch_add(1, Ordering::SeqCst);
-        self.bytes.fetch_add(size, Ordering::SeqCst);
-        let live = self.live.fetch_add(size, Ordering::SeqCst) + size;
+        self.live.fetch_add(size, Ordering::SeqCst);
+        let live = self.live.load(Ordering::SeqCst);
         self.peak.fetch_max(live, Ordering::SeqCst);
+        if self.armed.load(Ordering::Relaxed) {
+            self.allocs.fetch_add(1, Ordering::SeqCst);
+            self.bytes.fetch_add(size, Ordering::SeqCst);
+        }
     }
 
     fn record_free(&self, size: usize) {
-        if !self.armed.load(Ordering::Relaxed) {
-            return;
-        }
         self.live.fetch_sub(size, Ordering::SeqCst);
     }
 }
@@ -328,15 +333,16 @@ unsafe impl GlobalAlloc for ProcessProfile {
         // SAFETY: `p`/`l` came from this allocator (i.e. `System`); `n` is the caller's.
         let ptr = unsafe { System.realloc(p, l, n) };
         if !ptr.is_null() {
-            self.record_alloc(n);
             self.record_free(l.size());
+            self.record_alloc(n);
         }
         ptr
     }
 }
 
 thread_local! {
-    static T_ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };    static T_ALLOC_BYTES: Cell<usize> = const { Cell::new(0) };
+    static T_ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
+    static T_ALLOC_BYTES: Cell<usize> = const { Cell::new(0) };
     static T_DEALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
     static T_LIVE_BYTES: Cell<usize> = const { Cell::new(0) };
     static T_PEAK_BYTES: Cell<usize> = const { Cell::new(0) };
