@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- VP9 CENC maps carry clear-only frames (show-existing, tiny frames and the superframe index) into the next clear run instead of dropping them; the per-track stream state is updated by every parsed frame, with no guessed reference sizes (#4543).
+
 - VP9 CENC subsamples keep one-byte show-existing frames wholly clear and seed reference sizes from the SVC layer pattern so superframe headers in SVC vectors get the same map as GPAC (#4543).
 
 - TS muxing now uses dvb-si's 10-bit PMT descriptor-loop maximum of 1023 bytes; the merge had used the 12-bit field's 4095-byte maximum. A loop past 1023 is refused by the merge instead of being accepted and then truncated. In practice the 1021-byte PMT `section_length` cap trips first, so no previously valid output changes.
