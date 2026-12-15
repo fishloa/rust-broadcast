@@ -332,8 +332,6 @@ fn compare(prev: &Previous, current: &Previous, skipped: u64, out: &mut Collecto
         );
     }
     if prev.playlist_type == Some(PlaylistType::Event) {
-        // MUTATION SPOT: `current.msn == prev.msn` is the EVENT no-removal
-        // rule; dropping it lets slide-by-one-plus-append pass.
         let appended_only = current.msn == prev.msn
             && current.dsn >= prev.dsn
             && prev
