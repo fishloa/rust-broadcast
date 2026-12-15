@@ -1,5 +1,54 @@
 use super::*;
 
+/// How [`MasterPlaylist::parse_with_options`] reads attribute-list rules on
+/// `#EXT-X-MEDIA`, `#EXT-X-STREAM-INF` and `#EXT-X-I-FRAME-STREAM-INF` tags.
+///
+/// Strict mode is [`MasterPlaylist::parse`]'s behaviour: a missing or invalid
+/// required attribute, an invalid enumerated value or a rule violation is
+/// [`crate::Error::HlsParse`], except `EXT-X-MEDIA` attribute rules, which
+/// return [`crate::Error::MasterAttributeViolation`] with a typed
+/// [`crate::MasterAttributeViolationKind`]. Tolerant mode keeps every readable value in
+/// the typed fields (using safe defaults where the wire value cannot be
+/// represented) and records the raw wire tokens in
+/// [`TolerantMasterPlaylist::media_source`],
+/// [`TolerantMasterPlaylist::variant_source`] and
+/// [`TolerantMasterPlaylist::iframe_variant_source`], so a separate validator
+/// can report one specific finding per rule instead of losing the model at
+/// parse time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MasterPlaylistParseOptions {
+    tolerant: bool,
+}
+
+impl MasterPlaylistParseOptions {
+    /// Reject attribute-list and rule violations as [`crate::Error::HlsParse`],
+    /// or as [`crate::Error::MasterAttributeViolation`] for `EXT-X-MEDIA`
+    /// attribute rules.
+    #[must_use]
+    pub const fn strict() -> Self {
+        Self { tolerant: false }
+    }
+
+    /// Keep the model readable and preserve raw attributes for a validator.
+    #[must_use]
+    pub const fn tolerant() -> Self {
+        Self { tolerant: true }
+    }
+
+    /// Whether this read tolerates attribute-list and rule violations.
+    #[must_use]
+    pub const fn is_tolerant(&self) -> bool {
+        self.tolerant
+    }
+}
+
+impl Default for MasterPlaylistParseOptions {
+    fn default() -> Self {
+        Self::strict()
+    }
+}
+
 impl MasterPlaylist {
     /// Render this master playlist as an RFC 8216 `#EXTM3U` string.
     ///
@@ -322,6 +371,53 @@ impl MasterPlaylist {
     /// `limits.max_playlist_bytes`; [`crate::Error::HlsParse`] for a malformed
     /// tag.
     pub fn parse(input: &str, limits: &crate::limits::Limits) -> Result<Self> {
+        Self::parse_with_options(input, limits, &MasterPlaylistParseOptions::strict())
+    }
+
+    /// Parse a master playlist with explicit options. See
+    /// [`MasterPlaylistParseOptions::tolerant`] for a read that keeps every
+    /// readable attribute (including the raw wire form) instead of
+    /// rejecting attribute-rule violations with [`crate::Error::HlsParse`] or,
+    /// for `EXT-X-MEDIA`, [`crate::Error::MasterAttributeViolation`].
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::TooLarge`] when the input exceeds
+    /// `limits.max_playlist_bytes`; in strict mode [`crate::Error::HlsParse`]
+    /// for a malformed tag or attribute, or
+    /// [`crate::Error::MasterAttributeViolation`] for an `EXT-X-MEDIA`
+    /// attribute rule.
+    pub fn parse_with_options(
+        input: &str,
+        limits: &crate::limits::Limits,
+        options: &MasterPlaylistParseOptions,
+    ) -> Result<Self> {
+        Self::parse_detailed(input, limits, options).map(TolerantMasterPlaylist::into_playlist)
+    }
+
+    /// Parse a Multivariant Playlist tolerantly, keeping each source tag's
+    /// line and raw attributes available through
+    /// [`TolerantMasterPlaylist::media_source`],
+    /// [`TolerantMasterPlaylist::variant_source`] and
+    /// [`TolerantMasterPlaylist::iframe_variant_source`].
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::TooLarge`] when the input exceeds
+    /// `limits.max_playlist_bytes`; [`crate::Error::HlsParse`] when the text
+    /// cannot be read even tolerantly.
+    pub fn parse_tolerant(
+        input: &str,
+        limits: &crate::limits::Limits,
+    ) -> Result<TolerantMasterPlaylist> {
+        Self::parse_detailed(input, limits, &MasterPlaylistParseOptions::tolerant())
+    }
+
+    fn parse_detailed(
+        input: &str,
+        limits: &crate::limits::Limits,
+        options: &MasterPlaylistParseOptions,
+    ) -> Result<TolerantMasterPlaylist> {
         if input.len() > limits.max_playlist_bytes {
             return Err(Error::TooLarge {
                 what: "playlist bytes",
@@ -332,8 +428,11 @@ impl MasterPlaylist {
         // `0` (not `1`): see the identical comment in `MediaPlaylist::parse`.
         let mut version: u8 = 0;
         let mut variants: Vec<Variant> = Vec::new();
+        let mut variant_sources: Vec<SourceMeta> = Vec::new();
         let mut iframe_variants: Vec<IFrameVariant> = Vec::new();
+        let mut iframe_sources: Vec<SourceMeta> = Vec::new();
         let mut media: Vec<MediaRendition> = Vec::new();
+        let mut media_sources: Vec<SourceMeta> = Vec::new();
         let mut extra_tags: Vec<String> = Vec::new();
         let mut saw_extm3u = false;
         let mut pending_stream_inf: Option<PendingStreamInf> = None;
@@ -361,21 +460,35 @@ impl MasterPlaylist {
             } else if let Some(rest) = line.strip_prefix("#EXT-X-VERSION:") {
                 version = parse_decimal_int(rest, line_no, line, "EXT-X-VERSION")?;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF:") {
-                let (attrs, quoted) = attributes_strict(rest)?;
-                let bandwidth_str =
-                    require_attr(&attrs, "BANDWIDTH", line_no, line, "EXT-X-STREAM-INF")?;
-                let bandwidth = parse_decimal_int(&bandwidth_str, line_no, line, "BANDWIDTH")?;
+                let (attrs, quoted) = parse_master_attrs(rest, options)?;
+                let bandwidth_str = tolerant_string(
+                    require_attr(&attrs, "BANDWIDTH", line_no, line, "EXT-X-STREAM-INF"),
+                    options,
+                )?;
+                let bandwidth = tolerant_value(
+                    parse_decimal_int(&bandwidth_str, line_no, line, "BANDWIDTH"),
+                    options,
+                    || 0,
+                )?;
                 // RFC 8216bis §4.4.6.2: AVERAGE-BANDWIDTH is a
                 // decimal-integer, optional on parse (Apple item 9.14 asks
                 // the producer to emit it).
                 let average_bandwidth = match attrs.get("AVERAGE-BANDWIDTH") {
-                    Some(v) => Some(parse_decimal_int(v, line_no, line, "AVERAGE-BANDWIDTH")?),
+                    Some(v) => Some(tolerant_value(
+                        parse_decimal_int(v, line_no, line, "AVERAGE-BANDWIDTH"),
+                        options,
+                        || 0,
+                    )?),
                     None => None,
                 };
                 // RFC 8216bis §4.4.6.2: FRAME-RATE is a decimal-floating-point
                 // value, rounded to millihertz (3 decimals) on parse.
                 let frame_rate = match attrs.get("FRAME-RATE") {
-                    Some(v) => Some(parse_frame_rate(v, line_no, line)?),
+                    Some(v) => Some(tolerant_value(
+                        parse_frame_rate(v, line_no, line),
+                        options,
+                        || FrameRate::from_millihertz(0),
+                    )?),
                     None => None,
                 };
                 // Audit BH-W6 (issue #1111): `CODECS` is optional on the tag
@@ -383,20 +496,38 @@ impl MasterPlaylist {
                 // nothing) instead of becoming an empty, invalid `CODECS=""`.
                 let codecs = attrs.get("CODECS").cloned();
                 let resolution = match attrs.get("RESOLUTION") {
-                    Some(v) => Some(parse_resolution(v, line_no, line)?),
+                    Some(v) => Some(tolerant_value(
+                        parse_resolution(v, line_no, line),
+                        options,
+                        || (0, 0),
+                    )?),
                     None => None,
                 };
-                let extra_attrs = filter_extra_attrs(
-                    &attrs,
-                    &[
-                        "BANDWIDTH",
-                        "AVERAGE-BANDWIDTH",
-                        "CODECS",
-                        "RESOLUTION",
-                        "FRAME-RATE",
-                    ],
-                    &quoted,
-                )?;
+                let extra_attrs = if options.is_tolerant() {
+                    filter_extra_attrs_tolerant(
+                        &attrs,
+                        &[
+                            "BANDWIDTH",
+                            "AVERAGE-BANDWIDTH",
+                            "CODECS",
+                            "RESOLUTION",
+                            "FRAME-RATE",
+                        ],
+                        &quoted,
+                    )
+                } else {
+                    filter_extra_attrs(
+                        &attrs,
+                        &[
+                            "BANDWIDTH",
+                            "AVERAGE-BANDWIDTH",
+                            "CODECS",
+                            "RESOLUTION",
+                            "FRAME-RATE",
+                        ],
+                        &quoted,
+                    )?
+                };
                 // Audit BH-W9 (issue #1111): `#EXT-X-STREAM-INF` MUST be
                 // followed by the URI line of the Variant it describes
                 // (RFC 8216bis §4.4.6.2). A second STREAM-INF before that
@@ -421,38 +552,72 @@ impl MasterPlaylist {
                     codecs,
                     resolution,
                     extra_attrs,
+                    line_no,
+                    source_attrs(&attrs, &quoted),
                 ));
             } else if let Some(rest) = line.strip_prefix("#EXT-X-I-FRAME-STREAM-INF:") {
-                let (attrs, quoted) = attributes_strict(rest)?;
-                let bandwidth_str = require_attr(
-                    &attrs,
-                    "BANDWIDTH",
-                    line_no,
-                    line,
-                    "EXT-X-I-FRAME-STREAM-INF",
+                let (attrs, quoted) = parse_master_attrs(rest, options)?;
+                let bandwidth_str = tolerant_string(
+                    require_attr(
+                        &attrs,
+                        "BANDWIDTH",
+                        line_no,
+                        line,
+                        "EXT-X-I-FRAME-STREAM-INF",
+                    ),
+                    options,
                 )?;
-                let bandwidth = parse_decimal_int(&bandwidth_str, line_no, line, "BANDWIDTH")?;
+                let bandwidth = tolerant_value(
+                    parse_decimal_int(&bandwidth_str, line_no, line, "BANDWIDTH"),
+                    options,
+                    || 0,
+                )?;
                 let average_bandwidth = match attrs.get("AVERAGE-BANDWIDTH") {
-                    Some(v) => Some(parse_decimal_int(v, line_no, line, "AVERAGE-BANDWIDTH")?),
+                    Some(v) => Some(tolerant_value(
+                        parse_decimal_int(v, line_no, line, "AVERAGE-BANDWIDTH"),
+                        options,
+                        || 0,
+                    )?),
                     None => None,
                 };
                 let codecs = attrs.get("CODECS").cloned();
                 let resolution = match attrs.get("RESOLUTION") {
-                    Some(v) => Some(parse_resolution(v, line_no, line)?),
+                    Some(v) => Some(tolerant_value(
+                        parse_resolution(v, line_no, line),
+                        options,
+                        || (0, 0),
+                    )?),
                     None => None,
                 };
-                let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-I-FRAME-STREAM-INF")?;
-                let extra_attrs = filter_extra_attrs(
-                    &attrs,
-                    &[
-                        "BANDWIDTH",
-                        "AVERAGE-BANDWIDTH",
-                        "CODECS",
-                        "RESOLUTION",
-                        "URI",
-                    ],
-                    &quoted,
+                let uri = tolerant_string(
+                    require_attr(&attrs, "URI", line_no, line, "EXT-X-I-FRAME-STREAM-INF"),
+                    options,
                 )?;
+                let extra_attrs = if options.is_tolerant() {
+                    filter_extra_attrs_tolerant(
+                        &attrs,
+                        &[
+                            "BANDWIDTH",
+                            "AVERAGE-BANDWIDTH",
+                            "CODECS",
+                            "RESOLUTION",
+                            "URI",
+                        ],
+                        &quoted,
+                    )
+                } else {
+                    filter_extra_attrs(
+                        &attrs,
+                        &[
+                            "BANDWIDTH",
+                            "AVERAGE-BANDWIDTH",
+                            "CODECS",
+                            "RESOLUTION",
+                            "URI",
+                        ],
+                        &quoted,
+                    )?
+                };
                 iframe_variants.push(IFrameVariant {
                     bandwidth,
                     average_bandwidth,
@@ -461,6 +626,7 @@ impl MasterPlaylist {
                     uri,
                     extra_attrs,
                 });
+                iframe_sources.push(source_meta(options, line_no, &attrs, &quoted));
             } else if line == "#EXT-X-INDEPENDENT-SEGMENTS" {
                 independent_segments = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-START:") {
@@ -489,9 +655,19 @@ impl MasterPlaylist {
                     extra_attrs,
                 });
             } else if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA:") {
-                media.push(parse_media_rendition(rest, line_no, line)?);
-            } else if let Some(rest) = line.strip_prefix("#EXT") {
-                let _ = rest;
+                let (rendition, source) = parse_media_rendition_with_options(
+                    rest, line_no, line, options,
+                )
+                .map_err(|err| {
+                    if options.is_tolerant() {
+                        err
+                    } else {
+                        classify_media_attribute_error(err, line_no, line)
+                    }
+                })?;
+                media.push(rendition);
+                media_sources.push(source);
+            } else if line.strip_prefix("#EXT").is_some() {
                 // A well-formed but still-unmodeled tag (e.g. #EXT-X-MEDIA):
                 // preserve verbatim (forward-compat, and the substrate
                 // `computed_version` scans for §8 rows 7/12/13), mirroring
@@ -502,14 +678,22 @@ impl MasterPlaylist {
             } else if line.starts_with('#') {
                 // RFC 8216 §4.1: a non-"#EXT" '#' line is a comment — ignore.
             } else {
-                let (bandwidth, average_bandwidth, frame_rate, codecs, resolution, extra_attrs) =
-                    pending_stream_inf.take().ok_or_else(|| {
-                        Error::hls_parse(
-                            line_no,
-                            line,
-                            "variant URI with no preceding #EXT-X-STREAM-INF".to_string(),
-                        )
-                    })?;
+                let (
+                    bandwidth,
+                    average_bandwidth,
+                    frame_rate,
+                    codecs,
+                    resolution,
+                    extra_attrs,
+                    stream_inf_line,
+                    all_attrs,
+                ) = pending_stream_inf.take().ok_or_else(|| {
+                    Error::hls_parse(
+                        line_no,
+                        line,
+                        "variant URI with no preceding #EXT-X-STREAM-INF".to_string(),
+                    )
+                })?;
                 // Pull the typed rendition-group references out of the
                 // unmodeled attribute bag (issue #1428).
                 let mut audio = None;
@@ -523,7 +707,11 @@ impl MasterPlaylist {
                         "VIDEO" => video = Some(v.as_str().to_string()),
                         "SUBTITLES" => subtitles = Some(v.as_str().to_string()),
                         "CLOSED-CAPTIONS" => {
-                            if v.as_str() == "NONE" {
+                            let quoted_cc = all_attrs
+                                .iter()
+                                .find(|(k, _)| k == "CLOSED-CAPTIONS")
+                                .is_some_and(|(_, value)| value.is_quoted());
+                            if !quoted_cc && v.as_str() == "NONE" {
                                 closed_captions = Some(ClosedCaptionsRef::None);
                             } else {
                                 closed_captions =
@@ -546,6 +734,21 @@ impl MasterPlaylist {
                     closed_captions,
                     extra_attrs: extra_attrs_filtered,
                 });
+                variant_sources.push(
+                    SourceMetaParts {
+                        line: if options.is_tolerant() {
+                            stream_inf_line
+                        } else {
+                            0
+                        },
+                        attrs: if options.is_tolerant() {
+                            all_attrs
+                        } else {
+                            Vec::new()
+                        },
+                    }
+                    .into(),
+                );
             }
         }
 
@@ -568,21 +771,28 @@ impl MasterPlaylist {
             ));
         }
 
-        check_rendition_groups(&media)?;
+        if !options.is_tolerant() {
+            check_rendition_groups(&media)?;
+        }
 
-        Ok(MasterPlaylist {
-            version,
-            media,
-            variants,
-            iframe_variants,
-            extra_tags,
-            independent_segments,
-            start,
-            defines,
-            session_data,
-            session_keys,
-            content_steering,
-        })
+        Ok(TolerantMasterPlaylist::new(
+            MasterPlaylist {
+                version,
+                media,
+                variants,
+                iframe_variants,
+                extra_tags,
+                independent_segments,
+                start,
+                defines,
+                session_data,
+                session_keys,
+                content_steering,
+            },
+            media_sources,
+            variant_sources,
+            iframe_sources,
+        ))
     }
 
     /// Compute the minimum `#EXT-X-VERSION` this Multivariant Playlist's
@@ -709,6 +919,136 @@ impl MasterPlaylist {
     }
 }
 
+/// Read an attribute list, tolerating a malformed pair in tolerant mode.
+/// The strict path is byte-for-byte the existing strict scanner.
+fn parse_master_attrs(
+    rest: &str,
+    options: &MasterPlaylistParseOptions,
+) -> Result<(BTreeMap<String, String>, AttributeNames)> {
+    if options.is_tolerant() {
+        Ok(scan_attribute_list(rest, false)?)
+    } else {
+        attributes_strict(rest)
+    }
+}
+
+/// The raw wire token remains in the preserved source attributes for a
+/// validator to report.
+fn tolerant_result(value: Result<()>, options: &MasterPlaylistParseOptions) -> Result<()> {
+    match value {
+        Ok(()) => Ok(()),
+        Err(_) if options.is_tolerant() => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+/// `YES`/`NO` with an invalid value defaulting to absence in tolerant mode.
+fn tolerant_yes_no(
+    attrs: &BTreeMap<String, String>,
+    attribute: &'static str,
+    options: &MasterPlaylistParseOptions,
+) -> Result<Option<bool>> {
+    match parse_yes_no(attrs, attribute) {
+        Ok(value) => Ok(value),
+        Err(_) if options.is_tolerant() => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// Like [`filter_extra_attrs`], but never rejects an attribute value whose
+/// wire form needs canonicalisation: tolerant mode keeps the raw token in
+/// preserved source attributes and does not fail the whole read.
+fn filter_extra_attrs_tolerant(
+    attrs: &BTreeMap<String, String>,
+    known: &[&str],
+    names: &AttributeNames,
+) -> Vec<(String, AttrValue)> {
+    attrs
+        .iter()
+        .filter(|(name, _)| !known.contains(&name.as_str()))
+        .map(|(name, value)| {
+            let value = if names.is_quoted(name) {
+                AttrValue::quoted_unchecked(value.clone())
+            } else {
+                AttrValue::bare_unchecked(value.clone())
+            };
+            (name.clone(), value)
+        })
+        .collect()
+}
+
+/// A required attribute that is absent in tolerant mode becomes an empty
+/// string in the typed field; the raw source attributes still record absence.
+fn tolerant_string(value: Result<String>, options: &MasterPlaylistParseOptions) -> Result<String> {
+    match value {
+        Ok(value) => Ok(value),
+        Err(_) if options.is_tolerant() => Ok(String::new()),
+        Err(err) => Err(err),
+    }
+}
+
+/// An unparsable numeric/enumerated attribute gets `default` in tolerant
+/// mode; strict mode returns the parse error unchanged.
+fn tolerant_value<T>(
+    value: Result<T>,
+    options: &MasterPlaylistParseOptions,
+    default: impl FnOnce() -> T,
+) -> Result<T> {
+    match value {
+        Ok(value) => Ok(value),
+        Err(_) if options.is_tolerant() => Ok(default()),
+        Err(err) => Err(err),
+    }
+}
+
+/// Source metadata collected while parsing, later moved into
+/// [`TolerantMasterPlaylist`].
+struct SourceMetaParts {
+    line: usize,
+    attrs: Vec<(String, AttrValue)>,
+}
+
+impl From<SourceMetaParts> for SourceMeta {
+    fn from(parts: SourceMetaParts) -> Self {
+        Self::new(parts.line, parts.attrs)
+    }
+}
+
+fn source_meta(
+    options: &MasterPlaylistParseOptions,
+    line: usize,
+    attrs: &BTreeMap<String, String>,
+    names: &AttributeNames,
+) -> SourceMeta {
+    SourceMetaParts {
+        line: if options.is_tolerant() { line } else { 0 },
+        attrs: if options.is_tolerant() {
+            source_attrs(attrs, names)
+        } else {
+            Vec::new()
+        },
+    }
+    .into()
+}
+
+/// All attributes in sorted name order with their wire quoting preserved.
+fn source_attrs(
+    attrs: &BTreeMap<String, String>,
+    names: &AttributeNames,
+) -> Vec<(String, AttrValue)> {
+    attrs
+        .iter()
+        .map(|(name, value)| {
+            let value = if names.is_quoted(name) {
+                AttrValue::quoted_unchecked(value.clone())
+            } else {
+                AttrValue::bare_unchecked(value.clone())
+            };
+            (name.clone(), value)
+        })
+        .collect()
+}
+
 /// Parse a `FRAME-RATE=<decimal-floating-point>` attribute value into an exact
 /// millihertz [`FrameRate`], rounding half-up to three decimal places without
 /// any floating-point arithmetic; any number of fraction digits is accepted
@@ -798,20 +1138,98 @@ pub(super) fn check_rendition_groups(media: &[MediaRendition]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn parse_media_rendition(
+/// Attach a typed `EXT-X-MEDIA` rule kind to a strict parse failure.
+///
+/// The input errors come from this crate's own attribute helpers, each of
+/// which names the attribute in its reason or typed field; anything that is
+/// not one of the known `EXT-X-MEDIA` rules stays untouched so it remains
+/// visible to a validator (e.g. a variant URI failure).
+fn classify_media_attribute_error(err: Error, line_no: usize, line: &str) -> Error {
+    use crate::error::MasterAttributeViolationKind as K;
+    if matches!(err, Error::MasterAttributeViolation { .. }) {
+        return err;
+    }
+    let reason = alloc::format!("{err}");
+    let kind = match &err {
+        Error::InvalidQuotedString { what, .. } | Error::InvalidUri { what, .. } => {
+            if what.contains("STABLE-RENDITION-ID") {
+                K::StableRenditionId
+            } else if what.contains("LANGUAGE") {
+                K::Language
+            } else if what.contains("INSTREAM-ID") {
+                K::InstreamId
+            } else if what.contains("CHARACTERISTICS") {
+                K::Characteristics
+            } else if what.contains("URI") {
+                K::Uri
+            } else if what.contains("GROUP-ID") {
+                K::MissingGroupId
+            } else if what.contains("NAME") {
+                K::MissingName
+            } else {
+                return err;
+            }
+        }
+        Error::HlsParse { reason, .. } => {
+            if reason.contains("TYPE is CLOSED-CAPTIONS") && reason.contains("URI") {
+                K::ClosedCaptionsUri
+            } else if reason.contains("missing required TYPE") {
+                K::MissingType
+            } else if reason.contains("invalid TYPE") {
+                K::InvalidType
+            } else if reason.contains("GROUP-ID") {
+                K::MissingGroupId
+            } else if reason.contains("NAME") && !reason.contains("DEFAULT") {
+                K::MissingName
+            } else if reason.contains("INSTREAM-ID") {
+                K::InstreamId
+            } else if reason.contains("STABLE-RENDITION-ID") {
+                K::StableRenditionId
+            } else if reason.contains("BIT-DEPTH") {
+                K::BitDepth
+            } else if reason.contains("SAMPLE-RATE") {
+                K::SampleRate
+            } else if reason.contains("CHANNELS") {
+                K::Channels
+            } else if reason.contains("CHARACTERISTICS") {
+                K::Characteristics
+            } else if reason.contains("FORCED") {
+                K::Forced
+            } else if reason.contains("DEFAULT") || reason.contains("AUTOSELECT") {
+                K::DefaultAutoselect
+            } else if reason.contains("LANGUAGE") || reason.contains("ASSOC-LANGUAGE") {
+                K::Language
+            } else if reason.contains("EXT-X-MEDIA URI") {
+                K::Uri
+            } else {
+                return err;
+            }
+        }
+        _ => return err,
+    };
+    Error::master_attribute_violation(line_no, line, kind, reason)
+}
+
+fn parse_media_rendition_with_options(
     rest: &str,
     line_no: usize,
     line: &str,
-) -> Result<MediaRendition> {
-    let (attrs, quoted) = attributes_strict(rest)?;
+    options: &MasterPlaylistParseOptions,
+) -> Result<(MediaRendition, SourceMeta)> {
+    let tolerant = options.is_tolerant();
+    let (attrs, quoted) = parse_master_attrs(rest, options)?;
 
     // TYPE (REQUIRED)
-    let type_str = require_attr(&attrs, "TYPE", line_no, line, "EXT-X-MEDIA")?;
+    let type_str = tolerant_string(
+        require_attr(&attrs, "TYPE", line_no, line, "EXT-X-MEDIA"),
+        options,
+    )?;
     let media_type = match type_str.as_str() {
         "AUDIO" => MediaType::Audio,
         "VIDEO" => MediaType::Video,
         "SUBTITLES" => MediaType::Subtitles,
         "CLOSED-CAPTIONS" => MediaType::ClosedCaptions,
+        _ if tolerant => MediaType::default(),
         _ => {
             return Err(Error::hls_parse(
                 line_no,
@@ -821,12 +1239,23 @@ pub(super) fn parse_media_rendition(
         }
     };
 
-    let group_id = require_attr(&attrs, "GROUP-ID", line_no, line, "EXT-X-MEDIA")?;
+    let group_id = tolerant_string(
+        require_attr(&attrs, "GROUP-ID", line_no, line, "EXT-X-MEDIA"),
+        options,
+    )?;
 
-    let name = require_attr(&attrs, "NAME", line_no, line, "EXT-X-MEDIA")?;
+    let name = tolerant_string(
+        require_attr(&attrs, "NAME", line_no, line, "EXT-X-MEDIA"),
+        options,
+    )?;
 
     // URI
     let uri = attrs.get("URI").cloned();
+    let uri = if media_type == MediaType::ClosedCaptions && tolerant {
+        None
+    } else {
+        uri
+    };
     if media_type == MediaType::ClosedCaptions && uri.is_some() {
         return Err(Error::hls_parse(
             line_no,
@@ -838,19 +1267,28 @@ pub(super) fn parse_media_rendition(
     let language = attrs.get("LANGUAGE").cloned();
     let assoc_language = attrs.get("ASSOC-LANGUAGE").cloned();
     if let Some(l) = &language {
-        validate_quoted_string(l, "EXT-X-MEDIA LANGUAGE")?;
+        tolerant_result(validate_quoted_string(l, "EXT-X-MEDIA LANGUAGE"), options)?;
     }
     if let Some(l) = &assoc_language {
-        validate_quoted_string(l, "EXT-X-MEDIA ASSOC-LANGUAGE")?;
+        tolerant_result(
+            validate_quoted_string(l, "EXT-X-MEDIA ASSOC-LANGUAGE"),
+            options,
+        )?;
     }
 
     let stable_rendition_id = attrs.get("STABLE-RENDITION-ID").cloned();
+    if let Some(sri) = &stable_rendition_id {
+        tolerant_result(
+            validate_quoted_string(sri, "EXT-X-MEDIA STABLE-RENDITION-ID"),
+            options,
+        )?;
+    }
 
     // DEFAULT / AUTOSELECT
-    let default = parse_yes_no(&attrs, "DEFAULT")?.unwrap_or(false);
-    let autoselect_attr = parse_yes_no(&attrs, "AUTOSELECT")?;
+    let default = tolerant_yes_no(&attrs, "DEFAULT", options)?.unwrap_or(false);
+    let autoselect_attr = tolerant_yes_no(&attrs, "AUTOSELECT", options)?;
     let autoselect = autoselect_attr.unwrap_or(false);
-    if default && autoselect_attr == Some(false) {
+    if default && autoselect_attr == Some(false) && !tolerant {
         return Err(Error::hls_parse(
             line_no,
             line,
@@ -859,20 +1297,34 @@ pub(super) fn parse_media_rendition(
     }
 
     // FORCED
-    let forced = parse_yes_no(&attrs, "FORCED")?.unwrap_or(false);
-    if attrs.contains_key("FORCED") && media_type != MediaType::Subtitles {
+    let forced = tolerant_yes_no(&attrs, "FORCED", options)?.unwrap_or(false);
+    if attrs.contains_key("FORCED") && media_type != MediaType::Subtitles && !tolerant {
         return Err(Error::hls_parse(
             line_no,
             line,
             "EXT-X-MEDIA FORCED MUST NOT be present unless TYPE is SUBTITLES".to_string(),
         ));
     }
+    let forced = if tolerant {
+        forced && media_type == MediaType::Subtitles
+    } else {
+        forced
+    };
 
     // INSTREAM-ID
     let instream_id = if let Some(v) = attrs.get("INSTREAM-ID") {
-        validate_quoted_string(v, "EXT-X-MEDIA INSTREAM-ID")?;
+        tolerant_result(
+            validate_quoted_string(v, "EXT-X-MEDIA INSTREAM-ID"),
+            options,
+        )?;
         if media_type == MediaType::ClosedCaptions {
-            Some(InstreamId::parse_closed_captions(v)?)
+            match InstreamId::parse_closed_captions(v) {
+                Ok(id) => Some(id),
+                // Keep a readable typed value for a validator that reads
+                // the preserved source attributes to report the token.
+                Err(_) if tolerant => None,
+                Err(err) => return Err(err),
+            }
         } else {
             Some(InstreamId::Other(v.clone()))
         }
@@ -883,13 +1335,30 @@ pub(super) fn parse_media_rendition(
     // BIT-DEPTH / SAMPLE-RATE / CHANNELS only for AUDIO
     let bit_depth = attrs
         .get("BIT-DEPTH")
-        .map(|v| parse_decimal_int(v, line_no, line, "BIT-DEPTH"))
+        .map(|v| {
+            tolerant_value(
+                parse_decimal_int(v, line_no, line, "BIT-DEPTH"),
+                options,
+                || 0,
+            )
+        })
         .transpose()?;
     let sample_rate = attrs
         .get("SAMPLE-RATE")
-        .map(|v| parse_decimal_int(v, line_no, line, "SAMPLE-RATE"))
+        .map(|v| {
+            tolerant_value(
+                parse_decimal_int(v, line_no, line, "SAMPLE-RATE"),
+                options,
+                || 0,
+            )
+        })
         .transpose()?;
     let channels = attrs.get("CHANNELS").cloned();
+    let (bit_depth, sample_rate, channels) = if media_type != MediaType::Audio && tolerant {
+        (None, None, None)
+    } else {
+        (bit_depth, sample_rate, channels)
+    };
 
     // CHARACTERISTICS
     let characteristics = attrs
@@ -922,7 +1391,11 @@ pub(super) fn parse_media_rendition(
         "CHARACTERISTICS",
         "CHANNELS",
     ];
-    let extra_attrs = filter_extra_attrs(&attrs, KNOWN, &quoted)?;
+    let extra_attrs = if tolerant {
+        filter_extra_attrs_tolerant(&attrs, KNOWN, &quoted)
+    } else {
+        filter_extra_attrs(&attrs, KNOWN, &quoted)?
+    };
 
     // INSTREAM-ID version row 13 for non-CC is handled in version derivation.
 
@@ -944,8 +1417,11 @@ pub(super) fn parse_media_rendition(
         channels,
         extra_attrs,
     };
-    validate_media_rendition(&rendition, (line_no, line))?;
-    Ok(rendition)
+    let source = source_meta(options, line_no, &attrs, &quoted);
+    if !tolerant {
+        validate_media_rendition(&rendition, (line_no, line))?;
+    }
+    Ok((rendition, source))
 }
 
 /// Auto-detect init-segment changes across a sequence of segments and mark the

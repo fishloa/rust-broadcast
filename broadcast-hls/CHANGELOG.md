@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `MasterPlaylist::parse_with_options` and `MasterPlaylistParseOptions::tolerant` extend the existing parser with a tolerant read of `#EXT-X-MEDIA`, `#EXT-X-STREAM-INF` and `#EXT-X-I-FRAME-STREAM-INF`: typed fields keep safe defaults where the wire value cannot be represented. Strict `parse` still rejects the same inputs; its failures are now typed where a master-attribute rule names the construct (#4878).
+- `Error::MasterAttributeViolation` and `MasterAttributeViolationKind` report which `#EXT-X-MEDIA` rule a strict parse refused, so a validator can match the rule without inspecting the error text (#4878).
+- `MasterPlaylist::parse_tolerant` returns a `TolerantMasterPlaylist`; `media_source`, `variant_source` and `iframe_variant_source` expose each entry's 1-based source line and original, quoted/bare attributes through `SourceMeta`. The public `MediaRendition`, `Variant` and `IFrameVariant` structs keep their original field sets, so existing struct literals and pattern matches still compile (#4878).
+
+### Changed
+
+- Strict `#EXT-X-MEDIA` attribute refusals that previously returned `Error::HlsParse` now return `Error::MasterAttributeViolation` with a typed `MasterAttributeViolationKind`, so a caller can match the exact rule without inspecting prose (#4878).
+
 ### Documentation
 
 - README example reads its one small document through `broadcast_common::bounded` with an explicit limit instead of `std::fs::read`.

@@ -159,7 +159,8 @@ pub use daterange::{
     INTERSTITIAL_RESUME_OFFSET, INTERSTITIAL_SNAP, Scte35Kind,
 };
 pub use error::{
-    AttributeListError, ClientAttrNameError, CustomTagNameError, DateRangeError, Error, Result,
+    AttributeListError, ClientAttrNameError, CustomTagNameError, DateRangeError, Error,
+    MasterAttributeViolationKind, Result,
 };
 pub use lines::{DateRangeLine, ExtinfLine, PlaylistLines, PlaylistSignature};
 pub use options::ParseOptions;

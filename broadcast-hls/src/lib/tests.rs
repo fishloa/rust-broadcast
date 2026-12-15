@@ -10,6 +10,102 @@ pub(crate) fn test_limits() -> crate::limits::Limits {
 }
 
 #[test]
+fn tolerant_master_read_round_trips_through_strict_parse() {
+    let text = "#EXTM3U\n\
+#EXT-X-VERSION:6\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a1\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES,URI=\"a1.m3u8\"\n\
+#EXT-X-STREAM-INF:BANDWIDTH=1000000,CODECS=\"avc1.64001e,mp4a.40.2\",AUDIO=\"a1\",CLOSED-CAPTIONS=NONE\n\
+low.m3u8\n\
+#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100000,URI=\"iframe.m3u8\"\n";
+    let options = MasterPlaylistParseOptions::tolerant();
+    assert!(options.is_tolerant());
+    let tolerant = MasterPlaylist::parse_tolerant(text, &test_limits()).expect("tolerant read");
+    assert_eq!(tolerant.media_source(0).expect("media source").line(), 3);
+    assert_eq!(
+        tolerant.variant_source(0).expect("variant source").line(),
+        4
+    );
+    assert_eq!(
+        tolerant
+            .iframe_variant_source(0)
+            .expect("iframe source")
+            .line(),
+        6
+    );
+    let rendered = tolerant.to_m3u8().expect("render");
+    let strict = MasterPlaylist::parse(&rendered, &test_limits()).expect("strict parse");
+    // Strict parse does not record provenance; compare the typed model.
+    assert_eq!(&strict, tolerant.playlist());
+}
+
+#[test]
+fn tolerant_master_read_keeps_invalid_attribute_values_and_quoting() {
+    let text = "#EXTM3U\n\
+#EXT-X-MEDIA:TYPE=BOGUS,GROUP-ID=\"\",NAME=\"\",DEFAULT=MAYBE,AUTOSELECT=NO,URI=\"cc.m3u8\",BIT-DEPTH=word,SAMPLE-RATE=zero,INSTREAM-ID=\"CC99\"\n\
+#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",NAME=\"CC1\",INSTREAM-ID=CC1\n\
+#EXT-X-STREAM-INF:BANDWIDTH=bad,FRAME-RATE=nope,CLOSED-CAPTIONS=\"NONE\"\n\
+bad.m3u8\n";
+    let parsed = MasterPlaylist::parse_tolerant(text, &test_limits()).expect("tolerant read");
+    assert_eq!(parsed.media.len(), 2);
+    let raw = parsed.media_source(0).expect("media source").attrs();
+    let get =
+        |name: &str| -> &crate::AttrValue { &raw.iter().find(|(k, _)| k == name).expect(name).1 };
+    assert_eq!(get("TYPE").as_str(), "BOGUS");
+    assert!(!get("TYPE").is_quoted());
+    assert_eq!(get("GROUP-ID").as_str(), "");
+    assert!(get("GROUP-ID").is_quoted());
+    assert_eq!(get("NAME").as_str(), "");
+    assert_eq!(get("DEFAULT").as_str(), "MAYBE");
+    assert!(!get("DEFAULT").is_quoted());
+    assert_eq!(get("BIT-DEPTH").as_str(), "word");
+    assert_eq!(get("INSTREAM-ID").as_str(), "CC99");
+    assert!(get("INSTREAM-ID").is_quoted());
+    assert_eq!(parsed.media_source(0).expect("media source").line(), 2);
+    assert_eq!(parsed.media[0].uri.as_deref(), Some("cc.m3u8"));
+    assert!(!parsed.media[0].default);
+    assert_eq!(parsed.media[0].bit_depth, Some(0));
+    assert_eq!(parsed.variant_source(0).expect("variant source").line(), 4);
+    assert_eq!(parsed.variants[0].bandwidth, 0);
+    assert_eq!(
+        parsed.variants[0].frame_rate,
+        Some(FrameRate::from_millihertz(0))
+    );
+    match &parsed.variants[0].closed_captions {
+        Some(ClosedCaptionsRef::Group(group)) => assert_eq!(group, "NONE"),
+        other => panic!("quoted CLOSED-CAPTIONS must stay a group: {other:?}"),
+    }
+    let cc = parsed.variant_source(0).expect("variant source").attrs();
+    let cc_none = &cc.iter().find(|(k, _)| k == "CLOSED-CAPTIONS").unwrap().1;
+    assert_eq!(cc_none.as_str(), "NONE");
+    assert!(cc_none.is_quoted());
+    assert_eq!(parsed.media[1].instream_id, Some(InstreamId::Cc(1)));
+}
+
+#[test]
+fn tolerant_master_read_keeps_duplicate_groups_and_bare_cc_none() {
+    let text = "#EXTM3U\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"one\",DEFAULT=YES,AUTOSELECT=YES\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"one\",DEFAULT=YES,AUTOSELECT=YES\n\
+#EXT-X-STREAM-INF:BANDWIDTH=1000,CLOSED-CAPTIONS=NONE\nlow.m3u8\n";
+    let parsed = MasterPlaylist::parse_tolerant(text, &test_limits()).expect("tolerant read");
+    assert_eq!(parsed.media.len(), 2);
+    let cc = parsed
+        .variant_source(0)
+        .expect("variant source")
+        .attrs()
+        .iter()
+        .find(|(name, _)| name == "CLOSED-CAPTIONS")
+        .map(|(_, value)| value)
+        .expect("raw CLOSED-CAPTIONS");
+    assert_eq!(cc.as_str(), "NONE");
+    assert!(!cc.is_quoted());
+    assert_eq!(
+        parsed.variants[0].closed_captions,
+        Some(ClosedCaptionsRef::None)
+    );
+}
+
+#[test]
 fn media_rendition_validation_reports_the_same_reason_on_parse_and_render() {
     let cases: &[(&str, &str)] = &[
         (
@@ -2789,4 +2885,87 @@ fn map_part_and_hint_byterange_overflow_are_kept() {
     let low_latency = playlist.low_latency.as_ref().expect("low latency");
     assert_eq!(low_latency.preload_hint_byte_range_start, Some(u64::MAX));
     assert_eq!(low_latency.preload_hint_byte_range_length, Some(1));
+}
+
+#[test]
+fn tolerant_master_round_trip_keeps_the_typed_model() {
+    let text = "#EXTM3U\n\
+#EXT-X-MEDIA:TYPE=BOGUS,GROUP-ID=g,NAME=one,DEFAULT=MAYBE,AUTOSELECT=NO,URI=one.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=bad,CLOSED-CAPTIONS=\"NONE\"\nlow.m3u8\n";
+    let first = MasterPlaylist::parse_tolerant(text, &test_limits()).expect("tolerant read");
+    let rendered = first.to_m3u8().expect("render");
+    let second =
+        MasterPlaylist::parse_tolerant(&rendered, &test_limits()).expect("tolerant re-read");
+    assert_eq!(first, second);
+    assert_eq!(first.playlist(), second.playlist());
+}
+
+/// Strict Multivariant parsing identifies `EXT-X-MEDIA` failures by rule
+/// kind, while variant failures stay generic (issue #4878 round 3).
+#[test]
+fn strict_master_media_failures_carry_typed_violation_kinds() {
+    use crate::MasterAttributeViolationKind as K;
+    let cases: &[(&str, K)] = &[
+        ("#EXTM3U\n#EXT-X-MEDIA:GROUP-ID=g,NAME=n\n", K::MissingType),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=BOGUS,GROUP-ID=g,NAME=n\n",
+            K::InvalidType,
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,NAME=n\n",
+            K::MissingGroupId,
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g\n",
+            K::MissingName,
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=g,NAME=n,INSTREAM-ID=\"CC1\",URI=\"cc.m3u8\"\n",
+            K::ClosedCaptionsUri,
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=g,NAME=n\n",
+            K::InstreamId,
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=g,NAME=n,BIT-DEPTH=16\n",
+            K::BitDepth,
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=g,NAME=n,SAMPLE-RATE=48000\n",
+            K::SampleRate,
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g,NAME=n,DEFAULT=YES,AUTOSELECT=NO\n",
+            K::DefaultAutoselect,
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g,NAME=n,FORCED=YES\n",
+            K::Forced,
+        ),
+    ];
+    for (text, expected) in cases {
+        let err = MasterPlaylist::parse(text, &test_limits())
+            .expect_err("strict parse must reject the malformed EXT-X-MEDIA");
+        assert!(
+            matches!(&err, Error::MasterAttributeViolation { .. }),
+            "{expected:?}: expected a typed master-attribute error, got {err:?}"
+        );
+        assert_eq!(
+            err.master_attribute_violation_kind(),
+            Some(*expected),
+            "{text}"
+        );
+    }
+
+    // Uncovered variant failures keep the generic parse error.
+    let err = MasterPlaylist::parse(
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=bad\nlow.m3u8\n",
+        &test_limits(),
+    )
+    .expect_err("bad BANDWIDTH must be rejected");
+    assert!(
+        matches!(err, Error::HlsParse { .. }),
+        "variant failures must stay HlsParse, got {err:?}"
+    );
 }
