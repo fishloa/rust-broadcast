@@ -6,7 +6,12 @@
 //! no datagram comes out twice within a wrap of output positions and four
 //! times `max_skew + max_gap` of arrival time, even across a report (ST
 //! 2022-7:2019 §7 and Annex A); the merger never holds more than
-//! `max_waiting`.
+//! `max_waiting`. Liveness (the module's adoption rule, once validated
+//! and during an outage): when no datagram of the stream the output follows
+//! has been fed, and its startup has not ended, for longer than
+//! `outage_after`, and since then one path has fed `MIN_SEQUENTIAL`
+//! sequential datagrams of another stream that were never emitted, a
+//! `Resynchronised` report follows that feed.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -14,6 +19,7 @@ use std::time::Duration;
 use broadcast_core::damage::DamageKind;
 use broadcast_core::profile::Profile;
 use broadcast_core::stage::{Instant, Stage};
+use rtp_packet::seq::MIN_SEQUENTIAL;
 use st2022::seamless::{
     MergeBounds, MergeOutput, PathId, ReceiverClass, SeamlessMerger, StreamClass,
 };
@@ -563,6 +569,8 @@ struct Truth {
     passed: u64,
     runs: Vec<(u16, u64)>,
     next_ordinal: Option<u64>,
+    followed: Option<u32>,
+    resyncs: u64,
 }
 
 impl Truth {
@@ -611,6 +619,7 @@ impl Truth {
                 self.check_runs(Some(index));
                 self.runs.clear();
                 self.last = Some((stream, index));
+                self.followed = Some(stream);
                 assert_eq!(packet.seq().get(), self.seq(stream, index));
                 if let Some(n) = self.next_ordinal {
                     assert_eq!(packet.ordinal(), n, "ordinal out of step");
@@ -630,9 +639,64 @@ impl Truth {
                 self.runs.clear();
                 self.last = None;
                 self.next_ordinal = None;
+                self.followed = None;
+                self.resyncs += 1;
             }
             _ => {}
         }
+    }
+}
+
+#[derive(Default)]
+struct Liveness {
+    fed: u64,
+    epoch: (u64, Option<u32>),
+    previous: Option<Instant>,
+    started: Option<Instant>,
+    last_fed: BTreeMap<u32, (Instant, u64)>,
+    runs: Vec<Option<(u32, u64, usize, u64)>>,
+}
+
+impl Liveness {
+    fn owed(
+        &mut self,
+        truth: &Truth,
+        path: usize,
+        (stream, index): (u32, u64),
+        at: Instant,
+        outage_after: Duration,
+    ) -> bool {
+        self.fed += 1;
+        if self.epoch != (truth.resyncs, truth.followed) {
+            self.epoch = (truth.resyncs, truth.followed);
+            self.runs.fill(None);
+            self.started = self.previous;
+        }
+        self.previous = Some(at);
+        let run = &mut self.runs[path];
+        *run = if truth.emitted.contains_key(&(stream, index)) {
+            None
+        } else {
+            match *run {
+                Some((s, last, count, first)) if s == stream && last + 1 == index => {
+                    Some((stream, index, count + 1, first))
+                }
+                _ => Some((stream, index, 1, self.fed)),
+            }
+        };
+        let owed = truth.followed.is_some_and(|followed| {
+            let Some(&(last_at, last_fed)) = self.last_fed.get(&followed) else {
+                return false;
+            };
+            followed != stream
+                && run.is_some_and(|(_, _, count, first)| {
+                    count >= usize::from(MIN_SEQUENTIAL) && first > last_fed
+                })
+                && at.saturating_duration_since(last_at.max(self.started.unwrap_or(last_at)))
+                    > outage_after
+        });
+        self.last_fed.insert(stream, (at, self.fed));
+        owed
     }
 }
 
@@ -651,6 +715,10 @@ fn replay(data: &[u8]) {
         first_seqs: vec![u16::from_be_bytes([data[2], data[1]])],
         horizon: (bounds.max_skew + bounds.max_gap) * COUNT_LOST_GAPS,
         ..Truth::default()
+    };
+    let mut liveness = Liveness {
+        runs: vec![None; paths],
+        ..Liveness::default()
     };
     let mut cursors: Vec<Path> = (0..paths)
         .map(|path| {
@@ -713,12 +781,19 @@ fn replay(data: &[u8]) {
                 None
             }
         };
+        let resyncs = truth.resyncs;
+        let mut owed = false;
         for index in after_run.into_iter().chain(sent) {
             let first_seq = truth.first_seqs[path.stream as usize];
             let d = datagram(path.stream, first_seq, index);
+            owed |= liveness.owed(&truth, p, (path.stream, index), at, merger.outage_after());
             merger.feed((PathId::new(p), d), at).unwrap();
         }
         drain(&mut merger, &mut truth);
+        assert!(
+            !owed || truth.resyncs > resyncs,
+            "a validated stream was not adopted during an outage"
+        );
     }
     merger.finish().unwrap();
     drain(&mut merger, &mut truth);
