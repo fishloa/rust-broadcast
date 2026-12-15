@@ -236,7 +236,9 @@ fn clear_keys_are_returned_through_the_decrypt_api() {
 
 #[test]
 fn invalid_wrong_mac_loads_but_decryption_reports_the_key_id() {
-    require_openssl();
+    if !openssl_present() {
+        return;
+    }
     // Use the published, untouched vector with the real Cert1 document and
     // MAC keys unwrapped by openssl; never overwrite the published MAC.
     let d = doc("Invalid_WrongMac.xml");
@@ -342,12 +344,10 @@ fn key_id_rejects_malformed_text() {
     assert_eq!(k.as_bytes().len(), 16);
 }
 
-/// Run only when the oracle is present; `REQUIRE_OPENSSL=1` makes absence fatal.
-fn require_openssl() {
-    assert!(
-        process::require_tool("openssl", "version", "REQUIRE_OPENSSL"),
-        "openssl must be available"
-    );
+/// Whether the oracle is present: absence skips loudly, and
+/// `REQUIRE_OPENSSL=1` makes it fatal.
+fn openssl_present() -> bool {
+    process::require_tool("openssl", "version", "REQUIRE_OPENSSL")
 }
 
 fn openssl(cmd: &mut std::process::Command) -> Vec<u8> {
@@ -416,7 +416,9 @@ const PUBLISHED_KEYS: [(&str, &str); 4] = [
 ];
 
 fn prove_published_keys(vector: &str, recipient: usize, cert: &str) {
-    require_openssl();
+    if !openssl_present() {
+        return;
+    }
     let d = doc(vector);
     let recipient_index = recipient;
     let recipient = &d.delivery_data()[recipient_index];
@@ -757,7 +759,9 @@ fn cert1_delivery_keys(vector: &str) -> DeliveryKeys {
 
 #[test]
 fn bad_mac_key_is_isolated_from_good_keys_with_real_cert1_keys() {
-    require_openssl();
+    if !openssl_present() {
+        return;
+    }
     let d = doc("Invalid_WrongMac.xml");
     let keys = cert1_delivery_keys("Invalid_WrongMac.xml");
     let bad_kid = d.content_keys()[0].kid;
