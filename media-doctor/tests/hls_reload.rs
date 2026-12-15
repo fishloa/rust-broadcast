@@ -7,6 +7,7 @@
 //! are therefore checked against RFC 8216bis §6.2.1/§6.2.2 alone, with no
 //! claimed tool agreement.
 
+#[cfg(feature = "metrics")]
 use std::time::Duration;
 
 use broadcast_hls::{MediaPlaylist, MediaSequence, PlaylistType};

@@ -515,7 +515,7 @@ impl Attr {
             raw: attrs
                 .iter()
                 .find(|(n, _)| n == name)
-                .map(|(_, v)| (v.as_str().to_owned(), v.is_quoted())),
+                .map(|(_, v)| (String::from(v.as_str()), v.is_quoted())),
         }
     }
 
@@ -851,13 +851,13 @@ fn is_bcp47_language_tag(value: &str) -> bool {
 type GroupKey = (String, String);
 
 fn type_key(t: MediaType) -> String {
-    t.name().to_owned()
+    String::from(t.name())
 }
 
 fn group_key(v: &RenditionView<'_>) -> Option<GroupKey> {
     v.media_type
         .zip(v.group_id)
-        .map(|(t, g)| (type_key(t), g.to_owned()))
+        .map(|(t, g)| (type_key(t), String::from(g)))
 }
 
 /// Attributes that must match between corresponding members of same-TYPE
@@ -875,7 +875,7 @@ fn comparable_member_attrs(attrs: &[(String, AttrValue)]) -> Vec<(String, String
     attrs
         .iter()
         .filter(|(name, _)| !exempt.contains(&name.as_str()))
-        .map(|(name, value)| (name.clone(), value.as_str().to_owned()))
+        .map(|(name, value)| (name.clone(), String::from(value.as_str())))
         .collect()
 }
 
@@ -898,7 +898,7 @@ fn check_groups(views: &[RenditionView<'_>], report: &mut Report) {
             && !names
                 .entry(key.clone())
                 .or_default()
-                .insert(name.to_owned())
+                .insert(String::from(name))
         {
             push_rule(
                 find_rule("hls-media-duplicate-name"),
@@ -924,7 +924,7 @@ fn check_groups(views: &[RenditionView<'_>], report: &mut Report) {
                 report,
             );
         }
-        let member_name = v.name.unwrap_or_default().to_owned();
+        let member_name = String::from(v.name.unwrap_or_default());
         members
             .entry(key.clone())
             .or_default()
@@ -1010,7 +1010,7 @@ fn group_ref(attrs: &[(String, AttrValue)], name: &str) -> Option<String> {
         if name == "CLOSED-CAPTIONS" && !v.is_quoted() && v.as_str() == "NONE" {
             None
         } else {
-            Some(v.as_str().to_owned())
+            Some(String::from(v.as_str()))
         }
     })
 }
