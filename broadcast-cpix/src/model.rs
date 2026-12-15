@@ -4,6 +4,10 @@
 //! and `private/specs-verified/dash/cpix/xsd/cpix.xsd` (all complex types),
 //! `private/specs-verified/dash/cpix/cpix-2.3-key-data-structure.md` (the
 //! `Data`/`Secret`/`EncryptedValue` nesting and the MACMethod vector variant).
+//!
+//! §5.2.13.1 requires an unrecognised usage-rule filter to make the rule
+//! *unusable* without invalidating the rest of the document. Such children are
+//! recorded in [`UsageRule::unknown_filters`] rather than silently dropped.
 
 use std::fmt;
 
@@ -21,6 +25,12 @@ const AES256_LEN: usize = 32;
 pub(crate) const KEY_LENGTHS: [usize; 2] = [AES128_LEN, AES256_LEN];
 /// Number of bytes in an HMAC-SHA512 MAC value.
 const MAC_LEN: usize = 64;
+/// Length of UUID text: 8-4-4-4-12 hex digits plus four hyphens.
+const UUID_TEXT_LEN: usize = KEY_ID_LEN * 2 + UUID_HYPHENS;
+/// Number of hyphens in UUID text.
+const UUID_HYPHENS: usize = 4;
+/// Hyphen offsets in UUID text (RFC 4122 / `KeyIdType`).
+const UUID_HYPHEN_OFFSETS: [usize; UUID_HYPHENS] = [8, 13, 18, 23];
 
 /// A CENC key identifier: 16 bytes, conventionally rendered as a UUID.
 ///
@@ -52,65 +62,35 @@ impl TryFrom<&str> for KeyId {
             field: "kid",
             detail: crate::error::FieldDetail::Malformed,
         };
-        let b = s.as_bytes();
-        if b.len() != KEY_ID_LEN * 2 + 4
-            || b.get(8) != Some(&b'-')
-            || b.get(13) != Some(&b'-')
-            || b.get(18) != Some(&b'-')
-            || b.get(23) != Some(&b'-')
+        // `KeyIdType`'s UUID form: 8-4-4-4-12 hex digits (§5.2.5). The shared
+        // hex codec does the nibble decoding; only the fixed hyphen layout is
+        // checked here.
+        let bytes = s.as_bytes();
+        if bytes.len() != UUID_TEXT_LEN
+            || UUID_HYPHEN_OFFSETS
+                .iter()
+                .any(|i| bytes.get(*i) != Some(&b'-'))
         {
             return Err(invalid());
         }
+        let compact: String = s.chars().filter(|c| *c != '-').collect();
         let mut out = [0u8; KEY_ID_LEN];
-        let mut hex = [0u8; KEY_ID_LEN * 2];
-        let mut h = 0;
-        for (i, &c) in b.iter().enumerate() {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                continue;
-            }
-            hex[h] = c;
-            h += 1;
-        }
-        for (n, pair) in hex.chunks_exact(2).enumerate() {
-            let hi = hex_val(pair[0]).ok_or_else(invalid)?;
-            let lo = hex_val(pair[1]).ok_or_else(invalid)?;
-            out[n] = hi << 4 | lo;
-        }
+        broadcast_common::hex::hex_decode_into(&compact, &mut out).map_err(|_| invalid())?;
         Ok(Self(out))
-    }
-}
-
-fn hex_val(c: u8) -> Option<u8> {
-    match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
-        b'A'..=b'F' => Some(c - b'A' + 10),
-        _ => None,
     }
 }
 
 impl fmt::Display for KeyId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let b = &self.0;
+        let hex = broadcast_common::hex::hex_encode(&self.0);
         write!(
             f,
-            "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-            b[0],
-            b[1],
-            b[2],
-            b[3],
-            b[4],
-            b[5],
-            b[6],
-            b[7],
-            b[8],
-            b[9],
-            b[10],
-            b[11],
-            b[12],
-            b[13],
-            b[14],
-            b[15]
+            "{}-{}-{}-{}-{}",
+            &hex[..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..]
         )
     }
 }
@@ -421,7 +401,7 @@ impl Default for KeyData {
 }
 
 /// One `ContentKey` (`cpix:ContentKeyType`, §5.2.5).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 #[non_exhaustive]
 pub struct ContentKey {
     /// Element `id`.
@@ -430,12 +410,29 @@ pub struct ContentKey {
     pub kid: KeyId,
     /// Single explicit 128-bit IV, when present.
     pub explicit_iv: Option<[u8; AES128_LEN]>,
+    /// True when `explicitIV` was read as legacy UUID text rather than the
+    /// schema's `xs:base64Binary` (published `KeyRotation*` vectors); the
+    /// writer always emits base64.
+    pub explicit_iv_is_legacy_text: bool,
     /// Root key id for a leaf in a two-level hierarchy.
     pub depends_on_key: Option<KeyId>,
     /// CENC protection-scheme fourCC.
     pub common_encryption_scheme: Option<CencScheme>,
     /// Algorithm, issuer, friendly name and key material.
     pub data: KeyData,
+}
+
+// The legacy-text flag is a parse warning, not part of key identity: the
+// canonical writer emits base64, so a round-trip intentionally clears it.
+impl PartialEq for ContentKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.kid == other.kid
+            && self.explicit_iv == other.explicit_iv
+            && self.depends_on_key == other.depends_on_key
+            && self.common_encryption_scheme == other.common_encryption_scheme
+            && self.data == other.data
+    }
 }
 
 impl ContentKey {
@@ -446,6 +443,7 @@ impl ContentKey {
             id: None,
             kid,
             explicit_iv: None,
+            explicit_iv_is_legacy_text: false,
             depends_on_key: None,
             common_encryption_scheme: None,
             data: KeyData::new(),
@@ -526,6 +524,49 @@ pub struct DeliveryData {
     pub receiving_entity: Option<String>,
 }
 
+impl DeliveryData {
+    /// Build a delivery entry for one recipient certificate. The document key
+    /// value is the RSA-wrapped blob produced by the caller's key server; no
+    /// symmetric key material is created here.
+    #[must_use]
+    pub fn new(delivery_key: X509Certificate, document_key: EncryptedValue) -> Self {
+        Self {
+            id: None,
+            update_version: None,
+            name: None,
+            delivery_key: Some(delivery_key),
+            document_key,
+            document_key_data: KeyData::new(),
+            mac_method: None,
+            description: None,
+            sending_entity: None,
+            sender_point_of_contact: None,
+            receiving_entity: None,
+        }
+    }
+
+    /// Replace [`Self::id`].
+    #[must_use]
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Replace [`Self::mac_method`].
+    #[must_use]
+    pub fn with_mac_method(mut self, method: MacMethod) -> Self {
+        self.mac_method = Some(method);
+        self
+    }
+
+    /// Replace [`Self::document_key_data`].
+    #[must_use]
+    pub fn with_document_key_data(mut self, data: KeyData) -> Self {
+        self.document_key_data = data;
+        self
+    }
+}
+
 /// `pskc:MACMethodType`: the algorithm plus the schema's key-or-reference choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -597,16 +638,28 @@ pub struct CpixDocument {
     pub(crate) name: Option<String>,
     /// Target CPIX guideline version (`majorVersion.minorVersion`).
     pub(crate) version: Option<String>,
+    /// `DeliveryDataList@id/@updateVersion`.
+    pub(crate) delivery_data_meta: ListMeta,
     /// Per-recipient delivery data.
     pub(crate) delivery_data: Vec<DeliveryData>,
+    /// `ContentKeyList@id/@updateVersion`.
+    pub(crate) content_keys_meta: ListMeta,
     /// Content keys.
     pub(crate) content_keys: Vec<ContentKey>,
+    /// `DRMSystemList@id/@updateVersion`.
+    pub(crate) drm_systems_meta: ListMeta,
     /// DRM systems.
     pub(crate) drm_systems: Vec<DrmSystem>,
+    /// `ContentKeyPeriodList@id/@updateVersion`.
+    pub(crate) content_key_periods_meta: ListMeta,
     /// Key rotation periods.
     pub(crate) content_key_periods: Vec<ContentKeyPeriod>,
+    /// `ContentKeyUsageRuleList@id/@updateVersion`.
+    pub(crate) usage_rules_meta: ListMeta,
     /// Content-key usage rules.
     pub(crate) usage_rules: Vec<UsageRule>,
+    /// `UpdateHistoryItemList@id/@updateVersion`.
+    pub(crate) update_history_meta: ListMeta,
     /// Update history.
     pub(crate) update_history: Vec<UpdateHistoryItem>,
     /// Recorded, never verified, XML signatures.
@@ -628,11 +681,17 @@ impl CpixDocument {
             content_id: None,
             name: None,
             version: None,
+            delivery_data_meta: ListMeta::default(),
             delivery_data: Vec::new(),
+            content_keys_meta: ListMeta::default(),
             content_keys: Vec::new(),
+            drm_systems_meta: ListMeta::default(),
             drm_systems: Vec::new(),
+            content_key_periods_meta: ListMeta::default(),
             content_key_periods: Vec::new(),
+            usage_rules_meta: ListMeta::default(),
             usage_rules: Vec::new(),
+            update_history_meta: ListMeta::default(),
             update_history: Vec::new(),
             signatures: Vec::new(),
         }
@@ -643,9 +702,29 @@ impl CpixDocument {
         self.content_keys.push(key);
     }
 
+    /// Add one DRM signalling entry.
+    pub fn push_drm_system(&mut self, system: DrmSystem) {
+        self.drm_systems.push(system);
+    }
+
+    /// Add one content-key usage rule.
+    pub fn push_usage_rule(&mut self, rule: UsageRule) {
+        self.usage_rules.push(rule);
+    }
+
+    /// Add one rotation period.
+    pub fn push_content_key_period(&mut self, period: ContentKeyPeriod) {
+        self.content_key_periods.push(period);
+    }
+
     /// Add one recipient delivery entry.
     pub fn push_delivery_data(&mut self, data: DeliveryData) {
         self.delivery_data.push(data);
+    }
+
+    /// Mutable access to content keys (for oracle/tamper tests).
+    pub fn content_keys_mut(&mut self) -> &mut Vec<ContentKey> {
+        &mut self.content_keys
     }
 
     /// Mutable access to one recipient delivery entry (for key-material setup).
@@ -683,30 +762,60 @@ impl CpixDocument {
     pub fn version(&self) -> Option<&str> {
         self.version.as_deref()
     }
+    /// Metadata of the corresponding CPIX list element.
+    #[must_use]
+    pub fn delivery_data_list_meta(&self) -> &ListMeta {
+        &self.delivery_data_meta
+    }
     /// Per-recipient delivery entries.
     #[must_use]
     pub fn delivery_data(&self) -> &[DeliveryData] {
         &self.delivery_data
+    }
+    /// Metadata of the corresponding CPIX list element.
+    #[must_use]
+    pub fn content_key_list_meta(&self) -> &ListMeta {
+        &self.content_keys_meta
     }
     /// Content keys.
     #[must_use]
     pub fn content_keys(&self) -> &[ContentKey] {
         &self.content_keys
     }
+    /// Metadata of the corresponding CPIX list element.
+    #[must_use]
+    pub fn drm_system_list_meta(&self) -> &ListMeta {
+        &self.drm_systems_meta
+    }
     /// DRM signalling entries.
     #[must_use]
     pub fn drm_systems(&self) -> &[DrmSystem] {
         &self.drm_systems
+    }
+    /// Metadata of the corresponding CPIX list element.
+    #[must_use]
+    pub fn content_key_period_list_meta(&self) -> &ListMeta {
+        &self.content_key_periods_meta
     }
     /// Key rotation periods.
     #[must_use]
     pub fn content_key_periods(&self) -> &[ContentKeyPeriod] {
         &self.content_key_periods
     }
+    /// Metadata of the corresponding CPIX list element.
+    #[must_use]
+    pub fn content_key_usage_rule_list_meta(&self) -> &ListMeta {
+        &self.usage_rules_meta
+    }
     /// Content-key usage rules.
     #[must_use]
     pub fn usage_rules(&self) -> &[UsageRule] {
         &self.usage_rules
+    }
+    /// Metadata of the corresponding CPIX list element.
+    #[must_use]
+    pub fn update_history_item_list_meta(&self) -> &ListMeta {
+        &self.update_history_meta
     }
     /// Update-history entries.
     #[must_use]
@@ -780,6 +889,26 @@ pub struct DrmSystem {
     pub hds_signaling_data: Option<Vec<u8>>,
 }
 
+impl DrmSystem {
+    /// Build a DRM signalling entry for one system id and content key.
+    #[must_use]
+    pub fn new(system_id: KeyId, kid: KeyId) -> Self {
+        Self {
+            id: None,
+            update_version: None,
+            system_id,
+            kid,
+            name: None,
+            pssh: None,
+            content_protection_data: None,
+            uri_ext_x_key: None,
+            hls_signaling_data: Vec::new(),
+            smooth_streaming_protection_header_data: None,
+            hds_signaling_data: None,
+        }
+    }
+}
+
 /// One `cpix:ContentKeyPeriod` (§5.2.10).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -792,6 +921,19 @@ pub struct ContentKeyPeriod {
     pub start: Option<DateTime>,
     /// Exclusive interval end.
     pub end: Option<DateTime>,
+}
+
+impl ContentKeyPeriod {
+    /// Build a rotation period with an element id and a sequence index.
+    #[must_use]
+    pub fn new(id: impl Into<String>, index: u64) -> Self {
+        Self {
+            id: Some(id.into()),
+            index: Some(index),
+            start: None,
+            end: None,
+        }
+    }
 }
 
 /// An `xs:dateTime` value: the parsed instant plus the exact lexical token,
@@ -811,6 +953,16 @@ pub struct DateTime {
 pub struct KeyPeriodFilter {
     /// Referenced period id.
     pub period_id: String,
+}
+
+impl KeyPeriodFilter {
+    /// Build a filter referencing a period id.
+    #[must_use]
+    pub fn new(period_id: impl Into<String>) -> Self {
+        Self {
+            period_id: period_id.into(),
+        }
+    }
 }
 
 /// `LabelFilter@label` — a pre-agreed trigger string.
@@ -879,6 +1031,32 @@ pub struct UsageRule {
     pub audio_filters: Vec<AudioFilter>,
     /// Bitrate filters (OR'd).
     pub bitrate_filters: Vec<BitrateFilter>,
+    /// Unrecognised `xs:any` filter children (§5.2.13.1); any rule carrying
+    /// one is unusable for key mapping.
+    pub unknown_filters: Vec<String>,
+}
+
+impl UsageRule {
+    /// Build a rule mapping one leaf content key.
+    #[must_use]
+    pub fn new(kid: KeyId) -> Self {
+        Self {
+            id: None,
+            kid,
+            intended_track_type: None,
+            key_period_filters: Vec::new(),
+            label_filters: Vec::new(),
+            video_filters: Vec::new(),
+            audio_filters: Vec::new(),
+            bitrate_filters: Vec::new(),
+            unknown_filters: Vec::new(),
+        }
+    }
+
+    /// Add a period filter.
+    pub fn push_key_period_filter(&mut self, filter: KeyPeriodFilter) {
+        self.key_period_filters.push(filter);
+    }
 }
 
 /// One `cpix:UpdateHistoryItem` (§5.2.15).
@@ -925,14 +1103,19 @@ pub fn cenc_scheme_from_str(s: &str) -> Result<CencScheme, Error> {
     }
 }
 
-/// Build a 16-byte explicit IV from CPIX's two textual conventions: strict
-/// base64 (`xs:base64Binary`) and the UUID text form observed in the vectors.
-pub(crate) fn explicit_iv(value: &str) -> Result<[u8; AES128_LEN], Error> {
-    if let Ok(bytes) = broadcast_common::base64::base64_decode_strict(value) {
+/// Build a 16-byte explicit IV from `xs:base64Binary` text.
+///
+/// The published `KeyRotationMultiKey*.xml` vectors instead write UUID text,
+/// which is *not* valid `xs:base64Binary`. That legacy form is accepted only
+/// on parse and flagged in [`ContentKey::explicit_iv_is_legacy_text`] so
+/// callers can report the deviation; the writer always emits base64.
+pub(crate) fn explicit_iv(value: &str) -> Result<([u8; AES128_LEN], bool), Error> {
+    let bytes = broadcast_common::base64::base64_decode_strict(value).ok();
+    if let Some(bytes) = bytes {
         if bytes.len() == AES128_LEN {
             let mut iv = [0u8; AES128_LEN];
             iv.copy_from_slice(&bytes);
-            return Ok(iv);
+            return Ok((iv, false));
         }
         return Err(Error::InvalidField {
             field: "explicitIV",
@@ -946,7 +1129,7 @@ pub(crate) fn explicit_iv(value: &str) -> Result<[u8; AES128_LEN], Error> {
         field: "explicitIV",
         detail: crate::error::FieldDetail::Malformed,
     })?;
-    Ok(*id.as_bytes())
+    Ok((*id.as_bytes(), true))
 }
 
 /// Format an explicit IV in the base64 form required by `xs:base64Binary`.

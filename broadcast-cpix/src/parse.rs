@@ -162,9 +162,6 @@ fn date_attr(e: &Elem<Ns>, name: &'static str) -> Result<Option<DateTime>, Error
 }
 
 fn parse_datetime(v: &str) -> Result<DateTime, Error> {
-    // `jiff::Timestamp::from_str` accepts only UTC `Z` forms. Accept the full
-    // schema lexical space by trying explicit UTC offsets and local times, and
-    // keep the original token verbatim for writing.
     let invalid = || Error::DateTime {
         field: "xs:dateTime",
         detail: v.to_owned(),
@@ -394,6 +391,10 @@ fn parse_content_key(
     Counter::admit("ContentKey", &mut count.keys, limits.max_keys)?;
     let kid = KeyId::try_from(req_attr(e, "kid")?)?;
     let explicit_iv = e.attr("explicitIV").map(explicit_iv).transpose()?;
+    let (explicit_iv, explicit_iv_is_legacy_text) = match explicit_iv {
+        Some((iv, legacy)) => (Some(iv), legacy),
+        None => (None, false),
+    };
     let depends_on_key = e.attr("dependsOnKey").map(KeyId::try_from).transpose()?;
     let common_encryption_scheme = e
         .attr("commonEncryptionScheme")
@@ -411,6 +412,7 @@ fn parse_content_key(
         id: e.attr("id").map(str::to_owned),
         kid,
         explicit_iv,
+        explicit_iv_is_legacy_text,
         depends_on_key,
         common_encryption_scheme,
         data: parse_key_data(e)?,
@@ -585,6 +587,7 @@ fn parse_rule(e: &Elem<Ns>, count: &mut Counter, limits: &Limits) -> Result<Usag
         video_filters: Vec::new(),
         audio_filters: Vec::new(),
         bitrate_filters: Vec::new(),
+        unknown_filters: Vec::new(),
     };
     for c in e.children_named("KeyPeriodFilter") {
         rule.key_period_filters.push(KeyPeriodFilter {
@@ -617,6 +620,21 @@ fn parse_rule(e: &Elem<Ns>, count: &mut Counter, limits: &Limits) -> Result<Usag
             min_bitrate: u64_attr(c, "minBitrate")?,
             max_bitrate: u64_attr(c, "maxBitrate")?,
         });
+    }
+    // §5.2.13.1: unknown filter children make this rule unusable, but must be
+    // recorded rather than silently discarded. `read_tree` keeps local names
+    // and namespace classes, not prefixes.
+    for c in &e.children {
+        let known = matches!(
+            (c.ns, c.name.as_str()),
+            (
+                Ns::Cpix,
+                "KeyPeriodFilter" | "LabelFilter" | "VideoFilter" | "AudioFilter" | "BitrateFilter"
+            )
+        );
+        if !known {
+            rule.unknown_filters.push(c.name.clone());
+        }
     }
     Ok(rule)
 }
@@ -673,16 +691,20 @@ fn each_child<F, T>(
     out: &mut Vec<T>,
     count: &mut Counter,
     limits: &Limits,
-) -> Result<(), Error>
+) -> Result<ListMeta, Error>
 where
     F: Fn(&Elem<Ns>, &mut Counter, &Limits) -> Result<T, Error>,
 {
-    if let Some(container) = root.child(list) {
-        for e in container.children_named(item) {
-            out.push(f(e, count, limits)?);
-        }
+    let Some(container) = root.child(list) else {
+        return Ok(ListMeta::default());
+    };
+    for e in container.children_named(item) {
+        out.push(f(e, count, limits)?);
     }
-    Ok(())
+    Ok(ListMeta {
+        id: container.attr("id").map(str::to_owned),
+        update_version: container.attr("updateVersion").map(str::to_owned),
+    })
 }
 
 fn from_tree(root: &Elem<Ns>, limits: &Limits) -> Result<CpixDocument, Error> {
@@ -692,7 +714,7 @@ fn from_tree(root: &Elem<Ns>, limits: &Limits) -> Result<CpixDocument, Error> {
     doc.content_id = root.attr("contentId").map(str::to_owned);
     doc.name = root.attr("name").map(str::to_owned);
     doc.version = root.attr("version").map(str::to_owned);
-    each_child(
+    doc.delivery_data_meta = each_child(
         root,
         "DeliveryDataList",
         "DeliveryData",
@@ -701,7 +723,7 @@ fn from_tree(root: &Elem<Ns>, limits: &Limits) -> Result<CpixDocument, Error> {
         &mut count,
         limits,
     )?;
-    each_child(
+    doc.content_keys_meta = each_child(
         root,
         "ContentKeyList",
         "ContentKey",
@@ -710,7 +732,7 @@ fn from_tree(root: &Elem<Ns>, limits: &Limits) -> Result<CpixDocument, Error> {
         &mut count,
         limits,
     )?;
-    each_child(
+    doc.drm_systems_meta = each_child(
         root,
         "DRMSystemList",
         "DRMSystem",
@@ -719,7 +741,7 @@ fn from_tree(root: &Elem<Ns>, limits: &Limits) -> Result<CpixDocument, Error> {
         &mut count,
         limits,
     )?;
-    each_child(
+    doc.content_key_periods_meta = each_child(
         root,
         "ContentKeyPeriodList",
         "ContentKeyPeriod",
@@ -728,7 +750,7 @@ fn from_tree(root: &Elem<Ns>, limits: &Limits) -> Result<CpixDocument, Error> {
         &mut count,
         limits,
     )?;
-    each_child(
+    doc.usage_rules_meta = each_child(
         root,
         "ContentKeyUsageRuleList",
         "ContentKeyUsageRule",
@@ -738,6 +760,10 @@ fn from_tree(root: &Elem<Ns>, limits: &Limits) -> Result<CpixDocument, Error> {
         limits,
     )?;
     if let Some(list) = root.child("UpdateHistoryItemList") {
+        doc.update_history_meta = ListMeta {
+            id: list.attr("id").map(str::to_owned),
+            update_version: list.attr("updateVersion").map(str::to_owned),
+        };
         for e in list.children_named("UpdateHistoryItem") {
             doc.update_history
                 .push(parse_history(e, &mut count, limits)?);

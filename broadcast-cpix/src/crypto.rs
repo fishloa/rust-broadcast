@@ -1,12 +1,13 @@
-//! Content-key decryption with the caller-supplied document key (§6.1.1–6.1.2).
+//! Content-key decryption with the caller-supplied document and MAC keys
+//! (§6.1.1–6.1.2, §9.4).
 //!
-//! The document key is obtained by the caller (normally by unwrapping the
-//! RSA-OAEP-encrypted `DeliveryData/DocumentKey` with the recipient's private
-//! key). This crate has no RSA dependency. The MAC key is likewise wrapped to
-//! the recipient in the published DASH-IF vectors, so the caller supplies it
-//! already unwrapped; documents that carry an AES-256-CBC MAC key under the
-//! document key are read directly. HMAC-SHA512 over the encrypted content
-//! key's `CipherValue` is verified before AES-256-CBC decryption is attempted.
+//! Both keys are unwrapped by the caller (normally from the RSA-OAEP-encrypted
+//! `DeliveryData/DocumentKey` and `MACMethod/Key` with the recipient's private
+//! key); this crate has no RSA dependency. [`DeliveryKeys`] carries those
+//! already-unwrapped secrets and deliberately redacts them in `Debug`.
+//! HMAC-SHA512 over each encrypted content key's `CipherValue` is verified
+//! before AES-256-CBC decryption. Documents with no delivery data and only
+//! `PlainValue` keys are returned unchanged.
 
 use aes::cipher::block_padding::Pkcs7;
 use aes::cipher::{BlockDecryptMut, KeyIvInit};
@@ -21,13 +22,54 @@ use crate::model::{CpixDocument, DecryptedKey, KeyBytes, MacMethod};
 type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
 
 const IV_LEN: usize = 16;
-const DOCUMENT_KEY_LEN: usize = 32;
+pub const DOCUMENT_KEY_LEN: usize = 32;
 const AES_BLOCK_LEN: usize = 16;
 const AES256_CBC: &str = "http://www.w3.org/2001/04/xmlenc#aes256-cbc";
+const RSA_OAEP_MGF1P: &str = "http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p";
 const HMAC_SHA512: &str = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha512";
 
-fn reject_unknown_cipher(field: &'static str, algorithm: &str) -> Result<(), Error> {
-    if algorithm == AES256_CBC {
+/// Caller-unwrapped key material for one CPIX recipient.
+///
+/// `document_key` is the 256-bit AES key recovered from `DocumentKey`, and
+/// `mac_key` is the HMAC key recovered from `MACMethod/Key` or `MACKey`.
+/// Neither value is ever printed by `Debug`.
+#[non_exhaustive]
+pub struct DeliveryKeys {
+    document_key: [u8; DOCUMENT_KEY_LEN],
+    mac_key: Vec<u8>,
+}
+
+impl DeliveryKeys {
+    /// Combine an unwrapped document key and MAC key.
+    #[must_use]
+    pub fn new(document_key: [u8; DOCUMENT_KEY_LEN], mac_key: Vec<u8>) -> Self {
+        Self {
+            document_key,
+            mac_key,
+        }
+    }
+
+    /// The unwrapped 256-bit document key.
+    #[must_use]
+    pub fn document_key(&self) -> &[u8; DOCUMENT_KEY_LEN] {
+        &self.document_key
+    }
+
+    /// The unwrapped MAC key.
+    #[must_use]
+    pub fn mac_key(&self) -> &[u8] {
+        &self.mac_key
+    }
+}
+
+impl std::fmt::Debug for DeliveryKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeliveryKeys(<redacted>)")
+    }
+}
+
+fn reject(field: &'static str, algorithm: &str, expected: &str) -> Result<(), Error> {
+    if algorithm == expected {
         Ok(())
     } else {
         Err(Error::InvalidField {
@@ -54,21 +96,21 @@ fn decrypt_iv_prefixed(key: &[u8; DOCUMENT_KEY_LEN], blob: &[u8]) -> Option<Vec<
 
 /// Decrypt all content keys available to one recipient.
 ///
-/// `mac_key` is the recipient's MAC key already unwrapped from its RSA-OAEP
-/// `MACMethod/Key` (the caller owns the private key and the RSA step). Pass
-/// `None` only for documents whose MAC key is AES-256-CBC encrypted under
-/// `document_key`. Clear `PlainValue` keys are returned unchanged. Encrypted
-/// keys are MAC-verified first, then decrypted with `document_key`.
+/// `keys` holds the caller-unwrapped document and MAC keys. `MACMethod@Algorithm`
+/// must name HMAC-SHA512, and `DocumentKey@Algorithm`, when present, must name
+/// RSA-OAEP-MGF1P or be absent (the spec default; see
+/// `private/specs-verified/dash/cpix/cpix-2.3-dashif.md` §9.4 and
+/// `private/specs-verified/dash/cpix/cpix-2.3-key-data-structure.md`
+/// `DeliveryData`). Clear `PlainValue` keys are returned unchanged.
 ///
 /// # Errors
 /// [`Error::MissingRecipient`], [`Error::MissingField`], [`Error::MacMismatch`]
 /// naming the key whose MAC failed, [`Error::Decryption`], or a typed field
-/// error for malformed key material.
+/// error for malformed key material or an unsupported algorithm.
 pub fn decrypt_content_key(
     doc: &CpixDocument,
     recipient_index: usize,
-    document_key: &[u8; DOCUMENT_KEY_LEN],
-    mac_key: Option<&[u8]>,
+    keys: &DeliveryKeys,
 ) -> Result<Vec<DecryptedKey>, Error> {
     let Some(recipient) = doc.delivery_data().get(recipient_index) else {
         if doc.delivery_data().is_empty()
@@ -94,48 +136,26 @@ pub fn decrypt_content_key(
             index: recipient_index,
         });
     };
-    let resolved_mac_key = match mac_key {
-        Some(key) => key.to_vec(),
-        None => {
-            let method = recipient.mac_method.as_ref().ok_or(Error::MissingField {
-                index: recipient_index,
-                field: "MACMethod",
-            })?;
-            let (algorithm, blob) = match method {
-                MacMethod::EncryptedKey {
-                    algorithm,
-                    encrypted_key,
-                    ..
-                } => (algorithm.as_str(), encrypted_key.cipher_value.as_slice()),
-                MacMethod::KeyReference { algorithm, .. } => (algorithm.as_str(), &[][..]),
-            };
-            if algorithm != HMAC_SHA512 {
-                return Err(Error::InvalidField {
-                    field: "MACMethod/Algorithm",
-                    detail: crate::error::FieldDetail::UnknownToken,
-                });
-            }
-            if blob.is_empty() {
-                return Err(Error::MissingField {
-                    index: recipient_index,
-                    field: "encrypted MAC key",
-                });
-            }
-            decrypt_iv_prefixed(document_key, blob).ok_or(Error::MissingField {
-                index: recipient_index,
-                field: "unwrapped MAC key (caller supplies RSA-wrapped keys)",
-            })?
+    let method = recipient.mac_method.as_ref().ok_or(Error::MissingField {
+        index: recipient_index,
+        field: "MACMethod",
+    })?;
+    let algorithm = match method {
+        MacMethod::EncryptedKey { algorithm, .. } | MacMethod::KeyReference { algorithm, .. } => {
+            algorithm.as_str()
         }
     };
+    reject("MACMethod/Algorithm", algorithm, HMAC_SHA512)?;
+    // The RSA wrapping algorithm lives in the nested
+    // `Data/Secret/EncryptedValue/EncryptionMethod@Algorithm`, not in
+    // `DocumentKey@Algorithm` (which names the unwrapped symmetric cipher in
+    // the vectors). §9.4's default wrapping is RSA-OAEP-MGF1P; an absent URI
+    // means that default. Never silently fall back to AES-CBC here.
+    let wrapping = recipient.document_key.algorithm.as_str();
+    if !wrapping.is_empty() {
+        reject("DocumentKey wrapping algorithm", wrapping, RSA_OAEP_MGF1P)?;
+    }
 
-    reject_unknown_cipher(
-        "DocumentKey/Algorithm",
-        &recipient
-            .document_key_data
-            .algorithm
-            .clone()
-            .unwrap_or_else(|| recipient.document_key.algorithm.clone()),
-    )?;
     let mut out = Vec::new();
     for key in doc.content_keys() {
         let secret = key.data.secret.as_ref().ok_or(Error::MissingField {
@@ -154,7 +174,7 @@ pub fn decrypt_content_key(
                     index: recipient_index,
                     field: "ValueMAC",
                 })?;
-                let mut hmac = Hmac::<Sha512>::new_from_slice(&resolved_mac_key).map_err(|_| {
+                let mut hmac = Hmac::<Sha512>::new_from_slice(keys.mac_key()).map_err(|_| {
                     Error::MissingField {
                         index: recipient_index,
                         field: "MAC key length",
@@ -164,8 +184,8 @@ pub fn decrypt_content_key(
                 if !bool::from(hmac.finalize().into_bytes().ct_eq(mac.as_slice())) {
                     return Err(Error::MacMismatch { kid: key.kid });
                 }
-                reject_unknown_cipher("EncryptedValue/Algorithm", &encrypted.algorithm)?;
-                let plain = decrypt_iv_prefixed(document_key, &encrypted.cipher_value)
+                reject("EncryptedValue/Algorithm", &encrypted.algorithm, AES256_CBC)?;
+                let plain = decrypt_iv_prefixed(keys.document_key(), &encrypted.cipher_value)
                     .ok_or(Error::Decryption { kid: key.kid })?;
                 let value =
                     KeyBytes::new(&plain).map_err(|_| Error::Decryption { kid: key.kid })?;
@@ -183,8 +203,7 @@ pub fn decrypt_content_key(
 pub fn all_content_keys(
     doc: &CpixDocument,
     recipient_index: usize,
-    document_key: &[u8; DOCUMENT_KEY_LEN],
-    mac_key: Option<&[u8]>,
+    keys: &DeliveryKeys,
 ) -> Result<Vec<DecryptedKey>, Error> {
-    decrypt_content_key(doc, recipient_index, document_key, mac_key)
+    decrypt_content_key(doc, recipient_index, keys)
 }

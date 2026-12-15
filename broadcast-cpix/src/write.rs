@@ -14,6 +14,8 @@ const DECL_ENCODING: &str = "UTF-8";
 const VERSION_1: &str = "1.0";
 const XML_INDENT: usize = 2;
 const ROOT: &str = "CPIX";
+/// Foreign namespace used for typed, unrecognised usage-rule filters.
+const NS_UNKNOWN_FILTER: &str = "urn:broadcast:cpix:unknown-filter";
 
 type W = Writer<Vec<u8>>;
 
@@ -72,6 +74,17 @@ fn b64_text(w: &mut W, name: &str, prefix: Option<&str>, value: &[u8]) -> Result
     w.write_event(Event::Text(BytesText::new(&encoded)))
         .map_err(io)?;
     w.write_event(Event::End(BytesEnd::new(&tag))).map_err(io)
+}
+
+fn write_list(w: &mut W, name: &str, meta: &ListMeta) -> Result<(), Error> {
+    let mut e = start(name);
+    push_opt(&mut e, "id", meta.id.as_deref());
+    push_opt(&mut e, "updateVersion", meta.update_version.as_deref());
+    w.write_event(Event::Start(e)).map_err(io)
+}
+
+fn end_list(w: &mut W, name: &str) -> Result<(), Error> {
+    w.write_event(Event::End(BytesEnd::new(name))).map_err(io)
 }
 
 fn write_xenc(w: &mut W, value: &EncryptedValue) -> Result<(), Error> {
@@ -242,13 +255,13 @@ fn write_delivery_data(w: &mut W, d: &DeliveryData) -> Result<(), Error> {
     w.write_event(Event::Start(e)).map_err(io)?;
     w.write_event(Event::Start(start("DeliveryKey")))
         .map_err(io)?;
-    w.write_event(Event::Start(start("ds:X509Data")))
-        .map_err(io)?;
     if let Some(cert) = &d.delivery_key {
+        w.write_event(Event::Start(start("ds:X509Data")))
+            .map_err(io)?;
         b64_text(w, "X509Certificate", Some("ds"), cert.as_der())?;
+        w.write_event(Event::End(BytesEnd::new("ds:X509Data")))
+            .map_err(io)?;
     }
-    w.write_event(Event::End(BytesEnd::new("ds:X509Data")))
-        .map_err(io)?;
     w.write_event(Event::End(BytesEnd::new("DeliveryKey")))
         .map_err(io)?;
     let mut dk = start("DocumentKey");
@@ -408,6 +421,12 @@ fn write_rule(w: &mut W, r: &UsageRule) -> Result<(), Error> {
         push_u64(&mut x, "maxBitrate", f.max_bitrate);
         empty(w, x)?;
     }
+    // §5.2.13.1: prefixes are not retained by the bounded tree reader, so
+    // the typed local name is emitted in a dedicated foreign namespace.
+    for f in &r.unknown_filters {
+        let tag = format!("cpixx:{f}");
+        empty(w, start(&tag))?;
+    }
     w.write_event(Event::End(BytesEnd::new("ContentKeyUsageRule")))
         .map_err(io)
 }
@@ -436,64 +455,71 @@ pub(crate) fn write_document(doc: &CpixDocument) -> Result<Vec<u8>, Error> {
     push_attr(&mut root, "xmlns:pskc", NS_PSKC);
     push_attr(&mut root, "xmlns:enc", NS_XENC);
     push_attr(&mut root, "xmlns:ds", NS_DS);
+    if doc
+        .usage_rules()
+        .iter()
+        .any(|r| !r.unknown_filters.is_empty())
+    {
+        push_attr(&mut root, "xmlns:cpixx", NS_UNKNOWN_FILTER);
+    }
     push_opt(&mut root, "id", doc.id());
     push_opt(&mut root, "contentId", doc.content_id());
     push_opt(&mut root, "name", doc.name());
     push_opt(&mut root, "version", doc.version());
     w.write_event(Event::Start(root)).map_err(io)?;
     if !doc.delivery_data().is_empty() {
-        w.write_event(Event::Start(start("DeliveryDataList")))
-            .map_err(io)?;
+        write_list(&mut w, "DeliveryDataList", doc.delivery_data_list_meta())?;
         for d in doc.delivery_data() {
             write_delivery_data(&mut w, d)?;
         }
-        w.write_event(Event::End(BytesEnd::new("DeliveryDataList")))
-            .map_err(io)?;
+        end_list(&mut w, "DeliveryDataList")?;
     }
     if !doc.content_keys().is_empty() {
-        w.write_event(Event::Start(start("ContentKeyList")))
-            .map_err(io)?;
+        write_list(&mut w, "ContentKeyList", doc.content_key_list_meta())?;
         for k in doc.content_keys() {
             write_content_key(&mut w, k)?;
         }
-        w.write_event(Event::End(BytesEnd::new("ContentKeyList")))
-            .map_err(io)?;
+        end_list(&mut w, "ContentKeyList")?;
     }
     if !doc.drm_systems().is_empty() {
-        w.write_event(Event::Start(start("DRMSystemList")))
-            .map_err(io)?;
+        write_list(&mut w, "DRMSystemList", doc.drm_system_list_meta())?;
         for d in doc.drm_systems() {
             write_drm_system(&mut w, d)?;
         }
-        w.write_event(Event::End(BytesEnd::new("DRMSystemList")))
-            .map_err(io)?;
+        end_list(&mut w, "DRMSystemList")?;
     }
     if !doc.content_key_periods().is_empty() {
-        w.write_event(Event::Start(start("ContentKeyPeriodList")))
-            .map_err(io)?;
+        write_list(
+            &mut w,
+            "ContentKeyPeriodList",
+            doc.content_key_period_list_meta(),
+        )?;
         for p in doc.content_key_periods() {
             write_period(&mut w, p)?;
         }
-        w.write_event(Event::End(BytesEnd::new("ContentKeyPeriodList")))
-            .map_err(io)?;
+        end_list(&mut w, "ContentKeyPeriodList")?;
     }
     if !doc.usage_rules().is_empty() {
-        w.write_event(Event::Start(start("ContentKeyUsageRuleList")))
-            .map_err(io)?;
+        write_list(
+            &mut w,
+            "ContentKeyUsageRuleList",
+            doc.content_key_usage_rule_list_meta(),
+        )?;
         for r in doc.usage_rules() {
             write_rule(&mut w, r)?;
         }
-        w.write_event(Event::End(BytesEnd::new("ContentKeyUsageRuleList")))
-            .map_err(io)?;
+        end_list(&mut w, "ContentKeyUsageRuleList")?;
     }
     if !doc.update_history().is_empty() {
-        w.write_event(Event::Start(start("UpdateHistoryItemList")))
-            .map_err(io)?;
+        write_list(
+            &mut w,
+            "UpdateHistoryItemList",
+            doc.update_history_item_list_meta(),
+        )?;
         for h in doc.update_history() {
             write_history(&mut w, h)?;
         }
-        w.write_event(Event::End(BytesEnd::new("UpdateHistoryItemList")))
-            .map_err(io)?;
+        end_list(&mut w, "UpdateHistoryItemList")?;
     }
     w.write_event(Event::End(BytesEnd::new(ROOT))).map_err(io)?;
     Ok(w.into_inner())

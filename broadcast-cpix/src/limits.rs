@@ -1,25 +1,14 @@
 //! Caller-supplied hostile-input bounds for CPIX documents.
 //!
 //! Every preset number is a documented constant of this module. The caller
-//! starts from [`Profile`] and changes any field with its `with_*` setter.
+//! starts from [`broadcast_core::Profile`] and changes any field with its
+//! `with_*` setter.
 //!
 //! Sources: `private/specs-verified/dash/cpix/cpix-2.3-dashif.md` §5.2 and
 //! `private/specs-verified/dash/cpix/xsd/cpix.xsd` (the schema's cardinality).
 
 use broadcast_common::xml_chars::XmlLimits;
-
-/// Deployment class the caller selects for a [`Limits`] preset.
-///
-/// This is a preset selector, not a CPIX specification enum, so it has no
-/// `name()`/`Display`: the values describe deployment classes, not wire tokens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Profile {
-    /// Constrained packager/key-client preset.
-    Embedded,
-    /// Server-side key-management preset.
-    Server,
-}
+use broadcast_core::Profile;
 
 /// Maximum `ContentKey` elements in the embedded preset.
 const KEYS_EMBEDDED: usize = 256;
@@ -77,13 +66,9 @@ impl Limits {
     /// constant above; the XML bounds come from [`XmlLimits::for_profile`].
     #[must_use]
     pub const fn for_profile(profile: Profile) -> Self {
-        let core = match profile {
-            Profile::Embedded => broadcast_core::Profile::Embedded,
-            Profile::Server => broadcast_core::Profile::Server,
-        };
-        let embedded = matches!(profile, Profile::Embedded);
+        let embedded = matches!(profile, broadcast_core::Profile::Embedded);
         Self {
-            xml: XmlLimits::for_profile(core),
+            xml: XmlLimits::for_profile(profile),
             max_keys: if embedded { KEYS_EMBEDDED } else { KEYS_SERVER },
             max_drm_systems: if embedded {
                 DRM_SYSTEMS_EMBEDDED

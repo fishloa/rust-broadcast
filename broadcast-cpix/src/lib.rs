@@ -4,7 +4,8 @@
 //!
 //! - `private/specs-verified/dash/cpix/cpix-2.3-dashif.md` — DASH-IF
 //!   Implementation Guidelines: CPIX v2.3, §5.2 (hierarchical data model),
-//!   §6 (key management).
+//!   §5.2.13.1 (unusable usage rules), §6 (key management), §9.4 (algorithm
+//!   defaults).
 //! - `private/specs-verified/dash/cpix/cpix-2.3-key-data-structure.md` and
 //!   `private/specs-verified/dash/cpix/xsd/*.xsd` — the `Data`/`Secret`
 //!   nesting and the schema's types.
@@ -47,8 +48,10 @@ pub mod model;
 pub mod parse;
 mod write;
 
+pub use broadcast_core::Profile;
+pub use crypto::DeliveryKeys;
 pub use error::Error;
-pub use limits::{Limits, Profile};
+pub use limits::Limits;
 pub use model::{
     AlgorithmParameters, AudioFilter, BitrateFilter, ContentKey, ContentKeyBytes, ContentKeyPeriod,
     CpixDocument, DateTime, DecryptedKey, DeliveryData, DrmSystem, EncryptedValue, Extensions,

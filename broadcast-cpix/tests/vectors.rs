@@ -5,10 +5,12 @@
 //! file encodings), not this crate's own writer. Private fixtures are reached
 //! only through `test-fixtures::private`.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
+use broadcast_cpix::DeliveryKeys;
 use broadcast_cpix::crypto::decrypt_content_key;
 use broadcast_cpix::model::{CpixDocument, DecryptedKey, KeyId, MacMethod, SecretValue};
 use broadcast_cpix::{Error, Limits, Profile, parse};
@@ -200,8 +202,8 @@ fn offset_datetime_lexical_form_is_preserved() {
 #[test]
 fn clear_keys_are_returned_through_the_decrypt_api() {
     let d = doc("ClearContentKeysOnly.xml");
-    let keys =
-        decrypt_content_key(&d, 0, &[0; 32], None).expect("plain keys need no delivery data");
+    let keys = decrypt_content_key(&d, 0, &DeliveryKeys::new([0; 32], Vec::new()))
+        .expect("plain keys need no delivery data");
     assert_eq!(keys.len(), d.content_keys().len());
     for (expected, got) in plain_b64(&d).into_iter().zip(keys.iter()) {
         assert_eq!(got.kid().to_string(), expected.0);
@@ -216,7 +218,8 @@ fn clear_keys_are_returned_through_the_decrypt_api() {
 fn invalid_wrong_mac_loads_but_decryption_reports_the_key_id() {
     let d = doc("Invalid_WrongMac.xml");
     assert_eq!(d.content_keys().len(), 1);
-    let err = decrypt_content_key(&d, 0, &[0; 32], Some(&[0; 64])).expect_err("MAC must fail");
+    let err = decrypt_content_key(&d, 0, &DeliveryKeys::new([0; 32], vec![0; 64]))
+        .expect_err("MAC must fail");
     match err {
         Error::MacMismatch { kid: k, .. } => {
             assert_eq!(k, kid("5ad2b739-4f46-48df-9a44-aab8c35abf71"));
@@ -392,8 +395,9 @@ fn prove_published_keys(vector: &str, recipient: usize, cert: &str) {
         _ => panic!("unknown MACMethod variant"),
     };
     let mac_key = rsa_unwrap(&pem_path, mac_cipher_value, "MAC key");
-    let keys = decrypt_content_key(&d, recipient_index, &document_key, Some(&mac_key))
-        .expect("decrypt with oracle key");
+    let delivery_keys = DeliveryKeys::new(document_key, mac_key);
+    let keys =
+        decrypt_content_key(&d, recipient_index, &delivery_keys).expect("decrypt with oracle key");
     assert_eq!(keys.len(), d.content_keys().len());
     for (expected, got) in PUBLISHED_KEYS.iter().zip(keys.iter()) {
         if vector == "EncryptedContentKeys.xml" {
@@ -453,4 +457,252 @@ fn openssl_document_key_proves_published_decrypted_values() {
 #[test]
 fn openssl_second_recipient_proves_published_decrypted_values() {
     prove_published_keys("EncryptedContentKeysWithMultipleRecipients.xml", 1, "Cert2");
+}
+
+#[test]
+fn unknown_usage_rule_filters_are_recorded_and_round_trip() {
+    // Edit a real published vector: §5.2.13.1's xs:any child must make the
+    // rule unusable, but must not be silently discarded.
+    let path = fixture_path("UsageRulesBasedOnLabels.xml");
+    let xml = String::from_utf8(std::fs::read(path).unwrap()).unwrap();
+    let needle = "<ContentKeyUsageRule";
+    let start = xml.find(needle).expect("fixture has a usage rule");
+    let end = xml[start..]
+        .find("</ContentKeyUsageRule>")
+        .expect("rule end")
+        + start;
+    let mut edited = String::new();
+    edited.push_str(&xml[..end]);
+    edited.push_str("<ext:CustomFilter xmlns:ext=\"urn:example:cpix:filters\"/>");
+    edited.push_str(&xml[end..]);
+    let first = parse(edited.as_bytes(), &limits()).expect("parse edited vector");
+    let flags: Vec<_> = first
+        .usage_rules()
+        .iter()
+        .flat_map(|r| r.unknown_filters.iter().cloned())
+        .collect();
+    assert_eq!(flags, vec!["CustomFilter".to_owned()]);
+    let written = first.to_xml().unwrap();
+    assert!(String::from_utf8_lossy(&written).contains("cpixx:CustomFilter"));
+    let second = parse(&written, &limits()).unwrap();
+    assert_eq!(first.usage_rules(), second.usage_rules());
+    assert_eq!(second.usage_rules()[0].unknown_filters[0], "CustomFilter");
+}
+
+#[test]
+fn writer_output_preserves_element_and_attribute_sets() {
+    use broadcast_common::xml::read_tree;
+    use broadcast_cpix::parse::Ns;
+    use std::collections::BTreeSet;
+
+    fn shape(e: &broadcast_common::xml::Elem<Ns>, out: &mut Vec<(String, BTreeSet<String>)>) {
+        if e.ns == Ns::Ds && e.name == "Signature" {
+            return;
+        }
+        out.push((
+            format!("{:?}/{}", e.ns, e.name),
+            e.attrs.iter().map(|a| a.name.clone()).collect(),
+        ));
+        for c in &e.children {
+            shape(c, out);
+        }
+    }
+
+    fn tree(bytes: &[u8], limits: &Limits) -> broadcast_common::xml::Elem<Ns> {
+        let utf8 = if bytes.starts_with(&[0xFF, 0xFE]) {
+            let units = bytes[2..]
+                .chunks_exact(2)
+                .map(|p| u16::from_le_bytes([p[0], p[1]]));
+            String::from_utf16(&units.collect::<Vec<_>>())
+                .unwrap()
+                .into_bytes()
+        } else {
+            bytes.to_vec()
+        };
+        read_tree::<Ns>(&utf8, "CPIX", &limits.xml).unwrap()
+    }
+
+    for (name, bytes) in fixtures() {
+        let written = parse(&bytes, &limits())
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+            .to_xml()
+            .unwrap();
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        shape(&tree(&bytes, &limits()), &mut a);
+        shape(&tree(&written, &limits()), &mut b);
+        assert_eq!(a, b, "{name}: element/attribute sets changed");
+    }
+}
+
+#[test]
+fn writer_output_validates_against_cpix_xsd_when_xmllint_is_available() {
+    let required = std::env::var_os("REQUIRE_XMLLINT").as_deref() == Some("1".as_ref());
+    let Ok(xmllint) = which_xmllint() else {
+        if required {
+            panic!("REQUIRE_XMLLINT=1 but xmllint is not available");
+        }
+        eprintln!("SKIPPED xmllint CPIX schema validation: set REQUIRE_XMLLINT=1 to run");
+        return;
+    };
+    let xsd = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../private/specs-verified/dash/cpix/xsd/cpix.xsd")
+        .canonicalize()
+        .expect("workspace CPIX xsd must be present");
+    for (name, bytes) in fixtures() {
+        let written = parse(&bytes, &limits()).unwrap().to_xml().unwrap();
+        let scratch = test_fixtures::process::scratch_file(&format!("cpix-{name}"), "xml");
+        std::fs::write(&scratch, &written).unwrap();
+        let out = test_fixtures::process::output_bounded(
+            Command::new(&xmllint)
+                .arg("--noout")
+                .arg("--schema")
+                .arg(&xsd)
+                .arg(&scratch),
+            Duration::from_secs(30),
+        )
+        .expect("run xmllint");
+        assert!(
+            out.status.success(),
+            "{name} writer output failed schema validation: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+fn which_xmllint() -> Result<PathBuf, ()> {
+    let Ok(out) = Command::new("which").arg("xmllint").output() else {
+        return Err(());
+    };
+    if !out.status.success() {
+        return Err(());
+    }
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if path.is_empty() {
+        Err(())
+    } else {
+        Ok(PathBuf::from(path))
+    }
+}
+
+fn cert1_delivery_keys(vector: &str) -> DeliveryKeys {
+    let d = doc(vector);
+    let recipient = &d.delivery_data()[0];
+    let cert_path = fixture_path("Cert1.pfx");
+    let mut key_cmd = Command::new("openssl");
+    key_cmd.args(["pkcs12", "-in"]).arg(&cert_path).args([
+        "-passin",
+        "pass:Cert1",
+        "-nodes",
+        "-nocerts",
+    ]);
+    let pem = openssl(&mut key_cmd);
+    let pem_path = test_fixtures::process::scratch_file("cpix-cert1", "pem");
+    std::fs::write(&pem_path, &pem).unwrap();
+    let document_key: [u8; 32] = rsa_unwrap(
+        &pem_path,
+        &recipient.document_key.cipher_value,
+        "document key",
+    )
+    .try_into()
+    .expect("32-byte document key");
+    let mac_cipher = match recipient.mac_method.as_ref().unwrap() {
+        MacMethod::EncryptedKey { encrypted_key, .. } => &encrypted_key.cipher_value,
+        _ => panic!("fixture must carry an encrypted MAC key"),
+    };
+    DeliveryKeys::new(document_key, rsa_unwrap(&pem_path, mac_cipher, "MAC key"))
+}
+
+#[test]
+fn bad_mac_key_is_isolated_from_good_keys_with_real_cert1_keys() {
+    if std::env::var_os("REQUIRE_OPENSSL").as_deref() != Some("1".as_ref()) {
+        eprintln!("SKIPPED openssl bad-MAC isolation: set REQUIRE_OPENSSL=1 to run");
+        return;
+    }
+    let d = doc("Invalid_WrongMac.xml");
+    let keys = cert1_delivery_keys("Invalid_WrongMac.xml");
+    let bad_kid = d.content_keys()[0].kid;
+    let (cipher_value, _) = match d.content_keys()[0].data.secret.as_ref().unwrap() {
+        SecretValue::Encrypted {
+            encrypted,
+            value_mac,
+        } => (encrypted.cipher_value.clone(), value_mac.clone()),
+        _ => panic!("fixture key must be encrypted"),
+    };
+    // Recompute the correct HMAC-SHA512 with the real unwrapped Cert1 MAC key
+    // using openssl as an independent oracle, then use it for a second key
+    // that shares the same real ciphertext. Only one of the two has a bad MAC.
+    let good_mac = openssl_hmac_sha512(keys.mac_key(), &cipher_value);
+    let mut tampered = d.clone();
+    let other_kid = kid("5ad2b739-4f46-48df-9a44-aab8c35abf72");
+    let mut good = tampered.content_keys()[0].clone();
+    good.kid = other_kid;
+    match good.data.secret.as_mut().unwrap() {
+        SecretValue::Encrypted { value_mac, .. } => *value_mac = Some(good_mac),
+        _ => panic!("fixture key must be encrypted"),
+    }
+    match tampered.content_keys_mut()[0].data.secret.as_mut().unwrap() {
+        SecretValue::Encrypted { value_mac, .. } => *value_mac = Some(vec![0xAB; 64]),
+        _ => panic!("fixture key must be encrypted"),
+    }
+    tampered.push_content_key(good);
+    let err = decrypt_content_key(&tampered, 0, &keys).expect_err("bad MAC must fail");
+    match err {
+        Error::MacMismatch { kid: k, .. } => assert_eq!(k, bad_kid),
+        other => panic!("expected MacMismatch, got {other:?}"),
+    }
+    // The key with the good MAC still decrypts when the bad one is removed.
+    tampered.content_keys_mut().remove(0);
+    let recovered = decrypt_content_key(&tampered, 0, &keys).expect("good key must decrypt");
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].kid(), other_kid);
+    assert_eq!(recovered[0].key().as_bytes().len(), 16);
+}
+
+fn openssl_hmac_sha512(key: &[u8], data: &[u8]) -> Vec<u8> {
+    let input = test_fixtures::process::scratch_file("cpix-hmac-in", "bin");
+    std::fs::write(&input, data).unwrap();
+    let mut cmd = Command::new("openssl");
+    cmd.args([
+        "dgst",
+        "-sha512",
+        "-mac",
+        "HMAC",
+        "-macopt",
+        &format!("hexkey:{}", broadcast_common::hex::hex_encode(key)),
+        "-binary",
+    ])
+    .arg(&input);
+    openssl(&mut cmd)
+}
+
+#[test]
+fn key_rotation_vectors_keep_every_clear_key_available() {
+    for (name, expected) in [
+        ("KeyRotationMultiKeySinglePeriod.xml", 2),
+        ("KeyRotationMultiKeyMulitPeriod.xml", 4),
+    ] {
+        let d = doc(name);
+        assert_eq!(d.content_keys().len(), expected, "{name} key count");
+        assert_eq!(d.usage_rules().len(), expected, "{name} rule count");
+        let kids: BTreeSet<String> = d.content_keys().iter().map(|k| k.kid.to_string()).collect();
+        assert_eq!(kids.len(), expected, "{name} unique kids");
+        assert!(
+            d.content_keys()
+                .iter()
+                .all(|k| k.explicit_iv_is_legacy_text && k.data.secret.is_some()),
+            "{name} must retain the UUID-text explicitIV warning and clear keys"
+        );
+        let recovered = decrypt_content_key(&d, 0, &DeliveryKeys::new([0; 32], Vec::new()))
+            .unwrap_or_else(|e| panic!("{name} clear keys: {e}"));
+        assert_eq!(recovered.len(), expected, "{name} KeyMap count");
+        assert_eq!(
+            recovered
+                .iter()
+                .map(|k| k.kid().to_string())
+                .collect::<BTreeSet<_>>(),
+            kids,
+            "{name} KeyMap kids"
+        );
+    }
 }
