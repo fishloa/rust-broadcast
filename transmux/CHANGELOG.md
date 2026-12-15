@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `stream_throughput` bench: an end-to-end throughput and allocation baseline over every streaming container demuxer and muxer, with per-cell sample-count readback checks, two input lengths per cell, and TSV output. Timing runs with counting disarmed; a separate counted pass reports allocations and peak live bytes.
+- `stream_throughput` bench: an end-to-end throughput and allocation baseline over every streaming container demuxer and muxer, with per-cell sample-count readback checks, two input lengths per cell, zero-damage assertions, and TSV output. CMAF uses anchor-keyframe cuts, MP4 has an additional windowed read cell, and timing runs with counting disarmed while a separate counted pass reports allocations and peak live bytes.
 
 - VP9 CENC subsample maps under `SubsamplePolicy::Video`: every frame keeps its uncompressed header clear, `cenc` growth block-aligns the protected part, and the superframe index stays clear; `cens`/`cbc1` are refused (#4543).
 

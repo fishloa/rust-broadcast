@@ -35,6 +35,9 @@ use transmux::{
 static ALLOC: ProcessProfile = ProcessProfile::new();
 
 const CHUNK: usize = 64 * 1024;
+const TS_PACKET_LEN: usize = 188;
+const CMAF_TARGET: Duration = Duration::from_secs(2);
+const MP4_READ_WINDOW: usize = 1024 * 1024;
 const DEFAULT_RUNS: usize = 3;
 const DEFAULT_MIN_SECS: f64 = 1.0;
 const SHORT_BYTES: usize = 4 * 1024 * 1024;
@@ -46,11 +49,10 @@ const KEY: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 const KID: [u8; 16] = [
     16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
 ];
-const TS_FIXTURE: &str = "ts/orf1-dvbs2-raw-zenith-tv.ts";
 const PROG_SHORT_FIXTURE: &str = "video/dolby-vision/sollevante-dv-p8.1-1080p24-10s.mp4";
 const PROG_LONG_FIXTURE: &str = "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.mp4";
-const MKV_SHORT_FIXTURE: &str = "video/vp9/vp90-2-10-show-existing-frame.webm";
-const MKV_LONG_FIXTURE: &str = "video/vp9/vp90-2-16-intra-only.webm";
+const MKV_SHORT_FIXTURE: &str = "video/stream-throughput/throughput-short.webm";
+const MKV_LONG_FIXTURE: &str = "video/stream-throughput/throughput-long.webm";
 const FLV_FIXTURE: &str = "rtmp/enhanced/mptestsrc.flv";
 const PS_FIXTURE: &str = "ps/sarswitch-h264.ps";
 const AV_SHORT_FIXTURE: &str = "ts/h264-aac.ts";
@@ -68,6 +70,7 @@ const HLS_TIMINGS: transmux::ts_hls::TsHlsTimings =
 const CELLS: &[&str] = &[
     "read_ts",
     "read_mp4_progressive",
+    "read_mp4_progressive_window",
     "read_mp4_fragmented",
     "read_matroska",
     "read_flv",
@@ -147,10 +150,24 @@ fn parse_args() -> Args {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Work {
     samples: usize,
     output_bytes: usize,
+    damage: usize,
+}
+
+fn fold_event(work: &mut Work, event: transmux::DemuxEvent) {
+    match event {
+        transmux::DemuxEvent::Sample { sample, .. } => {
+            work.samples += 1;
+            work.output_bytes += sample.data.len();
+        }
+        transmux::DemuxEvent::InputDegraded { .. } | transmux::DemuxEvent::DamagedSpan { .. } => {
+            work.damage += 1
+        }
+        _ => {}
+    }
 }
 
 struct RunResult {
@@ -158,6 +175,7 @@ struct RunResult {
     profile: test_alloc::ProfileSample,
     work: Work,
     timed_samples: usize,
+    timed_damage: usize,
     iterations: usize,
 }
 
@@ -174,10 +192,11 @@ struct Row {
     alloc_bytes_per_input_byte: f64,
     peak_live_bytes: usize,
     output_bytes: usize,
+    damage_events: usize,
 }
 
 fn header() -> &'static str {
-    "| cell | length | fixture | input_bytes | samples | median_secs | MB_per_s | samples_per_s | allocs_per_sample | alloc_bytes_per_input_byte | peak_live_bytes | output_bytes |\n|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+    "| cell | length | fixture | input_bytes | samples | median_secs | MB_per_s | samples_per_s | allocs_per_sample | alloc_bytes_per_input_byte | peak_live_bytes | output_bytes | damage_events |\n|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
 }
 
 fn rate(value: Option<f64>) -> String {
@@ -186,7 +205,7 @@ fn rate(value: Option<f64>) -> String {
 
 fn markdown(row: &Row) -> String {
     format!(
-        "| {} | {} | {} | {} | {} | {:.6} | {} | {:.0} | {:.2} | {:.2} | {} | {} |",
+        "| {} | {} | {} | {} | {} | {:.6} | {} | {:.0} | {:.2} | {:.2} | {} | {} | {} |",
         row.cell,
         row.length,
         row.fixture,
@@ -199,12 +218,13 @@ fn markdown(row: &Row) -> String {
         row.alloc_bytes_per_input_byte,
         row.peak_live_bytes,
         row.output_bytes,
+        row.damage_events,
     )
 }
 
 fn tsv(row: &Row) -> String {
     format!(
-        "{}\t{}\t{}\t{}\t{}\t{:.6}\t{}\t{:.0}\t{:.2}\t{:.2}\t{}\t{}",
+        "{}\t{}\t{}\t{}\t{}\t{:.6}\t{}\t{:.0}\t{:.2}\t{:.2}\t{}\t{}\t{}",
         row.cell,
         row.length,
         row.fixture,
@@ -217,6 +237,7 @@ fn tsv(row: &Row) -> String {
         row.alloc_bytes_per_input_byte,
         row.peak_live_bytes,
         row.output_bytes,
+        row.damage_events,
     )
 }
 
@@ -231,6 +252,7 @@ fn measure(
         let mut elapsed = Duration::ZERO;
         let mut iterations = 0usize;
         let mut timed_samples = 0usize;
+        let mut timed_damage = 0usize;
         while elapsed.as_secs_f64() < min_secs || iterations == 0 {
             ALLOC.set_armed(false);
             let start = WallClock::now();
@@ -238,6 +260,7 @@ fn measure(
             let took = start.elapsed();
             ALLOC.set_armed(true);
             timed_samples = timed_samples.saturating_add(outcome.samples);
+            timed_damage = timed_damage.saturating_add(outcome.damage);
             black_box(outcome);
             elapsed = elapsed.saturating_add(took);
             iterations = iterations.saturating_add(1);
@@ -249,6 +272,7 @@ fn measure(
             profile,
             work: counted,
             timed_samples,
+            timed_damage,
             iterations,
         });
         eprintln!(
@@ -286,6 +310,7 @@ fn row(
         alloc_bytes_per_input_byte: chosen.profile.bytes as f64 / bytes.max(1) as f64,
         peak_live_bytes: chosen.profile.peak,
         output_bytes: chosen.work.output_bytes,
+        damage_events: chosen.timed_damage / chosen.iterations.max(1),
     }
 }
 
@@ -296,6 +321,8 @@ fn verify(cell: &str, expected: usize, results: &[RunResult]) {
             result.work.samples, expected,
             "{cell}: sample count drifted"
         );
+        assert_eq!(result.work.damage, 0, "{cell}: damage in counted pass");
+        assert_eq!(result.timed_damage, 0, "{cell}: damage in timed passes");
     }
 }
 
@@ -315,42 +342,102 @@ fn repeat_to(bytes: Vec<u8>, target: usize) -> Vec<u8> {
     out
 }
 
+fn repeat_ts(bytes: &[u8], target: usize) -> Vec<u8> {
+    let aligned = target / TS_PACKET_LEN * TS_PACKET_LEN;
+    if bytes.len() >= aligned {
+        return bytes[..aligned].to_vec();
+    }
+    let mut out = Vec::with_capacity(aligned);
+    let mut offset = [0u8; 8192];
+    while out.len() < aligned {
+        let mut advance = [0u8; 8192];
+        for packet in bytes.chunks_exact(TS_PACKET_LEN) {
+            let pid = usize::from(packet[1] & 0x1f) << 8 | usize::from(packet[2]);
+            let mut copy = [0u8; TS_PACKET_LEN];
+            copy.copy_from_slice(packet);
+            if (packet[3] >> 4) & 0x3 & 0x1 != 0 {
+                copy[3] = (packet[3] & 0xf0) | ((packet[3] & 0x0f) + offset[pid]) & 0x0f;
+                advance[pid] = advance[pid].wrapping_add(1);
+            }
+            out.extend_from_slice(&copy);
+            if out.len() >= aligned {
+                break;
+            }
+        }
+        for pid in 0..offset.len() {
+            offset[pid] = offset[pid].wrapping_add(advance[pid]);
+        }
+    }
+    out
+}
+
+fn repeat_flv(bytes: &[u8], target: usize) -> Vec<u8> {
+    if bytes.len() >= target {
+        return bytes[..target].to_vec();
+    }
+    let mut out = bytes[..13].to_vec();
+    let mut base = 0u32;
+    while out.len() < target {
+        let mut pos = 13usize;
+        let mut last_ts = base;
+        while pos + 11 <= bytes.len() {
+            let data_size = (u32::from(bytes[pos + 1]) << 16)
+                | (u32::from(bytes[pos + 2]) << 8)
+                | u32::from(bytes[pos + 3]);
+            let data_size = usize::try_from(data_size).expect("tag size fits");
+            let end = pos + 11 + data_size + 4;
+            if end > bytes.len() || out.len() + (end - 9) > target {
+                break;
+            }
+            let stamp = (u32::from(bytes[pos + 7]) << 24)
+                | (u32::from(bytes[pos + 6]) << 16)
+                | (u32::from(bytes[pos + 5]) << 8)
+                | u32::from(bytes[pos + 4]);
+            let shifted = stamp.saturating_add(base);
+            out.extend_from_slice(&bytes[pos..pos + 4]);
+            out.push((shifted & 0xff) as u8);
+            out.push(((shifted >> 8) & 0xff) as u8);
+            out.push(((shifted >> 16) & 0xff) as u8);
+            out.push(((shifted >> 24) & 0xff) as u8);
+            out.extend_from_slice(&bytes[pos + 8..end]);
+            last_ts = last_ts.max(shifted);
+            pos = end;
+        }
+        if pos == 13 {
+            break;
+        }
+        base = last_ts.saturating_add(1);
+    }
+    out
+}
+
 fn read_ts(bytes: &[u8]) -> Work {
     let mut demux = StreamingTsDemux::new(
         TsDemuxLimits::for_profile(broadcast_core::Profile::Headend)
             .with_max_pes_unit_bytes(std::num::NonZeroUsize::MAX),
     );
-    let mut samples = 0usize;
-    let mut output_bytes = 0usize;
+    let mut work = Work::default();
     for chunk in bytes.chunks(CHUNK) {
         demux.feed(chunk).expect("ts feed");
         while let Some(event) = demux.poll_event() {
-            if let transmux::DemuxEvent::Sample { sample, .. } = event {
-                samples += 1;
-                output_bytes += sample.data.len();
-            }
+            fold_event(&mut work, event);
         }
     }
     demux.finish().expect("ts finish");
     while let Some(event) = demux.poll_event() {
-        if let transmux::DemuxEvent::Sample { sample, .. } = event {
-            samples += 1;
-            output_bytes += sample.data.len();
-        }
+        fold_event(&mut work, event);
     }
-    Work {
-        samples,
-        output_bytes,
-    }
+    work
 }
 
-fn read_mp4(bytes: &[u8]) -> Work {
+fn read_mp4(bytes: &[u8], read_window: Option<NonZeroUsize>) -> Work {
     let total_len = u64::try_from(bytes.len()).expect("length fits");
-    let config = Mp4DemuxConfig::new(isobmff_limits()).with_total_len(Some(total_len));
+    let config = Mp4DemuxConfig::new(isobmff_limits())
+        .with_total_len(Some(total_len))
+        .with_read_window(read_window);
     let mut demux = Mp4Demux::sequential(config);
     let mut offset = 0usize;
-    let mut samples = 0usize;
-    let mut output_bytes = 0usize;
+    let mut work = Work::default();
     while offset < bytes.len() {
         let want = match demux.demand() {
             Demand::Saturated => break,
@@ -364,23 +451,14 @@ fn read_mp4(bytes: &[u8]) -> Work {
             .expect("mp4 feed");
         offset += take;
         while let Some(event) = demux.poll() {
-            if let transmux::DemuxEvent::Sample { sample, .. } = event {
-                samples += 1;
-                output_bytes += sample.data.len();
-            }
+            fold_event(&mut work, event);
         }
     }
     demux.finish().expect("mp4 finish");
     while let Some(event) = demux.poll() {
-        if let transmux::DemuxEvent::Sample { sample, .. } = event {
-            samples += 1;
-            output_bytes += sample.data.len();
-        }
+        fold_event(&mut work, event);
     }
-    Work {
-        samples,
-        output_bytes,
-    }
+    work
 }
 
 fn read_matroska(bytes: &[u8]) -> Work {
@@ -389,17 +467,13 @@ fn read_matroska(bytes: &[u8]) -> Work {
         .with_max_held_bytes(64 << 20)
         .with_max_unspaced_hold_bytes(64 << 20);
     let mut demux = MatroskaDemux::sequential(config);
-    let mut samples = 0usize;
-    let mut output_bytes = 0usize;
+    let mut work = Work::default();
     for chunk in bytes.chunks(CHUNK) {
         demux
             .feed(MatroskaInput::Next(chunk), Instant::ZERO)
             .expect("mkv feed");
         while let Some(event) = demux.poll() {
-            if let transmux::DemuxEvent::Sample { sample, .. } = event {
-                samples += 1;
-                output_bytes += sample.data.len();
-            }
+            fold_event(&mut work, event);
         }
     }
     demux
@@ -407,67 +481,41 @@ fn read_matroska(bytes: &[u8]) -> Work {
         .expect("mkv eof");
     demux.finish().expect("mkv finish");
     while let Some(event) = demux.poll() {
-        if let transmux::DemuxEvent::Sample { sample, .. } = event {
-            samples += 1;
-            output_bytes += sample.data.len();
-        }
+        fold_event(&mut work, event);
     }
-    Work {
-        samples,
-        output_bytes,
-    }
+    work
 }
 
 fn read_flv(bytes: &[u8]) -> Work {
     let mut demux = StreamingFlvDemux::new(test_harness::collect::flv_demux_limits());
-    let mut samples = 0usize;
-    let mut output_bytes = 0usize;
+    let mut work = Work::default();
     for chunk in bytes.chunks(CHUNK) {
         demux.feed(chunk).expect("flv feed");
         while let Some(event) = demux.poll_event() {
-            if let transmux::DemuxEvent::Sample { sample, .. } = event {
-                samples += 1;
-                output_bytes += sample.data.len();
-            }
+            fold_event(&mut work, event);
         }
     }
     demux.finish().expect("flv finish");
     while let Some(event) = demux.poll_event() {
-        if let transmux::DemuxEvent::Sample { sample, .. } = event {
-            samples += 1;
-            output_bytes += sample.data.len();
-        }
+        fold_event(&mut work, event);
     }
-    Work {
-        samples,
-        output_bytes,
-    }
+    work
 }
 
 fn read_ps(bytes: &[u8]) -> Work {
     let mut demux = StreamingPsDemux::new(test_harness::collect::ps_limits());
-    let mut samples = 0usize;
-    let mut output_bytes = 0usize;
+    let mut work = Work::default();
     for chunk in bytes.chunks(CHUNK) {
         demux.feed(chunk, Instant::ZERO).expect("ps feed");
         while let Some(event) = demux.poll() {
-            if let transmux::DemuxEvent::Sample { sample, .. } = event {
-                samples += 1;
-                output_bytes += sample.data.len();
-            }
+            fold_event(&mut work, event);
         }
     }
     demux.finish().expect("ps finish");
     while let Some(event) = demux.poll() {
-        if let transmux::DemuxEvent::Sample { sample, .. } = event {
-            samples += 1;
-            output_bytes += sample.data.len();
-        }
+        fold_event(&mut work, event);
     }
-    Work {
-        samples,
-        output_bytes,
-    }
+    work
 }
 
 fn read_isobmff(bytes: &[u8]) -> Work {
@@ -492,6 +540,7 @@ fn read_isobmff(bytes: &[u8]) -> Work {
     Work {
         samples,
         output_bytes: 0,
+        damage: 0,
     }
 }
 
@@ -521,6 +570,7 @@ fn read_matroska_reader(bytes: &[u8]) -> Work {
     Work {
         samples,
         output_bytes: 0,
+        damage: 0,
     }
 }
 
@@ -596,6 +646,7 @@ where
     Work {
         samples,
         output_bytes,
+        damage: 0,
     }
 }
 
@@ -651,14 +702,25 @@ where
     assemble(&drive(&mut stage, media, Instant::ZERO).expect("package"))
 }
 
+fn anchor_track(media: &Collected) -> broadcast_core::ids::TrackId {
+    media
+        .tracks
+        .iter()
+        .find(|track| track.spec.config.is_video())
+        .map(|track| track.spec.track_id)
+        .expect("video anchor track")
+}
+
+fn cmaf_cut(media: &Collected) -> FragmentCut {
+    FragmentCut::AnchorKeyframe {
+        track: anchor_track(media),
+        target: CMAF_TARGET,
+    }
+}
+
 fn package_cmaf(media: &Collected) -> Vec<u8> {
     package(
-        CmafMuxStage::new(
-            media.movie_timescale,
-            FragmentCut::OnFlush,
-            1,
-            isobmff_limits(),
-        ),
+        CmafMuxStage::new(media.movie_timescale, cmaf_cut(media), 1, isobmff_limits()),
         media,
     )
 }
@@ -729,6 +791,7 @@ fn drive_ts_hls_count(
     Work {
         samples,
         output_bytes,
+        damage: 0,
     }
 }
 
@@ -787,6 +850,7 @@ fn drive_ll_hls_count(
     Work {
         samples,
         output_bytes,
+        damage: 0,
     }
 }
 
@@ -934,6 +998,7 @@ where
     Work {
         samples,
         output_bytes,
+        damage: 0,
     }
 }
 
@@ -1038,6 +1103,7 @@ fn readback(cell: &str, bytes: &[u8]) -> Work {
         _ => Work {
             samples: 0,
             output_bytes: 0,
+            damage: 0,
         },
     }
 }
@@ -1085,7 +1151,9 @@ struct Prepared {
 fn run_work(cell: &str, bytes: &[u8], prepared: Option<&Prepared>) -> Work {
     match cell {
         "read_ts" => read_ts(bytes),
-        "read_mp4_progressive" | "read_mp4_fragmented" => read_mp4(bytes),
+        "read_mp4_progressive" => read_mp4(bytes, None),
+        "read_mp4_progressive_window" => read_mp4(bytes, NonZeroUsize::new(MP4_READ_WINDOW)),
+        "read_mp4_fragmented" => read_mp4(bytes, None),
         "read_matroska" => read_matroska(bytes),
         "read_flv" => read_flv(bytes),
         "read_ps" => read_ps(bytes),
@@ -1099,7 +1167,7 @@ fn run_work(cell: &str, bytes: &[u8], prepared: Option<&Prepared>) -> Work {
                 "write_cmaf" => {
                     let mut stage = CmafMuxStage::new(
                         media.movie_timescale,
-                        FragmentCut::OnFlush,
+                        cmaf_cut(media),
                         1,
                         isobmff_limits(),
                     );
@@ -1176,15 +1244,15 @@ fn inputs(
     };
     let (rel, bytes, report_mb) = match cell {
         "read_ts" => {
-            let bytes = load(TS_FIXTURE)?;
+            let source = load(AV_LONG_FIXTURE)?;
             let bytes = if length == "short" {
-                bytes[..bytes.len().min(target)].to_vec()
+                source
             } else {
-                bytes
+                repeat_ts(&source, target)
             };
-            (TS_FIXTURE, bytes, true)
+            (AV_LONG_FIXTURE, bytes, true)
         }
-        "read_mp4_progressive" | "read_isobmff" => {
+        "read_mp4_progressive" | "read_mp4_progressive_window" | "read_isobmff" => {
             let rel = if length == "short" {
                 PROG_SHORT_FIXTURE
             } else {
@@ -1211,7 +1279,10 @@ fn inputs(
             };
             (rel, load(rel)?, cell != "read_matroska_reader")
         }
-        "read_flv" => (FLV_FIXTURE, repeat_to(load(FLV_FIXTURE)?, target), true),
+        "read_flv" => {
+            let source = load(FLV_FIXTURE)?;
+            (FLV_FIXTURE, repeat_flv(&source, target), true)
+        }
         "read_ps" => (PS_FIXTURE, repeat_to(load(PS_FIXTURE)?, target), true),
         _ => {
             let rel = if length == "short" {
@@ -1274,22 +1345,25 @@ fn main() {
             } else {
                 None
             };
-            let expected = prepared.as_ref().map_or_else(
-                || run_work(cell, &input.bytes, None).samples,
-                |state| state.ordered.len(),
-            );
-            let work = || run_work(cell, &input.bytes, prepared);
-            let results = measure(cell, args.runs, args.min_secs, work);
-            verify(cell, expected, &results);
-            if let Some(state) = prepared {
+            let read_back = prepared.map(|state| {
                 let bytes = if cell.starts_with("encrypt_") || cell.starts_with("decrypt_") {
                     protection_bytes(cell, &state.media, &state.ordered)
                 } else {
                     write_bytes(cell, &state.media)
                 };
-                let read_back = readback(cell, &bytes);
-                assert_eq!(read_back.samples, expected, "{cell}: readback sample count");
-            }
+                let outcome = readback(cell, &bytes);
+                assert_eq!(
+                    outcome.samples,
+                    state.ordered.len(),
+                    "{cell}: emitted sample count"
+                );
+                assert_eq!(outcome.damage, 0, "{cell}: damage in readback");
+                outcome.samples
+            });
+            let expected = read_back.unwrap_or_else(|| run_work(cell, &input.bytes, None).samples);
+            let work = || run_work(cell, &input.bytes, prepared);
+            let results = measure(cell, args.runs, args.min_secs, work);
+            verify(cell, expected, &results);
             rows.push(row(
                 cell,
                 length,
