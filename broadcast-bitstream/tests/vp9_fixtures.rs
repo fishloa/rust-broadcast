@@ -304,14 +304,14 @@ fn dimensions_agree_with_ffprobe() {
     }
 }
 
-fn ffprobe_split_sizes(path: &std::path::Path) -> Vec<usize> {
+fn ffprobe_split_facts(path: &std::path::Path) -> (Vec<usize>, Vec<(u32, u32)>) {
     if !test_fixtures::process::require_tool("ffmpeg", "-version", "REQUIRE_FFMPEG") {
         eprintln!("SKIPPED: ffmpeg not on PATH");
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     if !test_fixtures::process::require_tool("ffprobe", "-version", "REQUIRE_FFPROBE") {
         eprintln!("SKIPPED: ffprobe not on PATH");
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let split = test_fixtures::process::scratch_file("vp9_split_sizes", "split.ivf");
     let mut command = Command::new(test_fixtures::process::tool("ffmpeg"));
@@ -334,9 +334,9 @@ fn ffprobe_split_sizes(path: &std::path::Path) -> Vec<usize> {
     assert!(
         output.status.success(),
         "ffmpeg split failed: {}",
-        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stderr)
     );
-    ffprobe(
+    let sizes = ffprobe(
         &split,
         &[
             "-v",
@@ -350,8 +350,33 @@ fn ffprobe_split_sizes(path: &std::path::Path) -> Vec<usize> {
     )
     .lines()
     .filter(|line| !line.trim().is_empty())
-    .map(|line| line.trim().parse().expect("split frame size"))
-    .collect()
+    .map(|line| line.trim().parse::<usize>().expect("split frame size"))
+    .collect();
+    let dims = ffprobe(
+        &split,
+        &[
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_frames",
+            "-show_entries",
+            "frame=width,height",
+            "-of",
+            "csv=p=0",
+        ],
+    )
+    .lines()
+    .filter(|line| !line.trim().is_empty())
+    .map(|line| {
+        let mut fields = line.split(',');
+        (
+            fields.next().unwrap_or("0").parse::<u32>().unwrap_or(0),
+            fields.next().unwrap_or("0").parse::<u32>().unwrap_or(0),
+        )
+    })
+    .collect();
+    (sizes, dims)
 }
 
 fn pix_fmt_facts(pix_fmt: &str) -> Option<(u8, u8, bool, bool)> {
@@ -380,9 +405,10 @@ fn pix_fmt_facts(pix_fmt: &str) -> Option<(u8, u8, bool, bool)> {
 #[test]
 fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
     let mut compared = 0usize;
+    let mut compared_svc = false;
     for &(name, width, height, depth, has_existing) in VECTORS {
         let Some(path) = path(name) else { continue };
-        let split_sizes = ffprobe_split_sizes(&path);
+        let (split_sizes, split_dims) = ffprobe_split_facts(&path);
         if split_sizes.is_empty() {
             eprintln!("SKIPPED: ffprobe split produced no frames for {name}");
             continue;
@@ -435,6 +461,7 @@ fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
         let mut state = Vp9StreamState::default();
         let (max_width, max_height) = max_dimensions(name, width, height);
         let mut ours = Vec::new();
+        let mut ours_dims: Vec<(u32, u32)> = Vec::new();
         let mut existing = 0usize;
         let mut split_at = 0usize;
         for sample in frames(name, &path) {
@@ -470,6 +497,7 @@ fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
                         size.width() <= max_width && size.height() <= max_height,
                         "{name}: dimensions"
                     );
+                    ours_dims.push((size.width(), size.height()));
                 }
 
                 sample_sizes.push(len);
@@ -493,6 +521,12 @@ fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
             split_sizes.len(),
             "{name}: all split frames compared"
         );
+        if split_dims.len() == ours_dims.len() && !split_dims.is_empty() {
+            assert_eq!(
+                ours_dims, split_dims,
+                "{name}: per-frame dimensions vs ffprobe split"
+            );
+        }
         if let Some(probe_keys) = probe_keys {
             assert_eq!(our_keys, probe_keys, "{name}: key frames vs ffprobe");
         }
@@ -500,6 +534,13 @@ fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
             assert!(existing > 0, "{name}: expected show_existing_frame");
         }
         compared += 1;
+        if name.contains("svc") {
+            compared_svc = true;
+        }
     }
     assert!(compared > 0, "no vectors compared against ffprobe");
+    assert!(
+        compared_svc,
+        "the SVC IVF vector must be compared, not skipped"
+    );
 }
