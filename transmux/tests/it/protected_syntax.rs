@@ -587,17 +587,46 @@ fn a_matroska_track_with_content_encryption_is_not_announced_as_clear() {
     )
     .expect("demux");
     assert_eq!(clear.tracks.len(), 1);
-    let error = test_harness::collect::media_from_matroska(
-        &matroska_with_track_encoding(true),
-        CollectMode::Seekable,
-    )
-    .expect_err("an encrypted-only Matroska file has no playable track");
-    assert!(
-        matches!(
-            error,
-            transmux::error::Error::NoMatroskaPlayableTrack { .. }
-        ),
-        "the error names the dropped tracks: {error:?}"
+    let encrypted_bytes = matroska_with_track_encoding(true);
+    let error = test_harness::collect::media_from_matroska(&encrypted_bytes, CollectMode::Seekable)
+        .expect_err("an encrypted-only Matroska file has no playable track");
+    let causes = match error {
+        transmux::error::Error::NoMatroskaPlayableTrack { causes, .. } => causes,
+        other => panic!("the error names the dropped tracks: {other:?}"),
+    };
+    assert_eq!(causes.len(), 1, "{causes:?}");
+    assert_eq!(
+        causes[0].reason,
+        transmux::ir::AbandonReason::ContentEncrypted,
+        "the one skipped track names its reason"
+    );
+    assert!(causes[0].cause.is_none());
+
+    use broadcast_core::stage::Stage as _;
+    use transmux::DemuxEvent;
+    use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
+    let config = MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
+        .with_limits(test_harness::collect::matroska_limits())
+        .with_max_held_bytes(64 << 20)
+        .with_max_unspaced_hold_bytes(64 << 20);
+    let mut demux = MatroskaDemux::sequential(config);
+    let mut skipped = 0;
+    for piece in encrypted_bytes.chunks(512) {
+        demux
+            .feed(
+                MatroskaInput::Next(piece),
+                broadcast_core::stage::Instant::ZERO,
+            )
+            .expect("feed");
+        while let Some(event) = demux.poll() {
+            if let DemuxEvent::TrackAbandoned { .. } = event {
+                skipped += 1;
+            }
+        }
+    }
+    assert_eq!(
+        skipped, 1,
+        "the encrypted track is skipped once, not announced"
     );
 }
 
