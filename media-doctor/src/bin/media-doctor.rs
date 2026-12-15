@@ -482,6 +482,7 @@ fn check_mp4_input(file: &mut File, len: u64, report: &mut Report) -> io::Result
         len,
         report,
         isobmff::Limits::for_profile(broadcast_core::Profile::Headend),
+        &broadcast_bitstream::vp9::Vp9Limits::for_profile(broadcast_core::Profile::Headend),
     )
 }
 

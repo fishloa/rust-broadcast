@@ -5,7 +5,12 @@ use media_doctor::check_container_codec;
 
 fn report(bytes: &[u8]) -> Vec<String> {
     let mut out = media_doctor::Report::with_cap(10_000);
-    check_container_codec(bytes, &mut out, test_harness::isobmff_limits());
+    check_container_codec(
+        bytes,
+        &mut out,
+        test_harness::isobmff_limits(),
+        &test_harness::limits::vp9(),
+    );
     out.findings()
         .iter()
         .filter(|finding| finding.rule_id.as_str() == "vpcc-bitstream-mismatch")
@@ -95,4 +100,19 @@ fn vpcc_chroma_zero_means_420_and_is_conformant() {
         report(&bytes).is_empty(),
         "chromaSubsampling 0 is 4:2:0 vertical"
     );
+}
+
+#[test]
+fn svc_layers_produce_one_dimension_finding() {
+    let Some(path) = test_fixtures::private("video/vp9/cenc/src-vp9-svc.mp4") else {
+        eprintln!("SKIPPED: private VP9 fixtures are not checked out");
+        return;
+    };
+    let bytes = std::fs::read(path).expect("read SVC clip");
+    let findings = report(&bytes);
+    let dimensions: Vec<_> = findings
+        .iter()
+        .filter(|line| line.contains("exceeds the sample entry"))
+        .collect();
+    assert_eq!(dimensions.len(), 1, "{findings:?}");
 }

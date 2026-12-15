@@ -1,3 +1,7 @@
+pub fn vp9() -> broadcast_bitstream::vp9::Vp9Limits {
+    broadcast_bitstream::vp9::Vp9Limits::for_profile(broadcast_core::Profile::Headend)
+}
+
 pub fn av1() -> broadcast_bitstream::av1::Av1Limits {
     broadcast_bitstream::av1::Av1Limits::for_profile(broadcast_core::Profile::Headend)
 }

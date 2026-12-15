@@ -439,7 +439,12 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn digest(bytes: &[u8]) -> Vec<String> {
     let mut report = Report::with_cap(10_000);
-    check_container_codec(bytes, &mut report, test_harness::isobmff_limits());
+    check_container_codec(
+        bytes,
+        &mut report,
+        test_harness::isobmff_limits(),
+        &test_harness::limits::vp9(),
+    );
     report.findings().iter().map(|f| f.to_string()).collect()
 }
 

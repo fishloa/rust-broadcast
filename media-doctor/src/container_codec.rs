@@ -65,7 +65,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 
 use broadcast_bitstream::iter_length_prefixed_nals_with;
-use broadcast_bitstream::vp9::{Vp9FrameHeader, Vp9Limits, Vp9StreamState};
+use broadcast_bitstream::vp9::{SuperframeIndex, Vp9FrameHeader, Vp9Limits, Vp9StreamState};
 use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use isobmff::init_segment::{MovieBox, SampleEntryVariant, StblChild};
@@ -82,7 +82,12 @@ use broadcast_bitstream::nalu_ext::{AvcSpsCodecInfo, HevcNalUnitCodecInfo};
 /// Run every ISOBMFF/CMAF codec-level check against a whole `bytes` image,
 /// appending findings to `report`.
 #[cfg(any(test, feature = "test-support"))]
-pub fn check_container_codec(bytes: &[u8], report: &mut Report, limits: isobmff::Limits) {
+pub fn check_container_codec(
+    bytes: &[u8],
+    report: &mut Report,
+    limits: isobmff::Limits,
+    vp9_limits: &Vp9Limits,
+) {
     if !looks_like_isobmff(bytes) {
         return;
     }
@@ -91,7 +96,7 @@ pub fn check_container_codec(bytes: &[u8], report: &mut Report, limits: isobmff:
     let config = Mp4DemuxConfig::new(limits)
         .with_total_len(Some(total_len))
         .with_mode(isobmff::Mode::Strict);
-    let mut checker = ContainerCodecChecker::new();
+    let mut checker = ContainerCodecChecker::new(vp9_limits);
     let _ = drive_mp4(bytes, config, &mut checker, report);
     if let Some(moov) = isobmff::box_types::find_box(bytes, &isobmff::init_segment::MOOV) {
         check_hevc_sample_entries(moov, &limits, report);
@@ -103,6 +108,7 @@ pub fn check_container_codec(bytes: &[u8], report: &mut Report, limits: isobmff:
 /// the `moov` box once, and it appends the same findings the whole-image
 /// entry point does.
 pub struct ContainerCodecChecker {
+    vp9_limits: Vp9Limits,
     specs: BTreeMap<TrackId, TrackSpec>,
     sample_index: BTreeMap<TrackId, usize>,
     framing_reported: BTreeMap<TrackId, bool>,
@@ -113,8 +119,9 @@ pub struct ContainerCodecChecker {
 impl ContainerCodecChecker {
     /// A checker that has seen no events.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(vp9_limits: &Vp9Limits) -> Self {
         Self {
+            vp9_limits: *vp9_limits,
             specs: BTreeMap::new(),
             sample_index: BTreeMap::new(),
             framing_reported: BTreeMap::new(),
@@ -158,6 +165,7 @@ impl ContainerCodecChecker {
                     sample,
                     &mut self.vp9_state,
                     &mut self.vp9_reported,
+                    &self.vp9_limits,
                     report,
                 );
             }
@@ -168,12 +176,6 @@ impl ContainerCodecChecker {
     /// The `hvc1`/`hev1` sample-entry warnings, from the `moov` box.
     pub fn sample_entries(&self, moov: &[u8], limits: &isobmff::Limits, report: &mut Report) {
         check_hevc_sample_entries(moov, limits, report);
-    }
-}
-
-impl Default for ContainerCodecChecker {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -200,6 +202,7 @@ fn check_vp9_signalling(
     sample: &Sample,
     states: &mut BTreeMap<TrackId, Vp9StreamState>,
     reported: &mut BTreeMap<TrackId, BTreeSet<&'static str>>,
+    limits: &Vp9Limits,
     report: &mut Report,
 ) {
     let CodecConfig::Vp9 {
@@ -210,96 +213,112 @@ fn check_vp9_signalling(
     else {
         return;
     };
-    let limits = Vp9Limits::for_spec_max();
-    let state = states.entry(spec.track_id).or_default();
-    let Ok(header) = Vp9FrameHeader::parse(&sample.data, state, &limits) else {
-        return;
-    };
-    if header.show_existing_frame() {
-        return;
-    }
     let track_id = spec.track_id;
-    let mut push_once = |field: &'static str, message: alloc::string::String| {
-        if reported.entry(track_id).or_default().insert(field) {
-            report.push(Finding::new(
-                Severity::Error,
-                Location::at_track(index, track_id),
-                "vpcc-bitstream-mismatch",
-                message,
-            ));
-        }
+    let state = states.entry(track_id).or_default();
+    let ranges = match SuperframeIndex::split_sample(&sample.data, limits) {
+        Ok(ranges) => ranges,
+        Err(_) => return,
     };
-    if header.profile() != config.profile {
-        push_once(
-            "profile",
-            alloc::format!(
-                "vpcC on track {track_id} declares profile {}, but the bitstream declares {}",
-                config.profile,
-                header.profile(),
-            ),
-        );
-    }
-    if let Some(color) = header.color_config() {
-        if color.bit_depth() != config.bit_depth {
-            push_once(
-                "bit_depth",
-                alloc::format!(
-                    "vpcC on track {track_id} declares bit depth {}, but the bitstream declares {}",
-                    config.bit_depth,
-                    color.bit_depth(),
-                ),
-            );
-        }
-        // VP Codec ISO Media File Format Binding 1.0, VPCodecConfigurationRecord:
-        // chromaSubsampling 0 = 4:2:0 vertical, 1 = 4:2:0 colocated.
-        let expected = match config.chroma_subsampling {
-            0 | 1 => Some((true, true)),
-            2 => Some((true, false)),
-            3 => Some((false, false)),
-            _ => None,
+    for range in ranges {
+        let offset = match usize::try_from(range.offset()) {
+            Ok(offset) => offset,
+            Err(_) => continue,
         };
-        if let Some((subsampling_x, subsampling_y)) = expected
-            && (color.subsampling_x() != subsampling_x || color.subsampling_y() != subsampling_y)
-        {
+        let len = match usize::try_from(range.len()) {
+            Ok(len) => len,
+            Err(_) => continue,
+        };
+        let frame = match sample.data.get(offset..offset.saturating_add(len)) {
+            Some(frame) => frame,
+            None => continue,
+        };
+        let Ok(header) = Vp9FrameHeader::parse(frame, state, limits) else {
+            continue;
+        };
+        if header.show_existing_frame() {
+            continue;
+        }
+        let mut push_once = |field: &'static str, message: alloc::string::String| {
+            if reported.entry(track_id).or_default().insert(field) {
+                report.push(Finding::new(
+                    Severity::Error,
+                    Location::at_track(index, track_id),
+                    "vpcc-bitstream-mismatch",
+                    message,
+                ));
+            }
+        };
+        if header.profile() != config.profile {
             push_once(
-                "chroma",
+                "profile",
                 alloc::format!(
-                    "vpcC on track {track_id} declares chromaSubsampling {}, but the bitstream declares ({},{})",
-                    config.chroma_subsampling,
-                    u8::from(color.subsampling_x()),
-                    u8::from(color.subsampling_y()),
+                    "vpcC on track {track_id} declares profile {}, but the bitstream declares {}",
+                    config.profile,
+                    header.profile(),
                 ),
             );
         }
-        if let Some(range) = color.color_range()
-            && range != config.video_full_range_flag
+        if let Some(color) = header.color_config() {
+            if color.bit_depth() != config.bit_depth {
+                push_once(
+                    "bit_depth",
+                    alloc::format!(
+                        "vpcC on track {track_id} declares bit depth {}, but the bitstream declares {}",
+                        config.bit_depth,
+                        color.bit_depth(),
+                    ),
+                );
+            }
+            // VP Codec ISO Media File Format Binding 1.0, VPCodecConfigurationRecord:
+            // chromaSubsampling 0 = 4:2:0 vertical, 1 = 4:2:0 colocated.
+            let expected = match config.chroma_subsampling {
+                0 | 1 => Some((true, true)),
+                2 => Some((true, false)),
+                3 => Some((false, false)),
+                _ => None,
+            };
+            if let Some((subsampling_x, subsampling_y)) = expected
+                && (color.subsampling_x() != subsampling_x
+                    || color.subsampling_y() != subsampling_y)
+            {
+                push_once(
+                    "chroma",
+                    alloc::format!(
+                        "vpcC on track {track_id} declares chromaSubsampling {}, but the bitstream declares ({},{})",
+                        config.chroma_subsampling,
+                        u8::from(color.subsampling_x()),
+                        u8::from(color.subsampling_y()),
+                    ),
+                );
+            }
+            if let Some(range) = color.color_range()
+                && range != config.video_full_range_flag
+            {
+                push_once(
+                    "range",
+                    alloc::format!(
+                        "vpcC on track {track_id} declares videoFullRangeFlag {}, but the bitstream declares {}",
+                        u8::from(config.video_full_range_flag),
+                        u8::from(range),
+                    ),
+                );
+            }
+        }
+        if let Some(size) = header.frame_size()
+            && (u64::from(size.width()) > u64::from(*width)
+                || u64::from(size.height()) > u64::from(*height))
         {
             push_once(
-                "range",
+                "dimensions",
                 alloc::format!(
-                    "vpcC on track {track_id} declares videoFullRangeFlag {}, but the bitstream declares {}",
-                    u8::from(config.video_full_range_flag),
-                    u8::from(range),
+                    "bitstream frame {}x{} on track {track_id} exceeds the sample entry's {}x{}",
+                    size.width(),
+                    size.height(),
+                    width,
+                    height,
                 ),
             );
         }
-    }
-    if let Some(size) = header.frame_size()
-        && (u64::from(size.width()) > u64::from(*width)
-            || u64::from(size.height()) > u64::from(*height))
-    {
-        report.push(Finding::new(
-            Severity::Error,
-            Location::at_track(index, track_id),
-            "vpcc-bitstream-mismatch",
-            alloc::format!(
-                "bitstream frame {}x{} on track {track_id} exceeds the sample entry's {}x{}",
-                size.width(),
-                size.height(),
-                width,
-                height,
-            ),
-        ));
     }
 }
 
@@ -707,6 +726,7 @@ mod tests {
             &[0x47, 0x00, 0x00, 0x10],
             &mut report,
             test_harness::isobmff_limits(),
+            &Vp9Limits::for_profile(broadcast_core::Profile::Headend),
         );
         assert!(report.is_empty());
     }
@@ -720,6 +740,7 @@ mod tests {
             b"\x00\x00\x00\x08ftyp",
             &mut report,
             test_harness::isobmff_limits(),
+            &Vp9Limits::for_profile(broadcast_core::Profile::Headend),
         );
         assert!(report.is_empty());
     }
