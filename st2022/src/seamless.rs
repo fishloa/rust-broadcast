@@ -419,7 +419,11 @@ impl MergeBounds {
     /// The most packets a merger of `paths` paths under these bounds holds
     /// at once: the window behind a hole, plus for every path a window of
     /// packets on trial (or collected at startup), one more, and the RFC
-    /// 3550 §A.1 `MIN_SEQUENTIAL` packets it validates.
+    /// 3550 §A.1 `MIN_SEQUENTIAL` packets it validates. A confirmed path
+    /// holds no trial but may validate two runs of `MIN_SEQUENTIAL`, one of
+    /// another stream and one of its own packets beyond the window; that is
+    /// within the same share because `MIN_SEQUENTIAL` never exceeds a window
+    /// of one plus one.
     #[must_use]
     pub fn max_waiting(&self, paths: usize) -> usize {
         let per_path = self
@@ -721,6 +725,7 @@ enum Standing<D> {
 struct Path<D> {
     standing: Standing<D>,
     run: Option<Run<D>>,
+    beyond_run: Option<Run<D>>,
     in_stream: bool,
     seen: Option<Instant>,
     edge_seen: i64,
@@ -801,6 +806,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 .map(|_| Path {
                     standing: Standing::Idle,
                     run: None,
+                    beyond_run: None,
                     in_stream: true,
                     seen: None,
                     edge_seen: 0,
@@ -834,7 +840,9 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     }
 
     /// How many packets wait: behind holes, for the output to start, on
-    /// trial, or for validation as a new stream.
+    /// trial, for validation as a new stream, or for validation beyond the
+    /// window on a confirmed path. Never more than
+    /// [`MergeBounds::max_waiting`].
     #[must_use]
     pub fn held(&self) -> usize {
         let waiting = |path: &Path<D>| {
@@ -842,7 +850,9 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 Standing::Joining(joining) => joining.trial.len(),
                 _ => 0,
             };
-            trial + path.run.as_ref().map_or(0, |run| run.packets.len())
+            trial
+                + path.run.as_ref().map_or(0, |run| run.packets.len())
+                + path.beyond_run.as_ref().map_or(0, |run| run.packets.len())
         };
         self.buffer.held_len()
             + self.startup.as_ref().map_or(0, |s| s.pending.len())
@@ -929,6 +939,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         for path in &mut self.paths {
             path.standing = Standing::Idle;
             path.run = None;
+            path.beyond_run = None;
             path.seen = None;
         }
         let Some(arrived) = first.first().map(|held| held.arrived) else {
@@ -1112,6 +1123,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 for path in &mut self.paths {
                     path.standing = Standing::Idle;
                     path.run = None;
+                    path.beyond_run = None;
                 }
             }
             self.outside(held, true);
@@ -1122,17 +1134,22 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                 self.outside(held, false);
                 return;
             }
-            Standing::Rejected { .. } => self.paths[index].standing = Standing::Idle,
+            Standing::Rejected { .. } => {
+                self.paths[index].standing = Standing::Idle;
+                self.drop_beyond_run(index);
+            }
             Standing::Member { next } if !self.keeps_count(index, now) => {
                 let successor = self.label_from(next - REORDER_SPAN, held.seq) == next;
                 let alone = !(0..self.paths.len())
                     .any(|other| other != index && self.is_live_member(other, now));
                 if !(successor && alone) {
                     self.paths[index].standing = Standing::Idle;
+                    self.drop_beyond_run(index);
                 }
             }
             Standing::Joining(_) if !self.keeps_count(index, now) => {
                 self.paths[index].standing = Standing::Idle;
+                self.drop_beyond_run(index);
             }
             _ => {}
         }
@@ -1213,6 +1230,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             self.paths[index].excess_reported = false;
         }
         self.drop_run(index);
+        self.drop_beyond_run(index);
         if !copy {
             self.new_packet(held, label, distance);
         }
@@ -1450,6 +1468,7 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
             );
         }
         self.drop_run(index);
+        self.drop_beyond_run(index);
         let Standing::Joining(joining) = &mut self.paths[index].standing else {
             return;
         };
@@ -1465,10 +1484,11 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     /// RFC 3550 §A.1 validation the oldest holes are given up until it fits.
     fn beyond(&mut self, held: Held<D>, label: i64) {
         let index = held.path.0;
-        if !self.offer(held, Some(label)) {
+        self.drop_run(index);
+        if !self.offer_into(held, Some(label), true) {
             return;
         }
-        let Some(run) = self.paths[index].run.take() else {
+        let Some(run) = self.paths[index].beyond_run.take() else {
             return;
         };
         let first = i64::try_from(run.packets.len())
@@ -1494,7 +1514,10 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         if departs {
             self.depart(index);
         }
-        if !self.offer(held, None) || !self.in_outage(now) {
+        if !self.offer_into(held, None, false) {
+            return;
+        }
+        if !self.in_outage(now) {
             return;
         }
         let mut adopted: Vec<Held<D>> = Vec::new();
@@ -1509,12 +1532,19 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         self.begin_startup(adopted);
     }
 
-    /// Add `held` to its path's run, starting a new run when it does not
-    /// continue the old one. Whether RFC 3550 §A.1 validation now accepts
-    /// the run.
-    fn offer(&mut self, held: Held<D>, beyond: Option<i64>) -> bool {
+    /// Add `held` to the run that validates it, starting a new run when it
+    /// does not continue the old one. Whether RFC 3550 §A.1 validation now
+    /// accepts the run. A packet beyond the window keeps its own run: an
+    /// unrelated datagram on the same path must not reset the count that
+    /// places it.
+    fn offer_into(&mut self, held: Held<D>, beyond: Option<i64>, is_beyond: bool) -> bool {
         let index = held.path.0;
-        let continues = self.paths[index].run.as_ref().is_some_and(|run| {
+        let slot = if is_beyond {
+            &self.paths[index].beyond_run
+        } else {
+            &self.paths[index].run
+        };
+        let continues = slot.as_ref().is_some_and(|run| {
             run.ssrc == held.ssrc
                 && run
                     .packets
@@ -1522,17 +1552,32 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
                     .is_some_and(|last| last.seq.wrapping_next() == held.seq)
         });
         if !continues {
-            self.drop_run(index);
+            if is_beyond {
+                let run = self.paths[index].beyond_run.take();
+                self.report_dropped_run(run);
+            } else {
+                self.drop_run(index);
+            }
             let mut validity = SeqValidity::default();
             validity.new_source(held.seq.get());
-            self.paths[index].run = Some(Run {
+            let run = Run {
                 ssrc: held.ssrc,
                 validity,
                 packets: VecDeque::new(),
                 beyond: None,
-            });
+            };
+            if is_beyond {
+                self.paths[index].beyond_run = Some(run);
+            } else {
+                self.paths[index].run = Some(run);
+            }
         }
-        let Some(run) = &mut self.paths[index].run else {
+        let run = if is_beyond {
+            self.paths[index].beyond_run.as_mut()
+        } else {
+            self.paths[index].run.as_mut()
+        };
+        let Some(run) = run else {
             return false;
         };
         let verdict = run.validity.update_seq(held.seq.get());
@@ -1550,7 +1595,17 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     /// stream not adopted
     /// needs no report here, its path's departure was reported.
     fn drop_run(&mut self, index: usize) {
-        let Some(run) = self.paths[index].run.take() else {
+        let run = self.paths[index].run.take();
+        self.report_dropped_run(run);
+    }
+
+    fn drop_beyond_run(&mut self, index: usize) {
+        let beyond = self.paths[index].beyond_run.take();
+        self.report_dropped_run(beyond);
+    }
+
+    fn report_dropped_run(&mut self, run: Option<Run<D>>) {
+        let Some(run) = run else {
             return;
         };
         if run
@@ -1733,6 +1788,7 @@ impl<D: AsRef<[u8]>> Stage for SeamlessMerger<D> {
         self.flush();
         for index in 0..self.paths.len() {
             self.drop_run(index);
+            self.drop_beyond_run(index);
             if matches!(self.paths[index].standing, Standing::Joining(_)) {
                 self.paths[index].standing = Standing::Idle;
             }
@@ -2139,6 +2195,72 @@ mod tests {
         feed(&mut m, 0, 102, 13);
         m.finish().unwrap();
         assert_eq!(drain(&mut m), [Seen::Packet(102, 0)]);
+    }
+
+    /// A stale datagram between two far packets of a confirmed path must not
+    /// reset the validation that places them: the far pair advances the
+    /// path's count, so the next packet is placed after it, not a wrap early.
+    #[test]
+    fn a_stale_datagram_does_not_reset_a_confirmed_paths_far_run() {
+        let mut m = started(1, 4);
+        feed(&mut m, 0, 101, 11);
+        assert_eq!(drain(&mut m), [Seen::Packet(101, 0)]);
+        feed(&mut m, 0, 20_000, 11);
+        m.feed((PathId::new(0), rtp(102, SSRC + 1)), at(11))
+            .unwrap();
+        feed(&mut m, 0, 20_001, 11);
+        m.finish().unwrap();
+        assert_eq!(
+            drain(&mut m),
+            [
+                DEPARTED,
+                Seen::Lost(102, 19_895),
+                Seen::Lost(19_997, 3),
+                Seen::Packet(20_000, 0),
+                Seen::Packet(20_001, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_far_packet_then_restart_on_one_path_is_adopted() {
+        let mut m = started(1, 4);
+        feed(&mut m, 0, 101, 11);
+        feed(&mut m, 0, 20_000, 12);
+        let mut out = drain(&mut m);
+        for i in 0..40u16 {
+            m.feed(
+                (PathId::new(0), rtp(7_000 + i, SSRC + 1)),
+                at(20 + 50 * u64::from(i)),
+            )
+            .unwrap();
+            m.on_deadline(at(20 + 50 * u64::from(i))).unwrap();
+            out.extend(drain(&mut m));
+        }
+        m.on_deadline(at(100_000)).unwrap();
+        out.extend(drain(&mut m));
+        assert!(
+            out.contains(&RESYNC),
+            "never adopted: {out:?} held={}",
+            m.held()
+        );
+    }
+
+    #[test]
+    fn a_far_packet_then_restart_on_two_paths_keeps_both_paths_packets() {
+        let mut m = started(2, 4);
+        feed(&mut m, 0, 20_000, 12);
+        let restarted = |m: &mut SeamlessMerger<Vec<u8>>, path: usize, seq: u16, ms: u64| {
+            m.feed((PathId::new(path), rtp(seq, SSRC + 1)), at(ms))
+                .unwrap();
+        };
+        restarted(&mut m, 0, 7_000, 30);
+        restarted(&mut m, 1, 7_000, 31);
+        restarted(&mut m, 1, 7_001, 32);
+        restarted(&mut m, 0, 7_001, 33);
+        m.on_deadline(at(100)).unwrap();
+        let out = drain(&mut m);
+        assert!(out.contains(&Seen::Packet(7_000, 0)), "{out:?}");
     }
 
     /// The other path's copy of a packet beyond the window, left over when
