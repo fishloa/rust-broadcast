@@ -63,6 +63,8 @@
 
 ### Fixed
 
+- VP9 `vpcC` signalling: chromaSubsampling 0 and 1 both mean 4:2:0, a mismatch is reported when either subsampling bit differs, unknown bitstream range is not compared, and findings are deduplicated per field (#4543).
+
 - TS scrambled packets are no longer fed to the PES, SPS, key-frame and codec-signalling diagnostics, and the AVC/HEVC length-prefix check skips protected samples: neither reports a finding parsed from ciphertext (#4599).
 - The DASH validator's citations are ISO/IEC 23009-1:2026 (Tables 3, 10, 24), and an `S` that names a duration pattern (no `@d`) ends the running end time instead of being timed with a duration it does not have.
 
