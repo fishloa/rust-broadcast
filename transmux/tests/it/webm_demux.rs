@@ -1699,6 +1699,39 @@ fn a_vp8_track_is_configured_from_the_first_key_frame_that_parses() {
 }
 
 #[test]
+fn a_vp8_track_configured_by_a_last_key_frame_releases_held_frames_at_eof() {
+    let bytes = vp8_file(&[
+        (synth_mkv::KEYFRAME, &VP8_SHORT_KEYFRAME),
+        (0, &VP8_INTERFRAME),
+        (synth_mkv::KEYFRAME, &VP8_GOOD_KEYFRAME),
+    ]);
+    let media = demux_webm(&bytes).expect("a later key frame configures the track");
+    assert_eq!(media.tracks.len(), 1, "the track is announced");
+    assert!(
+        matches!(media.tracks[0].spec.config, CodecConfig::Vp8 { .. }),
+        "the later key frame supplied the dimensions"
+    );
+    assert_eq!(
+        media.tracks[0].samples.len(),
+        1,
+        "the configuring key frame is released"
+    );
+    assert!(
+        media.skipped.is_empty(),
+        "no track was abandoned: {:?}",
+        media.skipped
+    );
+    assert!(
+        media
+            .damages
+            .iter()
+            .all(|d| d.kind() != broadcast_core::damage::DamageKind::TrackDropped),
+        "no TrackDropped damage: {:?}",
+        media.damages
+    );
+}
+
+#[test]
 fn a_vp8_track_none_of_whose_key_frames_parse_is_still_refused() {
     let bytes = vp8_file(&[
         (synth_mkv::KEYFRAME, &VP8_SHORT_KEYFRAME),
