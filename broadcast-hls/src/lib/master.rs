@@ -8,9 +8,11 @@ use super::*;
 /// [`crate::Error::HlsParse`]. Tolerant mode keeps every readable value in
 /// the typed fields (using safe defaults where the wire value cannot be
 /// represented) and records the raw wire tokens in
-/// [`MediaRendition::source_attrs`], [`Variant::source_attrs`] and
-/// [`IFrameVariant::source_attrs`], so a separate validator can report one
-/// specific finding per rule instead of losing the model at parse time.
+/// [`TolerantMasterPlaylist::media_source`],
+/// [`TolerantMasterPlaylist::variant_source`] and
+/// [`TolerantMasterPlaylist::iframe_variant_source`], so a separate validator
+/// can report one specific finding per rule instead of losing the model at
+/// parse time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MasterPlaylistParseOptions {
@@ -383,6 +385,32 @@ impl MasterPlaylist {
         limits: &crate::limits::Limits,
         options: &MasterPlaylistParseOptions,
     ) -> Result<Self> {
+        Self::parse_detailed(input, limits, options).map(TolerantMasterPlaylist::into_playlist)
+    }
+
+    /// Parse a Multivariant Playlist tolerantly, keeping each source tag's
+    /// line and raw attributes available through
+    /// [`TolerantMasterPlaylist::media_source`],
+    /// [`TolerantMasterPlaylist::variant_source`] and
+    /// [`TolerantMasterPlaylist::iframe_variant_source`].
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::TooLarge`] when the input exceeds
+    /// `limits.max_playlist_bytes`; [`crate::Error::HlsParse`] when the text
+    /// cannot be read even tolerantly.
+    pub fn parse_tolerant(
+        input: &str,
+        limits: &crate::limits::Limits,
+    ) -> Result<TolerantMasterPlaylist> {
+        Self::parse_detailed(input, limits, &MasterPlaylistParseOptions::tolerant())
+    }
+
+    fn parse_detailed(
+        input: &str,
+        limits: &crate::limits::Limits,
+        options: &MasterPlaylistParseOptions,
+    ) -> Result<TolerantMasterPlaylist> {
         if input.len() > limits.max_playlist_bytes {
             return Err(Error::TooLarge {
                 what: "playlist bytes",
@@ -393,8 +421,11 @@ impl MasterPlaylist {
         // `0` (not `1`): see the identical comment in `MediaPlaylist::parse`.
         let mut version: u8 = 0;
         let mut variants: Vec<Variant> = Vec::new();
+        let mut variant_sources: Vec<SourceMeta> = Vec::new();
         let mut iframe_variants: Vec<IFrameVariant> = Vec::new();
+        let mut iframe_sources: Vec<SourceMeta> = Vec::new();
         let mut media: Vec<MediaRendition> = Vec::new();
+        let mut media_sources: Vec<SourceMeta> = Vec::new();
         let mut extra_tags: Vec<String> = Vec::new();
         let mut saw_extm3u = false;
         let mut pending_stream_inf: Option<PendingStreamInf> = None;
@@ -587,13 +618,8 @@ impl MasterPlaylist {
                     resolution,
                     uri,
                     extra_attrs,
-                    source_line: if options.is_tolerant() { line_no } else { 0 },
-                    source_attrs: if options.is_tolerant() {
-                        source_attrs(&attrs, &quoted)
-                    } else {
-                        Vec::new()
-                    },
                 });
+                iframe_sources.push(source_meta(options, line_no, &attrs, &quoted));
             } else if line == "#EXT-X-INDEPENDENT-SEGMENTS" {
                 independent_segments = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-START:") {
@@ -622,9 +648,10 @@ impl MasterPlaylist {
                     extra_attrs,
                 });
             } else if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA:") {
-                media.push(parse_media_rendition_with_options(
-                    rest, line_no, line, options,
-                )?);
+                let (rendition, source) =
+                    parse_media_rendition_with_options(rest, line_no, line, options)?;
+                media.push(rendition);
+                media_sources.push(source);
             } else if let Some(rest) = line.strip_prefix("#EXT") {
                 let _ = rest;
                 // A well-formed but still-unmodeled tag (e.g. #EXT-X-MEDIA):
@@ -692,17 +719,22 @@ impl MasterPlaylist {
                     subtitles,
                     closed_captions,
                     extra_attrs: extra_attrs_filtered,
-                    source_line: if options.is_tolerant() {
-                        stream_inf_line
-                    } else {
-                        0
-                    },
-                    source_attrs: if options.is_tolerant() {
-                        all_attrs
-                    } else {
-                        Vec::new()
-                    },
                 });
+                variant_sources.push(
+                    SourceMetaParts {
+                        line: if options.is_tolerant() {
+                            stream_inf_line
+                        } else {
+                            0
+                        },
+                        attrs: if options.is_tolerant() {
+                            all_attrs
+                        } else {
+                            Vec::new()
+                        },
+                    }
+                    .into(),
+                );
             }
         }
 
@@ -729,19 +761,24 @@ impl MasterPlaylist {
             check_rendition_groups(&media)?;
         }
 
-        Ok(MasterPlaylist {
-            version,
-            media,
-            variants,
-            iframe_variants,
-            extra_tags,
-            independent_segments,
-            start,
-            defines,
-            session_data,
-            session_keys,
-            content_steering,
-        })
+        Ok(TolerantMasterPlaylist::new(
+            MasterPlaylist {
+                version,
+                media,
+                variants,
+                iframe_variants,
+                extra_tags,
+                independent_segments,
+                start,
+                defines,
+                session_data,
+                session_keys,
+                content_steering,
+            },
+            media_sources,
+            variant_sources,
+            iframe_sources,
+        ))
     }
 
     /// Compute the minimum `#EXT-X-VERSION` this Multivariant Playlist's
@@ -882,7 +919,7 @@ fn parse_master_attrs(
 }
 
 /// A validation error is swallowed in tolerant mode; the raw wire token
-/// remains in `source_attrs` for a validator to report.
+/// remains in the preserved source attributes for a validator to report.
 fn tolerant_result(value: Result<()>, options: &MasterPlaylistParseOptions) -> Result<()> {
     match value {
         Ok(()) => Ok(()),
@@ -906,7 +943,7 @@ fn tolerant_yes_no(
 
 /// Like [`filter_extra_attrs`], but never rejects an attribute value whose
 /// wire form needs canonicalisation: tolerant mode keeps the raw token in
-/// `source_attrs` and does not fail the whole read.
+/// preserved source attributes and does not fail the whole read.
 fn filter_extra_attrs_tolerant(
     attrs: &BTreeMap<String, String>,
     known: &[&str],
@@ -927,7 +964,7 @@ fn filter_extra_attrs_tolerant(
 }
 
 /// A required attribute that is absent in tolerant mode becomes an empty
-/// string in the typed field; the raw `source_attrs` still records absence.
+/// string in the typed field; the raw source attributes still record absence.
 fn tolerant_string(value: Result<String>, options: &MasterPlaylistParseOptions) -> Result<String> {
     match value {
         Ok(value) => Ok(value),
@@ -948,6 +985,36 @@ fn tolerant_value<T>(
         Err(_) if options.is_tolerant() => Ok(default()),
         Err(err) => Err(err),
     }
+}
+
+/// Source metadata collected while parsing, later moved into
+/// [`TolerantMasterPlaylist`].
+struct SourceMetaParts {
+    line: usize,
+    attrs: Vec<(String, AttrValue)>,
+}
+
+impl From<SourceMetaParts> for SourceMeta {
+    fn from(parts: SourceMetaParts) -> Self {
+        Self::new(parts.line, parts.attrs)
+    }
+}
+
+fn source_meta(
+    options: &MasterPlaylistParseOptions,
+    line: usize,
+    attrs: &BTreeMap<String, String>,
+    names: &AttributeNames,
+) -> SourceMeta {
+    SourceMetaParts {
+        line: if options.is_tolerant() { line } else { 0 },
+        attrs: if options.is_tolerant() {
+            source_attrs(attrs, names)
+        } else {
+            Vec::new()
+        },
+    }
+    .into()
 }
 
 /// All attributes in sorted name order with their wire quoting preserved.
@@ -1062,7 +1129,7 @@ fn parse_media_rendition_with_options(
     line_no: usize,
     line: &str,
     options: &MasterPlaylistParseOptions,
-) -> Result<MediaRendition> {
+) -> Result<(MediaRendition, SourceMeta)> {
     let tolerant = options.is_tolerant();
     let (attrs, quoted) = parse_master_attrs(rest, options)?;
 
@@ -1161,12 +1228,9 @@ fn parse_media_rendition_with_options(
         if media_type == MediaType::ClosedCaptions {
             match InstreamId::parse_closed_captions(v) {
                 Ok(id) => Some(id),
-                Err(err) if tolerant => {
-                    // Keep a readable typed value for a validator that reads
-                    // `source_attrs` to report the invalid token.
-                    let _ = err;
-                    None
-                }
+                // Keep a readable typed value for a validator that reads
+                // the preserved source attributes to report the token.
+                Err(_) if tolerant => None,
                 Err(err) => return Err(err),
             }
         } else {
@@ -1260,17 +1324,12 @@ fn parse_media_rendition_with_options(
         characteristics,
         channels,
         extra_attrs,
-        source_line: if tolerant { line_no } else { 0 },
-        source_attrs: if tolerant {
-            source_attrs(&attrs, &quoted)
-        } else {
-            Vec::new()
-        },
     };
+    let source = source_meta(options, line_no, &attrs, &quoted);
     if !tolerant {
         validate_media_rendition(&rendition, (line_no, line))?;
     }
-    Ok(rendition)
+    Ok((rendition, source))
 }
 
 /// Auto-detect init-segment changes across a sequence of segments and mark the

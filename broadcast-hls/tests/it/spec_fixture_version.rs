@@ -321,7 +321,6 @@ fn query_param_define_triggers_row_11_when_built_programmatically() {
             subtitles: None,
             closed_captions: None,
             extra_attrs: vec![],
-            ..Default::default()
         }],
         defines: vec![Define::QueryParam {
             name: "token".into(),

@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `MasterPlaylist::parse_with_options` and `MasterPlaylistParseOptions::tolerant` extend the existing parser with a tolerant read of `#EXT-X-MEDIA`, `#EXT-X-STREAM-INF` and `#EXT-X-I-FRAME-STREAM-INF`: typed fields keep safe defaults while `source_line` and `source_attrs` preserve the wire values and quoted/bare form for validators. Strict `parse` is unchanged (#4878).
+- `MasterPlaylist::parse_with_options` and `MasterPlaylistParseOptions::tolerant` extend the existing parser with a tolerant read of `#EXT-X-MEDIA`, `#EXT-X-STREAM-INF` and `#EXT-X-I-FRAME-STREAM-INF`: typed fields keep safe defaults where the wire value cannot be represented. Strict `parse` is unchanged (#4878).
+- `MasterPlaylist::parse_tolerant` returns a `TolerantMasterPlaylist`; `media_source`, `variant_source` and `iframe_variant_source` expose each entry's 1-based source line and original, quoted/bare attributes through `SourceMeta`. The public `MediaRendition`, `Variant` and `IFrameVariant` structs keep their original field sets, so existing struct literals and pattern matches still compile (#4878).
 
 ### Documentation
 

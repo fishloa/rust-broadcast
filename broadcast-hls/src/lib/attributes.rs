@@ -1694,7 +1694,7 @@ pub enum ClosedCaptionsRef {
 
 /// A single `#EXT-X-MEDIA` rendition entry in a multivariant playlist
 /// (RFC 8216bis §4.4.6.1).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct MediaRendition {
     /// `TYPE` attribute (REQUIRED).
@@ -1729,18 +1729,10 @@ pub struct MediaRendition {
     pub channels: Option<String>,
     /// Unmodeled attributes, retained for forward-compat / `REQ-` scanning.
     pub extra_attrs: Vec<(String, AttrValue)>,
-    /// 1-based source line of the `#EXT-X-MEDIA` tag this entry came from
-    /// (`0` for a programmatically constructed entry). Ignored by
-    /// [`PartialEq`] so parse -> render -> parse stays equal.
-    pub source_line: usize,
-    /// Every attribute on the source tag, sorted by name, with its original
-    /// quoted-vs-bare form. A validator reads this to report a specific
-    /// finding even when the typed fields hold a safe default.
-    pub source_attrs: Vec<(String, AttrValue)>,
 }
 
 /// A variant stream entry in a master playlist.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Variant {
     /// `BANDWIDTH` in bits per second.
     pub bandwidth: u32,
@@ -1781,13 +1773,6 @@ pub struct Variant {
     /// Unmodeled attributes, retained so `REQ-` prefixed names can fire
     /// RFC 8216bis §8 row 12. Sorted by name on parse (deterministic).
     pub extra_attrs: Vec<(String, AttrValue)>,
-    /// 1-based source line of the `#EXT-X-STREAM-INF` tag (and its URI
-    /// line) this entry came from (`0` when constructed). Ignored by
-    /// [`PartialEq`] so parse -> render -> parse stays equal.
-    pub source_line: usize,
-    /// Every attribute on the source tag, sorted by name, with its original
-    /// quoted-vs-bare form.
-    pub source_attrs: Vec<(String, AttrValue)>,
 }
 
 /// An I-frame-only rendition entry for a master playlist — RFC 8216 §4.3.4.3
@@ -1798,7 +1783,7 @@ pub struct Variant {
 /// ```text
 /// #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=<n>[,CODECS="<c>"][,RESOLUTION=<w>x<h>],URI="<uri>"
 /// ```
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct IFrameVariant {
     /// `BANDWIDTH` in bits per second (required).
     pub bandwidth: u32,
@@ -1815,64 +1800,6 @@ pub struct IFrameVariant {
     /// Unmodeled attributes, retained so `REQ-` prefixed names can fire
     /// RFC 8216bis §8 row 12. Sorted by name on parse (deterministic).
     pub extra_attrs: Vec<(String, AttrValue)>,
-    /// 1-based source line of the `#EXT-X-I-FRAME-STREAM-INF` tag this
-    /// entry came from (`0` when constructed). Ignored by [`PartialEq`] so
-    /// parse -> render -> parse stays equal.
-    pub source_line: usize,
-    /// Every attribute on the source tag, sorted by name, with its original
-    /// quoted-vs-bare form.
-    pub source_attrs: Vec<(String, AttrValue)>,
-}
-
-impl PartialEq for MediaRendition {
-    fn eq(&self, other: &Self) -> bool {
-        self.media_type == other.media_type
-            && self.uri == other.uri
-            && self.group_id == other.group_id
-            && self.language == other.language
-            && self.assoc_language == other.assoc_language
-            && self.name == other.name
-            && self.stable_rendition_id == other.stable_rendition_id
-            && self.default == other.default
-            && self.autoselect == other.autoselect
-            && self.forced == other.forced
-            && self.instream_id == other.instream_id
-            && self.bit_depth == other.bit_depth
-            && self.sample_rate == other.sample_rate
-            && self.characteristics == other.characteristics
-            && self.channels == other.channels
-            && self.extra_attrs == other.extra_attrs
-            && self.source_attrs == other.source_attrs
-    }
-}
-
-impl PartialEq for Variant {
-    fn eq(&self, other: &Self) -> bool {
-        self.bandwidth == other.bandwidth
-            && self.average_bandwidth == other.average_bandwidth
-            && self.frame_rate == other.frame_rate
-            && self.codecs == other.codecs
-            && self.resolution == other.resolution
-            && self.uri == other.uri
-            && self.audio == other.audio
-            && self.video == other.video
-            && self.subtitles == other.subtitles
-            && self.closed_captions == other.closed_captions
-            && self.extra_attrs == other.extra_attrs
-            && self.source_attrs == other.source_attrs
-    }
-}
-
-impl PartialEq for IFrameVariant {
-    fn eq(&self, other: &Self) -> bool {
-        self.bandwidth == other.bandwidth
-            && self.average_bandwidth == other.average_bandwidth
-            && self.codecs == other.codecs
-            && self.resolution == other.resolution
-            && self.uri == other.uri
-            && self.extra_attrs == other.extra_attrs
-            && self.source_attrs == other.source_attrs
-    }
 }
 
 /// A master playlist (`#EXTM3U` / `#EXT-X-STREAM-INF` / ...).
@@ -1928,6 +1855,116 @@ pub struct MasterPlaylist {
     /// `#EXT-X-CONTENT-STEERING` (RFC 8216bis §4.4.6.6, issue #872) — at most
     /// one per Playlist.
     pub content_steering: Option<ContentSteering>,
+}
+
+/// One entry's wire metadata, parallel to the typed model.
+///
+/// Lines are 1-based; `0` means the entry was built programmatically. The
+/// attributes keep their original quoted/bare form, sorted by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceMeta {
+    source_line: usize,
+    source_attrs: Vec<(String, AttrValue)>,
+}
+
+impl SourceMeta {
+    pub(super) fn new(source_line: usize, source_attrs: Vec<(String, AttrValue)>) -> Self {
+        Self {
+            source_line,
+            source_attrs,
+        }
+    }
+
+    /// The 1-based line of the source tag, or `0` when built in code.
+    #[must_use]
+    pub const fn line(&self) -> usize {
+        self.source_line
+    }
+
+    /// Every attribute of the source tag, sorted by name.
+    #[must_use]
+    pub fn attrs(&self) -> &[(String, AttrValue)] {
+        &self.source_attrs
+    }
+}
+
+/// A tolerant Multivariant read with the raw wire metadata kept alongside
+/// the typed model.
+///
+/// [`MasterPlaylist::parse_tolerant`] returns this so a validator can report
+/// a specific finding even where the typed fields must hold a safe default.
+/// The metadata is deliberately *not* stored on [`Variant`] or
+/// [`IFrameVariant`]: those structs have public fields, so adding one would
+/// break callers that construct them with a struct literal.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct TolerantMasterPlaylist {
+    playlist: MasterPlaylist,
+    media: Vec<SourceMeta>,
+    variants: Vec<SourceMeta>,
+    iframe_variants: Vec<SourceMeta>,
+}
+
+impl TolerantMasterPlaylist {
+    pub(super) fn new(
+        playlist: MasterPlaylist,
+        media: Vec<SourceMeta>,
+        variants: Vec<SourceMeta>,
+        iframe_variants: Vec<SourceMeta>,
+    ) -> Self {
+        Self {
+            playlist,
+            media,
+            variants,
+            iframe_variants,
+        }
+    }
+
+    /// The typed model.
+    #[must_use]
+    pub const fn playlist(&self) -> &MasterPlaylist {
+        &self.playlist
+    }
+
+    /// Consume the wrapper, keeping the typed model.
+    #[must_use]
+    pub fn into_playlist(self) -> MasterPlaylist {
+        self.playlist
+    }
+
+    /// Source metadata of the `#EXT-X-MEDIA` entry at `index`.
+    #[must_use]
+    pub fn media_source(&self, index: usize) -> Option<&SourceMeta> {
+        self.media.get(index)
+    }
+
+    /// Source metadata of the `#EXT-X-STREAM-INF` entry at `index`.
+    #[must_use]
+    pub fn variant_source(&self, index: usize) -> Option<&SourceMeta> {
+        self.variants.get(index)
+    }
+
+    /// Source metadata of the `#EXT-X-I-FRAME-STREAM-INF` entry at `index`.
+    #[must_use]
+    pub fn iframe_variant_source(&self, index: usize) -> Option<&SourceMeta> {
+        self.iframe_variants.get(index)
+    }
+}
+
+impl core::ops::Deref for TolerantMasterPlaylist {
+    type Target = MasterPlaylist;
+
+    fn deref(&self) -> &Self::Target {
+        &self.playlist
+    }
+}
+
+impl PartialEq for TolerantMasterPlaylist {
+    /// Source metadata is a view of the original text, not part of the model:
+    /// a render and re-parse stays equal even though line numbers move.
+    fn eq(&self, other: &Self) -> bool {
+        self.playlist == other.playlist
+    }
 }
 
 /// A parsed but not-yet-closed `#EXT-X-STREAM-INF` — `(bandwidth,
