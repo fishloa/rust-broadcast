@@ -521,3 +521,82 @@ fn uncovered_strict_parse_errors_survive_other_findings() {
         );
     }
 }
+
+/// A typed `EXT-X-MEDIA` failure is recognised from the error variant and
+/// kind, not from substrings of the parser's message (issue #4878 round 3).
+#[test]
+fn strict_media_violations_are_reported_with_typed_kinds() {
+    let cases: &[(&str, &str, &str, &str)] = &[
+        ("missing_type", "TYPE=AUDIO,", "", "missing_type"),
+        ("invalid_type", "TYPE=AUDIO", "TYPE=BOGUS", "invalid_type"),
+        ("missing_name", "NAME=\"English\",", "", "missing_name"),
+        (
+            "default_autoselect",
+            "DEFAULT=YES,AUTOSELECT=YES",
+            "DEFAULT=YES,AUTOSELECT=NO",
+            "default_autoselect",
+        ),
+        (
+            "forced",
+            "AUTOSELECT=YES,LANGUAGE=\"en\"",
+            "AUTOSELECT=YES,FORCED=YES,LANGUAGE=\"en\"",
+            "forced",
+        ),
+    ];
+    for (name, find, replace, expected_kind) in cases {
+        let text = base().replacen(find, replace, 1);
+        assert_ne!(text, base(), "{name}: fixture edit did not apply");
+        let strict = match broadcast_hls::MasterPlaylist::parse(&text, &test_harness::limits::hls())
+        {
+            Err(err) => err,
+            Ok(_) => panic!("{name}: expected a strict failure"),
+        };
+        assert!(
+            matches!(
+                &strict,
+                broadcast_hls::Error::MasterAttributeViolation { .. }
+            ),
+            "{name}: expected a typed master-attribute error, got {strict:?}"
+        );
+        assert_eq!(
+            strict.master_attribute_violation_kind_name(),
+            Some(*expected_kind),
+            "{name}: unexpected violation kind"
+        );
+        let report = report_for(&text);
+        assert!(
+            !has(&report, "hls-parse-error"),
+            "{name}: covered typed failure was duplicated: {:?}",
+            report.findings()
+        );
+    }
+}
+
+/// An uncovered strict failure stays visible as `hls-parse-error` even when
+/// the tolerant read also emitted unrelated findings (issue #4878 round 3).
+#[test]
+fn typed_violation_does_not_hide_uncovered_parse_error() {
+    let text = base()
+        .replacen("AUDIO=\"aac\"", "AUDIO=\"missing\"", 4)
+        .replace(
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+            "#EXT-X-STREAM-INF:BANDWIDTH=bad",
+        );
+    let strict = broadcast_hls::MasterPlaylist::parse(&text, &test_harness::limits::hls())
+        .expect_err("bad BANDWIDTH must fail strict parse");
+    assert!(
+        matches!(strict, broadcast_hls::Error::HlsParse { .. }),
+        "uncovered failure must remain a generic parse error, got {strict:?}"
+    );
+    let report = report_for(&text);
+    assert!(
+        has(&report, "hls-media-dangling-group"),
+        "unrelated finding must still be emitted: {:?}",
+        report.findings()
+    );
+    assert!(
+        has(&report, "hls-parse-error"),
+        "uncovered parse error was hidden: {:?}",
+        report.findings()
+    );
+}

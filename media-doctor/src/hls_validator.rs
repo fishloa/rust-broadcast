@@ -188,87 +188,64 @@ pub fn check_hls_playlist(text: &str, report: &mut Report, limits: &broadcast_hl
 /// A bad variant `BANDWIDTH`, `RESOLUTION` or `FRAME-RATE`, or an I-frame
 /// variant without `URI`, has no rule in this table: an unrelated finding
 /// must not hide the parse error. The `EXT-X-MEDIA` attribute rules do cover
-/// the strict failures they name (the parser does not attach a source line
-/// to every attribute-list error).
+/// the strict failures they name; the parser reports those with a typed
+/// rule kind rather than prose that would have to be string-matched.
 fn strict_failure_is_covered(err: &broadcast_hls::Error, findings: &[Finding]) -> bool {
-    let message = alloc::format!("{err}");
-    // The strict parser also prints the offending tag line, which can carry
-    // unrelated attributes, so test the parser's own reason before scanning
-    // the tag text. Ordered from the most specific reason to the most generic.
-    let rules: &[&str] = if message.contains("URI MUST NOT be present when TYPE is CLOSED-CAPTIONS")
-    {
-        &["hls-media-closed-captions-uri"]
-    } else if message.contains("missing required TYPE") {
-        &["hls-media-missing-type"]
-    } else if message.contains("invalid TYPE") {
-        &["hls-media-invalid-type"]
-    } else if message.contains("missing required GROUP-ID") {
-        &["hls-media-missing-group-id"]
-    } else if message.contains("missing required NAME") {
-        &["hls-media-missing-name"]
-    } else if message.contains("INSTREAM-ID") {
-        &[
+    let rules: &[&str] = match err {
+        broadcast_hls::Error::MasterAttributeViolation { .. } => {
+            match err.master_attribute_violation_kind_name() {
+                Some("missing_type") => &["hls-media-missing-type"],
+                Some("invalid_type") => &["hls-media-invalid-type"],
+                Some("missing_group_id") => &["hls-media-missing-group-id"],
+                Some("missing_name") => &["hls-media-missing-name"],
+                Some("closed_captions_uri") => &["hls-media-closed-captions-uri"],
+                Some("instream_id") => &[
+                    "hls-media-missing-instream-id",
+                    "hls-media-invalid-instream-id",
+                    "hls-media-invalid-other-instream-id",
+                ],
+                Some("stable_rendition_id") => &["hls-media-invalid-stable-rendition-id"],
+                Some("bit_depth") => &["hls-media-bit-depth-on-non-audio"],
+                Some("sample_rate") => &["hls-media-sample-rate-on-non-audio"],
+                Some("characteristics") => &["hls-media-accessibility-characteristics"],
+                Some("default_autoselect") => &[
+                    "hls-media-invalid-boolean",
+                    "hls-media-default-without-autoselect",
+                    "hls-media-accessibility-not-autoselect",
+                    "hls-media-forced-not-autoselect",
+                ],
+                Some("forced") => &[
+                    "hls-media-forced-on-non-subtitles",
+                    "hls-media-forced-not-autoselect",
+                ],
+                Some("language") => &["hls-media-invalid-language", "hls-media-missing-language"],
+                Some("duplicate_name") => &["hls-media-duplicate-name"],
+                Some("duplicate_default") => &["hls-media-duplicate-default"],
+                // An unrecognised kind is not evidence that a rule covered it.
+                _ => return false,
+            }
+        }
+        broadcast_hls::Error::DuplicateNameInGroup { .. } => &["hls-media-duplicate-name"],
+        broadcast_hls::Error::DuplicateDefaultInGroup { .. } => &["hls-media-duplicate-default"],
+        broadcast_hls::Error::InvalidInstreamId { .. }
+        | broadcast_hls::Error::InstreamIdTypeMismatch { .. } => &[
             "hls-media-missing-instream-id",
             "hls-media-invalid-instream-id",
             "hls-media-invalid-other-instream-id",
-        ]
-    } else if message.contains("STABLE-RENDITION-ID") {
-        &["hls-media-invalid-stable-rendition-id"]
-    } else if message.contains("BIT-DEPTH") {
-        &["hls-media-bit-depth-on-non-audio"]
-    } else if message.contains("SAMPLE-RATE") {
-        &["hls-media-sample-rate-on-non-audio"]
-    } else if message.contains("CHARACTERISTICS") {
-        &["hls-media-accessibility-characteristics"]
-    } else if message.contains("more than one DEFAULT=YES member") {
-        &["hls-media-duplicate-default"]
-    } else if message.contains("FORCED") {
-        &[
+        ],
+        broadcast_hls::Error::InvalidYesNo { attribute, .. } if *attribute == "FORCED" => &[
             "hls-media-forced-on-non-subtitles",
             "hls-media-forced-not-autoselect",
-        ]
-    } else if message.contains("DEFAULT") || message.contains("AUTOSELECT") {
-        &[
+        ][..],
+        broadcast_hls::Error::InvalidYesNo { .. } => &[
             "hls-media-invalid-boolean",
             "hls-media-default-without-autoselect",
             "hls-media-accessibility-not-autoselect",
             "hls-media-forced-not-autoselect",
-        ]
-    } else if message.contains("LANGUAGE") {
-        &["hls-media-invalid-language", "hls-media-missing-language"]
-    } else if message.contains("more than one member named") {
-        &["hls-media-duplicate-name"]
-    } else if message.contains("GROUP-ID") {
-        &["hls-media-missing-group-id"]
-    } else if message.contains("NAME") {
-        &["hls-media-missing-name", "hls-media-duplicate-name"]
-    } else if message.contains("TYPE") {
-        &["hls-media-missing-type", "hls-media-invalid-type"]
-    } else if message.contains("EXT-X-MEDIA") {
-        &[
-            "hls-media-missing-type",
-            "hls-media-invalid-type",
-            "hls-media-missing-group-id",
-            "hls-media-missing-name",
-            "hls-media-duplicate-name",
-            "hls-media-duplicate-default",
-            "hls-media-default-without-autoselect",
-            "hls-media-invalid-boolean",
-            "hls-media-invalid-stable-rendition-id",
-            "hls-media-missing-instream-id",
-            "hls-media-invalid-instream-id",
-            "hls-media-invalid-other-instream-id",
-            "hls-media-closed-captions-uri",
-            "hls-media-invalid-language",
-            "hls-media-missing-language",
-            "hls-media-accessibility-not-autoselect",
-            "hls-media-accessibility-characteristics",
-            "hls-media-forced-not-autoselect",
-        ]
-    } else {
-        // BANDWIDTH, RESOLUTION, FRAME-RATE, a missing I-frame URI, etc.
-        // have no rule here; their strict failure must stay visible.
-        return false;
+        ],
+        // BANDWIDTH, RESOLUTION, FRAME-RATE, a missing I-frame URI and other
+        // failures outside the EXT-X-MEDIA rule table stay visible.
+        _ => return false,
     };
     findings.iter().any(|f| rules.contains(&f.rule_id.as_str()))
 }
@@ -279,7 +256,8 @@ fn report_parse_error(err: &broadcast_hls::Error, kind: &str, report: &mut Repor
     // itself (RFC 8216bis §4.2); a validator that reports "failed to parse"
     // with no location is exactly the useless case (audit MD-W11).
     let line = match err {
-        broadcast_hls::Error::HlsParse { line_no, .. } => *line_no,
+        broadcast_hls::Error::HlsParse { line_no, .. }
+        | broadcast_hls::Error::MasterAttributeViolation { line_no, .. } => *line_no,
         _ => 1,
     };
     report.push(Finding::new(
@@ -618,9 +596,8 @@ struct RenditionView<'a> {
 fn view(pl: &TolerantMasterPlaylist) -> Vec<RenditionView<'_>> {
     pl.media
         .iter()
-        .enumerate()
-        .map(|(index, m)| {
-            let source = pl.media_source(index).expect("one source per rendition");
+        .zip((0..pl.media.len()).filter_map(|index| pl.media_source(index)))
+        .map(|(m, source)| {
             let attrs = source.attrs();
             RenditionView {
                 source_line: source.line(),
@@ -1098,8 +1075,11 @@ fn group_exists(views: &[RenditionView<'_>], t: MediaType, gid: &str) -> bool {
 
 fn check_variants(pl: &TolerantMasterPlaylist, views: &[RenditionView<'_>], report: &mut Report) {
     let mut none_lines = Vec::new();
-    for (index, v) in pl.variants.iter().enumerate() {
-        let source = pl.variant_source(index).expect("one source per variant");
+    for (v, source) in pl
+        .variants
+        .iter()
+        .zip((0..pl.variants.len()).filter_map(|index| pl.variant_source(index)))
+    {
         let attrs = source.attrs();
         let line = source.line();
         let refs = [
@@ -1137,8 +1117,11 @@ fn check_variants(pl: &TolerantMasterPlaylist, views: &[RenditionView<'_>], repo
     }
 
     if !none_lines.is_empty() && none_lines.len() != pl.variants.len() {
-        for (index, _) in pl.variants.iter().enumerate() {
-            let source = pl.variant_source(index).expect("one source per variant");
+        for (_, source) in pl
+            .variants
+            .iter()
+            .zip((0..pl.variants.len()).filter_map(|index| pl.variant_source(index)))
+        {
             let is_none = source.attrs().iter().any(|(n, val)| {
                 n == "CLOSED-CAPTIONS" && !val.is_quoted() && val.as_str() == "NONE"
             });
@@ -1155,10 +1138,8 @@ fn check_variants(pl: &TolerantMasterPlaylist, views: &[RenditionView<'_>], repo
 
     // §4.4.6.3: an I-FRAME-STREAM-INF VIDEO attribute names a rendition
     // group which must be declared with TYPE=VIDEO.
-    for (index, _) in pl.iframe_variants.iter().enumerate() {
-        let source = pl
-            .iframe_variant_source(index)
-            .expect("one source per I-frame variant");
+    for source in (0..pl.iframe_variants.len()).filter_map(|index| pl.iframe_variant_source(index))
+    {
         if let Some(gid) = group_ref(source.attrs(), "VIDEO")
             && !group_exists(views, MediaType::Video, &gid)
         {

@@ -648,12 +648,19 @@ impl MasterPlaylist {
                     extra_attrs,
                 });
             } else if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA:") {
-                let (rendition, source) =
-                    parse_media_rendition_with_options(rest, line_no, line, options)?;
+                let (rendition, source) = parse_media_rendition_with_options(
+                    rest, line_no, line, options,
+                )
+                .map_err(|err| {
+                    if options.is_tolerant() {
+                        err
+                    } else {
+                        classify_media_attribute_error(err, line_no, line)
+                    }
+                })?;
                 media.push(rendition);
                 media_sources.push(source);
-            } else if let Some(rest) = line.strip_prefix("#EXT") {
-                let _ = rest;
+            } else if line.strip_prefix("#EXT").is_some() {
                 // A well-formed but still-unmodeled tag (e.g. #EXT-X-MEDIA):
                 // preserve verbatim (forward-compat, and the substrate
                 // `computed_version` scans for §8 rows 7/12/13), mirroring
@@ -918,8 +925,8 @@ fn parse_master_attrs(
     }
 }
 
-/// A validation error is swallowed in tolerant mode; the raw wire token
-/// remains in the preserved source attributes for a validator to report.
+/// The raw wire token remains in the preserved source attributes for a
+/// validator to report.
 fn tolerant_result(value: Result<()>, options: &MasterPlaylistParseOptions) -> Result<()> {
     match value {
         Ok(()) => Ok(()),
@@ -1124,6 +1131,78 @@ pub(super) fn check_rendition_groups(media: &[MediaRendition]) -> Result<()> {
     Ok(())
 }
 
+/// Attach a typed `EXT-X-MEDIA` rule kind to a strict parse failure.
+///
+/// The input errors come from this crate's own attribute helpers, each of
+/// which names the attribute in its reason or typed field; anything that is
+/// not one of the known `EXT-X-MEDIA` rules stays untouched so it remains
+/// visible to a validator (e.g. a variant URI failure).
+fn classify_media_attribute_error(err: Error, line_no: usize, line: &str) -> Error {
+    use crate::error::MasterAttributeViolationKind as K;
+    if matches!(err, Error::MasterAttributeViolation { .. }) {
+        return err;
+    }
+    let reason = alloc::format!("{err}");
+    let kind = match &err {
+        Error::InvalidQuotedString { what, .. } | Error::InvalidUri { what, .. } => {
+            if what.contains("STABLE-RENDITION-ID") {
+                K::StableRenditionId
+            } else if what.contains("LANGUAGE") {
+                K::Language
+            } else if what.contains("INSTREAM-ID") {
+                K::InstreamId
+            } else if what.contains("CHARACTERISTICS") {
+                K::Characteristics
+            } else if what.contains("URI") {
+                K::Uri
+            } else if what.contains("GROUP-ID") {
+                K::MissingGroupId
+            } else if what.contains("NAME") {
+                K::MissingName
+            } else {
+                return err;
+            }
+        }
+        Error::HlsParse { reason, .. } => {
+            if reason.contains("TYPE is CLOSED-CAPTIONS") && reason.contains("URI") {
+                K::ClosedCaptionsUri
+            } else if reason.contains("missing required TYPE") {
+                K::MissingType
+            } else if reason.contains("invalid TYPE") {
+                K::InvalidType
+            } else if reason.contains("GROUP-ID") {
+                K::MissingGroupId
+            } else if reason.contains("NAME") && !reason.contains("DEFAULT") {
+                K::MissingName
+            } else if reason.contains("INSTREAM-ID") {
+                K::InstreamId
+            } else if reason.contains("STABLE-RENDITION-ID") {
+                K::StableRenditionId
+            } else if reason.contains("BIT-DEPTH") {
+                K::BitDepth
+            } else if reason.contains("SAMPLE-RATE") {
+                K::SampleRate
+            } else if reason.contains("CHANNELS") {
+                K::Channels
+            } else if reason.contains("CHARACTERISTICS") {
+                K::Characteristics
+            } else if reason.contains("FORCED") {
+                K::Forced
+            } else if reason.contains("DEFAULT") || reason.contains("AUTOSELECT") {
+                K::DefaultAutoselect
+            } else if reason.contains("LANGUAGE") || reason.contains("ASSOC-LANGUAGE") {
+                K::Language
+            } else if reason.contains("EXT-X-MEDIA URI") {
+                K::Uri
+            } else {
+                return err;
+            }
+        }
+        _ => return err,
+    };
+    Error::master_attribute_violation(line_no, line, kind, reason)
+}
+
 fn parse_media_rendition_with_options(
     rest: &str,
     line_no: usize,
@@ -1191,6 +1270,12 @@ fn parse_media_rendition_with_options(
     }
 
     let stable_rendition_id = attrs.get("STABLE-RENDITION-ID").cloned();
+    if let Some(sri) = &stable_rendition_id {
+        tolerant_result(
+            validate_quoted_string(sri, "EXT-X-MEDIA STABLE-RENDITION-ID"),
+            options,
+        )?;
+    }
 
     // DEFAULT / AUTOSELECT
     let default = tolerant_yes_no(&attrs, "DEFAULT", options)?.unwrap_or(false);

@@ -2899,3 +2899,72 @@ fn tolerant_master_round_trip_keeps_the_typed_model() {
     assert_eq!(first, second);
     assert_eq!(first.playlist(), second.playlist());
 }
+
+/// Strict Multivariant parsing identifies `EXT-X-MEDIA` failures by rule
+/// kind, while variant failures stay generic (issue #4878 round 3).
+#[test]
+fn strict_master_media_failures_carry_typed_violation_kinds() {
+    let cases: &[(&str, &str)] = &[
+        ("#EXTM3U\n#EXT-X-MEDIA:GROUP-ID=g,NAME=n\n", "missing_type"),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=BOGUS,GROUP-ID=g,NAME=n\n",
+            "invalid_type",
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,NAME=n\n",
+            "missing_group_id",
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g\n",
+            "missing_name",
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=g,NAME=n,INSTREAM-ID=\"CC1\",URI=\"cc.m3u8\"\n",
+            "closed_captions_uri",
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=g,NAME=n\n",
+            "instream_id",
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=g,NAME=n,BIT-DEPTH=16\n",
+            "bit_depth",
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=g,NAME=n,SAMPLE-RATE=48000\n",
+            "sample_rate",
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g,NAME=n,DEFAULT=YES,AUTOSELECT=NO\n",
+            "default_autoselect",
+        ),
+        (
+            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g,NAME=n,FORCED=YES\n",
+            "forced",
+        ),
+    ];
+    for (text, expected) in cases {
+        let err = MasterPlaylist::parse(text, &test_limits())
+            .expect_err("strict parse must reject the malformed EXT-X-MEDIA");
+        assert!(
+            matches!(&err, Error::MasterAttributeViolation { .. }),
+            "{expected}: expected a typed master-attribute error, got {err:?}"
+        );
+        assert_eq!(
+            err.master_attribute_violation_kind_name(),
+            Some(*expected),
+            "{text}"
+        );
+    }
+
+    // Uncovered variant failures keep the generic parse error.
+    let err = MasterPlaylist::parse(
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=bad\nlow.m3u8\n",
+        &test_limits(),
+    )
+    .expect_err("bad BANDWIDTH must be rejected");
+    assert!(
+        matches!(err, Error::HlsParse { .. }),
+        "variant failures must stay HlsParse, got {err:?}"
+    );
+}
