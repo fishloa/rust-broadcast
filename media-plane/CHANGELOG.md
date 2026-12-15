@@ -10,7 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The streaming file reader maps a Matroska demuxer refusing every track to `FileReaderError::NoPlayableSamples`, keeping the file-source error contract.
 
-
 ### Removed
 
 - The unused optional `serde` dependency is gone; the feature remains a no-op so enabling it does not break the current epoch. Its only user was the already-removed `TsHlsIdrFallback` `Deserialize` impl (#4566).
