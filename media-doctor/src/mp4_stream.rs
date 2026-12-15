@@ -11,6 +11,8 @@ use std::io::{self, Seek, SeekFrom};
 
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig};
 
+use broadcast_bitstream::vp9::Vp9Limits;
+
 use crate::container_codec::ContainerCodecChecker;
 use crate::report::Report;
 
@@ -20,13 +22,14 @@ pub fn check_mp4_file(
     len: u64,
     report: &mut Report,
     limits: isobmff::Limits,
+    vp9_limits: &Vp9Limits,
 ) -> io::Result<()> {
     // A validator refuses what a player may carry: every fault is a finding.
     let config = Mp4DemuxConfig::new(limits)
         .with_total_len(Some(len))
         .with_mode(isobmff::Mode::Strict);
     let mut demux = Mp4Demux::seekable(config);
-    let mut checker = ContainerCodecChecker::new();
+    let mut checker = ContainerCodecChecker::new(vp9_limits);
     let mut moov: Option<Vec<u8>> = None;
     let verdict = transmux::mp4_demux::drive(
         &mut demux,

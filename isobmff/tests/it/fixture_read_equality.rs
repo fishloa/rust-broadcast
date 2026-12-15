@@ -282,14 +282,14 @@ fn totals() -> Totals {
 /// encryptions add 3 files, 3 tracks and 75 samples; the pinned private AV1
 /// CENC svc-L1T2 set adds three more clips of 8 samples each.
 const EXPECTED: Totals = Totals {
-    files: 600,
-    movie_reads: 600,
+    files: 607,
+    movie_reads: 607,
     item_reads: 27,
-    tracks: 477,
-    samples: 276_666,
+    tracks: 484,
+    samples: 276_807,
     items: 179,
     properties: 573,
-    digest: 14_715_367_378_354_284_993,
+    digest: 9_228_316_309_141_301_189,
 };
 
 #[test]

@@ -55,7 +55,12 @@ fn mismatch_findings(bytes: &[u8]) -> Vec<media_doctor::Finding> {
         &InterlaceCheck,
     ];
     media_doctor::run_all(bytes, diagnostics, &mut report);
-    check_container_codec(bytes, &mut report, test_harness::isobmff_limits());
+    check_container_codec(
+        bytes,
+        &mut report,
+        test_harness::isobmff_limits(),
+        &test_harness::limits::vp9(),
+    );
 
     report
         .findings()
@@ -116,7 +121,12 @@ fn zero_false_positives_across_every_real_capture() {
 fn avcc_level_above_the_sps_level_is_conformant() {
     let mut bytes = std::fs::read(test_fixtures::path("mp4/h264-aac-prog.mp4")).unwrap();
     let mut baseline = Report::with_cap(10_000);
-    media_doctor::check_container_codec(&bytes, &mut baseline, test_harness::isobmff_limits());
+    media_doctor::check_container_codec(
+        &bytes,
+        &mut baseline,
+        test_harness::isobmff_limits(),
+        &test_harness::limits::vp9(),
+    );
     assert!(
         baseline
             .findings()
@@ -132,7 +142,12 @@ fn avcc_level_above_the_sps_level_is_conformant() {
     let level = at + 4 + 3;
     bytes[level] = bytes[level].saturating_add(1);
     let mut report = Report::with_cap(10_000);
-    media_doctor::check_container_codec(&bytes, &mut report, test_harness::isobmff_limits());
+    media_doctor::check_container_codec(
+        &bytes,
+        &mut report,
+        test_harness::isobmff_limits(),
+        &test_harness::limits::vp9(),
+    );
     let hits: Vec<_> = report
         .findings()
         .iter()
@@ -154,7 +169,12 @@ fn hvcc_level_above_the_sps_level_is_conformant_and_below_is_not() {
     let level = at + 4 + 12;
     let hvcc_hits = |bytes: &[u8]| {
         let mut report = Report::with_cap(10_000);
-        media_doctor::check_container_codec(bytes, &mut report, test_harness::isobmff_limits());
+        media_doctor::check_container_codec(
+            bytes,
+            &mut report,
+            test_harness::isobmff_limits(),
+            &test_harness::limits::vp9(),
+        );
         report
             .findings()
             .iter()
@@ -190,7 +210,12 @@ fn hvcc_level_above_the_sps_level_is_conformant_and_below_is_not() {
 /// every finding on the given rule.
 fn rule_hits(bytes: &[u8], rule_id: &str) -> Vec<(String, media_doctor::Severity)> {
     let mut report = Report::with_cap(10_000);
-    check_container_codec(bytes, &mut report, test_harness::isobmff_limits());
+    check_container_codec(
+        bytes,
+        &mut report,
+        test_harness::isobmff_limits(),
+        &test_harness::limits::vp9(),
+    );
     report
         .findings()
         .iter()

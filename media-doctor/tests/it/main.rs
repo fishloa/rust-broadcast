@@ -22,5 +22,6 @@ mod plugin_payload;
 mod plugin_payload_misb;
 mod pts_fixture;
 mod scte35_fixture;
+mod vp9_signalling;
 #[cfg(feature = "cli")]
 mod watch_metrics_server;

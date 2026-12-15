@@ -257,6 +257,10 @@ fn check_transmux(run: &mut Run) {
         l.max_picture_octets
     });
 
+    let vp9 = run.all(broadcast_bitstream::vp9::Vp9Limits::for_profile);
+    run.media("Vp9Limits::max_sample_bytes", &vp9, |limits| {
+        limits.max_sample_bytes() as u64
+    });
     let av1 = run.all(broadcast_bitstream::av1::Av1Limits::for_profile);
     run.media("Av1Limits::max_obu_bytes", &av1, |l| l.max_obu_bytes());
 
