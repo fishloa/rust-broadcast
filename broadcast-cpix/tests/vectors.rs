@@ -847,6 +847,42 @@ fn key_rotation_vectors_keep_every_clear_key_available() {
 }
 
 #[test]
+fn absent_document_key_algorithm_is_not_invented_by_the_writer() {
+    // Fuzz regression (transmux_cpix crash-e05bccd5): a recipient whose
+    // DocumentKey has no Algorithm attribute was written back with the
+    // nested EncryptionMethod's algorithm, so the re-parsed model differed.
+    let xml = String::from_utf8(
+        std::fs::read(fixture_path(
+            "EncryptedContentKeysWithMultipleRecipients.xml",
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let needle = "<DocumentKey Algorithm=\"";
+    let second = xml
+        .match_indices(needle)
+        .nth(1)
+        .expect("second recipient")
+        .0;
+    let close = xml[second..].find('>').unwrap() + second;
+    let edited = format!("{}<DocumentKey{}", &xml[..second], &xml[close..]);
+    let first = parse(edited.as_bytes(), &limits()).unwrap();
+    assert_eq!(first.delivery_data()[1].document_key_data.algorithm, None);
+    assert!(
+        first.delivery_data()[0]
+            .document_key_data
+            .algorithm
+            .is_some()
+    );
+    let written = first.to_xml().unwrap();
+    let mut first = first;
+    first.clear_signatures();
+    let second = parse(&written, &limits()).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(second.to_xml().unwrap(), written);
+}
+
+#[test]
 fn legacy_explicit_iv_text_is_written_back_as_uuid_text() {
     let d = doc("KeyRotationMultiKeySinglePeriod.xml");
     let out = String::from_utf8(d.to_xml().unwrap()).unwrap();

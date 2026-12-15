@@ -271,10 +271,7 @@ fn write_delivery_data(w: &mut W, d: &DeliveryData) -> Result<(), Error> {
     push_opt(
         &mut dk,
         "Algorithm",
-        d.document_key_data
-            .algorithm
-            .as_deref()
-            .or(Some(&d.document_key.algorithm)),
+        d.document_key_data.algorithm.as_deref(),
     );
     w.write_event(Event::Start(dk)).map_err(io)?;
     let mut key_data = d.document_key_data.clone();
