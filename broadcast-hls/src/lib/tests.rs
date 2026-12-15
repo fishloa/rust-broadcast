@@ -2904,43 +2904,44 @@ fn tolerant_master_round_trip_keeps_the_typed_model() {
 /// kind, while variant failures stay generic (issue #4878 round 3).
 #[test]
 fn strict_master_media_failures_carry_typed_violation_kinds() {
-    let cases: &[(&str, &str)] = &[
-        ("#EXTM3U\n#EXT-X-MEDIA:GROUP-ID=g,NAME=n\n", "missing_type"),
+    use crate::MasterAttributeViolationKind as K;
+    let cases: &[(&str, K)] = &[
+        ("#EXTM3U\n#EXT-X-MEDIA:GROUP-ID=g,NAME=n\n", K::MissingType),
         (
             "#EXTM3U\n#EXT-X-MEDIA:TYPE=BOGUS,GROUP-ID=g,NAME=n\n",
-            "invalid_type",
+            K::InvalidType,
         ),
         (
             "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,NAME=n\n",
-            "missing_group_id",
+            K::MissingGroupId,
         ),
         (
             "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g\n",
-            "missing_name",
+            K::MissingName,
         ),
         (
             "#EXTM3U\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=g,NAME=n,INSTREAM-ID=\"CC1\",URI=\"cc.m3u8\"\n",
-            "closed_captions_uri",
+            K::ClosedCaptionsUri,
         ),
         (
             "#EXTM3U\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=g,NAME=n\n",
-            "instream_id",
+            K::InstreamId,
         ),
         (
             "#EXTM3U\n#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=g,NAME=n,BIT-DEPTH=16\n",
-            "bit_depth",
+            K::BitDepth,
         ),
         (
             "#EXTM3U\n#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=g,NAME=n,SAMPLE-RATE=48000\n",
-            "sample_rate",
+            K::SampleRate,
         ),
         (
             "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g,NAME=n,DEFAULT=YES,AUTOSELECT=NO\n",
-            "default_autoselect",
+            K::DefaultAutoselect,
         ),
         (
             "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=g,NAME=n,FORCED=YES\n",
-            "forced",
+            K::Forced,
         ),
     ];
     for (text, expected) in cases {
@@ -2948,10 +2949,10 @@ fn strict_master_media_failures_carry_typed_violation_kinds() {
             .expect_err("strict parse must reject the malformed EXT-X-MEDIA");
         assert!(
             matches!(&err, Error::MasterAttributeViolation { .. }),
-            "{expected}: expected a typed master-attribute error, got {err:?}"
+            "{expected:?}: expected a typed master-attribute error, got {err:?}"
         );
         assert_eq!(
-            err.master_attribute_violation_kind_name(),
+            err.master_attribute_violation_kind(),
             Some(*expected),
             "{text}"
         );

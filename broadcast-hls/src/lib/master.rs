@@ -5,7 +5,9 @@ use super::*;
 ///
 /// Strict mode is [`MasterPlaylist::parse`]'s behaviour: a missing or invalid
 /// required attribute, an invalid enumerated value or a rule violation is
-/// [`crate::Error::HlsParse`]. Tolerant mode keeps every readable value in
+/// [`crate::Error::HlsParse`], except `EXT-X-MEDIA` attribute rules, which
+/// return [`crate::Error::MasterAttributeViolation`] with a typed
+/// [`crate::MasterAttributeViolationKind`]. Tolerant mode keeps every readable value in
 /// the typed fields (using safe defaults where the wire value cannot be
 /// represented) and records the raw wire tokens in
 /// [`TolerantMasterPlaylist::media_source`],
@@ -20,7 +22,9 @@ pub struct MasterPlaylistParseOptions {
 }
 
 impl MasterPlaylistParseOptions {
-    /// Reject attribute-list and rule violations as [`crate::Error::HlsParse`].
+    /// Reject attribute-list and rule violations as [`crate::Error::HlsParse`],
+    /// or as [`crate::Error::MasterAttributeViolation`] for `EXT-X-MEDIA`
+    /// attribute rules.
     #[must_use]
     pub const fn strict() -> Self {
         Self { tolerant: false }
@@ -373,13 +377,16 @@ impl MasterPlaylist {
     /// Parse a master playlist with explicit options. See
     /// [`MasterPlaylistParseOptions::tolerant`] for a read that keeps every
     /// readable attribute (including the raw wire form) instead of
-    /// rejecting attribute-rule violations with [`crate::Error::HlsParse`].
+    /// rejecting attribute-rule violations with [`crate::Error::HlsParse`] or,
+    /// for `EXT-X-MEDIA`, [`crate::Error::MasterAttributeViolation`].
     ///
     /// # Errors
     ///
     /// [`crate::Error::TooLarge`] when the input exceeds
     /// `limits.max_playlist_bytes`; in strict mode [`crate::Error::HlsParse`]
-    /// for a malformed tag or attribute.
+    /// for a malformed tag or attribute, or
+    /// [`crate::Error::MasterAttributeViolation`] for an `EXT-X-MEDIA`
+    /// attribute rule.
     pub fn parse_with_options(
         input: &str,
         limits: &crate::limits::Limits,

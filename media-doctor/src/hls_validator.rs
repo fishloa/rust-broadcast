@@ -191,40 +191,49 @@ pub fn check_hls_playlist(text: &str, report: &mut Report, limits: &broadcast_hl
 /// the strict failures they name; the parser reports those with a typed
 /// rule kind rather than prose that would have to be string-matched.
 fn strict_failure_is_covered(err: &broadcast_hls::Error, findings: &[Finding]) -> bool {
+    use broadcast_hls::MasterAttributeViolationKind as K;
+
+    // A typed `EXT-X-MEDIA` failure is covered only by a finding on the same
+    // tag line. A finding for a different rendition must not suppress it.
+    if let broadcast_hls::Error::MasterAttributeViolation { line_no, .. } = err {
+        let kind = err.master_attribute_violation_kind();
+        let rules: &[&str] = match kind {
+            Some(K::MissingType) => &["hls-media-missing-type"],
+            Some(K::InvalidType) => &["hls-media-invalid-type"],
+            Some(K::MissingGroupId) => &["hls-media-missing-group-id"],
+            Some(K::MissingName) => &["hls-media-missing-name"],
+            Some(K::ClosedCaptionsUri) => &["hls-media-closed-captions-uri"],
+            Some(K::InstreamId) => &[
+                "hls-media-missing-instream-id",
+                "hls-media-invalid-instream-id",
+                "hls-media-invalid-other-instream-id",
+            ],
+            Some(K::StableRenditionId) => &["hls-media-invalid-stable-rendition-id"],
+            Some(K::BitDepth) => &["hls-media-bit-depth-on-non-audio"],
+            Some(K::SampleRate) => &["hls-media-sample-rate-on-non-audio"],
+            Some(K::Channels) | Some(K::Uri) | Some(K::Other) => return false,
+            Some(K::Characteristics) => &["hls-media-accessibility-characteristics"],
+            Some(K::DefaultAutoselect) => &[
+                "hls-media-invalid-boolean",
+                "hls-media-default-without-autoselect",
+                "hls-media-accessibility-not-autoselect",
+                "hls-media-forced-not-autoselect",
+            ],
+            Some(K::Forced) => &[
+                "hls-media-forced-on-non-subtitles",
+                "hls-media-forced-not-autoselect",
+            ],
+            Some(K::Language) => &["hls-media-invalid-language", "hls-media-missing-language"],
+            Some(K::DuplicateName) => &["hls-media-duplicate-name"],
+            Some(K::DuplicateDefault) => &["hls-media-duplicate-default"],
+            _ => return false,
+        };
+        return findings
+            .iter()
+            .any(|f| f.location.packet == *line_no && rules.contains(&f.rule_id.as_str()));
+    }
+
     let rules: &[&str] = match err {
-        broadcast_hls::Error::MasterAttributeViolation { .. } => {
-            match err.master_attribute_violation_kind_name() {
-                Some("missing_type") => &["hls-media-missing-type"],
-                Some("invalid_type") => &["hls-media-invalid-type"],
-                Some("missing_group_id") => &["hls-media-missing-group-id"],
-                Some("missing_name") => &["hls-media-missing-name"],
-                Some("closed_captions_uri") => &["hls-media-closed-captions-uri"],
-                Some("instream_id") => &[
-                    "hls-media-missing-instream-id",
-                    "hls-media-invalid-instream-id",
-                    "hls-media-invalid-other-instream-id",
-                ],
-                Some("stable_rendition_id") => &["hls-media-invalid-stable-rendition-id"],
-                Some("bit_depth") => &["hls-media-bit-depth-on-non-audio"],
-                Some("sample_rate") => &["hls-media-sample-rate-on-non-audio"],
-                Some("characteristics") => &["hls-media-accessibility-characteristics"],
-                Some("default_autoselect") => &[
-                    "hls-media-invalid-boolean",
-                    "hls-media-default-without-autoselect",
-                    "hls-media-accessibility-not-autoselect",
-                    "hls-media-forced-not-autoselect",
-                ],
-                Some("forced") => &[
-                    "hls-media-forced-on-non-subtitles",
-                    "hls-media-forced-not-autoselect",
-                ],
-                Some("language") => &["hls-media-invalid-language", "hls-media-missing-language"],
-                Some("duplicate_name") => &["hls-media-duplicate-name"],
-                Some("duplicate_default") => &["hls-media-duplicate-default"],
-                // An unrecognised kind is not evidence that a rule covered it.
-                _ => return false,
-            }
-        }
         broadcast_hls::Error::DuplicateNameInGroup { .. } => &["hls-media-duplicate-name"],
         broadcast_hls::Error::DuplicateDefaultInGroup { .. } => &["hls-media-duplicate-default"],
         broadcast_hls::Error::InvalidInstreamId { .. }

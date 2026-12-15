@@ -561,14 +561,15 @@ impl Error {
         }
     }
 
-    /// Stable label of the `EXT-X-MEDIA` rule this error names, if any.
+    /// The typed `EXT-X-MEDIA` rule this error names, if any.
     ///
     /// Lets a consumer match typed `EXT-X-MEDIA` failures against its own
-    /// rule table without inspecting the human-readable reason.
+    /// rule table without inspecting the human-readable reason or a string
+    /// label.
     #[must_use]
-    pub fn master_attribute_violation_kind_name(&self) -> Option<&'static str> {
+    pub fn master_attribute_violation_kind(&self) -> Option<MasterAttributeViolationKind> {
         match self {
-            Self::MasterAttributeViolation { kind, .. } => Some(kind.name()),
+            Self::MasterAttributeViolation { kind, .. } => Some(*kind),
             _ => None,
         }
     }

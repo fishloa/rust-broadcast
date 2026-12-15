@@ -559,8 +559,17 @@ fn strict_media_violations_are_reported_with_typed_kinds() {
             "{name}: expected a typed master-attribute error, got {strict:?}"
         );
         assert_eq!(
-            strict.master_attribute_violation_kind_name(),
-            Some(*expected_kind),
+            strict.master_attribute_violation_kind(),
+            Some(match *expected_kind {
+                "missing_type" => broadcast_hls::MasterAttributeViolationKind::MissingType,
+                "invalid_type" => broadcast_hls::MasterAttributeViolationKind::InvalidType,
+                "missing_name" => broadcast_hls::MasterAttributeViolationKind::MissingName,
+                "default_autoselect" => {
+                    broadcast_hls::MasterAttributeViolationKind::DefaultAutoselect
+                }
+                "forced" => broadcast_hls::MasterAttributeViolationKind::Forced,
+                other => panic!("unexpected kind label {other}"),
+            }),
             "{name}: unexpected violation kind"
         );
         let report = report_for(&text);
@@ -597,6 +606,106 @@ fn typed_violation_does_not_hide_uncovered_parse_error() {
     assert!(
         has(&report, "hls-parse-error"),
         "uncovered parse error was hidden: {:?}",
+        report.findings()
+    );
+}
+
+/// A strict LANGUAGE failure is covered only by a finding on the same
+/// `#EXT-X-MEDIA` line. Both this line's invalid-language finding and the
+/// other rendition's missing-language finding must survive (issue #4878
+/// round 4).
+#[test]
+fn same_line_language_finding_covers_strict_failure() {
+    let marker = "#EXT-X-STREAM-INF:BANDWIDTH=1280000";
+    let original = base();
+    let before = original.find(marker).expect("variant marker");
+    let line_a = original[..before].lines().count() + 1;
+    let line_b = line_a + 1;
+    let text = original.replacen(
+        marker,
+        &format!(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"probe-a\",NAME=\"NoLang\",DEFAULT=NO,AUTOSELECT=NO,URI=\"nolang.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"probe-b\",NAME=\"BadLang\",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE=\"en\rn\",URI=\"badlang.m3u8\"\n{marker}"
+        ),
+        1,
+    );
+    let strict = broadcast_hls::MasterPlaylist::parse(&text, &test_harness::limits::hls())
+        .expect_err("embedded CR in LANGUAGE must fail strict parse");
+    assert_eq!(
+        strict.master_attribute_violation_kind(),
+        Some(broadcast_hls::MasterAttributeViolationKind::Language),
+        "unexpected strict failure: {strict:?}"
+    );
+    let report = report_for(&text);
+    let at = |rule: &str| -> Vec<usize> {
+        report
+            .findings()
+            .iter()
+            .filter(|f| f.rule_id == rule)
+            .map(|f| f.location.packet)
+            .collect()
+    };
+    assert!(
+        at("hls-media-missing-language").contains(&line_a),
+        "line {line_a} must still report its missing LANGUAGE: {:?}",
+        report.findings()
+    );
+    assert!(
+        at("hls-media-invalid-language").contains(&line_b),
+        "line {line_b} must report its invalid LANGUAGE: {:?}",
+        report.findings()
+    );
+    assert!(
+        !at("hls-parse-error").contains(&line_b),
+        "the line-{line_b} strict failure is covered by its own same-line finding: {:?}",
+        report.findings()
+    );
+}
+
+/// A finding for an unrelated rendition must not cover a strict
+/// `EXT-X-MEDIA` failure with no validator rule on its own line: the
+/// typed violation's line number decides coverage (issue #4878 round 4).
+#[test]
+fn unrelated_missing_language_does_not_cover_a_different_media_line() {
+    let marker = "#EXT-X-STREAM-INF:BANDWIDTH=1280000";
+    let original = base();
+    let before = original.find(marker).expect("variant marker");
+    let line_a = original[..before].lines().count() + 1;
+    let line_b = line_a + 1;
+    let text = original.replacen(
+        marker,
+        &format!(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"probe-a\",NAME=\"NoLang\",DEFAULT=NO,AUTOSELECT=NO,URI=\"nolang.m3u8\"\n#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"probe-b\",NAME=\"BadChannels\",DEFAULT=NO,AUTOSELECT=NO,CHANNELS=2,URI=\"bad.m3u8\"\n{marker}"
+        ),
+        1,
+    );
+    let strict = broadcast_hls::MasterPlaylist::parse(&text, &test_harness::limits::hls())
+        .expect_err("CHANNELS on a VIDEO rendition must fail strict parse");
+    let broadcast_hls::Error::MasterAttributeViolation { line_no, .. } = &strict else {
+        panic!("expected a typed master-attribute error, got {strict:?}");
+    };
+    assert_eq!(*line_no, line_b, "strict failure must name its own line");
+    assert_eq!(
+        strict.master_attribute_violation_kind(),
+        Some(broadcast_hls::MasterAttributeViolationKind::Channels),
+        "unexpected strict failure: {strict:?}"
+    );
+    let report = report_for(&text);
+    let at = |rule: &str| -> Vec<usize> {
+        report
+            .findings()
+            .iter()
+            .filter(|f| f.rule_id == rule)
+            .map(|f| f.location.packet)
+            .collect()
+    };
+    assert!(
+        at("hls-media-missing-language").contains(&line_a),
+        "line {line_a} must still report missing LANGUAGE: {:?}",
+        report.findings()
+    );
+    assert!(
+        at("hls-parse-error").contains(&line_b),
+        "line {line_a}'s finding must not hide line {line_b}'s strict failure: {:?}",
         report.findings()
     );
 }
