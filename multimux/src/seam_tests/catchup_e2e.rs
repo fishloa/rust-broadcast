@@ -3,8 +3,9 @@ use std::time::Duration;
 const WINDOW_SECS: f64 = 1.0;
 const READY_DEADLINE: Duration = Duration::from_secs(30);
 const MIN_FULL_SEGMENTS: usize = 3;
-const PERIOD_SECS: u64 = 3;
-const EVICTING_PERIOD: u32 = 3;
+const PERIOD_SECS: u64 = 5;
+const EVICTING_PERIOD: u32 = 2;
+const RETAINED_PERIODS: usize = 2;
 
 use crate::config::{Config, InputSpec, Route};
 use crate::dvr::DvrConfig;
@@ -20,7 +21,7 @@ fn dvr_config(tmp: &std::path::Path) -> DvrConfig {
     DvrConfig::default()
         .with_enabled(true)
         .with_archive_root(tmp.to_string_lossy().to_string())
-        .with_retention_periods(1)
+        .with_retention_periods(RETAINED_PERIODS)
         .with_retention_bytes(0)
         .with_period_duration_secs(PERIOD_SECS)
 }
