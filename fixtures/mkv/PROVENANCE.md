@@ -32,8 +32,7 @@ ffmpeg -y -i fixtures/ts/dolby/ac3.ts -map 0 -c copy fixtures/mkv/ac3.mkv
 ffmpeg -y -i fixtures/ts/dolby/eac3.ts -map 0 -c copy fixtures/mkv/eac3.mkv
 ```
 
-
-# AV1 + Opus fixture for damaged-CodecPrivate demux tests (issues #4891)
+# AV1 + Opus fixture for damaged-CodecPrivate demux tests (issue #4891)
 
 Generated from the already-committed `fixtures/ts/h264-aac.ts` (a permissive
 capture), with AV1 and Opus encoders in ffmpeg 8.1.2:

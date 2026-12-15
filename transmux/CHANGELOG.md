@@ -27,9 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `MatroskaDemux` drops a track whose `CodecPrivate` or first-frame codec configuration cannot be parsed instead of failing a multi-track input: it emits `TrackAbandoned` with `ConfigUnrecoverable` plus a `Damage` naming the track id, the configuration and the typed cause, and never announces or recovers that track. A sole track without a configuration remains an error. This applies to AV1 (`av1C`), AVC (`avcC`), HEVC (`hvcC`), VP8, Opus, Vorbis, AAC, AC-3 and E-AC-3 (#4891).
+- `MatroskaDemux` drops a track whose `CodecPrivate` or first-frame codec configuration cannot be parsed instead of failing the whole input: it emits `TrackAbandoned` and a `Damage` naming the same track id, the configuration and the typed cause immediately, and never announces or recovers that track. If no playable track remains, the demux ends with `Error::NoMatroskaPlayableTrack` carrying each dropped track and its cause. This applies to AV1 (`av1C`), AVC (`avcC`), HEVC (`hvcC`), VP8, Opus, Vorbis, AAC, AC-3 and E-AC-3 (#4891).
 
-- `MatroskaDemux` announces a track whose `CodecPrivate` configured it but that carried no Block in a multi-track file: at end of input it is released instead of abandoned, so its `TrackAdded` is emitted and a file with an empty track reads back with every declared track (#4890).
+- `MatroskaDemux` announces a track whose `CodecPrivate` configured it but that carried no Block at end of input whatever the other tracks did, so a file with an empty track reads back with every declared track (#4890).
 
 - TS muxing now uses dvb-si's 10-bit PMT descriptor-loop maximum of 1023 bytes; the merge had used the 12-bit field's 4095-byte maximum. A loop past 1023 is refused by the merge instead of being accepted and then truncated. In practice the 1021-byte PMT `section_length` cap trips first, so no previously valid output changes.
 - The 1021-byte PSI `section_length` check now lives in dvb-si's PAT, CAT and PMT serializers; transmux maps the typed error back to the same `BufferCapExceeded` as before.
