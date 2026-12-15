@@ -140,7 +140,7 @@ builds (see the table above against the in-tree versions below).
 | [`playout-runtime`](#playout-runtime) | Servers, runtimes and tools | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/playout-runtime.svg)](https://crates.io/crates/playout-runtime) | yes | 4 | on crates.io |
 | [`ts-remux`](#ts-remux) | Servers, runtimes and tools | 0.2.0 | — | yes | 4 | not on crates.io |
 | [`ts-fix`](#ts-fix) | Servers, runtimes and tools | 0.13.0 | [![crates.io](https://img.shields.io/crates/v/ts-fix.svg)](https://crates.io/crates/ts-fix) | yes | 5 | on crates.io |
-| [`media-doctor`](#media-doctor) | Servers, runtimes and tools | 0.20.0 | [![crates.io](https://img.shields.io/crates/v/media-doctor.svg)](https://crates.io/crates/media-doctor) | yes | 6 | on crates.io |
+| [`media-doctor`](#media-doctor) | Servers, runtimes and tools | 0.21.0 | [![crates.io](https://img.shields.io/crates/v/media-doctor.svg)](https://crates.io/crates/media-doctor) | yes | 6 | on crates.io |
 | [`media-plane`](#media-plane) | Servers, runtimes and tools | 0.16.0 | [![crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane) | yes | 6 | on crates.io |
 | [`compliance-probe`](#compliance-probe) | Servers, runtimes and tools | 0.13.0 | [![crates.io](https://img.shields.io/crates/v/compliance-probe.svg)](https://crates.io/crates/compliance-probe) | yes | 7 | on crates.io |
 | [`multimux`](#multimux) | Servers, runtimes and tools | 0.23.0 | [![crates.io](https://img.shields.io/crates/v/multimux.svg)](https://crates.io/crates/multimux) | no | 9 | on crates.io |
@@ -798,7 +798,7 @@ A pluggable diagnostics harness: each `Diagnostic` checks one rule (sync, PAT/PM
 
 - **Standards:** Checks against ISO/IEC 13818-1, RFC 8216, ISO/IEC 23009-1, SCTE 35
 - **Cargo description:** Streaming DVB/MPEG-TS, fMP4/CMAF, HLS and DASH diagnostics harness with pluggable checks, a CLI and a live UDP watch mode exporting Prometheus metrics.
-- **Version (in-tree):** 0.20.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 6
+- **Version (in-tree):** 0.21.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 6
 - **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash), [`broadcast-hls`](#broadcast-hls), [`broadcast-net`](#broadcast-net), [`container-probe`](#container-probe), [`dvb-conformance`](#dvb-conformance), [`dvb-si`](#dvb-si), [`isobmff`](#isobmff), [`mpeg-pes`](#mpeg-pes), [`mpeg-ts`](#mpeg-ts), [`scte35-splice`](#scte35-splice), [`transmux`](#transmux)
 - **Used by (workspace):** [`compliance-probe`](#compliance-probe)
 - **Links:** [README](../media-doctor/README.md) · [CHANGELOG](../media-doctor/CHANGELOG.md) · [crates.io](https://crates.io/crates/media-doctor) · [docs.rs](https://docs.rs/media-doctor)
