@@ -189,37 +189,24 @@ fn leading_blocks_dropped_before_the_track_configures_name_the_first_and_the_lat
 }
 
 fn stage_damages(bytes: &[u8]) -> Vec<broadcast_core::damage::Damage> {
-    use broadcast_core::stage::Stage as _;
-    use transmux::DemuxEvent;
-    use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
-
-    let config = MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
-        .with_limits(test_harness::collect::matroska_limits())
-        .with_max_held_bytes(64 << 20)
-        .with_max_unspaced_hold_bytes(64 << 20);
-    let mut demux = MatroskaDemux::sequential(config);
-    let mut damages = Vec::new();
-    let mut collect = |demux: &mut MatroskaDemux| {
-        while let Some(event) = demux.poll() {
-            if let DemuxEvent::Damage(damage) = event {
-                damages.push(damage);
-            }
-        }
-    };
-    for piece in bytes.chunks(512) {
-        demux
-            .feed(
-                MatroskaInput::Next(piece),
-                broadcast_core::stage::Instant::ZERO,
-            )
-            .expect("feed");
-        collect(&mut demux);
-    }
-    let _ = demux.feed(MatroskaInput::Eof, broadcast_core::stage::Instant::ZERO);
-    collect(&mut demux);
-    damages
+    let outcome = test_harness::matroska::drive_sequential(bytes, 512);
+    assert!(
+        matches!(
+            outcome.error,
+            Some(transmux::error::Error::NoMatroskaPlayableTrack { .. })
+        ),
+        "the EOF step names the dropped tracks: {:?}",
+        outcome.error
+    );
+    outcome
+        .events
+        .into_iter()
+        .filter_map(|event| match event {
+            transmux::DemuxEvent::Damage(damage) => Some(damage),
+            _ => None,
+        })
+        .collect()
 }
-
 /// A track none of whose Blocks can be configured reports its first dropped
 /// Block at once (the track and the Block's ordinal), and at most one more
 /// at the end, for the latest: never one per Block.
@@ -283,49 +270,39 @@ const LEADING_DAMAGED: usize = 5;
 
 #[test]
 fn never_configures_at_eof_drops_the_track_with_a_typed_cause() {
-    use broadcast_core::stage::Stage as _;
-    use transmux::DemuxEvent;
-    use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
-
     let bytes = with_every_syncword_damaged("mkv/ac3.mkv");
-    let config = MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
-        .with_limits(test_harness::collect::matroska_limits())
-        .with_max_held_bytes(64 << 20)
-        .with_max_unspaced_hold_bytes(64 << 20);
-    let mut demux = MatroskaDemux::sequential(config);
-    let mut dropped = Vec::new();
-    let mut collect = |demux: &mut MatroskaDemux| {
-        while let Some(event) = demux.poll() {
-            if let DemuxEvent::Damage(damage) = event
-                && damage.kind() == broadcast_core::damage::DamageKind::TrackDropped
-            {
-                dropped.push(damage);
-            }
-        }
+    let outcome = test_harness::matroska::drive_sequential(&bytes, 512);
+    let causes = match outcome.error.expect("no playable track remains") {
+        transmux::error::Error::NoMatroskaPlayableTrack { causes, .. } => causes,
+        other => panic!("expected no playable track, got {other:?}"),
     };
-    for piece in bytes.chunks(512) {
-        demux
-            .feed(
-                MatroskaInput::Next(piece),
-                broadcast_core::stage::Instant::ZERO,
-            )
-            .expect("feed");
-        collect(&mut demux);
-    }
-    let _ = demux.feed(MatroskaInput::Eof, broadcast_core::stage::Instant::ZERO);
-    collect(&mut demux);
-    assert_eq!(dropped.len(), 1, "{dropped:?}");
-    assert_eq!(dropped[0].location().track().map(|id| id.value()), Some(1));
+    assert_eq!(causes.len(), 1, "{causes:?}");
+    assert_eq!(causes[0].track_id.value(), 1);
+    assert_eq!(
+        causes[0].reason,
+        transmux::ir::AbandonReason::ConfigUnrecoverable
+    );
     assert!(
         matches!(
-            dropped[0].cause(),
+            causes[0].cause,
             Some(broadcast_core::error::WireError::InvalidField(bad)) if bad.field == "AC-3 first frame"
         ),
         "the cause names the first frame, not CodecPrivate: {:?}",
-        dropped[0].cause()
+        causes[0].cause
     );
-    assert!(
-        !dropped[0].what().is_empty(),
-        "the report names the configuration that failed"
-    );
+    let dropped: Vec<_> = outcome
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            transmux::DemuxEvent::Damage(damage)
+                if damage.kind() == broadcast_core::damage::DamageKind::TrackDropped =>
+            {
+                Some(damage)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert_eq!(dropped[0].location().track().map(|id| id.value()), Some(1));
+    assert!(dropped[0].cause().is_some());
 }

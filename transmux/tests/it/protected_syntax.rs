@@ -602,31 +602,24 @@ fn a_matroska_track_with_content_encryption_is_not_announced_as_clear() {
     );
     assert!(causes[0].cause.is_none());
 
-    use broadcast_core::stage::Stage as _;
-    use transmux::DemuxEvent;
-    use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
-    let config = MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
-        .with_limits(test_harness::collect::matroska_limits())
-        .with_max_held_bytes(64 << 20)
-        .with_max_unspaced_hold_bytes(64 << 20);
-    let mut demux = MatroskaDemux::sequential(config);
-    let mut skipped = 0;
-    for piece in encrypted_bytes.chunks(512) {
-        demux
-            .feed(
-                MatroskaInput::Next(piece),
-                broadcast_core::stage::Instant::ZERO,
-            )
-            .expect("feed");
-        while let Some(event) = demux.poll() {
-            if let DemuxEvent::TrackAbandoned { .. } = event {
-                skipped += 1;
-            }
-        }
-    }
+    let outcome = test_harness::matroska::drive_sequential(&encrypted_bytes, 512);
+    let skipped = outcome
+        .events
+        .iter()
+        .filter(|event| matches!(event, transmux::DemuxEvent::TrackAbandoned { .. }))
+        .count();
     assert_eq!(
         skipped, 1,
         "the encrypted track is skipped once, not announced"
+    );
+    let eof_causes = match outcome.error.expect("no playable track remains") {
+        transmux::error::Error::NoMatroskaPlayableTrack { causes, .. } => causes,
+        other => panic!("the EOF step names the dropped track: {other:?}"),
+    };
+    assert_eq!(eof_causes.len(), 1);
+    assert_eq!(
+        eof_causes[0].reason,
+        transmux::ir::AbandonReason::ContentEncrypted
     );
 }
 

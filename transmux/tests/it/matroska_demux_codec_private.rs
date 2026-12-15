@@ -3,7 +3,6 @@
 use broadcast_core::damage::DamageKind;
 use broadcast_core::error::WireError;
 use broadcast_core::ids::TrackId;
-use broadcast_core::stage::Instant;
 use broadcast_matroska::{ElementHeader, ElementId};
 use test_harness::collect::{self, CollectMode};
 use test_harness::damage::{Damage, apply};
@@ -127,43 +126,9 @@ fn damaged_av1_codec_private_drops_only_the_av1_track() {
 }
 
 fn stage_events(bytes: &[u8]) -> (Vec<DemuxEvent>, Option<transmux::Error>) {
-    use broadcast_core::stage::Stage as _;
-    use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
-
-    let config = MatroskaDemuxConfig::for_profile(broadcast_core::Profile::Headend)
-        .with_limits(test_harness::collect::matroska_limits())
-        .with_max_held_bytes(64 << 20)
-        .with_max_unspaced_hold_bytes(64 << 20);
-    let mut demux = MatroskaDemux::sequential(config);
-    let mut events = Vec::new();
-    let mut error = None;
-    let drain = |demux: &mut MatroskaDemux, events: &mut Vec<DemuxEvent>| {
-        while let Some(event) = demux.poll() {
-            events.push(event);
-        }
-    };
-    for piece in bytes.chunks(512) {
-        if let Err(why) = demux.feed(MatroskaInput::Next(piece), Instant::ZERO) {
-            error = Some(why);
-            break;
-        }
-        drain(&mut demux, &mut events);
-    }
-    if error.is_none() {
-        if let Err(why) = demux.feed(MatroskaInput::Eof, Instant::ZERO) {
-            error = Some(why);
-        }
-        drain(&mut demux, &mut events);
-    }
-    if error.is_none() {
-        if let Err(why) = demux.finish() {
-            error = Some(why);
-        }
-        drain(&mut demux, &mut events);
-    }
-    (events, error)
+    let outcome = test_harness::matroska::drive_sequential(bytes, 512);
+    (outcome.events, outcome.error)
 }
-
 fn track_dropped(events: &[DemuxEvent]) -> Vec<&broadcast_core::damage::Damage> {
     events
         .iter()
