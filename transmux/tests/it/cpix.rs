@@ -10,7 +10,10 @@
 use broadcast_core::cenc::CencScheme;
 use broadcast_cpix::{DeliveryKeys, Limits, Profile, parse_str};
 use std::process::Command;
-use test_fixtures::process::{output_bounded, require_tool, require_tool_lenient, tool};
+use test_fixtures::process::{
+    REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool, require_tool_probed, tool,
+    tool_available, tool_available_lenient,
+};
 use test_harness::collect::{CollectMode, media_from_mp4};
 use transmux::cenc_segment::protect_init_segment;
 use transmux::cpix::{TrackFacts, key_map, plan, plan_from_keys};
@@ -169,6 +172,50 @@ fn complex_pssh_is_parsed_from_content_protection_data() {
 }
 
 #[test]
+fn nested_cenc_pssh_in_protection_data_matches_published_complex_bytes() {
+    // The published Complex.xml Widevine `ContentProtectionData` is rewritten
+    // only by wrapping its `cenc:pssh` in a foreign-namespace element. The
+    // expected pssh bytes remain the independent published oracle.
+    const WRAPPER: &str = "PHBzc2ggeG1sbnM9InVybjptcGVnOmNlbmM6MjAxMyI+QUFBQU9IQnpjMmdBQUFBQTdlK0xxWG5XU3M2anlDZmMxUjBoN1FBQUFCZ1NFTFRER0l2dDNVVTltOEljdktkV1lqbEk0OXlWbXdZPTwvcHNzaD4=";
+    const ORACLE_HEX: &str = "000000387073736800000000edef8ba979d64acea3c827dcd51d21ed000000181210b4c3188beddd453d9bc21cbca756623948e3dc959b06";
+    let original = broadcast_common::base64::base64_decode_strict(WRAPPER).unwrap();
+    let original = std::str::from_utf8(&original).unwrap();
+    let nested = original
+        .replace("<pssh ", "<wrapper xmlns=\"urn:example:wrapper\"><pssh ")
+        .replace("</pssh>", "</pssh></wrapper>");
+    assert_ne!(original, nested);
+    let text = vector("Complex.xml").replace(
+        WRAPPER,
+        &broadcast_common::base64::base64_encode(nested.as_bytes()),
+    );
+    assert_ne!(text, vector("Complex.xml"));
+    let doc = parse_str(&text, &limits()).expect("parse edited Complex.xml");
+    let keys = fake_keys(&doc);
+    let facts = TrackFacts::new(false)
+        .with_channels(2)
+        .with_bitrate(2_000_000)
+        .with_labels(vec!["EncryptedStream".into()]);
+    let result = plan_from_keys(&doc, &keys, &[facts], &xml_limits()).unwrap();
+    let widevine = result.tracks[0]
+        .pssh
+        .iter()
+        .find(|box_| {
+            box_.system_id
+                == *broadcast_cpix::KeyId::try_from("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed")
+                    .unwrap()
+                    .as_bytes()
+        })
+        .expect("nested Widevine pssh");
+    assert_eq!(
+        widevine.to_vec().unwrap(),
+        (0..ORACLE_HEX.len() / 2)
+            .map(|i| u8::from_str_radix(&ORACLE_HEX[2 * i..2 * i + 2], 16).unwrap())
+            .collect::<Vec<_>>(),
+        "published Complex.xml pssh payload"
+    );
+}
+
+#[test]
 fn real_labels_vector_ors_rules_naming_the_same_kid() {
     let text = vector("UsageRulesBasedOnLabels.xml");
     let doc = parse_str(&text, &limits()).expect("parse published labels vector");
@@ -232,7 +279,7 @@ fn unknown_filter_from_mutated_real_labels_vector_is_unusable() {
     // kid. Per CPIX 2.3 §5.2.13.1 the rule is unusable: it must neither map
     // that key nor broaden matching for the real `Audio` rule.
     let extra = format!(
-        "<ContentKeyUsageRule kid=\"{LABELS_OTHER_KID}\"><LabelFilter label=\"Audio\" /><CustomFilter value=\"x\" /></ContentKeyUsageRule>"
+        "<ContentKeyUsageRule kid=\"{LABELS_OTHER_KID}\"><LabelFilter label=\"Audio\" /><ext:CustomFilter xmlns:ext=\"urn:example:unknown\" value=\"x\" /></ContentKeyUsageRule>"
     );
     text = text.replace(
         "</ContentKeyUsageRuleList>",
@@ -244,6 +291,19 @@ fn unknown_filter_from_mutated_real_labels_vector_is_unusable() {
             .iter()
             .any(|rule| !rule.unknown_filters.is_empty())
     );
+    let unknown = doc
+        .usage_rules()
+        .iter()
+        .flat_map(|rule| rule.unknown_filters.iter())
+        .next()
+        .expect("typed unknown filter");
+    assert_eq!(unknown.namespace_uri(), Some("urn:example:unknown"));
+    assert_eq!(unknown.local_name(), "CustomFilter");
+    assert_eq!(unknown.attributes().len(), 1);
+    assert_eq!(unknown.attributes()[0].local_name(), "value");
+    assert_eq!(unknown.attributes()[0].value(), "x");
+    assert!(unknown.children().is_empty());
+    assert_eq!(unknown.text(), "");
     let keys = fake_keys(&doc);
     let facts = TrackFacts::new(false).with_labels(vec!["Audio".into()]);
     let result = plan_from_keys(&doc, &keys, &[facts], &xml_limits())
@@ -254,7 +314,7 @@ fn unknown_filter_from_mutated_real_labels_vector_is_unusable() {
     let mut only_unknown = String::from(
         r#"<CPIX xmlns="urn:dashif:org:cpix" xmlns:pskc="urn:ietf:params:xml:ns:keyprov:pskc">
           <ContentKeyList><ContentKey kid="37e3de05-9a3b-4c69-8970-63c17a95e0b7"><Data><pskc:Secret><pskc:PlainValue>3rWoHYasQubO6HbJGrGtLw==</pskc:PlainValue></pskc:Secret></Data></ContentKey></ContentKeyList>
-          <ContentKeyUsageRuleList><ContentKeyUsageRule kid="37e3de05-9a3b-4c69-8970-63c17a95e0b7"><CustomFilter value="x"/></ContentKeyUsageRule></ContentKeyUsageRuleList>
+          <ContentKeyUsageRuleList><ContentKeyUsageRule kid="37e3de05-9a3b-4c69-8970-63c17a95e0b7"><ext:CustomFilter xmlns:ext="urn:example:unknown" value="x"/></ContentKeyUsageRule></ContentKeyUsageRuleList>
         </CPIX>"#,
     );
     only_unknown.push(' ');
@@ -315,7 +375,7 @@ fn encrypted_document_without_real_keys_is_a_typed_error() {
     let err = plan(
         &document,
         0,
-        &DeliveryKeys::new([0; 32], vec![0; 64]),
+        Some(&DeliveryKeys::new([0; 32], vec![0; 64])),
         &facts,
         &xml_limits(),
     )
@@ -489,13 +549,6 @@ fn encrypt(
     bytes
 }
 
-fn openssl_available() -> bool {
-    Command::new("openssl")
-        .arg("version")
-        .output()
-        .is_ok_and(|out| out.status.success())
-}
-
 fn openssl(cmd: &mut Command, what: &str) -> Vec<u8> {
     let out = output_bounded(cmd, TOOL_DEADLINE).unwrap_or_else(|e| panic!("{what}: {e:?}"));
     assert!(
@@ -510,7 +563,7 @@ fn rsa_unwrap(pem: &std::path::Path, blob: &[u8], what: &str) -> Vec<u8> {
     let input = test_fixtures::process::scratch_file("cpix-rsa-in", "bin");
     let output = test_fixtures::process::scratch_file("cpix-rsa-out", "bin");
     std::fs::write(&input, blob).unwrap();
-    let mut cmd = Command::new("openssl");
+    let mut cmd = Command::new(tool("openssl"));
     cmd.args(["pkeyutl", "-decrypt", "-inkey"])
         .arg(pem)
         .args(["-in"])
@@ -529,10 +582,21 @@ fn rsa_unwrap(pem: &std::path::Path, blob: &[u8], what: &str) -> Vec<u8> {
     std::fs::read(&output).expect("RSA plaintext")
 }
 
+/// `REQUIRE_MP4BOX=1` (or `REQUIRE_EXTERNAL_TOOLS`) makes either Bento4 or
+/// GPAC missing a hard failure; without flags both skip loudly. Both gates
+/// run before the test so a strict run cannot pass without its oracles.
+fn mp4box_and_bento4_present() -> bool {
+    let gp = tool_available("MP4Box", "-version");
+    let b4 = tool_available_lenient("mp4decrypt", "--version");
+    require_tool_probed(gp, "MP4Box", "REQUIRE_MP4BOX");
+    require_tool_probed(b4, "mp4decrypt", "REQUIRE_MP4BOX");
+    gp && b4
+}
+
 /// Unwrap Cert1's real document and MAC keys with openssl *outside* our crate.
 fn cert1_delivery_keys(doc: &broadcast_cpix::CpixDocument) -> DeliveryKeys {
     let cert = test_fixtures::private("cpix/test-vectors/Cert1.pfx").expect("Cert1.pfx");
-    let mut cmd = Command::new("openssl");
+    let mut cmd = Command::new(tool("openssl"));
     cmd.args(["pkcs12", "-in"])
         .arg(&cert)
         .args(["-passin", "pass:Cert1", "-nodes", "-nocerts"]);
@@ -566,12 +630,16 @@ fn cert1_delivery_keys(doc: &broadcast_cpix::CpixDocument) -> DeliveryKeys {
 /// `REQUIRE_MP4BOX=1`/`REQUIRE_OPENSSL=1` make missing oracles hard failures.
 #[test]
 fn cpix_selected_key_and_pssh_decrypt_with_bento4_and_gpac() {
-    let require_openssl = std::env::var_os("REQUIRE_OPENSSL").as_deref() == Some("1".as_ref());
-    if !openssl_available() {
-        if require_openssl {
-            panic!("REQUIRE_OPENSSL=1 but openssl is not available");
-        }
-        eprintln!("SKIPPED openssl CPIX oracle: openssl is not installed");
+    let openssl_present = if std::env::var_os("REQUIRE_OPENSSL").is_some()
+        || std::env::var_os(REQUIRE_EXTERNAL_TOOLS).is_some()
+    {
+        require_tool("openssl", "version", "REQUIRE_OPENSSL")
+    } else {
+        tool_available("openssl", "version")
+    };
+    let players_present = mp4box_and_bento4_present();
+    if !openssl_present {
+        // `require_tool` above already printed the loud skip, or panicked.
         return;
     }
     let text = vector("EncryptedContentKeys.xml");
@@ -587,8 +655,8 @@ fn cpix_selected_key_and_pssh_decrypt_with_bento4_and_gpac() {
     let doc = parse_str(&text, &limits()).expect("parse EncryptedContentKeys.xml with added rule");
     let delivery_keys = cert1_delivery_keys(&doc);
     let facts = [TrackFacts::new(false).with_channels(2)];
-    let plan =
-        plan(&doc, 0, &delivery_keys, &facts, &xml_limits()).expect("decrypt real Cert1 keys");
+    let plan = plan(&doc, 0, Some(&delivery_keys), &facts, &xml_limits())
+        .expect("decrypt real Cert1 keys");
     let selected = &plan.tracks[0];
     assert_eq!(kid_text(selected.kid), ORACLE_KID);
     assert_eq!(
@@ -615,17 +683,7 @@ fn cpix_selected_key_and_pssh_decrypt_with_bento4_and_gpac() {
     let input = dir.join("cpix-avc.mp4");
     std::fs::write(&input, &protected).unwrap();
 
-    // The openssl-unwrapped decryption oracle above runs whenever openssl is
-    // installed; only the external-player half is optional.
-    if std::env::var_os("REQUIRE_MP4BOX").is_none()
-        && std::env::var_os(test_fixtures::process::REQUIRE_EXTERNAL_TOOLS).is_none()
-    {
-        eprintln!("skipping cpix external decryption oracle: set REQUIRE_MP4BOX=1 to run it");
-        return;
-    }
-    let gp = require_tool("MP4Box", "-version", "REQUIRE_MP4BOX");
-    let b4 = require_tool_lenient("mp4decrypt", "--version", "REQUIRE_MP4DECRYPT");
-    if !(gp && b4) {
+    if !players_present {
         return;
     }
 
@@ -688,7 +746,7 @@ fn cbcs_scheme_and_explicit_iv_are_carried_from_cpix() {
     let keys = plan(
         &document,
         0,
-        &DeliveryKeys::new([0; 32], Vec::new()),
+        None,
         &[TrackFacts::new(false).with_channels(2)],
         &xml_limits(),
     )
@@ -724,7 +782,7 @@ fn cenc_stage_accepts_the_selected_key() {
     let keys = plan(
         &doc,
         0,
-        &DeliveryKeys::new([0; 32], Vec::new()),
+        None,
         &[TrackFacts::new(false).with_channels(2)],
         &xml_limits(),
     )

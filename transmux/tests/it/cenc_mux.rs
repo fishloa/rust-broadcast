@@ -18,6 +18,7 @@
 
 use broadcast_core::ids::TrackId;
 use std::path::PathBuf;
+use test_fixtures::process::{require_tool_lenient, tool};
 use test_harness::collect::CollectedSelectExt;
 
 use broadcast_core::ParseWith;
@@ -896,11 +897,7 @@ fn protected_segment_with_an_opaque_moof_child_decrypts_to_the_clear_samples() {
 /// is absent.
 #[test]
 fn protected_segment_with_an_opaque_moof_child_matches_mp4decrypt() {
-    if std::process::Command::new("mp4decrypt")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
+    if !require_tool_lenient("mp4decrypt", "--version", "REQUIRE_MP4BOX") {
         eprintln!(
             "SKIP protected_segment_with_an_opaque_moof_child_matches_mp4decrypt: mp4decrypt (Bento4) not on PATH - independent cross-check not run"
         );
@@ -953,7 +950,7 @@ fn protected_segment_with_an_opaque_moof_child_matches_mp4decrypt() {
     let output = dir.join("decrypted.mp4");
     std::fs::write(&input, &protected).expect("write");
     let hex = |b: &[u8; 16]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-    let status = std::process::Command::new("mp4decrypt")
+    let status = std::process::Command::new(tool("mp4decrypt"))
         .arg("--key")
         .arg(format!("{}:{}", hex(&KID), hex(&KEY)))
         .arg(&input)

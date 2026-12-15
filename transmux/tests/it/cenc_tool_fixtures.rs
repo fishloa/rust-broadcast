@@ -294,7 +294,7 @@ fn plain_samples(path: &std::path::Path) -> Vec<Vec<u8>> {
 /// pairs a tool cannot read (recorded in the evidence note) are not.
 #[test]
 fn our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg() {
-    let b4 = require_tool_lenient("mp4decrypt", "--version", "REQUIRE_MP4DECRYPT");
+    let b4 = require_tool_lenient("mp4decrypt", "--version", "REQUIRE_MP4BOX");
     let gp = require_tool("MP4Box", "-version", "REQUIRE_MP4BOX");
     let ff = require_tool("ffmpeg", "-version", "REQUIRE_FFMPEG");
     if !(b4 || gp || ff) {

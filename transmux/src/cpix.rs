@@ -1,7 +1,8 @@
 //! CPIX → CENC stage facts (DASH-IF CPIX 2.3 §5.2.13.1).
 //!
 //! This module converts a document whose content keys are already decrypted
-//! (or one plus caller-unwrapped [`DeliveryKeys`] for one recipient) into the
+//! (or one plus `Option<&DeliveryKeys>` for one recipient — `None` only for a
+//! clear document) into the
 //! per-track values [`CencEncryptStage::new`](crate::CencEncryptStage::new)
 //! needs, a [`KeyMap`] for decryption, and the `pssh` boxes the document's DRM
 //! systems carry.
@@ -34,6 +35,7 @@ use crate::error::Error;
 use crate::{CodecConfig, TrackSpec};
 
 const KEY_LEN: usize = isobmff::cenc::KEY_LEN;
+const SYNTHETIC_PSSH_WRAPPER_LEN: usize = 64;
 
 /// Namespaces relevant to the `ContentProtectionData` fragment: only the CENC
 /// namespace is accepted for the embedded `pssh` element.
@@ -294,18 +296,20 @@ pub fn plan_from_keys(
 /// Decrypt the document's content keys for one recipient and select one key
 /// per track.
 ///
-/// [`DeliveryKeys`] holds the *real* document and MAC keys already unwrapped
-/// by the caller from the recipient's RSA-OAEP `DocumentKey` and
-/// `MACMethod/Key`. No dummy or placeholder key is ever used: a document
-/// whose encrypted keys fail MAC or AES checks returns a typed decryption
-/// error.
+/// `keys` is `Some` with the caller's unwrapped [`DeliveryKeys`] for an
+/// encrypted document, and `None` for a clear `PlainValue`-only document when
+/// the caller has no keys. [`DeliveryKeys`] holds the *real* document and MAC
+/// keys already unwrapped by the caller from the recipient's RSA-OAEP
+/// `DocumentKey` and `MACMethod/Key`. No dummy or placeholder key is ever used:
+/// a document whose encrypted keys fail MAC or AES checks returns a typed
+/// decryption error.
 ///
 /// # Errors
 /// [`Error::CpixDecryptionFailed`] or errors from [`plan_from_keys`].
 pub fn plan(
     doc: &CpixDocument,
     recipient_index: usize,
-    keys: &DeliveryKeys,
+    keys: Option<&DeliveryKeys>,
     facts: &[TrackFacts],
     xml_limits: &XmlLimits,
 ) -> Result<CpixCencPlan, Error> {
@@ -457,9 +461,13 @@ fn pssh_for_kid(
 }
 
 /// Extract a base64 `pssh` from a `ContentProtectionData` XML fragment using
-/// the shared bounded namespace-aware reader. The element must be in the CENC
-/// namespace `urn:mpeg:cenc:2013` exactly: a local-name match with any prefix
-/// (or no namespace) is not accepted.
+/// the shared bounded namespace-aware reader. The element may be nested at any
+/// depth, but must be in the CENC namespace `urn:mpeg:cenc:2013` exactly: a
+/// local-name match with any prefix (or no namespace) is not accepted.
+///
+/// `read_tree` requires its document root to be a target-namespace element
+/// with a known local name, so the fragment is placed under a synthetic CENC
+/// `pssh` root and only its descendants are searched.
 fn pssh_from_protection_data(xml: &[u8], xml_limits: &XmlLimits) -> Option<Vec<u8>> {
     fn find_pssh(elem: &Elem<Ns>) -> Option<&Elem<Ns>> {
         if elem.ns == Ns::Cenc && elem.name == "pssh" {
@@ -467,7 +475,11 @@ fn pssh_from_protection_data(xml: &[u8], xml_limits: &XmlLimits) -> Option<Vec<u
         }
         elem.children.iter().find_map(find_pssh)
     }
-    let root = read_tree::<Ns>(xml, "pssh", xml_limits).ok()?;
-    let pssh = find_pssh(&root)?;
+    let mut framed = Vec::with_capacity(xml.len() + SYNTHETIC_PSSH_WRAPPER_LEN);
+    framed.extend_from_slice(br#"<pssh xmlns="urn:mpeg:cenc:2013">"#);
+    framed.extend_from_slice(xml);
+    framed.extend_from_slice(b"</pssh>");
+    let root = read_tree::<Ns>(&framed, "pssh", xml_limits).ok()?;
+    let pssh = root.children.iter().find_map(find_pssh)?;
     broadcast_common::base64::base64_decode_strict(pssh.text().trim()).ok()
 }
