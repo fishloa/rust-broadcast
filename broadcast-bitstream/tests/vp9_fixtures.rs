@@ -158,33 +158,7 @@ fn hand_derived_8x8_keyframe_header() {
     // tile_cols_log2=0 (no increments, Sb64Cols=1), tile_rows_log2=0,
     // header_size_in_bytes=0000000000000010, then trailing bits to byte
     // alignment: 112 bits total (14 bytes), not 120 bits.
-    let bits = "10000010".to_owned()
-        + "01001001"
-        + "10000011"
-        + "01000010"
-        + "0000"
-        + "0000000000000111"
-        + "0000000000000111"
-        + "0"
-        + "1"
-        + "0"
-        + "00"
-        + "000000"
-        + "000"
-        + "0"
-        + "00000000"
-        + "000"
-        + "0"
-        + "0"
-        + "0000000000000010"
-        + "0000000";
-    let mut bytes = Vec::new();
-    for chunk in bits.as_bytes().chunks(8) {
-        let byte = chunk
-            .iter()
-            .fold(0u8, |value, bit| (value << 1) | u8::from(*bit == b'1'));
-        bytes.push(byte);
-    }
+    let bytes = keyframe_8x8("0000000000000010");
     let mut sample = bytes.clone();
     sample.extend_from_slice(&[0, 0]);
     let header = Vp9FrameHeader::parse(&sample, &mut Vp9StreamState::default(), &limits())
@@ -203,6 +177,74 @@ fn hand_derived_8x8_keyframe_header() {
     assert!(color.subsampling_x() && color.subsampling_y());
     assert_eq!(header.header_size_in_bytes(), 2);
     assert_eq!(header.uncompressed_header_len(), 14);
+}
+
+/// The 8x8 key frame of `hand_derived_8x8_keyframe_header`, with the given
+/// 16-bit `header_size_in_bytes`, packed to bytes.
+fn keyframe_8x8(header_size_in_bytes: &str) -> Vec<u8> {
+    let bits = "10000010".to_owned()
+        + "01001001"
+        + "10000011"
+        + "01000010"
+        + "0000"
+        + "0000000000000111"
+        + "0000000000000111"
+        + "0"
+        + "1"
+        + "0"
+        + "00"
+        + "000000"
+        + "000"
+        + "0"
+        + "00000000"
+        + "000"
+        + "0"
+        + "0"
+        + header_size_in_bytes
+        + "0000000";
+    bits.as_bytes()
+        .chunks(8)
+        .map(|chunk| {
+            chunk
+                .iter()
+                .fold(0u8, |value, bit| (value << 1) | u8::from(*bit == b'1'))
+        })
+        .collect()
+}
+
+/// §6.1: `header_size_in_bytes == 0` means no compressed header or tiles
+/// follow; the rest of the frame is `padding_bit`s that must be 0. Built
+/// from the hand-derived 8x8 key frame (no VP9 header serializer exists),
+/// with the 16-bit field set to 0 and zero padding appended.
+#[test]
+fn header_size_zero_reads_padding_to_frame_end() {
+    let mut frame = keyframe_8x8("0000000000000000");
+    frame.extend_from_slice(&[0; 5]);
+    let header = Vp9FrameHeader::parse(&frame, &mut Vp9StreamState::default(), &limits())
+        .expect("padded frame");
+    assert_eq!(header.header_size_in_bytes(), 0);
+    assert_eq!(header.uncompressed_header_len(), frame.len());
+    assert_eq!(
+        broadcast_bitstream::vp9::uncompressed_header_len(
+            &frame,
+            &Vp9StreamState::default(),
+            &limits()
+        )
+        .expect("free function"),
+        frame.len()
+    );
+
+    let bare = keyframe_8x8("0000000000000000");
+    let header = Vp9FrameHeader::parse(&bare, &mut Vp9StreamState::default(), &limits())
+        .expect("no padding bytes");
+    assert_eq!(header.uncompressed_header_len(), bare.len());
+
+    let mut dirty = frame.clone();
+    *dirty.last_mut().unwrap() = 0x01;
+    assert!(
+        Vp9FrameHeader::parse(&dirty, &mut Vp9StreamState::default(), &limits()).is_err(),
+        "a non-zero padding_bit is malformed"
+    );
 }
 
 #[test]

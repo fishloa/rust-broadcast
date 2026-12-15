@@ -722,7 +722,10 @@ impl Vp9FrameHeader {
 
     /// Bytes of the uncompressed header, rounded up past `trailing_bits()`.
     ///
-    /// Bytes of the uncompressed header, rounded up past `trailing_bits()`.
+    /// When `header_size_in_bytes` is 0 the frame carries no compressed
+    /// header or tile data: §6.1 reads `padding_bit`s to the end of the
+    /// frame, so the length then covers that padding and equals the whole
+    /// frame. The same holds for [`uncompressed_header_len`].
     #[must_use]
     pub const fn uncompressed_header_len(&self) -> usize {
         self.header_len
@@ -730,7 +733,8 @@ impl Vp9FrameHeader {
 }
 
 /// Byte length of the uncompressed header at the start of `frame`, after
-/// `trailing_bits()` (§6.1.1).
+/// `trailing_bits()` (§6.1.1). With `header_size_in_bytes == 0` it is the
+/// whole frame, padding included (§6.1).
 ///
 /// `state` must hold the reference sizes inherited by earlier frames; an
 /// inter frame referencing an unknown slot is a typed error.
