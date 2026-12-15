@@ -90,6 +90,28 @@ const FILE_READ_CHUNK: usize = 64 << 10;
 /// samples, so the id never reaches an output.
 const STANDALONE_PROGRAM: media_plane::ingress::ProgramId = media_plane::ingress::ProgramId::new(0);
 
+#[cfg(test)]
+static TEST_STOP_PATH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn test_stop_file_source(path: &str) {
+    *TEST_STOP_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.to_owned());
+}
+
+#[cfg(test)]
+pub(crate) fn test_clear_stop_file_source() {
+    *TEST_STOP_PATH.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+#[cfg(test)]
+fn test_stop_requested(path: &str) -> bool {
+    TEST_STOP_PATH
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_deref()
+        == Some(path)
+}
+
 use crate::MultimuxError;
 use broadcast_core::stage;
 use broadcast_core::stage::Stage as _;
@@ -848,6 +870,13 @@ async fn run_streaming_file_route(
     let mut buffer = vec![0u8; FILE_READ_CHUNK];
 
     loop {
+        #[cfg(test)]
+        if test_stop_requested(path.to_string_lossy().as_ref()) {
+            driver.finish();
+            crate::source::advance_route(&mut driver, route_handle, &mut progress).await;
+            route_handle.finish_dvr().await;
+            std::future::pending::<()>().await;
+        }
         let now = stage::Instant::from_instant(start, std::time::Instant::now());
         driver.session_mut().session.on_stage_now(now);
         match driver.session().file_demand() {
