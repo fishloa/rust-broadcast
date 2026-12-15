@@ -1,6 +1,8 @@
 //! Error type returned by every parser and builder in this crate.
 
 use alloc::string::String;
+use alloc::vec::Vec;
+use broadcast_core::error::WireError;
 use broadcast_core::ids::TrackId;
 use thiserror::Error;
 
@@ -190,6 +192,16 @@ pub enum Error {
     #[error("no tracks to package")]
     #[non_exhaustive]
     NoTracks,
+
+    /// Every declared Matroska track was abandoned or carried no sample, so
+    /// there is nothing the demuxer can play. Each pair names the dropped
+    /// track and the typed reason its configuration failed.
+    #[error("matroska: no playable track remains: {causes:?}")]
+    #[non_exhaustive]
+    NoMatroskaPlayableTrack {
+        /// The dropped tracks and their typed causes.
+        causes: Vec<(TrackId, WireError)>,
+    },
 
     /// The TS muxer ran out of elementary PIDs below the 13-bit limit.
     #[error("elementary PID space exhausted")]
