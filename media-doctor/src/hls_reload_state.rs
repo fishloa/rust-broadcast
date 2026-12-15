@@ -42,13 +42,12 @@ pub struct HlsReloadLimits {
     pub max_tracked_segments: usize,
     /// Most findings one [`HlsReloadState::observe`] call may return.
     pub max_findings_per_reload: usize,
-    /// How often the watch caller may re-read the playlist while datagrams
-    /// keep arriving. The watch clock decides when; this state never reads a
-    /// clock itself.
-    /// Pacing of file re-reads. The profile preset leaves this as zero: a
-    /// caller that enables HLS reloads must set it with
-    /// [`Self::with_reload_interval`] (the binary chooses its own default).
-    pub reload_interval: Duration,
+    /// Pacing of playlist re-reads while datagrams keep arriving. A profile
+    /// preset does **not** choose a value: `None` means reloading is disabled
+    /// until a caller supplies an interval with
+    /// [`Self::with_reload_interval`]. A zero interval is never implied, so
+    /// no caller can accidentally reload on every datagram.
+    pub reload_interval: Option<Duration>,
 }
 
 impl HlsReloadLimits {
@@ -68,7 +67,9 @@ impl HlsReloadLimits {
                 FINDINGS_PER_RELOAD_SERVER,
                 FINDINGS_PER_RELOAD_HEADEND,
             ),
-            reload_interval: Duration::ZERO,
+            // No library-chosen interval: `None` means never reload until the
+            // caller opts in with a positive Duration.
+            reload_interval: None,
         }
     }
 
@@ -86,10 +87,17 @@ impl HlsReloadLimits {
         self
     }
 
-    /// Replace [`Self::reload_interval`].
+    /// Set the interval at which the caller may re-read the playlist.
+    ///
+    /// Pacing belongs to the caller: the watch library only enforces the
+    /// value it is given and never prescribes a number of its own. Passing
+    /// `Duration::ZERO` means "reload whenever the clock advances", which
+    /// is equivalent to reload-per-datagram on a live feed; callers should
+    /// choose a positive interval. The profile preset has no interval at
+    /// all, which disables reloading.
     #[must_use]
     pub const fn with_reload_interval(mut self, interval: Duration) -> Self {
-        self.reload_interval = interval;
+        self.reload_interval = Some(interval);
         self
     }
 }
@@ -193,7 +201,8 @@ impl HlsReloadState {
             && let Some(previous) = &self.previous
         {
             for (number, identity) in &previous.segments {
-                if *number < first_listed && segments.len() < cap {
+                if *number >= playlist.msn.value() && *number < first_listed && segments.len() < cap
+                {
                     segments.insert(*number, identity.clone());
                 }
             }

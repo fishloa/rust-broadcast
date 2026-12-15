@@ -73,6 +73,10 @@ fn synthetic_delta(full: &MediaPlaylist, skipped: u64, slide: u64) -> MediaPlayl
     delta
 }
 
+fn rule_ids(findings: &[media_doctor::Finding]) -> Vec<String> {
+    findings.iter().map(|f| f.rule_id.clone()).collect()
+}
+
 #[test]
 fn unedited_sliding_windows_have_no_findings() {
     let (first, second) = two_windows();
@@ -306,6 +310,110 @@ fn consecutive_deltas_keep_the_full_logical_window() {
         findings.is_empty(),
         "full, delta, delta, delta with a legal slide is a steady state: {findings:?}"
     );
+}
+
+/// Four consecutive deltas advancing MSN by 1, 2, 1, 2. The segment at
+/// MSN 273 carries a discontinuity and leaves the window during the run.
+fn four_deltas_with_leaving_discontinuity() -> (MediaPlaylist, Vec<MediaPlaylist>) {
+    let mut full = parse(&with_can_skip(&ll_hls_text()));
+    let original = full.segments.clone();
+    assert!(
+        original.iter().any(|s| s.discontinuous),
+        "the base playlist must contain a discontinuity"
+    );
+    for i in 0..20 {
+        let mut segment = original[i % original.len()].clone();
+        segment.uri = format!("extra-{i}.ts");
+        segment.discontinuous = false;
+        full.segments.push(segment);
+    }
+    full.discontinuity_sequence = 0;
+    let steps: [(u64, u64, u64); 4] = [(1, 1, 0), (2, 1, 0), (1, 2, 0), (2, 2, 1)];
+    let mut dsn = full.discontinuity_sequence;
+    let mut slide_total = 0;
+    let deltas = steps
+        .iter()
+        .map(|&(slide, skipped, dsn_rise)| {
+            slide_total += slide;
+            let mut delta = synthetic_delta(&full, skipped, slide_total);
+            dsn += dsn_rise;
+            delta.discontinuity_sequence = dsn;
+            delta
+        })
+        .collect();
+    (full, deltas)
+}
+
+#[test]
+fn four_mixed_deltas_with_leaving_discontinuity_are_clean() {
+    let (full, deltas) = four_deltas_with_leaving_discontinuity();
+    let mut state = HlsReloadState::new(limits());
+    assert!(state.observe(&full).is_empty());
+    for (index, delta) in deltas.iter().enumerate() {
+        let findings = state.observe(delta);
+        assert!(
+            findings.is_empty(),
+            "delta {} must be clean: {:?}",
+            index + 1,
+            findings
+        );
+    }
+    assert_eq!(state.reloads(), 5);
+}
+
+#[test]
+fn violation_in_fourth_mixed_delta_is_found() {
+    let (full, mut deltas) = four_deltas_with_leaving_discontinuity();
+    let fourth = deltas.last_mut().expect("fourth delta");
+    fourth.segments.first_mut().expect("segment").uri = "changed-in-fourth-delta.ts".into();
+    let mut state = HlsReloadState::new(limits());
+    let _ = state.observe(&full);
+    for delta in &deltas[..3] {
+        assert!(state.observe(delta).is_empty());
+    }
+    let findings = state.observe(&deltas[3]);
+    assert_eq!(
+        rule_ids(&findings),
+        vec!["hls-reload-segment-immutable".to_string()],
+        "the fourth delta's mutation must be found: {findings:?}"
+    );
+    assert!(
+        findings.iter().all(|f| matches!(
+            f.location.stream,
+            media_doctor::StreamLocator::HlsMediaSequence(_)
+        )),
+        "segment findings must name their media sequence number: {findings:?}"
+    );
+}
+
+#[test]
+fn long_delta_run_stays_clean_and_reports_only_the_tracking_bound() {
+    let mut full = parse(&with_can_skip(&ll_hls_text()));
+    let original = full.segments.clone();
+    for i in 0..20 {
+        let mut segment = original[i % original.len()].clone();
+        segment.uri = format!("long-run-{i}.ts");
+        segment.discontinuous = false;
+        full.segments.push(segment);
+    }
+    assert!(full.segments.iter().any(|s| s.discontinuous));
+    let cap = 4;
+    let small = limits().with_max_tracked_segments(cap);
+    let mut state = HlsReloadState::new(small);
+    let _ = state.observe(&full);
+    let mut slide_total = 0;
+    for step in 1..=12 {
+        slide_total += 1 + (step % 2) as u64;
+        let skipped = if step == 1 { 0 } else { 2 };
+        let mut delta = synthetic_delta(&full, skipped, slide_total);
+        delta.discontinuity_sequence = full.discontinuity_sequence + u64::from(slide_total >= 6);
+        let findings = state.observe(&delta);
+        assert_eq!(
+            rule_ids(&findings),
+            vec!["hls-reload-limit".to_string()],
+            "delta {step} must report only the caller's bound: {findings:?}"
+        );
+    }
 }
 
 #[test]
