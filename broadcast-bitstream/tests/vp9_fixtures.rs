@@ -520,6 +520,10 @@ fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
         return;
     }
     assert_eq!(SPLIT_FRAMES.len(), VECTORS.len());
+    if path(VECTORS[0].0).is_none() {
+        eprintln!("SKIPPED: private VP9 vectors not checked out");
+        return;
+    }
     let mut compared = 0usize;
     for (&(name, width, height, depth, has_existing), &(split_name, split_count)) in
         VECTORS.iter().zip(SPLIT_FRAMES)
@@ -577,6 +581,10 @@ fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
 fn every_libvpx_vector_parses_every_frame() {
     if !test_fixtures::process::require_tool("ffprobe", "-version", "REQUIRE_FFPROBE") {
         eprintln!("SKIPPED: ffprobe not on PATH");
+        return;
+    }
+    if path(VECTORS[0].0).is_none() {
+        eprintln!("SKIPPED: private VP9 vectors not checked out");
         return;
     }
     let mut compared = 0usize;
@@ -726,7 +734,12 @@ fn trace_frame(lines: &[&str]) -> TraceFacts {
     };
     let show_existing = value("show_existing_frame").unwrap_or(0) == 1;
     let bits = if show_existing {
-        8
+        lines
+            .iter()
+            .find(|line| line.contains("frame_to_show_map_idx"))
+            .and_then(|line| trace_bit_position(line))
+            .expect("show-existing frame traces frame_to_show_map_idx")
+            + 3
     } else {
         header_pos.unwrap_or(0) + 16
     };
@@ -750,6 +763,10 @@ fn trace_frame(lines: &[&str]) -> TraceFacts {
 fn trace_headers_agrees_with_header_facts() {
     if !test_fixtures::process::require_tool("ffmpeg", "-version", "REQUIRE_FFMPEG") {
         eprintln!("SKIPPED: ffmpeg not on PATH");
+        return;
+    }
+    if path(VECTORS[0].0).is_none() {
+        eprintln!("SKIPPED: private VP9 vectors not checked out");
         return;
     }
     let mut compared = 0usize;
