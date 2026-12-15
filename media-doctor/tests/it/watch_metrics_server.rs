@@ -17,7 +17,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, UdpSocket};
-use std::process::{Command, Stdio};
+use std::process::{ChildStderr, Command, Stdio};
 use std::time::{Duration, Instant};
 use test_fixtures::process::KillOnDrop;
 
@@ -35,6 +35,59 @@ fn kernel_grant(requested: u32) -> usize {
     )
     .expect("bind a probe socket");
     media_doctor::udp::recv_buffer_size(&socket).expect("read back SO_RCVBUF")
+}
+
+/// Spawn `watch` on port 0 for both sockets, returning its live stderr reader
+/// so a test can observe diagnostics emitted after start-up.
+fn spawn_watch_stream(
+    extra: &[&str],
+) -> (KillOnDrop, SocketAddr, SocketAddr, BufReader<ChildStderr>) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_media-doctor"))
+        .args([
+            "watch",
+            "--udp",
+            "127.0.0.1:0",
+            "--metrics-addr",
+            "127.0.0.1:0",
+        ])
+        .args(extra)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn watch");
+    let stderr = child.stderr.take().unwrap();
+    let guard = KillOnDrop(child);
+    let mut reader = BufReader::new(stderr);
+    let mut warnings = Vec::new();
+    loop {
+        let mut line = String::new();
+        let read = reader.read_line(&mut line).expect("start-up line");
+        assert!(
+            read > 0,
+            "watch exited before its start-up line; warnings: {warnings:?}",
+        );
+        if !line.contains("ingesting UDP") {
+            warnings.push(line.trim_end().to_owned());
+            continue;
+        }
+        // "media-doctor watch: ingesting UDP 127.0.0.1:PORT, metrics on http://127.0.0.1:PORT/metrics"
+        let udp = line
+            .split("UDP ")
+            .nth(1)
+            .and_then(|s| s.split(',').next())
+            .expect(&line)
+            .parse()
+            .expect(&line);
+        let http = line
+            .split("http://")
+            .nth(1)
+            .and_then(|s| s.split("/metrics").next())
+            .expect(&line)
+            .parse()
+            .expect(&line);
+        let _ = warnings;
+        return (guard, udp, http, reader);
+    }
 }
 
 /// Spawn `watch` on port 0 for both sockets and return the addresses it printed
@@ -83,6 +136,15 @@ fn spawn_watch(extra: &[&str]) -> (KillOnDrop, SocketAddr, SocketAddr, Vec<Strin
             .expect(&line)
             .parse()
             .expect(&line);
+        // Keep draining stderr after the start-up line: watch diagnostics
+        // now go there, and closing the pipe would kill the child on its
+        // first finding ("failed printing to stderr").
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                line.clear();
+            }
+        });
         return (guard, udp, http, warnings);
     }
 }
@@ -455,5 +517,77 @@ fn watch_exposes_report_findings_without_datagrams() {
             Instant::now() < deadline,
             "findings never became visible without datagrams: {body}"
         );
+    }
+}
+
+/// The real watch binary must surface cross-reload findings on stderr, with
+/// the rule id, message and (for segment findings) the HLS MSN.
+#[cfg(feature = "metrics")]
+#[test]
+fn watch_prints_reload_findings_with_rule_message_and_msn() {
+    use std::sync::mpsc;
+
+    let scratch = test_fixtures::scratch::scratch_dir("watch-reload-finding-stderr");
+    let path = scratch.path().join("playlist.m3u8");
+    let base = concat!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:8\n",
+        "#EXT-X-MEDIA-SEQUENCE:0\n",
+        "#EXTINF:8,\nseg0.ts\n#EXTINF:8,\nseg1.ts\n"
+    );
+    std::fs::write(&path, base).unwrap();
+    let p = path.to_string_lossy().into_owned();
+    let (_guard, _udp, http, stderr) =
+        spawn_watch_stream(&["--hls-reload", &p, "--hls-reload-interval-ms", "100"]);
+
+    // Read post-start-up diagnostics on a bounded channel so a missing line
+    // fails the test instead of hanging it.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in stderr.lines() {
+            if tx.send(line.expect("stderr line")).is_err() {
+                break;
+            }
+        }
+    });
+
+    // Establish the baseline before editing: the first read cannot produce a
+    // cross-reload finding.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let body = scrape(http);
+        if metric(&body, "media_doctor_hls_reload_total").is_some_and(|n| n >= 2.0) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "watch never reloaded the playlist: {body}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    std::fs::write(&path, base.replace("seg0.ts", "seg0-changed.ts")).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let line = match rx.recv_timeout(remaining) {
+            Ok(line) => line,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                panic!("no reload finding reached stderr before the deadline")
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("watch stderr closed before a reload finding")
+            }
+        };
+        if line.contains("hls-reload-segment-immutable") {
+            assert!(
+                line.contains(
+                    "A Media Segment kept its Media Sequence Number but changed its URI, duration or discontinuity flag"
+                ),
+                "finding message missing: {line}"
+            );
+            assert!(line.contains("msn=0"), "HLS MSN missing: {line}");
+            return;
+        }
     }
 }

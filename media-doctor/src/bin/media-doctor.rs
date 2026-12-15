@@ -635,6 +635,28 @@ const DEFAULT_HLS_RELOAD_INTERVAL_MS: u64 = 10_000;
 /// guarantees a flush after the feed goes quiet.
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 
+/// Print one HLS reload finding on stderr in the watch diagnostic style.
+///
+/// `Finding`'s own `Display` renders the stream locator in a `pid=0x....`
+/// field, which is misleading for a playlist segment: an HLS MSN is not a
+/// TS PID. Watch diagnostics name the MSN explicitly when the finding has
+/// one, while keeping the rule id, severity, message and packet location.
+fn print_watch_finding(finding: &media_doctor::Finding) {
+    let location = &finding.location;
+    let stream = match location.stream {
+        media_doctor::StreamLocator::HlsMediaSequence(msn) => format!("msn={msn}"),
+        other => format!("pid={other}"),
+    };
+    eprintln!(
+        "media-doctor watch: HLS reload finding: [{}] [{}] packet={} {} {}",
+        finding.severity.name(),
+        finding.rule_id,
+        location.packet,
+        stream,
+        finding.message
+    );
+}
+
 /// Re-read the local playlist on the watch clock's reload tick. A reload is
 /// counted only when the file was actually read and parsed; a failed attempt
 /// still advances the tick so one bad file cannot spin the ingest loop.
@@ -648,7 +670,9 @@ fn maybe_reload_hls(state: &mut WatchState, hls_reload: Option<&str>, clock: Dur
     match read_file_bounded_string(Path::new(path), PLAYLIST_LIMIT) {
         Ok(text) => match broadcast_hls::MediaPlaylist::parse(&text, &HLS_PARSE_LIMITS) {
             Ok(playlist) => {
-                let _ = state.observe_hls_reload_at(&playlist, clock);
+                for finding in state.observe_hls_reload_at(&playlist, clock) {
+                    print_watch_finding(&finding);
+                }
                 true
             }
             Err(error) => {

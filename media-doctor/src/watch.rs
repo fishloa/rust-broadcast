@@ -267,10 +267,18 @@ impl WatchLimits {
     /// Set the interval at which the caller may re-read the playlist.
     ///
     /// Pacing belongs to the caller: the watch library only enforces the
-    /// value it is given and never prescribes a number of its own.
+    /// value it is given and never prescribes a number of its own. A positive
+    /// interval allows one reload per interval at most; [`Duration::ZERO`]
+    /// disables reloading entirely (it maps to no interval, so
+    /// [`Self::hls_reload_due`] is always false). Zero never means "reload on
+    /// every datagram".
     #[must_use]
     pub const fn with_hls_reload_interval(mut self, interval: Duration) -> Self {
-        self.hls_reload = self.hls_reload.with_reload_interval(interval);
+        self.hls_reload.reload_interval = if interval.is_zero() {
+            None
+        } else {
+            Some(interval)
+        };
         self
     }
 
@@ -2605,6 +2613,15 @@ mod watch_presets {
             explicit.hls_reload.reload_interval,
             Some(Duration::from_secs(2))
         );
+        let zero =
+            WatchLimits::for_profile(Profile::Embedded).with_hls_reload_interval(Duration::ZERO);
+        assert_eq!(
+            zero.hls_reload.reload_interval, None,
+            "a zero interval disables reloading, never reload-per-datagram"
+        );
+        let frozen = WatchState::new(zero);
+        assert!(!frozen.hls_reload_due(Duration::ZERO));
+        assert!(!frozen.hls_reload_due(Duration::from_secs(60)));
     }
 
     #[test]
