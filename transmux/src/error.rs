@@ -4,6 +4,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::error::WireError;
 use broadcast_core::ids::TrackId;
+
+use crate::ir::AbandonReason;
 use thiserror::Error;
 
 /// Crate-wide result alias.
@@ -16,6 +18,33 @@ pub type Result<T> = core::result::Result<T, Error>;
 // No longer `Eq` (only `PartialEq`): `Error::HlsAttrValue` wraps
 // `broadcast_hls::Error`, which itself carries a non-`Eq` `f64` (issue
 // #1140 T12 decimal validation).
+/// One track the Matroska demuxer dropped, with the reason it can never be
+/// announced. Carried by [`Error::NoMatroskaPlayableTrack`].
+#[derive(Debug, PartialEq, Clone)]
+#[non_exhaustive]
+pub struct AbandonedTrack {
+    /// The track the demuxer had reserved for the dropped `TrackEntry`.
+    pub track_id: TrackId,
+    /// Why the track was dropped.
+    pub reason: AbandonReason,
+    /// The wire cause when the reason is a configuration failure.
+    pub cause: Option<WireError>,
+}
+
+impl AbandonedTrack {
+    pub(crate) fn new(track_id: TrackId, reason: AbandonReason, cause: Option<WireError>) -> Self {
+        Self {
+            track_id,
+            reason,
+            cause,
+        }
+    }
+}
+
+/// Error variants that parsers + builders can return.
+///
+/// Spec references inside `#[error(...)]` strings quote clauses from
+/// ISO/IEC 14496-12:2026 (§4.2) where applicable.
 #[derive(Debug, Error, PartialEq, Clone)]
 #[non_exhaustive]
 pub enum Error {
@@ -193,14 +222,17 @@ pub enum Error {
     #[non_exhaustive]
     NoTracks,
 
-    /// Every declared Matroska track was abandoned or carried no sample, so
-    /// there is nothing the demuxer can play. Each pair names the dropped
-    /// track and the typed reason its configuration failed.
-    #[error("matroska: no playable track remains: {causes:?}")]
+    /// Every declared Matroska track was abandoned, so there is nothing the
+    /// demuxer can announce. Each entry names the dropped track, its
+    /// abandonment reason and, for a configuration failure, the wire cause.
+    /// A track that was announced with no samples is playable and does not
+    /// produce this error.
+    #[error("matroska: every track was dropped: {causes:?}")]
     #[non_exhaustive]
     NoMatroskaPlayableTrack {
-        /// The dropped tracks and their typed causes.
-        causes: Vec<(TrackId, WireError)>,
+        /// Every dropped track, its abandonment reason and, for a codec
+        /// configuration failure, the wire cause.
+        causes: Vec<AbandonedTrack>,
     },
 
     /// The TS muxer ran out of elementary PIDs below the 13-bit limit.
