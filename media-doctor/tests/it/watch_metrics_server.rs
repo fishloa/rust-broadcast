@@ -333,3 +333,128 @@ fn a_granted_so_rcvbuf_request_does_not_warn() {
         );
     }
 }
+
+/// Cross-reload HLS pacing and finding visibility when the feed is silent.
+/// The library takes its interval from the caller; no datagram is fed here,
+/// so only the read-timeout path of `ingest_loop` can drive these reloads.
+#[cfg(feature = "metrics")]
+#[test]
+fn silent_feed_reloads_on_the_callers_clock_and_exposes_report_findings() {
+    use std::time::Duration as StdDuration;
+    const INTERVAL: StdDuration = StdDuration::from_secs(2);
+
+    let _scratch = test_fixtures::scratch::scratch_dir("watch-silent-reload");
+    let base = concat!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:8\n",
+        "#EXT-X-MEDIA-SEQUENCE:0\n",
+        "#EXTINF:8,\nseg0.ts\n#EXTINF:8,\nseg1.ts\n"
+    );
+    let changed = base.replace("#EXT-X-TARGETDURATION:8", "#EXT-X-TARGETDURATION:9");
+
+    let limits = media_doctor::WatchLimits::for_profile(broadcast_core::Profile::Embedded)
+        .with_hls_reload_interval(INTERVAL)
+        .with_report_cap(8);
+    let mut state = media_doctor::WatchState::new(limits);
+    let parse_limits =
+        broadcast_hls::limits::Limits::for_profile(broadcast_core::Profile::Embedded);
+
+    let mut clock = StdDuration::ZERO;
+    let mut reads = 0u64;
+    // Only clock ticks: no `feed_datagram` call at all.
+    for tick in 0..=10u32 {
+        let text = if tick >= 5 { changed.as_str() } else { base };
+        let playlist =
+            broadcast_hls::MediaPlaylist::parse(text, &parse_limits).expect("parse playlist");
+        if state.hls_reload_due(clock) {
+            let _ = state.observe_hls_reload_at(&playlist, clock);
+            reads += 1;
+        }
+        clock += StdDuration::from_secs(1);
+    }
+    assert_eq!(reads, 6, "clock 0/2/4/6/8/10 must each reload once");
+    let snapshot = state.snapshot();
+    assert_eq!(snapshot.datagrams, 0);
+    assert_eq!(snapshot.hls_reload_reloads, reads);
+    assert!(!state.report().is_empty(), "findings must be in the Report");
+    assert!(
+        state
+            .report()
+            .findings()
+            .iter()
+            .any(|f| f.rule_id == "hls-reload-target-duration")
+    );
+    let body = media_doctor::render_metrics(&state);
+    assert!(
+        body.contains("media_doctor_hls_reload_finding{"),
+        "Report findings must be visible in the exposition: {body}"
+    );
+    assert!(
+        body.contains("hls-reload-target-duration"),
+        "the finding's rule id must be in the exposition: {body}"
+    );
+    assert!(body.contains(
+        "media_doctor_hls_reload_findings_total{rule_id=\"hls-reload-target-duration\"}"
+    ));
+}
+
+/// The binary must reload and publish findings even with no datagrams sent:
+/// its socket read timeout is the clock tick that drives the reload arm.
+#[cfg(feature = "metrics")]
+#[test]
+fn watch_exposes_report_findings_without_datagrams() {
+    let scratch = test_fixtures::scratch::scratch_dir("watch-no-datagram-findings");
+    let path = scratch.path().join("playlist.m3u8");
+    let base = concat!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:8\n",
+        "#EXT-X-MEDIA-SEQUENCE:0\n",
+        "#EXTINF:8,\nseg0.ts\n#EXTINF:8,\nseg1.ts\n"
+    );
+    std::fs::write(&path, base).unwrap();
+    let args = [
+        "--hls-reload".to_string(),
+        path.to_string_lossy().into_owned(),
+        "--hls-reload-interval-ms".to_string(),
+        "100".to_string(),
+    ];
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (_guard, _udp, http, _warnings) = spawn_watch(&arg_refs);
+
+    // Let the first reload establish the baseline before editing: a change
+    // on the very first read is not a cross-reload change.
+    let baseline_deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let body = scrape(http);
+        if metric(&body, "media_doctor_hls_reload_total").is_some_and(|n| n >= 2.0) {
+            break;
+        }
+        assert!(
+            Instant::now() < baseline_deadline,
+            "watch never reloaded the playlist: {body}"
+        );
+    }
+    std::fs::write(
+        &path,
+        base.replace("#EXT-X-TARGETDURATION:8", "#EXT-X-TARGETDURATION:9"),
+    )
+    .unwrap();
+
+    // A later reload sees an edited target duration => a finding.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        let body = scrape(http);
+        if body.contains("media_doctor_hls_reload_finding{")
+            && body.contains("hls-reload-target-duration")
+        {
+            assert!(
+                body.contains("media_doctor_hls_reload_findings_total{"),
+                "per-rule counters must survive: {body}"
+            );
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "findings never became visible without datagrams: {body}"
+        );
+    }
+}

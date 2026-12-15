@@ -10,7 +10,7 @@
 use metrics::{counter, describe_counter, describe_gauge, gauge, with_local_recorder};
 use metrics_exporter_prometheus::PrometheusBuilder;
 
-use crate::{WatchSnapshot, WatchState};
+use crate::WatchState;
 
 const PACKETS_TOTAL: &str = "media_doctor_packets_total";
 const DATAGRAMS_TOTAL: &str = "media_doctor_datagrams_total";
@@ -27,18 +27,20 @@ const PTS_DTS_ANOMALY: &str = "media_doctor_pts_dts_anomaly";
 const LAST_PACKET_CLOCK_SECONDS: &str = "media_doctor_last_packet_clock_seconds";
 const HLS_RELOAD_TOTAL: &str = "media_doctor_hls_reload_total";
 const HLS_RELOAD_RULE_FINDINGS_TOTAL: &str = "media_doctor_hls_reload_findings_total";
+const HLS_RELOAD_FINDING: &str = "media_doctor_hls_reload_finding";
 
 /// Render `state` as Prometheus text exposition format (a `GET /metrics` body).
 #[must_use]
 pub fn render(state: &WatchState) -> String {
-    let snapshot = state.snapshot();
     let recorder = PrometheusBuilder::new().build_recorder();
-    with_local_recorder(&recorder, || publish(&snapshot));
+    with_local_recorder(&recorder, || publish(state));
     recorder.handle().render()
 }
 
-/// Write `snapshot` into the current `metrics` recorder.
-pub fn publish(s: &WatchSnapshot) {
+/// Write `state`'s snapshot and cross-reload findings into the current
+/// `metrics` recorder.
+pub fn publish(state: &WatchState) {
+    let s = state.snapshot();
     describe_counter!(
         PACKETS_TOTAL,
         "Total well-formed 188-byte TS packets processed (ISO/IEC 13818-1 section 2.4.3.2)."
@@ -99,6 +101,10 @@ pub fn publish(s: &WatchSnapshot) {
         HLS_RELOAD_RULE_FINDINGS_TOTAL,
         "Cross-reload HLS findings observed by the watch state, by rule id (RFC 8216bis sections 6.2.1 and 6.2.2)."
     );
+    describe_gauge!(
+        HLS_RELOAD_FINDING,
+        "A finding kept in the watch's cross-reload HLS Report, labelled by rule id, severity, location and message (1)."
+    );
 
     counter!(PACKETS_TOTAL).absolute(s.packets);
     counter!(DATAGRAMS_TOTAL).absolute(s.datagrams);
@@ -128,6 +134,32 @@ pub fn publish(s: &WatchSnapshot) {
     for (rule_id, count) in &s.hls_reload_rule_findings {
         counter!(HLS_RELOAD_RULE_FINDINGS_TOTAL, "rule_id" => rule_id.clone()).absolute(*count);
     }
+    // The bounded Report is surfaced too: counters alone cannot answer what
+    // broke. Labels carry the full finding, so a scrape can read it as text.
+    for finding in state.report().findings() {
+        gauge!(
+            HLS_RELOAD_FINDING,
+            "rule_id" => finding.rule_id.clone(),
+            "severity" => finding.severity.name().to_string(),
+            "location" => alloc::format!(
+                "{} {}",
+                finding.location.packet,
+                finding.location.stream
+            ),
+            "message" => finding.message.clone()
+        )
+        .set(1.0);
+    }
+    for suppressed in state.report().suppressed() {
+        gauge!(
+            HLS_RELOAD_FINDING,
+            "rule_id" => suppressed.rule_id.clone(),
+            "severity" => "suppressed",
+            "location" => alloc::format!("{} {}", suppressed.last.packet, suppressed.last.stream),
+            "message" => alloc::format!("{} findings suppressed", suppressed.count)
+        )
+        .set(1.0);
+    }
 }
 
 #[cfg(test)]
@@ -153,6 +185,7 @@ mod tests {
             SCTE35_CUES_TOTAL,
             HLS_RELOAD_TOTAL,
             HLS_RELOAD_RULE_FINDINGS_TOTAL,
+            HLS_RELOAD_FINDING,
         ];
         for name in new_meta.keys() {
             assert!(

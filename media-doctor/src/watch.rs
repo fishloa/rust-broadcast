@@ -264,6 +264,16 @@ impl WatchLimits {
         self
     }
 
+    /// Set the interval at which the caller may re-read the playlist.
+    ///
+    /// Pacing belongs to the caller: the watch library only enforces the
+    /// value it is given and never prescribes a number of its own.
+    #[must_use]
+    pub const fn with_hls_reload_interval(mut self, interval: Duration) -> Self {
+        self.hls_reload = self.hls_reload.with_reload_interval(interval);
+        self
+    }
+
     /// Replace [`Self::report_cap`].
     #[must_use]
     pub const fn with_report_cap(mut self, report_cap: usize) -> Self {

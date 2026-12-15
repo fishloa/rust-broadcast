@@ -114,12 +114,19 @@ pub struct WatchArgs {
     #[arg(long = "udp-interface")]
     pub udp_interface: Option<String>,
 
-    /// Local Media Playlist re-read at the paced reload interval while
-    /// `watch` receives datagrams. Successive reloads of this file are fed
-    /// to the cross-reload HLS rules; findings land in the bounded report
-    /// and the per-rule metrics exposition.
+    /// Local Media Playlist re-read while `watch` runs, including while no
+    /// datagrams arrive. Successive reloads of this file are fed to the
+    /// cross-reload HLS rules; findings land in the bounded report and the
+    /// metrics exposition.
     #[arg(long = "hls-reload")]
     pub hls_reload: Option<String>,
+
+    /// Interval between local Media Playlist re-reads, in milliseconds. Must
+    /// be at least 1; absent, the CLI's documented default is 10 000 ms (10
+    /// s). The library has no reload-interval preset: the caller owns this
+    /// value.
+    #[arg(long = "hls-reload-interval-ms", value_parser = parse_timeout_ms)]
+    pub hls_reload_interval: Option<Duration>,
 }
 
 impl WatchArgs {
