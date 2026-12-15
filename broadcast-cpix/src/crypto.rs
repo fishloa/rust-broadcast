@@ -16,7 +16,7 @@ use hmac::{Hmac, Mac};
 use sha2::Sha512;
 
 use subtle::ConstantTimeEq;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::Error;
 use crate::model::{CpixDocument, DecryptedKey, KeyBytes, MacMethod};
@@ -88,13 +88,13 @@ fn reject(field: &'static str, algorithm: &str, expected: &str) -> Result<(), Er
     }
 }
 
-fn decrypt_iv_prefixed(key: &[u8; DOCUMENT_KEY_LEN], blob: &[u8]) -> Option<Vec<u8>> {
+fn decrypt_iv_prefixed(key: &[u8; DOCUMENT_KEY_LEN], blob: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     if blob.len() <= IV_LEN || !(blob.len() - IV_LEN).is_multiple_of(AES_BLOCK_LEN) {
         return None;
     }
     let (iv, body) = blob.split_at(IV_LEN);
     let iv: &[u8; IV_LEN] = iv.try_into().ok()?;
-    let mut buf = body.to_vec();
+    let mut buf = Zeroizing::new(body.to_vec());
     let len = Aes256CbcDec::new(key.into(), iv.into())
         .decrypt_padded_mut::<Pkcs7>(&mut buf)
         .ok()?

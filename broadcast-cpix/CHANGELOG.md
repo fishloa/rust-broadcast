@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   writer output preserves element/attribute sets and schema validity.
 - `zeroize` on drop of `KeyBytes`, `DecryptedKey` and `DeliveryKeys` (best
   effort for borrowed bytes).
+- The decrypted content-key buffer (and the scratch it is decrypted in) is
+  zeroized on drop, including when decryption fails.
 
 ### Changed
 
