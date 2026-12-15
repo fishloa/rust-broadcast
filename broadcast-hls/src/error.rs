@@ -113,6 +113,81 @@ impl AttributeListError {
 
 broadcast_core::impl_spec_display!(AttributeListError);
 
+/// Which `EXT-X-MEDIA` attribute rule a strict Multivariant parse rejected.
+///
+/// The kind is deliberately narrow so a consumer can decide whether it
+/// already reports the rule as its own finding, without matching parser
+/// prose (RFC 8216bis §4.4.6.1, §4.4.6.1.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MasterAttributeViolationKind {
+    /// `TYPE` is absent.
+    MissingType,
+    /// `TYPE` is not one of the four enumerated values.
+    InvalidType,
+    /// `GROUP-ID` is absent or empty.
+    MissingGroupId,
+    /// `NAME` is absent or empty.
+    MissingName,
+    /// `URI` appears on a `CLOSED-CAPTIONS` rendition.
+    ClosedCaptionsUri,
+    /// `INSTREAM-ID` is absent where required or has an invalid form.
+    InstreamId,
+    /// `STABLE-RENDITION-ID` is not a legal quoted-string.
+    StableRenditionId,
+    /// `BIT-DEPTH` is invalid or appears on a non-AUDIO rendition.
+    BitDepth,
+    /// `SAMPLE-RATE` is invalid or appears on a non-AUDIO rendition.
+    SampleRate,
+    /// `CHANNELS` is invalid or appears on a non-AUDIO rendition.
+    Channels,
+    /// `CHARACTERISTICS` is not a legal quoted-string.
+    Characteristics,
+    /// `DEFAULT`/`AUTOSELECT` is not `YES`/`NO`, or `DEFAULT=YES` without
+    /// `AUTOSELECT=YES`.
+    DefaultAutoselect,
+    /// `FORCED` is invalid or appears on a non-SUBTITLES rendition.
+    Forced,
+    /// `LANGUAGE`/`ASSOC-LANGUAGE` is not a legal quoted-string.
+    Language,
+    /// Two members of one group have the same `NAME`.
+    DuplicateName,
+    /// A group has more than one `DEFAULT=YES` member.
+    DuplicateDefault,
+    /// `URI` on a rendition is not a legal URI.
+    Uri,
+    /// Any other `EXT-X-MEDIA` attribute rule.
+    Other,
+}
+
+impl MasterAttributeViolationKind {
+    /// Stable lowercase label.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::MissingType => "missing_type",
+            Self::InvalidType => "invalid_type",
+            Self::MissingGroupId => "missing_group_id",
+            Self::MissingName => "missing_name",
+            Self::ClosedCaptionsUri => "closed_captions_uri",
+            Self::InstreamId => "instream_id",
+            Self::StableRenditionId => "stable_rendition_id",
+            Self::BitDepth => "bit_depth",
+            Self::SampleRate => "sample_rate",
+            Self::Channels => "channels",
+            Self::Characteristics => "characteristics",
+            Self::DefaultAutoselect => "default_autoselect",
+            Self::Forced => "forced",
+            Self::Language => "language",
+            Self::DuplicateName => "duplicate_name",
+            Self::DuplicateDefault => "duplicate_default",
+            Self::Uri => "uri",
+            Self::Other => "other",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(MasterAttributeViolationKind);
+
 /// Why an `EXT-X-DATERANGE` was rejected (RFC 8216bis §4.4.5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -210,6 +285,25 @@ pub enum Error {
         line_no: usize,
         /// The offending line, verbatim.
         line: String,
+        /// Human-readable explanation.
+        reason: String,
+    },
+
+    /// A strict Multivariant parse rejected an `EXT-X-MEDIA` attribute rule.
+    ///
+    /// The kind identifies the rule; `reason` keeps the parser's detailed
+    /// explanation and `line`/`line_no` locate the offending tag. Uncovered
+    /// variant rules (BANDWIDTH, RESOLUTION, FRAME-RATE, a missing variant
+    /// URI) remain [`Error::HlsParse`].
+    #[error("EXT-X-MEDIA {kind} (line {line_no}): {reason}\n  {line}")]
+    #[non_exhaustive]
+    MasterAttributeViolation {
+        /// 1-based line number within the input playlist text.
+        line_no: usize,
+        /// The offending line, verbatim.
+        line: String,
+        /// Which `EXT-X-MEDIA` rule failed.
+        kind: MasterAttributeViolationKind,
         /// Human-readable explanation.
         reason: String,
     },
@@ -463,6 +557,35 @@ impl Error {
         Self::HlsParse {
             line_no,
             line: String::from(line.as_ref()),
+            reason: reason.into(),
+        }
+    }
+
+    /// The typed `EXT-X-MEDIA` rule this error names, if any.
+    ///
+    /// Lets a consumer match typed `EXT-X-MEDIA` failures against its own
+    /// rule table without inspecting the human-readable reason or a string
+    /// label.
+    #[must_use]
+    pub fn master_attribute_violation_kind(&self) -> Option<MasterAttributeViolationKind> {
+        match self {
+            Self::MasterAttributeViolation { kind, .. } => Some(*kind),
+            _ => None,
+        }
+    }
+
+    /// Builds [`Self::MasterAttributeViolation`] from the offending tag line.
+    #[must_use]
+    pub fn master_attribute_violation(
+        line_no: usize,
+        line: impl AsRef<str>,
+        kind: MasterAttributeViolationKind,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self::MasterAttributeViolation {
+            line_no,
+            line: String::from(line.as_ref()),
+            kind,
             reason: reason.into(),
         }
     }

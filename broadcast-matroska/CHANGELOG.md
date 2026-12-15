@@ -5,6 +5,9 @@ All notable changes to this crate are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- `writer::Writer::finish` emits an empty `Cluster` when no Block was ever placed. The Segment has an unknown size, so a stream that ended after `Info` and `Tracks` was rejected by libavformat as `Duplicate element` / `End of file` (#4890).
 
 ## [0.2.0] - 2026-12-08
 ### Changed

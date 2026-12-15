@@ -25,8 +25,8 @@ output of the workspace's packagers is cross-checked against Apple's own
 It does not repair streams (see `ts-fix`), grade DVB conformance by TR 101 290
 indicator (see `dvb-conformance` / `compliance-probe`), decode elementary
 streams, or fetch anything over the network: the HLS and DASH validators judge
-only what is in the manifest text. Rules that need fetched segments or
-cross-reload state are listed explicitly under "Deferred manifest rules".
+only what is in the manifest text. Rules that need fetched segments are listed explicitly under "Deferred manifest rules";
+cross-reload playlist rules are in [`HlsReloadState`].
 
 ## Standards supported
 
@@ -44,7 +44,7 @@ itself is not vendored, so the edition is marked unverified); ISO/IEC
 | ANSI/SCTE 35 | 2023r1 (vendored; verified) | `splice_insert` out/in pairing, duplicate open "out"s (`Scte35Check`) | Partial: `splice_insert` | |
 | ITU-T H.264 / H.265 | vendored (editions per `private/specs-md/INDEX.md`) | §7.4 / §E.2.1 SPS decode via `transmux`: stream_type vs actual codec, VUI frame rate, parameter sets before IDR/IRAP, interlace (`frame_mbs_only_flag`) | Partial: the fields named | Codec bitstreams are never decoded beyond headers. |
 | ISO/IEC 14496-12:2026 / 14496-15:2017 | 14496-12:2026 (`private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`); 14496-15:2017 (vendored; §4.3.2-4.3.3, 5.3.3, 5.4.1-5.4.3, 8.3.3, 8.4.1-8.4.3 transcribed from the page images under `private/specs-verified/mpeg/isobmff/`) | `avcC`/`hvcC` profile/level/chroma/bit-depth vs in-band SPS; sample-entry dims vs SPS dims; no Annex B start codes in samples (`check_container_codec`) | Partial | |
-| RFC 8216bis (HLS) | draft-pantos-hls-rfc8216bis-22 (vendored: `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`, 1 May 2026) | Structured parse via `broadcast_hls::MediaPlaylist` plus 8 rules | Partial | See below and "Deferred manifest rules". |
+| RFC 8216bis (HLS) | draft-pantos-hls-rfc8216bis-22 (vendored: `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`, 1 May 2026) | Structured parse via `broadcast_hls::MediaPlaylist` plus 8 media rules, and a tolerant `broadcast_hls::MasterPlaylist` read with media-doctor-owned alternate-rendition rules (§4.4.6.1, §4.4.6.1.1, §4.4.6.2, §4.4.6.3) | Partial | See below and "Deferred manifest rules". |
 | ISO/IEC 23009-1 (DASH MPD) | ISO/IEC 23009-1:2026 (transcribed under `private/specs-verified/dash/23009-1/`; the standard itself is not vendored, edition unverified) | Structured parse via `broadcast_dash::Mpd` plus 6 rules | Partial | The ISO/IEC 23009-1 §8 interoperability points are not vendored, so no rule is written for them. |
 | ETSI TS 103 285 (DVB-DASH) | V1.4.1 (vendored: `private/specs/etsi_ts_103_285_v01.04.01_dvb_mpeg_dash_profile.pdf`) | 24 clause 4 rules (`DvbDashRule`) on an MPD whose `@profiles` names `urn:dvb:dash:profile:dvb-dash:2014` or `2017` | Partial | Clauses 4.1, 4.2.2, 4.2.4, 4.2.5, 4.2.7, 4.2.8, 4.2.9, 4.4, 4.5 and 4.7.2; the rest is under "Deferred manifest rules". |
 
@@ -137,13 +137,72 @@ read under the parse bounds the caller passes.
 | `InterlaceCheck` | interlaced coding (`frame_mbs_only_flag == 0`) reported as a content fact |
 | `ContainerCodecChecker` | `avcC`/`hvcC` vs in-band SPS; sample-entry dims vs SPS dims (ISOBMFF/CMAF) |
 | `check_mp4_file` | the same ISOBMFF checks, streamed from an open file through `Mp4Demux` in bounded memory |
-| `check_hls_playlist` | HLS validator: `hls-missing-extm3u`, `hls-missing-targetduration`, `hls-extinf-exceeds-target`, `hls-malformed-daterange` (§4.4.5.1), `hls-program-date-time-invalid` (RFC 8216 §4.3.2.6), `hls-preload-hint-with-endlist` (§4.4.5.3), `hls-skip-without-can-skip-until` (§4.4.3.8), `hls-part-duration-range` (§4.4.4.9), `hls-parse-error` (§4) |
+| `check_hls_playlist` | HLS validator: `hls-missing-extm3u`, `hls-missing-targetduration`, `hls-extinf-exceeds-target`, `hls-malformed-daterange` (§4.4.5.1), `hls-program-date-time-invalid` (RFC 8216 §4.3.2.6), `hls-preload-hint-with-endlist` (§4.4.5.3), `hls-skip-without-can-skip-until` (§4.4.3.8), `hls-part-duration-range` (§4.4.4.9), the `hls-media-*` alternate-rendition rules (§4.4.6.1, §4.4.6.1.1, §4.4.6.2 and Apple authoring items 4.4–4.7, 5.11, 8.10), `hls-parse-error` (§4) |
+| `HlsReloadState::observe` | Cross-reload Media Playlist rules (see the HLS cross-reload table below), including EXT-X-SKIP delta updates and caller-supplied tracking/finding/interval bounds. `watch --hls-reload <FILE> [--hls-reload-interval-ms N]` re-reads on the watch clock, including when no datagrams arrive (§6.2.1, §6.2.2) |
 | `check_dash_mpd` | DASH validator: `dash-static-mpd-missing-duration` (§5.3.1.2), `dash-dynamic-mpd-no-availability-start`, `dash-representation-id-duplicate` (§5.3.5.2 Table 10), `dash-segment-timeline-monotonic` (§5.3.9.6.2), `dash-period-no-adaptation-sets` (§5.3.2), `dash-parse-error`; on a DVB-DASH MPD also the `dvb-dash-*` rules of ETSI TS 103 285 clause 4 (`DvbDashRule`: a "shall" is an error; a "should", an exclusion or a construct a player may ignore is a warning) |
+
+
+### HLS validator rules
+
+| ID | Severity | Description | Clause |
+|---|---|---|---|
+| `hls-parse-error` | Error | Playlist fails to parse as valid HLS | §4 |
+| `hls-missing-extm3u` | Error | First non-empty line is not `#EXTM3U` | §4.4.1.1 |
+| `hls-missing-targetduration` | Error | Media playlist with segments lacks TARGETDURATION | §4.4.3.1 |
+| `hls-extinf-exceeds-target` | Error | EXTINF duration exceeds TARGETDURATION | §4.4.3.1 |
+| `hls-part-duration-range` | Error | Part duration above PART-TARGET, or below 85% of it (exemptions apply to the lower bound only) | §4.4.4.9 |
+| `hls-preload-hint-with-endlist` | Error | PRELOAD-HINT in a playlist with ENDLIST | §4.4.5.3 |
+| `hls-skip-without-can-skip-until` | Error | EXT-X-SKIP without CAN-SKIP-UNTIL in SERVER-CONTROL | §4.4.5.2, §4.4.3.8 |
+| `hls-malformed-daterange` | Error | DATERANGE line fails `DateRange::parse_tag_line` | §4.4.5.1 |
+| `hls-program-date-time-invalid` | Warning | EXT-X-PROGRAM-DATE-TIME is not an ISO 8601 date-time (a bare date is not one): the parser drops the tag and the segment has no program date time | RFC 8216 §4.3.2.6 |
+| `hls-media-missing-type` | Error | EXT-X-MEDIA has no TYPE | §4.4.6.1 |
+| `hls-media-invalid-type` | Error | EXT-X-MEDIA has an unknown TYPE | §4.4.6.1 |
+| `hls-media-missing-group-id` | Error | EXT-X-MEDIA has no GROUP-ID | §4.4.6.1 |
+| `hls-media-missing-name` | Error | EXT-X-MEDIA has no NAME | §4.4.6.1 |
+| `hls-media-duplicate-name` | Error | Two members of one (TYPE,GROUP-ID) group share NAME | §4.4.6.1.1 |
+| `hls-media-duplicate-default` | Error | More than one DEFAULT=YES in a (TYPE,GROUP-ID) group | §4.4.6.1.1 |
+| `hls-media-default-without-autoselect` | Error | DEFAULT=YES with explicit AUTOSELECT=NO | §4.4.6.1 |
+| `hls-media-invalid-boolean` | Error | DEFAULT/AUTOSELECT/FORCED is neither YES nor NO | §4.4.6.1 |
+| `hls-media-forced-on-non-subtitles` | Error | FORCED appears on a non-SUBTITLES rendition | §4.4.6.1 |
+| `hls-media-bit-depth-on-non-audio` | Error | BIT-DEPTH appears on a non-AUDIO rendition | §4.4.6.1 |
+| `hls-media-sample-rate-on-non-audio` | Error | SAMPLE-RATE appears on a non-AUDIO rendition | §4.4.6.1 |
+| `hls-media-invalid-stable-rendition-id` | Error | STABLE-RENDITION-ID uses a character outside `[a-zA-Z0-9+/=._-]` | §4.4.6.1 |
+| `hls-media-missing-instream-id` | Error | TYPE=CLOSED-CAPTIONS has no INSTREAM-ID | §4.4.6.1 |
+| `hls-media-invalid-instream-id` | Error | CLOSED-CAPTIONS INSTREAM-ID is not CC1..CC4 or SERVICE1..63 | §4.4.6.1 |
+| `hls-media-invalid-other-instream-id` | Error | INSTREAM-ID outside CLOSED-CAPTIONS uses a character outside `[A-Za-z0-9.]` | §4.4.6.1 |
+| `hls-media-closed-captions-uri` | Error | URI appears on TYPE=CLOSED-CAPTIONS | §4.4.6.1 |
+| `hls-media-invalid-language` | Error | LANGUAGE/ASSOC-LANGUAGE is not a BCP 47 language tag | §4.4.6.1 |
+| `hls-media-missing-language` | Error | Apple authoring item 8.10: LANGUAGE missing on a non-VIDEO rendition | Apple 8.10 |
+| `hls-media-accessibility-not-autoselect` | Error | Accessibility subtitles without AUTOSELECT=YES | Apple 4.6 |
+| `hls-media-accessibility-characteristics` | Error | Partially marked deaf/hard-of-hearing subtitles | Apple 4.5 |
+| `hls-media-forced-not-autoselect` | Warning | Forced subtitles without AUTOSELECT=YES | Apple 5.11 |
+| `hls-media-dangling-group` | Error | Variant/I-frame variant names a group no EXT-X-MEDIA of matching TYPE declares | §4.4.6.2, §4.4.6.3 |
+| `hls-media-cc-none-mixed` | Error | CLOSED-CAPTIONS=NONE used on some but not all variants | §4.4.6.2 |
+| `hls-media-autoselect-not-distinct` | Warning | Two AUTOSELECT=YES members of one group have identical selection attributes | §4.4.6.1.1 |
+| `hls-media-group-members-differ` | Error | Same-TYPE groups have different member sets, or corresponding members differ in attributes other than URI, CHANNELS, BIT-DEPTH, STABLE-RENDITION-ID, INSTREAM-ID and SAMPLE-RATE; GROUP-ID and NAME are identities | §4.4.6.1.1 |
+
+### HLS cross-reload rules
+
+| ID | Severity | Description | Clause |
+|---|---|---|---|
+| `hls-reload-media-sequence` | Error | EXT-X-MEDIA-SEQUENCE never decreases; a rise matches the number of segments removed from the start | §6.2.2 [6.2.2-M2], [6.2.2-M3] |
+| `hls-reload-discontinuity-sequence` | Error | EXT-X-DISCONTINUITY-SEQUENCE never decreases; in overlapping windows a rise must match, and an unchanged value must not hide, a discontinuity tag leaving | §6.2.2 [6.2.2-M10], [6.2.2-M11] |
+| `hls-reload-segment-immutable` | Error | A segment keeps URI, duration and discontinuity flag at its media sequence number | §6.2.1 [6.2.1-M10] |
+| `hls-reload-target-duration` | Error | EXT-X-TARGETDURATION is stable | §6.2.1 [6.2.1-M13] |
+| `hls-reload-removal-order` | Error | Segments are removed only from the start, including across EXT-X-SKIP deltas | §6.2.1 [6.2.1-M10], §6.2.2 [6.2.2-M5] |
+| `hls-reload-endlist-stable` | Error | EXT-X-ENDLIST is never removed | §6.2.1 [6.2.1-M10] |
+| `hls-reload-after-endlist-immutable` | Error | Nothing changes after EXT-X-ENDLIST, for any playlist type | §6.2.1 [6.2.1-M10] |
+| `hls-reload-playlist-type` | Error | Playlist type may not appear or disappear between reloads | §6.2.1 [6.2.1-M11], [6.2.1-M12], §6.2.2 [6.2.2-M12] |
+| `hls-reload-event-append-only` | Error | EVENT playlists only append; no removal or mutation | §6.2.1 [6.2.1-M12] |
+| `hls-reload-vod-immutable` | Error | VOD playlists never change | §6.2.1 [6.2.1-M11] |
+| `hls-reload-msn-removal-count` | Error | In overlapping windows the media sequence increase equals the number of segments removed from the start; disjoint windows are judged only for monotonicity | §6.2.2 [6.2.2-M2], [6.2.2-M3] |
+| `hls-reload-limit` | Error | Playlist exceeds the caller's reload tracking bound | Caller's bound |
+| `hls-reload-truncated` | Error | Per-reload finding cap reached; states how many findings were dropped | Caller's bound |
 
 Public types: `Diagnostic` (trait), `Finding`, `Report`, `Severity`, `Location`
 (`new`, `at_pid`, `at_track`) with its `StreamLocator` (`Ts`/`Track`/`Unknown`),
 `run_all`, and for live monitoring `WatchState`
-(`feed_datagram`, `snapshot`), `WatchSnapshot`, `ConformanceSample`, `PidFlag`.
+(`new`, `snapshot`, `observe_hls_reload`), `HlsReloadState`, `HlsReloadLimits`, `WatchSnapshot`, `ConformanceSample`, `PidFlag`.
 
 ## CLI
 
@@ -282,9 +341,7 @@ parser does not carry the field).
 |---|---|---|
 | EXT-X-MAP cross-reference validity | §4.4.4.5 | Information not in manifest: needs the init segment |
 | Open-segment closure / PART-HOLD-BACK consistency | §4.4.4.9 | Information not in manifest: cross-reload state and wall-clock |
-| Discontinuity accounting | §4.4.3.3 | Information not in manifest: per-reload tracking |
 | Variant URI cross-reference (master to media) | §4.4.4.1, §6.2.4 | Information not in manifest: needs referenced playlists |
-| EXT-X-MEDIA (alternate renditions) in a multivariant playlist | §4.4.6 | Model gap: `transmux::MasterPlaylist` does not parse EXT-X-MEDIA |
 
 ### DASH (ISO/IEC 23009-1)
 

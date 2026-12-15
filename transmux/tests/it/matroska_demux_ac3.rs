@@ -132,7 +132,6 @@ fn a_damaged_first_block_is_skipped_and_the_track_is_configured_from_the_next() 
         );
     }
 }
-
 fn with_every_syncword_damaged(fixture: &str) -> Vec<u8> {
     let mut bytes = test_fixtures::read(fixture);
     let mut at = 0;
@@ -158,24 +157,6 @@ fn block_drops(damages: &[broadcast_core::damage::Damage]) -> Vec<(Option<u32>, 
             )
         })
         .collect()
-}
-
-/// A track none of whose Blocks can be configured reports its first dropped
-/// Block at once (the track and the Block's ordinal), and at most one more
-/// at the end, for the latest: never one per Block.
-#[test]
-fn blocks_of_a_track_that_never_configures_are_reported_at_most_twice() {
-    for fixture in ["mkv/ac3.mkv", "mkv/eac3.mkv"] {
-        let bytes = with_every_syncword_damaged(fixture);
-        let media = media_from_matroska(&bytes, CollectMode::Seekable)
-            .unwrap_or_else(|e| panic!("{fixture}: {e}"));
-        assert_eq!(
-            block_drops(&media.damages),
-            [(Some(1), Some(0)), (Some(1), Some(PACKETS as u64 - 1))],
-            "{fixture}: {:?}",
-            media.damages
-        );
-    }
 }
 
 /// The leading Blocks dropped before the track configures: the first at once,
@@ -207,6 +188,49 @@ fn leading_blocks_dropped_before_the_track_configures_name_the_first_and_the_lat
     assert_eq!(audio(&media).spec.track_id.value(), 1);
 }
 
+fn stage_damages(bytes: &[u8]) -> Vec<broadcast_core::damage::Damage> {
+    let outcome = test_harness::matroska::drive_sequential(bytes, 512);
+    assert!(
+        matches!(
+            outcome.error,
+            Some(transmux::error::Error::NoMatroskaPlayableTrack { .. })
+        ),
+        "the EOF step names the dropped tracks: {:?}",
+        outcome.error
+    );
+    outcome
+        .events
+        .into_iter()
+        .filter_map(|event| match event {
+            transmux::DemuxEvent::Damage(damage) => Some(damage),
+            _ => None,
+        })
+        .collect()
+}
+/// A track none of whose Blocks can be configured reports its first dropped
+/// Block at once (the track and the Block's ordinal), and at most one more
+/// at the end, for the latest: never one per Block.
+#[test]
+fn blocks_of_a_track_that_never_configures_are_reported_at_most_twice() {
+    for fixture in ["mkv/ac3.mkv", "mkv/eac3.mkv"] {
+        let bytes = with_every_syncword_damaged(fixture);
+        let damages = stage_damages(&bytes);
+        assert_eq!(
+            block_drops(&damages),
+            [(Some(1), Some(0)), (Some(1), Some(PACKETS as u64 - 1))],
+            "{fixture}: {damages:?}"
+        );
+        let error = media_from_matroska(&bytes, CollectMode::Seekable)
+            .expect_err("a track none of whose frames configure it leaves no playable track");
+        assert!(
+            matches!(
+                error,
+                transmux::error::Error::NoMatroskaPlayableTrack { .. }
+            ),
+            "{fixture}: {error:?}"
+        );
+    }
+}
 /// A live source that never ends and never configures the track reports the
 /// drop as it happens, not when the stream is over.
 #[test]
@@ -243,3 +267,42 @@ fn a_live_stream_reports_the_first_dropped_block_before_it_ends() {
 }
 
 const LEADING_DAMAGED: usize = 5;
+
+#[test]
+fn never_configures_at_eof_drops_the_track_with_a_typed_cause() {
+    let bytes = with_every_syncword_damaged("mkv/ac3.mkv");
+    let outcome = test_harness::matroska::drive_sequential(&bytes, 512);
+    let causes = match outcome.error.expect("no playable track remains") {
+        transmux::error::Error::NoMatroskaPlayableTrack { causes, .. } => causes,
+        other => panic!("expected no playable track, got {other:?}"),
+    };
+    assert_eq!(causes.len(), 1, "{causes:?}");
+    assert_eq!(causes[0].track_id.value(), 1);
+    assert_eq!(
+        causes[0].reason,
+        transmux::ir::AbandonReason::ConfigUnrecoverable
+    );
+    assert!(
+        matches!(
+            causes[0].cause,
+            Some(broadcast_core::error::WireError::InvalidField(bad)) if bad.field == "AC-3 first frame"
+        ),
+        "the cause names the first frame, not CodecPrivate: {:?}",
+        causes[0].cause
+    );
+    let dropped: Vec<_> = outcome
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            transmux::DemuxEvent::Damage(damage)
+                if damage.kind() == broadcast_core::damage::DamageKind::TrackDropped =>
+            {
+                Some(damage)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert_eq!(dropped[0].location().track().map(|id| id.value()), Some(1));
+    assert!(dropped[0].cause().is_some());
+}

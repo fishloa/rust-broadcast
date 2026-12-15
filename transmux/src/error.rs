@@ -1,7 +1,11 @@
 //! Error type returned by every parser and builder in this crate.
 
 use alloc::string::String;
+use alloc::vec::Vec;
+use broadcast_core::error::WireError;
 use broadcast_core::ids::TrackId;
+
+use crate::ir::AbandonReason;
 use thiserror::Error;
 
 /// Crate-wide result alias.
@@ -190,6 +194,19 @@ pub enum Error {
     #[error("no tracks to package")]
     #[non_exhaustive]
     NoTracks,
+
+    /// Every declared Matroska track was abandoned, so there is nothing the
+    /// demuxer can announce. Each entry names the dropped track, its
+    /// abandonment reason and, for a configuration failure, the wire cause.
+    /// A track that was announced with no samples is playable and does not
+    /// produce this error.
+    #[error("matroska: every track was dropped: {causes:?}")]
+    #[non_exhaustive]
+    NoMatroskaPlayableTrack {
+        /// Every dropped track, its abandonment reason and, for a codec
+        /// configuration failure, the wire cause.
+        causes: Vec<AbandonedTrack>,
+    },
 
     /// The TS muxer ran out of elementary PIDs below the 13-bit limit.
     #[error("elementary PID space exhausted")]
@@ -907,6 +924,19 @@ impl std::error::Error for CpixCryptoSource {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         std::error::Error::source(self.0.as_ref())
     }
+}
+
+/// One track the Matroska demuxer dropped, with the reason it can never be
+/// announced. Carried by [`Error::NoMatroskaPlayableTrack`].
+#[derive(Debug, PartialEq, Clone)]
+#[non_exhaustive]
+pub struct AbandonedTrack {
+    /// The track the demuxer had reserved for the dropped `TrackEntry`.
+    pub track_id: TrackId,
+    /// Why the track was dropped.
+    pub reason: AbandonReason,
+    /// The wire cause when the reason is a configuration failure.
+    pub cause: Option<WireError>,
 }
 
 // The codec bitstream layer below this crate has its own error type. Its

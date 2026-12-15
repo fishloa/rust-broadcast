@@ -75,6 +75,7 @@
 
 use alloc::collections::BTreeSet;
 use alloc::collections::btree_map::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::time::Duration;
 use mpeg_ts::pid::Pid;
@@ -177,6 +178,11 @@ pub struct WatchLimits {
     pub conformance: ConformanceConfig,
     /// Bound of each SCTE-35 PID's splice tracker.
     pub scte35: scte35_splice::TrackerLimits,
+    /// Bound of the observed HLS reload window, when `watch` is fed
+    /// successive Media Playlists.
+    pub hls_reload: crate::HlsReloadLimits,
+    /// Maximum number of cross-reload HLS findings kept in the watch report.
+    pub report_cap: usize,
 }
 
 impl WatchLimits {
@@ -206,6 +212,13 @@ impl WatchLimits {
                     WATCH_SCTE35_OPEN_EVENTS_SERVER,
                     WATCH_SCTE35_OPEN_EVENTS_HEADEND,
                 ),
+            ),
+            hls_reload: crate::HlsReloadLimits::for_profile(profile),
+            report_cap: profile.select(
+                WATCH_REPORT_CAP_EMBEDDED,
+                WATCH_REPORT_CAP_DEVICE,
+                WATCH_REPORT_CAP_SERVER,
+                WATCH_REPORT_CAP_HEADEND,
             ),
         }
     }
@@ -243,7 +256,48 @@ impl WatchLimits {
         self.scte35 = scte35;
         self
     }
+
+    /// Replace [`Self::hls_reload`].
+    #[must_use]
+    pub const fn with_hls_reload(mut self, hls_reload: crate::HlsReloadLimits) -> Self {
+        self.hls_reload = hls_reload;
+        self
+    }
+
+    /// Set the interval at which the caller may re-read the playlist.
+    ///
+    /// Pacing belongs to the caller: the watch library only enforces the
+    /// value it is given and never prescribes a number of its own. A positive
+    /// interval allows one reload per interval at most; [`Duration::ZERO`]
+    /// disables reloading entirely (it maps to no interval, so
+    /// [`crate::WatchState::hls_reload_due`] is always false). Zero never means "reload on
+    /// every datagram".
+    #[must_use]
+    pub const fn with_hls_reload_interval(mut self, interval: Duration) -> Self {
+        self.hls_reload.reload_interval = if interval.is_zero() {
+            None
+        } else {
+            Some(interval)
+        };
+        self
+    }
+
+    /// Replace [`Self::report_cap`].
+    #[must_use]
+    pub const fn with_report_cap(mut self, report_cap: usize) -> Self {
+        self.report_cap = report_cap;
+        self
+    }
 }
+
+/// Embedded: cross-reload findings kept for a small device.
+const WATCH_REPORT_CAP_EMBEDDED: usize = 256;
+/// Device: cross-reload findings kept for one service.
+const WATCH_REPORT_CAP_DEVICE: usize = 1024;
+/// Server: cross-reload findings kept for a live origin.
+const WATCH_REPORT_CAP_SERVER: usize = 4096;
+/// Headend: cross-reload findings kept for a full multiplex.
+const WATCH_REPORT_CAP_HEADEND: usize = 16_384;
 
 /// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
 /// (the values `TsResync` always used).
@@ -370,6 +424,13 @@ pub struct WatchSnapshot {
     pub pts_dts_anomaly: Vec<PidFlag>,
     /// Ingest clock of the most recently processed packet, in seconds.
     pub last_packet_clock_seconds: f64,
+    /// Successive Media Playlists observed through
+    /// [`WatchState::observe_hls_reload`].
+    pub hls_reload_reloads: u64,
+    /// Cross-reload HLS findings observed.
+    pub hls_reload_findings: u64,
+    /// Cross-reload HLS findings observed, by rule id `(rule_id, count)`.
+    pub hls_reload_rule_findings: Vec<(String, u64)>,
 }
 
 /// The continuous ingest + metrics accumulator driving `media-doctor watch`.
@@ -403,6 +464,11 @@ pub struct WatchState {
     scte35_in_past_total: u64,
     scte35_immediate_total: u64,
     pts_dts_anomalies_total: u64,
+    hls_reload: crate::HlsReloadState,
+    hls_reload_interval: Option<Duration>,
+    next_hls_reload: Option<Duration>,
+    hls_reload_report: crate::Report,
+    hls_reload_rule_counts: BTreeMap<String, u64>,
     last_clock: Duration,
 }
 
@@ -425,7 +491,85 @@ impl WatchState {
             scte35_in_past_total: 0,
             scte35_immediate_total: 0,
             pts_dts_anomalies_total: 0,
+            hls_reload: crate::HlsReloadState::new(limits.hls_reload),
+            hls_reload_interval: limits.hls_reload.reload_interval,
+            next_hls_reload: None,
+            hls_reload_report: crate::Report::with_cap(limits.report_cap),
+            hls_reload_rule_counts: BTreeMap::new(),
             last_clock: Duration::ZERO,
+        }
+    }
+
+    /// Offer one successive Media Playlist reload of the same live stream.
+    ///
+    /// Findings come from the cross-reload rules of RFC 8216bis §6.2.1 and
+    /// §6.2.2 and are accumulated in the metrics snapshot as well as
+    /// returned to the caller.
+    #[must_use]
+    pub fn observe_hls_reload(
+        &mut self,
+        playlist: &broadcast_hls::MediaPlaylist,
+    ) -> alloc::vec::Vec<crate::Finding> {
+        let findings = self.hls_reload.observe(playlist);
+        self.record_hls_reload_findings(findings.clone());
+        findings
+    }
+
+    /// Whether the caller should re-read the playlist at this ingest clock.
+    /// The first datagram starts the sequence; later re-reads are one
+    /// `reload_interval` apart, so a datagram flood cannot trigger one read
+    /// per datagram. With no caller-supplied interval (the default) reloading
+    /// is never due.
+    #[must_use]
+    pub fn hls_reload_due(&self, clock: Duration) -> bool {
+        let Some(interval) = self.hls_reload_interval else {
+            return false;
+        };
+        if interval.is_zero() {
+            return false;
+        }
+        self.next_hls_reload.is_none_or(|due| clock >= due)
+    }
+
+    /// Offer one paced reload, advancing the watch's reload clock only when
+    /// the caller actually re-read and parsed the playlist.
+    #[must_use]
+    pub fn observe_hls_reload_at(
+        &mut self,
+        playlist: &broadcast_hls::MediaPlaylist,
+        clock: Duration,
+    ) -> alloc::vec::Vec<crate::Finding> {
+        if let Some(interval) = self.hls_reload_interval {
+            self.next_hls_reload = Some(clock.saturating_add(interval));
+        }
+        self.observe_hls_reload(playlist)
+    }
+
+    /// Advance the reload clock after a failed re-read. A failure is not a
+    /// reload and does not change the findings, but it must not make the next
+    /// datagram re-read the file immediately.
+    pub fn note_hls_reload_attempt(&mut self, clock: Duration) {
+        if let Some(interval) = self.hls_reload_interval {
+            self.next_hls_reload = Some(clock.saturating_add(interval));
+        }
+    }
+
+    /// The bounded report of cross-reload HLS findings accumulated so far.
+    #[must_use]
+    pub fn report(&self) -> &crate::Report {
+        &self.hls_reload_report
+    }
+
+    /// Record findings already emitted by [`Self::observe_hls_reload`]. Only
+    /// needed by callers that obtain findings another way (e.g. a paced
+    /// re-read that failed before observation).
+    pub fn record_hls_reload_findings(&mut self, findings: alloc::vec::Vec<crate::Finding>) {
+        for finding in findings {
+            *self
+                .hls_reload_rule_counts
+                .entry(finding.rule_id.clone())
+                .or_default() += 1;
+            self.hls_reload_report.push(finding);
         }
     }
 
@@ -836,6 +980,13 @@ impl WatchState {
                 })
                 .collect(),
             last_packet_clock_seconds: self.last_clock.as_secs_f64(),
+            hls_reload_reloads: self.hls_reload.reloads(),
+            hls_reload_findings: self.hls_reload.findings_total(),
+            hls_reload_rule_findings: self
+                .hls_reload_rule_counts
+                .iter()
+                .map(|(rule, &count)| (rule.clone(), count))
+                .collect(),
         }
     }
 }
@@ -2438,6 +2589,39 @@ mod watch_presets {
         assert_eq!(headend.si.gate_capacity().get(), 65_536);
         assert_eq!(headend.conformance.max_tracked_si_keys.get(), 2048);
         assert_eq!(headend.scte35.max_open_events.get(), 2048);
+    }
+
+    #[test]
+    fn no_profile_presets_a_reload_interval() {
+        for profile in Profile::ALL {
+            let limits = crate::HlsReloadLimits::for_profile(profile);
+            assert_eq!(
+                limits.reload_interval, None,
+                "a profile may never imply reload-per-datagram"
+            );
+            let watch = WatchLimits::for_profile(profile);
+            assert_eq!(watch.hls_reload.reload_interval, None);
+            let state = WatchState::new(watch);
+            assert!(
+                !state.hls_reload_due(Duration::from_secs(60)),
+                "no caller interval means reloading is never due"
+            );
+        }
+        let explicit = WatchLimits::for_profile(Profile::Embedded)
+            .with_hls_reload_interval(Duration::from_secs(2));
+        assert_eq!(
+            explicit.hls_reload.reload_interval,
+            Some(Duration::from_secs(2))
+        );
+        let zero =
+            WatchLimits::for_profile(Profile::Embedded).with_hls_reload_interval(Duration::ZERO);
+        assert_eq!(
+            zero.hls_reload.reload_interval, None,
+            "a zero interval disables reloading, never reload-per-datagram"
+        );
+        let frozen = WatchState::new(zero);
+        assert!(!frozen.hls_reload_due(Duration::ZERO));
+        assert!(!frozen.hls_reload_due(Duration::from_secs(60)));
     }
 
     #[test]

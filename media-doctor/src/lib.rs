@@ -141,6 +141,7 @@ mod dash_validator;
 mod diagnostics;
 #[cfg(all(feature = "std", feature = "dash"))]
 pub mod dvb_dash;
+mod hls_reload_state;
 mod hls_validator;
 #[cfg(feature = "net")]
 pub mod metrics_server;
@@ -177,6 +178,7 @@ pub use diagnostics::scte35_check::Scte35Check;
 pub use diagnostics::sync_byte::SyncByteCheck;
 #[cfg(all(feature = "std", feature = "dash"))]
 pub use dvb_dash::DvbDashRule;
+pub use hls_reload_state::{HlsReloadLimits, HlsReloadState};
 pub use hls_validator::check_hls_playlist;
 #[cfg(feature = "std")]
 pub use mp4_stream::check_mp4_file;
