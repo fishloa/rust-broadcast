@@ -25,7 +25,7 @@ const VECTORS: &[(&str, u32, u32, u8, bool)] = &[
     ),
     ("vp90-2-10-show-existing-frame.webm", 352, 288, 8, true),
     ("vp90-2-10-show-existing-frame2.webm", 352, 288, 8, true),
-    ("vp90-2-16-intra-only.webm", 352, 288, 8, false),
+    ("vp90-2-16-intra-only.webm", 352, 288, 8, true),
     ("vp90-2-22-svc_1280x720_3.ivf", 320, 180, 8, false),
     ("vp91-2-04-yuv422.webm", 160, 90, 8, false),
     ("vp91-2-04-yuv440.webm", 160, 90, 8, false),
@@ -250,88 +250,78 @@ fn ffprobe_json(path: &std::path::Path, args: &[&str]) -> serde_json::Value {
     serde_json::from_str(&text).unwrap_or_else(|error| panic!("ffprobe JSON: {error}: {text}"))
 }
 
-struct OutsideFacts {
-    sizes: Vec<usize>,
-    dims: Vec<(u32, u32)>,
-    pix_fmt: String,
-    key_frames: usize,
-    split: bool,
-}
-
-fn outside_facts(path: &std::path::Path) -> OutsideFacts {
-    let split = test_fixtures::process::scratch_file("vp9_split_sizes", "split.ivf");
+/// Per-frame sizes after FFmpeg's `vp9_superframe_split`, read from
+/// `framehash` (no re-muxing, so no container can re-merge the frames).
+/// `-copyinkf` keeps the packets before the first key frame, which a stream
+/// copy otherwise drops (the intra-only vector starts with intra-only frames).
+fn split_sizes(path: &std::path::Path) -> Vec<usize> {
     let mut command = Command::new(test_fixtures::process::tool("ffmpeg"));
     command
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(path)
         .args([
+            "-map",
+            "0:v:0",
             "-c",
             "copy",
+            "-copyinkf",
             "-bsf:v",
             "vp9_superframe_split",
-            "-fflags",
-            "+genpts",
             "-f",
-            "ivf",
+            "framehash",
+            "-hash",
+            "md5",
+            "-",
         ])
-        .arg(&*split);
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
     let output = test_fixtures::process::output_bounded(&mut command, Duration::from_secs(60))
         .expect("ffmpeg split runs");
-    let split_ok = output.status.success()
-        && std::fs::metadata(&*split)
-            .map(|m| m.len() > 32)
-            .unwrap_or(false);
-    let measured = if split_ok { &*split } else { path };
-    let packets = ffprobe_json(
-        measured,
-        &[
-            "-v",
-            "error",
-            "-show_packets",
-            "-show_entries",
-            "packet=size",
-            "-of",
-            "json",
-        ],
+    assert!(
+        output.status.success(),
+        "ffmpeg split failed: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    let sizes = packets
-        .get("packets")
-        .and_then(|value| value.as_array())
-        .expect("packet array")
-        .iter()
-        .map(|packet| json_u64(&packet["size"]) as usize)
-        .collect();
-    let frames = ffprobe_json(
-        measured,
-        &[
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_frames",
-            "-show_entries",
-            "frame=width,height,key_frame",
-            "-of",
-            "json",
-        ],
-    );
-    let frames = frames
-        .get("frames")
-        .and_then(|value| value.as_array())
-        .expect("frame array");
-    let dims = frames
-        .iter()
-        .map(|frame| {
-            (
-                json_u64(&frame["width"]) as u32,
-                json_u64(&frame["height"]) as u32,
-            )
+    String::from_utf8(output.stdout)
+        .expect("framehash text")
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+        .map(|line| {
+            line.split(',')
+                .nth(4)
+                .and_then(|size| size.trim().parse().ok())
+                .unwrap_or_else(|| panic!("framehash size column: {line}"))
         })
-        .collect();
-    let key_frames = frames
-        .iter()
-        .filter(|frame| json_u64(&frame["key_frame"]) == 1)
-        .count();
+        .collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct OutputFrame {
+    width: u32,
+    height: u32,
+    key: bool,
+    profile: u8,
+    depth: u8,
+    subsampling_x: bool,
+    subsampling_y: bool,
+}
+
+fn pix_fmt_facts(pix_fmt: &str) -> (u8, bool, bool) {
+    match pix_fmt {
+        "yuv420p" => (8, true, true),
+        "yuv422p" => (8, true, false),
+        "yuv440p" => (8, false, true),
+        "yuv444p" => (8, false, false),
+        "yuv420p10le" => (10, true, true),
+        "yuv440p10le" => (10, false, true),
+        "yuv422p12le" => (12, true, false),
+        _ => panic!("unmapped pix_fmt {pix_fmt}"),
+    }
+}
+
+/// Every frame FFmpeg's decoder outputs, in output order, with the profile
+/// the stream reports.
+fn decoded_frames(path: &std::path::Path) -> Vec<OutputFrame> {
     let streams = ffprobe_json(
         path,
         &[
@@ -340,73 +330,142 @@ fn outside_facts(path: &std::path::Path) -> OutsideFacts {
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=pix_fmt",
+            "stream=profile",
             "-of",
             "json",
         ],
     );
-    let pix_fmt = streams["streams"][0]["pix_fmt"]
+    let profile_text = streams["streams"][0]["profile"]
         .as_str()
-        .expect("pix_fmt")
-        .to_owned();
-    OutsideFacts {
-        sizes,
-        dims,
-        pix_fmt,
-        key_frames,
-        split: split_ok,
-    }
+        .expect("stream profile");
+    let profile: u8 = profile_text
+        .strip_prefix("Profile ")
+        .and_then(|number| number.parse().ok())
+        .unwrap_or_else(|| panic!("ffprobe profile {profile_text}"));
+    let frames = ffprobe_json(
+        path,
+        &[
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_frames",
+            "-show_entries",
+            "frame=width,height,key_frame,pix_fmt",
+            "-of",
+            "json",
+        ],
+    );
+    frames
+        .get("frames")
+        .and_then(|value| value.as_array())
+        .expect("frame array")
+        .iter()
+        .map(|frame| {
+            let (depth, subsampling_x, subsampling_y) =
+                pix_fmt_facts(frame["pix_fmt"].as_str().expect("frame pix_fmt"));
+            OutputFrame {
+                width: json_u64(&frame["width"]) as u32,
+                height: json_u64(&frame["height"]) as u32,
+                key: json_u64(&frame["key_frame"]) == 1,
+                profile,
+                depth,
+                subsampling_x,
+                subsampling_y,
+            }
+        })
+        .collect()
 }
 
-fn pix_fmt_facts(pix_fmt: &str) -> Option<(u8, u8, bool, bool)> {
-    let (depth, x, y) = match pix_fmt {
-        "yuv420p" => (8, true, true),
-        "yuv422p" => (8, true, false),
-        "yuv440p" => (8, false, true),
-        "yuv444p" => (8, false, false),
-        "yuv420p10le" => (10, true, true),
-        "yuv440p10le" => (10, false, true),
-        "yuv422p12le" => (12, true, false),
-        _ => return None,
-    };
-    let profile = if depth == 8 && x && y {
-        0
-    } else if depth == 8 {
-        1
-    } else if x && y {
-        2
-    } else {
-        3
-    };
-    Some((profile, depth, x, y))
+struct ParsedFrame {
+    len: usize,
+    profile: u8,
+    show_existing: bool,
+    output: Option<OutputFrame>,
 }
 
-type ParsedFrame = (usize, bool, bool, Option<(u32, u32)>);
-
-fn parsed_frames(name: &str, path: &std::path::Path) -> Vec<Vec<ParsedFrame>> {
+/// Our frames in decode order. A shown frame also yields the facts of the
+/// picture it outputs: a coded frame its own, a `show_existing_frame` the
+/// stored picture its `frame_to_show_map_idx` names (size from the caller's
+/// state; key-ness from the frame that last refreshed that slot).
+fn parsed_frames(name: &str, path: &std::path::Path) -> Vec<ParsedFrame> {
     let mut state = Vp9StreamState::default();
+    let mut slot_key = [None::<bool>; 8];
     let mut out = Vec::new();
     for sample in frames(name, path) {
-        let mut group = Vec::new();
         for range in SuperframeIndex::split_sample(&sample, &limits()).expect("superframe split") {
             let offset = usize::try_from(range.offset()).unwrap();
             let len = usize::try_from(range.len()).unwrap();
             let header =
                 Vp9FrameHeader::parse(&sample[offset..offset + len], &mut state, &limits())
                     .unwrap_or_else(|error| panic!("{name}: {error}"));
-            group.push((
+            let output = if header.show_existing_frame() {
+                let slot = usize::from(header.frame_to_show_map_idx().expect("map idx"));
+                let size = state
+                    .slot_size(slot)
+                    .unwrap_or_else(|| panic!("{name}: shown slot {slot} has a size"));
+                let color = state.last_color().expect("stream colour");
+                Some(OutputFrame {
+                    width: size.width(),
+                    height: size.height(),
+                    key: slot_key[slot].unwrap_or_else(|| panic!("{name}: slot {slot} filled")),
+                    profile: header.profile(),
+                    depth: color.bit_depth(),
+                    subsampling_x: color.subsampling_x(),
+                    subsampling_y: color.subsampling_y(),
+                })
+            } else {
+                let key = header.frame_type() == Some(broadcast_bitstream::vp9::FrameType::Key);
+                let flags = header.refresh_frame_flags().expect("refresh flags");
+                for (slot, entry) in slot_key.iter_mut().enumerate() {
+                    if flags & (1 << slot) != 0 {
+                        *entry = Some(key);
+                    }
+                }
+                header.show_frame().then(|| {
+                    let size = header.frame_size().expect("coded frame size");
+                    let color = header.color_config().expect("coded frame colour");
+                    OutputFrame {
+                        width: size.width(),
+                        height: size.height(),
+                        key,
+                        profile: header.profile(),
+                        depth: color.bit_depth(),
+                        subsampling_x: color.subsampling_x(),
+                        subsampling_y: color.subsampling_y(),
+                    }
+                })
+            };
+            out.push(ParsedFrame {
                 len,
-                header.show_existing_frame(),
-                header.frame_type() == Some(broadcast_bitstream::vp9::FrameType::Key),
-                header
-                    .frame_size()
-                    .map(|size| (size.width(), size.height())),
-            ));
+                profile: header.profile(),
+                show_existing: header.show_existing_frame(),
+                output,
+            });
         }
-        out.push(group);
     }
     out
 }
+
+/// Exact split frame count per vector, as FFmpeg 8.1's `vp9_superframe_split`
+/// reports it.
+const SPLIT_FRAMES: &[(&str, usize)] = &[
+    ("vp90-2-00-quantizer-00.webm", 2),
+    ("vp90-2-02-size-08x08.webm", 10),
+    ("vp90-2-03-size-196x196.webm", 10),
+    ("vp90-2-08-tile-4x4.webm", 5),
+    ("vp90-2-08-tile_1x2_frame_parallel.webm", 11),
+    ("vp90-2-10-show-existing-frame.webm", 17),
+    ("vp90-2-10-show-existing-frame2.webm", 17),
+    ("vp90-2-16-intra-only.webm", 10),
+    ("vp90-2-22-svc_1280x720_3.ivf", 60),
+    ("vp91-2-04-yuv422.webm", 11),
+    ("vp91-2-04-yuv440.webm", 11),
+    ("vp91-2-04-yuv444.webm", 11),
+    ("vp92-2-20-10bit-yuv420.webm", 11),
+    ("vp93-2-20-10bit-yuv440.webm", 24),
+    ("vp93-2-20-12bit-yuv422.webm", 11),
+];
 
 #[test]
 fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
@@ -418,89 +477,55 @@ fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
         eprintln!("SKIPPED: ffprobe not on PATH");
         return;
     }
+    assert_eq!(SPLIT_FRAMES.len(), VECTORS.len());
     let mut compared = 0usize;
-    for &(name, width, height, depth, _) in VECTORS {
+    for (&(name, width, height, depth, has_existing), &(split_name, split_count)) in
+        VECTORS.iter().zip(SPLIT_FRAMES)
+    {
+        assert_eq!(name, split_name);
         let Some(path) = path(name) else { continue };
-        let outside = outside_facts(&path);
-        let (profile, probe_depth, probe_x, probe_y) = pix_fmt_facts(&outside.pix_fmt)
-            .unwrap_or_else(|| panic!("{name}: unknown pix_fmt {}", outside.pix_fmt));
-        assert_eq!(probe_depth, depth, "{name}: pix_fmt vs vector table");
-        let groups = parsed_frames(name, &path);
-        let parsed: Vec<_> = groups.iter().flatten().cloned().collect();
-        let (our_dims, existing): (Vec<_>, usize) = (
-            parsed
-                .iter()
-                .filter_map(|(_, existing, _, dims)| if *existing { None } else { *dims })
-                .collect(),
-            parsed
-                .iter()
-                .filter(|(_, existing, _, _)| *existing)
-                .count(),
+        let parsed = parsed_frames(name, &path);
+        let outside_sizes = split_sizes(&path);
+        assert_eq!(
+            outside_sizes.len(),
+            split_count,
+            "{name}: ffmpeg split frame count"
         );
-        assert!(
-            outside.dims.len() <= parsed.len(),
-            "{name}: ffprobe exposed more frames than our parser",
+        let our_sizes: Vec<usize> = parsed.iter().map(|frame| frame.len).collect();
+        assert_eq!(
+            our_sizes, outside_sizes,
+            "{name}: per-frame sizes vs ffmpeg vp9_superframe_split"
         );
-        if existing > 0 {
-            use std::collections::BTreeSet;
-            assert_eq!(
-                outside.dims.iter().copied().collect::<BTreeSet<_>>(),
-                our_dims.iter().copied().collect::<BTreeSet<_>>(),
-                "{name}: frame dimensions vs ffprobe (show-existing frames carry no size)",
-            );
-        } else if outside.dims.len() == our_dims.len() {
-            assert_eq!(
-                outside.dims, our_dims,
-                "{name}: per-frame dimensions vs ffprobe"
-            );
-            assert_eq!(
-                outside.key_frames,
-                parsed.iter().filter(|(_, _, key, _)| *key).count(),
-                "{name}: key frames vs ffprobe",
-            );
-        } else {
-            for dims in &outside.dims {
-                assert!(
-                    our_dims.contains(dims),
-                    "{name}: ffprobe frame {dims:?} missing from ours"
-                );
-            }
+        let decoded = decoded_frames(&path);
+        let ours: Vec<&OutputFrame> = parsed
+            .iter()
+            .filter_map(|frame| frame.output.as_ref())
+            .collect();
+        assert_eq!(
+            ours.len(),
+            decoded.len(),
+            "{name}: shown frame count vs ffprobe"
+        );
+        for (index, (ours, theirs)) in ours.iter().zip(&decoded).enumerate() {
+            assert_eq!(*ours, theirs, "{name} output frame {index} vs ffprobe");
         }
-        if !outside.split {
-            let samples = frames(name, &path);
+        let stream_profile = decoded.first().expect("a decoded frame").profile;
+        for (index, frame) in parsed.iter().enumerate() {
             assert_eq!(
-                outside.sizes.len(),
-                samples.len(),
-                "{name}: packet count without split"
+                frame.profile, stream_profile,
+                "{name} frame {index}: profile vs ffprobe"
             );
-            for (sample, size) in samples.iter().zip(&outside.sizes) {
-                let ranges = SuperframeIndex::split_sample(sample, &limits()).expect("split");
-                let total: usize = ranges.iter().map(|range| range.len()).sum::<u64>() as usize;
-                assert!(total <= *size, "{name}: frame bytes exceed packet");
-            }
-        } else if outside.sizes.len() == parsed.len() {
-            let our_sizes: Vec<_> = parsed
-                .iter()
-                .map(|(len, existing, _, _)| if *existing { 1 } else { *len })
-                .collect();
-            assert_eq!(
-                our_sizes, outside.sizes,
-                "{name}: per-frame sizes vs ffprobe split"
-            );
-        } else {
-            assert_eq!(groups.len(), outside.sizes.len(), "{name}: packet count");
-            for (group, packet_size) in groups.iter().zip(&outside.sizes) {
-                let frames_bytes: usize = group
-                    .iter()
-                    .map(|(len, existing, _, _)| if *existing { 1 } else { *len })
-                    .sum();
-                assert!(
-                    frames_bytes <= *packet_size,
-                    "{name}: frame bytes exceed packet"
-                );
-            }
         }
-        let _ = (width, height, profile, probe_x, probe_y, existing);
+        assert_eq!(
+            (decoded[0].width, decoded[0].height, decoded[0].depth),
+            (width, height, depth),
+            "{name}: first output frame vs vector table"
+        );
+        assert_eq!(
+            parsed.iter().any(|frame| frame.show_existing),
+            has_existing,
+            "{name}: show_existing_frame presence"
+        );
         compared += 1;
     }
     assert_eq!(compared, VECTORS.len(), "every vector must be compared");
@@ -513,58 +538,26 @@ fn every_libvpx_vector_parses_every_frame() {
         return;
     }
     let mut compared = 0usize;
-    for &(name, _, _, depth, has_existing) in VECTORS {
+    for &(name, _, _, depth, _) in VECTORS {
         let Some(path) = path(name) else { continue };
-        let outside = outside_facts(&path);
-        let groups = parsed_frames(name, &path);
-        let parsed: Vec<_> = groups.iter().flatten().cloned().collect();
-        let (our_dims, existing): (Vec<_>, usize) = (
-            parsed
-                .iter()
-                .filter_map(|(_, existing, _, dims)| if *existing { None } else { *dims })
-                .collect(),
-            parsed
-                .iter()
-                .filter(|(_, existing, _, _)| *existing)
-                .count(),
+        let parsed = parsed_frames(name, &path);
+        let decoded = decoded_frames(&path);
+        let our_dims: Vec<(u32, u32)> = parsed
+            .iter()
+            .filter_map(|frame| frame.output.as_ref())
+            .map(|frame| (frame.width, frame.height))
+            .collect();
+        let their_dims: Vec<(u32, u32)> = decoded
+            .iter()
+            .map(|frame| (frame.width, frame.height))
+            .collect();
+        assert_eq!(
+            our_dims, their_dims,
+            "{name}: every output frame dimension vs ffprobe"
         );
-        if existing > 0 {
-            use std::collections::BTreeSet;
-            assert!(
-                outside.dims.len() <= parsed.len(),
-                "{name}: ffprobe exposed more frames"
-            );
-            assert_eq!(
-                outside.dims.iter().copied().collect::<BTreeSet<_>>(),
-                our_dims.iter().copied().collect::<BTreeSet<_>>(),
-                "{name}: frame dimensions vs ffprobe",
-            );
-        } else if outside.dims.len() == our_dims.len() {
-            assert_eq!(
-                outside.dims, our_dims,
-                "{name}: every frame dimension vs ffprobe"
-            );
-        } else {
-            assert!(
-                outside.dims.len() < our_dims.len(),
-                "{name}: ffprobe exposed more frames"
-            );
-            for dims in &outside.dims {
-                assert!(
-                    our_dims.contains(dims),
-                    "{name}: ffprobe frame {dims:?} missing from ours"
-                );
-            }
+        for (index, frame) in parsed.iter().filter_map(|f| f.output.as_ref()).enumerate() {
+            assert_eq!(frame.depth, depth, "{name} output frame {index}: bit depth");
         }
-        for (_, existing, _, dims) in &parsed {
-            if !existing {
-                assert!(dims.is_some(), "{name}: a coded frame has a size");
-            }
-        }
-        if has_existing {
-            assert!(existing > 0, "{name}: expected a show_existing_frame");
-        }
-        let _ = depth;
         compared += 1;
     }
     assert_eq!(compared, VECTORS.len(), "every vector must be compared");
@@ -633,7 +626,18 @@ fn trace_headers_facts(path: &std::path::Path) -> Vec<TraceFacts> {
     command
         .args(["-hide_banner", "-loglevel", "info", "-i"])
         .arg(path)
-        .args(["-c", "copy", "-bsf:v", "trace_headers", "-f", "null", "-"]);
+        .args([
+            "-map",
+            "0:v:0",
+            "-c",
+            "copy",
+            "-copyinkf",
+            "-bsf:v",
+            "trace_headers",
+            "-f",
+            "null",
+            "-",
+        ]);
     let output = test_fixtures::process::output_bounded(&mut command, Duration::from_secs(60))
         .expect("trace_headers runs");
     let text = String::from_utf8_lossy(&output.stderr);
@@ -707,28 +711,15 @@ fn trace_headers_agrees_with_header_facts() {
         return;
     }
     let mut compared = 0usize;
-    for name in [
-        "vp90-2-16-intra-only.webm",
-        "vp90-2-00-quantizer-00.webm",
-        "vp90-2-08-tile-4x4.webm",
-        "vp90-2-10-show-existing-frame.webm",
-        "vp90-2-22-svc_1280x720_3.ivf",
-    ] {
+    for &(name, split_count) in SPLIT_FRAMES {
         let Some(path) = path(name) else { continue };
         let ours = parsed_header_facts(name, &path);
         let traced = trace_headers_facts(&path);
-        if traced.is_empty() {
-            eprintln!(
-                "{name}: ffmpeg emitted no trace_headers output; comparing dims from ffprobe"
-            );
-            let outside = outside_facts(&path);
-            assert!(
-                outside.dims.len() <= ours.len(),
-                "{name}: frame count vs ffprobe"
-            );
-            compared += 1;
-            continue;
-        }
+        assert_eq!(
+            traced.len(),
+            split_count,
+            "{name}: trace_headers frame count"
+        );
         assert_eq!(
             ours.len(),
             traced.len(),
@@ -761,11 +752,22 @@ fn trace_headers_agrees_with_header_facts() {
                     Some(flags),
                     "{name} frame {index}: refresh_frame_flags"
                 );
+            } else if ours.show_existing {
+                assert_eq!(
+                    ours.refresh_flags,
+                    Some(0),
+                    "{name} frame {index}: a shown existing frame refreshes nothing"
+                );
             } else {
-                assert!(
-                    ours.show_existing
-                        || ours.frame_type == Some(broadcast_bitstream::vp9::FrameType::Key),
-                    "{name} frame {index}: inferred refresh flags must belong to a key or shown frame"
+                assert_eq!(
+                    ours.frame_type,
+                    Some(broadcast_bitstream::vp9::FrameType::Key),
+                    "{name} frame {index}: only a key frame infers refresh_frame_flags"
+                );
+                assert_eq!(
+                    ours.refresh_flags,
+                    Some(0xFF),
+                    "{name} frame {index}: a key frame refreshes every slot"
                 );
             }
             assert_eq!(
@@ -775,5 +777,9 @@ fn trace_headers_agrees_with_header_facts() {
         }
         compared += 1;
     }
-    assert_eq!(compared, 5, "every trace_headers vector must be compared");
+    assert_eq!(
+        compared,
+        SPLIT_FRAMES.len(),
+        "every trace_headers vector must be compared"
+    );
 }
