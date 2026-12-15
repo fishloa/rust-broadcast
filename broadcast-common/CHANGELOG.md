@@ -3,6 +3,7 @@
 ## [Unreleased]
 ### Added
 
+- `xml::Elem::ns_uri` and `xml::Attr::ns_uri` keep the namespace URI each element and attribute resolved to, so an owner can re-emit an element of a namespace its `Namespace` classifier does not name (CPIX `xs:any` usage-rule filters). Both structs are `#[non_exhaustive]`, so the new fields are additive (minor). Existing readers see the same tree as before.
 - `crc32_mpeg2::{INIT, update, finish}` stream the same CRC over pieces without copying; `update(state, bytes)` continues a register and `finish` is the identity.
 
 ### Changed
