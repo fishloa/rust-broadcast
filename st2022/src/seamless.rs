@@ -419,7 +419,11 @@ impl MergeBounds {
     /// The most packets a merger of `paths` paths under these bounds holds
     /// at once: the window behind a hole, plus for every path a window of
     /// packets on trial (or collected at startup), one more, and the RFC
-    /// 3550 §A.1 `MIN_SEQUENTIAL` packets it validates.
+    /// 3550 §A.1 `MIN_SEQUENTIAL` packets it validates. A confirmed path
+    /// holds no trial but may validate two runs of `MIN_SEQUENTIAL`, one of
+    /// another stream and one of its own packets beyond the window; that is
+    /// within the same share because `MIN_SEQUENTIAL` never exceeds a window
+    /// of one plus one.
     #[must_use]
     pub fn max_waiting(&self, paths: usize) -> usize {
         let per_path = self
@@ -836,7 +840,9 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
     }
 
     /// How many packets wait: behind holes, for the output to start, on
-    /// trial, or for validation as a new stream.
+    /// trial, for validation as a new stream, or for validation beyond the
+    /// window on a confirmed path. Never more than
+    /// [`MergeBounds::max_waiting`].
     #[must_use]
     pub fn held(&self) -> usize {
         let waiting = |path: &Path<D>| {
