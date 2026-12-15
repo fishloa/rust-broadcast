@@ -4,15 +4,15 @@
 
 ### Added
 
-- `HlsReloadState` applies the cross-reload Media Playlist rules of RFC 8216bis §6.2.1/§6.2.2 to successive reloads of one playlist: media/discontinuity sequence monotonicity, segment identity, target-duration stability, start-only removal, ENDLIST stability and EVENT/VOD append-only. `watch --hls-reload <FILE>` observes a local playlist on the caller-supplied reload interval, records findings in the watch report and publishes per-rule Prometheus counters (#4878).
+- `HlsReloadState` applies the cross-reload Media Playlist rules of RFC 8216bis §6.2.1/§6.2.2 to successive reloads of one playlist: media/discontinuity sequence monotonicity, segment identity, target-duration stability, start-only removal, ENDLIST stability and EVENT/VOD append-only. `watch --hls-reload <FILE>` observes a local playlist on the caller-supplied reload interval, prints each finding on stderr, records findings in the watch report and publishes per-rule Prometheus counters (#4878).
 - `check_hls_playlist` now applies the EXT-X-MEDIA alternate-rendition rules of §4.4.6.1, §4.4.6.1.1 and §4.4.6.2 plus the applicable Apple HLS authoring items, reading the whole tag through the tolerant `broadcast_hls::MasterPlaylist` read and preserving quoted/bare attribute values (#4878).
 - DVB-DASH profile rules: `check_dash_mpd` applies twenty-four rules of ETSI TS 103 285 V1.4.1 clause 4 (dimensions, segment lists, xlink, video Role main, live and On Demand AdaptationSet and Representation constraints, `@availabilityTimeOffset` and the low-latency ServiceDescription, video attributes, UTCTiming) to an MPD whose `@profiles` names a DVB DASH profile. Each rule is a typed `DvbDashRule` with its clause and severity (#4539).
 
 ### Changed
 
 - `Location` keeps the original bare-integer `pid` field in JSON (`0` for an unknown stream); an HLS media sequence number is carried in the new optional `msn` field, omitted for every other kind of finding. Existing TS and DASH reports are byte-identical to their pre-branch form (#4878).
-- HLS cross-reload findings name their media sequence number in `Location.msn` rather than casting it into a packet/line index (#4878).
-- `HlsReloadLimits::reload_interval` is an `Option<Duration>`: neither `for_profile` nor `WatchLimits::for_profile` chooses a number, `None` means never reload, and `with_reload_interval` sets a caller value. Reload metrics stay per-rule counters; finding detail lives in `WatchState::report()` (#4878).
+- HLS cross-reload findings name their media sequence number in the optional JSON `msn` field derived from their `StreamLocator::HlsMediaSequence`, rather than casting it into a packet/line index (#4878).
+- `HlsReloadLimits::reload_interval` is an `Option<Duration>`: neither `for_profile` nor `WatchLimits::for_profile` chooses a number, `None` means never reload, `Duration::ZERO` also disables reloads, and `with_reload_interval` sets a positive caller value. Reload metrics stay per-rule counters; finding detail lives in `WatchState::report()` (#4878).
 - `payload::decode_ts` takes `packets` as its byte-slice name: the value is a TS packet stream the caller has already bounded, and the wrapped-signature `bounded_input` guard now names that contract (#4560).
 
 ### Fixed
