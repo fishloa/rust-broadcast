@@ -31,16 +31,6 @@ pub struct AbandonedTrack {
     pub cause: Option<WireError>,
 }
 
-impl AbandonedTrack {
-    pub(crate) fn new(track_id: TrackId, reason: AbandonReason, cause: Option<WireError>) -> Self {
-        Self {
-            track_id,
-            reason,
-            cause,
-        }
-    }
-}
-
 /// Error variants that parsers + builders can return.
 ///
 /// Spec references inside `#[error(...)]` strings quote clauses from

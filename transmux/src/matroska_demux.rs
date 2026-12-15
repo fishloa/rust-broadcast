@@ -975,11 +975,11 @@ impl MatroskaDemux {
         let what = codec_config_name(&self.tracks[index].info);
         let cause = config_failure_cause(&error, what);
         self.tracks[index].abandoned = true;
-        self.causes.push(crate::error::AbandonedTrack::new(
-            id,
-            AbandonReason::ConfigUnrecoverable,
-            Some(cause),
-        ));
+        self.causes.push(crate::error::AbandonedTrack {
+            track_id: id,
+            reason: AbandonReason::ConfigUnrecoverable,
+            cause: Some(cause),
+        });
         self.events.push_back(DemuxEvent::TrackAbandoned {
             track_id: Some(id),
             reason: AbandonReason::ConfigUnrecoverable,
