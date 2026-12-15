@@ -18,6 +18,48 @@ pub const TABLE: &[Crate] = &[
         allow: &[],
         ct_compare: true,
     },
+    // CPIX decrypts content keys and carries key material in its typed model;
+    Crate {
+        name: "broadcast-cpix",
+        allow: &[
+            (
+                "src/limits.rs",
+                "Limits",
+                "`max_keys` is a caller-supplied document cardinality bound, not key material",
+            ),
+            (
+                "src/model.rs",
+                "KeyData",
+                "`secret` is the typed `pskc:Secret` value; its `KeyBytes`/`DecryptedKey` Debug impls redact key bytes",
+            ),
+            (
+                "src/model.rs",
+                "ContentKey",
+                "`depends_on_key` is an RFC 6030 key-reference id, not key material",
+            ),
+            (
+                "src/model.rs",
+                "DeliveryData",
+                "`delivery_key` is an `X509Certificate` and `document_key` an `EncryptedValue`; neither exposes raw key bytes in Debug",
+            ),
+            (
+                "src/model.rs",
+                "MacMethod",
+                "`encrypted_key` is an `EncryptedValue` (algorithm URI plus opaque cipher bytes), not key material",
+            ),
+            (
+                "src/model.rs",
+                "CpixDocument",
+                "`content_keys` is the CPIX `ContentKeyList` of typed keys, whose bytes redact themselves in Debug",
+            ),
+            (
+                "src/model.rs",
+                "DrmSystem",
+                "`uri_ext_x_key` is the legacy HLS URI/key-data signalling field, not a secret value",
+            ),
+        ],
+        ct_compare: true,
+    },
     Crate {
         name: "dash-runtime",
         allow: &[

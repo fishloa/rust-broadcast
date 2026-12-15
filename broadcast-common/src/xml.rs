@@ -7,6 +7,10 @@
 //! the root is kept with its own namespace recorded; only a foreign element at
 //! the root is skipped whole, so a host schema's unqualified children and its
 //! foreign-namespace extensions are both readable through [`Elem::attr_in`].
+//! Each element and attribute also keeps the namespace URI it resolved to
+//! ([`Elem::ns_uri`], [`Attr::ns_uri`]), so an owner can re-emit an element
+//! of a namespace it does not classify. Attribute values and character data
+//! are stored unescaped, with entity and character references resolved.
 
 use alloc::borrow::ToOwned;
 use alloc::string::{String, ToString};
@@ -41,6 +45,10 @@ pub trait Namespace: Copy + Eq {
 pub struct Attr<N> {
     /// The attribute's own namespace (`N::NONE` for an unprefixed attribute).
     pub ns: N,
+    /// The namespace URI the attribute's prefix resolved to (`None` for an
+    /// unprefixed attribute), kept so a foreign attribute can be written back
+    /// in its own namespace.
+    pub ns_uri: Option<String>,
     /// Its local name.
     pub name: String,
     /// Its normalized, unescaped value.
@@ -54,6 +62,9 @@ pub struct Attr<N> {
 pub struct Elem<N> {
     /// The element's namespace.
     pub ns: N,
+    /// The namespace URI the element resolved to (`None` for no namespace),
+    /// kept so a foreign element can be written back in its own namespace.
+    pub ns_uri: Option<String>,
     /// Its local name.
     pub name: String,
     /// Its attributes, in document order.
@@ -169,12 +180,11 @@ struct Reader<'a, N> {
     marker: core::marker::PhantomData<N>,
 }
 
-fn ns_of<N: Namespace>(result: ResolveResult<'_>) -> Result<N, crate::xml_chars::XmlCharError> {
-    match crate::xml_chars::namespace_of(result) {
-        Ok(None) => Ok(N::NONE),
-        Ok(Some(uri)) => Ok(N::classify(&uri)),
-        Err(e) => Err(e),
-    }
+fn ns_of<N: Namespace>(
+    result: ResolveResult<'_>,
+) -> Result<(N, Option<String>), crate::xml_chars::XmlCharError> {
+    crate::xml_chars::namespace_of(result)
+        .map(|uri| (uri.as_deref().map_or(N::NONE, N::classify), uri))
 }
 
 impl<N: Namespace> Reader<'_, N> {
@@ -189,6 +199,7 @@ impl<N: Namespace> Reader<'_, N> {
             .into_iter()
             .map(|a| Attr {
                 ns: a.namespace.as_deref().map_or(N::NONE, N::classify),
+                ns_uri: a.namespace,
                 name: a.name,
                 value: a.value,
             })
@@ -285,7 +296,8 @@ pub fn read_tree<N: Namespace>(
                     reader.budget.close_element();
                 }
                 let local = e.local_name().into_inner();
-                let resolved = ns_of_event.map_err(|m| reader.fail(m.to_string()))?;
+                let (resolved, resolved_uri) =
+                    ns_of_event.map_err(|m| reader.fail(m.to_string()))?;
                 if stack.is_empty() && (resolved != N::TARGET || local != root) {
                     return Err(XmlError::WrongRoot {
                         found: local.to_owned(),
@@ -295,6 +307,7 @@ pub fn read_tree<N: Namespace>(
                 let frame = if keep_element {
                     Frame::Kept(Elem {
                         ns: resolved,
+                        ns_uri: resolved_uri,
                         name: local.to_string(),
                         attrs: reader.attrs(e)?,
                         children: Vec::new(),
@@ -415,6 +428,33 @@ mod tests {
         let tree = read(r#"<Root xmlns="urn:target">a<B>c</B>b</Root>"#).unwrap();
         assert_eq!(tree.text(), "ab");
         assert_eq!(tree.child("B").unwrap().text(), "c");
+    }
+
+    #[test]
+    fn namespace_uris_are_kept_for_elements_and_attributes() {
+        let tree = read(
+            r#"<Root xmlns="urn:target" xmlns:x="urn:other" a="1" x:b="2"><x:C x:d="3" e="4"><F xmlns=""/></x:C></Root>"#,
+        )
+        .unwrap();
+        assert_eq!(tree.ns_uri.as_deref(), Some("urn:target"));
+        assert_eq!(tree.attrs[0].ns_uri, None);
+        assert_eq!(tree.attrs[1].ns_uri.as_deref(), Some("urn:other"));
+        let c = &tree.children[0];
+        assert_eq!(c.ns_uri.as_deref(), Some("urn:other"));
+        assert_eq!(c.attrs[0].ns_uri.as_deref(), Some("urn:other"));
+        assert_eq!(c.attrs[1].ns_uri, None);
+        assert_eq!(c.children[0].ns, Ns::None);
+        assert_eq!(c.children[0].ns_uri, None);
+    }
+
+    #[test]
+    fn attribute_values_and_text_are_unescaped_once() {
+        let tree = read(
+            r#"<Root xmlns="urn:target" a="x&amp;y&amp;amp;&#65;&lt;">t&amp;u&#65;&amp;amp;</Root>"#,
+        )
+        .unwrap();
+        assert_eq!(tree.attr("a"), Some("x&y&amp;A<"));
+        assert_eq!(tree.text(), "t&uA&amp;");
     }
 
     #[test]

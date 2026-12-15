@@ -1,4 +1,4 @@
-"""Structural pins on the 65 release lanes, the lockstep lane, the pair list and the
+"""Structural pins on the 66 release lanes, the lockstep lane, the pair list and the
 plan document: the audit found every one of these unpinned, and a drift in any of
 them only shows up LIVE, mid-wave, on an immutable crates.io publish."""
 
@@ -28,7 +28,7 @@ ABSORBED: dict[str, str] = {
 }
 # An absorbing crate that is itself new and has no release lane yet.
 UNLANED_ABSORBERS: set[str] = set()
-UNRELEASED: set[str] = set()  # lanes staged ahead of owner sign-off; leaves this set when a pairs file plans them
+UNRELEASED: set[str] = {"broadcast-cpix"}  # lanes staged ahead of owner sign-off; leaves this set when a pairs file plans them
 
 
 def _crate_dir(name: str) -> pathlib.Path:
@@ -142,7 +142,7 @@ def _planned():
 
 
 def test_lane_set_is_not_vacuous():
-    assert len(LANES) == 65, [p.name for p in LANES]
+    assert len(LANES) == 66, [p.name for p in LANES]
 
 
 REUSABLE = WF / "publish-crate.yml"

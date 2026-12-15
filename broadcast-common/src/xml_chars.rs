@@ -11,13 +11,18 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use alloc::borrow::Cow;
 use broadcast_core::error::LimitExceeded;
 use quick_xml::NsReader;
 use quick_xml::Writer;
 use quick_xml::XmlVersion;
 use quick_xml::escape::resolve_predefined_entity;
+use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::name::{QName, ResolveResult};
+
+/// The default namespace declaration attribute name.
+const XMLNS: &str = "xmlns";
 
 /// Message for a character outside the XML 1.0 §2.2 `Char` production.
 pub const BAD_CHAR: &str = "character not allowed in XML 1.0 (Char production, §2.2)";
@@ -126,10 +131,27 @@ pub fn char_data(event: &Event<'_>) -> Result<Option<String>, XmlCharError> {
 
 /// The namespace URI an element or attribute name resolved to: `None` when
 /// unbound, `Err` [`XmlCharError::UnknownPrefix`] for an undeclared prefix.
+///
+/// The URI is the normalized value of its declaring attribute (Namespaces in
+/// XML 1.0 §3): references resolved, whitespace normalized, and every
+/// character in the `Char` production ([`XmlCharError::BadChar`] otherwise).
 pub fn namespace_of(result: ResolveResult<'_>) -> Result<Option<String>, XmlCharError> {
     match result {
         ResolveResult::Unbound => Ok(None),
-        ResolveResult::Bound(ns) => Ok(Some(ns.into_inner().to_string())),
+        ResolveResult::Bound(ns) => {
+            let declaration = Attribute {
+                key: QName(XMLNS),
+                value: Cow::Borrowed(ns.into_inner()),
+            };
+            let uri = declaration
+                .normalized_value(XmlVersion::Implicit1_0)
+                .map_err(|e| XmlCharError::reader(e.to_string()))?;
+            if uri.chars().all(is_xml_char) {
+                Ok(Some(uri.into_owned()))
+            } else {
+                Err(XmlCharError::BadChar)
+            }
+        }
         ResolveResult::Unknown(prefix) => Err(XmlCharError::UnknownPrefix {
             prefix: prefix.to_string(),
         }),
@@ -671,6 +693,16 @@ mod tests {
                 .as_deref(),
             Some("x<y")
         );
+    }
+
+    #[test]
+    fn namespace_uri_is_the_normalized_declaration_value() {
+        let mut reader = NsReader::from_str("<p:a xmlns:p=\"urn:x&amp;y&#65;&lt;\tz\"/>");
+        let (ns, _) = reader.read_resolved_event().unwrap();
+        assert_eq!(namespace_of(ns).unwrap().as_deref(), Some("urn:x&yA< z"));
+        let mut reader = NsReader::from_str("<p:a xmlns:p=\"urn:\u{1}\"/>");
+        let (ns, _) = reader.read_resolved_event().unwrap();
+        assert_eq!(namespace_of(ns).unwrap_err(), XmlCharError::BadChar);
     }
 
     #[test]

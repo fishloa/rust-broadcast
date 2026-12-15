@@ -13,6 +13,7 @@
 use crate::box_walk::{SAMPLE_TABLE_CONTAINERS, find_box_range};
 use broadcast_bitstream::annexb::iter_length_prefixed_nals;
 use broadcast_core::cenc::CencScheme;
+use test_fixtures::process::{require_tool_lenient, tool};
 use test_harness::collect::Collected as Media;
 use transmux::CodecConfig;
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
@@ -318,7 +319,7 @@ fn demux_avc_track_matches_mp4decrypt() {
         test_fixtures::hex_lower(&LAYOUT_KID),
         test_fixtures::hex_lower(&LAYOUT_KEY)
     );
-    let status = std::process::Command::new("mp4decrypt")
+    let status = std::process::Command::new(tool("mp4decrypt"))
         .arg("--key")
         .arg(&key_arg)
         .arg(&path)
@@ -362,15 +363,10 @@ fn layout_keys() -> KeyMap {
     KeyMap::new().with_key(LAYOUT_KID, LAYOUT_KEY)
 }
 
-/// True if `mp4decrypt` (Bento4) is on `PATH`.
+/// Gate the Bento4 oracle: `REQUIRE_MP4BOX=1` makes a missing `mp4decrypt`
+/// a hard failure; otherwise the helper prints why the check was skipped.
 fn mp4decrypt_available() -> bool {
-    std::process::Command::new("mp4decrypt")
-        .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout).contains("MP4 Decrypter")
-                || String::from_utf8_lossy(&o.stderr).contains("MP4 Decrypter")
-        })
-        .unwrap_or(false)
+    require_tool_lenient("mp4decrypt", "--version", "REQUIRE_MP4BOX")
 }
 
 /// Grow (in place, ORIGINAL coordinate space) the 32-bit size of every

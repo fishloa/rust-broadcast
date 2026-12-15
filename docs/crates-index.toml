@@ -455,6 +455,14 @@ what = "The read side of DASH, kept below the container hub: a bounded, namespac
 crates_io = false
 lifecycle = "active"
 
+[crate.broadcast-cpix]
+domain = "live"
+summary = "DASH-IF CPIX 2.3 content-key document model, bounded reader, canonical writer and key decryptor."
+standards = "DASH-IF CPIX 2.3 (5.2, 6.1); ETSI TS 103 799 V1.1.1 (edition as verified in the crate's private spec transcription); XML Schema 1.0 (xs:dateTime)"
+what = "The one CPIX document crate: a typed model of the `CPIX` root and its six lists (delivery data, content keys, DRM systems, key periods, usage rules, update history), a bounded namespace-aware read through `broadcast_common::xml` (UTF-8/UTF-16, caller-supplied limits, no `Limits::default()`), a canonical typed writer whose output is the exact inverse of the read for every field it models, and AES-256-CBC/HMAC-SHA512 document-key decryption. XML signatures are recorded but never verified or emitted; no key is derived or generated, and nothing here fetches a licence or plays media. `std` only. Not yet published."
+crates_io = false
+lifecycle = "active"
+
 [crate.dash-runtime]
 domain = "live"
 summary = "Sans-IO MPEG-DASH player over broadcast-dash's MPD model and parser: segment addressing, UTC clock, live-edge arithmetic and a client for static and dynamic presentations."

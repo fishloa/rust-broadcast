@@ -52,6 +52,11 @@ pub const TABLE: &[Crate] = &[
         allow: &[],
     },
     Crate {
+        name: "broadcast-cpix",
+        min_files: 1,
+        allow: &[],
+    },
+    Crate {
         name: "broadcast-hls",
         min_files: 1,
         allow: &[],

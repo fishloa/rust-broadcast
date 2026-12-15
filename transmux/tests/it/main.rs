@@ -45,6 +45,8 @@ mod codec_tail;
 mod codecs_new;
 #[cfg(feature = "cli")]
 mod common;
+#[cfg(feature = "cpix")]
+mod cpix;
 mod damage_matrix;
 #[cfg(feature = "rtp")]
 mod damage_report;

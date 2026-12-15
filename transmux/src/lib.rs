@@ -144,7 +144,7 @@
 //! [`interlace`], [`dts_derive`], [`nal_params`], [`audio_profile`].
 //!
 //! Protection: [`cenc_decrypt`], [`cenc_encrypt`], [`cenc_segment`],
-//! [`drm`], [`sample_aes`], [`dovi_config`].
+//! [`drm`], [`sample_aes`], [`dovi_config`], `cpix`.
 //!
 //! RTP and SDP: [`rtp`], [`rtp_align`], [`rtp_sdp`], [`rtp_stream`],
 //! [`payload`].
@@ -186,6 +186,7 @@
 //! | `matroska` | yes | the EBML/Matroska/WebM spoke, over `broadcast-matroska` |
 //! | `hls` | yes | HLS segmenters, [`HlsPackager`], caption `INSTREAM-ID`, over `broadcast-hls` |
 //! | `captions` | yes | caption presence detection over `cc-data` |
+//! | `cpix` | no | CPIX 2.3 → CENC stage facts over `broadcast-cpix` |
 //! | `sample-aes` | no | HLS Sample-AES and AES-128 content protection; implies `cenc` and `hls` |
 //! | `codec` | no | the `broadcast-codec` seam in the pipeline, with no codec dependency |
 //! | `cli` | no | the `transmux` packager binary; implies `std` and every container spoke |
@@ -222,6 +223,8 @@ pub mod cenc_segment;
 #[cfg(feature = "cli")]
 pub mod cli;
 pub mod container;
+#[cfg(feature = "cpix")]
+pub mod cpix;
 #[cfg(feature = "std")]
 pub mod dash;
 pub mod data_identity;

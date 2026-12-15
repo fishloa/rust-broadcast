@@ -43,7 +43,8 @@ st12-1       = { path = "../st12-1" }
 st337        = { path = "../st337" }
 rdd29        = { path = "../rdd29" }
 st377-1      = { path = "../st377-1" }
-transmux      = { path = "../transmux" }
+transmux      = { path = "../transmux", features = ["cpix"] }
+broadcast-cpix = { path = "../broadcast-cpix" }
 broadcast-hls = { path = "../broadcast-hls" }
 broadcast-smooth = { path = "../broadcast-smooth" }
 media-doctor  = { path = "../media-doctor" }
@@ -949,3 +950,9 @@ name = "st2022_seamless"
 path = "fuzz_targets/st2022_seamless.rs"
 test = false
 doc  = false
+
+[[bin]]
+name = "transmux_cpix"
+path = "fuzz_targets/transmux_cpix.rs"
+test = false
+doc = false

@@ -40,6 +40,7 @@ use broadcast_core::cenc::CencScheme;
 use bytes::Bytes;
 use std::path::PathBuf;
 use std::process::Command;
+use test_fixtures::process::{require_tool_lenient, tool};
 use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedSelectExt;
 use transmux::cenc_segment::protect_init_segment;
@@ -108,14 +109,11 @@ fn keys() -> KeyMap {
     KeyMap::new().with_key(KID, KEY)
 }
 
-/// True if `mp4decrypt` (Bento4) is on `PATH` — same detection strategy as
-/// `tests/it/cenc_fragmented_fixture.rs::mp4decrypt_available` (Bento4 CLIs
-/// print their usage banner to stderr and exit non-zero with no arguments).
+/// Gate the Bento4 oracle: `REQUIRE_MP4BOX=1` (or
+/// `REQUIRE_EXTERNAL_TOOLS`) makes a missing `mp4decrypt` a hard failure;
+/// otherwise the helper prints why the cross-check is skipped.
 fn mp4decrypt_available() -> bool {
-    Command::new("mp4decrypt").output().is_ok_and(|o| {
-        String::from_utf8_lossy(&o.stdout).contains("MP4 Decrypter")
-            || String::from_utf8_lossy(&o.stderr).contains("MP4 Decrypter")
-    })
+    require_tool_lenient("mp4decrypt", "--version", "REQUIRE_MP4BOX")
 }
 
 /// Encrypt `media` in place per `cfg`, mux it through the real `CmafMuxStage`
@@ -225,7 +223,7 @@ fn run_e2e(
         test_fixtures::process::scratch_dir(&format!("cenc_encrypt_e2e_{tag}_out"));
     let out_path = out_path_scratch.join("file.mp4");
     let key_arg = format!("{}:{}", to_hex(&KID), to_hex(&KEY));
-    let status = Command::new("mp4decrypt")
+    let status = Command::new(tool("mp4decrypt"))
         .arg("--key")
         .arg(&key_arg)
         .arg(&in_path)
@@ -387,7 +385,7 @@ fn cbcs_whole_sample_constant_iv_no_senc_round_trip() {
     let out_path_scratch = test_fixtures::process::scratch_dir("cenc_encrypt_e2e_cbcs_no_senc_out");
     let out_path = out_path_scratch.join("file.mp4");
     let key_arg = format!("{}:{}", to_hex(&KID), to_hex(&KEY));
-    let status = Command::new("mp4decrypt")
+    let status = Command::new(tool("mp4decrypt"))
         .arg("--key")
         .arg(&key_arg)
         .arg(&in_path)
@@ -493,7 +491,7 @@ fn cbcs_whole_sample_constant_iv_emit_senc_round_trip_and_mp4decrypt_interop() {
         test_fixtures::process::scratch_dir("cenc_encrypt_e2e_cbcs_emit_senc_out");
     let out_path = out_path_scratch.join("file.mp4");
     let key_arg = format!("{}:{}", to_hex(&KID), to_hex(&KEY));
-    let status = Command::new("mp4decrypt")
+    let status = Command::new(tool("mp4decrypt"))
         .arg("--key")
         .arg(&key_arg)
         .arg(&in_path)
@@ -587,7 +585,7 @@ fn cbcs_counter_16_byte_iv_mp4decrypt_interop() {
         test_fixtures::process::scratch_dir("cenc_encrypt_e2e_cbcs_counter16_out");
     let out_path = out_path_scratch.join("file.mp4");
     let key_arg = format!("{}:{}", to_hex(&KID), to_hex(&KEY));
-    let status = Command::new("mp4decrypt")
+    let status = Command::new(tool("mp4decrypt"))
         .arg("--key")
         .arg(&key_arg)
         .arg(&in_path)

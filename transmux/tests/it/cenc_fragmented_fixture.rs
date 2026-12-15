@@ -26,6 +26,7 @@
 #![cfg(feature = "cenc")]
 
 use std::process::Command;
+use test_fixtures::process::{require_tool_lenient, tool};
 
 use broadcast_bitstream::annexb::iter_length_prefixed_nals;
 use broadcast_core::cenc::CencScheme;
@@ -82,15 +83,10 @@ fn nal_payloads(samples: &[Sample]) -> Vec<Vec<u8>> {
 
 // ── External-tool availability gate (mirrors tests/golden_gate.rs) ─────────
 
-/// True if `mp4decrypt` (Bento4) is on `PATH`. Bento4 CLIs print their usage
-/// banner to **stderr** and exit non-zero when run with no arguments, so
-/// availability is checked by output content (on stderr), not exit status
-/// (same reasoning as `golden_gate.rs`'s `ffprobe_available`).
+/// Gate the Bento4 oracle: `REQUIRE_MP4BOX=1` makes a missing `mp4decrypt`
+/// a hard failure; otherwise the helper prints why the check was skipped.
 fn mp4decrypt_available() -> bool {
-    Command::new("mp4decrypt").output().is_ok_and(|o| {
-        String::from_utf8_lossy(&o.stdout).contains("MP4 Decrypter")
-            || String::from_utf8_lossy(&o.stderr).contains("MP4 Decrypter")
-    })
+    require_tool_lenient("mp4decrypt", "--version", "REQUIRE_MP4BOX")
 }
 
 // ── Test 1 + 2: fragmented demux + decrypt succeeds (the actual bug fixed) ─
@@ -224,7 +220,7 @@ fn assert_matches_bento4_reference(fixture_rel: &str, tag: &str) {
     // known-good AES-CTR reference and comparing against `mp4decrypt`'s own
     // output before trusting it as the oracle.
     let key_arg = format!("{}:{}", to_hex(&KID), to_hex(&KEY));
-    let status = Command::new("mp4decrypt")
+    let status = Command::new(tool("mp4decrypt"))
         .arg("--key")
         .arg(&key_arg)
         .arg(&fixture_path)

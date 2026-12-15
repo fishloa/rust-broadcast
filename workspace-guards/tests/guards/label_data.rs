@@ -330,6 +330,27 @@ pub const TABLE: &[Crate] = &[
         expected: None,
         min_enums: None,
     },
+    // `broadcast-cpix` labels its one spec/field enum (`Playlist`, the CPIX
+    // `cpix:PlaylistType` token) with `name()` + `impl_spec_display!`. `Profile`
+    // selects a deployment preset and has no wire token, `SecretValue` is a
+    // data-shape enum, and `Error`/`FieldDetail`/`Base64Kind`/`WriteKind` are
+    // structured errors; all are skipped. `Ns` is private to `parse.rs`.
+    Crate {
+        name: "broadcast-cpix",
+        scope: Scope::Crate,
+        matcher: Matcher::Loose,
+        skip: &[
+            "Ns",
+            "Profile",
+            "SecretValue",
+            "Error",
+            "FieldDetail",
+            "Base64Kind",
+            "WriteKind",
+        ],
+        expected: None,
+        min_enums: None,
+    },
     // Drift-guard for the spec/field-enum label convention (issue #204).
     //
     // Scans this crate's `src/` for every `pub enum`, subtracts a documented

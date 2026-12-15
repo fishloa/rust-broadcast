@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CPIX xmlns="urn:dashif:org:cpix" xmlns:pskc="urn:ietf:params:xml:ns:keyprov:pskc" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+  <DeliveryDataList>
+    <DeliveryData>
+      <DocumentKey>
+        <Data><pskc:Secret><pskc:EncryptedValue><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p"/><enc:CipherData><enc:CipherValue>AAECAwQFBgcICQoLDA0ODw==</enc:CipherValue></enc:CipherData></pskc:EncryptedValue></pskc:Secret></Data>
+      </DocumentKey>
+    </DeliveryData>
+  </DeliveryDataList>
+</CPIX>

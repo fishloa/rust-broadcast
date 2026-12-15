@@ -906,6 +906,26 @@ pub const TABLE: &[Crate] = &[
         )],
     },
     Crate {
+        name: "broadcast-cpix",
+        allow: &[
+            (
+                "src/parse.rs",
+                "if !rest.len().is_multiple_of(2) {",
+                "a UTF-16 code unit is exactly two bytes; XML input encoding rule, not a policy number",
+            ),
+            (
+                "src/parse.rs",
+                "offset: rest.len() / 2,",
+                "the UTF-16 error offset is measured in two-byte code units, not a policy number",
+            ),
+            (
+                "src/parse.rs",
+                "let units = rest.chunks_exact(2).map(|p| {",
+                "a UTF-16 code unit is exactly two bytes; XML input encoding rule, not a policy number",
+            ),
+        ],
+    },
+    Crate {
         name: "broadcast-loudness",
         allow: &[],
     },
