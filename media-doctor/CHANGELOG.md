@@ -10,8 +10,9 @@
 
 ### Changed
 
-- `StreamLocator` now serialises as an externally tagged enum (`{"Ts":256}`, `{"Track":65572}`, `{"HlsMediaSequence":42}` or `{"Unknown":null}`) instead of a bare integer: the variant is preserved in JSON and non-self-describing formats, including PID 0 (#4878).
-- Cross-reload HLS segment findings now carry `StreamLocator::HlsMediaSequence` in their `Location`, so a media sequence number is named as a sequence rather than cast into a packet/line index (#4878).
+- `Location` keeps the original bare-integer `pid` field in JSON (`0` for an unknown stream); an HLS media sequence number is carried in the new optional `msn` field, omitted for every other kind of finding. Existing TS and DASH reports are byte-identical to their pre-branch form (#4878).
+- HLS cross-reload findings name their media sequence number in `Location.msn` rather than casting it into a packet/line index (#4878).
+- `HlsReloadLimits::reload_interval` is an `Option<Duration>`: neither `for_profile` nor `WatchLimits::for_profile` chooses a number, `None` means never reload, and `with_reload_interval` sets a caller value. Reload metrics stay per-rule counters; finding detail lives in `WatchState::report()` (#4878).
 - `payload::decode_ts` takes `packets` as its byte-slice name: the value is a TS packet stream the caller has already bounded, and the wrapped-signature `bounded_input` guard now names that contract (#4560).
 
 ### Fixed
