@@ -957,8 +957,11 @@ impl MatroskaDemux {
     /// report why; every other track keeps playing.
     fn abandon(&mut self, index: usize, reason: AbandonReason) {
         let id = self.reserve_track_id(index);
-        self.causes
-            .push(crate::error::AbandonedTrack::new(id, reason.clone(), None));
+        self.causes.push(crate::error::AbandonedTrack {
+            track_id: id,
+            reason: reason.clone(),
+            cause: None,
+        });
         self.tracks[index].abandoned = true;
         self.events.push_back(DemuxEvent::TrackAbandoned {
             track_id: Some(id),
