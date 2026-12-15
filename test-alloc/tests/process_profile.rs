@@ -1,5 +1,3 @@
-#![allow(unsafe_code)]
-
 use std::sync::Mutex;
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -29,14 +27,12 @@ fn measure_reports_count_bytes_and_peak_together() {
 #[test]
 fn realloc_peak_counts_the_live_size_not_old_plus_new() {
     let _guard = serial();
-    use std::alloc::{Layout, alloc, dealloc, realloc};
-    let layout = Layout::from_size_align(4096, 1).expect("layout");
-    let grown = Layout::from_size_align(8192, 1).expect("layout");
-    let initial = unsafe { alloc(layout) };
-    assert!(!initial.is_null(), "allocation");
-    let (sample, ptr) = A.measure(|| unsafe { realloc(initial, layout, 8192) });
-    assert!(!ptr.is_null(), "reallocation");
-    unsafe { dealloc(ptr, grown) };
+    let mut buffer = Vec::with_capacity(4096);
+    buffer.push(1u8);
+    let (sample, _) = A.measure(|| {
+        buffer.reserve_exact(8192 - buffer.len());
+        std::hint::black_box(&buffer);
+    });
     assert!(
         sample.peak >= 4096,
         "peak covers the grown buffer: {:?}",
@@ -53,17 +49,14 @@ fn realloc_peak_counts_the_live_size_not_old_plus_new() {
 #[test]
 fn disarmed_alloc_still_tracks_live_bytes() {
     let _guard = serial();
-    use std::alloc::{Layout, alloc, dealloc};
-    let layout = Layout::from_size_align(4096, 1).expect("layout");
     A.set_armed(false);
     let before = A.live();
-    let ptr = unsafe { alloc(layout) };
+    let held = vec![0u8; 4096];
     let after = A.live();
     A.set_armed(true);
-    assert!(!ptr.is_null(), "allocation");
     assert!(
         after > before,
         "live tracked while disarmed: {before} -> {after}"
     );
-    unsafe { dealloc(ptr, layout) };
+    std::hint::black_box(held);
 }
