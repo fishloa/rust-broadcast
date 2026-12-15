@@ -32,3 +32,17 @@ ffmpeg -y -i fixtures/ts/dolby/ac3.ts -map 0 -c copy fixtures/mkv/ac3.mkv
 ffmpeg -y -i fixtures/ts/dolby/eac3.ts -map 0 -c copy fixtures/mkv/eac3.mkv
 ```
 
+# AV1 + Opus fixture for damaged-CodecPrivate demux tests (issue #4891)
+
+Generated from the already-committed `fixtures/ts/h264-aac.ts` (a permissive
+capture), with AV1 and Opus encoders in ffmpeg 8.1.2:
+
+```bash
+ffmpeg -y -v error -i fixtures/ts/h264-aac.ts \
+  -map 0:v:0 -map 0:a:0 \
+  -c:v libsvtav1 -preset 8 -crf 50 -c:a libopus -b:a 32k \
+  -f webm fixtures/mkv/av1-opus.webm
+```
+
+The video track carries a real `CodecPrivate` `av1C` record and the audio
+track carries Opus `CodecPrivate`, so corrupting one tests per-track recovery.
