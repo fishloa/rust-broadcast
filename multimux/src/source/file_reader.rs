@@ -90,6 +90,38 @@ const FILE_READ_CHUNK: usize = 64 << 10;
 /// samples, so the id never reaches an output.
 const STANDALONE_PROGRAM: media_plane::ingress::ProgramId = media_plane::ingress::ProgramId::new(0);
 
+#[cfg(test)]
+static TEST_STOP_PATH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+static TEST_STOP_COMPLETE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn test_stop_file_source(path: &str) {
+    *TEST_STOP_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.to_owned());
+    TEST_STOP_COMPLETE.store(false, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn test_clear_stop_file_source() {
+    *TEST_STOP_PATH.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    TEST_STOP_COMPLETE.store(false, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn test_stop_complete() -> bool {
+    TEST_STOP_COMPLETE.load(std::sync::atomic::Ordering::Acquire)
+}
+
+#[cfg(test)]
+fn test_stop_requested(path: &str) -> bool {
+    TEST_STOP_PATH
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_deref()
+        == Some(path)
+}
+
 use crate::MultimuxError;
 use broadcast_core::stage;
 use broadcast_core::stage::Stage as _;
@@ -873,6 +905,14 @@ async fn run_streaming_file_route(
             }
             FileDemand::Eof => driver.feed(FileInput::Eof, now),
             FileDemand::Rewind => {
+                #[cfg(test)]
+                if test_stop_requested(path.to_string_lossy().as_ref()) {
+                    driver.finish();
+                    crate::source::advance_route(&mut driver, route_handle, &mut progress).await;
+                    route_handle.finish_dvr().await;
+                    TEST_STOP_COMPLETE.store(true, std::sync::atomic::Ordering::Release);
+                    std::future::pending::<()>().await;
+                }
                 let next = match reprobe_stream_file(path, container).await {
                     Ok(next) => next,
                     Err(error) => return error,

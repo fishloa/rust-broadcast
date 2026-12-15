@@ -2,6 +2,10 @@ use std::time::Duration;
 
 const WINDOW_SECS: f64 = 1.0;
 const READY_DEADLINE: Duration = Duration::from_secs(30);
+const MIN_FULL_SEGMENTS: usize = 3;
+const PERIOD_SECS: u64 = 5;
+const EVICTING_PERIOD: u32 = 2;
+const RETAINED_PERIODS: usize = 2;
 
 use crate::config::{Config, InputSpec, Route};
 use crate::dvr::DvrConfig;
@@ -17,9 +21,9 @@ fn dvr_config(tmp: &std::path::Path) -> DvrConfig {
     DvrConfig::default()
         .with_enabled(true)
         .with_archive_root(tmp.to_string_lossy().to_string())
-        .with_retention_periods(1)
+        .with_retention_periods(RETAINED_PERIODS)
         .with_retention_bytes(0)
-        .with_period_duration_secs(1)
+        .with_period_duration_secs(PERIOD_SECS)
 }
 
 fn file_config(bind: std::net::SocketAddr, path: String, tmp: &std::path::Path) -> Config {
@@ -48,18 +52,53 @@ fn file_config(bind: std::net::SocketAddr, path: String, tmp: &std::path::Path) 
         }])
 }
 
-async fn wait_for_archived_segment(root: &std::path::Path) {
+async fn wait_for_evicting_period(root: &std::path::Path) {
     let dir = root.join("cam");
     let deadline = tokio::time::Instant::now() + READY_DEADLINE;
     loop {
-        let archived = std::fs::read_dir(&dir).is_ok_and(|entries| {
+        let ready = std::fs::read_to_string(dir.join(format!("p{EVICTING_PERIOD}.m3u8")))
+            .is_ok_and(|text| text.contains("#EXTINF:"));
+        if ready {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "period {EVICTING_PERIOD} never appeared in {}",
+            dir.display()
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
+async fn wait_for_source_stop() {
+    let deadline = tokio::time::Instant::now() + READY_DEADLINE;
+    while !crate::source::file_reader::test_stop_complete() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the file source never finished its DVR flush"
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
+async fn wait_for_closed_archive(root: &std::path::Path) {
+    let dir = root.join("cam");
+    let deadline = tokio::time::Instant::now() + READY_DEADLINE;
+    loop {
+        let closed = std::fs::read_dir(&dir).is_ok_and(|entries| {
             entries.filter_map(Result::ok).any(|entry| {
                 let path = entry.path();
                 let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
                     return false;
                 };
-                path.extension().and_then(|ext| ext.to_str()) == Some("m3u8")
-                    && std::fs::read_to_string(&path).is_ok_and(|text| text.contains("#EXTINF:"))
+                let Some(text) = (path.extension().and_then(|ext| ext.to_str()) == Some("m3u8"))
+                    .then(|| std::fs::read_to_string(&path).ok())
+                    .flatten()
+                else {
+                    return false;
+                };
+                text.contains("#EXT-X-ENDLIST")
+                    && text.matches("#EXTINF:").count() >= MIN_FULL_SEGMENTS
                     && [format!("{stem}.ts"), format!("{stem}.m4s")]
                         .iter()
                         .any(|media| {
@@ -67,12 +106,12 @@ async fn wait_for_archived_segment(root: &std::path::Path) {
                         })
             })
         });
-        if archived {
+        if closed {
             return;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "no archived segment appeared in {}",
+            "no closed archive with {MIN_FULL_SEGMENTS} segments appeared in {}",
             dir.display()
         );
         tokio::task::yield_now().await;
@@ -81,8 +120,10 @@ async fn wait_for_archived_segment(root: &std::path::Path) {
 
 async fn get_playlist(client: &reqwest::Client, url: &str) -> String {
     let resp = client.get(url).send().await.unwrap();
-    assert_eq!(resp.status(), StatusCode::OK, "GET {url}");
-    resp.text().await.unwrap()
+    let status = resp.status();
+    let text = resp.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "GET {url}: {text}");
+    text
 }
 
 #[tokio::test]
@@ -90,7 +131,10 @@ async fn catchup_output_end_to_end() {
     let tmp = test_fixtures::process::scratch_dir("catchup-e2e");
 
     let (bind_addr, bind_listener) = bind_tcp();
-    let config = file_config(bind_addr, fixture_string("ts/h264-aac.ts"), &tmp);
+    let fixture = tmp.join("source.ts");
+    std::fs::copy(fixture_string("ts/h264-aac.ts"), &fixture).expect("fixture copy");
+    let fixture = fixture.to_string_lossy().into_owned();
+    let config = file_config(bind_addr, fixture.clone(), &tmp);
     let server = tokio::spawn(
         crate::Server::new(
             crate::ServeRequest::new(config)
@@ -103,33 +147,31 @@ async fn catchup_output_end_to_end() {
     let client = crate::support::http::client();
     let playlist_url = format!("http://{bind_addr}/cam/catchup.m3u8");
 
-    wait_for_archived_segment(&tmp).await;
+    wait_for_evicting_period(&tmp).await;
+    crate::source::file_reader::test_stop_file_source(&fixture);
+    wait_for_source_stop().await;
+    wait_for_closed_archive(&tmp).await;
+    crate::source::file_reader::test_clear_stop_file_source();
     let body = get_playlist(&client, &playlist_url).await;
     assert!(body.contains("#EXTINF:"), "playlist: {body}");
 
-    // Request a catch-up window and the full playlist back to back until both
-    // share one live edge, then check the window is exactly the trailing run of
-    // the full playlist whose span before the edge segment fits the window.
     let windowed_url = format!("{playlist_url}?window_secs=1");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    let (full, windowed) = loop {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "full and windowed playlists never shared a live edge"
-        );
-        let full_text = get_playlist(&client, &playlist_url).await;
-        let windowed_text = get_playlist(&client, &windowed_url).await;
-        let full = MediaPlaylist::parse(&full_text, &test_harness::limits::hls())
-            .expect("full catch-up playlist parses");
-        let windowed = MediaPlaylist::parse(&windowed_text, &test_harness::limits::hls())
-            .expect("windowed catch-up playlist parses");
-        let same_edge =
-            full.segments.last().map(|s| &s.uri) == windowed.segments.last().map(|s| &s.uri);
-        if same_edge && full.segments.len() >= 3 {
-            break (full, windowed);
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
+    let full_text = get_playlist(&client, &playlist_url).await;
+    let windowed_text = get_playlist(&client, &windowed_url).await;
+    let full = MediaPlaylist::parse(&full_text, &test_harness::limits::hls())
+        .expect("full catch-up playlist parses");
+    let windowed = MediaPlaylist::parse(&windowed_text, &test_harness::limits::hls())
+        .expect("windowed catch-up playlist parses");
+    assert!(
+        full.segments.len() >= MIN_FULL_SEGMENTS,
+        "full playlist has {} segments, need at least {MIN_FULL_SEGMENTS}",
+        full.segments.len()
+    );
+    assert_eq!(
+        full.segments.last().map(|s| s.uri.as_str()),
+        windowed.segments.last().map(|s| s.uri.as_str()),
+        "full and windowed playlists must share a live edge"
+    );
     let mut keep_from = full.segments.len() - 1;
     let mut span = 0.0_f64;
     for (i, segment) in full.segments[..keep_from].iter().enumerate().rev() {
@@ -175,10 +217,6 @@ async fn catchup_output_end_to_end() {
         assert!(errors.is_empty(), "{url}: {errors:?}");
     }
 
-    // Request a window that has been evicted -> documented error status (404). With one
-    // retained period, period 0 is evicted as soon as the archive rolls; period 1 itself is
-    // evicted by period 2 a second later, so it is not a stable thing to wait for: poll period 0
-    // itself until it answers 404.
     let vod0 = format!("http://{bind_addr}/cam/vod/p0.m3u8");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let mut status = client.get(&vod0).send().await.unwrap().status();

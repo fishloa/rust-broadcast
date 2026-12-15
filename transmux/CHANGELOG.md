@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `stream_throughput` bench: an end-to-end throughput and allocation baseline over every streaming container demuxer and muxer, with per-cell sample-count readback checks, two input lengths per cell, zero-damage assertions, and TSV output. CMAF uses anchor-keyframe cuts, MP4 has an additional windowed read cell, and timing runs with counting disarmed while a separate counted pass reports allocations and peak live bytes.
+
 - VP9 CENC subsample maps under `SubsamplePolicy::Video`: every frame keeps its uncompressed header clear, `cenc` growth block-aligns the protected part, and the superframe index stays clear; `cens`/`cbc1` are refused (#4543).
 
 - Optional `cpix` feature (#4537 part 2): DASH-IF CPIX 2.3 usage rules select one content key per track (same-type filters OR'd, different types AND'd, multiple rules naming the same key OR'd, rules with unrecognised filters unusable per §5.2.13.1; `intendedTrackType` descriptive only). `CpixTrackKey::scheme` stays `None` when the document omits `commonEncryptionScheme`, so the caller chooses the CENC scheme; `plan` takes `Option<&DeliveryKeys>`: `Some(&keys)` for encrypted documents and `None` only for clear `PlainValue`-only documents when the caller has no keys (`plan_from_keys` is unchanged); `CpixDecryptionFailed`/`CpixAmbiguousKey` carry typed causes and KIDs. The result carries the KID, key, scheme, explicit IV, parsed `pssh` boxes (CENC namespace only) and a `KeyMap` for `CencEncryptStage`/`CencDecryptStage`; key-period rules are refused because CENC stages cannot carry rotation.
