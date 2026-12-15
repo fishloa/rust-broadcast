@@ -1508,10 +1508,11 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         if departs {
             self.depart(index);
         }
-        if self.paths[index].beyond_run.is_some() {
+        if !self.offer_into(held, None, false) {
             return;
         }
-        if !self.offer_into(held, None, false) || !self.in_outage(now) {
+        self.drop_beyond_run(index);
+        if !self.in_outage(now) {
             return;
         }
         let mut adopted: Vec<Held<D>> = Vec::new();
@@ -2223,14 +2224,21 @@ mod tests {
         feed(&mut m, 0, 20_000, 12);
         let mut out = drain(&mut m);
         for i in 0..40u16 {
-            m.feed((PathId::new(0), rtp(7_000 + i, SSRC + 1)), at(20 + 50 * u64::from(i)))
-                .unwrap();
+            m.feed(
+                (PathId::new(0), rtp(7_000 + i, SSRC + 1)),
+                at(20 + 50 * u64::from(i)),
+            )
+            .unwrap();
             m.on_deadline(at(20 + 50 * u64::from(i))).unwrap();
             out.extend(drain(&mut m));
         }
         m.on_deadline(at(100_000)).unwrap();
         out.extend(drain(&mut m));
-        assert!(out.contains(&RESYNC), "never adopted: {out:?} held={}", m.held());
+        assert!(
+            out.contains(&RESYNC),
+            "never adopted: {out:?} held={}",
+            m.held()
+        );
     }
 
     #[test]
@@ -2238,7 +2246,8 @@ mod tests {
         let mut m = started(2, 4);
         feed(&mut m, 0, 20_000, 12);
         let restarted = |m: &mut SeamlessMerger<Vec<u8>>, path: usize, seq: u16, ms: u64| {
-            m.feed((PathId::new(path), rtp(seq, SSRC + 1)), at(ms)).unwrap();
+            m.feed((PathId::new(path), rtp(seq, SSRC + 1)), at(ms))
+                .unwrap();
         };
         restarted(&mut m, 0, 7_000, 30);
         restarted(&mut m, 1, 7_000, 31);
