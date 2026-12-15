@@ -457,7 +457,7 @@ pub struct WatchState {
     scte35_immediate_total: u64,
     pts_dts_anomalies_total: u64,
     hls_reload: crate::HlsReloadState,
-    hls_reload_interval: Duration,
+    hls_reload_interval: Option<Duration>,
     next_hls_reload: Option<Duration>,
     hls_reload_report: crate::Report,
     hls_reload_rule_counts: BTreeMap<String, u64>,
@@ -510,9 +510,16 @@ impl WatchState {
     /// Whether the caller should re-read the playlist at this ingest clock.
     /// The first datagram starts the sequence; later re-reads are one
     /// `reload_interval` apart, so a datagram flood cannot trigger one read
-    /// per datagram.
+    /// per datagram. With no caller-supplied interval (the default) reloading
+    /// is never due.
     #[must_use]
     pub fn hls_reload_due(&self, clock: Duration) -> bool {
+        let Some(interval) = self.hls_reload_interval else {
+            return false;
+        };
+        if interval.is_zero() {
+            return false;
+        }
         self.next_hls_reload.is_none_or(|due| clock >= due)
     }
 
@@ -524,7 +531,9 @@ impl WatchState {
         playlist: &broadcast_hls::MediaPlaylist,
         clock: Duration,
     ) -> alloc::vec::Vec<crate::Finding> {
-        self.next_hls_reload = Some(clock.saturating_add(self.hls_reload_interval));
+        if let Some(interval) = self.hls_reload_interval {
+            self.next_hls_reload = Some(clock.saturating_add(interval));
+        }
         self.observe_hls_reload(playlist)
     }
 
@@ -532,7 +541,9 @@ impl WatchState {
     /// reload and does not change the findings, but it must not make the next
     /// datagram re-read the file immediately.
     pub fn note_hls_reload_attempt(&mut self, clock: Duration) {
-        self.next_hls_reload = Some(clock.saturating_add(self.hls_reload_interval));
+        if let Some(interval) = self.hls_reload_interval {
+            self.next_hls_reload = Some(clock.saturating_add(interval));
+        }
     }
 
     /// The bounded report of cross-reload HLS findings accumulated so far.
@@ -2570,6 +2581,30 @@ mod watch_presets {
         assert_eq!(headend.si.gate_capacity().get(), 65_536);
         assert_eq!(headend.conformance.max_tracked_si_keys.get(), 2048);
         assert_eq!(headend.scte35.max_open_events.get(), 2048);
+    }
+
+    #[test]
+    fn no_profile_presets_a_reload_interval() {
+        for profile in Profile::ALL {
+            let limits = crate::HlsReloadLimits::for_profile(profile);
+            assert_eq!(
+                limits.reload_interval, None,
+                "a profile may never imply reload-per-datagram"
+            );
+            let watch = WatchLimits::for_profile(profile);
+            assert_eq!(watch.hls_reload.reload_interval, None);
+            let state = WatchState::new(watch);
+            assert!(
+                !state.hls_reload_due(Duration::from_secs(60)),
+                "no caller interval means reloading is never due"
+            );
+        }
+        let explicit = WatchLimits::for_profile(Profile::Embedded)
+            .with_hls_reload_interval(Duration::from_secs(2));
+        assert_eq!(
+            explicit.hls_reload.reload_interval,
+            Some(Duration::from_secs(2))
+        );
     }
 
     #[test]

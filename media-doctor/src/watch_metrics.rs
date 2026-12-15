@@ -5,7 +5,8 @@
 //! Every publish builds a **fresh** recorder: the `metrics` registry cannot
 //! unregister a series, and `watch` must stop exposing a PID's gauge once the
 //! PID is released, exactly as the old snapshot renderer did. Counters carry
-//! the accumulated total (`absolute`), not a delta.
+//! the accumulated total (`absolute`), not a delta. Findings are exposed only
+//! as bounded per-rule counters; their detail stays in `WatchState::report()`.
 
 use metrics::{counter, describe_counter, describe_gauge, gauge, with_local_recorder};
 use metrics_exporter_prometheus::PrometheusBuilder;
@@ -27,7 +28,6 @@ const PTS_DTS_ANOMALY: &str = "media_doctor_pts_dts_anomaly";
 const LAST_PACKET_CLOCK_SECONDS: &str = "media_doctor_last_packet_clock_seconds";
 const HLS_RELOAD_TOTAL: &str = "media_doctor_hls_reload_total";
 const HLS_RELOAD_RULE_FINDINGS_TOTAL: &str = "media_doctor_hls_reload_findings_total";
-const HLS_RELOAD_FINDING: &str = "media_doctor_hls_reload_finding";
 
 /// Render `state` as Prometheus text exposition format (a `GET /metrics` body).
 #[must_use]
@@ -101,10 +101,6 @@ pub fn publish(state: &WatchState) {
         HLS_RELOAD_RULE_FINDINGS_TOTAL,
         "Cross-reload HLS findings observed by the watch state, by rule id (RFC 8216bis sections 6.2.1 and 6.2.2)."
     );
-    describe_gauge!(
-        HLS_RELOAD_FINDING,
-        "A finding kept in the watch's cross-reload HLS Report, labelled by rule id, severity, location and message (1)."
-    );
 
     counter!(PACKETS_TOTAL).absolute(s.packets);
     counter!(DATAGRAMS_TOTAL).absolute(s.datagrams);
@@ -134,32 +130,6 @@ pub fn publish(state: &WatchState) {
     for (rule_id, count) in &s.hls_reload_rule_findings {
         counter!(HLS_RELOAD_RULE_FINDINGS_TOTAL, "rule_id" => rule_id.clone()).absolute(*count);
     }
-    // The bounded Report is surfaced too: counters alone cannot answer what
-    // broke. Labels carry the full finding, so a scrape can read it as text.
-    for finding in state.report().findings() {
-        gauge!(
-            HLS_RELOAD_FINDING,
-            "rule_id" => finding.rule_id.clone(),
-            "severity" => finding.severity.name().to_string(),
-            "location" => alloc::format!(
-                "{} {}",
-                finding.location.packet,
-                finding.location.stream
-            ),
-            "message" => finding.message.clone()
-        )
-        .set(1.0);
-    }
-    for suppressed in state.report().suppressed() {
-        gauge!(
-            HLS_RELOAD_FINDING,
-            "rule_id" => suppressed.rule_id.clone(),
-            "severity" => "suppressed",
-            "location" => alloc::format!("{} {}", suppressed.last.packet, suppressed.last.stream),
-            "message" => alloc::format!("{} findings suppressed", suppressed.count)
-        )
-        .set(1.0);
-    }
 }
 
 #[cfg(test)]
@@ -185,7 +155,6 @@ mod tests {
             SCTE35_CUES_TOTAL,
             HLS_RELOAD_TOTAL,
             HLS_RELOAD_RULE_FINDINGS_TOTAL,
-            HLS_RELOAD_FINDING,
         ];
         for name in new_meta.keys() {
             assert!(
@@ -207,6 +176,28 @@ mod tests {
                 "series {key} differs from {golden_name}"
             );
         }
+    }
+
+    /// HLS findings are exposed only as bounded per-rule counters: no
+    /// message/location/MSN-labelled per-finding gauge family is published.
+    #[test]
+    fn hls_findings_are_per_rule_counters_not_per_finding_gauges() {
+        let bytes = std::fs::read(test_fixtures::path("ts/m6-single.ts")).unwrap();
+        let mut state = WatchState::new(crate::watch::tests::test_si_gate_capacity());
+        let mut clock = Duration::ZERO;
+        for datagram in bytes.chunks(mpeg_ts::TS_BYTES_PER_DATAGRAM) {
+            state.feed_datagram(datagram, clock);
+            clock += Duration::from_millis(1);
+        }
+        let body = render(&state);
+        assert!(
+            !body.contains("media_doctor_hls_reload_finding{"),
+            "per-finding gauge family must be gone: {body}"
+        );
+        assert!(
+            !body.contains("message=\"") && !body.contains("location=\""),
+            "no finding-detail labels may be published: {body}"
+        );
     }
 
     /// The exposition of the committed capture equals, semantically, the

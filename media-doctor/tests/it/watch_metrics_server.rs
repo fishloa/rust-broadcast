@@ -385,16 +385,15 @@ fn silent_feed_reloads_on_the_callers_clock_and_exposes_report_findings() {
     );
     let body = media_doctor::render_metrics(&state);
     assert!(
-        body.contains("media_doctor_hls_reload_finding{"),
-        "Report findings must be visible in the exposition: {body}"
+        body.contains(
+            "media_doctor_hls_reload_findings_total{rule_id=\"hls-reload-target-duration\"}"
+        ),
+        "per-rule counters must be in the exposition: {body}"
     );
     assert!(
-        body.contains("hls-reload-target-duration"),
-        "the finding's rule id must be in the exposition: {body}"
+        !body.contains("media_doctor_hls_reload_finding{"),
+        "per-finding gauge family must be gone: {body}"
     );
-    assert!(body.contains(
-        "media_doctor_hls_reload_findings_total{rule_id=\"hls-reload-target-duration\"}"
-    ));
 }
 
 /// The binary must reload and publish findings even with no datagrams sent:
@@ -443,12 +442,12 @@ fn watch_exposes_report_findings_without_datagrams() {
     loop {
         std::thread::sleep(Duration::from_millis(50));
         let body = scrape(http);
-        if body.contains("media_doctor_hls_reload_finding{")
-            && body.contains("hls-reload-target-duration")
-        {
+        if body.contains(
+            "media_doctor_hls_reload_findings_total{rule_id=\"hls-reload-target-duration\"}",
+        ) {
             assert!(
-                body.contains("media_doctor_hls_reload_findings_total{"),
-                "per-rule counters must survive: {body}"
+                !body.contains("media_doctor_hls_reload_finding{"),
+                "per-finding gauge family must be gone: {body}"
             );
             return;
         }
