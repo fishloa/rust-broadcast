@@ -47,16 +47,21 @@ fn realloc_peak_counts_the_live_size_not_old_plus_new() {
 }
 
 #[test]
-fn disarmed_alloc_still_tracks_live_bytes() {
+fn arming_resets_counters_before_a_counted_pass() {
     let _guard = serial();
     A.set_armed(false);
-    let before = A.live();
     let held = vec![0u8; 4096];
-    let after = A.live();
     A.set_armed(true);
+    assert!(A.live() < 4096, "arming resets the live baseline");
+    let (sample, len) = A.measure(|| {
+        let counted = vec![0u8; 128];
+        std::hint::black_box(counted.len())
+    });
     assert!(
-        after > before,
-        "live tracked while disarmed: {before} -> {after}"
+        sample.allocs >= 1,
+        "counted pass still counts: {:?}",
+        sample
     );
+    assert_eq!(len, 128);
     std::hint::black_box(held);
 }

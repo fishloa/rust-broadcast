@@ -257,11 +257,17 @@ impl ProcessProfile {
         }
     }
 
-    /// Gate count/byte recording on or off (on by default). Frees always
-    /// adjust live bytes, so a window measured while disarmed cannot corrupt
-    /// the high-water baseline.
+    /// Gate all counter work on or off (on by default). Arming resets the
+    /// counters, so the first counted pass starts from a clean live/peak
+    /// baseline while timed passes run with zero counter atomics.
     pub fn set_armed(&self, armed: bool) {
-        self.armed.store(armed, Ordering::SeqCst);
+        let was_armed = self.armed.swap(armed, Ordering::SeqCst);
+        if armed && !was_armed {
+            self.allocs.store(0, Ordering::SeqCst);
+            self.bytes.store(0, Ordering::SeqCst);
+            self.live.store(0, Ordering::SeqCst);
+            self.peak.store(0, Ordering::SeqCst);
+        }
     }
 
     /// Bytes currently allocated and not yet freed, process-wide.
@@ -291,17 +297,25 @@ impl ProcessProfile {
     }
 
     fn record_alloc(&self, size: usize) {
+        if !self.armed.load(Ordering::Relaxed) {
+            return;
+        }
         self.live.fetch_add(size, Ordering::SeqCst);
         let live = self.live.load(Ordering::SeqCst);
         self.peak.fetch_max(live, Ordering::SeqCst);
-        if self.armed.load(Ordering::Relaxed) {
-            self.allocs.fetch_add(1, Ordering::SeqCst);
-            self.bytes.fetch_add(size, Ordering::SeqCst);
-        }
+        self.allocs.fetch_add(1, Ordering::SeqCst);
+        self.bytes.fetch_add(size, Ordering::SeqCst);
     }
 
     fn record_free(&self, size: usize) {
-        self.live.fetch_sub(size, Ordering::SeqCst);
+        if !self.armed.load(Ordering::Relaxed) {
+            return;
+        }
+        self.live
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |live| {
+                Some(live.saturating_sub(size))
+            })
+            .expect("the update closure always succeeds");
     }
 }
 
