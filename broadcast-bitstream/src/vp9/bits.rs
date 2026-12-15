@@ -40,14 +40,3 @@ pub(super) fn invalid(what: &'static str, value: u64, reason: &'static str) -> E
 pub(super) fn field_too_long(what: &'static str, need: usize, have: usize) -> Error {
     Error::from(OutputBufferTooSmall::new(need, have, what))
 }
-
-pub(super) fn write_field(
-    writer: &mut broadcast_core::bits::BitWriter<'_>,
-    value: u64,
-    width: u32,
-    what: &'static str,
-) -> Result<()> {
-    writer
-        .write_bits(value, width, what)
-        .map_err(BitError::into_error::<Error>)
-}

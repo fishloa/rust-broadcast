@@ -4,13 +4,15 @@
 //! A sample either carries one frame or a superframe whose index lives in
 //! its last at most 34 bytes. An index has two identical one-byte headers
 //! (marker `0b110`, size width, frame count minus one) with the frame sizes
-//! between them.
+//! between them. Each frame size is stored least-significant byte first
+//! (verified against libvpx's vectors and FFmpeg's `vp9_superframe_split`);
+//! Annex B's `f(SzBytes)` table notation is read that way by both.
 
 use alloc::vec::Vec;
 use broadcast_core::range::ByteRange;
 use broadcast_core::traits::{Parse, Serialize};
 
-use super::bits::{field_too_long, invalid, read_field, write_field};
+use super::bits::{field_too_long, invalid};
 use super::*;
 use crate::error::{Error, Result};
 
@@ -184,13 +186,21 @@ impl SuperframeIndex {
     }
 
     fn decode_sizes(bytes: &[u8], header: Header) -> Result<Self> {
+        let expected = header.frame_count * header.size_bytes;
+        if bytes.len() != expected {
+            return Err(invalid(
+                "frame_sizes",
+                bytes.len() as u64,
+                "a complete size field within the index",
+            ));
+        }
         let mut sizes = Vec::with_capacity(header.frame_count);
-        let mut reader = BitReader::new(bytes);
-        for _ in 0..header.frame_count {
-            let width = (header.size_bytes * BITS_PER_BYTE) as u32;
-            let value = read_field(&mut reader, width, "frame_sizes")
-                .map_err(|_| invalid("frame_sizes", 0, "a complete size field within the index"))?;
-            sizes.push(value as usize);
+        for frame in bytes.chunks_exact(header.size_bytes) {
+            let mut value = 0usize;
+            for (shift, byte) in frame.iter().enumerate() {
+                value |= usize::from(*byte) << (shift * BITS_PER_BYTE);
+            }
+            sizes.push(value);
         }
         Ok(Self {
             sizes,
@@ -281,14 +291,10 @@ impl Serialize for SuperframeIndex {
         let byte = header.encode();
         buf[0] = byte;
         buf[len - 1] = byte;
-        let mut writer = broadcast_core::bits::BitWriter::new(&mut buf[1..len - 1]);
-        for &size in &self.sizes {
-            write_field(
-                &mut writer,
-                size as u64,
-                (self.size_bytes * BITS_PER_BYTE) as u32,
-                "frame_sizes",
-            )?;
+        for (frame, size) in buf[1..len - 1].chunks_exact_mut(self.size_bytes).zip(&self.sizes) {
+            for (byte_index, byte) in frame.iter_mut().enumerate() {
+                *byte = (size >> (byte_index * BITS_PER_BYTE)) as u8;
+            }
         }
         Ok(len)
     }
@@ -307,6 +313,22 @@ mod tests {
         let mut broken = bytes.clone();
         *broken.last_mut().unwrap() ^= 0b111;
         assert!(SuperframeIndex::parse(&broken).is_err());
+    }
+
+    #[test]
+    fn libvpx_index_sizes_are_little_endian() {
+        let limits = Vp9Limits::for_profile(broadcast_core::Profile::Embedded);
+        let index = SuperframeIndex::new(&[4682, 1740, 5193]).unwrap();
+        let bytes = index.try_to_bytes().unwrap();
+        assert_eq!(bytes, [0xca, 0x4a, 0x12, 0xcc, 0x06, 0x49, 0x14, 0xca]);
+        assert_eq!(SuperframeIndex::parse(&bytes).unwrap(), index);
+        let mut sample = alloc::vec![0x82u8; 11615];
+        sample.extend_from_slice(&bytes);
+        let ranges = SuperframeIndex::split_sample(&sample, &limits).unwrap();
+        assert_eq!(ranges.len(), 3);
+        assert_eq!(ranges[0].len(), 4682);
+        assert_eq!(ranges[1].len(), 1740);
+        assert_eq!(ranges[2].len(), 5193);
     }
 
     #[test]
