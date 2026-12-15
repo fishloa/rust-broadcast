@@ -1511,7 +1511,6 @@ impl<D: AsRef<[u8]>> SeamlessMerger<D> {
         if !self.offer_into(held, None, false) {
             return;
         }
-        self.drop_beyond_run(index);
         if !self.in_outage(now) {
             return;
         }
