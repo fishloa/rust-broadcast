@@ -437,10 +437,12 @@ fn damage_matrix_report() {
 
 /// Why a cell may still error: the damage removed the only thing playback
 /// needs. Every other cell must report the damage and carry on.
-fn playback_impossible(damage: Damage, at: usize) -> Option<&'static str> {
-    match damage {
-        Damage::Truncate if at == 0 => Some("the input is empty: no track can be established"),
-        Damage::Random if at == 0 => Some("the header is destroyed: no track can be announced"),
+fn playback_impossible(row: &Row) -> Option<&'static str> {
+    match row.damage {
+        Damage::Truncate if row.at == 0 => Some("the input is empty: no track can be established"),
+        Damage::Random if row.format == Format::Mkv && row.at == 0 && row.position == "start" => {
+            Some("the EBML header is destroyed: no track can be announced")
+        }
         _ => None,
     }
 }
@@ -494,7 +496,7 @@ fn damage_matrix_cells_follow_the_best_effort_rule() {
                 row.label,
                 row.at
             );
-            if let Some(_reason) = playback_impossible(row.damage, row.at) {
+            if let Some(_reason) = playback_impossible(&row) {
                 continue;
             }
             if let Some(error) = &s.error {
@@ -828,7 +830,7 @@ fn every_cell_publishes_its_damage_report() {
                 row.label,
                 row.at
             );
-            if playback_impossible(row.damage, row.at).is_some() {
+            if playback_impossible(&row).is_some() {
                 continue;
             }
             let damages = &row.damaged.damages;
@@ -905,7 +907,7 @@ fn a_failing_policy_stops_at_the_first_degraded_report() {
                 row.label,
                 row.at
             );
-            if playback_impossible(row.damage, row.at).is_some() {
+            if playback_impossible(&row).is_some() {
                 continue;
             }
             let first = row
