@@ -4,9 +4,9 @@
 //! A sample either carries one frame or a superframe whose index lives in
 //! its last at most 34 bytes. An index has two identical one-byte headers
 //! (marker `0b110`, size width, frame count minus one) with the frame sizes
-//! between them. Each frame size is stored least-significant byte first
-//! (verified against libvpx's vectors and FFmpeg's `vp9_superframe_split`);
-//! Annex B's `f(SzBytes)` table notation is read that way by both.
+//! between them. Each frame size is stored least-significant byte first, as
+//! the published conformance test vectors record it; Annex B's `f(SzBytes)`
+//! table notation is an erratum against that de facto layout.
 
 use alloc::vec::Vec;
 use broadcast_core::range::ByteRange;
@@ -331,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn libvpx_index_sizes_are_little_endian() {
+    fn published_vector_index_sizes_are_little_endian() {
         let limits = Vp9Limits::for_profile(broadcast_core::Profile::Embedded);
         let index = SuperframeIndex::new(&[4682, 1740, 5193]).unwrap();
         let bytes = index.try_to_bytes().unwrap();

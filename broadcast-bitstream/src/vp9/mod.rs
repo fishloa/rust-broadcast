@@ -6,8 +6,8 @@
 //!
 //! VP9 support is de facto (VP9 spec v0.6, pinned by libvpx test vectors):
 //! no final edition of the bitstream specification is published. Annex B's
-//! `f(SzBytes)` table notation is an erratum in practice: libvpx writes each
-//! superframe size little-endian (documented in
+//! `f(SzBytes)` table notation is an erratum in practice: the published
+//! conformance test vectors store each superframe size little-endian (documented in
 //! `private/specs-verified/google/vp9/vp9-03-annex-b-superframes.md`).
 //!
 //! This module reads facts, never decodes tiles. A
