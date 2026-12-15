@@ -2216,6 +2216,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_far_packet_then_restart_on_one_path_is_adopted() {
+        let mut m = started(1, 4);
+        feed(&mut m, 0, 101, 11);
+        feed(&mut m, 0, 20_000, 12);
+        let mut out = drain(&mut m);
+        for i in 0..40u16 {
+            m.feed((PathId::new(0), rtp(7_000 + i, SSRC + 1)), at(20 + 50 * u64::from(i)))
+                .unwrap();
+            m.on_deadline(at(20 + 50 * u64::from(i))).unwrap();
+            out.extend(drain(&mut m));
+        }
+        m.on_deadline(at(100_000)).unwrap();
+        out.extend(drain(&mut m));
+        assert!(out.contains(&RESYNC), "never adopted: {out:?} held={}", m.held());
+    }
+
+    #[test]
+    fn a_far_packet_then_restart_on_two_paths_keeps_both_paths_packets() {
+        let mut m = started(2, 4);
+        feed(&mut m, 0, 20_000, 12);
+        let restarted = |m: &mut SeamlessMerger<Vec<u8>>, path: usize, seq: u16, ms: u64| {
+            m.feed((PathId::new(path), rtp(seq, SSRC + 1)), at(ms)).unwrap();
+        };
+        restarted(&mut m, 0, 7_000, 30);
+        restarted(&mut m, 1, 7_000, 31);
+        restarted(&mut m, 1, 7_001, 32);
+        restarted(&mut m, 0, 7_001, 33);
+        m.on_deadline(at(100)).unwrap();
+        let out = drain(&mut m);
+        assert!(out.contains(&Seen::Packet(7_000, 0)), "{out:?}");
+    }
+
     /// The other path's copy of a packet beyond the window, left over when
     /// the first path's run made the room, was delivered: no report.
     #[test]
