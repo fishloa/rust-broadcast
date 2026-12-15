@@ -2257,6 +2257,29 @@ fn vp9_subsample_map_equals_gpac() {
 }
 
 #[test]
+fn vp9_clear_only_frames_carry_into_the_next_map() {
+    let Some(clear) = private_demux("video/vp9/cenc/src-vp9-show-existing.mp4") else {
+        return;
+    };
+    let mut stage =
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, false, true)).expect("config");
+    let output = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+    let samples = &output.tracks[0].samples;
+    assert_eq!(samples[1].data.len(), clear.tracks[0].samples[1].data.len());
+    assert_eq!(
+        subsample_map(&samples[1]),
+        vec![(20, 10672), (23, 11904), (9, 0)],
+        "inter + inter + show-existing + index",
+    );
+    assert_eq!(clear.tracks[0].samples[2].data.len(), 1);
+    assert_eq!(
+        subsample_map(&samples[2]),
+        vec![(1, 0)],
+        "one-byte frame is all clear"
+    );
+}
+
+#[test]
 fn vp9_under_undefined_schemes_is_refused() {
     for scheme in [CencScheme::Cens, CencScheme::Cbc1] {
         let cfg = config(scheme, true, false, true).with_subsample(SubsamplePolicy::Video);

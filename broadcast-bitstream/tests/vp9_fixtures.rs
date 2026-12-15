@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use broadcast_bitstream::vp9::{
-    FrameSize, SuperframeIndex, Vp9FrameHeader, Vp9Limits, Vp9StreamState, uncompressed_header_len,
+    SuperframeIndex, Vp9FrameHeader, Vp9Limits, Vp9StreamState, uncompressed_header_len,
 };
 use broadcast_core::traits::Parse;
 use broadcast_matroska::driver::{DriverStep, ForwardReader};
@@ -39,22 +39,6 @@ const VECTORS: &[(&str, u32, u32, u8, bool)] = &[
 
 fn limits() -> Vp9Limits {
     Vp9Limits::for_profile(broadcast_core::Profile::Headend)
-}
-
-fn seed_state(name: &str, width: u32, height: u32, depth: u8) -> Vp9StreamState {
-    let mut state = Vp9StreamState::default();
-    let color = color_with_depth(depth);
-    for (slot, scale) in [0u32, 1, 2, 2, 2, 2, 2, 2].iter().enumerate() {
-        let _ = name;
-        state
-            .observe(slot, color, FrameSize::new(width << scale, height << scale))
-            .unwrap();
-    }
-    state
-}
-
-fn color_with_depth(depth: u8) -> broadcast_bitstream::vp9::ColorConfig {
-    broadcast_bitstream::vp9::ColorConfig::for_depth(depth)
 }
 
 fn max_dimensions(name: &str, width: u32, height: u32) -> (u32, u32) {
@@ -136,7 +120,7 @@ fn every_libvpx_vector_parses_every_frame() {
         let Some(path) = path(name) else { continue };
         let frames = frames(name, &path);
         assert!(!frames.is_empty(), "{name}: no frames");
-        let mut state = seed_state(name, width, height, depth);
+        let mut state = Vp9StreamState::default();
         let (max_width, max_height) = max_dimensions(name, width, height);
         let mut existing = 0usize;
         for (ordinal, frame) in frames.iter().enumerate() {
@@ -147,13 +131,13 @@ fn every_libvpx_vector_parses_every_frame() {
                 let offset = usize::try_from(range.offset()).unwrap();
                 let len = usize::try_from(range.len()).unwrap();
                 let frame_bytes = &frame[offset..offset + len];
-                let header = Vp9FrameHeader::parse(frame_bytes, Some(&state), Some(&limits()))
+                let header = Vp9FrameHeader::parse(frame_bytes, &mut state, &limits())
                     .unwrap_or_else(|error| {
                         panic!("{name} frame {ordinal}: header parse failed: {error}; first bytes {:02x?}", &frame_bytes[..frame_bytes.len().min(24)])
                     });
                 assert_eq!(
                     header.uncompressed_header_len(),
-                    uncompressed_header_len(frame_bytes, Some(&state)).unwrap()
+                    uncompressed_header_len(frame_bytes, &state, &limits()).unwrap()
                 );
                 if header.show_existing_frame() {
                     existing += 1;
@@ -178,35 +162,12 @@ fn every_libvpx_vector_parses_every_frame() {
                         );
                     }
                 }
-                state
-                    .observe(
-                        0,
-                        color_for(&header, depth),
-                        size_for(&header, width, height),
-                    )
-                    .unwrap();
             }
         }
         if has_existing {
             assert!(existing > 0, "{name}: expected a show_existing_frame");
         }
     }
-}
-
-fn color_for(header: &Vp9FrameHeader, depth: u8) -> broadcast_bitstream::vp9::ColorConfig {
-    if let Some(color) = header.color_config() {
-        return color;
-    }
-    let _ = header;
-    color_with_depth(depth)
-}
-
-fn size_for(
-    header: &Vp9FrameHeader,
-    _width: u32,
-    _height: u32,
-) -> broadcast_bitstream::vp9::FrameSize {
-    header.frame_size().expect("expected a frame size")
 }
 
 #[test]
@@ -261,7 +222,8 @@ fn hand_derived_8x8_keyframe_header() {
     // loop_filter_level=000000, sharpness=000, delta_enabled=0,
     // base_q_idx=00000000, delta codes 000, segmentation_enabled=0,
     // tile_cols_log2=0 (no increments, Sb64Cols=1), tile_rows_log2=0,
-    // header_size_in_bytes=0000000000000010, trailing 7 zero bits.
+    // header_size_in_bytes=0000000000000010, then trailing bits to byte
+    // alignment: 112 bits total (14 bytes), not 120 bits.
     let bits = "10000010".to_owned()
         + "01001001"
         + "10000011"
@@ -289,7 +251,10 @@ fn hand_derived_8x8_keyframe_header() {
             .fold(0u8, |value, bit| (value << 1) | u8::from(*bit == b'1'));
         bytes.push(byte);
     }
-    let header = Vp9FrameHeader::parse(&bytes, None, None).expect("hand-derived header");
+    let mut sample = bytes.clone();
+    sample.extend_from_slice(&[0, 0]);
+    let header = Vp9FrameHeader::parse(&sample, &mut Vp9StreamState::default(), &limits())
+        .expect("hand-derived header");
     assert_eq!(header.profile(), 0);
     assert!(!header.show_existing_frame());
     assert_eq!(
@@ -467,7 +432,7 @@ fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
             probe_depth, depth,
             "{name}: pix_fmt {pix_fmt} vs vector table"
         );
-        let mut state = seed_state(name, width, height, depth);
+        let mut state = Vp9StreamState::default();
         let (max_width, max_height) = max_dimensions(name, width, height);
         let mut ours = Vec::new();
         let mut existing = 0usize;
@@ -480,7 +445,7 @@ fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
                 let offset = usize::try_from(range.offset()).unwrap();
                 let len = usize::try_from(range.len()).unwrap();
                 let bytes = &sample[offset..offset + len];
-                let header = Vp9FrameHeader::parse(bytes, Some(&state), Some(&limits()))
+                let header = Vp9FrameHeader::parse(bytes, &mut state, &limits())
                     .unwrap_or_else(|error| panic!("{name}: {error}"));
                 if header.show_existing_frame() {
                     existing += 1;
@@ -506,13 +471,7 @@ fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
                         "{name}: dimensions"
                     );
                 }
-                state
-                    .observe(
-                        0,
-                        color_for(&header, depth),
-                        size_for(&header, width, height),
-                    )
-                    .unwrap();
+
                 sample_sizes.push(len);
             }
             if sample_sizes.len() > 1 && split_sizes.get(split_at) == Some(&sample.len()) {

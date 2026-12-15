@@ -19,8 +19,9 @@ What it holds today:
   classification. The walkers report malformed OBUs as `ParseFinding`s.
 
 - **VP9** ([`vp9`], `vp9`) — de facto (VP9 spec v0.6, pinned by libvpx test
-  vectors) `uncompressed_header()` facts with a caller-held stream state for
-  inherited colour and frame size, and an Annex B superframe index with a
+  vectors) `uncompressed_header()` facts with a required caller-held stream
+  state that is updated through `refresh_frame_flags` (an inter frame with an
+  unknown reference is an error), and an Annex B superframe index with a
   byte-exact serializer.
 
 - **The bit reader** ([`bitreader`]) — the owning RBSP reader with `ue(v)` and

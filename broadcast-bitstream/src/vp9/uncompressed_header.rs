@@ -2,10 +2,10 @@
 //! transcribed in `private/specs-verified/google/vp9/`).
 //!
 //! [`Vp9FrameHeader::parse`] reads one frame from the start of a sample and
-//! reports its length after `trailing_bits()`. It needs no state from earlier
-//! frames to find that length. Dimension facts for inter frames may depend on
-//! reference slots; a caller-held [`Vp9StreamState`] supplies them, and
-//! without it the facts are `None`.
+//! reports its length after `trailing_bits()`. Inter-frame dimensions and
+//! the bit count of `tile_info()` depend on reference slots, so the
+//! caller-held [`Vp9StreamState`] is required and updated by every parsed
+//! frame through `refresh_frame_flags`.
 
 use super::bits::{invalid, read_byte, read_field, read_flag, read_signed};
 use super::*;
@@ -89,8 +89,8 @@ pub struct ColorConfig {
     bit_depth: u8,
     /// `color_space` (§7.2).
     color_space: u8,
-    /// `color_range`: 1 = full swing.
-    color_range: bool,
+    /// `color_range`: 1 = full swing; unknown on inferred colour.
+    color_range: Option<bool>,
     /// `subsampling_x`.
     subsampling_x: bool,
     /// `subsampling_y`.
@@ -101,13 +101,13 @@ impl ColorConfig {
     /// The colour VP9 infers for a 4:2:0 frame of this bit depth (§6.2):
     /// `CS_BT_601`, studio range, `subsampling_x = subsampling_y = 1`.
     pub const fn for_depth(bit_depth: u8) -> Self {
-        Self::new(bit_depth, COLOR_SPACE_BT601, false, true, true)
+        Self::new(bit_depth, COLOR_SPACE_BT601, None, true, true)
     }
 
     pub(super) const fn new(
         bit_depth: u8,
         color_space: u8,
-        color_range: bool,
+        color_range: Option<bool>,
         subsampling_x: bool,
         subsampling_y: bool,
     ) -> Self {
@@ -132,9 +132,10 @@ impl ColorConfig {
         self.color_space
     }
 
-    /// `color_range`: `true` for full swing.
+    /// `color_range`: `Some(true)` for full swing, `None` when the
+    /// bitstream left it undefined (§6.2).
     #[must_use]
-    pub const fn color_range(&self) -> bool {
+    pub const fn color_range(&self) -> Option<bool> {
         self.color_range
     }
 
@@ -334,6 +335,9 @@ pub struct SegmentationParams {
     temporal_update: bool,
     update_data: bool,
     abs_or_delta_update: bool,
+    tree_probs: [u8; SEGMENTATION_TREE_PROBS],
+    pred_probs: [u8; SEGMENTATION_PRED_PROBS],
+    features: [[Option<i32>; SEG_LEVEL_MAX]; MAX_SEGMENTS],
 }
 
 impl SegmentationParams {
@@ -343,6 +347,9 @@ impl SegmentationParams {
         temporal_update: bool,
         update_data: bool,
         abs_or_delta_update: bool,
+        tree_probs: [u8; SEGMENTATION_TREE_PROBS],
+        pred_probs: [u8; SEGMENTATION_PRED_PROBS],
+        features: [[Option<i32>; SEG_LEVEL_MAX]; MAX_SEGMENTS],
     ) -> Self {
         Self {
             enabled,
@@ -350,6 +357,9 @@ impl SegmentationParams {
             temporal_update,
             update_data,
             abs_or_delta_update,
+            tree_probs,
+            pred_probs,
+            features,
         }
     }
 
@@ -381,6 +391,24 @@ impl SegmentationParams {
     #[must_use]
     pub const fn abs_or_delta_update(&self) -> bool {
         self.abs_or_delta_update
+    }
+
+    /// `segmentation_tree_probs` (§6.2.11).
+    #[must_use]
+    pub const fn tree_probs(&self) -> [u8; SEGMENTATION_TREE_PROBS] {
+        self.tree_probs
+    }
+
+    /// `segmentation_pred_prob` (§6.2.11).
+    #[must_use]
+    pub const fn pred_probs(&self) -> [u8; SEGMENTATION_PRED_PROBS] {
+        self.pred_probs
+    }
+
+    /// Per-segment feature values, `None` when the feature is disabled.
+    #[must_use]
+    pub const fn features(&self) -> [[Option<i32>; SEG_LEVEL_MAX]; MAX_SEGMENTS] {
+        self.features
     }
 }
 
@@ -441,51 +469,25 @@ impl TileInfo {
     }
 }
 
-/// Facts that inter frames inherit from earlier frames (§7.2, §6.2.5).
+/// Stream state every parsed frame updates (§7.2, §6.2.5, §6.2.11).
 ///
-/// The caller owns the state and updates it with [`Vp9StreamState::observe`]
-/// after a successful header parse. Nothing is inferred when a slot is empty.
+/// A caller owns one state per stream and threads it through every frame in
+/// decode order, including hidden frames. [`Vp9FrameHeader::parse`] applies
+/// `refresh_frame_flags` after a successful read, so an inter frame that
+/// inherits a reference size or colour never guesses one: an unknown slot is
+/// a typed error. Fields that the bitstream does not define stay unknown.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Vp9StreamState {
-    /// Per-slot colour configuration, for profile > 0 intra-only frames
-    /// whose `color_config()` is omitted.
-    colors: [Option<ColorConfig>; REF_SLOTS],
-    /// Per-slot frame size, for `frame_size_with_refs()`.
     sizes: [Option<FrameSize>; REF_SLOTS],
+    /// Colour from the last key frame or intra-only frame's `color_config()`.
+    last_color: Option<ColorConfig>,
+    /// The profile and bit depth those colour facts came from.
+    profile: Option<u8>,
+    last_frame_type: Option<FrameType>,
 }
 
 impl Vp9StreamState {
-    /// Record the facts a decoded frame writes into a reference slot.
-    pub fn observe(&mut self, slot: usize, color: ColorConfig, size: FrameSize) -> Result<()> {
-        if slot >= REF_SLOTS {
-            return Err(invalid("ref_frame_idx", slot as u64, "0..=7"));
-        }
-        self.colors[slot] = Some(color);
-        self.sizes[slot] = Some(size);
-        Ok(())
-    }
-
-    /// Record only the frame size a reference slot carries. Colour stays
-    /// unknown when the caller has no `vpcC` facts for it.
-    pub fn observe_size(&mut self, slot: usize, size: FrameSize) -> Result<()> {
-        if slot >= REF_SLOTS {
-            return Err(invalid("ref_frame_idx", slot as u64, "0..=7"));
-        }
-        self.sizes[slot] = Some(size);
-        Ok(())
-    }
-
-    /// Colour inherited from a reference slot.
-    #[must_use]
-    pub const fn slot_color(&self, slot: usize) -> Option<ColorConfig> {
-        if slot >= REF_SLOTS {
-            None
-        } else {
-            self.colors[slot]
-        }
-    }
-
     /// Frame size inherited from a reference slot.
     #[must_use]
     pub const fn slot_size(&self, slot: usize) -> Option<FrameSize> {
@@ -494,6 +496,50 @@ impl Vp9StreamState {
         } else {
             self.sizes[slot]
         }
+    }
+
+    /// Colour that persists across inter frames (§7.2).
+    #[must_use]
+    pub const fn last_color(&self) -> Option<ColorConfig> {
+        self.last_color
+    }
+
+    /// Profile whose colour facts are held.
+    #[must_use]
+    pub const fn profile(&self) -> Option<u8> {
+        self.profile
+    }
+
+    /// The last frame's type, used by `frame_to_show_map_idx` facts.
+    #[must_use]
+    pub const fn last_frame_type(&self) -> Option<FrameType> {
+        self.last_frame_type
+    }
+
+    /// Apply a frame's decoded facts to the slots its
+    /// `refresh_frame_flags` names (§7.4). Called by
+    /// [`Vp9FrameHeader::parse`] for every successfully parsed frame.
+    pub fn observe_frame(&mut self, header: &Vp9FrameHeader) -> Result<()> {
+        if header.show_existing_frame {
+            return Ok(());
+        }
+        if let Some(color) = header.color_config {
+            self.last_color = Some(color);
+            self.profile = Some(header.profile);
+        }
+        self.last_frame_type = header.frame_type;
+        let flags = header
+            .refresh_frame_flags
+            .ok_or_else(|| invalid("refresh_frame_flags", 0, "a value on a coded frame"))?;
+        let Some(size) = header.frame_size else {
+            return Ok(());
+        };
+        for slot in 0..REF_SLOTS {
+            if flags & (1 << slot) != 0 {
+                self.sizes[slot] = Some(size);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -578,7 +624,7 @@ impl Vp9FrameHeader {
         self.color_config
     }
 
-    /// `frame_size()`; `None` when no state was supplied for a reference.
+    /// `frame_size()`; `None` on a `show_existing_frame`.
     #[must_use]
     pub const fn frame_size(&self) -> Option<FrameSize> {
         self.frame_size
@@ -676,7 +722,7 @@ impl Vp9FrameHeader {
 
     /// Bytes of the uncompressed header, rounded up past `trailing_bits()`.
     ///
-    /// This needs no state from earlier frames.
+    /// Bytes of the uncompressed header, rounded up past `trailing_bits()`.
     #[must_use]
     pub const fn uncompressed_header_len(&self) -> usize {
         self.header_len
@@ -684,12 +730,17 @@ impl Vp9FrameHeader {
 }
 
 /// Byte length of the uncompressed header at the start of `frame`, after
-/// `trailing_bits()` (§6.1.1). Needs no state from earlier frames.
+/// `trailing_bits()` (§6.1.1).
 ///
-/// `state` supplies inherited colour and reference sizes; without it those
-/// facts are `None`, but the length is still exact.
-pub fn uncompressed_header_len(frame: &[u8], state: Option<&Vp9StreamState>) -> Result<usize> {
-    Vp9FrameHeader::parse(frame, state, None).map(|header| header.header_len)
+/// `state` must hold the reference sizes inherited by earlier frames; an
+/// inter frame referencing an unknown slot is a typed error.
+pub fn uncompressed_header_len(
+    frame: &[u8],
+    state: &Vp9StreamState,
+    limits: &Vp9Limits,
+) -> Result<usize> {
+    let mut state = state.clone();
+    Vp9FrameHeader::parse(frame, &mut state, limits).map(|header| header.header_len)
 }
 
 impl Vp9FrameHeader {
@@ -699,15 +750,9 @@ impl Vp9FrameHeader {
     /// caller's bound on a frame's size, used to reject a header that claims
     /// more bytes than the caller admits. A malformed header is a typed
     /// error, never a guess.
-    pub fn parse(
-        frame: &[u8],
-        state: Option<&Vp9StreamState>,
-        limits: Option<&Vp9Limits>,
-    ) -> Result<Self> {
+    pub fn parse(frame: &[u8], state: &mut Vp9StreamState, limits: &Vp9Limits) -> Result<Self> {
         let mut reader = broadcast_core::bits::BitReader::new(frame);
-        if let Some(limits) = limits
-            && frame.len() > limits.max_sample_bytes()
-        {
+        if frame.len() > limits.max_sample_bytes() {
             return Err(invalid(
                 "frame length",
                 frame.len() as u64,
@@ -775,7 +820,7 @@ impl Vp9FrameHeader {
             header.intra_only = Some(true);
             (Some(color), Some(size))
         } else {
-            read_inter_header(&mut reader, &mut header, state, error_resilient)?
+            read_inter_header(&mut reader, &mut header, state, limits, error_resilient)?
         };
         header.color_config = color;
         header.frame_size = size;
@@ -801,6 +846,27 @@ impl Vp9FrameHeader {
         header.tile_info = Some(read_tile_info(&mut reader, mi)?);
 
         let declared = read_field(&mut reader, HEADER_SIZE_BITS, "header_size_in_bytes")?;
+        if declared == 0 {
+            return Err(invalid(
+                "header_size_in_bytes",
+                0,
+                "a nonzero compressed header",
+            ));
+        }
+        let header_bits = reader.bits_read();
+        let available = frame
+            .len()
+            .saturating_sub(header_bits.div_ceil(BITS_PER_BYTE));
+        if usize::try_from(declared)
+            .map_err(|_| invalid("header_size_in_bytes", u64::from(declared), "a byte count"))?
+            > available
+        {
+            return Err(invalid(
+                "header_size_in_bytes",
+                u64::from(declared),
+                "compressed header bytes inside the frame",
+            ));
+        }
         header.header_size_in_bytes = declared as u16;
         while !reader.is_byte_aligned() {
             if read_flag(&mut reader, "trailing_bits")? {
@@ -808,6 +874,7 @@ impl Vp9FrameHeader {
             }
         }
         header.header_len = reader.bits_read().div_ceil(BITS_PER_BYTE);
+        state.observe_frame(&header)?;
         Ok(header)
     }
 }
@@ -850,9 +917,9 @@ fn read_color_config(
     let color_space = read_field(reader, REF_INDEX_BITS, "color_space")? as u8;
     let rgb = color_space == COLOR_SPACE_RGB;
     let color_range = if rgb {
-        true
+        Some(true)
     } else {
-        read_flag(reader, "color_range")?
+        Some(read_flag(reader, "color_range")?)
     };
     let (x, y) = if rgb {
         if profile % FIRST_HIGH_DEPTH_PROFILE == 1
@@ -922,7 +989,8 @@ fn read_render_size(
 fn read_inter_header(
     reader: &mut broadcast_core::bits::BitReader<'_>,
     header: &mut Vp9FrameHeader,
-    state: Option<&Vp9StreamState>,
+    state: &Vp9StreamState,
+    limits: &Vp9Limits,
     error_resilient: bool,
 ) -> Result<(Option<ColorConfig>, Option<FrameSize>)> {
     let intra_only = if header.show_frame {
@@ -941,13 +1009,7 @@ fn read_inter_header(
         let color = if header.profile > 0 {
             Some(read_color_config(reader, header.profile, None)?)
         } else {
-            Some(ColorConfig::new(
-                DEPTH_STANDARD,
-                COLOR_SPACE_BT601,
-                false,
-                true,
-                true,
-            ))
+            Some(ColorConfig::for_depth(DEPTH_STANDARD))
         };
         header.refresh_frame_flags = Some(read_byte(reader, "refresh_frame_flags")?);
         let mut size = read_frame_size(reader)?;
@@ -968,14 +1030,18 @@ fn read_inter_header(
         for ref_index in &idx {
             if read_flag(reader, "found_ref")? {
                 used_ref = true;
-                found = state.and_then(|state| state.slot_size(usize::from(*ref_index)));
+                found = state.slot_size(usize::from(*ref_index));
+                if found.is_none() {
+                    return Err(invalid(
+                        "ref_frame_idx",
+                        u64::from(*ref_index),
+                        "a reference slot with a known frame size",
+                    ));
+                }
                 break;
             }
         }
-        let color = found.and_then(|size| {
-            let _ = size;
-            state.and_then(|state| state.slot_color(idx[0] as usize))
-        });
+        let color = state.last_color();
         let mut dimensions = if used_ref {
             found
         } else {
@@ -984,6 +1050,7 @@ fn read_inter_header(
         if let Some(dimensions) = dimensions.as_mut() {
             read_render_size(reader, dimensions)?;
         }
+        let _ = limits;
         header.allow_high_precision_mv = Some(read_flag(reader, "allow_high_precision_mv")?);
         let switchable = read_flag(reader, "is_filter_switchable")?;
         let filter = if switchable {
@@ -1050,29 +1117,46 @@ fn read_segmentation(
     let mut temporal = false;
     let mut update_data = false;
     let mut abs_or_delta = false;
+    let mut tree_probs = [u8::MAX; SEGMENTATION_TREE_PROBS];
+    let mut pred_probs = [u8::MAX; SEGMENTATION_PRED_PROBS];
+    let mut features = [[None; SEG_LEVEL_MAX]; MAX_SEGMENTS];
     if enabled {
         update_map = read_flag(reader, "segmentation_update_map")?;
         if update_map {
-            for _ in 0..SEGMENTATION_TREE_PROBS {
-                read_prob(reader)?;
+            for prob in &mut tree_probs {
+                *prob = read_prob(reader)?;
             }
             temporal = read_flag(reader, "segmentation_temporal_update")?;
-            for _ in 0..SEGMENTATION_PRED_PROBS {
-                if temporal {
-                    read_prob(reader)?;
-                }
+            for prob in &mut pred_probs {
+                *prob = if temporal {
+                    read_prob(reader)?
+                } else {
+                    u8::MAX
+                };
             }
         }
         update_data = read_flag(reader, "segmentation_update_data")?;
         if update_data {
             abs_or_delta = read_flag(reader, "segmentation_abs_or_delta_update")?;
-            for _ in 0..MAX_SEGMENTS {
-                for (level, &width) in SEGMENTATION_FEATURE_BITS.iter().enumerate() {
-                    if read_flag(reader, "feature_enabled")? && width > 0 {
-                        read_field(reader, width, "feature_value")?;
-                        if SEGMENTATION_FEATURE_SIGNED[level] {
-                            read_flag(reader, "feature_sign")?;
-                        }
+            for segment in &mut features {
+                for (level, (feature, &width)) in segment
+                    .iter_mut()
+                    .zip(SEGMENTATION_FEATURE_BITS.iter())
+                    .enumerate()
+                {
+                    if read_flag(reader, "feature_enabled")? {
+                        let value = if width > 0 {
+                            i64::from(read_field(reader, width, "feature_value")?)
+                        } else {
+                            0
+                        };
+                        let negative = if SEGMENTATION_FEATURE_SIGNED[level] {
+                            read_flag(reader, "feature_sign")?
+                        } else {
+                            false
+                        };
+                        let signed = if negative { -value } else { value };
+                        *feature = i32::try_from(signed).ok();
                     }
                 }
             }
@@ -1084,14 +1168,18 @@ fn read_segmentation(
         temporal,
         update_data,
         abs_or_delta,
+        tree_probs,
+        pred_probs,
+        features,
     ))
 }
 
-fn read_prob(reader: &mut broadcast_core::bits::BitReader<'_>) -> Result<()> {
+fn read_prob(reader: &mut broadcast_core::bits::BitReader<'_>) -> Result<u8> {
     if read_flag(reader, "prob_coded")? {
-        read_byte(reader, "prob")?;
+        read_byte(reader, "prob")
+    } else {
+        Ok(u8::MAX)
     }
-    Ok(())
 }
 
 fn read_tile_info(

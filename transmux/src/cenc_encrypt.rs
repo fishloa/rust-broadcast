@@ -108,9 +108,7 @@ use broadcast_bitstream::findings::Findings;
 use broadcast_bitstream::hevc_slice_header::HevcParamSets;
 use broadcast_bitstream::nal::{NalCodec, is_vcl_nal};
 use broadcast_bitstream::slice_header::AvcParamSets;
-use broadcast_bitstream::vp9::{
-    FrameSize, SuperframeIndex, Vp9FrameHeader, Vp9Limits, Vp9StreamState,
-};
+use broadcast_bitstream::vp9::{SuperframeIndex, Vp9FrameHeader, Vp9Limits, Vp9StreamState};
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::ids::TrackId;
@@ -702,7 +700,7 @@ impl CencEncryptStage {
                 .ok_or(Error::InvalidInput(VP9_LIMITS_REQUIRED))?;
             let state = self
                 .vp9
-                .get(&track)
+                .get_mut(&track)
                 .ok_or(Error::InvalidInput(VP9_LIMITS_REQUIRED))?;
             match vp9_subsamples(scheme, &sample.data, &limits, state) {
                 Ok(entries) => (entries, 0, 0, 0),
@@ -974,19 +972,7 @@ impl Stage for CencEncryptStage {
                     if self.cfg.vp9_limits.is_none() {
                         return Err(Error::InvalidInput(VP9_LIMITS_REQUIRED));
                     }
-                    let (width, height) = match &spec.config {
-                        CodecConfig::Vp9 { width, height, .. } => (*width, *height),
-                        _ => (0, 0),
-                    };
-                    let mut state = Vp9StreamState::default();
-                    for (slot, scale) in VP9_REF_SCALE_STEPS.iter().enumerate() {
-                        let sample_width = u32::from(width) << scale;
-                        let sample_height = u32::from(height) << scale;
-                        state
-                            .observe_size(slot, FrameSize::new(sample_width, sample_height))
-                            .ok();
-                    }
-                    self.vp9.insert(spec.track_id, state);
+                    self.vp9.insert(spec.track_id, Vp9StreamState::default());
                 }
                 let nal = TrackNal::for_config(&spec.config);
                 if self.cfg.subsample == SubsamplePolicy::Video
@@ -1196,12 +1182,13 @@ fn vp9_subsamples(
     scheme: CencScheme,
     data: &[u8],
     limits: &Vp9Limits,
-    state: &Vp9StreamState,
+    state: &mut Vp9StreamState,
 ) -> Result<Vec<SubSampleEntry>> {
     let ranges = SuperframeIndex::split_sample(data, limits)
         .map_err(|_| Error::InvalidInput("VP9 frame layout could not be located"))?;
     let mut out = Vec::new();
     let mut cursor = 0usize;
+    let mut pending_clear = 0usize;
     for range in ranges {
         let start = usize::try_from(range.offset())
             .map_err(|_| Error::InvalidInput("VP9 frame offset is not representable"))?;
@@ -1215,25 +1202,35 @@ fn vp9_subsamples(
             return Err(Error::InvalidInput("VP9 frame ranges are not contiguous"));
         }
         let frame = &data[start..end];
-        let header = Vp9FrameHeader::parse(frame, Some(state), Some(limits))
+        let header = Vp9FrameHeader::parse(frame, state, limits)
             .map_err(|_| Error::InvalidInput("VP9 uncompressed header could not be located"))?;
-        if header.show_existing_frame() || header.uncompressed_header_len() >= frame.len() {
-            continue;
-        }
-        let clear_len = header.uncompressed_header_len();
-        let remaining = frame.len() - clear_len;
+        let clear_len = if header.show_existing_frame() {
+            frame.len()
+        } else {
+            header.uncompressed_header_len().min(frame.len())
+        };
+        let remaining = frame.len().saturating_sub(clear_len);
         let protected = match scheme {
             CencScheme::Cenc => remaining - remaining % KEY_LEN,
             CencScheme::Cbcs => remaining,
             _ => return Err(Error::InvalidInput(VP9_SCHEME_REQUIRED)),
         };
+        pending_clear = pending_clear
+            .checked_add(clear_len + (remaining - protected))
+            .ok_or(Error::InvalidInput("VP9 clear run overflows"))?;
         if protected > 0 {
-            push_entry(&mut out, clear_len + (remaining - protected), protected)?;
+            push_entry(&mut out, pending_clear, protected)?;
+            pending_clear = 0;
         }
         cursor = end;
     }
     if cursor < data.len() {
-        push_entry(&mut out, data.len() - cursor, 0)?;
+        pending_clear = pending_clear
+            .checked_add(data.len() - cursor)
+            .ok_or(Error::InvalidInput("VP9 clear run overflows"))?;
+    }
+    if pending_clear > 0 {
+        push_entry(&mut out, pending_clear, 0)?;
     }
     let total: usize = out
         .iter()
@@ -1438,12 +1435,6 @@ const AV1_LIMITS_REQUIRED: &str = concat!(
 
 /// What a [`Damage`] from [`CencEncryptStage::take_damage`] names.
 const UNLOCATED_SLICE_HEADER: &str = "slice header end (kept protected)";
-/// Power-of-two scale of each reference slot relative to the sample entry's
-/// base-layer size. SVC spatial layers are scaled by powers of two (VP9 spec
-/// v0.6 §6.2.5 allows 0.5x..2x per reference; the layer pattern in libvpx's
-/// SVC vectors is base, 2x, 4x), so slot 0 is the declared size, slot 1 2x
-/// and the remaining slots 4x.
-const VP9_REF_SCALE_STEPS: [u32; 8] = [0, 1, 2, 2, 2, 2, 2, 2];
 const VP9_SCHEME_REQUIRED: &str = concat!(
     "only cenc and cbcs define a VP9 subsample map; the VP9 WebM/ISOBMFF binding names cenc, ",
     "and cbcs uses the same clear-header rule by owner decision: use SubsamplePolicy::WholeSample for this scheme",
@@ -2093,7 +2084,7 @@ mod tests {
             CencScheme::Cenc,
             &cenc_sample,
             &limits,
-            &Vp9StreamState::default(),
+            &mut Vp9StreamState::default(),
         )
         .unwrap();
         assert_eq!(map.len(), 1);
@@ -2107,11 +2098,11 @@ mod tests {
             CencScheme::Cbcs,
             &cbcs_sample,
             &limits,
-            &Vp9StreamState::default(),
+            &mut Vp9StreamState::default(),
         )
         .unwrap();
         assert_eq!(map.len(), 1);
-        let clear = Vp9FrameHeader::parse(&cbcs_sample, None, None)
+        let clear = Vp9FrameHeader::parse(&cbcs_sample, &mut Vp9StreamState::default(), &limits)
             .unwrap()
             .uncompressed_header_len();
         assert_eq!(usize::from(map[0].bytes_of_clear_data), clear);
@@ -2124,7 +2115,7 @@ mod tests {
                 CencScheme::Cbc1,
                 &cenc_sample,
                 &limits,
-                &Vp9StreamState::default()
+                &mut Vp9StreamState::default()
             )
             .is_err()
         );
@@ -2171,13 +2162,14 @@ mod tests {
             CencScheme::Cenc,
             &sample,
             &limits,
-            &Vp9StreamState::default(),
+            &mut Vp9StreamState::default(),
         )
         .expect("superframe map");
         assert_eq!(
-            map.len(),
-            3,
-            "one entry per frame plus the trailing clear index"
+            map.iter()
+                .map(|entry| (entry.bytes_of_clear_data, entry.bytes_of_protected_data))
+                .collect::<Vec<_>>(),
+            vec![(15, 16), (15, 16), (4, 0)],
         );
     }
 

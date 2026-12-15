@@ -9,15 +9,15 @@ fuzz_target!(|data: &[u8]| {
     let limits = Vp9Limits::for_profile(Profile::Embedded);
     if let Ok(index) = SuperframeIndex::parse(data) {
         if let Ok(bytes) = index.try_to_bytes() {
-            assert_eq!(SuperframeIndex::parse(&bytes).ok(), Some(index));
+            assert_eq!(bytes.as_slice(), data, "superframe index must round-trip byte-exactly");
         }
     }
-    let state = Vp9StreamState::default();
+    let mut state = Vp9StreamState::default();
     let ranges = SuperframeIndex::split_sample(data, &limits).unwrap_or_default();
     for range in ranges {
         let offset = usize::try_from(range.offset()).unwrap_or(0);
         let len = usize::try_from(range.len()).unwrap_or(0);
         let frame = data.get(offset..offset.saturating_add(len)).unwrap_or(&[]);
-        let _ = Vp9FrameHeader::parse(frame, Some(&state), Some(&limits));
+        let _ = Vp9FrameHeader::parse(frame, &mut state, &limits);
     }
 });

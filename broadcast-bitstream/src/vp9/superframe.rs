@@ -47,11 +47,11 @@ impl SuperframeIndex {
             .ok_or_else(|| invalid("frame_sizes", 0, "at least one frame"))?;
         let mut size_bytes = 1;
         while size_bytes < MAX_FRAME_SIZE_BYTES
-            && largest >= (1usize << (BITS_PER_BYTE * size_bytes))
+            && u64::try_from(largest).unwrap_or(u64::MAX) >= (1u64 << (BITS_PER_BYTE * size_bytes))
         {
             size_bytes += 1;
         }
-        if largest >= (1usize << (BITS_PER_BYTE * size_bytes)) {
+        if u64::try_from(largest).unwrap_or(u64::MAX) >= (1u64 << (BITS_PER_BYTE * size_bytes)) {
             return Err(invalid(
                 "frame_sizes",
                 largest as u64,
@@ -114,23 +114,35 @@ impl SuperframeIndex {
             return Ok(Vec::new());
         }
         let index = match Self::parse_index_at_end(sample) {
-            Some(Ok(index))
-                if index.sizes.iter().sum::<usize>() + index.serialized_len() == sample.len() =>
-            {
-                index
-            }
-            Some(Err(_)) | Some(Ok(_)) | None => {
-                return Ok(alloc::vec![ByteRange::new(0, sample.len() as u64)]);
-            }
+            Some(Ok(index)) => index,
+            Some(Err(error)) => return Err(error),
+            None => return Ok(alloc::vec![ByteRange::new(0, sample.len() as u64)]),
         };
+        let sizes_total = index
+            .sizes
+            .iter()
+            .try_fold(0usize, |sum, size| sum.checked_add(*size))
+            .ok_or_else(|| invalid("frame_sizes", u64::from(u32::MAX), "a representable total"))?;
+        if sizes_total.checked_add(index.serialized_len()) != Some(sample.len()) {
+            return Err(invalid(
+                "frame_sizes",
+                sizes_total as u64,
+                "frame sizes plus the index equal the sample length",
+            ));
+        }
         let ranges = index.frame_ranges(sample.len())?;
-        if ranges.first().is_some_and(|range| {
+        for range in &ranges {
             let offset = usize::try_from(range.offset()).unwrap_or(0);
-            sample
+            if sample
                 .get(offset)
-                .is_some_and(|byte| u64::from(byte >> FRAME_MARKER_SHIFT) != FRAME_MARKER)
-        }) {
-            return Ok(alloc::vec![ByteRange::new(0, sample.len() as u64)]);
+                .is_none_or(|byte| u64::from(byte >> FRAME_MARKER_SHIFT) != FRAME_MARKER)
+            {
+                return Err(invalid(
+                    "frame_marker",
+                    sample.get(offset).copied().unwrap_or(0) as u64,
+                    "a coded frame at every index range",
+                ));
+            }
         }
         let index_start = sample
             .len()

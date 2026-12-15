@@ -40,3 +40,59 @@ fn an_edited_vpcc_bit_depth_is_reported() {
         findings[0]
     );
 }
+
+fn vpcc_offset(bytes: &[u8]) -> usize {
+    bytes
+        .windows(4)
+        .position(|window| window == b"vpcC")
+        .expect("vpcC box")
+        + 4
+        + 4
+        + 2
+}
+
+fn set_chroma(bytes: &mut [u8], chroma: u8) {
+    let at = vpcc_offset(bytes);
+    bytes[at] = (bytes[at] & 0xf1) | ((chroma & 0b111) << 1);
+}
+
+fn set_range(bytes: &mut [u8], full: bool) {
+    let at = vpcc_offset(bytes);
+    bytes[at] = (bytes[at] & 0xfe) | u8::from(full);
+}
+
+#[test]
+fn a_vpcc_422_against_a_420_stream_is_reported() {
+    let mut bytes = test_fixtures::read("mp4/cenc-interop/src-vp9.mp4").to_vec();
+    set_chroma(&mut bytes, 2);
+    let findings = report(&bytes);
+    assert!(
+        findings
+            .iter()
+            .any(|line| line.contains("chromaSubsampling 2")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_vpcc_full_range_against_a_limited_stream_is_reported() {
+    let mut bytes = test_fixtures::read("mp4/cenc-interop/src-vp9.mp4").to_vec();
+    set_range(&mut bytes, true);
+    let findings = report(&bytes);
+    assert!(
+        findings
+            .iter()
+            .any(|line| line.contains("videoFullRangeFlag 1")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn vpcc_chroma_zero_means_420_and_is_conformant() {
+    let mut bytes = test_fixtures::read("mp4/cenc-interop/src-vp9.mp4").to_vec();
+    set_chroma(&mut bytes, 0);
+    assert!(
+        report(&bytes).is_empty(),
+        "chromaSubsampling 0 is 4:2:0 vertical"
+    );
+}

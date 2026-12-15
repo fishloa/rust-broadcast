@@ -5,15 +5,19 @@
 //! §6.2.1-§6.2.14 its sub-syntaxes, and Annex B §B.1-§B.4 superframes.
 //!
 //! VP9 support is de facto (VP9 spec v0.6, pinned by libvpx test vectors):
-//! no final edition of the bitstream specification is published.
+//! no final edition of the bitstream specification is published. Annex B's
+//! `f(SzBytes)` table notation is an erratum in practice: libvpx writes each
+//! superframe size little-endian (documented in
+//! `private/specs-verified/google/vp9/vp9-03-annex-b-superframes.md`).
 //!
 //! This module reads facts, never decodes tiles. A
 //! [`Vp9FrameHeader`] carries every syntax element of the uncompressed header
-//! and its length in bytes after `trailing_bits()`. Inter frames can inherit
-//! dimensions and colour from earlier frames; a caller-held [`Vp9StreamState`]
-//! supplies that inheritance, and without it those facts are `None` rather
-//! than guessed. [`superframe::SuperframeIndex`] splits a sample into its
-//! frames and serializes back to the exact index bytes.
+//! and its length in bytes after `trailing_bits()`. Inter frames inherit
+//! dimensions and colour from earlier frames: a caller-held [`Vp9StreamState`]
+//! is **required** and is updated by every frame through
+//! `refresh_frame_flags`; a frame whose referenced slot is unknown is a
+//! typed error, never a guess. [`superframe::SuperframeIndex`] splits a
+//! sample into its frames and serializes back to the exact index bytes.
 
 /// `frame_marker` (§6.2), `f(2)`.
 const FRAME_MARKER: u64 = 0b10;
@@ -96,6 +100,15 @@ impl Vp9Limits {
                 VP9_SAMPLE_BYTES,
                 VP9_SAMPLE_BYTES,
             ),
+        }
+    }
+
+    /// The level 6.1 cap derived above, for a validator that checks a file
+    /// without a caller-chosen deployment profile.
+    #[must_use]
+    pub const fn for_spec_max() -> Self {
+        Self {
+            max_sample_bytes: VP9_SAMPLE_BYTES,
         }
     }
 

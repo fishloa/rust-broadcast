@@ -62,10 +62,10 @@
 //! as [`StreamLocator::Track`] (never a TS PID — there is none for this
 //! input).
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 
 use broadcast_bitstream::iter_length_prefixed_nals_with;
-use broadcast_bitstream::vp9::Vp9FrameHeader;
+use broadcast_bitstream::vp9::{Vp9FrameHeader, Vp9Limits, Vp9StreamState};
 use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use isobmff::init_segment::{MovieBox, SampleEntryVariant, StblChild};
@@ -106,6 +106,8 @@ pub struct ContainerCodecChecker {
     specs: BTreeMap<TrackId, TrackSpec>,
     sample_index: BTreeMap<TrackId, usize>,
     framing_reported: BTreeMap<TrackId, bool>,
+    vp9_state: BTreeMap<TrackId, Vp9StreamState>,
+    vp9_reported: BTreeMap<TrackId, BTreeSet<&'static str>>,
 }
 
 impl ContainerCodecChecker {
@@ -116,6 +118,8 @@ impl ContainerCodecChecker {
             specs: BTreeMap::new(),
             sample_index: BTreeMap::new(),
             framing_reported: BTreeMap::new(),
+            vp9_state: BTreeMap::new(),
+            vp9_reported: BTreeMap::new(),
         }
     }
 
@@ -148,7 +152,14 @@ impl ContainerCodecChecker {
                 if check_sample_framing(spec, this, sample, report) {
                     self.framing_reported.insert(*track_id, true);
                 }
-                check_vp9_signalling(spec, this, sample, report);
+                check_vp9_signalling(
+                    spec,
+                    this,
+                    sample,
+                    &mut self.vp9_state,
+                    &mut self.vp9_reported,
+                    report,
+                );
             }
             _ => {}
         }
@@ -183,7 +194,14 @@ fn drive_mp4(
     Ok(())
 }
 
-fn check_vp9_signalling(spec: &TrackSpec, index: usize, sample: &Sample, report: &mut Report) {
+fn check_vp9_signalling(
+    spec: &TrackSpec,
+    index: usize,
+    sample: &Sample,
+    states: &mut BTreeMap<TrackId, Vp9StreamState>,
+    reported: &mut BTreeMap<TrackId, BTreeSet<&'static str>>,
+    report: &mut Report,
+) {
     let CodecConfig::Vp9 {
         config,
         width,
@@ -192,71 +210,78 @@ fn check_vp9_signalling(spec: &TrackSpec, index: usize, sample: &Sample, report:
     else {
         return;
     };
-    let Ok(header) = Vp9FrameHeader::parse(&sample.data, None, None) else {
+    let limits = Vp9Limits::for_spec_max();
+    let state = states.entry(spec.track_id).or_default();
+    let Ok(header) = Vp9FrameHeader::parse(&sample.data, state, &limits) else {
         return;
     };
     if header.show_existing_frame() {
         return;
     }
     let track_id = spec.track_id;
+    let mut push_once = |field: &'static str, message: alloc::string::String| {
+        if reported.entry(track_id).or_default().insert(field) {
+            report.push(Finding::new(
+                Severity::Error,
+                Location::at_track(index, track_id),
+                "vpcc-bitstream-mismatch",
+                message,
+            ));
+        }
+    };
     if header.profile() != config.profile {
-        report.push(Finding::new(
-            Severity::Error,
-            Location::at_track(index, track_id),
-            "vpcc-bitstream-mismatch",
+        push_once(
+            "profile",
             alloc::format!(
                 "vpcC on track {track_id} declares profile {}, but the bitstream declares {}",
                 config.profile,
                 header.profile(),
             ),
-        ));
+        );
     }
     if let Some(color) = header.color_config() {
         if color.bit_depth() != config.bit_depth {
-            report.push(Finding::new(
-                Severity::Error,
-                Location::at_track(index, track_id),
-                "vpcc-bitstream-mismatch",
+            push_once(
+                "bit_depth",
                 alloc::format!(
                     "vpcC on track {track_id} declares bit depth {}, but the bitstream declares {}",
                     config.bit_depth,
                     color.bit_depth(),
                 ),
-            ));
+            );
         }
+        // VP Codec ISO Media File Format Binding 1.0, VPCodecConfigurationRecord:
+        // chromaSubsampling 0 = 4:2:0 vertical, 1 = 4:2:0 colocated.
         let expected = match config.chroma_subsampling {
-            1 => Some((true, true)),
+            0 | 1 => Some((true, true)),
             2 => Some((true, false)),
             3 => Some((false, false)),
             _ => None,
         };
         if let Some((subsampling_x, subsampling_y)) = expected
-            && color.subsampling_x() != subsampling_x
-            && color.subsampling_y() != subsampling_y
+            && (color.subsampling_x() != subsampling_x || color.subsampling_y() != subsampling_y)
         {
-            report.push(Finding::new(
-                Severity::Error,
-                Location::at_track(index, track_id),
-                "vpcc-bitstream-mismatch",
+            push_once(
+                "chroma",
                 alloc::format!(
                     "vpcC on track {track_id} declares chromaSubsampling {}, but the bitstream declares ({},{})",
                     config.chroma_subsampling,
                     u8::from(color.subsampling_x()),
                     u8::from(color.subsampling_y()),
                 ),
-            ));
+            );
         }
-        if color.color_range() != config.video_full_range_flag {
-            report.push(Finding::new(
-                Severity::Error,
-                Location::at_track(index, track_id),
-                "vpcc-bitstream-mismatch",
+        if let Some(range) = color.color_range()
+            && range != config.video_full_range_flag
+        {
+            push_once(
+                "range",
                 alloc::format!(
                     "vpcC on track {track_id} declares videoFullRangeFlag {}, but the bitstream declares {}",
                     u8::from(config.video_full_range_flag),
-                    u8::from(color.color_range()),
+                    u8::from(range),
                 ),
-            ));
+            );
         }
     }
     if let Some(size) = header.frame_size()
