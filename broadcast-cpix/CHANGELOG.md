@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attribute values and text unescaped and written back escaped once by
   quick-xml; names are whatever the XML reader accepts.
 - `Profile` is re-exported from `broadcast_core`, `explicitIV` is written as
-  base64 (legacy vector text is flagged on parse), and the key-server example
+  base64, or as UUID text when it was read in that legacy form (flagged on parse), and the key-server example
   emits key ids and signalling without fabricated key data.
 
 - Initial `broadcast-cpix` crate: DASH-IF CPIX 2.3 typed document model,

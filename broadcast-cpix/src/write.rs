@@ -231,7 +231,11 @@ fn write_content_key(w: &mut W, key: &ContentKey) -> Result<(), Error> {
     push_opt(&mut e, "Algorithm", key.data.algorithm.as_deref());
     push_attr(&mut e, "kid", &key.kid.to_string());
     if let Some(iv) = &key.explicit_iv {
-        push_attr(&mut e, "explicitIV", &explicit_iv_text(iv));
+        push_attr(
+            &mut e,
+            "explicitIV",
+            &explicit_iv_text(iv, key.explicit_iv_is_legacy_text),
+        );
     }
     if let Some(k) = &key.depends_on_key {
         push_attr(&mut e, "dependsOnKey", &k.to_string());

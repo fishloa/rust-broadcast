@@ -83,28 +83,25 @@ fn every_vector_parses_and_round_trips_to_an_equal_model() {
     for (name, bytes) in fixtures() {
         let mut first =
             parse(&bytes, &limits()).unwrap_or_else(|e| panic!("{name} must parse: {e}"));
-        // The writer clears the legacy explicitIV parse warning; assert its
-        // source value, then normalise before comparing the rest of the model.
         let legacy_flags: Vec<_> = first
             .content_keys()
             .iter()
             .map(|k| k.explicit_iv_is_legacy_text)
             .collect();
-        for key in first.content_keys_mut() {
-            key.explicit_iv_is_legacy_text = false;
-        }
         first.clear_signatures();
         let xml = first
             .to_xml()
             .unwrap_or_else(|e| panic!("{name} write: {e}"));
         let second = parse(&xml, &limits()).unwrap_or_else(|e| panic!("{name} re-parse: {e}"));
         assert_eq!(first, second, "{name} model changed on round-trip");
-        assert!(
+        assert_eq!(
             second
                 .content_keys()
                 .iter()
-                .all(|k| !k.explicit_iv_is_legacy_text),
-            "{name} legacy warning was not cleared by the writer"
+                .map(|k| k.explicit_iv_is_legacy_text)
+                .collect::<Vec<_>>(),
+            legacy_flags,
+            "{name} explicitIV text form must survive the writer"
         );
         assert!(!legacy_flags.is_empty() || second.content_keys().is_empty());
     }
@@ -847,6 +844,20 @@ fn key_rotation_vectors_keep_every_clear_key_available() {
             "{name} KeyMap kids"
         );
     }
+}
+
+#[test]
+fn legacy_explicit_iv_text_is_written_back_as_uuid_text() {
+    let d = doc("KeyRotationMultiKeySinglePeriod.xml");
+    let out = String::from_utf8(d.to_xml().unwrap()).unwrap();
+    assert!(
+        out.contains(r#"explicitIV="f45bcebb-f0df-4a34-bf4e-c24edfcf6289""#),
+        "{out}"
+    );
+    assert_eq!(
+        parse(out.as_bytes(), &limits()).unwrap().content_keys(),
+        d.content_keys()
+    );
 }
 
 #[test]

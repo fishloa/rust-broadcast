@@ -46,14 +46,10 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     // Canonical round-trip must preserve the typed model; signatures are
-    // recorded but deliberately not emitted by the writer, and legacy UUID
-    // explicitIV text is canonicalised to base64.
+    // recorded but deliberately not emitted by the writer.
     let xml = doc.to_xml().expect("writer must accept parsed models");
     let reparsed = parse(&xml, &limits).expect("written XML must re-parse");
     doc.clear_signatures();
-    for key in doc.content_keys_mut() {
-        key.explicit_iv_is_legacy_text = false;
-    }
     assert_eq!(doc, reparsed, "CPIX parse -> write -> parse must be stable");
 
     let keys: Vec<_> = doc

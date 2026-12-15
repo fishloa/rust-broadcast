@@ -429,7 +429,7 @@ pub struct ContentKey {
     pub explicit_iv: Option<[u8; AES128_LEN]>,
     /// True when `explicitIV` was read as legacy UUID text rather than the
     /// schema's `xs:base64Binary` (published `KeyRotation*` vectors); the
-    /// writer always emits base64.
+    /// writer then writes it back as UUID text, otherwise as base64.
     pub explicit_iv_is_legacy_text: bool,
     /// Root key id for a leaf in a two-level hierarchy.
     pub depends_on_key: Option<KeyId>,
@@ -1254,7 +1254,7 @@ pub fn cenc_scheme_from_str(s: &str) -> Result<CencScheme, Error> {
 /// The published `KeyRotationMultiKey*.xml` vectors instead write UUID text,
 /// which is *not* valid `xs:base64Binary`. That legacy form is accepted only
 /// on parse and flagged in [`ContentKey::explicit_iv_is_legacy_text`] so
-/// callers can report the deviation; the writer always emits base64.
+/// callers can report the deviation and the writer can reproduce it.
 pub(crate) fn explicit_iv(value: &str) -> Result<([u8; AES128_LEN], bool), Error> {
     let bytes = broadcast_common::base64::base64_decode_strict(value).ok();
     if let Some(bytes) = bytes {
@@ -1278,9 +1278,14 @@ pub(crate) fn explicit_iv(value: &str) -> Result<([u8; AES128_LEN], bool), Error
     Ok((*id.as_bytes(), true))
 }
 
-/// Format an explicit IV in the base64 form required by `xs:base64Binary`.
-pub(crate) fn explicit_iv_text(iv: &[u8; AES128_LEN]) -> String {
-    broadcast_common::base64::base64_encode(iv)
+/// Format an explicit IV as `xs:base64Binary`, or as the legacy UUID text it
+/// was read from.
+pub(crate) fn explicit_iv_text(iv: &[u8; AES128_LEN], legacy_text: bool) -> String {
+    if legacy_text {
+        KeyId::from_bytes(*iv).to_string()
+    } else {
+        broadcast_common::base64::base64_encode(iv)
+    }
 }
 
 pub(crate) const fn mac_len() -> usize {
