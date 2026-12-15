@@ -16,8 +16,10 @@
 //!
 //! A window that exceeds [`HlsReloadLimits::max_tracked_segments`] produces a
 //! typed `hls-reload-limit` finding; even `max_tracked_segments == 0` emits it.
-//! Only tracked segments are carried forward, so a capped observer never
-//! invents findings about segments beyond the cap on later reloads.
+//! The bound applies to the FULL LOGICAL WINDOW — carried skipped entries plus
+//! listed segments — not just the segments on the wire. Only tracked segments
+//! are carried forward, so a capped observer never invents findings about
+//! segments beyond the cap on later reloads.
 //!
 //! Segment findings use [`Location::new(1)`]: a media sequence number is a
 //! playlist coordinate, not a packet index, and casting it to `usize` would
@@ -45,8 +47,10 @@ pub struct HlsReloadLimits {
     /// Pacing of playlist re-reads while datagrams keep arriving. A profile
     /// preset does **not** choose a value: `None` means reloading is disabled
     /// until a caller supplies an interval with
-    /// [`Self::with_reload_interval`]. A zero interval is never implied, so
-    /// no caller can accidentally reload on every datagram.
+    /// [`Self::with_reload_interval`]. `Duration::ZERO` means DISABLED: the
+    /// limit stores `None`, so reloading never becomes due. A zero interval
+    /// is never implied, so no caller can accidentally reload on every
+    /// datagram.
     pub reload_interval: Option<Duration>,
 }
 
@@ -91,13 +95,17 @@ impl HlsReloadLimits {
     ///
     /// Pacing belongs to the caller: the watch library only enforces the
     /// value it is given and never prescribes a number of its own. Passing
-    /// `Duration::ZERO` means "reload whenever the clock advances", which
-    /// is equivalent to reload-per-datagram on a live feed; callers should
-    /// choose a positive interval. The profile preset has no interval at
-    /// all, which disables reloading.
+    /// `Duration::ZERO` DISABLES reloads: it is stored as `None`, matching
+    /// `hls_reload_due` returning false for a disabled interval, so a live
+    /// feed never reloads on every datagram. The profile preset has no
+    /// interval at all, which also disables reloading.
     #[must_use]
     pub const fn with_reload_interval(mut self, interval: Duration) -> Self {
-        self.reload_interval = Some(interval);
+        self.reload_interval = if interval.is_zero() {
+            None
+        } else {
+            Some(interval)
+        };
         self
     }
 }
@@ -134,7 +142,8 @@ struct Previous {
     target_duration: u32,
     endlist: bool,
     playlist_type: Option<PlaylistType>,
-    /// True when the wire playlist exceeded the tracking cap on this reload.
+    /// True when the full logical window (carried skipped entries plus
+    /// listed segments) exceeded the tracking cap on this reload.
     capped: bool,
     /// Full logical window: every segment represented by the playlist,
     /// including skipped-but-present delta entries carried from the last
@@ -160,10 +169,8 @@ impl HlsReloadState {
     pub fn observe(&mut self, playlist: &MediaPlaylist) -> Vec<Finding> {
         self.reloads += 1;
         let skipped = playlist.skip.as_ref().map_or(0, |s| s.skipped_segments);
-        // Check the bound against the WHOLE playlist and store at most that
-        // many segments so our own memory stays bounded too.
-        let too_large = playlist.segments.len() > self.limits.max_tracked_segments;
         let current = self.snapshot_of(playlist, skipped);
+        let too_large = current.capped;
         let mut collector = Collector::new(self.limits.max_findings_per_reload);
         if let Some(previous) = &self.previous {
             compare(previous, &current, skipped, &mut collector);
@@ -196,6 +203,11 @@ impl HlsReloadState {
     fn snapshot_of(&self, playlist: &MediaPlaylist, skipped: u64) -> Previous {
         let cap = self.limits.max_tracked_segments;
         let first_listed = playlist.msn.value().saturating_add(skipped);
+        // The logical window is the skipped prefix (present-but-unchanged)
+        // plus the listed segments. These ranges are disjoint by MSN, so
+        // their sizes add; counting only listed segments would silently drop
+        // a cap violation when carry pushes the window over the bound.
+        let logical_window = skipped.saturating_add(playlist.segments.len() as u64) > cap as u64;
         let mut segments = BTreeMap::new();
         if skipped > 0
             && let Some(previous) = &self.previous
@@ -227,7 +239,7 @@ impl HlsReloadState {
             target_duration: playlist.target_duration,
             endlist: playlist.endlist,
             playlist_type: playlist.playlist_type,
-            capped: playlist.segments.len() > cap,
+            capped: logical_window,
             segments,
         }
     }

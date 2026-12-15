@@ -7,7 +7,6 @@
 //! are therefore checked against RFC 8216bis §6.2.1/§6.2.2 alone, with no
 //! claimed tool agreement.
 
-#[cfg(feature = "metrics")]
 use std::time::Duration;
 
 use broadcast_hls::{MediaPlaylist, MediaSequence, PlaylistType};
@@ -222,6 +221,54 @@ fn caller_tracking_limit_is_reported() {
     assert!(
         findings.iter().any(|f| f.rule_id == "hls-reload-limit"),
         "the caller's tracking bound must be reported: {findings:?}"
+    );
+}
+
+#[test]
+fn carried_plus_listed_window_over_cap_is_reported_without_false_findings() {
+    // Listed segments stay within the cap, but carried skipped entries make
+    // the full logical window larger. The cap must still be reported, and
+    // untracked carried entries must not invent immutable/removal findings.
+    let mut full = parse(&with_can_skip(&ll_hls_text()));
+    let original = full.segments.clone();
+    for i in 0..4 {
+        let mut segment = original[i % original.len()].clone();
+        segment.uri = format!("carry-cap-{i}.ts");
+        segment.discontinuous = false;
+        full.segments.push(segment);
+    }
+    let cap = 3;
+    let small = limits().with_max_tracked_segments(cap);
+    let mut state = HlsReloadState::new(small);
+    let _ = state.observe(&full);
+
+    // skip=2, listed=3 => logical window 5 > cap 3; listed alone == cap.
+    let mut delta = synthetic_delta(&full, 2, 0);
+    delta.msn = MediaSequence::new(full.msn.value());
+    delta.segments = full.segments[2..5].to_vec();
+    let findings = state.observe(&delta);
+    assert_eq!(
+        rule_ids(&findings),
+        vec!["hls-reload-limit".to_string()],
+        "cap breach from carry+listed must be the only finding: {findings:?}"
+    );
+
+    // A following legal slide over the same shape stays silent about
+    // untracked entries while still reporting the bound.
+    let mut next = delta.clone();
+    next.msn = MediaSequence::new(delta.msn.value() + 1);
+    next.segments = full.segments[3..6].to_vec();
+    let findings = state.observe(&next);
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f.rule_id == "hls-reload-segment-immutable"
+                || f.rule_id == "hls-reload-removal-order"),
+        "untracked carried entries must not produce false findings: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f.rule_id == "hls-reload-limit"),
+        "the logical window is still over the cap: {findings:?}"
     );
 }
 
@@ -859,4 +906,31 @@ fn watch_reloads_are_paced_by_the_ingest_clock() {
         ),
         "{metrics}"
     );
+}
+
+#[test]
+fn zero_reload_interval_disables_reloads() {
+    let disabled = limits().with_reload_interval(Duration::ZERO);
+    assert_eq!(disabled.reload_interval, None);
+
+    #[cfg(feature = "metrics")]
+    {
+        let watch_limits =
+            media_doctor::WatchLimits::for_profile(broadcast_core::Profile::Embedded)
+                .with_hls_reload(disabled)
+                .with_report_cap(8);
+        let mut state = media_doctor::WatchState::new(watch_limits);
+        let packet = [0u8; 188];
+        let (first, _second) = two_windows();
+        let _ = state.observe_hls_reload_at(&first, Duration::ZERO);
+        for tick in 1..10 {
+            let clock = Duration::from_secs(tick);
+            state.feed_datagram(&packet, clock);
+            assert!(
+                !state.hls_reload_due(clock),
+                "a zero interval must disable every reload"
+            );
+        }
+        assert_eq!(state.snapshot().hls_reload_reloads, 1);
+    }
 }
