@@ -98,7 +98,11 @@ fn corrupt_track_entry_is_dropped_and_the_other_track_survives() {
         damaged.degraded[0],
         InputDegradation::MalformedUnit { .. }
     ));
-    assert_eq!(damaged.tracks.len(), 1);
+    assert_eq!(
+        damaged.tracks.len(),
+        2,
+        "the unplayed track is announced at EOF"
+    );
     assert_eq!(samples_of(&damaged, 0), samples_of(&clean, 0));
 }
 

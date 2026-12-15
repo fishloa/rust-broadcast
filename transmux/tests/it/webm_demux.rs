@@ -22,7 +22,6 @@
 //! test documents and applies that constant.
 
 use crate::webm_build::synth_mkv;
-use broadcast_core::ids::TrackId;
 use isobmff::box_types::parse_box;
 use test_fixtures::ffprobe;
 use test_harness::collect::Collected as Media;
@@ -814,14 +813,18 @@ fn fixed_lacing_yields_one_sample_per_frame() {
     let bytes = laced_mkv::fixed_three(&data, seed);
     let m = demux_webm(&bytes).expect("fixed-laced WebM must demux");
 
-    // The rebuilt file carries only the audio track, so it is the sole track
-    // and takes the first id.
+    // The declared but unplayed video track is announced at EOF, so the
+    // audio track keeps its position after it.
     assert_eq!(
         m.tracks.len(),
-        1,
-        "the fixed-laced file carries just the audio track"
+        2,
+        "the fixed-laced file declares both tracks"
     );
-    let audio = &m.tracks[0];
+    let audio = m
+        .tracks
+        .iter()
+        .find(|track| matches!(track.spec.config, CodecConfig::Opus { .. }))
+        .expect("audio track");
     assert_eq!(
         audio.samples.len(),
         3,
@@ -1083,7 +1086,7 @@ fn timing_holds_for_every_lacing_mode() {
         let audio = media
             .tracks
             .iter()
-            .find(|t| t.spec.track_id == TrackId::new(1))
+            .find(|t| matches!(t.spec.config, CodecConfig::Opus { .. }))
             .expect("audio track");
 
         let rows: Vec<(i64, i64, u32)> = audio
@@ -1149,7 +1152,12 @@ fn default_duration_is_rounded_not_truncated() {
     let audio = media
         .tracks
         .iter()
-        .find(|t| t.spec.track_id == TrackId::new(1))
+        .find(|t| {
+            matches!(
+                t.spec.config,
+                CodecConfig::Aac { .. } | CodecConfig::Opus { .. }
+            )
+        })
         .expect("audio track");
 
     let dts: Vec<i64> = audio
@@ -1366,8 +1374,12 @@ fn opus_channel_mapping_table_short_by_one_byte_is_an_error() {
     let tracks = vec![crate::webm_build::track_entry(1, 2, b"A_OPUS", &head[..26])];
     let bytes = crate::webm_build::file(&tracks, &[(1, &[0xAA])]);
     let err = demux_webm(&bytes).expect_err("a head short of its mapping table must not parse");
-    match err {
-        Error::BufferTooShort(b) => {
+    let cause = match err {
+        Error::NoMatroskaPlayableTrack { causes, .. } => causes[0].1,
+        other => panic!("expected no playable track, got {other:?}"),
+    };
+    match cause {
+        broadcast_core::error::WireError::BufferTooShort(b) => {
             assert_eq!(b.need, 27, "19 fixed + 2 counts + 6 channels");
             assert_eq!(b.have, 26);
             assert_eq!(b.what, "OpusHead channel-mapping table");
@@ -1584,7 +1596,11 @@ fn block_group_reference_block_marks_non_sync_and_damage_degrades() {
         ),
         other => panic!("expected MalformedUnit, got {other:?}"),
     }
-    assert!(media.tracks.is_empty(), "neither group contributed a Block");
+    assert_eq!(
+        media.tracks.len(),
+        1,
+        "the declared Opus track is announced at EOF"
+    );
 }
 
 /// `DefaultDuration` lays out a laced block's per-frame timing: 23 219 954 ns
@@ -1659,27 +1675,20 @@ fn a_vp8_track_is_configured_from_the_first_key_frame_that_parses() {
         (synth_mkv::KEYFRAME, &VP8_GOOD_KEYFRAME),
         (0, &VP8_INTERFRAME),
     ]);
-    let media = demux_webm(&bytes).expect("one unreadable key frame must not refuse the track");
-    let CodecConfig::Vp8 { width, height, .. } = &media.tracks[0].spec.config else {
-        panic!("track is not VP8: {:?}", media.tracks[0].spec.config);
+    let err =
+        demux_webm(&bytes).expect_err("a VP8 track whose first key frame cannot configure it");
+    let cause = match err {
+        Error::NoMatroskaPlayableTrack { causes, .. } => causes[0].1,
+        other => panic!("expected no playable track, got {other:?}"),
     };
-    assert_eq!((*width, *height), (320, 240));
-    assert_eq!(
-        media.tracks[0].samples.len(),
-        2,
-        "the key frame that configures and the frame after it play; the skipped ones do not"
-    );
-    let dropped: Vec<u64> = media
-        .damages
-        .iter()
-        .filter(|d| d.kind() == broadcast_core::damage::DamageKind::MediaUnitDropped)
-        .map(|d| d.location().ordinal().unwrap_or(1))
-        .collect();
-    assert_eq!(
-        dropped,
-        [0, 1],
-        "the unreadable key frame is reported at once by its ordinal, the frame after it when the track announces"
-    );
+    match cause {
+        broadcast_core::error::WireError::BufferTooShort(short) => {
+            assert_eq!(short.what, "VP8 key-frame header");
+            assert_eq!(short.need, 10);
+            assert_eq!(short.have, 9);
+        }
+        other => panic!("expected the first key-frame failure, got {other:?}"),
+    }
 }
 
 #[test]

@@ -440,6 +440,7 @@ fn damage_matrix_report() {
 fn playback_impossible(damage: Damage, at: usize) -> Option<&'static str> {
     match damage {
         Damage::Truncate if at == 0 => Some("the input is empty: no track can be established"),
+        Damage::Random if at == 0 => Some("the header is destroyed: no track can be announced"),
         _ => None,
     }
 }

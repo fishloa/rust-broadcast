@@ -587,13 +587,18 @@ fn a_matroska_track_with_content_encryption_is_not_announced_as_clear() {
     )
     .expect("demux");
     assert_eq!(clear.tracks.len(), 1);
-    let encrypted = test_harness::collect::media_from_matroska(
+    let error = test_harness::collect::media_from_matroska(
         &matroska_with_track_encoding(true),
         CollectMode::Seekable,
     )
-    .expect("demux");
-    assert!(encrypted.tracks.is_empty());
-    assert_eq!(encrypted.skipped.len(), 1);
+    .expect_err("an encrypted-only Matroska file has no playable track");
+    assert!(
+        matches!(
+            error,
+            transmux::error::Error::NoMatroskaPlayableTrack { .. }
+        ),
+        "the error names the dropped tracks: {error:?}"
+    );
 }
 
 fn cbcs_bytes_under_an_unrecognised_scheme() -> Vec<u8> {
