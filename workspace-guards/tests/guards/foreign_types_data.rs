@@ -186,7 +186,15 @@ pub const TABLE: &[Crate] = &[
     plain!("ttml-subtitle"),
     plain!("broadcast-hls"),
     plain!("broadcast-dash"),
-    plain!("broadcast-cpix"),
+    Crate {
+        name: "broadcast-cpix",
+        allow: &[],
+        type_allow: &[],
+        facade: &[(
+            "broadcast-core",
+            "`Profile` is deliberately re-exported so CPIX callers can select a preset without depending on the core crate directly",
+        )],
+    },
     plain!("broadcast-loudness"),
     plain!("buffering-runtime"),
     plain!("broadcast-client"),

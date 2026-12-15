@@ -64,6 +64,15 @@ impl Run {
         non_media(&mut self.faults, name, presets, field);
     }
 
+    fn non_decreasing<T, B: Bytes>(
+        &mut self,
+        name: &str,
+        presets: &[T; 4],
+        field: impl Fn(&T) -> B,
+    ) {
+        non_decreasing(&mut self.faults, name, presets, field);
+    }
+
     fn at_least_a_unit<T, B: Bytes>(
         &mut self,
         name: &str,
@@ -87,6 +96,18 @@ fn non_media<T, B: Bytes>(
     let values = values(presets, field);
     if values.iter().any(|value| *value != values[0]) {
         faults.push(format!("{name} differs by profile: {values:?}"));
+    }
+}
+
+fn non_decreasing<T, B: Bytes>(
+    faults: &mut Vec<String>,
+    name: &str,
+    presets: &[T; 4],
+    field: impl Fn(&T) -> B,
+) {
+    let values = values(presets, field);
+    if values.windows(2).any(|w| w[1] < w[0]) {
+        faults.push(format!("{name} decreases as the profile grows: {values:?}"));
     }
 }
 
@@ -122,6 +143,8 @@ fn trunk(profile: Profile) -> Arc<media_plane::Trunk> {
     ))
 }
 
+type CapField = fn(&broadcast_cpix::Limits) -> usize;
+
 fn check_wire_and_manifest_crates(run: &mut Run) {
     let auth = run.all(broadcast_auth::AuthLimits::for_profile);
     run.non_media("AuthLimits::max_cookie_bytes", &auth, |l| {
@@ -145,13 +168,23 @@ fn check_wire_and_manifest_crates(run: &mut Run) {
         l.xml.max_attribute_bytes
     });
 
-    run.all(|p| match p {
-        Profile::Embedded => broadcast_cpix::Limits::for_profile(broadcast_cpix::Profile::Embedded),
-        Profile::Device => broadcast_cpix::Limits::for_profile(broadcast_cpix::Profile::Embedded),
-        Profile::Server => broadcast_cpix::Limits::for_profile(broadcast_cpix::Profile::Server),
-        Profile::Headend => broadcast_cpix::Limits::for_profile(broadcast_cpix::Profile::Server),
-        _ => broadcast_cpix::Limits::for_profile(broadcast_cpix::Profile::Server),
+    let cpix = run.all(broadcast_cpix::Limits::for_profile);
+    run.non_media("cpix Limits::max_bytes", &cpix, |l| l.xml.max_bytes);
+    run.non_media("cpix Limits::max_attribute_bytes", &cpix, |l| {
+        l.xml.max_attribute_bytes
     });
+    let cap_fields: [(&str, CapField); 7] = [
+        ("cpix Limits::max_keys", |l| l.max_keys),
+        ("cpix Limits::max_drm_systems", |l| l.max_drm_systems),
+        ("cpix Limits::max_rules", |l| l.max_rules),
+        ("cpix Limits::max_periods", |l| l.max_periods),
+        ("cpix Limits::max_recipients", |l| l.max_recipients),
+        ("cpix Limits::max_signatures", |l| l.max_signatures),
+        ("cpix Limits::max_update_history", |l| l.max_update_history),
+    ];
+    for (name, field) in cap_fields {
+        run.non_decreasing(name, &cpix, field);
+    }
 
     let hls = run.all(broadcast_hls::limits::Limits::for_profile);
     run.non_media("hls Limits::max_playlist_bytes", &hls, |l| {

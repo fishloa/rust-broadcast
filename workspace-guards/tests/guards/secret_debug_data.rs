@@ -19,7 +19,6 @@ pub const TABLE: &[Crate] = &[
         ct_compare: true,
     },
     // CPIX decrypts content keys and carries key material in its typed model;
-    // MAC verification is delegated to the `hmac` crate.
     Crate {
         name: "broadcast-cpix",
         allow: &[
@@ -41,12 +40,12 @@ pub const TABLE: &[Crate] = &[
             (
                 "src/model.rs",
                 "DeliveryData",
-                "`delivery_key`/`document_key` are typed `KeyData` whose key bytes redact themselves in Debug",
+                "`delivery_key` is an `X509Certificate` and `document_key` an `EncryptedValue`; neither exposes raw key bytes in Debug",
             ),
             (
                 "src/model.rs",
                 "MacMethod",
-                "`encrypted_key` is typed `KeyData` whose key bytes redact themselves in Debug",
+                "`encrypted_key` is an `EncryptedValue` (algorithm URI plus opaque cipher bytes), not key material",
             ),
             (
                 "src/model.rs",
@@ -59,7 +58,7 @@ pub const TABLE: &[Crate] = &[
                 "`uri_ext_x_key` is the legacy HLS URI/key-data signalling field, not a secret value",
             ),
         ],
-        ct_compare: false,
+        ct_compare: true,
     },
     Crate {
         name: "dash-runtime",

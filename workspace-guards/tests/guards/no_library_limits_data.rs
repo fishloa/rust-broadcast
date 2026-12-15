@@ -721,6 +721,11 @@ pub const TABLE: &[Crate] = &[
                 "pub max_bitrate: Option<u64>,",
                 OPTIONAL_ATTRIBUTE,
             ),
+            (
+                "src/limits.rs",
+                "let embedded = matches!(profile, broadcast_core::Profile::Embedded);",
+                "a caller-supplied `for_profile` preset selector: the `Profile` argument chooses the documented hostile-input bounds, the crate chooses no limit of its own",
+            ),
         ],
     },
     Crate {
