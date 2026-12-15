@@ -1,37 +1,62 @@
 //! CPIX → CENC stage facts (DASH-IF CPIX 2.3 §5.2.13.1).
 //!
 //! This module converts a document whose content keys are already decrypted
-//! (or one plus a document key and recipient index) into the per-track values
-//! [`CencEncryptStage::new`](crate::CencEncryptStage::new) needs, a [`KeyMap`]
-//! for decryption, and the `pssh` boxes the document's DRM systems carry.
+//! (or one plus caller-unwrapped [`DeliveryKeys`] for one recipient) into the
+//! per-track values [`CencEncryptStage::new`](crate::CencEncryptStage::new)
+//! needs, a [`KeyMap`] for decryption, and the `pssh` boxes the document's DRM
+//! systems carry.
 //!
 //! Filters of the same type on one rule are OR'd; different filter types on
-//! one rule are AND'd. `ContentKeyUsageRule@intendedTrackType` is descriptive
-//! only and never matches a track. A rule with an unevaluable constraint does
-//! not map its key.
+//! one rule are AND'd (DASH-IF CPIX 2.3 §5.2.13.1). Multiple rules naming the
+//! same key also OR. `ContentKeyUsageRule@intendedTrackType` is descriptive
+//! only and never matches a track. A rule with an unrecognised child filter or
+//! an unevaluable constraint does not map its key.
 //!
 //! `ContentKeyPeriod` filters are not carried: a track that needs one is
 //! refused with [`Error::CpixKeyRotationNotCarried`], while the key map still
 //! holds every content key.
 
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use broadcast_common::xml::{Elem, Namespace, read_tree};
+use broadcast_common::xml_chars::XmlLimits;
 use broadcast_core::cenc::CencScheme;
+use broadcast_cpix::DeliveryKeys;
 use broadcast_cpix::model::{
-    AudioFilter, BitrateFilter, CpixDocument, DecryptedKey, SecretValue, UsageRule, VideoFilter,
+    AudioFilter, BitrateFilter, CpixDocument, DecryptedKey, UsageRule, VideoFilter,
 };
 use isobmff::cenc::ProtectionSystemSpecificHeaderBox;
-use quick_xml::Reader;
-use quick_xml::events::{BytesStart, Event};
 
 use crate::cenc_decrypt::KeyMap;
 use crate::error::Error;
 use crate::{CodecConfig, TrackSpec};
 
 const KEY_LEN: usize = isobmff::cenc::KEY_LEN;
-const DOCUMENT_KEY_LEN: usize = 32;
+
+/// Namespaces relevant to the `ContentProtectionData` fragment: only the CENC
+/// namespace is accepted for the embedded `pssh` element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+enum Ns {
+    None,
+    Cenc,
+    Other,
+}
+
+impl Namespace for Ns {
+    const TARGET: Self = Self::Cenc;
+    const NONE: Self = Self::None;
+
+    fn classify(uri: &str) -> Self {
+        if uri == "urn:mpeg:cenc:2013" {
+            Self::Cenc
+        } else {
+            Self::Other
+        }
+    }
+}
 
 /// Media-kind and codec facts a CPIX usage rule matches against.
 ///
@@ -161,8 +186,9 @@ pub struct CpixTrackKey {
     pub kid: [u8; KEY_LEN],
     /// The clear 16-byte AES-128 content key for `CencEncryptStage::new`.
     pub key: [u8; KEY_LEN],
-    /// The protection scheme named by `ContentKey@commonEncryptionScheme`.
-    pub scheme: CencScheme,
+    /// The protection scheme named by `ContentKey@commonEncryptionScheme`;
+    /// `None` when the document leaves the choice to the caller.
+    pub scheme: Option<CencScheme>,
     /// The constant IV from `ContentKey@explicitIV`, if the document states one.
     pub iv: Option<[u8; KEY_LEN]>,
     /// The `pssh` boxes signalled for this key by the document's DRMSystems.
@@ -231,6 +257,7 @@ pub fn plan_from_keys(
     doc: &CpixDocument,
     keys: &[DecryptedKey],
     facts: &[TrackFacts],
+    xml_limits: &XmlLimits,
 ) -> Result<CpixCencPlan, Error> {
     let map = key_map(keys)?;
     let mut tracks = Vec::with_capacity(facts.len());
@@ -256,9 +283,9 @@ pub fn plan_from_keys(
         tracks.push(CpixTrackKey {
             kid,
             key: key_bytes,
-            scheme: content.common_encryption_scheme.unwrap_or(CencScheme::Cenc),
+            scheme: content.common_encryption_scheme,
             iv: content.explicit_iv,
-            pssh: pssh_for_kid(doc, &kid)?,
+            pssh: pssh_for_kid(doc, &kid, xml_limits)?,
         });
     }
     Ok(CpixCencPlan { tracks, keys: map })
@@ -267,52 +294,26 @@ pub fn plan_from_keys(
 /// Decrypt the document's content keys for one recipient and select one key
 /// per track.
 ///
-/// `document_key` is the key the caller unwrapped from
-/// `DeliveryData/DocumentKey`; `recipient_index` selects the recipient whose
-/// MAC key is used. A document with `DeliveryData` and encrypted content keys
-/// has an RSA-wrapped MAC key this function cannot unwrap: use
-/// [`plan_with_mac_key`] with the real document and MAC keys instead. Passing
-/// placeholder keys is refused with
-/// [`Error::CpixEncryptedKeysNeedMacKey`] rather than producing invalid keys.
-///
-/// # Errors
-/// [`Error::CpixEncryptedKeysNeedMacKey`],
-/// [`Error::CpixDecryptionFailed`], or errors from [`plan_from_keys`].
-pub fn plan(
-    doc: &CpixDocument,
-    recipient_index: usize,
-    document_key: &[u8; DOCUMENT_KEY_LEN],
-    facts: &[TrackFacts],
-) -> Result<CpixCencPlan, Error> {
-    if !doc.delivery_data().is_empty()
-        && doc
-            .content_keys()
-            .iter()
-            .any(|key| matches!(key.data.secret, Some(SecretValue::Encrypted { .. })))
-    {
-        return Err(Error::CpixEncryptedKeysNeedMacKey);
-    }
-    plan_with_mac_key(doc, recipient_index, document_key, None, facts)
-}
-
-/// Like [`plan`], with the recipient's MAC key already unwrapped from its
-/// RSA-OAEP `MACMethod/Key` by the caller.
+/// [`DeliveryKeys`] holds the *real* document and MAC keys already unwrapped
+/// by the caller from the recipient's RSA-OAEP `DocumentKey` and
+/// `MACMethod/Key`. No dummy or placeholder key is ever used: a document
+/// whose encrypted keys fail MAC or AES checks returns a typed decryption
+/// error.
 ///
 /// # Errors
 /// [`Error::CpixDecryptionFailed`] or errors from [`plan_from_keys`].
-pub fn plan_with_mac_key(
+pub fn plan(
     doc: &CpixDocument,
     recipient_index: usize,
-    document_key: &[u8; DOCUMENT_KEY_LEN],
-    mac_key: Option<&[u8]>,
+    keys: &DeliveryKeys,
     facts: &[TrackFacts],
+    xml_limits: &XmlLimits,
 ) -> Result<CpixCencPlan, Error> {
-    let keys =
-        broadcast_cpix::crypto::decrypt_content_key(doc, recipient_index, document_key, mac_key)
-            .map_err(|err| Error::CpixDecryptionFailed {
-                detail: err.to_string(),
-            })?;
-    plan_from_keys(doc, &keys, facts)
+    let decrypted = broadcast_cpix::crypto::decrypt_content_key(doc, recipient_index, keys)
+        .map_err(|err| Error::CpixDecryptionFailed {
+            source: crate::error::CpixCryptoSource::new(err),
+        })?;
+    plan_from_keys(doc, &decrypted, facts, xml_limits)
 }
 
 fn select_kid(
@@ -326,15 +327,29 @@ fn select_kid(
             continue;
         }
         let kid = *rule.kid.as_bytes();
-        if found.is_some() {
-            return Err(Error::CpixAmbiguousKey);
+        match found {
+            None => found = Some(kid),
+            Some(first) if first == kid => {}
+            Some(first) => {
+                // CPIX 2.3 §5.2.13.1: the document is invalid only when the
+                // context matches more than one *different* content key.
+                return Err(Error::CpixAmbiguousKey {
+                    track: track_index,
+                    first,
+                    conflicting: kid,
+                });
+            }
         }
-        found = Some(kid);
     }
     found.ok_or(Error::CpixNoKeyForTrack { track: track_index })
 }
 
 fn rule_matches(rule: &UsageRule, facts: &TrackFacts) -> Result<bool, Error> {
+    // CPIX 2.3 §5.2.13.1: an unrecognised filter child makes the whole rule
+    // unusable. It must neither map its own key nor broaden another rule.
+    if !rule.unknown_filters.is_empty() {
+        return Ok(false);
+    }
     if !rule.label_filters.is_empty()
         && !rule
             .label_filters
@@ -417,6 +432,7 @@ fn bitrate_matches(filter: &BitrateFilter, bitrate: u64) -> bool {
 fn pssh_for_kid(
     doc: &CpixDocument,
     kid: &[u8; KEY_LEN],
+    xml_limits: &XmlLimits,
 ) -> Result<Vec<ProtectionSystemSpecificHeaderBox>, Error> {
     let mut out = Vec::new();
     for system in doc
@@ -429,7 +445,7 @@ fn pssh_for_kid(
                 ProtectionSystemSpecificHeaderBox::parse_box(bytes).map_err(|_| Error::CpixPssh)?,
             );
         } else if let Some(data) = system.content_protection_data.as_deref()
-            && let Some(bytes) = pssh_from_protection_data(data)
+            && let Some(bytes) = pssh_from_protection_data(data, xml_limits)
         {
             out.push(
                 ProtectionSystemSpecificHeaderBox::parse_box(&bytes)
@@ -440,60 +456,18 @@ fn pssh_for_kid(
     Ok(out)
 }
 
-/// Extract a base64 `pssh` from a `ContentProtectionData` XML fragment with a
-/// bounded quick-xml event parser (no DOM tree, no string scanning).
-fn pssh_from_protection_data(xml: &[u8]) -> Option<Vec<u8>> {
-    let mut reader = Reader::from_reader(xml);
-    reader.config_mut().expand_empty_elements = true;
-    // Namespaces declared on any start tag are recorded, so a prefixed `pssh`
-    // is only accepted when its prefix is actually bound in the fragment.
-    let mut namespaces: Vec<String> = Vec::new();
-    let mut in_pssh = false;
-    let mut text = String::new();
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(start)) => {
-                collect_namespaces(&start, &mut namespaces);
-                if !in_pssh && is_pssh(&start, &namespaces) {
-                    in_pssh = true;
-                }
-            }
-            Ok(Event::Text(bytes)) if in_pssh => {
-                text.push_str(bytes.as_ref());
-            }
-            Ok(Event::CData(bytes)) if in_pssh => {
-                text.push_str(bytes.as_ref());
-            }
-            Ok(Event::End(end)) if in_pssh && end.local_name().as_ref() == "pssh" => break,
-            Ok(Event::Eof) | Err(_) => return None,
-            _ => {}
+/// Extract a base64 `pssh` from a `ContentProtectionData` XML fragment using
+/// the shared bounded namespace-aware reader. The element must be in the CENC
+/// namespace `urn:mpeg:cenc:2013` exactly: a local-name match with any prefix
+/// (or no namespace) is not accepted.
+fn pssh_from_protection_data(xml: &[u8], xml_limits: &XmlLimits) -> Option<Vec<u8>> {
+    fn find_pssh(elem: &Elem<Ns>) -> Option<&Elem<Ns>> {
+        if elem.ns == Ns::Cenc && elem.name == "pssh" {
+            return Some(elem);
         }
+        elem.children.iter().find_map(find_pssh)
     }
-    broadcast_common::base64::base64_decode_strict(text.trim()).ok()
-}
-
-fn collect_namespaces(start: &BytesStart<'_>, namespaces: &mut Vec<String>) {
-    for attr in start.attributes().flatten() {
-        let key = attr.key.into_inner();
-        let prefix: &str = if key == "xmlns" {
-            ""
-        } else if let Some(rest) = key.strip_prefix("xmlns:") {
-            rest
-        } else {
-            continue;
-        };
-        if !namespaces.iter().any(|bound| bound == prefix) {
-            namespaces.push(prefix.to_string());
-        }
-    }
-}
-
-/// Match `pssh` by local name, honouring any declared namespace prefix.
-fn is_pssh(start: &BytesStart<'_>, namespaces: &[String]) -> bool {
-    start.local_name().as_ref() == "pssh"
-        && start.name().prefix().is_none_or(|prefix| {
-            namespaces
-                .iter()
-                .any(|bound| bound.as_str() == prefix.as_ref())
-        })
+    let root = read_tree::<Ns>(xml, "pssh", xml_limits).ok()?;
+    let pssh = find_pssh(&root)?;
+    broadcast_common::base64::base64_decode_strict(pssh.text().trim()).ok()
 }

@@ -42,9 +42,16 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     let limits = Limits::for_profile(Profile::Embedded);
-    let Ok(doc) = parse(data, &limits) else {
+    let Ok(mut doc) = parse(data, &limits) else {
         return;
     };
+    // Canonical round-trip must preserve the typed model; signatures are
+    // recorded but deliberately not emitted by the writer.
+    let xml = doc.to_xml().expect("writer must accept parsed models");
+    let reparsed = parse(&xml, &limits).expect("written XML must re-parse");
+    doc.clear_signatures();
+    assert_eq!(doc, reparsed, "CPIX parse -> write -> parse must be stable");
+
     let keys: Vec<_> = doc
         .content_keys()
         .iter()
@@ -57,5 +64,5 @@ fuzz_target!(|data: &[u8]| {
         })
         .collect();
     let facts = facts();
-    let _ = plan_from_keys(&doc, &keys, &facts[..MAX_TRACKS.min(facts.len())]);
+    let _ = plan_from_keys(&doc, &keys, &facts[..MAX_TRACKS.min(facts.len())], &limits.xml);
 });

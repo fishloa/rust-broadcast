@@ -777,19 +777,13 @@ pub enum Error {
 
     /// A CPIX content key could not be decrypted.
     #[cfg(feature = "cpix")]
-    #[error("cpix: content key decryption failed: {detail}")]
+    #[error("cpix: content key decryption failed: {source}")]
     #[non_exhaustive]
     CpixDecryptionFailed {
-        /// The underlying `broadcast_cpix` crypto error, rendered as text.
-        detail: alloc::string::String,
+        /// The typed `broadcast_cpix` crypto error, kept as `#[source]`.
+        #[source]
+        source: CpixCryptoSource,
     },
-
-    /// A CPIX document's `DeliveryData` needs a real document key and MAC key.
-    #[cfg(feature = "cpix")]
-    #[error(
-        "cpix: encrypted content keys with DeliveryData need a real document key and MAC key; use plan_with_mac_key"
-    )]
-    CpixEncryptedKeysNeedMacKey,
 
     /// A decrypted CPIX content key was not 16 bytes.
     #[cfg(feature = "cpix")]
@@ -805,10 +799,20 @@ pub enum Error {
     #[error("cpix: malformed pssh box")]
     CpixPssh,
 
-    /// More than one CPIX usage rule matched the same track.
+    /// CPIX usage rules matched more than one different content key.
     #[cfg(feature = "cpix")]
-    #[error("cpix: usage rules match more than one content key for a track")]
-    CpixAmbiguousKey,
+    #[error(
+        "cpix: track {track} matches conflicting KIDs {first:?} and {conflicting:?} (§5.2.13.1)"
+    )]
+    #[non_exhaustive]
+    CpixAmbiguousKey {
+        /// Zero-based index of the track whose rule set is ambiguous.
+        track: usize,
+        /// First conflicting KID in document order.
+        first: [u8; isobmff::cenc::KEY_LEN],
+        /// Different KID matched by another rule.
+        conflicting: [u8; isobmff::cenc::KEY_LEN],
+    },
 
     /// No CPIX usage rule matched a track.
     #[cfg(feature = "cpix")]
@@ -849,6 +853,60 @@ pub enum Error {
         /// The `main_adaptation_set_id` supplied by the caller.
         main_adaptation_set_id: u32,
     },
+}
+/// A cloneable, typed source for [`Error::CpixDecryptionFailed`].
+///
+/// It keeps the real [`broadcast_cpix::Error`] available through
+/// [`std::error::Error::source`] and its `Debug` representation; no failure
+/// detail is flattened into a `String` error variant. Equality compares the
+/// typed cause's Display text because `broadcast_cpix::Error` itself is not
+/// `PartialEq`.
+#[cfg(feature = "cpix")]
+#[derive(Debug)]
+pub struct CpixCryptoSource(alloc::sync::Arc<broadcast_cpix::Error>);
+
+#[cfg(feature = "cpix")]
+impl CpixCryptoSource {
+    pub(crate) fn new(err: broadcast_cpix::Error) -> Self {
+        Self(alloc::sync::Arc::new(err))
+    }
+
+    /// The wrapped CPIX crypto error.
+    #[must_use]
+    pub fn as_cpix_error(&self) -> &broadcast_cpix::Error {
+        &self.0
+    }
+}
+
+#[cfg(feature = "cpix")]
+impl Clone for CpixCryptoSource {
+    fn clone(&self) -> Self {
+        Self(alloc::sync::Arc::clone(&self.0))
+    }
+}
+
+#[cfg(feature = "cpix")]
+impl core::fmt::Display for CpixCryptoSource {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[cfg(feature = "cpix")]
+impl PartialEq for CpixCryptoSource {
+    fn eq(&self, other: &Self) -> bool {
+        alloc::string::ToString::to_string(&self.0) == alloc::string::ToString::to_string(&other.0)
+    }
+}
+
+#[cfg(feature = "cpix")]
+impl Eq for CpixCryptoSource {}
+
+#[cfg(feature = "cpix")]
+impl std::error::Error for CpixCryptoSource {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        std::error::Error::source(self.0.as_ref())
+    }
 }
 
 // The codec bitstream layer below this crate has its own error type. Its
