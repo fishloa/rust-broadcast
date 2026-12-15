@@ -57,6 +57,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Fixed
 
+- VP9 Annex B superframe sizes are read least-significant byte first, as libvpx writes them and FFmpeg's `vp9_superframe_split` reads them; the byte-exact serializer matches (#4543).
+
 - The crate builds with `aac` off and another codec enabled: the frame walker's `ControlFlow` import is no longer gated on `aac` (#4873).
 
 ## [0.2.0] - 2026-12-08

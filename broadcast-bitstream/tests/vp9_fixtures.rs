@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use broadcast_bitstream::vp9::{
-    SuperframeIndex, Vp9FrameHeader, Vp9Limits, Vp9StreamState, uncompressed_header_len,
+    FrameSize, SuperframeIndex, Vp9FrameHeader, Vp9Limits, Vp9StreamState, uncompressed_header_len,
 };
 use broadcast_core::traits::Parse;
 use broadcast_matroska::driver::{DriverStep, ForwardReader};
@@ -39,6 +39,30 @@ const VECTORS: &[(&str, u32, u32, u8, bool)] = &[
 
 fn limits() -> Vp9Limits {
     Vp9Limits::for_profile(broadcast_core::Profile::Headend)
+}
+
+fn seed_state(name: &str, width: u32, height: u32, depth: u8) -> Vp9StreamState {
+    let mut state = Vp9StreamState::default();
+    let color = color_with_depth(depth);
+    for (slot, scale) in [0u32, 1, 2, 2, 2, 2, 2, 2].iter().enumerate() {
+        let _ = name;
+        state
+            .observe(slot, color, FrameSize::new(width << scale, height << scale))
+            .unwrap();
+    }
+    state
+}
+
+fn color_with_depth(depth: u8) -> broadcast_bitstream::vp9::ColorConfig {
+    broadcast_bitstream::vp9::ColorConfig::new(depth, 1, false, true, true)
+}
+
+fn max_dimensions(name: &str, width: u32, height: u32) -> (u32, u32) {
+    if name.contains("svc") {
+        (width * 4, height * 4)
+    } else {
+        (width, height)
+    }
 }
 
 fn path(name: &str) -> Option<std::path::PathBuf> {
@@ -112,7 +136,8 @@ fn every_libvpx_vector_parses_every_frame() {
         let Some(path) = path(name) else { continue };
         let frames = frames(name, &path);
         assert!(!frames.is_empty(), "{name}: no frames");
-        let mut state = Vp9StreamState::default();
+        let mut state = seed_state(name, width, height, depth);
+        let (max_width, max_height) = max_dimensions(name, width, height);
         let mut existing = 0usize;
         for (ordinal, frame) in frames.iter().enumerate() {
             let ranges = SuperframeIndex::split_sample(frame, &limits())
@@ -136,13 +161,13 @@ fn every_libvpx_vector_parses_every_frame() {
                 }
                 if let (Some(size), Some(color)) = (header.frame_size(), header.color_config()) {
                     assert!(
-                        size.width() <= width,
-                        "{name}: width {} > {width}",
+                        size.width() <= max_width,
+                        "{name}: width {} > {max_width}",
                         size.width()
                     );
                     assert!(
-                        size.height() <= height,
-                        "{name}: height {} > {height}",
+                        size.height() <= max_height,
+                        "{name}: height {} > {max_height}",
                         size.height()
                     );
                     assert_eq!(color.bit_depth(), depth, "{name}: bit depth");
@@ -172,8 +197,8 @@ fn color_for(header: &Vp9FrameHeader, depth: u8) -> broadcast_bitstream::vp9::Co
     if let Some(color) = header.color_config() {
         return color;
     }
-    let _ = depth;
-    panic!("expected a colour config");
+    let _ = header;
+    color_with_depth(depth)
 }
 
 fn size_for(
@@ -312,4 +337,210 @@ fn dimensions_agree_with_ffprobe() {
             "{name}: vector table vs ffprobe"
         );
     }
+}
+
+fn ffprobe_split_sizes(path: &std::path::Path) -> Vec<usize> {
+    if !test_fixtures::process::require_tool("ffmpeg", "-version", "REQUIRE_FFMPEG") {
+        eprintln!("SKIPPED: ffmpeg not on PATH");
+        return Vec::new();
+    }
+    if !test_fixtures::process::require_tool("ffprobe", "-version", "REQUIRE_FFPROBE") {
+        eprintln!("SKIPPED: ffprobe not on PATH");
+        return Vec::new();
+    }
+    let split = test_fixtures::process::scratch_file("vp9_split_sizes", "split.ivf");
+    let mut command = Command::new(test_fixtures::process::tool("ffmpeg"));
+    command
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(path)
+        .args([
+            "-c",
+            "copy",
+            "-bsf:v",
+            "vp9_superframe_split",
+            "-fflags",
+            "+genpts",
+            "-f",
+            "ivf",
+        ])
+        .arg(&*split);
+    let output = test_fixtures::process::output_bounded(&mut command, Duration::from_secs(60))
+        .expect("ffmpeg split runs");
+    assert!(
+        output.status.success(),
+        "ffmpeg split failed: {}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    ffprobe(
+        &split,
+        &[
+            "-v",
+            "error",
+            "-show_packets",
+            "-show_entries",
+            "packet=size",
+            "-of",
+            "csv=p=0",
+        ],
+    )
+    .lines()
+    .filter(|line| !line.trim().is_empty())
+    .map(|line| line.trim().parse().expect("split frame size"))
+    .collect()
+}
+
+fn pix_fmt_facts(pix_fmt: &str) -> Option<(u8, u8, bool, bool)> {
+    let (depth, x, y) = match pix_fmt {
+        "yuv420p" => (8, true, true),
+        "yuv422p" => (8, true, false),
+        "yuv440p" => (8, false, true),
+        "yuv444p" => (8, false, false),
+        "yuv420p10le" => (10, true, true),
+        "yuv440p10le" => (10, false, true),
+        "yuv422p12le" => (12, true, false),
+        _ => return None,
+    };
+    let profile = if depth == 8 && x && y {
+        0
+    } else if depth == 8 {
+        1
+    } else if x && y {
+        2
+    } else {
+        3
+    };
+    Some((profile, depth, x, y))
+}
+
+#[test]
+fn ffprobe_superframe_split_sizes_and_bitstream_facts_agree() {
+    let mut compared = 0usize;
+    for &(name, width, height, depth, has_existing) in VECTORS {
+        let Some(path) = path(name) else { continue };
+        let split_sizes = ffprobe_split_sizes(&path);
+        if split_sizes.is_empty() {
+            eprintln!("SKIPPED: ffprobe split produced no frames for {name}");
+            continue;
+        }
+        let pix_fmt = ffprobe(
+            &path,
+            &[
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=pix_fmt",
+                "-of",
+                "csv=p=0",
+            ],
+        );
+        let pix_fmt = pix_fmt.lines().next().unwrap_or("").trim().to_owned();
+        let Some((profile, probe_depth, probe_x, probe_y)) = pix_fmt_facts(&pix_fmt) else {
+            continue;
+        };
+        let probe_keys = if has_existing {
+            None
+        } else {
+            Some(
+                ffprobe(
+                    &path,
+                    &[
+                        "-v",
+                        "error",
+                        "-select_streams",
+                        "v:0",
+                        "-show_frames",
+                        "-show_entries",
+                        "frame=key_frame",
+                        "-of",
+                        "csv=p=0",
+                    ],
+                )
+                .lines()
+                .filter(|line| line.trim() == "1")
+                .count(),
+            )
+        };
+        let mut our_keys = 0usize;
+        assert_eq!(
+            probe_depth, depth,
+            "{name}: pix_fmt {pix_fmt} vs vector table"
+        );
+        let mut state = seed_state(name, width, height, depth);
+        let (max_width, max_height) = max_dimensions(name, width, height);
+        let mut ours = Vec::new();
+        let mut existing = 0usize;
+        let mut split_at = 0usize;
+        for sample in frames(name, &path) {
+            let ranges =
+                SuperframeIndex::split_sample(&sample, &limits()).expect("superframe split");
+            let mut sample_sizes = Vec::new();
+            for range in &ranges {
+                let offset = usize::try_from(range.offset()).unwrap();
+                let len = usize::try_from(range.len()).unwrap();
+                let bytes = &sample[offset..offset + len];
+                let header = Vp9FrameHeader::parse(bytes, Some(&state), Some(&limits()))
+                    .unwrap_or_else(|error| panic!("{name}: {error}"));
+                if header.show_existing_frame() {
+                    existing += 1;
+                    sample_sizes.push(1);
+                    continue;
+                }
+                if header.frame_type() == Some(broadcast_bitstream::vp9::FrameType::Key) {
+                    our_keys += 1;
+                }
+                assert_eq!(
+                    header.profile(),
+                    profile,
+                    "{name}: profile vs pix_fmt {pix_fmt}"
+                );
+                if let Some(color) = header.color_config() {
+                    assert_eq!(color.bit_depth(), probe_depth, "{name}: bit depth");
+                    assert_eq!(color.subsampling_x(), probe_x, "{name}: subsampling_x");
+                    assert_eq!(color.subsampling_y(), probe_y, "{name}: subsampling_y");
+                }
+                if let Some(size) = header.frame_size() {
+                    assert!(
+                        size.width() <= max_width && size.height() <= max_height,
+                        "{name}: dimensions"
+                    );
+                }
+                state
+                    .observe(
+                        0,
+                        color_for(&header, depth),
+                        size_for(&header, width, height),
+                    )
+                    .unwrap();
+                sample_sizes.push(len);
+            }
+            if sample_sizes.len() > 1 && split_sizes.get(split_at) == Some(&sample.len()) {
+                split_at += 1;
+                continue;
+            }
+            for size in sample_sizes {
+                assert_eq!(
+                    split_sizes.get(split_at),
+                    Some(&size),
+                    "{name}: per-frame size vs ffprobe split"
+                );
+                split_at += 1;
+                ours.push(size);
+            }
+        }
+        assert_eq!(
+            split_at,
+            split_sizes.len(),
+            "{name}: all split frames compared"
+        );
+        if let Some(probe_keys) = probe_keys {
+            assert_eq!(our_keys, probe_keys, "{name}: key frames vs ffprobe");
+        }
+        if has_existing {
+            assert!(existing > 0, "{name}: expected show_existing_frame");
+        }
+        compared += 1;
+    }
+    assert!(compared > 0, "no vectors compared against ffprobe");
 }

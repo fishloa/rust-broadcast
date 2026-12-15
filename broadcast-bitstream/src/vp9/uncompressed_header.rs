@@ -98,7 +98,9 @@ pub struct ColorConfig {
 }
 
 impl ColorConfig {
-    pub(super) fn new(
+    /// Build the colour facts a caller already knows (for example from the
+    /// container's sample entry) or the values the spec infers for a profile.
+    pub const fn new(
         bit_depth: u8,
         color_space: u8,
         color_range: bool,
