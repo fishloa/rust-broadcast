@@ -235,7 +235,7 @@ fn inserted_changes() -> Vec<Insert> {
         Insert {
             name: "invalid_stable_rendition_id",
             rule: "hls-media-invalid-stable-rendition-id",
-            line: "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,STABLE-RENDITION-ID=\"bad id\",URI=\"stable.m3u8\"",
+            line: "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"Stable\",DEFAULT=NO,AUTOSELECT=NO,STABLE-RENDITION-ID=\"bad id\",URI=\"stable.m3u8\"",
         },
         Insert {
             name: "bit_depth_on_non_audio",
@@ -246,11 +246,6 @@ fn inserted_changes() -> Vec<Insert> {
             name: "sample_rate_on_non_audio",
             rule: "hls-media-sample-rate-on-non-audio",
             line: "#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"vid\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,SAMPLE-RATE=48000,URI=\"video.m3u8\"",
-        },
-        Insert {
-            name: "instream_id_on_non_cc",
-            rule: "hls-media-instream-id-on-non-cc",
-            line: "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,INSTREAM-ID=\"CC1\",URI=\"other.m3u8\"",
         },
         Insert {
             name: "forced_not_autoselect",
@@ -423,4 +418,106 @@ fn parse_error_emission_is_not_duplicated() {
         "unreadable attribute list must report a parse error: {:?}",
         report.findings()
     );
+}
+
+fn spec_fixture(name: &str) -> String {
+    let path = test_fixtures::require(&format!("hls/spec/{name}"), "hls_master_alternates")
+        .unwrap_or_else(|| panic!("missing real spec fixture {name}"));
+    std::fs::read_to_string(path).expect("read real spec fixture")
+}
+
+// Regression for false `hls-media-group-members-differ` findings: the RFC's
+// own §9.7 example has three same-TYPE video groups with different members.
+#[test]
+fn unedited_spec_9_7_multiple_video_groups_are_clean() {
+    let report = report_for(&spec_fixture("9.7-multivariant-alternative-video.m3u8"));
+    assert!(
+        report.findings().is_empty(),
+        "the RFC's own §9.7 example must be clean: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn two_audio_groups_with_the_same_members_are_clean() {
+    let text = base()
+        .replace("GROUP-ID=\"aac\"", "GROUP-ID=\"aac-lo\"")
+        .replace(
+            "#EXT-X-STREAM-INF:BANDWIDTH=1280000,CODECS=\"...\",AUDIO=\"aac-lo\"",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac-hi\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"en\",URI=\"main/english-audio-hi.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac-hi\",NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio-hi.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000,CODECS=\"...\",AUDIO=\"aac-lo\"",
+        )
+        .replace("AUDIO=\"aac\"", "AUDIO=\"aac-lo\"");
+    let report = report_for(&text);
+    assert!(
+        report.findings().is_empty(),
+        "aac-lo/aac-hi groups have the same members: {:?}",
+        report.findings()
+    );
+}
+
+#[test]
+fn non_closed_caption_instream_id_is_allowed() {
+    let text = base().replace(
+        "TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"English\"",
+        "TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"English\",INSTREAM-ID=\"1\"",
+    );
+    assert_ne!(text, base());
+    let report = report_for(&text);
+    assert!(
+        report.findings().is_empty(),
+        "RFC 8216bis allows INSTREAM-ID on AUDIO: {:?}",
+        report.findings()
+    );
+}
+
+/// A strict failure with no rule of its own stays visible even when the
+/// tolerant read emitted unrelated findings (issue #4878 round 2).
+#[test]
+fn uncovered_strict_parse_errors_survive_other_findings() {
+    // Put the unrelated finding *after* the malformed variant: strict parse
+    // stops at the first error, so an earlier strict failure would be the
+    // only one it could report.
+    let with_other_finding = base().replacen("AUDIO=\"aac\"", "AUDIO=\"missing\"", 4);
+    assert_ne!(with_other_finding, base());
+
+    let cases = [
+        (
+            "bad bandwidth",
+            with_other_finding.replace(
+                "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+                "#EXT-X-STREAM-INF:BANDWIDTH=bad",
+            ),
+        ),
+        (
+            "bad resolution",
+            with_other_finding.replace(
+                "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+                "#EXT-X-STREAM-INF:BANDWIDTH=1280000,RESOLUTION=wide",
+            ),
+        ),
+        (
+            "bad frame rate",
+            with_other_finding.replace(
+                "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+                "#EXT-X-STREAM-INF:BANDWIDTH=1280000,FRAME-RATE=fast",
+            ),
+        ),
+        (
+            "I-frame variant without URI",
+            format!("#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=1280000\n{with_other_finding}"),
+        ),
+    ];
+    for (name, text) in cases {
+        let report = report_for(&text);
+        assert!(
+            has(&report, "hls-media-dangling-group"),
+            "{name}: expected the unrelated finding: {:?}",
+            report.findings()
+        );
+        assert!(
+            has(&report, "hls-parse-error"),
+            "{name}: uncovered strict failure was hidden: {:?}",
+            report.findings()
+        );
+    }
 }

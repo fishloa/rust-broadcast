@@ -2,10 +2,10 @@
 //!
 //! Accepts a playlist text and a [`Report`](crate::Report), appending findings
 //! for spec violations. Reuses [`broadcast_hls::MediaPlaylist::parse`] and
-//! [`broadcast_hls::MasterPlaylist::parse_with_options`] as the structured
+//! [`broadcast_hls::MasterPlaylist::parse_tolerant`] as the structured
 //! parse layer — no regex-based or line-by-line re-parsing of recognised
 //! tags in media-doctor. Multivariant rules are evaluated from the typed
-//! `MasterPlaylist` model plus its preserved `source_attrs`.
+//! `TolerantMasterPlaylist` model plus its preserved source attributes.
 //!
 //! # Detection strategy
 //!
@@ -13,7 +13,7 @@
 //!    validate rule invariants the parser itself doesn't enforce (e.g. part
 //!    duration limits, cross-reference integrity).
 //! 2. If the playlist is a Multivariant Playlist, attempt a tolerant
-//!    `MasterPlaylist::parse_with_options`. Its typed model retains every
+//!    `MasterPlaylist::parse_tolerant`. Its typed model retains every
 //!    rendition, variant and I-frame variant, so a media-doctor-owned rule
 //!    table can emit one finding per violated rule without a strict parse
 //!    failure hiding the rest. A strict parse failure is reported as
@@ -55,8 +55,7 @@
 //! | `hls-media-missing-instream-id` | Error | TYPE=CLOSED-CAPTIONS has no INSTREAM-ID | §4.4.6.1 |
 //! | `hls-media-invalid-instream-id` | Error | CLOSED-CAPTIONS INSTREAM-ID is not CC1..CC4 or SERVICE1..63 | §4.4.6.1 |
 //! | `hls-media-invalid-other-instream-id` | Error | INSTREAM-ID outside CLOSED-CAPTIONS uses a character outside `[A-Za-z0-9.]` | §4.4.6.1 |
-//! | `hls-media-instream-id-on-non-cc` | Error | INSTREAM-ID appears on a rendition that is not TYPE=CLOSED-CAPTIONS | §4.4.6.1 |
-//! | `hls-media-closed-captions-uri` | Error | URI appears on TYPE=CLOSED-CAPTIONS | §4.4.6.1 |
+//! //! | `hls-media-closed-captions-uri` | Error | URI appears on TYPE=CLOSED-CAPTIONS | §4.4.6.1 |
 //! | `hls-media-invalid-language` | Error | LANGUAGE/ASSOC-LANGUAGE is not a BCP 47 language tag | §4.4.6.1 |
 //! | `hls-media-missing-language` | Error | Apple authoring item 8.10: LANGUAGE missing on a non-VIDEO rendition | Apple 8.10 |
 //! | `hls-media-accessibility-not-autoselect` | Error | Accessibility subtitles without AUTOSELECT=YES | Apple 4.6 |
@@ -65,7 +64,7 @@
 //! | `hls-media-dangling-group` | Error | Variant/I-frame variant names a group no EXT-X-MEDIA of matching TYPE declares | §4.4.6.2, §4.4.6.3 |
 //! | `hls-media-cc-none-mixed` | Error | CLOSED-CAPTIONS=NONE used on some but not all variants | §4.4.6.2 |
 //! | `hls-media-autoselect-not-distinct` | Warning | Two AUTOSELECT=YES members of one group have identical selection attributes | §4.4.6.1.1 |
-//! | `hls-media-group-members-differ` | Error | Same-TYPE groups have different member sets | §4.4.6.1.1 |
+//! | `hls-media-group-members-differ` | Error | Same-TYPE groups have different member sets, or corresponding members differ in attributes other than URI, CHANNELS, BIT-DEPTH, STABLE-RENDITION-ID, INSTREAM-ID and SAMPLE-RATE | §4.4.6.1.1 |
 //!
 //! A group is identified by `(TYPE, GROUP-ID)`. Reusing a GROUP-ID with a
 //! different TYPE is a different group and is not itself a violation.
@@ -75,8 +74,8 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_hls::{
-    AttrValue, ClosedCaptionsRef, MasterPlaylist, MasterPlaylistParseOptions, MediaType,
-    PlaylistSignature,
+    AttrValue, ClosedCaptionsRef, MasterPlaylist, MediaType, PlaylistSignature,
+    TolerantMasterPlaylist,
 };
 
 /// Rounding term for a seconds value that must land on a whole number.
@@ -137,19 +136,14 @@ pub fn check_hls_playlist(text: &str, report: &mut Report, limits: &broadcast_hl
             // The strict parse remains strict. Read the tolerant model once
             // and run media-doctor's own rule table over it, so one bad
             // rendition does not hide the other findings. A strict parse
-            // failure is still reported (as `hls-parse-error`) only when the
-            // tolerant read also fails and thus produced no specific
-            // findings.
+            // failure is reported as `hls-parse-error` unless a specific
+            // finding for the *same* construct was emitted.
             let findings_before = report.findings().len();
-            match MasterPlaylist::parse_with_options(
-                text,
-                limits,
-                &MasterPlaylistParseOptions::tolerant(),
-            ) {
+            match MasterPlaylist::parse_tolerant(text, limits) {
                 Ok(master) => {
                     validate_master_playlist(&master, report);
-                    if report.findings().len() == findings_before
-                        && let Err(err) = &master_attempt
+                    if let Err(err) = &master_attempt
+                        && !strict_failure_is_covered(err, &report.findings()[findings_before..])
                     {
                         report_parse_error(err, "Multivariant", report);
                     }
@@ -187,6 +181,96 @@ pub fn check_hls_playlist(text: &str, report: &mut Report, limits: &broadcast_hl
             }
         },
     }
+}
+
+/// A strict failure is covered only by a finding for the same construct.
+///
+/// A bad variant `BANDWIDTH`, `RESOLUTION` or `FRAME-RATE`, or an I-frame
+/// variant without `URI`, has no rule in this table: an unrelated finding
+/// must not hide the parse error. The `EXT-X-MEDIA` attribute rules do cover
+/// the strict failures they name (the parser does not attach a source line
+/// to every attribute-list error).
+fn strict_failure_is_covered(err: &broadcast_hls::Error, findings: &[Finding]) -> bool {
+    let message = alloc::format!("{err}");
+    // The strict parser also prints the offending tag line, which can carry
+    // unrelated attributes, so test the parser's own reason before scanning
+    // the tag text. Ordered from the most specific reason to the most generic.
+    let rules: &[&str] = if message.contains("URI MUST NOT be present when TYPE is CLOSED-CAPTIONS")
+    {
+        &["hls-media-closed-captions-uri"]
+    } else if message.contains("missing required TYPE") {
+        &["hls-media-missing-type"]
+    } else if message.contains("invalid TYPE") {
+        &["hls-media-invalid-type"]
+    } else if message.contains("missing required GROUP-ID") {
+        &["hls-media-missing-group-id"]
+    } else if message.contains("missing required NAME") {
+        &["hls-media-missing-name"]
+    } else if message.contains("INSTREAM-ID") {
+        &[
+            "hls-media-missing-instream-id",
+            "hls-media-invalid-instream-id",
+            "hls-media-invalid-other-instream-id",
+        ]
+    } else if message.contains("STABLE-RENDITION-ID") {
+        &["hls-media-invalid-stable-rendition-id"]
+    } else if message.contains("BIT-DEPTH") {
+        &["hls-media-bit-depth-on-non-audio"]
+    } else if message.contains("SAMPLE-RATE") {
+        &["hls-media-sample-rate-on-non-audio"]
+    } else if message.contains("CHARACTERISTICS") {
+        &["hls-media-accessibility-characteristics"]
+    } else if message.contains("more than one DEFAULT=YES member") {
+        &["hls-media-duplicate-default"]
+    } else if message.contains("FORCED") {
+        &[
+            "hls-media-forced-on-non-subtitles",
+            "hls-media-forced-not-autoselect",
+        ]
+    } else if message.contains("DEFAULT") || message.contains("AUTOSELECT") {
+        &[
+            "hls-media-invalid-boolean",
+            "hls-media-default-without-autoselect",
+            "hls-media-accessibility-not-autoselect",
+            "hls-media-forced-not-autoselect",
+        ]
+    } else if message.contains("LANGUAGE") {
+        &["hls-media-invalid-language", "hls-media-missing-language"]
+    } else if message.contains("more than one member named") {
+        &["hls-media-duplicate-name"]
+    } else if message.contains("GROUP-ID") {
+        &["hls-media-missing-group-id"]
+    } else if message.contains("NAME") {
+        &["hls-media-missing-name", "hls-media-duplicate-name"]
+    } else if message.contains("TYPE") {
+        &["hls-media-missing-type", "hls-media-invalid-type"]
+    } else if message.contains("EXT-X-MEDIA") {
+        &[
+            "hls-media-missing-type",
+            "hls-media-invalid-type",
+            "hls-media-missing-group-id",
+            "hls-media-missing-name",
+            "hls-media-duplicate-name",
+            "hls-media-duplicate-default",
+            "hls-media-default-without-autoselect",
+            "hls-media-invalid-boolean",
+            "hls-media-invalid-stable-rendition-id",
+            "hls-media-missing-instream-id",
+            "hls-media-invalid-instream-id",
+            "hls-media-invalid-other-instream-id",
+            "hls-media-closed-captions-uri",
+            "hls-media-invalid-language",
+            "hls-media-missing-language",
+            "hls-media-accessibility-not-autoselect",
+            "hls-media-accessibility-characteristics",
+            "hls-media-forced-not-autoselect",
+        ]
+    } else {
+        // BANDWIDTH, RESOLUTION, FRAME-RATE, a missing I-frame URI, etc.
+        // have no rule here; their strict failure must stay visible.
+        return false;
+    };
+    findings.iter().any(|f| rules.contains(&f.rule_id.as_str()))
 }
 
 /// Emit an `hls-parse-error` carrying the parser's own line number and reason.
@@ -368,141 +452,134 @@ struct MasterRule {
 const ACCESSIBILITY_DIALOG: &str = "public.accessibility.transcribes-spoken-dialog";
 const ACCESSIBILITY_SOUND: &str = "public.accessibility.describes-music-and-sound";
 
-const RULES: &[MasterRule] = &[
-    MasterRule {
-        id: "hls-media-missing-type",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-invalid-type",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-missing-group-id",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-missing-name",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-duplicate-name",
-        severity: Severity::Error,
-        clause: "§4.4.6.1.1",
-    },
-    MasterRule {
-        id: "hls-media-duplicate-default",
-        severity: Severity::Error,
-        clause: "§4.4.6.1.1",
-    },
-    MasterRule {
-        id: "hls-media-default-without-autoselect",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-invalid-boolean",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-forced-on-non-subtitles",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-bit-depth-on-non-audio",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-sample-rate-on-non-audio",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-invalid-stable-rendition-id",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-missing-instream-id",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-invalid-instream-id",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-invalid-other-instream-id",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-instream-id-on-non-cc",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-closed-captions-uri",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-invalid-language",
-        severity: Severity::Error,
-        clause: "§4.4.6.1",
-    },
-    MasterRule {
-        id: "hls-media-missing-language",
-        severity: Severity::Error,
-        clause: "Apple 8.10",
-    },
-    MasterRule {
-        id: "hls-media-accessibility-not-autoselect",
-        severity: Severity::Error,
-        clause: "Apple 4.6",
-    },
-    MasterRule {
-        id: "hls-media-accessibility-characteristics",
-        severity: Severity::Error,
-        clause: "Apple 4.5",
-    },
-    MasterRule {
-        id: "hls-media-forced-not-autoselect",
-        severity: Severity::Warning,
-        clause: "Apple 5.11",
-    },
-    MasterRule {
-        id: "hls-media-dangling-group",
-        severity: Severity::Error,
-        clause: "§4.4.6.2, §4.4.6.3",
-    },
-    MasterRule {
-        id: "hls-media-cc-none-mixed",
-        severity: Severity::Error,
-        clause: "§4.4.6.2",
-    },
-    MasterRule {
-        id: "hls-media-autoselect-not-distinct",
-        severity: Severity::Warning,
-        clause: "§4.4.6.1.1",
-    },
-    MasterRule {
-        id: "hls-media-group-members-differ",
-        severity: Severity::Error,
-        clause: "§4.4.6.1.1",
-    },
-];
+const RULE_MEDIA_MISSING_TYPE: MasterRule = MasterRule {
+    id: "hls-media-missing-type",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_INVALID_TYPE: MasterRule = MasterRule {
+    id: "hls-media-invalid-type",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_MISSING_GROUP_ID: MasterRule = MasterRule {
+    id: "hls-media-missing-group-id",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_MISSING_NAME: MasterRule = MasterRule {
+    id: "hls-media-missing-name",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_DUPLICATE_NAME: MasterRule = MasterRule {
+    id: "hls-media-duplicate-name",
+    severity: Severity::Error,
+    clause: "§4.4.6.1.1",
+};
+const RULE_MEDIA_DUPLICATE_DEFAULT: MasterRule = MasterRule {
+    id: "hls-media-duplicate-default",
+    severity: Severity::Error,
+    clause: "§4.4.6.1.1",
+};
+const RULE_MEDIA_DEFAULT_WITHOUT_AUTOSELECT: MasterRule = MasterRule {
+    id: "hls-media-default-without-autoselect",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_INVALID_BOOLEAN: MasterRule = MasterRule {
+    id: "hls-media-invalid-boolean",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_FORCED_ON_NON_SUBTITLES: MasterRule = MasterRule {
+    id: "hls-media-forced-on-non-subtitles",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_BIT_DEPTH_ON_NON_AUDIO: MasterRule = MasterRule {
+    id: "hls-media-bit-depth-on-non-audio",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_SAMPLE_RATE_ON_NON_AUDIO: MasterRule = MasterRule {
+    id: "hls-media-sample-rate-on-non-audio",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_INVALID_STABLE_RENDITION_ID: MasterRule = MasterRule {
+    id: "hls-media-invalid-stable-rendition-id",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_MISSING_INSTREAM_ID: MasterRule = MasterRule {
+    id: "hls-media-missing-instream-id",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_INVALID_INSTREAM_ID: MasterRule = MasterRule {
+    id: "hls-media-invalid-instream-id",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_INVALID_OTHER_INSTREAM_ID: MasterRule = MasterRule {
+    id: "hls-media-invalid-other-instream-id",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_CLOSED_CAPTIONS_URI: MasterRule = MasterRule {
+    id: "hls-media-closed-captions-uri",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_INVALID_LANGUAGE: MasterRule = MasterRule {
+    id: "hls-media-invalid-language",
+    severity: Severity::Error,
+    clause: "§4.4.6.1",
+};
+const RULE_MEDIA_MISSING_LANGUAGE: MasterRule = MasterRule {
+    id: "hls-media-missing-language",
+    severity: Severity::Error,
+    clause: "Apple 8.10",
+};
+const RULE_MEDIA_ACCESSIBILITY_NOT_AUTOSELECT: MasterRule = MasterRule {
+    id: "hls-media-accessibility-not-autoselect",
+    severity: Severity::Error,
+    clause: "Apple 4.6",
+};
+const RULE_MEDIA_ACCESSIBILITY_CHARACTERISTICS: MasterRule = MasterRule {
+    id: "hls-media-accessibility-characteristics",
+    severity: Severity::Error,
+    clause: "Apple 4.5",
+};
+const RULE_MEDIA_FORCED_NOT_AUTOSELECT: MasterRule = MasterRule {
+    id: "hls-media-forced-not-autoselect",
+    severity: Severity::Warning,
+    clause: "Apple 5.11",
+};
+const RULE_MEDIA_DANGLING_GROUP: MasterRule = MasterRule {
+    id: "hls-media-dangling-group",
+    severity: Severity::Error,
+    clause: "§4.4.6.2, §4.4.6.3",
+};
+const RULE_MEDIA_CC_NONE_MIXED: MasterRule = MasterRule {
+    id: "hls-media-cc-none-mixed",
+    severity: Severity::Error,
+    clause: "§4.4.6.2",
+};
+const RULE_MEDIA_AUTOSELECT_NOT_DISTINCT: MasterRule = MasterRule {
+    id: "hls-media-autoselect-not-distinct",
+    severity: Severity::Warning,
+    clause: "§4.4.6.1.1",
+};
+const RULE_MEDIA_GROUP_MEMBERS_DIFFER: MasterRule = MasterRule {
+    id: "hls-media-group-members-differ",
+    severity: Severity::Error,
+    clause: "§4.4.6.1.1",
+};
 
 /// The typed value of one attribute, plus whether it was explicitly present
-/// in `source_attrs`. The tolerant parser drops malformed values but keeps
+/// in the preserved source attributes. The tolerant parser drops malformed values but keeps
 /// the raw attribute, which lets the rules distinguish "absent" from
 /// "present but invalid" without reading the original line.
 struct Attr {
@@ -538,23 +615,27 @@ struct RenditionView<'a> {
     name: Option<&'a str>,
 }
 
-fn view(pl: &MasterPlaylist) -> Vec<RenditionView<'_>> {
+fn view(pl: &TolerantMasterPlaylist) -> Vec<RenditionView<'_>> {
     pl.media
         .iter()
-        .zip(pl.media.iter().map(|_| ())) // keep one view per entry
-        .map(|(m, _)| RenditionView {
-            source_line: m.source_line,
-            rendition: m,
-            attrs: &m.source_attrs,
-            // The tolerant model reports an unknown/missing TYPE as the
-            // Audio default; source_attrs is authoritative for validity.
-            media_type: if m.source_attrs.iter().any(|(n, _)| n == "TYPE") {
-                media_type_from_attrs(&m.source_attrs)
-            } else {
-                None
-            },
-            group_id: (!m.group_id.is_empty()).then_some(m.group_id.as_str()),
-            name: (!m.name.is_empty()).then_some(m.name.as_str()),
+        .enumerate()
+        .map(|(index, m)| {
+            let source = pl.media_source(index).expect("one source per rendition");
+            let attrs = source.attrs();
+            RenditionView {
+                source_line: source.line(),
+                rendition: m,
+                attrs,
+                // The tolerant model reports an unknown/missing TYPE as the
+                // Audio default; the raw attribute is authoritative.
+                media_type: if attrs.iter().any(|(n, _)| n == "TYPE") {
+                    media_type_from_attrs(attrs)
+                } else {
+                    None
+                },
+                group_id: (!m.group_id.is_empty()).then_some(m.group_id.as_str()),
+                name: (!m.name.is_empty()).then_some(m.name.as_str()),
+            }
         })
         .collect()
 }
@@ -579,13 +660,9 @@ fn push_rule(rule: MasterRule, line: usize, message: String, report: &mut Report
     ));
 }
 
-fn find_rule(id: &str) -> MasterRule {
-    RULES.iter().find(|r| r.id == id).copied().unwrap()
-}
-
 /// Apply every Multivariant rule. All findings come from typed fields and
 /// `source_attrs`; no re-parsing of the playlist text happens here.
-fn validate_master_playlist(pl: &MasterPlaylist, report: &mut Report) {
+fn validate_master_playlist(pl: &TolerantMasterPlaylist, report: &mut Report) {
     let views = view(pl);
 
     for v in &views {
@@ -603,14 +680,14 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
     let type_attr = a("TYPE");
     if !type_attr.present() {
         push_rule(
-            find_rule("hls-media-missing-type"),
+            RULE_MEDIA_MISSING_TYPE,
             line,
             "EXT-X-MEDIA must carry TYPE".into(),
             report,
         );
     } else if v.media_type.is_none() {
         push_rule(
-            find_rule("hls-media-invalid-type"),
+            RULE_MEDIA_INVALID_TYPE,
             line,
             alloc::format!(
                 "EXT-X-MEDIA TYPE={:?} is not AUDIO, VIDEO, SUBTITLES or CLOSED-CAPTIONS",
@@ -622,7 +699,7 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
 
     if !a("GROUP-ID").present() {
         push_rule(
-            find_rule("hls-media-missing-group-id"),
+            RULE_MEDIA_MISSING_GROUP_ID,
             line,
             "EXT-X-MEDIA must carry GROUP-ID".into(),
             report,
@@ -630,7 +707,7 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
     }
     if !a("NAME").present() {
         push_rule(
-            find_rule("hls-media-missing-name"),
+            RULE_MEDIA_MISSING_NAME,
             line,
             "EXT-X-MEDIA must carry NAME".into(),
             report,
@@ -645,7 +722,7 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
             && value != "NO"
         {
             push_rule(
-                find_rule("hls-media-invalid-boolean"),
+                RULE_MEDIA_INVALID_BOOLEAN,
                 line,
                 alloc::format!("{name}={value:?} is neither YES nor NO"),
                 report,
@@ -660,7 +737,7 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
     let auto_yes = autoselect.value() == Some("YES");
     if default.value() == Some("YES") && autoselect.value() == Some("NO") {
         push_rule(
-            find_rule("hls-media-default-without-autoselect"),
+            RULE_MEDIA_DEFAULT_WITHOUT_AUTOSELECT,
             line,
             "DEFAULT=YES with explicit AUTOSELECT=NO".into(),
             report,
@@ -669,7 +746,7 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
 
     if forced.value() == Some("YES") && v.media_type != Some(MediaType::Subtitles) {
         push_rule(
-            find_rule("hls-media-forced-on-non-subtitles"),
+            RULE_MEDIA_FORCED_ON_NON_SUBTITLES,
             line,
             "FORCED is only allowed on TYPE=SUBTITLES".into(),
             report,
@@ -678,7 +755,7 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
     if v.media_type != Some(MediaType::Audio) {
         if let Some(value) = a("BIT-DEPTH").value() {
             push_rule(
-                find_rule("hls-media-bit-depth-on-non-audio"),
+                RULE_MEDIA_BIT_DEPTH_ON_NON_AUDIO,
                 line,
                 alloc::format!("BIT-DEPTH={value} is only allowed on TYPE=AUDIO"),
                 report,
@@ -686,7 +763,7 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
         }
         if let Some(value) = a("SAMPLE-RATE").value() {
             push_rule(
-                find_rule("hls-media-sample-rate-on-non-audio"),
+                RULE_MEDIA_SAMPLE_RATE_ON_NON_AUDIO,
                 line,
                 alloc::format!("SAMPLE-RATE={value} is only allowed on TYPE=AUDIO"),
                 report,
@@ -699,7 +776,7 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
         })
     {
         push_rule(
-            find_rule("hls-media-invalid-stable-rendition-id"),
+            RULE_MEDIA_INVALID_STABLE_RENDITION_ID,
             line,
             alloc::format!(
                 "STABLE-RENDITION-ID={value:?} carries a character outside [a-zA-Z0-9+/=._-]"
@@ -713,14 +790,14 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
         let value = instream.value().unwrap_or_default();
         if !instream.present() {
             push_rule(
-                find_rule("hls-media-missing-instream-id"),
+                RULE_MEDIA_MISSING_INSTREAM_ID,
                 line,
                 "INSTREAM-ID is required for TYPE=CLOSED-CAPTIONS".into(),
                 report,
             );
         } else if !is_cc_instream_id(value) {
             push_rule(
-                find_rule("hls-media-invalid-instream-id"),
+                RULE_MEDIA_INVALID_INSTREAM_ID,
                 line,
                 alloc::format!("INSTREAM-ID={value:?} is not CC1..CC4 or SERVICE1..SERVICE63"),
                 report,
@@ -728,25 +805,19 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
         }
         if a("URI").present() {
             push_rule(
-                find_rule("hls-media-closed-captions-uri"),
+                RULE_MEDIA_CLOSED_CAPTIONS_URI,
                 line,
                 "URI must not appear on TYPE=CLOSED-CAPTIONS".into(),
                 report,
             );
         }
-    } else if let Some(value) = instream.value() {
-        if !is_other_instream_id(value) {
-            push_rule(
-                find_rule("hls-media-invalid-other-instream-id"),
-                line,
-                alloc::format!("INSTREAM-ID={value:?} carries characters outside [A-Za-z0-9.]"),
-                report,
-            );
-        }
+    } else if let Some(value) = instream.value()
+        && !is_other_instream_id(value)
+    {
         push_rule(
-            find_rule("hls-media-instream-id-on-non-cc"),
+            RULE_MEDIA_INVALID_OTHER_INSTREAM_ID,
             line,
-            alloc::format!("INSTREAM-ID={value:?} is only allowed on TYPE=CLOSED-CAPTIONS"),
+            alloc::format!("INSTREAM-ID={value:?} carries characters outside [A-Za-z0-9.]"),
             report,
         );
     }
@@ -756,7 +827,7 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
             && !is_bcp47_language_tag(value)
         {
             push_rule(
-                find_rule("hls-media-invalid-language"),
+                RULE_MEDIA_INVALID_LANGUAGE,
                 line,
                 alloc::format!("{name}={value:?} is not a BCP 47 language tag"),
                 report,
@@ -765,9 +836,9 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
     }
     if v.media_type.is_some_and(|t| t != MediaType::Video) && !a("LANGUAGE").present() {
         push_rule(
-            find_rule("hls-media-missing-language"),
+            RULE_MEDIA_MISSING_LANGUAGE,
             line,
-            "LANGUAGE should be present on every non-VIDEO rendition".into(),
+            "LANGUAGE must be present on every non-VIDEO rendition (Apple item 8.10)".into(),
             report,
         );
     }
@@ -777,18 +848,18 @@ fn check_rendition(v: &RenditionView<'_>, report: &mut Report) {
     if v.media_type == Some(MediaType::Subtitles) {
         if dialog && sound && !auto_yes {
             push_rule(
-                find_rule("hls-media-accessibility-not-autoselect"),
+                RULE_MEDIA_ACCESSIBILITY_NOT_AUTOSELECT,
                 line,
-                "A deaf/hard-of-hearing subtitle rendition should have AUTOSELECT=YES".into(),
+                "A deaf/hard-of-hearing subtitle rendition must have AUTOSELECT=YES (Apple item 4.6)".into(),
                 report,
             );
         }
         if dialog != sound {
-            push_rule(find_rule("hls-media-accessibility-characteristics"), line, "A deaf/hard-of-hearing subtitle rendition should carry both accessibility characteristics".into(), report);
+            push_rule(RULE_MEDIA_ACCESSIBILITY_CHARACTERISTICS, line, "A deaf/hard-of-hearing subtitle rendition must carry both accessibility characteristics (Apple item 4.5)".into(), report);
         }
         if forced.value() == Some("YES") && !auto_yes {
             push_rule(
-                find_rule("hls-media-forced-not-autoselect"),
+                RULE_MEDIA_FORCED_NOT_AUTOSELECT,
                 line,
                 "A forced subtitle rendition should have AUTOSELECT=YES".into(),
                 report,
@@ -862,7 +933,9 @@ fn group_key(v: &RenditionView<'_>) -> Option<GroupKey> {
 
 /// Attributes that must match between corresponding members of same-TYPE
 /// groups. §4.4.6.1.1 exempts URI, CHANNELS, BIT-DEPTH,
-/// STABLE-RENDITION-ID, INSTREAM-ID and SAMPLE-RATE.
+/// STABLE-RENDITION-ID, INSTREAM-ID and SAMPLE-RATE. GROUP-ID and NAME are
+/// identities (of the group and of the member), never comparable across
+/// different groups.
 fn comparable_member_attrs(attrs: &[(String, AttrValue)]) -> Vec<(String, String)> {
     let exempt = [
         "URI",
@@ -871,6 +944,8 @@ fn comparable_member_attrs(attrs: &[(String, AttrValue)]) -> Vec<(String, String
         "STABLE-RENDITION-ID",
         "INSTREAM-ID",
         "SAMPLE-RATE",
+        "GROUP-ID",
+        "NAME",
     ];
     attrs
         .iter()
@@ -901,7 +976,7 @@ fn check_groups(views: &[RenditionView<'_>], report: &mut Report) {
                 .insert(String::from(name))
         {
             push_rule(
-                find_rule("hls-media-duplicate-name"),
+                RULE_MEDIA_DUPLICATE_NAME,
                 v.source_line,
                 alloc::format!(
                     "Two members of group ({}, {:?}) share NAME={name:?}",
@@ -914,7 +989,7 @@ fn check_groups(views: &[RenditionView<'_>], report: &mut Report) {
         let default = Attr::of(v.attrs, "DEFAULT");
         if default.value() == Some("YES") && !defaults.insert(key.clone()) {
             push_rule(
-                find_rule("hls-media-duplicate-default"),
+                RULE_MEDIA_DUPLICATE_DEFAULT,
                 v.source_line,
                 alloc::format!(
                     "Group ({}, {:?}) has more than one DEFAULT=YES member",
@@ -946,7 +1021,7 @@ fn check_groups(views: &[RenditionView<'_>], report: &mut Report) {
             );
             if autoselects.insert(selection_key, v.source_line).is_some() {
                 push_rule(
-                    find_rule("hls-media-autoselect-not-distinct"),
+                    RULE_MEDIA_AUTOSELECT_NOT_DISTINCT,
                     v.source_line,
                     "Two AUTOSELECT=YES members of one group have identical selection attributes"
                         .into(),
@@ -976,9 +1051,9 @@ fn check_groups(views: &[RenditionView<'_>], report: &mut Report) {
                 // Same member set: every corresponding member must have
                 // identical attributes except the six per-encoding ones.
                 match attrs {
-                    Some(ours) => member_attrs.get(*other).is_some_and(|theirs| {
-                        ours.iter().any(|(name, a)| theirs.get(name) != Some(a))
-                    }),
+                    Some(ours) => member_attrs
+                        .get(*other)
+                        .is_some_and(|theirs| *ours != *theirs),
                     None => false,
                 }
             });
@@ -988,7 +1063,7 @@ fn check_groups(views: &[RenditionView<'_>], report: &mut Report) {
                     .find(|v| group_key(v).as_ref() == Some(*key))
                     .map_or(1, |v| v.source_line);
                 push_rule(
-                    find_rule("hls-media-group-members-differ"),
+                    RULE_MEDIA_GROUP_MEMBERS_DIFFER,
                     line,
                     alloc::format!(
                         "Groups of {} TYPE have different members or non-exempt member attributes ({:?})",
@@ -1021,22 +1096,21 @@ fn group_exists(views: &[RenditionView<'_>], t: MediaType, gid: &str) -> bool {
         .any(|v| v.media_type == Some(t) && v.group_id == Some(gid))
 }
 
-fn check_variants(pl: &MasterPlaylist, views: &[RenditionView<'_>], report: &mut Report) {
+fn check_variants(pl: &TolerantMasterPlaylist, views: &[RenditionView<'_>], report: &mut Report) {
     let mut none_lines = Vec::new();
-    for v in &pl.variants {
-        let line = v.source_line;
+    for (index, v) in pl.variants.iter().enumerate() {
+        let source = pl.variant_source(index).expect("one source per variant");
+        let attrs = source.attrs();
+        let line = source.line();
         let refs = [
-            (MediaType::Audio, group_ref(&v.source_attrs, "AUDIO")),
-            (MediaType::Video, group_ref(&v.source_attrs, "VIDEO")),
-            (
-                MediaType::Subtitles,
-                group_ref(&v.source_attrs, "SUBTITLES"),
-            ),
+            (MediaType::Audio, group_ref(attrs, "AUDIO")),
+            (MediaType::Video, group_ref(attrs, "VIDEO")),
+            (MediaType::Subtitles, group_ref(attrs, "SUBTITLES")),
             (
                 MediaType::ClosedCaptions,
                 match &v.closed_captions {
                     Some(ClosedCaptionsRef::Group(g)) => Some(g.clone()),
-                    _ => group_ref(&v.source_attrs, "CLOSED-CAPTIONS"),
+                    _ => group_ref(attrs, "CLOSED-CAPTIONS"),
                 },
             ),
         ];
@@ -1044,7 +1118,7 @@ fn check_variants(pl: &MasterPlaylist, views: &[RenditionView<'_>], report: &mut
             if let Some(gid) = gid {
                 if !group_exists(views, t, &gid) {
                     push_rule(
-                        find_rule("hls-media-dangling-group"),
+                        RULE_MEDIA_DANGLING_GROUP,
                         line,
                         alloc::format!("{} group {gid:?} is not declared by EXT-X-MEDIA", t.name()),
                         report,
@@ -1052,7 +1126,7 @@ fn check_variants(pl: &MasterPlaylist, views: &[RenditionView<'_>], report: &mut
                 }
             } else if t == MediaType::ClosedCaptions {
                 // Bare CLOSED-CAPTIONS=NONE is the enumerated value.
-                let is_none = v.source_attrs.iter().any(|(n, val)| {
+                let is_none = attrs.iter().any(|(n, val)| {
                     n == "CLOSED-CAPTIONS" && !val.is_quoted() && val.as_str() == "NONE"
                 });
                 if is_none {
@@ -1063,15 +1137,15 @@ fn check_variants(pl: &MasterPlaylist, views: &[RenditionView<'_>], report: &mut
     }
 
     if !none_lines.is_empty() && none_lines.len() != pl.variants.len() {
-        for v in &pl.variants {
-            let line = v.source_line;
-            let is_none = v.source_attrs.iter().any(|(n, val)| {
+        for (index, _) in pl.variants.iter().enumerate() {
+            let source = pl.variant_source(index).expect("one source per variant");
+            let is_none = source.attrs().iter().any(|(n, val)| {
                 n == "CLOSED-CAPTIONS" && !val.is_quoted() && val.as_str() == "NONE"
             });
             if !is_none {
                 push_rule(
-                    find_rule("hls-media-cc-none-mixed"),
-                    line,
+                    RULE_MEDIA_CC_NONE_MIXED,
+                    source.line(),
                     "CLOSED-CAPTIONS=NONE must appear on all variants or none of them".into(),
                     report,
                 );
@@ -1081,13 +1155,16 @@ fn check_variants(pl: &MasterPlaylist, views: &[RenditionView<'_>], report: &mut
 
     // §4.4.6.3: an I-FRAME-STREAM-INF VIDEO attribute names a rendition
     // group which must be declared with TYPE=VIDEO.
-    for iv in &pl.iframe_variants {
-        if let Some(gid) = group_ref(&iv.source_attrs, "VIDEO")
+    for (index, _) in pl.iframe_variants.iter().enumerate() {
+        let source = pl
+            .iframe_variant_source(index)
+            .expect("one source per I-frame variant");
+        if let Some(gid) = group_ref(source.attrs(), "VIDEO")
             && !group_exists(views, MediaType::Video, &gid)
         {
             push_rule(
-                find_rule("hls-media-dangling-group"),
-                iv.source_line,
+                RULE_MEDIA_DANGLING_GROUP,
+                source.line(),
                 alloc::format!(
                     "VIDEO group {gid:?} named by EXT-X-I-FRAME-STREAM-INF is not declared by EXT-X-MEDIA"
                 ),

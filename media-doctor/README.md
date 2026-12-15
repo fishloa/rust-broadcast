@@ -138,7 +138,7 @@ read under the parse bounds the caller passes.
 | `ContainerCodecChecker` | `avcC`/`hvcC` vs in-band SPS; sample-entry dims vs SPS dims (ISOBMFF/CMAF) |
 | `check_mp4_file` | the same ISOBMFF checks, streamed from an open file through `Mp4Demux` in bounded memory |
 | `check_hls_playlist` | HLS validator: `hls-missing-extm3u`, `hls-missing-targetduration`, `hls-extinf-exceeds-target`, `hls-malformed-daterange` (§4.4.5.1), `hls-program-date-time-invalid` (RFC 8216 §4.3.2.6), `hls-preload-hint-with-endlist` (§4.4.5.3), `hls-skip-without-can-skip-until` (§4.4.3.8), `hls-part-duration-range` (§4.4.4.9), the `hls-media-*` alternate-rendition rules (§4.4.6.1, §4.4.6.1.1, §4.4.6.2 and Apple authoring items 4.4–4.7, 5.11, 8.10), `hls-parse-error` (§4) |
-| `HlsReloadState::observe` | Cross-reload Media Playlist rules (see the HLS cross-reload table below), including EXT-X-SKIP delta updates and caller-supplied tracking/finding/interval bounds (§6.2.1, §6.2.2) |
+| `HlsReloadState::observe` | Cross-reload Media Playlist rules (see the HLS cross-reload table below), including EXT-X-SKIP delta updates and caller-supplied tracking/finding/interval bounds. `watch --hls-reload <FILE> [--hls-reload-interval-ms N]` re-reads on the watch clock, including when no datagrams arrive (§6.2.1, §6.2.2) |
 | `check_dash_mpd` | DASH validator: `dash-static-mpd-missing-duration` (§5.3.1.2), `dash-dynamic-mpd-no-availability-start`, `dash-representation-id-duplicate` (§5.3.5.2 Table 10), `dash-segment-timeline-monotonic` (§5.3.9.6.2), `dash-period-no-adaptation-sets` (§5.3.2), `dash-parse-error`; on a DVB-DASH MPD also the `dvb-dash-*` rules of ETSI TS 103 285 clause 4 (`DvbDashRule`: a "shall" is an error; a "should", an exclusion or a construct a player may ignore is a warning) |
 
 
@@ -170,7 +170,6 @@ read under the parse bounds the caller passes.
 | `hls-media-missing-instream-id` | Error | TYPE=CLOSED-CAPTIONS has no INSTREAM-ID | §4.4.6.1 |
 | `hls-media-invalid-instream-id` | Error | CLOSED-CAPTIONS INSTREAM-ID is not CC1..CC4 or SERVICE1..63 | §4.4.6.1 |
 | `hls-media-invalid-other-instream-id` | Error | INSTREAM-ID outside CLOSED-CAPTIONS uses a character outside `[A-Za-z0-9.]` | §4.4.6.1 |
-| `hls-media-instream-id-on-non-cc` | Error | INSTREAM-ID appears on a rendition that is not TYPE=CLOSED-CAPTIONS | §4.4.6.1 |
 | `hls-media-closed-captions-uri` | Error | URI appears on TYPE=CLOSED-CAPTIONS | §4.4.6.1 |
 | `hls-media-invalid-language` | Error | LANGUAGE/ASSOC-LANGUAGE is not a BCP 47 language tag | §4.4.6.1 |
 | `hls-media-missing-language` | Error | Apple authoring item 8.10: LANGUAGE missing on a non-VIDEO rendition | Apple 8.10 |
@@ -180,14 +179,14 @@ read under the parse bounds the caller passes.
 | `hls-media-dangling-group` | Error | Variant/I-frame variant names a group no EXT-X-MEDIA of matching TYPE declares | §4.4.6.2, §4.4.6.3 |
 | `hls-media-cc-none-mixed` | Error | CLOSED-CAPTIONS=NONE used on some but not all variants | §4.4.6.2 |
 | `hls-media-autoselect-not-distinct` | Warning | Two AUTOSELECT=YES members of one group have identical selection attributes | §4.4.6.1.1 |
-| `hls-media-group-members-differ` | Error | Same-TYPE groups have different member sets | §4.4.6.1.1 |
+| `hls-media-group-members-differ` | Error | Same-TYPE groups have different member sets, or corresponding members differ in attributes other than URI, CHANNELS, BIT-DEPTH, STABLE-RENDITION-ID, INSTREAM-ID and SAMPLE-RATE; GROUP-ID and NAME are identities | §4.4.6.1.1 |
 
 ### HLS cross-reload rules
 
 | ID | Severity | Description | Clause |
 |---|---|---|---|
 | `hls-reload-media-sequence` | Error | EXT-X-MEDIA-SEQUENCE never decreases; a rise matches the number of segments removed from the start | §6.2.2 [6.2.2-M2], [6.2.2-M3] |
-| `hls-reload-discontinuity-sequence` | Error | EXT-X-DISCONTINUITY-SEQUENCE never decreases; a rise in overlapping windows matches a discontinuity tag leaving | §6.2.2 [6.2.2-M10], [6.2.2-M11] |
+| `hls-reload-discontinuity-sequence` | Error | EXT-X-DISCONTINUITY-SEQUENCE never decreases; in overlapping windows a rise must match, and an unchanged value must not hide, a discontinuity tag leaving | §6.2.2 [6.2.2-M10], [6.2.2-M11] |
 | `hls-reload-segment-immutable` | Error | A segment keeps URI, duration and discontinuity flag at its media sequence number | §6.2.1 [6.2.1-M10] |
 | `hls-reload-target-duration` | Error | EXT-X-TARGETDURATION is stable | §6.2.1 [6.2.1-M13] |
 | `hls-reload-removal-order` | Error | Segments are removed only from the start, including across EXT-X-SKIP deltas | §6.2.1 [6.2.1-M10], §6.2.2 [6.2.2-M5] |
@@ -196,7 +195,7 @@ read under the parse bounds the caller passes.
 | `hls-reload-playlist-type` | Error | Playlist type may not appear or disappear between reloads | §6.2.1 [6.2.1-M11], [6.2.1-M12], §6.2.2 [6.2.2-M12] |
 | `hls-reload-event-append-only` | Error | EVENT playlists only append; no removal or mutation | §6.2.1 [6.2.1-M12] |
 | `hls-reload-vod-immutable` | Error | VOD playlists never change | §6.2.1 [6.2.1-M11] |
-| `hls-reload-msn-removal-count` | Error | Media sequence increase equals the number of segments removed from the start | §6.2.2 [6.2.2-M2] |
+| `hls-reload-msn-removal-count` | Error | In overlapping windows the media sequence increase equals the number of segments removed from the start; disjoint windows are judged only for monotonicity | §6.2.2 [6.2.2-M2], [6.2.2-M3] |
 | `hls-reload-limit` | Error | Playlist exceeds the caller's reload tracking bound | Caller's bound |
 | `hls-reload-truncated` | Error | Per-reload finding cap reached; states how many findings were dropped | Caller's bound |
 

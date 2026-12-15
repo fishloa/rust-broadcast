@@ -622,8 +622,6 @@ fn origin_multivariant_shape_validates_clean() {
                 subtitles: None,
                 closed_captions: None,
                 extra_attrs: vec![],
-                source_line: 0,
-                source_attrs: vec![],
             },
             Variant {
                 bandwidth: 2_560_000,
@@ -637,8 +635,6 @@ fn origin_multivariant_shape_validates_clean() {
                 subtitles: None,
                 closed_captions: None,
                 extra_attrs: vec![],
-                source_line: 0,
-                source_attrs: vec![],
             },
         ],
         ..Default::default()
@@ -717,8 +713,6 @@ fn origin_variant_quoted_group_attrs_validates_clean() {
                     AttrValue::for_attr("SUBTITLES", "sub1").expect("known-good literal"),
                 ),
             ],
-            source_line: 0,
-            source_attrs: vec![],
         }],
         ..Default::default()
     };
@@ -796,8 +790,6 @@ fn origin_variant_unknown_quoted_attr_round_trips_and_validates_clean() {
                 "X-CUSTOM-LABEL".to_string(),
                 AttrValue::quoted("some value, with a comma").expect("known-good literal"),
             )],
-            source_line: 0,
-            source_attrs: vec![],
         }],
         ..Default::default()
     };
@@ -880,8 +872,6 @@ fn origin_iframe_variant_shape_validates_clean() {
             subtitles: None,
             closed_captions: None,
             extra_attrs: vec![],
-            source_line: 0,
-            source_attrs: vec![],
         }],
         iframe_variants: vec![IFrameVariant {
             bandwidth: 150_000,
@@ -890,8 +880,6 @@ fn origin_iframe_variant_shape_validates_clean() {
             resolution: Some((1280, 720)),
             uri: "iframe.m3u8".into(),
             extra_attrs: vec![],
-            source_line: 0,
-            source_attrs: vec![],
         }],
         ..Default::default()
     };
@@ -1263,8 +1251,9 @@ const MASTER_ALTERNATE_CASES: &[AlternateCase] = &[
         "hls-media-invalid-other-instream-id",
         "AUTOSELECT=YES,LANGUAGE=\"en\"",
         "AUTOSELECT=YES,INSTREAM-ID=\"bad/id\",LANGUAGE=\"en\"",
-        Some("incorrect version number for feature"),
+        // msv reports a version-number message, not the INSTREAM-ID charset.
         None,
+        Some("instream-id"),
     ),
     (
         "invalid_language",
@@ -1286,7 +1275,7 @@ const MASTER_ALTERNATE_CASES: &[AlternateCase] = &[
         "duplicate_name",
         "hls-media-duplicate-name",
         "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
-        "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
+        "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
         Some("#EXT-X-MEDIA: duplicate name (Deutsch) for rendition group \"aac\""),
         None,
     ),
@@ -1294,9 +1283,11 @@ const MASTER_ALTERNATE_CASES: &[AlternateCase] = &[
         "duplicate_default",
         "hls-media-duplicate-default",
         "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
-        "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"Second\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"",
-        Some("Autoselected languages SHOULD be distinct"),
+        "NAME=\"Deutsch\",DEFAULT=NO,AUTOSELECT=YES,LANGUAGE=\"de\",URI=\"main/german-audio.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"Second\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"fr\",URI=\"main/german-audio.m3u8\"",
+        // msv's "Autoselected languages SHOULD be distinct" is about a
+        // different construct; this rule is NOT detected by msv.
         None,
+        Some("duplicate default"),
     ),
     (
         "dangling_group",
@@ -1366,9 +1357,10 @@ const MASTER_ALTERNATE_CASES: &[AlternateCase] = &[
         "invalid_stable_rendition_id",
         "hls-media-invalid-stable-rendition-id",
         "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
-        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,STABLE-RENDITION-ID=\"bad id\",URI=\"stable.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
-        Some("#EXT-X-MEDIA: duplicate name (English) for rendition group \"aac\""),
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"Stable\",DEFAULT=NO,AUTOSELECT=NO,STABLE-RENDITION-ID=\"bad id\",URI=\"stable.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
+        // msv has no message for the STABLE-RENDITION-ID character set.
         None,
+        Some("stable rendition"),
     ),
     (
         "bit_depth_on_non_audio",
@@ -1385,14 +1377,6 @@ const MASTER_ALTERNATE_CASES: &[AlternateCase] = &[
         "#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"vid\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,SAMPLE-RATE=48000,URI=\"video.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
         None,
         Some("sample rate"),
-    ),
-    (
-        "instream_id_on_non_cc",
-        "hls-media-instream-id-on-non-cc",
-        "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
-        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=NO,AUTOSELECT=NO,INSTREAM-ID=\"CC1\",URI=\"other.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1280000",
-        Some("Audio instream ID requires version 13"),
-        None,
     ),
     (
         "forced_not_autoselect",
@@ -1460,6 +1444,11 @@ fn every_edited_alternate_rule_is_checked_against_mediastreamvalidator() {
 
         let mut report = Report::with_cap(10_000);
         check_hls_playlist(&edited, &mut report, &test_harness::limits::hls());
+        assert!(
+            report.findings().iter().all(|f| f.rule_id == *rule),
+            "{name}: expected only {rule}, no other findings: {:?}",
+            report.findings()
+        );
         assert!(
             report.findings().iter().any(|f| f.rule_id == *rule),
             "{name}: our validator missed {rule}: {:?}",

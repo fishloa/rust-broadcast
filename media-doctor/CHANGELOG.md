@@ -10,8 +10,15 @@
 
 ### Changed
 
+- `StreamLocator` now serialises as an externally tagged enum (`{"Ts":256}`, `{"Track":65572}`, `{"HlsMediaSequence":42}` or `{"Unknown":null}`) instead of a bare integer: the variant is preserved in JSON and non-self-describing formats, including PID 0 (#4878).
 - Cross-reload HLS segment findings now carry `StreamLocator::HlsMediaSequence` in their `Location`, so a media sequence number is named as a sequence rather than cast into a packet/line index (#4878).
 - `payload::decode_ts` takes `packets` as its byte-slice name: the value is a TS packet stream the caller has already bounded, and the wrapped-signature `bounded_input` guard now names that contract (#4560).
+
+### Fixed
+
+- Removed the invented `hls-media-instream-id-on-non-cc` rule: RFC 8216bis makes `INSTREAM-ID` OPTIONAL outside CLOSED-CAPTIONS, so only its `[A-Za-z0-9.]` character set is checked. `hls-media-group-members-differ` now compares per-group member sets and corresponding members' non-exempt attributes, treating GROUP-ID and NAME as identities; the RFC's own §9.7 example and differently encoded groups of the same members are clean (#4878).
+- A strict Multivariant parse failure with no rule of its own (`BANDWIDTH`, `RESOLUTION`, `FRAME-RATE`, a missing I-frame URI) is still reported as `hls-parse-error` even when the tolerant read emitted unrelated findings (#4878).
+- Apple MUST findings for missing LANGUAGE and accessibility requirements are worded as requirements, not suggestions (#4878).
 
 ### Documentation
 
