@@ -870,13 +870,6 @@ async fn run_streaming_file_route(
     let mut buffer = vec![0u8; FILE_READ_CHUNK];
 
     loop {
-        #[cfg(test)]
-        if test_stop_requested(path.to_string_lossy().as_ref()) {
-            driver.finish();
-            crate::source::advance_route(&mut driver, route_handle, &mut progress).await;
-            route_handle.finish_dvr().await;
-            std::future::pending::<()>().await;
-        }
         let now = stage::Instant::from_instant(start, std::time::Instant::now());
         driver.session_mut().session.on_stage_now(now);
         match driver.session().file_demand() {
@@ -902,6 +895,13 @@ async fn run_streaming_file_route(
             }
             FileDemand::Eof => driver.feed(FileInput::Eof, now),
             FileDemand::Rewind => {
+                #[cfg(test)]
+                if test_stop_requested(path.to_string_lossy().as_ref()) {
+                    driver.finish();
+                    crate::source::advance_route(&mut driver, route_handle, &mut progress).await;
+                    route_handle.finish_dvr().await;
+                    std::future::pending::<()>().await;
+                }
                 let next = match reprobe_stream_file(path, container).await {
                     Ok(next) => next,
                     Err(error) => return error,

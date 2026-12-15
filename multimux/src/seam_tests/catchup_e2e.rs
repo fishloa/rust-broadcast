@@ -108,8 +108,10 @@ async fn wait_for_closed_archive(root: &std::path::Path) {
 
 async fn get_playlist(client: &reqwest::Client, url: &str) -> String {
     let resp = client.get(url).send().await.unwrap();
-    assert_eq!(resp.status(), StatusCode::OK, "GET {url}");
-    resp.text().await.unwrap()
+    let status = resp.status();
+    let text = resp.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "GET {url}: {text}");
+    text
 }
 
 #[tokio::test]
