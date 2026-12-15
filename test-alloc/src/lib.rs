@@ -18,6 +18,8 @@
 //!   with a single `#[test]`, since a sibling test would pollute it.
 //! * [`ProcessPeak`] — process-global live bytes plus their high-water mark, so
 //!   a test can bound a writer's whole footprint, not one allocation.
+//! * [`ProcessProfile`] — process-global allocation count, allocated bytes and
+//!   live-byte peak together, with a resettable measurement window.
 //! * [`ThreadCounting`] — per-thread counters, so parallel `#[test]` fns
 //!   cannot pollute each other's measurement window.
 //! * [`ThreadCapped`] — per-thread live-byte budget; an allocation that would
@@ -220,9 +222,121 @@ unsafe impl GlobalAlloc for ProcessPeak {
     }
 }
 
+/// One observation from [`ProcessProfile::measure`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProfileSample {
+    /// `alloc` and `realloc` calls during the measurement window.
+    pub allocs: usize,
+    /// Requested bytes from those calls.
+    pub bytes: usize,
+    /// Peak live bytes during the window, above live bytes at entry.
+    pub peak: usize,
+}
+
+/// Process-global allocation count, requested bytes and live-byte peak in one
+/// tracker. Measurement windows must be serialised by the caller.
+#[derive(Debug)]
+pub struct ProcessProfile {
+    allocs: AtomicUsize,
+    bytes: AtomicUsize,
+    live: AtomicUsize,
+    peak: AtomicUsize,
+    armed: AtomicBool,
+}
+
+impl ProcessProfile {
+    /// A zeroed tracker, usable in a `static`.
+    pub const fn new() -> Self {
+        Self {
+            allocs: AtomicUsize::new(0),
+            bytes: AtomicUsize::new(0),
+            live: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+            armed: AtomicBool::new(true),
+        }
+    }
+
+    /// Gate recording on or off (on by default).
+    pub fn set_armed(&self, armed: bool) {
+        self.armed.store(armed, Ordering::SeqCst);
+    }
+
+    /// Lower the high-water mark to the current live total.
+    pub fn reset(&self) {
+        self.allocs.store(0, Ordering::SeqCst);
+        self.bytes.store(0, Ordering::SeqCst);
+        self.peak
+            .store(self.live.load(Ordering::SeqCst), Ordering::SeqCst);
+    }
+
+    /// Run `f`, returning its allocation profile for the window.
+    pub fn measure<R>(&self, f: impl FnOnce() -> R) -> (ProfileSample, R) {
+        self.reset();
+        let entry = self.live.load(Ordering::SeqCst);
+        let result = f();
+        let sample = ProfileSample {
+            allocs: self.allocs.load(Ordering::SeqCst),
+            bytes: self.bytes.load(Ordering::SeqCst),
+            peak: self.peak.load(Ordering::SeqCst).saturating_sub(entry),
+        };
+        (sample, result)
+    }
+
+    fn record_alloc(&self, size: usize) {
+        if !self.armed.load(Ordering::Relaxed) {
+            return;
+        }
+        self.allocs.fetch_add(1, Ordering::SeqCst);
+        self.bytes.fetch_add(size, Ordering::SeqCst);
+        let live = self.live.fetch_add(size, Ordering::SeqCst) + size;
+        self.peak.fetch_max(live, Ordering::SeqCst);
+    }
+
+    fn record_free(&self, size: usize) {
+        if !self.armed.load(Ordering::Relaxed) {
+            return;
+        }
+        self.live.fetch_sub(size, Ordering::SeqCst);
+    }
+}
+
+impl Default for ProcessProfile {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// SAFETY: every method forwards its arguments unchanged to `System`, which
+// upholds the `GlobalAlloc` contract; only atomic counters are touched around it.
+unsafe impl GlobalAlloc for ProcessProfile {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        // SAFETY: same `Layout` the caller gave us; the caller's contract passes through.
+        let ptr = unsafe { System.alloc(l) };
+        if !ptr.is_null() {
+            self.record_alloc(l.size());
+        }
+        ptr
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        self.record_free(l.size());
+        // SAFETY: `p`/`l` came from a prior call on this allocator, i.e. `System`.
+        unsafe { System.dealloc(p, l) }
+    }
+
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        // SAFETY: `p`/`l` came from this allocator (i.e. `System`); `n` is the caller's.
+        let ptr = unsafe { System.realloc(p, l, n) };
+        if !ptr.is_null() {
+            self.record_alloc(n);
+            self.record_free(l.size());
+        }
+        ptr
+    }
+}
+
 thread_local! {
-    static T_ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
-    static T_ALLOC_BYTES: Cell<usize> = const { Cell::new(0) };
+    static T_ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };    static T_ALLOC_BYTES: Cell<usize> = const { Cell::new(0) };
     static T_DEALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
     static T_LIVE_BYTES: Cell<usize> = const { Cell::new(0) };
     static T_PEAK_BYTES: Cell<usize> = const { Cell::new(0) };
