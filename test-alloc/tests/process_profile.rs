@@ -54,7 +54,8 @@ fn arming_resets_counters_before_a_counted_pass() {
     A.set_armed(true);
     assert!(A.live() < 4096, "arming resets the live baseline");
     let (sample, len) = A.measure(|| {
-        let counted = vec![0u8; 128];
+        let mut counted = Vec::with_capacity(128);
+        counted.extend_from_slice(&[0u8; 128]);
         std::hint::black_box(counted.len())
     });
     assert!(
