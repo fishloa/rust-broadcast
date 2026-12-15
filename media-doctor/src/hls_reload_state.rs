@@ -9,12 +9,20 @@
 //! that survived the skip. Those segments start at the media sequence number
 //! following the skipped ones (`msn + SKIPPED-SEGMENTS`), not at
 //! `EXT-X-MEDIA-SEQUENCE` itself; treating the two as equal would make every
-//! legal delta look like a rewritten window.
+//! legal delta look like a rewritten window. The observer therefore keeps a
+//! FULL LOGICAL WINDOW: the listed segments plus the skipped prefix carried
+//! from the last full knowledge as present-but-unchanged. Removal counts and
+//! comparisons use that logical window, not just the segments on the wire.
+//!
+//! A window that exceeds [`HlsReloadLimits::max_tracked_segments`] produces a
+//! typed `hls-reload-limit` finding; even `max_tracked_segments == 0` emits it.
+//! Only tracked segments are carried forward, so a capped observer never
+//! invents findings about segments beyond the cap on later reloads.
 //!
 //! Segment findings use [`Location::new(1)`]: a media sequence number is a
 //! playlist coordinate, not a packet index, and casting it to `usize` would
 //! truncate on 32-bit targets. The media sequence number of the offending
-//! segment is named explicitly in the finding message instead.
+//! segment is named in [`StreamLocator::HlsMediaSequence`] instead.
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
@@ -30,13 +38,16 @@ use broadcast_hls::{MediaPlaylist, PlaylistType};
 pub struct HlsReloadLimits {
     /// Most Media Segments whose identity this observer keeps across
     /// reloads. A playlist past this bound is reported, never silently
-    /// forgotten.
+    /// forgotten; zero is accepted and always reports the bound.
     pub max_tracked_segments: usize,
     /// Most findings one [`HlsReloadState::observe`] call may return.
     pub max_findings_per_reload: usize,
     /// How often the watch caller may re-read the playlist while datagrams
     /// keep arriving. The watch clock decides when; this state never reads a
     /// clock itself.
+    /// Pacing of file re-reads. The profile preset leaves this as zero: a
+    /// caller that enables HLS reloads must set it with
+    /// [`Self::with_reload_interval`] (the binary chooses its own default).
     pub reload_interval: Duration,
 }
 
@@ -57,7 +68,7 @@ impl HlsReloadLimits {
                 FINDINGS_PER_RELOAD_SERVER,
                 FINDINGS_PER_RELOAD_HEADEND,
             ),
-            reload_interval: HLS_RELOAD_INTERVAL,
+            reload_interval: Duration::ZERO,
         }
     }
 
@@ -82,10 +93,6 @@ impl HlsReloadLimits {
         self
     }
 }
-
-/// Default pacing of the `watch --hls-reload` file re-read: one reload every
-/// 10 seconds of ingest clock, not once per datagram.
-pub const HLS_RELOAD_INTERVAL: Duration = Duration::from_secs(10);
 
 const TRACKED_SEGMENTS_EMBEDDED: usize = 65_536;
 const TRACKED_SEGMENTS_DEVICE: usize = 262_144;
@@ -119,6 +126,11 @@ struct Previous {
     target_duration: u32,
     endlist: bool,
     playlist_type: Option<PlaylistType>,
+    /// True when the wire playlist exceeded the tracking cap on this reload.
+    capped: bool,
+    /// Full logical window: every segment represented by the playlist,
+    /// including skipped-but-present delta entries carried from the last
+    /// full knowledge. Only segments inside the tracking cap are stored.
     segments: BTreeMap<u64, SegmentIdentity>,
 }
 
@@ -140,7 +152,7 @@ impl HlsReloadState {
     pub fn observe(&mut self, playlist: &MediaPlaylist) -> Vec<Finding> {
         self.reloads += 1;
         let skipped = playlist.skip.as_ref().map_or(0, |s| s.skipped_segments);
-        // Check the bound BEFORE storing a window, and store at most that
+        // Check the bound against the WHOLE playlist and store at most that
         // many segments so our own memory stays bounded too.
         let too_large = playlist.segments.len() > self.limits.max_tracked_segments;
         let current = self.snapshot_of(playlist, skipped);
@@ -174,14 +186,23 @@ impl HlsReloadState {
     }
 
     fn snapshot_of(&self, playlist: &MediaPlaylist, skipped: u64) -> Previous {
-        let mut segments = BTreeMap::new();
         let cap = self.limits.max_tracked_segments;
-        for (index, segment) in playlist.segments.iter().enumerate().take(cap) {
-            let number = playlist
-                .msn
-                .value()
-                .saturating_add(skipped)
-                .saturating_add(index as u64);
+        let first_listed = playlist.msn.value().saturating_add(skipped);
+        let mut segments = BTreeMap::new();
+        if skipped > 0
+            && let Some(previous) = &self.previous
+        {
+            for (number, identity) in &previous.segments {
+                if *number < first_listed && segments.len() < cap {
+                    segments.insert(*number, identity.clone());
+                }
+            }
+        }
+        for (index, segment) in playlist.segments.iter().enumerate() {
+            let number = first_listed.saturating_add(index as u64);
+            if segments.len() >= cap {
+                break;
+            }
             segments.insert(
                 number,
                 SegmentIdentity {
@@ -197,6 +218,7 @@ impl HlsReloadState {
             target_duration: playlist.target_duration,
             endlist: playlist.endlist,
             playlist_type: playlist.playlist_type,
+            capped: playlist.segments.len() > cap,
             segments,
         }
     }
@@ -211,45 +233,66 @@ fn compare(prev: &Previous, current: &Previous, skipped: u64, out: &mut Collecto
             "EXT-X-MEDIA-SEQUENCE decreased — §6.2.2 [6.2.2-M3]",
         );
     }
+    // Overlap is judged on logical windows: a delta's skipped prefix is
+    // still present, so it overlaps the previous window. With no overlap
+    // (missed reload, e.g. prev 100..110 and current MSN 120) the removed
+    // segments are unknown: [6.2.2-M2] can only judge that MSN did not
+    // decrease, and no removal-count finding is emitted.
+    let current_end = current
+        .segments
+        .keys()
+        .next_back()
+        .map_or(current.msn, |n| n.saturating_add(1));
+    let current_start = current
+        .segments
+        .keys()
+        .next()
+        .copied()
+        .unwrap_or(current.msn);
+    let prev_end = prev
+        .segments
+        .keys()
+        .next_back()
+        .map_or(prev.msn, |n| n.saturating_add(1));
+    let prev_start = prev.segments.keys().next().copied().unwrap_or(prev.msn);
+    let overlaps = prev_start < current_end && current_start < prev_end;
     // [6.2.2-M2]: on a sliding window, MSN rises by exactly the number of
-    // segments removed from the start. Checked even without overlap: a
-    // missed reload removing a whole window must not look clean.
+    // segments removed from the start. Skipped-but-present delta segments
+    // are in the logical window and are not removals.
     let removed_from_start = prev
         .segments
         .keys()
         .filter(|number| **number < current.msn)
         .count() as u64;
-    if !msn_decreased && current.msn.saturating_sub(prev.msn) != removed_from_start {
+    if overlaps && !msn_decreased && current.msn.saturating_sub(prev.msn) != removed_from_start {
         out.push(
             Severity::Error,
             "hls-reload-msn-removal-count",
             "EXT-X-MEDIA-SEQUENCE did not rise by the number of segments removed from the start — §6.2.2 [6.2.2-M2]",
         );
     }
-    // A DSN rise is only comparable when the two windows overlap. With no
-    // overlap (missed reload, jump, delta update) the removed discontinuity
-    // tags are unknown, so only monotonicity can be judged. An MSN decrease
-    // has its own finding; do not add a DSN side effect.
-    let overlaps = prev
-        .segments
-        .keys()
-        .any(|number| current.segments.contains_key(number));
-    // EXT-X-SKIP removes the first `skipped` segments of the previous
-    // window without moving EXT-X-MEDIA-SEQUENCE; those removals are legal.
-    let skipped_end = current.msn.saturating_add(skipped);
+    // [6.2.2-M10]: every discontinuity-tagged segment removed from the
+    // start must raise DSN. A delta's skipped segments are still present in
+    // the logical window, so they are not counted as removed. The old
+    // `dsn_rise > 0` guard hid a removed tagged segment with unchanged DSN.
+    // With no overlap only monotonicity can be judged; an MSN decrease has
+    // its own finding and gets no DSN side effect.
     let removed_discontinuities = prev
         .segments
         .iter()
-        .filter(|(number, identity)| **number < skipped_end && identity.discontinuous)
+        .filter(|(number, identity)| **number < current.msn && identity.discontinuous)
         .count() as u64;
     let dsn_rise = current.dsn.saturating_sub(prev.dsn);
     if current.dsn < prev.dsn
-        || (!msn_decreased && overlaps && dsn_rise > 0 && dsn_rise != removed_discontinuities)
+        || (overlaps
+            && !msn_decreased
+            && (dsn_rise > 0 || removed_discontinuities > 0)
+            && dsn_rise != removed_discontinuities)
     {
         out.push(
             Severity::Error,
             "hls-reload-discontinuity-sequence",
-            "EXT-X-DISCONTINUITY-SEQUENCE decreased, or rose without a matching discontinuity-tagged segment leaving an overlapping window — §6.2.2 [6.2.2-M10], [6.2.2-M11]",
+            "EXT-X-DISCONTINUITY-SEQUENCE decreased, or did not rise by the number of discontinuity-tagged segments removed from the start — §6.2.2 [6.2.2-M10], [6.2.2-M11]",
         );
     }
     if current.target_duration != prev.target_duration {
@@ -273,7 +316,7 @@ fn compare(prev: &Previous, current: &Previous, skipped: u64, out: &mut Collecto
             out.push(
                 Severity::Error,
                 "hls-reload-after-endlist-immutable",
-                "A playlist changed after EXT-X-ENDLIST was declared — §6.2.2 [6.2.2-M12]",
+                "A playlist changed after EXT-X-ENDLIST was declared — §6.2.1 [6.2.1-M10]",
             );
         }
     }
@@ -289,9 +332,10 @@ fn compare(prev: &Previous, current: &Previous, skipped: u64, out: &mut Collecto
         );
     }
     if prev.playlist_type == Some(PlaylistType::Event) {
-        let appended_only = current.msn >= prev.msn
+        // MUTATION SPOT: `current.msn == prev.msn` is the EVENT no-removal
+        // rule; dropping it lets slide-by-one-plus-append pass.
+        let appended_only = current.msn == prev.msn
             && current.dsn >= prev.dsn
-            && current.segments.len() >= prev.segments.len()
             && prev
                 .segments
                 .iter()
@@ -311,25 +355,40 @@ fn compare(prev: &Previous, current: &Previous, skipped: u64, out: &mut Collecto
             "VOD playlist changed between reloads — §6.2.1 [6.2.1-M11]",
         );
     }
-    let first_live = prev.segments.keys().next().copied().unwrap_or(0);
-    let skipped_end = skipped_end.max(first_live);
+    // A delta update's skipped entries are present-but-unchanged in the
+    // logical window; only listed segments can change identity here. Capped
+    // windows are compared only where both sides tracked the segment.
+    let skipped_end = current.msn.saturating_add(skipped);
     for (number, old) in &prev.segments {
-        if *number < current.msn || *number < skipped_end {
-            continue; // slid out, or omitted by a legal delta update
+        if *number < current.msn {
+            continue; // slid out of the logical window
         }
-        match current.segments.get(number) {
-            Some(new) if old != new => out.push_segment(
+        if *number >= skipped_end && !current.segments.contains_key(number) {
+            // A listed segment can only be missing if it is beyond the
+            // current cap (never tracked) or removed out of order.
+            if current.capped && *number >= current_end {
+                continue; // beyond the current cap: never tracked
+            }
+            if *number >= current.msn {
+                out.push_segment(
+                    "hls-reload-removal-order",
+                    *number,
+                    "A Media Segment was removed other than from the start of the playlist — §6.2.1 [6.2.1-M10], §6.2.2 [6.2.2-M5]",
+                );
+            }
+            continue;
+        }
+        if let Some(new) = current.segments.get(number)
+            && old != new
+        {
+            out.push_segment(
                 "hls-reload-segment-immutable",
                 *number,
                 "A Media Segment kept its Media Sequence Number but changed its URI, duration or discontinuity flag — §6.2.1 [6.2.1-M10]",
-            ),
-            None if *number > first_live => out.push_segment(
-                "hls-reload-removal-order",
-                *number,
-                "A Media Segment was removed other than from the start of the playlist — §6.2.1 [6.2.1-M10], §6.2.2 [6.2.2-M5]",
-            ),
-            None | Some(_) => {} // removed from the start, legal
+            );
         }
+        // Skipped-but-present entries have no carrier on the wire, so no
+        // further check is possible or needed for them.
     }
 }
 
@@ -387,6 +446,9 @@ impl Collector {
         message: &str,
     ) {
         if self.cap == 0 {
+            // A zero cap is not silence: every finding is dropped and
+            // `finish` emits one typed truncation finding.
+            self.dropped += 1;
             return;
         }
         if self.findings.len() + 1 >= self.cap && !self.findings.is_empty() {
@@ -412,6 +474,21 @@ impl Collector {
 
     fn finish(mut self) -> Vec<Finding> {
         if self.dropped > 0 {
+            if self.cap == 0 {
+                // A zero cap has no real findings to displace; emit the
+                // typed truncation finding alone, as documented on the cap.
+                let mut out = Vec::new();
+                out.push(Finding::new(
+                    Severity::Error,
+                    Location::new(1),
+                    "hls-reload-truncated",
+                    alloc::format!(
+                        "{} findings were dropped by the caller's per-reload cap",
+                        self.dropped
+                    ),
+                ));
+                return out;
+            }
             if self.findings.len() >= self.cap {
                 // At cap=1 only a limit finding can remain. Keeping it is
                 // more useful than a truncation notice (whose subject would

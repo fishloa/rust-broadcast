@@ -59,6 +59,20 @@ fn rules(first: &MediaPlaylist, second: &MediaPlaylist) -> Vec<String> {
         .collect()
 }
 
+/// A delta update with `skipped` present-but-unchanged segments before the
+/// listed window, optionally slid by `slide` since the full playlist.
+fn synthetic_delta(full: &MediaPlaylist, skipped: u64, slide: u64) -> MediaPlaylist {
+    let mut delta = full.clone();
+    delta.msn = MediaSequence::new(full.msn.value() + slide);
+    delta.segments = full.segments[skipped as usize + slide as usize..].to_vec();
+    let mut skip = parse(&delta_text(&with_can_skip(&ll_hls_text()), 1))
+        .skip
+        .expect("parsed SKIP");
+    skip.skipped_segments = skipped;
+    delta.skip = Some(skip);
+    delta
+}
+
 #[test]
 fn unedited_sliding_windows_have_no_findings() {
     let (first, second) = two_windows();
@@ -273,6 +287,55 @@ fn skip_delta_numbers_segments_after_the_skipped_window() {
 }
 
 #[test]
+fn consecutive_deltas_keep_the_full_logical_window() {
+    let full = with_can_skip(&ll_hls_text());
+    let full = parse(&full);
+    let first = synthetic_delta(&full, 1, 0);
+    let second = synthetic_delta(&full, 2, 0);
+    let third = synthetic_delta(&full, 2, 1); // legal slide by one
+    let mut state = HlsReloadState::new(limits());
+    assert!(state.observe(&full).is_empty());
+    assert!(state.observe(&first).is_empty(), "delta 1");
+    assert!(state.observe(&second).is_empty(), "delta 2");
+    let findings: Vec<_> = state
+        .observe(&third)
+        .into_iter()
+        .map(|f| f.rule_id)
+        .collect();
+    assert!(
+        findings.is_empty(),
+        "full, delta, delta, delta with a legal slide is a steady state: {findings:?}"
+    );
+}
+
+#[test]
+fn violation_in_third_consecutive_delta_is_found() {
+    let full = parse(&with_can_skip(&ll_hls_text()));
+    let first = synthetic_delta(&full, 1, 0);
+    let second = synthetic_delta(&full, 2, 0);
+    let mut third = synthetic_delta(&full, 2, 1);
+    third.segments[0].uri = "changed-in-third-delta.ts".into();
+    let mut state = HlsReloadState::new(limits());
+    let _ = state.observe(&full);
+    let _ = state.observe(&first);
+    let _ = state.observe(&second);
+    let findings = state.observe(&third);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.rule_id == "hls-reload-segment-immutable"),
+        "the third delta's mutation must still be found: {findings:?}"
+    );
+    assert!(
+        findings.iter().all(|f| matches!(
+            f.location.stream,
+            media_doctor::StreamLocator::HlsMediaSequence(_)
+        )),
+        "segment findings must name their media sequence number: {findings:?}"
+    );
+}
+
+#[test]
 fn violation_in_the_delta_is_found() {
     let full = with_can_skip(&ll_hls_text());
     let delta = delta_text(&full, 2).replace("midRoll273.mp4", "changed.mp4");
@@ -339,6 +402,49 @@ fn tracking_bound_caps_the_stored_window() {
     // playlist's full window; a missing bound would report no limit here.
     let third = second.clone();
     let findings = state.observe(&third);
+    assert!(findings.iter().any(|f| f.rule_id == "hls-reload-limit"));
+}
+
+#[test]
+fn zero_finding_cap_still_reports_truncation() {
+    let (first, second) = two_windows();
+    let mut bad = second.clone();
+    bad.target_duration = first.target_duration + 1;
+    let state = HlsReloadState::new(limits().with_max_findings_per_reload(0));
+    let mut state = state;
+    let _ = state.observe(&first);
+    let findings = state.observe(&bad);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].rule_id, "hls-reload-truncated");
+}
+
+#[test]
+fn capped_window_does_not_compare_against_never_tracked_segments() {
+    let mut full = base();
+    let original = full.segments.clone();
+    for i in 1..5 {
+        let mut segment = original[i % original.len()].clone();
+        segment.uri = format!("extra-{i}.ts");
+        full.segments.push(segment);
+    }
+    let mut capped = full.clone();
+    capped.msn = MediaSequence::new(full.msn.value() + 2);
+    capped.segments = full.segments[2..].to_vec();
+    let small = limits().with_max_tracked_segments(1);
+    let mut state = HlsReloadState::new(small);
+    let _ = state.observe(&full);
+    let _ = state.observe(&capped);
+    let mut next = capped.clone();
+    next.msn = MediaSequence::new(capped.msn.value() + 1);
+    next.segments = capped.segments[1..].to_vec();
+    let findings = state.observe(&next);
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f.rule_id == "hls-reload-segment-immutable"
+                || f.rule_id == "hls-reload-removal-order"),
+        "segments beyond the cap were never tracked: {findings:?}"
+    );
     assert!(findings.iter().any(|f| f.rule_id == "hls-reload-limit"));
 }
 
@@ -420,6 +526,45 @@ fn msn_decrease_does_not_add_a_dsn_side_effect() {
 }
 
 #[test]
+fn discontinuity_tag_removed_from_start_with_unchanged_dsn_is_flagged() {
+    let (mut first, second) = two_windows();
+    first.segments[0].discontinuous = true;
+    // DSN stays unchanged despite the tagged segment leaving the window.
+    assert_eq!(first.discontinuity_sequence, second.discontinuity_sequence);
+    let findings = rules(&first, &second);
+    assert!(
+        findings.contains(&"hls-reload-discontinuity-sequence".to_string()),
+        "a leaving discontinuity tag must raise DSN: {findings:?}"
+    );
+}
+
+#[test]
+fn skipped_but_present_discontinuity_is_not_a_removal() {
+    let full = parse(&with_can_skip(&ll_hls_text()));
+    let mut base = full.clone();
+    base.segments[0].discontinuous = true;
+    let delta = synthetic_delta(&base, 1, 0);
+    let findings = rules(&base, &delta);
+    assert!(
+        !findings.contains(&"hls-reload-discontinuity-sequence".to_string()),
+        "the skipped segment is present in the logical window: {findings:?}"
+    );
+}
+
+#[test]
+fn disjoint_windows_only_judge_msn_monotonicity() {
+    let (first, _second) = two_windows();
+    let mut later = first.clone();
+    later.msn = MediaSequence::new(first.msn.value() + 100);
+    later.segments = first.segments.iter().skip(100).cloned().collect();
+    let findings = rules(&first, &later);
+    assert!(
+        !findings.contains(&"hls-reload-msn-removal-count".to_string()),
+        "a missed reload has unknown removals: {findings:?}"
+    );
+}
+
+#[test]
 fn msn_must_rise_by_the_number_of_segments_removed() {
     // The previous document is a delta: its first listed segment is at
     // 268 + 2. The next document moves MSN by one although no segment
@@ -470,6 +615,22 @@ fn changed_segment_after_endlist_is_flagged_for_event_playlist() {
 }
 
 #[test]
+fn endlist_findings_cite_the_endlist_clause() {
+    let (first, second) = two_windows();
+    let mut first = first;
+    first.endlist = true;
+    let mut state = HlsReloadState::new(limits());
+    let _ = state.observe(&first);
+    let findings = state.observe(&second);
+    let finding = findings
+        .iter()
+        .find(|f| f.rule_id == "hls-reload-endlist-stable")
+        .expect("ENDLIST finding");
+    assert!(finding.message.contains("§6.2.1 [6.2.1-M10]"));
+    assert!(!finding.message.contains("[6.2.2-M12]"));
+}
+
+#[test]
 fn playlist_type_may_neither_appear_nor_disappear() {
     let text = fixture("hls/spec/9.2-live-media-playlist-https.m3u8");
     let untyped = parse(&text);
@@ -490,6 +651,22 @@ fn event_playlist_may_append_without_findings() {
     assert!(
         findings.is_empty(),
         "EVENT playlists may append segments: {findings:?}"
+    );
+}
+
+#[test]
+fn event_playlist_slide_plus_append_is_a_violation() {
+    let (first, second) = two_windows();
+    let mut first = first;
+    first.playlist_type = Some(PlaylistType::Event);
+    let mut current = second;
+    current.playlist_type = Some(PlaylistType::Event);
+    let mut appended = current.clone();
+    appended.segments.push(current.segments[0].clone());
+    let findings = rules(&first, &appended);
+    assert!(
+        findings.contains(&"hls-reload-event-append-only".to_string()),
+        "EVENT may append but never remove from the start: {findings:?}"
     );
 }
 
