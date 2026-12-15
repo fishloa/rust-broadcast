@@ -1005,6 +1005,7 @@ The single audited copy of the counting and capping allocators used by allocatio
 - **Version (in-tree):** 0.1.0 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 0
 - **Depends on (workspace):** none
 - **Used by (workspace):** none
+- **Links:** [CHANGELOG](../test-alloc/CHANGELOG.md)
 
 #### tshttp-runtime
 
