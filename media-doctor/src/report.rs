@@ -131,6 +131,11 @@ pub struct Location {
 }
 
 #[cfg(feature = "serde")]
+const LOCATION_FIELDS_WITHOUT_MSN: usize = 2;
+#[cfg(feature = "serde")]
+const LOCATION_FIELDS_WITH_MSN: usize = 3;
+
+#[cfg(feature = "serde")]
 impl serde::Serialize for Location {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
@@ -138,7 +143,11 @@ impl serde::Serialize for Location {
             StreamLocator::HlsMediaSequence(msn) => Some(msn),
             _ => None,
         };
-        let fields = if msn.is_some() { 3 } else { 2 };
+        let fields = if msn.is_some() {
+            LOCATION_FIELDS_WITH_MSN
+        } else {
+            LOCATION_FIELDS_WITHOUT_MSN
+        };
         let mut state = s.serialize_struct("Location", fields)?;
         state.serialize_field("packet", &self.packet)?;
         state.serialize_field("pid", &self.stream)?;
