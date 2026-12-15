@@ -637,6 +637,19 @@ fn unknown_filter_values_are_unescaped_and_written_back_escaped_once() {
 }
 
 #[test]
+fn unknown_filter_namespace_uri_is_unescaped_once() {
+    // Fuzz regression (transmux_cpix crash-392b4134): the namespace URI kept
+    // its declaration's escaped text, so the writer escaped it a second time.
+    let edited = with_filter_in_first_rule(
+        r#"<x:F xmlns:x="urn:a&lt;b&#13;&#9;c&amp;d" a="&#9;&#10;&#13;"/>"#,
+    );
+    let doc = assert_stable_round_trip(&edited);
+    let filter = &doc.usage_rules()[0].unknown_filters[0];
+    assert_eq!(filter.namespace_uri(), Some("urn:a<b\r\tc&d"));
+    assert_eq!(filter.attributes()[0].value(), "\t\n\r");
+}
+
+#[test]
 fn unknown_filter_mixed_content_round_trips() {
     let edited = with_filter_in_first_rule(
         "<x:F xmlns:x=\"urn:example:f\">\n  lead <x:G a=\"1\">inner</x:G>\n  <H xmlns=\"\"/>\n</x:F>",

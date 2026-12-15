@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CPIX xmlns="urn:dashif:org:cpix">
+  <ContentKeyUsageRuleList>
+    <ContentKeyUsageRule kid="37e3de05-9a3b-4c69-8970-63c17a95e0b7">
+      <x:F xmlns:x="urn:a&lt;b&#13;&#9;c&amp;d" a="&#9;&#10;&#13;"><x:G/></x:F>
+    </ContentKeyUsageRule>
+  </ContentKeyUsageRuleList>
+</CPIX>

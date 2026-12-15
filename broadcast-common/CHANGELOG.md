@@ -8,6 +8,7 @@
 
 ### Changed
 
+- `xml_chars::namespace_of` (and so every namespace the `xml` tree reports) returns the normalized value of the declaring attribute (Namespaces in XML 1.0 §3): references in a namespace declaration are resolved instead of kept escaped, and a declaration holding a character outside the XML 1.0 `Char` production is `XmlCharError::BadChar`. A document whose namespace declarations contain no reference reads as before.
 - `crc32_mpeg2::compute` folds eight bytes per step with const-generated tables: 80% faster at 188 bytes, 79% at 4096 bytes and 78% at 65536 bytes, with identical CRCs.
 
 ## [15.2.0] - 2026-12-08
