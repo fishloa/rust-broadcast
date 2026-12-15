@@ -270,7 +270,7 @@ impl WatchLimits {
     /// value it is given and never prescribes a number of its own. A positive
     /// interval allows one reload per interval at most; [`Duration::ZERO`]
     /// disables reloading entirely (it maps to no interval, so
-    /// [`Self::hls_reload_due`] is always false). Zero never means "reload on
+    /// [`crate::WatchState::hls_reload_due`] is always false). Zero never means "reload on
     /// every datagram".
     #[must_use]
     pub const fn with_hls_reload_interval(mut self, interval: Duration) -> Self {
