@@ -69,6 +69,17 @@ async fn wait_for_evicting_period(root: &std::path::Path) {
     }
 }
 
+async fn wait_for_source_stop() {
+    let deadline = tokio::time::Instant::now() + READY_DEADLINE;
+    while !crate::source::file_reader::test_stop_complete() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the file source never finished its DVR flush"
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
 async fn wait_for_closed_archive(root: &std::path::Path) {
     let dir = root.join("cam");
     let deadline = tokio::time::Instant::now() + READY_DEADLINE;
@@ -135,6 +146,7 @@ async fn catchup_output_end_to_end() {
 
     wait_for_evicting_period(&tmp).await;
     crate::source::file_reader::test_stop_file_source(&fixture);
+    wait_for_source_stop().await;
     wait_for_closed_archive(&tmp).await;
     crate::source::file_reader::test_clear_stop_file_source();
     let body = get_playlist(&client, &playlist_url).await;
