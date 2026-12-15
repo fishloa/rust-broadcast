@@ -2306,11 +2306,40 @@ fn vp9_recovers_after_a_damaged_header() {
     };
     let mut stage =
         CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, false, true)).expect("config");
-    crate::cenc_support::run(&mut stage, &broken).expect("encrypt");
+    let output = crate::cenc_support::run(&mut stage, &broken).expect("encrypt");
+    let damaged = &output.tracks[0].samples[1];
+    assert!(
+        subsample_map(damaged).is_empty(),
+        "a damaged header protects the whole sample",
+    );
+    assert!(
+        !subsample_map(&output.tracks[0].samples[2]).is_empty(),
+        "the next sample's map is normal",
+    );
     assert_eq!(stage.vp9_unlocated_headers(), 1);
     let damage = stage.take_damage().expect("damage");
     assert!(format!("{damage:?}").contains("VP9"));
     assert!(stage.take_damage().is_none());
+}
+
+#[test]
+fn vp9_mid_gop_start_recovers_at_the_first_keyframe() {
+    let clear = demux("src-vp9.mp4");
+    let mut mid = clear.clone();
+    let keyframe = clear.tracks[0].samples[0].clone();
+    mid.tracks[0].samples.drain(..1);
+    mid.tracks[0].samples.push(keyframe);
+    let mut stage =
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, false, true)).expect("config");
+    let output = crate::cenc_support::run(&mut stage, &mid).expect("encrypt");
+    assert!(stage.vp9_unlocated_headers() > 0);
+    assert!(subsample_map(&output.tracks[0].samples[0]).is_empty());
+    assert!(stage.take_damage().is_some());
+    let last = output.tracks[0].samples.last().expect("keyframe sample");
+    assert!(
+        !subsample_map(last).is_empty(),
+        "the keyframe has a normal map"
+    );
 }
 
 #[test]
