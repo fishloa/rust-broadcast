@@ -7,12 +7,15 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::Duration;
 
+use test_fixtures::process::{self, output_bounded, scratch_file, tool};
+
+use broadcast_core::error::LimitExceeded;
 use broadcast_cpix::DeliveryKeys;
 use broadcast_cpix::crypto::decrypt_content_key;
 use broadcast_cpix::model::{CpixDocument, DecryptedKey, KeyId, MacMethod, SecretValue};
+use broadcast_cpix::parse::Ns;
 use broadcast_cpix::{Error, Limits, Profile, parse};
 
 fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
@@ -80,12 +83,30 @@ fn every_vector_parses_and_round_trips_to_an_equal_model() {
     for (name, bytes) in fixtures() {
         let mut first =
             parse(&bytes, &limits()).unwrap_or_else(|e| panic!("{name} must parse: {e}"));
+        // The writer clears the legacy explicitIV parse warning; assert its
+        // source value, then normalise before comparing the rest of the model.
+        let legacy_flags: Vec<_> = first
+            .content_keys()
+            .iter()
+            .map(|k| k.explicit_iv_is_legacy_text)
+            .collect();
+        for key in first.content_keys_mut() {
+            key.explicit_iv_is_legacy_text = false;
+        }
         first.clear_signatures();
         let xml = first
             .to_xml()
             .unwrap_or_else(|e| panic!("{name} write: {e}"));
         let second = parse(&xml, &limits()).unwrap_or_else(|e| panic!("{name} re-parse: {e}"));
         assert_eq!(first, second, "{name} model changed on round-trip");
+        assert!(
+            second
+                .content_keys()
+                .iter()
+                .all(|k| !k.explicit_iv_is_legacy_text),
+            "{name} legacy warning was not cleared by the writer"
+        );
+        assert!(!legacy_flags.is_empty() || second.content_keys().is_empty());
     }
 }
 
@@ -202,8 +223,7 @@ fn offset_datetime_lexical_form_is_preserved() {
 #[test]
 fn clear_keys_are_returned_through_the_decrypt_api() {
     let d = doc("ClearContentKeysOnly.xml");
-    let keys = decrypt_content_key(&d, 0, &DeliveryKeys::new([0; 32], Vec::new()))
-        .expect("plain keys need no delivery data");
+    let keys = decrypt_content_key(&d, 0, None).expect("plain keys need no delivery data");
     assert_eq!(keys.len(), d.content_keys().len());
     for (expected, got) in plain_b64(&d).into_iter().zip(keys.iter()) {
         assert_eq!(got.kid().to_string(), expected.0);
@@ -216,13 +236,20 @@ fn clear_keys_are_returned_through_the_decrypt_api() {
 
 #[test]
 fn invalid_wrong_mac_loads_but_decryption_reports_the_key_id() {
+    require_openssl();
+    // Use the published, untouched vector with the real Cert1 document and
+    // MAC keys unwrapped by openssl; never overwrite the published MAC.
     let d = doc("Invalid_WrongMac.xml");
     assert_eq!(d.content_keys().len(), 1);
-    let err = decrypt_content_key(&d, 0, &DeliveryKeys::new([0; 32], vec![0; 64]))
-        .expect_err("MAC must fail");
+    let keys = cert1_delivery_keys("Invalid_WrongMac.xml");
+    let err = decrypt_content_key(&d, 0, Some(&keys)).expect_err("published MAC must fail");
     match err {
         Error::MacMismatch { kid: k, .. } => {
-            assert_eq!(k, kid("5ad2b739-4f46-48df-9a44-aab8c35abf71"));
+            assert_eq!(
+                k.to_string(),
+                "5ad2b739-4f46-48df-9a44-aab8c35abf71",
+                "exact published kid"
+            );
         }
         other => panic!("expected MacMismatch, got {other:?}"),
     }
@@ -273,9 +300,38 @@ fn limits_are_enforced_before_allocation() {
     let path = test_fixtures::private("cpix/test-vectors/EncryptedContentKeys.xml").unwrap();
     let bytes = std::fs::read(path).unwrap();
     let tight = Limits::for_profile(Profile::Embedded).with_max_keys(1);
-    assert!(parse(&bytes, &tight).is_err());
+    match parse(&bytes, &tight) {
+        Err(Error::Limit(LimitExceeded {
+            what, limit, value, ..
+        })) => {
+            assert_eq!(what, "ContentKey");
+            assert_eq!(limit, 1);
+            assert!(value > limit);
+        }
+        other => panic!("expected core Limit error for keys, got {other:?}"),
+    }
     let err = parse(b"not xml", &limits()).unwrap_err();
     assert!(matches!(err, Error::Xml(_)), "{err:?}");
+}
+
+#[test]
+fn usage_rule_limit_is_a_core_limit_error() {
+    let kid = "bd5adf51-cf04-410f-aac3-ec63a69e929e";
+    let xml = format!(
+        "<CPIX xmlns=\"urn:dashif:org:cpix\"><ContentKeyUsageRuleList>\
+         <ContentKeyUsageRule kid=\"{kid}\"/><ContentKeyUsageRule kid=\"{kid}\"/>\
+         </ContentKeyUsageRuleList></CPIX>"
+    );
+    let tight = limits().with_max_rules(1);
+    match parse(xml.as_bytes(), &tight) {
+        Err(Error::Limit(LimitExceeded {
+            what, limit, value, ..
+        })) => {
+            assert_eq!(what, "ContentKeyUsageRule");
+            assert_eq!((limit, value), (1, 2));
+        }
+        other => panic!("expected core Limit error for rules, got {other:?}"),
+    }
 }
 
 #[test]
@@ -286,16 +342,16 @@ fn key_id_rejects_malformed_text() {
     assert_eq!(k.as_bytes().len(), 16);
 }
 
-fn openssl_available() -> bool {
-    let Ok(out) = Command::new("openssl").arg("version").output() else {
-        return false;
-    };
-    out.status.success()
+/// Run only when the oracle is present; `REQUIRE_OPENSSL=1` makes absence fatal.
+fn require_openssl() {
+    assert!(
+        process::require_tool("openssl", "version", "REQUIRE_OPENSSL"),
+        "openssl must be available"
+    );
 }
 
-fn openssl(cmd: &mut Command) -> Vec<u8> {
-    let out =
-        test_fixtures::process::output_bounded(cmd, Duration::from_secs(30)).expect("run openssl");
+fn openssl(cmd: &mut std::process::Command) -> Vec<u8> {
+    let out = output_bounded(cmd, Duration::from_secs(30)).expect("run openssl");
     assert!(
         out.status.success(),
         "openssl failed: {}",
@@ -310,10 +366,10 @@ fn fixture_path(name: &str) -> PathBuf {
 }
 
 fn rsa_unwrap(pem_path: &std::path::Path, blob: &[u8], label: &str) -> Vec<u8> {
-    let input = test_fixtures::process::scratch_file("cpix-rsa-in", "bin");
-    let output = test_fixtures::process::scratch_file("cpix-rsa-out", "bin");
+    let input = scratch_file("cpix-rsa-in", "bin");
+    let output = scratch_file("cpix-rsa-out", "bin");
     std::fs::write(&input, blob).expect("write RSA ciphertext");
-    let mut cmd = Command::new("openssl");
+    let mut cmd = std::process::Command::new(tool("openssl"));
     cmd.args([
         "pkeyutl",
         "-decrypt",
@@ -330,7 +386,7 @@ fn rsa_unwrap(pem_path: &std::path::Path, blob: &[u8], label: &str) -> Vec<u8> {
         "-pkeyopt",
         "rsa_mgf1_md:sha1",
     ]);
-    let out = test_fixtures::process::output_bounded(&mut cmd, Duration::from_secs(30))
+    let out = output_bounded(&mut cmd, Duration::from_secs(30))
         .unwrap_or_else(|e| panic!("openssl RSA unwrap for {label}: {e:?}"));
     assert!(
         out.status.success(),
@@ -360,18 +416,12 @@ const PUBLISHED_KEYS: [(&str, &str); 4] = [
 ];
 
 fn prove_published_keys(vector: &str, recipient: usize, cert: &str) {
-    if std::env::var_os("REQUIRE_OPENSSL").as_deref() != Some("1".as_ref()) {
-        eprintln!("SKIPPED openssl CPIX oracle: set REQUIRE_OPENSSL=1 to run");
-        return;
-    }
-    if !openssl_available() {
-        panic!("REQUIRE_OPENSSL=1 but openssl is not available");
-    }
+    require_openssl();
     let d = doc(vector);
     let recipient_index = recipient;
     let recipient = &d.delivery_data()[recipient_index];
     let cert_path = fixture_path(&format!("{cert}.pfx"));
-    let mut key_cmd = Command::new("openssl");
+    let mut key_cmd = std::process::Command::new(tool("openssl"));
     key_cmd.args(["pkcs12", "-in"]).arg(&cert_path).args([
         "-passin",
         format!("pass:{cert}").as_str(),
@@ -379,7 +429,7 @@ fn prove_published_keys(vector: &str, recipient: usize, cert: &str) {
         "-nocerts",
     ]);
     let pem = openssl(&mut key_cmd);
-    let pem_path = test_fixtures::process::scratch_file("cpix-cert", "pem");
+    let pem_path = scratch_file("cpix-cert", "pem");
     std::fs::write(&pem_path, &pem).unwrap();
     let document_key: [u8; 32] = rsa_unwrap(
         &pem_path,
@@ -396,8 +446,8 @@ fn prove_published_keys(vector: &str, recipient: usize, cert: &str) {
     };
     let mac_key = rsa_unwrap(&pem_path, mac_cipher_value, "MAC key");
     let delivery_keys = DeliveryKeys::new(document_key, mac_key);
-    let keys =
-        decrypt_content_key(&d, recipient_index, &delivery_keys).expect("decrypt with oracle key");
+    let keys = decrypt_content_key(&d, recipient_index, Some(&delivery_keys))
+        .expect("decrypt with oracle key");
     assert_eq!(keys.len(), d.content_keys().len());
     for (expected, got) in PUBLISHED_KEYS.iter().zip(keys.iter()) {
         if vector == "EncryptedContentKeys.xml" {
@@ -426,10 +476,10 @@ fn got_cipher_value(d: &CpixDocument, got: &DecryptedKey) -> Vec<u8> {
 }
 
 fn openssl_aes_decrypt(key: &[u8; 32], blob: &[u8]) -> Vec<u8> {
-    let input = test_fixtures::process::scratch_file("cpix-aes-in", "bin");
-    let output = test_fixtures::process::scratch_file("cpix-aes-out", "bin");
+    let input = scratch_file("cpix-aes-in", "bin");
+    let output = scratch_file("cpix-aes-out", "bin");
     std::fs::write(&input, &blob[16..]).expect("write AES ciphertext");
-    let mut cmd = Command::new("openssl");
+    let mut cmd = std::process::Command::new(tool("openssl"));
     cmd.args([
         "enc",
         "-d",
@@ -443,8 +493,7 @@ fn openssl_aes_decrypt(key: &[u8; 32], blob: &[u8]) -> Vec<u8> {
         "-out",
         output.to_str().unwrap(),
     ]);
-    let out = test_fixtures::process::output_bounded(&mut cmd, Duration::from_secs(30))
-        .expect("run openssl AES decrypt");
+    let out = output_bounded(&mut cmd, Duration::from_secs(30)).expect("run openssl AES decrypt");
     assert!(out.status.success(), "openssl AES decrypt failed");
     std::fs::read(&output).expect("read AES plaintext")
 }
@@ -462,7 +511,7 @@ fn openssl_second_recipient_proves_published_decrypted_values() {
 #[test]
 fn unknown_usage_rule_filters_are_recorded_and_round_trip() {
     // Edit a real published vector: §5.2.13.1's xs:any child must make the
-    // rule unusable, but must not be silently discarded.
+    // rule unusable, but its URI, local name, attributes and content survive.
     let path = fixture_path("UsageRulesBasedOnLabels.xml");
     let xml = String::from_utf8(std::fs::read(path).unwrap()).unwrap();
     let needle = "<ContentKeyUsageRule";
@@ -473,26 +522,51 @@ fn unknown_usage_rule_filters_are_recorded_and_round_trip() {
         + start;
     let mut edited = String::new();
     edited.push_str(&xml[..end]);
-    edited.push_str("<ext:CustomFilter xmlns:ext=\"urn:example:cpix:filters\"/>");
+    edited.push_str(
+        r#"<x:CustomFilter xmlns:x="urn:example:cpix:filter" mode="x"><x:Param value="y"/></x:CustomFilter>"#,
+    );
     edited.push_str(&xml[end..]);
     let first = parse(edited.as_bytes(), &limits()).expect("parse edited vector");
-    let flags: Vec<_> = first
-        .usage_rules()
-        .iter()
-        .flat_map(|r| r.unknown_filters.iter().cloned())
-        .collect();
-    assert_eq!(flags, vec!["CustomFilter".to_owned()]);
+    let filter = &first.usage_rules()[0].unknown_filters[0];
+    assert_eq!(filter.local_name(), "CustomFilter");
+    assert_eq!(filter.namespace_uri(), Some("urn:example:cpix:filter"));
+    assert_eq!(filter.to_string(), "{urn:example:cpix:filter}CustomFilter");
+    assert_eq!(filter.attributes().len(), 1);
+    assert_eq!(filter.attributes()[0].local_name(), "mode");
+    assert_eq!(filter.attributes()[0].value(), "x");
+    assert_eq!(filter.attributes()[0].namespace_uri(), None);
+    assert_eq!(filter.children().len(), 1);
+    assert_eq!(filter.children()[0].local_name(), "Param");
+    assert_eq!(
+        filter.children()[0].namespace_uri(),
+        Some("urn:example:cpix:filter")
+    );
+    assert_eq!(filter.children()[0].attributes()[0].local_name(), "value");
+    assert_eq!(filter.children()[0].attributes()[0].value(), "y");
+
     let written = first.to_xml().unwrap();
-    assert!(String::from_utf8_lossy(&written).contains("cpixx:CustomFilter"));
+    let out = String::from_utf8(written.clone()).unwrap();
+    assert!(out.contains("urn:example:cpix:filter"), "{out}");
+    assert!(out.contains("mode=\"x\""), "{out}");
+    assert!(out.contains("value=\"y\""), "{out}");
     let second = parse(&written, &limits()).unwrap();
     assert_eq!(first.usage_rules(), second.usage_rules());
-    assert_eq!(second.usage_rules()[0].unknown_filters[0], "CustomFilter");
+    let again = &second.usage_rules()[0].unknown_filters[0];
+    assert_eq!(again.local_name(), "CustomFilter");
+    assert_eq!(again.namespace_uri(), Some("urn:example:cpix:filter"));
+    assert_eq!(again.attributes()[0].local_name(), "mode");
+    assert_eq!(again.attributes()[0].value(), "x");
+    assert_eq!(again.children()[0].local_name(), "Param");
+    assert_eq!(
+        again.children()[0].namespace_uri(),
+        Some("urn:example:cpix:filter")
+    );
+    assert_eq!(again.children()[0].attributes()[0].value(), "y");
 }
 
 #[test]
 fn writer_output_preserves_element_and_attribute_sets() {
     use broadcast_common::xml::read_tree;
-    use broadcast_cpix::parse::Ns;
     use std::collections::BTreeSet;
 
     fn shape(e: &broadcast_common::xml::Elem<Ns>, out: &mut Vec<(String, BTreeSet<String>)>) {
@@ -537,24 +611,19 @@ fn writer_output_preserves_element_and_attribute_sets() {
 
 #[test]
 fn writer_output_validates_against_cpix_xsd_when_xmllint_is_available() {
-    let required = std::env::var_os("REQUIRE_XMLLINT").as_deref() == Some("1".as_ref());
-    let Ok(xmllint) = which_xmllint() else {
-        if required {
-            panic!("REQUIRE_XMLLINT=1 but xmllint is not available");
-        }
-        eprintln!("SKIPPED xmllint CPIX schema validation: set REQUIRE_XMLLINT=1 to run");
+    if !process::require_tool("xmllint", "--version", "REQUIRE_XMLLINT") {
+        return;
+    }
+    let Some(xsd) = test_fixtures::spec("dash/cpix/xsd/cpix.xsd", "broadcast-cpix xsd validation")
+    else {
         return;
     };
-    let xsd = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../private/specs-verified/dash/cpix/xsd/cpix.xsd")
-        .canonicalize()
-        .expect("workspace CPIX xsd must be present");
     for (name, bytes) in fixtures() {
         let written = parse(&bytes, &limits()).unwrap().to_xml().unwrap();
-        let scratch = test_fixtures::process::scratch_file(&format!("cpix-{name}"), "xml");
+        let scratch = scratch_file(&format!("cpix-{name}"), "xml");
         std::fs::write(&scratch, &written).unwrap();
-        let out = test_fixtures::process::output_bounded(
-            Command::new(&xmllint)
+        let out = output_bounded(
+            std::process::Command::new(tool("xmllint"))
                 .arg("--noout")
                 .arg("--schema")
                 .arg(&xsd)
@@ -570,26 +639,11 @@ fn writer_output_validates_against_cpix_xsd_when_xmllint_is_available() {
     }
 }
 
-fn which_xmllint() -> Result<PathBuf, ()> {
-    let Ok(out) = Command::new("which").arg("xmllint").output() else {
-        return Err(());
-    };
-    if !out.status.success() {
-        return Err(());
-    }
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if path.is_empty() {
-        Err(())
-    } else {
-        Ok(PathBuf::from(path))
-    }
-}
-
 fn cert1_delivery_keys(vector: &str) -> DeliveryKeys {
     let d = doc(vector);
     let recipient = &d.delivery_data()[0];
     let cert_path = fixture_path("Cert1.pfx");
-    let mut key_cmd = Command::new("openssl");
+    let mut key_cmd = std::process::Command::new(tool("openssl"));
     key_cmd.args(["pkcs12", "-in"]).arg(&cert_path).args([
         "-passin",
         "pass:Cert1",
@@ -597,7 +651,7 @@ fn cert1_delivery_keys(vector: &str) -> DeliveryKeys {
         "-nocerts",
     ]);
     let pem = openssl(&mut key_cmd);
-    let pem_path = test_fixtures::process::scratch_file("cpix-cert1", "pem");
+    let pem_path = scratch_file("cpix-cert1", "pem");
     std::fs::write(&pem_path, &pem).unwrap();
     let document_key: [u8; 32] = rsa_unwrap(
         &pem_path,
@@ -615,54 +669,50 @@ fn cert1_delivery_keys(vector: &str) -> DeliveryKeys {
 
 #[test]
 fn bad_mac_key_is_isolated_from_good_keys_with_real_cert1_keys() {
-    if std::env::var_os("REQUIRE_OPENSSL").as_deref() != Some("1".as_ref()) {
-        eprintln!("SKIPPED openssl bad-MAC isolation: set REQUIRE_OPENSSL=1 to run");
-        return;
-    }
+    require_openssl();
     let d = doc("Invalid_WrongMac.xml");
     let keys = cert1_delivery_keys("Invalid_WrongMac.xml");
     let bad_kid = d.content_keys()[0].kid;
-    let (cipher_value, _) = match d.content_keys()[0].data.secret.as_ref().unwrap() {
-        SecretValue::Encrypted {
-            encrypted,
-            value_mac,
-        } => (encrypted.cipher_value.clone(), value_mac.clone()),
+    assert_eq!(bad_kid.to_string(), "5ad2b739-4f46-48df-9a44-aab8c35abf71");
+    let cipher_value = match d.content_keys()[0].data.secret.as_ref().unwrap() {
+        SecretValue::Encrypted { encrypted, .. } => encrypted.cipher_value.clone(),
         _ => panic!("fixture key must be encrypted"),
     };
-    // Recompute the correct HMAC-SHA512 with the real unwrapped Cert1 MAC key
-    // using openssl as an independent oracle, then use it for a second key
-    // that shares the same real ciphertext. Only one of the two has a bad MAC.
+    // The API is all-or-nothing: the first bad MAC stops the whole call, so
+    // a corrected key appended after the published one cannot be returned
+    // until the bad key is removed. Compute the good MAC with openssl as an
+    // independent HMAC-SHA512 oracle over the real ciphertext; the published
+    // document and its published MAC are never modified.
     let good_mac = openssl_hmac_sha512(keys.mac_key(), &cipher_value);
-    let mut tampered = d.clone();
     let other_kid = kid("5ad2b739-4f46-48df-9a44-aab8c35abf72");
-    let mut good = tampered.content_keys()[0].clone();
-    good.kid = other_kid;
-    match good.data.secret.as_mut().unwrap() {
-        SecretValue::Encrypted { value_mac, .. } => *value_mac = Some(good_mac),
-        _ => panic!("fixture key must be encrypted"),
-    }
-    match tampered.content_keys_mut()[0].data.secret.as_mut().unwrap() {
-        SecretValue::Encrypted { value_mac, .. } => *value_mac = Some(vec![0xAB; 64]),
-        _ => panic!("fixture key must be encrypted"),
-    }
-    tampered.push_content_key(good);
-    let err = decrypt_content_key(&tampered, 0, &keys).expect_err("bad MAC must fail");
+    let good = {
+        let mut key = d.content_keys()[0].clone();
+        key.kid = other_kid;
+        match key.data.secret.as_mut().unwrap() {
+            SecretValue::Encrypted { value_mac, .. } => *value_mac = Some(good_mac),
+            _ => panic!("fixture key must be encrypted"),
+        }
+        key
+    };
+    let mut extended = d.clone();
+    extended.push_content_key(good);
+    let err = decrypt_content_key(&extended, 0, Some(&keys)).expect_err("published MAC must fail");
     match err {
         Error::MacMismatch { kid: k, .. } => assert_eq!(k, bad_kid),
         other => panic!("expected MacMismatch, got {other:?}"),
     }
-    // The key with the good MAC still decrypts when the bad one is removed.
-    tampered.content_keys_mut().remove(0);
-    let recovered = decrypt_content_key(&tampered, 0, &keys).expect("good key must decrypt");
+    // Removing the bad key leaves the corrected clone to decrypt normally.
+    extended.content_keys_mut().remove(0);
+    let recovered = decrypt_content_key(&extended, 0, Some(&keys)).expect("good key must decrypt");
     assert_eq!(recovered.len(), 1);
     assert_eq!(recovered[0].kid(), other_kid);
     assert_eq!(recovered[0].key().as_bytes().len(), 16);
 }
 
 fn openssl_hmac_sha512(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let input = test_fixtures::process::scratch_file("cpix-hmac-in", "bin");
+    let input = scratch_file("cpix-hmac-in", "bin");
     std::fs::write(&input, data).unwrap();
-    let mut cmd = Command::new("openssl");
+    let mut cmd = std::process::Command::new(tool("openssl"));
     cmd.args([
         "dgst",
         "-sha512",
@@ -693,8 +743,8 @@ fn key_rotation_vectors_keep_every_clear_key_available() {
                 .all(|k| k.explicit_iv_is_legacy_text && k.data.secret.is_some()),
             "{name} must retain the UUID-text explicitIV warning and clear keys"
         );
-        let recovered = decrypt_content_key(&d, 0, &DeliveryKeys::new([0; 32], Vec::new()))
-            .unwrap_or_else(|e| panic!("{name} clear keys: {e}"));
+        let recovered =
+            decrypt_content_key(&d, 0, None).unwrap_or_else(|e| panic!("{name} clear keys: {e}"));
         assert_eq!(recovered.len(), expected, "{name} KeyMap count");
         assert_eq!(
             recovered
@@ -705,4 +755,15 @@ fn key_rotation_vectors_keep_every_clear_key_available() {
             "{name} KeyMap kids"
         );
     }
+}
+
+#[test]
+fn explicit_iv_legacy_flag_is_part_of_content_key_equality() {
+    let k = kid("bd5adf51-cf04-410f-aac3-ec63a69e929e");
+    let mut plain = broadcast_cpix::model::ContentKey::new(k);
+    let mut legacy = plain.clone();
+    legacy.explicit_iv_is_legacy_text = true;
+    assert_ne!(plain, legacy, "the parse warning must be part of identity");
+    plain.explicit_iv_is_legacy_text = true;
+    assert_eq!(plain, legacy);
 }

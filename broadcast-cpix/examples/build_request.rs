@@ -6,6 +6,13 @@
 //! certificate and an empty document-key placeholder so the example runs with
 //! no arguments; a production caller must supply its own values. No content
 //! key bytes, MAC key bytes or fabricated encrypted values are emitted.
+//!
+//! `DocumentKey@Algorithm` is the symmetric AES256-CBC request value observed
+//! in `private/specs-verified/dash/cpix/cpix-2.3-key-data-structure.md`
+//! §DeliveryData/DocumentKey; the nested `EncryptionMethod@Algorithm` remains
+//! the RSA-OAEP-MGF1P wrapping mandated by
+//! `private/specs-verified/dash/cpix/cpix-2.3-dashif.md` §9.4. The XSD marks
+//! `KeyType@Algorithm` optional, so no other placeholder is required.
 
 use broadcast_cpix::CpixDocument;
 use broadcast_cpix::model::{
@@ -14,6 +21,7 @@ use broadcast_cpix::model::{
 };
 
 const RSA_OAEP_MGF1P: &str = "http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p";
+const AES256_CBC: &str = "http://www.w3.org/2001/04/xmlenc#aes256-cbc";
 const HMAC_SHA512: &str = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha512";
 /// Published DASH-IF CPIX test-vector Cert1 (base64 DER), used only as the
 /// no-argument default; real callers supply their own certificate.
@@ -54,7 +62,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     rule.push_key_period_filter(KeyPeriodFilter::new("now"));
     doc.push_usage_rule(rule);
 
+    let mut document_key_data = KeyData::new();
+    document_key_data.algorithm = Some(AES256_CBC.to_owned());
     let delivery = DeliveryData::new(X509Certificate::from_der(&cert_der), document_key)
+        .with_document_key_data(document_key_data)
         .with_mac_method(MacMethod::KeyReference {
             algorithm: HMAC_SHA512.to_owned(),
             reference: env("CPIX_MAC_KEY_REFERENCE", "recipient-1-mac-key"),

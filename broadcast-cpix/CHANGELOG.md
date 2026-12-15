@@ -11,11 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `DeliveryKeys` carries caller-unwrapped document/MAC keys; decrypt APIs now
   check both algorithm URIs and keep a clear-keys-only document path.
-- Typed records for unknown usage-rule filters and list `id`/`updateVersion`
-  metadata; writer output preserves element/attribute sets and schema validity.
+- Typed records for unknown usage-rule filters (namespace URI, local name,
+  attributes, children and text) and list `id`/`updateVersion` metadata;
+  writer output preserves element/attribute sets and schema validity.
+- `zeroize` on drop of `KeyBytes`, `DecryptedKey` and `DeliveryKeys` (best
+  effort for borrowed bytes).
 
 ### Changed
 
+- `decrypt_content_key` takes `Option<&DeliveryKeys>`: `None` is only for clear
+  `PlainValue`-only documents; `Some` requires both unwrapped keys. The
+  `all_content_keys` alias was removed. `ContentKey` equality now includes the
+  `explicitIV` legacy-text warning. Count-limit hits return the core `Limit`
+  error, and `Device` has its own limit preset.
 - `Profile` is re-exported from `broadcast_core`, `explicitIV` is written as
   base64 (legacy vector text is flagged on parse), and the key-server example
   emits key ids and signalling without fabricated key data.

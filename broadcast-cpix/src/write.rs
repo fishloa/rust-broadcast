@@ -14,8 +14,6 @@ const DECL_ENCODING: &str = "UTF-8";
 const VERSION_1: &str = "1.0";
 const XML_INDENT: usize = 2;
 const ROOT: &str = "CPIX";
-/// Foreign namespace used for typed, unrecognised usage-rule filters.
-const NS_UNKNOWN_FILTER: &str = "urn:broadcast:cpix:unknown-filter";
 
 type W = Writer<Vec<u8>>;
 
@@ -421,14 +419,80 @@ fn write_rule(w: &mut W, r: &UsageRule) -> Result<(), Error> {
         push_u64(&mut x, "maxBitrate", f.max_bitrate);
         empty(w, x)?;
     }
-    // §5.2.13.1: prefixes are not retained by the bounded tree reader, so
-    // the typed local name is emitted in a dedicated foreign namespace.
+    // §5.2.13.1: the original namespace URI and local name, attributes and
+    // content are preserved; prefix spelling is a writer choice.
     for f in &r.unknown_filters {
-        let tag = format!("cpixx:{f}");
-        empty(w, start(&tag))?;
+        write_unknown_filter(w, f)?;
     }
     w.write_event(Event::End(BytesEnd::new("ContentKeyUsageRule")))
         .map_err(io)
+}
+
+fn collect_uris(filter: &UnknownFilter, uris: &mut Vec<String>) {
+    if let Some(uri) = filter.namespace_uri()
+        && !uris.iter().any(|u| u == uri)
+    {
+        uris.push(uri.to_owned());
+    }
+    for attr in filter.attributes() {
+        if let Some(uri) = attr.namespace_uri()
+            && !uris.iter().any(|u| u == uri)
+        {
+            uris.push(uri.to_owned());
+        }
+    }
+    for child in filter.children() {
+        collect_uris(child, uris);
+    }
+}
+
+fn prefix_for(uris: &[String], uri: &str) -> String {
+    let i = uris.iter().position(|u| u == uri).unwrap_or(0);
+    format!("uf{i}")
+}
+
+fn write_unknown_filter_node(
+    w: &mut W,
+    filter: &UnknownFilter,
+    uris: &[String],
+    declarations: bool,
+) -> Result<(), Error> {
+    let tag_name = match filter.namespace_uri() {
+        Some(uri) => format!("{}:{}", prefix_for(uris, uri), filter.local_name()),
+        None => filter.local_name().to_owned(),
+    };
+    let mut e = start(&tag_name);
+    if declarations {
+        for (i, uri) in uris.iter().enumerate() {
+            push_attr(&mut e, &format!("xmlns:uf{i}"), uri);
+        }
+    }
+    for attr in filter.attributes() {
+        let name = match attr.namespace_uri() {
+            Some(uri) => format!("{}:{}", prefix_for(uris, uri), attr.local_name()),
+            None => attr.local_name().to_owned(),
+        };
+        push_attr(&mut e, &name, attr.value());
+    }
+    if filter.children().is_empty() && filter.text().is_empty() {
+        return empty(w, e);
+    }
+    w.write_event(Event::Start(e)).map_err(io)?;
+    if !filter.text().is_empty() {
+        w.write_event(Event::Text(BytesText::new(filter.text())))
+            .map_err(io)?;
+    }
+    for child in filter.children() {
+        write_unknown_filter_node(w, child, uris, false)?;
+    }
+    w.write_event(Event::End(BytesEnd::new(tag_name)))
+        .map_err(io)
+}
+
+fn write_unknown_filter(w: &mut W, filter: &UnknownFilter) -> Result<(), Error> {
+    let mut uris = Vec::new();
+    collect_uris(filter, &mut uris);
+    write_unknown_filter_node(w, filter, &uris, true)
 }
 
 fn write_history(w: &mut W, h: &UpdateHistoryItem) -> Result<(), Error> {
@@ -455,13 +519,6 @@ pub(crate) fn write_document(doc: &CpixDocument) -> Result<Vec<u8>, Error> {
     push_attr(&mut root, "xmlns:pskc", NS_PSKC);
     push_attr(&mut root, "xmlns:enc", NS_XENC);
     push_attr(&mut root, "xmlns:ds", NS_DS);
-    if doc
-        .usage_rules()
-        .iter()
-        .any(|r| !r.unknown_filters.is_empty())
-    {
-        push_attr(&mut root, "xmlns:cpixx", NS_UNKNOWN_FILTER);
-    }
     push_opt(&mut root, "id", doc.id());
     push_opt(&mut root, "contentId", doc.content_id());
     push_opt(&mut root, "name", doc.name());

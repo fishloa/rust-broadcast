@@ -32,8 +32,11 @@
 //! (`private("cpix/test-vectors/…")`). Expected decrypted key values and
 //! DRM system ids come from that set's `Readme.md` and `PROVENANCE.md`, not
 //! from this crate's own writer. External-tool tests obtain the document key
-//! with `openssl pkcs12` and `openssl pkeyutl -decrypt` and run only when
-//! `REQUIRE_OPENSSL=1`.
+//! with `openssl pkcs12` and `openssl pkeyutl -decrypt`, and run whenever the
+//! binary is on `PATH` (`REQUIRE_OPENSSL=1` makes absence a hard failure).
+//! Secret key bytes are zeroized on drop as a best-effort measure; callers
+//! that copy bytes borrowed from [`model::KeyBytes::as_bytes`] must clear
+//! their own copies.
 
 #![doc(html_root_url = "https://docs.rs/broadcast-cpix/0.1.0")]
 
@@ -56,7 +59,7 @@ pub use model::{
     AlgorithmParameters, AudioFilter, BitrateFilter, ContentKey, ContentKeyBytes, ContentKeyPeriod,
     CpixDocument, DateTime, DecryptedKey, DeliveryData, DrmSystem, EncryptedValue, Extensions,
     KeyBytes, KeyData, KeyId, KeyPeriodFilter, LabelFilter, MacKeySource, MacMethod, PinPolicy,
-    Playlist, Policy, SecretValue, SignatureInfo, UpdateHistoryItem, UsageRule, VideoFilter,
-    X509Certificate,
+    Playlist, Policy, SecretValue, SignatureInfo, UnknownFilter, UnknownFilterAttr,
+    UpdateHistoryItem, UsageRule, VideoFilter, X509Certificate,
 };
 pub use parse::{parse, parse_str};

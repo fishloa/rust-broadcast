@@ -4,8 +4,13 @@
 //! bounded XML reader sees the bytes; UTF-8 with or without a BOM passes
 //! through unchanged.
 
-use broadcast_common::xml::{Elem, Namespace, read_tree};
+use broadcast_common::xml::{Elem, Namespace, XmlError, read_tree};
+use broadcast_common::xml_chars::namespace_of;
 use broadcast_core::ParseWith;
+use broadcast_core::error::LimitExceeded;
+use quick_xml::NsReader;
+use quick_xml::events::Event;
+use quick_xml::name::{QName, ResolveResult};
 
 use crate::error::{Base64Kind, Error, FieldDetail};
 use crate::limits::Limits;
@@ -60,6 +65,10 @@ const COLON_INDEX: usize = 2;
 const UTF16LE_BOM: [u8; 2] = [0xFF, 0xFE];
 const UTF16BE_BOM: [u8; 2] = [0xFE, 0xFF];
 const ROOT: &str = "CPIX";
+/// Depth of a `ContentKeyUsageRule` below the document root.
+const RULE_DEPTH: usize = 2;
+/// Depth of that rule's `xs:any` filter children.
+const FILTER_DEPTH: usize = 3;
 
 fn child_in<'a>(e: &'a Elem<Ns>, ns: Ns, name: &str) -> Option<&'a Elem<Ns>> {
     e.children.iter().find(|c| c.ns == ns && c.name == name)
@@ -98,10 +107,11 @@ impl Counter {
     fn admit(field: &'static str, n: &mut usize, cap: usize) -> Result<(), Error> {
         *n += 1;
         if *n > cap {
-            Err(Error::InvalidField {
+            Err(Error::Limit(LimitExceeded::new(
                 field,
-                detail: FieldDetail::OutOfRange,
-            })
+                cap.try_into().unwrap_or(u64::MAX),
+                (*n).try_into().unwrap_or(u64::MAX),
+            )))
         } else {
             Ok(())
         }
@@ -621,22 +631,190 @@ fn parse_rule(e: &Elem<Ns>, count: &mut Counter, limits: &Limits) -> Result<Usag
             max_bitrate: u64_attr(c, "maxBitrate")?,
         });
     }
-    // §5.2.13.1: unknown filter children make this rule unusable, but must be
-    // recorded rather than silently discarded. `read_tree` keeps local names
-    // and namespace classes, not prefixes.
-    for c in &e.children {
-        let known = matches!(
-            (c.ns, c.name.as_str()),
-            (
-                Ns::Cpix,
-                "KeyPeriodFilter" | "LabelFilter" | "VideoFilter" | "AudioFilter" | "BitrateFilter"
-            )
-        );
-        if !known {
-            rule.unknown_filters.push(c.name.clone());
+    Ok(rule)
+}
+
+/// One parsed foreign subtree under a usage rule.
+struct ParsedFilter {
+    uri: Option<String>,
+    name: String,
+    attrs: Vec<(Option<String>, String, String)>,
+    children: Vec<ParsedFilter>,
+    text: String,
+}
+
+impl ParsedFilter {
+    fn into_filter(self) -> UnknownFilter {
+        let mut filter = UnknownFilter::new(self.uri, self.name);
+        for (uri, name, value) in self.attrs {
+            filter.push_attribute(UnknownFilterAttr::new(uri, name, value));
+        }
+        for child in self.children {
+            filter.push_child(child.into_filter());
+        }
+        filter.set_text(self.text);
+        filter
+    }
+}
+
+fn make_error(message: impl Into<String>) -> Error {
+    Error::Xml(XmlError::not_well_formed(0, message.into()))
+}
+
+fn uri_of(result: &ResolveResult<'_>) -> Result<Option<String>, Error> {
+    namespace_of(result.clone()).map_err(|e| make_error(e.to_string()))
+}
+
+fn exceed(budget: usize, cap: usize) -> Error {
+    Error::Limit(LimitExceeded::new(
+        "unknown usage-rule filter nodes",
+        cap.try_into().unwrap_or(u64::MAX),
+        budget.try_into().unwrap_or(u64::MAX),
+    ))
+}
+
+/// Read one foreign element (and its subtree) from the resolved event stream.
+fn read_foreign_node(
+    reader: &mut NsReader<&[u8]>,
+    uri: Option<String>,
+    start: quick_xml::events::BytesStart<'_>,
+    empty: bool,
+    budget: &mut usize,
+    cap: usize,
+) -> Result<ParsedFilter, Error> {
+    let name = start.name().local_name().as_ref().to_owned();
+    let mut attrs = Vec::new();
+    for attr in start.attributes().with_checks(false) {
+        let attr = attr.map_err(|_| make_error("invalid unknown-filter attribute"))?;
+        let qname = QName(attr.key.as_ref());
+        let prefix = qname.prefix();
+        let key = attr.key.as_ref();
+        // Namespace declarations bind prefixes; they are not model attributes.
+        if key == "xmlns" || key.starts_with("xmlns:") {
+            continue;
+        }
+        *budget += 1;
+        if *budget > cap {
+            return Err(exceed(*budget, cap));
+        }
+        let attr_uri = match prefix {
+            Some(prefix) => match reader.resolver().resolve_prefix(Some(prefix), false) {
+                ResolveResult::Bound(u) => Some(u.0.to_owned()),
+                _ => None,
+            },
+            None => None,
+        };
+        attrs.push((
+            attr_uri,
+            qname.local_name().as_ref().to_owned(),
+            attr.value.as_ref().to_owned(),
+        ));
+    }
+    let mut children = Vec::new();
+    let mut text = String::new();
+    if !empty {
+        loop {
+            let (ns, event) = reader
+                .read_resolved_event()
+                .map_err(|e| make_error(e.to_string()))?;
+            let child_empty = matches!(&event, Event::Empty(_));
+            match event {
+                Event::Start(child) | Event::Empty(child) => {
+                    let child_uri = uri_of(&ns)?;
+                    children.push(read_foreign_node(
+                        reader,
+                        child_uri,
+                        child,
+                        child_empty,
+                        budget,
+                        cap,
+                    )?);
+                }
+                Event::Text(t) => text.push_str(t.as_ref()),
+                Event::CData(t) => text.push_str(t.as_ref()),
+                Event::End(_) | Event::Eof => break,
+                _ => {}
+            }
         }
     }
-    Ok(rule)
+    // Indentation between child elements is layout, not filter content.
+    let text = if text.trim().is_empty() {
+        String::new()
+    } else {
+        text
+    };
+    Ok(ParsedFilter {
+        uri,
+        name,
+        attrs,
+        children,
+        text,
+    })
+}
+
+/// Read foreign children of usage rules with their original namespace URIs.
+///
+/// `read_tree` classifies namespaces into a closed enum, so it cannot retain
+/// an arbitrary URI. This second pass runs on bytes the bounded reader has
+/// already accepted and is itself bounded by the caller's element budget.
+fn foreign_filters(utf8: &[u8], limits: &Limits) -> Result<Vec<Vec<UnknownFilter>>, Error> {
+    let mut reader = NsReader::from_str(core::str::from_utf8(utf8).unwrap_or(""));
+    let mut result: Vec<Vec<UnknownFilter>> = Vec::new();
+    let mut depth = 0usize;
+    let mut in_rule = false;
+    let mut budget = 0usize;
+    let cap = limits.xml.max_elements;
+    loop {
+        let (ns, event) = reader
+            .read_resolved_event()
+            .map_err(|e| make_error(e.to_string()))?;
+        let is_empty = matches!(&event, Event::Empty(_));
+        match event {
+            Event::Start(start) | Event::Empty(start) => {
+                let name = start.name().local_name().as_ref().to_owned();
+                let uri = uri_of(&ns)?;
+                let is_rule = depth == RULE_DEPTH
+                    && uri.as_deref() == Some(NS_CPIX)
+                    && name == "ContentKeyUsageRule";
+                if is_rule {
+                    in_rule = true;
+                    result.push(Vec::new());
+                }
+                let foreign =
+                    in_rule && depth == FILTER_DEPTH && !matches!(uri.as_deref(), Some(NS_CPIX));
+                if foreign {
+                    budget += 1;
+                    if budget > cap {
+                        return Err(exceed(budget, cap));
+                    }
+                    let node = read_foreign_node(
+                        &mut reader,
+                        uri.clone(),
+                        start,
+                        is_empty,
+                        &mut budget,
+                        cap,
+                    )?;
+                    if let Some(last) = result.last_mut() {
+                        last.push(node.into_filter());
+                    }
+                    continue;
+                }
+                if !is_empty {
+                    depth += 1;
+                }
+            }
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                if depth < FILTER_DEPTH {
+                    in_rule = false;
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(result)
 }
 
 fn parse_history(
@@ -811,7 +989,12 @@ fn transcode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
 pub fn parse(bytes: &[u8], limits: &Limits) -> Result<CpixDocument, Error> {
     let utf8 = transcode(bytes)?;
     let root = read_tree::<Ns>(&utf8, ROOT, &limits.xml)?;
-    from_tree(&root, limits)
+    let mut doc = from_tree(&root, limits)?;
+    let foreign = foreign_filters(&utf8, limits)?;
+    for (rule, filters) in doc.usage_rules_mut().iter_mut().zip(foreign) {
+        rule.unknown_filters = filters;
+    }
+    Ok(doc)
 }
 
 /// Parse CPIX text with the caller's limits.

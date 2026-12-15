@@ -25,6 +25,7 @@ quick-xml = { workspace = true }
 sha2 = { version = "0.10", default-features = false }
 subtle = { version = "2", default-features = false }
 thiserror = { version = "2", default-features = false }
+zeroize = { version = "1", default-features = false }
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }

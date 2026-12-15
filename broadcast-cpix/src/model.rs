@@ -8,10 +8,15 @@
 //! §5.2.13.1 requires an unrecognised usage-rule filter to make the rule
 //! *unusable* without invalidating the rest of the document. Such children are
 //! recorded in [`UsageRule::unknown_filters`] rather than silently dropped.
+//!
+//! Secret key bytes are zeroized on drop as a best-effort defence: [`KeyBytes`]
+//! lends its bytes through [`KeyBytes::as_bytes`], so copies the caller makes
+//! of a borrow cannot be traced and wiped by this crate.
 
 use std::fmt;
 
 use broadcast_core::cenc::CencScheme;
+use zeroize::Zeroize;
 
 use crate::error::Error;
 
@@ -127,6 +132,12 @@ impl KeyBytes {
     }
 }
 
+impl Drop for KeyBytes {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
 impl fmt::Debug for KeyBytes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("KeyBytes(<redacted>)")
@@ -163,6 +174,12 @@ impl DecryptedKey {
     #[must_use]
     pub fn key(&self) -> &ContentKeyBytes {
         &self.key
+    }
+}
+
+impl Drop for DecryptedKey {
+    fn drop(&mut self) {
+        self.key.0.zeroize();
     }
 }
 
@@ -422,13 +439,14 @@ pub struct ContentKey {
     pub data: KeyData,
 }
 
-// The legacy-text flag is a parse warning, not part of key identity: the
-// canonical writer emits base64, so a round-trip intentionally clears it.
+// The legacy-text flag describes how the source text encoded the IV, so two
+// keys that differ only in that parse warning are different models.
 impl PartialEq for ContentKey {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
             && self.kid == other.kid
             && self.explicit_iv == other.explicit_iv
+            && self.explicit_iv_is_legacy_text == other.explicit_iv_is_legacy_text
             && self.depends_on_key == other.depends_on_key
             && self.common_encryption_scheme == other.common_encryption_scheme
             && self.data == other.data
@@ -812,6 +830,9 @@ impl CpixDocument {
     pub fn usage_rules(&self) -> &[UsageRule] {
         &self.usage_rules
     }
+    pub(crate) fn usage_rules_mut(&mut self) -> &mut Vec<UsageRule> {
+        &mut self.usage_rules
+    }
     /// Metadata of the corresponding CPIX list element.
     #[must_use]
     pub fn update_history_item_list_meta(&self) -> &ListMeta {
@@ -1011,6 +1032,133 @@ pub struct BitrateFilter {
     pub max_bitrate: Option<u64>,
 }
 
+/// One attribute of an unrecognised usage-rule filter.
+///
+/// The namespace URI is `None` for an unprefixed attribute. The local name
+/// and value are preserved exactly as read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnknownFilterAttr {
+    namespace_uri: Option<String>,
+    name: String,
+    value: String,
+}
+
+impl UnknownFilterAttr {
+    /// Build an attribute record.
+    #[must_use]
+    pub fn new(
+        namespace_uri: Option<String>,
+        name: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Self {
+        Self {
+            namespace_uri,
+            name: name.into(),
+            value: value.into(),
+        }
+    }
+
+    /// The attribute's namespace URI, if it was prefixed.
+    #[must_use]
+    pub fn namespace_uri(&self) -> Option<&str> {
+        self.namespace_uri.as_deref()
+    }
+
+    /// The attribute's local name.
+    #[must_use]
+    pub fn local_name(&self) -> &str {
+        &self.name
+    }
+
+    /// The attribute's value.
+    #[must_use]
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+}
+
+/// A preserved, unrecognised `xs:any` filter child of a usage rule (§5.2.13.1).
+///
+/// Prefixes are a writer choice: the original namespace URI, local name,
+/// attributes and character data are what the model preserves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnknownFilter {
+    namespace_uri: Option<String>,
+    local_name: String,
+    attributes: Vec<UnknownFilterAttr>,
+    children: Vec<UnknownFilter>,
+    text: String,
+}
+
+impl UnknownFilter {
+    /// Build a filter record.
+    #[must_use]
+    pub fn new(namespace_uri: Option<String>, local_name: impl Into<String>) -> Self {
+        Self {
+            namespace_uri,
+            local_name: local_name.into(),
+            attributes: Vec::new(),
+            children: Vec::new(),
+            text: String::new(),
+        }
+    }
+
+    /// The element's namespace URI, if it had one.
+    #[must_use]
+    pub fn namespace_uri(&self) -> Option<&str> {
+        self.namespace_uri.as_deref()
+    }
+
+    /// The element's local name, independent of the source prefix.
+    #[must_use]
+    pub fn local_name(&self) -> &str {
+        &self.local_name
+    }
+
+    /// All attributes in document order.
+    #[must_use]
+    pub fn attributes(&self) -> &[UnknownFilterAttr] {
+        &self.attributes
+    }
+
+    /// Nested child elements in document order.
+    #[must_use]
+    pub fn children(&self) -> &[UnknownFilter] {
+        &self.children
+    }
+
+    /// Direct character data.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Add an attribute.
+    pub fn push_attribute(&mut self, attr: UnknownFilterAttr) {
+        self.attributes.push(attr);
+    }
+
+    /// Add a nested child element.
+    pub fn push_child(&mut self, child: UnknownFilter) {
+        self.children.push(child);
+    }
+
+    pub(crate) fn set_text(&mut self, text: String) {
+        self.text = text;
+    }
+}
+
+impl fmt::Display for UnknownFilter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(uri) = self.namespace_uri.as_deref() {
+            write!(f, "{{{uri}}}")?;
+        }
+        f.write_str(&self.local_name)
+    }
+}
+
 /// One `cpix:ContentKeyUsageRule` (§5.2.12).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1032,8 +1180,9 @@ pub struct UsageRule {
     /// Bitrate filters (OR'd).
     pub bitrate_filters: Vec<BitrateFilter>,
     /// Unrecognised `xs:any` filter children (§5.2.13.1); any rule carrying
-    /// one is unusable for key mapping.
-    pub unknown_filters: Vec<String>,
+    /// one is unusable for key mapping. Namespace URI, attributes and content
+    /// survive a parse/write round-trip.
+    pub unknown_filters: Vec<UnknownFilter>,
 }
 
 impl UsageRule {

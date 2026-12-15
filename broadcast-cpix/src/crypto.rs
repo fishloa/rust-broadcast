@@ -4,7 +4,8 @@
 //! Both keys are unwrapped by the caller (normally from the RSA-OAEP-encrypted
 //! `DeliveryData/DocumentKey` and `MACMethod/Key` with the recipient's private
 //! key); this crate has no RSA dependency. [`DeliveryKeys`] carries those
-//! already-unwrapped secrets and deliberately redacts them in `Debug`.
+//! already-unwrapped secrets, redacts them in `Debug` and zeroes them on drop
+//! (best effort: borrowed bytes can outlive the wrapper).
 //! HMAC-SHA512 over each encrypted content key's `CipherValue` is verified
 //! before AES-256-CBC decryption. Documents with no delivery data and only
 //! `PlainValue` keys are returned unchanged.
@@ -15,6 +16,7 @@ use hmac::{Hmac, Mac};
 use sha2::Sha512;
 
 use subtle::ConstantTimeEq;
+use zeroize::Zeroize;
 
 use crate::error::Error;
 use crate::model::{CpixDocument, DecryptedKey, KeyBytes, MacMethod};
@@ -62,6 +64,13 @@ impl DeliveryKeys {
     }
 }
 
+impl Drop for DeliveryKeys {
+    fn drop(&mut self) {
+        self.document_key.zeroize();
+        self.mac_key.zeroize();
+    }
+}
+
 impl std::fmt::Debug for DeliveryKeys {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("DeliveryKeys(<redacted>)")
@@ -96,12 +105,12 @@ fn decrypt_iv_prefixed(key: &[u8; DOCUMENT_KEY_LEN], blob: &[u8]) -> Option<Vec<
 
 /// Decrypt all content keys available to one recipient.
 ///
-/// `keys` holds the caller-unwrapped document and MAC keys. `MACMethod@Algorithm`
-/// must name HMAC-SHA512, and `DocumentKey@Algorithm`, when present, must name
-/// RSA-OAEP-MGF1P or be absent (the spec default; see
-/// `private/specs-verified/dash/cpix/cpix-2.3-dashif.md` §9.4 and
-/// `private/specs-verified/dash/cpix/cpix-2.3-key-data-structure.md`
-/// `DeliveryData`). Clear `PlainValue` keys are returned unchanged.
+/// `keys` is `None` only for a clear `PlainValue`-only document with no
+/// delivery data; otherwise it must carry both caller-unwrapped keys.
+/// `MACMethod@Algorithm` must name HMAC-SHA512, and `DocumentKey@Algorithm`,
+/// when present, must name RSA-OAEP-MGF1P or be absent (the spec default;
+/// see `private/specs-verified/dash/cpix/cpix-2.3-dashif.md` §9.4).
+/// Clear `PlainValue` keys are returned unchanged.
 ///
 /// # Errors
 /// [`Error::MissingRecipient`], [`Error::MissingField`], [`Error::MacMismatch`]
@@ -110,9 +119,9 @@ fn decrypt_iv_prefixed(key: &[u8; DOCUMENT_KEY_LEN], blob: &[u8]) -> Option<Vec<
 pub fn decrypt_content_key(
     doc: &CpixDocument,
     recipient_index: usize,
-    keys: &DeliveryKeys,
+    keys: Option<&DeliveryKeys>,
 ) -> Result<Vec<DecryptedKey>, Error> {
-    let Some(recipient) = doc.delivery_data().get(recipient_index) else {
+    let Some(keys) = keys else {
         if doc.delivery_data().is_empty()
             && doc
                 .content_keys()
@@ -136,6 +145,11 @@ pub fn decrypt_content_key(
             index: recipient_index,
         });
     };
+    let Some(recipient) = doc.delivery_data().get(recipient_index) else {
+        return Err(Error::MissingRecipient {
+            index: recipient_index,
+        });
+    };
     let method = recipient.mac_method.as_ref().ok_or(Error::MissingField {
         index: recipient_index,
         field: "MACMethod",
@@ -146,11 +160,8 @@ pub fn decrypt_content_key(
         }
     };
     reject("MACMethod/Algorithm", algorithm, HMAC_SHA512)?;
-    // The RSA wrapping algorithm lives in the nested
-    // `Data/Secret/EncryptedValue/EncryptionMethod@Algorithm`, not in
-    // `DocumentKey@Algorithm` (which names the unwrapped symmetric cipher in
-    // the vectors). §9.4's default wrapping is RSA-OAEP-MGF1P; an absent URI
-    // means that default. Never silently fall back to AES-CBC here.
+    // The wrapping algorithm lives in the nested encryption method; an absent
+    // DocumentKey@Algorithm means the §9.4 RSA-OAEP default.
     let wrapping = recipient.document_key.algorithm.as_str();
     if !wrapping.is_empty() {
         reject("DocumentKey wrapping algorithm", wrapping, RSA_OAEP_MGF1P)?;
@@ -194,16 +205,4 @@ pub fn decrypt_content_key(
         }
     }
     Ok(out)
-}
-
-/// Return the clear and decrypted content keys for one recipient.
-///
-/// This is an alias of [`decrypt_content_key`] for callers that prefer a name
-/// describing the result rather than the operation.
-pub fn all_content_keys(
-    doc: &CpixDocument,
-    recipient_index: usize,
-    keys: &DeliveryKeys,
-) -> Result<Vec<DecryptedKey>, Error> {
-    decrypt_content_key(doc, recipient_index, keys)
 }

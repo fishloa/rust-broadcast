@@ -509,6 +509,7 @@ dependencies = [
  "subtle",
  "test-fixtures",
  "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
