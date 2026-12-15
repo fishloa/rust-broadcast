@@ -326,6 +326,7 @@ dependencies = [
 name = "differential-sweep"
 version = "0.0.0"
 dependencies = [
+ "broadcast-bitstream",
  "broadcast-common",
  "broadcast-core",
  "broadcast-dash",
