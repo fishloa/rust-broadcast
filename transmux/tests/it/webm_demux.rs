@@ -1375,7 +1375,7 @@ fn opus_channel_mapping_table_short_by_one_byte_is_an_error() {
     let bytes = crate::webm_build::file(&tracks, &[(1, &[0xAA])]);
     let err = demux_webm(&bytes).expect_err("a head short of its mapping table must not parse");
     let cause = match err {
-        Error::NoMatroskaPlayableTrack { causes, .. } => causes[0].1,
+        Error::NoMatroskaPlayableTrack { causes, .. } => causes[0].cause.expect("wire cause"),
         other => panic!("expected no playable track, got {other:?}"),
     };
     match cause {
@@ -1675,20 +1675,27 @@ fn a_vp8_track_is_configured_from_the_first_key_frame_that_parses() {
         (synth_mkv::KEYFRAME, &VP8_GOOD_KEYFRAME),
         (0, &VP8_INTERFRAME),
     ]);
-    let err =
-        demux_webm(&bytes).expect_err("a VP8 track whose first key frame cannot configure it");
-    let cause = match err {
-        Error::NoMatroskaPlayableTrack { causes, .. } => causes[0].1,
-        other => panic!("expected no playable track, got {other:?}"),
+    let media = demux_webm(&bytes).expect("one unreadable key frame must not refuse the track");
+    let CodecConfig::Vp8 { width, height, .. } = &media.tracks[0].spec.config else {
+        panic!("track is not VP8: {:?}", media.tracks[0].spec.config);
     };
-    match cause {
-        broadcast_core::error::WireError::BufferTooShort(short) => {
-            assert_eq!(short.what, "VP8 key-frame header");
-            assert_eq!(short.need, 10);
-            assert_eq!(short.have, 9);
-        }
-        other => panic!("expected the first key-frame failure, got {other:?}"),
-    }
+    assert_eq!((*width, *height), (320, 240));
+    assert_eq!(
+        media.tracks[0].samples.len(),
+        2,
+        "the key frame that configures and the frame after it play; the skipped ones do not"
+    );
+    let dropped: Vec<u64> = media
+        .damages
+        .iter()
+        .filter(|d| d.kind() == broadcast_core::damage::DamageKind::MediaUnitDropped)
+        .map(|d| d.location().ordinal().unwrap_or(1))
+        .collect();
+    assert_eq!(
+        dropped,
+        [0, 1],
+        "the unreadable key frame is reported at once by its ordinal, the frame after it when the track announces"
+    );
 }
 
 #[test]

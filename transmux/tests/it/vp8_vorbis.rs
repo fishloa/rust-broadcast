@@ -30,7 +30,7 @@ fn sole_cause(err: Error) -> WireError {
     match err {
         Error::NoMatroskaPlayableTrack { causes, .. } => causes
             .first()
-            .map(|(_, cause)| *cause)
+            .map(|abandoned| abandoned.cause.expect("wire cause"))
             .expect("one dropped track"),
         other => panic!("expected no playable track, got {other:?}"),
     }
