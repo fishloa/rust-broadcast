@@ -243,6 +243,13 @@ impl Demux {
         }
     }
 
+    fn map_matroska(error: transmux::Error) -> FileReaderError {
+        match error {
+            transmux::Error::NoMatroskaPlayableTrack { .. } => FileReaderError::NoPlayableSamples,
+            other => FileReaderError::Demux(other),
+        }
+    }
+
     fn feed(&mut self, input: FileInput<'_>) -> Result<(), FileReaderError> {
         match (self, input) {
             (Demux::Ts(demux), FileInput::Bytes(bytes)) => {
@@ -259,7 +266,7 @@ impl Demux {
                 .map_err(FileReaderError::Demux),
             (Demux::Matroska(demux), FileInput::At { offset, bytes }) => demux
                 .feed(MatroskaInput::At { offset, bytes }, stage::Instant::ZERO)
-                .map_err(FileReaderError::Demux),
+                .map_err(Self::map_matroska),
             (demux, input) => Err(FileReaderError::WrongInput {
                 container: demux.container_name(),
                 input: input.name(),
@@ -283,7 +290,7 @@ impl Demux {
             Demux::Flv(demux) => demux.finish().map_err(FileReaderError::Flv),
             Demux::Mp4(demux) => demux.finish().map_err(FileReaderError::Demux),
             Demux::Ps(demux) => demux.finish().map_err(FileReaderError::Demux),
-            Demux::Matroska(demux) => demux.finish().map_err(FileReaderError::Demux),
+            Demux::Matroska(demux) => demux.finish().map_err(Self::map_matroska),
         }
     }
 

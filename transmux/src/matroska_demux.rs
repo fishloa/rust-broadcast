@@ -1884,6 +1884,7 @@ mod tests {
     use super::*;
     use crate::collect::Collected as Media;
     use alloc::vec;
+    use broadcast_core::Serialize;
 
     /// webm_demux's `nominal_duration_skips_a_zero_frame_pair`: a same-timestamp
     /// pair contributes no interval, so the cadence comes from the next pair.
@@ -2047,7 +2048,30 @@ mod tests {
         let mut cluster_body = vec![0xE7, 0x81, 0x00];
         cluster_body.extend_from_slice(&[0xA3, 0x87]);
         cluster_body.extend_from_slice(&block_payload);
-        let mut segment_body = vec![0x16, 0x54, 0xAE, 0x6B, 0x80];
+        let info =
+            broadcast_matroska::writer::info_element(&broadcast_matroska::writer::InfoSpec {
+                timestamp_scale_ns: 1_000_000,
+                duration_ticks: 0.0,
+                muxing_app: "test",
+                writing_app: "test",
+            })
+            .expect("info");
+        let spec = broadcast_matroska::writer::TrackSpec {
+            track_number: 1,
+            track_uid: 1,
+            track_type: 2,
+            codec_id: "A_OPUS",
+            codec_private: Some(b"OpusHead\x01\x02\x38\x01\x80\xBB\x00\x00\x00\x00\x00"),
+            default_duration_ns: None,
+            codec_delay_ns: None,
+            seek_pre_roll_ns: None,
+            video: None,
+            audio: Some((2, 48_000.0)),
+        };
+        let specs = [spec];
+        let tracks = broadcast_matroska::writer::tracks_element(&specs).expect("tracks");
+        let mut segment_body = info.try_to_bytes().expect("info bytes");
+        segment_body.extend_from_slice(&tracks.try_to_bytes().expect("tracks bytes"));
         segment_body.extend_from_slice(&[0x1F, 0x43, 0xB6, 0x75, 0x80 | cluster_body.len() as u8]);
         segment_body.extend_from_slice(&cluster_body);
         let mut file = vec![0x1A, 0x45, 0xDF, 0xA3, 0x80];
