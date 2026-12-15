@@ -63,6 +63,8 @@
 
 ### Fixed
 
+- VP9 `vpcC` checks take caller-supplied limits and parse every frame of a superframe through the tracked state, so SVC layers are compared once per field (#4543).
+
 - VP9 `vpcC` signalling: chromaSubsampling 0 and 1 both mean 4:2:0, a mismatch is reported when either subsampling bit differs, unknown bitstream range is not compared, and findings are deduplicated per field (#4543).
 
 - TS scrambled packets are no longer fed to the PES, SPS, key-frame and codec-signalling diagnostics, and the AVC/HEVC length-prefix check skips protected samples: neither reports a finding parsed from ciphertext (#4599).

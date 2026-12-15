@@ -59,6 +59,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Fixed
 
+- VP9 superframe sizes follow the published vector layout; `header_size_in_bytes == 0` follows the §6.1 padding path; a marker without a repeated index header is one frame (#4543).
+
 - VP9 Annex B superframe sizes are read little-endian (libvpx de facto layout, erratum in `vp9-03`); a malformed index is a typed error and every frame marker is checked (#4543).
 
 - VP9 Annex B superframe sizes are read least-significant byte first, as libvpx writes them and FFmpeg's `vp9_superframe_split` reads them; the byte-exact serializer matches (#4543).
