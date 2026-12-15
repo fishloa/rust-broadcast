@@ -18,23 +18,6 @@ pub type Result<T> = core::result::Result<T, Error>;
 // No longer `Eq` (only `PartialEq`): `Error::HlsAttrValue` wraps
 // `broadcast_hls::Error`, which itself carries a non-`Eq` `f64` (issue
 // #1140 T12 decimal validation).
-/// One track the Matroska demuxer dropped, with the reason it can never be
-/// announced. Carried by [`Error::NoMatroskaPlayableTrack`].
-#[derive(Debug, PartialEq, Clone)]
-#[non_exhaustive]
-pub struct AbandonedTrack {
-    /// The track the demuxer had reserved for the dropped `TrackEntry`.
-    pub track_id: TrackId,
-    /// Why the track was dropped.
-    pub reason: AbandonReason,
-    /// The wire cause when the reason is a configuration failure.
-    pub cause: Option<WireError>,
-}
-
-/// Error variants that parsers + builders can return.
-///
-/// Spec references inside `#[error(...)]` strings quote clauses from
-/// ISO/IEC 14496-12:2026 (§4.2) where applicable.
 #[derive(Debug, Error, PartialEq, Clone)]
 #[non_exhaustive]
 pub enum Error {
@@ -834,6 +817,19 @@ pub enum Error {
         /// The `main_adaptation_set_id` supplied by the caller.
         main_adaptation_set_id: u32,
     },
+}
+
+/// One track the Matroska demuxer dropped, with the reason it can never be
+/// announced. Carried by [`Error::NoMatroskaPlayableTrack`].
+#[derive(Debug, PartialEq, Clone)]
+#[non_exhaustive]
+pub struct AbandonedTrack {
+    /// The track the demuxer had reserved for the dropped `TrackEntry`.
+    pub track_id: TrackId,
+    /// Why the track was dropped.
+    pub reason: AbandonReason,
+    /// The wire cause when the reason is a configuration failure.
+    pub cause: Option<WireError>,
 }
 
 // The codec bitstream layer below this crate has its own error type. Its
