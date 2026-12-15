@@ -15,7 +15,7 @@ use broadcast_core::error::LimitExceeded;
 use broadcast_cpix::DeliveryKeys;
 use broadcast_cpix::crypto::decrypt_content_key;
 use broadcast_cpix::model::{CpixDocument, DecryptedKey, KeyId, MacMethod, SecretValue};
-use broadcast_cpix::parse::Ns;
+use broadcast_cpix::parse::NS_DS;
 use broadcast_cpix::{Error, Limits, Profile, parse};
 
 fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
@@ -564,25 +564,113 @@ fn unknown_usage_rule_filters_are_recorded_and_round_trip() {
     assert_eq!(again.children()[0].attributes()[0].value(), "y");
 }
 
+fn with_filter_in_first_rule(filter: &str) -> String {
+    let xml =
+        String::from_utf8(std::fs::read(fixture_path("UsageRulesBasedOnLabels.xml")).unwrap())
+            .unwrap();
+    let start = xml
+        .find("<ContentKeyUsageRule")
+        .expect("fixture has a usage rule");
+    let end = xml[start..]
+        .find("</ContentKeyUsageRule>")
+        .expect("rule end")
+        + start;
+    format!("{}{filter}{}", &xml[..end], &xml[end..])
+}
+
+fn assert_stable_round_trip(edited: &str) -> broadcast_cpix::CpixDocument {
+    let first = parse(edited.as_bytes(), &limits()).expect("parse edited vector");
+    let written = first.to_xml().unwrap();
+    let second = parse(&written, &limits()).unwrap();
+    assert_eq!(first.usage_rules(), second.usage_rules());
+    let rewritten = second.to_xml().unwrap();
+    assert_eq!(
+        String::from_utf8(rewritten).unwrap(),
+        String::from_utf8(written).unwrap(),
+        "write(parse(write(x))) must equal write(x)"
+    );
+    first
+}
+
+#[test]
+fn cpix_and_no_namespace_unknown_filters_are_recorded_and_round_trip() {
+    for (filter, uri) in [
+        (r#"<CustomFilter v="x"/>"#, Some("urn:dashif:org:cpix")),
+        (r#"<CustomFilter xmlns="" v="x"/>"#, None),
+        (
+            r#"<LabelFilter xmlns="urn:example:other" label="Audio"/>"#,
+            Some("urn:example:other"),
+        ),
+    ] {
+        let doc = assert_stable_round_trip(&with_filter_in_first_rule(filter));
+        let rule = &doc.usage_rules()[0];
+        assert_eq!(rule.unknown_filters.len(), 1, "{filter}");
+        assert_eq!(rule.unknown_filters[0].namespace_uri(), uri, "{filter}");
+        assert_eq!(
+            rule.unknown_filters[0].attributes()[0].namespace_uri(),
+            None
+        );
+    }
+}
+
+#[test]
+fn unknown_filter_values_are_unescaped_and_written_back_escaped_once() {
+    let edited = with_filter_in_first_rule(
+        r#"<x:CustomFilter xmlns:x="urn:example:cpix:filter" xmlns:y="urn:example:y" mode="a&amp;b" y:q="&lt;&#65;&gt;" xml:lang="en">t&amp;u&#65;</x:CustomFilter>"#,
+    );
+    let doc = assert_stable_round_trip(&edited);
+    let filter = &doc.usage_rules()[0].unknown_filters[0];
+    assert_eq!(filter.attributes()[0].value(), "a&b");
+    assert_eq!(
+        filter.attributes()[1].namespace_uri(),
+        Some("urn:example:y")
+    );
+    assert_eq!(filter.attributes()[1].value(), "<A>");
+    assert_eq!(
+        filter.attributes()[2].namespace_uri(),
+        Some("http://www.w3.org/XML/1998/namespace")
+    );
+    assert_eq!(filter.text(), "t&uA");
+    let out = String::from_utf8(doc.to_xml().unwrap()).unwrap();
+    assert!(out.contains(r#"mode="a&amp;b""#), "{out}");
+    assert!(out.contains(">t&amp;uA<"), "{out}");
+    assert!(!out.contains("&amp;amp;"), "{out}");
+}
+
+#[test]
+fn unknown_filter_mixed_content_round_trips() {
+    let edited = with_filter_in_first_rule(
+        "<x:F xmlns:x=\"urn:example:f\">\n  lead <x:G a=\"1\">inner</x:G>\n  <H xmlns=\"\"/>\n</x:F>",
+    );
+    let doc = assert_stable_round_trip(&edited);
+    let filter = &doc.usage_rules()[0].unknown_filters[0];
+    assert_eq!(filter.children().len(), 2);
+    assert_eq!(filter.children()[0].text(), "inner");
+    assert_eq!(filter.children()[1].namespace_uri(), None);
+}
+
 #[test]
 fn writer_output_preserves_element_and_attribute_sets() {
     use broadcast_common::xml::read_tree;
     use std::collections::BTreeSet;
 
-    fn shape(e: &broadcast_common::xml::Elem<Ns>, out: &mut Vec<(String, BTreeSet<String>)>) {
-        if e.ns == Ns::Ds && e.name == "Signature" {
+    fn shape(e: &broadcast_common::xml::Elem<()>, out: &mut Vec<(String, BTreeSet<String>)>) {
+        if e.ns_uri.as_deref() == Some(NS_DS) && e.name == "Signature" {
             return;
         }
         out.push((
-            format!("{:?}/{}", e.ns, e.name),
-            e.attrs.iter().map(|a| a.name.clone()).collect(),
+            format!("{:?}/{}", e.ns_uri, e.name),
+            e.attrs
+                .iter()
+                .map(|a| format!("{:?}/{}", a.ns_uri, a.name))
+                .collect(),
         ));
         for c in &e.children {
             shape(c, out);
         }
     }
 
-    fn tree(bytes: &[u8], limits: &Limits) -> broadcast_common::xml::Elem<Ns> {
+    fn tree(bytes: &[u8], limits: &Limits) -> broadcast_common::xml::Elem<()> {
         let utf8 = if bytes.starts_with(&[0xFF, 0xFE]) {
             let units = bytes[2..]
                 .chunks_exact(2)
@@ -593,7 +681,7 @@ fn writer_output_preserves_element_and_attribute_sets() {
         } else {
             bytes.to_vec()
         };
-        read_tree::<Ns>(&utf8, "CPIX", &limits.xml).unwrap()
+        read_tree::<()>(&utf8, "CPIX", &limits.xml).unwrap()
     }
 
     for (name, bytes) in fixtures() {

@@ -272,62 +272,89 @@ fn ambiguity_test_from_mutated_real_labels_vector_names_track_and_kids() {
     }
 }
 
+/// Both spellings of an unrecognised filter (§5.2.13.1): one in the CPIX
+/// namespace itself and one in a foreign namespace.
+const UNKNOWN_FILTERS: [(&str, &str); 2] = [
+    (r#"<CustomFilter value="x" />"#, "urn:dashif:org:cpix"),
+    (
+        r#"<ext:CustomFilter xmlns:ext="urn:example:unknown" value="x" />"#,
+        "urn:example:unknown",
+    ),
+];
+
 #[test]
 fn unknown_filter_from_mutated_real_labels_vector_is_unusable() {
-    let mut text = vector("UsageRulesBasedOnLabels.xml");
-    // Mutation: add an unrecognised filter child to a rule for a DIFFERENT
-    // kid. Per CPIX 2.3 §5.2.13.1 the rule is unusable: it must neither map
-    // that key nor broaden matching for the real `Audio` rule.
-    let extra = format!(
-        "<ContentKeyUsageRule kid=\"{LABELS_OTHER_KID}\"><LabelFilter label=\"Audio\" /><ext:CustomFilter xmlns:ext=\"urn:example:unknown\" value=\"x\" /></ContentKeyUsageRule>"
-    );
-    text = text.replace(
-        "</ContentKeyUsageRuleList>",
-        &format!("{extra}</ContentKeyUsageRuleList>"),
-    );
-    let doc = parse_str(&text, &limits()).expect("parse mutated labels vector");
-    assert!(
-        doc.usage_rules()
-            .iter()
-            .any(|rule| !rule.unknown_filters.is_empty())
-    );
-    let unknown = doc
-        .usage_rules()
-        .iter()
-        .flat_map(|rule| rule.unknown_filters.iter())
-        .next()
-        .expect("typed unknown filter");
-    assert_eq!(unknown.namespace_uri(), Some("urn:example:unknown"));
-    assert_eq!(unknown.local_name(), "CustomFilter");
-    assert_eq!(unknown.attributes().len(), 1);
-    assert_eq!(unknown.attributes()[0].local_name(), "value");
-    assert_eq!(unknown.attributes()[0].value(), "x");
-    assert!(unknown.children().is_empty());
-    assert_eq!(unknown.text(), "");
-    let keys = fake_keys(&doc);
-    let facts = TrackFacts::new(false).with_labels(vec!["Audio".into()]);
-    let result = plan_from_keys(&doc, &keys, &[facts], &xml_limits())
-        .expect("unknown filter must be ignored");
-    assert_eq!(kid_text(result.tracks[0].kid), LABELS_KID);
+    for (filter, uri) in UNKNOWN_FILTERS {
+        let mut text = vector("UsageRulesBasedOnLabels.xml");
+        // Mutation: add an unrecognised filter child to a rule for a DIFFERENT
+        // kid. Per CPIX 2.3 §5.2.13.1 the rule is unusable: it must neither map
+        // that key nor broaden matching for the real `Audio` rule.
+        let extra = format!(
+            "<ContentKeyUsageRule kid=\"{LABELS_OTHER_KID}\"><LabelFilter label=\"Audio\" />{filter}</ContentKeyUsageRule>"
+        );
+        text = text.replace(
+            "</ContentKeyUsageRuleList>",
+            &format!("{extra}</ContentKeyUsageRuleList>"),
+        );
+        let parsed = parse_str(&text, &limits()).expect("parse mutated labels vector");
+        let rewritten = parse_str(
+            &String::from_utf8(parsed.to_xml().unwrap()).unwrap(),
+            &limits(),
+        )
+        .expect("parse written document");
+        assert_eq!(parsed.usage_rules(), rewritten.usage_rules(), "{filter}");
+        for doc in [parsed, rewritten] {
+            assert!(
+                doc.usage_rules()
+                    .iter()
+                    .any(|rule| !rule.unknown_filters.is_empty())
+            );
+            let unknown = doc
+                .usage_rules()
+                .iter()
+                .flat_map(|rule| rule.unknown_filters.iter())
+                .next()
+                .expect("typed unknown filter");
+            assert_eq!(unknown.namespace_uri(), Some(uri));
+            assert_eq!(unknown.local_name(), "CustomFilter");
+            assert_eq!(unknown.attributes().len(), 1);
+            assert_eq!(unknown.attributes()[0].local_name(), "value");
+            assert_eq!(unknown.attributes()[0].value(), "x");
+            assert!(unknown.children().is_empty());
+            assert_eq!(unknown.text(), "");
+            let keys = fake_keys(&doc);
+            let facts = TrackFacts::new(false).with_labels(vec!["Audio".into()]);
+            let result = plan_from_keys(&doc, &keys, &[facts], &xml_limits())
+                .expect("unknown filter must be ignored");
+            assert_eq!(kid_text(result.tracks[0].kid), LABELS_KID);
+        }
 
-    // The unusable rule alone also cannot select its own key.
-    let mut only_unknown = String::from(
-        r#"<CPIX xmlns="urn:dashif:org:cpix" xmlns:pskc="urn:ietf:params:xml:ns:keyprov:pskc">
+        // The unusable rule alone also cannot select its own key.
+        let mut only_unknown = format!(
+            r#"<CPIX xmlns="urn:dashif:org:cpix" xmlns:pskc="urn:ietf:params:xml:ns:keyprov:pskc">
           <ContentKeyList><ContentKey kid="37e3de05-9a3b-4c69-8970-63c17a95e0b7"><Data><pskc:Secret><pskc:PlainValue>3rWoHYasQubO6HbJGrGtLw==</pskc:PlainValue></pskc:Secret></Data></ContentKey></ContentKeyList>
-          <ContentKeyUsageRuleList><ContentKeyUsageRule kid="37e3de05-9a3b-4c69-8970-63c17a95e0b7"><ext:CustomFilter xmlns:ext="urn:example:unknown" value="x"/></ContentKeyUsageRule></ContentKeyUsageRuleList>
+          <ContentKeyUsageRuleList><ContentKeyUsageRule kid="37e3de05-9a3b-4c69-8970-63c17a95e0b7">{filter}</ContentKeyUsageRule></ContentKeyUsageRuleList>
         </CPIX>"#,
-    );
-    only_unknown.push(' ');
-    let doc = parse_str(&only_unknown, &limits()).unwrap();
-    assert!(matches!(
-        plan_from_keys(
-            &doc,
-            &fake_keys(&doc),
-            &[TrackFacts::new(false)],
-            &xml_limits()
-        ),
-        Err(Error::CpixNoKeyForTrack { track: 0, .. })
-    ));
+        );
+        only_unknown.push(' ');
+        let doc = parse_str(&only_unknown, &limits()).unwrap();
+        let rewritten = parse_str(
+            &String::from_utf8(doc.to_xml().unwrap()).unwrap(),
+            &limits(),
+        )
+        .unwrap();
+        for doc in [doc, rewritten] {
+            assert!(matches!(
+                plan_from_keys(
+                    &doc,
+                    &fake_keys(&doc),
+                    &[TrackFacts::new(false)],
+                    &xml_limits()
+                ),
+                Err(Error::CpixNoKeyForTrack { track: 0, .. })
+            ));
+        }
+    }
 }
 
 #[test]

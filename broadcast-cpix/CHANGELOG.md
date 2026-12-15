@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `all_content_keys` alias was removed. `ContentKey` equality now includes the
   `explicitIV` legacy-text warning. Count-limit hits return the core `Limit`
   error, and `Device` has its own limit preset.
+- Unrecognised usage-rule filters (§5.2.13.1) are recorded whatever their
+  namespace, including a CPIX-namespace element §5.2.13 does not define, so
+  such a rule is never read as broader. They come from the one bounded XML
+  tree (`broadcast_common::xml`, which now keeps namespace URIs), with
+  attribute values and text unescaped and written back escaped once by
+  quick-xml; names are whatever the XML reader accepts.
 - `Profile` is re-exported from `broadcast_core`, `explicitIV` is written as
   base64 (legacy vector text is flagged on parse), and the key-server example
   emits key ids and signalling without fabricated key data.

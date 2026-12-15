@@ -830,9 +830,6 @@ impl CpixDocument {
     pub fn usage_rules(&self) -> &[UsageRule] {
         &self.usage_rules
     }
-    pub(crate) fn usage_rules_mut(&mut self) -> &mut Vec<UsageRule> {
-        &mut self.usage_rules
-    }
     /// Metadata of the corresponding CPIX list element.
     #[must_use]
     pub fn update_history_item_list_meta(&self) -> &ListMeta {

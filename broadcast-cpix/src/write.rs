@@ -419,8 +419,6 @@ fn write_rule(w: &mut W, r: &UsageRule) -> Result<(), Error> {
         push_u64(&mut x, "maxBitrate", f.max_bitrate);
         empty(w, x)?;
     }
-    // §5.2.13.1: the original namespace URI and local name, attributes and
-    // content are preserved; prefix spelling is a writer choice.
     for f in &r.unknown_filters {
         write_unknown_filter(w, f)?;
     }
@@ -428,54 +426,66 @@ fn write_rule(w: &mut W, r: &UsageRule) -> Result<(), Error> {
         .map_err(io)
 }
 
+/// Bound to its URI by definition (Namespaces in XML 1.0 §3); never declared.
+const NS_XML: &str = "http://www.w3.org/XML/1998/namespace";
+const XML_PREFIX: &str = "xml";
+const FILTER_PREFIX: &str = "uf";
+
 fn collect_uris(filter: &UnknownFilter, uris: &mut Vec<String>) {
-    if let Some(uri) = filter.namespace_uri()
-        && !uris.iter().any(|u| u == uri)
-    {
-        uris.push(uri.to_owned());
-    }
-    for attr in filter.attributes() {
-        if let Some(uri) = attr.namespace_uri()
+    let mut add = |uri: Option<&str>| {
+        if let Some(uri) = uri
+            && uri != NS_XML
             && !uris.iter().any(|u| u == uri)
         {
             uris.push(uri.to_owned());
         }
+    };
+    add(filter.namespace_uri());
+    for attr in filter.attributes() {
+        add(attr.namespace_uri());
     }
     for child in filter.children() {
         collect_uris(child, uris);
     }
 }
 
-fn prefix_for(uris: &[String], uri: &str) -> String {
-    let i = uris.iter().position(|u| u == uri).unwrap_or(0);
-    format!("uf{i}")
+fn qualified(uris: &[String], uri: Option<&str>, local: &str) -> String {
+    match uri {
+        None => local.to_owned(),
+        Some(NS_XML) => format!("{XML_PREFIX}:{local}"),
+        Some(uri) => {
+            let i = uris.iter().position(|u| u == uri).unwrap_or(0);
+            format!("{FILTER_PREFIX}{i}:{local}")
+        }
+    }
 }
 
-fn write_unknown_filter_node(
-    w: &mut W,
+/// `in_default_cpix` is whether the CPIX default namespace is still in scope,
+/// so an element in no namespace must undeclare it.
+fn write_unknown_filter_node<X: std::io::Write>(
+    w: &mut Writer<X>,
     filter: &UnknownFilter,
     uris: &[String],
     declarations: bool,
+    in_default_cpix: bool,
 ) -> Result<(), Error> {
-    let tag_name = match filter.namespace_uri() {
-        Some(uri) => format!("{}:{}", prefix_for(uris, uri), filter.local_name()),
-        None => filter.local_name().to_owned(),
-    };
+    let tag_name = qualified(uris, filter.namespace_uri(), filter.local_name());
     let mut e = start(&tag_name);
+    let undeclare = in_default_cpix && filter.namespace_uri().is_none();
+    if undeclare {
+        push_attr(&mut e, "xmlns", "");
+    }
     if declarations {
         for (i, uri) in uris.iter().enumerate() {
-            push_attr(&mut e, &format!("xmlns:uf{i}"), uri);
+            push_attr(&mut e, &format!("xmlns:{FILTER_PREFIX}{i}"), uri);
         }
     }
     for attr in filter.attributes() {
-        let name = match attr.namespace_uri() {
-            Some(uri) => format!("{}:{}", prefix_for(uris, uri), attr.local_name()),
-            None => attr.local_name().to_owned(),
-        };
+        let name = qualified(uris, attr.namespace_uri(), attr.local_name());
         push_attr(&mut e, &name, attr.value());
     }
     if filter.children().is_empty() && filter.text().is_empty() {
-        return empty(w, e);
+        return w.write_event(Event::Empty(e)).map_err(io);
     }
     w.write_event(Event::Start(e)).map_err(io)?;
     if !filter.text().is_empty() {
@@ -483,16 +493,19 @@ fn write_unknown_filter_node(
             .map_err(io)?;
     }
     for child in filter.children() {
-        write_unknown_filter_node(w, child, uris, false)?;
+        write_unknown_filter_node(w, child, uris, false, in_default_cpix && !undeclare)?;
     }
     w.write_event(Event::End(BytesEnd::new(tag_name)))
         .map_err(io)
 }
 
+/// The filter's content is written without indentation: inserted layout
+/// whitespace would become part of its character data.
 fn write_unknown_filter(w: &mut W, filter: &UnknownFilter) -> Result<(), Error> {
     let mut uris = Vec::new();
     collect_uris(filter, &mut uris);
-    write_unknown_filter_node(w, filter, &uris, true)
+    w.write_indent().map_err(io)?;
+    write_unknown_filter_node(&mut Writer::new(w.get_mut()), filter, &uris, true, true)
 }
 
 fn write_history(w: &mut W, h: &UpdateHistoryItem) -> Result<(), Error> {
