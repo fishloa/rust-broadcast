@@ -71,7 +71,6 @@ fn iframe_stream_inf_renders_and_opt_in() {
             subtitles: None,
             closed_captions: None,
             extra_attrs: vec![],
-            ..Default::default()
         }],
         iframe_variants: vec![IFrameVariant {
             bandwidth: 200_000,
@@ -80,7 +79,6 @@ fn iframe_stream_inf_renders_and_opt_in() {
             resolution: Some((320, 240)),
             uri: "iframe.m3u8".into(),
             extra_attrs: vec![],
-            ..Default::default()
         }],
         ..Default::default()
     };
@@ -127,7 +125,6 @@ fn iframe_stream_inf_renders_and_opt_in() {
             subtitles: None,
             closed_captions: None,
             extra_attrs: vec![],
-            ..Default::default()
         }],
         iframe_variants: vec![],
         ..Default::default()
@@ -362,7 +359,6 @@ fn ir_trick_track_wired_to_signalling() {
         resolution: Some((src_w, src_h)),
         uri: "iframe.m3u8".into(),
         extra_attrs: vec![],
-        ..Default::default()
     };
 
     let master = MasterPlaylist {
@@ -380,7 +376,6 @@ fn ir_trick_track_wired_to_signalling() {
             subtitles: None,
             closed_captions: None,
             extra_attrs: vec![],
-            ..Default::default()
         }],
         iframe_variants: vec![iframe_variant],
         ..Default::default()
