@@ -3042,3 +3042,49 @@ fn a_final_part_states_the_anchor_span_when_the_segment_has_one() {
         );
     }
 }
+
+/// Fuzz target `transmux_ll_hls_segmenter` (#4985): a single-track segment
+/// whose parts have all gone out takes a sample that adds no time (its decode
+/// time repeats the last one), then is flushed. That sample can only ride in a
+/// final part of its own, which stated `DURATION=0`, a part Apple's validator
+/// refuses. It states one anchor frame instead, the segment states that frame
+/// too, the repair is reported, and the sample stays in the part.
+#[test]
+fn a_final_part_whose_samples_add_no_time_states_a_frame() {
+    const FRAME_TICKS: i64 = 3600;
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track()],
+        timescale(1000),
+        Duration::from_secs(2),
+        Duration::from_millis(200),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    for i in 0..10i64 {
+        let dts = i * FRAME_TICKS;
+        let sample = Sample::new(vec![i as u8; 4], Some(dts), Some(dts), Some(3600), i == 0)
+            .expect("valid timing");
+        seg.push(TrackId::new(1), sample).unwrap();
+    }
+    let repeated = 9 * FRAME_TICKS;
+    let timeless =
+        Sample::new(vec![10; 4], Some(repeated), Some(repeated), None, false).expect("timing");
+    seg.push(TrackId::new(1), timeless).unwrap();
+    seg.flush().unwrap();
+    let parts = seg.take_ready_parts();
+    let segments = seg.take_ready_segments();
+    let last = parts.last().expect("parts");
+    assert!(
+        !last.duration.is_zero(),
+        "the final part states DURATION=0: {:?}",
+        parts.iter().map(|p| p.duration).collect::<Vec<_>>()
+    );
+    assert_eq!(last.duration, Duration::from_millis(40), "one anchor frame");
+    assert_eq!(
+        last.finding.as_ref().map(|f| f.what()),
+        Some(transmux::ll_hls::PART_TIME_REPAIRED)
+    );
+    assert_eq!(part_sample_count(&last.bytes, 1), 1, "the sample is kept");
+    test_harness::ll_hls::assert_parts_fit("timeless tail", &parts, &segments, seg.part_target());
+    assert_eq!(segments[0].duration, Duration::from_millis(440));
+}

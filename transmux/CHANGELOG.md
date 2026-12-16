@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- No LL-HLS part states `DURATION=0`: a segment's final part whose samples add no time (damaged input whose decode time repeats or steps back after every earlier sample was published in a part) states the anchor's last frame duration, at most `PART-TARGET`, its segment's `EXTINF` includes that frame so the parts still add up, and the part carries a `PART_TIME_REPAIRED` finding (new public constant). The samples stay in the part (#4985).
 - An LL-HLS part over the advertised `PART-TARGET` is always reported as `PART_TARGET_UNFIT`: the test compared anchor ticks, and a coarse anchor clock floors the target to whole ticks (a 30 ms target on a 25 Hz track was one 40 ms tick), so such parts passed unreported (#4986).
 - The CLI's `ll-hls` playlist states the segmenter's own `PART-TARGET` (raised to a whole number of frames) instead of the configured one, which its parts could exceed (#4970).
 

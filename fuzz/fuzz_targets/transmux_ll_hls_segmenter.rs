@@ -10,7 +10,7 @@ use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use libfuzzer_sys::fuzz_target;
 use segmenter_script::{Op, Script, Sent, last_dts, stating, track_spans};
-use transmux::ll_hls::{LlHlsSegmenter, LlHlsStageOutput, PART_TARGET_UNFIT};
+use transmux::ll_hls::{LlHlsSegmenter, LlHlsStageOutput, PART_TARGET_UNFIT, PART_TIME_REPAIRED};
 use transmux::mux_stage::MuxInput;
 
 const TARGETS_MS: [u64; 4] = [500, 1_000, 2_000, 6_000];
@@ -138,6 +138,7 @@ fuzz_target!(|data: &[u8]| {
     let mut expected_segment = 1u32;
     let mut parts: Vec<(Vec<u32>, Duration, bool, bool, Vec<u8>)> = Vec::new();
     let mut segment_anchor_ticks = 0u64;
+    let mut segment_repair = Duration::ZERO;
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
     for (item, advertised) in &out {
@@ -167,15 +168,27 @@ fuzz_target!(|data: &[u8]| {
                 } else {
                     stating(&script, anchor, &spans)
                 };
+                let repaired = part
+                    .finding
+                    .as_ref()
+                    .is_some_and(|finding| finding.what() == PART_TIME_REPAIRED);
                 if !tainted {
                     let (ticks, scale) = stated.map_or((0, anchor_scale), |t| {
                         (spans[t], script.specs[t].timescale.get())
                     });
-                    assert_eq!(
-                        part.duration.as_nanos(),
-                        ticks_nanos(ticks, scale),
-                        "part states a span other than its stating track's clock: after {part_dts:?} {ids:?}"
-                    );
+                    if repaired {
+                        // A final part whose samples add no time states one
+                        // anchor frame within the target instead (#4985).
+                        assert_eq!(ticks, 0, "a part with time is reported as repaired");
+                        assert!(part.duration <= *advertised, "a repaired part overruns");
+                        segment_repair = part.duration;
+                    } else {
+                        assert_eq!(
+                            part.duration.as_nanos(),
+                            ticks_nanos(ticks, scale),
+                            "part states a span other than its stating track's clock: after {part_dts:?} {ids:?}"
+                        );
+                    }
                 }
                 last_dts(&script, &ids, &mut part_dts);
                 let stated_samples: Vec<&Sent> = run_ids(&script, &ids)
@@ -200,6 +213,13 @@ fuzz_target!(|data: &[u8]| {
                         part.duration
                     );
                 }
+                // Apple's validator refuses a part that states no time, for
+                // any input (#4985).
+                assert!(
+                    !part.duration.is_zero(),
+                    "part {} states DURATION=0: {ids:?}",
+                    part.part_index.value()
+                );
                 // RFC 8216bis section 4.4.4.9: a part lasts at most the Part
                 // Target Duration the playlist advertises. Where the input
                 // leaves no way to meet it the segmenter says so on the part;
@@ -261,7 +281,7 @@ fuzz_target!(|data: &[u8]| {
                     });
                     assert_eq!(
                         segment.duration.as_nanos(),
-                        ticks_nanos(ticks, scale),
+                        ticks_nanos(ticks, scale) + segment_repair.as_nanos(),
                         "segment states a span other than its stating track's clock: after {segment_dts:?} {seg_ids:?}"
                     );
                 }
@@ -297,6 +317,7 @@ fuzz_target!(|data: &[u8]| {
                 }
                 parts.clear();
                 segment_anchor_ticks = 0;
+                segment_repair = Duration::ZERO;
                 expected_segment += 1;
             }
             _ => {}

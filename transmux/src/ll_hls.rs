@@ -104,6 +104,8 @@ pub struct PartInfo {
     /// floor because the stream has no reorder-closed boundary in range
     /// ([`PART_TARGET_UNFIT`]); the location names the anchor track, the part's
     /// decode span and its index. The stated `duration` is still the true one.
+    /// Also set on a segment's final part whose samples add no time
+    /// ([`PART_TIME_REPAIRED`]): that part states one anchor frame instead.
     pub finding: Option<Damage>,
 }
 
@@ -436,6 +438,13 @@ pub struct LlHlsSegmenter {
     /// anchor sample's `duration`, or from its `dts` delta when `duration` is
     /// absent or zero (see [`MediaClock`]).
     anchor_clock: MediaClock,
+    /// The span the most recent anchor sample that added time added (anchor
+    /// ticks): the frame duration a part whose samples add none is given.
+    anchor_last_frame: u64,
+    /// Time stated for the open segment beyond its samples' own: the span
+    /// given to a final part whose samples add none, so the parts still add
+    /// up to the segment.
+    segment_repair: Duration,
     /// `mfhd.sequence_number` of the next part/segment `moof`, 1-based, contiguous.
     next_seq: u32,
     /// 1-based number of the segment currently being built.
@@ -590,6 +599,8 @@ impl LlHlsSegmenter {
             anchor_part_dur: 0,
             anchor_reorder_slack: 0,
             anchor_clock: MediaClock::new(),
+            anchor_last_frame: 0,
+            segment_repair: Duration::ZERO,
             next_seq: 1,
             current_segment: 1,
             next_part_index: 0,
@@ -772,6 +783,9 @@ impl LlHlsSegmenter {
                 self.anchor_reorder_slack = self.anchor_reorder_slack.max(dts.saturating_sub(pts));
             }
             let elapsed = self.anchor_clock.tick(&sample);
+            if elapsed > 0 {
+                self.anchor_last_frame = elapsed;
+            }
             self.anchor_seg_dur += elapsed;
             self.anchor_part_dur += elapsed;
             self.observe_frame(elapsed);
@@ -1534,7 +1548,8 @@ impl LlHlsSegmenter {
                 t.span(&mut clock, 0..t.pending.len())
             }
         });
-        let seg_duration = ticks_duration(stated_ticks, self.tracks[stating].spec.timescale);
+        let seg_duration = ticks_duration(stated_ticks, self.tracks[stating].spec.timescale)
+            .saturating_add(core::mem::take(&mut self.segment_repair));
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
             bytes: seg_bytes,
             duration: seg_duration,
@@ -1786,6 +1801,39 @@ impl LlHlsSegmenter {
         )
     }
 
+    /// The time a final part whose samples add none states: the anchor's most
+    /// recent frame duration, at most the advertised part target. A part
+    /// stating no time is refused by Apple's validator, and the published
+    /// parts before it cannot take its samples back.
+    fn timeless_part_duration(&self) -> Duration {
+        let frame = ticks_duration(
+            self.anchor_last_frame,
+            self.tracks[self.anchor].spec.timescale,
+        );
+        if frame.is_zero() {
+            self.part_target()
+        } else {
+            frame.min(self.part_target())
+        }
+    }
+
+    /// The finding on a final part whose samples add no time and which states
+    /// [`Self::timeless_part_duration`] instead ([`PART_TIME_REPAIRED`]).
+    fn timeless_part_finding(&self, start: i64) -> Damage {
+        let anchor = &self.tracks[self.anchor].spec;
+        Damage::new(
+            DamageKind::TimelineRepaired,
+            Severity::Degraded,
+            PART_TIME_REPAIRED,
+        )
+        .with_location(
+            DamageLocation::new()
+                .with_track(anchor.track_id)
+                .with_media_time(MediaTimeRange::new(anchor.timescale, start, start))
+                .with_ordinal(u64::from(self.next_part_index)),
+        )
+    }
+
     /// Emit one part covering the samples buffered since the last part. If
     /// `final_part`, drain every remaining sample of every track. Otherwise the
     /// anchor drains every buffered sample and each non-anchor track drains the
@@ -1907,7 +1955,9 @@ impl LlHlsSegmenter {
         // leftover sample even if they add no time (a decode time that steps
         // back), so no sample is left out of every part (RFC 8216bis section
         // 3.2). Holding a part until an anchor sample with time follows it
-        // (`part_deferred`, `part_drains_anchor`) keeps that to hostile input.
+        // (`part_deferred`, `part_drains_anchor`) keeps that to hostile input;
+        // there the part is given one anchor frame of time, the segment
+        // states it too, and the repair is reported (#4985).
         if stated_ticks == 0 && (!final_part || self.segment_part_bytes.is_empty()) {
             return Ok(());
         }
@@ -1915,20 +1965,27 @@ impl LlHlsSegmenter {
         let independent = stated.pending[stated.part_start..take_ends[stating]]
             .iter()
             .any(|s| s.flags.is_sync);
-        let part_duration = ticks_duration(stated_ticks, stated.spec.timescale);
-        let stated_anchor_ticks = broadcast_core::timescale::rescale_u64(
-            stated_ticks,
-            stated.spec.timescale,
-            self.tracks[anchor].spec.timescale,
-            broadcast_core::timescale::Rounding::Floor,
-        );
-        let finding = self.unfit_part(
-            part_start,
-            stated_anchor_ticks,
-            part_duration,
-            independent,
-            final_part,
-        );
+        let (part_duration, finding) = if stated_ticks == 0 {
+            let repair = self.timeless_part_duration();
+            self.segment_repair = repair;
+            (repair, Some(self.timeless_part_finding(part_start)))
+        } else {
+            let part_duration = ticks_duration(stated_ticks, stated.spec.timescale);
+            let stated_anchor_ticks = broadcast_core::timescale::rescale_u64(
+                stated_ticks,
+                stated.spec.timescale,
+                self.tracks[anchor].spec.timescale,
+                broadcast_core::timescale::Rounding::Floor,
+            );
+            let finding = self.unfit_part(
+                part_start,
+                stated_anchor_ticks,
+                part_duration,
+                independent,
+                final_part,
+            );
+            (part_duration, finding)
+        };
 
         let seq = self.next_seq;
         let part_bytes = {
@@ -2146,6 +2203,11 @@ fn take_span(t: &TrackState, target_ticks: u64) -> usize {
 /// The `what` of the finding on a part that misses the part target or its 85%
 /// floor because no reorder-closed boundary lies in range.
 pub const PART_TARGET_UNFIT: &str = "part-target-unfit";
+
+/// The `what` of the finding on a segment's final part whose samples add no
+/// time (a decode time that steps back or repeats): the part states one
+/// anchor frame instead of none, and its segment states that frame too.
+pub const PART_TIME_REPAIRED: &str = "part-time-repaired";
 
 const PERCENT_SCALE: u64 = 100;
 
