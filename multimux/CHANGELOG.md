@@ -12,6 +12,7 @@
 
 ### Changed
 
+- A TCP peer that connects and sends no bytes can no longer hold a connection slot (#4954): the accept path bounds the first byte with the caller's header-read timeout, so zero-byte sockets are closed and the per-IP and global connection permits are released even before hyper-util picks a protocol.
 - An h2 client that never opens its send window can no longer hold every ordinary-request permit (#4953): the idle-write watchdog is armed when the response is handed to hyper, not when the body is first polled, so a response hyper never polls releases its permit after the caller's `idle_write_timeout_secs`. That bound is a `Config` and `HttpLimits` value, with the previous constant as the documented default.
 - The catch-up end-to-end seam test closes the archive before comparing the full and `window_secs` playlists, so a busy runner cannot move the live edge between the two requests; the failure now names whether the edge or the segment count was wrong.
 - The publishing point, auth, object cap and body deadline of both DASH-IF inputs are validated by one function.

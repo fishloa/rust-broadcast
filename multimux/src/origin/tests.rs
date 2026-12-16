@@ -3112,20 +3112,24 @@ mod origin_tests {
                 store
                     .add_segment(
                         crate::route::SPTS_PROGRAM_ID,
-                        transmux::ll_hls::SegmentInfo::new(vec![0x20; 8], Duration::from_secs(4), 1)
-                            .with_part_count(1),
+                        transmux::ll_hls::SegmentInfo::new(
+                            vec![0x20; 8],
+                            Duration::from_secs(4),
+                            1,
+                        )
+                        .with_part_count(1),
                     )
                     .expect("add segment");
             }
             let state = Arc::try_unwrap(state)
                 .unwrap_or_else(|_| panic!("unique state"))
                 .with_limits(HttpLimits {
-                max_concurrent_requests: BOUND,
-                queue_timeout: QUEUE,
-                ..HttpLimits::default()
-            });
-            let budget = limit::BudgetLimitLayer::new(BOUND, 1, QUEUE)
-                .with_idle_write_timeout(IDLE);
+                    max_concurrent_requests: BOUND,
+                    queue_timeout: QUEUE,
+                    ..HttpLimits::default()
+                });
+            let budget =
+                limit::BudgetLimitLayer::new(BOUND, 1, QUEUE).with_idle_write_timeout(IDLE);
             router_with_budget(Arc::new(state), budget)
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -3133,11 +3137,7 @@ mod origin_tests {
             .expect("bind loopback");
         let addr = listener.local_addr().expect("addr");
         let token = tokio_util::sync::CancellationToken::new();
-        let server = tokio::spawn(serve_hyper_util(
-            listener,
-            app,
-            token.clone(),
-        ));
+        let server = tokio::spawn(serve_hyper_util(listener, app, token.clone()));
 
         let mut socket = tokio::net::TcpStream::connect(addr).await.expect("connect");
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -3246,11 +3246,90 @@ mod origin_tests {
         assert!(
             status.starts_with(b"HTTP/1.1 200"),
             "legitimate request was shed: {}",
-            String::from_utf8_lossy(&status).lines().next().unwrap_or("")
+            String::from_utf8_lossy(&status)
+                .lines()
+                .next()
+                .unwrap_or("")
         );
 
         token.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
     }
 
+    /// #4954: a peer that connects and sends no bytes must not hold a
+    /// connection slot. After the caller's first-byte deadline the socket is
+    /// closed and the per-IP permit is free for the next connection.
+    #[tokio::test]
+    async fn a_zero_byte_connection_is_closed_and_its_slot_released() {
+        use std::sync::atomic::Ordering;
+        const HEADER_READ: Duration = Duration::from_millis(80);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let token = tokio_util::sync::CancellationToken::new();
+        let live = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut opts = ServeOptions::new(HEADER_READ, Duration::from_secs(1));
+        opts.max_connections = 2;
+        opts.max_per_ip = 1;
+        opts.live_tasks = Some(Arc::clone(&live));
+        let server = tokio::spawn(serve_hyper_util_with(
+            listener,
+            make_state_app(),
+            token.clone(),
+            opts,
+            default_accept_source(),
+        ));
+
+        let mut idle = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        tokio::time::sleep(HEADER_READ + Duration::from_millis(150)).await;
+        let mut eof = [0u8; 1];
+        assert_eq!(
+            tokio::time::timeout(Duration::from_millis(200), idle.read(&mut eof))
+                .await
+                .expect("idle socket must be closed")
+                .expect("read"),
+            0,
+            "the idle socket stayed open past the first-byte deadline"
+        );
+
+        let mut legitimate = tokio::net::TcpStream::connect(addr)
+            .await
+            .expect("the per-IP slot must be free");
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        legitimate
+            .write_all(b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("request");
+        let mut answer = Vec::new();
+        let status = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let count = legitimate.read_buf(&mut answer).await.expect("read answer");
+                if count == 0 || answer.windows(4).any(|w| w == b"\r\n\r\n") {
+                    return answer.clone();
+                }
+            }
+        })
+        .await
+        .expect("the next connection must be served");
+        assert!(
+            status.starts_with(b"HTTP/1.1 200"),
+            "the next connection was refused: {}",
+            String::from_utf8_lossy(&status)
+                .lines()
+                .next()
+                .unwrap_or("")
+        );
+        assert!(
+            live.load(Ordering::Relaxed) <= 1,
+            "the idle connection's task is still live"
+        );
+
+        token.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+    }
+
+    fn make_state_app() -> axum::Router {
+        router(make_state())
+    }
 }

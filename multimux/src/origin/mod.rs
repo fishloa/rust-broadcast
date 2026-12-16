@@ -158,7 +158,7 @@ pub struct HttpLimits {
     /// Config-surfaced so an operator can tighten or loosen it.
     pub queue_timeout: Duration,
     /// How long a response body may make no progress before its permit is
-    /// released — see [`limit::IDLE_WRITE_TIMEOUT`]. Applies even when hyper
+    /// released — see [`DEFAULT_IDLE_WRITE_TIMEOUT`]. Applies even when hyper
     /// never polls the body (an h2 stream with a zero send window, #4953).
     pub idle_write_timeout: Duration,
 }
@@ -842,6 +842,20 @@ where
                 .max_concurrent_streams(Some(DEFAULT_H2_MAX_CONCURRENT_STREAMS))
                 .keep_alive_interval(Some(H2_KEEP_ALIVE_INTERVAL))
                 .keep_alive_timeout(H2_KEEP_ALIVE_TIMEOUT);
+            // The auto builder's protocol sniff waits for the first bytes,
+            // and its HTTP/1 header timer starts only after the sniff. A peer
+            // that sends nothing would otherwise hold a connection slot (and
+            // shut out its whole IP) forever, so bound the first byte here.
+            let mut first_byte = [0u8; 1];
+            let first = tokio::time::timeout(header_read, stream.peek(&mut first_byte)).await;
+            match first {
+                Ok(Ok(0)) | Err(_) => return,
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "origin: first-byte read failed; closing connection");
+                    return;
+                }
+            }
             let io = TokioIo::new(stream);
             let conn = builder.serve_connection(io, TowerToHyperService::new(svc));
             // `watch` signals `graceful_shutdown` on the connection and keeps
