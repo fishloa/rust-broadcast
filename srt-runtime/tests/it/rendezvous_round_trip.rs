@@ -85,8 +85,18 @@ fn two_rendezvous_peers_converge_on_connected_with_matching_params() {
     let config_a = crate::handshake_config().with_latency(Duration::from_millis(180));
     let config_b = crate::handshake_config().with_latency(Duration::from_millis(250));
 
-    let mut a = RendezvousHandshake::new(PEER_A_SOCKET_ID, PEER_A_COOKIE, config_a);
-    let mut b = RendezvousHandshake::new(PEER_B_SOCKET_ID, PEER_B_COOKIE, config_b);
+    let mut a = RendezvousHandshake::new(
+        PEER_A_SOCKET_ID,
+        PEER_A_COOKIE,
+        config_a,
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
+    let mut b = RendezvousHandshake::new(
+        PEER_B_SOCKET_ID,
+        PEER_B_COOKIE,
+        config_b,
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
 
     run_rendezvous(&mut a, &mut b);
 
@@ -122,8 +132,18 @@ fn two_rendezvous_peers_converge_on_connected_with_matching_params() {
 
 #[test]
 fn cookie_contest_resolves_per_libsrt_signed_semantics() {
-    let mut a = RendezvousHandshake::new(1, PEER_A_COOKIE, crate::handshake_config());
-    let mut b = RendezvousHandshake::new(2, PEER_B_COOKIE, crate::handshake_config());
+    let mut a = RendezvousHandshake::new(
+        1,
+        PEER_A_COOKIE,
+        crate::handshake_config(),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
+    let mut b = RendezvousHandshake::new(
+        2,
+        PEER_B_COOKIE,
+        crate::handshake_config(),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
 
     let wave_a = a.start().unwrap();
     let wave_b = b.start().unwrap();
@@ -142,7 +162,12 @@ fn cookie_contest_resolves_per_libsrt_signed_semantics() {
 
 #[test]
 fn malformed_packet_fed_mid_flow_yields_structured_error_not_panic() {
-    let mut a = RendezvousHandshake::new(1, PEER_A_COOKIE, crate::handshake_config());
+    let mut a = RendezvousHandshake::new(
+        1,
+        PEER_A_COOKIE,
+        crate::handshake_config(),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
     a.start().unwrap();
 
     // Get `a` into Attention (Initiator) first.
@@ -196,8 +221,18 @@ fn malformed_packet_fed_mid_flow_yields_structured_error_not_panic() {
 /// Runs the Rendezvous exchange between a default peer and one built from
 /// `peer_config`, returning `(connected, rejected)` as seen by the default one.
 fn rendezvous_with_peer(peer_config: HandshakeConfig) -> (bool, bool) {
-    let mut a = RendezvousHandshake::new(0x1111, PEER_A_COOKIE, crate::handshake_config());
-    let mut b = RendezvousHandshake::new(0x2222, PEER_B_COOKIE, peer_config);
+    let mut a = RendezvousHandshake::new(
+        0x1111,
+        PEER_A_COOKIE,
+        crate::handshake_config(),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
+    let mut b = RendezvousHandshake::new(
+        0x2222,
+        PEER_B_COOKIE,
+        peer_config,
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
     let _ = a.start().unwrap();
     let wave = b.start().unwrap();
     let mut pending = a.feed(&ControlPacket::parse(&wave).unwrap()).unwrap();

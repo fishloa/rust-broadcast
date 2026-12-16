@@ -4,11 +4,9 @@
 #![cfg(all(feature = "crypto", feature = "link"))]
 
 use broadcast_core::stage::Instant;
-use srt_runtime::crypto::SALT_LEN;
-use srt_runtime::handshake_sm::{CryptoConfig, HandshakeConfig, HandshakeOutput};
-use srt_runtime::link::{
-    CallerLink, CallerParams, KEY_LEN, LinkCadence, LinkTimers, MIN_KEY_REFRESH_SEED_LEN,
-};
+use srt_runtime::handshake_sm::{CryptoConfig, HandshakeConfig, HandshakeOutput, KeySeed};
+use srt_runtime::key_schedule::MIN_SEED_LEN;
+use srt_runtime::link::{CallerLink, CallerParams, KEY_LEN, LinkCadence, LinkTimers};
 use srt_runtime::listener::ListenerHandshake;
 use srt_runtime::packet::handshake::{EncryptionField, ExtensionType};
 use srt_runtime::packet::{ControlPacket, HandshakePacket, KeyMaterial, SrtPacket};
@@ -28,18 +26,17 @@ const TIMERS: LinkTimers = LinkTimers {
 fn passphrase_params() -> CallerParams {
     let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server);
     assert_eq!(config.encryption_field, EncryptionField::NoEncryption);
-    CallerParams::new(
-        config,
-        0,
-        0,
-        TIMERS,
-        crate::ARQ_BOUNDS,
-        vec![0; KEY_LEN],
-        crate::DRIFT_WINDOW,
+    params_with_config(
+        config
+            .with_encryption_field(EncryptionField::Aes128)
+            .with_crypto(Some(crypto())),
     )
-    .with_passphrase(
+}
+
+fn crypto() -> CryptoConfig {
+    CryptoConfig::new(
         b"correct horse battery staple".to_vec(),
-        EncryptionField::Aes128,
+        KeySeed::new(vec![0x3C; KEY_LEN]).expect("seed"),
     )
     .expect("non-empty passphrase")
 }
@@ -72,19 +69,10 @@ fn key_material(datagram: &[u8]) -> KeyMaterial<'_> {
 
 #[test]
 fn configured_key_material_without_a_cipher_is_refused() {
-    let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_crypto(Some(
-        CryptoConfig::new(
-            b"correct horse battery staple".to_vec(),
-            [0x11; SALT_LEN],
-            vec![0x22; 16],
-        ),
-    ));
-    let error = CallerLink::new(
-        &params_with_config(config),
-        vec![0xA5; MIN_KEY_REFRESH_SEED_LEN - 1],
-        0,
-    )
-    .expect_err("key material without a cipher refused");
+    let config =
+        HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_crypto(Some(crypto()));
+    let error = CallerLink::new(&params_with_config(config), vec![0xA5; MIN_SEED_LEN - 1], 0)
+        .expect_err("key material without a cipher refused");
     assert!(matches!(
         error,
         srt_runtime::Error::InvalidConfig { field, .. }
@@ -93,7 +81,7 @@ fn configured_key_material_without_a_cipher_is_refused() {
 }
 
 #[test]
-fn cleared_cipher_after_with_passphrase_is_refused() {
+fn cleared_cipher_after_a_passphrase_is_refused() {
     let mut params = passphrase_params();
     params.handshake = params
         .handshake
@@ -111,12 +99,8 @@ fn cleared_cipher_after_with_passphrase_is_refused() {
 fn advertised_cipher_without_a_passphrase_is_refused() {
     let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         .with_encryption_field(EncryptionField::Aes128);
-    let error = CallerLink::new(
-        &params_with_config(config),
-        vec![0xA5; MIN_KEY_REFRESH_SEED_LEN - 1],
-        0,
-    )
-    .expect_err("a cipher without a passphrase refused");
+    let error = CallerLink::new(&params_with_config(config), vec![0xA5; MIN_SEED_LEN - 1], 0)
+        .expect_err("a cipher without a passphrase refused");
     assert!(matches!(
         error,
         srt_runtime::Error::InvalidConfig { field, .. }
@@ -126,11 +110,8 @@ fn advertised_cipher_without_a_passphrase_is_refused() {
 
 #[test]
 fn empty_passphrase_is_refused() {
-    let error = params_with_config(HandshakeConfig::for_profile(
-        broadcast_core::Profile::Server,
-    ))
-    .with_passphrase(Vec::new(), EncryptionField::Aes128)
-    .expect_err("an empty passphrase refused");
+    let error = CryptoConfig::new(Vec::new(), KeySeed::new(vec![0x3C; KEY_LEN]).expect("seed"))
+        .expect_err("an empty passphrase refused");
     assert!(matches!(
         error,
         srt_runtime::Error::InvalidConfig { field, .. }
@@ -140,12 +121,12 @@ fn empty_passphrase_is_refused() {
 
 #[test]
 fn passphrase_only_caller_refuses_short_seed_and_sends_real_key_material() {
-    let short = vec![0xA5; MIN_KEY_REFRESH_SEED_LEN - 1];
+    let short = vec![0xA5; MIN_SEED_LEN - 1];
     let error = CallerLink::new(&passphrase_params(), short, 0).expect_err("short seed refused");
     match error {
         srt_runtime::Error::SeedTooShort { len, min, .. } => {
-            assert_eq!(len, MIN_KEY_REFRESH_SEED_LEN - 1);
-            assert_eq!(min, MIN_KEY_REFRESH_SEED_LEN);
+            assert_eq!(len, MIN_SEED_LEN - 1);
+            assert_eq!(min, MIN_SEED_LEN);
         }
         other => panic!("a typed seed error, got {other:?}"),
     }

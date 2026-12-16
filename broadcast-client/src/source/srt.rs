@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::stage::Instant;
 use srt_runtime::HandshakeConfig;
+use srt_runtime::handshake_sm::{CryptoConfig, KeySeed};
 use srt_runtime::link::{
     CallerLink, CallerParams, Delivered, DeliveredItem, KEY_LEN, LinkCounts, LinkEnd, LinkTimers,
 };
@@ -130,13 +131,17 @@ impl SrtCaller {
                 srt_runtime::packet::handshake::HS_MSG_FLAG_TLPKTDROP,
             ));
         if let Some(enc) = &self.config.encryption {
-            config = config.with_encryption_field(match enc.key_length {
-                SrtKeyLength::Aes128 => EncryptionField::Aes128,
-                SrtKeyLength::Aes192 => EncryptionField::Aes192,
-                SrtKeyLength::Aes256 => EncryptionField::Aes256,
-            });
+            config = config
+                .with_encryption_field(match enc.key_length {
+                    SrtKeyLength::Aes128 => EncryptionField::Aes128,
+                    SrtKeyLength::Aes192 => EncryptionField::Aes192,
+                    SrtKeyLength::Aes256 => EncryptionField::Aes256,
+                })
+                .with_crypto(Some(CryptoConfig::new(
+                    enc.passphrase().to_vec(),
+                    KeySeed::new(self.seed())?,
+                )?));
         }
-        let encryption_field = config.encryption_field;
         let params = CallerParams::new(
             config,
             0,
@@ -152,9 +157,7 @@ impl SrtCaller {
         )
         .with_payload_admits(|payload| is_aligned_ts(payload, SyncCheck::Every));
         match &self.config.encryption {
-            Some(enc) => Ok(params
-                .with_cleartext_refused()
-                .with_passphrase(enc.passphrase().to_vec(), encryption_field)?),
+            Some(_) => Ok(params.with_cleartext_refused()),
             None => Ok(params),
         }
     }

@@ -103,3 +103,13 @@ pub(crate) const ARQ_BOUNDS: crate::arq::ArqBounds = crate::arq::ArqBounds {
 pub(crate) fn at(micros: u64) -> broadcast_core::stage::Instant {
     broadcast_core::stage::Instant::from_micros(micros)
 }
+
+/// A test [`crate::handshake_sm::CryptoConfig`]: `passphrase` with a fixed seed.
+pub(crate) fn test_crypto(passphrase: &[u8]) -> crate::handshake_sm::CryptoConfig {
+    crate::handshake_sm::CryptoConfig::new(
+        passphrase.to_vec(),
+        crate::key_schedule::KeySeed::new(alloc::vec![0x5E; crate::key_schedule::DERIVED_LEN])
+            .expect("seed"),
+    )
+    .expect("non-empty passphrase")
+}

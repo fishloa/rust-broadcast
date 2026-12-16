@@ -5,7 +5,7 @@ use std::time::Duration;
 use test_fixtures::process::KillOnDrop;
 
 use srt_runtime::Error;
-use srt_runtime::handshake_sm::{CryptoConfig, HandshakeConfig};
+use srt_runtime::handshake_sm::{CryptoConfig, HandshakeConfig, KeySeed};
 use srt_runtime::io::{SrtListener, SrtSocket, SrtSocketConfig};
 use srt_runtime::packet::EncryptionField;
 use tokio::net::UdpSocket as TokioUdpSocket;
@@ -17,7 +17,7 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(60);
 const PAYLOAD_LEN: usize = 1316;
 const LOADED_HOST_LATENCY_MS: u16 = 5_000;
 const PASSPHRASE: &str = "0123456789abcdef";
-const SALT: [u8; 16] = [0x11u8; 16];
+const SEED: [u8; 32] = [0x11u8; 32];
 
 fn pattern(n: usize, seed: u8) -> Vec<u8> {
     (0..n).map(|i| seed.wrapping_add(i as u8)).collect()
@@ -32,11 +32,13 @@ fn crypto_config(passphrase: &str, key_len: usize) -> HandshakeConfig {
     };
     crate::without_tlpktdrop()
         .with_encryption_field(encryption_field)
-        .with_crypto(Some(CryptoConfig::new(
-            passphrase.as_bytes().to_vec(),
-            SALT,
-            vec![0x22u8; key_len],
-        )))
+        .with_crypto(Some(
+            CryptoConfig::new(
+                passphrase.as_bytes().to_vec(),
+                KeySeed::new(SEED.to_vec()).expect("seed"),
+            )
+            .expect("passphrase"),
+        ))
 }
 
 async fn recv_at_least(discard: &TokioUdpSocket, want_len: usize, timeout: Duration) -> Vec<u8> {

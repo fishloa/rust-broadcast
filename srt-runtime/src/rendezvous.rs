@@ -298,6 +298,8 @@ pub struct RendezvousHandshake {
     km_echo: Option<alloc::vec::Vec<u8>>,
     #[cfg(feature = "crypto")]
     crypto_verified: bool,
+    #[cfg(feature = "crypto")]
+    keys: Option<crate::key_schedule::StreamKeys>,
 }
 
 impl RendezvousHandshake {
@@ -307,7 +309,24 @@ impl RendezvousHandshake {
     /// reads a clock or a socket address — see
     /// [`crate::cookie::derive_cookie`] for a ready-made,
     /// non-standardized derivation helper.
-    pub fn new(own_socket_id: u32, own_cookie: u32, config: HandshakeConfig) -> Self {
+    ///
+    /// With [`HandshakeConfig::crypto`] set, the Key Material this side sends
+    /// if it wins the cookie contest carries a Salt and SEK derived from the
+    /// configuration's seed and `nonce`, which must be fresh for this
+    /// connection (see [`handshake_sm::ConnectionNonce`]).
+    pub fn new(
+        own_socket_id: u32,
+        own_cookie: u32,
+        config: HandshakeConfig,
+        nonce: handshake_sm::ConnectionNonce,
+    ) -> Self {
+        #[cfg(feature = "crypto")]
+        let keys = config
+            .crypto
+            .as_ref()
+            .and_then(|crypto| crypto.connection_keys(config.encryption_field, &nonce));
+        #[cfg(not(feature = "crypto"))]
+        drop(nonce);
         RendezvousHandshake {
             own_socket_id,
             own_cookie,
@@ -327,6 +346,8 @@ impl RendezvousHandshake {
             km_echo: None,
             #[cfg(feature = "crypto")]
             crypto_verified: false,
+            #[cfg(feature = "crypto")]
+            keys,
         }
     }
 
@@ -595,7 +616,9 @@ impl RendezvousHandshake {
                     };
                     match (&self.config.crypto, parsed.km) {
                         (Some(crypto), Some(km)) => {
-                            if !handshake_sm::verify_km_echo(crypto, &km) {
+                            if !self.keys.as_ref().is_some_and(|keys| {
+                                handshake_sm::verify_km_echo(crypto.passphrase(), keys, &km)
+                            }) {
                                 return Ok(self.reject(RejectionReason::BadSecret));
                             }
                             self.crypto_verified = true;
@@ -669,7 +692,9 @@ impl RendezvousHandshake {
                             };
                             match (&self.config.crypto, parsed.km) {
                                 (Some(crypto), Some(km)) => {
-                                    if !handshake_sm::verify_km_echo(crypto, &km) {
+                                    if !self.keys.as_ref().is_some_and(|keys| {
+                                        handshake_sm::verify_km_echo(crypto.passphrase(), keys, &km)
+                                    }) {
                                         return Ok(self.reject(RejectionReason::BadSecret));
                                     }
                                     self.crypto_verified = true;
@@ -761,7 +786,7 @@ impl RendezvousHandshake {
         match (&self.config.crypto, parsed.km) {
             (Some(crypto), Some(km)) => {
                 let mut kek_cache = crate::crypto::KekCache::new();
-                match handshake_sm::recover_sek(&crypto.passphrase, &km, &mut kek_cache) {
+                match handshake_sm::recover_sek(crypto.passphrase(), &km, &mut kek_cache) {
                     Ok((sek, salt)) => {
                         self.crypto_recovered = Some((sek, salt));
                         let mut contents = alloc::vec![0u8; km.serialized_len()];
@@ -821,9 +846,13 @@ impl RendezvousHandshake {
             if ext_type == Some(ExtensionType::HsReq)
                 && let Some(crypto) = &self.config.crypto
             {
+                let keys = self.keys.as_ref().ok_or(Error::InvalidConfig {
+                    field: "handshake.encryption_field",
+                    rule: "key material requires an advertised AES cipher",
+                })?;
                 contents.set_key_material(
                     ExtensionType::KmReq,
-                    handshake_sm::build_key_material_contents(crypto)?,
+                    handshake_sm::build_key_material_contents(crypto.passphrase(), keys)?,
                 );
             }
             if ext_type == Some(ExtensionType::HsRsp)
@@ -917,10 +946,9 @@ impl RendezvousHandshake {
                 match self.role {
                     Some(RendezvousRole::Initiator) => {
                         if self.config.crypto.is_some() && self.crypto_verified {
-                            self.config
-                                .crypto
+                            self.keys
                                 .as_ref()
-                                .map(|c| handshake_sm::SecretBytes::new(c.sek.clone()))
+                                .map(|k| handshake_sm::SecretBytes::new(k.sek.to_vec()))
                         } else {
                             None
                         }
@@ -936,7 +964,7 @@ impl RendezvousHandshake {
                 match self.role {
                     Some(RendezvousRole::Initiator) => {
                         if self.config.crypto.is_some() && self.crypto_verified {
-                            self.config.crypto.as_ref().map(|c| c.salt)
+                            self.keys.as_ref().map(|k| k.salt)
                         } else {
                             None
                         }
@@ -962,6 +990,7 @@ mod tests {
             1,
             500,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         assert!(r.start().is_ok());
         assert!(matches!(
@@ -976,6 +1005,7 @@ mod tests {
             0xAAAA_BBBB,
             0xC0FF_EE00,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         let bytes = r.start().unwrap();
         let pkt = ControlPacket::parse(&bytes).unwrap();
@@ -1016,11 +1046,13 @@ mod tests {
             1,
             500,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         let mut b = RendezvousHandshake::new(
             2,
             100,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         b.start().unwrap();
@@ -1127,6 +1159,7 @@ mod tests {
             1,
             0x00C0_FFEE,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         let outputs = a.feed(&wavehand(2, 0x00C0_FFEE)).unwrap();
@@ -1143,6 +1176,7 @@ mod tests {
             1,
             500,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         let outputs = a.feed(&wavehand(2, 100)).unwrap();
@@ -1173,6 +1207,7 @@ mod tests {
             2,
             100,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         let outputs = b.feed(&wavehand(1, 500)).unwrap();
@@ -1198,6 +1233,7 @@ mod tests {
             1,
             500,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         a.feed(&wavehand(2, 100)).unwrap();
@@ -1236,6 +1272,7 @@ mod tests {
             1,
             500,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         assert!(matches!(
             r.feed(&wavehand(2, 100)),
@@ -1250,6 +1287,7 @@ mod tests {
             1,
             500,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         r.start().unwrap();
         let ka = ControlPacket::KeepAlive(KeepAlivePacket {
@@ -1288,6 +1326,7 @@ mod tests {
             1,
             5,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         assert!(matches!(
             r.on_attention(&hp),
@@ -1378,6 +1417,7 @@ mod tests {
             1,
             500,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         let outputs = a
@@ -1401,6 +1441,7 @@ mod tests {
             2,
             100,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         let first = b.feed(&wavehand(1, 500)).unwrap();
@@ -1418,6 +1459,7 @@ mod tests {
             2,
             100,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
@@ -1441,6 +1483,7 @@ mod tests {
             2,
             100,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
@@ -1466,6 +1509,7 @@ mod tests {
             1,
             500,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         a.feed(&conclusion_with_hs_ext(ExtensionType::HsRsp, 2, 100))
@@ -1487,7 +1531,12 @@ mod tests {
     #[test]
     fn tick_retransmits_and_then_times_out() {
         let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server);
-        let mut r = RendezvousHandshake::new(1, 500, config.clone());
+        let mut r = RendezvousHandshake::new(
+            1,
+            500,
+            config.clone(),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         let sent = r.start().unwrap();
         let outputs = r.tick(config.retransmit_after);
         assert_eq!(sent_bytes(&outputs), sent, "the WAVEAHAND is re-sent");
@@ -1506,6 +1555,7 @@ mod tests {
             2,
             100,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
@@ -1524,6 +1574,7 @@ mod tests {
             1,
             500,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         a.feed(&wavehand(2, 100)).unwrap();
@@ -1547,6 +1598,7 @@ mod tests {
             2,
             100,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
@@ -1564,6 +1616,7 @@ mod tests {
             1,
             500,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         a.feed(&wavehand(2, 100)).unwrap();
@@ -1612,7 +1665,12 @@ mod tests {
             flags: local,
             ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
-        let mut r = RendezvousHandshake::new(1, 500, config);
+        let mut r = RendezvousHandshake::new(
+            1,
+            500,
+            config,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         r.start().unwrap();
         r.role = Some(RendezvousRole::Initiator);
         r.peer_hs_msg = Some(HsExtMessage {
@@ -1667,11 +1725,11 @@ mod crypto_echo_tests {
         const PEER_B_COOKIE: u32 = 0x1111_0001;
 
         let passphrase = b"passphrase".to_vec();
-        let crypto = CryptoConfig {
-            passphrase: passphrase.clone(),
-            salt: [0x11u8; 16],
-            sek: vec![0x22u8; 16],
-        };
+        let crypto = CryptoConfig::new(
+            passphrase.clone(),
+            crate::key_schedule::KeySeed::new(vec![0x11u8; 32]).unwrap(),
+        )
+        .unwrap();
         let config_a = HandshakeConfig {
             encryption_field: EncryptionField::Aes128,
             crypto: Some(crypto.clone()),
@@ -1685,8 +1743,18 @@ mod crypto_echo_tests {
 
         // Untampered run must complete.
         {
-            let mut a = RendezvousHandshake::new(PEER_A_SOCKET_ID, PEER_A_COOKIE, config_a.clone());
-            let mut b = RendezvousHandshake::new(PEER_B_SOCKET_ID, PEER_B_COOKIE, config_b.clone());
+            let mut a = RendezvousHandshake::new(
+                PEER_A_SOCKET_ID,
+                PEER_A_COOKIE,
+                config_a.clone(),
+                crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            );
+            let mut b = RendezvousHandshake::new(
+                PEER_B_SOCKET_ID,
+                PEER_B_COOKIE,
+                config_b.clone(),
+                crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            );
             let mut to_a = vec![b.start().expect("b start")];
             let mut to_b = vec![a.start().expect("a start")];
             for _ in 0..20 {
@@ -1727,8 +1795,18 @@ mod crypto_echo_tests {
         }
 
         // Tampered run: flip a byte in the Responder's key-material echo.
-        let mut a = RendezvousHandshake::new(PEER_A_SOCKET_ID, PEER_A_COOKIE, config_a);
-        let mut b = RendezvousHandshake::new(PEER_B_SOCKET_ID, PEER_B_COOKIE, config_b);
+        let mut a = RendezvousHandshake::new(
+            PEER_A_SOCKET_ID,
+            PEER_A_COOKIE,
+            config_a,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
+        let mut b = RendezvousHandshake::new(
+            PEER_B_SOCKET_ID,
+            PEER_B_COOKIE,
+            config_b,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         let mut to_a = vec![b.start().expect("b start")];
         let mut to_b = vec![a.start().expect("a start")];
         let mut tampered = false;
@@ -1789,9 +1867,25 @@ mod crypto_echo_tests {
     fn test_crypto() -> CryptoConfig {
         CryptoConfig::new(
             b"rendezvous-crypto-passphrase".to_vec(),
-            [0x11u8; 16],
-            vec![0x22u8; 16],
+            crate::key_schedule::KeySeed::new(vec![0x11u8; 32]).unwrap(),
         )
+        .unwrap()
+    }
+
+    /// The keys a test initiator derives: its configuration's seed and the nonce every test
+    /// engine here is built with.
+    fn test_keys(crypto: &CryptoConfig) -> crate::key_schedule::StreamKeys {
+        crypto
+            .connection_keys(
+                EncryptionField::Aes128,
+                &crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            )
+            .unwrap()
+    }
+
+    fn test_km(crypto: &CryptoConfig) -> Vec<u8> {
+        handshake_sm::build_key_material_contents(crypto.passphrase(), &test_keys(crypto))
+            .expect("key material")
     }
 
     fn test_hs_msg() -> HsExtMessage {
@@ -1840,7 +1934,12 @@ mod crypto_echo_tests {
             crypto,
             ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
-        let mut r = RendezvousHandshake::new(1, 500, config);
+        let mut r = RendezvousHandshake::new(
+            1,
+            500,
+            config,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         r.start().unwrap();
         r
     }
@@ -1850,7 +1949,8 @@ mod crypto_echo_tests {
     #[test]
     fn crossing_initiator_verifies_a_matching_km_echo() {
         let crypto = test_crypto();
-        let km = handshake_sm::build_key_material_contents(&crypto).expect("key material");
+        let km = test_km(&crypto);
+        let keys = test_keys(&crypto);
         let mut r = crossing_initiator(Some(crypto.clone()));
         let outputs = r
             .feed(&crossing_conclusion(test_hs_msg(), Some(km), 2, 100))
@@ -1864,15 +1964,15 @@ mod crypto_echo_tests {
         let negotiated = r.negotiated().expect("negotiated");
         assert_eq!(
             negotiated.sek.as_ref().map(|s| &s[..]),
-            Some(crypto.sek.as_slice())
+            Some(keys.sek.as_slice())
         );
-        assert_eq!(negotiated.salt, Some(crypto.salt));
+        assert_eq!(negotiated.salt, Some(keys.salt));
     }
 
     #[test]
     fn crossing_initiator_rejects_a_tampered_km_echo() {
         let crypto = test_crypto();
-        let mut km = handshake_sm::build_key_material_contents(&crypto).expect("key material");
+        let mut km = test_km(&crypto);
         let last = km.len() - 1;
         km[last] ^= 0xFF;
         let mut r = crossing_initiator(Some(crypto));
@@ -1888,7 +1988,7 @@ mod crypto_echo_tests {
 
     #[test]
     fn crossing_initiator_without_crypto_rejects_a_km_echo() {
-        let km = handshake_sm::build_key_material_contents(&test_crypto()).expect("key material");
+        let km = test_km(&test_crypto());
         let mut r = crossing_initiator(None);
         let outputs = r
             .feed(&crossing_conclusion(test_hs_msg(), Some(km), 2, 100))
@@ -1916,12 +2016,18 @@ mod crypto_echo_tests {
     #[test]
     fn negotiated_secrets_require_a_verified_km_echo() {
         let crypto = test_crypto();
+        let keys = test_keys(&crypto);
         let config = HandshakeConfig {
             encryption_field: EncryptionField::Aes128,
             crypto: Some(crypto.clone()),
             ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
-        let mut r = RendezvousHandshake::new(1, 500, config);
+        let mut r = RendezvousHandshake::new(
+            1,
+            500,
+            config,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         r.start().unwrap();
         r.role = Some(RendezvousRole::Initiator);
         r.peer_hs_msg = Some(test_hs_msg());
@@ -1935,8 +2041,8 @@ mod crypto_echo_tests {
         let verified = r.build_negotiated().expect("negotiated");
         assert_eq!(
             verified.sek.as_ref().map(|s| &s[..]),
-            Some(crypto.sek.as_slice())
+            Some(keys.sek.as_slice())
         );
-        assert_eq!(verified.salt, Some(crypto.salt));
+        assert_eq!(verified.salt, Some(keys.salt));
     }
 }

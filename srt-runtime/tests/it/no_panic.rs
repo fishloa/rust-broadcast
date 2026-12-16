@@ -131,11 +131,19 @@ fn no_panic_on_arbitrary_input() {
             // state machines at every state that accepts inbound handshake
             // packets. `Err` (or `Rejected`) is expected and fine; a panic is
             // not — this is the SM-level analogue of the parser fuzz above.
-            let mut caller_awaiting_induction = CallerHandshake::new(1, crate::handshake_config());
+            let mut caller_awaiting_induction = CallerHandshake::new(
+                1,
+                crate::handshake_config(),
+                srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            );
             caller_awaiting_induction.start().unwrap();
             let _ = caller_awaiting_induction.feed(&ctrl);
 
-            let mut caller_awaiting_conclusion = CallerHandshake::new(1, crate::handshake_config());
+            let mut caller_awaiting_conclusion = CallerHandshake::new(
+                1,
+                crate::handshake_config(),
+                srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            );
             caller_awaiting_conclusion.start().unwrap();
             let _ = caller_awaiting_conclusion.feed(&good_induction_response(2));
             let _ = caller_awaiting_conclusion.feed(&ctrl);
@@ -153,19 +161,31 @@ fn no_panic_on_arbitrary_input() {
             // Waving (fresh, never even started against real input),
             // Attention (after a real WAVEAHAND), and Initiated (after a
             // real WAVEAHAND + a real role-appropriate CONCLUSION).
-            let mut rdv_waving =
-                RendezvousHandshake::new(1, 0xC0FF_EE00, crate::handshake_config());
+            let mut rdv_waving = RendezvousHandshake::new(
+                1,
+                0xC0FF_EE00,
+                crate::handshake_config(),
+                srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            );
             rdv_waving.start().unwrap();
             let _ = rdv_waving.feed(&ctrl);
 
-            let mut rdv_attention =
-                RendezvousHandshake::new(1, 0xFFFF_FFFF, crate::handshake_config());
+            let mut rdv_attention = RendezvousHandshake::new(
+                1,
+                0xFFFF_FFFF,
+                crate::handshake_config(),
+                srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            );
             rdv_attention.start().unwrap();
             let _ = rdv_attention.feed(&good_peer_wavehand(2, 0));
             let _ = rdv_attention.feed(&ctrl);
 
-            let mut rdv_initiated =
-                RendezvousHandshake::new(1, 0xFFFF_FFFF, crate::handshake_config());
+            let mut rdv_initiated = RendezvousHandshake::new(
+                1,
+                0xFFFF_FFFF,
+                crate::handshake_config(),
+                srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            );
             rdv_initiated.start().unwrap();
             let _ = rdv_initiated.feed(&good_peer_wavehand(2, 0));
             let _ = rdv_initiated.feed(&good_peer_empty_conclusion(2, 0));
@@ -272,7 +292,11 @@ fn no_panic_and_bounded_state_on_hostile_engine_input() {
 
     // --- A finished handshake keeps receiving handshake-shaped garbage. ---
     let mut connected = ListenerHandshake::new(1, 0xC0FF_EE00, crate::handshake_config());
-    let mut caller = CallerHandshake::new(2, crate::handshake_config());
+    let mut caller = CallerHandshake::new(
+        2,
+        crate::handshake_config(),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
     let send = |outputs: Vec<srt_runtime::HandshakeOutput>| {
         outputs
             .into_iter()

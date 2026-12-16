@@ -81,14 +81,14 @@ serde = ["dep:serde", "broadcast-core/serde"]
 # `crypto` adds the §6 payload-encryption path: AES-CTR encrypt/decrypt, RFC
 # 3394 AES key wrap/unwrap of the SEK, and PBKDF2/HMAC-SHA1 KEK derivation.
 # Off by default so the no_std packet-codec core pulls zero crypto deps.
-crypto = ["dep:aes", "dep:ctr", "dep:aes-kw", "dep:pbkdf2", "dep:hmac", "dep:sha1", "dep:zeroize", "dep:subtle"]
+crypto = ["dep:aes", "dep:ctr", "dep:aes-kw", "dep:pbkdf2", "dep:hmac", "dep:sha1", "dep:sha2", "dep:zeroize", "dep:subtle"]
 # `tokio` enables the real-socket async UDP adapter over the sans-IO SRT
 # engines (handshake, ARQ, TSBPD, LiveCC). Implies `std`. Only available on
 # hosted targets — the `no_std` packet-codec core stays clean without it.
 tokio = ["broadcast-net/socket2", "dep:tokio", "dep:getrandom", "dep:bytes", "dep:tokio-util", "std", "link"]
 # `link` adds the sans-IO `link` module (one connection driven by datagrams + the caller's
-# clock), the caller's seed-derived identifiers needing one digest.
-link = ["dep:sha2", "crypto"]
+# clock); its seed-derived identifiers use the `crypto` feature's one derivation.
+link = ["crypto"]
 
 [lints]
 workspace = true

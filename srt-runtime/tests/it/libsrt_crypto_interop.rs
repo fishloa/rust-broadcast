@@ -33,9 +33,9 @@ use std::time::{Duration, Instant};
 use test_fixtures::process::KillOnDrop;
 
 use srt_runtime::caller::CallerHandshake;
-use srt_runtime::crypto::{SALT_LEN, aes_ctr_apply};
+use srt_runtime::crypto::aes_ctr_apply;
 use srt_runtime::handshake_sm::{
-    CryptoConfig, HandshakeConfig, HandshakeOutput, NegotiatedParams, RejectionReason,
+    CryptoConfig, HandshakeConfig, HandshakeOutput, KeySeed, NegotiatedParams, RejectionReason,
 };
 use srt_runtime::listener::ListenerHandshake;
 use srt_runtime::packet::{
@@ -48,12 +48,7 @@ include!("support/libsrt_spawn.rs");
 
 /// libsrt requires a passphrase of 10..=79 characters.
 const PASSPHRASE: &str = "0123456789abcdef";
-const SEK: [u8; 16] = [
-    0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87, 0x98, 0xA9, 0xBA, 0xCB, 0xDC, 0xED, 0xFE, 0x0F,
-];
-const SALT: [u8; SALT_LEN] = [
-    0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7,
-];
+const SEED: [u8; 32] = [0xA5; 32];
 const PAYLOAD_LEN: usize = 1316;
 const PACKETS: u32 = 5;
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(15);
@@ -78,11 +73,15 @@ fn crypto_config(passphrase: &str) -> HandshakeConfig {
         .with_encryption_field(EncryptionField::Aes128)
         .with_retransmit_after(Duration::from_millis(250))
         .with_max_retries(1_000)
-        .with_crypto(Some(CryptoConfig::new(
-            passphrase.as_bytes().to_vec(),
-            SALT,
-            SEK.to_vec(),
-        )))
+        .with_crypto(Some(crypto(passphrase)))
+}
+
+fn crypto(passphrase: &str) -> CryptoConfig {
+    CryptoConfig::new(
+        passphrase.as_bytes().to_vec(),
+        KeySeed::new(SEED.to_vec()).expect("seed"),
+    )
+    .expect("passphrase")
 }
 
 enum CallerResult {
@@ -148,20 +147,26 @@ fn libsrt_listener_accepts_our_key_material_and_decrypts_our_data() {
     let peer: SocketAddr = format!("127.0.0.1:{listen_port}").parse().unwrap();
     let config = crypto_config(PASSPHRASE);
     let isn = 0x0123_4567 & 0x7FFF_FFFF;
-    let mut hs = CallerHandshake::new(0x0BAD_CAFE, config.with_initial_seq_number(isn));
+    let mut hs = CallerHandshake::new(
+        0x0BAD_CAFE,
+        config.with_initial_seq_number(isn),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
     let negotiated = match drive_caller(&mut hs, &sock, peer) {
         CallerResult::Connected(p) => p,
         CallerResult::Rejected(r) => panic!(
             "libsrt rejected our Key Material: {r} (a KMREQ with SE != MPEG-TS/SRT is refused)"
         ),
     };
-    assert_eq!(negotiated.sek.as_deref(), Some(SEK.as_slice()));
+    let sek = negotiated.sek.clone().expect("a negotiated SEK");
+    let salt = negotiated.salt.expect("a negotiated Salt");
+    assert_eq!(sek.len(), 16, "AES-128");
 
     let started = Instant::now();
     for index in 0..PACKETS {
         let seq = isn + index;
         let mut data = payload(index);
-        aes_ctr_apply(&SEK, &SALT, seq, &mut data).expect("encrypt");
+        aes_ctr_apply(&sek, &salt, seq, &mut data).expect("encrypt");
         let pkt = DataPacket {
             seq_number: seq,
             position: PacketPosition::Solo,
@@ -204,7 +209,11 @@ fn libsrt_listener_rejects_a_wrong_passphrase_with_badsecret() {
 
     let sock = UdpSocket::bind("127.0.0.1:0").expect("bind caller socket");
     let peer: SocketAddr = format!("127.0.0.1:{listen_port}").parse().unwrap();
-    let mut hs = CallerHandshake::new(0x0BAD_CAFE, crypto_config("a-different-passphrase"));
+    let mut hs = CallerHandshake::new(
+        0x0BAD_CAFE,
+        crypto_config("a-different-passphrase"),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
     match drive_caller(&mut hs, &sock, peer) {
         CallerResult::Rejected(reason) => assert_eq!(reason, RejectionReason::BadSecret),
         CallerResult::Connected(_) => panic!("libsrt accepted a Key Material of the wrong secret"),
@@ -235,11 +244,7 @@ fn our_listener_recovers_libsrts_sek_and_decrypts_its_data() {
         0x0C0F_FEE0,
         0x1357_9BDF,
         crate::handshake_config()
-            .with_crypto(Some(CryptoConfig::new(
-                PASSPHRASE.as_bytes().to_vec(),
-                [0; SALT_LEN],
-                Vec::new(),
-            )))
+            .with_crypto(Some(crypto(PASSPHRASE)))
             .with_encryption_field(EncryptionField::Aes128),
     );
 

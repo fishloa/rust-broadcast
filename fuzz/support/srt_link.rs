@@ -34,7 +34,11 @@ fn config(header: &[u8; HEADER_LEN]) -> HandshakeConfig {
 
 fn connected(header: &[u8; HEADER_LEN]) -> Option<NegotiatedParams> {
     let config = config(header);
-    let mut caller = CallerHandshake::new(SOCKET_ID, config.clone());
+    let mut caller = CallerHandshake::new(
+        SOCKET_ID,
+        config.clone(),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
     let mut listener = ListenerHandshake::new(PEER_SOCKET_ID, SYN_COOKIE, config);
     let mut next = caller.start().ok()?;
     for _ in 0..10 {
