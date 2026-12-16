@@ -221,9 +221,13 @@ pub struct AccessUnitSplitter {
     /// new bytes (plus the last 2, where a split start code can complete).
     scanned: usize,
     /// Bytes of the access unit currently being assembled (Annex B, verbatim).
+    /// Its capacity is reused after an AU is emitted.
     au: Vec<u8>,
     /// Whether `au` already contains a VCL NAL.
     au_has_vcl: bool,
+    /// Start-code offsets and AU boundaries reused across scans.
+    starts: Vec<usize>,
+    boundaries: Vec<usize>,
     /// Completed access units awaiting [`pop`](Self::pop).
     ready: VecDeque<Vec<u8>>,
     /// Structures this splitter could not delimit (leading junk, a NAL too
@@ -258,6 +262,8 @@ impl AccessUnitSplitter {
             scanned: 0,
             au: Vec::new(),
             au_has_vcl: false,
+            starts: Vec::new(),
+            boundaries: Vec::new(),
             ready: VecDeque::new(),
             findings: Findings::new(),
             #[cfg(test)]
@@ -270,6 +276,15 @@ impl AccessUnitSplitter {
     pub fn push(&mut self, bytes: &[u8]) -> AuResult<()> {
         self.buf.extend_from_slice(bytes);
         self.drain_complete_nals()
+    }
+
+    /// Emit the assembled AU at its final size, keeping the working buffer and
+    /// its capacity for the next one.
+    fn queue_au(&mut self) {
+        let finished = self.au.as_slice().to_vec();
+        self.au.clear();
+        self.ready.push_back(finished);
+        self.au_has_vcl = false;
     }
 
     /// The offset, from the first byte pushed, of the first start code (with
@@ -303,8 +318,7 @@ impl AccessUnitSplitter {
             self.process_nal(&range);
         }
         if !self.au.is_empty() {
-            self.ready.push_back(core::mem::take(&mut self.au));
-            self.au_has_vcl = false;
+            self.queue_au();
         }
     }
 
@@ -429,7 +443,8 @@ impl AccessUnitSplitter {
     fn scan(&mut self, buf: &[u8]) -> usize {
         // Every start code ends the NAL before it; the last one opens a NAL that
         // is still incomplete.
-        let mut starts: Vec<usize> = Vec::new();
+        let mut starts = core::mem::take(&mut self.starts);
+        starts.clear();
         let n = buf.len();
         let mut p = self.scanned.min(n.saturating_sub(START_CODE_PREFIX_LEN));
         #[cfg(test)]
@@ -452,6 +467,7 @@ impl AccessUnitSplitter {
             .scanned
             .max(p.min(n.saturating_sub(START_CODE_PREFIX_LEN - 1)));
         if starts.is_empty() {
+            self.starts = starts;
             // A single start code with nothing after it: that NAL is the whole
             // buffer, still open.
             return 0;
@@ -460,7 +476,8 @@ impl AccessUnitSplitter {
         // Boundary 0 is the first NAL, which always begins at the buffer start
         // once primed — the scan cursor may have skipped past it, so it can
         // never be derived from `starts`.
-        let mut boundaries: Vec<usize> = Vec::with_capacity(starts.len() + 1);
+        let mut boundaries = core::mem::take(&mut self.boundaries);
+        boundaries.clear();
         boundaries.push(0);
         for &cp in &starts {
             // A start code at offset 0 is the first NAL's own code; its boundary
@@ -478,7 +495,10 @@ impl AccessUnitSplitter {
         for i in 0..boundaries.len() - 1 {
             self.process_nal(&buf[boundaries[i]..boundaries[i + 1]]);
         }
-        boundaries[boundaries.len() - 1]
+        let keep_from = boundaries[boundaries.len() - 1];
+        self.starts = starts;
+        self.boundaries = boundaries;
+        keep_from
     }
 
     /// Classify one complete Annex B NAL (start code included) and either append
@@ -507,8 +527,7 @@ impl AccessUnitSplitter {
         };
 
         if starts_new_au && !self.au.is_empty() {
-            self.ready.push_back(core::mem::take(&mut self.au));
-            self.au_has_vcl = false;
+            self.queue_au();
         }
         self.au.extend_from_slice(nal_with_code);
         if vcl {

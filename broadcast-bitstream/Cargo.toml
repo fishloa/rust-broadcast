@@ -140,6 +140,11 @@ path = "tests/au_copy_linear.rs"
 required-features = ["h264"]
 
 [[test]]
+name = "au_alloc_reuse"
+path = "tests/au_alloc_reuse.rs"
+required-features = ["h264"]
+
+[[test]]
 name = "annexb_fixture"
 required-features = ["h264"]
 

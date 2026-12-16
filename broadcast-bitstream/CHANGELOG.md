@@ -59,6 +59,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Fixed
 
+- The Annex B access-unit splitter emits each AU at its final size from a reused working buffer and reuses its scan index vectors, instead of rebuilding both on every access unit and push (#4952).
 - The Annex B access-unit splitter no longer rescans or retains leading junk before the first start code: the scan resumes across pushes, only the bytes that could begin a start code are held, a clean start code reports no finding, and leading bytes still count toward the caller's cap (#4933).
 - VP9 superframe sizes follow the published vector layout; `header_size_in_bytes == 0` follows the §6.1 padding path; a marker without a repeated index header is one frame (#4543).
 
