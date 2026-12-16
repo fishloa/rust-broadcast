@@ -39,15 +39,19 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
+use std::net::Ipv4Addr;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes, HttpBody};
+use axum::extract::ConnectInfo;
 use axum::http::{Request, Response, Uri};
 use http_body::{Frame, SizeHint};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
 
 pub(crate) use crate::prometheus::HTTP_SHED_TOTAL;
@@ -145,6 +149,33 @@ pub struct BudgetLimitLayer {
     reload_permits: usize,
     queue_timeout: Duration,
     idle_write_timeout: Duration,
+    max_per_peer: Option<usize>,
+    peers: Arc<parking_lot::Mutex<HashMap<PeerKey, Arc<Semaphore>>>>,
+}
+
+/// IPv6 peers are keyed by their /64 prefix: a single host can use millions
+/// of addresses inside one prefix, so keying by full address would let it
+/// evade the per-peer share entirely (RFC 4291 §2.5.1, the subnet prefix).
+const IPV6_PREFIX_BYTES: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PeerKey {
+    V4(Ipv4Addr),
+    V6([u8; IPV6_PREFIX_BYTES]),
+}
+
+impl From<std::net::SocketAddr> for PeerKey {
+    fn from(addr: std::net::SocketAddr) -> Self {
+        match addr.ip() {
+            std::net::IpAddr::V4(ip) => Self::V4(ip),
+            std::net::IpAddr::V6(ip) => {
+                let octets = ip.octets();
+                let mut prefix = [0u8; IPV6_PREFIX_BYTES];
+                prefix.copy_from_slice(&octets[..IPV6_PREFIX_BYTES]);
+                Self::V6(prefix)
+            }
+        }
+    }
 }
 
 /// The blocking-reload pools: one per registered route plus the shared
@@ -186,15 +217,27 @@ impl BudgetLimitLayer {
             reload_permits: reload,
             queue_timeout,
             idle_write_timeout: IDLE_WRITE_TIMEOUT,
+            max_per_peer: None,
+            peers: Arc::new(parking_lot::Mutex::new(HashMap::new())),
         }
     }
 
-    #[cfg(all(test, feature = "whip", feature = "whep"))]
     /// Override [`IDLE_WRITE_TIMEOUT`] — the longest a response body may make
-    /// no progress before it is failed and its connection closed.
+    /// no progress before its permit is released and the connection closed.
+    /// Also bounds a body hyper never polls at all (h2 send-window starvation).
     #[must_use]
     pub fn with_idle_write_timeout(mut self, timeout: Duration) -> Self {
         self.idle_write_timeout = timeout;
+        self
+    }
+
+    /// Bound how many requests one peer IP may hold at once (#4953), shared
+    /// by every clone of this layer. A peer past its share is shed with `503`
+    /// like a request past the global pool. Without it no peer is capped
+    /// below the pools themselves.
+    #[must_use]
+    pub fn with_max_per_peer(mut self, permits: usize) -> Self {
+        self.max_per_peer = Some(permits.max(1));
         self
     }
 
@@ -211,6 +254,18 @@ impl BudgetLimitLayer {
     pub(crate) fn ordinary_available(&self) -> usize {
         self.ordinary.available_permits()
     }
+
+    /// Test-only read-back of the idle deadline (admin entry-point guard).
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    pub(crate) fn idle_write_timeout(&self) -> Duration {
+        self.idle_write_timeout
+    }
+
+    /// Test-only read-back of the per-peer share (admin entry-point guard).
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    pub(crate) fn max_per_peer(&self) -> Option<usize> {
+        self.max_per_peer
+    }
 }
 
 impl<S> tower::Layer<S> for BudgetLimitLayer {
@@ -222,6 +277,8 @@ impl<S> tower::Layer<S> for BudgetLimitLayer {
             reload: Arc::clone(&self.reload),
             queue_timeout: self.queue_timeout,
             idle_write_timeout: self.idle_write_timeout,
+            max_per_peer: self.max_per_peer,
+            peers: Arc::clone(&self.peers),
         }
     }
 }
@@ -235,32 +292,166 @@ pub struct BudgetLimit<S> {
     reload: Arc<ReloadPools>,
     queue_timeout: Duration,
     idle_write_timeout: Duration,
+    max_per_peer: Option<usize>,
+    peers: Arc<parking_lot::Mutex<HashMap<PeerKey, Arc<Semaphore>>>>,
 }
 
 tokio::task_local! {
     static PARKING: Parking;
 }
 
-/// What one admitted request holds and may exchange: its permit and the
-/// route's blocking pool. A handler that finds it must wait for something
-/// that does not exist yet (a preload-hinted part, an in-progress LL-DASH
-/// segment) calls [`park`] before waiting, which moves it from the ordinary
-/// pool to the route's blocking pool, so an ordinary request never waits.
+/// What one admitted request holds and may exchange: its pooled permit, its
+/// per-peer permit and the route's blocking pool. A handler that finds it must
+/// wait for something that does not exist yet calls [`park`] before waiting,
+/// which swaps the pooled permit for one from the blocking pool; the per-peer
+/// permit stays with the request.
 #[derive(Clone)]
 struct Parking {
-    held: Arc<parking_lot::Mutex<Option<OwnedSemaphorePermit>>>,
+    held: Arc<parking_lot::Mutex<Option<Permits>>>,
     blocking_pool: Arc<Semaphore>,
     in_blocking_pool: Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// The permits an admitted request holds until its body is done: the pooled
+/// one, and the per-peer one when a per-peer share is configured.
+struct Permits {
+    pooled: OwnedSemaphorePermit,
+    _peer: Option<OwnedSemaphorePermit>,
+}
+
+/// A handle, injected on every connection, that lets a stalled response end
+/// the whole connection so hyper resets its h2 stream instead of keeping an
+/// unread body (and its pinned bytes) alive.
+#[derive(Clone)]
+pub struct ConnectionShutdown(CancellationToken);
+
+impl ConnectionShutdown {
+    /// Create a handle for one accepted connection.
+    pub(crate) fn new() -> Self {
+        Self(CancellationToken::new())
+    }
+
+    /// A future that resolves when a stalled response cancels the connection.
+    pub(crate) fn cancelled(&self) -> impl std::future::Future<Output = ()> + '_ {
+        self.0.cancelled()
+    }
+
+    /// Cancel the connection this handle belongs to.
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+}
+
+/// Service wrapper that gives every request on one connection the handle that
+/// can end that connection when a response stalls, and counts active streams
+/// so an h2 idle timer means "no open stream", not "no new request".
+#[derive(Clone)]
+pub(crate) struct WithConnectionShutdown<S> {
+    inner: S,
+    shutdown: ConnectionShutdown,
+    activity: Arc<AtomicIsize>,
+}
+
+impl<S> WithConnectionShutdown<S> {
+    pub(crate) fn new(inner: S, shutdown: ConnectionShutdown, activity: Arc<AtomicIsize>) -> Self {
+        Self {
+            inner,
+            shutdown,
+            activity,
+        }
+    }
+}
+
+/// One open stream on a connection: counted when the request is admitted and
+/// released exactly once, when the guard drops. It travels from the request
+/// future into the response body, so a request dropped before it has a
+/// response (a client `RST_STREAM` during a blocking reload) releases it too.
+struct StreamGuard(Arc<AtomicIsize>);
+
+impl StreamGuard {
+    fn open(activity: &Arc<AtomicIsize>) -> Self {
+        activity.fetch_add(1, Ordering::AcqRel);
+        Self(Arc::clone(activity))
+    }
+}
+
+impl Drop for StreamGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// A response body that holds its stream's [`StreamGuard`] until the body is
+/// completed or dropped.
+struct ActivityBody {
+    inner: Body,
+    _stream: StreamGuard,
+}
+
+impl HttpBody for ActivityBody {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        Pin::new(&mut self.get_mut().inner).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+impl<S, B> tower::Service<Request<B>> for WithConnectionShutdown<S>
+where
+    B: Send + 'static,
+    S: tower::Service<Request<B>, Response = axum::response::Response> + Clone + Send + 'static,
+    S::Future: Send + 'static,
+{
+    type Response = axum::response::Response;
+    type Error = S::Error;
+    type Future = Pin<Box<dyn Future<Output = Result<axum::response::Response, S::Error>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, mut req: Request<B>) -> Self::Future {
+        let stream = StreamGuard::open(&self.activity);
+        req.extensions_mut().insert(self.shutdown.clone());
+        let future = self.inner.call(req);
+        Box::pin(async move {
+            let response = future.await?;
+            let (parts, body) = response.into_parts();
+            Ok(axum::response::Response::from_parts(
+                parts,
+                Body::new(ActivityBody {
+                    inner: body,
+                    _stream: stream,
+                }),
+            ))
+        })
+    }
+}
+
 impl Parking {
     fn new(
-        permit: OwnedSemaphorePermit,
+        pooled: OwnedSemaphorePermit,
+        peer: Option<OwnedSemaphorePermit>,
         blocking_pool: Arc<Semaphore>,
         in_blocking_pool: bool,
     ) -> Self {
         Self {
-            held: Arc::new(parking_lot::Mutex::new(Some(permit))),
+            held: Arc::new(parking_lot::Mutex::new(Some(Permits {
+                pooled,
+                _peer: peer,
+            }))),
             blocking_pool,
             in_blocking_pool: Arc::new(std::sync::atomic::AtomicBool::new(in_blocking_pool)),
         }
@@ -272,8 +463,11 @@ impl Parking {
             return true;
         }
         match Arc::clone(&self.blocking_pool).try_acquire_owned() {
-            Ok(permit) => {
-                *self.held.lock() = Some(permit);
+            Ok(pooled) => {
+                let mut held = self.held.lock();
+                if let Some(permits) = held.as_mut() {
+                    permits.pooled = pooled;
+                }
                 true
             }
             Err(_) => {
@@ -284,7 +478,7 @@ impl Parking {
         }
     }
 
-    fn take(&self) -> Option<OwnedSemaphorePermit> {
+    fn take(&self) -> Option<Permits> {
         self.held.lock().take()
     }
 }
@@ -300,10 +494,100 @@ pub(crate) fn park() -> Result<(), Box<Response<Body>>> {
     }
 }
 
-/// A response body that owns a pool permit.
+/// Shared state between a response body and its watchdog. The watchdog owns
+/// the permits until the body is done, so a body hyper never polls (an h2
+/// stream with no send window) cannot hold them past the idle-write deadline.
+struct Progress {
+    permits: parking_lot::Mutex<Option<Permits>>,
+    done: AtomicBool,
+    stalled: AtomicBool,
+    generation: tokio::sync::watch::Sender<u64>,
+    version: AtomicU64,
+    shutdown: Option<ConnectionShutdown>,
+    watchdogs_alive: Option<Arc<AtomicUsize>>,
+}
+impl Progress {
+    fn build(
+        permits: Permits,
+        shutdown: Option<ConnectionShutdown>,
+        watchdogs_alive: Option<Arc<AtomicUsize>>,
+    ) -> Self {
+        let (generation, _) = tokio::sync::watch::channel(0);
+        Self {
+            permits: parking_lot::Mutex::new(Some(permits)),
+            done: AtomicBool::new(false),
+            stalled: AtomicBool::new(false),
+            generation,
+            version: AtomicU64::new(0),
+            shutdown,
+            watchdogs_alive,
+        }
+    }
+
+    fn advanced(&self) {
+        let next = self.version.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        self.generation.send_replace(next);
+    }
+
+    fn take(&self) -> Option<Permits> {
+        self.permits.lock().take()
+    }
+
+    fn finish(&self) {
+        self.done.store(true, Ordering::Release);
+        self.advanced();
+    }
+}
+
+/// The receiver is subscribed BEFORE spawning: a body that finishes before
+/// the task first runs must not leave a watchdog sleeping for the full idle.
+fn watch_progress(progress: Arc<Progress>, idle: Duration) {
+    let changes = progress.generation.subscribe();
+    let counter = progress.watchdogs_alive.clone();
+    if let Some(counter) = &counter {
+        counter.fetch_add(1, Ordering::AcqRel);
+    }
+    tokio::spawn(async move {
+        let end = || {
+            if let Some(counter) = &counter {
+                counter.fetch_sub(1, Ordering::AcqRel);
+            }
+        };
+        if progress.done.load(Ordering::Acquire) {
+            end();
+            return;
+        }
+        let mut changes = changes;
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep(idle) => {
+                    if progress.done.load(Ordering::Acquire) {
+                        end();
+                        return;
+                    }
+                    progress.stalled.store(true, Ordering::Release);
+                    drop(progress.take());
+                    if let Some(shutdown) = &progress.shutdown {
+                        shutdown.cancel();
+                    }
+                    end();
+                    return;
+                }
+                Ok(()) = changes.changed() => {
+                    if progress.done.load(Ordering::Acquire) {
+                        end();
+                        return;
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// A response body that owns the request's permits.
 pub struct PermitBody {
     inner: Body,
-    _permit: OwnedSemaphorePermit,
+    progress: Arc<Progress>,
 }
 
 /// Marker extension: this response's body holds a permit.
@@ -312,22 +596,34 @@ pub struct PermitHeld;
 
 impl PermitBody {
     /// Wrap `resp`'s body in an idle-write timeout and then a [`PermitBody`]
-    /// carrying `permit`, and record the [`PermitHeld`] marker in the response
-    /// extensions.
+    /// carrying `permits`, and record the [`PermitHeld`] marker in the response
+    /// extensions. The watchdog starts here, not in `poll_frame`: hyper may
+    /// never poll a body whose send window is zero.
     fn pin_permit(
         resp: Response<Body>,
-        permit: OwnedSemaphorePermit,
+        permits: Permits,
         idle_write_timeout: Duration,
+        shutdown: Option<ConnectionShutdown>,
+        watchdogs_alive: Option<Arc<AtomicUsize>>,
     ) -> Response<Body> {
         let (mut parts, body) = resp.into_parts();
         parts.extensions.insert(PermitHeld);
+        let progress = Arc::new(Progress::build(permits, shutdown, watchdogs_alive));
+        watch_progress(Arc::clone(&progress), idle_write_timeout);
         Response::from_parts(
             parts,
             Body::new(PermitBody {
                 inner: Body::new(StallTimeoutBody::new(body, idle_write_timeout)),
-                _permit: permit,
+                progress,
             }),
         )
+    }
+}
+
+impl Drop for PermitBody {
+    fn drop(&mut self) {
+        self.progress.finish();
+        drop(self.progress.take());
     }
 }
 
@@ -396,8 +692,19 @@ impl HttpBody for PermitBody {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        let this = self.get_mut();
+        if this.progress.stalled.load(Ordering::Acquire) {
+            return Poll::Ready(Some(Err(axum::Error::new(WriteStalled))));
+        }
         // `axum::body::Body` is `Unpin`, so `PermitBody` is too.
-        Pin::new(&mut self.get_mut().inner).poll_frame(cx)
+        let polled = Pin::new(&mut this.inner).poll_frame(cx);
+        if !matches!(polled, Poll::Pending) {
+            this.progress.advanced();
+            if matches!(polled, Poll::Ready(None | Some(Err(_)))) {
+                this.progress.finish();
+            }
+        }
+        polled
     }
     fn is_end_stream(&self) -> bool {
         self.inner.is_end_stream()
@@ -429,6 +736,25 @@ where
         let queue_timeout = self.queue_timeout;
         let idle_write_timeout = self.idle_write_timeout;
         let blocking_pool = self.reload.pool_for(req.uri().path());
+        let peer = req
+            .extensions()
+            .get::<ConnectInfo<std::net::SocketAddr>>()
+            .map(|info| PeerKey::from(info.0))
+            .unwrap_or(PeerKey::V4(Ipv4Addr::UNSPECIFIED));
+        let peer_pool = self.max_per_peer.map(|share| {
+            let mut peers = self.peers.lock();
+            peers.retain(|_, sem| sem.available_permits() < share);
+            Arc::clone(
+                peers
+                    .entry(peer)
+                    .or_insert_with(|| Arc::new(Semaphore::new(share))),
+            )
+        });
+        let shutdown = req.extensions().get::<ConnectionShutdown>().cloned();
+        let watchdog_counter = req
+            .extensions()
+            .get::<WatchdogCounter>()
+            .map(|counter| Arc::clone(&counter.0));
         let pool = match budget {
             Budget::Exempt => {
                 let mut svc = self.inner.clone();
@@ -439,23 +765,47 @@ where
         };
         let mut svc = self.inner.clone();
         Box::pin(async move {
-            let permit = match tokio::time::timeout(queue_timeout, pool.acquire_owned()).await {
-                Ok(Ok(p)) => p,
-                Ok(Err(_)) | Err(_) => return Ok(shed_into_response(budget)),
+            let permits = match tokio::time::timeout(queue_timeout, async {
+                let peer = match peer_pool {
+                    Some(pool) => Some(pool.acquire_owned().await.ok()?),
+                    None => None,
+                };
+                let pooled = pool.acquire_owned().await.ok()?;
+                Some((pooled, peer))
+            })
+            .await
+            {
+                Ok(Some(permits)) => permits,
+                Ok(None) | Err(_) => return Ok(shed_into_response(budget)),
             };
-            let parking = Parking::new(permit, blocking_pool, budget == Budget::BlockingReload);
+            let parking = Parking::new(
+                permits.0,
+                permits.1,
+                blocking_pool,
+                budget == Budget::BlockingReload,
+            );
             let resp = PARKING
                 .scope(parking.clone(), async {
                     svc.ready().await?.call(req).await
                 })
                 .await?;
             match parking.take() {
-                Some(permit) => Ok(PermitBody::pin_permit(resp, permit, idle_write_timeout)),
+                Some(permits) => Ok(PermitBody::pin_permit(
+                    resp,
+                    permits,
+                    idle_write_timeout,
+                    shutdown,
+                    watchdog_counter,
+                )),
                 None => Ok(resp),
             }
         })
     }
 }
+
+/// Test-only handle for asserting a fast response leaves no watchdog task.
+#[derive(Clone)]
+struct WatchdogCounter(Arc<AtomicUsize>);
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
@@ -902,6 +1252,254 @@ mod tests {
         assert!(
             err.to_string().contains("idle write timeout"),
             "the error names the stall: {err}"
+        );
+    }
+    /// #4953: one source IP may hold only its share of the ordinary budget.
+    /// Saturating that share must shed the same peer while another peer still
+    /// gets a response, even when the global pool has free permits.
+    #[tokio::test]
+    async fn a_peer_past_its_share_is_shed_while_another_peer_is_served() {
+        const BOUND: usize = 3;
+        const PER_IP: usize = 2;
+        let inner = tower::service_fn(|_req: Request<Body>| {
+            std::future::ready(Ok::<_, Infallible>(Response::new(Body::empty())))
+        });
+        let layer = BudgetLimitLayer::new(BOUND, 1, Duration::from_millis(20))
+            .with_max_per_peer(PER_IP)
+            .with_idle_write_timeout(Duration::from_secs(30));
+        let mut svc = tower::Layer::layer(&layer, inner);
+        let request = |ip: [u8; 4]| {
+            let mut req = Request::builder()
+                .uri("/cam1/media.m3u8")
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::new(
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3])),
+                    1234,
+                )));
+            req
+        };
+
+        let held_a = svc.call(request([10, 0, 0, 1])).await.expect("infallible");
+        let held_b = svc.call(request([10, 0, 0, 1])).await.expect("infallible");
+        assert_eq!(held_a.status(), axum::http::StatusCode::OK);
+        assert_eq!(held_b.status(), axum::http::StatusCode::OK);
+
+        // An over-share request must wait WITHOUT holding the last global
+        // permit: a peer that floods past its share cannot make other peers
+        // queue behind it.
+        let mut flood_svc = svc.clone();
+        let flood = tokio::spawn(async move {
+            let mut req = Request::builder()
+                .uri("/cam1/media.m3u8")
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::new(
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 1)),
+                    1234,
+                )));
+            flood_svc.call(req).await.expect("infallible").status()
+        });
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        let started = tokio::time::Instant::now();
+        let other = svc.call(request([10, 0, 0, 2])).await.expect("infallible");
+        let waited = started.elapsed();
+        assert_eq!(
+            other.status(),
+            axum::http::StatusCode::OK,
+            "another peer must still be served"
+        );
+        assert!(
+            waited < Duration::from_millis(10),
+            "peer B waited {waited:?}; global permits must not be held by peer A's overflow"
+        );
+        assert_eq!(
+            flood.await.expect("flood task"),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    /// #4953: IPv6 peers share the /64 prefix, so changing the interface id
+    /// cannot evade the per-peer share; a different prefix is another peer.
+    #[tokio::test]
+    async fn ipv6_peers_share_their_64_bit_prefix() {
+        const BOUND: usize = 8;
+        const PER_IP: usize = 2;
+        let inner = tower::service_fn(|_req: Request<Body>| {
+            std::future::ready(Ok::<_, Infallible>(Response::new(Body::empty())))
+        });
+        let layer = BudgetLimitLayer::new(BOUND, 1, Duration::from_millis(20))
+            .with_max_per_peer(PER_IP)
+            .with_idle_write_timeout(Duration::from_secs(30));
+        let mut svc = tower::Layer::layer(&layer, inner);
+        let request = |prefix_group: u16, interface_id: u16| {
+            let mut req = Request::builder()
+                .uri("/cam1/media.m3u8")
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::new(
+                    std::net::IpAddr::V6(std::net::Ipv6Addr::new(
+                        0x2001,
+                        0xdb8,
+                        1,
+                        prefix_group,
+                        0,
+                        0,
+                        0,
+                        interface_id,
+                    )),
+                    1234,
+                )));
+            req
+        };
+
+        let held_a = svc.call(request(2, 1)).await.expect("infallible");
+        let held_b = svc.call(request(2, 2)).await.expect("infallible");
+        assert_eq!(held_a.status(), axum::http::StatusCode::OK);
+        assert_eq!(held_b.status(), axum::http::StatusCode::OK);
+        let shed = svc.call(request(2, 3)).await.expect("infallible");
+        assert_eq!(
+            shed.status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "another address in the same /64 must share the peer budget"
+        );
+        let other = svc.call(request(3, 4)).await.expect("infallible");
+        assert_eq!(
+            other.status(),
+            axum::http::StatusCode::OK,
+            "a different /64 is a different peer"
+        );
+    }
+
+    /// #4953: a body that finishes before the watchdog task first runs must
+    /// not leave that task sleeping for the whole idle timeout.
+    #[tokio::test]
+    async fn a_fast_response_leaves_no_watchdog_task_behind() {
+        const IDLE: Duration = Duration::from_secs(30);
+        let alive = Arc::new(AtomicUsize::new(0));
+        let inner = tower::service_fn(|_req: Request<Body>| {
+            std::future::ready(Ok::<_, Infallible>(Response::new(Body::empty())))
+        });
+        let layer =
+            BudgetLimitLayer::new(4, 1, Duration::from_millis(20)).with_idle_write_timeout(IDLE);
+        let mut svc = tower::Layer::layer(&layer, inner);
+        let mut req = Request::builder()
+            .uri("/cam1/media.m3u8")
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut()
+            .insert(WatchdogCounter(Arc::clone(&alive)));
+        let resp = svc.call(req).await.expect("infallible");
+        drop(resp);
+        for _ in 0..100 {
+            if alive.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            alive.load(Ordering::Acquire),
+            0,
+            "a completed response left an idle watchdog task behind"
+        );
+    }
+
+    /// #4953: the idle deadline must end the whole connection, not merely
+    /// free the permits: a body hyper never polls would otherwise keep its
+    /// pinned bytes alive in the transport buffer.
+    #[tokio::test]
+    async fn a_stalled_response_cancels_its_connection() {
+        struct PendingBody;
+        impl http_body::Body for PendingBody {
+            type Data = Bytes;
+            type Error = Infallible;
+            fn poll_frame(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+                Poll::Pending
+            }
+        }
+        let inner = tower::service_fn(|_req: Request<Body>| {
+            std::future::ready(Ok::<_, Infallible>(Response::new(Body::new(PendingBody))))
+        });
+        let layer = BudgetLimitLayer::new(4, 1, Duration::from_millis(20))
+            .with_idle_write_timeout(Duration::from_millis(20));
+        let mut svc = tower::Layer::layer(&layer, inner);
+        let shutdown = ConnectionShutdown::new();
+        let mut req = Request::builder()
+            .uri("/cam1/media.m3u8")
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut().insert(shutdown.clone());
+        let _held = svc.call(req).await.expect("infallible");
+        tokio::time::timeout(Duration::from_millis(300), shutdown.cancelled())
+            .await
+            .expect("a stalled response must end its connection");
+    }
+    /// #4954: a request future dropped before it produced a response (the
+    /// client reset the stream while it waited) must release its stream count,
+    /// or the connection's h2 idle close never fires.
+    #[tokio::test]
+    async fn a_request_dropped_before_its_response_releases_its_stream() {
+        let activity = Arc::new(AtomicIsize::new(0));
+        let inner = tower::service_fn(|_req: Request<Body>| {
+            std::future::pending::<Result<Response<Body>, Infallible>>()
+        });
+        let mut svc =
+            WithConnectionShutdown::new(inner, ConnectionShutdown::new(), Arc::clone(&activity));
+        let future = svc.call(
+            Request::builder()
+                .uri("/cam1/media.m3u8")
+                .body(Body::empty())
+                .unwrap(),
+        );
+        assert_eq!(
+            activity.load(Ordering::Acquire),
+            1,
+            "a pending request is an open stream"
+        );
+        drop(future);
+        assert_eq!(
+            activity.load(Ordering::Acquire),
+            0,
+            "a request dropped before its response closes its stream"
+        );
+    }
+    /// #4954: active streams are counted by the response body's lifetime, so
+    /// a long download keeps the connection alive until it finishes.
+    #[tokio::test]
+    async fn an_active_stream_is_counted_until_its_body_is_dropped() {
+        let activity = Arc::new(AtomicIsize::new(0));
+        let inner = tower::service_fn(|_req: Request<Body>| {
+            std::future::ready(Ok::<_, Infallible>(Response::new(Body::empty())))
+        });
+        let mut svc =
+            WithConnectionShutdown::new(inner, ConnectionShutdown::new(), Arc::clone(&activity));
+        let response = svc
+            .call(
+                Request::builder()
+                    .uri("/cam1/media.m3u8")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("infallible");
+        assert_eq!(
+            activity.load(Ordering::Acquire),
+            1,
+            "a live response is an open stream"
+        );
+        drop(response);
+        assert_eq!(
+            activity.load(Ordering::Acquire),
+            0,
+            "a completed response closes its stream"
         );
     }
 }

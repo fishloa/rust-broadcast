@@ -147,6 +147,10 @@ pub struct HttpLimits {
     pub request_timeout: Duration,
     /// Maximum requests serviced concurrently, across every route.
     pub max_concurrent_requests: usize,
+    /// Maximum concurrent requests from one peer IP (#4953), or `None` for
+    /// no per-peer cap. Keeps one client from holding the whole ordinary pool
+    /// with many h2 streams; see `Config::max_concurrent_requests_per_ip`.
+    pub max_concurrent_requests_per_ip: Option<usize>,
     /// Maximum LL-HLS blocking-reload requests parked at once on any one
     /// route; each route has its own pool, so a reload flood on one route
     /// cannot shed another's.
@@ -157,6 +161,13 @@ pub struct HttpLimits {
     /// with `503` (issue #1083, B) — see `limit::BudgetLimitLayer::new`.
     /// Config-surfaced so an operator can tighten or loosen it.
     pub queue_timeout: Duration,
+    /// How long a response body may make no progress before its permit is
+    /// released — see [`DEFAULT_IDLE_WRITE_TIMEOUT`]. Applies even when hyper
+    /// never polls the body (an h2 stream with a zero send window, #4953).
+    pub idle_write_timeout: Duration,
+    /// How long an h2 connection may stay open with no active stream, even if
+    /// it keeps answering PINGs (#4954).
+    pub h2_idle_timeout: Duration,
 }
 
 impl HttpLimits {
@@ -171,6 +182,16 @@ impl HttpLimits {
     #[must_use]
     pub const fn with_max_concurrent_requests(mut self, max_concurrent_requests: usize) -> Self {
         self.max_concurrent_requests = max_concurrent_requests;
+        self
+    }
+
+    /// Replace [`Self::max_concurrent_requests_per_ip`].
+    #[must_use]
+    pub const fn with_max_concurrent_requests_per_ip(
+        mut self,
+        max_concurrent_requests_per_ip: usize,
+    ) -> Self {
+        self.max_concurrent_requests_per_ip = Some(max_concurrent_requests_per_ip);
         self
     }
 
@@ -197,6 +218,20 @@ impl HttpLimits {
         self.queue_timeout = queue_timeout;
         self
     }
+
+    /// Replace [`Self::idle_write_timeout`].
+    #[must_use]
+    pub const fn with_idle_write_timeout(mut self, idle_write_timeout: Duration) -> Self {
+        self.idle_write_timeout = idle_write_timeout;
+        self
+    }
+
+    /// Replace [`Self::h2_idle_timeout`].
+    #[must_use]
+    pub const fn with_h2_idle_timeout(mut self, h2_idle_timeout: Duration) -> Self {
+        self.h2_idle_timeout = h2_idle_timeout;
+        self
+    }
 }
 
 /// Default per-request timeout: comfortably above the 5 s LL-HLS
@@ -220,14 +255,29 @@ pub const DEFAULT_MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
 /// reader and the limit itself cannot drift.
 pub const DEFAULT_QUEUE_TIMEOUT: Duration = limit::DEFAULT_QUEUE_TIMEOUT;
 
+/// Default response-body idle-write deadline — re-exported from `limit` so
+/// `Config` and the layer use the same value.
+pub const DEFAULT_IDLE_WRITE_TIMEOUT: Duration = limit::IDLE_WRITE_TIMEOUT;
+
+/// Default h2 connection idle deadline (#4954): an h2 peer that keeps a
+/// connection open without any active stream is closed after this long.
+pub const DEFAULT_H2_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Back-off between protocol-sniff peeks. `peek` does not consume bytes, so
+/// the socket stays readable and a tight `readable()` loop would spin forever.
+const H2_SNIFF_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
 impl Default for HttpLimits {
     fn default() -> Self {
         HttpLimits {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
+            max_concurrent_requests_per_ip: None,
             max_blocking_reloads_per_route: DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE,
             max_request_body_bytes: DEFAULT_MAX_REQUEST_BODY_BYTES,
             queue_timeout: DEFAULT_QUEUE_TIMEOUT,
+            idle_write_timeout: limit::IDLE_WRITE_TIMEOUT,
+            h2_idle_timeout: DEFAULT_H2_IDLE_TIMEOUT,
         }
     }
 }
@@ -242,9 +292,15 @@ impl From<&crate::config::Config> for HttpLimits {
         HttpLimits {
             request_timeout: timeout_or_default(cfg.request_timeout, DEFAULT_REQUEST_TIMEOUT),
             max_concurrent_requests: cfg.max_concurrent_requests,
+            max_concurrent_requests_per_ip: cfg.max_concurrent_requests_per_ip(),
             max_blocking_reloads_per_route: cfg.max_blocking_reloads_per_route,
             max_request_body_bytes: cfg.max_request_body_bytes,
             queue_timeout: timeout_or_default(cfg.concurrency_queue, DEFAULT_QUEUE_TIMEOUT),
+            idle_write_timeout: timeout_or_default(
+                cfg.idle_write_timeout,
+                limit::IDLE_WRITE_TIMEOUT,
+            ),
+            h2_idle_timeout: timeout_or_default(cfg.h2_idle_timeout, DEFAULT_H2_IDLE_TIMEOUT),
         }
     }
 }
@@ -377,12 +433,7 @@ impl AppState {
 /// drives `router()` directly — a test, or an embedder's own server — gets
 /// the same bound a `serve*` entry point does.
 pub fn router(state: Arc<AppState>) -> Router {
-    let budget = limit::BudgetLimitLayer::new(
-        state.limits.max_concurrent_requests,
-        state.limits.max_blocking_reloads_per_route,
-        state.limits.queue_timeout,
-    );
-    router_with_budget(state, budget)
+    router_with_budget(state.clone(), budget_layer_for(state.limits))
 }
 
 /// [`router`] over a caller-owned concurrency budget. The admin registry
@@ -486,6 +537,22 @@ pub fn limit_budget_test_app(ordinary: usize, queue: Duration) -> Router {
     router(Arc::new(state))
 }
 
+/// The ONE construction path for the request budget. Every server entry point
+/// (plain and admin-configured) and every router rebuild takes the layer from
+/// here, so a new limit on `HttpLimits` cannot be applied to only one of them.
+pub(crate) fn budget_layer_for(limits: HttpLimits) -> limit::BudgetLimitLayer {
+    let layer = limit::BudgetLimitLayer::new(
+        limits.max_concurrent_requests,
+        limits.max_blocking_reloads_per_route,
+        limits.queue_timeout,
+    )
+    .with_idle_write_timeout(limits.idle_write_timeout);
+    match limits.max_concurrent_requests_per_ip {
+        Some(share) => layer.with_max_per_peer(share),
+        None => layer,
+    }
+}
+
 /// The local address of the accepted connection, injected per connection by
 /// the server (`serve_hyper_util`; a handler reachable only through an axum
 /// `Router` has no stream to ask).
@@ -505,6 +572,44 @@ impl LocalAddr {
         self.0
     }
 }
+
+/// The exact 24-byte HTTP/2 connection preface. The origin's protocol sniff
+/// reads at most this much before handing the stream to hyper-util.
+/// Carriage return and line feed bytes of the HTTP/2 connection preface.
+const CR: u8 = 13;
+const LF: u8 = 10;
+
+const fn h2_preface() -> [u8; 24] {
+    let mut out = [0u8; 24];
+    let head = b"PRI * HTTP/2.0";
+    let mut index = 0;
+    while index < head.len() {
+        out[index] = head[index];
+        index += 1;
+    }
+    out[index] = CR;
+    index += 1;
+    out[index] = LF;
+    index += 1;
+    out[index] = CR;
+    index += 1;
+    out[index] = LF;
+    index += 1;
+    out[index] = b'S';
+    index += 1;
+    out[index] = b'M';
+    index += 1;
+    out[index] = CR;
+    index += 1;
+    out[index] = LF;
+    index += 1;
+    out[index] = CR;
+    index += 1;
+    out[index] = LF;
+    out
+}
+
+const H2_PREFACE: [u8; 24] = h2_preface();
 
 /// How long a client may take to finish its request header before the
 /// connection is closed (SP2.1). `axum::serve` sets none.
@@ -582,19 +687,65 @@ macro_rules! router_service_factory {
     }};
 }
 
+/// Every timeout, cap and h2 setting one accepted connection is served with.
+/// ONE builder in `serve_impl_with_task_gauge` consumes this, so the plain
+/// listener, the admin media listener and the admin listener cannot diverge.
+#[derive(Clone, Copy)]
+pub(crate) struct ServeConfig {
+    header_read: Duration,
+    drain: Duration,
+    max_connections: usize,
+    max_per_ip: usize,
+    h2_idle: Duration,
+}
+
+impl ServeConfig {
+    /// Build the server's connection policy from the caller's HTTP limits.
+    #[must_use]
+    pub(crate) fn from_limits(limits: HttpLimits) -> Self {
+        Self {
+            header_read: HEADER_READ_TIMEOUT,
+            drain: DRAIN_DEADLINE,
+            max_connections: MAX_CONNECTIONS,
+            max_per_ip: MAX_CONNECTIONS_PER_IP,
+            h2_idle: limits.h2_idle_timeout,
+        }
+    }
+}
+
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+impl ServeConfig {
+    pub(crate) fn with_drain(mut self, drain: Duration) -> Self {
+        self.drain = drain;
+        self
+    }
+}
+
+impl Default for ServeConfig {
+    fn default() -> Self {
+        Self::from_limits(HttpLimits::default())
+    }
+}
+
 pub(crate) async fn serve_hyper_util(
     listener: tokio::net::TcpListener,
     app: axum::Router,
     token: tokio_util::sync::CancellationToken,
 ) -> std::io::Result<()> {
+    serve_hyper_util_with_config(listener, app, token, ServeConfig::default()).await
+}
+
+pub(crate) async fn serve_hyper_util_with_config(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    token: tokio_util::sync::CancellationToken,
+    config: ServeConfig,
+) -> std::io::Result<()> {
     serve_impl_with_task_gauge(
         listener,
         token,
-        crate::source::default_timeouts()
-            .with_read_idle(HEADER_READ_TIMEOUT)
-            .with_write(DRAIN_DEADLINE),
-        MAX_CONNECTIONS,
-        MAX_CONNECTIONS_PER_IP,
+        config,
+        None,
         None,
         |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
         router_service_factory!(app),
@@ -609,6 +760,8 @@ pub(crate) struct ServeOptions {
     pub max_connections: usize,
     pub max_per_ip: usize,
     pub live_tasks: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    pub h2_idle: Duration,
+    pub sniff_peeks: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -620,6 +773,8 @@ impl ServeOptions {
             max_connections: MAX_CONNECTIONS,
             max_per_ip: MAX_CONNECTIONS_PER_IP,
             live_tasks: None,
+            h2_idle: DEFAULT_H2_IDLE_TIMEOUT,
+            sniff_peeks: None,
         }
     }
 }
@@ -654,15 +809,19 @@ where
         + Send
         + 'static,
 {
+    let config = ServeConfig {
+        header_read: opts.header_read,
+        drain: opts.drain,
+        max_connections: opts.max_connections,
+        max_per_ip: opts.max_per_ip,
+        h2_idle: opts.h2_idle,
+    };
     serve_impl_with_task_gauge(
         listener,
         token,
-        crate::source::default_timeouts()
-            .with_read_idle(opts.header_read)
-            .with_write(opts.drain),
-        opts.max_connections,
-        opts.max_per_ip,
+        config,
         opts.live_tasks,
+        opts.sniff_peeks.clone(),
         accept_source,
         router_service_factory!(app),
     )
@@ -685,10 +844,9 @@ fn retain_connected_peers(
 async fn serve_impl_with_task_gauge<A, Fut, Make, MakeFut, S>(
     listener: tokio::net::TcpListener,
     token: tokio_util::sync::CancellationToken,
-    timeouts: broadcast_net::timeouts::Timeouts,
-    max_connections: usize,
-    max_connections_per_ip: usize,
+    config: ServeConfig,
     live_tasks: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    sniff_peeks: Option<Arc<std::sync::atomic::AtomicUsize>>,
     accept_source: A,
     make_service: Make,
 ) -> std::io::Result<()>
@@ -708,13 +866,16 @@ where
         + 'static,
     S::Future: Send + 'static,
 {
-    let header_read = timeouts.read_idle;
-    let drain = timeouts.write;
+    let header_read = config.header_read;
+    let drain = config.drain;
+    let max_connections = config.max_connections;
+    let max_connections_per_ip = config.max_per_ip;
+    let h2_idle = config.h2_idle;
+    let connection_token = token.clone();
     use std::net::SocketAddr;
     use std::sync::Arc;
 
     use hyper_util::rt::{TokioIo, TokioTimer};
-    use hyper_util::server::graceful::GracefulShutdown;
     use hyper_util::service::TowerToHyperService;
 
     let listener = Arc::new(listener);
@@ -724,7 +885,6 @@ where
         std::net::IpAddr,
         Arc<tokio::sync::Semaphore>,
     >::new());
-    let graceful = GracefulShutdown::new();
     let mut tasks = tokio::task::JoinSet::new();
 
     loop {
@@ -798,10 +958,11 @@ where
         };
 
         let make_service = Arc::clone(&make_service);
-        let watcher = graceful.watcher();
         if let Some(gauge) = &live_tasks {
             gauge.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        let sniff_peeks = sniff_peeks.clone();
+        let closing_token = connection_token.clone();
         tasks.spawn(async move {
             let _permit = permit;
             let _ip_permit = ip_permit;
@@ -821,26 +982,97 @@ where
                 .max_concurrent_streams(Some(DEFAULT_H2_MAX_CONCURRENT_STREAMS))
                 .keep_alive_interval(Some(H2_KEEP_ALIVE_INTERVAL))
                 .keep_alive_timeout(H2_KEEP_ALIVE_TIMEOUT);
+            // The auto builder's protocol sniff waits for the whole h2
+            // preface and starts its HTTP/1 header timer only after picking a
+            // protocol. A peer that sends a prefix and stops would otherwise
+            // hold a connection slot forever, so bound the WHOLE sniff, not
+            // just the first byte. `peek` does not consume bytes, so the
+            // socket stays readable: back off between peeks instead of
+            // spinning on a readiness that never changes.
+            let sniff = tokio::time::timeout(header_read, async {
+                loop {
+                    if let Some(counter) = &sniff_peeks {
+                        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    let mut prefix = [0u8; H2_PREFACE.len()];
+                    let read = stream.peek(&mut prefix).await?;
+                    if read == 0 {
+                        return Ok::<bool, std::io::Error>(false);
+                    }
+                    let compared = read.min(H2_PREFACE.len());
+                    if prefix[..compared] != H2_PREFACE[..compared] {
+                        return Ok(true);
+                    }
+                    if compared == H2_PREFACE.len() {
+                        return Ok(true);
+                    }
+                    tokio::time::sleep(H2_SNIFF_POLL_INTERVAL).await;
+                }
+            })
+            .await;
+            let is_h2 = match sniff {
+                Ok(Ok(value)) => value,
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "origin: protocol sniff failed; closing connection");
+                    return;
+                }
+                Err(_) => return,
+            };
+            let shutdown = limit::ConnectionShutdown::new();
+            let stalled = shutdown.clone();
+            let activity = Arc::new(std::sync::atomic::AtomicIsize::new(0));
+            let svc = limit::WithConnectionShutdown::new(svc, shutdown, Arc::clone(&activity));
             let io = TokioIo::new(stream);
-            let conn = builder.serve_connection(io, TowerToHyperService::new(svc));
-            // `watch` signals `graceful_shutdown` on the connection and keeps
-            // awaiting it, so an in-flight response drains to completion
-            // rather than being cut when the watcher fires.
-            let _ = watcher.watch(conn).await;
+            let mut conn = Box::pin(builder.serve_connection(io, TowerToHyperService::new(svc)));
+            let closing = closing_token;
+            // A stalled response cancels the connection (resetting the h2
+            // stream and dropping its pinned body). Shutdown and h2 idleness
+            // instead call `graceful_shutdown`, which sends GOAWAY and drains
+            // in-flight streams rather than cutting them.
+            if is_h2 {
+                // Idle means ZERO open streams for the whole interval, not
+                // merely no new request: a long download must survive.
+                loop {
+                    let mut idle = Box::pin(tokio::time::sleep(h2_idle));
+                    tokio::select! {
+                        () = stalled.cancelled() => return,
+                        () = closing.cancelled() => {
+                            conn.as_mut().graceful_shutdown();
+                            let _ = conn.await;
+                            return;
+                        }
+                        result = conn.as_mut() => { let _ = result; return; }
+                        () = &mut idle => {
+                            if activity.load(std::sync::atomic::Ordering::Acquire) == 0 {
+                                conn.as_mut().graceful_shutdown();
+                                let _ = conn.await;
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            tokio::select! {
+                () = stalled.cancelled() => {}
+                () = closing.cancelled() => {
+                    conn.as_mut().graceful_shutdown();
+                    let _ = conn.await;
+                }
+                result = conn.as_mut() => { let _ = result; }
+            }
         });
     }
 
-    // Stop accepting (loop exited). Signal every watched connection to
-    // graceful-shutdown and drain them up to `DRAIN_DEADLINE`; force-close
-    // any straggler that is still open past that bound.
-    if tokio::time::timeout(drain, graceful.shutdown())
-        .await
-        .is_err()
-    {
+    // Stop accepting (loop exited). Every connection task watches `token`
+    // and has already begun its graceful shutdown; drain them up to the
+    // drain deadline, then force-close any straggler still open past it.
+    let drained =
+        tokio::time::timeout(drain, async { while tasks.join_next().await.is_some() {} }).await;
+    if drained.is_err() {
         tracing::warn!("origin: draining connections past the deadline; force-closing");
         tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
     }
-    while tasks.join_next().await.is_some() {}
     drop(conns);
     Ok(())
 }
@@ -852,6 +1084,7 @@ pub(crate) async fn serve_hyper_util_service<S, F, Fut>(
     listener: tokio::net::TcpListener,
     build: F,
     token: tokio_util::sync::CancellationToken,
+    config: ServeConfig,
 ) -> std::io::Result<()>
 where
     F: Fn(std::net::SocketAddr) -> Fut + Send + Sync + 'static,
@@ -869,11 +1102,8 @@ where
     serve_impl_with_task_gauge(
         listener,
         token,
-        crate::source::default_timeouts()
-            .with_read_idle(HEADER_READ_TIMEOUT)
-            .with_write(DRAIN_DEADLINE),
-        MAX_CONNECTIONS,
-        MAX_CONNECTIONS_PER_IP,
+        config,
+        None,
         None,
         |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
         move |remote, _local| build(remote),
@@ -901,15 +1131,19 @@ where
     S::Future: Send + 'static,
 {
     let build = Arc::new(build);
+    let config = ServeConfig {
+        header_read: opts.header_read,
+        drain: opts.drain,
+        max_connections: opts.max_connections,
+        max_per_ip: opts.max_per_ip,
+        h2_idle: opts.h2_idle,
+    };
     serve_impl_with_task_gauge(
         listener,
         token,
-        crate::source::default_timeouts()
-            .with_read_idle(opts.header_read)
-            .with_write(opts.drain),
-        opts.max_connections,
-        opts.max_per_ip,
+        config,
         opts.live_tasks,
+        opts.sniff_peeks.clone(),
         |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
         move |remote, _local| build(remote),
     )
@@ -1602,7 +1836,10 @@ async fn serve_with_registry_impl(
     // 7, W4/B), so it is present whether this entry point or a library
     // caller's own server drives it.
     let shutdown_task = tokio::spawn(shutdown_future);
-    let serve_result = serve_hyper_util(listener, router(state), serve_cancel).await;
+    let serve_config = ServeConfig::from_limits(state.limits);
+    let serve_result =
+        serve_hyper_util_with_config(listener, router(state.clone()), serve_cancel, serve_config)
+            .await;
     shutdown_task.abort();
 
     // axum has stopped accepting connections and drained in-flight requests
