@@ -29,10 +29,10 @@ fn remember_seen(
     }
     let entry = seen.entry(value).or_insert(0);
     *entry = entry.saturating_add(1);
-    if let Some(high) = high {
-        if high.is_none_or(|high| value > high) {
-            *high = Some(value);
-        }
+    if let Some(high) = high
+        && high.is_none_or(|high| value > high)
+    {
+        *high = Some(value);
     }
     if known {
         SeenSidx::Known
