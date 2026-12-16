@@ -1276,5 +1276,4 @@ mod tests {
             assert_eq!(chunked, whole, "byte-exactness for {stream:?}");
         }
     }
-
 }

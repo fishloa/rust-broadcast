@@ -34,7 +34,7 @@ pub fn unescape_into(out: &mut Vec<u8>, escaped: &[u8]) {
 /// `None` when the unescaped bytes do not fit. `out` may be longer than the
 /// result; only the returned prefix holds RBSP bytes.
 #[must_use]
-pub fn unescape_into_slice(out: &mut [u8], escaped: &[u8]) -> Option<usize> {
+pub(crate) fn unescape_into_slice(out: &mut [u8], escaped: &[u8]) -> Option<usize> {
     let mut written = 0;
     let produced = unescape_parts(escaped, |part| {
         if written + part.len() <= out.len() {

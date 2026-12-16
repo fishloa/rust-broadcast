@@ -395,8 +395,16 @@ pub fn parse_avc_slice_header(
     sps: &AvcSliceSps,
     pps: &AvcSlicePps,
 ) -> Result<AvcSliceHeader> {
-    walk_slice_header(nal, sps, pps, SLICE_PREFIX_BYTES, false, &mut Vec::new())
-        .map(|(header, _)| header)
+    if nal.is_empty() {
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            1,
+            0,
+            "H.264 slice NAL header",
+        )));
+    }
+    let end = nal.len().min(1usize.saturating_add(SLICE_PREFIX_BYTES));
+    let mut reader = BitReader::with_unescape_prefix(&nal[1..end], "H.264 slice header")?;
+    walk_slice_header(nal, sps, pps, end, false, &mut reader).map(|(header, _)| header)
 }
 
 /// Where the slice header of one slice NAL ends (§7.3.3 through the last
@@ -443,17 +451,27 @@ pub fn avc_slice_header_len(
     max_header_bytes: usize,
     scratch: &mut Vec<u8>,
 ) -> Result<AvcSliceHeaderLen> {
-    walk_slice_header(nal, sps, pps, max_header_bytes, true, scratch)
-        .and_then(|(_, len)| len.ok_or(Error::InvalidInput("slice header length not computed")))
+    if nal.is_empty() {
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            1,
+            0,
+            "H.264 slice NAL header",
+        )));
+    }
+    let end = nal.len().min(1usize.saturating_add(max_header_bytes));
+    let mut reader = BitReader::with_unescape_in(scratch, &nal[1..end], "H.264 slice header")?;
+    let result = walk_slice_header(nal, sps, pps, end, true, &mut reader);
+    reader.release_into(scratch);
+    result.and_then(|(_, len)| len.ok_or(Error::InvalidInput("slice header length not computed")))
 }
 
 fn walk_slice_header(
     nal: &[u8],
     sps: &AvcSliceSps,
     pps: &AvcSlicePps,
-    window: usize,
+    end: usize,
     full: bool,
-    scratch: &mut Vec<u8>,
+    r: &mut BitReader,
 ) -> Result<(AvcSliceHeader, Option<AvcSliceHeaderLen>)> {
     let header = *nal
         .first()
@@ -480,11 +498,7 @@ fn walk_slice_header(
     }
     let idr = nal_type == AVC_NAL_IDR;
     let nal_ref_idc = (header & NAL_REF_IDC_MASK) >> NAL_REF_IDC_SHIFT;
-    let end = nal.len().min(1usize.saturating_add(window));
-    let mut r = BitReader::with_unescape_in(scratch, &nal[1..end], "H.264 slice header")?;
-    let walked = read_slice_header(&mut r, nal, end, (nal_ref_idc, idr), sps, pps, full);
-    r.release_into(scratch);
-    walked
+    read_slice_header(r, nal, end, (nal_ref_idc, idr), sps, pps, full)
 }
 
 fn read_slice_header(
