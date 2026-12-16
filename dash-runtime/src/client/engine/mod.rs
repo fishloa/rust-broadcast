@@ -273,6 +273,10 @@ pub struct DashClient {
     dash: DashConfig,
     mpd_url: Url,
     doc_url: Option<Url>,
+    /// The origin and scheme pin of the presentation being played. An
+    /// alternative presentation keeps the main MPD's pin while resolving
+    /// its own URLs against its document.
+    policy_doc: Option<Url>,
     mpd_query: Option<String>,
     phase: Phase,
     want_mpd: bool,
@@ -535,6 +539,7 @@ impl DashClient {
             dash,
             mpd_url,
             doc_url,
+            policy_doc: None,
             mpd_query,
             phase: Phase::NeedMpd,
             want_mpd: true,
@@ -1045,6 +1050,7 @@ impl DashClient {
         let timings = period_timings(mpd);
         let mut pending = Vec::new();
         let mut coerced = false;
+        let mut refused = Vec::new();
         for (index, period) in mpd.periods.iter().enumerate() {
             let Some(import) = &period.imported_mpd else {
                 continue;
@@ -1055,6 +1061,10 @@ impl DashClient {
             let url = document
                 .join(&import.url)
                 .map_err(|_| "bad_imported_mpd_url")?;
+            if self.policy_url(url.clone()).is_err() {
+                refused.push(index);
+                continue;
+            }
             let start = timings.get(index).and_then(|t| t.start).unwrap_or_default();
             let resolution = crate::mpd::list::earliest_resolution(period, start);
             coerced |= resolution.coerced;
@@ -1069,6 +1079,9 @@ impl DashClient {
                 url,
                 ready_us,
             });
+        }
+        for index in refused.into_iter().rev() {
+            self.fallback_period(index);
         }
         self.pending_imports = pending;
         if coerced {
@@ -1766,6 +1779,12 @@ impl DashClient {
             let text = append_query(url.as_str(), q);
             url = Url::parse(&text).map_err(|_| DropCause::UnusableUrl)?;
         }
+        self.policy_url(url)
+    }
+
+    /// The one policy applied to every MPD-derived URL: alternative MPDs,
+    /// imported MPDs, BaseURLs, templates and `Location` share it.
+    fn policy_url(&self, url: Url) -> std::result::Result<Url, DropCause> {
         if url.scheme() == "data" {
             return Err(DropCause::Unsupported(Unsupported::DataUrl));
         }
@@ -1776,7 +1795,7 @@ impl DashClient {
             return Err(DropCause::SchemeDowngrade);
         }
         if !self.dash.cross_origin_urls
-            && let Some(doc) = &self.doc_url
+            && let Some(doc) = self.policy_doc.as_ref().or(self.doc_url.as_ref())
             && !url_ref::same_origin(doc, &url)
         {
             return Err(DropCause::CrossOrigin);
@@ -1794,7 +1813,11 @@ impl DashClient {
     pub(super) fn downgrades(&self, url: &Url) -> bool {
         !self.dash.allow_scheme_downgrade
             && url.scheme() == "http"
-            && self.doc_url.as_ref().is_some_and(|d| d.scheme() == "https")
+            && self
+                .policy_doc
+                .as_ref()
+                .or(self.doc_url.as_ref())
+                .is_some_and(|d| d.scheme() == "https")
     }
 
     /// `url` with the Annex I parameters of request type `kind` that

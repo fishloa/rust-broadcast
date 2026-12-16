@@ -234,6 +234,10 @@ impl DashClient {
                     }
                     None => (base, Vec::new()),
                 };
+                if self.policy_url(url.clone()).is_err() {
+                    unusable.push((key.clone(), id));
+                    continue;
+                }
                 found = Some((key.clone(), id, url, headers));
                 break 'periods;
             }
@@ -448,6 +452,7 @@ impl DashClient {
             DashClientConfig::new(url, self.dash, self.cfg.clone())
                 .with_damage_policy(self.damage_policy.clone()),
         );
+        child.policy_doc = self.policy_doc.clone().or_else(|| self.doc_url.clone());
         child.id_base = ALT_ID_BASE;
         child.next_rep = ALT_ID_BASE;
         child.next_utc_id = ALT_ID_BASE;

@@ -4,6 +4,10 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Alternative MPD (`@uri`) and ImportedMPD URLs now pass the same http(s), scheme-downgrade and origin-pin policy as every other MPD-derived URL; a refused alternative reports `Notice::AlternativeMpdFailed`, and a refused import falls back to the Linked Period. An alternative presentation keeps the main MPD's policy origin for its own fetches (#4942).
+
 ### Breaking
 
 - `Action::{FetchMpd, FetchInit, FetchIndex, FetchSegment}` gained `headers: Vec<(String, String)>`, the Annex I request headers to send with that request. Code that constructs these variants or destructures them without `..` must handle the field (#4603).
