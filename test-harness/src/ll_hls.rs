@@ -78,6 +78,23 @@ pub fn assert_parts_fit(
 /// decimal text. Returns how many parts were checked, so a caller can insist
 /// the playlist listed some.
 pub fn assert_playlist_parts_fit(what: &str, playlist: &str) -> usize {
+    check_playlist(what, playlist, None)
+}
+
+/// [`assert_playlist_parts_fit`] for a stream whose reorder groups are longer
+/// than its `PART-TARGET`: no part can then end inside a group, so the
+/// segmenter cuts at the group boundary and reports the part as
+/// `PART_TARGET_UNFIT`. A part may last up to `longest_part`, never more,
+/// and the parts must still add up to every `EXTINF`.
+pub fn assert_playlist_parts_fit_within(
+    what: &str,
+    playlist: &str,
+    longest_part: Duration,
+) -> usize {
+    check_playlist(what, playlist, Some(longest_part))
+}
+
+fn check_playlist(what: &str, playlist: &str, longest_part: Option<Duration>) -> usize {
     let parsed = broadcast_hls::MediaPlaylist::parse(playlist, &crate::limits::hls())
         .unwrap_or_else(|e| panic!("{what}: playlist parses: {e}\n{playlist}"));
     let part_target = parsed
@@ -86,10 +103,11 @@ pub fn assert_playlist_parts_fit(what: &str, playlist: &str) -> usize {
         .and_then(|ll| ll.part_target)
         .unwrap_or_else(|| panic!("{what}: playlist states a PART-TARGET\n{playlist}"))
         .get();
+    let ceiling = longest_part.map_or(part_target, |longest| longest.as_secs_f64().max(part_target));
     let fits = |part: &broadcast_hls::PartSpec| {
         assert!(
-            part.duration.get() <= part_target,
-            "{what}: part {} lasts {} s, over PART-TARGET {part_target} s\n{playlist}",
+            part.duration.get() <= ceiling,
+            "{what}: part {} lasts {} s, over {ceiling} s (PART-TARGET {part_target} s)\n{playlist}",
             part.uri,
             part.duration.get()
         );

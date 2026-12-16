@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
-- LL-HLS full segments are no longer re-muxed as one `moof`+`mdat`: a segment is the exact byte concatenation of its parts, so it now carries several `moof` boxes, `mfhd.sequence_number` is consumed by parts only, and the segment's one `styp` rides on the first non-empty part. Trailing samples with no anchor time are now a final part instead of vanishing with the old whole-segment build. Output layout and sequence numbering change for every LL-HLS consumer (#4970).
+- LL-HLS full segments are no longer re-muxed as one `moof`+`mdat`: a segment is the exact byte concatenation of its parts, so it now carries several `moof` boxes, `mfhd.sequence_number` is consumed by parts only, and the segment's one `styp` rides on the first non-empty part. No sample is lost: a part that would take every buffered anchor sample of a multi-track stream is held until the next anchor sample, so when the segment closes first (keyframe, flush or break) it becomes the final part and carries the trailing samples (audio that lags the last video frame) with anchor time. Every part stays within `PART-TARGET` and the parts add up to the segment's duration (RFC 8216bis section 4.4.4.9, section 3.2); in a multi-track stream a part is published one anchor sample later than before. Output layout, part timing and sequence numbering change for every LL-HLS consumer (#4970).
+
+### Fixed
+
+- The CLI's `ll-hls` playlist states the segmenter's own `PART-TARGET` (raised to a whole number of frames) instead of the configured one, which its parts could exceed (#4970).
 
 ### Changed
 
