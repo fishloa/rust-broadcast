@@ -1412,6 +1412,36 @@ where
 /// replaced faster than that is served by the router of the last attempt.
 const MAX_REDISPATCHES: usize = 8;
 
+/// The admin-configured entry's connection policy, built from the same
+/// `HttpLimits` the plain listener uses.
+pub(crate) fn serve_config_from_admin(config: &Config) -> super::ServeConfig {
+    super::ServeConfig::from_limits(HttpLimits::from(config))
+}
+
+fn registry_context(
+    config: &Config,
+    scheme_registry: &SchemeRegistry,
+    output_auth: Option<Arc<Verifier>>,
+) -> crate::Result<RegistryContext> {
+    let http_limits = HttpLimits::from(config);
+    let allowed_roots = match &config.admin {
+        Some(admin) => admin.resolved_allowed_roots()?,
+        None => Vec::new(),
+    };
+    Ok(RegistryContext {
+        base_config: Config {
+            routes: Vec::new(),
+            admin: None,
+            ..config.clone()
+        },
+        scheme_registry: scheme_registry.clone(),
+        budget: super::budget_layer_for(http_limits),
+        http_limits,
+        output_auth,
+        allowed_roots,
+    })
+}
+
 /// Run the multimux origin with the runtime admin API enabled — reached only
 /// from [`super::serve_with_registry_impl`] when
 /// [`crate::config::Config::admin`] is `Some`. Binds **two** listeners:
@@ -1460,29 +1490,7 @@ pub(crate) async fn serve_with_admin(
         None => None,
     };
 
-    let http_limits = HttpLimits::from(&config);
-    let allowed_roots = match &config.admin {
-        Some(admin) => admin.resolved_allowed_roots()?,
-        None => Vec::new(),
-    };
-    let budget = super::limit::BudgetLimitLayer::new(
-        http_limits.max_concurrent_requests,
-        http_limits.max_blocking_reloads_per_route,
-        http_limits.queue_timeout,
-    );
-    let base_config = Config {
-        routes: Vec::new(),
-        admin: None,
-        ..config.clone()
-    };
-    let ctx = RegistryContext {
-        base_config,
-        scheme_registry: scheme_registry.clone(),
-        http_limits,
-        output_auth,
-        budget,
-        allowed_roots,
-    };
+    let ctx = registry_context(&config, &scheme_registry, output_auth)?;
 
     let registry = RouteRegistry::new(ctx, config_path);
     // Build every startup route exactly like a live `POST /admin/routes`
@@ -1524,8 +1532,11 @@ pub(crate) async fn serve_with_admin(
     });
 
     let admin_built = admin_router(Arc::clone(&registry), admin_verifier);
+    let serve_config = serve_config_from_admin(&config);
+    let admin_config = serve_config;
     let admin_task: tokio::task::JoinHandle<std::io::Result<()>> = tokio::spawn(async move {
-        super::serve_hyper_util(admin_listener, admin_built, admin_token).await
+        super::serve_hyper_util_with_config(admin_listener, admin_built, admin_token, admin_config)
+            .await
     });
 
     let media_registry = Arc::clone(&registry);
@@ -1541,6 +1552,7 @@ pub(crate) async fn serve_with_admin(
             }
         },
         media_token,
+        serve_config,
     )
     .await;
 
@@ -1601,11 +1613,7 @@ mod tests {
             scheme_registry: SchemeRegistry::new(),
             http_limits,
             output_auth: None,
-            budget: crate::origin::limit::BudgetLimitLayer::new(
-                http_limits.max_concurrent_requests,
-                http_limits.max_blocking_reloads_per_route,
-                http_limits.queue_timeout,
-            ),
+            budget: crate::origin::budget_layer_for(http_limits),
             allowed_roots: Vec::new(),
         }
     }
@@ -2066,11 +2074,7 @@ mod tests {
             queue_timeout: QUEUE,
             ..HttpLimits::default()
         };
-        let budget = crate::origin::limit::BudgetLimitLayer::new(
-            limits.max_concurrent_requests,
-            limits.max_blocking_reloads_per_route,
-            limits.queue_timeout,
-        );
+        let budget = crate::origin::budget_layer_for(limits);
         let watch = budget.clone();
         let ctx = RegistryContext {
             base_config: Config::default(),
@@ -2690,5 +2694,26 @@ mod tests {
         assert_eq!(json["removed"], serde_json::json!(["b"]));
         assert_eq!(json["changed"], serde_json::json!(["c"]));
         assert_eq!(json["unchanged"], serde_json::json!(["d"]));
+    }
+    /// #4953: the admin-configured server entry builds its request budget
+    /// through the same constructor as the plain entry, so a caller's idle
+    /// deadline and per-peer share cannot be silently ignored there.
+    #[test]
+    fn admin_configured_entry_uses_the_callers_request_budget() {
+        use std::time::Duration;
+        let mut config = Config::default();
+        config.admin = Some(crate::config::AdminSpec {
+            bind: "127.0.0.1:18081".to_string(),
+            auth: crate::config::OutputAuthSpec::Basic {
+                username: "admin".to_string(),
+                password: "secret-admin-password".to_string(),
+            },
+            allowed_roots: Vec::new(),
+        });
+        config.idle_write_timeout = Duration::from_millis(123);
+        config.max_concurrent_requests_per_ip = Some(7);
+        let ctx = registry_context(&config, &SchemeRegistry::new(), None).expect("context");
+        assert_eq!(ctx.budget.idle_write_timeout(), Duration::from_millis(123));
+        assert_eq!(ctx.budget.max_per_peer(), Some(7));
     }
 }

@@ -2933,6 +2933,19 @@ pub struct Config {
     /// Maximum number of requests serviced concurrently, across every route
     /// — see [`crate::origin::HttpLimits::max_concurrent_requests`].
     pub max_concurrent_requests: usize,
+    /// Maximum requests one peer IP may hold at once, across every route
+    /// (#4953) — see [`crate::origin::HttpLimits::max_concurrent_requests_per_ip`].
+    /// Absent (the default) means no per-IP cap: one peer may use the whole
+    /// `max_concurrent_requests` pool. When set it must be positive and no
+    /// greater than `max_concurrent_requests`.
+    ///
+    /// An origin that viewers reach directly, not through a CDN or reverse
+    /// proxy, should set it: without it one IP can open enough h2 streams to
+    /// hold the whole pool and every other viewer is shed with `503`. Behind
+    /// a CDN or proxy every viewer arrives from the proxy's IP, so a share
+    /// there caps all viewers together; leave it unset or size it for them.
+    #[serde(default)]
+    pub max_concurrent_requests_per_ip: Option<usize>,
     /// Maximum LL-HLS blocking-reload requests parked at once on any one
     /// route — see [`crate::origin::HttpLimits::max_blocking_reloads_per_route`].
     /// Must be positive.
@@ -3017,6 +3030,25 @@ pub struct Config {
         with = "seconds_duration"
     )]
     pub concurrency_queue: Duration,
+    /// How long a response may make no progress before its request permit is
+    /// released, in seconds (issue #4953) — see
+    /// [`crate::origin::HttpLimits::idle_write_timeout`]. Defaults to 30 s.
+    /// Must be positive; `HttpLimits::from` falls back to the default if not.
+    #[serde(
+        default = "default_idle_write_timeout_secs",
+        rename = "idle_write_timeout_secs",
+        with = "seconds_duration"
+    )]
+    pub idle_write_timeout: Duration,
+    /// How long an h2 connection with no active stream may stay open, in
+    /// seconds (#4954), even while it keeps answering PINGs. Defaults to
+    /// 60 s; zero is refused by [`Config::validate`].
+    #[serde(
+        default = "default_h2_idle_timeout_secs",
+        rename = "h2_idle_timeout_secs",
+        with = "seconds_duration"
+    )]
+    pub h2_idle_timeout: Duration,
     /// Ingest connect-handshake timeout, in seconds, applied to every route's
     /// source (issue #663 P5, audit-ingest #3) — see
     /// [`broadcast_net::timeouts::Timeouts::connect`]. The JSON value stays
@@ -3228,6 +3260,16 @@ fn default_concurrency_queue_timeout_secs() -> Duration {
     crate::origin::DEFAULT_QUEUE_TIMEOUT
 }
 
+/// Default [`Config::idle_write_timeout`] — the limit's own default.
+fn default_idle_write_timeout_secs() -> Duration {
+    crate::origin::DEFAULT_IDLE_WRITE_TIMEOUT
+}
+
+/// Default [`Config::h2_idle_timeout`].
+fn default_h2_idle_timeout_secs() -> Duration {
+    crate::origin::DEFAULT_H2_IDLE_TIMEOUT
+}
+
 fn default_playlist_name() -> String {
     crate::output::hls::DEFAULT_PLAYLIST_NAME.to_string()
 }
@@ -3402,6 +3444,7 @@ impl Default for Config {
             routes: Vec::new(),
             request_timeout: crate::origin::DEFAULT_REQUEST_TIMEOUT,
             max_concurrent_requests: crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS,
+            max_concurrent_requests_per_ip: None,
             max_blocking_reloads_per_route: default_max_blocking_reloads_per_route(),
             max_concurrent_warms_per_route: default_max_concurrent_warms_per_route(),
             whep_media_sockets_per_ip: default_whep_media_sockets_per_ip(),
@@ -3415,6 +3458,8 @@ impl Default for Config {
             signalling_max_body_bytes: default_signalling_max_body_bytes(),
             signalling_read_timeout: default_signalling_read_timeout_secs(),
             concurrency_queue: crate::origin::DEFAULT_QUEUE_TIMEOUT,
+            idle_write_timeout: crate::origin::DEFAULT_IDLE_WRITE_TIMEOUT,
+            h2_idle_timeout: crate::origin::DEFAULT_H2_IDLE_TIMEOUT,
             ingest_connect_timeout: crate::source::DEFAULT_CONNECT_TIMEOUT,
             ingest_read_timeout: crate::source::DEFAULT_READ_TIMEOUT,
             healthy_connection: default_healthy_connection(),
@@ -3489,6 +3534,24 @@ impl Config {
         self
     }
 
+    /// Replace [`Self::max_concurrent_requests_per_ip`].
+    #[must_use]
+    pub fn with_max_concurrent_requests_per_ip(
+        mut self,
+        max_concurrent_requests_per_ip: usize,
+    ) -> Self {
+        self.max_concurrent_requests_per_ip = Some(max_concurrent_requests_per_ip);
+        self
+    }
+
+    /// The effective per-peer share: `None` (no per-IP cap) when the field
+    /// is absent or zero (#4953).
+    #[must_use]
+    pub fn max_concurrent_requests_per_ip(&self) -> Option<usize> {
+        self.max_concurrent_requests_per_ip
+            .filter(|share| *share > 0)
+    }
+
     /// Set the maximum blocking-reload requests parked per route.
     #[must_use]
     pub fn with_max_blocking_reloads_per_route(
@@ -3544,6 +3607,20 @@ impl Config {
     #[must_use]
     pub fn with_concurrency_queue_timeout(mut self, concurrency_queue_timeout: Duration) -> Self {
         self.concurrency_queue = concurrency_queue_timeout;
+        self
+    }
+
+    /// Replace [`Self::idle_write_timeout`].
+    #[must_use]
+    pub fn with_idle_write_timeout(mut self, idle_write_timeout: Duration) -> Self {
+        self.idle_write_timeout = idle_write_timeout;
+        self
+    }
+
+    /// Replace [`Self::h2_idle_timeout`].
+    #[must_use]
+    pub fn with_h2_idle_timeout(mut self, h2_idle_timeout: Duration) -> Self {
+        self.h2_idle_timeout = h2_idle_timeout;
         self
     }
 
@@ -3821,6 +3898,15 @@ impl Config {
                 reason: "must be positive".into(),
             });
         }
+        if self
+            .max_concurrent_requests_per_ip
+            .is_some_and(|share| share == 0 || share > self.max_concurrent_requests)
+        {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::MaxConcurrentRequestsPerIp,
+                reason: "must be positive and no greater than max_concurrent_requests".into(),
+            });
+        }
         if self.whep_media_sockets_per_ip == 0 {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::WhepMediaSocketsPerIp,
@@ -3871,6 +3957,18 @@ impl Config {
         if self.concurrency_queue.is_zero() || self.concurrency_queue > max_timeout() {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::ConcurrencyQueueTimeoutSecs,
+                reason: "must be a finite, positive number of seconds".into(),
+            });
+        }
+        if self.idle_write_timeout.is_zero() || self.idle_write_timeout > max_timeout() {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::IdleWriteTimeoutSecs,
+                reason: "must be a finite, positive number of seconds".into(),
+            });
+        }
+        if self.h2_idle_timeout.is_zero() || self.h2_idle_timeout > max_timeout() {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::H2IdleTimeoutSecs,
                 reason: "must be a finite, positive number of seconds".into(),
             });
         }
