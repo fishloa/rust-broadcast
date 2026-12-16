@@ -493,8 +493,30 @@ fn resolve_cbcs_iv(iv: &[u8], tenc: &TrackEncryptionBox) -> Result<[u8; KEY_LEN]
 /// When both `crypt_byte_block` and `skip_byte_block` are `0` (no pattern
 /// configured — full-sample protection, e.g. some `cbcs` audio tracks) the
 /// entire range is treated as one `1`:`0` run (Common Encryption (de facto) note).
+#[cfg(test)]
 pub(crate) fn cbcs_pattern(
     key: &[u8; KEY_LEN],
+    chain_iv: &mut [u8; KEY_LEN],
+    crypt_byte_block: u8,
+    skip_byte_block: u8,
+    range: &mut [u8],
+    op: CbcsOp,
+) {
+    cbcs_pattern_with_cipher(
+        &aes::Aes128::new(key.into()),
+        chain_iv,
+        crypt_byte_block,
+        skip_byte_block,
+        range,
+        op,
+    );
+}
+
+/// One expanded key shared by every pattern run of a sample. Each CBC mode
+/// still needs its own IV state, so its clone of the key expansion is
+/// short-lived; the `aes` `zeroize` feature wipes those states on drop.
+fn cbcs_pattern_with_cipher(
+    cipher: &aes::Aes128,
     chain_iv: &mut [u8; KEY_LEN],
     crypt_byte_block: u8,
     skip_byte_block: u8,
@@ -507,10 +529,6 @@ pub(crate) fn cbcs_pattern(
         (crypt_byte_block as usize, skip_byte_block as usize)
     };
 
-    // One key expansion per call, reused by every pattern run. Each run gets
-    // fresh CBC state seeded from its own chain IV; the expanded round keys
-    // are cloned, not re-derived.
-    let cipher = aes::Aes128::new(key.into());
     let mut offset = 0usize;
     while offset < range.len() {
         let remaining = range.len() - offset;
@@ -642,9 +660,10 @@ fn cbc_ranges(
     op: CbcsOp,
     scope: ChainScope,
 ) {
+    let cipher = aes::Aes128::new(key.into());
     let mut chain_iv = seed_iv;
     if subsamples.is_empty() {
-        cbcs_pattern(key, &mut chain_iv, pattern.0, pattern.1, data, op);
+        cbcs_pattern_with_cipher(&cipher, &mut chain_iv, pattern.0, pattern.1, data, op);
         return;
     }
     let mut offset = 0usize;
@@ -654,8 +673,8 @@ fn cbc_ranges(
         if scope == ChainScope::Subsample {
             chain_iv = seed_iv;
         }
-        cbcs_pattern(
-            key,
+        cbcs_pattern_with_cipher(
+            &cipher,
             &mut chain_iv,
             pattern.0,
             pattern.1,

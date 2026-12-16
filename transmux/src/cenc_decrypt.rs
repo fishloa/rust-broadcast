@@ -61,6 +61,7 @@ use crate::ir::{CodecConfig, DataIdentity, TrackSpec};
 use crate::mux_stage::MuxInput;
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::ids::TrackId;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 /// A map of content keys, keyed by 16-byte Key ID (KID).
 ///
@@ -68,7 +69,7 @@ use broadcast_core::ids::TrackId;
 /// AES-128 content key.
 #[derive(Clone, Default)]
 pub struct KeyMap {
-    keys: BTreeMap<[u8; KEY_LEN], [u8; KEY_LEN]>,
+    keys: BTreeMap<[u8; KEY_LEN], Zeroizing<[u8; KEY_LEN]>>,
 }
 
 /// Manual `Debug`: lists the (non-secret) KIDs this map holds, never the
@@ -90,7 +91,7 @@ impl PartialEq for KeyMap {
         }
         let mut all = subtle::Choice::from(1u8);
         for ((kid_a, key_a), (kid_b, key_b)) in self.keys.iter().zip(other.keys.iter()) {
-            all &= kid_a.ct_eq(kid_b) & key_a.ct_eq(key_b);
+            all &= kid_a.ct_eq(kid_b) & (&**key_a).ct_eq(&**key_b);
         }
         bool::from(all)
     }
@@ -98,15 +99,9 @@ impl PartialEq for KeyMap {
 
 impl Eq for KeyMap {}
 
-/// Wipe the content keys on drop (issue #1142).
-impl Drop for KeyMap {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        for key in self.keys.values_mut() {
-            key.zeroize();
-        }
-    }
-}
+/// Every key a map owns is zeroised on drop, including keys displaced by
+/// node splits or by an `insert` over an existing KID (issue #1142).
+impl ZeroizeOnDrop for KeyMap {}
 
 impl KeyMap {
     /// Create an empty key map.
@@ -118,13 +113,13 @@ impl KeyMap {
 
     /// Insert a `kid -> key` mapping, returning `self` for chaining.
     pub fn with_key(mut self, kid: [u8; KEY_LEN], key: [u8; KEY_LEN]) -> Self {
-        self.keys.insert(kid, key);
+        self.keys.insert(kid, Zeroizing::new(key));
         self
     }
 
     /// Insert a `kid -> key` mapping in place.
     pub fn insert(&mut self, kid: [u8; KEY_LEN], key: [u8; KEY_LEN]) {
-        self.keys.insert(kid, key);
+        self.keys.insert(kid, Zeroizing::new(key));
     }
 
     /// Whether a KID has a content key, without copying the key out of the map.
@@ -134,7 +129,7 @@ impl KeyMap {
 
     /// Look up the content key for a KID.
     pub fn get(&self, kid: &[u8; KEY_LEN]) -> Option<&[u8; KEY_LEN]> {
-        self.keys.get(kid)
+        self.keys.get(kid).map(|key| &**key)
     }
 }
 
@@ -178,6 +173,10 @@ pub struct CencDecryptStage {
     max_pending_bytes: u64,
     ready: VecDeque<MuxInput>,
 }
+
+/// The stage holds no key copy beyond its [`KeyMap`], whose entries wipe
+/// themselves on drop.
+impl ZeroizeOnDrop for CencDecryptStage {}
 
 impl fmt::Debug for CencDecryptStage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
