@@ -881,6 +881,7 @@ dependencies = [
  "metrics-exporter-prometheus",
  "mpeg-ts",
  "scte35-splice",
+ "test-alloc",
  "test-fixtures",
  "test-harness",
  "timed-metadata",

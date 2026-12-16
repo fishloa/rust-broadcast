@@ -53,6 +53,11 @@
 /// volume the conformance monitor and PCR tracker have actually analysed.
 pub const TS_PACKETS_TOTAL: &str = "compliance_probe_ts_packets_total";
 
+/// Counter: sync losses reported by the live stream's `TsResync` before it
+/// re-locked. Loss records are drained after each feed so a long-running
+/// probe cannot retain them forever (#4943).
+pub const RESYNC_LOSSES_TOTAL: &str = "compliance_probe_resync_losses_total";
+
 /// Counter: ETSI TR 101 290 indicator events raised, labelled `indicator`
 /// (`dvb_conformance::Indicator::name()`) and `priority`
 /// (`dvb_conformance::Priority::name()`). See the module docs for why

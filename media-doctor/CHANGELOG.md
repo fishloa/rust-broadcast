@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Live `WatchState::feed_datagram` drains `TsResync` losses after each chunk, so a long-running watch no longer retains one allocation per sync loss (#4943). The existing resync event and dropped-byte metrics still report the damage.
 - HLS multivariant-playlist validation groups renditions by canonical member set and attributes and indexes declared groups once, so checking thousands of equivalent `#EXT-X-MEDIA` groups is linear rather than quadratic (#4940). The reported findings are unchanged.
 
 ### Added

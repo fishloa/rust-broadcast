@@ -53,6 +53,16 @@ const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::sta
     .with_strides(&mpeg_ts::resync::PacketStride::ALL)
     .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
 
+fn drain_resync_losses(bridge: &mut TrunkBridge) {
+    let losses = bridge.resync.take_losses();
+    if !losses.is_empty() {
+        record_counter_by!(
+            crate::metric_names::RESYNC_LOSSES_TOTAL,
+            u64::try_from(losses.len()).unwrap_or(u64::MAX)
+        );
+    }
+}
+
 /// The `std`-only half of [`Probe`]'s state: a byte-stream resynchroniser
 /// (recovers 188-byte alignment from whatever a [`ByteTap`] hands back —
 /// exactly `media_doctor::WatchState::feed_datagram`'s own precedent) and the
@@ -109,6 +119,7 @@ impl Probe {
             match item {
                 TapItem::Lagged { skipped } => {
                     record_counter_by!(crate::metric_names::TAP_LAGGED_TOTAL, skipped);
+                    drain_resync_losses(bridge);
                     // A partial packet buffered before the gap must not be
                     // completed with bytes that follow it: the stitched
                     // result would carry a real sync byte and header and be
@@ -120,6 +131,7 @@ impl Probe {
                     for packet in bridge.resync.feed(&bytes) {
                         self.feed_ts_packet(&packet, t);
                     }
+                    drain_resync_losses(bridge);
                 }
                 // `TapItem` is `#[non_exhaustive]`: a future variant is
                 // silently skipped rather than guessed at — exactly the

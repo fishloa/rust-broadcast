@@ -586,6 +586,7 @@ impl WatchState {
     pub fn feed_datagram(&mut self, payload: &[u8], clock: Duration) {
         self.datagrams_total += 1;
         let packets = self.resync.feed(payload);
+        let _ = self.resync.take_losses();
         for packet in &packets {
             self.feed_ts_packet(packet, clock);
         }
