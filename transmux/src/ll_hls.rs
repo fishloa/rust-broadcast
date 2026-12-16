@@ -14,13 +14,15 @@
 //!
 //! A part is the same fragment structure the batch builder
 //! [`crate::build_media_segment`] emits, scoped to the samples of one sub-duration:
-//! a bare `moof` (§8.8.4) + `mdat` (§8.1.1). Each part's `moof` carries its own
+//! a bare `moof` (§8.8.4) + `mdat` (§8.1.1), with the segment's one `styp`
+//! on its first part so the concatenation is a complete segment. Each part's
+//! `moof` carries its own
 //! `mfhd.sequence_number` (§8.8.5) — contiguous and increasing across all parts —
 //! and each track fragment's `tfdt.baseMediaDecodeTime` (§8.8.12) is the decode
-//! time of that part's first sample. **Concatenating a segment's parts reproduces
-//! exactly the coded samples, decode order, and per-track decode timeline of the
-//! whole-segment [`crate::build_media_segment`] output** — parts split, they never
-//! lose, duplicate, or reorder a sample. A part is marked
+//! time of that part's first sample. **The full segment is the exact byte
+//! concatenation of its parts** (owner decision 2026-12-16): the segmenter
+//! neither rebuilds nor reorders the samples, so a part and its segment can
+//! never disagree. A part is marked
 //! [`PartInfo::independent`] when it contains a sync sample
 //! (`INDEPENDENT=YES` in the playlist, RFC 8216bis §4.4.4.9).
 //!
@@ -137,8 +139,8 @@ impl PartInfo {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SegmentInfo {
-    /// The whole-segment bytes (`styp`+`moof`+`mdat`), byte-identical to
-    /// [`crate::build_media_segment`] for the segment's samples.
+    /// Bytes of the full segment: the exact concatenation of its parts' bytes.
+    /// A segment that listed no part is built directly instead.
     pub bytes: Vec<u8>,
     /// Segment duration.
     pub duration: Duration,
@@ -479,6 +481,11 @@ pub struct LlHlsSegmenter {
     inc_next_part: usize,
     /// Parts actually emitted for the open incremental segment.
     inc_part_count: u32,
+    /// Parts emitted for the segment currently being built, concatenated.
+    /// The full segment is these exact bytes (owner decision 2026-12-16,
+    /// #4970), so a part and its segment can never disagree and no second mux
+    /// pass is needed.
+    segment_part_bytes: Vec<u8>,
     /// A discontinuity closed the open segment; the next one it emits is
     /// marked [`SegmentInfo::discontinuous`].
     pending_discontinuity: bool,
@@ -598,6 +605,7 @@ impl LlHlsSegmenter {
             inc_next_part: 0,
             inc_part_count: 0,
             part_deferred: false,
+            segment_part_bytes: Vec::new(),
             pending_discontinuity: false,
         })
     }
@@ -1027,11 +1035,12 @@ impl LlHlsSegmenter {
                 samples: &t.pending[t.part_start..e],
             })
             .collect();
-        let bytes = build_chunk(self.next_seq, &frags, false, &[])?;
+        let bytes = build_chunk(self.next_seq, &frags, self.inc_next_part == 0, &[])?;
         self.next_seq += 1;
         let independent = frags
             .first()
             .is_some_and(|f| f.samples.iter().any(|s| s.flags.is_sync));
+        self.record_part_bytes(&bytes);
         let first_ti = active.iter().position(|&a| a).ok_or(Error::NoTracks)?;
         let duration = span_duration(
             &self.tracks[first_ti],
@@ -1200,7 +1209,7 @@ impl LlHlsSegmenter {
             let Some(first) = frags.first() else {
                 continue;
             };
-            let bytes = build_chunk(self.next_seq, &frags, false, &[])?;
+            let bytes = build_chunk(self.next_seq, &frags, k == 0, &[])?;
             self.next_seq += 1;
             let first_ti = self
                 .tracks
@@ -1215,6 +1224,7 @@ impl LlHlsSegmenter {
                 bounds[first_ti][k],
                 bounds[first_ti][k + 1],
             );
+            self.record_part_bytes(&bytes);
             emitted_parts += 1;
             self.ready.push_back(LlHlsStageOutput::Part(PartInfo {
                 bytes,
@@ -1272,19 +1282,22 @@ impl LlHlsSegmenter {
         let Some(first_ti) = splits.iter().position(|&b| b > 0) else {
             return Ok(());
         };
-        let seg_frags: Vec<FragmentTrackData<'_>> = self
-            .tracks
-            .iter()
-            .zip(splits)
-            .filter(|&(_, &b)| b > 0)
-            .map(|(t, &b)| FragmentTrackData {
-                track_id: t.spec.track_id,
-                base_media_decode_time: t.seg_base_decode,
-                samples: &t.pending[..b],
-            })
-            .collect();
-        let bytes = crate::pipeline::build_media_segment(self.next_seq, &seg_frags)?;
-        self.next_seq += 1;
+        let mut bytes = self.take_segment_bytes();
+        if bytes.is_empty() {
+            let seg_frags: Vec<FragmentTrackData<'_>> = self
+                .tracks
+                .iter()
+                .zip(splits)
+                .filter(|&(_, &b)| b > 0)
+                .map(|(t, &b)| FragmentTrackData {
+                    track_id: t.spec.track_id,
+                    base_media_decode_time: t.seg_base_decode,
+                    samples: &t.pending[..b],
+                })
+                .collect();
+            bytes = crate::pipeline::build_media_segment(self.next_seq, &seg_frags)?;
+            self.next_seq += 1;
+        }
         let duration = span_duration(&self.tracks[first_ti], 0, splits[first_ti]);
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
             bytes,
@@ -1309,6 +1322,17 @@ impl LlHlsSegmenter {
             t.part_clock = clock;
         }
         Ok(())
+    }
+
+    /// Record an emitted part's bytes for the segment that will close over it.
+    fn record_part_bytes(&mut self, bytes: &[u8]) {
+        self.segment_part_bytes.extend_from_slice(bytes);
+    }
+
+    /// The bytes of the segment being closed: the parts' concatenation, or an
+    /// empty vector when the segment listed no part at all.
+    fn take_segment_bytes(&mut self) -> Vec<u8> {
+        core::mem::take(&mut self.segment_part_bytes)
     }
 
     /// Start recording the boundaries of every segment this segmenter cuts, so
@@ -1457,21 +1481,24 @@ impl LlHlsSegmenter {
             self.emit_part(true, true)?;
         }
 
-        let seg_seq = self.next_seq;
-        let seg_bytes = {
-            let frags: Vec<FragmentTrackData<'_>> = self
-                .tracks
-                .iter()
-                .filter(|t| !t.pending.is_empty())
-                .map(|t| FragmentTrackData {
-                    track_id: t.spec.track_id,
-                    base_media_decode_time: t.seg_base_decode,
-                    samples: &t.pending,
-                })
-                .collect();
-            crate::pipeline::build_media_segment(seg_seq, &frags)?
-        };
-        self.next_seq += 1;
+        let mut seg_bytes = self.take_segment_bytes();
+        if seg_bytes.is_empty() {
+            seg_bytes = {
+                let frags: Vec<FragmentTrackData<'_>> = self
+                    .tracks
+                    .iter()
+                    .filter(|t| !t.pending.is_empty())
+                    .map(|t| FragmentTrackData {
+                        track_id: t.spec.track_id,
+                        base_media_decode_time: t.seg_base_decode,
+                        samples: &t.pending,
+                    })
+                    .collect();
+                let bytes = crate::pipeline::build_media_segment(self.next_seq, &frags)?;
+                self.next_seq += 1;
+                bytes
+            };
+        }
 
         // See `part_target_secs` above for why `.max(1)` guards this division.
         let (stating, stated_ticks) = self.stating_span(|i, t| {
@@ -1844,10 +1871,11 @@ impl LlHlsSegmenter {
                     samples: &t.pending[t.part_start..end],
                 })
                 .collect();
-            // A part is a bare moof+mdat (no styp): with_styp = false.
-            build_chunk(seq, &frags, false, &[])?
+            // A part carries its segment's one `styp` only when it is first.
+            build_chunk(seq, &frags, self.next_part_index == 0, &[])?
         };
         self.next_seq += 1;
+        self.record_part_bytes(&part_bytes);
 
         // Advance per-track part cursors and part-base decode times. The
         // `[part_start..end)` ranges are contiguous and in decode order across

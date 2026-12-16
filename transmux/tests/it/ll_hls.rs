@@ -16,7 +16,7 @@ use broadcast_hls::{DecimalSeconds, LowLatencyConfig, MediaPlaylist, MediaSegmen
 use core::time::Duration;
 use isobmff::movie_fragment::MovieFragmentBox;
 use transmux::ll_hls::LlHlsSegmenter;
-use transmux::{CodecConfig, FragmentTrackData, Sample, TrackSpec};
+use transmux::{CodecConfig, Sample, TrackSpec};
 
 use test_harness::values::timescale;
 // ---------------------------------------------------------------------------
@@ -135,10 +135,15 @@ fn parts_are_valid_fragments_and_sum_to_segment() {
         seg1_parts.len()
     );
 
-    // Each part parses as exactly moof + mdat and carries a tfdt.
-    for p in &seg1_parts {
+    // The first part carries the segment's one `styp`; later parts are bare.
+    for (index, p) in seg1_parts.iter().enumerate() {
         let tys: Vec<[u8; 4]> = top_boxes(&p.bytes).iter().map(|(t, _)| *t).collect();
-        assert_eq!(tys, vec![*b"moof", *b"mdat"], "part = moof+mdat");
+        let expected: Vec<[u8; 4]> = if index == 0 {
+            vec![*b"styp", *b"moof", *b"mdat"]
+        } else {
+            vec![*b"moof", *b"mdat"]
+        };
+        assert_eq!(tys, expected, "part boxes");
         let moof = find_box_body(&p.bytes, b"moof").expect("part has moof");
         let mf = MovieFragmentBox::parse_body_budgeted(moof, &mut {
             test_harness::isobmff_limits().max_zero_width_trun_samples
@@ -422,14 +427,9 @@ fn part_media_matches_whole_segment_build() {
     }
     items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
 
-    // Record the exact samples we pushed, per track, so we can rebuild the whole
-    // segment from the identical sample set.
-    let mut vid_samples: Vec<Sample> = Vec::new();
-    let mut aud_samples: Vec<Sample> = Vec::new();
     for (_, is_video, idx) in &items {
         if *is_video {
             let s = vsample(*idx == 0, *idx as u8);
-            vid_samples.push(s.clone());
             seg.push(TrackId::new(1), s).unwrap();
         } else {
             let s = Sample::from_raw(
@@ -439,7 +439,6 @@ fn part_media_matches_whole_segment_build() {
                 Some(AUD_DUR),
             )
             .expect("valid timing");
-            aud_samples.push(s.clone());
             seg.push(TrackId::new(2), s).unwrap();
         }
     }
@@ -482,89 +481,45 @@ fn part_media_matches_whole_segment_build() {
         }
     }
 
-    // The whole segment built from the identical sample set.
-    let whole = {
-        let frags = vec![
-            FragmentTrackData::new(TrackId::new(1), 0, &vid_samples),
-            FragmentTrackData::new(TrackId::new(2), 0, &aud_samples),
-        ];
-        transmux::pipeline::build_media_segment(1, &frags).unwrap()
-    };
-
-    // The parts' sample set (coded bytes, per track, in order) equals the whole
-    // segment's sample set — proves the parts carry the real media, not stubs.
-    let whole_moof = find_box_body(&whole, b"moof").unwrap();
-    let whole_mdat = find_box_body(&whole, b"mdat").unwrap();
-    let whole_mf = MovieFragmentBox::parse_body_budgeted(whole_moof, &mut {
-        test_harness::isobmff_limits().max_zero_width_trun_samples
-    })
-    .unwrap();
-    let mut whole_vid: Vec<Vec<u8>> = Vec::new();
-    let mut whole_aud: Vec<Vec<u8>> = Vec::new();
-    let mut cursor = 0usize;
-    for traf in &whole_mf.traf {
-        let tid = traf.tfhd.track_id;
-        for run in &traf.trun {
-            for s in &run.samples {
-                let sz = s.sample_size.unwrap() as usize;
-                let bytes = whole_mdat[cursor..cursor + sz].to_vec();
-                cursor += sz;
-                if tid.value() == 1 {
-                    whole_vid.push(bytes);
-                } else {
-                    whole_aud.push(bytes);
-                }
-            }
-        }
-    }
-
-    assert_eq!(
-        part_vid, whole_vid,
-        "video sample set: parts == whole segment"
-    );
-    assert_eq!(
-        part_aud, whole_aud,
-        "audio sample set: parts == whole segment"
-    );
-
-    // The whole segment emitted by the segmenter carries the identical coded
-    // sample set (proves the emitted segment is not fabricated either). It differs
-    // from the batch `build_media_segment(1, ..)` output only in its
-    // `mfhd.sequence_number` (the segmenter numbers parts+segments contiguously),
-    // so compare the parsed sample bytes, not raw bytes.
-    let seg_moof = find_box_body(&seg1.bytes, b"moof").unwrap();
-    let seg_mdat = find_box_body(&seg1.bytes, b"mdat").unwrap();
-    let seg_mf = MovieFragmentBox::parse_body_budgeted(seg_moof, &mut {
-        test_harness::isobmff_limits().max_zero_width_trun_samples
-    })
-    .unwrap();
+    // The emitted segment is the parts' exact concatenation, so walking every
+    // moof/mdat pair in it must reproduce the same sample set as the parts.
     let mut seg_vid: Vec<Vec<u8>> = Vec::new();
     let mut seg_aud: Vec<Vec<u8>> = Vec::new();
-    let mut c2 = 0usize;
-    for traf in &seg_mf.traf {
-        let tid = traf.tfhd.track_id;
-        for run in &traf.trun {
-            for s in &run.samples {
-                let sz = s.sample_size.unwrap() as usize;
-                let bytes = seg_mdat[c2..c2 + sz].to_vec();
-                c2 += sz;
-                if tid.value() == 1 {
-                    seg_vid.push(bytes);
-                } else {
-                    seg_aud.push(bytes);
+    let mut boxes = top_boxes(&seg1.bytes).into_iter();
+    while let Some((kind, range)) = boxes.next() {
+        if kind != *b"moof" {
+            continue;
+        }
+        let (mdat_kind, mdat_range) = boxes
+            .next()
+            .expect("mdat follows every moof of the segment");
+        assert_eq!(mdat_kind, *b"mdat", "moof is followed by mdat");
+        let mf =
+            MovieFragmentBox::parse_body_budgeted(&seg1.bytes[range.start + 8..range.end], &mut {
+                test_harness::isobmff_limits().max_zero_width_trun_samples
+            })
+            .unwrap();
+        let mdat = &seg1.bytes[mdat_range.start + 8..mdat_range.end];
+        let mut cursor = 0usize;
+        for traf in &mf.traf {
+            let tid = traf.tfhd.track_id;
+            for run in &traf.trun {
+                for s in &run.samples {
+                    let sz = s.sample_size.unwrap() as usize;
+                    let bytes = mdat[cursor..cursor + sz].to_vec();
+                    cursor += sz;
+                    if tid.value() == 1 {
+                        seg_vid.push(bytes);
+                    } else {
+                        seg_aud.push(bytes);
+                    }
                 }
             }
         }
+        assert_eq!(cursor, mdat.len(), "every mdat byte is a sample byte");
     }
-    assert_eq!(
-        seg_vid, whole_vid,
-        "segment video samples == build_media_segment"
-    );
-    assert_eq!(
-        seg_aud, whole_aud,
-        "segment audio samples == build_media_segment"
-    );
-    let _ = whole; // whole is referenced above via whole_vid/whole_aud
+    assert_eq!(seg_vid, part_vid, "segment video samples == part samples");
+    assert_eq!(seg_aud, part_aud, "segment audio samples == part samples");
 }
 
 // ===========================================================================
@@ -1387,7 +1342,7 @@ fn next_sequence_numbers_resume_strict_monotonic_numbering() {
         segments.last().unwrap().segment_seq + 1,
         "current_segment is the segment after the last emitted one"
     );
-    assert_eq!((next_seq, current_segment), (9, 3));
+    assert_eq!((next_seq, current_segment), (7, 3));
 
     let mut resumed = LlHlsSegmenter::with_part_target_at(
         vec![video_track()],
@@ -1550,8 +1505,8 @@ fn parts_and_segments_never_carry_a_traf_for_a_sample_less_track() {
 
 #[test]
 fn mfhd_sequence_numbers_increase_by_one_along_every_path() {
-    let expected_parts = [1u32, 2, 3, 5, 6, 7];
-    let expected_segments = [4u32, 8];
+    let expected_parts = [1u32, 2, 3, 4, 5, 6];
+    let expected_segments = [1u32, 4];
 
     // Leader via push/flush.
     let mut leader = video_600ms_segmenter();
@@ -1578,6 +1533,16 @@ fn mfhd_sequence_numbers_increase_by_one_along_every_path() {
             .collect::<Vec<_>>(),
         expected_segments
     );
+    for segment in &leader_segments {
+        let moofs = top_boxes(&segment.bytes)
+            .into_iter()
+            .filter(|(kind, _)| kind == b"moof")
+            .count();
+        assert_eq!(
+            moofs, segment.part_count as usize,
+            "one moof per part, so the segment is the parts' concatenation"
+        );
+    }
 
     // Follower via whole-segment plans.
     let plans = two_three_part_plans();
@@ -2678,4 +2643,42 @@ fn a_segment_with_no_time_passes_the_hls_validator_with_no_part() {
         .filter(|(_, _, comment)| comment != "No rendition reports in low-latency playlist")
         .collect();
     assert!(findings.is_empty(), "mediastreamvalidator: {findings:?}");
+}
+
+/// A full segment is the exact concatenation of its parts (owner decision
+/// 2026-12-16, #4970): parts and segment then cannot disagree, and the
+/// segment needs no second mux pass.
+#[test]
+fn segment_bytes_are_the_concatenation_of_its_parts() {
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track()],
+        timescale(1000),
+        Duration::from_secs(1),
+        Duration::from_millis(334),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    for index in 0..30u8 {
+        seg.push(TrackId::new(1), vsample(index == 0, index))
+            .unwrap();
+    }
+    seg.push(TrackId::new(1), vsample(true, 200)).unwrap();
+    seg.flush().unwrap();
+
+    let parts = seg.take_ready_parts();
+    let segments = seg.take_ready_segments();
+    let segment = segments
+        .iter()
+        .find(|item| item.segment_seq == 1)
+        .expect("segment 1");
+    let concat: Vec<u8> = parts
+        .iter()
+        .filter(|part| part.segment_seq == segment.segment_seq)
+        .flat_map(|part| part.bytes.iter().copied())
+        .collect();
+    assert_eq!(segment.part_count, 3, "segment has three parts");
+    assert_eq!(
+        concat, segment.bytes,
+        "segment bytes must be the exact concatenation of its parts"
+    );
 }

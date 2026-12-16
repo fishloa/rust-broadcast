@@ -59,8 +59,11 @@ fn mdat_payload(bytes: &[u8]) -> Vec<u8> {
         .into_iter()
         .filter(|b| &b.kind == b"mdat")
         .collect();
-    assert_eq!(mdats.len(), 1, "exactly one mdat per fragment");
-    mdats[0].payload.to_vec()
+    assert!(!mdats.is_empty(), "a fragment carries at least one mdat");
+    mdats
+        .iter()
+        .flat_map(|b| b.payload.iter().copied())
+        .collect()
 }
 
 fn trak_count(init: &[u8]) -> usize {
