@@ -106,11 +106,11 @@ fn a_confirmed_refresh_gives_the_next_key_its_own_budget() {
 #[test]
 fn a_key_refresh_seed_below_the_minimum_entropy_is_refused() {
     let mut link = link(KEY_LIMIT);
-    link.key_refresh_seed = Zeroizing::new(alloc::vec![7; MIN_KEY_REFRESH_SEED_LEN - 1]);
+    link.key_refresh_seed = Zeroizing::new(alloc::vec![7; MIN_SEED_LEN - 1]);
     link.announce_key_for_test(KeyParity::Odd);
     assert_eq!(link.counts().key_refresh_failed, 1);
     assert!(!link.tx_key_installed(KeyParity::Odd));
-    link.key_refresh_seed = Zeroizing::new(alloc::vec![7; MIN_KEY_REFRESH_SEED_LEN]);
+    link.key_refresh_seed = Zeroizing::new(alloc::vec![7; MIN_SEED_LEN]);
     link.announce_key_for_test(KeyParity::Odd);
     assert!(link.tx_key_installed(KeyParity::Odd));
 }

@@ -28,9 +28,9 @@ use core::time::Duration;
 
 use crate::error::{Error, Result};
 use crate::handshake_sm::{
-    self, HANDSHAKE_VERSION_4, HANDSHAKE_VERSION_5, HandshakeConfig, HandshakeOutput,
-    INDUCTION_LEGACY_SOCKET_TYPE, NegotiatedParams, RejectionReason, Retransmit, RetransmitStep,
-    SRT_MAGIC_CODE, WireClock,
+    self, ConnectionNonce, HANDSHAKE_VERSION_4, HANDSHAKE_VERSION_5, HandshakeConfig,
+    HandshakeOutput, INDUCTION_LEGACY_SOCKET_TYPE, NegotiatedParams, RejectionReason, Retransmit,
+    RetransmitStep, SRT_MAGIC_CODE, WireClock,
 };
 use crate::packet::number::{SocketId, SrtTimestamp};
 use crate::packet::{
@@ -84,11 +84,23 @@ pub struct CallerHandshake {
     retransmit: Retransmit,
     clock: WireClock,
     negotiated: Option<NegotiatedParams>,
+    #[cfg(feature = "crypto")]
+    keys: Option<crate::key_schedule::StreamKeys>,
 }
 
 impl CallerHandshake {
-    /// Creates a fresh Caller handshake in [`CallerHandshakeState::Idle`].
-    pub fn new(own_socket_id: u32, config: HandshakeConfig) -> Self {
+    /// Creates a fresh Caller handshake in [`CallerHandshakeState::Idle`]. With
+    /// [`HandshakeConfig::crypto`] set, the Key Material it sends carries a Salt
+    /// and SEK derived from the configuration's seed and `nonce`, which must be
+    /// fresh for this connection (see [`ConnectionNonce`]).
+    pub fn new(own_socket_id: u32, config: HandshakeConfig, nonce: ConnectionNonce) -> Self {
+        #[cfg(feature = "crypto")]
+        let keys = config
+            .crypto
+            .as_ref()
+            .and_then(|crypto| crypto.connection_keys(config.encryption_field, &nonce));
+        #[cfg(not(feature = "crypto"))]
+        drop(nonce);
         CallerHandshake {
             own_socket_id,
             config,
@@ -98,6 +110,8 @@ impl CallerHandshake {
             retransmit: Retransmit::default(),
             clock: WireClock::default(),
             negotiated: None,
+            #[cfg(feature = "crypto")]
+            keys,
         }
     }
 
@@ -259,9 +273,13 @@ impl CallerHandshake {
         let mut ext_contents = ext_contents;
         #[cfg(feature = "crypto")]
         if let Some(crypto) = &self.config.crypto {
+            let keys = self.keys.as_ref().ok_or(Error::InvalidConfig {
+                field: "handshake.encryption_field",
+                rule: "key material requires an advertised AES cipher",
+            })?;
             ext_contents.set_key_material(
                 crate::packet::ExtensionType::KmReq,
-                handshake_sm::build_key_material_contents(crypto)?,
+                handshake_sm::build_key_material_contents(crypto.passphrase(), keys)?,
             );
         }
         let (extensions, ext_flags) =
@@ -341,21 +359,25 @@ impl CallerHandshake {
         // missing or mismatched echo means the Listener does not have (or
         // never confirmed) the SEK.
         #[cfg(feature = "crypto")]
-        let crypto_cfg = self.config.crypto.clone();
-        #[cfg(feature = "crypto")]
-        let crypto_result: Option<handshake_sm::RecoveredSek> = match &crypto_cfg {
-            Some(crypto) => match &parsed.km {
-                Some(echoed) if handshake_sm::verify_km_echo(crypto, echoed) => Some((
-                    handshake_sm::SecretBytes::new(crypto.sek.clone()),
-                    crypto.salt,
-                )),
-                _ => {
+        let crypto_result: Option<handshake_sm::RecoveredSek> =
+            match (&self.config.crypto, &self.keys) {
+                (None, _) => None,
+                (Some(crypto), Some(keys)) => match &parsed.km {
+                    Some(echoed)
+                        if handshake_sm::verify_km_echo(crypto.passphrase(), keys, echoed) =>
+                    {
+                        Some((handshake_sm::SecretBytes::new(keys.sek.to_vec()), keys.salt))
+                    }
+                    _ => {
+                        self.state = CallerHandshakeState::Rejected;
+                        return Ok(vec![HandshakeOutput::Rejected(RejectionReason::BadSecret)]);
+                    }
+                },
+                (Some(_), None) => {
                     self.state = CallerHandshakeState::Rejected;
                     return Ok(vec![HandshakeOutput::Rejected(RejectionReason::BadSecret)]);
                 }
-            },
-            None => None,
-        };
+            };
 
         let negotiated = NegotiatedParams {
             version: HANDSHAKE_VERSION_5,
@@ -393,6 +415,7 @@ mod tests {
         let mut c = CallerHandshake::new(
             1,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         assert!(c.start().is_ok());
         assert!(matches!(
@@ -412,6 +435,7 @@ mod tests {
         let mut c = CallerHandshake::new(
             0xAAAA_BBBB,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         c.start().unwrap();
         c.feed(&induction_response(0xC0FF_EE00, INDUCTION_LISTENER_ID))
@@ -459,6 +483,7 @@ mod tests {
         let mut c = CallerHandshake::new(
             0xAAAA_BBBB,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         let bytes = c.start().unwrap();
         let pkt = ControlPacket::parse(&bytes).unwrap();
@@ -500,6 +525,7 @@ mod tests {
         let mut c = CallerHandshake::new(
             0xAAAA_BBBB,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         c.start().unwrap();
         let outputs = c
@@ -536,6 +562,7 @@ mod tests {
         let mut c = CallerHandshake::new(
             1,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         c.start().unwrap();
         let mut bad = induction_response(1, 2);
@@ -555,6 +582,7 @@ mod tests {
         let mut c = CallerHandshake::new(
             1,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         c.start().unwrap();
         let mut bad = induction_response(1, 2);
@@ -574,6 +602,7 @@ mod tests {
         let mut c = CallerHandshake::new(
             1,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         c.start().unwrap();
         let mut rejected = induction_response(1, 2);
@@ -593,6 +622,7 @@ mod tests {
         let mut c = CallerHandshake::new(
             1,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         let resp = induction_response(1, 2);
         assert!(matches!(
@@ -607,6 +637,7 @@ mod tests {
         let mut c = CallerHandshake::new(
             1,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         c.start().unwrap();
         let ka = ControlPacket::KeepAlive(KeepAlivePacket {
@@ -627,7 +658,11 @@ mod tests {
             max_retries: 1,
             ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
-        let mut c = CallerHandshake::new(1, config);
+        let mut c = CallerHandshake::new(
+            1,
+            config,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         let first = c.start().unwrap();
 
         let step = Duration::from_millis(250);
@@ -648,7 +683,11 @@ mod tests {
             max_retries: 2,
             ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
-        let mut c = CallerHandshake::new(1, config);
+        let mut c = CallerHandshake::new(
+            1,
+            config,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         let first = c.start().unwrap();
         let out = c.tick(Duration::from_millis(600));
         assert_eq!(
@@ -667,6 +706,7 @@ mod tests {
         let mut c = CallerHandshake::new(
             0xAAAA_BBBB,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         c.start().unwrap();
         c.feed(&induction_response(0xC0FF_EE00, 0x1111_2222))
@@ -742,6 +782,7 @@ mod tests {
         let mut c = CallerHandshake::new(
             0xAAAA_BBBB,
             HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         c.start().unwrap();
         c.feed(&induction_response(0xC0FF_EE00, 0x1111_2222))
@@ -824,7 +865,11 @@ mod tests {
         let peer = HS_MSG_FLAG_TSBPDSND | HS_MSG_FLAG_TSBPDRCV | HS_MSG_FLAG_REXMITFLG;
         let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server)
             .with_flags(HandshakeExtensionMessageFlags::new(local));
-        let mut c = CallerHandshake::new(0xAAAA_BBBB, config);
+        let mut c = CallerHandshake::new(
+            0xAAAA_BBBB,
+            config,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         c.start().unwrap();
         c.feed(&induction_response(0xC0FF_EE00, 0x1111_2222))
             .unwrap();
@@ -842,7 +887,11 @@ mod tests {
         };
         let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server)
             .with_flags(HandshakeExtensionMessageFlags::new(HS_MSG_FLAG_TSBPDSND));
-        let mut c = CallerHandshake::new(0xAAAA_BBBB, config);
+        let mut c = CallerHandshake::new(
+            0xAAAA_BBBB,
+            config,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         c.start().unwrap();
         c.feed(&induction_response(0xC0FF_EE00, 0x1111_2222))
             .unwrap();
@@ -865,7 +914,11 @@ mod tests {
             .with_srt_version(0x0105_0003)
             .with_flags(HandshakeExtensionMessageFlags::new(0x0000_0063))
             .with_local_ip([10, 0, 0, 7]);
-        let mut c = CallerHandshake::new(0xAAAA_BBBB, config);
+        let mut c = CallerHandshake::new(
+            0xAAAA_BBBB,
+            config,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         c.start().unwrap();
         let outputs = c
             .feed(&induction_response(0xC0FF_EE00, 0x1111_2222))

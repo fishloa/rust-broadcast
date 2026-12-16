@@ -145,6 +145,16 @@ pub const TABLE: &[Crate] = &[
                 "its `sek` is a SecretBytes, whose Debug prints only the length",
             ),
             (
+                "src/caller.rs",
+                "CallerHandshake",
+                "its `keys` is a key_schedule::StreamKeys, whose Debug prints only the lengths",
+            ),
+            (
+                "src/rendezvous.rs",
+                "RendezvousHandshake",
+                "its `keys` is a key_schedule::StreamKeys, whose Debug prints only the lengths",
+            ),
+            (
                 "src/url.rs",
                 "SrtUrl",
                 "`SrtUrl` has a hand-written Debug that redacts `passphrase`",

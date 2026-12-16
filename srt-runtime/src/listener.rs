@@ -306,7 +306,7 @@ impl ListenerHandshake {
             match (&crypto_cfg, &parsed.km) {
                 (Some(crypto), Some(km_req)) => {
                     let mut kek_cache = crate::crypto::KekCache::new();
-                    match handshake_sm::recover_sek(&crypto.passphrase, km_req, &mut kek_cache) {
+                    match handshake_sm::recover_sek(crypto.passphrase(), km_req, &mut kek_cache) {
                         Ok((sek, salt)) => (Some((sek, salt)), Some(km_req)),
                         Err(_) => return self.reject(RejectionReason::BadSecret, hp),
                     }
