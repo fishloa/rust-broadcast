@@ -103,7 +103,9 @@ fn check_playlist(what: &str, playlist: &str, longest_part: Option<Duration>) ->
         .and_then(|ll| ll.part_target)
         .unwrap_or_else(|| panic!("{what}: playlist states a PART-TARGET\n{playlist}"))
         .get();
-    let ceiling = longest_part.map_or(part_target, |longest| longest.as_secs_f64().max(part_target));
+    let ceiling = longest_part.map_or(part_target, |longest| {
+        longest.as_secs_f64().max(part_target)
+    });
     let fits = |part: &broadcast_hls::PartSpec| {
         assert!(
             part.duration.get() <= ceiling,
