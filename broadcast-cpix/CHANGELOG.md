@@ -23,10 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- BREAKING: `decrypt_content_key` takes a required `Option<TrustedTransport>`. An
-  unsigned document is refused with `Error::UntrustedTransport` unless the caller
-  explicitly attests an authenticated transport; signatures are recorded but
-  never verified. A clear `PlainValue` key in a document with `DeliveryData` is
+- BREAKING: `decrypt_content_key` takes a required `TrustedTransport` value for
+  every document. XML signatures are recorded but never verified (#4972), so a
+  recorded `ds:Signature` changes nothing and the key-to-KID binding is only as
+  trustworthy as the caller-attested transport or storage. A clear `PlainValue`
+  key in a document with `DeliveryData` is
   refused with `Error::PlainValueWithDeliveryData`, because `ValueMAC` covers
   only `CipherValue`, not the KID it is filed under. Crate docs and README state
   the key-to-KID binding gap.

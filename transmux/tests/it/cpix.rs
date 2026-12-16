@@ -403,7 +403,7 @@ fn encrypted_document_without_real_keys_is_a_typed_error() {
         &document,
         0,
         Some(&DeliveryKeys::new([0; 32], vec![0; 64])),
-        Some(TrustedTransport::attested()),
+        TrustedTransport::attested(),
         &facts,
         &xml_limits(),
     )
@@ -692,7 +692,7 @@ fn cpix_selected_key_and_pssh_decrypt_with_bento4_and_gpac() {
         &doc,
         0,
         Some(&delivery_keys),
-        Some(TrustedTransport::attested()),
+        TrustedTransport::attested(),
         &facts,
         &xml_limits(),
     )
@@ -787,7 +787,7 @@ fn cbcs_scheme_and_explicit_iv_are_carried_from_cpix() {
         &document,
         0,
         None,
-        Some(TrustedTransport::attested()),
+        TrustedTransport::attested(),
         &[TrackFacts::new(false).with_channels(2)],
         &xml_limits(),
     )
@@ -824,7 +824,7 @@ fn cenc_stage_accepts_the_selected_key() {
         &doc,
         0,
         None,
-        Some(TrustedTransport::attested()),
+        TrustedTransport::attested(),
         &[TrackFacts::new(false).with_channels(2)],
         &xml_limits(),
     )
@@ -837,4 +837,34 @@ fn cenc_stage_accepts_the_selected_key() {
         IvGen::Counter { base: 0 },
     );
     let _stage = CencEncryptStage::new(selected.key, cfg).expect("CencEncryptStage::new");
+}
+
+#[test]
+fn plan_requires_a_mandatory_transport_attestation() {
+    type PlanFn = fn(
+        &broadcast_cpix::CpixDocument,
+        usize,
+        Option<&DeliveryKeys>,
+        TrustedTransport,
+        &[TrackFacts],
+        &broadcast_common::xml_chars::XmlLimits,
+    ) -> Result<transmux::cpix::CpixCencPlan, Error>;
+    let signature: PlanFn = plan;
+    let doc = parse_str(
+        r#"<CPIX xmlns="urn:dashif:org:cpix" xmlns:pskc="urn:ietf:params:xml:ns:keyprov:pskc" xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:Signature/><ContentKeyList><ContentKey kid="bd5adf51-cf04-410f-aac3-ec63a69e929e"><Data><pskc:Secret><pskc:PlainValue>3rWoHYasQubO6HbJGrGtLw==</pskc:PlainValue></pskc:Secret></Data></ContentKey></ContentKeyList><ContentKeyUsageRuleList><ContentKeyUsageRule kid="bd5adf51-cf04-410f-aac3-ec63a69e929e"><AudioFilter minChannels="1" maxChannels="2"/></ContentKeyUsageRule></ContentKeyUsageRuleList></CPIX>"#,
+        &Limits::for_profile(Profile::Embedded),
+    )
+    .expect("parse document with a recorded signature");
+    assert_eq!(doc.signatures().len(), 1);
+    let facts = [TrackFacts::new(false).with_channels(2)];
+    let result = signature(
+        &doc,
+        0,
+        None,
+        TrustedTransport::attested(),
+        &facts,
+        &broadcast_common::xml_chars::XmlLimits::for_profile(Profile::Embedded),
+    )
+    .expect("attested transport admits the document");
+    assert_eq!(result.tracks.len(), 1);
 }

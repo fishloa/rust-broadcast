@@ -17,14 +17,13 @@
 //!
 //! # Key-to-KID binding
 //!
-//! A `pskc:ValueMAC` covers `CipherValue` only, not the KID it is filed under.
-//! In an unsigned document two keys can be swapped between KIDs without
-//! invalidating either MAC, so a key's binding to its KID is trustworthy only
-//! in a signed document or over an authenticated transport. This crate does
-//! not verify signatures: [`crypto::decrypt_content_key`] requires the caller
-//! to pass [`TrustedTransport`] explicitly for an unsigned document, and
-//! refuses a clear `pskc:PlainValue` key in a document that also carries
-//! `DeliveryData`.
+//! A `pskc:ValueMAC` covers `CipherValue` only, not the KID it is filed under,
+//! so two keys can be swapped between KIDs without invalidating either MAC.
+//! This crate does not verify XML signatures (#4972), so a key's binding to
+//! its KID is only as trustworthy as the transport or storage the caller
+//! attests to, for every document. [`crypto::decrypt_content_key`] requires a
+//! [`TrustedTransport`] value unconditionally and refuses a clear
+//! `pskc:PlainValue` key in a document that also carries `DeliveryData`.
 //!
 //! # Example
 //!

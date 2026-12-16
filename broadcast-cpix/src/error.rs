@@ -85,9 +85,6 @@ pub enum Error {
         /// The clear key that could not be trusted.
         kid: KeyId,
     },
-    /// An unsigned document was handled as if its transport authenticated it.
-    #[error("unsigned CPIX document needs an explicitly trusted transport")]
-    UntrustedTransport,
     /// The recipient index did not name a `DeliveryData` element.
     #[error("no DeliveryData at recipient index {index}")]
     #[non_exhaustive]

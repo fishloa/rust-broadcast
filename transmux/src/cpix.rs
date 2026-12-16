@@ -303,7 +303,7 @@ pub fn plan_from_keys(
 /// `DocumentKey` and `MACMethod/Key`. No dummy or placeholder key is ever used:
 /// a document whose encrypted keys fail MAC or AES checks returns a typed
 /// decryption error. `transport` attests an authenticated channel for an
-/// unsigned document; `None` refuses one.
+/// required for every document; a recorded signature is not verified here.
 ///
 /// # Errors
 /// [`Error::CpixDecryptionFailed`] or errors from [`plan_from_keys`].
@@ -311,7 +311,7 @@ pub fn plan(
     doc: &CpixDocument,
     recipient_index: usize,
     keys: Option<&DeliveryKeys>,
-    transport: Option<TrustedTransport>,
+    transport: TrustedTransport,
     facts: &[TrackFacts],
     xml_limits: &XmlLimits,
 ) -> Result<CpixCencPlan, Error> {

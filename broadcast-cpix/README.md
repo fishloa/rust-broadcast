@@ -69,13 +69,13 @@ RSA dependency and never prints key material in `Debug`.
 over each `CipherValue` before AES-256-CBC decryption and returns
 `Error::MacMismatch { kid }` when a MAC fails.
 
-**Key-to-KID binding.** `ValueMAC` covers `CipherValue` only, never the KID.
-In an unsigned document two keys can be swapped between KIDs undetected: the
-binding is trustworthy only in a signed document or over an authenticated
-transport. This crate records `ds:Signature` but never verifies it, so the
-caller must pass `Some(TrustedTransport::attested())` for an unsigned document;
-`None` returns `Error::UntrustedTransport`. A `PlainValue` key in a document
-that also carries `DeliveryData` is refused with
+**Key-to-KID binding.** `ValueMAC` covers `CipherValue` only, never the KID,
+so two keys can be swapped between KIDs undetected. This crate records
+`ds:Signature` but does not verify XML signatures (#4972), so every document's
+binding is only as trustworthy as the transport or storage the caller attests
+to. `decrypt_content_key` therefore requires a `TrustedTransport` value for
+every document, signed or not; a recorded signature changes nothing. A
+`PlainValue` key in a document that also carries `DeliveryData` is refused with
 `Error::PlainValueWithDeliveryData`. There is no AES-MAC-key-under-document-key
 fallback.
 
