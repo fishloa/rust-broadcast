@@ -192,6 +192,12 @@ pub struct SpsTracker {
     pps: BTreeMap<u8, PpsBinding>,
     /// The state every sample carries until a new change is raised.
     state: Option<Arc<DisplayInfo>>,
+    /// Reused per-access-unit scratch: the slice PPS ids, the resolved SPS ids
+    /// and the unescaped SEI bytes. A repeated header sequence allocates none
+    /// of them again.
+    slice_pps: Vec<Option<u8>>,
+    activation: Activation,
+    sei_rbsp: Vec<u8>,
     /// SEI structures the walk could not parse, for the caller to report.
     findings: broadcast_bitstream::Findings,
 }
@@ -205,6 +211,9 @@ impl SpsTracker {
             sps: BTreeMap::new(),
             pps: BTreeMap::new(),
             state: None,
+            slice_pps: Vec::new(),
+            activation: Activation::default(),
+            sei_rbsp: Vec::new(),
             findings: broadcast_bitstream::Findings::new(),
         }
     }
@@ -255,8 +264,14 @@ impl SpsTracker {
         &mut self,
         nals: impl IntoIterator<Item = &'a [u8]>,
     ) -> ActivationOutcome {
-        let mut activation = Activation::default();
-        let mut slice_pps: Vec<Option<u8>> = Vec::new();
+        let mut activation = core::mem::take(&mut self.activation);
+        activation.sps_ids.clear();
+        activation.coverage = PpsCoverage::Known;
+        activation.random_access = false;
+        activation.afd = None;
+        activation.bar_data = None;
+        let mut slice_pps = core::mem::take(&mut self.slice_pps);
+        slice_pps.clear();
         for nal in nals {
             match self.codec {
                 TrackCodec::Avc => self.observe_avc_nal(nal, &mut slice_pps, &mut activation),
@@ -264,10 +279,15 @@ impl SpsTracker {
             }
         }
         if slice_pps.is_empty() {
+            self.activation = activation;
+            self.slice_pps = slice_pps;
             return ActivationOutcome::Unknown;
         }
         self.resolve_slices(&slice_pps, &mut activation);
-        self.finish(activation)
+        let outcome = self.finish(&activation);
+        self.activation = activation;
+        self.slice_pps = slice_pps;
+        outcome
     }
 
     /// The SEI structures the walk could not parse since the last call.
@@ -388,7 +408,11 @@ impl SpsTracker {
             NalCodec::Hevc => &nal[2..],
             _ => return,
         };
-        let msgs = broadcast_bitstream::nal::sei_messages(body, &mut self.findings);
+        let msgs = broadcast_bitstream::nal::sei_messages_in(
+            body,
+            &mut self.sei_rbsp,
+            &mut self.findings,
+        );
         for (payload_type, payload) in msgs {
             if payload_type != user_data::SEI_PAYLOAD_TYPE_USER_DATA_REGISTERED_ITU_T_T35 {
                 continue;
@@ -406,7 +430,7 @@ impl SpsTracker {
         }
     }
 
-    fn finish(&mut self, activation: Activation) -> ActivationOutcome {
+    fn finish(&mut self, activation: &Activation) -> ActivationOutcome {
         if activation.sps_ids.is_empty() {
             return if activation.coverage == PpsCoverage::Known {
                 ActivationOutcome::Unknown
@@ -456,21 +480,23 @@ impl SpsTracker {
                 carriage,
             });
         }
-        let display = Arc::new(DisplayInfo::new(geometry).with_active_format(new_active));
+        let display = DisplayInfo::new(geometry).with_active_format(new_active);
         let unchanged = self
             .state
             .as_ref()
-            .is_some_and(|state| state.as_ref() == display.as_ref());
+            .is_some_and(|state| state.as_ref() == &display);
         if unchanged {
             return ActivationOutcome::Unchanged;
         }
         let initial = self.state.is_none();
-        let previous = self.state.replace(display.clone());
+        let previous = self.state.clone();
         let changed = if initial {
             DisplayChangeSet::initial()
         } else {
             DisplayInfo::changes_from(&display, previous.as_deref())
         };
+        let display = Arc::new(display);
+        self.state = Some(display.clone());
         // `random_access` is this access unit's own IDR / BLA bit, not the
         // sample's sync flag: an H.264 open-GOP recovery-point picture is a
         // sync sample but not an IDR, and cannot carry a conforming SPS

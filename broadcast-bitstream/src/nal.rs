@@ -1190,6 +1190,61 @@ fn sei_varint(rbsp: &[u8], pos: &mut usize) -> Option<u32> {
     }
 }
 
+/// A borrowing walk of the [`sei_messages`] syntax, into `scratch` so a caller
+/// that sees an SEI NAL on every access unit does not allocate a payload vector
+/// per message. Yields `(payloadType, unescaped payload bytes)`; malformed tails
+/// are reported through `findings` and stop the walk.
+pub struct SeiMessages<'a, 'f> {
+    rbsp: &'a [u8],
+    pos: usize,
+    findings: &'f mut crate::findings::Findings,
+}
+
+/// [`sei_messages`] with caller-owned unescape storage.
+pub fn sei_messages_in<'a, 'f>(
+    nal_body: &[u8],
+    scratch: &'a mut Vec<u8>,
+    findings: &'f mut crate::findings::Findings,
+) -> SeiMessages<'a, 'f> {
+    crate::rbsp::unescape_into(scratch, nal_body);
+    SeiMessages {
+        rbsp: scratch,
+        pos: 0,
+        findings,
+    }
+}
+
+impl<'a, 'f> Iterator for SeiMessages<'a, 'f> {
+    type Item = (u32, &'a [u8]);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let rbsp = self.rbsp;
+        while self.pos < rbsp.len()
+            && !(self.pos + 1 == rbsp.len() && rbsp[self.pos] == SEI_RBSP_TRAILING_BYTE)
+        {
+            let Some(payload_type) = sei_varint(rbsp, &mut self.pos) else {
+                self.findings
+                    .push(crate::findings::ParseFinding::malformed_sei(self.pos));
+                return None;
+            };
+            let Some(size) = sei_varint(rbsp, &mut self.pos) else {
+                self.findings
+                    .push(crate::findings::ParseFinding::malformed_sei(self.pos));
+                return None;
+            };
+            let Some(end) = self.pos.checked_add(size as usize).filter(|&e| e <= rbsp.len()) else {
+                self.findings
+                    .push(crate::findings::ParseFinding::malformed_sei(self.pos));
+                return None;
+            };
+            let payload = &rbsp[self.pos..end];
+            self.pos = end;
+            return Some((payload_type, payload));
+        }
+        None
+    }
+}
+
 /// The `sei_message()`s of one SEI NAL body (the bytes after the NAL header),
 /// as `(payloadType, unescaped payload bytes)` — ITU-T H.264 §7.3.2.3.1 /
 /// H.265 §7.3.5 (identical `payloadType`/`payloadSize` coding). Stops at the
@@ -1201,27 +1256,9 @@ pub fn sei_messages(
     nal_body: &[u8],
     findings: &mut crate::findings::Findings,
 ) -> Vec<(u32, Vec<u8>)> {
-    let rbsp = crate::rbsp::unescape(nal_body);
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    // `more_rbsp_data()`: anything left other than the single trailing byte.
-    while pos < rbsp.len() && !(pos + 1 == rbsp.len() && rbsp[pos] == SEI_RBSP_TRAILING_BYTE) {
-        let Some(payload_type) = sei_varint(&rbsp, &mut pos) else {
-            findings.push(crate::findings::ParseFinding::malformed_sei(pos));
-            break;
-        };
-        let Some(size) = sei_varint(&rbsp, &mut pos) else {
-            findings.push(crate::findings::ParseFinding::malformed_sei(pos));
-            break;
-        };
-        let Some(end) = pos.checked_add(size as usize).filter(|&e| e <= rbsp.len()) else {
-            findings.push(crate::findings::ParseFinding::malformed_sei(pos));
-            break;
-        };
-        out.push((payload_type, rbsp[pos..end].to_vec()));
-        pos = end;
-    }
-    out
+    sei_messages_in(nal_body, &mut Vec::new(), findings)
+        .map(|(payload_type, payload)| (payload_type, payload.to_vec()))
+        .collect()
 }
 
 /// Whether an access unit is a random-access point (RAP) — the segmentation
