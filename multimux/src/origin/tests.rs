@@ -3180,18 +3180,10 @@ mod origin_tests {
             socket.write_all(&frame).await.expect("headers frame");
         }
 
-        // Acknowledge the server's SETTINGS before opening streams.
+        // The server's SETTINGS was acknowledged once above; a second ACK
+        // would be a PROTOCOL_ERROR that closes the connection.
         let mut pending = Vec::new();
         let mut buf = [0u8; 1024];
-        let read = tokio::time::timeout(Duration::from_millis(1000), socket.read(&mut buf))
-            .await
-            .expect("server settings")
-            .expect("read");
-        pending.extend_from_slice(&buf[..read]);
-        socket
-            .write_all(&[0, 0, 0, 4, 1, 0, 0, 0, 0])
-            .await
-            .expect("settings ack");
 
         let mut seen = 0usize;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
@@ -3579,40 +3571,294 @@ mod origin_tests {
         token.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
     }
-    /// #4953/#4954: the plain and admin-configured server entries must use
-    /// the same connection policy. Any timeout a future change applies to
-    /// only one of them fails one of these parameterised assertions.
+    /// #4953 (owner decision): the per-IP share is opt-in. With the config
+    /// field absent one peer may hold the whole pool; when it is set, the same
+    /// peer is shed past its share while the pool still has room.
+    #[tokio::test]
+    async fn the_per_ip_share_applies_only_when_configured() {
+        const POOL: usize = 3;
+        const SHARE: usize = 2;
+        let request =
+            || {
+                let mut req = axum::http::Request::builder()
+                    .uri("/cam1/media.m3u8")
+                    .body(axum::body::Body::empty())
+                    .unwrap();
+                req.extensions_mut().insert(axum::extract::ConnectInfo(
+                    std::net::SocketAddr::from(([10, 0, 0, 1], 1234)),
+                ));
+                req
+            };
+        for share in [None, Some(SHARE)] {
+            let mut config = crate::config::Config {
+                max_concurrent_requests: POOL,
+                concurrency_queue: Duration::from_millis(50),
+                ..crate::config::Config::default()
+            };
+            config.max_concurrent_requests_per_ip = share;
+            let layer = budget_layer_for(HttpLimits::from(&config));
+            let inner = tower::service_fn(|_req: axum::http::Request<axum::body::Body>| {
+                std::future::ready(Ok::<_, std::convert::Infallible>(
+                    axum::http::Response::new(axum::body::Body::empty()),
+                ))
+            });
+            let mut svc = tower::Layer::layer(&layer, inner);
+            let mut held = Vec::new();
+            let mut statuses = Vec::new();
+            for _ in 0..POOL {
+                let resp = tower::Service::call(&mut svc, request())
+                    .await
+                    .expect("infallible");
+                statuses.push(resp.status());
+                held.push(resp);
+            }
+            let served = statuses.iter().filter(|s| **s == StatusCode::OK).count();
+            match share {
+                None => assert_eq!(
+                    served, POOL,
+                    "no share configured: one peer uses the whole pool"
+                ),
+                Some(share) => assert_eq!(served, share, "a configured share is enforced"),
+            }
+        }
+    }
+
+    /// Reads h2 frames from `socket`, answering PINGs, until a GOAWAY or EOF
+    /// arrives or `within` passes; returns how long that took, or `None`.
+    async fn await_h2_close(
+        socket: &mut tokio::net::TcpStream,
+        within: Duration,
+    ) -> Option<Duration> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let started = tokio::time::Instant::now();
+        let deadline = started + within;
+        let mut pending = Vec::new();
+        let mut buffer = [0u8; 1024];
+        while tokio::time::Instant::now() < deadline {
+            let read = match tokio::time::timeout_at(deadline, socket.read(&mut buffer)).await {
+                Err(_) => return None,
+                Ok(Ok(0)) | Ok(Err(_)) => return Some(started.elapsed()),
+                Ok(Ok(read)) => read,
+            };
+            pending.extend_from_slice(&buffer[..read]);
+            while pending.len() >= 9 {
+                let len = usize::from(pending[0]) << 16
+                    | usize::from(pending[1]) << 8
+                    | usize::from(pending[2]);
+                if pending.len() < 9 + len {
+                    break;
+                }
+                let frame: Vec<u8> = pending.drain(..9 + len).collect();
+                if frame[3] == 7 {
+                    return Some(started.elapsed());
+                }
+                if frame[3] == 6 && frame[4] & 1 == 0 {
+                    let mut ack = vec![0, 0, 0, 6, 1];
+                    ack.extend_from_slice(&frame[9..]);
+                    let _ = socket.write_all(&ack).await;
+                }
+            }
+        }
+        None
+    }
+
+    /// Opens an h2 connection: preface, empty SETTINGS, then one ACK of the
+    /// server's SETTINGS.
+    async fn open_h2(addr: std::net::SocketAddr) -> tokio::net::TcpStream {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut socket = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        socket.write_all(&H2_PREFACE).await.expect("preface");
+        socket
+            .write_all(&[0u8, 0, 0, 4, 0, 0, 0, 0, 0])
+            .await
+            .expect("settings");
+        let mut buffer = [0u8; 256];
+        let read = tokio::time::timeout(Duration::from_secs(2), socket.read(&mut buffer))
+            .await
+            .expect("server settings")
+            .expect("read");
+        assert!(read > 0, "server closed before settings");
+        socket
+            .write_all(&[0, 0, 0, 4, 1, 0, 0, 0, 0])
+            .await
+            .expect("settings ack");
+        socket
+    }
+
+    /// #4953/#4954: the plain and admin-configured server entries must apply
+    /// the SAME user config. Both servers are started from one `Config`
+    /// through the real `ServeRequest` path; an idle h2 connection must be
+    /// closed at the configured `h2_idle_timeout`, not at a default.
     #[tokio::test]
     async fn plain_and_admin_entry_points_apply_the_same_connection_policy() {
+        const H2_IDLE: Duration = Duration::from_millis(300);
+        const SLACK: Duration = Duration::from_secs(2);
+
+        for admin in [false, true] {
+            let name = if admin { "admin" } else { "plain" };
+            let media = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind media");
+            let media_addr = media.local_addr().expect("media addr");
+            let udp = tokio::net::UdpSocket::bind("127.0.0.1:0")
+                .await
+                .expect("bind the route's socket");
+            let udp_addr = udp.local_addr().expect("udp addr");
+            let mut config = crate::config::Config {
+                routes: vec![crate::config::Route {
+                    damage_policy: Default::default(),
+                    name: "cam1".into(),
+                    input: crate::config::InputSpec::TsUdp {
+                        addr: udp_addr.to_string(),
+                        multicast_group: None,
+                        socket: Default::default(),
+                    },
+                    outputs: vec![crate::output::OutputKind::LlHls],
+                    dvr: DvrConfig::default(),
+                    ts_hls_cut: Default::default(),
+                    ts_hls_idr_fallback: Default::default(),
+                    declared_bandwidth_bps: None,
+                    audio_renditions: Vec::new(),
+                    audio_rendition_sources: Vec::new(),
+                    closed_caption_overrides: Vec::new(),
+                    audio_profiles: Vec::new(),
+                    subtitles: true,
+                }],
+                bind: media_addr.to_string(),
+                ..crate::config::Config::default()
+            };
+            config.h2_idle_timeout = H2_IDLE;
+            config.prebound.with_udp(udp_addr.to_string(), udp);
+            let request = if admin {
+                let admin_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                    .await
+                    .expect("bind admin");
+                config.admin = Some(crate::config::AdminSpec {
+                    bind: admin_listener.local_addr().expect("admin addr").to_string(),
+                    auth: crate::config::OutputAuthSpec::Basic {
+                        username: "admin".to_string(),
+                        password: "secret-admin-password".to_string(),
+                    },
+                    allowed_roots: Vec::new(),
+                });
+                crate::ServeRequest::new(config).with_prebound_listeners(media, admin_listener)
+            } else {
+                crate::ServeRequest::new(config).with_prebound_media(media)
+            };
+            let server = tokio::spawn(crate::Server::new(request).serve());
+
+            let started = tokio::time::Instant::now();
+            let mut h2 = open_h2(media_addr).await;
+            let closed = await_h2_close(&mut h2, H2_IDLE + SLACK).await;
+            let waited = started.elapsed();
+            server.abort();
+            let _ = server.await;
+            assert!(
+                closed.is_some(),
+                "{name}: idle h2 connection outlived the configured h2_idle_timeout"
+            );
+            assert!(
+                waited >= H2_IDLE,
+                "{name}: idle h2 connection closed after {waited:?}, before the configured idle"
+            );
+        }
+    }
+
+    /// #4954: a stream the client resets while its request is still pending
+    /// (no response yet) must stop counting as open, so the connection is
+    /// then closed at the h2 idle deadline.
+    #[tokio::test]
+    async fn a_stream_reset_before_its_response_lets_the_idle_close_fire() {
+        use tokio::io::AsyncWriteExt;
+        const IDLE: Duration = Duration::from_millis(200);
+        const CANCEL: u32 = 8;
+        let app = axum::Router::new().route(
+            "/hang",
+            axum::routing::get(|| std::future::pending::<&'static str>()),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let token = tokio_util::sync::CancellationToken::new();
+        let mut opts = ServeOptions::new(Duration::from_secs(1), Duration::from_secs(1));
+        opts.h2_idle = IDLE;
+        let server = tokio::spawn(serve_hyper_util_with(
+            listener,
+            app,
+            token.clone(),
+            opts,
+            default_accept_source(),
+        ));
+
+        let mut socket = open_h2(addr).await;
+        let literal = |name: &str, value: &str| {
+            let mut out = vec![0, name.len() as u8];
+            out.extend_from_slice(name.as_bytes());
+            out.push(value.len() as u8);
+            out.extend_from_slice(value.as_bytes());
+            out
+        };
+        let mut headers = literal(":method", "GET");
+        headers.extend_from_slice(&literal(":scheme", "http"));
+        headers.extend_from_slice(&literal(":path", "/hang"));
+        headers.extend_from_slice(&literal(":authority", "127.0.0.1"));
+        let mut frame = vec![0, 0, headers.len() as u8, 1, 5, 0, 0, 0, 1];
+        frame.extend_from_slice(&headers);
+        socket.write_all(&frame).await.expect("headers");
+        tokio::time::sleep(IDLE / 2).await;
+        let mut reset = vec![0, 0, 4, 3, 0, 0, 0, 0, 1];
+        reset.extend_from_slice(&CANCEL.to_be_bytes());
+        socket.write_all(&reset).await.expect("rst_stream");
+
+        let closed = await_h2_close(&mut socket, IDLE * 2 + Duration::from_secs(1)).await;
+        assert!(
+            closed.is_some(),
+            "a reset pending stream kept the h2 connection open past the idle deadline"
+        );
+        token.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+    }
+
+    /// #4954: shutdown must force-close connections still open at the drain
+    /// deadline, on both the plain and the admin-configured server policy.
+    #[tokio::test]
+    async fn shutdown_force_closes_connections_at_the_drain_deadline() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        const HEADER_READ: Duration = Duration::from_millis(80);
-        const H2_IDLE: Duration = Duration::from_millis(120);
+        const DRAIN: Duration = Duration::from_millis(200);
+        const TICK: Duration = Duration::from_millis(20);
+        const SLACK: Duration = Duration::from_secs(2);
 
         let mut config = crate::config::Config::default();
         config.admin = Some(crate::config::AdminSpec {
-            bind: "127.0.0.1:18081".to_string(),
+            bind: "127.0.0.1:0".to_string(),
             auth: crate::config::OutputAuthSpec::Basic {
                 username: "admin".to_string(),
                 password: "secret-admin-password".to_string(),
             },
             allowed_roots: Vec::new(),
         });
-        config.idle_write_timeout = Duration::from_millis(150);
-        config.h2_idle_timeout = H2_IDLE;
-        let limits = HttpLimits::from(&config);
-        let configs = [
-            ("plain", ServeConfig::from_limits(limits)),
+        let policies = [
+            ("plain", ServeConfig::from_limits(HttpLimits::from(&config))),
             (
                 "admin",
                 crate::origin::admin::serve_config_from_admin(&config),
             ),
         ];
-
-        for (name, config) in configs {
-            let config = config.with_header_read(HEADER_READ).with_h2_idle(H2_IDLE);
-            assert_eq!(config.header_read(), HEADER_READ, "{name}");
-            assert_eq!(config.h2_idle(), H2_IDLE, "{name}");
-
+        for (name, policy) in policies {
+            let app = axum::Router::new().route(
+                "/trickle",
+                axum::routing::get(|| async {
+                    let ticks = futures_util::stream::unfold((), |()| async {
+                        tokio::time::sleep(TICK).await;
+                        Some((
+                            Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(b"x")),
+                            (),
+                        ))
+                    });
+                    axum::body::Body::from_stream(ticks)
+                }),
+            );
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
                 .await
                 .expect("bind loopback");
@@ -3620,79 +3866,37 @@ mod origin_tests {
             let token = tokio_util::sync::CancellationToken::new();
             let server = tokio::spawn(serve_hyper_util_with_config(
                 listener,
-                make_state_app(),
+                app,
                 token.clone(),
-                config,
+                policy.with_drain(DRAIN),
             ));
 
-            let mut zero = tokio::net::TcpStream::connect(addr)
+            let mut client = tokio::net::TcpStream::connect(addr).await.expect("connect");
+            client
+                .write_all(b"GET /trickle HTTP/1.1\r\nHost: x\r\n\r\n")
                 .await
-                .expect("zero connect");
-            tokio::time::sleep(HEADER_READ * 2).await;
-            let mut byte = [0u8; 1];
-            let closed = matches!(
-                tokio::time::timeout(Duration::from_millis(300), zero.read(&mut byte)).await,
-                Ok(Ok(0)) | Ok(Err(_)) | Err(_)
-            );
-            assert!(
-                closed,
-                "{name}: zero-byte socket outlived the header deadline"
-            );
-
-            let mut h2 = tokio::net::TcpStream::connect(addr)
+                .expect("request");
+            let mut head = [0u8; 256];
+            let read = tokio::time::timeout(Duration::from_secs(2), client.read(&mut head))
                 .await
-                .expect("h2 connect");
-            h2.write_all(&H2_PREFACE).await.expect("preface");
-            h2.write_all(&[0u8; 9]).await.expect("settings");
-            let mut buffer = [0u8; 256];
-            let first = tokio::time::timeout(Duration::from_secs(1), h2.read(&mut buffer))
-                .await
-                .expect("server settings")
+                .expect("response starts")
                 .expect("read");
-            assert!(first > 0, "{name}: server closed before settings");
-            h2.write_all(&[0, 0, 0, 4, 1, 0, 0, 0, 0])
-                .await
-                .expect("settings ack");
-            let mut saw_goaway = false;
-            let mut eof = false;
-            let deadline = tokio::time::Instant::now() + H2_IDLE * 3;
-            while !saw_goaway && tokio::time::Instant::now() < deadline {
-                match tokio::time::timeout(Duration::from_millis(100), h2.read(&mut buffer)).await {
-                    Ok(Ok(0)) => {
-                        eof = true;
-                        break;
-                    }
-                    Err(_) => break,
-                    Ok(Ok(read)) => {
-                        let mut offset = 0;
-                        while offset + 9 <= read {
-                            let len = usize::from(buffer[offset]) << 16
-                                | usize::from(buffer[offset + 1]) << 8
-                                | usize::from(buffer[offset + 2]);
-                            if offset + 9 + len > read {
-                                break;
-                            }
-                            if buffer[offset + 3] == 7 {
-                                saw_goaway = true;
-                            }
-                            if buffer[offset + 3] == 6 && buffer[offset + 4] & 1 == 0 {
-                                let mut ack = vec![0, 0, 0, 6, 1];
-                                ack.extend_from_slice(&buffer[offset + 9..offset + 9 + len]);
-                                h2.write_all(&ack).await.expect("ping ack");
-                            }
-                            offset += 9 + len;
-                        }
-                    }
-                    Ok(Err(e)) => panic!("{name}: unexpected read error: {e}"),
-                }
-            }
             assert!(
-                saw_goaway || eof,
-                "{name}: idle h2 connection was not closed"
+                head[..read].starts_with(b"HTTP/1.1 200"),
+                "{name}: trickle not served"
             );
 
+            let cancelled = tokio::time::Instant::now();
             token.cancel();
-            let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+            let finished = tokio::time::timeout(DRAIN + SLACK, server).await;
+            assert!(
+                finished.is_ok(),
+                "{name}: shutdown waited past the drain deadline for a trickling download"
+            );
+            assert!(
+                cancelled.elapsed() >= DRAIN,
+                "{name}: the download was cut before the drain deadline"
+            );
         }
     }
 }

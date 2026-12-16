@@ -7,8 +7,8 @@ use std::time::Duration;
 use multimux::config::Config;
 use multimux::error::ConfigField;
 use multimux::origin::{
-    DEFAULT_H2_IDLE_TIMEOUT, DEFAULT_IDLE_WRITE_TIMEOUT, DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP,
-    DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_QUEUE_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, HttpLimits,
+    DEFAULT_H2_IDLE_TIMEOUT, DEFAULT_IDLE_WRITE_TIMEOUT, DEFAULT_MAX_REQUEST_BODY_BYTES,
+    DEFAULT_QUEUE_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, HttpLimits,
 };
 
 fn config_from_json(json: &str) -> Config {
@@ -32,7 +32,7 @@ fn every_http_limit_comes_from_the_config() {
     let limits = HttpLimits::from(&cfg);
     assert_eq!(limits.request_timeout, Duration::from_secs(7));
     assert_eq!(limits.max_concurrent_requests, 3);
-    assert_eq!(limits.max_concurrent_requests_per_ip, 2);
+    assert_eq!(limits.max_concurrent_requests_per_ip, Some(2));
     assert_eq!(limits.max_blocking_reloads_per_route, 5);
     assert_eq!(limits.max_request_body_bytes, 123);
     assert_eq!(limits.queue_timeout, Duration::from_secs(9));
@@ -59,8 +59,8 @@ fn zero_timeouts_fall_back_to_the_documented_defaults() {
     assert_eq!(limits.idle_write_timeout, DEFAULT_IDLE_WRITE_TIMEOUT);
     assert_eq!(limits.h2_idle_timeout, DEFAULT_H2_IDLE_TIMEOUT);
     assert_eq!(
-        limits.max_concurrent_requests_per_ip,
-        DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP
+        limits.max_concurrent_requests_per_ip, None,
+        "a zero per-peer share means no per-IP cap"
     );
     assert_eq!(DEFAULT_MAX_REQUEST_BODY_BYTES, 16_384);
 }
@@ -120,7 +120,7 @@ fn zero_request_bounds_are_rejected_by_validation() {
 }
 
 #[test]
-fn an_omitted_per_ip_share_follows_a_small_global_bound() {
+fn an_omitted_per_ip_share_means_no_per_ip_cap() {
     let cfg = config_from_json(
         r#"{
         "max_concurrent_requests": 32,
@@ -132,7 +132,7 @@ fn an_omitted_per_ip_share_follows_a_small_global_bound() {
     let limits = HttpLimits::from(&cfg);
     assert_eq!(limits.max_concurrent_requests, 32);
     assert_eq!(
-        limits.max_concurrent_requests_per_ip, 32,
-        "the omitted share follows the smaller global bound"
+        limits.max_concurrent_requests_per_ip, None,
+        "an omitted share leaves one peer free to use the whole pool"
     );
 }

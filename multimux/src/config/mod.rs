@@ -2935,8 +2935,15 @@ pub struct Config {
     pub max_concurrent_requests: usize,
     /// Maximum requests one peer IP may hold at once, across every route
     /// (#4953) — see [`crate::origin::HttpLimits::max_concurrent_requests_per_ip`].
-    /// A single peer with many h2 connections cannot take the whole ordinary
-    /// pool. Must be positive and no greater than `max_concurrent_requests`.
+    /// Absent (the default) means no per-IP cap: one peer may use the whole
+    /// `max_concurrent_requests` pool. When set it must be positive and no
+    /// greater than `max_concurrent_requests`.
+    ///
+    /// An origin that viewers reach directly, not through a CDN or reverse
+    /// proxy, should set it: without it one IP can open enough h2 streams to
+    /// hold the whole pool and every other viewer is shed with `503`. Behind
+    /// a CDN or proxy every viewer arrives from the proxy's IP, so a share
+    /// there caps all viewers together; leave it unset or size it for them.
     #[serde(default)]
     pub max_concurrent_requests_per_ip: Option<usize>,
     /// Maximum LL-HLS blocking-reload requests parked at once on any one
@@ -3247,13 +3254,6 @@ fn default_max_blocking_reloads_per_route() -> usize {
     crate::origin::DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE
 }
 
-/// Default [`Config::max_concurrent_requests_per_ip`] — one sixty-fourth of
-/// the ordinary budget, large enough for a many-viewer NAT yet unable to take
-/// the whole origin from one source address.
-fn default_max_concurrent_requests_per_ip(global: usize) -> usize {
-    global.clamp(1, crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP)
-}
-
 /// Default [`Config::concurrency_queue`] — the limit's own
 /// default, so the two cannot drift.
 fn default_concurrency_queue_timeout_secs() -> Duration {
@@ -3444,9 +3444,7 @@ impl Default for Config {
             routes: Vec::new(),
             request_timeout: crate::origin::DEFAULT_REQUEST_TIMEOUT,
             max_concurrent_requests: crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS,
-            max_concurrent_requests_per_ip: Some(
-                crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP,
-            ),
+            max_concurrent_requests_per_ip: None,
             max_blocking_reloads_per_route: default_max_blocking_reloads_per_route(),
             max_concurrent_warms_per_route: default_max_concurrent_warms_per_route(),
             whep_media_sockets_per_ip: default_whep_media_sockets_per_ip(),
@@ -3546,13 +3544,12 @@ impl Config {
         self
     }
 
-    /// The effective per-peer share: a config that omits the field gets the
-    /// documented default capped by the configured global bound (#4953).
+    /// The effective per-peer share: `None` (no per-IP cap) when the field
+    /// is absent or zero (#4953).
     #[must_use]
-    pub fn max_concurrent_requests_per_ip(&self) -> usize {
+    pub fn max_concurrent_requests_per_ip(&self) -> Option<usize> {
         self.max_concurrent_requests_per_ip
             .filter(|share| *share > 0)
-            .unwrap_or_else(|| default_max_concurrent_requests_per_ip(self.max_concurrent_requests))
     }
 
     /// Set the maximum blocking-reload requests parked per route.

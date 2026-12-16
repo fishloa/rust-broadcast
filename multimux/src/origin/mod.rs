@@ -147,9 +147,10 @@ pub struct HttpLimits {
     pub request_timeout: Duration,
     /// Maximum requests serviced concurrently, across every route.
     pub max_concurrent_requests: usize,
-    /// Maximum concurrent requests from one peer IP (#4953). Keeps one
-    /// client from holding the whole ordinary pool with many h2 streams.
-    pub max_concurrent_requests_per_ip: usize,
+    /// Maximum concurrent requests from one peer IP (#4953), or `None` for
+    /// no per-peer cap. Keeps one client from holding the whole ordinary pool
+    /// with many h2 streams; see `Config::max_concurrent_requests_per_ip`.
+    pub max_concurrent_requests_per_ip: Option<usize>,
     /// Maximum LL-HLS blocking-reload requests parked at once on any one
     /// route; each route has its own pool, so a reload flood on one route
     /// cannot shed another's.
@@ -190,7 +191,7 @@ impl HttpLimits {
         mut self,
         max_concurrent_requests_per_ip: usize,
     ) -> Self {
-        self.max_concurrent_requests_per_ip = max_concurrent_requests_per_ip;
+        self.max_concurrent_requests_per_ip = Some(max_concurrent_requests_per_ip);
         self
     }
 
@@ -241,13 +242,6 @@ pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default concurrent-request bound, across every configured route.
 pub const DEFAULT_MAX_CONCURRENT_REQUESTS: usize = 4096;
 
-/// Default per-peer share of the ordinary request budget (#4953): one
-/// sixty-fourth of [`DEFAULT_MAX_CONCURRENT_REQUESTS`], so one source address
-/// cannot take the whole origin, while a many-viewer NAT still gets useful
-/// concurrency.
-pub const DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP: usize =
-    limit::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP;
-
 /// Default per-route blocking-reload bound.
 pub const DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE: usize =
     limit::DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE;
@@ -278,7 +272,7 @@ impl Default for HttpLimits {
         HttpLimits {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
-            max_concurrent_requests_per_ip: DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP,
+            max_concurrent_requests_per_ip: None,
             max_blocking_reloads_per_route: DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE,
             max_request_body_bytes: DEFAULT_MAX_REQUEST_BODY_BYTES,
             queue_timeout: DEFAULT_QUEUE_TIMEOUT,
@@ -547,13 +541,16 @@ pub fn limit_budget_test_app(ordinary: usize, queue: Duration) -> Router {
 /// (plain and admin-configured) and every router rebuild takes the layer from
 /// here, so a new limit on `HttpLimits` cannot be applied to only one of them.
 pub(crate) fn budget_layer_for(limits: HttpLimits) -> limit::BudgetLimitLayer {
-    limit::BudgetLimitLayer::new(
+    let layer = limit::BudgetLimitLayer::new(
         limits.max_concurrent_requests,
         limits.max_blocking_reloads_per_route,
         limits.queue_timeout,
     )
-    .with_idle_write_timeout(limits.idle_write_timeout)
-    .with_max_per_peer(limits.max_concurrent_requests_per_ip)
+    .with_idle_write_timeout(limits.idle_write_timeout);
+    match limits.max_concurrent_requests_per_ip {
+        Some(share) => layer.with_max_per_peer(share),
+        None => layer,
+    }
 }
 
 /// The local address of the accepted connection, injected per connection by
@@ -718,22 +715,9 @@ impl ServeConfig {
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 impl ServeConfig {
-    pub(crate) fn with_header_read(mut self, header_read: Duration) -> Self {
-        self.header_read = header_read;
+    pub(crate) fn with_drain(mut self, drain: Duration) -> Self {
+        self.drain = drain;
         self
-    }
-
-    pub(crate) fn with_h2_idle(mut self, h2_idle: Duration) -> Self {
-        self.h2_idle = h2_idle;
-        self
-    }
-
-    pub(crate) fn header_read(&self) -> Duration {
-        self.header_read
-    }
-
-    pub(crate) fn h2_idle(&self) -> Duration {
-        self.h2_idle
     }
 }
 
@@ -892,7 +876,6 @@ where
     use std::sync::Arc;
 
     use hyper_util::rt::{TokioIo, TokioTimer};
-    use hyper_util::server::graceful::GracefulShutdown;
     use hyper_util::service::TowerToHyperService;
 
     let listener = Arc::new(listener);
@@ -902,7 +885,6 @@ where
         std::net::IpAddr,
         Arc<tokio::sync::Semaphore>,
     >::new());
-    let graceful = GracefulShutdown::new();
     let mut tasks = tokio::task::JoinSet::new();
 
     loop {
@@ -1081,17 +1063,16 @@ where
         });
     }
 
-    // Stop accepting (loop exited). Signal every watched connection to
-    // graceful-shutdown and drain them up to `DRAIN_DEADLINE`; force-close
-    // any straggler that is still open past that bound.
-    if tokio::time::timeout(drain, graceful.shutdown())
-        .await
-        .is_err()
-    {
+    // Stop accepting (loop exited). Every connection task watches `token`
+    // and has already begun its graceful shutdown; drain them up to the
+    // drain deadline, then force-close any straggler still open past it.
+    let drained =
+        tokio::time::timeout(drain, async { while tasks.join_next().await.is_some() {} }).await;
+    if drained.is_err() {
         tracing::warn!("origin: draining connections past the deadline; force-closing");
         tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
     }
-    while tasks.join_next().await.is_some() {}
     drop(conns);
     Ok(())
 }

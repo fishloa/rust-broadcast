@@ -2714,6 +2714,6 @@ mod tests {
         config.max_concurrent_requests_per_ip = Some(7);
         let ctx = registry_context(&config, &SchemeRegistry::new(), None).expect("context");
         assert_eq!(ctx.budget.idle_write_timeout(), Duration::from_millis(123));
-        assert_eq!(ctx.budget.max_per_peer(), 7);
+        assert_eq!(ctx.budget.max_per_peer(), Some(7));
     }
 }

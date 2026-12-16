@@ -74,10 +74,6 @@ pub const DEFAULT_QUEUE_TIMEOUT: Duration = Duration::from_secs(5);
 /// from the burst capacity ordinary requests want.
 pub const DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE: usize = 1024;
 
-/// Default share of the ordinary pool one peer IP may hold (#4953), one
-/// sixty-fourth of `origin::DEFAULT_MAX_CONCURRENT_REQUESTS`.
-pub const DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP: usize = 64;
-
 /// The `Retry-After` value as a static header value.
 const RETRY_AFTER: axum::http::HeaderValue = axum::http::HeaderValue::from_static("1");
 
@@ -153,7 +149,7 @@ pub struct BudgetLimitLayer {
     reload_permits: usize,
     queue_timeout: Duration,
     idle_write_timeout: Duration,
-    max_per_peer: usize,
+    max_per_peer: Option<usize>,
     peers: Arc<parking_lot::Mutex<HashMap<PeerKey, Arc<Semaphore>>>>,
 }
 
@@ -221,7 +217,7 @@ impl BudgetLimitLayer {
             reload_permits: reload,
             queue_timeout,
             idle_write_timeout: IDLE_WRITE_TIMEOUT,
-            max_per_peer: DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP,
+            max_per_peer: None,
             peers: Arc::new(parking_lot::Mutex::new(HashMap::new())),
         }
     }
@@ -237,10 +233,11 @@ impl BudgetLimitLayer {
 
     /// Bound how many requests one peer IP may hold at once (#4953), shared
     /// by every clone of this layer. A peer past its share is shed with `503`
-    /// like a request past the global pool.
+    /// like a request past the global pool. Without it no peer is capped
+    /// below the pools themselves.
     #[must_use]
     pub fn with_max_per_peer(mut self, permits: usize) -> Self {
-        self.max_per_peer = permits.max(1);
+        self.max_per_peer = Some(permits.max(1));
         self
     }
 
@@ -266,7 +263,7 @@ impl BudgetLimitLayer {
 
     /// Test-only read-back of the per-peer share (admin entry-point guard).
     #[cfg(all(test, feature = "whip", feature = "whep"))]
-    pub(crate) fn max_per_peer(&self) -> usize {
+    pub(crate) fn max_per_peer(&self) -> Option<usize> {
         self.max_per_peer
     }
 }
@@ -295,7 +292,7 @@ pub struct BudgetLimit<S> {
     reload: Arc<ReloadPools>,
     queue_timeout: Duration,
     idle_write_timeout: Duration,
-    max_per_peer: usize,
+    max_per_peer: Option<usize>,
     peers: Arc<parking_lot::Mutex<HashMap<PeerKey, Arc<Semaphore>>>>,
 }
 
@@ -315,10 +312,11 @@ struct Parking {
     in_blocking_pool: Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// The two permits an admitted request holds until its body is done.
+/// The permits an admitted request holds until its body is done: the pooled
+/// one, and the per-peer one when a per-peer share is configured.
 struct Permits {
     pooled: OwnedSemaphorePermit,
-    _peer: OwnedSemaphorePermit,
+    _peer: Option<OwnedSemaphorePermit>,
 }
 
 /// A handle, injected on every connection, that lets a stalled response end
@@ -364,17 +362,30 @@ impl<S> WithConnectionShutdown<S> {
     }
 }
 
-/// Decrements the connection's open-stream count when the response body is
+/// One open stream on a connection: counted when the request is admitted and
+/// released exactly once, when the guard drops. It travels from the request
+/// future into the response body, so a request dropped before it has a
+/// response (a client `RST_STREAM` during a blocking reload) releases it too.
+struct StreamGuard(Arc<AtomicIsize>);
+
+impl StreamGuard {
+    fn open(activity: &Arc<AtomicIsize>) -> Self {
+        activity.fetch_add(1, Ordering::AcqRel);
+        Self(Arc::clone(activity))
+    }
+}
+
+impl Drop for StreamGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// A response body that holds its stream's [`StreamGuard`] until the body is
 /// completed or dropped.
 struct ActivityBody {
     inner: Body,
-    activity: Arc<AtomicIsize>,
-}
-
-impl Drop for ActivityBody {
-    fn drop(&mut self) {
-        self.activity.fetch_sub(1, Ordering::AcqRel);
-    }
+    _stream: StreamGuard,
 }
 
 impl HttpBody for ActivityBody {
@@ -412,10 +423,9 @@ where
     }
 
     fn call(&mut self, mut req: Request<B>) -> Self::Future {
-        self.activity.fetch_add(1, Ordering::AcqRel);
+        let stream = StreamGuard::open(&self.activity);
         req.extensions_mut().insert(self.shutdown.clone());
         let future = self.inner.call(req);
-        let activity = Arc::clone(&self.activity);
         Box::pin(async move {
             let response = future.await?;
             let (parts, body) = response.into_parts();
@@ -423,7 +433,7 @@ where
                 parts,
                 Body::new(ActivityBody {
                     inner: body,
-                    activity,
+                    _stream: stream,
                 }),
             ))
         })
@@ -433,7 +443,7 @@ where
 impl Parking {
     fn new(
         pooled: OwnedSemaphorePermit,
-        peer: OwnedSemaphorePermit,
+        peer: Option<OwnedSemaphorePermit>,
         blocking_pool: Arc<Semaphore>,
         in_blocking_pool: bool,
     ) -> Self {
@@ -731,15 +741,15 @@ where
             .get::<ConnectInfo<std::net::SocketAddr>>()
             .map(|info| PeerKey::from(info.0))
             .unwrap_or(PeerKey::V4(Ipv4Addr::UNSPECIFIED));
-        let peer_pool = {
+        let peer_pool = self.max_per_peer.map(|share| {
             let mut peers = self.peers.lock();
-            peers.retain(|_, sem| sem.available_permits() < self.max_per_peer);
+            peers.retain(|_, sem| sem.available_permits() < share);
             Arc::clone(
                 peers
                     .entry(peer)
-                    .or_insert_with(|| Arc::new(Semaphore::new(self.max_per_peer))),
+                    .or_insert_with(|| Arc::new(Semaphore::new(share))),
             )
-        };
+        });
         let shutdown = req.extensions().get::<ConnectionShutdown>().cloned();
         let watchdog_counter = req
             .extensions()
@@ -756,7 +766,10 @@ where
         let mut svc = self.inner.clone();
         Box::pin(async move {
             let permits = match tokio::time::timeout(queue_timeout, async {
-                let peer = peer_pool.acquire_owned().await.ok()?;
+                let peer = match peer_pool {
+                    Some(pool) => Some(pool.acquire_owned().await.ok()?),
+                    None => None,
+                };
                 let pooled = pool.acquire_owned().await.ok()?;
                 Some((pooled, peer))
             })
@@ -1428,6 +1441,35 @@ mod tests {
         tokio::time::timeout(Duration::from_millis(300), shutdown.cancelled())
             .await
             .expect("a stalled response must end its connection");
+    }
+    /// #4954: a request future dropped before it produced a response (the
+    /// client reset the stream while it waited) must release its stream count,
+    /// or the connection's h2 idle close never fires.
+    #[tokio::test]
+    async fn a_request_dropped_before_its_response_releases_its_stream() {
+        let activity = Arc::new(AtomicIsize::new(0));
+        let inner = tower::service_fn(|_req: Request<Body>| {
+            std::future::pending::<Result<Response<Body>, Infallible>>()
+        });
+        let mut svc =
+            WithConnectionShutdown::new(inner, ConnectionShutdown::new(), Arc::clone(&activity));
+        let future = svc.call(
+            Request::builder()
+                .uri("/cam1/media.m3u8")
+                .body(Body::empty())
+                .unwrap(),
+        );
+        assert_eq!(
+            activity.load(Ordering::Acquire),
+            1,
+            "a pending request is an open stream"
+        );
+        drop(future);
+        assert_eq!(
+            activity.load(Ordering::Acquire),
+            0,
+            "a request dropped before its response closes its stream"
+        );
     }
     /// #4954: active streams are counted by the response body's lifetime, so
     /// a long download keeps the connection alive until it finishes.
