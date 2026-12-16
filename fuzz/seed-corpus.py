@@ -724,8 +724,35 @@ def main() -> int:
     return 0
 
 
+def seed_ingest_sessions(check_only: bool) -> dict[str, int]:
+    """Mode byte plus post-handshake/session bytes for the two ingest targets (#4944)."""
+    results: dict[str, int] = {}
+    for target, rel, modes, skip in (
+        ("sec_rtmp_server_post_hs", "fixtures/rtmp/obs-publish.bin", (1, 3), 1536 * 2 + 1),
+        ("sec_srt_link", "fixtures/srt/libsrt-keepalive.bin", (1, 3), 0),
+    ):
+        path = REPO / rel
+        if not path.exists():
+            results[target] = 0
+            continue
+        out = CORPUS_ROOT / target
+        if check_only:
+            results[target] = len(modes)
+            continue
+        out.mkdir(parents=True, exist_ok=True)
+        body = path.read_bytes()[skip:]
+        for mode in modes:
+            header = bytes([mode, 120, 150, 50, 80, 4, 7])
+            (out / f"scenario_mode{mode}").write_bytes(header + body)
+        results[target] = len(modes)
+    return results
+
+
 def legacy(check_only: bool) -> list[str]:
     all_missing: list[str] = []
+    for target, count in seed_ingest_sessions(check_only).items():
+        if not check_only:
+            print(f"{target}: {count} session seeds")
     scripted = seed_scripts("broadcast_client", check_only)
     if not check_only:
         print(f"broadcast_client: {scripted} scripted scenario seeds")

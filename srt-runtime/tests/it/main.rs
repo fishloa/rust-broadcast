@@ -24,6 +24,7 @@ mod libsrt_loss;
 mod libsrt_media;
 mod libsrt_rendezvous;
 mod libsrt_spawn_retry;
+mod link_fuzz_entry;
 mod livecc_pacing;
 mod no_panic;
 mod numbers;

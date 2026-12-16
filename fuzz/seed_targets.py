@@ -177,6 +177,8 @@ NO_SEEDS: dict[str, str] = {
     "media_plane_ingest_driver": STATE,
     "rdd29": "no Dolby Atmos capture exists",
     "rtmp_client_session": "handshake and command scripts; no capture of this kind",
+    "sec_rtmp_server_post_hs": "post-handshake mode byte and RTMP command script; no capture of this kind",
+    "sec_srt_link": "handshake parameters and SRT datagram script; no capture of this kind",
     "rtmp_server_session": "handshake and command scripts; no capture of this kind",
     "rtp_st2110": "ST 2110 payloads, fmtp text and L24 samples; the st2110 fixtures are length-prefixed datagram files no extractor reads",
     "rtsp_headers": "RTSP header text; no capture of this kind",

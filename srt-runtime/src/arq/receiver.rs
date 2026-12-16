@@ -268,6 +268,18 @@ impl Receiver {
                 first_lost = self.next_expected;
             }
             if first_lost != seq_number && seq::seq_lt(first_lost, seq_number) {
+                // Every number in this gap would be held in `loss_list`, whose
+                // bound is the caller's window. The signed distance above
+                // cannot enforce it: half a space ahead casts to `i32::MIN`,
+                // and a packet behind the ack point can still move
+                // `highest_received` forward in circular order (#4944).
+                let span = seq::seq_forward(first_lost, seq_number);
+                if span > self.window() {
+                    return FeedOutcome {
+                        out_of_window: true,
+                        ..FeedOutcome::default()
+                    };
+                }
                 // `+ (2^31 - 1)` is `- 1` in the 31-bit sequence space.
                 let last_lost = seq::seq_add(seq_number, crate::packet::SEQ_NUMBER_MASK);
                 // Only this newly opened gap is filtered against the pending
@@ -868,6 +880,23 @@ mod tests {
         }
         assert_eq!(r.loss_list_len(), 0);
         assert_eq!(r.highest_received, None);
+        assert_eq!(r.ack_point(), 0);
+    }
+
+    /// #4944: a sequence exactly half the space ahead of the ack point
+    /// underflows the signed distance cast, so the first window check lets it
+    /// through. Once a small packet has moved `highest_received`, it used to
+    /// enumerate almost the whole 31-bit space into the loss list.
+    #[test]
+    fn a_half_space_sequence_gap_is_ignored_not_enumerated() {
+        let mut r = Receiver::new(PEER, 0, MAX_FLOW_WINDOW, TEST_MTU, TEST_BOUNDS);
+        let _ = r.feed_data(4, Instant::ZERO);
+        assert_eq!(r.loss_list_len(), 4);
+        let out = r.feed_data(1 << 30, Instant::ZERO);
+        assert!(out.out_of_window);
+        assert!(out.delivered.is_empty() && out.nak.is_none());
+        assert_eq!(r.loss_list_len(), 4);
+        assert_eq!(r.highest_received, Some(4));
         assert_eq!(r.ack_point(), 0);
     }
 

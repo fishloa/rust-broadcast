@@ -6,6 +6,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- An out-of-memory path in the ARQ receiver: a half-space sequence jump could open a gap spanning almost the whole 31-bit space and enumerate it into the loss list; every gap is now bounded by the caller's flow window before enumeration (#4944).
+
+### Added
+
+- New fuzz target `sec_srt_link` completes an HSv5 handshake and drives the established `Link` (ARQ, TSBPD, control feedback) with arbitrary datagrams and clock steps (#4944).
+
 ### Changed
 
 - `CallerLink::link_mut` is test-only: production sends through the `Link` owned by the I/O driver, so no application path needed the mutable accessor (#4801).
