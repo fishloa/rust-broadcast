@@ -671,7 +671,7 @@ impl Serialize for FlashAccessParamsBox {
         let payload_len = self.payload_len();
         let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "FlashAccessParamsBox")?;
-        let mut cursor = write_box_header_in_form(buf, &FLXS, payload_len, self.header_form)?;
+        let mut cursor = write_box_header_in_form(buf, &FLXS, need, self.header_form)?;
         self.fmrms_v2_metadata.write(buf, &mut cursor);
         put(buf, &mut cursor, &self.trailing);
         Ok(cursor)

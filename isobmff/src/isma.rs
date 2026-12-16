@@ -435,7 +435,7 @@ impl Serialize for SaltBox {
         let payload_len = self.payload_len();
         let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "SaltBox")?;
-        let mut cursor = write_box_header_in_form(buf, &ISLT, payload_len, self.header_form)?;
+        let mut cursor = write_box_header_in_form(buf, &ISLT, need, self.header_form)?;
         put(buf, &mut cursor, &self.salt.to_be_bytes());
         put(buf, &mut cursor, &self.trailing);
         Ok(cursor)
@@ -499,6 +499,18 @@ mod tests {
             assert_eq!(read.header_form(), form);
             assert_eq!(bytes_of(&read), bytes, "{form:?} iSFM form survives");
         }
+    }
+
+    #[test]
+    fn salt_box_honours_forced_largesize_seam() {
+        let _guard = crate::box_types::ForceLargesize::on();
+        let built = SaltBox::new(7);
+        let bytes = bytes_of(&built);
+        assert_eq!(&bytes[..4], &1u32.to_be_bytes());
+        assert_eq!(bytes.len(), 24);
+        let read = SaltBox::parse(&bytes).unwrap();
+        assert_eq!(read.header_form(), BoxHeaderForm::Largesize);
+        assert_eq!(bytes_of(&read), bytes);
     }
 
     #[test]
