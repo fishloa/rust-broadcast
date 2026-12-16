@@ -564,7 +564,12 @@ fn encrypt(
     kid: [u8; 16],
     scheme: CencScheme,
 ) -> Vec<u8> {
-    let cfg = EncryptConfig::new(scheme, kid, SubsamplePolicy::Video);
+    let cfg = EncryptConfig::new(
+        scheme,
+        kid,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    );
     let mut stage = CencEncryptStage::new(key, cfg).expect("encrypt config");
     let mut media = crate::cenc_support::run(&mut stage, clear).expect("encrypt");
     let track_id = media.tracks[0].spec.track_id;
@@ -789,6 +794,7 @@ fn cbcs_scheme_and_explicit_iv_are_carried_from_cpix() {
         selected.scheme.unwrap_or(CencScheme::Cenc),
         selected.kid,
         SubsamplePolicy::WholeSample,
+        IvGen::Counter { base: 0 },
     )
     .with_iv(IvGen::Constant(iv));
     CencEncryptStage::new(selected.key, cfg).expect("cbcs stage with constant IV");
@@ -819,7 +825,8 @@ fn cenc_stage_accepts_the_selected_key() {
         selected.scheme.unwrap_or(CencScheme::Cenc),
         selected.kid,
         SubsamplePolicy::WholeSample,
+        IvGen::Counter { base: 0 },
     )
-    .with_iv(IvGen::Counter);
+    .with_iv(IvGen::Counter { base: 0 });
     let _stage = CencEncryptStage::new(selected.key, cfg).expect("CencEncryptStage::new");
 }

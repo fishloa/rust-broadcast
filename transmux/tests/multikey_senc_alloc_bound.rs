@@ -105,7 +105,9 @@ fn multikey_senc_map_overrun_is_rejected_before_subsample_shares_are_built() {
         tenc(),
         ConstantIvSenc::default(),
     ));
-    let keys = KeyMap::new().with_key(KID_A, [0x33; 16]).with_key(KID_B, [0x44; 16]);
+    let keys = KeyMap::new()
+        .with_key(KID_A, [0x33; 16])
+        .with_key(KID_B, [0x44; 16]);
     let mut stage = CencDecryptStage::new(keys, 1 << 20);
     stage
         .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)

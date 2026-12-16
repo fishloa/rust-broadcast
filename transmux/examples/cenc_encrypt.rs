@@ -115,9 +115,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             scratch.join("encrypted.mp4")
         }
     };
-    let cfg = EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::Video)
-        .with_iv(IvGen::Constant(CONSTANT_IV))
-        .with_pattern((1, 9));
+    let cfg = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    )
+    .with_iv(IvGen::Constant(CONSTANT_IV))
+    .with_pattern((1, 9));
     let mut pipeline = Pipeline {
         encrypt: CencEncryptStage::new(KEY, cfg)?,
         mux: CmafMuxStage::new(VIDEO_CLOCK_TIMESCALE, FragmentCut::OnFlush, 1, limits()),

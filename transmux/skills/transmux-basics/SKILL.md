@@ -263,9 +263,14 @@ second file walk.
 <!-- Snippet map: the `transmux::cenc_encrypt` module doctest. -->
 
 ```rust
-use transmux::{CencEncryptStage, CencScheme, EncryptConfig, SubsamplePolicy};
+use transmux::{CencEncryptStage, CencScheme, EncryptConfig, IvGen, SubsamplePolicy};
 
-let cfg = EncryptConfig::new(CencScheme::Cenc, [0x11; 16], SubsamplePolicy::Video);
+let cfg = EncryptConfig::new(
+    CencScheme::Cenc,
+    [0x11; 16],
+    SubsamplePolicy::Video,
+    IvGen::Counter { base: 0x1234_5678_9abc_def0 },
+);
 // One stage per content key: its IV counter continues across every feed.
 let stage = CencEncryptStage::new([0x22; 16], cfg)?;
 ```

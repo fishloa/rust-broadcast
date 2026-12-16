@@ -14,12 +14,12 @@
 //! across *every* call ever made with that key (Common Encryption, de facto). A
 //! [`CencEncryptStage`] is therefore a **stateful** value bound to one content
 //! key ([`CencEncryptStage::new`]): [`IvGen::Counter`]'s running index lives on
-//! the encryptor instance, not in [`EncryptConfig`], so calling `encrypt`
+//! the encryptor instance, starting at the caller's `base`, so calling `encrypt`
 //! twice on the *same* instance continues the counter instead of restarting
-//! it — reuse *one* instance across every call sharing a key (video-only +
-//! audio-only splits of one asset, successive live segments, …). See
-//! [`CencEncryptStage`]'s own docs for the caller obligation this does and does
-//! not enforce.
+//! it. Parallel renditions or restarts under one key need disjoint bases (or
+//! disjoint ranges through [`CencEncryptStage::resume`]); the library supplies
+//! no random or zero default. See [`CencEncryptStage`]'s own docs for the
+//! caller obligation this does and does not enforce.
 //!
 //! # Subsample map
 //!
@@ -80,9 +80,14 @@
 //!
 //! ```rust
 //! use broadcast_core::cenc::CencScheme;
-//! use transmux::{CencEncryptStage, EncryptConfig, SubsamplePolicy};
+//! use transmux::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
 //!
-//! let cfg = EncryptConfig::new(CencScheme::Cenc, [0x11; 16], SubsamplePolicy::Video);
+//! let cfg = EncryptConfig::new(
+//!     CencScheme::Cenc,
+//!     [0x11; 16],
+//!     SubsamplePolicy::Video,
+//!     IvGen::Counter { base: 0x1234_5678_9abc_def0 },
+//! );
 //! // One stage per content key: its IV counter continues across every feed.
 //! let stage = CencEncryptStage::new([0x22; 16], cfg)?;
 //! # Ok::<(), transmux::Error>(())
@@ -155,8 +160,8 @@ const BLOCK_LEN_U128: u128 = 16;
 /// # IV uniqueness is per *key*, not per track — and not per call
 ///
 /// Common Encryption (de facto) requires each sample's IV to be unique for the
-/// **content key** it is used with. One [`EncryptConfig`] carries one key and
-/// is applied to *every* track of the the input stream, so "unique within this track"
+/// **content key** it is used with. One [`CencEncryptStage`] carries one key
+/// and its configuration applies to *every* track of the the input stream, so "unique within this track"
 /// is **not** sufficient: under `cenc` (AES-CTR) two samples sharing a key and
 /// a counter block produce ciphertexts whose XOR is the XOR of their
 /// plaintexts — a two-time pad that discloses both without the key. Every
@@ -166,18 +171,21 @@ const BLOCK_LEN_U128: u128 = 16;
 /// docs): uniqueness does not reset just because a second call started.
 /// [`CencEncryptStage::feed`] additionally rejects any duplicate per-sample IV
 /// it is about to use, *before* ciphering a single byte.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum IvGen {
     /// Per-sample IV = big-endian `next_counter + sample_index`, where
     /// `sample_index` runs **continuously across every track** of the
     /// the input stream in (track, sample) order — it does *not* restart per track
     /// (see this enum's docs: that would reuse one AES-CTR keystream between,
-    /// say, video sample *i* and audio sample *i*) — and `next_counter` is
-    /// the encrypting [`CencEncryptStage`] instance's own running index, which it
-    /// advances after every successful call rather than resetting to a
-    /// caller-supplied `base` (see that type's docs for why the counter lives
-    /// there and not here). The default.
+    /// say, video sample *i* and audio sample *i*) — and `next_counter` starts
+    /// at the caller's `base` and advances after every successful call.
+    /// There is no default: two stages under one key must be given disjoint
+    /// ranges by the caller (from a CSPRNG or a persisted, partitioned
+    /// counter), since a shared counter block cancels the keystream under XOR.
+    /// An 8-byte `cenc` IV leaves the upper half of a random 64-bit `base` in
+    /// the IV's leading bytes, so a CSPRNG value keeps distinct renditions
+    /// disjoint without a 16-byte IV.
     ///
     /// The IV width is **scheme-dependent** (audit r05-W4): 8 bytes under
     /// [`CencScheme::Cenc`], the common CMAF convention the cipher core
@@ -186,8 +194,11 @@ pub enum IvGen {
     /// low half of a 16-byte big-endian block — because an 8-byte `cbcs`
     /// per-sample IV is the shape Bento4's `mp4decrypt` silently no-ops (see
     /// [`IvGen::Constant`]).
-    #[default]
-    Counter,
+    Counter {
+        /// The first counter block. Pass a CSPRNG value or a disjoint,
+        /// persisted range: never a shared constant across stages under one key.
+        base: u64,
+    },
     /// Caller-supplied per-sample IVs, one per sample of the **whole
     /// input**: exactly one entry per fed sample, consumed in (track, sample) order (track 0's samples first,
     /// then track 1's, …). A list sized to a single track's sample count is
@@ -255,7 +266,8 @@ pub struct EncryptConfig {
     pub scheme: CencScheme,
     /// The 16-byte Key ID recorded in `tenc.default_KID`.
     pub kid: [u8; KEY_LEN],
-    /// How each sample's IV is derived. Defaults to [`IvGen::Counter`].
+    /// How each sample's IV is derived. Supplied by the caller; there is no
+    /// default IV source.
     pub iv: IvGen,
     /// `cbcs` and `cens` pattern (`crypt_byte_block`, `skip_byte_block`);
     /// defaults to `1:9` when `None`. Ignored for `cenc` and `cbc1`. Bento4 and
@@ -281,16 +293,22 @@ pub struct EncryptConfig {
 }
 
 impl EncryptConfig {
-    /// Build a protection configuration from its required scheme, Key ID, and
-    /// subsample policy. `iv` defaults to [`IvGen::Counter`], `pattern` to
-    /// `None` (the standard 1:9 `cbcs` pattern), and `constant_iv_senc` to
-    /// [`ConstantIvSenc::Emit`].
+    /// Build a protection configuration from its required scheme, Key ID,
+    /// subsample policy and IV source. `pattern` defaults to `None` (the
+    /// standard 1:9 `cbcs` pattern), and `constant_iv_senc` to
+    /// [`ConstantIvSenc::Emit`]. The caller chooses the IV base or explicit IV
+    /// list: no per-key IV policy is hidden behind a library default.
     #[must_use]
-    pub fn new(scheme: CencScheme, kid: [u8; KEY_LEN], subsample: SubsamplePolicy) -> Self {
+    pub fn new(
+        scheme: CencScheme,
+        kid: [u8; KEY_LEN],
+        subsample: SubsamplePolicy,
+        iv: IvGen,
+    ) -> Self {
         Self {
             scheme,
             kid,
-            iv: IvGen::Counter,
+            iv,
             pattern: None,
             subsample,
             av1_limits: None,
@@ -520,8 +538,9 @@ impl Drop for CencEncryptStage {
 }
 
 impl CencEncryptStage {
-    /// A stage bound to `key`, applying `cfg` to every track, its
-    /// [`IvGen::Counter`] index starting at `0`.
+    /// A stage bound to `key`, applying `cfg` to every track. Under
+    /// [`IvGen::Counter`] the running index starts at the caller's `base`; two
+    /// stages under one key need disjoint bases (see [`IvGen`]).
     ///
     /// # Errors
     ///
@@ -530,21 +549,26 @@ impl CencEncryptStage {
     /// skip), a constant IV under `cenc`, or an [`IvGen::Explicit`] list with
     /// a non-8/16-byte IV, mixed IV lengths, or a duplicate IV.
     pub fn new(key: [u8; KEY_LEN], cfg: EncryptConfig) -> Result<Self> {
-        Self::build(key, cfg, 0)
+        Self::build(key, cfg, None)
     }
 
     /// [`CencEncryptStage::new`] with the [`IvGen::Counter`] index resuming at
     /// `next_counter` (a value previously read from
-    /// [`CencEncryptStage::next_counter`]).
+    /// [`CencEncryptStage::next_counter`], with the caller responsible for keeping
+    /// that range disjoint from every other stage under the same key).
     ///
     /// # Errors
     ///
     /// Same as [`CencEncryptStage::new`].
     pub fn resume(key: [u8; KEY_LEN], cfg: EncryptConfig, next_counter: u64) -> Result<Self> {
-        Self::build(key, cfg, next_counter)
+        Self::build(key, cfg, Some(next_counter))
     }
 
-    fn build(key: [u8; KEY_LEN], cfg: EncryptConfig, next_counter: u64) -> Result<Self> {
+    fn build(key: [u8; KEY_LEN], cfg: EncryptConfig, resume_counter: Option<u64>) -> Result<Self> {
+        let next_counter = resume_counter.unwrap_or(match cfg.iv {
+            IvGen::Counter { base } => base,
+            IvGen::Explicit(_) | IvGen::Constant(_) => 0,
+        });
         let (pattern, scheme) = validate_config(&cfg)?;
         let (per_sample_iv_size, default_constant_iv) =
             tenc_iv_fields(cfg.scheme, &cfg.iv, cfg.constant_iv_senc)?;
@@ -647,7 +671,7 @@ impl CencEncryptStage {
 
     fn resolve_iv(&mut self, track: TrackId) -> Result<Vec<u8>> {
         match &self.cfg.iv {
-            IvGen::Counter => {
+            IvGen::Counter { .. } => {
                 let v = self.next_counter;
                 if Self::counter_iv_size(self.cfg.scheme) == PER_SAMPLE_IV_SIZE as usize {
                     Ok(v.to_be_bytes().to_vec())
@@ -852,7 +876,7 @@ impl CencEncryptStage {
             key_group: None,
             keyed_entry: None,
         }));
-        if matches!(self.cfg.iv, IvGen::Counter) {
+        if matches!(self.cfg.iv, IvGen::Counter { .. }) {
             self.next_counter = self
                 .next_counter
                 .checked_add(1)
@@ -887,7 +911,7 @@ impl CencEncryptStage {
         let end = start.checked_add(blocks).ok_or(Error::InvalidInput(
             "CENC AES-CTR counter block range overflows 128 bits",
         ))?;
-        if matches!(self.cfg.iv, IvGen::Counter) {
+        if matches!(self.cfg.iv, IvGen::Counter { .. }) {
             if self.counter_end > start {
                 return Err(Error::InvalidInput(CTR_OVERLAP));
             }
@@ -1494,7 +1518,7 @@ fn tenc_iv_fields(
             ConstantIvSenc::Emit => Ok((CONSTANT_IV_LEN as u8, None)),
             ConstantIvSenc::Omit => Ok((0, Some(iv.to_vec()))),
         },
-        IvGen::Counter => Ok((CencEncryptStage::counter_iv_size(scheme) as u8, None)),
+        IvGen::Counter { .. } => Ok((CencEncryptStage::counter_iv_size(scheme) as u8, None)),
         IvGen::Explicit(ivs) => {
             let len = match ivs.first() {
                 Some(first) => {
@@ -1559,7 +1583,12 @@ mod tests {
     }
 
     fn cenc_cfg() -> EncryptConfig {
-        EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::Video)
+        EncryptConfig::new(
+            CencScheme::Cenc,
+            KID,
+            SubsamplePolicy::Video,
+            IvGen::Counter { base: 0 },
+        )
     }
 
     /// Drive `stage` over `media`, rebuilding the `Media` from its output.
@@ -1650,7 +1679,12 @@ mod tests {
     fn cbcs_round_trip_reverses_byte_identical() {
         let media = clear_media();
         let original = snapshot_all(&media);
-        let mut cfg = EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::Video);
+        let mut cfg = EncryptConfig::new(
+            CencScheme::Cbcs,
+            KID,
+            SubsamplePolicy::Video,
+            IvGen::Counter { base: 0 },
+        );
         cfg.pattern = Some((1, 9));
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
         let mut out = drive(&mut stage, &media).expect("encrypt");
@@ -1683,7 +1717,12 @@ mod tests {
     #[test]
     fn whole_sample_policy_yields_empty_subsample_map() {
         let media = clear_media();
-        let cfg = EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::WholeSample);
+        let cfg = EncryptConfig::new(
+            CencScheme::Cenc,
+            KID,
+            SubsamplePolicy::WholeSample,
+            IvGen::Counter { base: 0 },
+        );
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
         let out = drive(&mut stage, &media).expect("encrypt");
         assert!(
@@ -1757,7 +1796,12 @@ mod tests {
     #[test]
     fn cbcs_default_counter_emits_16_byte_ivs() {
         let media = clear_media();
-        let mut cfg = EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::WholeSample);
+        let mut cfg = EncryptConfig::new(
+            CencScheme::Cbcs,
+            KID,
+            SubsamplePolicy::WholeSample,
+            IvGen::Counter { base: 0 },
+        );
         cfg.pattern = None;
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
         let out = drive(&mut stage, &media).expect("encrypt");
@@ -1774,7 +1818,12 @@ mod tests {
     #[test]
     fn cenc_default_counter_emits_8_byte_ivs() {
         let media = clear_media();
-        let cfg = EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::WholeSample);
+        let cfg = EncryptConfig::new(
+            CencScheme::Cenc,
+            KID,
+            SubsamplePolicy::WholeSample,
+            IvGen::Counter { base: 0 },
+        );
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
         let out = drive(&mut stage, &media).expect("encrypt");
         let enc = out.tracks[0].spec.protection.as_ref().expect("Some");
@@ -1908,7 +1957,12 @@ mod tests {
                 iv
             })
             .collect();
-        let mut cfg = EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::WholeSample);
+        let mut cfg = EncryptConfig::new(
+            CencScheme::Cbcs,
+            KID,
+            SubsamplePolicy::WholeSample,
+            IvGen::Counter { base: 0 },
+        );
         cfg.iv = IvGen::Explicit(ivs);
         let mut stage = CencEncryptStage::new(KEY, cfg).expect("config");
         drive(&mut stage, &media).expect("cbcs accepts sequential IVs");
@@ -1916,8 +1970,13 @@ mod tests {
 
     #[test]
     fn cbcs_zero_crypt_block_pattern_errors() {
-        let cfg = EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::WholeSample)
-            .with_pattern((0, 9));
+        let cfg = EncryptConfig::new(
+            CencScheme::Cbcs,
+            KID,
+            SubsamplePolicy::WholeSample,
+            IvGen::Counter { base: 0 },
+        )
+        .with_pattern((0, 9));
         assert!(matches!(
             CencEncryptStage::new(KEY, cfg),
             Err(Error::InvalidInput(_))
@@ -1937,7 +1996,12 @@ mod tests {
     fn counter_ivs_are_unique_across_tracks_and_continuous_in_feed_order() {
         const BASE: u64 = 0x0102_0304_0506_0708;
         let media = multi_track_media();
-        let cfg = EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::WholeSample);
+        let cfg = EncryptConfig::new(
+            CencScheme::Cenc,
+            KID,
+            SubsamplePolicy::WholeSample,
+            IvGen::Counter { base: 0 },
+        );
         let mut stage = CencEncryptStage::resume(KEY, cfg, BASE).expect("config");
         let out = drive(&mut stage, &media).expect("encrypt");
         let ivs: Vec<Bytes> = out

@@ -174,7 +174,12 @@ fn snapshot(media: &Media) -> Vec<Bytes> {
 }
 
 fn cenc_cfg() -> EncryptConfig {
-    EncryptConfig::new(CencScheme::Cenc, KID_A, SubsamplePolicy::Video)
+    EncryptConfig::new(
+        CencScheme::Cenc,
+        KID_A,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    )
 }
 
 /// `cenc` IR round trip: two encrypt passes with the identical deterministic
@@ -221,8 +226,13 @@ fn cbcs_encrypt_changes_bytes_and_records_well_formed_metadata() {
     let mut media_a = clear_video_media();
     let original = snapshot(&media_a);
 
-    let cfg_a =
-        EncryptConfig::new(CencScheme::Cbcs, KID_A, SubsamplePolicy::Video).with_pattern((1, 9));
+    let cfg_a = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID_A,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    )
+    .with_pattern((1, 9));
     encrypt_into(KEY_A, &mut media_a, &cfg_a).expect("encrypt (key A)");
     let encrypted_a = snapshot(&media_a);
     assert_ne!(encrypted_a, original, "cbcs encrypt must change bytes");
@@ -712,9 +722,14 @@ fn cbcs_encrypt(data: Vec<u8>, pattern: (u8, u8)) -> Result<Vec<u8>, transmux::E
     const IV: [u8; 16] = [0x11; 16];
     const KID: [u8; 16] = [0x22; 16];
     let mut media = whole_sample_media(data);
-    let cfg = EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::WholeSample)
-        .with_iv(IvGen::Constant(IV))
-        .with_pattern(pattern);
+    let cfg = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID,
+        SubsamplePolicy::WholeSample,
+        IvGen::Counter { base: 0 },
+    )
+    .with_iv(IvGen::Constant(IV))
+    .with_pattern(pattern);
     encrypt_into(KEY, &mut media, &cfg)?;
     Ok(media.tracks[0].samples[0].data.to_vec())
 }
@@ -909,9 +924,14 @@ fn next_counter_reports_samples_consumed_and_resume_continues_from_it() {
 // ---------------------------------------------------------------------------
 
 fn cbcs_pattern_config(pattern: (u8, u8)) -> EncryptConfig {
-    EncryptConfig::new(CencScheme::Cbcs, KID_A, SubsamplePolicy::WholeSample)
-        .with_iv(IvGen::Constant([0x11u8; 16]))
-        .with_pattern(pattern)
+    EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID_A,
+        SubsamplePolicy::WholeSample,
+        IvGen::Counter { base: 0 },
+    )
+    .with_iv(IvGen::Constant([0x11u8; 16]))
+    .with_pattern(pattern)
 }
 
 /// 15 is the largest value a `cbcs` pattern component may take (ISO/IEC
@@ -984,8 +1004,13 @@ fn ctr_iv(value: u64) -> Vec<u8> {
 }
 
 fn cenc_explicit_config(ivs: Vec<Vec<u8>>) -> EncryptConfig {
-    EncryptConfig::new(CencScheme::Cenc, KID_A, SubsamplePolicy::WholeSample)
-        .with_iv(IvGen::Explicit(ivs))
+    EncryptConfig::new(
+        CencScheme::Cenc,
+        KID_A,
+        SubsamplePolicy::WholeSample,
+        IvGen::Counter { base: 0 },
+    )
+    .with_iv(IvGen::Explicit(ivs))
 }
 
 /// One length-prefixed AVC NAL unit: 4-byte length prefix, 1-byte header,
@@ -1234,7 +1259,12 @@ const HEVC_MAIN_TS_CBCS_TOOL_SUBSAMPLES: [(u16, u32); 15] = [
 fn the_hevc_cbcs_subsample_map_is_the_one_both_tools_write() {
     let original = hevc_media();
     let mut media = hevc_media();
-    let cfg = EncryptConfig::new(CencScheme::Cbcs, KID_A, SubsamplePolicy::Video);
+    let cfg = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID_A,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    );
     encrypt_into(KEY_A, &mut media, &cfg).expect("encrypt HEVC");
     let protections = sample_protections(&media.tracks[0]);
     assert_eq!(protections.len(), HEVC_MAIN_TS_CBCS_TOOL_SUBSAMPLES.len());
@@ -1273,7 +1303,12 @@ fn the_hevc_cbcs_subsample_map_is_the_one_both_tools_write() {
 fn nal_aware_subsampling_clears_the_two_byte_vvc_header() {
     let original = vvc_media();
     let mut media = vvc_media();
-    let cfg = EncryptConfig::new(CencScheme::Cbcs, KID_A, SubsamplePolicy::Video);
+    let cfg = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID_A,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    );
     encrypt_into(KEY_A, &mut media, &cfg).expect("encrypt VVC");
     assert_nal_subsample_map(&original, &media, &|_| 2, false);
 }

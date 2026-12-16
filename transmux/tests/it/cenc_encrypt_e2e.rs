@@ -185,7 +185,8 @@ fn run_e2e(
         "fixture must carry more than one sample to bite"
     );
 
-    let mut cfg = EncryptConfig::new(scheme, KID, subsample).with_iv(iv);
+    let mut cfg =
+        EncryptConfig::new(scheme, KID, subsample, IvGen::Counter { base: 0 }).with_iv(iv);
     cfg.pattern = pattern;
     let protected_bytes = build_protected_fmp4(&mut media, &cfg);
 
@@ -262,7 +263,7 @@ fn run_e2e(
 fn cenc_end_to_end_round_trip_and_mp4decrypt_interop() {
     run_e2e(
         CencScheme::Cenc,
-        IvGen::Counter,
+        IvGen::Counter { base: 0 },
         None,
         SubsamplePolicy::Video,
         "cenc",
@@ -347,10 +348,15 @@ fn cbcs_whole_sample_constant_iv_no_senc_round_trip() {
         "fixture must carry more than one sample to bite"
     );
 
-    let cfg = EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::WholeSample)
-        .with_iv(IvGen::Constant(CBCS_CONSTANT_IV))
-        .with_pattern((1, 9))
-        .with_constant_iv_senc(ConstantIvSenc::Omit);
+    let cfg = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID,
+        SubsamplePolicy::WholeSample,
+        IvGen::Counter { base: 0 },
+    )
+    .with_iv(IvGen::Constant(CBCS_CONSTANT_IV))
+    .with_pattern((1, 9))
+    .with_constant_iv_senc(ConstantIvSenc::Omit);
     let protected_bytes = build_protected_fmp4(&mut media, &cfg);
 
     // Confirm the branch is genuinely hit: no senc/saiz/saio anywhere in the
@@ -432,10 +438,15 @@ fn cbcs_whole_sample_constant_iv_emit_senc_round_trip_and_mp4decrypt_interop() {
         "fixture must carry more than one sample to bite"
     );
 
-    let cfg = EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::WholeSample)
-        .with_iv(IvGen::Constant(CBCS_CONSTANT_IV))
-        .with_pattern((1, 9))
-        .with_constant_iv_senc(ConstantIvSenc::Emit);
+    let cfg = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID,
+        SubsamplePolicy::WholeSample,
+        IvGen::Counter { base: 0 },
+    )
+    .with_iv(IvGen::Constant(CBCS_CONSTANT_IV))
+    .with_pattern((1, 9))
+    .with_constant_iv_senc(ConstantIvSenc::Emit);
     let protected_bytes = build_protected_fmp4(&mut media, &cfg);
 
     // Confirm the Emit branch is hit: use the proper moof parser to find
@@ -534,7 +545,7 @@ fn cbcs_whole_sample_constant_iv_emit_senc_round_trip_and_mp4decrypt_interop() {
     let _ = std::fs::remove_file(&out_path);
 }
 
-/// Audit r05-W4: a **default** `cbcs` config — `IvGen::Counter` (the
+/// Audit r05-W4: a **default** `cbcs` config — `IvGen::Counter { base: 0 }` (the
 /// `Default`), not the `Constant` convention — now emits 16-byte per-sample
 /// IVs, and the reference tool must really decrypt them.
 ///
@@ -554,7 +565,12 @@ fn cbcs_counter_16_byte_iv_mp4decrypt_interop() {
         "fixture must carry more than one sample"
     );
 
-    let cfg = EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::Video);
+    let cfg = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    );
     let protected_bytes = build_protected_fmp4(&mut media, &cfg);
 
     // The recorded per-sample IVs must be 16 bytes (the fix's whole point).

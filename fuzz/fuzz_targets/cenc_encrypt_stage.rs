@@ -30,9 +30,9 @@ fuzz_target!(|data: &[u8]| {
     } else {
         SubsamplePolicy::WholeSample
     };
-    let mut cfg = EncryptConfig::new(scheme, kid, policy);
+    let mut cfg = EncryptConfig::new(scheme, kid, policy, IvGen::Counter { base: 0 });
     match data[4] % 3 {
-        0 => cfg = cfg.with_iv(IvGen::Counter),
+        0 => cfg = cfg.with_iv(IvGen::Counter { base: 0 }),
         1 => cfg = cfg.with_iv(IvGen::Constant([data[5]; 16])),
         _ => {
             let mut ivs = Vec::new();
@@ -88,7 +88,7 @@ fuzz_target!(|data: &[u8]| {
         .with_max_obus(64)
         .with_max_tiles(16);
     for (index, scheme) in [CencScheme::Cenc, CencScheme::Cbcs].into_iter().enumerate() {
-        let cfg = EncryptConfig::new(scheme, kid, SubsamplePolicy::Video).with_av1_limits(limits);
+        let cfg = EncryptConfig::new(scheme, kid, SubsamplePolicy::Video, IvGen::Counter { base: 0 }).with_av1_limits(limits);
         let Ok(mut stage) = CencEncryptStage::new(key, cfg) else {
             continue;
         };
