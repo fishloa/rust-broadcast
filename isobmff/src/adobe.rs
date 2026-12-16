@@ -27,12 +27,11 @@ use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
-    OpaqueBox, box_len_in_form, capture_children, full_box_body, put, take_c_string_terminated,
-    typed_child,
+    OpaqueBox, capture_children, full_box_body, put, take_c_string_terminated, typed_child,
 };
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxHeader, BoxHeaderForm, BoxType, FULLBOX_EXTRA_SIZE,
-    SIZE_TO_EOF, box_len, parse_box, write_box_header, write_full_box_header,
+    BOX_TYPE_SIZE, BoxHeaderForm, FULLBOX_EXTRA_SIZE, box_len_for_form, header_form, parse_box,
+    write_box_header_in_form, write_full_box_header_in_form,
 };
 use crate::error::{Error, Result};
 
@@ -282,6 +281,7 @@ macro_rules! drm_container {
             flags: u32,
             children: Vec<AdobeDrmChild>,
             trailing: Vec<u8>,
+            header_form: BoxHeaderForm,
         }
 
         impl $name {
@@ -293,6 +293,7 @@ macro_rules! drm_container {
                     flags: 0,
                     children,
                     trailing: Vec::new(),
+                    header_form: BoxHeaderForm::Compact,
                 }
             }
 
@@ -319,6 +320,18 @@ macro_rules! drm_container {
             pub fn trailing(&self) -> &[u8] {
                 &self.trailing
             }
+
+            fn payload_len(&self) -> usize {
+                FULLBOX_EXTRA_SIZE
+                    + self.children.iter().map(Serialize::serialized_len).sum::<usize>()
+                    + self.trailing.len()
+            }
+
+            /// The encoded `size` form this box was read with.
+            #[must_use]
+            pub const fn header_form(&self) -> BoxHeaderForm {
+                self.header_form
+            }
         }
 
         impl<'a> Parse<'a> for $name {
@@ -332,6 +345,7 @@ macro_rules! drm_container {
                     flags,
                     children: boxes.into_iter().map(AdobeDrmChild::from_opaque).collect(),
                     trailing,
+                    header_form: header_form(bytes)?,
                 })
             }
         }
@@ -340,23 +354,21 @@ macro_rules! drm_container {
             type Error = Error;
 
             fn serialized_len(&self) -> usize {
-                box_len(
-                    BOX_HEADER_MIN_SIZE
-                        + FULLBOX_EXTRA_SIZE
-                        + self
-                            .children
-                            .iter()
-                            .map(Serialize::serialized_len)
-                            .sum::<usize>()
-                        + self.trailing.len(),
-                )
+                box_len_for_form(self.payload_len(), self.header_form)
             }
 
             fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-                let need = self.serialized_len();
+                let payload_len = self.payload_len();
+                let need = box_len_for_form(payload_len, self.header_form);
                 need_out(buf, need, stringify!($name))?;
-                let mut cursor =
-                    write_full_box_header(buf, &$fourcc, need, self.version, self.flags, false)?;
+                let mut cursor = write_full_box_header_in_form(
+                    buf,
+                    &$fourcc,
+                    payload_len,
+                    self.version,
+                    self.flags,
+                    self.header_form,
+                )?;
                 for child in &self.children {
                     cursor += child.serialize_into(&mut buf[cursor..])?;
                 }
@@ -480,6 +492,7 @@ pub struct EncryptionInfoBox {
     encryption_algorithm: AdobeString,
     key_length: u8,
     trailing: Vec<u8>,
+    header_form: BoxHeaderForm,
 }
 
 impl EncryptionInfoBox {
@@ -492,6 +505,7 @@ impl EncryptionInfoBox {
             encryption_algorithm: AdobeString::new(encryption_algorithm),
             key_length,
             trailing: Vec::new(),
+            header_form: BoxHeaderForm::Compact,
         }
     }
 
@@ -524,6 +538,16 @@ impl EncryptionInfoBox {
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
     }
+
+    fn payload_len(&self) -> usize {
+        FULLBOX_EXTRA_SIZE + self.encryption_algorithm.len() + U8_LEN + self.trailing.len()
+    }
+
+    /// The encoded `size` form this box was read with.
+    #[must_use]
+    pub const fn header_form(&self) -> BoxHeaderForm {
+        self.header_form
+    }
 }
 
 impl<'a> Parse<'a> for EncryptionInfoBox {
@@ -541,6 +565,7 @@ impl<'a> Parse<'a> for EncryptionInfoBox {
             encryption_algorithm,
             key_length,
             trailing: cursor.rest().to_vec(),
+            header_form: header_form(bytes)?,
         })
     }
 }
@@ -549,19 +574,21 @@ impl Serialize for EncryptionInfoBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + FULLBOX_EXTRA_SIZE
-                + self.encryption_algorithm.len()
-                + U8_LEN
-                + self.trailing.len(),
-        )
+        box_len_for_form(self.payload_len(), self.header_form)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
+        let payload_len = self.payload_len();
+        let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "EncryptionInfoBox")?;
-        let mut cursor = write_full_box_header(buf, &AEIB, need, self.version, self.flags, false)?;
+        let mut cursor = write_full_box_header_in_form(
+            buf,
+            &AEIB,
+            payload_len,
+            self.version,
+            self.flags,
+            self.header_form,
+        )?;
         self.encryption_algorithm.write(buf, &mut cursor);
         put(buf, &mut cursor, &[self.key_length]);
         put(buf, &mut cursor, &self.trailing);
@@ -577,6 +604,7 @@ impl Serialize for EncryptionInfoBox {
 pub struct FlashAccessParamsBox {
     fmrms_v2_metadata: AdobeString,
     trailing: Vec<u8>,
+    header_form: BoxHeaderForm,
 }
 
 impl FlashAccessParamsBox {
@@ -586,6 +614,7 @@ impl FlashAccessParamsBox {
         Self {
             fmrms_v2_metadata: AdobeString::new(fmrms_v2_metadata),
             trailing: Vec::new(),
+            header_form: BoxHeaderForm::Compact,
         }
     }
 
@@ -599,6 +628,16 @@ impl FlashAccessParamsBox {
     #[must_use]
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
+    }
+
+    fn payload_len(&self) -> usize {
+        self.fmrms_v2_metadata.len() + self.trailing.len()
+    }
+
+    /// The encoded `size` form this box was read with.
+    #[must_use]
+    pub const fn header_form(&self) -> BoxHeaderForm {
+        self.header_form
     }
 }
 
@@ -616,6 +655,7 @@ impl<'a> Parse<'a> for FlashAccessParamsBox {
         Ok(Self {
             fmrms_v2_metadata,
             trailing: cursor.rest().to_vec(),
+            header_form: header_form(bytes)?,
         })
     }
 }
@@ -624,13 +664,14 @@ impl Serialize for FlashAccessParamsBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + self.fmrms_v2_metadata.len() + self.trailing.len())
+        box_len_for_form(self.payload_len(), self.header_form)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
+        let payload_len = self.payload_len();
+        let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "FlashAccessParamsBox")?;
-        let mut cursor = write_box_header(buf, &FLXS, need)?;
+        let mut cursor = write_box_header_in_form(buf, &FLXS, payload_len, self.header_form)?;
         self.fmrms_v2_metadata.write(buf, &mut cursor);
         put(buf, &mut cursor, &self.trailing);
         Ok(cursor)
@@ -650,6 +691,7 @@ pub struct AuFormatBox {
     reserved: u8,
     iv_length: u8,
     trailing: Vec<u8>,
+    header_form: BoxHeaderForm,
 }
 
 impl AuFormatBox {
@@ -664,6 +706,7 @@ impl AuFormatBox {
             reserved: 0,
             iv_length,
             trailing: Vec::new(),
+            header_form: BoxHeaderForm::Compact,
         }
     }
 
@@ -708,6 +751,16 @@ impl AuFormatBox {
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
     }
+
+    fn payload_len(&self) -> usize {
+        FULLBOX_EXTRA_SIZE + ADAF_FIELDS_LEN + self.trailing.len()
+    }
+
+    /// The encoded `size` form this box was read with.
+    #[must_use]
+    pub const fn header_form(&self) -> BoxHeaderForm {
+        self.header_form
+    }
 }
 
 impl<'a> Parse<'a> for AuFormatBox {
@@ -735,6 +788,7 @@ impl<'a> Parse<'a> for AuFormatBox {
             reserved: fields[U8_LEN],
             iv_length: fields[U8_LEN + U8_LEN],
             trailing: body[r.position()..].to_vec(),
+            header_form: header_form(bytes)?,
         })
     }
 }
@@ -743,13 +797,21 @@ impl Serialize for AuFormatBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + ADAF_FIELDS_LEN + self.trailing.len())
+        box_len_for_form(self.payload_len(), self.header_form)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
+        let payload_len = self.payload_len();
+        let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "AuFormatBox")?;
-        let mut cursor = write_full_box_header(buf, &ADAF, need, self.version, self.flags, false)?;
+        let mut cursor = write_full_box_header_in_form(
+            buf,
+            &ADAF,
+            payload_len,
+            self.version,
+            self.flags,
+            self.header_form,
+        )?;
         let mut first = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut first);
         bits.write_bool(self.selective_encryption, "selective_encryption")
@@ -1010,7 +1072,7 @@ impl Serialize for SegmentRunTableBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        total_len(
+        box_len_for_form(
             BODY_LEN_SEGMENT_RUN_TABLE
                 + strings_len(&self.quality_segment_url_modifiers)
                 + self.entries.len() * SEGMENT_RUN_ENTRY_LEN
@@ -1024,7 +1086,7 @@ impl Serialize for SegmentRunTableBox {
             + strings_len(&self.quality_segment_url_modifiers)
             + self.entries.len() * SEGMENT_RUN_ENTRY_LEN
             + self.trailing.len();
-        let need = total_len(payload_len, self.header_form);
+        let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "SegmentRunTableBox")?;
         let mut cursor = write_full_box_header_in_form(
             buf,
@@ -1250,7 +1312,7 @@ impl Serialize for FragmentRunTableBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        total_len(
+        box_len_for_form(
             BODY_LEN_FRAGMENT_RUN_TABLE
                 + strings_len(&self.quality_segment_url_modifiers)
                 + self
@@ -1272,7 +1334,7 @@ impl Serialize for FragmentRunTableBox {
                 .map(FragmentRunEntry::len)
                 .sum::<usize>()
             + self.trailing.len();
-        let need = total_len(payload_len, self.header_form);
+        let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "FragmentRunTableBox")?;
         let mut cursor = write_full_box_header_in_form(
             buf,
@@ -1330,47 +1392,6 @@ impl RunTable for FragmentRunTableBox {
     fn set_header_form(&mut self, form: BoxHeaderForm) {
         self.header_form = form;
     }
-}
-
-fn header_form(bytes: &[u8]) -> Result<BoxHeaderForm> {
-    Ok(BoxHeader::parse(bytes)?.form())
-}
-
-fn total_len(payload_len: usize, form: BoxHeaderForm) -> usize {
-    if form == BoxHeaderForm::Largesize {
-        box_len_in_form(payload_len, true)
-    } else {
-        box_len(BOX_HEADER_MIN_SIZE.saturating_add(payload_len))
-    }
-}
-
-fn write_full_box_header_in_form(
-    buf: &mut [u8],
-    fourcc: &[u8; BOX_TYPE_SIZE],
-    payload_len: usize,
-    version: u8,
-    flags: u32,
-    form: BoxHeaderForm,
-) -> Result<usize> {
-    let box_type = BoxType::from_bytes(*fourcc);
-    let mut header = if form == BoxHeaderForm::Largesize {
-        BoxHeader::for_payload_largesize(box_type, None, payload_len as u64)
-    } else {
-        BoxHeader::for_payload(box_type, None, payload_len as u64)
-    };
-    if form == BoxHeaderForm::ToEnd {
-        header.size = u64::from(SIZE_TO_EOF);
-    }
-    header.serialize_into(buf)?;
-    let mut cursor = header.header_size();
-    need_out(
-        buf,
-        cursor.saturating_add(FULLBOX_EXTRA_SIZE),
-        "FullBox header",
-    )?;
-    put(buf, &mut cursor, &[version]);
-    put(buf, &mut cursor, &flags.to_be_bytes()[1..]);
-    Ok(cursor)
 }
 
 /// Read `count` boxes of type `T` laid end to end.
@@ -1632,7 +1653,7 @@ impl Serialize for BootstrapInfoBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        total_len(
+        box_len_for_form(
             BODY_LEN_BOOTSTRAP
                 + self.movie_identifier.len()
                 + strings_len(&self.server_entries)
@@ -1672,7 +1693,7 @@ impl Serialize for BootstrapInfoBox {
                 .map(Serialize::serialized_len)
                 .sum::<usize>()
             + self.trailing.len();
-        let need = total_len(payload_len, self.header_form);
+        let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "BootstrapInfoBox")?;
         let mut cursor = write_full_box_header_in_form(
             buf,
@@ -1835,6 +1856,7 @@ pub struct FragmentRandomAccessBox {
     entries: Vec<AfraEntry>,
     global_entries: Vec<GlobalAfraEntry>,
     trailing: Vec<u8>,
+    header_form: BoxHeaderForm,
 }
 
 impl FragmentRandomAccessBox {
@@ -1857,6 +1879,7 @@ impl FragmentRandomAccessBox {
             entries,
             global_entries,
             trailing: Vec::new(),
+            header_form: BoxHeaderForm::Compact,
         }
     }
 
@@ -1926,6 +1949,33 @@ impl FragmentRandomAccessBox {
     #[must_use]
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
+    }
+
+    fn payload_len(&self) -> usize {
+        let global = if self.global_entries_present {
+            U32_LEN
+                + self.global_entries.len()
+                    * (U64_LEN
+                        + self.id_len()
+                        + self.id_len()
+                        + self.offset_len()
+                        + self.offset_len())
+        } else {
+            0
+        };
+        FULLBOX_EXTRA_SIZE
+            + U8_LEN
+            + U32_LEN
+            + U32_LEN
+            + self.entries.len() * (U64_LEN + self.offset_len())
+            + global
+            + self.trailing.len()
+    }
+
+    /// The encoded `size` form this box was read with.
+    #[must_use]
+    pub const fn header_form(&self) -> BoxHeaderForm {
+        self.header_form
     }
 
     const fn id_len(&self) -> usize {
@@ -2015,6 +2065,7 @@ impl<'a> Parse<'a> for FragmentRandomAccessBox {
             entries: Vec::new(),
             global_entries: Vec::new(),
             trailing: Vec::new(),
+            header_form: header_form(bytes)?,
         };
         let count = cursor.u32("count")? as usize;
         if count.saturating_mul(U64_LEN + shell.offset_len()) > cursor.remaining() {
@@ -2061,27 +2112,7 @@ impl Serialize for FragmentRandomAccessBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        let global = if self.global_entries_present {
-            U32_LEN
-                + self.global_entries.len()
-                    * (U64_LEN
-                        + self.id_len()
-                        + self.id_len()
-                        + self.offset_len()
-                        + self.offset_len())
-        } else {
-            0
-        };
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + FULLBOX_EXTRA_SIZE
-                + U8_LEN
-                + U32_LEN
-                + U32_LEN
-                + self.entries.len() * (U64_LEN + self.offset_len())
-                + global
-                + self.trailing.len(),
-        )
+        box_len_for_form(self.payload_len(), self.header_form)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -2090,9 +2121,17 @@ impl Serialize for FragmentRandomAccessBox {
                 "afra global entries need the GlobalEntries flag",
             ));
         }
-        let need = self.serialized_len();
+        let payload_len = self.payload_len();
+        let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "FragmentRandomAccessBox")?;
-        let mut cursor = write_full_box_header(buf, &AFRA, need, self.version, self.flags, false)?;
+        let mut cursor = write_full_box_header_in_form(
+            buf,
+            &AFRA,
+            payload_len,
+            self.version,
+            self.flags,
+            self.header_form,
+        )?;
         let mut packed = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut packed);
         bits.write_bool(self.long_ids, "long_ids")

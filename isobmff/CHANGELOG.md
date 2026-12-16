@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `BoxHeaderForm` names a box's encoded `size` form (compact, largesize or to-end), and `BoxHeader::form` reads it. `BootstrapInfoBox`, `SegmentRunTableBox` and `FragmentRunTableBox` expose it through `header_form()` (#4929).
+- `BoxHeaderForm` names a box's encoded `size` form (compact, largesize or to-end), and `BoxHeader::form` reads it. Every Adobe F4V/DRM box and ISMACryp box (`KmsBox`, `SampleFormatBox`, `SaltBox`) exposes it through `header_form()` (#4929).
 
 ### Fixed
 

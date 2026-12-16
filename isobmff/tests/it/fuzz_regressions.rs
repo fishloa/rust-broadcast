@@ -1080,3 +1080,42 @@ fn abst_asrt_header_forms_round_trip() {
         assert_eq!(&out[..written], bytes, "asrt header form survives");
     }
 }
+
+#[test]
+fn isma_boxes_preserve_largesize_and_size_zero_headers() {
+    use broadcast_core::Serialize;
+    use isobmff::isma::{KmsBox, SaltBox, SampleFormatBox};
+
+    fn rewrap<T: Serialize<Error = isobmff::Error>>(
+        fourcc: [u8; 4],
+        value: &T,
+        largesize: bool,
+        to_end: bool,
+    ) -> Vec<u8> {
+        let mut out = vec![0; value.serialized_len()];
+        let written = value.serialize_into(&mut out).expect("compact body");
+        boxed_form(fourcc, &out[8..written], largesize, to_end)
+    }
+
+    fn same<T: for<'a> Parse<'a, Error = isobmff::Error> + Serialize<Error = isobmff::Error>>(
+        bytes: &[u8],
+    ) {
+        let parsed = T::parse(bytes).expect("ISMA box parses");
+        let mut out = vec![0; parsed.serialized_len()];
+        let written = parsed
+            .serialize_into(&mut out)
+            .expect("ISMA box serializes");
+        assert_eq!(&out[..written], bytes, "ISMA header form survives");
+    }
+
+    for (largesize, to_end) in [(true, false), (false, true)] {
+        same::<KmsBox>(&rewrap(*b"iKMS", &KmsBox::new(b"uri"), largesize, to_end));
+        same::<SampleFormatBox>(&rewrap(
+            *b"iSFM",
+            &SampleFormatBox::new(true, 4, 8),
+            largesize,
+            to_end,
+        ));
+        same::<SaltBox>(&rewrap(*b"iSLT", &SaltBox::new(0x1234), largesize, to_end));
+    }
+}

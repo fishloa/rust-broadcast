@@ -229,11 +229,9 @@ impl fmt::Display for BoxType {
 }
 
 // ---------------------------------------------------------------------------
-// BoxHeader
+// BoxHeaderForm
 // ---------------------------------------------------------------------------
 
-/// Parsed header of an ISOBMFF Box (ISO/IEC 14496-12:2026 §4.2).
-///
 /// The wire encoding of a box's `size` field (ISO/IEC 14496-12:2026 §4.2).
 ///
 /// A parsed box keeps this form so a rewrite does not silently change its
@@ -261,10 +259,27 @@ impl BoxHeaderForm {
             Self::ToEnd => "to end",
         }
     }
+
+    /// Header bytes needed for `payload_len` bytes of body in this form.
+    pub(crate) const fn header_len(self, payload_len: u64) -> usize {
+        match self {
+            Self::Largesize => BOX_HEADER_LARGESIZE_SIZE,
+            Self::ToEnd => BOX_HEADER_MIN_SIZE,
+            Self::Compact => {
+                if payload_len.saturating_add(BOX_HEADER_MIN_SIZE as u64) > u32::MAX as u64 {
+                    BOX_HEADER_LARGESIZE_SIZE
+                } else {
+                    BOX_HEADER_MIN_SIZE
+                }
+            }
+        }
+    }
 }
 
 broadcast_core::impl_spec_display!(BoxHeaderForm);
 
+/// Parsed header of an ISOBMFF Box (ISO/IEC 14496-12:2026 §4.2).
+///
 /// Carries the decoded size, type, and conditional largesize/usertype fields.
 /// All sizes are checked for consistency at parse time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -376,6 +391,31 @@ impl BoxHeader {
             has_largesize: true,
         }
     }
+
+    /// The header for `payload_len` bytes in one of the three wire forms.
+    ///
+    /// A to-end box keeps its compact header even for a payload that does not
+    /// fit a 32-bit `size`: its size field is `0`, not a length.
+    pub(crate) fn for_payload_in_form(
+        box_type: BoxType,
+        usertype: Option<[u8; UUID_TYPE_SIZE]>,
+        payload_len: u64,
+        form: BoxHeaderForm,
+    ) -> Self {
+        let header_len = form.header_len(payload_len);
+        let has_largesize = header_len == BOX_HEADER_LARGESIZE_SIZE;
+        let size = if form == BoxHeaderForm::ToEnd {
+            u64::from(SIZE_TO_EOF)
+        } else {
+            (header_len as u64).saturating_add(payload_len)
+        };
+        Self {
+            size,
+            box_type,
+            usertype,
+            has_largesize,
+        }
+    }
 }
 
 // Test seam (#1147): while a [`ForceLargesize`] guard is alive on this
@@ -433,6 +473,58 @@ pub fn box_len(compact_len: usize) -> usize {
     } else {
         compact_len
     }
+}
+
+/// Total on-wire length of a box carrying `payload_len` bytes after its
+/// header in `form`. This is the one length a typed box uses in both
+/// `serialized_len` and `serialize_into`.
+pub(crate) const fn box_len_for_form(payload_len: usize, form: BoxHeaderForm) -> usize {
+    form.header_len(payload_len as u64)
+        .saturating_add(payload_len)
+}
+
+/// The wire form of the box header at the front of `bytes`.
+pub(crate) fn header_form(bytes: &[u8]) -> Result<BoxHeaderForm> {
+    Ok(BoxHeader::parse(bytes)?.form())
+}
+
+/// Write a box header in a preserved wire form, then the FullBox version and
+/// flags. Returns the number of bytes written.
+pub(crate) fn write_box_header_in_form(
+    buf: &mut [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    payload_len: usize,
+    form: BoxHeaderForm,
+) -> Result<usize> {
+    let header = BoxHeader::for_payload_in_form(
+        BoxType::from_bytes(*fourcc),
+        None,
+        payload_len as u64,
+        form,
+    );
+    header.serialize_into(buf)
+}
+
+pub(crate) fn write_full_box_header_in_form(
+    buf: &mut [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    payload_len: usize,
+    version: u8,
+    flags: u32,
+    form: BoxHeaderForm,
+) -> Result<usize> {
+    let mut cursor = write_box_header_in_form(buf, fourcc, payload_len, form)?;
+    need_out(
+        buf,
+        cursor.saturating_add(FULLBOX_EXTRA_SIZE),
+        "FullBox header",
+    )?;
+    buf[cursor] = version;
+    cursor += 1;
+    let flag_bytes = flags.to_be_bytes();
+    buf[cursor..cursor + FULLBOX_FLAGS_LEN].copy_from_slice(&flag_bytes[FULLBOX_FLAGS_OFFSET..]);
+    cursor += FULLBOX_FLAGS_LEN;
+    Ok(cursor)
 }
 
 /// Write a box header for a box of `need` total bytes at the front of `buf`,
@@ -1755,6 +1847,23 @@ mod largesize_tests {
     use broadcast_core::{ParseWith, Serialize};
 
     const FOUR_GIB: u64 = 1 << 32;
+
+    #[test]
+    fn to_end_payload_past_u32_keeps_the_compact_header() {
+        let payload = FOUR_GIB as usize;
+        let header = BoxHeader::for_payload_in_form(
+            BoxType::from_bytes(*b"abst"),
+            None,
+            payload as u64,
+            BoxHeaderForm::ToEnd,
+        );
+        assert_eq!(header.header_size(), BOX_HEADER_MIN_SIZE);
+        assert_eq!(header.size, u64::from(SIZE_TO_EOF));
+        assert_eq!(
+            box_len_for_form(payload, BoxHeaderForm::ToEnd),
+            BOX_HEADER_MIN_SIZE + payload
+        );
+    }
 
     #[test]
     fn header_threshold_is_u32_max() {
