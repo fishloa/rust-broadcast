@@ -3045,14 +3045,18 @@ impl HlsOrigin {
         Duration::from_secs(secs.ceil().clamp(0.0, f64::from(u32::MAX)) as u64)
     }
 
-    /// Raise this origin's `PART-TARGET` to `ms` when that exceeds the
-    /// configured part target. An audio rendition whose frames do not divide
-    /// the part target needs a Part Target Duration of a whole number of
-    /// frames, because RFC 8216bis §4.4.4.9 requires every Partial Segment to
-    /// be no longer than it. Has no effect on a classic-HLS origin.
+    /// Raise this origin's `PART-TARGET` to `part_target` when that exceeds
+    /// the configured or previously raised value. An audio rendition whose
+    /// frames do not divide the part target needs a Part Target Duration of a
+    /// whole number of frames, because RFC 8216bis §4.4.4.9 requires every
+    /// Partial Segment to be no longer than it. A reconnect may announce a
+    /// shorter target, but `PART-TARGET` is constant for the playlist's life,
+    /// so the largest value ever raised stays. Has no effect on a
+    /// classic-HLS origin.
     pub fn set_part_target(&self, part_target: Duration) {
         let ns = u64::try_from(part_target.as_nanos()).unwrap_or(u64::MAX);
-        self.part_target_override_ns.store(ns, Ordering::Relaxed);
+        self.part_target_override_ns
+            .fetch_max(ns, Ordering::Relaxed);
         self.bump_epoch();
     }
 
