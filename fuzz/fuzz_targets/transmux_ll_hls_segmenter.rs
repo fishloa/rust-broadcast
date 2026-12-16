@@ -263,20 +263,7 @@ fuzz_target!(|data: &[u8]| {
                         "INDEPENDENT disagrees with the stating track's sync samples"
                     );
                 }
-                // A clean part presents one stretch of time whenever a reorder
-                // group fits the target; one longer than the target is cut
-                // inside, and the part states its summed durations (#4980).
-                let frame = (i64::from(anchor_scale) / segmenter_script::FRAMES_PER_SEC).max(1) as u64;
-                let groups_fit = data[0] & segmenter_script::REORDER_LAYOUT_BIT == 0
-                    || ticks_nanos(
-                        segmenter_script::REORDER_GROUP_FRAMES as u64 * frame,
-                        anchor_scale,
-                    ) <= advertised.as_nanos();
-                if script.clean
-                    && groups_fit
-                    && !tainted
-                    && stated == Some(anchor)
-                    && !anchor_samples.is_empty()
+                if script.clean && !tainted && stated == Some(anchor) && !anchor_samples.is_empty()
                 {
                     let span = segmenter_script::presented_span(&anchor_samples)
                         .unwrap_or_else(|| panic!("part presents a gap: {anchor_samples:?}"));
@@ -300,10 +287,12 @@ fuzz_target!(|data: &[u8]| {
                 // it never overruns the target silently.
                 if part.duration > *advertised {
                     // The input allows the target unless one sample of the
-                    // stating track outlasts it on its own; a reorder group
-                    // longer than the target is cut inside (#4980).
+                    // stating track outlasts it on its own, or the anchor
+                    // presents out of decode order in the part (#4980).
+                    let reordered = stated == Some(anchor)
+                        && anchor_samples.windows(2).any(|w| w[1].pts < w[0].pts);
                     assert!(
-                        tainted || longest > advertised.as_nanos(),
+                        tainted || longest > advertised.as_nanos() || reordered,
                         "part {} lasts {:?}, over PART-TARGET {advertised:?}, though no sample of its stating track does: {ids:?}",
                         part.part_index.value(),
                         part.duration

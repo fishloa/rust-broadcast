@@ -101,7 +101,8 @@ pub struct PartInfo {
     /// 0-based index of this part within its parent segment.
     pub part_index: broadcast_hls::PartIndex,
     /// Set when this part's true duration misses the part target, because one
-    /// sample outlasts it, or its 85% floor, because the part ends on the last
+    /// sample or a reorder group longer than those the target was fitted to
+    /// outlasts it, or its 85% floor, because the part ends on the last
     /// reorder-closed boundary below the target ([`PART_TARGET_UNFIT`]); the
     /// location names the track that placed the part, its decode span and its
     /// index. The stated `duration` is still the true one.
@@ -1720,9 +1721,7 @@ impl LlHlsSegmenter {
     /// boundary so that it presents one stretch of time, and a Partial Segment
     /// lasts at most the Part Target Duration the playlist states (RFC 8216bis
     /// section 4.4.4.9; `private/specs-verified/hls/ietf/rfc8216bis-playlist-tags.md`).
-    /// A part target the stream's groups can meet keeps both. Apple's validator
-    /// reads a part cut inside a group as a frame-rate change, so cutting
-    /// inside ([`Self::part_end`]) is left to a longer group that comes later.
+    /// A part target the stream's groups can meet keeps both.
     fn fit_reorder_groups(&mut self, longest: u64) {
         if longest <= self.part_target_ticks {
             return;
@@ -1809,7 +1808,7 @@ impl LlHlsSegmenter {
 
     /// Where the part that starts at the anchor's `part_start` ends: the
     /// largest reorder-closed boundary at or below `limit` (an index into the
-    /// anchor's `pending`), else `limit` itself, inside the reorder group.
+    /// anchor's `pending`), else the first one above it.
     ///
     /// A part is a stretch of the presentation timeline, so its decode-order
     /// samples must present together: the boundary `k` is accepted only when
@@ -1825,19 +1824,12 @@ impl LlHlsSegmenter {
     /// stated falsely to hold the part target or its 85% floor; a part that
     /// misses either is reported by [`Self::unfit_part`].
     ///
-    /// A reorder group longer than the part target has no closed boundary in
-    /// range. The part then ends inside the group, at `limit` (#4980): the
-    /// duration of a Partial Segment MUST be at most the Part Target Duration
-    /// (RFC 8216bis section 4.4.4.9,
-    /// `private/specs-verified/hls/ietf/rfc8216bis-playlist-tags.md`), a part
-    /// is any subset of its parent's samples (section 3.2), and its duration
-    /// is the total presentation duration of its samples (section 3,
-    /// `private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`),
-    /// their summed durations, which is what the part states. Ending a part
-    /// past the target at the next closed boundary instead broke the MUST.
-    /// No closed boundary at or below `limit` can appear later: a sample still
-    /// to come can only present earlier, which opens a boundary, never closes
-    /// one.
+    /// The part target is fitted to the stream's first reorder groups
+    /// ([`Self::fit_reorder_groups`]); a longer group that comes later has no
+    /// closed boundary in range and its part runs on to the group's end, over
+    /// the target, and is reported. Cutting inside the group instead keeps the
+    /// target but Apple's validator reads such a part as a frame-rate change
+    /// (#4980, left to the owner).
     fn part_end(&self, limit: usize, sealed: bool) -> PartEnd {
         let t = &self.tracks[self.anchor];
         let window = &t.pending[t.part_start..];
@@ -1858,9 +1850,10 @@ impl LlHlsSegmenter {
         }
         let mut max_before: Option<i64> = None;
         let mut at_or_below: Option<(usize, Option<i64>)> = None;
+        let mut above: Option<(usize, Option<i64>)> = None;
         let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
         let mut timed = false;
-        for (i, s) in window.iter().enumerate().take(span) {
+        for (i, s) in window.iter().enumerate() {
             max_before = match (present(s), max_before) {
                 (Some(a), Some(b)) => Some(a.max(b)),
                 (a, b) => a.or(b),
@@ -1872,12 +1865,17 @@ impl LlHlsSegmenter {
             };
             // A boundary before the part's first timed sample would end a
             // part that states no time.
-            if closed && timed {
+            if !(closed && timed) {
+                continue;
+            }
+            if i < span {
                 at_or_below = Some((i + 1, max_before));
+            } else if above.is_none() {
+                above = Some((i + 1, max_before));
             }
         }
-        let Some((end, before)) = at_or_below else {
-            return PartEnd::At(t.part_start + span.max(1));
+        let Some((end, before)) = at_or_below.or(above) else {
+            return PartEnd::Wait;
         };
         if sealed {
             return PartEnd::At(t.part_start + end);
@@ -1895,7 +1893,8 @@ impl LlHlsSegmenter {
 
     /// The finding for a part whose true duration `span_ticks` (ticks of the
     /// track at index `track`, which places the part, starting at its decode
-    /// time `start`) is over the part target (one sample outlasts it), or
+    /// time `start`) is over the part target (one sample, or a reorder group
+    /// longer than those the target was fitted to, outlasts it), or
     /// under 85% of it where RFC 8216bis §4.4.4.9 asks for that (the part ends
     /// on the last reorder-closed boundary below the target, which does not
     /// fit this stream's reorder structure). The part states its true duration.
@@ -2424,8 +2423,8 @@ fn take_span(t: &TrackState, target_ticks: u64) -> usize {
 }
 
 /// The `what` of the finding on a part that misses the part target, because
-/// one sample outlasts it, or its 85% floor, because the part ends on a
-/// reorder-closed boundary below the target.
+/// one sample or a reorder group outlasts it, or its 85% floor, because the
+/// part ends on a reorder-closed boundary below the target.
 pub const PART_TARGET_UNFIT: &str = "part-target-unfit";
 
 /// The `what` of the finding on a segment's final part whose samples add no
@@ -2441,10 +2440,10 @@ const PART_MIN_PERCENT: u64 = 85;
 
 /// Closed reorder groups of the anchor measured before the part target is
 /// fitted to them.
-const REORDER_PROBE_GROUPS: usize = 3;
+const REORDER_PROBE_GROUPS: usize = 2;
 
 /// Anchor samples examined for those groups before the measurement settles
-/// for the groups it has (a group longer than this many frames is cut inside).
+/// for the groups it has.
 const REORDER_PROBE_GIVE_UP: u32 = 32;
 
 /// Where [`LlHlsSegmenter`]'s measurement of the anchor's reorder groups

@@ -15,13 +15,6 @@ const START_DTS: [i64; 6] = [0, 0, 1_000, 90_000, -90_000, 1 << 40];
 const HUGE_STEP: i64 = 1 << 36;
 const GOP_RESERVE: usize = 32;
 const FILLER_KIND: u8 = 6;
-/// Frames a second of each script track's clock holds.
-pub const FRAMES_PER_SEC: i64 = 25;
-/// Frames in one reorder group of a clean reordering script (`P B B`).
-pub const REORDER_GROUP_FRAMES: i64 = 3;
-/// The layout bit of a script whose video reorders: a clean script then
-/// presents each group of [`REORDER_GROUP_FRAMES`] frames after its first.
-pub const REORDER_LAYOUT_BIT: u8 = 0x80;
 
 pub struct Cursor<'a>(&'a [u8]);
 
@@ -145,14 +138,13 @@ impl TrackClock {
         }
         if self.index == self.gop_base + self.gop_len {
             self.gop_base = self.index;
-            self.gop_len = 1 + REORDER_GROUP_FRAMES * gop_triples;
+            self.gop_len = 1 + 3 * gop_triples;
         }
         let j = self.index - self.gop_base;
         let display = if j == 0 {
             0
         } else {
-            (j - 1) / REORDER_GROUP_FRAMES * REORDER_GROUP_FRAMES
-                + [3, 1, 2][((j - 1) % REORDER_GROUP_FRAMES) as usize]
+            (j - 1) / 3 * 3 + [3, 1, 2][((j - 1) % 3) as usize]
         };
         let pts = self
             .start
@@ -210,7 +202,7 @@ impl Script {
                     / 90_000;
                 TrackClock {
                     dts: first,
-                    frame: (ts / FRAMES_PER_SEC).max(1),
+                    frame: (ts / 25).max(1),
                     start: first,
                     index: 0,
                     gop_base: 0,
@@ -218,7 +210,7 @@ impl Script {
                 }
             })
             .collect();
-        let reorder = layout & REORDER_LAYOUT_BIT != 0;
+        let reorder = layout & 0x80 != 0;
         let clean = flags & 0x80 != 0;
         let mut ops = Vec::new();
         let mut sent = BTreeMap::new();

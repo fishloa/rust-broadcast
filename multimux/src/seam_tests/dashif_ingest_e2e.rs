@@ -329,22 +329,13 @@ async fn ingested_presentation_is_served_as_valid_llhls() {
         b.matches("#EXTINF").count() >= CLOSED_SEGMENTS
     })
     .await;
-    let parts = test_harness::ll_hls::assert_playlist_parts_fit_within(
-        "dashif ingest",
-        &closed,
-        H264_AAC_REORDER_SPAN,
-    );
+    let parts = test_harness::ll_hls::assert_playlist_parts_fit("dashif ingest", &closed);
     assert!(parts > 0, "the playlist lists parts:\n{closed}");
 }
 
 /// Closed segments the three one-second GOPs of `ts/h264-aac.ts` give before
 /// the last one, which stays open on a live ingest.
 const CLOSED_SEGMENTS: usize = 2;
-
-/// `ts/h264-aac.ts` closes a reorder group every four 40 ms frames, longer
-/// than this route's part target, so its parts end on those boundaries and
-/// are reported as `PART_TARGET_UNFIT`.
-const H264_AAC_REORDER_SPAN: Duration = Duration::from_millis(160);
 
 #[tokio::test]
 async fn status_codes_follow_section_5_3() {

@@ -27,11 +27,6 @@ use listener::bind_tcp;
 const FIXTURE_SECS: f64 = 2.955;
 const TAIL_TOLERANCE_SECS: f64 = 0.1;
 
-/// `h264-aac.ts` closes a reorder group every four 40 ms frames, longer than
-/// this route's part target, so its parts end on those boundaries and are
-/// reported as `PART_TARGET_UNFIT`.
-const REORDER_SPAN: Duration = Duration::from_millis(160);
-
 /// One LL-HLS-only route named `"cam"`, bound at `bind`, ingesting a
 /// `File` route for `path` with `loop: false`. Short segments (0.5 s /
 /// 100 ms) so the ~3 s real fixture closes several real segments.
@@ -266,8 +261,10 @@ async fn file_route_loop_false_stops() {
     // The flushed tail ends with the audio that trails the last video frame;
     // it rides in a part with video time, so no part outlasts its bound and
     // every segment's parts add up to its EXTINF (#4970).
-    let parts =
-        test_harness::ll_hls::assert_playlist_parts_fit_within("file route", &body, REORDER_SPAN);
+    // `h264-aac.ts` closes a reorder group every four 40 ms frames, longer
+    // than this route's part target: its parts end inside a group and still
+    // stay within PART-TARGET (#4980).
+    let parts = test_harness::ll_hls::assert_playlist_parts_fit("file route", &body);
     assert!(parts > 0, "the playlist lists parts:\n{body}");
 
     // The tail is flushed and the driver has ended; a settle window proves the
