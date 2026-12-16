@@ -978,3 +978,144 @@ fn two_tracks_with_one_track_id_never_reach_the_plan_twice() {
         }
     }
 }
+
+/// `isobmff_protection_boxes` crash-55bd2731794a818aa43af948ad0bc309ca6136cc:
+/// a nested `afrt` box uses size 0 (to the end of `abst`). The form is part of
+/// the input framing and must be written back unchanged.
+#[test]
+fn abst_crash_55bd2731_preserves_a_size_zero_afrt_child() {
+    use isobmff::adobe::BootstrapInfoBox;
+
+    const ARTIFACT: [u8; 79] = [
+        37, 61, 119, 119, 122, 119, 116, 119, 7, 255, 138, 0, 255, 0, 0, 0, 0, 0, 0, 220, 255, 247,
+        0, 0, 0, 2, 255, 77, 33, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 97, 102, 114, 116, 0, 0, 125,
+        0, 0, 0, 16, 255, 1, 220, 255, 247, 0, 0, 0, 0, 0, 0, 0, 16, 0, 232, 0, 236, 255, 0, 0, 0,
+        0, 0, 0, 0, 97, 102,
+    ];
+    let bytes = boxed(*b"abst", &ARTIFACT[1..]);
+    let parsed = BootstrapInfoBox::parse(&bytes).expect("the artifact parses");
+    assert_eq!(parsed.fragment_run_tables().len(), 1);
+    let mut out = vec![0; parsed.serialized_len()];
+    let written = parsed.serialize_into(&mut out).expect("serialize");
+    assert_eq!(
+        &out[..written],
+        bytes,
+        "size-0 child form survives the round trip"
+    );
+}
+
+const ABST_ARTIFACT: [u8; 79] = [
+    37, 61, 119, 119, 122, 119, 116, 119, 7, 255, 138, 0, 255, 0, 0, 0, 0, 0, 0, 220, 255, 247, 0,
+    0, 0, 2, 255, 77, 33, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 97, 102, 114, 116, 0, 0, 125, 0, 0,
+    0, 16, 255, 1, 220, 255, 247, 0, 0, 0, 0, 0, 0, 0, 16, 0, 232, 0, 236, 255, 0, 0, 0, 0, 0, 0,
+    0, 97, 102,
+];
+
+fn boxed_form(fourcc: [u8; 4], body: &[u8], largesize: bool, to_end: bool) -> Vec<u8> {
+    let header_len = if largesize { 16 } else { 8 };
+    let total = header_len + body.len();
+    let mut out = Vec::with_capacity(total);
+    if to_end {
+        out.extend_from_slice(&0u32.to_be_bytes());
+    } else if largesize {
+        out.extend_from_slice(&1u32.to_be_bytes());
+    } else {
+        out.extend_from_slice(&(total as u32).to_be_bytes());
+    }
+    out.extend_from_slice(&fourcc);
+    if largesize {
+        out.extend_from_slice(&(total as u64).to_be_bytes());
+    }
+    out.extend_from_slice(body);
+    out
+}
+
+fn round_trip_abst(bytes: &[u8]) {
+    use isobmff::adobe::BootstrapInfoBox;
+    let parsed = BootstrapInfoBox::parse(bytes).expect("abst parses");
+    let mut out = vec![0; parsed.serialized_len()];
+    let written = parsed.serialize_into(&mut out).expect("abst serializes");
+    assert_eq!(
+        &out[..written],
+        bytes,
+        "header form survives the round trip"
+    );
+}
+
+#[test]
+fn abst_compact_outer_and_child_round_trip() {
+    round_trip_abst(&boxed(*b"abst", &ABST_ARTIFACT[1..]));
+}
+
+#[test]
+fn abst_largesize_child_round_trip() {
+    let child = boxed_form(*b"afrt", &ABST_ARTIFACT[45..], true, false);
+    let mut body = ABST_ARTIFACT[1..37].to_vec();
+    body.extend_from_slice(&child);
+    round_trip_abst(&boxed(*b"abst", &body));
+}
+
+#[test]
+fn abst_size_zero_last_child_round_trip() {
+    let child = boxed_form(*b"afrt", &ABST_ARTIFACT[45..], false, true);
+    let mut body = ABST_ARTIFACT[1..37].to_vec();
+    body.extend_from_slice(&child);
+    round_trip_abst(&boxed(*b"abst", &body));
+}
+
+#[test]
+fn abst_size_zero_outer_round_trip() {
+    round_trip_abst(&boxed_form(*b"abst", &ABST_ARTIFACT[1..], false, true));
+}
+
+#[test]
+fn abst_asrt_header_forms_round_trip() {
+    use isobmff::adobe::SegmentRunTableBox;
+    let asrt_body = [0u8; 9];
+    for (largesize, to_end) in [(false, false), (true, false), (false, true)] {
+        let bytes = boxed_form(*b"asrt", &asrt_body, largesize, to_end);
+        let parsed = SegmentRunTableBox::parse(&bytes).expect("asrt parses");
+        let mut out = vec![0; parsed.serialized_len()];
+        let written = parsed.serialize_into(&mut out).expect("asrt serializes");
+        assert_eq!(&out[..written], bytes, "asrt header form survives");
+    }
+}
+
+#[test]
+fn isma_boxes_preserve_largesize_and_size_zero_headers() {
+    use broadcast_core::Serialize;
+    use isobmff::isma::{KmsBox, SaltBox, SampleFormatBox};
+
+    fn rewrap<T: Serialize<Error = isobmff::Error>>(
+        fourcc: [u8; 4],
+        value: &T,
+        largesize: bool,
+        to_end: bool,
+    ) -> Vec<u8> {
+        let mut out = vec![0; value.serialized_len()];
+        let written = value.serialize_into(&mut out).expect("compact body");
+        boxed_form(fourcc, &out[8..written], largesize, to_end)
+    }
+
+    fn same<T: for<'a> Parse<'a, Error = isobmff::Error> + Serialize<Error = isobmff::Error>>(
+        bytes: &[u8],
+    ) {
+        let parsed = T::parse(bytes).expect("ISMA box parses");
+        let mut out = vec![0; parsed.serialized_len()];
+        let written = parsed
+            .serialize_into(&mut out)
+            .expect("ISMA box serializes");
+        assert_eq!(&out[..written], bytes, "ISMA header form survives");
+    }
+
+    for (largesize, to_end) in [(true, false), (false, true)] {
+        same::<KmsBox>(&rewrap(*b"iKMS", &KmsBox::new(b"uri"), largesize, to_end));
+        same::<SampleFormatBox>(&rewrap(
+            *b"iSFM",
+            &SampleFormatBox::new(true, 4, 8),
+            largesize,
+            to_end,
+        ));
+        same::<SaltBox>(&rewrap(*b"iSLT", &SaltBox::new(0x1234), largesize, to_end));
+    }
+}

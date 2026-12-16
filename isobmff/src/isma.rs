@@ -17,8 +17,8 @@ use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{full_box_body, put, take_c_string_terminated};
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box, write_box_header,
-    write_full_box_header,
+    BOX_TYPE_SIZE, BoxHeaderForm, FULLBOX_EXTRA_SIZE, box_len_for_form, header_form, parse_box,
+    write_box_header_in_form, write_full_box_header_in_form,
 };
 use crate::error::{Error, Result};
 
@@ -56,6 +56,7 @@ pub struct KmsBox {
     kms_uri: Vec<u8>,
     terminated: bool,
     trailing: Vec<u8>,
+    header_form: BoxHeaderForm,
 }
 
 impl KmsBox {
@@ -69,6 +70,7 @@ impl KmsBox {
             kms_uri: kms_uri.to_vec(),
             terminated: true,
             trailing: Vec::new(),
+            header_form: BoxHeaderForm::Compact,
         }
     }
 
@@ -121,6 +123,20 @@ impl KmsBox {
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
     }
+
+    fn payload_len(&self) -> usize {
+        FULLBOX_EXTRA_SIZE
+            + self.kms_id.map_or(0, |_| U32_LEN + U32_LEN)
+            + self.kms_uri.len()
+            + usize::from(self.terminated)
+            + self.trailing.len()
+    }
+
+    /// The encoded `size` form this box was read with.
+    #[must_use]
+    pub const fn header_form(&self) -> BoxHeaderForm {
+        self.header_form
+    }
 }
 
 impl<'a> Parse<'a> for KmsBox {
@@ -149,6 +165,7 @@ impl<'a> Parse<'a> for KmsBox {
             kms_uri,
             terminated,
             trailing: cursor.rest().to_vec(),
+            header_form: header_form(bytes)?,
         })
     }
 }
@@ -157,23 +174,24 @@ impl Serialize for KmsBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + FULLBOX_EXTRA_SIZE
-                + self.kms_id.map_or(0, |_| U32_LEN + U32_LEN)
-                + self.kms_uri.len()
-                + usize::from(self.terminated)
-                + self.trailing.len(),
-        )
+        box_len_for_form(self.payload_len(), self.header_form)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         if (self.version == KMS_VERSION_EXTENDED) != self.kms_id.is_some() {
             return Err(Error::InvalidInput("iKMS version and KMS_ID disagree"));
         }
-        let need = self.serialized_len();
+        let payload_len = self.payload_len();
+        let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "KmsBox")?;
-        let mut cursor = write_full_box_header(buf, &IKMS, need, self.version, self.flags, false)?;
+        let mut cursor = write_full_box_header_in_form(
+            buf,
+            &IKMS,
+            payload_len,
+            self.version,
+            self.flags,
+            self.header_form,
+        )?;
         if let Some((id, version)) = self.kms_id {
             put(buf, &mut cursor, &id.to_be_bytes());
             put(buf, &mut cursor, &version.to_be_bytes());
@@ -200,6 +218,7 @@ pub struct SampleFormatBox {
     key_indicator_length: u8,
     iv_length: u8,
     trailing: Vec<u8>,
+    header_form: BoxHeaderForm,
 }
 
 impl SampleFormatBox {
@@ -214,6 +233,7 @@ impl SampleFormatBox {
             key_indicator_length,
             iv_length,
             trailing: Vec::new(),
+            header_form: BoxHeaderForm::Compact,
         }
     }
 
@@ -258,6 +278,16 @@ impl SampleFormatBox {
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
     }
+
+    fn payload_len(&self) -> usize {
+        FULLBOX_EXTRA_SIZE + SAMPLE_FORMAT_LEN + self.trailing.len()
+    }
+
+    /// The encoded `size` form this box was read with.
+    #[must_use]
+    pub const fn header_form(&self) -> BoxHeaderForm {
+        self.header_form
+    }
 }
 
 impl<'a> Parse<'a> for SampleFormatBox {
@@ -285,6 +315,7 @@ impl<'a> Parse<'a> for SampleFormatBox {
             key_indicator_length: fields[U8_LEN],
             iv_length: fields[U8_LEN + U8_LEN],
             trailing: body[r.position()..].to_vec(),
+            header_form: header_form(bytes)?,
         })
     }
 }
@@ -293,13 +324,21 @@ impl Serialize for SampleFormatBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + SAMPLE_FORMAT_LEN + self.trailing.len())
+        box_len_for_form(self.payload_len(), self.header_form)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
+        let payload_len = self.payload_len();
+        let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "SampleFormatBox")?;
-        let mut cursor = write_full_box_header(buf, &ISFM, need, self.version, self.flags, false)?;
+        let mut cursor = write_full_box_header_in_form(
+            buf,
+            &ISFM,
+            payload_len,
+            self.version,
+            self.flags,
+            self.header_form,
+        )?;
         let mut first = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut first);
         bits.write_bool(self.selective_encryption, "selective_encryption")
@@ -329,6 +368,7 @@ impl Serialize for SampleFormatBox {
 pub struct SaltBox {
     salt: u64,
     trailing: Vec<u8>,
+    header_form: BoxHeaderForm,
 }
 
 impl SaltBox {
@@ -338,6 +378,7 @@ impl SaltBox {
         Self {
             salt,
             trailing: Vec::new(),
+            header_form: BoxHeaderForm::Compact,
         }
     }
 
@@ -351,6 +392,16 @@ impl SaltBox {
     #[must_use]
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
+    }
+
+    fn payload_len(&self) -> usize {
+        U64_LEN + self.trailing.len()
+    }
+
+    /// The encoded `size` form this box was read with.
+    #[must_use]
+    pub const fn header_form(&self) -> BoxHeaderForm {
+        self.header_form
     }
 }
 
@@ -368,6 +419,7 @@ impl<'a> Parse<'a> for SaltBox {
         Ok(Self {
             salt,
             trailing: item.body[r.position()..].to_vec(),
+            header_form: header_form(bytes)?,
         })
     }
 }
@@ -376,13 +428,14 @@ impl Serialize for SaltBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + U64_LEN + self.trailing.len())
+        box_len_for_form(self.payload_len(), self.header_form)
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
+        let payload_len = self.payload_len();
+        let need = box_len_for_form(payload_len, self.header_form);
         need_out(buf, need, "SaltBox")?;
-        let mut cursor = write_box_header(buf, &ISLT, need)?;
+        let mut cursor = write_box_header_in_form(buf, &ISLT, need, self.header_form)?;
         put(buf, &mut cursor, &self.salt.to_be_bytes());
         put(buf, &mut cursor, &self.trailing);
         Ok(cursor)
@@ -398,6 +451,77 @@ mod tests {
         let n = value.serialize_into(&mut out).unwrap();
         assert_eq!(n, out.len());
         out
+    }
+
+    fn rewrap<T: Serialize<Error = Error>>(
+        fourcc: [u8; 4],
+        value: &T,
+        form: BoxHeaderForm,
+    ) -> Vec<u8> {
+        let compact = bytes_of(value);
+        let header_len = if form == BoxHeaderForm::Largesize {
+            16
+        } else {
+            8
+        };
+        let total = header_len + compact.len() - 8;
+        let mut out = alloc::vec::Vec::with_capacity(total);
+        match form {
+            BoxHeaderForm::Compact => out.extend_from_slice(&(total as u32).to_be_bytes()),
+            BoxHeaderForm::Largesize => out.extend_from_slice(&1u32.to_be_bytes()),
+            BoxHeaderForm::ToEnd => out.extend_from_slice(&0u32.to_be_bytes()),
+        }
+        out.extend_from_slice(&fourcc);
+        if form == BoxHeaderForm::Largesize {
+            out.extend_from_slice(&(total as u64).to_be_bytes());
+        }
+        out.extend_from_slice(&compact[8..]);
+        out
+    }
+
+    #[test]
+    fn kms_box_preserves_largesize_and_size_zero() {
+        let built = KmsBox::new(b"uri");
+        for form in [BoxHeaderForm::Largesize, BoxHeaderForm::ToEnd] {
+            let bytes = rewrap(*b"iKMS", &built, form);
+            let read = KmsBox::parse(&bytes).unwrap();
+            assert_eq!(read.header_form(), form);
+            assert_eq!(bytes_of(&read), bytes, "{form:?} iKMS form survives");
+        }
+    }
+
+    #[test]
+    fn sample_format_preserves_largesize_and_size_zero() {
+        let built = SampleFormatBox::new(true, 4, 8);
+        for form in [BoxHeaderForm::Largesize, BoxHeaderForm::ToEnd] {
+            let bytes = rewrap(*b"iSFM", &built, form);
+            let read = SampleFormatBox::parse(&bytes).unwrap();
+            assert_eq!(read.header_form(), form);
+            assert_eq!(bytes_of(&read), bytes, "{form:?} iSFM form survives");
+        }
+    }
+
+    #[test]
+    fn salt_box_honours_forced_largesize_seam() {
+        let _guard = crate::box_types::ForceLargesize::on();
+        let built = SaltBox::new(7);
+        let bytes = bytes_of(&built);
+        assert_eq!(&bytes[..4], &1u32.to_be_bytes());
+        assert_eq!(bytes.len(), 24);
+        let read = SaltBox::parse(&bytes).unwrap();
+        assert_eq!(read.header_form(), BoxHeaderForm::Largesize);
+        assert_eq!(bytes_of(&read), bytes);
+    }
+
+    #[test]
+    fn salt_box_preserves_largesize_and_size_zero() {
+        let built = SaltBox::new(0x0102_0304_0506_0708);
+        for form in [BoxHeaderForm::Largesize, BoxHeaderForm::ToEnd] {
+            let bytes = rewrap(*b"iSLT", &built, form);
+            let read = SaltBox::parse(&bytes).unwrap();
+            assert_eq!(read.header_form(), form);
+            assert_eq!(bytes_of(&read), bytes, "{form:?} iSLT form survives");
+        }
     }
 
     /// Constructed from ISMA E&A 1.1 9.2.2: no installed tool writes `iSLT`.
