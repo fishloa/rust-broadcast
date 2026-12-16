@@ -3055,18 +3055,8 @@ impl HlsOrigin {
     /// classic-HLS origin.
     pub fn set_part_target(&self, part_target: Duration) {
         let ns = u64::try_from(part_target.as_nanos()).unwrap_or(u64::MAX);
-        let mut current = self.part_target_override_ns.load(Ordering::Relaxed);
-        while ns > current {
-            match self.part_target_override_ns.compare_exchange_weak(
-                current,
-                ns,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(observed) => current = observed,
-            }
-        }
+        self.part_target_override_ns
+            .fetch_max(ns, Ordering::Relaxed);
         self.bump_epoch();
     }
 
