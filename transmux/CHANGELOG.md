@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- LL-HLS full segments are no longer re-muxed as one `moof`+`mdat`: a segment is the exact byte concatenation of its parts, so it now carries several `moof` boxes, `mfhd.sequence_number` is consumed by parts only, and the segment's one `styp` rides on the first non-empty part. Trailing samples with no anchor time are now a final part instead of vanishing with the old whole-segment build. Output layout and sequence numbering change for every LL-HLS consumer (#4970).
+
 ### Changed
 
-- LL-HLS full segments are now the exact byte concatenation of their parts, with one `moof` per part; the segment is no longer muxed a second time. A segment that lists no part is still built directly. `mfhd.sequence_number` is now consumed by parts only (#4970).
 - HLS playlist builders wrap `EXT-X-MAP` in `broadcast_hls::SharedMap`, sharing one init-section value across the segments it applies to (#4938).
 
 ### Added

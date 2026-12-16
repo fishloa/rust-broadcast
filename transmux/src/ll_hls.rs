@@ -15,8 +15,8 @@
 //! A part is the same fragment structure the batch builder
 //! [`crate::build_media_segment`] emits, scoped to the samples of one sub-duration:
 //! a bare `moof` (§8.8.4) + `mdat` (§8.1.1), with the segment's one `styp`
-//! on its first part so the concatenation is a complete segment. Each part's
-//! `moof` carries its own
+//! on its first non-empty part so the concatenation is a complete segment.
+//! Each part's `moof` carries its own
 //! `mfhd.sequence_number` (§8.8.5) — contiguous and increasing across all parts —
 //! and each track fragment's `tfdt.baseMediaDecodeTime` (§8.8.12) is the decode
 //! time of that part's first sample. **The full segment is the exact byte
@@ -1035,7 +1035,12 @@ impl LlHlsSegmenter {
                 samples: &t.pending[t.part_start..e],
             })
             .collect();
-        let bytes = build_chunk(self.next_seq, &frags, self.inc_next_part == 0, &[])?;
+        let bytes = build_chunk(
+            self.next_seq,
+            &frags,
+            self.segment_part_bytes.is_empty(),
+            &[],
+        )?;
         self.next_seq += 1;
         let independent = frags
             .first()
@@ -1209,7 +1214,12 @@ impl LlHlsSegmenter {
             let Some(first) = frags.first() else {
                 continue;
             };
-            let bytes = build_chunk(self.next_seq, &frags, k == 0, &[])?;
+            let bytes = build_chunk(
+                self.next_seq,
+                &frags,
+                self.segment_part_bytes.is_empty(),
+                &[],
+            )?;
             self.next_seq += 1;
             let first_ti = self
                 .tracks
@@ -1481,6 +1491,11 @@ impl LlHlsSegmenter {
             self.emit_part(true, true)?;
         }
 
+        debug_assert!(
+            self.segment_part_bytes.is_empty()
+                || self.tracks.iter().all(|t| t.part_start == t.pending.len()),
+            "every buffered sample must be in a part before the segment is built"
+        );
         let mut seg_bytes = self.take_segment_bytes();
         if seg_bytes.is_empty() {
             seg_bytes = {
@@ -1823,18 +1838,13 @@ impl LlHlsSegmenter {
             t.span(clock, t.part_start..take_ends[anchor])
         };
         // RFC 8216bis section 4.4.4.9: `EXT-X-PART` `DURATION` is the duration
-        // of the Partial Segment, and the parts of a Parent Segment must add up
-        // to its duration, which is the anchor's span. A part in which the
-        // anchor contributes no time (only audio or teletext samples are left
-        // at the cut, or the anchor's samples all have a zero span) is not a
-        // Partial Segment of its own: it is not emitted, and its samples stay in
-        // the segment, which is built from every buffered sample. A segment
-        // whose anchor has no time at all is stated from the most preferred
-        // media type that has some (`stating_track`), so its one part is that
-        // span and the segment is never left listing no part.
+        // of the Partial Segment. A non-final part in which the anchor
+        // contributes no time is not emitted. The final part is different: it
+        // must carry every leftover sample even when the anchor adds no time,
+        // and its duration then comes from the track that does (`stating_track`).
         let anchorless_segment =
             final_part && self.next_part_index == 0 && self.anchor_seg_dur == 0;
-        if anchor_span_ticks == 0 && !anchorless_segment {
+        if !final_part && anchor_span_ticks == 0 && !anchorless_segment {
             return Ok(());
         }
         let (stating, stated_ticks) = self.stating_span(|i, t| {
@@ -1872,7 +1882,7 @@ impl LlHlsSegmenter {
                 })
                 .collect();
             // A part carries its segment's one `styp` only when it is first.
-            build_chunk(seq, &frags, self.next_part_index == 0, &[])?
+            build_chunk(seq, &frags, self.segment_part_bytes.is_empty(), &[])?
         };
         self.next_seq += 1;
         self.record_part_bytes(&part_bytes);

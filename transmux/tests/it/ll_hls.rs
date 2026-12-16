@@ -2682,3 +2682,219 @@ fn segment_bytes_are_the_concatenation_of_its_parts() {
         "segment bytes must be the exact concatenation of its parts"
     );
 }
+
+fn samples_by_track(bytes: &[u8]) -> std::collections::BTreeMap<u32, Vec<Vec<u8>>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut boxes = top_boxes(bytes).into_iter();
+    while let Some((kind, range)) = boxes.next() {
+        if kind != *b"moof" {
+            continue;
+        }
+        let (mdat_kind, mdat_range) = boxes.next().expect("mdat follows moof");
+        assert_eq!(mdat_kind, *b"mdat", "moof is followed by mdat");
+        let mf = MovieFragmentBox::parse_body_budgeted(&bytes[range.start + 8..range.end], &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .expect("moof parses");
+        let mdat = &bytes[mdat_range.start + 8..mdat_range.end];
+        let mut cursor = 0usize;
+        for traf in &mf.traf {
+            let track = traf.tfhd.track_id.value();
+            for run in &traf.trun {
+                for sample in &run.samples {
+                    let size = sample.sample_size.expect("sample size") as usize;
+                    out.entry(track)
+                        .or_insert_with(Vec::new)
+                        .push(mdat[cursor..cursor + size].to_vec());
+                    cursor += size;
+                }
+            }
+        }
+        assert_eq!(cursor, mdat.len(), "every mdat byte is a sample byte");
+    }
+    out
+}
+
+#[test]
+fn trailing_audio_samples_survive_the_final_part_and_segment() {
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track(), audio_track()],
+        timescale(1000),
+        Duration::from_secs(1),
+        Duration::from_millis(200),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    let mut expected = std::collections::BTreeMap::new();
+    for index in 0..12u8 {
+        let sample = vsample(index == 0, index);
+        expected.insert((1u32, index as usize), sample.data.to_vec());
+        seg.push(TrackId::new(1), sample).unwrap();
+    }
+    for index in 0..3u8 {
+        let sample = Sample::from_raw(vec![100 + index; 8], None, None, Some(1024)).unwrap();
+        expected.insert((2u32, index as usize), sample.data.to_vec());
+        seg.push(TrackId::new(2), sample).unwrap();
+    }
+    seg.flush().unwrap();
+
+    let parts = seg.take_ready_parts();
+    let segments = seg.take_ready_segments();
+    let mut in_parts = std::collections::BTreeMap::new();
+    for part in &parts {
+        for (track, payloads) in samples_by_track(&part.bytes) {
+            in_parts
+                .entry(track)
+                .or_insert_with(Vec::new)
+                .extend(payloads);
+        }
+    }
+    let segment_samples = samples_by_track(
+        &segments
+            .iter()
+            .find(|item| item.segment_seq == 1)
+            .expect("segment 1")
+            .bytes,
+    );
+    for (key, data) in expected {
+        let (track, _) = key;
+        assert!(
+            in_parts.get(&track).is_some_and(|v| v.contains(&data)),
+            "sample {key:?} missing from every part"
+        );
+        assert!(
+            segment_samples
+                .get(&track)
+                .is_some_and(|v| v.contains(&data)),
+            "sample {key:?} missing from the segment"
+        );
+    }
+    assert_eq!(
+        in_parts.get(&2).map(Vec::len),
+        Some(3),
+        "all trailing audio samples are in parts"
+    );
+    assert_eq!(
+        segment_samples.get(&2).map(Vec::len),
+        Some(3),
+        "all trailing audio samples are in the segment"
+    );
+}
+
+#[test]
+fn every_ll_hls_output_carries_every_sample_of_every_track() {
+    fn check(
+        name: &str,
+        specs: Vec<TrackSpec>,
+        movie_timescale: Timescale,
+        part_target: Duration,
+        samples: Vec<(TrackId, Sample)>,
+        with_follower: bool,
+    ) {
+        let expected: std::collections::BTreeMap<u32, usize> =
+            samples
+                .iter()
+                .fold(std::collections::BTreeMap::new(), |mut map, (track, _)| {
+                    *map.entry(track.value()).or_insert(0) += 1;
+                    map
+                });
+        let new = || {
+            LlHlsSegmenter::with_part_target(
+                specs.clone(),
+                movie_timescale,
+                Duration::from_secs(1),
+                part_target,
+                test_harness::pending_limits_with_samples(4096),
+            )
+            .expect("segmenter")
+        };
+
+        let mut leader = new();
+        leader.record_cuts();
+        for (track, sample) in &samples {
+            leader.push(*track, sample.clone()).unwrap();
+        }
+        leader.flush().unwrap();
+        let plans = leader.take_ready_cut_plans();
+        assert!(!plans.is_empty(), "{name}: at least one segment was cut");
+
+        let mut follower = with_follower.then(new);
+        if let Some(follower) = &mut follower {
+            for plan in &plans {
+                follower.follow(plan.clone()).unwrap();
+            }
+            for (track, sample) in &samples {
+                follower.push(*track, sample.clone()).unwrap();
+            }
+            follower.flush().unwrap();
+        }
+
+        let mut outputs = vec![("leader", leader)];
+        if let Some(follower) = follower {
+            outputs.push(("follower", follower));
+        }
+        for (role, mut segmenter) in outputs {
+            let parts = segmenter.take_ready_parts();
+            let segments = segmenter.take_ready_segments();
+            for (what, outputs) in [
+                (
+                    "parts",
+                    parts.iter().map(|item| &item.bytes).collect::<Vec<_>>(),
+                ),
+                (
+                    "segments",
+                    segments.iter().map(|item| &item.bytes).collect::<Vec<_>>(),
+                ),
+            ] {
+                let mut actual: std::collections::BTreeMap<u32, usize> =
+                    std::collections::BTreeMap::new();
+                for bytes in outputs {
+                    for (track, payloads) in samples_by_track(bytes) {
+                        *actual.entry(track).or_insert(0) += payloads.len();
+                    }
+                }
+                assert_eq!(actual, expected, "{name} {role} {what} carry every sample");
+            }
+        }
+    }
+
+    let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
+        .expect("demux fixture");
+    let fixture_samples: Vec<_> = media
+        .tracks
+        .iter()
+        .flat_map(|track| {
+            track
+                .samples
+                .iter()
+                .map(|sample| (track.spec.track_id, sample.clone()))
+        })
+        .collect();
+    check(
+        "real capture",
+        media.tracks.iter().map(|t| t.spec.clone()).collect(),
+        media.movie_timescale,
+        Duration::from_millis(334),
+        fixture_samples,
+        true,
+    );
+
+    let mut tail = Vec::new();
+    for index in 0..12u8 {
+        tail.push((TrackId::new(1), vsample(index == 0, index)));
+    }
+    for index in 0..3u8 {
+        tail.push((
+            TrackId::new(2),
+            Sample::from_raw(vec![100 + index; 8], None, None, Some(1024)).unwrap(),
+        ));
+    }
+    check(
+        "trailing audio",
+        vec![video_track(), audio_track()],
+        timescale(1000),
+        Duration::from_millis(200),
+        tail,
+        false,
+    );
+}

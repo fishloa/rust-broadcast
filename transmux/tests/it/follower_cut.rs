@@ -1438,3 +1438,67 @@ fn follower_part_tfdt_tracks_the_cumulative_durations() {
         }
     }
 }
+
+#[test]
+fn first_non_empty_part_carries_the_segment_styp() {
+    let mut f = part_follower();
+    let track_id = audio_template().0.spec.track_id;
+    f.follow_part(
+        broadcast_hls::MediaSequence::new(1),
+        broadcast_hls::PartIndex::new(0),
+        0,
+        LEADER_SCALE,
+    )
+    .unwrap();
+    f.follow_part(
+        broadcast_hls::MediaSequence::new(1),
+        broadcast_hls::PartIndex::new(1),
+        leader_ticks(5 * 1024),
+        LEADER_SCALE,
+    )
+    .unwrap();
+    for n in 10..16 {
+        f.push(track_id, frame(n)).unwrap();
+    }
+    f.follow_part(
+        broadcast_hls::MediaSequence::new(1),
+        broadcast_hls::PartIndex::new(2),
+        leader_ticks(10 * 1024),
+        LEADER_SCALE,
+    )
+    .unwrap();
+    f.follow_part(
+        broadcast_hls::MediaSequence::new(1),
+        broadcast_hls::PartIndex::new(3),
+        leader_ticks(15 * 1024),
+        LEADER_SCALE,
+    )
+    .unwrap();
+    f.follow_part(
+        broadcast_hls::MediaSequence::new(1),
+        broadcast_hls::PartIndex::new(4),
+        leader_ticks(20 * 1024),
+        LEADER_SCALE,
+    )
+    .unwrap();
+    f.flush().unwrap();
+    let parts = f.take_ready_parts();
+    let segment = &f.take_ready_segments()[0];
+
+    assert_eq!(parts.len(), 2, "the first planned parts are empty");
+    assert_eq!(
+        boxes(&parts[0].bytes)[0].kind,
+        *b"styp",
+        "part carries styp"
+    );
+    assert_eq!(
+        boxes(&segment.bytes)[0].kind,
+        *b"styp",
+        "segment carries styp"
+    );
+    let concat: Vec<u8> = parts
+        .iter()
+        .flat_map(|part| part.bytes.iter().copied())
+        .collect();
+    assert_eq!(concat, segment.bytes, "segment is the parts' concatenation");
+}
