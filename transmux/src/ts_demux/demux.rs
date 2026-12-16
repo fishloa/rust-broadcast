@@ -423,8 +423,12 @@ impl StreamingTsDemux {
     pub fn feed(&mut self, data: &[u8]) -> Result<()> {
         let from = self.events.len();
         self.resync_packets.clear();
-        self.resync.feed_into(data, &mut self.resync_packets);
-        self.process_resynced()?;
+        for piece in data.chunks(TS_PACKET_SIZE) {
+            self.resync_packets.clear();
+            self.resync.feed_into(piece, &mut self.resync_packets);
+            self.process_resynced()?;
+        }
+        self.resync_packets.shrink_to_fit();
         self.enforce_degraded_cap();
         demux_damage::admit_new(&self.events, &self.damage_policy, from)
     }
@@ -2367,7 +2371,9 @@ impl StreamingTsDemux {
         self.resync.finish();
         self.resync_packets.clear();
         self.resync_packets.extend(self.resync.take_tail_packets());
-        self.process_resynced()?;
+        let result = self.process_resynced();
+        self.resync_packets.shrink_to_fit();
+        result?;
         for (&pid, stream) in self.streams.iter_mut() {
             let epoch = self.program_epochs.entry(stream.epoch_key).or_default();
             flush_stream_pes_tail(
