@@ -130,8 +130,10 @@ pub struct CallerParams {
     /// The ARQ receiver's and sender's bounds.
     pub arq: crate::arq::ArqBounds,
     /// Secret entropy the link derives every refreshed stream key from; it draws none itself. A
-    /// refresh that cannot be derived (an empty seed) is counted in
-    /// [`LinkCounts::key_refresh_failed`] and reported as damage, never skipped silently.
+    /// caller link derives this attempt's refresh seed from the session seed and its attempt
+    /// number, so reconnects of one session never repeat the refreshed key. A refresh that cannot
+    /// be derived (an empty seed) is counted in [`LinkCounts::key_refresh_failed`] and reported as
+    /// damage, never skipped silently.
     pub key_refresh_seed: Zeroizing<Vec<u8>>,
     /// A synchronous check on each delivered payload: one it refuses is counted and reported, and
     /// never delivered. The host names the payload format it expects; the link imposes none, so a
@@ -1897,6 +1899,7 @@ const LABEL_SOCKET_ID: &[u8] = b"srt-socket-id";
 const LABEL_ISN: &[u8] = b"srt-isn";
 const LABEL_SALT: &[u8] = b"srt-salt";
 const LABEL_SEK: &[u8] = b"srt-sek";
+const LABEL_REFRESH_SEED: &[u8] = b"srt-refresh-seed";
 const LABEL_REFRESH_SALT: &[u8] = b"srt-refresh-salt";
 const LABEL_REFRESH_SEK: &[u8] = b"srt-refresh-sek";
 
@@ -1954,12 +1957,17 @@ impl core::fmt::Debug for CallerLink {
 
 impl CallerLink {
     /// A link that has not opened yet. `seed` is the secret entropy every attempt derives its
-    /// Socket ID, ISN and stream key from, and `attempt` names this opening (a reconnect is the
-    /// next attempt, and derives fresh values).
+    /// Socket ID, ISN, initial stream key and refresh seed from, and `attempt` names this opening
+    /// (a reconnect is the next attempt, and derives fresh values).
     #[must_use]
     pub fn new(params: &CallerParams, seed: Vec<u8>, attempt: u64) -> Self {
+        let mut params = params.clone();
+        if !seed.is_empty() {
+            params.key_refresh_seed =
+                Zeroizing::new(derive(&seed, LABEL_REFRESH_SEED, attempt).to_vec());
+        }
         Self {
-            params: params.clone(),
+            params,
             attempt,
             seed,
             handshake: None,
@@ -2307,6 +2315,58 @@ mod caller_link_tests {
         }
         for (a, b) in [(seen[0], seen[1]), (seen[0], seen[2]), (seen[1], seen[2])] {
             assert_ne!(a, b, "every attempt derives fresh identifiers");
+        }
+    }
+
+    /// One session seed must not reuse refreshed stream keys across reconnects. Each attempt
+    /// goes through the public caller handshake and announces the first refresh (issue #4935).
+    #[test]
+    fn refreshed_key_material_differs_across_caller_attempts() {
+        let seed = alloc::vec![0xA5; KEY_LEN];
+        let mut announced = alloc::vec::Vec::new();
+        for attempt in 0..3u64 {
+            let params = params().with_handshake_timeout(Duration::from_secs(10));
+            let mut caller = CallerLink::new(&params, seed.clone(), attempt);
+            caller.connect(Instant::ZERO);
+            let induction = caller.take_sent().remove(0);
+            let mut listener = ListenerHandshake::new(
+                0x1234_5678,
+                0xC0FF_EE00,
+                HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            );
+            let response = handshake_send(&listener.feed_bytes(&induction).expect("induction"));
+            let _ = caller.on_datagram(&response, Instant::ZERO);
+            if caller.link().is_none() {
+                let conclusion = caller.take_sent().remove(0);
+                let outputs = listener.feed_bytes(&conclusion).expect("conclusion");
+                let _ = caller.on_datagram(&handshake_send(&outputs), Instant::ZERO);
+            }
+            let material = {
+                let link = caller.link_mut().expect("connected");
+                link.set_passphrase(b"correct horse battery".to_vec());
+                link.announce_key_for_test(KeyParity::Odd);
+                assert_eq!(link.counts().key_refresh_failed, 0);
+                let sent = link.take_sent();
+                let (sek, salt) = link.tx_keys.get(KeyParity::Odd).expect("installed");
+                (sek.to_vec(), salt, sent)
+            };
+            announced.push(material);
+        }
+        for first in 0..announced.len() {
+            for second in first + 1..announced.len() {
+                assert_ne!(
+                    announced[first].0, announced[second].0,
+                    "attempts {first} and {second} reused the refreshed SEK"
+                );
+                assert_ne!(
+                    announced[first].1, announced[second].1,
+                    "attempts {first} and {second} reused the refreshed salt"
+                );
+                assert_ne!(
+                    announced[first].2, announced[second].2,
+                    "attempts {first} and {second} sent identical key material"
+                );
+            }
         }
     }
 

@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Reconnects of one caller session no longer reuse AES-CTR keystreams after a key refresh: `CallerLink` derives its refresh seed from the session seed and the attempt number, so each attempt's refreshed SEK and salt are unique (#4935).
+
 ### Changed
 
 - `CallerLink::link_mut` is test-only: production sends through the `Link` owned by the I/O driver, so no application path needed the mutable accessor (#4801).
