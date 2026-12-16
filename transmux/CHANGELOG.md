@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An LL-HLS follower's last part, which no leader boundary ends when the stream ends, is cut into parts within the part target instead of taking all the audio that runs on past the leader (#4982).
 - An LL-HLS follower track that has no sample in a leader segment starts a new timeline at its next sample, as its `tfdt` already did: a follower of duration-less audio stated the first part after a silent stretch from the last sample before it, a part of 9 to 19 seconds in multimux's split-audio route (#4982).
 - No LL-HLS part states `DURATION=0`: a segment's final part whose samples add no time (damaged input whose decode time repeats or steps back after every earlier sample was published in a part) states the anchor's last frame duration, at most `PART-TARGET`, its segment's `EXTINF` includes that frame so the parts still add up, and the part carries a `PART_TIME_REPAIRED` finding (new public constant). The samples stay in the part (#4985).
 - An LL-HLS part over the advertised `PART-TARGET` is always reported as `PART_TARGET_UNFIT`: the test compared anchor ticks, and a coarse anchor clock floors the target to whole ticks (a 30 ms target on a 25 Hz track was one 40 ms tick), so such parts passed unreported (#4986).

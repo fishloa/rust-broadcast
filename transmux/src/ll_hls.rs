@@ -1111,6 +1111,35 @@ impl LlHlsSegmenter {
         Ok(true)
     }
 
+    /// Where a follower's last part, which no leader boundary ends (the stream
+    /// ended), is cut so that it lasts at most the part target: the decode
+    /// time of the first sample past the target of the track that states the
+    /// part's span. `None` once the rest fits. Audio that runs on past the
+    /// leader's last part is published in parts within the target (RFC
+    /// 8216bis section 4.4.4.9) instead of one part over all of it (#4982).
+    fn follower_tail_cut(&self) -> Option<(i64, Timescale)> {
+        let lead = self
+            .tracks
+            .iter()
+            .find(|t| t.part_start < t.pending.len())?;
+        let scale = lead.spec.timescale;
+        let target = u64::try_from(
+            self.part_target().as_nanos() * u128::from(scale.get()) / u128::from(NANOS_PER_SEC),
+        )
+        .unwrap_or(u64::MAX)
+        .max(1);
+        let rest = {
+            let clock = &mut MediaClock::resumed_at(lead.part_clock.last_dts());
+            lead.span(clock, lead.part_start..lead.pending.len())
+        };
+        if rest <= target {
+            return None;
+        }
+        let end = take_span(lead, target);
+        let dts = lead.pending.get(end)?.timing.and_then(|t| t.dts())?;
+        Some((dts, scale))
+    }
+
     /// Close the open incremental segment: emit its remaining parts (bounded
     /// by `end`, the next segment's start, when known) and then the whole
     /// segment over every sample starting before `end`.
@@ -1131,7 +1160,24 @@ impl LlHlsSegmenter {
             .collect();
         for k in self.inc_next_part..starts.len() {
             let part_end = starts.get(k + 1).map(|s| s.1).or(end);
-            self.emit_inc_part(plan.segment_seq, starts[k].0, part_end)?;
+            if part_end.is_some() {
+                self.emit_inc_part(plan.segment_seq, starts[k].0, part_end)?;
+                continue;
+            }
+            let mut index = starts[k].0.value();
+            while let Some(cut) = self.follower_tail_cut() {
+                let before = self.next_seq;
+                self.emit_inc_part(
+                    plan.segment_seq,
+                    broadcast_hls::PartIndex::new(index),
+                    Some(cut),
+                )?;
+                if self.next_seq == before {
+                    break;
+                }
+                index += 1;
+            }
+            self.emit_inc_part(plan.segment_seq, broadcast_hls::PartIndex::new(index), None)?;
         }
         let splits: Vec<usize> = self
             .tracks

@@ -10,9 +10,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Whether the video of `sources` reorders. A part of such a stream is cut on a
-/// reorder-closed boundary and states its true duration (#4651), so on the video
-/// playlist and on every audio rendition that follows its cuts it can exceed the part
-/// target or fall under its 85% floor, which the stage reports as
+/// reorder-closed boundary and states its true duration (#4651). The part target
+/// is fitted to the stream's first reorder groups (#4980), but `france2.ts`
+/// lengthens its groups later, so on the video playlist and on every audio
+/// rendition that follows its cuts a part can exceed the part target or fall
+/// under its 85% floor, which the stage reports as
 /// `transmux::ll_hls::PART_TARGET_UNFIT`. Streams without reordering keep both bounds.
 fn reorders(sources: &[Source]) -> bool {
     sources
@@ -487,6 +489,26 @@ async fn check_rendition(
     );
     assert_clean(&format!("{uri} init"), validate_init_segment(&init));
 
+    // A follower cuts at the leader's part boundaries; its parts stay within
+    // its own PART-TARGET, which covers the leader's, and add up to each
+    // EXTINF (#4982), wherever the leader's own parts keep theirs (#4980).
+    let leader_fits = video
+        .low_latency
+        .as_ref()
+        .and_then(|l| l.part_target)
+        .is_some_and(|t| {
+            video
+                .segments
+                .iter()
+                .flat_map(|s| &s.parts)
+                .all(|p| p.duration.get() <= t.get() + 1e-9)
+        });
+    if leader_fits {
+        test_harness::ll_hls::assert_playlist_parts_fit(
+            uri,
+            &String::from_utf8(rig.ok(uri).await).expect("utf8"),
+        );
+    }
     let tolerance = audio.max_frame_secs() + 0.001;
     let audio_ts = f64::from(audio.spec.timescale.get());
     let mut gaps = Vec::new();

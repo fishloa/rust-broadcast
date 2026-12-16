@@ -3252,3 +3252,51 @@ fn reorder_groups_longer_than_the_target_set_the_part_target() {
         assert_eq!(part_sample_count(&part.bytes, 1), 6, "one whole group");
     }
 }
+
+/// #4982: an audio follower's audio runs on 1.2 s past the leader's last part
+/// boundary when the stream ends. Its last part, which no leader boundary
+/// ends, took all of it, six times its part target (multimux's split-audio
+/// route showed 255 ms parts against 209 ms); it is now published in parts
+/// within the target that add up to the segment, and every frame is kept.
+#[test]
+fn a_follower_tail_past_the_last_leader_boundary_is_cut_into_parts() {
+    const PART_TICKS: i64 = 18_000;
+    const AAC_FRAME: i64 = 1024;
+    let leader = Timescale::try_new(90_000).unwrap();
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![audio_track()],
+        timescale(1000),
+        Duration::from_secs(1),
+        Duration::from_millis(200),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    seg.set_timeline_origin(0, leader);
+    for part in 0..5u32 {
+        seg.follow_part(
+            broadcast_hls::MediaSequence::new(1),
+            broadcast_hls::PartIndex::new(part),
+            i64::from(part) * PART_TICKS,
+            leader,
+        )
+        .unwrap();
+    }
+    let frames = 2 * 48_000 / AAC_FRAME;
+    for i in 0..frames {
+        let dts = i * AAC_FRAME;
+        let sample =
+            Sample::new(vec![1; 8], Some(dts), Some(dts), Some(1024), true).expect("timing");
+        seg.push(TrackId::new(2), sample).unwrap();
+    }
+    seg.flush().unwrap();
+    let parts = seg.take_ready_parts();
+    let segments = seg.take_ready_segments();
+    test_harness::ll_hls::assert_parts_fit(
+        "follower tail",
+        &parts,
+        &segments,
+        Duration::from_micros(213_334),
+    );
+    let carried: usize = parts.iter().map(|p| part_sample_count(&p.bytes, 2)).sum();
+    assert_eq!(carried, frames as usize, "every frame is in a part");
+}
