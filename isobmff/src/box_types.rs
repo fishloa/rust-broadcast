@@ -234,6 +234,37 @@ impl fmt::Display for BoxType {
 
 /// Parsed header of an ISOBMFF Box (ISO/IEC 14496-12:2026 §4.2).
 ///
+/// The wire encoding of a box's `size` field (ISO/IEC 14496-12:2026 §4.2).
+///
+/// A parsed box keeps this form so a rewrite does not silently change its
+/// framing: `size = 0` extends to the end of the enclosing box, and `size = 1`
+/// states that a 64-bit `largesize` follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum BoxHeaderForm {
+    /// A compact 32-bit `size`.
+    Compact,
+    /// `size = 1` followed by a 64-bit `largesize`.
+    Largesize,
+    /// `size = 0`: the box extends to the end of its container.
+    ToEnd,
+}
+
+impl BoxHeaderForm {
+    /// The label of the form.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Largesize => "largesize",
+            Self::ToEnd => "to end",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(BoxHeaderForm);
+
 /// Carries the decoded size, type, and conditional largesize/usertype fields.
 /// All sizes are checked for consistency at parse time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,6 +285,18 @@ impl BoxHeader {
     /// (`size == 1` + an 8-byte length, ISO/IEC 14496-12:2026 §4.2).
     pub fn has_largesize(&self) -> bool {
         self.has_largesize
+    }
+
+    /// The wire form of this header's `size` field.
+    #[must_use]
+    pub fn form(&self) -> BoxHeaderForm {
+        if self.size == u64::from(SIZE_TO_EOF) {
+            BoxHeaderForm::ToEnd
+        } else if self.has_largesize {
+            BoxHeaderForm::Largesize
+        } else {
+            BoxHeaderForm::Compact
+        }
     }
 
     /// Minimum header bytes this box header actually occupies on the wire.

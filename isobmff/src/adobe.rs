@@ -27,11 +27,12 @@ use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
 use crate::box_support::{
-    OpaqueBox, capture_children, full_box_body, put, take_c_string_terminated, typed_child,
+    OpaqueBox, box_len_in_form, capture_children, full_box_body, put, take_c_string_terminated,
+    typed_child,
 };
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_SIZE_OFFSET, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, BoxHeader,
-    FULLBOX_EXTRA_SIZE, SIZE_TO_EOF, box_len, parse_box, write_box_header, write_full_box_header,
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxHeader, BoxHeaderForm, BoxType, FULLBOX_EXTRA_SIZE,
+    SIZE_TO_EOF, box_len, parse_box, write_box_header, write_full_box_header,
 };
 use crate::error::{Error, Result};
 
@@ -84,6 +85,18 @@ const AFRA_RESERVED_BITS: u32 = 5;
 const SEGMENT_RUN_ENTRY_LEN: usize = U32_LEN + U32_LEN;
 /// `FirstFragment`, `FirstFragmentTimestamp` and `FragmentDuration`.
 const FRAGMENT_RUN_ENTRY_MIN_LEN: usize = U32_LEN + U64_LEN + U32_LEN;
+const BODY_LEN_SEGMENT_RUN_TABLE: usize = FULLBOX_EXTRA_SIZE + U8_LEN + U32_LEN;
+const BODY_LEN_FRAGMENT_RUN_TABLE: usize = FULLBOX_EXTRA_SIZE + U32_LEN + U8_LEN + U32_LEN;
+const BODY_LEN_BOOTSTRAP: usize = FULLBOX_EXTRA_SIZE
+    + U32_LEN
+    + U8_LEN
+    + U32_LEN
+    + U64_LEN
+    + U64_LEN
+    + U8_LEN
+    + U8_LEN
+    + U8_LEN
+    + U8_LEN;
 const PROFILE_NAMED_ACCESS: u8 = 0;
 const PROFILE_RANGE_ACCESS: u8 = 1;
 const DISCONTINUITY_END: u8 = 0;
@@ -905,7 +918,7 @@ pub struct SegmentRunTableBox {
     quality_segment_url_modifiers: Vec<AdobeString>,
     entries: Vec<SegmentRunEntry>,
     trailing: Vec<u8>,
-    size_to_end: bool,
+    header_form: BoxHeaderForm,
 }
 
 impl SegmentRunTableBox {
@@ -921,7 +934,7 @@ impl SegmentRunTableBox {
             quality_segment_url_modifiers,
             entries,
             trailing: Vec::new(),
-            size_to_end: false,
+            header_form: BoxHeaderForm::Compact,
         }
     }
 
@@ -955,10 +968,10 @@ impl SegmentRunTableBox {
         &self.trailing
     }
 
-    /// Whether the box was read with the size-0 "to the end" header form.
+    /// The encoded `size` form this box was read with.
     #[must_use]
-    pub const fn size_to_end(&self) -> bool {
-        self.size_to_end
+    pub const fn header_form(&self) -> BoxHeaderForm {
+        self.header_form
     }
 }
 
@@ -988,7 +1001,7 @@ impl<'a> Parse<'a> for SegmentRunTableBox {
             quality_segment_url_modifiers,
             entries,
             trailing: cursor.rest().to_vec(),
-            size_to_end: size_to_end(bytes)?,
+            header_form: header_form(bytes)?,
         })
     }
 }
@@ -997,25 +1010,30 @@ impl Serialize for SegmentRunTableBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + FULLBOX_EXTRA_SIZE
-                + U8_LEN
+        total_len(
+            BODY_LEN_SEGMENT_RUN_TABLE
                 + strings_len(&self.quality_segment_url_modifiers)
-                + U32_LEN
                 + self.entries.len() * SEGMENT_RUN_ENTRY_LEN
                 + self.trailing.len(),
+            self.header_form,
         )
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
+        let payload_len = BODY_LEN_SEGMENT_RUN_TABLE
+            + strings_len(&self.quality_segment_url_modifiers)
+            + self.entries.len() * SEGMENT_RUN_ENTRY_LEN
+            + self.trailing.len();
+        let need = total_len(payload_len, self.header_form);
         need_out(buf, need, "SegmentRunTableBox")?;
-        let mut cursor =
-            write_full_box_header(buf, &ASRT, need, self.version, self.flags, self.size_to_end)?;
-        if self.size_to_end {
-            write_size_to_end(buf);
-        }
+        let mut cursor = write_full_box_header_in_form(
+            buf,
+            &ASRT,
+            payload_len,
+            self.version,
+            self.flags,
+            self.header_form,
+        )?;
         write_counted_strings(
             buf,
             &mut cursor,
@@ -1118,7 +1136,7 @@ pub struct FragmentRunTableBox {
     quality_segment_url_modifiers: Vec<AdobeString>,
     entries: Vec<FragmentRunEntry>,
     trailing: Vec<u8>,
-    size_to_end: bool,
+    header_form: BoxHeaderForm,
 }
 
 impl FragmentRunTableBox {
@@ -1136,7 +1154,7 @@ impl FragmentRunTableBox {
             quality_segment_url_modifiers,
             entries,
             trailing: Vec::new(),
-            size_to_end: false,
+            header_form: BoxHeaderForm::Compact,
         }
     }
 
@@ -1176,10 +1194,10 @@ impl FragmentRunTableBox {
         &self.trailing
     }
 
-    /// Whether the box was read with the size-0 "to the end" header form.
+    /// The encoded `size` form this box was read with.
     #[must_use]
-    pub const fn size_to_end(&self) -> bool {
-        self.size_to_end
+    pub const fn header_form(&self) -> BoxHeaderForm {
+        self.header_form
     }
 }
 
@@ -1223,7 +1241,7 @@ impl<'a> Parse<'a> for FragmentRunTableBox {
             quality_segment_url_modifiers,
             entries,
             trailing: cursor.rest().to_vec(),
-            size_to_end: size_to_end(bytes)?,
+            header_form: header_form(bytes)?,
         })
     }
 }
@@ -1232,30 +1250,38 @@ impl Serialize for FragmentRunTableBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + FULLBOX_EXTRA_SIZE
-                + U32_LEN
-                + U8_LEN
+        total_len(
+            BODY_LEN_FRAGMENT_RUN_TABLE
                 + strings_len(&self.quality_segment_url_modifiers)
-                + U32_LEN
                 + self
                     .entries
                     .iter()
                     .map(FragmentRunEntry::len)
                     .sum::<usize>()
                 + self.trailing.len(),
+            self.header_form,
         )
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
+        let payload_len = BODY_LEN_FRAGMENT_RUN_TABLE
+            + strings_len(&self.quality_segment_url_modifiers)
+            + self
+                .entries
+                .iter()
+                .map(FragmentRunEntry::len)
+                .sum::<usize>()
+            + self.trailing.len();
+        let need = total_len(payload_len, self.header_form);
         need_out(buf, need, "FragmentRunTableBox")?;
-        let mut cursor =
-            write_full_box_header(buf, &AFRT, need, self.version, self.flags, self.size_to_end)?;
-        if self.size_to_end {
-            write_size_to_end(buf);
-        }
+        let mut cursor = write_full_box_header_in_form(
+            buf,
+            &AFRT,
+            payload_len,
+            self.version,
+            self.flags,
+            self.header_form,
+        )?;
         put(buf, &mut cursor, &self.time_scale.to_be_bytes());
         write_counted_strings(
             buf,
@@ -1291,27 +1317,60 @@ impl Serialize for FragmentRunTableBox {
 }
 
 trait RunTable: for<'a> Parse<'a, Error = Error> {
-    fn set_size_to_end(&mut self, value: bool);
+    fn set_header_form(&mut self, form: BoxHeaderForm);
 }
 
 impl RunTable for SegmentRunTableBox {
-    fn set_size_to_end(&mut self, value: bool) {
-        self.size_to_end = value;
+    fn set_header_form(&mut self, form: BoxHeaderForm) {
+        self.header_form = form;
     }
 }
 
 impl RunTable for FragmentRunTableBox {
-    fn set_size_to_end(&mut self, value: bool) {
-        self.size_to_end = value;
+    fn set_header_form(&mut self, form: BoxHeaderForm) {
+        self.header_form = form;
     }
 }
 
-fn size_to_end(bytes: &[u8]) -> Result<bool> {
-    Ok(BoxHeader::parse(bytes)?.size == u64::from(SIZE_TO_EOF))
+fn header_form(bytes: &[u8]) -> Result<BoxHeaderForm> {
+    Ok(BoxHeader::parse(bytes)?.form())
 }
 
-fn write_size_to_end(buf: &mut [u8]) {
-    buf[BOX_SIZE_OFFSET..BOX_TYPE_OFFSET].copy_from_slice(&SIZE_TO_EOF.to_be_bytes());
+fn total_len(payload_len: usize, form: BoxHeaderForm) -> usize {
+    if form == BoxHeaderForm::Largesize {
+        box_len_in_form(payload_len, true)
+    } else {
+        box_len(BOX_HEADER_MIN_SIZE.saturating_add(payload_len))
+    }
+}
+
+fn write_full_box_header_in_form(
+    buf: &mut [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    payload_len: usize,
+    version: u8,
+    flags: u32,
+    form: BoxHeaderForm,
+) -> Result<usize> {
+    let box_type = BoxType::from_bytes(*fourcc);
+    let mut header = if form == BoxHeaderForm::Largesize {
+        BoxHeader::for_payload_largesize(box_type, None, payload_len as u64)
+    } else {
+        BoxHeader::for_payload(box_type, None, payload_len as u64)
+    };
+    if form == BoxHeaderForm::ToEnd {
+        header.size = u64::from(SIZE_TO_EOF);
+    }
+    header.serialize_into(buf)?;
+    let mut cursor = header.header_size();
+    need_out(
+        buf,
+        cursor.saturating_add(FULLBOX_EXTRA_SIZE),
+        "FullBox header",
+    )?;
+    put(buf, &mut cursor, &[version]);
+    put(buf, &mut cursor, &flags.to_be_bytes()[1..]);
+    Ok(cursor)
 }
 
 /// Read `count` boxes of type `T` laid end to end.
@@ -1323,9 +1382,9 @@ fn read_boxes<T: RunTable>(
     let mut out = Vec::new();
     for _ in 0..count {
         let item = parse_box(cursor.clone().rest())?.0;
-        let to_end = size_to_end(item.bytes)?;
+        let form = header_form(item.bytes)?;
         let mut table = T::parse(item.bytes)?;
-        table.set_size_to_end(to_end);
+        table.set_header_form(form);
         out.push(table);
         cursor.skip(item.bytes.len(), what)?;
     }
@@ -1356,6 +1415,7 @@ pub struct BootstrapInfoBox {
     segment_run_tables: Vec<SegmentRunTableBox>,
     fragment_run_tables: Vec<FragmentRunTableBox>,
     trailing: Vec<u8>,
+    header_form: BoxHeaderForm,
 }
 
 impl BootstrapInfoBox {
@@ -1390,6 +1450,7 @@ impl BootstrapInfoBox {
             segment_run_tables,
             fragment_run_tables,
             trailing: Vec::new(),
+            header_form: BoxHeaderForm::Compact,
         }
     }
 
@@ -1500,6 +1561,12 @@ impl BootstrapInfoBox {
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
     }
+
+    /// The encoded `size` form this box was read with.
+    #[must_use]
+    pub const fn header_form(&self) -> BoxHeaderForm {
+        self.header_form
+    }
 }
 
 impl<'a> Parse<'a> for BootstrapInfoBox {
@@ -1556,6 +1623,7 @@ impl<'a> Parse<'a> for BootstrapInfoBox {
             segment_run_tables,
             fragment_run_tables,
             trailing: cursor.rest().to_vec(),
+            header_form: header_form(bytes)?,
         })
     }
 }
@@ -1564,41 +1632,56 @@ impl Serialize for BootstrapInfoBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + FULLBOX_EXTRA_SIZE
-                + U32_LEN
-                + U8_LEN
-                + U32_LEN
-                + U64_LEN
-                + U64_LEN
+        total_len(
+            BODY_LEN_BOOTSTRAP
                 + self.movie_identifier.len()
-                + U8_LEN
                 + strings_len(&self.server_entries)
-                + U8_LEN
                 + strings_len(&self.quality_entries)
                 + self.drm_data.len()
                 + self.meta_data.len()
-                + U8_LEN
                 + self
                     .segment_run_tables
                     .iter()
                     .map(Serialize::serialized_len)
                     .sum::<usize>()
-                + U8_LEN
                 + self
                     .fragment_run_tables
                     .iter()
                     .map(Serialize::serialized_len)
                     .sum::<usize>()
                 + self.trailing.len(),
+            self.header_form,
         )
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.serialized_len();
+        let payload_len = BODY_LEN_BOOTSTRAP
+            + self.movie_identifier.len()
+            + strings_len(&self.server_entries)
+            + strings_len(&self.quality_entries)
+            + self.drm_data.len()
+            + self.meta_data.len()
+            + self
+                .segment_run_tables
+                .iter()
+                .map(Serialize::serialized_len)
+                .sum::<usize>()
+            + self
+                .fragment_run_tables
+                .iter()
+                .map(Serialize::serialized_len)
+                .sum::<usize>()
+            + self.trailing.len();
+        let need = total_len(payload_len, self.header_form);
         need_out(buf, need, "BootstrapInfoBox")?;
-        let mut cursor = write_full_box_header(buf, &ABST, need, self.version, self.flags, false)?;
+        let mut cursor = write_full_box_header_in_form(
+            buf,
+            &ABST,
+            payload_len,
+            self.version,
+            self.flags,
+            self.header_form,
+        )?;
         put(buf, &mut cursor, &self.bootstrap_info_version.to_be_bytes());
         let mut packed = [0u8; U8_LEN];
         let mut bits = BitWriter::new(&mut packed);
@@ -2119,6 +2202,88 @@ mod tests {
             Some(Discontinuity::EndOfPresentation)
         );
         assert_eq!(read.entries()[0].discontinuity_indicator(), None);
+    }
+
+    fn rewrap(fourcc: [u8; 4], body: &[u8], form: BoxHeaderForm) -> Vec<u8> {
+        let header_len = if form == BoxHeaderForm::Largesize {
+            16
+        } else {
+            8
+        };
+        let total = header_len + body.len();
+        let mut out = alloc::vec::Vec::with_capacity(total);
+        match form {
+            BoxHeaderForm::Compact => out.extend_from_slice(&(total as u32).to_be_bytes()),
+            BoxHeaderForm::Largesize => out.extend_from_slice(&1u32.to_be_bytes()),
+            BoxHeaderForm::ToEnd => out.extend_from_slice(&0u32.to_be_bytes()),
+        }
+        out.extend_from_slice(&fourcc);
+        if form == BoxHeaderForm::Largesize {
+            out.extend_from_slice(&(total as u64).to_be_bytes());
+        }
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn abst_header_forms_round_trip() {
+        let built = BootstrapInfoBox::new(1, false, 1000, 0, b"", alloc::vec![], alloc::vec![]);
+        let compact = bytes_of(&built);
+        for form in [
+            BoxHeaderForm::Compact,
+            BoxHeaderForm::Largesize,
+            BoxHeaderForm::ToEnd,
+        ] {
+            let bytes = rewrap(*b"abst", &compact[8..], form);
+            let parsed = BootstrapInfoBox::parse(&bytes).unwrap();
+            assert_eq!(parsed.header_form(), form);
+            assert_eq!(bytes_of(&parsed), bytes, "{form:?} outer form survives");
+        }
+    }
+
+    #[test]
+    fn abst_afrt_child_header_forms_round_trip() {
+        let child = FragmentRunTableBox::new(
+            1000,
+            alloc::vec![],
+            alloc::vec![FragmentRunEntry::new(1, 0, 4000)],
+        );
+        let built =
+            BootstrapInfoBox::new(1, false, 1000, 0, b"", alloc::vec![], alloc::vec![child]);
+        let compact = bytes_of(&built);
+        let at = compact
+            .windows(4)
+            .position(|window| window == b"afrt")
+            .unwrap();
+        let prefix = compact[8..at - 4].to_vec();
+        let child_body = compact[at + 4..].to_vec();
+        for form in [
+            BoxHeaderForm::Compact,
+            BoxHeaderForm::Largesize,
+            BoxHeaderForm::ToEnd,
+        ] {
+            let mut body = prefix.clone();
+            body.extend_from_slice(&rewrap(*b"afrt", &child_body, form));
+            let bytes = rewrap(*b"abst", &body, BoxHeaderForm::Compact);
+            let parsed = BootstrapInfoBox::parse(&bytes).unwrap();
+            assert_eq!(parsed.fragment_run_tables()[0].header_form(), form);
+            assert_eq!(bytes_of(&parsed), bytes, "{form:?} child form survives");
+        }
+    }
+
+    #[test]
+    fn asrt_header_forms_round_trip() {
+        let body = [0u8; 9];
+        for form in [
+            BoxHeaderForm::Compact,
+            BoxHeaderForm::Largesize,
+            BoxHeaderForm::ToEnd,
+        ] {
+            let bytes = rewrap(*b"asrt", &body, form);
+            let parsed = SegmentRunTableBox::parse(&bytes).unwrap();
+            assert_eq!(parsed.header_form(), form);
+            assert_eq!(bytes_of(&parsed), bytes, "{form:?} asrt form survives");
+        }
     }
 
     #[test]
