@@ -14,7 +14,7 @@ use transmux::{CodecConfig, Sample, TrackSpec};
 // sample bytes and IV list must never panic, and a rejected sample must not
 // exhaust the IV counter.
 fuzz_target!(|data: &[u8]| {
-    if data.len() < 8 {
+    if data.len() < 14 {
         return;
     }
     let key = [data[0]; 16];
@@ -30,18 +30,20 @@ fuzz_target!(|data: &[u8]| {
     } else {
         SubsamplePolicy::WholeSample
     };
-    let mut cfg = EncryptConfig::new(scheme, kid, policy, IvGen::Counter { base: 0 });
-    match data[4] % 3 {
-        0 => cfg = cfg.with_iv(IvGen::Counter { base: 0 }),
-        1 => cfg = cfg.with_iv(IvGen::Constant([data[5]; 16])),
+    let iv = match data[4] % 3 {
+        0 => IvGen::Counter {
+            base: u64::from_le_bytes(data[6..14].try_into().expect("eight bytes")),
+        },
+        1 => IvGen::Constant([data[5]; 16]),
         _ => {
             let mut ivs = Vec::new();
             for chunk in data[6..].chunks(8) {
                 ivs.push(chunk.to_vec());
             }
-            cfg = cfg.with_iv(IvGen::Explicit(ivs));
+            IvGen::Explicit(ivs)
         }
-    }
+    };
+    let cfg = EncryptConfig::new(scheme, kid, policy, iv);
     let Ok(mut stage) = CencEncryptStage::new(key, cfg) else {
         return;
     };

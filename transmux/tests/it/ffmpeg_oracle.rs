@@ -122,9 +122,8 @@ fn ffmpeg_cannot_decrypt_cbcs() {
             CencScheme::Cbcs,
             KID,
             SubsamplePolicy::WholeSample,
-            IvGen::Counter { base: 0 },
+            IvGen::Constant(CBCS_CONSTANT_IV),
         )
-        .with_iv(IvGen::Constant(CBCS_CONSTANT_IV))
         .with_pattern((1, 9))
         .with_constant_iv_senc(constant_iv_senc);
         let protected = build_protected_fmp4(&mut m, &cfg);

@@ -185,8 +185,7 @@ fn run_e2e(
         "fixture must carry more than one sample to bite"
     );
 
-    let mut cfg =
-        EncryptConfig::new(scheme, KID, subsample, IvGen::Counter { base: 0 }).with_iv(iv);
+    let mut cfg = EncryptConfig::new(scheme, KID, subsample, iv);
     cfg.pattern = pattern;
     let protected_bytes = build_protected_fmp4(&mut media, &cfg);
 
@@ -352,9 +351,8 @@ fn cbcs_whole_sample_constant_iv_no_senc_round_trip() {
         CencScheme::Cbcs,
         KID,
         SubsamplePolicy::WholeSample,
-        IvGen::Counter { base: 0 },
+        IvGen::Constant(CBCS_CONSTANT_IV),
     )
-    .with_iv(IvGen::Constant(CBCS_CONSTANT_IV))
     .with_pattern((1, 9))
     .with_constant_iv_senc(ConstantIvSenc::Omit);
     let protected_bytes = build_protected_fmp4(&mut media, &cfg);
@@ -442,9 +440,8 @@ fn cbcs_whole_sample_constant_iv_emit_senc_round_trip_and_mp4decrypt_interop() {
         CencScheme::Cbcs,
         KID,
         SubsamplePolicy::WholeSample,
-        IvGen::Counter { base: 0 },
+        IvGen::Constant(CBCS_CONSTANT_IV),
     )
-    .with_iv(IvGen::Constant(CBCS_CONSTANT_IV))
     .with_pattern((1, 9))
     .with_constant_iv_senc(ConstantIvSenc::Emit);
     let protected_bytes = build_protected_fmp4(&mut media, &cfg);

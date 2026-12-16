@@ -119,9 +119,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         CencScheme::Cbcs,
         KID,
         SubsamplePolicy::Video,
-        IvGen::Counter { base: 0 },
+        IvGen::Constant(CONSTANT_IV),
     )
-    .with_iv(IvGen::Constant(CONSTANT_IV))
     .with_pattern((1, 9));
     let mut pipeline = Pipeline {
         encrypt: CencEncryptStage::new(KEY, cfg)?,

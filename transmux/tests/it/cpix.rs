@@ -794,9 +794,8 @@ fn cbcs_scheme_and_explicit_iv_are_carried_from_cpix() {
         selected.scheme.unwrap_or(CencScheme::Cenc),
         selected.kid,
         SubsamplePolicy::WholeSample,
-        IvGen::Counter { base: 0 },
-    )
-    .with_iv(IvGen::Constant(iv));
+        IvGen::Constant(iv),
+    );
     CencEncryptStage::new(selected.key, cfg).expect("cbcs stage with constant IV");
 }
 
@@ -826,7 +825,6 @@ fn cenc_stage_accepts_the_selected_key() {
         selected.kid,
         SubsamplePolicy::WholeSample,
         IvGen::Counter { base: 0 },
-    )
-    .with_iv(IvGen::Counter { base: 0 });
+    );
     let _stage = CencEncryptStage::new(selected.key, cfg).expect("CencEncryptStage::new");
 }
