@@ -66,10 +66,12 @@ python3 fuzz/seed-corpus.py --stats    # ...and print seeds (public, private, le
 python3 fuzz/seed-corpus.py --check    # validate fixtures and the target table; writes nothing
 ```
 
-`sec_rtmp_server_post_hs` gets a one-byte mode prefix and the post-handshake tail of the RTMP
-publish capture; `sec_srt_link` gets a six-byte config header followed by length/step/datagram
-records built from SRT data packets and a keepalive fixture, so both start past the handshake.
-The RTMP target and its crate regression test share `fuzz/support/rtmp_post_hs.rs`. The RTMP target uses
+`sec_rtmp_server_post_hs` gets a mode byte of 0 or 2 (no scripted commands) and the post-handshake
+tail of the RTMP publish capture, so the capture's own `connect`/`createStream`/`publish` and media
+are reached; `sec_srt_link` gets a six-byte config header followed by length/step/datagram records
+built from SRT data packets and a keepalive fixture, so it starts past the handshake. Both targets
+share their entry with crate tests through `fuzz/support/rtmp_post_hs.rs` and
+`fuzz/support/srt_link.rs`. The RTMP target uses
 `fuzz/dictionaries/dict.rtmp` with its `-dict` argument:
 `cargo +nightly fuzz run sec_rtmp_server_post_hs -- -dict=dictionaries/dict.rtmp`.
 

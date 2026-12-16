@@ -35,6 +35,7 @@ mod rendezvous_round_trip;
 mod retransmit_timestamp;
 mod rfc_vectors;
 mod send_sync;
+mod srt_fuzz_seed;
 mod tokio_crypto_interop;
 mod trait_round_trip;
 mod tsbpd_delivery;

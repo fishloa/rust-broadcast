@@ -752,7 +752,7 @@ def seed_ingest_sessions(check_only: bool) -> dict[str, int]:
             out.mkdir(parents=True, exist_ok=True)
             body = rtmp.read_bytes()[3073:]
             keep["sec_rtmp_server_post_hs"] = set()
-            for mode in (1, 3):
+            for mode in (0, 2):
                 name = f"scenario_mode{mode}"
                 keep["sec_rtmp_server_post_hs"].add(name)
                 (out / name).write_bytes(bytes([mode]) + body)
@@ -760,8 +760,9 @@ def seed_ingest_sessions(check_only: bool) -> dict[str, int]:
 
     srt = REPO / "fixtures/srt/libsrt-keepalive.bin"
     header = bytes([120, 150, 50, 80, 4, 7])
+    gap_header = bytes([1, header[1], header[2], header[3], header[4], header[5]])
     scenarios = {
-        "synthetic_arq": header
+        "synthetic_arq": gap_header
         + srt_record(srt_data_packet(7, b"one"), 4)
         + srt_record(srt_data_packet(8, b"two"), 4)
         + srt_record(srt_data_packet(10, b"gap"), 4, send=True)
