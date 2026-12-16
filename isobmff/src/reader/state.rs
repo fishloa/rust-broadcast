@@ -99,7 +99,7 @@ pub(super) struct FragmentState {
     pub(super) tried_mdats: usize,
     pub(super) before: Vec<crate::box_support::OpaqueBox>,
     pub(super) before_split: usize,
-    pub(super) layout: Option<crate::frag_layout::FragmentLayout>,
+    pub(super) layout: Option<alloc::sync::Arc<crate::frag_layout::FragmentLayout>>,
 }
 
 impl FragmentState {
@@ -220,7 +220,8 @@ pub(super) enum Unresolved {
 /// A fragment whose samples are resolved and waiting to be handed out.
 #[derive(Debug)]
 pub(super) struct ReadyFragment {
-    pub(super) info: FragmentInfo,
+    pub(super) info: Option<FragmentInfo>,
+    pub(super) moof_offset: u64,
     pub(super) prelude: Vec<FragmentPrelude>,
     pub(super) samples: Vec<SampleRef>,
     pub(super) next: usize,

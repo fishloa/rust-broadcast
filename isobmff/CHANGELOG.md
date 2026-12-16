@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `FragmentInfo::layout` and the reader's pending fragment layout are shared handles now, and a resolved fragment's info is moved to the caller instead of copied, so reading a fragmented file no longer deep-copies each fragment's recorded wire layout twice. No layout bytes or field values change (#4946).
 - `ItemWriter::add_item_from_range` takes its already-bounded in-memory file image as `file_bytes`; the error text now names the image instead of a source (#4560).
 
 ### Added

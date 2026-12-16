@@ -833,7 +833,7 @@ pub struct FragmentInfo {
     /// How this fragment states itself: its `tfhd`/`trun` field choices, run
     /// splits, child order and the boxes between it and the previous
     /// fragment. The writer reproduces it byte for byte.
-    pub layout: crate::frag_layout::FragmentLayout,
+    pub layout: alloc::sync::Arc<crate::frag_layout::FragmentLayout>,
     /// The subsegment index (`ssix`, §8.14.4) seen before this fragment,
     /// beside the `sidx`.
     pub subsegment_index: Option<crate::index_boxes::SubsegmentIndexBox>,

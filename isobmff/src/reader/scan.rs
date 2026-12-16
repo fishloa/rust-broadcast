@@ -254,13 +254,14 @@ impl Reader {
             if !ready.emitted || emitted < kept {
                 self.ready = Some(ReadyFragment {
                     info: ready.info,
+                    moof_offset: ready.moof_offset,
                     prelude: ready.prelude,
                     samples,
                     next: emitted.min(kept),
                     emitted: ready.emitted,
                 });
             } else {
-                self.last_fragment = Some((ready.info.moof.offset(), samples));
+                self.last_fragment = Some((ready.moof_offset, samples));
             }
         } else if let Some((offset, samples)) = self.last_fragment.take() {
             self.retime_after_cut(&samples, unit_end)?;
@@ -272,7 +273,7 @@ impl Reader {
                     .fragments
                     .front()
                     .map(|fragment| fragment.offset)
-                    .or_else(|| self.ready.as_ref().map(|ready| ready.info.moof.offset()))
+                    .or_else(|| self.ready.as_ref().map(|ready| ready.moof_offset))
                     .or_else(|| self.last_fragment.as_ref().map(|(offset, _)| *offset))
                     .unwrap_or(unit_end),
             });

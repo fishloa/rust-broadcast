@@ -201,16 +201,16 @@ impl Reader {
         let Some(state) = self.fragments.pop_front() else {
             return Ok(());
         };
-        let Some(moof) = state.moof.as_ref() else {
+        if state.moof.is_none() {
             return Ok(());
-        };
+        }
         let at_end = self.config.total_len.is_some_and(|total| self.pos >= total);
         let partial = unresolved == Unresolved::Fail && at_end && self.tolerated();
         #[cfg(feature = "scan-counters")]
         {
             self.fragment_resolutions += 1;
         }
-        let first = self.resolve_fragment(&state, &state.mdats, moof, partial);
+        let first = self.resolve_fragment(&state, &state.mdats, partial);
         if let Err(Error::ArithmeticOverflow { what }) = &first {
             if !self.tolerated() {
                 return first.map(|_| ());
@@ -226,7 +226,7 @@ impl Reader {
         if incomplete
             && unresolved == Unresolved::Fail
             && let Some(all) = self.with_earlier_mdats(&state)
-            && let Ok(resolved) = self.resolve_fragment(&state, &all, moof, false)
+            && let Ok(resolved) = self.resolve_fragment(&state, &all, false)
         {
             if self.config.source == Source::ForwardOnly {
                 self.warn(Warning::FragmentDataBehindPosition {
@@ -244,7 +244,9 @@ impl Reader {
             let total = self.behind_claimed.saturating_add(claimed);
             if total <= allowance {
                 self.behind_claimed = total;
-                return self.accept_resolved(&state, moof, resolved);
+                let mut state = state;
+                state.layout = None;
+                return self.accept_resolved(&state, resolved);
             }
         }
         let resolved = match first {
@@ -272,7 +274,9 @@ impl Reader {
                 return Err(err);
             }
         };
-        self.accept_resolved(&state, moof, resolved)
+        let mut state = state;
+        state.layout = None;
+        self.accept_resolved(&state, resolved)
     }
 
     pub(super) fn clear_pending_fragment_meta(&mut self) {
@@ -302,16 +306,18 @@ impl Reader {
     pub(super) fn accept_resolved(
         &mut self,
         state: &FragmentState,
-        moof: &MovieFragmentBox,
         mut resolved: ResolvedFragment,
     ) -> Result<()> {
+        let Some(moof) = state.moof.as_ref() else {
+            return Err(Error::InvalidInput("a resolved fragment has no moof"));
+        };
         if !resolved.samples.is_empty()
             && resolved
                 .samples
                 .iter()
                 .all(|sample| sample.offset < state.offset)
         {
-            let layout = &mut resolved.info.layout;
+            let layout = alloc::sync::Arc::make_mut(&mut resolved.info.layout);
             layout.media = crate::frag_layout::MediaPlacement::BeforeMoof;
             let split = state.before_split.min(layout.before.len());
             layout.between = layout.before.split_off(split);
@@ -324,7 +330,14 @@ impl Reader {
                     None => delivered.push((sample.track, 1)),
                 }
             }
-            resolved.info.layout = resolved.info.layout.clone().truncated_to(&delivered);
+            resolved.info.layout = alloc::sync::Arc::new(
+                resolved
+                    .info
+                    .layout
+                    .as_ref()
+                    .clone()
+                    .truncated_to(&delivered),
+            );
         }
         let mut undeclared = alloc::collections::BTreeSet::new();
         for traf in &moof.traf {
@@ -375,7 +388,8 @@ impl Reader {
         }
         self.last_fragment = None;
         let fragment = ReadyFragment {
-            info: resolved.info,
+            moof_offset: resolved.info.moof.offset(),
+            info: Some(resolved.info),
             prelude: core::mem::take(&mut self.pending_prelude),
             samples: resolved.samples,
             next: 0,
@@ -658,9 +672,11 @@ impl Reader {
         &self,
         state: &FragmentState,
         mdats: &[MdatRange],
-        moof: &MovieFragmentBox,
         partial: bool,
     ) -> Result<ResolvedFragment> {
+        let Some(moof) = state.moof.as_ref() else {
+            return Err(Error::InvalidInput("a resolved fragment has no moof"));
+        };
         // The fragment's own media: a sample must live inside one of these
         // payloads, so non-overlapping samples cannot total more than they do.
         let budget = Self::payload_bytes(mdats);
@@ -819,7 +835,9 @@ impl Reader {
                 let ready = self.ready.as_mut()?;
                 if !ready.emitted {
                     ready.emitted = true;
-                    return Some(FragmentStep::Fragment(ready.info.clone()));
+                    if let Some(info) = ready.info.take() {
+                        return Some(FragmentStep::Fragment(info));
+                    }
                 }
                 if let Some(sample) = ready.samples.get(ready.next).cloned() {
                     ready.next += 1;
@@ -827,7 +845,7 @@ impl Reader {
                 }
             }
             let ready = self.ready.take()?;
-            self.last_fragment = Some((ready.info.moof.offset(), ready.samples));
+            self.last_fragment = Some((ready.moof_offset, ready.samples));
             self.ready = self.ready_queue.pop_front();
         }
     }
