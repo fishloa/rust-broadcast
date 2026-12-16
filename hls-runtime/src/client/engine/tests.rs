@@ -1084,7 +1084,7 @@ fn init_slots_are_capped() {
             byte_range: None,
             extra_attrs: Vec::new(),
         };
-        match client.init_for_map(&map) {
+        match client.init_for_map(&broadcast_hls::SharedMap::new(map.clone())) {
             Ok(slot) => {
                 client
                     .msn_init
@@ -1589,7 +1589,7 @@ fn an_init_in_flight_is_never_evicted_and_a_full_table_refuses_a_new_map() {
         extra_attrs: Vec::new(),
     };
     assert!(matches!(
-        client.init_for_map(&map),
+        client.init_for_map(&broadcast_hls::SharedMap::new(map.clone())),
         Err(Error::InitSlotsFull { max: 2 })
     ));
     assert!(client.inits.contains_key(&0) && client.inits.contains_key(&1));
@@ -1598,7 +1598,7 @@ fn an_init_in_flight_is_never_evicted_and_a_full_table_refuses_a_new_map() {
         .delivered_segments
         .insert(broadcast_hls::MediaSequence::new(7));
     client
-        .init_for_map(&map)
+        .init_for_map(&broadcast_hls::SharedMap::new(map.clone()))
         .expect("a delivered slot makes room");
     assert!(client.inits.contains_key(&0), "the one in flight stays");
     assert!(!client.inits.contains_key(&1));

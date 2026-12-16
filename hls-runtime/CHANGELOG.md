@@ -9,6 +9,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- HLS key resolution follows `broadcast_hls::SharedKey`, so a large `EXT-X-KEY` URI or `KEYFORMAT` is held once rather than once per segment (#4938).
+- Playlist map handling compares shared handles by source before falling back to value comparison and resolves a repeated initialization-section URI once per playlist, so a large `EXT-X-MAP` costs one comparison and one URL parse per reload (#4938).
 - Playlist handling builds on `broadcast_hls::SharedMap`, so a large `EXT-X-MAP` is held once rather than once per segment (#4938).
 
 ### Documentation
