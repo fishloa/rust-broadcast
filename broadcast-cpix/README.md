@@ -63,13 +63,21 @@ The caller unwraps the 256-bit document key and the MAC key from
 `DeliveryData/DocumentKey` and `MACMethod/Key` with its RSA private key and
 passes both in `DeliveryKeys::new(document_key, mac_key)`; this crate has no
 RSA dependency and never prints key material in `Debug`.
-`crypto::decrypt_content_key(doc, index, Some(&keys))` requires
+`crypto::decrypt_content_key(doc, index, Some(&keys), transport)` requires
 `MACMethod@Algorithm` to be HMAC-SHA512 and checks the RSA wrapping algorithm
 (RSA-OAEP-MGF1P, or the §9.4 default when absent). It verifies HMAC-SHA512
 over each `CipherValue` before AES-256-CBC decryption and returns
-`Error::MacMismatch { kid }` when a MAC fails. Clear `PlainValue` keys are
-returned as-is, including in documents with no delivery data. There is no
-AES-MAC-key-under-document-key fallback.
+`Error::MacMismatch { kid }` when a MAC fails.
+
+**Key-to-KID binding.** `ValueMAC` covers `CipherValue` only, never the KID.
+In an unsigned document two keys can be swapped between KIDs undetected: the
+binding is trustworthy only in a signed document or over an authenticated
+transport. This crate records `ds:Signature` but never verifies it, so the
+caller must pass `Some(TrustedTransport::attested())` for an unsigned document;
+`None` returns `Error::UntrustedTransport`. A `PlainValue` key in a document
+that also carries `DeliveryData` is refused with
+`Error::PlainValueWithDeliveryData`. There is no AES-MAC-key-under-document-key
+fallback.
 
 ## Test oracle
 
@@ -84,7 +92,8 @@ real Cert1 document and MAC keys unwrapped by openssl. The API is all-or-nothing
 the first bad MAC stops the call; the isolation test appends a cloned key with a
 corrected MAC (computed with openssl as an independent oracle) and shows the
 remaining key decrypts after removing the bad one. Clear `PlainValue`-only
-documents pass `None` instead of keys. Tests run whenever openssl and xmllint
+documents pass `None` instead of keys and an explicit transport attestation.
+Tests run whenever openssl and xmllint
 are installed; missing binaries skip loudly, and `REQUIRE_OPENSSL=1`,
 `REQUIRE_XMLLINT=1` or `REQUIRE_PRIVATE_FIXTURES=1` make absence a hard failure.
 The OpenSSL test obtains document and MAC keys with `openssl pkcs12` and

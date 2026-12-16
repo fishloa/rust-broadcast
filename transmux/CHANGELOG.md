@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- BREAKING: `cpix::plan` takes a required `Option<broadcast_cpix::TrustedTransport>`. An unsigned CPIX document is refused unless the caller attests an authenticated transport, and a `PlainValue` key in a document with `DeliveryData` is refused (#4971).
 - HLS playlist builders wrap `EXT-X-MAP` in `broadcast_hls::SharedMap`, sharing one init-section value across the segments it applies to (#4938).
 
 ### Added

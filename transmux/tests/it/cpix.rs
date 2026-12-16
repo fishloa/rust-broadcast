@@ -8,7 +8,7 @@
 #![cfg(feature = "cpix")]
 
 use broadcast_core::cenc::CencScheme;
-use broadcast_cpix::{DeliveryKeys, Limits, Profile, parse_str};
+use broadcast_cpix::{DeliveryKeys, Limits, Profile, TrustedTransport, parse_str};
 use std::process::Command;
 use test_fixtures::process::{
     REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool, require_tool_probed, tool,
@@ -403,6 +403,7 @@ fn encrypted_document_without_real_keys_is_a_typed_error() {
         &document,
         0,
         Some(&DeliveryKeys::new([0; 32], vec![0; 64])),
+        Some(TrustedTransport::attested()),
         &facts,
         &xml_limits(),
     )
@@ -687,8 +688,15 @@ fn cpix_selected_key_and_pssh_decrypt_with_bento4_and_gpac() {
     let doc = parse_str(&text, &limits()).expect("parse EncryptedContentKeys.xml with added rule");
     let delivery_keys = cert1_delivery_keys(&doc);
     let facts = [TrackFacts::new(false).with_channels(2)];
-    let plan = plan(&doc, 0, Some(&delivery_keys), &facts, &xml_limits())
-        .expect("decrypt real Cert1 keys");
+    let plan = plan(
+        &doc,
+        0,
+        Some(&delivery_keys),
+        Some(TrustedTransport::attested()),
+        &facts,
+        &xml_limits(),
+    )
+    .expect("decrypt real Cert1 keys");
     let selected = &plan.tracks[0];
     assert_eq!(kid_text(selected.kid), ORACLE_KID);
     assert_eq!(
@@ -779,6 +787,7 @@ fn cbcs_scheme_and_explicit_iv_are_carried_from_cpix() {
         &document,
         0,
         None,
+        Some(TrustedTransport::attested()),
         &[TrackFacts::new(false).with_channels(2)],
         &xml_limits(),
     )
@@ -815,6 +824,7 @@ fn cenc_stage_accepts_the_selected_key() {
         &doc,
         0,
         None,
+        Some(TrustedTransport::attested()),
         &[TrackFacts::new(false).with_channels(2)],
         &xml_limits(),
     )

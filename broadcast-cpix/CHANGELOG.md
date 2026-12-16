@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- BREAKING: `decrypt_content_key` takes a required `Option<TrustedTransport>`. An
+  unsigned document is refused with `Error::UntrustedTransport` unless the caller
+  explicitly attests an authenticated transport; signatures are recorded but
+  never verified. A clear `PlainValue` key in a document with `DeliveryData` is
+  refused with `Error::PlainValueWithDeliveryData`, because `ValueMAC` covers
+  only `CipherValue`, not the KID it is filed under. Crate docs and README state
+  the key-to-KID binding gap.
 - `decrypt_content_key` takes `Option<&DeliveryKeys>`: `None` is only for clear
   `PlainValue`-only documents; `Some` requires both unwrapped keys. The
   `all_content_keys` alias was removed. `ContentKey` equality now includes the
