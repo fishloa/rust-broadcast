@@ -1,5 +1,16 @@
 use super::*;
 
+fn remember_seen(seen: &mut BTreeMap<u64, u32>, value: u64, max: usize) {
+    if max == 0 {
+        return;
+    }
+    if !seen.contains_key(&value) && seen.len() >= max {
+        seen.pop_first();
+    }
+    let entry = seen.entry(value).or_insert(0);
+    *entry = entry.saturating_add(1);
+}
+
 impl Reader {
     /// Create a reader. It issues its first [`Step::Need`] from the first
     /// [`Reader::step`].
@@ -54,8 +65,8 @@ impl Reader {
             first_sidx: None,
             first_ssix: None,
             last_ssix_offset: None,
-            seen_sidx_times: Vec::new(),
-            seen_sidx_offsets: Vec::new(),
+            seen_sidx_times: BTreeMap::new(),
+            seen_sidx_offsets: BTreeMap::new(),
             between: Vec::new(),
             pre_moov_between: 0,
             between_at_mdat: 0,
@@ -1002,18 +1013,23 @@ impl Reader {
         bytes: &[u8],
         carried: OpaqueBox,
     ) {
-        let repeated = self.seen_sidx_offsets.contains(&range.offset());
+        let repeated = self.seen_sidx_offsets.contains_key(&range.offset());
         let repeated = repeated
             || self
                 .seen_sidx_times
-                .contains(&index.earliest_presentation_time)
+                .contains_key(&index.earliest_presentation_time)
             || self
                 .index
                 .per_fragment_index
                 .iter()
                 .any(|slot| slot.first().is_some_and(|first| first.data == carried.data));
-        self.seen_sidx_offsets.push(range.offset());
-        self.seen_sidx_times.push(index.earliest_presentation_time);
+        let max = self.config.limits.max_remembered_indexes;
+        remember_seen(&mut self.seen_sidx_offsets, range.offset(), max);
+        remember_seen(
+            &mut self.seen_sidx_times,
+            index.earliest_presentation_time,
+            max,
+        );
 
         if self.sidx_count > 0 && !repeated {
             if self.index.per_fragment_index.len() < self.config.limits.max_remembered_indexes {
@@ -1303,8 +1319,8 @@ mod repeated_sidx_tests {
         reader.accept_index(range, &bytes).expect("first index");
         reader.accept_index(range, &bytes).expect("repeated index");
         assert_eq!(reader.sidx_count, 2);
-        assert_eq!(reader.seen_sidx_offsets, [0, 0]);
-        assert_eq!(reader.seen_sidx_times.len(), 2);
+        assert_eq!(reader.seen_sidx_offsets.get(&0), Some(&2));
+        assert_eq!(reader.seen_sidx_times.len(), 1);
         assert!(
             reader.index.per_fragment_index.is_empty(),
             "a repeated index does not open another carried slot"

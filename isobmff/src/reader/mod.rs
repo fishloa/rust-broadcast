@@ -28,7 +28,7 @@
 //! and ISO/IEC 14496-12:2026 §4.2, §8.2-§8.7
 //! (`private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`).
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use broadcast_core::range::ByteRange;
