@@ -10,7 +10,7 @@ use super::{
     Fragment, FragmentOptions, FragmentTrack, SampleData, SampleMeta, SegmentBrands,
     TREX_DEFAULT_DESCRIPTION_INDEX, TrackSetup, TrexDefaults,
 };
-use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE};
+use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, LARGESIZE_SIZE};
 use crate::cenc::{
     MultiKeySampleInfo, SAIO, SAIZ, SENC, SampleEncryptionEntry, SampleEncryptionGroupEntry,
 };
@@ -30,7 +30,7 @@ use crate::movie_fragment::{
     TrackFragmentBaseMediaDecodeTimeBox, TrackFragmentBox, TrackFragmentHeaderBox,
     TrackFragmentRunBox, TrafChild, TrunSample, aux_info_type_of, aux_info_type_parameter_of,
 };
-use crate::segments::{MOOF, MediaDataBox, SegmentTypeBox};
+use crate::segments::{MOOF, SegmentTypeBox};
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -716,12 +716,7 @@ pub fn fragmented_segment(
     }
     prefix.extend_from_slice(&emsg_bytes);
     let payload_len = mdat_payload_len(&moof, tracks)?;
-    let mdat_header = MediaDataBox {
-        data: Vec::new(),
-        largesize: false,
-        to_end: false,
-    };
-    let mdat_header_len = mdat_header.serialized_len();
+    let mdat_header_len = mdat_header_len(payload_len)?;
     let media_first = options
         .layout
         .is_some_and(|layout| layout.media == MediaPlacement::BeforeMoof);
@@ -1420,22 +1415,37 @@ fn write_mdat(
     Ok(())
 }
 
-fn write_mdat_header(out: &mut Vec<u8>, payload_len: usize) -> Result<()> {
+fn mdat_header_len(payload_len: usize) -> Result<usize> {
     let total = BOX_HEADER_MIN_SIZE
         .checked_add(payload_len)
         .ok_or(Error::InvalidInput(
             "mdat length overflows the address space",
         ))?;
     if total <= u32::MAX as usize {
+        Ok(BOX_HEADER_MIN_SIZE)
+    } else {
+        Ok(BOX_HEADER_MIN_SIZE + LARGESIZE_SIZE)
+    }
+}
+
+fn write_mdat_header(out: &mut Vec<u8>, payload_len: usize) -> Result<()> {
+    let header_len = mdat_header_len(payload_len)?;
+    let total = header_len
+        .checked_add(payload_len)
+        .ok_or(Error::InvalidInput(
+            "mdat length overflows the address space",
+        ))?;
+    if header_len == BOX_HEADER_MIN_SIZE {
         let size = broadcast_core::len::fit_u32(total, "mdat size")?;
         out.extend_from_slice(&size.to_be_bytes());
+        out.extend_from_slice(&crate::segments::MDAT);
     } else {
         out.extend_from_slice(&1u32.to_be_bytes());
+        out.extend_from_slice(&crate::segments::MDAT);
         let total =
             u64::try_from(total).map_err(|_| Error::InvalidInput("mdat length overflows"))?;
         out.extend_from_slice(&total.to_be_bytes());
     }
-    out.extend_from_slice(&crate::segments::MDAT);
     Ok(())
 }
 
@@ -2187,6 +2197,26 @@ mod tests {
     fn a_trun_data_offset_out_of_range_is_a_typed_fragment_limit() {
         let error = offset_from_base(0, i64::MAX).expect_err("out of range");
         assert!(matches!(error, Error::FragmentTooLarge { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn mdat_header_len_matches_a_largesize_header() {
+        let payload_len = u32::MAX as usize - BOX_HEADER_MIN_SIZE + 1;
+        let header_len = mdat_header_len(payload_len).expect("header length");
+        let mut header = Vec::new();
+        write_mdat_header(&mut header, payload_len).expect("header");
+        assert_eq!(header.len(), header_len, "offsets use the written header");
+        assert_eq!(
+            u32::from_be_bytes(header[..4].try_into().expect("size")),
+            1,
+            "a payload past 32 bits uses largesize"
+        );
+        assert_eq!(&header[4..8], &crate::segments::MDAT);
+        assert_eq!(
+            u64::from_be_bytes(header[8..16].try_into().expect("largesize")),
+            u64::try_from(BOX_HEADER_MIN_SIZE + LARGESIZE_SIZE + payload_len).expect("size")
+        );
+        assert!(header_len > BOX_HEADER_MIN_SIZE);
     }
 
     #[test]

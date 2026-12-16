@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `fragmented_segment` writes `moof`, the `mdat` header and the samples straight into one output buffer, choosing the 64-bit `mdat` header when the payload needs it, so a fragment's media is copied once instead of four times. Bytes for unprotected fragments are unchanged (#4947).
+- `fragmented_segment` writes `moof`, the `mdat` header and the samples straight into one output buffer, choosing the 64-bit `mdat` header when the payload needs it, so a fragment's media is copied once instead of four times. `moof_offset` and the derived `trun` offsets use the real header width on both the moof-first and media-first paths. Bytes for unprotected fragments are unchanged (#4947).
 - `ItemWriter::add_item_from_range` takes its already-bounded in-memory file image as `file_bytes`; the error text now names the image instead of a source (#4560).
 
 ### Added
