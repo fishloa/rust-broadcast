@@ -219,6 +219,10 @@ enum Message {
         conn: ConnId,
         error: Option<String>,
     },
+    Refused {
+        conn: ConnId,
+        error: String,
+    },
 }
 
 /// What a failed or stalled attempt is reported as, chosen by the source.
@@ -280,10 +284,10 @@ pub(crate) struct SessionStep {
     stalled_seen: bool,
     finite: bool,
     transport_error: Option<String>,
-    /// A refused datagram send reports an earlier datagram's ICMP error, so it counts against
-    /// the attempt only while the session keeps the connection: the session's own close of it
-    /// already says how the connection ended (#4964).
-    send_errors: BTreeMap<ConnId, String>,
+    /// A refused datagram send or read reports an earlier datagram's ICMP error, so it counts
+    /// against the attempt only while the session keeps the connection: the session's own close
+    /// of it already says how the connection ended (#4964).
+    datagram_errors: BTreeMap<ConnId, String>,
     #[cfg(all(test, feature = "whip", feature = "whep"))]
     injected_events: std::collections::VecDeque<Event>,
     #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -354,7 +358,7 @@ impl SessionStep {
             stalled_seen: false,
             finite: false,
             transport_error: None,
-            send_errors: BTreeMap::new(),
+            datagram_errors: BTreeMap::new(),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
             injected_events: std::collections::VecDeque::new(),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -508,11 +512,11 @@ impl SessionStep {
                 } else if let Some(socket) = self.sockets.get(&conn)
                     && let Err(e) = socket.send(&bytes).await
                 {
-                    self.send_errors.insert(conn, e.to_string());
+                    self.datagram_errors.insert(conn, e.to_string());
                 }
             }
             Action::Close { conn } => {
-                self.send_errors.remove(&conn);
+                self.datagram_errors.remove(&conn);
                 self.writers.remove(&conn);
                 self.sockets.remove(&conn);
                 if let Some(task) = self.requests.remove(&conn) {
@@ -575,12 +579,18 @@ impl SessionStep {
                 self.requests.remove(&conn);
                 self.sockets.remove(&conn);
                 self.writers.remove(&conn);
-                let refused_send = self.send_errors.remove(&conn);
-                if let Some(error) = error.as_ref().or(refused_send.as_ref()) {
+                let held = self.datagram_errors.remove(&conn);
+                if let Some(error) = error.as_ref().or(held.as_ref()) {
                     self.transport_error = Some(error.clone());
                 }
                 self.session
                     .on_closed(conn, error.map(TransportError::from), now);
+                false
+            }
+            Message::Refused { conn, error } => {
+                if self.sockets.contains_key(&conn) {
+                    self.datagram_errors.insert(conn, error);
+                }
                 false
             }
         }
@@ -692,8 +702,8 @@ impl SessionStep {
     fn reconnect_verdict(&self) -> Verdict {
         let failed = |reason: String| Verdict::Failed(MultimuxError::Connect { reason });
         let what = self.labels.what;
-        let refused_send = self.send_errors.values().next();
-        if let Some(error) = self.transport_error.as_ref().or(refused_send) {
+        let held = self.datagram_errors.values().next();
+        if let Some(error) = self.transport_error.as_ref().or(held) {
             failed(format!("{what} stream read: {error}"))
         } else if !self.media_seen {
             failed(format!(
@@ -958,6 +968,10 @@ async fn receive(socket: std::sync::Arc<UdpSocket>, conn: ConnId, tx: mpsc::Send
             Ok(n) => Message::Data {
                 conn,
                 bytes: buf[..n].to_vec(),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => Message::Refused {
+                conn,
+                error: e.to_string(),
             },
             Err(e) => {
                 let _ = tx
@@ -1630,7 +1644,7 @@ mod tests {
             })
             .await
             .expect("a send is performed");
-            if step.send_errors.contains_key(&conn) {
+            if step.datagram_errors.contains_key(&conn) {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1677,11 +1691,13 @@ mod tests {
         );
     }
 
+    /// A datagram connection whose peer port is closed, read by the host's own receive task,
+    /// and the first message that task sends: the refused read a datagram to the closed port
+    /// provokes. Returns the connection, that message and the closed peer address.
     #[cfg(all(test, feature = "whip", feature = "whep"))]
-    #[tokio::test]
-    async fn a_refused_read_without_a_clean_end_fails_the_reconnect() {
-        let mut step = open_step(false);
-        let (conn, socket) = refused_socket(&mut step).await;
+    async fn refused_read(step: &mut SessionStep) -> (ConnId, Message, std::net::SocketAddr) {
+        let (conn, socket) = refused_socket(step).await;
+        let peer = socket.peer_addr().expect("peer");
         step.sockets.remove(&conn);
         step.register_socket(conn, std::sync::Arc::into_inner(socket).expect("one owner"));
         let message = tokio::time::timeout(Duration::from_secs(5), async {
@@ -1699,19 +1715,93 @@ mod tests {
         .await
         .expect("the receive task reports the refused read");
         assert!(
-            matches!(&message, Message::Closed { error: Some(e), .. } if e.contains("refused")),
-            "the receive task ends on the refused read"
+            matches!(&message, Message::Refused { conn: read, .. } if *read == conn),
+            "the receive task reports the refusal and keeps the connection open"
         );
-        step.apply(message);
+        (conn, message, peer)
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    async fn verdict_after_reconnect(step: &mut SessionStep) -> Verdict {
         step.inject_events([
             Event::Tracks(vec![spec(1, false)]),
             Event::Status(Status::Reconnecting { attempt: 0 }),
         ]);
-        let verdict = step.drain_events(&mut test_driver()).await;
+        step.drain_events(&mut test_driver()).await
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn a_refused_read_before_the_sessions_clean_close_is_a_clean_end() {
+        let mut step = open_step(false);
+        let (conn, message, _) = refused_read(&mut step).await;
+        step.apply(message);
+        step.perform(Action::Close { conn })
+            .await
+            .expect("the close is performed");
+        let verdict = verdict_after_reconnect(&mut step).await;
+        assert!(
+            matches!(verdict, Verdict::Ended),
+            "the peer's clean shutdown ends the attempt cleanly, got {:?}",
+            connect_reason(&verdict)
+        );
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn a_refused_read_after_the_sessions_clean_close_is_ignored() {
+        let mut step = open_step(false);
+        let (conn, message, _) = refused_read(&mut step).await;
+        step.perform(Action::Close { conn })
+            .await
+            .expect("the close is performed");
+        assert!(
+            !step.sockets.contains_key(&conn) && !step.requests.contains_key(&conn),
+            "the session's close deregisters the connection before its refused read is applied"
+        );
+        step.apply(message);
+        let verdict = verdict_after_reconnect(&mut step).await;
+        assert!(
+            matches!(verdict, Verdict::Ended),
+            "a read error on a closed connection is not the attempt's, got {:?}",
+            connect_reason(&verdict)
+        );
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn a_refused_read_without_a_clean_end_fails_the_reconnect() {
+        let mut step = open_step(false);
+        let (_, message, _) = refused_read(&mut step).await;
+        step.apply(message);
+        let verdict = verdict_after_reconnect(&mut step).await;
         assert!(
             connect_reason(&verdict).is_some_and(|r| r.contains("refused")),
             "a refused read is a failed attempt the supervisor reconnects, got {:?}",
             connect_reason(&verdict)
+        );
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn a_datagram_after_a_refused_read_is_still_received() {
+        let mut step = open_step(false);
+        let (conn, _, peer) = refused_read(&mut step).await;
+        let back = UdpSocket::bind(peer).await.expect("rebind the peer port");
+        let local = step
+            .sockets
+            .get(&conn)
+            .expect("live")
+            .local_addr()
+            .expect("addr");
+        back.send_to(b"shutdown", local).await.expect("send");
+        let message = tokio::time::timeout(Duration::from_secs(5), step.rx.recv())
+            .await
+            .expect("the receive task kept reading")
+            .expect("a message");
+        assert!(
+            matches!(&message, Message::Data { bytes, .. } if bytes == b"shutdown"),
+            "the datagram queued behind a refused read reaches the session"
         );
     }
 

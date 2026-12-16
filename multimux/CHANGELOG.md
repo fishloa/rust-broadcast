@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- An SRT caller whose listener shuts down cleanly now ends `Ok(())` even when one of its last datagrams was refused by the listener's already-closed port: a refused datagram send counts against the attempt only while the session keeps that connection, so the session's own clean close is no longer turned into `Connection refused`. A refused send or read on a connection the session has not closed still fails the attempt (#4964).
+- An SRT caller whose listener shuts down cleanly now ends `Ok(())` even when the listener's already-closed port refused one of its last datagrams: a refused datagram send or read counts against the attempt only while the session keeps that connection, so the session's own clean close is no longer turned into `Connection refused`, and a refused read no longer ends the datagram receive task, so the datagram behind it (Linux reports the refusal on the next `recv`, ahead of queued data) still reaches the session. A refused send or read on a connection the session has not closed still fails the attempt (#4964).
 
 ### Changed
 
