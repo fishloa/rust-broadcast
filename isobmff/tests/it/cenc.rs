@@ -862,8 +862,9 @@ fn fragmented_senc_subsamples_reach_the_reader() {
     use isobmff::ReaderConfig;
     use isobmff::driver::{DriverStep, FileReader};
 
-    let path = test_fixtures::conformance("isobmff/tests/it/cenc.rs")
-        .expect("the conformance corpus is checked out");
+    let Some(path) = test_fixtures::conformance("isobmff/tests/it/cenc.rs") else {
+        return;
+    };
     let file = std::fs::File::open(
         path.join("data/file_features")
             .join("under_consideration/cenc/video_cenc_roll_frag1s.mp4"),
