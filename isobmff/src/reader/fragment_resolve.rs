@@ -331,9 +331,10 @@ impl Reader {
                     None => delivered.push((sample.track, 1)),
                 }
             }
-            if let Some(layout) = alloc::sync::Arc::get_mut(&mut resolved.info.layout) {
-                layout.truncate_to(&delivered);
-            }
+            crate::frag_layout::FragmentLayout::truncate_shared(
+                &mut resolved.info.layout,
+                &delivered,
+            );
         }
         let mut undeclared = alloc::collections::BTreeSet::new();
         for traf in &moof.traf {
