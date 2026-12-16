@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Changed
 
+- H.264 access-unit classification skips the full slice-header walk when the SPS has `frame_mbs_only_flag = 1`: `field_pic_flag` is absent then, so a progressive picture is always a frame. The TS read path retires 12.3% fewer instructions on the progressive capture; field/MBAFF classification and every fixture test are unchanged (#4950).
+
 - VP9 frame parsing now requires a caller-held `Vp9StreamState` and `Vp9Limits`; every frame applies `refresh_frame_flags`, an inter frame with an unknown reference is a typed error, inferred colour leaves `color_range` unknown, segmentation probabilities and feature data are retained (#4543).
 
 - RBSP emulation-prevention unescape and escape copy clean spans between byte-pattern matches instead of pushing one byte at a time (64 KiB NAL: unescape 423 µs → 15.5 µs, −96%; escape 176 µs → 39.7 µs, −69%; byte-identical output).
