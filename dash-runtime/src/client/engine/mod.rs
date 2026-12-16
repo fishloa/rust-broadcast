@@ -737,10 +737,10 @@ impl DashClient {
         for n in notices {
             self.notice_once(n);
         }
+        self.prune_alt_events(&alt_periods, &alt_events);
         for (period, event, status) in received {
             self.receive_alt_event(period, event, status);
         }
-        self.prune_alt_events(&alt_periods, &alt_events);
         self.selections_seen
             .retain(|key| selection_keys.contains(key));
         self.supplementary_seen

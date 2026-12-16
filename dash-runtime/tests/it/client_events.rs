@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use broadcast_core::stage::Instant;
 use dash_runtime::ari::AriIndex;
-use dash_runtime::client::{Action, DashClient, Notice, Output};
+use dash_runtime::client::{Action, DashClient, DashClientConfig, Notice, Output};
 use dash_runtime::nonlinear::callback_url;
 use dash_runtime::supplementary::{ProcessingInfoError, VvcProcessingInfo};
 use isobmff::cmaf_ari::{AriTrackChunk, CmafAriConfigurationBox, CmafAriSample};
@@ -146,7 +146,7 @@ fn an_unknown_event_scheme_is_still_reported_ignored() {
 /// with id 11 replaceable (`processingInfo="1 11"`).
 #[test]
 fn hand_built_supplementary_video_preselection_is_dispatched() {
-    let out = outputs_of(b"<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" minBufferTime=\"PT1S\" mediaPresentationDuration=\"PT10S\"><Period id=\"p\"><AdaptationSet id=\"1\" mimeType=\"video/mp4\"><SegmentTemplate timescale=\"1\" duration=\"2\" initialization=\"i.mp4\" media=\"$Number$.m4s\"/><Representation id=\"m\" bandwidth=\"1\" codecs=\"vvc1.1.L51.CQA.O1+3\"/></AdaptationSet><AdaptationSet id=\"2\" mimeType=\"video/mp4\"><SegmentTemplate timescale=\"1\" duration=\"2\" initialization=\"j.mp4\" media=\"s$Number$.m4s\"/><Representation id=\"s\" bandwidth=\"1\" codecs=\"vvc1.1.L51.CQA.O1+3\"/></AdaptationSet><Preselection id=\"9\" preselectionComponents=\"1 2\" codecs=\"vvc1.1.L51.CQA.O1+3\"><SupplementalProperty schemeIdUri=\"urn:mpeg:dash:supv:2022\"><SupVideoInfo processingInfo=\"1 11\"/></SupplementalProperty></Preselection></Period></MPD>");
+    let out = outputs_of(b"<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" minBufferTime=\"PT1S\" mediaPresentationDuration=\"PT10S\"><Period id=\"p\"><AdaptationSet id=\"1\" mimeType=\"video/mp4\"><SegmentTemplate timescale=\"1\" duration=\"2\" initialization=\"i.mp4\" media=\"$Number$.m4s\"/><Representation id=\"m\" bandwidth=\"1\" codecs=\"avc1.4d400d\"/></AdaptationSet><AdaptationSet id=\"2\" mimeType=\"video/mp4\"><SegmentTemplate timescale=\"1\" duration=\"2\" initialization=\"j.mp4\" media=\"s$Number$.m4s\"/><Representation id=\"s\" bandwidth=\"1\" codecs=\"avc1.4d400d\"/></AdaptationSet><Preselection id=\"9\" preselectionComponents=\"1 2\" codecs=\"avc1.4d400d\"><SupplementalProperty schemeIdUri=\"urn:mpeg:dash:supv:2022\"><SupVideoInfo processingInfo=\"1 11\"/></SupplementalProperty></Preselection></Period></MPD>");
     let video = out
         .iter()
         .find_map(|o| match o {
@@ -266,4 +266,74 @@ fn the_callback_keeps_the_contact_url_query() {
             .as_str(),
         "http://c.test/n/4/selection?token=t1&parameter=blue"
     );
+}
+
+fn seen_events_mpd(publish: &str, with_events: bool) -> Vec<u8> {
+    let events = if with_events {
+        "<EventStream schemeIdUri=\"urn:mpeg:dash:nonlinearplayback:2020\" value=\"urn:x:ui\"><Event presentationTime=\"1\" duration=\"2\"><SelectionInfo selectionInfo=\"choose\" contactURL=\"http://cdn.test/\"><Selection parameter=\"1\" data=\"blue\"/></SelectionInfo></Event></EventStream>"
+    } else {
+        ""
+    };
+    let preselection = if with_events {
+        "<Preselection id=\"9\" preselectionComponents=\"1\" codecs=\"avc1.4d400d\"><SupplementalProperty schemeIdUri=\"urn:mpeg:dash:supv:2022\"><SupVideoInfo processingInfo=\"1 11\"/></SupplementalProperty></Preselection>"
+    } else {
+        ""
+    };
+    format!(
+        "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\" availabilityStartTime=\"1970-01-01T00:00:00Z\" publishTime=\"{publish}\" minimumUpdatePeriod=\"PT1S\" timeShiftBufferDepth=\"PT60S\" minBufferTime=\"PT1S\"><Period id=\"p\" start=\"PT0S\">{events}<AdaptationSet id=\"1\" mimeType=\"video/mp4\"><SegmentTemplate timescale=\"1\" duration=\"2\" initialization=\"i.mp4\" media=\"$Number$.m4s\"/><Representation id=\"m\" bandwidth=\"1\" codecs=\"avc1.4d400d\"/></AdaptationSet>{preselection}</Period></MPD>"
+    )
+    .into_bytes()
+}
+
+#[test]
+fn seen_selection_and_preselection_state_is_pruned_on_refresh() {
+    let mut client = DashClient::new(DashClientConfig::new(
+        Url::parse("http://dash.test/live.mpd").unwrap(),
+        test_harness::dash::dash_config(),
+        test_harness::dash::pull_limits(),
+    ));
+    let wall: jiff::Timestamp = "1970-01-01T00:00:40Z".parse().unwrap();
+    client.set_wall_clock(wall, Instant::ZERO);
+    let mut now_us = 0u64;
+    while let Some(action) = client.poll(Instant::ZERO) {
+        assert!(matches!(action, Action::FetchMpd { .. }));
+    }
+    let mut counts = Vec::new();
+    for (index, (publish, with_events)) in [
+        ("1970-01-01T00:00:40Z", true),
+        ("1970-01-01T00:00:41Z", false),
+        ("1970-01-01T00:00:42Z", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut awaited = index == 0;
+        for _ in 0..30 {
+            while let Some(action) = client.poll(Instant::from_micros(now_us)) {
+                awaited |= matches!(action, Action::FetchMpd { .. });
+            }
+            if awaited {
+                break;
+            }
+            now_us += 500_000;
+        }
+        assert!(awaited, "the next refresh was not requested");
+        client
+            .on_mpd(
+                &seen_events_mpd(publish, with_events),
+                Instant::from_micros(now_us),
+            )
+            .unwrap();
+        let mut selection = 0;
+        let mut supplementary = 0;
+        while let Some(output) = client.next_output() {
+            match output {
+                Output::NonLinearSelection { .. } => selection += 1,
+                Output::SupplementaryVideo { .. } => supplementary += 1,
+                _ => {}
+            }
+        }
+        counts.push((selection, supplementary));
+    }
+    assert_eq!(counts, [(1, 1), (0, 0), (1, 1)], "{counts:?}");
 }
