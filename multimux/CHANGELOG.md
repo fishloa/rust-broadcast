@@ -4,6 +4,7 @@
 
 ### Changed
 
+- A clean session end now outranks a refused UDP read arriving behind it, so an SRT caller whose listener shuts down cleanly ends `Ok(())` instead of reporting `ECONNREFUSED` from the closed port (#4964).
 - HLS pull and Interface-2 outputs use `broadcast_hls::SharedMap` for `EXT-X-MAP`, so a large init-section reference is not copied into every segment (#4938).
 
 ### Added

@@ -279,6 +279,7 @@ pub(crate) struct SessionStep {
     media_seen: bool,
     stalled_seen: bool,
     finite: bool,
+    ended: bool,
     transport_error: Option<String>,
     #[cfg(all(test, feature = "whip", feature = "whep"))]
     injected_events: std::collections::VecDeque<Event>,
@@ -349,6 +350,7 @@ impl SessionStep {
             media_seen: false,
             stalled_seen: false,
             finite: false,
+            ended: false,
             transport_error: None,
             #[cfg(all(test, feature = "whip", feature = "whep"))]
             injected_events: std::collections::VecDeque::new(),
@@ -590,6 +592,7 @@ impl SessionStep {
     async fn drain_events(&mut self, driver: &mut IngestDriver<EventIngest>) -> Verdict {
         let now = ts(self.start, Instant::now());
         let mut verdict = Verdict::Continue;
+        let mut hard_failure = false;
         let mut drained = 0usize;
         while let Some(event) = self.next_event() {
             drained += 1;
@@ -609,18 +612,30 @@ impl SessionStep {
                 Event::Discontinuity | Event::Damage(_) => driver.feed(event, now),
                 Event::Status(Status::Stalled { .. }) => self.stalled_seen = true,
                 Event::Status(Status::Reconnecting { .. }) if !self.labels.session_retries => {
-                    verdict = verdict.max(self.reconnect_verdict());
+                    if !self.ended {
+                        let failed = self.reconnect_verdict();
+                        hard_failure |=
+                            self.transport_error.is_none() && matches!(failed, Verdict::Failed(_));
+                        verdict = verdict.max(failed);
+                    }
                 }
                 Event::Finite { .. } => self.finite = true,
-                Event::Status(Status::Ended) => verdict = verdict.max(Verdict::Ended),
+                Event::Status(Status::Ended) => self.ended = true,
                 other => {
                     if let Some(class) = other.attempt_failure(self.labels.session_retries) {
-                        verdict = verdict.max(Verdict::Failed(self.failure_error(class)));
+                        let failed = Verdict::Failed(self.failure_error(class));
+                        hard_failure |= matches!(failed, Verdict::Failed(_));
+                        verdict = verdict.max(failed);
                     }
                 }
             }
         }
-        verdict
+        if self.ended && !hard_failure {
+            self.transport_error = None;
+            Verdict::Ended
+        } else {
+            verdict
+        }
     }
 
     fn failure_error(&self, class: AttemptFailure<'_>) -> MultimuxError {
@@ -1408,6 +1423,57 @@ mod tests {
             !matches!(retrying.drain_events(&mut driver).await, Verdict::Failed(_)),
             "a segmented source retries the reconnect itself"
         );
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn a_clean_session_end_outranks_a_late_refused_udp_read() {
+        let mut step = open_step(false);
+        step.media_seen = true;
+        step.transport_error = Some("srt stream read: Connection refused (os error 61)".to_owned());
+        step.inject_events([
+            Event::Tracks(vec![spec(1, false)]),
+            Event::Status(Status::Reconnecting { attempt: 1 }),
+            Event::Status(Status::Ended),
+        ]);
+        let verdict = step.drain_events(&mut test_driver()).await;
+        assert!(
+            matches!(verdict, Verdict::Ended),
+            "a clean shutdown followed by a refused read must be Ok"
+        );
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn a_refused_read_after_a_clean_session_end_cannot_fail_a_later_step() {
+        let mut step = open_step(false);
+        step.media_seen = true;
+        let mut driver = test_driver();
+        step.inject_events([Event::Status(Status::Ended)]);
+        assert!(matches!(
+            step.drain_events(&mut driver).await,
+            Verdict::Ended
+        ));
+        step.transport_error = Some("srt stream read: Connection refused (os error 61)".to_owned());
+        step.inject_events([Event::Status(Status::Reconnecting { attempt: 1 })]);
+        assert!(matches!(
+            step.drain_events(&mut driver).await,
+            Verdict::Ended
+        ));
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn a_hard_failure_stays_a_failure_when_the_session_then_ends() {
+        let mut step = open_step(false);
+        step.inject_events([
+            Event::Status(Status::NotFound),
+            Event::Status(Status::Ended),
+        ]);
+        assert!(matches!(
+            step.drain_events(&mut test_driver()).await,
+            Verdict::Failed(_)
+        ));
     }
 
     #[cfg(all(test, feature = "whip", feature = "whep"))]
