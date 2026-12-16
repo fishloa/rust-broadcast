@@ -3356,5 +3356,73 @@ mod origin_tests {
     fn make_state_app() -> axum::Router {
         router(make_state())
     }
+    /// #4954: a client that sends a prefix of the h2 preface and then goes
+    /// silent must not hold a connection slot while hyper-util waits for the
+    /// rest of the sniff.
+    #[tokio::test]
+    async fn a_partial_h2_preface_is_closed_at_the_sniff_deadline() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const HEADER_READ: Duration = Duration::from_millis(80);
+        const PARTIAL_LEN: usize = 20;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let token = tokio_util::sync::CancellationToken::new();
+        let live = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut opts = ServeOptions::new(HEADER_READ, Duration::from_secs(1));
+        opts.live_tasks = Some(Arc::clone(&live));
+        let server = tokio::spawn(serve_hyper_util_with(
+            listener,
+            make_state_app(),
+            token.clone(),
+            opts,
+            default_accept_source(),
+        ));
+
+        for prefix in [&H2_PREFACE[..1], &H2_PREFACE[..PARTIAL_LEN]] {
+            let mut socket = tokio::net::TcpStream::connect(addr).await.expect("connect");
+            socket.write_all(prefix).await.expect("partial preface");
+            tokio::time::sleep(HEADER_READ + Duration::from_millis(150)).await;
+            let mut eof = [0u8; 1];
+            let read = tokio::time::timeout(Duration::from_millis(300), socket.read(&mut eof))
+                .await
+                .expect("the partial-preface socket must be closed");
+            let closed = match read {
+                Ok(0) => true,
+                Ok(_) => false,
+                Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+            };
+            assert!(
+                closed,
+                "a {}-byte h2 prefix stayed open past the sniff deadline",
+                prefix.len()
+            );
+        }
+        let mut legitimate = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        legitimate
+            .write_all(b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("request");
+        let mut answer = Vec::new();
+        let status = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let count = legitimate.read_buf(&mut answer).await.expect("read answer");
+                if count == 0 || answer.windows(4).any(|w| w == b"\r\n\r\n") {
+                    return answer;
+                }
+            }
+        })
+        .await
+        .expect("the connection slots must be free");
+        assert!(
+            status.starts_with(b"HTTP/1.1 200"),
+            "the next connection was refused: {}",
+            String::from_utf8_lossy(&status).lines().next().unwrap_or("")
+        );
+
+        token.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+    }
 
 }

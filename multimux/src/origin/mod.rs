@@ -561,6 +561,29 @@ impl LocalAddr {
 
 /// The exact 24-byte HTTP/2 connection preface. The origin's protocol sniff
 /// reads at most this much before handing the stream to hyper-util.
+const fn h2_preface() -> [u8; 24] {
+    let mut out = [0u8; 24];
+    let head = b"PRI * HTTP/2.0";
+    let mut index = 0;
+    while index < head.len() {
+        out[index] = head[index];
+        index += 1;
+    }
+    out[14] = 13;
+    out[15] = 10;
+    out[16] = 13;
+    out[17] = 10;
+    out[18] = b'S';
+    out[19] = b'M';
+    out[20] = 13;
+    out[21] = 10;
+    out[22] = 13;
+    out[23] = 10;
+    out
+}
+
+const H2_PREFACE: [u8; 24] = h2_preface();
+
 /// How long a client may take to finish its request header before the
 /// connection is closed (SP2.1). `axum::serve` sets none.
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -876,17 +899,34 @@ where
                 .max_concurrent_streams(Some(DEFAULT_H2_MAX_CONCURRENT_STREAMS))
                 .keep_alive_interval(Some(H2_KEEP_ALIVE_INTERVAL))
                 .keep_alive_timeout(H2_KEEP_ALIVE_TIMEOUT);
-            // The auto builder's protocol sniff waits for the first bytes,
-            // and its HTTP/1 header timer starts only after the sniff. A peer
-            // that sends nothing would otherwise hold a connection slot (and
-            // shut out its whole IP) forever, so bound the first byte here.
-            let mut first_byte = [0u8; 1];
-            let first = tokio::time::timeout(header_read, stream.peek(&mut first_byte)).await;
-            match first {
-                Ok(Ok(0)) | Err(_) => return,
-                Ok(Ok(_)) => {}
+            // The auto builder's protocol sniff waits for the whole h2
+            // preface and starts its HTTP/1 header timer only after picking a
+            // protocol. A peer that sends a prefix and stops would otherwise
+            // hold a connection slot forever, so bound the WHOLE sniff, not
+            // just the first byte.
+            let sniff = tokio::time::timeout(header_read, async {
+                loop {
+                    let mut prefix = [0u8; H2_PREFACE.len()];
+                    let read = stream.peek(&mut prefix).await?;
+                    if read == 0 {
+                        return Ok::<bool, std::io::Error>(false);
+                    }
+                    let compared = read.min(H2_PREFACE.len());
+                    if prefix[..compared] != H2_PREFACE[..compared] {
+                        return Ok(true);
+                    }
+                    if compared == H2_PREFACE.len() {
+                        return Ok(true);
+                    }
+                    stream.readable().await?;
+                }
+            })
+            .await;
+            match sniff {
+                Ok(Ok(true)) => {}
+                Ok(Ok(false)) | Err(_) => return,
                 Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "origin: first-byte read failed; closing connection");
+                    tracing::warn!(error = %e, "origin: protocol sniff failed; closing connection");
                     return;
                 }
             }
