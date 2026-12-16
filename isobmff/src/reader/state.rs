@@ -340,6 +340,8 @@ pub struct Reader {
     pub(super) last_ssix_offset: Option<u64>,
     pub(super) seen_sidx_times: BTreeMap<u64, u32>,
     pub(super) seen_sidx_offsets: BTreeMap<u64, u32>,
+    pub(super) sidx_time_high: Option<u64>,
+    pub(super) sidx_offset_high: Option<u64>,
     pub(super) between: Vec<crate::box_support::OpaqueBox>,
     pub(super) pre_moov_between: usize,
     pub(super) between_at_mdat: usize,

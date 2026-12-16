@@ -9,10 +9,10 @@ use isobmff::{BoxIter, Limits, Reader, ReaderConfig, SampleOrder, Step};
 static PEAK: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
 
 const FIXTURE: &str = "mp4/frag/h264-high.frag.mp4";
-const SMALL: usize = 5_000;
-const LARGE: usize = 20_000;
+const SMALL: usize = 80_000;
+const LARGE: usize = 320_000;
 const SEEN_SET_ALLOWANCE: usize = 1 << 16;
-const WALL_BOUND: Duration = Duration::from_secs(5);
+const WALL_BOUND: Duration = Duration::from_secs(3);
 
 fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = u32::try_from(8 + body.len())

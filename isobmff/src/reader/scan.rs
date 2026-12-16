@@ -1,14 +1,38 @@
 use super::*;
 
-fn remember_seen(seen: &mut BTreeMap<u64, u32>, value: u64, max: usize) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SeenSidx {
+    New,
+    Known,
+    Unknown,
+}
+
+fn remember_seen(
+    seen: &mut BTreeMap<u64, u32>,
+    high: &mut Option<u64>,
+    value: u64,
+    max: usize,
+) -> SeenSidx {
     if max == 0 {
-        return;
+        return SeenSidx::Unknown;
     }
-    if !seen.contains_key(&value) && seen.len() >= max {
+    let known = seen.contains_key(&value);
+    if !known && high.is_some_and(|high| value < high) {
+        return SeenSidx::Unknown;
+    }
+    if !known && seen.len() >= max {
         seen.pop_first();
     }
     let entry = seen.entry(value).or_insert(0);
     *entry = entry.saturating_add(1);
+    if high.is_none_or(|high| value > high) {
+        *high = Some(value);
+    }
+    if known {
+        SeenSidx::Known
+    } else {
+        SeenSidx::New
+    }
 }
 
 impl Reader {
@@ -67,6 +91,8 @@ impl Reader {
             last_ssix_offset: None,
             seen_sidx_times: BTreeMap::new(),
             seen_sidx_offsets: BTreeMap::new(),
+            sidx_time_high: None,
+            sidx_offset_high: None,
             between: Vec::new(),
             pre_moov_between: 0,
             between_at_mdat: 0,
@@ -1014,23 +1040,26 @@ impl Reader {
         bytes: &[u8],
         carried: OpaqueBox,
     ) {
-        let repeated = self.seen_sidx_offsets.contains_key(&range.offset());
-        let repeated = repeated
-            || self
-                .seen_sidx_times
-                .contains_key(&index.earliest_presentation_time)
-            || self
-                .index
-                .per_fragment_index
-                .iter()
-                .any(|slot| slot.first().is_some_and(|first| first.data == carried.data));
+        let repeated_by_bytes = self
+            .index
+            .per_fragment_index
+            .iter()
+            .any(|slot| slot.first().is_some_and(|first| first.data == carried.data));
         let max = self.config.limits.max_remembered_indexes;
-        remember_seen(&mut self.seen_sidx_offsets, range.offset(), max);
-        remember_seen(
+        let offset_seen = remember_seen(
+            &mut self.seen_sidx_offsets,
+            &mut self.sidx_offset_high,
+            range.offset(),
+            max,
+        );
+        let time_seen = remember_seen(
             &mut self.seen_sidx_times,
+            &mut self.sidx_time_high,
             index.earliest_presentation_time,
             max,
         );
+        let repeated =
+            offset_seen != SeenSidx::New || time_seen != SeenSidx::New || repeated_by_bytes;
 
         if self.sidx_count > 0 && !repeated {
             if self.index.per_fragment_index.len() < self.config.limits.max_remembered_indexes {
@@ -1332,6 +1361,48 @@ mod repeated_sidx_tests {
                 .as_ref()
                 .is_some_and(|carried| carried.data == bytes[BOX_HEADER_MIN_SIZE..]),
             "the last carried index is remembered"
+        );
+    }
+
+    fn sidx_bytes(time: u32) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&1u32.to_be_bytes());
+        body.extend_from_slice(&1_000u32.to_be_bytes());
+        body.extend_from_slice(&time.to_be_bytes());
+        body.extend_from_slice(&0u32.to_be_bytes());
+        body.extend_from_slice(&0u16.to_be_bytes());
+        body.extend_from_slice(&0u16.to_be_bytes());
+        let mut inner = vec![0u8; 4];
+        inner.extend_from_slice(&body);
+        let mut out = u32::try_from(BOX_HEADER_MIN_SIZE + inner.len())
+            .expect("size")
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(b"sidx");
+        out.extend_from_slice(&inner);
+        out
+    }
+
+    #[test]
+    fn seeking_back_past_the_seen_window_does_not_report_a_new_index() {
+        let limits = crate::limits::TEST_LIMITS.with_max_remembered_indexes(2);
+        let mut reader = Reader::new(ReaderConfig::new(limits));
+        for index in 0..8u32 {
+            let bytes = sidx_bytes(index);
+            let range = ByteRange::new(u64::from(index) * 32, bytes.len() as u64);
+            reader.accept_index(range, &bytes).expect("index");
+        }
+        let bytes = sidx_bytes(0);
+        reader.warnings.clear();
+        reader
+            .accept_index(ByteRange::new(0, bytes.len() as u64), &bytes)
+            .expect("re-read index");
+        assert!(
+            reader.warnings.iter().all(|warning| !matches!(
+                warning,
+                Warning::CarryBudgetExceeded { box_type, .. } if *box_type == *b"sidx"
+            )),
+            "a seek back must not spend the carried-index budget again"
         );
     }
 }
