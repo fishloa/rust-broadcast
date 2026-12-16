@@ -77,20 +77,7 @@ fuzz_target!(|data: &[u8]| {
     let mut out: Vec<(LlHlsStageOutput, Duration)> = Vec::new();
     let mut broken = vec![false; script.specs.len()];
     let mut opens_timeline: BTreeSet<u32> = BTreeSet::new();
-    let dump = std::env::var("LLDUMP").is_ok();
-    if dump {
-        eprintln!("specs {:?} anchor {anchor} target {target:?} part {part_target:?} clean {}", script.specs.iter().map(|s| (s.track_id.value(), s.timescale.get(), s.config.is_video())).collect::<Vec<_>>(), script.clean);
-    }
     for op in &script.ops {
-        if dump {
-            match op {
-                Op::Sample { track, sample } => eprintln!("S t{track} dts {:?} pts {:?} dur {:?} sync {}", sample.timing.and_then(|t| t.dts()), sample.timing.and_then(|t| t.pts()), sample.timing.and_then(|t| t.duration()), sample.flags.is_sync),
-                Op::Flush => eprintln!("FLUSH"),
-                Op::Discontinuity(t) => eprintln!("DISC {t:?}"),
-                Op::StartAt { track, base } => eprintln!("START t{track} {base}"),
-                _ => eprintln!("other"),
-            }
-        }
         let result = match op {
             Op::Sample { track, sample } => {
                 let id = u32::from_be_bytes(sample.data[..4].try_into().expect("id"));
@@ -153,13 +140,6 @@ fuzz_target!(|data: &[u8]| {
             tainted = true;
         }
         while let Some(item) = stage.poll() {
-            if dump {
-                match &item {
-                    LlHlsStageOutput::Part(p) => eprintln!("  -> PART {}.{} {:?} ids {:?} f {:?}", p.segment_seq, p.part_index.value(), p.duration, script.ids_in_mdat(&p.bytes), p.finding.as_ref().map(|f| f.what())),
-                    LlHlsStageOutput::Segment(p) => eprintln!("  -> SEG {} {:?} ids {:?}", p.segment_seq, p.duration, script.ids_in_mdat(&p.bytes)),
-                    _ => {}
-                }
-            }
             out.push((item, stage.part_target()));
         }
         match op {
@@ -172,13 +152,6 @@ fuzz_target!(|data: &[u8]| {
         tainted = true;
     }
     while let Some(item) = stage.poll() {
-            if dump {
-                match &item {
-                    LlHlsStageOutput::Part(p) => eprintln!("  -> PART {}.{} {:?} ids {:?} f {:?}", p.segment_seq, p.part_index.value(), p.duration, script.ids_in_mdat(&p.bytes), p.finding.as_ref().map(|f| f.what())),
-                    LlHlsStageOutput::Segment(p) => eprintln!("  -> SEG {} {:?} ids {:?}", p.segment_seq, p.duration, script.ids_in_mdat(&p.bytes)),
-                    _ => {}
-                }
-            }
         out.push((item, stage.part_target()));
     }
 

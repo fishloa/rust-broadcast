@@ -2481,6 +2481,8 @@ pub const PART_TARGET_UNFIT: &str = "part-target-unfit";
 /// The `what` of the finding on a segment's final part whose samples add no
 /// time (a decode time that steps back or repeats): the part states one
 /// anchor frame instead of none, and its segment states that frame too.
+/// No media backs the repaired frame, so after each repair the playlist
+/// timeline runs one frame ahead of the fragments' decode times (`tfdt`).
 pub const PART_TIME_REPAIRED: &str = "part-time-repaired";
 
 const PERCENT_SCALE: u64 = 100;
