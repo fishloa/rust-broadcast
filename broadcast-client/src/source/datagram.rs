@@ -450,15 +450,16 @@ impl Datagram {
         }
     }
 
-    pub(crate) fn on_connected(&mut self, now_us: u64) {
+    pub(crate) fn on_connected(&mut self, now_us: u64) -> Result<(), srt_runtime::Error> {
         match &mut self.kind {
             Kind::Srt(s) => {
-                s.on_connected(now_us);
+                s.on_connected(now_us)?;
                 self.collect();
             }
             Kind::Sdp(s) => s.announce(),
             Kind::Udp(_) => {}
         }
+        Ok(())
     }
 
     pub(crate) fn on_datagram(&mut self, bytes: &[u8], now_us: u64) -> Released {

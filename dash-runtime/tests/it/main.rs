@@ -70,6 +70,8 @@ mod no_clock_guard;
 mod origin_pin;
 mod pushed_mpd_xsd;
 mod rule_gaps;
+mod sec_alt_url_policy;
+mod sec_rep_growth;
 mod segment_sequences;
 mod segment_sequences_spec;
 mod segment_sequences_vectors;

@@ -129,9 +129,13 @@ pub struct CallerParams {
     pub timers: LinkTimers,
     /// The ARQ receiver's and sender's bounds.
     pub arq: crate::arq::ArqBounds,
-    /// Secret entropy the link derives every refreshed stream key from; it draws none itself. A
-    /// refresh that cannot be derived (an empty seed) is counted in
-    /// [`LinkCounts::key_refresh_failed`] and reported as damage, never skipped silently.
+    /// Secret entropy a directly built [`Link`] derives every refreshed stream key from; it draws
+    /// none itself. [`CallerLink::new`] overwrites this with its own per-attempt derivation from
+    /// the caller's session seed and attempt number, so a value placed here by the caller has no
+    /// effect on a caller connection. Every path that builds its link with [`Link::new`] uses it
+    /// (the listener, rendezvous and tokio caller sockets, each seeded per connection by the
+    /// host); too short or empty is counted in [`LinkCounts::key_refresh_failed`] and reported as
+    /// damage, never used to derive a key.
     pub key_refresh_seed: Zeroizing<Vec<u8>>,
     /// A synchronous check on each delivered payload: one it refuses is counted and reported, and
     /// never delivered. The host names the payload format it expects; the link imposes none, so a
@@ -1886,7 +1890,7 @@ pub const KEY_LEN: usize = 32;
 
 /// Fewest bytes of entropy a link's key-refresh seed may hold: a shorter seed would let the
 /// publicly derived refresh keys be enumerated.
-const MIN_KEY_REFRESH_SEED_LEN: usize = 16;
+pub const MIN_KEY_REFRESH_SEED_LEN: usize = 16;
 
 const KEYSTREAM_PACKETS: u64 = crate::km_refresh::KEYSTREAM_PACKETS;
 /// Largest Socket ID either side may draw: the 30-bit field's range (§3).
@@ -1897,6 +1901,7 @@ const LABEL_SOCKET_ID: &[u8] = b"srt-socket-id";
 const LABEL_ISN: &[u8] = b"srt-isn";
 const LABEL_SALT: &[u8] = b"srt-salt";
 const LABEL_SEK: &[u8] = b"srt-sek";
+const LABEL_REFRESH_SEED: &[u8] = b"srt-refresh-seed";
 const LABEL_REFRESH_SALT: &[u8] = b"srt-refresh-salt";
 const LABEL_REFRESH_SEK: &[u8] = b"srt-refresh-sek";
 
@@ -1954,12 +1959,28 @@ impl core::fmt::Debug for CallerLink {
 
 impl CallerLink {
     /// A link that has not opened yet. `seed` is the secret entropy every attempt derives its
-    /// Socket ID, ISN and stream key from, and `attempt` names this opening (a reconnect is the
-    /// next attempt, and derives fresh values).
-    #[must_use]
-    pub fn new(params: &CallerParams, seed: Vec<u8>, attempt: u64) -> Self {
-        Self {
-            params: params.clone(),
+    /// Socket ID, ISN, initial stream key and refresh seed from, and `attempt` names this opening
+    /// (a reconnect is the next attempt, and derives fresh values).
+    ///
+    /// # Errors
+    /// [`crate::Error::SeedTooShort`] when encryption is configured and `seed` holds fewer than
+    /// [`MIN_KEY_REFRESH_SEED_LEN`] bytes, empty included.
+    pub fn new(params: &CallerParams, seed: Vec<u8>, attempt: u64) -> crate::Result<Self> {
+        let mut params = params.clone();
+        if seed.len() < MIN_KEY_REFRESH_SEED_LEN {
+            if params.handshake.encryption_field != EncryptionField::NoEncryption {
+                return Err(crate::Error::SeedTooShort {
+                    len: seed.len(),
+                    min: MIN_KEY_REFRESH_SEED_LEN,
+                });
+            }
+            params.key_refresh_seed = Zeroizing::new(Vec::new());
+        } else {
+            params.key_refresh_seed =
+                Zeroizing::new(derive(&seed, LABEL_REFRESH_SEED, attempt).to_vec());
+        }
+        Ok(Self {
+            params,
             attempt,
             seed,
             handshake: None,
@@ -1968,7 +1989,7 @@ impl CallerLink {
             last_tick_us: 0,
             link: None,
             sent: Vec::new(),
-        }
+        })
     }
 
     /// The caller's own SRT Socket ID this side advertises: the caller's if it named itself,
@@ -2258,7 +2279,8 @@ mod caller_link_tests {
     #[test]
     fn the_caller_socket_id_and_initial_sequence_number_are_in_range() {
         for (byte, attempt) in [(0xFFu8, 0u64), (0x00, 0), (0x7F, 3)] {
-            let mut caller = CallerLink::new(&params(), alloc::vec![byte; KEY_LEN], attempt);
+            let mut caller = CallerLink::new(&params(), alloc::vec![byte; KEY_LEN], attempt)
+                .expect("caller link");
             caller.connect(Instant::ZERO);
             let first = caller.take_sent();
             let induction = first.first().expect("the induction handshake");
@@ -2288,7 +2310,8 @@ mod caller_link_tests {
     fn the_socket_id_and_initial_sequence_number_derive_from_the_seed() {
         let mut seen = alloc::vec::Vec::new();
         for attempt in 0..3u64 {
-            let mut caller = CallerLink::new(&params(), alloc::vec![0x5A; KEY_LEN], attempt);
+            let mut caller = CallerLink::new(&params(), alloc::vec![0x5A; KEY_LEN], attempt)
+                .expect("caller link");
             caller.connect(Instant::ZERO);
             let bytes = caller.take_sent().remove(0);
             let Ok(SrtPacket::Control(ControlPacket::Handshake(hs))) = SrtPacket::parse(&bytes)
@@ -2297,7 +2320,8 @@ mod caller_link_tests {
             };
             seen.push((hs.srt_socket_id, hs.initial_seq_number));
 
-            let mut again = CallerLink::new(&params(), alloc::vec![0x5A; KEY_LEN], attempt);
+            let mut again = CallerLink::new(&params(), alloc::vec![0x5A; KEY_LEN], attempt)
+                .expect("caller link");
             again.connect(Instant::ZERO);
             assert_eq!(
                 again.take_sent(),
@@ -2310,6 +2334,101 @@ mod caller_link_tests {
         }
     }
 
+    /// One session seed must not reuse refreshed stream keys across reconnects. Each attempt
+    /// goes through the public caller handshake and announces the first refresh (issue #4935).
+    #[test]
+    fn refreshed_key_material_differs_across_caller_attempts() {
+        let seed = alloc::vec![0xA5; KEY_LEN];
+        let mut announced = alloc::vec::Vec::new();
+        for attempt in 0..3u64 {
+            let params = params().with_handshake_timeout(Duration::from_secs(10));
+            let mut caller = CallerLink::new(&params, seed.clone(), attempt).expect("caller link");
+            caller.connect(Instant::ZERO);
+            let induction = caller.take_sent().remove(0);
+            let mut listener = ListenerHandshake::new(
+                0x1234_5678,
+                0xC0FF_EE00,
+                HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            );
+            let response = handshake_send(&listener.feed_bytes(&induction).expect("induction"));
+            let _ = caller.on_datagram(&response, Instant::ZERO);
+            if caller.link().is_none() {
+                let conclusion = caller.take_sent().remove(0);
+                let outputs = listener.feed_bytes(&conclusion).expect("conclusion");
+                let _ = caller.on_datagram(&handshake_send(&outputs), Instant::ZERO);
+            }
+            let material = {
+                let link = caller.link_mut().expect("connected");
+                link.set_passphrase(b"correct horse battery".to_vec());
+                link.announce_key_for_test(KeyParity::Odd);
+                assert_eq!(link.counts().key_refresh_failed, 0);
+                let sent = link.take_sent();
+                let (sek, salt) = link.tx_keys.get(KeyParity::Odd).expect("installed");
+                (sek.to_vec(), salt, sent)
+            };
+            announced.push(material);
+        }
+        for first in 0..announced.len() {
+            for second in first + 1..announced.len() {
+                assert_ne!(
+                    announced[first].0, announced[second].0,
+                    "attempts {first} and {second} reused the refreshed SEK"
+                );
+                assert_ne!(
+                    announced[first].1, announced[second].1,
+                    "attempts {first} and {second} reused the refreshed salt"
+                );
+                assert_ne!(
+                    announced[first].2, announced[second].2,
+                    "attempts {first} and {second} sent identical key material"
+                );
+            }
+        }
+    }
+
+    fn encrypted_params() -> CallerParams {
+        CallerParams::new(
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server)
+                .with_encryption_field(EncryptionField::Aes128),
+            0,
+            0,
+            TEST_TIMERS,
+            crate::test_support::ARQ_BOUNDS,
+            alloc::vec![7; KEY_LEN],
+            TEST_DRIFT_WINDOW,
+        )
+        .with_passphrase(b"passphrase".to_vec())
+    }
+
+    /// A short seed must be refused before it is hashed into full-width key material.
+    #[test]
+    fn a_short_seed_is_refused_with_a_typed_error() {
+        let params = encrypted_params();
+        let seed = alloc::vec![7; MIN_KEY_REFRESH_SEED_LEN - 1];
+        let error = CallerLink::new(&params, seed, 0).expect_err("short seed refused");
+        assert_eq!(
+            error,
+            crate::Error::SeedTooShort {
+                len: MIN_KEY_REFRESH_SEED_LEN - 1,
+                min: MIN_KEY_REFRESH_SEED_LEN,
+            }
+        );
+    }
+
+    /// An empty seed must not fall back to the fixed seed in `CallerParams`.
+    #[test]
+    fn an_empty_seed_cannot_reuse_the_params_refresh_seed() {
+        let params = encrypted_params();
+        let error = CallerLink::new(&params, Vec::new(), 1).expect_err("empty seed refused");
+        assert_eq!(
+            error,
+            crate::Error::SeedTooShort {
+                len: 0,
+                min: MIN_KEY_REFRESH_SEED_LEN,
+            }
+        );
+    }
+
     /// A starved runtime can wake the session once, several retransmit
     /// periods late. That single late poll must count as one retransmit, not
     /// synthesize one tick per nominal period: doing the latter spends the
@@ -2319,7 +2438,7 @@ mod caller_link_tests {
     #[test]
     fn a_late_poll_resends_the_lost_induction_instead_of_timing_out() {
         let params = params().with_handshake_timeout(Duration::from_secs(10));
-        let mut caller = CallerLink::new(&params, alloc::vec![7; KEY_LEN], 0);
+        let mut caller = CallerLink::new(&params, alloc::vec![7; KEY_LEN], 0).expect("caller link");
         caller.connect(Instant::ZERO);
         // The very first INDUCTION is lost: the listener never receives it.
         let _lost = caller.take_sent();
@@ -2374,7 +2493,7 @@ mod caller_link_tests {
     /// A caller whose handshake took 800 ms, against a listener that began it 300 ms in. Returns
     /// the connected caller and the peer's initial sequence number.
     fn slow_connected_caller(params: &CallerParams) -> (CallerLink, u32) {
-        let mut caller = CallerLink::new(params, alloc::vec![7; KEY_LEN], 0);
+        let mut caller = CallerLink::new(params, alloc::vec![7; KEY_LEN], 0).expect("caller link");
         caller.connect(Instant::ZERO);
         let induction = caller.take_sent().into_iter().next().expect("induction");
         let mut listener = ListenerHandshake::new(
@@ -2484,7 +2603,7 @@ mod caller_link_tests {
     fn the_handshake_budget_ends_the_attempt() {
         let budget = Duration::from_millis(400);
         let params = params().with_handshake_timeout(budget);
-        let mut caller = CallerLink::new(&params, alloc::vec![1; KEY_LEN], 0);
+        let mut caller = CallerLink::new(&params, alloc::vec![1; KEY_LEN], 0).expect("caller link");
         caller.connect(Instant::ZERO);
         let _ = caller.take_sent();
         assert!(
@@ -2511,7 +2630,7 @@ mod caller_link_tests {
             TEST_DRIFT_WINDOW,
         )
         .with_passphrase(b"passphrase".to_vec());
-        let mut caller = CallerLink::new(&params, alloc::vec![2; KEY_LEN], 0);
+        let mut caller = CallerLink::new(&params, alloc::vec![2; KEY_LEN], 0).expect("caller link");
         caller.connect(Instant::ZERO);
         let _ = caller.take_sent();
         let reason = RejectionReason::Unsecure;
