@@ -1882,6 +1882,14 @@ impl LlHlsSegmenter {
         if window.is_empty() {
             return PartEnd::At(t.part_start);
         }
+        // Only video reorders its frames: an audio or other anchor presents in
+        // decode order, and a unit that presents out of order is damage. Its
+        // parts end at the target, never at a later presentation boundary the
+        // damage pushed out (`m6-discontinuity.ts` gave a 576 ms part against
+        // a 500 ms target, #4981).
+        if !t.spec.config.is_video() {
+            return PartEnd::At(limit.max(t.part_start + 1));
+        }
         let span = limit.saturating_sub(t.part_start);
         let present = |s: &Sample| {
             s.timing

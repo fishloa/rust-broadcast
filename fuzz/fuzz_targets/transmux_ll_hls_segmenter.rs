@@ -287,9 +287,12 @@ fuzz_target!(|data: &[u8]| {
                 // it never overruns the target silently.
                 if part.duration > *advertised {
                     // The input allows the target unless one sample of the
-                    // stating track outlasts it on its own, or the anchor
-                    // presents out of decode order in the part (#4980).
+                    // stating track outlasts it on its own, or a video anchor
+                    // presents out of decode order in the part (#4980); an
+                    // audio anchor does not reorder, so its parts end at the
+                    // target whatever its presentation times say (#4981).
                     let reordered = stated == Some(anchor)
+                        && script.specs[anchor].config.is_video()
                         && anchor_samples.windows(2).any(|w| w[1].pts < w[0].pts);
                     assert!(
                         tainted || longest > advertised.as_nanos() || reordered,
