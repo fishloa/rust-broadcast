@@ -6,6 +6,10 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- HLS playlist rendering wraps `EXT-X-MAP` in `broadcast_hls::SharedMap`, sharing one init-section value across a period's segments (#4938).
+
 ### Documentation
 
 - examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.

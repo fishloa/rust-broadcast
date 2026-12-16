@@ -583,7 +583,8 @@ fn hls_segments<G: Copy>(
                     uri,
                     byte_range: None,
                     extra_attrs: Vec::new(),
-                }),
+                })
+                .map(broadcast_hls::SharedMap::new),
             ..Default::default()
         })
         .collect()

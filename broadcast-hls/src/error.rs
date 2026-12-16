@@ -1,6 +1,7 @@
 //! Error type returned by playlist parsing.
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use thiserror::Error;
 
 /// Crate-wide result alias.
@@ -462,7 +463,7 @@ pub enum Error {
     #[non_exhaustive]
     UnsupportedKeyFormat {
         /// The non-identity `KEYFORMAT` that applies.
-        keyformat: String,
+        keyformat: Arc<str>,
     },
 
     /// A `CLOSED-CAPTIONS` `INSTREAM-ID` is not `CC1`..`CC4` or
@@ -610,7 +611,9 @@ impl Error {
 
     /// Builds [`Self::UnsupportedKeyFormat`].
     #[must_use]
-    pub fn unsupported_key_format(keyformat: String) -> Self {
-        Self::UnsupportedKeyFormat { keyformat }
+    pub fn unsupported_key_format(keyformat: impl Into<Arc<str>>) -> Self {
+        Self::UnsupportedKeyFormat {
+            keyformat: keyformat.into(),
+        }
     }
 }

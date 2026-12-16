@@ -3786,6 +3786,7 @@ impl HlsOrigin {
                 byte_range: None,
                 extra_attrs: Vec::new(),
             })
+            .map(broadcast_hls::SharedMap::new)
         };
         // PDT per segment: explicit trunk time anchor (B1) wins, else the
         // arrival wall-clock source (B2a), else none. One private helper
@@ -4171,6 +4172,7 @@ impl HlsOrigin {
                 byte_range: None,
                 extra_attrs: Vec::new(),
             })
+            .map(broadcast_hls::SharedMap::new)
         };
 
         let first_entry_seq = entries[0].0.sequence_number;

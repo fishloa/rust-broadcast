@@ -107,11 +107,14 @@ impl PlaylistBuilder<'_> {
                 parts: parts.iter().map(part_spec).collect(),
                 byte_range: None,
                 map: if i == 0 {
-                    Some(MapTag {
-                        uri: INIT_URL.to_string(),
-                        byte_range: None,
-                        extra_attrs: vec![],
-                    })
+                    Some(
+                        MapTag {
+                            uri: INIT_URL.to_string(),
+                            byte_range: None,
+                            extra_attrs: vec![],
+                        }
+                        .into(),
+                    )
                 } else {
                     None
                 },
@@ -549,11 +552,14 @@ fn can_block_reload_no_yields_non_blocking_reload_with_backoff() {
                     .with_independent(true),
             ],
             byte_range: None,
-            map: Some(MapTag {
-                uri: INIT_URL.to_string(),
-                byte_range: None,
-                extra_attrs: vec![],
-            }),
+            map: Some(
+                MapTag {
+                    uri: INIT_URL.to_string(),
+                    byte_range: None,
+                    extra_attrs: vec![],
+                }
+                .into(),
+            ),
             ..Default::default()
         }],
         open_segment: None,
@@ -654,11 +660,14 @@ fn non_ll_playlist_plays_via_full_segment_fallback() {
             discontinuous: false,
             parts: vec![],
             byte_range: None,
-            map: Some(MapTag {
-                uri: INIT_URL.to_string(),
-                byte_range: None,
-                extra_attrs: vec![],
-            }),
+            map: Some(
+                MapTag {
+                    uri: INIT_URL.to_string(),
+                    byte_range: None,
+                    extra_attrs: vec![],
+                }
+                .into(),
+            ),
             ..Default::default()
         }],
         open_segment: None,

@@ -2,7 +2,9 @@
 //! the renderer's output re-parses into the same typed key, and an
 //! unrepresentable attribute value is refused.
 
-use broadcast_hls::{EncryptionMethod, Error, KEYFORMAT_IDENTITY, MediaKey, MediaPlaylist};
+use broadcast_hls::{
+    EncryptionMethod, Error, KEYFORMAT_IDENTITY, MediaKey, MediaPlaylist, SharedKey,
+};
 
 fn fairplay() -> MediaKey {
     key("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://asset-42\",\
@@ -100,7 +102,11 @@ fn rendered_line_reparses_through_media_playlist() {
         let keyformat = key.keyformat.as_deref().unwrap_or(KEYFORMAT_IDENTITY);
         let open = parsed.open_segment_key();
         if keyformat == KEYFORMAT_IDENTITY {
-            assert_eq!(open.unwrap(), Some(key), "line {line:?} re-parsed");
+            assert_eq!(
+                open.unwrap(),
+                Some(SharedKey::new(key)),
+                "line {line:?} re-parsed"
+            );
         } else {
             assert!(
                 matches!(open, Err(Error::UnsupportedKeyFormat { .. })),

@@ -2,6 +2,7 @@
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use broadcast_core::ids::TrackId;
 use container_probe::segment;
@@ -41,6 +42,11 @@ fn output_weight(output: &Output) -> usize {
         _ => 1,
     }
 }
+
+/// Fixed-width allowance for a map's range in the canonical lookup key.
+const MAP_KEY_FIXED_LEN: usize = 64;
+/// Per-attribute allowance in the canonical map lookup key.
+const MAP_ATTR_HINT_LEN: usize = 32;
 
 /// Movie timescale of the init segment synthesized for classic TS-segment
 /// HLS: the 90 kHz MPEG-2 system clock the PES PTS/DTS are expressed in
@@ -522,7 +528,7 @@ fn skip_reason(failure: Failure) -> SkipReason {
 /// free fetch slot, and what resuming them needs.
 struct DeferredSegments {
     next: usize,
-    keys: Vec<broadcast_hls::Result<Option<broadcast_hls::MediaKey>>>,
+    keys: Vec<broadcast_hls::Result<Option<broadcast_hls::SharedKey>>>,
     lag_floor: Option<broadcast_hls::MediaSequence>,
 }
 
@@ -684,7 +690,7 @@ struct InitSlot {
     map: MapTag,
     url: Url,
     byte_range: Option<ByteRange>,
-    encryption: Option<MediaKey>,
+    encryption: Option<broadcast_hls::SharedKey>,
     crypto: Option<SegmentCrypto>,
     fetch: InitFetch,
     cipher: Option<Vec<u8>>,
@@ -710,9 +716,70 @@ struct InitSlot {
 /// it and the Media Sequence Number of the first segment it applies to.
 #[derive(Debug)]
 struct MapEntry {
-    map: MapTag,
-    encryption: Option<MediaKey>,
+    map: broadcast_hls::SharedMap,
+    url: Option<Url>,
+    encryption: Option<broadcast_hls::SharedKey>,
     first_msn: broadcast_hls::MediaSequence,
+}
+
+fn push_len_prefixed(key: &mut String, part: &str) {
+    key.push_str(&part.len().to_string());
+    key.push(':');
+    key.push_str(part);
+}
+
+fn map_content_key(map: &MapTag) -> Arc<str> {
+    let mut key = String::with_capacity(
+        map.uri.len() + MAP_KEY_FIXED_LEN + map.extra_attrs.len() * MAP_ATTR_HINT_LEN,
+    );
+    push_len_prefixed(&mut key, &map.uri);
+    key.push(';');
+    match &map.byte_range {
+        Some(range) => {
+            key.push('r');
+            push_len_prefixed(&mut key, &range.length.to_string());
+            key.push('@');
+            match range.offset {
+                Some(offset) => {
+                    key.push('s');
+                    push_len_prefixed(&mut key, &offset.to_string());
+                }
+                None => key.push('n'),
+            }
+        }
+        None => key.push('n'),
+    }
+    key.push(';');
+    key.push_str(&map.extra_attrs.len().to_string());
+    key.push(';');
+    for (name, value) in &map.extra_attrs {
+        push_len_prefixed(&mut key, name);
+        key.push('=');
+        key.push(if value.is_quoted() { 'q' } else { 'b' });
+        push_len_prefixed(&mut key, value.as_str());
+        key.push(';');
+    }
+    Arc::from(key.into_boxed_str())
+}
+
+impl HlsClient {
+    fn map_entry_index(&self, map: &broadcast_hls::SharedMap) -> Option<usize> {
+        if let Some(content) = self.map_source_ids.get(&map.source_id()) {
+            return self.map_index.get(content).copied();
+        }
+        self.map_index.get(&map_content_key(map.as_ref())).copied()
+    }
+}
+
+fn keep_live_map(
+    seen: &mut BTreeSet<usize>,
+    live: &mut BTreeSet<String>,
+    base: &Url,
+    map: &broadcast_hls::SharedMap,
+) {
+    if seen.insert(map.source_id()) {
+        live.insert(url::resolve(base, &map.uri));
+    }
 }
 
 impl MapEntry {
@@ -953,6 +1020,12 @@ pub struct HlsClient {
     msn_init: BTreeMap<broadcast_hls::MediaSequence, InitId>,
     /// The maps of the playlist being processed.
     playlist_maps: Vec<MapEntry>,
+    /// Canonical content key of each map handle seen this reload, by its
+    /// process-local source id, and the entry index for each distinct value.
+    /// Repeated references then need no re-reading of a large URI (#4938,
+    /// #4957).
+    map_source_ids: BTreeMap<usize, Arc<str>>,
+    map_index: BTreeMap<Arc<str>, usize>,
     /// Last fMP4 track spec set for which [`Output::Tracks`] was emitted, so a
     /// repeat is only emitted when a new init yields a different set.
     last_fmp4_specs: Option<Vec<TrackSpec>>,
@@ -1195,6 +1268,8 @@ impl HlsClient {
             announced_init: None,
             msn_init: BTreeMap::new(),
             playlist_maps: Vec::new(),
+            map_source_ids: BTreeMap::new(),
+            map_index: BTreeMap::new(),
             last_fmp4_specs: None,
             pending_demux: VecDeque::new(),
             key_ids: BTreeMap::new(),
@@ -2042,12 +2117,18 @@ impl HlsClient {
     /// The `EXT-X-MAP`s of `playlist`, in playlist order, each with the key
     /// that encrypts it and the Media Sequence Number it first applies to.
     fn map_entries(
-        &self,
+        &mut self,
         playlist: &MediaPlaylist,
         text: &str,
         next_msn: broadcast_hls::MediaSequence,
     ) -> Vec<MapEntry> {
-        let keyed = MediaPlaylist::keys_at_maps(text);
+        let keyed: BTreeMap<Arc<str>, Option<broadcast_hls::SharedKey>> =
+            MediaPlaylist::keys_at_maps(text)
+                .into_iter()
+                .map(|(map, key)| (map_content_key(&map), key))
+                .collect();
+        self.map_source_ids.clear();
+        self.map_index.clear();
         let mut entries: Vec<MapEntry> = Vec::new();
         let listed = playlist
             .segments
@@ -2069,20 +2150,30 @@ impl HlsClient {
                     .map(|m| (m, next_msn)),
             );
         for (map, msn) in listed {
-            if entries.iter().any(|e| e.map == *map) {
+            let source = map.source_id();
+            if self.map_source_ids.contains_key(&source) {
                 continue;
             }
-            let key = match keyed.iter().rev().find(|(m, _)| m == map) {
-                Some((_, key)) => key.clone(),
-                None => self
-                    .resolved_url(self.base(), &map.uri)
+            let content = map_content_key(map.as_ref());
+            let existing = self.map_index.get(&content).copied();
+            self.map_source_ids.insert(source, content.clone());
+            if existing.is_some() {
+                continue;
+            }
+            let key = keyed.get(&content).cloned().unwrap_or_else(|| {
+                if self.inits.is_empty() {
+                    return None;
+                }
+                self.resolved_url(self.base(), &map.uri)
                     .ok()
                     .and_then(|url| self.init_slot_for(&url, &map.byte_range))
                     .and_then(|id| self.inits.get(&id))
-                    .and_then(|slot| slot.encryption.clone()),
-            };
+                    .and_then(|slot| slot.encryption.clone())
+            });
+            self.map_index.insert(content, entries.len());
             entries.push(MapEntry {
                 map: map.clone(),
+                url: self.resolved_url(self.base(), &map.uri).ok(),
                 encryption: key,
                 first_msn: msn,
             });
@@ -2090,10 +2181,9 @@ impl HlsClient {
         entries
     }
 
-    fn unusable_map(&self, map: &MapTag) -> Option<Error> {
-        self.playlist_maps
-            .iter()
-            .find(|e| e.map == *map)
+    fn unusable_map(&self, map: &broadcast_hls::SharedMap) -> Option<Error> {
+        self.map_entry_index(map)
+            .and_then(|index| self.playlist_maps.get(index))
             .and_then(MapEntry::unusable)
     }
 
@@ -2114,14 +2204,21 @@ impl HlsClient {
     /// The init slot for `map`, created (and queued for fetching) when the
     /// client has none for that resource yet; a slot whose fetch failed is
     /// queued again.
-    fn init_for_map(&mut self, map: &MapTag) -> Result<InitId> {
-        let url = self.resolved_url(self.base(), &map.uri)?;
+    fn init_for_map(&mut self, map: &broadcast_hls::SharedMap) -> Result<InitId> {
+        let url = match self
+            .map_entry_index(map)
+            .and_then(|index| self.playlist_maps.get(index))
+            .and_then(|entry| entry.url.clone())
+        {
+            Some(url) => url,
+            None => self.resolved_url(self.base(), &map.uri)?,
+        };
         if let Some(id) = self.init_slot_for(&url, &map.byte_range)
             && let Some(slot) = self.inits.get_mut(&id)
         {
             if slot.url != url {
                 slot.url = url;
-                slot.map = map.clone();
+                slot.map = (**map).clone();
             }
             if slot.fetch == InitFetch::Failed {
                 slot.fetch = InitFetch::Wanted;
@@ -2129,9 +2226,8 @@ impl HlsClient {
             return Ok(id);
         }
         let (key, first_msn) = self
-            .playlist_maps
-            .iter()
-            .find(|e| e.map == *map)
+            .map_entry_index(map)
+            .and_then(|index| self.playlist_maps.get(index))
             .map_or((None, broadcast_hls::MediaSequence::ZERO), |e| {
                 (e.encryption.clone(), e.first_msn)
             });
@@ -2156,7 +2252,7 @@ impl HlsClient {
         self.inits.insert(
             id,
             InitSlot {
-                map: map.clone(),
+                map: (**map).clone(),
                 url,
                 byte_range,
                 encryption: key,
@@ -2208,7 +2304,11 @@ impl HlsClient {
 
     /// Bind Media Sequence Number `msn` to the init of `map`, the one that
     /// applies to it (RFC 8216bis §4.4.4.5), creating that init on first use.
-    fn bind_init(&mut self, msn: broadcast_hls::MediaSequence, map: Option<&MapTag>) -> Result<()> {
+    fn bind_init(
+        &mut self,
+        msn: broadcast_hls::MediaSequence,
+        map: Option<&broadcast_hls::SharedMap>,
+    ) -> Result<()> {
         if let Some(map) = map {
             let id = self.init_for_map(map)?;
             self.msn_init.insert(msn, id);
@@ -2951,7 +3051,7 @@ impl HlsClient {
         &mut self,
         msn: broadcast_hls::MediaSequence,
         seg: &MediaSegment,
-        key: Option<&MediaKey>,
+        key: Option<&broadcast_hls::SharedKey>,
         iframes_only: bool,
     ) -> Result<()> {
         if seg.discontinuous {
@@ -3095,7 +3195,7 @@ impl HlsClient {
     }
 
     fn ensure_init_requested(&mut self, map: &MapTag) -> Result<()> {
-        self.init_for_map(map)?;
+        self.init_for_map(&broadcast_hls::SharedMap::new(map.clone()))?;
         self.pump_init_fetch();
         Ok(())
     }
@@ -3210,7 +3310,7 @@ impl HlsClient {
     fn process_segments(
         &mut self,
         playlist: &MediaPlaylist,
-        segment_keys: &[broadcast_hls::Result<Option<MediaKey>>],
+        segment_keys: &[broadcast_hls::Result<Option<broadcast_hls::SharedKey>>],
         lag_floor: Option<broadcast_hls::MediaSequence>,
         from: usize,
         first_error: &mut Option<Error>,
@@ -4022,16 +4122,19 @@ impl HlsClient {
         self.duration_spans.retain(|(m, _), _| *m >= first);
         self.prune_inits();
 
-        if playlist.skip.is_none() {
+        if playlist.skip.is_none()
+            && (!self.byte_range_cursor.is_empty() || !self.delivered_ranges.is_empty())
+        {
             let base = self.base();
             let mut live: BTreeSet<String> = BTreeSet::new();
+            let mut seen_maps: BTreeSet<usize> = BTreeSet::new();
             for seg in &playlist.segments {
                 live.insert(url::resolve(base, &seg.uri));
                 for part in &seg.parts {
                     live.insert(url::resolve(base, &part.uri));
                 }
                 if let Some(map) = &seg.map {
-                    live.insert(url::resolve(base, &map.uri));
+                    keep_live_map(&mut seen_maps, &mut live, base, map);
                 }
             }
             if let Some(open) = &playlist.open_segment {
@@ -4039,7 +4142,7 @@ impl HlsClient {
                     live.insert(url::resolve(base, &part.uri));
                 }
                 if let Some(map) = &open.map {
-                    live.insert(url::resolve(base, &map.uri));
+                    keep_live_map(&mut seen_maps, &mut live, base, map);
                 }
             }
             if let Some(hint) = playlist
@@ -4063,11 +4166,12 @@ impl HlsClient {
     fn prune_inits(&mut self) {
         let newest = self.inits.keys().next_back().copied();
         let bound: BTreeSet<InitId> = self.msn_init.values().copied().collect();
-        let live: Vec<&MapTag> = self.playlist_maps.iter().map(|e| &e.map).collect();
+        let live: Vec<&broadcast_hls::SharedMap> =
+            self.playlist_maps.iter().map(|e| &e.map).collect();
         self.inits.retain(|id, slot| {
             Some(*id) == newest
                 || bound.contains(id)
-                || live.contains(&&slot.map)
+                || live.iter().any(|map| map.as_ref() == &slot.map)
                 || slot.fetch == InitFetch::Ready
         });
         let keep = newest;

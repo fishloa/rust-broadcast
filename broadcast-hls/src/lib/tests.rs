@@ -1066,11 +1066,11 @@ fn open_segment_map_does_not_count_toward_version_without_low_latency() {
         independent: true,
         ..Default::default()
     }]);
-    open.map = Some(MapTag {
+    open.map = Some(SharedMap::new(MapTag {
         uri: "init.mp4".into(),
         byte_range: None,
         extra_attrs: Vec::new(),
-    });
+    }));
     let mut pl = MediaPlaylist {
         target_duration: 4,
         segments: vec![seg("seg-1-4.m4s", 4.0)],
@@ -1343,11 +1343,11 @@ fn open_segment_inherits_map_when_no_segment_has_closed_yet() {
     let open = pl.open_segment.as_ref().expect("one open segment");
     assert_eq!(
         open.map,
-        Some(MapTag {
+        Some(SharedMap::new(MapTag {
             uri: "init-1.mp4".into(),
             byte_range: None,
             extra_attrs: Vec::new(),
-        }),
+        })),
         "the open segment must inherit the EXT-X-MAP that precedes it, \
          even though no segment has closed yet"
     );
@@ -1451,7 +1451,7 @@ fn round_trip_live_ll_playlist_with_parts_preload_and_server_control() {
                 },
             ],
             byte_range: None,
-            map: Some(map.clone()),
+            map: Some(map.clone().into()),
             ..Default::default()
         }],
         // `#EXT-X-MAP` applies "until the next EXT-X-MAP or the end of
@@ -1510,7 +1510,7 @@ fn round_trip_vod_playlist_with_byteranges_map_and_endlist() {
                     length: 500_000,
                     offset: Some(0),
                 }),
-                map: Some(map.clone()),
+                map: Some(map.clone().into()),
                 ..Default::default()
             },
             MediaSegment {
@@ -1526,7 +1526,7 @@ fn round_trip_vod_playlist_with_byteranges_map_and_endlist() {
                 }),
                 // Same map as the previous segment — to_m3u8 must dedup
                 // (emit the tag only once) and parse must carry it forward.
-                map: Some(map.clone()),
+                map: Some(map.clone().into()),
                 pre_tags: vec![
                     "#EXT-X-DATERANGE:ID=\"ad-1\",START-DATE=\"2024-01-01T00:00:00.000Z\",DURATION=15.0"
                         .into(),
@@ -2198,11 +2198,11 @@ fn version_row5_keyformat_triggers_v5() {
 fn version_row5_map_with_iframes_only_triggers_v5_not_v6() {
     let mut pl = base_media_playlist();
     pl.iframes_only = true;
-    pl.segments[0].map = Some(MapTag {
+    pl.segments[0].map = Some(SharedMap::new(MapTag {
         uri: "init.mp4".into(),
         byte_range: None,
         extra_attrs: Vec::new(),
-    });
+    }));
     let out = pl.to_m3u8().unwrap();
     assert_eq!(rendered_version(&out), Some(5), "{out}");
 }
@@ -2210,11 +2210,11 @@ fn version_row5_map_with_iframes_only_triggers_v5_not_v6() {
 #[test]
 fn version_row6_map_without_iframes_only_triggers_v6() {
     let mut pl = base_media_playlist();
-    pl.segments[0].map = Some(MapTag {
+    pl.segments[0].map = Some(SharedMap::new(MapTag {
         uri: "init.mp4".into(),
         byte_range: None,
         extra_attrs: Vec::new(),
-    });
+    }));
     let out = pl.to_m3u8().unwrap();
     assert_eq!(rendered_version(&out), Some(6), "{out}");
 }

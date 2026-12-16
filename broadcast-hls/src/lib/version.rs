@@ -559,8 +559,8 @@ pub(super) fn key_format_of(key: &MediaKey) -> &str {
 
 #[derive(Default)]
 pub(super) struct KeyState {
-    identity: Option<MediaKey>,
-    others: BTreeMap<String, MediaKey>,
+    identity: Option<SharedKey>,
+    others: BTreeMap<alloc::sync::Arc<str>, SharedKey>,
 }
 
 impl KeyState {
@@ -588,16 +588,17 @@ impl KeyState {
                 self.others.clear();
                 *source = None;
             } else if key_format_of(&key) == KEYFORMAT_IDENTITY {
-                self.identity = Some(key);
+                self.identity = Some(SharedKey::new(key));
                 *source = Some(tag.clone());
             } else {
-                self.others.insert(key_format_of(&key).to_string(), key);
+                let format = alloc::sync::Arc::from(key_format_of(&key));
+                self.others.insert(format, SharedKey::new(key));
             }
         }
         Ok(())
     }
 
-    pub(super) fn effective(&self) -> Result<Option<MediaKey>> {
+    pub(super) fn effective(&self) -> Result<Option<SharedKey>> {
         if let Some(key) = &self.identity {
             return Ok(Some(key.clone()));
         }
