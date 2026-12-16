@@ -321,6 +321,8 @@ pub enum ConfigField {
     ConcurrencyQueueTimeoutSecs,
     /// The config field `idle_write_timeout_secs` failed validation.
     IdleWriteTimeoutSecs,
+    /// The config field `h2_idle_timeout_secs` failed validation.
+    H2IdleTimeoutSecs,
     /// The config field `max_concurrent_requests_per_ip` failed validation.
     MaxConcurrentRequestsPerIp,
     /// The config field `signalling_read_timeout_secs` failed validation.
@@ -466,6 +468,7 @@ impl ConfigField {
             Self::ClosedCaptionOverrides => "closed_caption_overrides",
             Self::ConcurrencyQueueTimeoutSecs => "concurrency_queue_timeout_secs",
             Self::IdleWriteTimeoutSecs => "idle_write_timeout_secs",
+            Self::H2IdleTimeoutSecs => "h2_idle_timeout_secs",
             Self::MaxConcurrentRequestsPerIp => "max_concurrent_requests_per_ip",
             Self::SignallingReadTimeoutSecs => "signalling_read_timeout_secs",
             Self::Dvr => "dvr",

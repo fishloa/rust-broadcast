@@ -3435,4 +3435,133 @@ mod origin_tests {
         token.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
     }
+    /// #4954: the sniff loop must re-arm between peeks. A partial preface
+    /// leaves the socket readable forever, so a tight peek/readable loop
+    /// would spin; this counts peeks over the deadline and bounds them.
+    #[tokio::test]
+    async fn a_partial_preface_costs_bounded_sniff_wakeups() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const HEADER_READ: Duration = Duration::from_millis(120);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let token = tokio_util::sync::CancellationToken::new();
+        let peeks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut opts = ServeOptions::new(HEADER_READ, Duration::from_secs(1));
+        opts.sniff_peeks = Some(Arc::clone(&peeks));
+        let server = tokio::spawn(serve_hyper_util_with(
+            listener,
+            make_state_app(),
+            token.clone(),
+            opts,
+            default_accept_source(),
+        ));
+
+        let mut socket = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        socket.write_all(b"P").await.expect("one preface byte");
+        tokio::time::sleep(HEADER_READ + Duration::from_millis(200)).await;
+        let count = peeks.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            count <= 16,
+            "one partial-preface socket made {count} peeks; the sniff loop is spinning"
+        );
+        let mut eof = [0u8; 1];
+        let closed = match tokio::time::timeout(Duration::from_millis(300), socket.read(&mut eof))
+            .await
+            .expect("the partial-preface socket must be closed")
+        {
+            Ok(0) => true,
+            Ok(_) => false,
+            Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+        };
+        assert!(closed, "the partial-preface socket stayed open");
+
+        token.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+    }
+
+    /// #4954: an h2 connection that keeps answering PINGs but opens no
+    /// stream is closed at the caller's h2 idle deadline, releasing its
+    /// connection slot.
+    #[tokio::test]
+    async fn an_idle_h2_connection_is_closed_even_when_pings_are_answered() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const IDLE: Duration = Duration::from_millis(120);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let token = tokio_util::sync::CancellationToken::new();
+        let mut opts = ServeOptions::new(Duration::from_secs(1), Duration::from_secs(1));
+        opts.h2_idle = IDLE;
+        let server = tokio::spawn(serve_hyper_util_with(
+            listener,
+            make_state_app(),
+            token.clone(),
+            opts,
+            default_accept_source(),
+        ));
+
+        let mut socket = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        socket.write_all(&H2_PREFACE).await.expect("preface");
+        let mut settings = vec![0, 0, 0, 4, 0, 0, 0, 0, 0];
+        socket.write_all(&settings).await.expect("settings");
+
+        let mut buffer = [0u8; 1024];
+        let mut pending = Vec::new();
+        let mut closed = false;
+        let mut goaway = false;
+        let started = tokio::time::Instant::now();
+        let deadline = started + Duration::from_secs(3);
+        while !closed && tokio::time::Instant::now() < deadline {
+            let read =
+                match tokio::time::timeout(Duration::from_millis(300), socket.read(&mut buffer))
+                    .await
+                {
+                    Ok(read) => read.expect("read"),
+                    Err(_) => break,
+                };
+            if read == 0 {
+                closed = true;
+                break;
+            }
+            pending.extend_from_slice(&buffer[..read]);
+            while pending.len() >= 9 {
+                let len = usize::from(pending[0]) << 16
+                    | usize::from(pending[1]) << 8
+                    | usize::from(pending[2]);
+                if pending.len() < 9 + len {
+                    break;
+                }
+                let frame: Vec<u8> = pending.drain(..9 + len).collect();
+                if frame[3] == 4 && frame[4] & 1 == 0 {
+                    settings[4] = 1;
+                    socket.write_all(&settings).await.expect("settings ack");
+                }
+                if frame[3] == 6 && frame[4] & 1 == 0 {
+                    let mut ack = vec![0, 0, 0, 6, 1];
+                    ack.extend_from_slice(&frame[9..]);
+                    socket.write_all(&ack).await.expect("ping ack");
+                }
+                if frame[3] == 7 {
+                    goaway = true;
+                    closed = true;
+                }
+            }
+        }
+        let waited = started.elapsed();
+        assert!(closed, "an h2 connection with no streams stayed open");
+        assert!(
+            !goaway,
+            "the idle deadline must close the socket, not GOAWAY it"
+        );
+        assert!(
+            waited < IDLE + Duration::from_millis(400),
+            "idless h2 connection was closed after {waited:?}, not at the idle deadline"
+        );
+
+        token.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+    }
 }

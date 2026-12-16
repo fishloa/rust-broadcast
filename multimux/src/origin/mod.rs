@@ -164,6 +164,9 @@ pub struct HttpLimits {
     /// released — see [`DEFAULT_IDLE_WRITE_TIMEOUT`]. Applies even when hyper
     /// never polls the body (an h2 stream with a zero send window, #4953).
     pub idle_write_timeout: Duration,
+    /// How long an h2 connection may stay open with no active stream, even if
+    /// it keeps answering PINGs (#4954).
+    pub h2_idle_timeout: Duration,
 }
 
 impl HttpLimits {
@@ -221,6 +224,13 @@ impl HttpLimits {
         self.idle_write_timeout = idle_write_timeout;
         self
     }
+
+    /// Replace [`Self::h2_idle_timeout`].
+    #[must_use]
+    pub const fn with_h2_idle_timeout(mut self, h2_idle_timeout: Duration) -> Self {
+        self.h2_idle_timeout = h2_idle_timeout;
+        self
+    }
 }
 
 /// Default per-request timeout: comfortably above the 5 s LL-HLS
@@ -231,9 +241,10 @@ pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default concurrent-request bound, across every configured route.
 pub const DEFAULT_MAX_CONCURRENT_REQUESTS: usize = 4096;
 
-/// Default per-peer share of the ordinary request budget (#4953): one eighth
-/// of [`DEFAULT_MAX_CONCURRENT_REQUESTS`], so one source address cannot take
-/// the whole origin, while a many-viewer NAT still gets useful concurrency.
+/// Default per-peer share of the ordinary request budget (#4953): one
+/// sixty-fourth of [`DEFAULT_MAX_CONCURRENT_REQUESTS`], so one source address
+/// cannot take the whole origin, while a many-viewer NAT still gets useful
+/// concurrency.
 pub const DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP: usize =
     limit::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP;
 
@@ -254,6 +265,14 @@ pub const DEFAULT_QUEUE_TIMEOUT: Duration = limit::DEFAULT_QUEUE_TIMEOUT;
 /// `Config` and the layer use the same value.
 pub const DEFAULT_IDLE_WRITE_TIMEOUT: Duration = limit::IDLE_WRITE_TIMEOUT;
 
+/// Default h2 connection idle deadline (#4954): an h2 peer that keeps a
+/// connection open without any active stream is closed after this long.
+pub const DEFAULT_H2_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Back-off between protocol-sniff peeks. `peek` does not consume bytes, so
+/// the socket stays readable and a tight `readable()` loop would spin forever.
+const H2_SNIFF_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
 impl Default for HttpLimits {
     fn default() -> Self {
         HttpLimits {
@@ -264,6 +283,7 @@ impl Default for HttpLimits {
             max_request_body_bytes: DEFAULT_MAX_REQUEST_BODY_BYTES,
             queue_timeout: DEFAULT_QUEUE_TIMEOUT,
             idle_write_timeout: limit::IDLE_WRITE_TIMEOUT,
+            h2_idle_timeout: DEFAULT_H2_IDLE_TIMEOUT,
         }
     }
 }
@@ -290,6 +310,7 @@ impl From<&crate::config::Config> for HttpLimits {
                 cfg.idle_write_timeout,
                 limit::IDLE_WRITE_TIMEOUT,
             ),
+            h2_idle_timeout: timeout_or_default(cfg.h2_idle_timeout, DEFAULT_H2_IDLE_TIMEOUT),
         }
     }
 }
@@ -678,6 +699,15 @@ pub(crate) async fn serve_hyper_util(
     app: axum::Router,
     token: tokio_util::sync::CancellationToken,
 ) -> std::io::Result<()> {
+    serve_hyper_util_configured(listener, app, token, DEFAULT_H2_IDLE_TIMEOUT).await
+}
+
+pub(crate) async fn serve_hyper_util_configured(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    token: tokio_util::sync::CancellationToken,
+    h2_idle: Duration,
+) -> std::io::Result<()> {
     serve_impl_with_task_gauge(
         listener,
         token,
@@ -686,6 +716,8 @@ pub(crate) async fn serve_hyper_util(
             .with_write(DRAIN_DEADLINE),
         MAX_CONNECTIONS,
         MAX_CONNECTIONS_PER_IP,
+        None,
+        h2_idle,
         None,
         |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
         router_service_factory!(app),
@@ -700,6 +732,8 @@ pub(crate) struct ServeOptions {
     pub max_connections: usize,
     pub max_per_ip: usize,
     pub live_tasks: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    pub h2_idle: Duration,
+    pub sniff_peeks: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -711,6 +745,8 @@ impl ServeOptions {
             max_connections: MAX_CONNECTIONS,
             max_per_ip: MAX_CONNECTIONS_PER_IP,
             live_tasks: None,
+            h2_idle: DEFAULT_H2_IDLE_TIMEOUT,
+            sniff_peeks: None,
         }
     }
 }
@@ -754,6 +790,8 @@ where
         opts.max_connections,
         opts.max_per_ip,
         opts.live_tasks,
+        opts.h2_idle,
+        opts.sniff_peeks.clone(),
         accept_source,
         router_service_factory!(app),
     )
@@ -780,6 +818,8 @@ async fn serve_impl_with_task_gauge<A, Fut, Make, MakeFut, S>(
     max_connections: usize,
     max_connections_per_ip: usize,
     live_tasks: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    h2_idle: Duration,
+    sniff_peeks: Option<Arc<std::sync::atomic::AtomicUsize>>,
     accept_source: A,
     make_service: Make,
 ) -> std::io::Result<()>
@@ -893,6 +933,7 @@ where
         if let Some(gauge) = &live_tasks {
             gauge.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        let sniff_peeks = sniff_peeks.clone();
         tasks.spawn(async move {
             let _permit = permit;
             let _ip_permit = ip_permit;
@@ -916,9 +957,14 @@ where
             // preface and starts its HTTP/1 header timer only after picking a
             // protocol. A peer that sends a prefix and stops would otherwise
             // hold a connection slot forever, so bound the WHOLE sniff, not
-            // just the first byte.
+            // just the first byte. `peek` does not consume bytes, so the
+            // socket stays readable: back off between peeks instead of
+            // spinning on a readiness that never changes.
             let sniff = tokio::time::timeout(header_read, async {
                 loop {
+                    if let Some(counter) = &sniff_peeks {
+                        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                     let mut prefix = [0u8; H2_PREFACE.len()];
                     let read = stream.peek(&mut prefix).await?;
                     if read == 0 {
@@ -931,21 +977,22 @@ where
                     if compared == H2_PREFACE.len() {
                         return Ok(true);
                     }
-                    stream.readable().await?;
+                    tokio::time::sleep(H2_SNIFF_POLL_INTERVAL).await;
                 }
             })
             .await;
-            match sniff {
-                Ok(Ok(true)) => {}
-                Ok(Ok(false)) | Err(_) => return,
+            let is_h2 = match sniff {
+                Ok(Ok(value)) => value,
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "origin: protocol sniff failed; closing connection");
                     return;
                 }
-            }
+                Err(_) => return,
+            };
             let shutdown = limit::ConnectionShutdown::new();
             let stalled = shutdown.clone();
-            let svc = limit::WithConnectionShutdown::new(svc, shutdown);
+            let activity = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let svc = limit::WithConnectionShutdown::new(svc, shutdown, Arc::clone(&activity));
             let io = TokioIo::new(stream);
             let conn = builder.serve_connection(io, TowerToHyperService::new(svc));
             // `watch` signals `graceful_shutdown` on the connection and keeps
@@ -954,9 +1001,30 @@ where
             // idle-write deadline fired cancels this connection instead: that
             // drops the unread body (and its pinned bytes) and resets the h2
             // stream rather than leaving it held by a zero send window.
-            tokio::select! {
-                () = stalled.cancelled() => {}
-                result = watcher.watch(conn) => { let _ = result; }
+            let mut served = Box::pin(watcher.watch(conn));
+            if is_h2 {
+                // An h2 connection that keeps answering PINGs but opens no
+                // stream is otherwise immortal, holding a connection slot.
+                let mut last = activity.load(std::sync::atomic::Ordering::Relaxed);
+                loop {
+                    let mut idle = Box::pin(tokio::time::sleep(h2_idle));
+                    tokio::select! {
+                        () = stalled.cancelled() => break,
+                        result = &mut served => { let _ = result; return; }
+                        () = &mut idle => {
+                            let now = activity.load(std::sync::atomic::Ordering::Relaxed);
+                            if now == last {
+                                break;
+                            }
+                            last = now;
+                        }
+                    }
+                }
+            } else {
+                tokio::select! {
+                    () = stalled.cancelled() => {}
+                    result = &mut served => { let _ = result; }
+                }
             }
         });
     }
@@ -1006,6 +1074,8 @@ where
         MAX_CONNECTIONS,
         MAX_CONNECTIONS_PER_IP,
         None,
+        DEFAULT_H2_IDLE_TIMEOUT,
+        None,
         |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
         move |remote, _local| build(remote),
     )
@@ -1041,6 +1111,8 @@ where
         opts.max_connections,
         opts.max_per_ip,
         opts.live_tasks,
+        opts.h2_idle,
+        opts.sniff_peeks.clone(),
         |l: Arc<tokio::net::TcpListener>| Box::pin(async move { l.accept().await }),
         move |remote, _local| build(remote),
     )
@@ -1733,7 +1805,9 @@ async fn serve_with_registry_impl(
     // 7, W4/B), so it is present whether this entry point or a library
     // caller's own server drives it.
     let shutdown_task = tokio::spawn(shutdown_future);
-    let serve_result = serve_hyper_util(listener, router(state), serve_cancel).await;
+    let h2_idle = state.limits.h2_idle_timeout;
+    let serve_result =
+        serve_hyper_util_configured(listener, router(state.clone()), serve_cancel, h2_idle).await;
     shutdown_task.abort();
 
     // axum has stopped accepting connections and drained in-flight requests

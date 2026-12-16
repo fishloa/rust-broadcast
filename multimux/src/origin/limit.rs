@@ -39,7 +39,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
-use std::net::IpAddr;
+use std::net::Ipv4Addr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -75,8 +75,8 @@ pub const DEFAULT_QUEUE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE: usize = 1024;
 
 /// Default share of the ordinary pool one peer IP may hold (#4953), one
-/// eighth of `origin::DEFAULT_MAX_CONCURRENT_REQUESTS`.
-pub const DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP: usize = 512;
+/// sixty-fourth of `origin::DEFAULT_MAX_CONCURRENT_REQUESTS`.
+pub const DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP: usize = 64;
 
 /// The `Retry-After` value as a static header value.
 const RETRY_AFTER: axum::http::HeaderValue = axum::http::HeaderValue::from_static("1");
@@ -154,7 +154,32 @@ pub struct BudgetLimitLayer {
     queue_timeout: Duration,
     idle_write_timeout: Duration,
     max_per_peer: usize,
-    peers: Arc<parking_lot::Mutex<HashMap<IpAddr, Arc<Semaphore>>>>,
+    peers: Arc<parking_lot::Mutex<HashMap<PeerKey, Arc<Semaphore>>>>,
+}
+
+/// IPv6 peers are keyed by their /64 prefix: a single host can use millions
+/// of addresses inside one prefix, so keying by full address would let it
+/// evade the per-peer share entirely (RFC 4291 §2.5.1, the subnet prefix).
+const IPV6_PREFIX_BYTES: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PeerKey {
+    V4(Ipv4Addr),
+    V6([u8; IPV6_PREFIX_BYTES]),
+}
+
+impl From<std::net::SocketAddr> for PeerKey {
+    fn from(addr: std::net::SocketAddr) -> Self {
+        match addr.ip() {
+            std::net::IpAddr::V4(ip) => Self::V4(ip),
+            std::net::IpAddr::V6(ip) => {
+                let octets = ip.octets();
+                let mut prefix = [0u8; IPV6_PREFIX_BYTES];
+                prefix.copy_from_slice(&octets[..IPV6_PREFIX_BYTES]);
+                Self::V6(prefix)
+            }
+        }
+    }
 }
 
 /// The blocking-reload pools: one per registered route plus the shared
@@ -271,7 +296,7 @@ pub struct BudgetLimit<S> {
     queue_timeout: Duration,
     idle_write_timeout: Duration,
     max_per_peer: usize,
-    peers: Arc<parking_lot::Mutex<HashMap<IpAddr, Arc<Semaphore>>>>,
+    peers: Arc<parking_lot::Mutex<HashMap<PeerKey, Arc<Semaphore>>>>,
 }
 
 tokio::task_local! {
@@ -325,11 +350,16 @@ impl ConnectionShutdown {
 pub(crate) struct WithConnectionShutdown<S> {
     inner: S,
     shutdown: ConnectionShutdown,
+    activity: Arc<AtomicUsize>,
 }
 
 impl<S> WithConnectionShutdown<S> {
-    pub(crate) fn new(inner: S, shutdown: ConnectionShutdown) -> Self {
-        Self { inner, shutdown }
+    pub(crate) fn new(inner: S, shutdown: ConnectionShutdown, activity: Arc<AtomicUsize>) -> Self {
+        Self {
+            inner,
+            shutdown,
+            activity,
+        }
     }
 }
 
@@ -346,6 +376,7 @@ where
     }
 
     fn call(&mut self, mut req: Request<B>) -> Self::Future {
+        self.activity.fetch_add(1, Ordering::AcqRel);
         req.extensions_mut().insert(self.shutdown.clone());
         self.inner.call(req)
     }
@@ -647,17 +678,17 @@ where
         let queue_timeout = self.queue_timeout;
         let idle_write_timeout = self.idle_write_timeout;
         let blocking_pool = self.reload.pool_for(req.uri().path());
-        let peer_ip = req
+        let peer = req
             .extensions()
             .get::<ConnectInfo<std::net::SocketAddr>>()
-            .map(|info| info.0.ip())
-            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+            .map(|info| PeerKey::from(info.0))
+            .unwrap_or(PeerKey::V4(Ipv4Addr::UNSPECIFIED));
         let peer_pool = {
             let mut peers = self.peers.lock();
             peers.retain(|_, sem| sem.available_permits() < self.max_per_peer);
             Arc::clone(
                 peers
-                    .entry(peer_ip)
+                    .entry(peer)
                     .or_insert_with(|| Arc::new(Semaphore::new(self.max_per_peer))),
             )
         };
@@ -677,8 +708,8 @@ where
         let mut svc = self.inner.clone();
         Box::pin(async move {
             let permits = match tokio::time::timeout(queue_timeout, async {
-                let pooled = pool.acquire_owned().await.ok()?;
                 let peer = peer_pool.acquire_owned().await.ok()?;
+                let pooled = pool.acquire_owned().await.ok()?;
                 Some((pooled, peer))
             })
             .await
@@ -1167,7 +1198,7 @@ mod tests {
     /// gets a response, even when the global pool has free permits.
     #[tokio::test]
     async fn a_peer_past_its_share_is_shed_while_another_peer_is_served() {
-        const BOUND: usize = 8;
+        const BOUND: usize = 3;
         const PER_IP: usize = 2;
         let inner = tower::service_fn(|_req: Request<Body>| {
             std::future::ready(Ok::<_, Infallible>(Response::new(Body::empty())))
@@ -1194,17 +1225,93 @@ mod tests {
         assert_eq!(held_a.status(), axum::http::StatusCode::OK);
         assert_eq!(held_b.status(), axum::http::StatusCode::OK);
 
-        let shed = svc.call(request([10, 0, 0, 1])).await.expect("infallible");
-        assert_eq!(
-            shed.status(),
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            "the third request from one peer must be shed, not take a global permit"
-        );
+        // An over-share request must wait WITHOUT holding the last global
+        // permit: a peer that floods past its share cannot make other peers
+        // queue behind it.
+        let mut flood_svc = svc.clone();
+        let flood = tokio::spawn(async move {
+            let mut req = Request::builder()
+                .uri("/cam1/media.m3u8")
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::new(
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 1)),
+                    1234,
+                )));
+            flood_svc.call(req).await.expect("infallible").status()
+        });
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        let started = tokio::time::Instant::now();
         let other = svc.call(request([10, 0, 0, 2])).await.expect("infallible");
+        let waited = started.elapsed();
         assert_eq!(
             other.status(),
             axum::http::StatusCode::OK,
             "another peer must still be served"
+        );
+        assert!(
+            waited < Duration::from_millis(10),
+            "peer B waited {waited:?}; global permits must not be held by peer A's overflow"
+        );
+        assert_eq!(
+            flood.await.expect("flood task"),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    /// #4953: IPv6 peers share the /64 prefix, so changing the interface id
+    /// cannot evade the per-peer share; a different prefix is another peer.
+    #[tokio::test]
+    async fn ipv6_peers_share_their_64_bit_prefix() {
+        const BOUND: usize = 8;
+        const PER_IP: usize = 2;
+        let inner = tower::service_fn(|_req: Request<Body>| {
+            std::future::ready(Ok::<_, Infallible>(Response::new(Body::empty())))
+        });
+        let layer = BudgetLimitLayer::new(BOUND, 1, Duration::from_millis(20))
+            .with_max_per_peer(PER_IP)
+            .with_idle_write_timeout(Duration::from_secs(30));
+        let mut svc = tower::Layer::layer(&layer, inner);
+        let request = |prefix_group: u16, interface_id: u16| {
+            let mut req = Request::builder()
+                .uri("/cam1/media.m3u8")
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::new(
+                    std::net::IpAddr::V6(std::net::Ipv6Addr::new(
+                        0x2001,
+                        0xdb8,
+                        1,
+                        prefix_group,
+                        0,
+                        0,
+                        0,
+                        interface_id,
+                    )),
+                    1234,
+                )));
+            req
+        };
+
+        let held_a = svc.call(request(2, 1)).await.expect("infallible");
+        let held_b = svc.call(request(2, 2)).await.expect("infallible");
+        assert_eq!(held_a.status(), axum::http::StatusCode::OK);
+        assert_eq!(held_b.status(), axum::http::StatusCode::OK);
+        let shed = svc.call(request(2, 3)).await.expect("infallible");
+        assert_eq!(
+            shed.status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "another address in the same /64 must share the peer budget"
+        );
+        let other = svc.call(request(3, 4)).await.expect("infallible");
+        assert_eq!(
+            other.status(),
+            axum::http::StatusCode::OK,
+            "a different /64 is a different peer"
         );
     }
 

@@ -3033,6 +3033,15 @@ pub struct Config {
         with = "seconds_duration"
     )]
     pub idle_write_timeout: Duration,
+    /// How long an h2 connection with no active stream may stay open, in
+    /// seconds (#4954), even while it keeps answering PINGs. Defaults to
+    /// 60 s; zero is refused by [`Config::validate`].
+    #[serde(
+        default = "default_h2_idle_timeout_secs",
+        rename = "h2_idle_timeout_secs",
+        with = "seconds_duration"
+    )]
+    pub h2_idle_timeout: Duration,
     /// Ingest connect-handshake timeout, in seconds, applied to every route's
     /// source (issue #663 P5, audit-ingest #3) — see
     /// [`broadcast_net::timeouts::Timeouts::connect`]. The JSON value stays
@@ -3238,9 +3247,9 @@ fn default_max_blocking_reloads_per_route() -> usize {
     crate::origin::DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE
 }
 
-/// Default [`Config::max_concurrent_requests_per_ip`] — one eighth of the
-/// ordinary budget, large enough for a many-viewer NAT yet unable to take the
-/// whole origin from one source address.
+/// Default [`Config::max_concurrent_requests_per_ip`] — one sixty-fourth of
+/// the ordinary budget, large enough for a many-viewer NAT yet unable to take
+/// the whole origin from one source address.
 fn default_max_concurrent_requests_per_ip() -> usize {
     crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP
 }
@@ -3254,6 +3263,11 @@ fn default_concurrency_queue_timeout_secs() -> Duration {
 /// Default [`Config::idle_write_timeout`] — the limit's own default.
 fn default_idle_write_timeout_secs() -> Duration {
     crate::origin::DEFAULT_IDLE_WRITE_TIMEOUT
+}
+
+/// Default [`Config::h2_idle_timeout`].
+fn default_h2_idle_timeout_secs() -> Duration {
+    crate::origin::DEFAULT_H2_IDLE_TIMEOUT
 }
 
 fn default_playlist_name() -> String {
@@ -3445,6 +3459,7 @@ impl Default for Config {
             signalling_read_timeout: default_signalling_read_timeout_secs(),
             concurrency_queue: crate::origin::DEFAULT_QUEUE_TIMEOUT,
             idle_write_timeout: crate::origin::DEFAULT_IDLE_WRITE_TIMEOUT,
+            h2_idle_timeout: crate::origin::DEFAULT_H2_IDLE_TIMEOUT,
             ingest_connect_timeout: crate::source::DEFAULT_CONNECT_TIMEOUT,
             ingest_read_timeout: crate::source::DEFAULT_READ_TIMEOUT,
             healthy_connection: default_healthy_connection(),
@@ -3591,6 +3606,13 @@ impl Config {
     #[must_use]
     pub fn with_idle_write_timeout(mut self, idle_write_timeout: Duration) -> Self {
         self.idle_write_timeout = idle_write_timeout;
+        self
+    }
+
+    /// Replace [`Self::h2_idle_timeout`].
+    #[must_use]
+    pub fn with_h2_idle_timeout(mut self, h2_idle_timeout: Duration) -> Self {
+        self.h2_idle_timeout = h2_idle_timeout;
         self
     }
 
@@ -3868,10 +3890,12 @@ impl Config {
                 reason: "must be positive".into(),
             });
         }
-        if self.max_concurrent_requests_per_ip == 0 {
+        if self.max_concurrent_requests_per_ip == 0
+            || self.max_concurrent_requests_per_ip > self.max_concurrent_requests
+        {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::MaxConcurrentRequestsPerIp,
-                reason: "must be positive".into(),
+                reason: "must be positive and no greater than max_concurrent_requests".into(),
             });
         }
         if self.whep_media_sockets_per_ip == 0 {
@@ -3930,6 +3954,12 @@ impl Config {
         if self.idle_write_timeout.is_zero() || self.idle_write_timeout > max_timeout() {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::IdleWriteTimeoutSecs,
+                reason: "must be a finite, positive number of seconds".into(),
+            });
+        }
+        if self.h2_idle_timeout.is_zero() || self.h2_idle_timeout > max_timeout() {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::H2IdleTimeoutSecs,
                 reason: "must be a finite, positive number of seconds".into(),
             });
         }

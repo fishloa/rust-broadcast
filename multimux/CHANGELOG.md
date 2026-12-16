@@ -12,6 +12,8 @@
 
 ### Changed
 
+- A peer's request budget is acquired before a global permit, so a peer flooding past its share no longer makes other peers wait for global permits held by shed requests; IPv6 peers are keyed by their /64 prefix and the per-peer share is validated against the global bound (#4953).
+- The protocol sniff backs off between non-consuming peeks instead of busy-spinning on a readable socket, and an h2 connection with no active stream is closed at the caller's `h2_idle_timeout_secs` even while it answers PINGs (#4954).
 - The origin bounds the entire protocol sniff, including a partial HTTP/2 preface, not just the first byte; a peer that stops after `PRI *` is closed at the caller's header-read deadline (#4954).
 - The idle-write deadline is built by one request-budget constructor used by the plain and admin-configured servers alike; a stalled response now ends its connection (resetting h2 streams and dropping pinned bodies), one peer IP is capped by the configured `max_concurrent_requests_per_ip`, and a fast response leaves no watchdog task behind (#4953). `idle_write_timeout_secs` and `max_concurrent_requests_per_ip` are validated configuration values.
 - The catch-up end-to-end seam test closes the archive before comparing the full and `window_secs` playlists, so a busy runner cannot move the live edge between the two requests; the failure now names whether the edge or the segment count was wrong.
