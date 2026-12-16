@@ -1459,12 +1459,18 @@ fn item_from_entry(
     properties: &[Arc<ItemProperty>],
     degraded: &mut Vec<ImageFinding>,
 ) -> Item {
-    let mut item_properties = Vec::new();
+    let mut item_properties: Vec<AssociatedProperty> = Vec::new();
     if let Some(found) = associations.get(&entry.item_id()) {
-        let mut seen = BTreeSet::new();
+        let mut seen: BTreeMap<PropertyIndex, usize> = BTreeMap::new();
         let mut reported_repeat = false;
         for association in found {
-            if !seen.insert(association.property_index()) {
+            let Some(zero_based) = association.property_index().get().checked_sub(1) else {
+                continue;
+            };
+            if let Some(&at) = seen.get(&association.property_index()) {
+                if association.essential() {
+                    item_properties[at].essential = true;
+                }
                 if !reported_repeat {
                     degraded.push(ImageFinding::RepeatedPropertyAssociation {
                         item: entry.item_id(),
@@ -1474,11 +1480,10 @@ fn item_from_entry(
                 }
                 continue;
             }
-            let Some(property) = properties.get(usize::from(
-                association.property_index().get().saturating_sub(1),
-            )) else {
+            let Some(property) = properties.get(usize::from(zero_based)) else {
                 continue;
             };
+            seen.insert(association.property_index(), item_properties.len());
             item_properties.push(AssociatedProperty {
                 index: association.property_index(),
                 essential: association.essential(),

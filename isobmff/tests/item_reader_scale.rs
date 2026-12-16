@@ -216,6 +216,57 @@ fn property_fanout(property_bytes: usize, items: u16, associations: u8) -> Vec<u
     out
 }
 
+fn property_associations(associations: &[u8]) -> Vec<u8> {
+    let mut hdlr_body = vec![0u8; 4];
+    hdlr_body.extend_from_slice(b"pict");
+    hdlr_body.extend_from_slice(&[0u8; 12]);
+    hdlr_body.push(0);
+    let hdlr = full(b"hdlr", 0, &hdlr_body);
+    let pitm = full(b"pitm", 0, &1u16.to_be_bytes());
+    let mut iinf_body = 1u16.to_be_bytes().to_vec();
+    let mut entry = 1u16.to_be_bytes().to_vec();
+    entry.extend_from_slice(&0u16.to_be_bytes());
+    entry.extend_from_slice(b"hvc1");
+    entry.push(0);
+    iinf_body.extend_from_slice(&full(b"infe", 2, &entry));
+    let iinf = full(b"iinf", 0, &iinf_body);
+    let ipco = boxed(b"ipco", &boxed(b"zzzz", &[0xAB; 8]));
+    let mut ipma_body = 1u32.to_be_bytes().to_vec();
+    ipma_body.extend_from_slice(&1u16.to_be_bytes());
+    ipma_body.push(u8::try_from(associations.len()).expect("associations"));
+    ipma_body.extend_from_slice(associations);
+    let ipma = full(b"ipma", 0, &ipma_body);
+    let mut iprp_body = ipco;
+    iprp_body.extend_from_slice(&ipma);
+    let mut meta_body = hdlr;
+    meta_body.extend_from_slice(&pitm);
+    meta_body.extend_from_slice(&iinf);
+    meta_body.extend_from_slice(&boxed(b"iprp", &iprp_body));
+    let mut out = boxed(b"ftyp", b"heic\0\0\0\0mif1heic");
+    out.extend_from_slice(&full(b"meta", 0, &meta_body));
+    out
+}
+
+#[test]
+fn zero_index_associations_name_no_property() {
+    let bytes = property_associations(&[0, 0x80]);
+    let (held, reports) =
+        association_counts(&bytes, Limits::for_profile(broadcast_core::Profile::Device))
+            .expect("read");
+    assert_eq!(held, 0, "index 0 is no property");
+    assert_eq!(reports, 0, "index 0 is not a repeated property");
+}
+
+#[test]
+fn a_repeated_association_keeps_an_essential_bit() {
+    let bytes = property_associations(&[0x01, 0x81]);
+    let image = load(&bytes, Limits::for_profile(broadcast_core::Profile::Device)).expect("read");
+    let associated = image.items()[0].properties();
+    assert_eq!(associated.len(), 1);
+    assert_eq!(associated[0].index().get(), 1);
+    assert!(associated[0].essential());
+}
+
 #[test]
 fn repeated_property_associations_do_not_amplify_allocation() {
     let items = 16u16;
