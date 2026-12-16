@@ -347,6 +347,13 @@ impl SharedMap {
     pub fn same_source(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
+
+    /// A process-local identity for this shared value, for callers that
+    /// intern repeated handles without reading their contents (#4938).
+    #[must_use]
+    pub fn source_id(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
 }
 
 impl core::ops::Deref for SharedMap {

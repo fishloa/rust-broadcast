@@ -56,3 +56,23 @@ fn media_playlist_key_format_error_is_shared_between_segments() {
         input_bytes
     );
 }
+
+#[test]
+fn keys_at_maps_shares_one_key_across_map_lines() {
+    let key = format!(
+        "#EXT-X-KEY:METHOD=AES-128,URI=\"{}\"",
+        "a".repeat(256 << 10)
+    );
+    let mut document = key;
+    for index in 0..2_000 {
+        document.push_str(&format!("\n#EXT-X-MAP:URI=\"init{index}.mp4\"\n"));
+    }
+    let (maps, count) = ThreadCounting::measure(|| MediaPlaylist::keys_at_maps(&document));
+    assert_eq!(maps.len(), 2_000);
+    assert!(
+        count.bytes < 32 * document.len(),
+        "keys_at_maps allocated {} bytes for {} bytes: {count:?}",
+        count.bytes,
+        document.len()
+    );
+}
