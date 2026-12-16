@@ -2565,11 +2565,14 @@ fn ll_hls_playlist_over(samples: Vec<(bool, Sample)>) -> (String, Vec<(String, V
                         duration: DecimalSeconds::from_duration(segment.duration),
                         discontinuous: segment.discontinuous,
                         parts: core::mem::take(open_parts),
-                        map: Some(broadcast_hls::MapTag {
-                            uri: "init.mp4".into(),
-                            byte_range: None,
-                            extra_attrs: Vec::new(),
-                        }),
+                        map: Some(
+                            broadcast_hls::MapTag {
+                                uri: "init.mp4".into(),
+                                byte_range: None,
+                                extra_attrs: Vec::new(),
+                            }
+                            .into(),
+                        ),
                         ..Default::default()
                     });
                 }

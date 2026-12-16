@@ -2082,7 +2082,7 @@ impl HlsClient {
                     .and_then(|slot| slot.encryption.clone()),
             };
             entries.push(MapEntry {
-                map: map.clone(),
+                map: (**map).clone(),
                 encryption: key,
                 first_msn: msn,
             });
@@ -2996,7 +2996,7 @@ impl HlsClient {
                 let Some(url) = self.segment_url(msn, &seg.uri) else {
                     return Ok(());
                 };
-                self.bind_init(msn, seg.map.as_ref())?;
+                self.bind_init(msn, seg.map.as_ref().map(|map| map.as_ref()))?;
                 let byte_range = self.request_byte_range(id, url.as_str(), &seg.byte_range)?;
                 self.request_resource(id, url, byte_range);
             }
@@ -3018,7 +3018,7 @@ impl HlsClient {
                 let Some(url) = self.segment_url(msn, &part.uri) else {
                     return Ok(());
                 };
-                self.bind_init(msn, seg.map.as_ref())?;
+                self.bind_init(msn, seg.map.as_ref().map(|map| map.as_ref()))?;
                 let byte_range = self.request_byte_range(id, url.as_str(), &part.byte_range)?;
                 self.request_resource(id, url, byte_range);
             }
@@ -3086,7 +3086,7 @@ impl HlsClient {
                 let Some(url) = self.segment_url(msn, &part.uri) else {
                     return Ok(());
                 };
-                self.bind_init(msn, open.map.as_ref())?;
+                self.bind_init(msn, open.map.as_ref().map(|map| map.as_ref()))?;
                 let byte_range = self.request_byte_range(id, url.as_str(), &part.byte_range)?;
                 self.request_resource(id, url, byte_range);
             }

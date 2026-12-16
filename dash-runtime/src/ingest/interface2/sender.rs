@@ -1104,10 +1104,14 @@ impl Sender {
         let mut longest = Duration::ZERO;
         for entry in &self.window {
             longest = longest.max(entry.duration);
-            let map = entry.map.as_ref().map(|uri| MapTag {
-                uri: uri.clone(),
-                ..MapTag::default()
-            });
+            let map = entry
+                .map
+                .as_ref()
+                .map(|uri| MapTag {
+                    uri: uri.clone(),
+                    ..MapTag::default()
+                })
+                .map(broadcast_hls::SharedMap::new);
             playlist.segments.push(MediaSegment {
                 uri: entry.name.clone(),
                 duration: DecimalSeconds::from_duration(entry.duration),

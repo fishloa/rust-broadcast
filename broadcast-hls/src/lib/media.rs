@@ -618,7 +618,7 @@ impl MediaPlaylist {
 
         // Per-segment pending state, reset each time a bare URI line closes
         // a segment.
-        let mut current_map: Option<MapTag> = None;
+        let mut current_map: Option<SharedMap> = None;
         let mut pending_discontinuous = false;
         let mut pending_byte_range: Option<SubRange> = None;
         let mut pending_byte_range_line: Option<DanglingLine> = None;
@@ -732,7 +732,7 @@ impl MediaPlaylist {
                     pending_parts.len(),
                 ));
             } else if let Some(rest) = line.strip_prefix(EXT_X_MAP_PREFIX) {
-                current_map = Some(parse_map_tag(rest, line_no, line)?);
+                current_map = Some(SharedMap::new(parse_map_tag(rest, line_no, line)?));
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
                 if let Some(dangling) = pending_extinf_line.take() {
                     place_dangling_line(

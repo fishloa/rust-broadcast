@@ -748,14 +748,17 @@ impl HlsPackager {
         let target_secs = ceil_secs(duration);
         let uri = format!("{}{}.m4s", self.uri_prefix, first.track_id);
         let segments = vec![MediaSegment {
-            map: Some(MapTag {
-                uri: uri.clone(),
-                byte_range: Some(SubRange {
-                    length: init_len,
-                    offset: Some(0),
-                }),
-                extra_attrs: Vec::new(),
-            }),
+            map: Some(
+                MapTag {
+                    uri: uri.clone(),
+                    byte_range: Some(SubRange {
+                        length: init_len,
+                        offset: Some(0),
+                    }),
+                    extra_attrs: Vec::new(),
+                }
+                .into(),
+            ),
             uri,
             duration: DecimalSeconds::new(duration).map_err(|_| {
                 Error::InvalidInput("presentation span is not a representable decimal seconds")

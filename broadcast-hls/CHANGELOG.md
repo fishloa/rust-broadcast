@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `MediaSegment::map` and `OpenSegment::map` now hold `SharedMap`, a cheap shareable handle to one `EXT-X-MAP`: parsing a playlist with a large map no longer allocates a copy of it for every segment (#4938). `OpenSegment::with_map` accepts either a `MapTag` or a `SharedMap`.
+
 ### Added
 
 - `MasterPlaylist::parse_with_options` and `MasterPlaylistParseOptions::tolerant` extend the existing parser with a tolerant read of `#EXT-X-MEDIA`, `#EXT-X-STREAM-INF` and `#EXT-X-I-FRAME-STREAM-INF`: typed fields keep safe defaults where the wire value cannot be represented. Strict `parse` still rejects the same inputs; its failures are now typed where a master-attribute rule names the construct (#4878).

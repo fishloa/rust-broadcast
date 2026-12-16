@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- HLS pull and Interface-2 outputs use `broadcast_hls::SharedMap` for `EXT-X-MAP`, so a large init-section reference is not copied into every segment (#4938).
+
 ### Added
 
 - `dashif_interface2` input: the receiving entity of DASH-IF Live Media Ingest Interface-2 (#4538). It holds the DASH or HLS objects a source PUTs, POSTs and DELETEs under `publishing_point` and serves them back with GET and HEAD on the same listener; the route has `"outputs": []`. Every rule and status is `dash_runtime::ingest::interface2::receiver`'s; this crate reads the head and a bounded body and writes the answer. `on_full`, `max_stored_objects` and `max_stored_bytes` bound the store.

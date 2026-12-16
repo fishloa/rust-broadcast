@@ -170,6 +170,7 @@ use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use core::time::Duration;
@@ -322,6 +323,55 @@ pub struct MapTag {
     /// Unmodeled attributes, retained so `REQ-` prefixed names can fire
     /// RFC 8216bis §8 row 12. Sorted by name on parse (deterministic).
     pub extra_attrs: Vec<(String, AttrValue)>,
+}
+
+/// A Media Initialization Section shared by every segment it applies to.
+///
+/// `EXT-X-MAP` carries forward until the next map (RFC 8216bis §4.4.4.5), so
+/// storing one copy per segment makes the playlist's heap size proportional
+/// to the product of the map's size and the segment count (issue #4938).
+/// Cloning this handle shares the map without copying its URI or attributes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SharedMap(Arc<MapTag>);
+
+impl SharedMap {
+    /// Share one `EXT-X-MAP` value.
+    #[must_use]
+    pub fn new(map: MapTag) -> Self {
+        Self(Arc::new(map))
+    }
+}
+
+impl core::ops::Deref for SharedMap {
+    type Target = MapTag;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<MapTag> for SharedMap {
+    fn as_ref(&self) -> &MapTag {
+        &self.0
+    }
+}
+
+impl From<MapTag> for SharedMap {
+    fn from(map: MapTag) -> Self {
+        Self::new(map)
+    }
+}
+
+impl PartialEq<MapTag> for SharedMap {
+    fn eq(&self, other: &MapTag) -> bool {
+        **self == *other
+    }
+}
+
+impl PartialEq<SharedMap> for MapTag {
+    fn eq(&self, other: &SharedMap) -> bool {
+        *self == **other
+    }
 }
 
 /// `TYPE` attribute of `#EXT-X-PRELOAD-HINT` (RFC 8216bis §4.4.5.3).
@@ -503,7 +553,7 @@ pub struct OpenSegment {
     /// last `#EXT-X-MAP` seen, whether or not any segment has *closed* yet.
     /// `None` if no `#EXT-X-MAP` has appeared at all (rare in practice — a
     /// live LL-HLS playlist's very first segment normally needs one).
-    pub map: Option<MapTag>,
+    pub map: Option<SharedMap>,
     /// Verbatim segment-scoped tag lines (the [`MediaSegment::pre_tags`]
     /// counterpart for the open segment): segment-defining tags that appear
     /// after the last closed segment but before the pending one — e.g. a
@@ -545,8 +595,8 @@ impl OpenSegment {
     }
 
     /// Attach the Media Initialization Section in effect for this segment.
-    pub fn with_map(mut self, map: MapTag) -> Self {
-        self.map = Some(map);
+    pub fn with_map(mut self, map: impl Into<SharedMap>) -> Self {
+        self.map = Some(map.into());
         self
     }
 }
@@ -1021,7 +1071,7 @@ pub struct MediaSegment {
     /// the value forward onto every segment it applies to — so this field
     /// is `Some` on every segment covered by a given `#EXT-X-MAP`, not just
     /// the one it was written before.
-    pub map: Option<MapTag>,
+    pub map: Option<SharedMap>,
     /// `#EXT-X-GAP` (RFC 8216bis §4.4.4.7) — `true` if this segment's URI
     /// does not contain media data and should not be loaded by clients.
     /// Applies to exactly the one segment it is rendered against (no

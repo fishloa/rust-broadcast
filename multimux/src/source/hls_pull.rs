@@ -393,7 +393,7 @@ mod tests {
                 discontinuous: false,
                 parts: Vec::new(),
                 byte_range: None,
-                map: Some(map.clone()),
+                map: Some(map.clone().into()),
                 ..Default::default()
             });
             segments.push(segment.bytes);

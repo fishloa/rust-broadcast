@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- HLS playlist builders wrap `EXT-X-MAP` in `broadcast_hls::SharedMap`, sharing one init-section value across the segments it applies to (#4938).
+
 ### Added
 
 - `stream_throughput` bench: an end-to-end throughput and allocation baseline over every streaming container demuxer and muxer, with per-cell sample-count readback checks, two input lengths per cell, zero-damage assertions, and TSV output. CMAF uses anchor-keyframe cuts, MP4 has an additional windowed read cell, and timing runs with counting disarmed while a separate counted pass reports allocations and peak live bytes.

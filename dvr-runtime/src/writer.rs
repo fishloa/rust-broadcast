@@ -1250,14 +1250,17 @@ impl ArchiveWriter {
                 length: u64::try_from(entry.bytes.len()).unwrap_or(u64::MAX),
                 offset: Some(media_offset),
             }),
-            map: self.is_fmp4().then(|| MapTag {
-                uri: self.media_name(period),
-                byte_range: Some(SubRange {
-                    length: init_len,
-                    offset: Some(0),
-                }),
-                extra_attrs: Vec::new(),
-            }),
+            map: self
+                .is_fmp4()
+                .then(|| MapTag {
+                    uri: self.media_name(period),
+                    byte_range: Some(SubRange {
+                        length: init_len,
+                        offset: Some(0),
+                    }),
+                    extra_attrs: Vec::new(),
+                })
+                .map(broadcast_hls::SharedMap::new),
             program_date_time: wall.map(ProgramDateTime::from_timestamp),
             pre_tags,
             ..MediaSegment::default()

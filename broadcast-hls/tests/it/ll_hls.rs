@@ -119,19 +119,19 @@ fn map_is_rendered_exactly_once_per_change_not_once_per_segment() {
             MediaSegment {
                 uri: "s0.m4s".into(),
                 duration: secs(2.0),
-                map: Some(a.clone()),
+                map: Some(a.clone().into()),
                 ..Default::default()
             },
             MediaSegment {
                 uri: "s1.m4s".into(),
                 duration: secs(2.0),
-                map: Some(a),
+                map: Some(a.into()),
                 ..Default::default()
             },
             MediaSegment {
                 uri: "s2.m4s".into(),
                 duration: secs(2.0),
-                map: Some(b),
+                map: Some(b.into()),
                 ..Default::default()
             },
         ],

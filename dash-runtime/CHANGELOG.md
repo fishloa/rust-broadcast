@@ -4,6 +4,10 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Interface-2 HLS rendering wraps `EXT-X-MAP` in `broadcast_hls::SharedMap`, sharing one init-section value across the window's segments (#4938).
+
 ### Breaking
 
 - `Action::{FetchMpd, FetchInit, FetchIndex, FetchSegment}` gained `headers: Vec<(String, String)>`, the Annex I request headers to send with that request. Code that constructs these variants or destructures them without `..` must handle the field (#4603).
