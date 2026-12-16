@@ -61,14 +61,17 @@ use crate::ir::{CodecConfig, DataIdentity, TrackSpec};
 use crate::mux_stage::MuxInput;
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::ids::TrackId;
+use zeroize::Zeroizing;
 
 /// A map of content keys, keyed by 16-byte Key ID (KID).
 ///
 /// Each protected sample's KID (from `tenc.default_kid`) selects a 16-byte
-/// AES-128 content key.
+/// AES-128 content key. Values are boxed so a BTreeMap node split only moves
+/// a pointer: the key bytes never move out of their `Zeroizing` box, and an
+/// overwritten mapping drops the old box immediately.
 #[derive(Clone, Default)]
 pub struct KeyMap {
-    keys: BTreeMap<[u8; KEY_LEN], [u8; KEY_LEN]>,
+    keys: BTreeMap<[u8; KEY_LEN], Box<Zeroizing<[u8; KEY_LEN]>>>,
 }
 
 /// Manual `Debug`: lists the (non-secret) KIDs this map holds, never the
@@ -90,23 +93,13 @@ impl PartialEq for KeyMap {
         }
         let mut all = subtle::Choice::from(1u8);
         for ((kid_a, key_a), (kid_b, key_b)) in self.keys.iter().zip(other.keys.iter()) {
-            all &= kid_a.ct_eq(kid_b) & key_a.ct_eq(key_b);
+            all &= kid_a.ct_eq(kid_b) & (***key_a).ct_eq(&***key_b);
         }
         bool::from(all)
     }
 }
 
 impl Eq for KeyMap {}
-
-/// Wipe the content keys on drop (issue #1142).
-impl Drop for KeyMap {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        for key in self.keys.values_mut() {
-            key.zeroize();
-        }
-    }
-}
 
 impl KeyMap {
     /// Create an empty key map.
@@ -118,18 +111,23 @@ impl KeyMap {
 
     /// Insert a `kid -> key` mapping, returning `self` for chaining.
     pub fn with_key(mut self, kid: [u8; KEY_LEN], key: [u8; KEY_LEN]) -> Self {
-        self.keys.insert(kid, key);
+        self.keys.insert(kid, Box::new(Zeroizing::new(key)));
         self
     }
 
     /// Insert a `kid -> key` mapping in place.
     pub fn insert(&mut self, kid: [u8; KEY_LEN], key: [u8; KEY_LEN]) {
-        self.keys.insert(kid, key);
+        self.keys.insert(kid, Box::new(Zeroizing::new(key)));
+    }
+
+    /// Whether a KID has a content key, without copying the key out of the map.
+    pub(crate) fn contains(&self, kid: &[u8; KEY_LEN]) -> bool {
+        self.keys.contains_key(kid)
     }
 
     /// Look up the content key for a KID.
     pub fn get(&self, kid: &[u8; KEY_LEN]) -> Option<&[u8; KEY_LEN]> {
-        self.keys.get(kid)
+        self.keys.get(kid).map(|key| &***key)
     }
 }
 
@@ -139,13 +137,14 @@ enum TrackCrypto {
     /// they carry their own auxiliary information, which is held until a
     /// `Track` update announces the `tenc`.
     Cleartext,
-    /// A protected track's scheme, `tenc` defaults, and the content key of the
-    /// default KID (`None` when the track protects nothing by default and
-    /// every protected sample names its key through a `seig` group).
+    /// A protected track's scheme and `tenc` defaults, plus the KID whose key
+    /// is looked up in `self.keys` on each sample (no second copy of the key).
+    /// `None` names a track that protects nothing by default and every
+    /// protected sample names its key through a `seig` group.
     Protected {
         scheme: CencScheme,
         tenc: TrackEncryptionBox,
-        key: Option<[u8; KEY_LEN]>,
+        kid: Option<[u8; KEY_LEN]>,
         length_size: Option<usize>,
     },
 }
@@ -209,16 +208,14 @@ impl CencDecryptStage {
         match spec.protection.take() {
             Some(protection) => {
                 let scheme = protection.scheme;
-                let key = if protection.tenc.default_is_protected == 0 {
+                let kid = if protection.tenc.default_is_protected == 0 {
                     None
                 } else {
                     let kid = protection.tenc.default_kid;
-                    Some(
-                        *self
-                            .keys
-                            .get(&kid)
-                            .ok_or(Error::CencKeyNotFound { track: id, kid })?,
-                    )
+                    if !self.keys.contains(&kid) {
+                        return Err(Error::CencKeyNotFound { track: id, kid });
+                    }
+                    Some(kid)
                 };
                 restore_sample_entry(&mut spec.config);
                 let length_size = crate::media::nal_length_size(&spec.config);
@@ -228,7 +225,7 @@ impl CencDecryptStage {
                     TrackCrypto::Protected {
                         scheme,
                         tenc: protection.tenc,
-                        key,
+                        kid,
                         length_size,
                     },
                 );
@@ -293,13 +290,21 @@ impl CencDecryptStage {
         let Some(TrackCrypto::Protected {
             scheme,
             tenc,
-            key,
+            kid,
             length_size,
         }) = self.tracks.get(&track)
         else {
             return Err(Error::UnannouncedTrack { track });
         };
-        decrypt_sample(&self.keys, track, *scheme, tenc, key.as_ref(), &mut sample)?;
+        let default_key = match kid {
+            Some(kid) => Some(
+                self.keys
+                    .get(kid)
+                    .ok_or(Error::CencKeyNotFound { track, kid: *kid })?,
+            ),
+            None => None,
+        };
+        decrypt_sample(&self.keys, track, *scheme, tenc, default_key, &mut sample)?;
         if let Some(length_size) = *length_size {
             crate::media::normalise_nal_lengths(length_size, &mut sample)?;
         }
@@ -363,7 +368,7 @@ fn decrypt_sample(
                 track,
                 kid: *single.kid(),
             })?;
-            (group_tenc(tenc, group, single), *key)
+            (group_tenc(tenc, group, single), key)
         }
         None => {
             if tenc.default_is_protected != 1 {
@@ -371,7 +376,7 @@ fn decrypt_sample(
                 return Ok(());
             }
             let key = default_key.ok_or(Error::CencMissingSampleProtection { track })?;
-            (tenc.clone(), *key)
+            (tenc.clone(), key)
         }
     };
     let (iv, subsamples) = if effective.default_per_sample_iv_size == 0 {
@@ -401,10 +406,10 @@ fn decrypt_sample(
     };
     cenc_crypto::validate_sample_decrypt(scheme, &effective, &iv, &subsamples, sample.data.len())?;
     cenc_crypto::rewrite_in_place(&mut sample.data, |buf| match scheme {
-        CencScheme::Cenc => cenc_crypto::apply_ctr(&iv, &key, &subsamples, buf),
+        CencScheme::Cenc => cenc_crypto::apply_ctr(&iv, key, &subsamples, buf),
         CencScheme::Cens => cenc_crypto::apply_ctr_pattern(
             &iv,
-            &key,
+            key,
             (
                 effective.default_crypt_byte_block,
                 effective.default_skip_byte_block,
@@ -413,9 +418,9 @@ fn decrypt_sample(
             buf,
         ),
         CencScheme::Cbcs => {
-            cenc_crypto::cbcs_sample(&effective, &iv, &subsamples, &key, buf, CbcsOp::Decrypt)
+            cenc_crypto::cbcs_sample(&effective, &iv, &subsamples, key, buf, CbcsOp::Decrypt)
         }
-        CencScheme::Cbc1 => cenc_crypto::cbc1_sample(&iv, &subsamples, &key, buf, CbcsOp::Decrypt),
+        CencScheme::Cbc1 => cenc_crypto::cbc1_sample(&iv, &subsamples, key, buf, CbcsOp::Decrypt),
         other => Err(Error::UnsupportedCencScheme { scheme: other }),
     })?;
     sample.protection = None;
@@ -425,9 +430,9 @@ fn decrypt_sample(
 /// One key's share of a multi-key sample: the `tenc` parameters and key it
 /// decrypts with, and the subsample map that leaves every other key's bytes
 /// clear (they are decrypted by their own share).
-struct KeyShare {
+struct KeyShare<'a> {
     tenc: TrackEncryptionBox,
-    key: [u8; KEY_LEN],
+    key: &'a [u8; KEY_LEN],
     iv: Vec<u8>,
     subsamples: Vec<SubSampleEntry>,
 }
@@ -485,6 +490,9 @@ fn decrypt_multi_key(
     if info.width_guessed {
         return Err(Error::CencKeyIndexWidthUnsettled { track });
     }
+    if !info.subsamples.is_empty() {
+        cenc_crypto::validate_keyed_subsample_map(&info.subsamples, sample.data.len())?;
+    }
     let seig_keys = group.keys();
     let mut wanted: BTreeSet<u16> = BTreeSet::new();
     if info.subsamples.is_empty() {
@@ -535,7 +543,7 @@ fn decrypt_multi_key(
         };
         shares.push(KeyShare {
             tenc: group_tenc(tenc, group, key),
-            key: *content,
+            key: content,
             iv,
             subsamples,
         });
@@ -553,13 +561,13 @@ fn decrypt_multi_key(
         for share in &shares {
             match scheme {
                 CencScheme::Cenc => {
-                    cenc_crypto::apply_ctr(&share.iv, &share.key, &share.subsamples, buf)?;
+                    cenc_crypto::apply_ctr(&share.iv, share.key, &share.subsamples, buf)?;
                 }
                 CencScheme::Cbcs => cenc_crypto::cbcs_sample(
                     &share.tenc,
                     &share.iv,
                     &share.subsamples,
-                    &share.key,
+                    share.key,
                     buf,
                     CbcsOp::Decrypt,
                 )?,
@@ -631,6 +639,47 @@ mod tests {
 
     fn keys() -> KeyMap {
         KeyMap::new().with_key(KID, KEY)
+    }
+
+    #[test]
+    fn key_map_entries_zeroize_on_drop() {
+        fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        assert_zeroize_on_drop::<Zeroizing<[u8; KEY_LEN]>>();
+        let map = keys();
+        let _: &BTreeMap<[u8; KEY_LEN], Box<Zeroizing<[u8; KEY_LEN]>>> = &map.keys;
+    }
+
+    #[test]
+    fn key_holders_cannot_carry_an_unzeroized_copy() {
+        fn assert_zod<T: zeroize::ZeroizeOnDrop>(value: &T) {
+            let _ = value;
+        }
+        let map = keys();
+        let boxed = map.keys.values().next().expect("one key");
+        assert_zod(&**boxed);
+
+        let track = TrackCrypto::Protected {
+            scheme: broadcast_core::cenc::CencScheme::Cenc,
+            tenc: tenc(8),
+            kid: Some(KID),
+            length_size: None,
+        };
+        match &track {
+            TrackCrypto::Protected { kid, .. } => {
+                let _: &Option<[u8; KEY_LEN]> = kid;
+            }
+            TrackCrypto::Cleartext => panic!("a protected track"),
+        }
+
+        let key = map.get(&KID).expect("key");
+        let share = KeyShare {
+            tenc: tenc(8),
+            key,
+            iv: Vec::new(),
+            subsamples: Vec::new(),
+        };
+        let KeyShare { key: share_key, .. } = &share;
+        let _: &&[u8; KEY_LEN] = share_key;
     }
 
     fn tenc(iv_size: u8) -> TrackEncryptionBox {

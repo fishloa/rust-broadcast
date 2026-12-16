@@ -7,14 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- Technically breaking: `MediaSegment::map` and `OpenSegment::map` now hold `SharedMap`, a cheap shareable handle to one `EXT-X-MAP`: parsing a playlist with a large map no longer allocates a copy of it for every segment (#4938). `OpenSegment::with_map` accepts either a `MapTag` or a `SharedMap`; `SharedMap::same_source` compares handles without reading their contents.
+- Technically breaking: `MediaPlaylist::segment_keys`, `segment_key_results` and `open_segment_key` now yield `SharedKey` handles instead of `MediaKey` values, and `Error::UnsupportedKeyFormat::keyformat` is an `Arc<str>` instead of a `String`, so resolving keys is linear in the input rather than the product of key size and segment count (#4938).
+- Technically breaking: `MediaPlaylist::keys_at_maps` now returns `Option<SharedKey>` for each map line instead of an owned `MediaKey` (#4938).
+
 ### Added
 
+- `SharedMap::source_id` exposes a process-local identity so a caller can intern repeated handles without reading their contents (#4938).
 - `MasterPlaylist::parse_with_options` and `MasterPlaylistParseOptions::tolerant` extend the existing parser with a tolerant read of `#EXT-X-MEDIA`, `#EXT-X-STREAM-INF` and `#EXT-X-I-FRAME-STREAM-INF`: typed fields keep safe defaults where the wire value cannot be represented. Strict `parse` still rejects the same inputs; its failures are now typed where a master-attribute rule names the construct (#4878).
 - `Error::MasterAttributeViolation` and `MasterAttributeViolationKind` report which `#EXT-X-MEDIA` rule a strict parse refused, so a validator can match the rule without inspecting the error text (#4878).
 - `MasterPlaylist::parse_tolerant` returns a `TolerantMasterPlaylist`; `media_source`, `variant_source` and `iframe_variant_source` expose each entry's 1-based source line and original, quoted/bare attributes through `SourceMeta`. The public `MediaRendition`, `Variant` and `IFrameVariant` structs keep their original field sets, so existing struct literals and pattern matches still compile (#4878).
 
 ### Changed
 
+- `SharedMap::source_id` now documents that its identity is valid only while the handle is alive (#4938).
+- Whole-playlist rendering carries key-validation state forward instead of re-parsing every preceding segment's key lines for each segment, so `to_m3u8` is linear in the playlist (#4957). Output bytes are unchanged.
 - Strict `#EXT-X-MEDIA` attribute refusals that previously returned `Error::HlsParse` now return `Error::MasterAttributeViolation` with a typed `MasterAttributeViolationKind`, so a caller can match the exact rule without inspecting prose (#4878).
 
 ### Documentation

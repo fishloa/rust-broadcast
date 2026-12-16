@@ -1084,7 +1084,7 @@ fn init_slots_are_capped() {
             byte_range: None,
             extra_attrs: Vec::new(),
         };
-        match client.init_for_map(&map) {
+        match client.init_for_map(&broadcast_hls::SharedMap::new(map.clone())) {
             Ok(slot) => {
                 client
                     .msn_init
@@ -1589,7 +1589,7 @@ fn an_init_in_flight_is_never_evicted_and_a_full_table_refuses_a_new_map() {
         extra_attrs: Vec::new(),
     };
     assert!(matches!(
-        client.init_for_map(&map),
+        client.init_for_map(&broadcast_hls::SharedMap::new(map.clone())),
         Err(Error::InitSlotsFull { max: 2 })
     ));
     assert!(client.inits.contains_key(&0) && client.inits.contains_key(&1));
@@ -1598,7 +1598,7 @@ fn an_init_in_flight_is_never_evicted_and_a_full_table_refuses_a_new_map() {
         .delivered_segments
         .insert(broadcast_hls::MediaSequence::new(7));
     client
-        .init_for_map(&map)
+        .init_for_map(&broadcast_hls::SharedMap::new(map.clone()))
         .expect("a delivered slot makes room");
     assert!(client.inits.contains_key(&0), "the one in flight stays");
     assert!(!client.inits.contains_key(&1));
@@ -2294,4 +2294,79 @@ mod client_bound_presets {
                 .all(|w| w[0].iter().zip(w[1].iter()).all(|(a, b)| a <= b))
         );
     }
+}
+
+#[test]
+fn preload_hint_map_reuses_the_listed_map_key_and_msn() {
+    let text = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n\
+#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n\
+#EXT-X-MAP:URI=\"init.mp4\"\n\
+#EXTINF:2,\ns0.m4s\n#EXT-X-ENDLIST\n";
+    let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
+    let playlist = broadcast_hls::MediaPlaylist::parse(text, &client.limits).expect("playlist");
+    let next_msn = playlist.msn;
+    client.playlist_maps = client.map_entries(&playlist, text, next_msn);
+    let first_msn = client.playlist_maps[0].first_msn;
+    let hint = MapTag {
+        uri: String::from("init.mp4"),
+        byte_range: None,
+        extra_attrs: Vec::new(),
+    };
+    let id = client
+        .init_for_map(&broadcast_hls::SharedMap::new(hint))
+        .expect("hint map admits an init slot");
+    let slot = client.inits.get(&id).expect("slot exists");
+    assert!(
+        slot.encryption.is_some(),
+        "the listed map's key must carry over"
+    );
+    assert_eq!(
+        slot.crypto.as_ref().map(|crypto| crypto.iv),
+        Some(media_sequence_iv(first_msn)),
+        "the listed map's first MSN must seed the IV"
+    );
+}
+
+#[test]
+fn map_content_key_separates_ambiguous_components() {
+    let quoted = MapTag {
+        uri: String::from("init.mp4"),
+        byte_range: None,
+        extra_attrs: vec![(
+            String::from("X"),
+            broadcast_hls::AttrValue::quoted("v").expect("quoted value"),
+        )],
+    };
+    let bare = MapTag {
+        uri: String::from("init.mp4"),
+        byte_range: None,
+        extra_attrs: vec![(
+            String::from("X"),
+            broadcast_hls::AttrValue::bare("v").expect("bare value"),
+        )],
+    };
+    assert_ne!(map_content_key(&quoted), map_content_key(&bare));
+    let split = MapTag {
+        uri: String::from("x"),
+        byte_range: None,
+        extra_attrs: vec![
+            (
+                String::from("A"),
+                broadcast_hls::AttrValue::bare("B").expect("bare value"),
+            ),
+            (
+                String::from("C"),
+                broadcast_hls::AttrValue::bare("D").expect("bare value"),
+            ),
+        ],
+    };
+    let embedded = MapTag {
+        uri: String::from("x"),
+        byte_range: None,
+        extra_attrs: vec![(
+            String::from("A"),
+            broadcast_hls::AttrValue::bare("B\0C=D").expect("bare value"),
+        )],
+    };
+    assert_ne!(map_content_key(&split), map_content_key(&embedded));
 }

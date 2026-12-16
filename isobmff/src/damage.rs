@@ -269,7 +269,8 @@ impl ImageFinding {
             Self::ToneMapWrongInputCount { item, .. }
             | Self::RegionNamesMissingImage { item, .. }
             | Self::RegionMaskReferenceCount { item, .. }
-            | Self::GainMapZeroDenominator { item, .. } => (
+            | Self::GainMapZeroDenominator { item, .. }
+            | Self::RepeatedPropertyAssociation { item, .. } => (
                 DamageKind::MetadataSkipped,
                 Severity::Informational,
                 None,

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The `srt://` source reports a rejected caller link (a too-short entropy seed) through the session's close path with the typed reason instead of silently skipping the connection (#4935).
+- HLS errors report an unsupported `KEYFORMAT` through `broadcast_hls::Error::UnsupportedKeyFormat`, whose `keyformat` is now an `Arc<str>` shared across affected segments (#4938).
+
 ### Added
 
 - The DASH source plays Alternative MPD events (ISO/IEC 23009-1:2026 5.16) through `dash-runtime`, fetching the alternative MPDs it asks for; reports non-linear playback selections and supplementary video Preselections (Annex L, 5.8.5.16) once each as `UnsupportedFeature` (`nonlinear_playback`, `supplementary_video`); forwards the DASH client's decode-only lead-in as the new `Event::PresentFrom`; and `Session::set_cmcd_session`/`set_cmcd_values` feed the CMCD the DASH requests carry (Annex K.3.7) (#4605).

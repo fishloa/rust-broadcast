@@ -27,7 +27,27 @@ pub fn unescape(escaped: &[u8]) -> Vec<u8> {
 pub fn unescape_into(out: &mut Vec<u8>, escaped: &[u8]) {
     out.clear();
     out.reserve(escaped.len());
+    unescape_parts(escaped, |part| out.extend_from_slice(part));
+}
+
+/// Unescape into a fixed-size prefix buffer, returning its filled length or
+/// `None` when the unescaped bytes do not fit. `out` may be longer than the
+/// result; only the returned prefix holds RBSP bytes.
+#[must_use]
+pub(crate) fn unescape_into_slice(out: &mut [u8], escaped: &[u8]) -> Option<usize> {
+    let mut written = 0;
+    let produced = unescape_parts(escaped, |part| {
+        if written + part.len() <= out.len() {
+            out[written..written + part.len()].copy_from_slice(part);
+            written += part.len();
+        }
+    });
+    (produced <= out.len()).then_some(written)
+}
+
+fn unescape_parts(escaped: &[u8], mut emit: impl FnMut(&[u8])) -> usize {
     let mut copied = 0;
+    let mut produced = 0;
     let mut scan = 0;
     while let Some(relative) = memchr::memchr(EMULATION_PREVENTION_BYTE, &escaped[scan..]) {
         let at = scan + relative;
@@ -40,11 +60,14 @@ pub fn unescape_into(out: &mut Vec<u8>, escaped: &[u8]) {
             continue;
         }
         let pair = at - EMULATION_BYTE_RUN_LEN;
-        out.extend_from_slice(&escaped[copied..pair]);
-        out.extend_from_slice(&[0, 0]);
+        emit(&escaped[copied..pair]);
+        produced += pair - copied;
+        emit(&[0, 0]);
+        produced += EMULATION_BYTE_RUN_LEN;
         copied = at + 1;
     }
-    out.extend_from_slice(&escaped[copied..]);
+    emit(&escaped[copied..]);
+    produced + escaped.len() - copied
 }
 
 /// How many bytes of `escaped` it takes to produce its first `rbsp_len`

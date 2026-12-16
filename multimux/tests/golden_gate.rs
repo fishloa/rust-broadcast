@@ -530,11 +530,14 @@ async fn non_ll_full_segment_path_also_decodes() {
             discontinuous: false,
             parts: vec![],
             byte_range: None,
-            map: Some(MapTag {
-                uri: "init.mp4".to_string(),
-                byte_range: None,
-                extra_attrs: vec![],
-            }),
+            map: Some(
+                MapTag {
+                    uri: "init.mp4".to_string(),
+                    byte_range: None,
+                    extra_attrs: vec![],
+                }
+                .into(),
+            ),
             ..Default::default()
         }],
         open_segment: None,

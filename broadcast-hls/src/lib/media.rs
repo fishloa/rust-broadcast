@@ -13,7 +13,7 @@ impl MediaPlaylist {
     /// [`Error::UnsupportedKeyFormat`] for a segment to which only
     /// non-identity key formats apply; [`Error::HlsParse`] for a malformed
     /// `#EXT-X-KEY`.
-    pub fn segment_keys(&self) -> Result<Vec<Option<MediaKey>>> {
+    pub fn segment_keys(&self) -> Result<Vec<Option<SharedKey>>> {
         self.segment_key_results()?.into_iter().collect()
     }
 
@@ -30,8 +30,8 @@ impl MediaPlaylist {
     /// malformed one, one with no `URI`, or one only in another `KEYFORMAT`)
     /// leaves the key in effect unchanged, `METHOD=NONE` clears it, and a
     /// malformed map line is left out.
-    pub fn keys_at_maps(input: &str) -> Vec<(MapTag, Option<MediaKey>)> {
-        let mut current: Option<MediaKey> = None;
+    pub fn keys_at_maps(input: &str) -> Vec<(MapTag, Option<SharedKey>)> {
+        let mut current: Option<SharedKey> = None;
         let mut maps = Vec::new();
         for (idx, raw_line) in input.lines().enumerate() {
             let line = raw_line.trim();
@@ -59,7 +59,7 @@ impl MediaPlaylist {
     /// # Errors
     /// [`Error::KeyWithoutUri`] or [`Error::HlsParse`] for a malformed
     /// `#EXT-X-KEY`, which no segment can be resolved around.
-    pub fn segment_key_results(&self) -> Result<Vec<Result<Option<MediaKey>>>> {
+    pub fn segment_key_results(&self) -> Result<Vec<Result<Option<SharedKey>>>> {
         let mut state = KeyState::default();
         let mut keys = Vec::with_capacity(self.segments.len());
         for seg in &self.segments {
@@ -69,25 +69,22 @@ impl MediaPlaylist {
         Ok(keys)
     }
 
-    /// Check that the `#EXT-X-KEY` tags up to segment `index` are well formed
-    /// (RFC 8216 §4.3.2.4), so a render never writes a key line `segment_keys`
-    /// would refuse. The line itself is written from
-    /// [`MediaSegment::pre_tags`], its one copy.
+    /// Apply the `#EXT-X-KEY` tags of segment `index` to carried state so a
+    /// render never writes a key line `segment_keys` would refuse. The whole
+    /// playlist writer carries one state across all segments (issue #4957);
+    /// a standalone `render_segment` starts from an empty one.
     ///
     /// # Errors
     ///
     /// [`Error::SegmentIndexOutOfRange`] when the playlist has no segment at
     /// `index`, and the key errors of [`Self::segment_keys`].
-    fn validate_keys(&self, index: usize) -> Result<()> {
+    fn validate_keys_with(&self, index: usize, state: &mut KeyState) -> Result<()> {
         let len = self.segments.len();
-        self.segments
+        let seg = self
+            .segments
             .get(index)
             .ok_or(Error::SegmentIndexOutOfRange { index, len })?;
-        let mut state = KeyState::default();
-        for seg in &self.segments[..=index] {
-            state.apply_tags(&seg.pre_tags)?;
-        }
-        Ok(())
+        state.apply_tags(&seg.pre_tags)
     }
 
     /// The key in effect for the open (in-progress) segment, if any, under
@@ -95,7 +92,7 @@ impl MediaPlaylist {
     ///
     /// # Errors
     /// As [`Self::segment_keys`].
-    pub fn open_segment_key(&self) -> Result<Option<MediaKey>> {
+    pub fn open_segment_key(&self) -> Result<Option<SharedKey>> {
         let mut state = KeyState::default();
         for seg in &self.segments {
             state.apply_tags(&seg.pre_tags)?;
@@ -137,8 +134,9 @@ impl MediaPlaylist {
     /// fields.
     pub fn to_m3u8(&self) -> Result<String> {
         let mut s = self.render_header()?;
+        let mut keys = KeyState::default();
         for index in 0..self.segments.len() {
-            s.push_str(&self.render_segment(index)?);
+            s.push_str(&self.render_segment_with(index, &mut keys)?);
         }
         s.push_str(&self.render_endlist()?);
         Ok(s)
@@ -298,6 +296,12 @@ impl MediaPlaylist {
     /// [`Error::SegmentIndexOutOfRange`] when the playlist has no segment at
     /// `index`, plus the field-validation errors of [`Self::to_m3u8`].
     pub fn render_segment(&self, index: usize) -> Result<String> {
+        self.render_segment_with(index, &mut KeyState::default())
+    }
+
+    /// The segment renderer with key validation state carried forward by the
+    /// whole-playlist writer (issue #4957).
+    fn render_segment_with(&self, index: usize, keys: &mut KeyState) -> Result<String> {
         let len = self.segments.len();
         let seg = self
             .segments
@@ -313,7 +317,7 @@ impl MediaPlaylist {
         // Segment-scoped tags in their original position (audit BH-W5).
         // A key tag is written from its one copy here, and its program date
         // time from the typed copy below (issues #4214, #4215).
-        self.validate_keys(i)?;
+        self.validate_keys_with(i, keys)?;
         let pdt_line = seg
             .program_date_time
             .as_ref()
@@ -618,7 +622,7 @@ impl MediaPlaylist {
 
         // Per-segment pending state, reset each time a bare URI line closes
         // a segment.
-        let mut current_map: Option<MapTag> = None;
+        let mut current_map: Option<SharedMap> = None;
         let mut pending_discontinuous = false;
         let mut pending_byte_range: Option<SubRange> = None;
         let mut pending_byte_range_line: Option<DanglingLine> = None;
@@ -732,7 +736,7 @@ impl MediaPlaylist {
                     pending_parts.len(),
                 ));
             } else if let Some(rest) = line.strip_prefix(EXT_X_MAP_PREFIX) {
-                current_map = Some(parse_map_tag(rest, line_no, line)?);
+                current_map = Some(SharedMap::new(parse_map_tag(rest, line_no, line)?));
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
                 if let Some(dangling) = pending_extinf_line.take() {
                     place_dangling_line(

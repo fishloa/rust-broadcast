@@ -297,3 +297,45 @@ mod trim_window_tests {
         assert!(!trimmed.cut);
     }
 }
+
+#[cfg(test)]
+mod import_fallback_tests {
+    use crate::client::engine::*;
+    use broadcast_core::ParseWith;
+    use broadcast_dash::Mpd;
+    use url::Url;
+
+    fn mpd(text: &str) -> Mpd {
+        Mpd::parse_with(
+            text.as_bytes(),
+            &broadcast_dash::limits::Limits::for_profile(broadcast_core::Profile::Server),
+        )
+        .expect("MPD")
+    }
+
+    #[test]
+    fn a_failed_merge_falls_back_to_the_linked_period() {
+        let mut client = DashClient::new(DashClientConfig::new(
+            Url::parse("http://dash.test/list.mpd").unwrap(),
+            crate::client::test_support::dash_config(),
+            crate::client::test_support::pull_limits(),
+        ));
+        client.mpd = Some(mpd(
+            "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"list\" minBufferTime=\"PT1S\"><Period id=\"regular\" start=\"PT0S\" duration=\"PT3S\"><AdaptationSet mimeType=\"video/mp4\"><SegmentTemplate timescale=\"1\" duration=\"2\" startNumber=\"1\" initialization=\"i.mp4\" media=\"$Number$.m4s\"/><Representation id=\"v\" bandwidth=\"1\" codecs=\"avc1.4d400d\"/></AdaptationSet></Period><Period id=\"linked\" start=\"PT3S\" duration=\"PT3S\"><ImportedMPD>ad.mpd</ImportedMPD></Period></MPD>",
+        ));
+        let id = 1;
+        client.pending_imports.push(PendingImport {
+            id,
+            period: 1,
+            url: Url::parse("http://dash.test/ad.mpd").unwrap(),
+            ready_us: 0,
+        });
+        let import = "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" minBufferTime=\"PT1S\" mediaPresentationDuration=\"PT3S\"><Period id=\"ad\" start=\"PT0S\"/></MPD>";
+        client
+            .on_imported_mpd_with(id, import.as_bytes(), None, Instant::ZERO)
+            .unwrap();
+        let periods = &client.mpd.as_ref().unwrap().periods;
+        assert_eq!(periods.len(), 1, "the unresolved Linked Period was kept");
+        assert_eq!(periods[0].id.as_deref(), Some("regular"));
+    }
+}

@@ -11,6 +11,7 @@ mod flv_tags;
 mod golden_wire;
 mod io_timeouts;
 mod limits;
+mod post_handshake_fuzz_entry;
 mod secret_hygiene;
 mod send_sync;
 mod support;

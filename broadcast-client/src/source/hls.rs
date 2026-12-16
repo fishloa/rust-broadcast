@@ -1203,7 +1203,7 @@ fn classify(error: &CoreError) -> Option<(ErrorKind, bool)> {
             keyformat, ..
         }) => Some((
             ErrorKind::UnsupportedEncryption {
-                method: keyformat.clone(),
+                method: keyformat.to_string(),
             },
             true,
         )),

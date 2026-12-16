@@ -22,6 +22,8 @@ rustup install nightly      # libFuzzer needs nightly rustc
 | `carousel`              | `dvb_si::carousel::ModuleReassembler` fed DSI/DII/DDB parse attempts |
 | `t2mi_pump`             | `dvb_t2mi::pump::T2miPump` (TS and raw modes) |
 | `bbframe`               | `dvb_bbframe::header::Bbheader::parse` + `up_iter` + `CarryOverExtractor` |
+| `sec_rtmp_server_post_hs` | RTMP `ServerSession` after a valid handshake, with `connect`/`createStream`/`publish` then arbitrary chunk bytes; dictionary `fuzz/dictionaries/dict.rtmp` |
+| `sec_srt_link`          | SRT HSv5 handshake to `NegotiatedParams`, then `Link` receive (ARQ/TSBPD/DROPREQ) and send/NAK/ACK paths: input records carry a datagram length up to 63 bytes and a monotonic clock step, with optional `send` per record |
 | `rtsp_headers`          | `rtsp_runtime::{Transport, SessionHeader}` parse + canonical round-trip invariants |
 | `roundtrip`             | parse → serialize → re-parse: asserts serialized bytes are idempotent |
 | `isobmff_reader`        | `isobmff::Reader` over an arbitrary file image: every step served from the input with small `Limits`, both sample orders and both source kinds; no panic |
@@ -63,6 +65,15 @@ python3 fuzz/seed-corpus.py            # regenerate every corpus
 python3 fuzz/seed-corpus.py --stats    # ...and print seeds (public, private, legacy) and bytes per target
 python3 fuzz/seed-corpus.py --check    # validate fixtures and the target table; writes nothing
 ```
+
+`sec_rtmp_server_post_hs` gets a mode byte of 0 or 2 (no scripted commands) and the post-handshake
+tail of the RTMP publish capture, so the capture's own `connect`/`createStream`/`publish` and media
+are reached; `sec_srt_link` gets a six-byte config header followed by length/step/datagram records
+built from SRT data packets and a keepalive fixture, so it starts past the handshake. Both targets
+share their entry with crate tests through `fuzz/support/rtmp_post_hs.rs` and
+`fuzz/support/srt_link.rs`. The RTMP target uses
+`fuzz/dictionaries/dict.rtmp` with its `-dict` argument:
+`cargo +nightly fuzz run sec_rtmp_server_post_hs -- -dict=dictionaries/dict.rtmp`.
 
 Every target gets seeds from every fixture of the kind it consumes, public and, when the private
 checkout is present (`private/fixtures/`, or `RUST_BROADCAST_PRIVATE`), private. Without it, or

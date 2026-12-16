@@ -1,5 +1,46 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SeenSidx {
+    New,
+    Known,
+    Unknown,
+}
+
+fn remember_seen(
+    seen: &mut BTreeMap<u64, u32>,
+    value: u64,
+    max: usize,
+    high: Option<&mut Option<u64>>,
+) -> SeenSidx {
+    if max == 0 {
+        return SeenSidx::Unknown;
+    }
+    let known = seen.contains_key(&value);
+    if !known
+        && high
+            .as_deref()
+            .is_some_and(|high| high.is_some_and(|high| value < high))
+    {
+        return SeenSidx::Unknown;
+    }
+    if !known && seen.len() >= max {
+        seen.pop_first();
+    }
+    let entry = seen.entry(value).or_insert(0);
+    *entry = entry.saturating_add(1);
+    if let Some(high) = high
+        && high.is_none_or(|high| value > high)
+    {
+        *high = Some(value);
+    }
+    if known {
+        SeenSidx::Known
+    } else {
+        SeenSidx::New
+    }
+}
+
 impl Reader {
     /// Create a reader. It issues its first [`Step::Need`] from the first
     /// [`Reader::step`].
@@ -22,7 +63,7 @@ impl Reader {
             pending_prelude: Vec::new(),
             identified_media: Vec::new(),
             sample_references: Vec::new(),
-            warnings: Vec::new(),
+            warnings: VecDeque::new(),
             reports: VecDeque::new(),
             deferred_warning: None,
             scan: None,
@@ -54,8 +95,9 @@ impl Reader {
             first_sidx: None,
             first_ssix: None,
             last_ssix_offset: None,
-            seen_sidx_times: Vec::new(),
-            seen_sidx_offsets: Vec::new(),
+            seen_sidx_times: BTreeMap::new(),
+            seen_sidx_offsets: BTreeMap::new(),
+            sidx_offset_high: None,
             between: Vec::new(),
             pre_moov_between: 0,
             between_at_mdat: 0,
@@ -243,13 +285,14 @@ impl Reader {
             if !ready.emitted || emitted < kept {
                 self.ready = Some(ReadyFragment {
                     info: ready.info,
+                    moof_offset: ready.moof_offset,
                     prelude: ready.prelude,
                     samples,
                     next: emitted.min(kept),
                     emitted: ready.emitted,
                 });
             } else {
-                self.last_fragment = Some((ready.info.moof.offset(), samples));
+                self.last_fragment = Some((ready.moof_offset, samples));
             }
         } else if let Some((offset, samples)) = self.last_fragment.take() {
             self.retime_after_cut(&samples, unit_end)?;
@@ -261,7 +304,7 @@ impl Reader {
                     .fragments
                     .front()
                     .map(|fragment| fragment.offset)
-                    .or_else(|| self.ready.as_ref().map(|ready| ready.info.moof.offset()))
+                    .or_else(|| self.ready.as_ref().map(|ready| ready.moof_offset))
                     .or_else(|| self.last_fragment.as_ref().map(|(offset, _)| *offset))
                     .unwrap_or(unit_end),
             });
@@ -499,7 +542,7 @@ impl Reader {
 
 impl Reader {
     pub(super) fn warn(&mut self, warning: Warning) {
-        self.warnings.push(warning);
+        self.warnings.push_back(warning);
     }
 
     /// The next report to publish, refused by the caller's
@@ -698,10 +741,7 @@ impl Reader {
     }
 
     pub(super) fn take_warning(&mut self) -> Option<Warning> {
-        if self.warnings.is_empty() {
-            return None;
-        }
-        Some(self.warnings.remove(0))
+        self.warnings.pop_front()
     }
 
     pub(super) fn next_warning(&mut self) -> Option<Warning> {
@@ -1005,18 +1045,26 @@ impl Reader {
         bytes: &[u8],
         carried: OpaqueBox,
     ) {
-        let repeated = self.seen_sidx_offsets.contains(&range.offset());
-        let repeated = repeated
-            || self
-                .seen_sidx_times
-                .contains(&index.earliest_presentation_time)
-            || self
-                .index
-                .per_fragment_index
-                .iter()
-                .any(|slot| slot.first().is_some_and(|first| first.data == carried.data));
-        self.seen_sidx_offsets.push(range.offset());
-        self.seen_sidx_times.push(index.earliest_presentation_time);
+        let repeated_by_bytes = self
+            .index
+            .per_fragment_index
+            .iter()
+            .any(|slot| slot.first().is_some_and(|first| first.data == carried.data));
+        let max = self.config.limits.max_remembered_indexes;
+        let offset_seen = remember_seen(
+            &mut self.seen_sidx_offsets,
+            range.offset(),
+            max,
+            Some(&mut self.sidx_offset_high),
+        );
+        let time_seen = remember_seen(
+            &mut self.seen_sidx_times,
+            index.earliest_presentation_time,
+            max,
+            None,
+        );
+        let repeated =
+            offset_seen != SeenSidx::New || time_seen != SeenSidx::New || repeated_by_bytes;
 
         if self.sidx_count > 0 && !repeated {
             if self.index.per_fragment_index.len() < self.config.limits.max_remembered_indexes {
@@ -1306,8 +1354,8 @@ mod repeated_sidx_tests {
         reader.accept_index(range, &bytes).expect("first index");
         reader.accept_index(range, &bytes).expect("repeated index");
         assert_eq!(reader.sidx_count, 2);
-        assert_eq!(reader.seen_sidx_offsets, [0, 0]);
-        assert_eq!(reader.seen_sidx_times.len(), 2);
+        assert_eq!(reader.seen_sidx_offsets.get(&0), Some(&2));
+        assert_eq!(reader.seen_sidx_times.len(), 1);
         assert!(
             reader.index.per_fragment_index.is_empty(),
             "a repeated index does not open another carried slot"
@@ -1319,5 +1367,82 @@ mod repeated_sidx_tests {
                 .is_some_and(|carried| carried.data == bytes[BOX_HEADER_MIN_SIZE..]),
             "the last carried index is remembered"
         );
+    }
+
+    fn sidx_bytes(reference_id: u32, timescale: u32, time: u32) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&reference_id.to_be_bytes());
+        body.extend_from_slice(&timescale.to_be_bytes());
+        body.extend_from_slice(&time.to_be_bytes());
+        body.extend_from_slice(&0u32.to_be_bytes());
+        body.extend_from_slice(&0u16.to_be_bytes());
+        body.extend_from_slice(&0u16.to_be_bytes());
+        let mut inner = vec![0u8; 4];
+        inner.extend_from_slice(&body);
+        let mut out = u32::try_from(BOX_HEADER_MIN_SIZE + inner.len())
+            .expect("size")
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(b"sidx");
+        out.extend_from_slice(&inner);
+        out
+    }
+
+    #[test]
+    fn seeking_back_past_the_seen_window_does_not_report_a_new_index() {
+        let limits = crate::limits::TEST_LIMITS.with_max_remembered_indexes(2);
+        let mut reader = Reader::new(ReaderConfig::new(limits));
+        for index in 0..8u32 {
+            let bytes = sidx_bytes(1, 1_000, index);
+            let range = ByteRange::new(u64::from(index) * 32, bytes.len() as u64);
+            reader.accept_index(range, &bytes).expect("index");
+        }
+        let bytes = sidx_bytes(1, 1_000, 0);
+        reader.warnings.clear();
+        reader
+            .accept_index(ByteRange::new(0, bytes.len() as u64), &bytes)
+            .expect("re-read index");
+        assert!(
+            reader.warnings.iter().all(|warning| !matches!(
+                warning,
+                Warning::CarryBudgetExceeded { box_type, .. } if *box_type == *b"sidx"
+            )),
+            "a seek back must not spend the carried-index budget again"
+        );
+    }
+
+    fn carry_probe(boxes: &[(u32, u32, u32)]) -> Reader {
+        let mut reader = Reader::new(ReaderConfig::new(crate::limits::TEST_LIMITS));
+        for (index, (reference_id, timescale, time)) in boxes.iter().enumerate() {
+            let bytes = sidx_bytes(*reference_id, *timescale, *time);
+            let range = ByteRange::new(
+                u64::try_from(index + 1).expect("index") * 32,
+                bytes.len() as u64,
+            );
+            reader.accept_index(range, &bytes).expect("index");
+        }
+        reader
+    }
+
+    #[test]
+    fn a_lower_presentation_time_with_a_new_offset_is_not_a_repeat() {
+        let reader = carry_probe(&[
+            (1, 1_000, 1_000),
+            (1, 1_000, 500),
+            (1, 1_000, 3_000),
+            (1, 1_000, 1_500),
+        ]);
+        assert_eq!(reader.index.per_fragment_index.len(), 3);
+    }
+
+    #[test]
+    fn muxed_tracks_keep_indexes_in_their_own_timescales() {
+        let reader = carry_probe(&[
+            (1, 90_000, 90_000),
+            (2, 48_000, 48_000),
+            (1, 90_000, 180_000),
+            (2, 48_000, 96_000),
+        ]);
+        assert_eq!(reader.index.per_fragment_index.len(), 3);
     }
 }

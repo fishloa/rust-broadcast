@@ -536,6 +536,7 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "test-alloc",
  "test-fixtures",
  "thiserror 2.0.21",
 ]
@@ -880,6 +881,7 @@ dependencies = [
  "metrics-exporter-prometheus",
  "mpeg-ts",
  "scte35-splice",
+ "test-alloc",
  "test-fixtures",
  "test-harness",
  "timed-metadata",
@@ -4095,6 +4097,7 @@ dependencies = [
  "sha1 0.11.0",
  "sha2 0.11.1",
  "subtle",
+ "test-alloc",
  "test-fixtures",
  "thiserror 2.0.21",
  "tokio",

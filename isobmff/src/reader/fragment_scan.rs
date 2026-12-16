@@ -911,7 +911,7 @@ impl Reader {
                 };
                 let mut layout = layout;
                 layout.before = core::mem::take(&mut fragment.before);
-                fragment.layout = Some(layout);
+                fragment.layout = Some(alloc::sync::Arc::new(layout));
                 apply_trex_defaults(&mut moof, &self.trex);
                 fragment.moof = Some(moof);
                 Ok(())

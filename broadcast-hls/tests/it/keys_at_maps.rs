@@ -8,7 +8,7 @@ const TYPED_TAGS: &str = "hls/handbuilt/dvr-runtime-typed-tags.m3u8";
 fn uris_and_keys(input: &str) -> Vec<(String, Option<String>)> {
     MediaPlaylist::keys_at_maps(input)
         .into_iter()
-        .map(|(map, key)| (map.uri, key.and_then(|k| k.uri)))
+        .map(|(map, key)| (map.uri, key.and_then(|k| k.uri.clone())))
         .collect()
 }
 

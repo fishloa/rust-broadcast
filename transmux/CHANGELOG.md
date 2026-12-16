@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- HLS playlist builders wrap `EXT-X-MAP` in `broadcast_hls::SharedMap`, sharing one init-section value across the segments it applies to (#4938).
+
 ### Added
 
 - `stream_throughput` bench: an end-to-end throughput and allocation baseline over every streaming container demuxer and muxer, with per-cell sample-count readback checks, two input lengths per cell, zero-damage assertions, and TSV output. CMAF uses anchor-keyframe cuts, MP4 has an additional windowed read cell, and timing runs with counting disarmed while a separate counted pass reports allocations and peak live bytes.
@@ -32,9 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ts_demux` is split into a module directory: the demux core, its tests and its limits presets now live in files under `src/ts_demux/` instead of one 20k-line source file. Public paths, docs and behaviour are unchanged (#4574).
 - Program Stream AC-3 splitting tracks a read offset into its buffer and compacts once per feed instead of draining the buffer once per frame (one front memmove removed per frame; frame bytes, offsets and damage unchanged).
 - TS mux packet interleaving uses a stable deque instead of a sorted vector with mid-inserts and front drains (`ts/h264-aac.ts` bench 362.64 → 336.48 µs, 7.2% faster within noise), and the TS demux computes gap diagnostics lazily and avoids repeated per-access-unit allocations (whole-stream benches 8.7-17.3% faster); output bytes, event order and damage reports are unchanged.
+- BREAKING: CENC encryption requires a caller-supplied IV source. `EncryptConfig::new` takes the `IvGen` as a fourth argument and `IvGen::Counter` carries a `base`; `IvGen` has no default and `EncryptConfig::with_iv` is removed, so a caller supplies exactly one IV choice. Two stages under one key must use disjoint IV spaces, from the caller's CSPRNG or disjoint partitions. BREAKING too: `CencEncryptStage::resume` is deleted as identical to `new`; a persisted `next_counter` goes in `IvGen::Counter`'s `base` (#4936).
 - CENC `cbcs` encryption/decryption and HLS Sample-AES now expand the AES-128 key once per sample or NAL instead of once per crypt run, and CBC decrypt uses the multi-block backend. In the 1 MiB four-subsample benchmark, `cbcs` 1:9 encrypt measured 653 us -> 273 us and decrypt 495 us -> 161 us; `cbcs` 5:5 decrypt 416 us -> 169 us; Sample-AES H.264 NALs measured 48.3 us -> 35.8 us (encrypt). Ciphertext and chain IVs are byte-identical. The 5:5 encrypt and sample-AES decrypt deltas are within the drift shown by the untouched CTR control on this shared host.
 
 ### Fixed
+
+- `CencDecryptStage` validates a multi-key `senc` subsample map against the sample length before building per-key shares, so a hostile map with `0xFFFFFFFF` protected runs is rejected without expanding into millions of filler runs; overruns return typed `BufferTooShort` and underruns a distinct uncovered-sample error (#4934).
+- `CencDecryptStage` keeps no second copy of a content key: each track stores only the KID, multi-key shares borrow the key, and `KeyMap` entries are boxed `Zeroizing` values, so a BTreeMap node split moves only a pointer and an overwritten mapping drops the old box immediately. The cipher key expansions use the `aes` crate's zeroize feature and one AES context per sample instead of one per subsample (#4937).
 
 - `MatroskaDemux` drops a track whose `CodecPrivate` cannot be parsed instead of failing the whole input: it emits `TrackAbandoned` and a `Damage` naming the same track id, the configuration and the typed cause at once, and never announces or recovers that track (AV1 `av1C`, AVC `avcC`, HEVC `hvcC`, Opus, Vorbis, AAC; #4891). Codecs configured from the first frame (VP8, AC-3, E-AC-3) keep their normal retry: a bad first frame is dropped and reported, a later good frame configures the track, and only a track still unconfigured at EOF is abandoned with the remembered typed cause. A Matroska file whose every track was dropped now ends with `Error::NoMatroskaPlayableTrack` listing each dropped track, its abandonment reason and cause, where it previously returned `Ok` with zero tracks; a declared track with no samples is playable.
 - `MatroskaDemux` announces a track whose `CodecPrivate` configured it but that carried no Block at end of input whatever the other tracks did, so a file with an empty track reads back with every declared track (#4890).

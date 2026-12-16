@@ -14,7 +14,8 @@ use std::time::Duration;
 use broadcast_core::stage::Instant;
 use common::loopback::{Drive, Origin, Run, drive, mpd_text};
 use dash_runtime::alt_mpd::AltKind;
-use dash_runtime::client::Output;
+use dash_runtime::client::{Action, DashClient, DashClientConfig, Notice, Output};
+use url::Url;
 
 use crate::common;
 
@@ -1246,4 +1247,62 @@ fn a_failed_alternative_mpd_is_retried_per_the_callers_policy() {
         .count();
     assert_eq!(fetches, 2, "{:?}", files(&run));
     assert_eq!(alt_starts(&run).len(), 1);
+}
+
+fn capped_mpd(first: u64, last: u64, publish: &str) -> Vec<u8> {
+    let mut events = String::new();
+    for id in first..=last {
+        events.push_str(&format!(
+            "<Event presentationTime=\"{}\" duration=\"10\" id=\"{id}\"><ReplacePresentation uri=\"http://ads.test/{id}.mpd\"/></Event>",
+            1_000_000 + id
+        ));
+    }
+    format!(
+        "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\" availabilityStartTime=\"1970-01-01T00:00:00Z\" publishTime=\"{publish}\" minimumUpdatePeriod=\"PT1S\" timeShiftBufferDepth=\"PT60S\" minBufferTime=\"PT1S\"><Period id=\"p\" start=\"PT0S\"><EventStream schemeIdUri=\"urn:mpeg:dash:event:alternativeMPD:replace:2025\">{events}</EventStream><AdaptationSet mimeType=\"video/mp4\" contentType=\"video\"><SegmentTemplate timescale=\"1\" duration=\"2\" startNumber=\"0\" initialization=\"init.mp4\" media=\"$Number$.m4s\"/><Representation id=\"v\" bandwidth=\"1000\" codecs=\"avc1.4d400d\"/></AdaptationSet></Period></MPD>"
+    )
+    .into_bytes()
+}
+
+#[test]
+fn the_event_cap_counts_only_events_of_the_current_mpd() {
+    let mut now_us = 0u64;
+    let mut dash = test_harness::dash::dash_config();
+    dash.max_alternative_events = 8;
+    let mut client = DashClient::new(DashClientConfig::new(
+        Url::parse("http://dash.test/live.mpd").unwrap(),
+        dash,
+        test_harness::dash::pull_limits(),
+    ));
+    let wall: jiff::Timestamp = "1970-01-01T00:00:40Z".parse().unwrap();
+    let now = Instant::from_micros(now_us);
+    client.set_wall_clock(wall, now);
+    assert!(matches!(client.poll(now), Some(Action::FetchMpd { .. })));
+    client
+        .on_mpd(&capped_mpd(1, 8, "1970-01-01T00:00:40Z"), now)
+        .unwrap();
+    let mut failed = false;
+    while let Some(output) = client.next_output() {
+        failed |= matches!(output, Output::Notice(Notice::AlternativeMpdFailed));
+    }
+    assert!(!failed, "the first eight events were refused");
+    let mut awaited = false;
+    for _ in 0..30 {
+        while let Some(action) = client.poll(Instant::from_micros(now_us)) {
+            awaited |= matches!(action, Action::FetchMpd { .. });
+        }
+        if awaited {
+            break;
+        }
+        now_us += 500_000;
+    }
+    assert!(awaited, "the next refresh was not requested");
+    let now = Instant::from_micros(now_us);
+    client
+        .on_mpd(&capped_mpd(5, 12, "1970-01-01T00:00:41Z"), now)
+        .unwrap();
+    while let Some(output) = client.next_output() {
+        failed |= matches!(output, Output::Notice(Notice::AlternativeMpdFailed));
+    }
+    assert!(!failed, "stale events counted against the cap");
+    assert_eq!(client.state_size().alt_events, 8);
 }

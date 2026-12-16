@@ -216,7 +216,13 @@ fn hex(bytes: &[u8; 16]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn config(scheme: CencScheme, video: bool, av1: bool, vp9: bool) -> EncryptConfig {
+fn config_with_iv(
+    scheme: CencScheme,
+    video: bool,
+    av1: bool,
+    vp9: bool,
+    iv: IvGen,
+) -> EncryptConfig {
     let av1_defined = av1 && matches!(scheme, CencScheme::Cenc | CencScheme::Cbcs);
     let vp9_defined = vp9 && matches!(scheme, CencScheme::Cenc | CencScheme::Cbcs);
     let policy = if video && (!av1 || av1_defined) && (!vp9 || vp9_defined) {
@@ -224,18 +230,25 @@ fn config(scheme: CencScheme, video: bool, av1: bool, vp9: bool) -> EncryptConfi
     } else {
         SubsamplePolicy::WholeSample
     };
-    let cfg = EncryptConfig::new(scheme, KID, policy)
+    let iv = match (scheme, &iv) {
+        (CencScheme::Cbcs, IvGen::Counter { .. }) => IvGen::Constant(CONSTANT_IV),
+        _ => iv,
+    };
+    let cfg = EncryptConfig::new(scheme, KID, policy, iv)
         .with_av1_limits(test_harness::limits::av1())
         .with_vp9_limits(Vp9Limits::for_profile(broadcast_core::Profile::Headend));
     let pattern = if video { (1, 9) } else { (1, 0) };
     match scheme {
         CencScheme::Cbcs => cfg
-            .with_iv(IvGen::Constant(CONSTANT_IV))
             .with_pattern(pattern)
             .with_constant_iv_senc(transmux::ConstantIvSenc::Omit),
         CencScheme::Cens => cfg.with_pattern(pattern),
         _ => cfg,
     }
+}
+
+fn config(scheme: CencScheme, video: bool, av1: bool, vp9: bool) -> EncryptConfig {
+    config_with_iv(scheme, video, av1, vp9, IvGen::Counter { base: 0 })
 }
 
 fn encrypt_media_to_file(
@@ -437,7 +450,13 @@ fn av1_subsample_map_equals_gpac() {
     for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
         let oracle = demux(&format!("gp-{}-av1.mp4", scheme.name()));
         let cfg = if scheme == CencScheme::Cbcs {
-            config(scheme, true, true, false).with_iv(IvGen::Constant(GPAC_CBCS_CONSTANT_IV))
+            config_with_iv(
+                scheme,
+                true,
+                true,
+                false,
+                IvGen::Constant(GPAC_CBCS_CONSTANT_IV),
+            )
         } else {
             config(scheme, true, true, false)
         };
@@ -497,9 +516,16 @@ fn av1_subsample_map_equals_gpac() {
 fn av1_under_undefined_schemes_is_refused() {
     let clear = demux("src-av1.mp4");
     for scheme in [CencScheme::Cens, CencScheme::Cbc1] {
-        let mut stage =
-            CencEncryptStage::new(KEY, EncryptConfig::new(scheme, KID, SubsamplePolicy::Video))
-                .expect("config");
+        let mut stage = CencEncryptStage::new(
+            KEY,
+            EncryptConfig::new(
+                scheme,
+                KID,
+                SubsamplePolicy::Video,
+                IvGen::Counter { base: 0 },
+            ),
+        )
+        .expect("config");
         let err = crate::cenc_support::run(&mut stage, &clear).expect_err("refused");
         assert!(
             matches!(err, transmux::Error::InvalidInput(_)),
@@ -516,7 +542,13 @@ fn av1_tiles_subsample_map_equals_gpac() {
     for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
         let oracle = demux(&format!("gp-{}-av1-tiles.mp4", scheme.name()));
         let cfg = if scheme == CencScheme::Cbcs {
-            config(scheme, true, true, false).with_iv(IvGen::Constant(GPAC_CBCS_CONSTANT_IV))
+            config_with_iv(
+                scheme,
+                true,
+                true,
+                false,
+                IvGen::Constant(GPAC_CBCS_CONSTANT_IV),
+            )
         } else {
             config(scheme, true, true, false)
         };
@@ -872,9 +904,16 @@ fn av1_shaka_packager_map_equals_ours() {
 fn av1_video_without_caller_limits_is_refused() {
     let clear = demux("src-av1.mp4");
     for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
-        let mut stage =
-            CencEncryptStage::new(KEY, EncryptConfig::new(scheme, KID, SubsamplePolicy::Video))
-                .expect("config");
+        let mut stage = CencEncryptStage::new(
+            KEY,
+            EncryptConfig::new(
+                scheme,
+                KID,
+                SubsamplePolicy::Video,
+                IvGen::Counter { base: 0 },
+            ),
+        )
+        .expect("config");
         let err = crate::cenc_support::run(&mut stage, &clear).expect_err("refused");
         let transmux::Error::InvalidInput(message) = &err else {
             panic!("{scheme}: {err:?}");
@@ -889,7 +928,12 @@ fn av1_whole_sample_needs_no_limits_and_decrypts() {
     let clear = demux("src-av1.mp4");
     let mut stage = CencEncryptStage::new(
         KEY,
-        EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::WholeSample),
+        EncryptConfig::new(
+            CencScheme::Cenc,
+            KID,
+            SubsamplePolicy::WholeSample,
+            IvGen::Counter { base: 0 },
+        ),
     )
     .expect("config");
     let protected = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
