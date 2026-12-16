@@ -66,10 +66,12 @@ use zeroize::Zeroizing;
 /// A map of content keys, keyed by 16-byte Key ID (KID).
 ///
 /// Each protected sample's KID (from `tenc.default_kid`) selects a 16-byte
-/// AES-128 content key.
+/// AES-128 content key. Values are boxed so a BTreeMap node split only moves
+/// a pointer: the key bytes never move out of their `Zeroizing` box, and an
+/// overwritten mapping drops the old box immediately.
 #[derive(Clone, Default)]
 pub struct KeyMap {
-    keys: BTreeMap<[u8; KEY_LEN], Zeroizing<[u8; KEY_LEN]>>,
+    keys: BTreeMap<[u8; KEY_LEN], Box<Zeroizing<[u8; KEY_LEN]>>>,
 }
 
 /// Manual `Debug`: lists the (non-secret) KIDs this map holds, never the
@@ -91,7 +93,7 @@ impl PartialEq for KeyMap {
         }
         let mut all = subtle::Choice::from(1u8);
         for ((kid_a, key_a), (kid_b, key_b)) in self.keys.iter().zip(other.keys.iter()) {
-            all &= kid_a.ct_eq(kid_b) & (**key_a).ct_eq(&**key_b);
+            all &= kid_a.ct_eq(kid_b) & (***key_a).ct_eq(&***key_b);
         }
         bool::from(all)
     }
@@ -109,13 +111,13 @@ impl KeyMap {
 
     /// Insert a `kid -> key` mapping, returning `self` for chaining.
     pub fn with_key(mut self, kid: [u8; KEY_LEN], key: [u8; KEY_LEN]) -> Self {
-        self.keys.insert(kid, Zeroizing::new(key));
+        self.keys.insert(kid, Box::new(Zeroizing::new(key)));
         self
     }
 
     /// Insert a `kid -> key` mapping in place.
     pub fn insert(&mut self, kid: [u8; KEY_LEN], key: [u8; KEY_LEN]) {
-        self.keys.insert(kid, Zeroizing::new(key));
+        self.keys.insert(kid, Box::new(Zeroizing::new(key)));
     }
 
     /// Whether a KID has a content key, without copying the key out of the map.
@@ -125,7 +127,7 @@ impl KeyMap {
 
     /// Look up the content key for a KID.
     pub fn get(&self, kid: &[u8; KEY_LEN]) -> Option<&[u8; KEY_LEN]> {
-        self.keys.get(kid).map(|key| &**key)
+        self.keys.get(kid).map(|key| &***key)
     }
 }
 
@@ -644,7 +646,40 @@ mod tests {
         fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
         assert_zeroize_on_drop::<Zeroizing<[u8; KEY_LEN]>>();
         let map = keys();
-        let _: &BTreeMap<[u8; KEY_LEN], Zeroizing<[u8; KEY_LEN]>> = &map.keys;
+        let _: &BTreeMap<[u8; KEY_LEN], Box<Zeroizing<[u8; KEY_LEN]>>> = &map.keys;
+    }
+
+    #[test]
+    fn key_holders_cannot_carry_an_unzeroized_copy() {
+        fn assert_zod<T: zeroize::ZeroizeOnDrop>(value: &T) {
+            let _ = value;
+        }
+        let map = keys();
+        let boxed = map.keys.values().next().expect("one key");
+        assert_zod(&**boxed);
+
+        let track = TrackCrypto::Protected {
+            scheme: broadcast_core::cenc::CencScheme::Cenc,
+            tenc: tenc(8),
+            kid: Some(KID),
+            length_size: None,
+        };
+        match &track {
+            TrackCrypto::Protected { kid, .. } => {
+                let _: &Option<[u8; KEY_LEN]> = kid;
+            }
+            TrackCrypto::Cleartext => panic!("a protected track"),
+        }
+
+        let key = map.get(&KID).expect("key");
+        let share = KeyShare {
+            tenc: tenc(8),
+            key,
+            iv: Vec::new(),
+            subsamples: Vec::new(),
+        };
+        let KeyShare { key: share_key, .. } = &share;
+        let _: &&[u8; KEY_LEN] = share_key;
     }
 
     fn tenc(iv_size: u8) -> TrackEncryptionBox {

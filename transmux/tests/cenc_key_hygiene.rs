@@ -1,8 +1,9 @@
 //! Content-key hygiene in the CENC decrypt stage (#4937).
 //!
-//! Keys live only in `KeyMap` entries, each a `Zeroizing` value that wipes
-//! itself wherever the map moves, splits or replaces it. No test reads freed
-//! heap memory: the guarantee is a type-level one plus a `Debug` check.
+//! Keys live only in boxed `Zeroizing` values: a BTreeMap node split moves
+//! the box pointer, not the bytes, and an overwritten mapping drops the old
+//! box immediately. No test reads freed heap memory: the guarantee is a
+//! type-level one plus a `Debug` check.
 
 #![cfg(feature = "cenc")]
 
