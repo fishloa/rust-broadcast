@@ -3092,4 +3092,165 @@ mod origin_tests {
         let address: std::net::SocketAddr = "127.0.0.1:8080".parse().unwrap();
         assert_eq!(LocalAddr::new(address).get(), address);
     }
+    /// #4953: an h2 client that advertises a zero send window gets response
+    /// headers but never lets hyper poll the body. The permit must be freed
+    /// once the body has made no progress for the caller's idle-write timeout,
+    /// so a legitimate HTTP/1.1 request is served instead of being shed with
+    /// `503`.
+    #[tokio::test]
+    async fn zero_window_h2_streams_release_permits_after_the_idle_write_timeout() {
+        const IDLE: Duration = Duration::from_millis(150);
+        const QUEUE: Duration = Duration::from_millis(750);
+        const BOUND: usize = 2;
+        const STREAMS: usize = 4;
+
+        let app = {
+            let state = make_state();
+            if let Some((store, _)) = state.streams.get("cam1") {
+                store.publish_new_program(crate::route::SPTS_PROGRAM_ID);
+                store.set_init(crate::route::SPTS_PROGRAM_ID, vec![0xAA; 4]);
+                store
+                    .add_segment(
+                        crate::route::SPTS_PROGRAM_ID,
+                        transmux::ll_hls::SegmentInfo::new(vec![0x20; 8], Duration::from_secs(4), 1)
+                            .with_part_count(1),
+                    )
+                    .expect("add segment");
+            }
+            let state = Arc::try_unwrap(state)
+                .unwrap_or_else(|_| panic!("unique state"))
+                .with_limits(HttpLimits {
+                max_concurrent_requests: BOUND,
+                queue_timeout: QUEUE,
+                ..HttpLimits::default()
+            });
+            let budget = limit::BudgetLimitLayer::new(BOUND, 1, QUEUE)
+                .with_idle_write_timeout(IDLE);
+            router_with_budget(Arc::new(state), budget)
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let token = tokio_util::sync::CancellationToken::new();
+        let server = tokio::spawn(serve_hyper_util(
+            listener,
+            app,
+            token.clone(),
+        ));
+
+        let mut socket = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let preface = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+        let mut knobs = Vec::new();
+        knobs.extend_from_slice(&4_u16.to_be_bytes());
+        knobs.extend_from_slice(&0_u32.to_be_bytes());
+        let mut settings = vec![0, 0, 6, 4, 0, 0, 0, 0, 0];
+        settings.extend_from_slice(&knobs);
+        socket.write_all(preface).await.expect("preface");
+        socket.write_all(&settings).await.expect("settings");
+
+        let literal = |name: &str, value: &str| {
+            let mut out = vec![0, name.len() as u8];
+            out.extend_from_slice(name.as_bytes());
+            out.push(value.len() as u8);
+            out.extend_from_slice(value.as_bytes());
+            out
+        };
+        let mut headers = literal(":method", "GET");
+        headers.extend_from_slice(&literal(":scheme", "http"));
+        headers.extend_from_slice(&literal(":path", "/cam1/media.m3u8"));
+        headers.extend_from_slice(&literal(":authority", "127.0.0.1"));
+        for stream in 0..STREAMS {
+            let mut frame = vec![0, 0, headers.len() as u8, 1, 5];
+            frame.extend_from_slice(&((stream * 2 + 1) as u32).to_be_bytes());
+            frame.extend_from_slice(&headers);
+            socket.write_all(&frame).await.expect("headers frame");
+        }
+
+        // Acknowledge the server's SETTINGS before opening streams.
+        let mut pending = Vec::new();
+        let mut buf = [0u8; 1024];
+        let read = tokio::time::timeout(Duration::from_millis(1000), socket.read(&mut buf))
+            .await
+            .expect("server settings")
+            .expect("read");
+        pending.extend_from_slice(&buf[..read]);
+        socket
+            .write_all(&[0, 0, 0, 4, 1, 0, 0, 0, 0])
+            .await
+            .expect("settings ack");
+
+        let mut seen = 0usize;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while seen < STREAMS && tokio::time::Instant::now() < deadline {
+            if pending.len() < 9 {
+                let read = tokio::time::timeout(Duration::from_millis(300), socket.read(&mut buf))
+                    .await
+                    .unwrap_or(Ok(0))
+                    .expect("read");
+                if read == 0 {
+                    break;
+                }
+                pending.extend_from_slice(&buf[..read]);
+                continue;
+            }
+            let len = usize::from(pending[0]) << 16
+                | usize::from(pending[1]) << 8
+                | usize::from(pending[2]);
+            if pending.len() < 9 + len {
+                let read = tokio::time::timeout(Duration::from_millis(300), socket.read(&mut buf))
+                    .await
+                    .unwrap_or(Ok(0))
+                    .expect("read");
+                if read == 0 {
+                    break;
+                }
+                pending.extend_from_slice(&buf[..read]);
+                continue;
+            }
+            let frame: Vec<u8> = pending.drain(..9 + len).collect();
+            if frame[3] == 1 {
+                seen += 1;
+            }
+            if frame[3] == 6 && frame[4] & 1 == 0 {
+                let mut ack = vec![0, 0, 0, 6, 1];
+                ack.extend_from_slice(&frame[9..]);
+                socket.write_all(&ack).await.expect("ping ack");
+            }
+        }
+        assert!(
+            seen >= BOUND,
+            "at least the ordinary bound of streams must be held, saw {seen}"
+        );
+
+        tokio::time::sleep(IDLE + Duration::from_millis(50)).await;
+        let mut legitimate = tokio::net::TcpStream::connect(addr)
+            .await
+            .expect("legitimate connect");
+        legitimate
+            .write_all(b"GET /cam1/media.m3u8 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("legitimate request");
+        let mut answer = Vec::new();
+        let status = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let count = legitimate.read_buf(&mut answer).await.expect("read answer");
+                if count == 0 || answer.windows(4).any(|w| w == b"\r\n\r\n") {
+                    return answer.clone();
+                }
+            }
+        })
+        .await
+        .expect("the legitimate request must not wait for the queue timeout");
+        assert!(
+            status.starts_with(b"HTTP/1.1 200"),
+            "legitimate request was shed: {}",
+            String::from_utf8_lossy(&status).lines().next().unwrap_or("")
+        );
+
+        token.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+    }
+
 }

@@ -40,6 +40,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -189,9 +190,9 @@ impl BudgetLimitLayer {
         }
     }
 
-    #[cfg(all(test, feature = "whip", feature = "whep"))]
     /// Override [`IDLE_WRITE_TIMEOUT`] — the longest a response body may make
-    /// no progress before it is failed and its connection closed.
+    /// no progress before its permit is released and the connection closed.
+    /// Also bounds a body hyper never polls at all (h2 send-window starvation).
     #[must_use]
     pub fn with_idle_write_timeout(mut self, timeout: Duration) -> Self {
         self.idle_write_timeout = timeout;
@@ -300,10 +301,74 @@ pub(crate) fn park() -> Result<(), Box<Response<Body>>> {
     }
 }
 
+/// Shared state between a response body and its watchdog. The watchdog owns
+/// the permit until the body is done, so a body hyper never polls (an h2
+/// stream with no send window) cannot hold it past the idle-write deadline.
+struct Progress {
+    permit: parking_lot::Mutex<Option<OwnedSemaphorePermit>>,
+    done: AtomicBool,
+    stalled: AtomicBool,
+    generation: tokio::sync::watch::Sender<u64>,
+    version: AtomicU64,
+}
+
+impl Progress {
+    fn new(permit: OwnedSemaphorePermit) -> Self {
+        let (generation, _) = tokio::sync::watch::channel(0);
+        Self {
+            permit: parking_lot::Mutex::new(Some(permit)),
+            done: AtomicBool::new(false),
+            stalled: AtomicBool::new(false),
+            generation,
+            version: AtomicU64::new(0),
+        }
+    }
+
+    fn advanced(&self) {
+        let next = self.version.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        self.generation.send_replace(next);
+    }
+
+    fn take(&self) -> Option<OwnedSemaphorePermit> {
+        self.permit.lock().take()
+    }
+
+    fn finish(&self) {
+        self.done.store(true, Ordering::Release);
+        self.advanced();
+    }
+}
+
+/// Watch a body's progress from outside `poll_frame`: when no frame has been
+/// taken for `idle` the permit is dropped and subsequent polls fail, whether
+/// or not the transport ever polls the body.
+fn watch_progress(progress: Arc<Progress>, idle: Duration) {
+    tokio::spawn(async move {
+        let mut changes = progress.generation.subscribe();
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep(idle) => {
+                    if progress.done.load(Ordering::Acquire) {
+                        return;
+                    }
+                    progress.stalled.store(true, Ordering::Release);
+                    drop(progress.take());
+                    return;
+                }
+                Ok(()) = changes.changed() => {
+                    if progress.done.load(Ordering::Acquire) {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+}
+
 /// A response body that owns a pool permit.
 pub struct PermitBody {
     inner: Body,
-    _permit: OwnedSemaphorePermit,
+    progress: Arc<Progress>,
 }
 
 /// Marker extension: this response's body holds a permit.
@@ -313,7 +378,8 @@ pub struct PermitHeld;
 impl PermitBody {
     /// Wrap `resp`'s body in an idle-write timeout and then a [`PermitBody`]
     /// carrying `permit`, and record the [`PermitHeld`] marker in the response
-    /// extensions.
+    /// extensions. The watchdog starts here, not in `poll_frame`: hyper may
+    /// never poll a body whose send window is zero.
     fn pin_permit(
         resp: Response<Body>,
         permit: OwnedSemaphorePermit,
@@ -321,13 +387,22 @@ impl PermitBody {
     ) -> Response<Body> {
         let (mut parts, body) = resp.into_parts();
         parts.extensions.insert(PermitHeld);
+        let progress = Arc::new(Progress::new(permit));
+        watch_progress(Arc::clone(&progress), idle_write_timeout);
         Response::from_parts(
             parts,
             Body::new(PermitBody {
                 inner: Body::new(StallTimeoutBody::new(body, idle_write_timeout)),
-                _permit: permit,
+                progress,
             }),
         )
+    }
+}
+
+impl Drop for PermitBody {
+    fn drop(&mut self) {
+        self.progress.finish();
+        drop(self.progress.take());
     }
 }
 
@@ -396,8 +471,19 @@ impl HttpBody for PermitBody {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        let this = self.get_mut();
+        if this.progress.stalled.load(Ordering::Acquire) {
+            return Poll::Ready(Some(Err(axum::Error::new(WriteStalled))));
+        }
         // `axum::body::Body` is `Unpin`, so `PermitBody` is too.
-        Pin::new(&mut self.get_mut().inner).poll_frame(cx)
+        let polled = Pin::new(&mut this.inner).poll_frame(cx);
+        if !matches!(polled, Poll::Pending) {
+            this.progress.advanced();
+            if matches!(polled, Poll::Ready(None | Some(Err(_)))) {
+                this.progress.finish();
+            }
+        }
+        polled
     }
     fn is_end_stream(&self) -> bool {
         self.inner.is_end_stream()

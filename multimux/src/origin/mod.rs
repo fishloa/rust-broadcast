@@ -157,6 +157,10 @@ pub struct HttpLimits {
     /// with `503` (issue #1083, B) — see `limit::BudgetLimitLayer::new`.
     /// Config-surfaced so an operator can tighten or loosen it.
     pub queue_timeout: Duration,
+    /// How long a response body may make no progress before its permit is
+    /// released — see [`limit::IDLE_WRITE_TIMEOUT`]. Applies even when hyper
+    /// never polls the body (an h2 stream with a zero send window, #4953).
+    pub idle_write_timeout: Duration,
 }
 
 impl HttpLimits {
@@ -197,6 +201,13 @@ impl HttpLimits {
         self.queue_timeout = queue_timeout;
         self
     }
+
+    /// Replace [`Self::idle_write_timeout`].
+    #[must_use]
+    pub const fn with_idle_write_timeout(mut self, idle_write_timeout: Duration) -> Self {
+        self.idle_write_timeout = idle_write_timeout;
+        self
+    }
 }
 
 /// Default per-request timeout: comfortably above the 5 s LL-HLS
@@ -220,6 +231,10 @@ pub const DEFAULT_MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
 /// reader and the limit itself cannot drift.
 pub const DEFAULT_QUEUE_TIMEOUT: Duration = limit::DEFAULT_QUEUE_TIMEOUT;
 
+/// Default response-body idle-write deadline — re-exported from `limit` so
+/// `Config` and the layer use the same value.
+pub const DEFAULT_IDLE_WRITE_TIMEOUT: Duration = limit::IDLE_WRITE_TIMEOUT;
+
 impl Default for HttpLimits {
     fn default() -> Self {
         HttpLimits {
@@ -228,6 +243,7 @@ impl Default for HttpLimits {
             max_blocking_reloads_per_route: DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE,
             max_request_body_bytes: DEFAULT_MAX_REQUEST_BODY_BYTES,
             queue_timeout: DEFAULT_QUEUE_TIMEOUT,
+            idle_write_timeout: limit::IDLE_WRITE_TIMEOUT,
         }
     }
 }
@@ -245,6 +261,10 @@ impl From<&crate::config::Config> for HttpLimits {
             max_blocking_reloads_per_route: cfg.max_blocking_reloads_per_route,
             max_request_body_bytes: cfg.max_request_body_bytes,
             queue_timeout: timeout_or_default(cfg.concurrency_queue, DEFAULT_QUEUE_TIMEOUT),
+            idle_write_timeout: timeout_or_default(
+                cfg.idle_write_timeout,
+                limit::IDLE_WRITE_TIMEOUT,
+            ),
         }
     }
 }
@@ -381,7 +401,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         state.limits.max_concurrent_requests,
         state.limits.max_blocking_reloads_per_route,
         state.limits.queue_timeout,
-    );
+    )
+    .with_idle_write_timeout(state.limits.idle_write_timeout);
     router_with_budget(state, budget)
 }
 

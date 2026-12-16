@@ -3017,6 +3017,16 @@ pub struct Config {
         with = "seconds_duration"
     )]
     pub concurrency_queue: Duration,
+    /// How long a response may make no progress before its request permit is
+    /// released, in seconds (issue #4953) — see
+    /// [`crate::origin::HttpLimits::idle_write_timeout`]. Defaults to 30 s.
+    /// Must be positive; `HttpLimits::from` falls back to the default if not.
+    #[serde(
+        default = "default_idle_write_timeout_secs",
+        rename = "idle_write_timeout_secs",
+        with = "seconds_duration"
+    )]
+    pub idle_write_timeout: Duration,
     /// Ingest connect-handshake timeout, in seconds, applied to every route's
     /// source (issue #663 P5, audit-ingest #3) — see
     /// [`broadcast_net::timeouts::Timeouts::connect`]. The JSON value stays
@@ -3228,6 +3238,11 @@ fn default_concurrency_queue_timeout_secs() -> Duration {
     crate::origin::DEFAULT_QUEUE_TIMEOUT
 }
 
+/// Default [`Config::idle_write_timeout`] — the limit's own default.
+fn default_idle_write_timeout_secs() -> Duration {
+    crate::origin::DEFAULT_IDLE_WRITE_TIMEOUT
+}
+
 fn default_playlist_name() -> String {
     crate::output::hls::DEFAULT_PLAYLIST_NAME.to_string()
 }
@@ -3415,6 +3430,7 @@ impl Default for Config {
             signalling_max_body_bytes: default_signalling_max_body_bytes(),
             signalling_read_timeout: default_signalling_read_timeout_secs(),
             concurrency_queue: crate::origin::DEFAULT_QUEUE_TIMEOUT,
+            idle_write_timeout: crate::origin::DEFAULT_IDLE_WRITE_TIMEOUT,
             ingest_connect_timeout: crate::source::DEFAULT_CONNECT_TIMEOUT,
             ingest_read_timeout: crate::source::DEFAULT_READ_TIMEOUT,
             healthy_connection: default_healthy_connection(),
@@ -3544,6 +3560,13 @@ impl Config {
     #[must_use]
     pub fn with_concurrency_queue_timeout(mut self, concurrency_queue_timeout: Duration) -> Self {
         self.concurrency_queue = concurrency_queue_timeout;
+        self
+    }
+
+    /// Replace [`Self::idle_write_timeout`].
+    #[must_use]
+    pub fn with_idle_write_timeout(mut self, idle_write_timeout: Duration) -> Self {
+        self.idle_write_timeout = idle_write_timeout;
         self
     }
 

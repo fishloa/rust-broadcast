@@ -12,6 +12,7 @@
 
 ### Changed
 
+- An h2 client that never opens its send window can no longer hold every ordinary-request permit (#4953): the idle-write watchdog is armed when the response is handed to hyper, not when the body is first polled, so a response hyper never polls releases its permit after the caller's `idle_write_timeout_secs`. That bound is a `Config` and `HttpLimits` value, with the previous constant as the documented default.
 - The catch-up end-to-end seam test closes the archive before comparing the full and `window_secs` playlists, so a busy runner cannot move the live edge between the two requests; the failure now names whether the edge or the segment count was wrong.
 - The publishing point, auth, object cap and body deadline of both DASH-IF inputs are validated by one function.
 - RTMP push states the Enhanced RTMP codecs it can send in `connect` and sends a codec, or a further track, only when the server's `_result` offered it: a server that states nothing (mediamtx among them) gets the legacy AVC and AAC tracks, each other track is left out and named by `RtmpTransport::dropped_tracks` (`DroppedTrack`) and a warning, and `RtmpProtocolError::NotOffered` fails the push only when no track is left. A video track's `colorInfo` goes out before its first frame. RTMP ingest states `*: CanForward`, `Multitrack`, `ModEx` and `TimestampNanoOffset` (#4534). The push and ingest do not act on a reconnect request, so neither states `Reconnect`.
