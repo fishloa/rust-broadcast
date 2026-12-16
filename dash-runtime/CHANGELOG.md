@@ -4,6 +4,12 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Alternative MPD (`@uri`) and ImportedMPD URLs now pass the same http(s), scheme-downgrade and origin-pin policy as every other MPD-derived URL; a refused alternative reports `Notice::AlternativeMpdFailed`, and a refused import falls back to the Linked Period. An alternative presentation keeps the main MPD's policy origin for its own fetches. A refused import shifts the remaining Linked Periods before the pending imports are indexed, and an import answer's final URL is policy-checked before it becomes the BaseURL anchor; a merged import that cannot be applied falls back to the Linked Period (#4942).
+- A Representation superseded by a live MPD refresh or a caller switch releases its segment plan, candidates, demuxer, address-table entry and missing-segment flag once its queued slots and requests are drained; repeated Representation renames no longer grow the client's state with each refresh (#4939).
+- Alternative MPD, non-linear selection and supplementary Preselection state is pruned to what the current MPD names before new events are admitted, so stale events no longer count against the caller's event cap; the queue is rebuilt incrementally for events arriving at one playhead. `DashConfig::max_alternative_events` (from `DashBounds::with_max_alternative_events`) is the caller's bound on remembered events; more are reported as `Notice::AlternativeMpdFailed` instead of retained. `StateSize::alt_events` reports the held count (#4941).
+
 ### Breaking
 
 - `Action::{FetchMpd, FetchInit, FetchIndex, FetchSegment}` gained `headers: Vec<(String, String)>`, the Annex I request headers to send with that request. Code that constructs these variants or destructures them without `..` must handle the field (#4603).
