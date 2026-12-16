@@ -252,6 +252,8 @@ pub struct StateSize {
     pub outputs: usize,
     /// Live-only bookkeeping entries (early waits, missing-segment flags).
     pub live: usize,
+    /// Alternative MPD events held in the scheduler tables.
+    pub alt_events: usize,
     /// Track identities holding an allocated `TrackId` range (current and previous Period only).
     pub track_identities: usize,
 }
@@ -662,8 +664,15 @@ impl DashClient {
         let mut out = Vec::new();
         let mut notices = Vec::new();
         let mut received = Vec::new();
+        let mut alt_periods = BTreeSet::new();
+        let mut alt_events = BTreeSet::new();
+        let mut selection_keys = BTreeSet::new();
+        let mut preselection_keys = BTreeSet::new();
         let mut unhandled = mpd.features.inband_event_stream;
         for (index, period) in mpd.periods.iter().enumerate() {
+            if let Some(key) = alt::period_key(mpd, index) {
+                alt_periods.insert(key);
+            }
             let length = timings
                 .get(index)
                 .and_then(|t| Some(t.end?.saturating_sub(t.start?)));
@@ -684,7 +693,10 @@ impl DashClient {
                             notices.push(Notice::AlternativeMpdUrlAttribute);
                         }
                         match alt {
-                            Ok(alt) => received.push((index, alt, event.status)),
+                            Ok(alt) => {
+                                alt_events.insert(alt.id);
+                                received.push((index, alt, event.status));
+                            }
                             Err(_) => notices.push(Notice::AlternativeMpdEventInvalid),
                         }
                     } else if let Some(sel) =
@@ -694,6 +706,7 @@ impl DashClient {
                         match sel {
                             Ok(sel) => {
                                 let key = (period.id.clone(), sel.id, sel.start);
+                                selection_keys.insert(key.clone());
                                 if self.selections_seen.insert(key) {
                                     out.push(Output::NonLinearSelection {
                                         period: index,
@@ -711,6 +724,7 @@ impl DashClient {
             for pre in &period.preselections {
                 if let Some(video) = crate::supplementary::SupplementaryVideo::of(pre) {
                     let key = (period.id.clone(), pre.id.clone());
+                    preselection_keys.insert(key.clone());
                     if self.supplementary_seen.insert(key) {
                         out.push(Output::SupplementaryVideo {
                             period: index,
@@ -726,6 +740,11 @@ impl DashClient {
         for (period, event, status) in received {
             self.receive_alt_event(period, event, status);
         }
+        self.prune_alt_events(&alt_periods, &alt_events);
+        self.selections_seen
+            .retain(|key| selection_keys.contains(key));
+        self.supplementary_seen
+            .retain(|key| preselection_keys.contains(key));
         self.alt_apply_update(self.last_now);
         for o in out {
             self.outputs.push_back(o);
@@ -785,6 +804,7 @@ impl DashClient {
             queued: self.queue.len(),
             outputs: self.outputs.len(),
             live: self.live.as_ref().map_or(0, live::Live::bookkeeping),
+            alt_events: self.alt_event_count(),
             track_identities: self.track_ids.len(),
         }
     }
