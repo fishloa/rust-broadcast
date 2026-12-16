@@ -8,7 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- An out-of-memory path in the ARQ receiver: a half-space sequence jump could open a gap spanning almost the whole 31-bit space and enumerate it into the loss list; every gap is now bounded by the caller's flow window before enumeration (#4944).
+- An out-of-memory path in the ARQ receiver: a sequence at the half-range tie could open a gap spanning almost the whole 31-bit space and enumerate it into the loss list; every gap is now bounded by the caller's flow window before enumeration (#4959).
 
 ### Added
 
