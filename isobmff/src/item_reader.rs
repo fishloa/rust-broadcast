@@ -22,7 +22,9 @@
 //! Hostile input: every count that drives an allocation or a loop is checked
 //! against [`Limits`], a reference cycle is [`Error::ReferenceCycle`], an
 //! extent past the end of the file is [`Error::ExtentOutOfRange`], and an
-//! `ipma` index past its container is [`Error::PropertyIndexOutOfRange`].
+//! `ipma` index past its container is [`Error::PropertyIndexOutOfRange`], and
+//! a repeated association of one property index is held once and reported as
+//! [`ImageFinding::RepeatedPropertyAssociation`].
 //!
 //! Sources: `private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`
 //! §8.11 and §8.15; `private/specs-verified/mpeg/heif/iso-iec-23008-12-2025.md`
@@ -31,6 +33,7 @@
 //! (AVIF v1.2.0).
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use broadcast_core::wire::Reader as WireReader;
@@ -448,7 +451,19 @@ impl MetaRecord {
 pub struct AssociatedProperty {
     index: PropertyIndex,
     essential: bool,
-    property: ItemProperty,
+    #[cfg_attr(feature = "serde", serde(serialize_with = "serialize_property"))]
+    property: Arc<ItemProperty>,
+}
+
+#[cfg(feature = "serde")]
+fn serialize_property<S>(
+    property: &Arc<ItemProperty>,
+    serializer: S,
+) -> core::result::Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    serde::Serialize::serialize(property.as_ref(), serializer)
 }
 
 impl AssociatedProperty {
@@ -1212,12 +1227,12 @@ impl StillImage {
         idat: Option<(u64, usize)>,
         total_len: Option<u64>,
         limits: &Limits,
-        degraded: Vec<ImageFinding>,
+        mut degraded: Vec<ImageFinding>,
     ) -> Result<Self> {
         let mut iloc: Option<ItemLocationBox> = None;
         let mut iinf: Option<ItemInfoBox> = None;
         let mut iref: Option<ItemReferenceBox> = None;
-        let mut iprp: Option<ItemPropertiesBox> = None;
+        let mut iprp: Option<&ItemPropertiesBox> = None;
         let mut grpl: Option<GroupsListBox> = None;
         let mut pitm: Option<PrimaryItemBox> = None;
         let mut handler_type = None;
@@ -1228,7 +1243,7 @@ impl StillImage {
                 MetaChild::Iloc(value) => iloc = Some(value.clone()),
                 MetaChild::Iinf(value) => iinf = Some(value.clone()),
                 MetaChild::Iref(value) => iref = Some(value.clone()),
-                MetaChild::Iprp(value) => iprp = Some(value.clone()),
+                MetaChild::Iprp(value) => iprp = Some(value),
                 MetaChild::Grpl(value) => grpl = Some(value.clone()),
                 _ => {}
             }
@@ -1286,7 +1301,18 @@ impl StillImage {
             )?;
         }
         let iloc_index = first_index(iloc.items().iter().map(ItemLocationEntry::item_id));
-        let associations = iprp.as_ref().map(association_index).unwrap_or_default();
+        let associations = iprp.map(association_index).unwrap_or_default();
+        let properties: Vec<Arc<ItemProperty>> = iprp
+            .as_ref()
+            .map(|iprp| {
+                iprp.container()
+                    .properties()
+                    .iter()
+                    .cloned()
+                    .map(Arc::new)
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut items: Vec<Item> = Vec::new();
         let mut index: BTreeMap<ItemId, usize> = BTreeMap::new();
         for entry in iinf.entries() {
@@ -1295,8 +1321,9 @@ impl StillImage {
                 entry,
                 &iloc,
                 &iloc_index,
-                iprp.as_ref(),
                 &associations,
+                &properties,
+                &mut degraded,
             ));
         }
         let mut admit = |id: ItemId, items: &mut Vec<Item>| -> Result<usize> {
@@ -1334,7 +1361,6 @@ impl StillImage {
         }
         let (idat_offset, idat_len) = idat.unwrap_or((0, 0));
         let mut resolved: Vec<Vec<ByteRange>> = Vec::with_capacity(items.len());
-        let mut degraded = degraded;
         let mut resolver = DataResolver {
             iloc: &iloc,
             iloc_index: &iloc_index,
@@ -1429,19 +1455,35 @@ fn item_from_entry(
     entry: &ItemInfoEntry,
     iloc: &ItemLocationBox,
     iloc_index: &BTreeMap<ItemId, usize>,
-    iprp: Option<&ItemPropertiesBox>,
     associations: &BTreeMap<ItemId, Vec<PropertyAssociation>>,
+    properties: &[Arc<ItemProperty>],
+    degraded: &mut Vec<ImageFinding>,
 ) -> Item {
-    let mut properties = Vec::new();
-    if let (Some(iprp), Some(found)) = (iprp, associations.get(&entry.item_id())) {
+    let mut item_properties = Vec::new();
+    if let Some(found) = associations.get(&entry.item_id()) {
+        let mut seen = BTreeSet::new();
+        let mut reported_repeat = false;
         for association in found {
-            if let Some(property) = iprp.container().property(association.property_index()) {
-                properties.push(AssociatedProperty {
-                    index: association.property_index(),
-                    essential: association.essential(),
-                    property: property.clone(),
-                });
+            if !seen.insert(association.property_index()) {
+                if !reported_repeat {
+                    degraded.push(ImageFinding::RepeatedPropertyAssociation {
+                        item: entry.item_id(),
+                        index: association.property_index(),
+                    });
+                    reported_repeat = true;
+                }
+                continue;
             }
+            let Some(property) = properties.get(usize::from(
+                association.property_index().get().saturating_sub(1),
+            )) else {
+                continue;
+            };
+            item_properties.push(AssociatedProperty {
+                index: association.property_index(),
+                essential: association.essential(),
+                property: Arc::clone(property),
+            });
         }
     }
     Item {
@@ -1452,7 +1494,7 @@ fn item_from_entry(
         hidden: entry.is_hidden(),
         protection_index: entry.item_protection_index(),
         content_type: entry.content_type().map(|value| value.to_vec()),
-        properties,
+        properties: item_properties,
         references_out: Vec::new(),
         references_in: Vec::new(),
         data: Vec::new(),

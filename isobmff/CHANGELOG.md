@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ItemReader` shares an associated property between all the items that name it instead of deep-copying it per association, and keeps one association per item/property index, reporting a repeat as `ImageFinding::RepeatedPropertyAssociation`. A hostile still image with one large opaque property and thousands of repeated associations no longer amplifies its heap by the association count (#4930).
 - `Vp9ConfigurationBox::rfc6381` and `rfc6381_for` write the optional codecs-string fields (`.CC.cp.tc.mc.FF`) when one of them states something other than its default, so a 4:4:4 or full-range stream is no longer named by the short form that stands for 4:2:0 legal range (VP Codec ISO Media File Format Binding, "Codecs Parameter String"; #4880).
 
 ### Changed
