@@ -1314,6 +1314,12 @@ impl LlHlsSegmenter {
         for (t, &split) in self.tracks.iter_mut().zip(splits) {
             if split == 0 {
                 t.gap_pending = true;
+                // The track's next sample opens a new timeline, as its `tfdt`
+                // is re-anchored: a part never states the silence before it
+                // as the span of its first sample (#4982).
+                if t.restarts.first() != Some(&0) {
+                    t.restarts.insert(0, 0);
+                }
             }
         }
         let Some(first_ti) = splits.iter().position(|&b| b > 0) else {

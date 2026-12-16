@@ -3134,3 +3134,78 @@ fn an_anchorless_segment_is_cut_into_parts_within_the_target() {
     let carried: usize = parts.iter().map(|p| part_sample_count(&p.bytes, 2)).sum();
     assert_eq!(carried, frames as usize, "every audio frame is in a part");
 }
+
+/// Drive an audio-only follower part by part, as `media-plane`'s audio
+/// follower does: leader segments of 1 s at 90 kHz in parts of 200 ms, the
+/// follower's audio absent from segment 2. Returns the follower's parts and
+/// segments.
+fn follow_audio_with_a_silent_segment(
+    duration: Option<u32>,
+) -> (
+    Vec<transmux::ll_hls::PartInfo>,
+    Vec<transmux::ll_hls::SegmentInfo>,
+) {
+    const LEADER_HZ: i64 = 90_000;
+    const PART_TICKS: i64 = 18_000;
+    const AAC_FRAME: i64 = 1024;
+    let leader = Timescale::try_new(90_000).unwrap();
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![audio_track()],
+        timescale(1000),
+        Duration::from_secs(1),
+        Duration::from_millis(200),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    seg.set_timeline_origin(0, leader);
+    let mut next_frame = 0i64;
+    for segment in 1..=4u64 {
+        let start = (segment as i64 - 1) * LEADER_HZ;
+        for part in 0..5u32 {
+            seg.follow_part(
+                broadcast_hls::MediaSequence::new(segment),
+                broadcast_hls::PartIndex::new(part),
+                start + i64::from(part) * PART_TICKS,
+                leader,
+            )
+            .unwrap();
+        }
+        let end_secs = segment as i64;
+        while next_frame * AAC_FRAME < end_secs * 48_000 {
+            let dts = next_frame * AAC_FRAME;
+            next_frame += 1;
+            if segment == 2 {
+                continue;
+            }
+            let sample =
+                Sample::new(vec![1; 8], Some(dts), Some(dts), duration, true).expect("timing");
+            seg.push(TrackId::new(2), sample).unwrap();
+        }
+    }
+    seg.flush().unwrap();
+    (seg.take_ready_parts(), seg.take_ready_segments())
+}
+
+/// #4982: an audio follower whose audio stops for a whole leader segment
+/// stated the first part after the silence from the last sample before it, a
+/// part over a second long (multimux's `split_audio` silent-stretch route
+/// showed 9-19 s parts). The timeline restarts after the gap, as its `tfdt`
+/// does, so every part stays within the follower's frame-rounded target and
+/// the parts add up to each segment.
+#[test]
+fn a_follower_part_after_a_silent_segment_does_not_span_the_silence() {
+    for duration in [Some(1024), None] {
+        let (parts, segments) = follow_audio_with_a_silent_segment(duration);
+        assert!(
+            segments.iter().all(|s| s.segment_seq != 2),
+            "segment 2 is silent"
+        );
+        let audio_target = Duration::from_micros(213_334);
+        test_harness::ll_hls::assert_parts_fit(
+            &format!("follower, duration {duration:?}"),
+            &parts,
+            &segments,
+            audio_target,
+        );
+    }
+}
