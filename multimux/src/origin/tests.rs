@@ -3774,7 +3774,7 @@ mod origin_tests {
         const CANCEL: u32 = 8;
         let app = axum::Router::new().route(
             "/hang",
-            axum::routing::get(|| std::future::pending::<&'static str>()),
+            axum::routing::get(std::future::pending::<&'static str>),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
