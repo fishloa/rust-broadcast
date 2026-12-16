@@ -119,6 +119,8 @@ struct RepState {
     set_pos: usize,
     rep_key: String,
     joined: bool,
+    /// Whether a superseded representation was drained and its plan freed.
+    released: bool,
     /// Whether a seek target has been applied to `next_issue`.
     positioned: bool,
     last_time: Option<u64>,
@@ -1739,6 +1741,63 @@ impl DashClient {
         });
     }
 
+    /// A superseded representation keeps its plan while a queued slot or a
+    /// request still refers to it; once drained, the plan, candidates and
+    /// index are freed and its id is removed from the address table.
+    fn prune_superseded(&mut self, pi: usize, li: usize) {
+        let last = self.periods[pi].lanes[li].reps.len().checked_sub(1);
+        let Some(last) = last else {
+            return;
+        };
+        for ri in 0..last {
+            if self.periods[pi].lanes[li].reps[ri].released {
+                continue;
+            }
+            let rep_id = self.periods[pi].lanes[li].reps[ri].id;
+            let queued = self.periods[pi].lanes[li]
+                .queue
+                .iter()
+                .any(|slot| slot.rep == ri);
+            let in_use = |id: &ResourceId| id.rep() == rep_id;
+            if queued
+                || self.reqs.keys().any(in_use)
+                || self.inflight.iter().any(in_use)
+                || self.parked.iter().any(in_use)
+            {
+                continue;
+            }
+            self.failures.retain(|id| !in_use(id));
+            self.rep_loc.remove(&rep_id);
+            let rep = &mut self.periods[pi].lanes[li].reps[ri];
+            rep.released = true;
+            rep.dead = true;
+            rep.plan = None;
+            rep.candidates.clear();
+            rep.index = None;
+            rep.demux = None;
+        }
+        while self.periods[pi].lanes[li]
+            .reps
+            .first()
+            .is_some_and(|r| r.released)
+        {
+            self.periods[pi].lanes[li].reps.remove(0);
+            for slot in &mut self.periods[pi].lanes[li].queue {
+                if slot.rep > 0 {
+                    slot.rep -= 1;
+                }
+            }
+            for loc in self.rep_loc.values_mut() {
+                if loc.0 == pi && loc.1 == li && loc.2 > 0 {
+                    loc.2 -= 1;
+                }
+            }
+            self.periods[pi].lanes[li].announced_rep = self.periods[pi].lanes[li]
+                .announced_rep
+                .and_then(|announced| announced.checked_sub(1));
+        }
+    }
+
     fn resolve(
         &self,
         rep: &RepState,
@@ -2178,6 +2237,7 @@ impl DashClient {
             set_pos: at.set,
             rep_key: rep.id.clone(),
             joined: mpd.kind != PresentationType::Dynamic,
+            released: false,
             positioned: false,
             last_time: None,
             demux: None,
@@ -2932,6 +2992,7 @@ impl DashClient {
                     SlotState::Issued | SlotState::Held(_) => {}
                 }
             }
+            self.prune_superseded(pi, li);
         }
     }
 
@@ -3303,10 +3364,12 @@ impl DashClient {
                 state: SlotState::Marker,
             });
         }
+        self.prune_superseded(pi, li);
         let ri = self.periods[pi].lanes[li].reps.len();
         self.periods[pi].lanes[li].reps.push(rep);
         self.periods[pi].issue_done = false;
         self.register_rep(pi, li, ri);
+        self.prune_superseded(pi, li);
         Ok(())
     }
 }

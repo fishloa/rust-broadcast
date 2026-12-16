@@ -7,6 +7,7 @@ All notable changes to dash-runtime will be documented in this file.
 ### Fixed
 
 - Alternative MPD (`@uri`) and ImportedMPD URLs now pass the same http(s), scheme-downgrade and origin-pin policy as every other MPD-derived URL; a refused alternative reports `Notice::AlternativeMpdFailed`, and a refused import falls back to the Linked Period. An alternative presentation keeps the main MPD's policy origin for its own fetches (#4942).
+- A Representation superseded by a live MPD refresh or a caller switch releases its segment plan, candidates, demuxer and address-table entry once its queued slots and requests are drained; repeated Representation renames no longer grow the client's state with each refresh (#4939).
 
 ### Breaking
 
