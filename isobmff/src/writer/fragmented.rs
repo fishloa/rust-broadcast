@@ -715,16 +715,13 @@ pub fn fragmented_segment(
         prefix.extend_from_slice(&bytes);
     }
     prefix.extend_from_slice(&emsg_bytes);
-    let mut mdat_data = Vec::new();
-    fill_mdat(&moof, tracks, &mut mdat_data)?;
-    let mdat = MediaDataBox {
-        data: mdat_data,
+    let payload_len = mdat_payload_len(&moof, tracks)?;
+    let mdat_header = MediaDataBox {
+        data: Vec::new(),
         largesize: false,
         to_end: false,
     };
-    let mut mdat_bytes = vec![0u8; mdat.serialized_len()];
-    let n = mdat.serialize_into(&mut mdat_bytes)?;
-    mdat_bytes.truncate(n);
+    let mdat_header_len = mdat_header.serialized_len();
     let media_first = options
         .layout
         .is_some_and(|layout| layout.media == MediaPlacement::BeforeMoof);
@@ -735,7 +732,9 @@ pub fn fragmented_segment(
         }
     }
     let leading = if media_first {
-        mdat_bytes.len() + between.len()
+        mdat_header_len
+            .saturating_add(payload_len)
+            .saturating_add(between.len())
     } else {
         0
     };
@@ -749,13 +748,13 @@ pub fn fragmented_segment(
         .ok_or(Error::InvalidInput("fragment offset overflows the file"))?;
 
     let payload_start = if media_first {
-        let payload = i64::try_from(mdat.data.len() + between.len())
+        let payload = i64::try_from(payload_len.saturating_add(between.len()))
             .map_err(|_| Error::InvalidInput("fragment media is past the signed 64-bit range"))?;
         payload.checked_neg().ok_or(Error::InvalidInput(
             "fragment media is past the signed 64-bit range",
         ))?
     } else {
-        i64::try_from(moof.serialized_len() + BOX_HEADER_MIN_SIZE)
+        i64::try_from(moof.serialized_len().saturating_add(mdat_header_len))
             .map_err(|_| Error::InvalidInput("fragment offset is past the signed 64-bit range"))?
     };
     place_payload(
@@ -798,27 +797,32 @@ pub fn fragmented_segment(
         ));
     }
     let moof_len;
+    let reserve = between
+        .len()
+        .saturating_add(moof_bytes.len())
+        .saturating_add(mdat_header_len)
+        .saturating_add(payload_len);
+    prefix.reserve(reserve);
     let mut bytes = prefix;
     if media_first {
-        moof_len = first_box_len(&moof_bytes, &MOOF)?;
-        bytes.extend_from_slice(&mdat_bytes);
+        write_mdat_header(&mut bytes, payload_len)?;
+        write_mdat(&moof, tracks, &mut bytes)?;
         bytes.extend_from_slice(&between);
         bytes.extend_from_slice(&moof_bytes);
+        moof_len = first_box_len(&bytes, &MOOF)?;
     } else {
-        let mut body = moof_bytes;
-        body.extend_from_slice(&mdat_bytes);
-        let body = if protections.is_empty() {
-            body
-        } else {
-            protect_within(
-                &body,
+        bytes.extend_from_slice(&moof_bytes);
+        write_mdat_header(&mut bytes, payload_len)?;
+        write_mdat(&moof, tracks, &mut bytes)?;
+        if !protections.is_empty() {
+            bytes = protect_within(
+                &bytes,
                 &protections.protections(),
                 &protections.key_groups(),
                 tracks.iter().map(|track| track.samples.len()).sum(),
             )?
-        };
-        moof_len = first_box_len(&body, &MOOF)?;
-        bytes.extend_from_slice(&body);
+        }
+        moof_len = first_box_len(&bytes, &MOOF)?;
     }
     Ok(Fragment {
         bytes,
@@ -1379,7 +1383,24 @@ fn place_payload(
 }
 
 /// The fragment's media, in the `moof`'s `traf` order.
-fn fill_mdat(
+fn mdat_payload_len(moof: &MovieFragmentBox, tracks: &[FragmentTrack<'_>]) -> Result<usize> {
+    let slices = traf_samples(moof, tracks)?;
+    let mut len = 0usize;
+    for child in moof.child_order_for_rewrite() {
+        let MoofChild::Traf(index) = child else {
+            continue;
+        };
+        let ft = slices
+            .get(index)
+            .ok_or(Error::InvalidInput("moof child index out of range"))?;
+        for sample in ft.samples {
+            len = len.saturating_add(sample.data.len());
+        }
+    }
+    Ok(len)
+}
+
+fn write_mdat(
     moof: &MovieFragmentBox,
     tracks: &[FragmentTrack<'_>],
     out: &mut Vec<u8>,
@@ -1396,6 +1417,25 @@ fn fill_mdat(
             out.extend_from_slice(sample.data);
         }
     }
+    Ok(())
+}
+
+fn write_mdat_header(out: &mut Vec<u8>, payload_len: usize) -> Result<()> {
+    let total = BOX_HEADER_MIN_SIZE
+        .checked_add(payload_len)
+        .ok_or(Error::InvalidInput(
+            "mdat length overflows the address space",
+        ))?;
+    if total <= u32::MAX as usize {
+        let size = broadcast_core::len::fit_u32(total, "mdat size")?;
+        out.extend_from_slice(&size.to_be_bytes());
+    } else {
+        out.extend_from_slice(&1u32.to_be_bytes());
+        let total =
+            u64::try_from(total).map_err(|_| Error::InvalidInput("mdat length overflows"))?;
+        out.extend_from_slice(&total.to_be_bytes());
+    }
+    out.extend_from_slice(&crate::segments::MDAT);
     Ok(())
 }
 
