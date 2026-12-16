@@ -1212,15 +1212,19 @@ impl DashClient {
             None => self.policy_url(pending.url.clone()).ok(),
         };
         if let Some(url) = url {
-            match Mpd::parse_with(bytes, &self.cfg.limits) {
+            let merged = match Mpd::parse_with(bytes, &self.cfg.limits) {
                 Ok(imported) if crate::mpd::list::importable(&imported) => {
-                    if let Some(target) = self.mpd.as_mut() {
-                        crate::mpd::list::merge(target, pending.period, &imported, &url);
-                    } else {
-                        self.fallback_period(pending.period);
+                    match self.mpd.as_mut() {
+                        Some(target) => {
+                            crate::mpd::list::merge(target, pending.period, &imported, &url)
+                        }
+                        None => false,
                     }
                 }
-                _ => self.fallback_period(pending.period),
+                _ => false,
+            };
+            if !merged {
+                self.fallback_period(pending.period);
             }
         } else {
             self.fallback_period(pending.period);

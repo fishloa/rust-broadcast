@@ -30,10 +30,10 @@ fn pinned() -> dash_runtime::client::DashConfig {
     dash
 }
 
-fn run_alt(uri: &str) -> common::loopback::Run {
+fn run_alt_with(uri: &str, dash: dash_runtime::client::DashConfig) -> common::loopback::Run {
     let mut origin = Origin::new().doc(MAIN, with_alt(uri));
     let mut opts = Drive {
-        dash: pinned(),
+        dash,
         ..Drive::default()
     };
     drive(
@@ -42,6 +42,10 @@ fn run_alt(uri: &str) -> common::loopback::Run {
         &mut origin,
         &mut opts,
     )
+}
+
+fn run_alt(uri: &str) -> common::loopback::Run {
+    run_alt_with(uri, pinned())
 }
 
 #[test]
@@ -62,6 +66,20 @@ fn alternative_mpd_uri_obeys_scheme_and_origin_policy() {
             "{uri}: no failure notice"
         );
     }
+}
+
+#[test]
+fn an_alternative_uri_downgrade_is_refused_even_when_cross_origin_is_allowed() {
+    const URI: &str = "http://dash.test/ad.mpd";
+    let run = run_alt_with(URI, test_harness::dash::dash_config());
+    assert_eq!(run.requested(URI), 0, "{:?}", run.requests);
+    assert!(
+        run.outputs
+            .iter()
+            .any(|o| matches!(o, Output::Notice(Notice::AlternativeMpdFailed))),
+        "no failure notice: {:?}",
+        run.outputs
+    );
 }
 
 #[test]
