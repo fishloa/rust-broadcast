@@ -726,3 +726,108 @@ fn a_wrap_mid_segment_does_not_emit_two_fragments_in_one_segment() {
         "no one-frame segment: {starts:?}"
     );
 }
+
+/// #4976: a looped source wraps with its audio a frame ahead of its video,
+/// so after the hand-off the audio's first frame is cut off by the video's
+/// first boundary. Held back, that sliver goes up with the next fragment;
+/// but when it fell just before a whole second it was sent on its own, and
+/// the DASH-IF reference receiver, which numbers by the nearest segment
+/// boundary, refused the next fragment as a repeated number ("sequence
+/// number not increasing"). Whatever the wall-clock phase the session
+/// started at, no audio segment but the last is a sliver.
+#[test]
+fn a_sliver_at_a_wrap_never_goes_up_on_its_own() {
+    let ts = test_fixtures::read("ts/h264-aac.ts");
+    let collected = test_harness::collect::media_from_ts(&ts).expect("demux");
+    let video = collected
+        .tracks
+        .iter()
+        .find(|t| t.spec.config.is_video())
+        .expect("video");
+    let mut audio = collected
+        .tracks
+        .iter()
+        .find(|t| !t.spec.config.is_video())
+        .expect("audio")
+        .clone();
+    audio.spec.track_id = broadcast_core::ids::TrackId::new(2);
+    let target = Duration::from_millis(500);
+    let (vs, as_) = (
+        i128::from(video.spec.timescale.get()),
+        i128::from(audio.spec.timescale.get()),
+    );
+    let mut order: Vec<(i128, bool, &Sample)> = video
+        .samples
+        .iter()
+        .map(|x| (i128::from(dts(x)) * 1000 / vs, true, x))
+        .chain(
+            audio
+                .samples
+                .iter()
+                .map(|x| (i128::from(dts(x)) * 1000 / as_, false, x)),
+        )
+        .collect();
+    order.sort_by_key(|(ms, video, _)| (*ms, !*video));
+    let first = order[0].0;
+    let span = order.last().unwrap().0 - first;
+    let passes = 5_i128;
+    let mut slivers = Vec::new();
+    for phase in (0..1000).step_by(3) {
+        let config = CmafSenderConfig::new(
+            url::Url::parse("http://h/pp/").unwrap(),
+            CmafNaming::Manifest,
+            "ua",
+            SenderTimings::for_profile(broadcast_core::Profile::Server),
+            SenderLimits::for_profile(broadcast_core::Profile::Server),
+        )
+        .unwrap();
+        let specs = [video.spec.clone(), audio.spec.clone()];
+        let wall = jiff::Timestamp::from_millisecond(WALL * 1000 + phase).unwrap();
+        let mut s = CmafSource::new(
+            config,
+            &specs,
+            target,
+            Duration::ZERO,
+            isobmff::Limits::for_profile(broadcast_core::Profile::Server),
+            wall,
+            at(0),
+        );
+        let mut sent = Vec::new();
+        for pass in 0..passes {
+            let base = pass * span;
+            if pass > 0 {
+                s.on_discontinuity(at(base as u64));
+            }
+            for (ms, is_video, sample) in &order {
+                let now = at((base + ms - first) as u64);
+                let id = if *is_video {
+                    video.spec.track_id
+                } else {
+                    audio.spec.track_id
+                };
+                s.on_sample(id, (*sample).clone(), now);
+                sent.extend(drain(&mut s, now).0);
+            }
+        }
+        s.finish(at((passes * span) as u64));
+        sent.extend(drain(&mut s, at((passes * span) as u64)).0);
+        let starts: Vec<u64> = pushed(&sent, "audio2")
+            .segments
+            .iter()
+            .map(|(_, b)| tfdt(b))
+            .collect();
+        let shortest = (target / 2).as_micros() * as_ as u128 / 1_000_000;
+        if starts
+            .windows(2)
+            .any(|w| u128::from(w[1] - w[0]) < shortest)
+        {
+            slivers.push((phase, starts));
+        }
+    }
+    assert!(
+        slivers.is_empty(),
+        "{} phases sent a sliver on its own, first: {:?}",
+        slivers.len(),
+        slivers.first()
+    );
+}
