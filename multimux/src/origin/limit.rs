@@ -42,7 +42,7 @@ use std::future::Future;
 use std::net::Ipv4Addr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -345,16 +345,17 @@ impl ConnectionShutdown {
 }
 
 /// Service wrapper that gives every request on one connection the handle that
-/// can end that connection when a response stalls.
+/// can end that connection when a response stalls, and counts active streams
+/// so an h2 idle timer means "no open stream", not "no new request".
 #[derive(Clone)]
 pub(crate) struct WithConnectionShutdown<S> {
     inner: S,
     shutdown: ConnectionShutdown,
-    activity: Arc<AtomicUsize>,
+    activity: Arc<AtomicIsize>,
 }
 
 impl<S> WithConnectionShutdown<S> {
-    pub(crate) fn new(inner: S, shutdown: ConnectionShutdown, activity: Arc<AtomicUsize>) -> Self {
+    pub(crate) fn new(inner: S, shutdown: ConnectionShutdown, activity: Arc<AtomicIsize>) -> Self {
         Self {
             inner,
             shutdown,
@@ -363,13 +364,48 @@ impl<S> WithConnectionShutdown<S> {
     }
 }
 
+/// Decrements the connection's open-stream count when the response body is
+/// completed or dropped.
+struct ActivityBody {
+    inner: Body,
+    activity: Arc<AtomicIsize>,
+}
+
+impl Drop for ActivityBody {
+    fn drop(&mut self) {
+        self.activity.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl HttpBody for ActivityBody {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        Pin::new(&mut self.get_mut().inner).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
 impl<S, B> tower::Service<Request<B>> for WithConnectionShutdown<S>
 where
-    S: tower::Service<Request<B>>,
+    B: Send + 'static,
+    S: tower::Service<Request<B>, Response = axum::response::Response> + Clone + Send + 'static,
+    S::Future: Send + 'static,
 {
-    type Response = S::Response;
+    type Response = axum::response::Response;
     type Error = S::Error;
-    type Future = S::Future;
+    type Future = Pin<Box<dyn Future<Output = Result<axum::response::Response, S::Error>> + Send>>;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.inner.poll_ready(cx)
@@ -378,7 +414,19 @@ where
     fn call(&mut self, mut req: Request<B>) -> Self::Future {
         self.activity.fetch_add(1, Ordering::AcqRel);
         req.extensions_mut().insert(self.shutdown.clone());
-        self.inner.call(req)
+        let future = self.inner.call(req);
+        let activity = Arc::clone(&self.activity);
+        Box::pin(async move {
+            let response = future.await?;
+            let (parts, body) = response.into_parts();
+            Ok(axum::response::Response::from_parts(
+                parts,
+                Body::new(ActivityBody {
+                    inner: body,
+                    activity,
+                }),
+            ))
+        })
     }
 }
 
@@ -1380,5 +1428,36 @@ mod tests {
         tokio::time::timeout(Duration::from_millis(300), shutdown.cancelled())
             .await
             .expect("a stalled response must end its connection");
+    }
+    /// #4954: active streams are counted by the response body's lifetime, so
+    /// a long download keeps the connection alive until it finishes.
+    #[tokio::test]
+    async fn an_active_stream_is_counted_until_its_body_is_dropped() {
+        let activity = Arc::new(AtomicIsize::new(0));
+        let inner = tower::service_fn(|_req: Request<Body>| {
+            std::future::ready(Ok::<_, Infallible>(Response::new(Body::empty())))
+        });
+        let mut svc =
+            WithConnectionShutdown::new(inner, ConnectionShutdown::new(), Arc::clone(&activity));
+        let response = svc
+            .call(
+                Request::builder()
+                    .uri("/cam1/media.m3u8")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("infallible");
+        assert_eq!(
+            activity.load(Ordering::Acquire),
+            1,
+            "a live response is an open stream"
+        );
+        drop(response);
+        assert_eq!(
+            activity.load(Ordering::Acquire),
+            0,
+            "a completed response closes its stream"
+        );
     }
 }

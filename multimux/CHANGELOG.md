@@ -12,6 +12,8 @@
 
 ### Changed
 
+- All listeners now take one `ServeConfig` built from the caller's `HttpLimits`; the admin-configured and plain origins (and the admin listener itself) can no longer apply different h2 idle, first-byte or idle-write deadlines. An omitted per-peer share follows a small global bound instead of breaking previously valid configs (#4953, #4954).
+- h2 idleness means zero open streams for the whole interval: an in-progress response keeps the connection alive, and a connection with no streams is closed with GOAWAY (#4954).
 - A peer's request budget is acquired before a global permit, so a peer flooding past its share no longer makes other peers wait for global permits held by shed requests; IPv6 peers are keyed by their /64 prefix and the per-peer share is validated against the global bound (#4953).
 - The protocol sniff backs off between non-consuming peeks instead of busy-spinning on a readable socket, and an h2 connection with no active stream is closed at the caller's `h2_idle_timeout_secs` even while it answers PINGs (#4954).
 - The origin bounds the entire protocol sniff, including a partial HTTP/2 preface, not just the first byte; a peer that stops after `PRI *` is closed at the caller's header-read deadline (#4954).

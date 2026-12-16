@@ -84,7 +84,7 @@ fn zero_request_bounds_are_rejected_by_validation() {
     let mut cfg = config_from_json(
         r#"{"routes":[{"name":"cam1","input":{"type":"rtsp","url":"rtsp://host/stream"}}]}"#,
     );
-    cfg.max_concurrent_requests_per_ip = 0;
+    cfg.max_concurrent_requests_per_ip = Some(0);
     let err = cfg
         .validate()
         .expect_err("a zero per-peer request share is invalid");
@@ -109,12 +109,30 @@ fn zero_request_bounds_are_rejected_by_validation() {
         r#"{"routes":[{"name":"cam1","input":{"type":"rtsp","url":"rtsp://host/stream"}}]}"#,
     );
     cfg.max_concurrent_requests = 8;
-    cfg.max_concurrent_requests_per_ip = 9;
+    cfg.max_concurrent_requests_per_ip = Some(9);
     let err = cfg
         .validate()
         .expect_err("the per-peer share must not exceed the pool");
     assert!(
         format!("{err:?}").contains("MaxConcurrentRequestsPerIp"),
         "validation must name the field: {err:?}"
+    );
+}
+
+#[test]
+fn an_omitted_per_ip_share_follows_a_small_global_bound() {
+    let cfg = config_from_json(
+        r#"{
+        "max_concurrent_requests": 32,
+        "routes": [{"name":"cam1","input":{"type":"rtsp","url":"rtsp://host/stream"}}]
+    }"#,
+    );
+    cfg.validate()
+        .expect("a config that used to be valid still starts");
+    let limits = HttpLimits::from(&cfg);
+    assert_eq!(limits.max_concurrent_requests, 32);
+    assert_eq!(
+        limits.max_concurrent_requests_per_ip, 32,
+        "the omitted share follows the smaller global bound"
     );
 }

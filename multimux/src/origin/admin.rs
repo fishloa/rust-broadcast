@@ -1412,6 +1412,12 @@ where
 /// replaced faster than that is served by the router of the last attempt.
 const MAX_REDISPATCHES: usize = 8;
 
+/// The admin-configured entry's connection policy, built from the same
+/// `HttpLimits` the plain listener uses.
+pub(crate) fn serve_config_from_admin(config: &Config) -> super::ServeConfig {
+    super::ServeConfig::from_limits(HttpLimits::from(config))
+}
+
 fn registry_context(
     config: &Config,
     scheme_registry: &SchemeRegistry,
@@ -1526,8 +1532,11 @@ pub(crate) async fn serve_with_admin(
     });
 
     let admin_built = admin_router(Arc::clone(&registry), admin_verifier);
+    let serve_config = serve_config_from_admin(&config);
+    let admin_config = serve_config;
     let admin_task: tokio::task::JoinHandle<std::io::Result<()>> = tokio::spawn(async move {
-        super::serve_hyper_util(admin_listener, admin_built, admin_token).await
+        super::serve_hyper_util_with_config(admin_listener, admin_built, admin_token, admin_config)
+            .await
     });
 
     let media_registry = Arc::clone(&registry);
@@ -1543,6 +1552,7 @@ pub(crate) async fn serve_with_admin(
             }
         },
         media_token,
+        serve_config,
     )
     .await;
 
@@ -2701,7 +2711,7 @@ mod tests {
             allowed_roots: Vec::new(),
         });
         config.idle_write_timeout = Duration::from_millis(123);
-        config.max_concurrent_requests_per_ip = 7;
+        config.max_concurrent_requests_per_ip = Some(7);
         let ctx = registry_context(&config, &SchemeRegistry::new(), None).expect("context");
         assert_eq!(ctx.budget.idle_write_timeout(), Duration::from_millis(123));
         assert_eq!(ctx.budget.max_per_peer(), 7);

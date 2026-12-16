@@ -2937,8 +2937,8 @@ pub struct Config {
     /// (#4953) — see [`crate::origin::HttpLimits::max_concurrent_requests_per_ip`].
     /// A single peer with many h2 connections cannot take the whole ordinary
     /// pool. Must be positive and no greater than `max_concurrent_requests`.
-    #[serde(default = "default_max_concurrent_requests_per_ip")]
-    pub max_concurrent_requests_per_ip: usize,
+    #[serde(default)]
+    pub max_concurrent_requests_per_ip: Option<usize>,
     /// Maximum LL-HLS blocking-reload requests parked at once on any one
     /// route — see [`crate::origin::HttpLimits::max_blocking_reloads_per_route`].
     /// Must be positive.
@@ -3250,8 +3250,8 @@ fn default_max_blocking_reloads_per_route() -> usize {
 /// Default [`Config::max_concurrent_requests_per_ip`] — one sixty-fourth of
 /// the ordinary budget, large enough for a many-viewer NAT yet unable to take
 /// the whole origin from one source address.
-fn default_max_concurrent_requests_per_ip() -> usize {
-    crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP
+fn default_max_concurrent_requests_per_ip(global: usize) -> usize {
+    global.clamp(1, crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP)
 }
 
 /// Default [`Config::concurrency_queue`] — the limit's own
@@ -3444,7 +3444,9 @@ impl Default for Config {
             routes: Vec::new(),
             request_timeout: crate::origin::DEFAULT_REQUEST_TIMEOUT,
             max_concurrent_requests: crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS,
-            max_concurrent_requests_per_ip: crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP,
+            max_concurrent_requests_per_ip: Some(
+                crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP,
+            ),
             max_blocking_reloads_per_route: default_max_blocking_reloads_per_route(),
             max_concurrent_warms_per_route: default_max_concurrent_warms_per_route(),
             whep_media_sockets_per_ip: default_whep_media_sockets_per_ip(),
@@ -3540,8 +3542,17 @@ impl Config {
         mut self,
         max_concurrent_requests_per_ip: usize,
     ) -> Self {
-        self.max_concurrent_requests_per_ip = max_concurrent_requests_per_ip;
+        self.max_concurrent_requests_per_ip = Some(max_concurrent_requests_per_ip);
         self
+    }
+
+    /// The effective per-peer share: a config that omits the field gets the
+    /// documented default capped by the configured global bound (#4953).
+    #[must_use]
+    pub fn max_concurrent_requests_per_ip(&self) -> usize {
+        self.max_concurrent_requests_per_ip
+            .filter(|share| *share > 0)
+            .unwrap_or_else(|| default_max_concurrent_requests_per_ip(self.max_concurrent_requests))
     }
 
     /// Set the maximum blocking-reload requests parked per route.
@@ -3890,8 +3901,9 @@ impl Config {
                 reason: "must be positive".into(),
             });
         }
-        if self.max_concurrent_requests_per_ip == 0
-            || self.max_concurrent_requests_per_ip > self.max_concurrent_requests
+        if self
+            .max_concurrent_requests_per_ip
+            .is_some_and(|share| share == 0 || share > self.max_concurrent_requests)
         {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::MaxConcurrentRequestsPerIp,
