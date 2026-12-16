@@ -1,3 +1,5 @@
+#![cfg(feature = "std")]
+
 use broadcast_core::stage::Instant;
 use compliance_probe::trunk_bridge::TrunkBridge;
 use compliance_probe::{PcrLimits, Probe};
