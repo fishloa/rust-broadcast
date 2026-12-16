@@ -499,7 +499,6 @@ pub const TABLE: &[Crate] = &[
         app_paths: &[],
         allow: &[
             ("src/ll_dash.rs", "u64::MAX", SENTINEL),
-            ("src/ll_hls.rs", "u64::MAX", SENTINEL),
             (
                 "src/ll_hls.rs",
                 "Self::Idle => (0, 0, u64::MAX, 0),",

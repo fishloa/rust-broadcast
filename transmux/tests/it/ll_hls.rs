@@ -1828,6 +1828,39 @@ fn a_first_sample_longer_than_the_part_target_is_its_own_part() {
     );
 }
 
+/// Fuzz target `transmux_ll_hls_segmenter` (#4986): a coarse anchor timescale
+/// floors the part target to whole ticks, so a 30 ms target on a 25 Hz track
+/// became one 40 ms tick and every 40 ms part passed as fitting. A part over
+/// the advertised `PART-TARGET` is reported, whatever the track's clock.
+#[test]
+fn a_part_over_the_target_on_a_coarse_clock_is_reported() {
+    let mut spec = video_track();
+    spec.timescale = timescale(25);
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![spec],
+        timescale(1000),
+        Duration::from_secs(60),
+        Duration::from_millis(30),
+        test_harness::pending_limits(),
+    )
+    .expect("LL-HLS segmenter");
+    for i in 0..12i64 {
+        let sample = Sample::new(vec![0; 4], Some(i), Some(i), Some(1), i == 0).unwrap();
+        seg.push(TrackId::new(1), sample).unwrap();
+    }
+    let parts = seg.take_ready_parts();
+    assert!(!parts.is_empty(), "parts are cut");
+    for part in &parts {
+        assert_eq!(part.duration, Duration::from_millis(40));
+        assert!(part.duration > seg.part_target());
+        let finding = part
+            .finding
+            .as_ref()
+            .unwrap_or_else(|| panic!("part {} overruns unreported", part.part_index.value()));
+        assert_eq!(finding.what(), transmux::ll_hls::PART_TARGET_UNFIT);
+    }
+}
+
 #[test]
 fn a_probe_that_gives_up_cuts_parts_without_waiting_for_eight_frames() {
     let mut seg = jittered_segmenter(Duration::from_millis(200));
@@ -3008,4 +3041,262 @@ fn a_final_part_states_the_anchor_span_when_the_segment_has_one() {
             segment.segment_seq, segment.duration
         );
     }
+}
+
+/// Fuzz target `transmux_ll_hls_segmenter` (#4985): a single-track segment
+/// whose parts have all gone out takes a sample that adds no time (its decode
+/// time repeats the last one), then is flushed. That sample can only ride in a
+/// final part of its own, which stated `DURATION=0`, a part Apple's validator
+/// refuses. It states one anchor frame instead, the segment states that frame
+/// too, the repair is reported, and the sample stays in the part.
+#[test]
+fn a_final_part_whose_samples_add_no_time_states_a_frame() {
+    const FRAME_TICKS: i64 = 3600;
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track()],
+        timescale(1000),
+        Duration::from_secs(2),
+        Duration::from_millis(200),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    for i in 0..10i64 {
+        let dts = i * FRAME_TICKS;
+        let sample = Sample::new(vec![i as u8; 4], Some(dts), Some(dts), Some(3600), i == 0)
+            .expect("valid timing");
+        seg.push(TrackId::new(1), sample).unwrap();
+    }
+    let repeated = 9 * FRAME_TICKS;
+    let timeless =
+        Sample::new(vec![10; 4], Some(repeated), Some(repeated), None, false).expect("timing");
+    seg.push(TrackId::new(1), timeless).unwrap();
+    seg.flush().unwrap();
+    let parts = seg.take_ready_parts();
+    let segments = seg.take_ready_segments();
+    let last = parts.last().expect("parts");
+    assert!(
+        !last.duration.is_zero(),
+        "the final part states DURATION=0: {:?}",
+        parts.iter().map(|p| p.duration).collect::<Vec<_>>()
+    );
+    assert_eq!(last.duration, Duration::from_millis(40), "one anchor frame");
+    assert_eq!(
+        last.finding.as_ref().map(|f| f.what()),
+        Some(transmux::ll_hls::PART_TIME_REPAIRED)
+    );
+    assert_eq!(part_sample_count(&last.bytes, 1), 1, "the sample is kept");
+    test_harness::ll_hls::assert_parts_fit("timeless tail", &parts, &segments, seg.part_target());
+    assert_eq!(segments[0].duration, Duration::from_millis(440));
+}
+
+/// #4983: a segment flushed with no anchor (video) sample at all stated one
+/// part over its whole audio span, far over `PART-TARGET`. The audio track
+/// leads instead, in parts within the target that add up to the segment.
+#[test]
+fn an_anchorless_segment_is_cut_into_parts_within_the_target() {
+    const AAC_FRAME: u32 = 1024;
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track(), audio_track()],
+        timescale(1000),
+        Duration::from_secs(2),
+        Duration::from_millis(200),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    let audio_scale = i64::from(audio_track().timescale.get());
+    let frames = 60;
+    for i in 0..frames {
+        let dts = i64::from(AAC_FRAME) * i;
+        let sample = Sample::new(
+            vec![i as u8; 8],
+            Some(dts),
+            Some(dts),
+            Some(AAC_FRAME),
+            true,
+        )
+        .expect("timing");
+        seg.push(TrackId::new(2), sample).unwrap();
+    }
+    seg.flush().unwrap();
+    let parts = seg.take_ready_parts();
+    let segments = seg.take_ready_segments();
+    assert_eq!(segments.len(), 1);
+    let expected = Duration::from_nanos(
+        (frames * i64::from(AAC_FRAME)) as u64 * 1_000_000_000 / audio_scale as u64,
+    );
+    assert!(segments[0].duration.abs_diff(expected) < Duration::from_micros(1));
+    assert!(
+        parts.len() > 1,
+        "{:?}",
+        parts.iter().map(|p| p.duration).collect::<Vec<_>>()
+    );
+    test_harness::ll_hls::assert_parts_fit("anchorless", &parts, &segments, seg.part_target());
+    let carried: usize = parts.iter().map(|p| part_sample_count(&p.bytes, 2)).sum();
+    assert_eq!(carried, frames as usize, "every audio frame is in a part");
+}
+
+/// Drive an audio-only follower part by part, as `media-plane`'s audio
+/// follower does: leader segments of 1 s at 90 kHz in parts of 200 ms, the
+/// follower's audio absent from segment 2. Returns the follower's parts and
+/// segments.
+fn follow_audio_with_a_silent_segment(
+    duration: Option<u32>,
+) -> (
+    Vec<transmux::ll_hls::PartInfo>,
+    Vec<transmux::ll_hls::SegmentInfo>,
+) {
+    const LEADER_HZ: i64 = 90_000;
+    const PART_TICKS: i64 = 18_000;
+    const AAC_FRAME: i64 = 1024;
+    let leader = Timescale::try_new(90_000).unwrap();
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![audio_track()],
+        timescale(1000),
+        Duration::from_secs(1),
+        Duration::from_millis(200),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    seg.set_timeline_origin(0, leader);
+    let mut next_frame = 0i64;
+    for segment in 1..=4u64 {
+        let start = (segment as i64 - 1) * LEADER_HZ;
+        for part in 0..5u32 {
+            seg.follow_part(
+                broadcast_hls::MediaSequence::new(segment),
+                broadcast_hls::PartIndex::new(part),
+                start + i64::from(part) * PART_TICKS,
+                leader,
+            )
+            .unwrap();
+        }
+        let end_secs = segment as i64;
+        while next_frame * AAC_FRAME < end_secs * 48_000 {
+            let dts = next_frame * AAC_FRAME;
+            next_frame += 1;
+            if segment == 2 {
+                continue;
+            }
+            let sample =
+                Sample::new(vec![1; 8], Some(dts), Some(dts), duration, true).expect("timing");
+            seg.push(TrackId::new(2), sample).unwrap();
+        }
+    }
+    seg.flush().unwrap();
+    (seg.take_ready_parts(), seg.take_ready_segments())
+}
+
+/// #4982: an audio follower whose audio stops for a whole leader segment
+/// stated the first part after the silence from the last sample before it, a
+/// part over a second long (multimux's `split_audio` silent-stretch route
+/// showed 9-19 s parts). The timeline restarts after the gap, as its `tfdt`
+/// does, so every part stays within the follower's frame-rounded target and
+/// the parts add up to each segment.
+#[test]
+fn a_follower_part_after_a_silent_segment_does_not_span_the_silence() {
+    for duration in [Some(1024), None] {
+        let (parts, segments) = follow_audio_with_a_silent_segment(duration);
+        assert!(
+            segments.iter().all(|s| s.segment_seq != 2),
+            "segment 2 is silent"
+        );
+        let audio_target = Duration::from_micros(213_334);
+        test_harness::ll_hls::assert_parts_fit(
+            &format!("follower, duration {duration:?}"),
+            &parts,
+            &segments,
+            audio_target,
+        );
+    }
+}
+
+/// #4980: every reorder group (six 30 fps frames, 200 ms) is longer than the
+/// configured 100 ms part target. The first groups show it, so the segmenter
+/// states a `PART-TARGET` of one group (RFC 8216bis section 4.4.4.9: a part
+/// lasts at most the Part Target Duration the playlist states) and every part
+/// is one whole group that presents one stretch of time, where parts of 200 ms
+/// overran a 100 ms target before.
+#[test]
+fn reorder_groups_longer_than_the_target_set_the_part_target() {
+    let mut presentation = Vec::new();
+    for group in 0..8 {
+        presentation.extend(closed_only_at_group_end(group * 6, 6));
+    }
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track()],
+        timescale(1000),
+        Duration::from_secs(4),
+        Duration::from_millis(100),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    for (i, pts) in presentation.iter().enumerate() {
+        seg.push(
+            TrackId::new(1),
+            reordered_sample(i as u8, i as i64, *pts, i == 0),
+        )
+        .unwrap();
+    }
+    seg.flush().unwrap();
+    assert_eq!(seg.part_target(), Duration::from_millis(200));
+    let parts = seg.take_ready_parts();
+    let segments = seg.take_ready_segments();
+    test_harness::ll_hls::assert_parts_fit(
+        "six-frame groups",
+        &parts,
+        &segments,
+        seg.part_target(),
+    );
+    for part in &parts {
+        assert!(part.finding.is_none(), "{:?}", part.finding);
+        assert_eq!(part_sample_count(&part.bytes, 1), 6, "one whole group");
+    }
+}
+
+/// #4982: an audio follower's audio runs on 1.2 s past the leader's last part
+/// boundary when the stream ends. Its last part, which no leader boundary
+/// ends, took all of it, six times its part target (multimux's split-audio
+/// route showed 255 ms parts against 209 ms); it is now published in parts
+/// within the target that add up to the segment, and every frame is kept.
+#[test]
+fn a_follower_tail_past_the_last_leader_boundary_is_cut_into_parts() {
+    const PART_TICKS: i64 = 18_000;
+    const AAC_FRAME: i64 = 1024;
+    let leader = Timescale::try_new(90_000).unwrap();
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![audio_track()],
+        timescale(1000),
+        Duration::from_secs(1),
+        Duration::from_millis(200),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    seg.set_timeline_origin(0, leader);
+    for part in 0..5u32 {
+        seg.follow_part(
+            broadcast_hls::MediaSequence::new(1),
+            broadcast_hls::PartIndex::new(part),
+            i64::from(part) * PART_TICKS,
+            leader,
+        )
+        .unwrap();
+    }
+    let frames = 2 * 48_000 / AAC_FRAME;
+    for i in 0..frames {
+        let dts = i * AAC_FRAME;
+        let sample =
+            Sample::new(vec![1; 8], Some(dts), Some(dts), Some(1024), true).expect("timing");
+        seg.push(TrackId::new(2), sample).unwrap();
+    }
+    seg.flush().unwrap();
+    let parts = seg.take_ready_parts();
+    let segments = seg.take_ready_segments();
+    test_harness::ll_hls::assert_parts_fit(
+        "follower tail",
+        &parts,
+        &segments,
+        Duration::from_micros(213_334),
+    );
+    let carried: usize = parts.iter().map(|p| part_sample_count(&p.bytes, 2)).sum();
+    assert_eq!(carried, frames as usize, "every frame is in a part");
 }

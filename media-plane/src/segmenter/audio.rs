@@ -147,7 +147,13 @@ pub struct AudioFollower {
     first_discontinuous: bool,
     target_duration: Duration,
     part_target: Duration,
-    part_target_sized: bool,
+    /// The leader's own part target, once it has handed one over: a follower
+    /// part spans the leader part it is cut at.
+    leader_part_target: Option<Duration>,
+    /// The audio frame duration (ticks) of the first sample that carried one.
+    frame_ticks: Option<u32>,
+    /// The part target last handed out.
+    sized_target: Option<Duration>,
     init: Option<Vec<u8>>,
     part_target_event: Option<Duration>,
     rendition: Option<usize>,
@@ -229,7 +235,9 @@ impl AudioFollower {
             first_discontinuous: false,
             target_duration,
             part_target,
-            part_target_sized: false,
+            leader_part_target: None,
+            frame_ticks: None,
+            sized_target: None,
             init: Some(init),
             part_target_event: None,
             rendition: None,
@@ -265,22 +273,51 @@ impl AudioFollower {
         self.init.take()
     }
 
-    /// The part target the rendition's origin should advertise, once, after
-    /// the first sample fixed the frame duration.
+    /// The part target the rendition's origin should advertise, after the
+    /// first sample fixed the frame duration, and again when the leader's own
+    /// part target turns out longer than the one this follower was built with.
     pub fn take_part_target(&mut self) -> Option<Duration> {
         self.part_target_event.take()
     }
 
-    fn size_part_target(&mut self, sample: &Sample) {
-        if self.part_target_sized {
+    /// The leader's part target, which its parts stay within. A follower part
+    /// spans the leader part it is cut at, so the follower states whole audio
+    /// frames covering the longer of this and its own configured target
+    /// (RFC 8216bis section 4.4.4.9: a part lasts at most the Part Target
+    /// Duration its playlist states). The leader hands its target over with its
+    /// first part boundary, before the follower publishes any part.
+    pub fn set_leader_part_target(&mut self, part_target: Duration) {
+        if self.leader_part_target != Some(part_target) {
+            self.leader_part_target = Some(part_target);
+            self.size_part_target();
+        }
+    }
+
+    fn note_frame(&mut self, sample: &Sample) {
+        if self.frame_ticks.is_some() {
             return;
         }
         let Some(frame_ticks) = sample.timing.and_then(|t| t.duration()) else {
             return;
         };
-        self.part_target_sized = true;
-        if let Some(ms) = part_target_for_frame_ms(self.part_target, frame_ticks, self.timescale) {
-            self.part_target_event = Some(Duration::from_millis(u64::from(ms)));
+        self.frame_ticks = Some(frame_ticks);
+        self.size_part_target();
+    }
+
+    fn size_part_target(&mut self) {
+        let Some(frame_ticks) = self.frame_ticks else {
+            return;
+        };
+        let basis = self
+            .leader_part_target
+            .map_or(self.part_target, |leader| leader.max(self.part_target));
+        let Some(ms) = part_target_for_frame_ms(basis, frame_ticks, self.timescale) else {
+            return;
+        };
+        let target = Duration::from_millis(u64::from(ms));
+        if self.sized_target != Some(target) {
+            self.sized_target = Some(target);
+            self.part_target_event = Some(target);
         }
     }
 
@@ -296,7 +333,7 @@ impl AudioFollower {
     /// ignored; before the first cut they are held up to the caller's
     /// `max_held_samples`, with a `Damage` report on overflow.
     pub fn push(&mut self, sample: Sample, leaders: &LeaderDurations) {
-        self.size_part_target(&sample);
+        self.note_frame(&sample);
         if self.precedes_origin(&sample) {
             return;
         }
@@ -645,6 +682,27 @@ mod follower_tests {
         let target = follower.take_part_target().expect("sized target");
         assert_ne!(target, Duration::ZERO);
         assert!(follower.take_part_target().is_none(), "handed out once");
+    }
+
+    /// #4982: the leader raised its part target past the follower's own (a
+    /// reorder group longer than the configured target), so its parts, and
+    /// the follower parts cut at them, outlast the follower's frame-rounded
+    /// target. The follower states whole frames covering the leader's target.
+    #[test]
+    fn part_target_covers_the_leaders_longer_one() {
+        let (_trunk, mut follower) = follower();
+        follower.push(frame(0), &LeaderDurations::new());
+        assert_eq!(
+            follower.take_part_target(),
+            Some(Duration::from_millis(267))
+        );
+        follower.set_leader_part_target(Duration::from_millis(400));
+        assert_eq!(
+            follower.take_part_target(),
+            Some(Duration::from_millis(400))
+        );
+        follower.set_leader_part_target(Duration::from_millis(400));
+        assert!(follower.take_part_target().is_none(), "unchanged");
     }
 
     #[test]

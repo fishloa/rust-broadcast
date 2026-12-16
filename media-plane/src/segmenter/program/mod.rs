@@ -2319,7 +2319,11 @@ impl ProgramSegmenter {
         if cuts.is_empty() {
             return;
         }
+        let leader_target = self.seg.part_target();
         for follower in &mut self.followers {
+            if let Some(target) = leader_target {
+                follower.set_leader_part_target(target);
+            }
             follower.on_part_cuts(cuts.clone(), &self.leader_durations);
         }
     }

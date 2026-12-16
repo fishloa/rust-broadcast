@@ -4,6 +4,10 @@ All notable changes to this private workspace helper are documented here.
 
 ## [Unreleased]
 
+### Removed
+
+- `ll_hls::assert_playlist_parts_fit_within`: every LL-HLS output it allowed past `PART-TARGET` now fits it (#4980, #4981).
+
 ### Changed
 
 - The unused `headers` dependency is gone; no source, example or test names a `headers` type (#4566).
