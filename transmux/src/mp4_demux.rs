@@ -1154,10 +1154,11 @@ impl TrackFloor {
 /// it; every other sample starts at or after the one handed out before it.
 fn floor_runs(offsets: &[u64]) -> Vec<FloorRun> {
     let mut lowest = alloc::vec![0; offsets.len()];
-    let mut running = u64::MAX;
+    let mut running: Option<u64> = None;
     for (index, &offset) in offsets.iter().enumerate().rev() {
-        running = running.min(offset);
-        lowest[index] = running;
+        let low = running.map_or(offset, |low| low.min(offset));
+        running = Some(low);
+        lowest[index] = low;
     }
     let mut runs: Vec<FloorRun> = Vec::new();
     let mut after_backward = false;
