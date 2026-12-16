@@ -6,13 +6,18 @@
 use broadcast_core::cenc::CencScheme;
 use transmux::KeyMap;
 use transmux::cenc_encrypt::CencEncryptStage;
-use transmux::{EncryptConfig, SubsamplePolicy};
+use transmux::{EncryptConfig, IvGen, SubsamplePolicy};
 
 const KID: [u8; 16] = [0x11; 16];
 const KEY: [u8; 16] = [0xA5; 16];
 
 fn config() -> EncryptConfig {
-    EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::WholeSample)
+    EncryptConfig::new(
+        CencScheme::Cenc,
+        KID,
+        SubsamplePolicy::WholeSample,
+        IvGen::Counter { base: 0 },
+    )
 }
 
 #[test]

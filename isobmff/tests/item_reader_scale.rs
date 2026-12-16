@@ -155,6 +155,145 @@ fn load(bytes: &[u8], limits: Limits) -> Result<StillImage, isobmff::Error> {
     }
 }
 
+fn association_counts(bytes: &[u8], limits: Limits) -> Result<(usize, usize), isobmff::Error> {
+    let config = ItemReaderConfig::new(limits).with_total_len(Some(bytes.len() as u64));
+    let mut reader = ItemReader::new(config);
+    let mut reports = 0;
+    loop {
+        match reader.step()? {
+            ItemStep::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let len = usize::try_from(range.len()).expect("length");
+                reader.supply(range.offset(), &bytes[start..start + len])?;
+            }
+            ItemStep::Loaded(image) => {
+                let held = image
+                    .items()
+                    .iter()
+                    .map(|item| item.properties().len())
+                    .sum();
+                return Ok((held, reports));
+            }
+            ItemStep::Damage(_) => reports += 1,
+            ItemStep::Done => return Err(isobmff::Error::InvalidInput("no model")),
+            _ => {}
+        }
+    }
+}
+
+fn property_fanout(property_bytes: usize, items: u16, associations: u8) -> Vec<u8> {
+    let mut hdlr_body = vec![0u8; 4];
+    hdlr_body.extend_from_slice(b"pict");
+    hdlr_body.extend_from_slice(&[0u8; 12]);
+    hdlr_body.push(0);
+    let hdlr = full(b"hdlr", 0, &hdlr_body);
+    let pitm = full(b"pitm", 0, &1u16.to_be_bytes());
+    let mut iinf_body = items.to_be_bytes().to_vec();
+    for id in 1..=items {
+        let mut entry = id.to_be_bytes().to_vec();
+        entry.extend_from_slice(&0u16.to_be_bytes());
+        entry.extend_from_slice(b"hvc1");
+        entry.push(0);
+        iinf_body.extend_from_slice(&full(b"infe", 2, &entry));
+    }
+    let iinf = full(b"iinf", 0, &iinf_body);
+    let ipco = boxed(b"ipco", &boxed(b"zzzz", &vec![0xAB; property_bytes]));
+    let mut ipma_body = u32::from(items).to_be_bytes().to_vec();
+    for id in 1..=items {
+        ipma_body.extend_from_slice(&id.to_be_bytes());
+        ipma_body.push(associations);
+        ipma_body.resize(ipma_body.len() + usize::from(associations), 1);
+    }
+    let ipma = full(b"ipma", 0, &ipma_body);
+    let mut iprp_body = ipco;
+    iprp_body.extend_from_slice(&ipma);
+    let mut meta_body = hdlr;
+    meta_body.extend_from_slice(&pitm);
+    meta_body.extend_from_slice(&iinf);
+    meta_body.extend_from_slice(&boxed(b"iprp", &iprp_body));
+    let mut out = boxed(b"ftyp", b"heic\0\0\0\0mif1heic");
+    out.extend_from_slice(&full(b"meta", 0, &meta_body));
+    out
+}
+
+fn property_associations(associations: &[u8]) -> Vec<u8> {
+    let mut hdlr_body = vec![0u8; 4];
+    hdlr_body.extend_from_slice(b"pict");
+    hdlr_body.extend_from_slice(&[0u8; 12]);
+    hdlr_body.push(0);
+    let hdlr = full(b"hdlr", 0, &hdlr_body);
+    let pitm = full(b"pitm", 0, &1u16.to_be_bytes());
+    let mut iinf_body = 1u16.to_be_bytes().to_vec();
+    let mut entry = 1u16.to_be_bytes().to_vec();
+    entry.extend_from_slice(&0u16.to_be_bytes());
+    entry.extend_from_slice(b"hvc1");
+    entry.push(0);
+    iinf_body.extend_from_slice(&full(b"infe", 2, &entry));
+    let iinf = full(b"iinf", 0, &iinf_body);
+    let ipco = boxed(b"ipco", &boxed(b"zzzz", &[0xAB; 8]));
+    let mut ipma_body = 1u32.to_be_bytes().to_vec();
+    ipma_body.extend_from_slice(&1u16.to_be_bytes());
+    ipma_body.push(u8::try_from(associations.len()).expect("associations"));
+    ipma_body.extend_from_slice(associations);
+    let ipma = full(b"ipma", 0, &ipma_body);
+    let mut iprp_body = ipco;
+    iprp_body.extend_from_slice(&ipma);
+    let mut meta_body = hdlr;
+    meta_body.extend_from_slice(&pitm);
+    meta_body.extend_from_slice(&iinf);
+    meta_body.extend_from_slice(&boxed(b"iprp", &iprp_body));
+    let mut out = boxed(b"ftyp", b"heic\0\0\0\0mif1heic");
+    out.extend_from_slice(&full(b"meta", 0, &meta_body));
+    out
+}
+
+#[test]
+fn zero_index_associations_name_no_property() {
+    let bytes = property_associations(&[0, 0x80]);
+    let (held, reports) =
+        association_counts(&bytes, Limits::for_profile(broadcast_core::Profile::Device))
+            .expect("read");
+    assert_eq!(held, 0, "index 0 is no property");
+    assert_eq!(reports, 0, "index 0 is not a repeated property");
+}
+
+#[test]
+fn a_repeated_association_keeps_an_essential_bit() {
+    let bytes = property_associations(&[0x01, 0x81]);
+    let image = load(&bytes, Limits::for_profile(broadcast_core::Profile::Device)).expect("read");
+    let associated = image.items()[0].properties();
+    assert_eq!(associated.len(), 1);
+    assert_eq!(associated[0].index().get(), 1);
+    assert!(associated[0].essential());
+}
+
+#[test]
+fn repeated_property_associations_do_not_amplify_allocation() {
+    let items = 16u16;
+    let associations = 255u8;
+    let bytes = property_fanout(1 << 20, items, associations);
+    let (result, snapshot) = test_alloc::ThreadCounting::measure(|| {
+        association_counts(&bytes, Limits::for_profile(broadcast_core::Profile::Device))
+    });
+    let (held, reports) = result.expect("read");
+    assert_eq!(
+        held,
+        usize::from(items),
+        "each repeated index held once: {held}"
+    );
+    assert_eq!(
+        reports,
+        usize::from(items),
+        "one report per item with a repeated index"
+    );
+    assert!(
+        snapshot.bytes < bytes.len() * 4,
+        "{} bytes allocated for a {} byte file",
+        snapshot.bytes,
+        bytes.len()
+    );
+}
+
 fn limits() -> Limits {
     test_harness::isobmff_limits()
         .with_max_items(u32::MAX)
