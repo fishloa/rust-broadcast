@@ -9,6 +9,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Pruning live map URLs uses a source-id set instead of pairwise handle comparisons, and map lookup falls back to the canonical value index for handles created outside the current playlist read (preload hints). Canonical map keys are length-prefixed and record quoted/bare attributes, so distinct maps cannot collide (#4938, #4957).
 - Each distinct `EXT-X-MAP` handle is interned once per reload by canonical value and its resolved URL cached, so map lookup, validation and pruning do not re-read or re-parse large URIs per segment (#4938, #4957).
 - HLS key resolution follows `broadcast_hls::SharedKey`, so a large `EXT-X-KEY` URI or `KEYFORMAT` is held once rather than once per segment (#4938).
 - Playlist map handling compares shared handles by source before falling back to value comparison and resolves a repeated initialization-section URI once per playlist, so a large `EXT-X-MAP` costs one comparison and one URL parse per reload (#4938).

@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SharedMap::source_id` now documents that its identity is valid only while the handle is alive (#4938).
 - Whole-playlist rendering carries key-validation state forward instead of re-parsing every preceding segment's key lines for each segment, so `to_m3u8` is linear in the playlist (#4957). Output bytes are unchanged.
 - Strict `#EXT-X-MEDIA` attribute refusals that previously returned `Error::HlsParse` now return `Error::MasterAttributeViolation` with a typed `MasterAttributeViolationKind`, so a caller can match the exact rule without inspecting prose (#4878).
 

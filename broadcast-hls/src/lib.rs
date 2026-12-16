@@ -348,8 +348,9 @@ impl SharedMap {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    /// A process-local identity for this shared value, for callers that
-    /// intern repeated handles without reading their contents (#4938).
+    /// A process-local identity for this shared value, unique only while the
+    /// handle is alive. Interning callers must drop stored ids with their
+    /// handles to avoid comparing an id that has been reused (#4938).
     #[must_use]
     pub fn source_id(&self) -> usize {
         Arc::as_ptr(&self.0) as usize

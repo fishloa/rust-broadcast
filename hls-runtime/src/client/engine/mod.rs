@@ -722,44 +722,62 @@ struct MapEntry {
     first_msn: broadcast_hls::MediaSequence,
 }
 
+fn push_len_prefixed(key: &mut String, part: &str) {
+    key.push_str(&part.len().to_string());
+    key.push(':');
+    key.push_str(part);
+}
+
 fn map_content_key(map: &MapTag) -> Arc<str> {
     let mut key = String::with_capacity(
         map.uri.len() + MAP_KEY_FIXED_LEN + map.extra_attrs.len() * MAP_ATTR_HINT_LEN,
     );
-    key.push_str(&map.uri);
-    key.push('\0');
-    if let Some(range) = &map.byte_range {
-        key.push_str(&range.length.to_string());
-        if let Some(offset) = range.offset {
+    push_len_prefixed(&mut key, &map.uri);
+    key.push(';');
+    match &map.byte_range {
+        Some(range) => {
+            key.push('r');
+            push_len_prefixed(&mut key, &range.length.to_string());
             key.push('@');
-            key.push_str(&offset.to_string());
+            match range.offset {
+                Some(offset) => {
+                    key.push('s');
+                    push_len_prefixed(&mut key, &offset.to_string());
+                }
+                None => key.push('n'),
+            }
         }
+        None => key.push('n'),
     }
-    key.push('\0');
+    key.push(';');
+    key.push_str(&map.extra_attrs.len().to_string());
+    key.push(';');
     for (name, value) in &map.extra_attrs {
-        key.push_str(name);
+        push_len_prefixed(&mut key, name);
         key.push('=');
-        key.push_str(value.as_str());
-        key.push('\0');
+        key.push(if value.is_quoted() { 'q' } else { 'b' });
+        push_len_prefixed(&mut key, value.as_str());
+        key.push(';');
     }
     Arc::from(key.into_boxed_str())
 }
 
 impl HlsClient {
     fn map_entry_index(&self, map: &broadcast_hls::SharedMap) -> Option<usize> {
-        let content = self.map_source_ids.get(&map.source_id())?;
-        self.map_index.get(content).copied()
+        if let Some(content) = self.map_source_ids.get(&map.source_id()) {
+            return self.map_index.get(content).copied();
+        }
+        self.map_index.get(&map_content_key(map.as_ref())).copied()
     }
 }
 
-fn keep_live_map<'a>(
-    seen: &mut Vec<&'a broadcast_hls::SharedMap>,
+fn keep_live_map(
+    seen: &mut BTreeSet<usize>,
     live: &mut BTreeSet<String>,
     base: &Url,
-    map: &'a broadcast_hls::SharedMap,
+    map: &broadcast_hls::SharedMap,
 ) {
-    if !seen.iter().any(|previous| previous.same_source(map)) {
-        seen.push(map);
+    if seen.insert(map.source_id()) {
         live.insert(url::resolve(base, &map.uri));
     }
 }
@@ -4109,7 +4127,7 @@ impl HlsClient {
         {
             let base = self.base();
             let mut live: BTreeSet<String> = BTreeSet::new();
-            let mut seen_maps: Vec<&broadcast_hls::SharedMap> = Vec::new();
+            let mut seen_maps: BTreeSet<usize> = BTreeSet::new();
             for seg in &playlist.segments {
                 live.insert(url::resolve(base, &seg.uri));
                 for part in &seg.parts {
