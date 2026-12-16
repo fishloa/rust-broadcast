@@ -53,6 +53,37 @@ pub fn read_bits_checked(
     )))
 }
 
+/// Bytes of an unescaped NAL prefix that fit inline. Every id/slice-type
+/// peek reads fewer bits than this.
+pub(crate) const PREFIX_INLINE_BYTES: usize = 64;
+/// Window of a slice-header peek: three `ue(v)` codes.
+pub(crate) const SLICE_PEEK_BYTES: usize = 64;
+/// Window of an SPS or HEVC slice-header id peek.
+pub(crate) const SPS_PEEK_BYTES: usize = 32;
+/// Window of a PPS id peek: one or two `ue(v)` codes.
+pub(crate) const PPS_PEEK_BYTES: usize = 16;
+
+const _: () = assert!(SLICE_PEEK_BYTES <= PREFIX_INLINE_BYTES);
+const _: () = assert!(SPS_PEEK_BYTES <= PREFIX_INLINE_BYTES);
+const _: () = assert!(PPS_PEEK_BYTES <= PREFIX_INLINE_BYTES);
+
+enum RbspBytes {
+    Owned(Vec<u8>),
+    Inline {
+        data: [u8; PREFIX_INLINE_BYTES],
+        len: usize,
+    },
+}
+
+impl RbspBytes {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(data) => data,
+            Self::Inline { data, len } => &data[..*len],
+        }
+    }
+}
+
 /// Bit-level reader over an RBSP buffer (after emulation-prevention byte removal).
 ///
 /// Reads bits from left to right within each byte (MSB-first, big-endian
@@ -61,7 +92,7 @@ pub fn read_bits_checked(
 /// The struct owns the RBSP `Vec<u8>` and tracks the current bit position.
 #[non_exhaustive]
 pub struct BitReader {
-    data: Vec<u8>,
+    data: RbspBytes,
     bit_pos: usize,
 }
 
@@ -73,7 +104,7 @@ impl BitReader {
             return Err(Error::BufferTooShort(BufferTooShort::new(1, 0, what)));
         }
         Ok(Self {
-            data: data.to_vec(),
+            data: RbspBytes::Owned(data.to_vec()),
             bit_pos: 0,
         })
     }
@@ -86,7 +117,7 @@ impl BitReader {
             return Err(Error::BufferTooShort(BufferTooShort::new(1, 0, what)));
         }
         Ok(Self {
-            data: rbsp,
+            data: RbspBytes::Owned(rbsp),
             bit_pos: 0,
         })
     }
@@ -107,15 +138,38 @@ impl BitReader {
             return Err(Error::BufferTooShort(BufferTooShort::new(1, 0, what)));
         }
         Ok(Self {
-            data: rbsp,
+            data: RbspBytes::Owned(rbsp),
             bit_pos: 0,
         })
     }
 
-    /// Give the reader's buffer back to `scratch` for the next
-    /// [`Self::with_unescape_in`].
+    /// Unescape a bounded NAL prefix into the reader's own array, without
+    /// allocating. The reader reads the same fields as every other
+    /// [`BitReader`]; only its byte storage differs.
+    pub(crate) fn with_unescape_prefix(escaped: &[u8], what: &'static str) -> Result<Self> {
+        let mut data = [0u8; PREFIX_INLINE_BYTES];
+        let Some(len) = crate::rbsp::unescape_into_slice(&mut data, escaped) else {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                what,
+                escaped.len() as u64,
+                "prefix exceeds the inline RBSP buffer",
+            )));
+        };
+        if len == 0 {
+            return Err(Error::BufferTooShort(BufferTooShort::new(1, 0, what)));
+        }
+        Ok(Self {
+            data: RbspBytes::Inline { data, len },
+            bit_pos: 0,
+        })
+    }
+
+    /// Give the reader's owned buffer back to `scratch` for the next
+    /// [`Self::with_unescape_in`]. An inline reader leaves `scratch` alone.
     pub fn release_into(self, scratch: &mut Vec<u8>) {
-        *scratch = self.data;
+        if let RbspBytes::Owned(data) = self.data {
+            *scratch = data;
+        }
     }
 
     /// Bits consumed so far.
@@ -125,7 +179,7 @@ impl BitReader {
     }
 
     fn has_bits(&self, n: usize) -> bool {
-        self.bit_pos + n <= self.data.len() * u8::BITS as usize
+        self.bit_pos + n <= self.data.as_slice().len() * u8::BITS as usize
     }
 
     /// Read `n` bits as an unsigned integer (`u(n)` / `f(n)`).
@@ -147,8 +201,9 @@ impl BitReader {
         if n == 0 {
             return Ok(0);
         }
-        let mut reader = broadcast_core::bits::BitReader::starting_at(&self.data, self.bit_pos)
-            .map_err(|_| self.short(n, what))?;
+        let mut reader =
+            broadcast_core::bits::BitReader::starting_at(self.data.as_slice(), self.bit_pos)
+                .map_err(|_| self.short(n, what))?;
         let val = reader
             .read_bits(u32::try_from(n).map_err(|_| self.short(n, what))?, "val")
             .map_err(|_| self.short(n, what))?;
@@ -163,7 +218,7 @@ impl BitReader {
     fn short(&self, n: usize, what: &'static str) -> Error {
         Error::BufferTooShort(BufferTooShort::new(
             bytes_needed(self.bit_pos, n),
-            self.data.len(),
+            self.data.as_slice().len(),
             what,
         ))
     }

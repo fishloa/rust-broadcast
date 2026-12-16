@@ -348,10 +348,8 @@ impl AccessUnitSplitter {
                     }
                     let mut skipped = self.leading_dropped - self.dropped_zeros + first;
                     if self.dropped_zeros > 0 && first == 0 && self.buf.first() == Some(&0) {
-                        self.buf.splice(
-                            0..0,
-                            core::iter::repeat_n(0u8, self.dropped_zeros),
-                        );
+                        self.buf
+                            .splice(0..0, core::iter::repeat_n(0u8, self.dropped_zeros));
                         skipped = self.leading_dropped - self.dropped_zeros;
                     }
                     if first > 0 {
@@ -368,10 +366,7 @@ impl AccessUnitSplitter {
                 None => {
                     // Keep only the bytes that could still begin a start code
                     // in the next push; the rest cannot affect any boundary.
-                    let keep = self
-                        .buf
-                        .len()
-                        .saturating_sub(START_CODE_PREFIX_LEN - 1);
+                    let keep = self.buf.len().saturating_sub(START_CODE_PREFIX_LEN - 1);
                     let mut zeros = 0;
                     while zeros < keep && self.buf[keep - 1 - zeros] == 0 {
                         zeros += 1;

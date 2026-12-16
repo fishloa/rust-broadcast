@@ -13,7 +13,7 @@
 //! are *frames* (`field_pic_flag == 0`) and classify as [`AvcPicture::Frame`].
 
 use crate::annexb::iter_annexb_nals;
-use crate::bitreader::BitReader;
+use crate::bitreader::{BitReader, PPS_PEEK_BYTES, SLICE_PEEK_BYTES};
 use crate::error::{Error, Result};
 use crate::id_table::IdTable;
 use crate::nal::{AVC_NAL_IDR, AVC_NAL_PPS, AVC_NAL_SLICE, AVC_NAL_SPS, NAL_TYPE_MASK};
@@ -28,7 +28,7 @@ const NAL_REF_IDC_SHIFT: u8 = 5;
 /// How many NAL bytes (after the header) a slice-header prefix is read from.
 /// The prefix is a handful of Exp-Golomb codes; this bounds the unescape copy
 /// so a multi-megabyte I slice is not duplicated per access unit.
-const SLICE_PREFIX_BYTES: usize = 64;
+const SLICE_PREFIX_BYTES: usize = SLICE_PEEK_BYTES;
 /// Bits of `colour_plane_id` (§7.3.3).
 const COLOUR_PLANE_ID_BITS: usize = 2;
 /// Largest `pic_parameter_set_id` (§7.4.2.2).
@@ -948,9 +948,7 @@ impl AvcParamSets {
     /// is malformed.
     #[must_use]
     pub fn parse_slice(&self, nal: &[u8]) -> Option<(AvcSliceHeader, AvcSliceSps)> {
-        let pps = self
-            .pps
-            .get(&peek_pps_id(nal, SLICE_PREFIX_BYTES, &mut Vec::new())?)?;
+        let pps = self.pps.get(&peek_pps_id(nal, SLICE_PREFIX_BYTES)?)?;
         let sps = self.sps.get(&pps.sps_id)?;
         parse_avc_slice_header(nal, sps, pps)
             .ok()
@@ -965,7 +963,7 @@ impl AvcParamSets {
         max_header_bytes: usize,
         scratch: &mut Vec<u8>,
     ) -> Result<AvcSliceHeaderLen> {
-        let pps = peek_pps_id(nal, PPS_ID_PEEK_BYTES, scratch)
+        let pps = peek_pps_id(nal, PPS_ID_PEEK_BYTES)
             .and_then(|id| self.pps.get(&id))
             .ok_or(Error::InvalidInput("slice refers to an unseen PPS"))?;
         let sps = self
@@ -977,7 +975,7 @@ impl AvcParamSets {
 
     fn classify_slice(&self, nal: &[u8]) -> AvcPicture {
         // pic_parameter_set_id is the third ue(v); peek it to select the PPS.
-        let Some(pps_id) = peek_pps_id(nal, SLICE_PREFIX_BYTES, &mut Vec::new()) else {
+        let Some(pps_id) = peek_pps_id(nal, SLICE_PREFIX_BYTES) else {
             return AvcPicture::Unknown;
         };
         let Some(pps) = self.pps.get(&pps_id) else {
@@ -1002,20 +1000,18 @@ impl AvcParamSets {
 /// NAL bytes after the header that hold `first_mb_in_slice`, `slice_type` and
 /// `pic_parameter_set_id` of any conforming slice (an Exp-Golomb code of at
 /// most 65 bits, 7 bits and 15 bits: 87 bits, §7.3.3).
-const PPS_ID_PEEK_BYTES: usize = 16;
+const PPS_ID_PEEK_BYTES: usize = PPS_PEEK_BYTES;
 
 fn peek_pps_set_id(nal: &[u8]) -> Option<u8> {
-    let mut r = BitReader::with_unescape(nal.get(1..)?, "H.264 PPS").ok()?;
+    let end = nal.len().min(1 + PPS_PEEK_BYTES);
+    let mut r = BitReader::with_unescape_prefix(nal.get(1..end)?, "H.264 PPS").ok()?;
     u8::try_from(r.read_ue("pic_parameter_set_id").ok()?).ok()
 }
 
-fn peek_pps_id(nal: &[u8], window: usize, scratch: &mut Vec<u8>) -> Option<u8> {
+fn peek_pps_id(nal: &[u8], window: usize) -> Option<u8> {
     let end = nal.len().min(1usize.saturating_add(window));
-    let mut r =
-        BitReader::with_unescape_in(scratch, nal.get(1..end)?, "H.264 slice header").ok()?;
-    let id = read_pps_id(&mut r);
-    r.release_into(scratch);
-    id
+    let mut r = BitReader::with_unescape_prefix(nal.get(1..end)?, "H.264 slice header").ok()?;
+    read_pps_id(&mut r)
 }
 
 fn read_pps_id(r: &mut BitReader) -> Option<u8> {
@@ -1712,5 +1708,25 @@ mod tests {
             AvcParamSets::new().slice_header_len(&good, good.len(), &mut Vec::new()),
             Err(Error::InvalidInput(_))
         ));
+    }
+
+    /// Review round 1 (#4949): a parameter-set id peek reads only its prefix,
+    /// so a malformed PPS longer than the inline window still forgets the
+    /// stale entry its id names.
+    #[test]
+    fn a_long_pps_replaces_the_stale_entry_it_names() {
+        let sps = full_sps(1, 10, 8);
+        let good = full_pps(&PpsSpec::default());
+        let mut sets = sets(&sps, &good);
+        let (slice, _) = header_then_data(2, 1, b_slice_header);
+        assert!(sets.parse_slice(&slice).is_some());
+
+        let mut broken = vec![0x68, 0xC0];
+        broken.extend_from_slice(&[0x80; 80]);
+        sets.observe_nal(&broken);
+        assert!(
+            sets.parse_slice(&slice).is_none(),
+            "a PPS that failed to decode must remove the stale entry"
+        );
     }
 }
