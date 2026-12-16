@@ -1795,6 +1795,9 @@ impl DashClient {
             }
             self.failures.retain(|id| !in_use(id));
             self.rep_loc.remove(&rep_id);
+            if let Some(live) = &mut self.live {
+                live.missing_seen.remove(&rep_id);
+            }
             let rep = &mut self.periods[pi].lanes[li].reps[ri];
             rep.released = true;
             rep.dead = true;
