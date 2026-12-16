@@ -2905,3 +2905,61 @@ fn every_ll_hls_output_carries_every_sample_of_every_track() {
         false,
     );
 }
+
+/// Fuzz regression (`transmux_ll_hls_segmenter`, corpus
+/// `regress-4970-zero-span-tail`): a decode time that steps back leaves the
+/// segment's trailing samples with no span at all. The final part still
+/// carries them, stating zero time, so no sample is left out of every part
+/// and the segment stays the concatenation of its parts (#4970).
+#[test]
+fn trailing_samples_with_no_span_are_still_a_final_part() {
+    let mut track = video_track();
+    track.timescale = timescale(1);
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![track],
+        timescale(1000),
+        Duration::from_millis(500),
+        Duration::from_millis(1),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    let mut dts_and_sync: Vec<(i64, bool)> = (1..30).map(|k| (2 * k, true)).collect();
+    dts_and_sync.push((21, false));
+    dts_and_sync.push((61, true));
+    for (index, &(dts, sync)) in dts_and_sync.iter().enumerate() {
+        let sample = Sample::new(vec![index as u8; 32], Some(dts), Some(dts), None, sync)
+            .expect("valid timing");
+        seg.push(TrackId::new(1), sample).unwrap();
+    }
+    seg.flush().unwrap();
+    let parts = seg.take_ready_parts();
+    let segments = seg.take_ready_segments();
+    // Every frame outlasts the 1 ms part target, so only the sum, the count
+    // and the bytes are checked here.
+    for segment in &segments {
+        let own: Vec<_> = parts
+            .iter()
+            .filter(|part| part.segment_seq == segment.segment_seq)
+            .collect();
+        assert_eq!(own.len(), segment.part_count as usize);
+        let sum: Duration = own.iter().map(|part| part.duration).sum();
+        assert!(
+            sum.abs_diff(segment.duration) <= Duration::from_nanos(own.len() as u64),
+            "segment {} states {:?}, its parts add up to {sum:?}",
+            segment.segment_seq,
+            segment.duration
+        );
+        let concat: Vec<u8> = own.iter().flat_map(|part| part.bytes.clone()).collect();
+        assert_eq!(concat, segment.bytes, "the segment is its parts");
+    }
+    let in_parts: usize = parts
+        .iter()
+        .map(|part| {
+            samples_by_track(&part.bytes)
+                .values()
+                .map(Vec::len)
+                .sum::<usize>()
+        })
+        .sum();
+    assert_eq!(in_parts, dts_and_sync.len(), "every sample is in a part");
+}

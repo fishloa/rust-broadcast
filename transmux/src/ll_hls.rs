@@ -1870,7 +1870,12 @@ impl LlHlsSegmenter {
             let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
             t.span(clock, t.part_start..end)
         });
-        if stated_ticks == 0 {
+        // The final part carries every leftover sample even when they add no
+        // time (a decode time that steps back, or zero-span samples): its
+        // duration is then zero, which is within the Part Target Duration and
+        // exempt from its 85% floor (RFC 8216bis section 4.4.4.9), and the
+        // samples are never left out of every part (section 3.2).
+        if stated_ticks == 0 && !final_part {
             return Ok(());
         }
         let stated = &self.tracks[stating];
