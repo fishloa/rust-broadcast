@@ -286,7 +286,9 @@ pub(crate) struct SessionStep {
     transport_error: Option<String>,
     /// A refused datagram send or read reports an earlier datagram's ICMP error, so it counts
     /// against the attempt only while the session keeps the connection: the session's own close
-    /// of it already says how the connection ended (#4964).
+    /// of it already says how the connection ended (#4964), and a later datagram received on it
+    /// shows the refusal was transient (#4975). A later send that succeeds shows nothing: the
+    /// send after a reported ICMP error succeeds even when the peer is still gone.
     datagram_errors: BTreeMap<ConnId, String>,
     #[cfg(all(test, feature = "whip", feature = "whep"))]
     injected_events: std::collections::VecDeque<Event>,
@@ -568,6 +570,7 @@ impl SessionStep {
                 false
             }
             Message::Data { conn, bytes } => {
+                self.datagram_errors.remove(&conn);
                 if self.feed_si {
                     self.route_handle.feed_si_ts(&bytes);
                 }
@@ -1802,6 +1805,47 @@ mod tests {
         assert!(
             matches!(&message, Message::Data { bytes, .. } if bytes == b"shutdown"),
             "the datagram queued behind a refused read reaches the session"
+        );
+    }
+
+    /// #4975: a peer that refused one datagram and then answers on the same connection was only
+    /// late (a handshake sent before its listener bound), so a reconnect without a `Close` is
+    /// not failed for that refusal.
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn a_datagram_received_after_a_refusal_clears_it() {
+        let mut step = open_step(false);
+        let (conn, refused, peer) = refused_read(&mut step).await;
+        step.apply(refused);
+        assert!(
+            step.datagram_errors.contains_key(&conn),
+            "the refusal is held"
+        );
+        let back = UdpSocket::bind(peer).await.expect("rebind the peer port");
+        let local = step
+            .sockets
+            .get(&conn)
+            .expect("live")
+            .local_addr()
+            .expect("addr");
+        back.send_to(b"answer", local).await.expect("send");
+        let message = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match step.rx.recv().await {
+                    Some(message @ Message::Data { .. }) => return message,
+                    Some(_) => {}
+                    None => panic!("the receive task ended"),
+                }
+            }
+        })
+        .await
+        .expect("the peer's answer is received");
+        step.apply(message);
+        let verdict = verdict_after_reconnect(&mut step).await;
+        assert!(
+            matches!(verdict, Verdict::Ended),
+            "a refusal the peer answered past is not the attempt's failure, got {:?}",
+            connect_reason(&verdict)
         );
     }
 

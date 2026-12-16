@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- A refused datagram held on a connection (#4964) is cleared when a datagram later arrives on that connection, so a peer that refused one early datagram (a handshake sent before its listener bound) and then answered no longer fails a reconnect without a `Close`. A later successful send does not clear it: the send after a reported ICMP error succeeds even while the peer is still gone (#4975).
+- `dashif_cmaf_push` no longer occasionally sends livesim2's `cmaf-ingest-receiver` two audio segments it numbers the same after the file input loops (through `dash-runtime`'s `CmafSource`, #4976).
 - An SRT caller whose listener shuts down cleanly now ends `Ok(())` even when the listener's already-closed port refused one of its last datagrams: a refused datagram send or read counts against the attempt only while the session keeps that connection, so the session's own clean close is no longer turned into `Connection refused`, and a refused read no longer ends the datagram receive task, so the datagram behind it (Linux reports the refusal on the next `recv`, ahead of queued data) still reaches the session. A refused send or read on a connection the session has not closed still fails the attempt (#4964).
 
 ### Changed

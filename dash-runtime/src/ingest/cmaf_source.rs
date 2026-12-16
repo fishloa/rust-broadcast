@@ -78,6 +78,11 @@ const LAST_SEGMENT_BRAND: [u8; isobmff::box_types::BOX_TYPE_SIZE] =
 /// takes what is left when that is less than this many target durations.
 const LAST_FILLER_TARGETS: u64 = 2;
 
+/// A held fragment the next one starts less than the target divided by
+/// this after is a sliver: it goes up with that fragment, never on its own
+/// (#4976).
+const SLIVER_TARGET_DIVISOR: u32 = 2;
+
 /// A track that follows the video's boundaries is cut by itself once its
 /// open fragment is this many target durations long: the video has stalled.
 const STALLED_TARGETS: u64 = 2;
@@ -94,6 +99,8 @@ struct HeldSegment {
     duration: Duration,
     slate: bool,
     number: u64,
+    /// The decode time the fragment starts at.
+    start: u64,
 }
 
 /// One track's muxer, the engine id its output goes to, and where its
@@ -107,6 +114,9 @@ struct TrackMux {
     /// A fragment held until the next one is known, so two fragments never
     /// land in the same nominal segment.
     held: Option<HeldSegment>,
+    /// A held fragment the next one starts less than this after goes up
+    /// with it.
+    sliver: Duration,
     /// A track added mid-session sends its first fragment at once: the
     /// manifest that names it goes up on that fragment (§6.2 item 16g).
     flush_first: bool,
@@ -352,6 +362,9 @@ fn send_held(
 /// fall in the same nominal one-second segment (a source wrap can put a
 /// one-frame sliver beside the next fragment) go up as one segment under
 /// the earlier `tfdt`, never as two with a repeated number (§6.2 item 16).
+/// A sliver the next fragment starts just after goes up with it too, also
+/// across a whole second or a re-anchored timeline: a receiver that numbers
+/// by the nearest segment boundary gives the two the same number (#4976).
 fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant) -> usize {
     let mut outputs = Vec::new();
     while let Some(output) = state.mux.poll() {
@@ -373,18 +386,23 @@ fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant
                 let summary = &segment.summary;
                 let duration = ticks_to_duration(summary.duration, summary.timescale);
                 let slate = std::mem::take(&mut state.slate);
-                let number = crate::ingest::cmaf_sender::first_decode_time(&segment.bytes)
-                    .unwrap_or_default()
-                    / u64::from(state.spec.timescale.get());
+                let start = crate::ingest::cmaf_sender::first_decode_time(&segment.bytes)
+                    .unwrap_or_default();
+                let number = start / u64::from(state.spec.timescale.get());
                 produced += 1;
                 let current = HeldSegment {
                     bytes: segment.bytes.clone(),
                     duration,
                     slate,
                     number,
+                    start,
                 };
                 if let Some(previous) = held.take() {
-                    if previous.number == number {
+                    let apart = ticks_to_duration(
+                        start.saturating_sub(previous.start),
+                        state.spec.timescale.get(),
+                    );
+                    if previous.number == number || apart < state.sliver {
                         let mut bytes = previous.bytes.to_vec();
                         bytes.extend_from_slice(&current.bytes);
                         held = Some(HeldSegment {
@@ -392,6 +410,7 @@ fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant
                             duration: previous.duration + current.duration,
                             slate: previous.slate || current.slate,
                             number: previous.number,
+                            start: previous.start,
                         });
                         continue;
                     }
@@ -498,6 +517,7 @@ impl CmafSource {
                 mux,
                 gate: SyncGate::new(video),
                 held: None,
+                sliver: self.target / SLIVER_TARGET_DIVISOR,
                 flush_first: !self.muxes.is_empty(),
                 sequence: FIRST_FRAGMENT,
                 offset: None,
