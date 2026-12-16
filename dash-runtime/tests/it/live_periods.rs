@@ -158,3 +158,94 @@ fn a_period_that_appears_with_a_refresh_closes_the_previous_open_ended_one() {
     assert_across_boundaries(&reqs);
     assert!(period_changes(&sim).len() >= 2);
 }
+
+/// The second Period of a continuous presentation whose Periods share one
+/// segment address space (as livesim2's `periods_N/continuous_1` does): the
+/// same Representation ids, templates and init, `startNumber` and
+/// `presentationTimeOffset` carrying on, and the period-continuity signal.
+fn continuous_second_period(single: &str, boundary_us: i64, seg_us: i64) -> String {
+    let open = "<Period id=\"P0\" start=\"PT0S\">";
+    let at = single.find(open).expect("one Period");
+    let end = at + single[at..].find("</Period>").expect("Period end") + "</Period>".len();
+    let p0 = &single[at..end];
+    let mut p1 = String::new();
+    let mut rest = p0.replacen(
+        open,
+        &format!("<Period id=\"P1\" start=\"PT{}S\">", boundary_us / MICROS),
+        1,
+    );
+    while let Some(i) = rest.find("<SegmentTemplate ") {
+        p1.push_str(&rest[..i]);
+        let close = i + rest[i..].find("/>").expect("template");
+        let template = &rest[i..close];
+        let scale: i64 = template
+            .split("timescale=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .and_then(|s| s.parse().ok())
+            .expect("timescale");
+        p1.push_str(&template.replacen(
+            "startNumber=\"1\"",
+            &format!(
+                "startNumber=\"{}\" presentationTimeOffset=\"{}\"",
+                1 + boundary_us / seg_us,
+                boundary_us / MICROS * scale
+            ),
+            1,
+        ));
+        rest = rest[close..].to_owned();
+    }
+    p1.push_str(&rest);
+    let signal =
+        "<SupplementalProperty schemeIdUri=\"urn:mpeg:dash:period-continuity:2015\" value=\"P0\"/>";
+    let p1 = p1
+        .split("<Representation ")
+        .collect::<Vec<_>>()
+        .join(&format!("{signal}<Representation "));
+    format!("{}{p0}{p1}{}", &single[..at], &single[end..])
+}
+
+/// #4967: a refresh names the next Period of a continuous presentation only
+/// after segments past its start were requested under the open Period before
+/// it, at addresses the two Periods share. The next Period goes on after
+/// what was already requested: nothing is fetched twice and no
+/// discontinuity is reported. (livesim2 makes the next Period visible only
+/// once it has started, so a refresh that lands after the first request
+/// past the boundary did this.)
+#[test]
+fn a_continuous_period_named_late_goes_on_after_what_was_requested() {
+    let boundary = 20 * MICROS;
+    let late = 10 * MICROS;
+    let mut base = with_utc(Addressing::Number);
+    let seg = base.seg_us;
+    let mut synth = with_utc(Addressing::Number);
+    synth.mpd_override = Some(Box::new(move |at_utc| {
+        let single = base.mpd_at(at_utc);
+        Some(if at_utc - AST_US < boundary + late {
+            single
+        } else {
+            continuous_second_period(&single, boundary, seg)
+        })
+    }));
+    let (mut sim, geo) = sim_with(synth, 8 * MICROS, test_harness::dash::dash_config());
+    sim.run_for(50 * MICROS as u64);
+    no_fatal(&sim);
+    assert!(sim.errors.is_empty(), "{:?}", sim.errors);
+    let reqs = segment_requests(&sim, geo);
+    assert!(
+        reqs.iter()
+            .any(|r| r.idx * seg >= boundary && r.send_utc_us < AST_US + boundary + late),
+        "a segment past the boundary was requested before the refresh named it"
+    );
+    assert!(
+        reqs.iter().any(|r| r.idx * seg >= boundary + late),
+        "playback went on past the refresh"
+    );
+    assert_no_duplicates(&reqs);
+    assert_contiguous(&reqs);
+    assert_eq!(
+        period_changes(&sim),
+        vec![("P0".to_owned(), false), ("P1".to_owned(), true)]
+    );
+    assert_eq!(sim.count(|o| matches!(o, Output::Discontinuity)), 0);
+}

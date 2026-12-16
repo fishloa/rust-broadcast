@@ -1368,6 +1368,23 @@ impl DashClient {
         }
     }
 
+    /// A live Period that follows the one just played goes on where the
+    /// media already requested ends, never from a live-edge join of its own.
+    /// A refresh that names the next Period late (after segments past its
+    /// start were requested under the open Period before it, whose addresses
+    /// the presentation may share) would otherwise fetch and deliver that
+    /// media a second time, a jump back in the timeline (#4967).
+    fn continue_from_issued(&mut self, pi: usize) {
+        if !self.is_live_mpd() {
+            return;
+        }
+        let issued_end_us = self.issued_end_us;
+        let run = &mut self.periods[pi];
+        if run.seek_us.is_none() {
+            run.seek_us = Some(issued_end_us.saturating_sub(run.start_us).max(0));
+        }
+    }
+
     /// Move a Representation that has not issued yet to the segment holding
     /// the seek target of its Period.
     pub(super) fn position_after_seek(&mut self, pi: usize, li: usize) {
@@ -1538,6 +1555,7 @@ impl DashClient {
                 if self.can_activate(next) {
                     self.activate(next);
                     self.issue = self.periods.len() - 1;
+                    self.continue_from_issued(self.issue);
                     continue;
                 }
                 return;
