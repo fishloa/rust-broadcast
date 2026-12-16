@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `CallerLink::new` now returns `Result<Self, Error>` and refuses a seed shorter than `link::MIN_KEY_REFRESH_SEED_LEN` when encryption is configured (`Error::SeedTooShort`). Callers must handle the error; the session seed must come from a cryptographically secure generator and be full length before any key is derived. `CallerParams::key_refresh_seed` is the seed for directly built `Link`s only; `CallerLink` replaces it with its per-attempt derivation (#4935).
+
 ### Fixed
 
 - Reconnects of one caller session no longer reuse AES-CTR keystreams after a key refresh: `CallerLink` derives its refresh seed from the session seed and the attempt number, so each attempt's refreshed SEK and salt are unique (#4935).
