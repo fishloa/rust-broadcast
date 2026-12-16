@@ -87,9 +87,6 @@ pub const BOX_SIZE_OFFSET: usize = 0;
 /// Byte offset of the four-CC `type` field inside a box header (§4.2).
 pub const BOX_TYPE_OFFSET: usize = core::mem::size_of::<u32>();
 
-/// Byte offset of the `largesize` field after the fixed header (§4.2).
-const LARGESIZE_OFFSET: usize = BOX_HEADER_MIN_SIZE;
-
 /// Byte offset of a FullBox's `version` byte, which follows the 8-byte box
 /// header (§4.2).
 pub const FULLBOX_VERSION_OFFSET: usize = BOX_HEADER_MIN_SIZE;
@@ -229,8 +226,56 @@ impl fmt::Display for BoxType {
 }
 
 // ---------------------------------------------------------------------------
-// BoxHeader
+// BoxHeaderForm
 // ---------------------------------------------------------------------------
+
+/// The wire encoding of a box's `size` field (ISO/IEC 14496-12:2026 §4.2).
+///
+/// A parsed box keeps this form so a rewrite does not silently change its
+/// framing: `size = 0` extends to the end of the enclosing box, and `size = 1`
+/// states that a 64-bit `largesize` follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum BoxHeaderForm {
+    /// A compact 32-bit `size`.
+    Compact,
+    /// `size = 1` followed by a 64-bit `largesize`.
+    Largesize,
+    /// `size = 0`: the box extends to the end of its container.
+    ToEnd,
+}
+
+impl BoxHeaderForm {
+    /// The label of the form.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Largesize => "largesize",
+            Self::ToEnd => "to end",
+        }
+    }
+
+    /// Header bytes needed for `payload_len` bytes of body in this form.
+    pub(crate) fn header_len(self, payload_len: u64) -> usize {
+        match self {
+            Self::Largesize => BOX_HEADER_LARGESIZE_SIZE,
+            Self::ToEnd => BOX_HEADER_MIN_SIZE,
+            Self::Compact => {
+                if force_largesize()
+                    || payload_len.saturating_add(BOX_HEADER_MIN_SIZE as u64) > u32::MAX as u64
+                {
+                    BOX_HEADER_LARGESIZE_SIZE
+                } else {
+                    BOX_HEADER_MIN_SIZE
+                }
+            }
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(BoxHeaderForm);
 
 /// Parsed header of an ISOBMFF Box (ISO/IEC 14496-12:2026 §4.2).
 ///
@@ -254,6 +299,18 @@ impl BoxHeader {
     /// (`size == 1` + an 8-byte length, ISO/IEC 14496-12:2026 §4.2).
     pub fn has_largesize(&self) -> bool {
         self.has_largesize
+    }
+
+    /// The wire form of this header's `size` field.
+    #[must_use]
+    pub fn form(&self) -> BoxHeaderForm {
+        if self.size == u64::from(SIZE_TO_EOF) {
+            BoxHeaderForm::ToEnd
+        } else if self.has_largesize {
+            BoxHeaderForm::Largesize
+        } else {
+            BoxHeaderForm::Compact
+        }
     }
 
     /// Minimum header bytes this box header actually occupies on the wire.
@@ -297,18 +354,7 @@ impl BoxHeader {
         usertype: Option<[u8; UUID_TYPE_SIZE]>,
         payload_len: u64,
     ) -> Self {
-        let uuid = if box_type.is(b"uuid") {
-            UUID_TYPE_SIZE as u64
-        } else {
-            0
-        };
-        let compact = (BOX_HEADER_MIN_SIZE as u64 + uuid).saturating_add(payload_len);
-        let size = if compact > u32::MAX as u64 {
-            compact.saturating_add(LARGESIZE_SIZE as u64)
-        } else {
-            compact
-        };
-        Self::new(size, box_type, usertype)
+        Self::for_payload_in_form(box_type, usertype, payload_len, BoxHeaderForm::Compact)
     }
 
     /// As [`BoxHeader::for_payload`], but always in the `size = 1` + 64-bit
@@ -319,18 +365,71 @@ impl BoxHeader {
         usertype: Option<[u8; UUID_TYPE_SIZE]>,
         payload_len: u64,
     ) -> Self {
-        let uuid = if box_type.is(b"uuid") {
+        Self::for_payload_in_form(box_type, usertype, payload_len, BoxHeaderForm::Largesize)
+    }
+
+    /// The header for `payload_len` bytes in one of the three wire forms.
+    ///
+    /// A to-end box keeps its compact header even for a payload that does not
+    /// fit a 32-bit `size`: its size field is `0`, not a length.
+    pub(crate) fn for_payload_in_form(
+        box_type: BoxType,
+        usertype: Option<[u8; UUID_TYPE_SIZE]>,
+        payload_len: u64,
+        form: BoxHeaderForm,
+    ) -> Self {
+        let uuid_len = if box_type.is(b"uuid") {
             UUID_TYPE_SIZE as u64
         } else {
             0
         };
-        let size =
-            (BOX_HEADER_MIN_SIZE as u64 + LARGESIZE_SIZE as u64 + uuid).saturating_add(payload_len);
-        Self {
-            size,
+        let header_len = form.header_len(payload_len.saturating_add(uuid_len));
+        Self::for_total_in_form(
+            (header_len as u64)
+                .saturating_add(payload_len)
+                .saturating_add(uuid_len),
             box_type,
             usertype,
-            has_largesize: true,
+            form,
+        )
+    }
+
+    pub(crate) fn for_total_in_form(
+        total: u64,
+        box_type: BoxType,
+        usertype: Option<[u8; UUID_TYPE_SIZE]>,
+        form: BoxHeaderForm,
+    ) -> Self {
+        Self::for_total_in_form_with_seam(total, box_type, usertype, form, true)
+    }
+
+    fn for_total_in_form_with_seam(
+        total: u64,
+        box_type: BoxType,
+        usertype: Option<[u8; UUID_TYPE_SIZE]>,
+        form: BoxHeaderForm,
+        seam: bool,
+    ) -> Self {
+        let header_len = match form {
+            BoxHeaderForm::ToEnd => BOX_HEADER_MIN_SIZE,
+            BoxHeaderForm::Largesize => BOX_HEADER_LARGESIZE_SIZE,
+            BoxHeaderForm::Compact => {
+                if (seam && force_largesize()) || total > u32::MAX as u64 {
+                    BOX_HEADER_LARGESIZE_SIZE
+                } else {
+                    BOX_HEADER_MIN_SIZE
+                }
+            }
+        };
+        Self {
+            size: if form == BoxHeaderForm::ToEnd {
+                u64::from(SIZE_TO_EOF)
+            } else {
+                total
+            },
+            box_type,
+            usertype,
+            has_largesize: header_len == BOX_HEADER_LARGESIZE_SIZE,
         }
     }
 }
@@ -392,6 +491,93 @@ pub fn box_len(compact_len: usize) -> usize {
     }
 }
 
+/// Total on-wire length of a box carrying `payload_len` bytes after its
+/// header in `form`. This is the one length a typed box uses in both
+/// `serialized_len` and `serialize_into`.
+pub(crate) fn box_len_for_form(payload_len: usize, form: BoxHeaderForm) -> usize {
+    form.header_len(payload_len as u64)
+        .saturating_add(payload_len)
+}
+
+/// The wire form of the box header at the front of `bytes`.
+pub(crate) fn header_form(bytes: &[u8]) -> Result<BoxHeaderForm> {
+    Ok(BoxHeader::parse(bytes)?.form())
+}
+
+fn write_header_fields(
+    buf: &mut [u8],
+    size: u64,
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    has_largesize: bool,
+) -> Result<usize> {
+    if has_largesize {
+        need_out(buf, BOX_HEADER_LARGESIZE_SIZE, "box")?;
+        buf[0..BOX_TYPE_SIZE].copy_from_slice(&SIZE_INDICATES_LARGESIZE.to_be_bytes());
+        buf[BOX_TYPE_RANGE].copy_from_slice(fourcc);
+        buf[BOX_HEADER_MIN_SIZE..BOX_HEADER_LARGESIZE_SIZE].copy_from_slice(&size.to_be_bytes());
+        Ok(BOX_HEADER_LARGESIZE_SIZE)
+    } else {
+        if size == u64::from(SIZE_INDICATES_LARGESIZE) {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "BoxHeader.size",
+                size,
+                "size 1 signals a 64-bit largesize, but has_largesize is false",
+            )));
+        }
+        need_out(buf, BOX_HEADER_MIN_SIZE, "box")?;
+        let size32 = u32::try_from(size).map_err(|_| {
+            Error::InvalidValue(InvalidValue::new(
+                "BoxHeader.size",
+                size,
+                "size exceeds the 32-bit field",
+            ))
+        })?;
+        buf[0..BOX_TYPE_SIZE].copy_from_slice(&size32.to_be_bytes());
+        buf[BOX_TYPE_RANGE].copy_from_slice(fourcc);
+        Ok(BOX_HEADER_MIN_SIZE)
+    }
+}
+
+/// Write a box header in a preserved wire form, then the FullBox version and
+/// flags. Returns the number of bytes written.
+pub(crate) fn write_box_header_in_form(
+    buf: &mut [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    need: usize,
+    form: BoxHeaderForm,
+) -> Result<usize> {
+    write_box_header_in_form_with_seam(buf, fourcc, need, form, true)
+}
+
+fn write_box_header_in_form_with_seam(
+    buf: &mut [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    need: usize,
+    form: BoxHeaderForm,
+    seam: bool,
+) -> Result<usize> {
+    let header = BoxHeader::for_total_in_form_with_seam(
+        need as u64,
+        BoxType::from_bytes(*fourcc),
+        None,
+        form,
+        seam,
+    );
+    write_header_fields(buf, header.size, fourcc, header.has_largesize)
+}
+
+pub(crate) fn write_full_box_header_in_form(
+    buf: &mut [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    payload_len: usize,
+    version: u8,
+    flags: u32,
+    form: BoxHeaderForm,
+) -> Result<usize> {
+    let need = box_len_for_form(payload_len, form);
+    write_full_box_header_for_need(buf, fourcc, need, version, flags, form, true)
+}
+
 /// Write a box header for a box of `need` total bytes at the front of `buf`,
 /// returning the header length (8, or 16 for the `largesize` form): the compact
 /// 8-byte `size`+`type` when `need` fits `u32`, else the 16-byte `size = 1` +
@@ -404,20 +590,7 @@ pub fn write_box_header(
     fourcc: &[u8; BOX_TYPE_SIZE],
     need: usize,
 ) -> Result<usize> {
-    if force_largesize() || (need as u64) > u32::MAX as u64 {
-        need_out(buf, BOX_HEADER_LARGESIZE_SIZE, "box")?;
-        buf[0..BOX_TYPE_SIZE].copy_from_slice(&SIZE_INDICATES_LARGESIZE.to_be_bytes());
-        buf[BOX_TYPE_RANGE].copy_from_slice(fourcc);
-        buf[LARGESIZE_OFFSET..BOX_HEADER_LARGESIZE_SIZE]
-            .copy_from_slice(&(need as u64).to_be_bytes());
-        Ok(BOX_HEADER_LARGESIZE_SIZE)
-    } else {
-        need_out(buf, BOX_HEADER_MIN_SIZE, "box")?;
-        let size = broadcast_core::len::fit_u32(need, "box size")?;
-        buf[0..BOX_TYPE_SIZE].copy_from_slice(&size.to_be_bytes());
-        buf[BOX_TYPE_RANGE].copy_from_slice(fourcc);
-        Ok(BOX_HEADER_MIN_SIZE)
-    }
+    write_box_header_in_form(buf, fourcc, need, BoxHeaderForm::Compact)
 }
 
 /// Write a FullBox header: box header (size + type) followed by the 4-byte
@@ -431,22 +604,38 @@ pub fn write_full_box_header(
     flags: u32,
     compact: bool,
 ) -> Result<usize> {
-    let mut c = if compact {
-        let size = broadcast_core::len::fit_u32(need, "box size")?;
-        need_out(buf, BOX_HEADER_MIN_SIZE, "box")?;
-        buf[0..BOX_TYPE_SIZE].copy_from_slice(&size.to_be_bytes());
-        buf[BOX_TYPE_RANGE].copy_from_slice(fourcc);
-        BOX_HEADER_MIN_SIZE
-    } else {
-        write_box_header(buf, fourcc, need)?
-    };
-    need_out(buf, c + FULLBOX_EXTRA_SIZE, "box")?;
-    buf[c] = version;
-    c += 1;
-    let fb = flags.to_be_bytes();
-    buf[c..c + FULLBOX_FLAGS_LEN].copy_from_slice(&fb[FULLBOX_FLAGS_OFFSET..]);
-    c += FULLBOX_FLAGS_LEN;
-    Ok(c)
+    write_full_box_header_for_need(
+        buf,
+        fourcc,
+        need,
+        version,
+        flags,
+        BoxHeaderForm::Compact,
+        !compact,
+    )
+}
+
+fn write_full_box_header_for_need(
+    buf: &mut [u8],
+    fourcc: &[u8; BOX_TYPE_SIZE],
+    need: usize,
+    version: u8,
+    flags: u32,
+    form: BoxHeaderForm,
+    seam: bool,
+) -> Result<usize> {
+    let mut cursor = write_box_header_in_form_with_seam(buf, fourcc, need, form, seam)?;
+    need_out(
+        buf,
+        cursor.saturating_add(FULLBOX_EXTRA_SIZE),
+        "FullBox header",
+    )?;
+    buf[cursor] = version;
+    cursor += 1;
+    let flag_bytes = flags.to_be_bytes();
+    buf[cursor..cursor + FULLBOX_FLAGS_LEN].copy_from_slice(&flag_bytes[FULLBOX_FLAGS_OFFSET..]);
+    cursor += FULLBOX_FLAGS_LEN;
+    Ok(cursor)
 }
 
 /// The whole box `bytes` in the compact 8-byte-header form.
@@ -632,51 +821,8 @@ impl Serialize for BoxHeader {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = self.header_size();
-        need_out(buf, need, "BoxHeader")?;
-
-        // Write size in the form the header was parsed/constructed with, never
-        // re-derived from `size`: a header that came off the wire as
-        // `size == 1` + largesize has `header_size() == 16`, and writing the
-        // compact 8-byte form here would leave the caller's 8 layout bytes
-        // stale (r04-W8).
-        let mut cursor = 0usize;
-        if self.has_largesize {
-            buf[0..BOX_TYPE_SIZE].copy_from_slice(&SIZE_INDICATES_LARGESIZE.to_be_bytes());
-            cursor += BOX_TYPE_SIZE;
-            buf[cursor..cursor + BOX_TYPE_SIZE]
-                .copy_from_slice(&self.box_type.to_u32().to_be_bytes());
-            cursor += BOX_TYPE_SIZE;
-            buf[cursor..cursor + LARGESIZE_SIZE].copy_from_slice(&self.size.to_be_bytes());
-            cursor += LARGESIZE_SIZE;
-        } else {
-            // A `size` of 1 without `has_largesize` would be written as the
-            // largesize marker with no largesize following, so a header that
-            // declares no largesize must not claim that size.
-            if self.size == SIZE_INDICATES_LARGESIZE as u64 {
-                return Err(Error::InvalidValue(InvalidValue::new(
-                    "BoxHeader.size",
-                    self.size,
-                    "size 1 signals a 64-bit largesize, but has_largesize is false",
-                )));
-            }
-            // The compact form's 32-bit field cannot hold a larger size; a
-            // header that claims one without setting `has_largesize` would
-            // silently wrap (r04-W8).
-            let size32 = u32::try_from(self.size).map_err(|_| {
-                Error::InvalidValue(InvalidValue::new(
-                    "BoxHeader.size",
-                    self.size,
-                    "size exceeds the 32-bit field and has_largesize is false",
-                ))
-            })?;
-            buf[0..BOX_TYPE_SIZE].copy_from_slice(&size32.to_be_bytes());
-            cursor += BOX_TYPE_SIZE;
-            buf[cursor..cursor + BOX_TYPE_SIZE]
-                .copy_from_slice(&self.box_type.to_u32().to_be_bytes());
-            cursor += BOX_TYPE_SIZE;
-        }
-
+        let mut cursor =
+            write_header_fields(buf, self.size, &self.box_type.get(), self.has_largesize)?;
         // usertype for uuid. `header_size()` counts these 16 bytes, so a `uuid`
         // header without them would under-report the buffer the caller reserves
         // and write nothing into it.
@@ -1712,6 +1858,23 @@ mod largesize_tests {
     use broadcast_core::{ParseWith, Serialize};
 
     const FOUR_GIB: u64 = 1 << 32;
+
+    #[test]
+    fn to_end_payload_past_u32_keeps_the_compact_header() {
+        let payload = FOUR_GIB as usize;
+        let header = BoxHeader::for_payload_in_form(
+            BoxType::from_bytes(*b"abst"),
+            None,
+            payload as u64,
+            BoxHeaderForm::ToEnd,
+        );
+        assert_eq!(header.header_size(), BOX_HEADER_MIN_SIZE);
+        assert_eq!(header.size, u64::from(SIZE_TO_EOF));
+        assert_eq!(
+            box_len_for_form(payload, BoxHeaderForm::ToEnd),
+            BOX_HEADER_MIN_SIZE + payload
+        );
+    }
 
     #[test]
     fn header_threshold_is_u32_max() {

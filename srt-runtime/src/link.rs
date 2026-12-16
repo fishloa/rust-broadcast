@@ -157,6 +157,38 @@ pub struct CallerParams {
     pub refuse_cleartext: bool,
 }
 
+/// Key Material and the advertised cipher must agree, and the passphrase that wraps the
+/// per-attempt SEK must be non-empty: wrapping it under a publicly known passphrase leaves the
+/// stream readable to every observer. Refused before any handshake packet is built.
+fn check_crypto_config(config: &HandshakeConfig) -> crate::Result<()> {
+    let no_cipher = matches!(
+        config.encryption_field,
+        EncryptionField::NoEncryption | EncryptionField::Reserved(_)
+    );
+    if config.crypto.is_some() && no_cipher {
+        return Err(crate::Error::InvalidConfig {
+            field: "handshake.encryption_field",
+            rule: "key material requires an advertised AES cipher",
+        });
+    }
+    match (&config.crypto, no_cipher) {
+        (None, false) => {
+            return Err(crate::Error::InvalidConfig {
+                field: "handshake.crypto.passphrase",
+                rule: "an advertised cipher requires a non-empty passphrase",
+            });
+        }
+        (Some(crypto), _) if crypto.passphrase.is_empty() => {
+            return Err(crate::Error::InvalidConfig {
+                field: "handshake.crypto.passphrase",
+                rule: "a passphrase must not be empty",
+            });
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 impl CallerParams {
     /// Parameters advertising `handshake` with this side's Socket ID and ISN, the caller's time
     /// bounds and key-refresh entropy, [`DamagePolicy::default`] (report everything), the default
@@ -230,17 +262,38 @@ impl CallerParams {
         self
     }
 
-    /// Set the §6 passphrase a peer's Key Material is recovered with. The encryption
-    /// field this side advertises still comes from `handshake` (its `CryptoConfig`
-    /// salt and stream key are overwritten per attempt).
-    #[must_use]
-    pub fn with_passphrase(mut self, passphrase: Vec<u8>) -> Self {
-        self.handshake = self.handshake.with_crypto(Some(CryptoConfig {
-            passphrase,
-            salt: [0; crate::crypto::SALT_LEN],
-            sek: Vec::new(),
-        }));
-        self
+    /// Set the §6 passphrase a peer's Key Material is recovered with. The caller names the
+    /// key length explicitly: the draft names no default. The configured cipher is advertised
+    /// (or replaced by `encryption_field`) so the seed derives a real Salt and SEK (§6.1.5)
+    /// and a short seed is refused by [`CallerLink::new`]. The crypto config's own salt and
+    /// stream key are overwritten per attempt.
+    ///
+    /// [`EncryptionField::NoEncryption`] and [`EncryptionField::Reserved`] are invalid here;
+    /// [`CallerLink::new`] and [`CallerLink::connect`] refuse them with
+    /// [`crate::Error::InvalidConfig`] rather than send key material with no cipher.
+    ///
+    /// # Errors
+    /// [`crate::Error::InvalidConfig`] when `passphrase` is empty.
+    pub fn with_passphrase(
+        mut self,
+        passphrase: Vec<u8>,
+        encryption_field: EncryptionField,
+    ) -> crate::Result<Self> {
+        if passphrase.is_empty() {
+            return Err(crate::Error::InvalidConfig {
+                field: "handshake.crypto.passphrase",
+                rule: "a passphrase must not be empty",
+            });
+        }
+        self.handshake = self
+            .handshake
+            .with_encryption_field(encryption_field)
+            .with_crypto(Some(CryptoConfig {
+                passphrase,
+                salt: [0; crate::crypto::SALT_LEN],
+                sek: Vec::new(),
+            }));
+        Ok(self)
     }
 
     /// Refuse cleartext DATA on a connection that negotiated encryption (see
@@ -1963,10 +2016,13 @@ impl CallerLink {
     /// (a reconnect is the next attempt, and derives fresh values).
     ///
     /// # Errors
+    /// [`crate::Error::InvalidConfig`] when Key Material is configured without an advertised
+    /// cipher.
     /// [`crate::Error::SeedTooShort`] when encryption is configured and `seed` holds fewer than
     /// [`MIN_KEY_REFRESH_SEED_LEN`] bytes, empty included.
     pub fn new(params: &CallerParams, seed: Vec<u8>, attempt: u64) -> crate::Result<Self> {
         let mut params = params.clone();
+        check_crypto_config(&params.handshake)?;
         if seed.len() < MIN_KEY_REFRESH_SEED_LEN {
             if params.handshake.encryption_field != EncryptionField::NoEncryption {
                 return Err(crate::Error::SeedTooShort {
@@ -2019,12 +2075,16 @@ impl CallerLink {
     /// Start the handshake at `now`, deriving this attempt's Socket ID, ISN and stream key from
     /// the seed. The induction datagram waits for [`CallerLink::take_sent`]; a caller that cannot
     /// frame one has no datagram to send.
-    pub fn connect(&mut self, now: Instant) {
+    ///
+    /// # Errors
+    /// [`crate::Error::InvalidConfig`] when Key Material is configured without an advertised
+    /// cipher; no datagram is sent in that case.
+    pub fn connect(&mut self, now: Instant) -> crate::Result<()> {
         let now_us = now.as_micros();
         if self.handshake.is_some() || self.link.is_some() {
-            return;
+            return Ok(());
         }
-        let config = self.attempt_config();
+        let config = self.attempt_config()?;
         self.started_us = now_us;
         self.last_tick_us = now_us;
         self.next_tick_us =
@@ -2035,21 +2095,26 @@ impl CallerLink {
             Ok(induction) => {
                 self.sent.push(induction);
                 self.handshake = Some(handshake);
+                Ok(())
             }
-            Err(_) => self.sent.clear(),
+            Err(error) => {
+                self.sent.clear();
+                Err(error)
+            }
         }
     }
 
     /// The handshake this attempt advertises: the caller's own, with this attempt's ISN and its
     /// own derived stream key.
-    fn attempt_config(&self) -> HandshakeConfig {
+    fn attempt_config(&self) -> crate::Result<HandshakeConfig> {
+        check_crypto_config(&self.params.handshake)?;
         let config = self
             .params
             .handshake
             .clone()
             .with_initial_seq_number(self.initial_seq_number());
         if config.encryption_field == EncryptionField::NoEncryption {
-            return config;
+            return Ok(config);
         }
         // The stream key length follows the advertised cipher; the salt and the SEK derive
         // from the seed, so every attempt carries fresh ones.
@@ -2062,19 +2127,15 @@ impl CallerLink {
         let derived = derive(&self.seed, LABEL_SALT, self.attempt);
         salt.copy_from_slice(&derived[..crate::crypto::SALT_LEN]);
         let sek = derive(&self.seed, LABEL_SEK, self.attempt)[..key_len].to_vec();
-        let crypto = match config.crypto.clone() {
-            Some(mut crypto) => {
-                crypto.salt = salt;
-                crypto.sek = sek;
-                crypto
-            }
-            None => CryptoConfig {
-                passphrase: Vec::new(),
-                salt,
-                sek,
-            },
+        let Some(mut crypto) = config.crypto.clone() else {
+            return Err(crate::Error::InvalidConfig {
+                field: "handshake.crypto.passphrase",
+                rule: "an advertised cipher requires a non-empty passphrase",
+            });
         };
-        config.with_crypto(Some(crypto))
+        crypto.salt = salt;
+        crypto.sek = sek;
+        Ok(config.with_crypto(Some(crypto)))
     }
 
     /// This attempt's initial sequence number.
@@ -2281,7 +2342,7 @@ mod caller_link_tests {
         for (byte, attempt) in [(0xFFu8, 0u64), (0x00, 0), (0x7F, 3)] {
             let mut caller = CallerLink::new(&params(), alloc::vec![byte; KEY_LEN], attempt)
                 .expect("caller link");
-            caller.connect(Instant::ZERO);
+            caller.connect(Instant::ZERO).expect("connect");
             let first = caller.take_sent();
             let induction = first.first().expect("the induction handshake");
             match SrtPacket::parse(induction) {
@@ -2312,7 +2373,7 @@ mod caller_link_tests {
         for attempt in 0..3u64 {
             let mut caller = CallerLink::new(&params(), alloc::vec![0x5A; KEY_LEN], attempt)
                 .expect("caller link");
-            caller.connect(Instant::ZERO);
+            caller.connect(Instant::ZERO).expect("connect");
             let bytes = caller.take_sent().remove(0);
             let Ok(SrtPacket::Control(ControlPacket::Handshake(hs))) = SrtPacket::parse(&bytes)
             else {
@@ -2322,7 +2383,7 @@ mod caller_link_tests {
 
             let mut again = CallerLink::new(&params(), alloc::vec![0x5A; KEY_LEN], attempt)
                 .expect("caller link");
-            again.connect(Instant::ZERO);
+            again.connect(Instant::ZERO).expect("connect");
             assert_eq!(
                 again.take_sent(),
                 alloc::vec![bytes],
@@ -2343,7 +2404,7 @@ mod caller_link_tests {
         for attempt in 0..3u64 {
             let params = params().with_handshake_timeout(Duration::from_secs(10));
             let mut caller = CallerLink::new(&params, seed.clone(), attempt).expect("caller link");
-            caller.connect(Instant::ZERO);
+            caller.connect(Instant::ZERO).expect("connect");
             let induction = caller.take_sent().remove(0);
             let mut listener = ListenerHandshake::new(
                 0x1234_5678,
@@ -2397,7 +2458,8 @@ mod caller_link_tests {
             alloc::vec![7; KEY_LEN],
             TEST_DRIFT_WINDOW,
         )
-        .with_passphrase(b"passphrase".to_vec())
+        .with_passphrase(b"passphrase".to_vec(), EncryptionField::Aes128)
+        .expect("non-empty passphrase")
     }
 
     /// A short seed must be refused before it is hashed into full-width key material.
@@ -2439,7 +2501,7 @@ mod caller_link_tests {
     fn a_late_poll_resends_the_lost_induction_instead_of_timing_out() {
         let params = params().with_handshake_timeout(Duration::from_secs(10));
         let mut caller = CallerLink::new(&params, alloc::vec![7; KEY_LEN], 0).expect("caller link");
-        caller.connect(Instant::ZERO);
+        caller.connect(Instant::ZERO).expect("connect");
         // The very first INDUCTION is lost: the listener never receives it.
         let _lost = caller.take_sent();
 
@@ -2494,7 +2556,7 @@ mod caller_link_tests {
     /// the connected caller and the peer's initial sequence number.
     fn slow_connected_caller(params: &CallerParams) -> (CallerLink, u32) {
         let mut caller = CallerLink::new(params, alloc::vec![7; KEY_LEN], 0).expect("caller link");
-        caller.connect(Instant::ZERO);
+        caller.connect(Instant::ZERO).expect("connect");
         let induction = caller.take_sent().into_iter().next().expect("induction");
         let mut listener = ListenerHandshake::new(
             0x1234_5678,
@@ -2604,7 +2666,7 @@ mod caller_link_tests {
         let budget = Duration::from_millis(400);
         let params = params().with_handshake_timeout(budget);
         let mut caller = CallerLink::new(&params, alloc::vec![1; KEY_LEN], 0).expect("caller link");
-        caller.connect(Instant::ZERO);
+        caller.connect(Instant::ZERO).expect("connect");
         let _ = caller.take_sent();
         assert!(
             caller.poll(at(micros(budget) - 1)).is_empty(),
@@ -2629,9 +2691,10 @@ mod caller_link_tests {
             alloc::vec![7; KEY_LEN],
             TEST_DRIFT_WINDOW,
         )
-        .with_passphrase(b"passphrase".to_vec());
+        .with_passphrase(b"passphrase".to_vec(), EncryptionField::Aes128)
+        .expect("non-empty passphrase");
         let mut caller = CallerLink::new(&params, alloc::vec![2; KEY_LEN], 0).expect("caller link");
-        caller.connect(Instant::ZERO);
+        caller.connect(Instant::ZERO).expect("connect");
         let _ = caller.take_sent();
         let reason = RejectionReason::Unsecure;
         let packet = ControlPacket::Handshake(HandshakePacket {

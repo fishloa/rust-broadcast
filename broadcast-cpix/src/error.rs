@@ -78,6 +78,13 @@ pub enum Error {
         /// The content key that could not be decrypted.
         kid: KeyId,
     },
+    /// The document declared encrypted delivery but carried a clear key.
+    #[error("PlainValue content key with DeliveryData for {kid}")]
+    #[non_exhaustive]
+    PlainValueWithDeliveryData {
+        /// The clear key that could not be trusted.
+        kid: KeyId,
+    },
     /// The recipient index did not name a `DeliveryData` element.
     #[error("no DeliveryData at recipient index {index}")]
     #[non_exhaustive]

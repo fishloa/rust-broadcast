@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- An SRT caller whose listener shuts down cleanly now ends `Ok(())` even when one of its last datagrams was refused by the listener's already-closed port: a refused datagram send counts against the attempt only while the session keeps that connection, so the session's own clean close is no longer turned into `Connection refused`. A refused send or read on a connection the session has not closed still fails the attempt (#4964).
+
 ### Changed
 
 - LL-HLS origin goldens re-pinned for segments served as the exact concatenation of their parts: measured average bitrate and digest change, part and segment counts do not (#4970).
