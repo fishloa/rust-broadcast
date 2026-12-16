@@ -2820,11 +2820,12 @@ fn every_ll_hls_output_carries_every_sample_of_every_track() {
 
         let mut follower = with_follower.then(new);
         if let Some(follower) = &mut follower {
-            for plan in &plans {
-                follower.follow(plan.clone()).unwrap();
-            }
+            follower.follow(plans[0].clone()).unwrap();
             for (track, sample) in &samples {
                 follower.push(*track, sample.clone()).unwrap();
+            }
+            for plan in &plans[1..] {
+                follower.follow(plan.clone()).unwrap();
             }
             follower.flush().unwrap();
         }
@@ -2836,6 +2837,12 @@ fn every_ll_hls_output_carries_every_sample_of_every_track() {
         for (role, mut segmenter) in outputs {
             let parts = segmenter.take_ready_parts();
             let segments = segmenter.take_ready_segments();
+            test_harness::ll_hls::assert_parts_fit(
+                &format!("{name} {role}"),
+                &parts,
+                &segments,
+                segmenter.part_target(),
+            );
             for (what, outputs) in [
                 (
                     "parts",

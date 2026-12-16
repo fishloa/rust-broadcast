@@ -8,6 +8,7 @@ pub mod dash;
 pub mod file_playout;
 pub mod fmp4_split;
 pub mod limits;
+pub mod ll_hls;
 pub mod matroska;
 pub mod plane;
 pub mod repackage;

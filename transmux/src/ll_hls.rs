@@ -472,10 +472,12 @@ pub struct LlHlsSegmenter {
     current_plan: Option<CutPlan>,
     /// Follower mode: the open segment is fed part by part via `follow_part`.
     incremental: bool,
-    /// A part boundary was reached while the segment is waiting for its next
-    /// keyframe and the part would have drained every anchor sample: the part is
-    /// held until the next anchor sample shows whether that is the keyframe that
-    /// closes the segment, which then merges it into the final part.
+    /// A part boundary was reached and the part would have drained every
+    /// buffered anchor sample while another track can still deliver samples
+    /// for it (or the segment is waiting for its next keyframe): the part is
+    /// held until the next anchor sample. If that sample closes the segment,
+    /// or the segment is flushed or broken first, the held part becomes the
+    /// final part and takes every trailing sample with it.
     part_deferred: bool,
     /// Index into the open incremental segment's parts of the next one to emit.
     inc_next_part: usize,
@@ -1479,8 +1481,10 @@ impl LlHlsSegmenter {
                 .unwrap_or_else(|| ticks_to_i64(t.seg_base_decode))
         };
         // Any samples buffered since the last part become the segment's final
-        // part (also carries trailing non-anchor samples).
-        while self.anchor_part_dur > self.part_target_ticks {
+        // part (also carries trailing non-anchor samples). A part that would
+        // take the last anchor samples is that final part, so the trailing
+        // samples ride with anchor time instead of forming a part of their own.
+        while self.anchor_part_dur > self.part_target_ticks && !self.part_drains_anchor(true) {
             let before = self.next_part_index;
             self.emit_part(false, true)?;
             if self.next_part_index == before {
@@ -1620,20 +1624,32 @@ impl LlHlsSegmenter {
         self.part_trigger_ticks = frames * lo;
     }
 
-    /// Whether emitting a part now would drain every anchor sample of a segment
-    /// that is already long enough to close at its next keyframe. If that
-    /// keyframe is the very next anchor sample, the segment's final part would
-    /// then carry no anchor time at all (only the audio or teletext that lags
-    /// the video), so the part is held back instead (see `part_deferred`). A
-    /// part the anchor does not drain completely leaves a remainder for the
-    /// final part, so it goes out at once.
+    /// Whether emitting a part now could leave the segment's final part with
+    /// no anchor time. A part that drains every buffered anchor sample does
+    /// so when the segment closes before the next anchor sample: at its next
+    /// keyframe once the segment is long enough, or at any flush or break when
+    /// another track can still deliver samples that start before the part's
+    /// end (the audio or teletext that lags the video). Those trailing samples
+    /// then form a part that adds no time to the anchor's timeline, so its
+    /// duration could not be stated within the Part Target Duration while the
+    /// parts still add up to the segment (RFC 8216bis section 4.4.4.9;
+    /// section 3.2: a Parent Segment and its parts carry the same samples;
+    /// `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`,
+    /// `private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`
+    /// section 8). Such a part is held back instead (see `part_deferred`); a
+    /// part that leaves an anchor remainder goes out at once.
     fn would_end_with_empty_anchor_tail(&self) -> bool {
-        if self.anchor_seg_dur < self.target_ticks {
+        if self.tracks.len() == 1 && self.anchor_seg_dur < self.target_ticks {
             return false;
         }
+        self.part_drains_anchor(false)
+    }
+
+    /// Whether the next regular part would take every buffered anchor sample.
+    fn part_drains_anchor(&self, sealed: bool) -> bool {
         let t = &self.tracks[self.anchor];
-        let span = self.anchor_part_dur.min(self.part_target_ticks);
-        take_span(t, span) >= t.pending.len()
+        let limit = take_span(t, self.anchor_part_dur.min(self.part_target_ticks));
+        matches!(self.part_end(limit, sealed), PartEnd::At(end) if end >= t.pending.len())
     }
 
     /// Where the part that starts at the anchor's `part_start` ends: the
@@ -1839,9 +1855,11 @@ impl LlHlsSegmenter {
         };
         // RFC 8216bis section 4.4.4.9: `EXT-X-PART` `DURATION` is the duration
         // of the Partial Segment. A non-final part in which the anchor
-        // contributes no time is not emitted. The final part is different: it
-        // must carry every leftover sample even when the anchor adds no time,
-        // and its duration then comes from the track that does (`stating_track`).
+        // contributes no time is not emitted. The final part carries every
+        // leftover sample; a part that would drain the anchor is held
+        // (`part_deferred`), so the final part has anchor time unless the
+        // whole segment has none, and then its duration comes from the track
+        // that does (`stating_track`).
         let anchorless_segment =
             final_part && self.next_part_index == 0 && self.anchor_seg_dur == 0;
         if !final_part && anchor_span_ticks == 0 && !anchorless_segment {
