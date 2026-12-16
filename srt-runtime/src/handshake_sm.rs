@@ -353,8 +353,9 @@ impl ConnectionNonce {
         Self(bytes)
     }
 
-    #[cfg(feature = "crypto")]
-    pub(crate) fn as_bytes(&self) -> &[u8] {
+    /// The nonce's bytes. A nonce is not a secret; only its reuse is a hazard.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8; CONNECTION_NONCE_LEN] {
         &self.0
     }
 }
