@@ -877,20 +877,26 @@ impl Mp4Demux {
             self.truncate_batch();
             return Ok(true);
         }
+        let old_start = self.buf_start;
+        let end = end_of(range)?;
+        let rel_end = usize::try_from(end.saturating_sub(old_start)).unwrap_or(usize::MAX);
+        let consumed = self.buf.split_to(rel_end);
+        self.buf_start = end;
+        let chunk = consumed.freeze();
         let samples = self.take_batch();
         for sref in samples {
-            let start = usize::try_from(sref.offset.saturating_sub(self.buf_start)).unwrap_or(0);
+            let start = usize::try_from(sref.offset.saturating_sub(old_start)).unwrap_or(0);
             let size = usize::try_from(sref.size).unwrap_or(0);
-            let end = start.saturating_add(size);
-            if end > self.buf.len() {
+            let end_rel = start.saturating_add(size);
+            if end_rel > rel_end {
                 self.push_truncated(sref.offset);
                 break;
             }
-            let data = Bytes::copy_from_slice(&self.buf[start..end]);
+            let data = chunk.slice(start..end_rel);
             self.emit_sample(sref, data)?;
         }
         self.batch_range = None;
-        self.discard_to(end_of(range)?);
+        self.discard_to(end);
         Ok(true)
     }
 
