@@ -1,3 +1,5 @@
+#![cfg(feature = "link")]
+
 use broadcast_core::stage::Instant;
 use srt_runtime::arq::Receiver;
 use srt_runtime::link::DeliveredItem;
