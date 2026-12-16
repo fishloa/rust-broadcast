@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `abst` preserves a nested `asrt`/`afrt` box's size-0 "extends to the end" header form on serialize, so parse/serialize stays byte-identical for F4V bootstrap info that uses it (#4929).
 - The reader remembers at most the caller's `max_remembered_indexes` distinct `sidx` offsets and presentation times, with map lookup instead of a linear scan, so a file of many small index boxes no longer costs quadratic CPU or an unbounded seen-set. An sidx offset below the remembered high-water mark is treated as unknown rather than new, so seeking back does not spend the carried-index budget or report false damage; presentation times still dedup by exact match, so muxed tracks keep indexes in their own timescales (#4932).
 - The reader drains warnings from a queue in constant time, and a `moof` with many track fragments for a track the `moov` does not declare now reports one `undeclared-track` finding per track per fragment instead of one per `traf`, so a hostile fragment no longer spends quadratic time moving the warning queue (#4931).
 - `ItemReader` shares an associated property between all the items that name it instead of deep-copying it per association, keeps one association per item/property index (merging a later essential bit), and treats index 0 as "no property" as before (#4930). A hostile still image with one large opaque property and thousands of repeated associations no longer amplifies its heap by the association count.

@@ -978,3 +978,28 @@ fn two_tracks_with_one_track_id_never_reach_the_plan_twice() {
         }
     }
 }
+
+/// `isobmff_protection_boxes` crash-55bd2731794a818aa43af948ad0bc309ca6136cc:
+/// a nested `afrt` box uses size 0 (to the end of `abst`). The form is part of
+/// the input framing and must be written back unchanged.
+#[test]
+fn abst_crash_55bd2731_preserves_a_size_zero_afrt_child() {
+    use isobmff::adobe::BootstrapInfoBox;
+
+    const ARTIFACT: [u8; 79] = [
+        37, 61, 119, 119, 122, 119, 116, 119, 7, 255, 138, 0, 255, 0, 0, 0, 0, 0, 0, 220, 255, 247,
+        0, 0, 0, 2, 255, 77, 33, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 97, 102, 114, 116, 0, 0, 125,
+        0, 0, 0, 16, 255, 1, 220, 255, 247, 0, 0, 0, 0, 0, 0, 0, 16, 0, 232, 0, 236, 255, 0, 0, 0,
+        0, 0, 0, 0, 97, 102,
+    ];
+    let bytes = boxed(*b"abst", &ARTIFACT[1..]);
+    let parsed = BootstrapInfoBox::parse(&bytes).expect("the artifact parses");
+    assert_eq!(parsed.fragment_run_tables().len(), 1);
+    let mut out = vec![0; parsed.serialized_len()];
+    let written = parsed.serialize_into(&mut out).expect("serialize");
+    assert_eq!(
+        &out[..written],
+        bytes,
+        "size-0 child form survives the round trip"
+    );
+}

@@ -30,8 +30,8 @@ use crate::box_support::{
     OpaqueBox, capture_children, full_box_body, put, take_c_string_terminated, typed_child,
 };
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, box_len, parse_box, write_box_header,
-    write_full_box_header,
+    BOX_HEADER_MIN_SIZE, BOX_SIZE_OFFSET, BOX_TYPE_OFFSET, BOX_TYPE_SIZE, BoxHeader,
+    FULLBOX_EXTRA_SIZE, SIZE_TO_EOF, box_len, parse_box, write_box_header, write_full_box_header,
 };
 use crate::error::{Error, Result};
 
@@ -905,6 +905,7 @@ pub struct SegmentRunTableBox {
     quality_segment_url_modifiers: Vec<AdobeString>,
     entries: Vec<SegmentRunEntry>,
     trailing: Vec<u8>,
+    size_to_end: bool,
 }
 
 impl SegmentRunTableBox {
@@ -920,6 +921,7 @@ impl SegmentRunTableBox {
             quality_segment_url_modifiers,
             entries,
             trailing: Vec::new(),
+            size_to_end: false,
         }
     }
 
@@ -952,6 +954,12 @@ impl SegmentRunTableBox {
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
     }
+
+    /// Whether the box was read with the size-0 "to the end" header form.
+    #[must_use]
+    pub const fn size_to_end(&self) -> bool {
+        self.size_to_end
+    }
 }
 
 impl<'a> Parse<'a> for SegmentRunTableBox {
@@ -980,6 +988,7 @@ impl<'a> Parse<'a> for SegmentRunTableBox {
             quality_segment_url_modifiers,
             entries,
             trailing: cursor.rest().to_vec(),
+            size_to_end: size_to_end(bytes)?,
         })
     }
 }
@@ -1002,7 +1011,11 @@ impl Serialize for SegmentRunTableBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "SegmentRunTableBox")?;
-        let mut cursor = write_full_box_header(buf, &ASRT, need, self.version, self.flags, false)?;
+        let mut cursor =
+            write_full_box_header(buf, &ASRT, need, self.version, self.flags, self.size_to_end)?;
+        if self.size_to_end {
+            write_size_to_end(buf);
+        }
         write_counted_strings(
             buf,
             &mut cursor,
@@ -1105,6 +1118,7 @@ pub struct FragmentRunTableBox {
     quality_segment_url_modifiers: Vec<AdobeString>,
     entries: Vec<FragmentRunEntry>,
     trailing: Vec<u8>,
+    size_to_end: bool,
 }
 
 impl FragmentRunTableBox {
@@ -1122,6 +1136,7 @@ impl FragmentRunTableBox {
             quality_segment_url_modifiers,
             entries,
             trailing: Vec::new(),
+            size_to_end: false,
         }
     }
 
@@ -1159,6 +1174,12 @@ impl FragmentRunTableBox {
     #[must_use]
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
+    }
+
+    /// Whether the box was read with the size-0 "to the end" header form.
+    #[must_use]
+    pub const fn size_to_end(&self) -> bool {
+        self.size_to_end
     }
 }
 
@@ -1202,6 +1223,7 @@ impl<'a> Parse<'a> for FragmentRunTableBox {
             quality_segment_url_modifiers,
             entries,
             trailing: cursor.rest().to_vec(),
+            size_to_end: size_to_end(bytes)?,
         })
     }
 }
@@ -1229,7 +1251,11 @@ impl Serialize for FragmentRunTableBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "FragmentRunTableBox")?;
-        let mut cursor = write_full_box_header(buf, &AFRT, need, self.version, self.flags, false)?;
+        let mut cursor =
+            write_full_box_header(buf, &AFRT, need, self.version, self.flags, self.size_to_end)?;
+        if self.size_to_end {
+            write_size_to_end(buf);
+        }
         put(buf, &mut cursor, &self.time_scale.to_be_bytes());
         write_counted_strings(
             buf,
@@ -1264,15 +1290,43 @@ impl Serialize for FragmentRunTableBox {
     }
 }
 
+trait RunTable: for<'a> Parse<'a, Error = Error> {
+    fn set_size_to_end(&mut self, value: bool);
+}
+
+impl RunTable for SegmentRunTableBox {
+    fn set_size_to_end(&mut self, value: bool) {
+        self.size_to_end = value;
+    }
+}
+
+impl RunTable for FragmentRunTableBox {
+    fn set_size_to_end(&mut self, value: bool) {
+        self.size_to_end = value;
+    }
+}
+
+fn size_to_end(bytes: &[u8]) -> Result<bool> {
+    Ok(BoxHeader::parse(bytes)?.size == u64::from(SIZE_TO_EOF))
+}
+
+fn write_size_to_end(buf: &mut [u8]) {
+    buf[BOX_SIZE_OFFSET..BOX_TYPE_OFFSET].copy_from_slice(&SIZE_TO_EOF.to_be_bytes());
+}
+
 /// Read `count` boxes of type `T` laid end to end.
-fn read_boxes<T>(cursor: &mut Reader<'_>, count: usize, what: &'static str) -> Result<Vec<T>>
-where
-    T: for<'b> Parse<'b, Error = Error>,
-{
+fn read_boxes<T: RunTable>(
+    cursor: &mut Reader<'_>,
+    count: usize,
+    what: &'static str,
+) -> Result<Vec<T>> {
     let mut out = Vec::new();
     for _ in 0..count {
         let item = parse_box(cursor.clone().rest())?.0;
-        out.push(T::parse(item.bytes)?);
+        let to_end = size_to_end(item.bytes)?;
+        let mut table = T::parse(item.bytes)?;
+        table.set_size_to_end(to_end);
+        out.push(table);
         cursor.skip(item.bytes.len(), what)?;
     }
     Ok(out)
