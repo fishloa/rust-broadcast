@@ -348,10 +348,19 @@ fn ll_hls_lists_a_part_for_a_segment_without_video() {
         "{:?}",
         last.duration
     );
-    assert_eq!(last.part_count, 1, "the segment lists its part");
-    let part = parts
+    let own: Vec<_> = parts
         .iter()
-        .find(|part| part.segment_seq == last.segment_seq)
-        .expect("a part of the last segment");
-    assert_eq!(part.duration, last.duration);
+        .filter(|part| part.segment_seq == last.segment_seq)
+        .cloned()
+        .collect();
+    assert!(
+        last.part_count > 1,
+        "the quarter second of audio is cut into parts within the 200 ms target (#4983)"
+    );
+    test_harness::ll_hls::assert_parts_fit(
+        "audio-only segment",
+        &own,
+        std::slice::from_ref(last),
+        stage.part_target(),
+    );
 }

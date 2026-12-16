@@ -9,7 +9,7 @@ use std::time::Duration;
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use libfuzzer_sys::fuzz_target;
-use segmenter_script::{Op, Script, Sent, last_dts, stating, track_spans};
+use segmenter_script::{Op, Script, Sent, last_dts, model_ticks, stating, track_spans};
 use transmux::ll_hls::{LlHlsSegmenter, LlHlsStageOutput, PART_TARGET_UNFIT, PART_TIME_REPAIRED};
 use transmux::mux_stage::MuxInput;
 
@@ -20,6 +20,28 @@ const NANOS_PER_SEC: u128 = 1_000_000_000;
 fn ticks_nanos(ticks: u64, timescale: u32) -> u128 {
     let ts = u128::from(timescale);
     ((u128::from(ticks) * NANOS_PER_SEC + ts / 2) / ts).min(u128::from(u64::MAX))
+}
+
+/// The longest span one sample of `track` adds among `ids`, measured as
+/// [`track_spans`] measures it.
+fn longest_sample(
+    script: &Script,
+    ids: &[u32],
+    previous: &[Option<i64>],
+    opens_timeline: &BTreeSet<u32>,
+    track: usize,
+) -> u64 {
+    let mut last = previous[track];
+    let mut longest = 0;
+    for id in ids.iter().filter(|id| script.sent[*id].track == track) {
+        let sent = &script.sent[id];
+        if opens_timeline.contains(id) {
+            last = None;
+        }
+        longest = longest.max(model_ticks(&[sent], last));
+        last = Some(sent.dts);
+    }
+    longest
 }
 
 fn run_ids<'a>(script: &'a Script, ids: &[u32]) -> Vec<&'a Sent> {
@@ -55,7 +77,20 @@ fuzz_target!(|data: &[u8]| {
     let mut out: Vec<(LlHlsStageOutput, Duration)> = Vec::new();
     let mut broken = vec![false; script.specs.len()];
     let mut opens_timeline: BTreeSet<u32> = BTreeSet::new();
+    let dump = std::env::var("LLDUMP").is_ok();
+    if dump {
+        eprintln!("specs {:?} anchor {anchor} target {target:?} part {part_target:?} clean {}", script.specs.iter().map(|s| (s.track_id.value(), s.timescale.get(), s.config.is_video())).collect::<Vec<_>>(), script.clean);
+    }
     for op in &script.ops {
+        if dump {
+            match op {
+                Op::Sample { track, sample } => eprintln!("S t{track} dts {:?} pts {:?} dur {:?} sync {}", sample.timing.and_then(|t| t.dts()), sample.timing.and_then(|t| t.pts()), sample.timing.and_then(|t| t.duration()), sample.flags.is_sync),
+                Op::Flush => eprintln!("FLUSH"),
+                Op::Discontinuity(t) => eprintln!("DISC {t:?}"),
+                Op::StartAt { track, base } => eprintln!("START t{track} {base}"),
+                _ => eprintln!("other"),
+            }
+        }
         let result = match op {
             Op::Sample { track, sample } => {
                 let id = u32::from_be_bytes(sample.data[..4].try_into().expect("id"));
@@ -118,6 +153,13 @@ fuzz_target!(|data: &[u8]| {
             tainted = true;
         }
         while let Some(item) = stage.poll() {
+            if dump {
+                match &item {
+                    LlHlsStageOutput::Part(p) => eprintln!("  -> PART {}.{} {:?} ids {:?} f {:?}", p.segment_seq, p.part_index.value(), p.duration, script.ids_in_mdat(&p.bytes), p.finding.as_ref().map(|f| f.what())),
+                    LlHlsStageOutput::Segment(p) => eprintln!("  -> SEG {} {:?} ids {:?}", p.segment_seq, p.duration, script.ids_in_mdat(&p.bytes)),
+                    _ => {}
+                }
+            }
             out.push((item, stage.part_target()));
         }
         match op {
@@ -130,6 +172,13 @@ fuzz_target!(|data: &[u8]| {
         tainted = true;
     }
     while let Some(item) = stage.poll() {
+            if dump {
+                match &item {
+                    LlHlsStageOutput::Part(p) => eprintln!("  -> PART {}.{} {:?} ids {:?} f {:?}", p.segment_seq, p.part_index.value(), p.duration, script.ids_in_mdat(&p.bytes), p.finding.as_ref().map(|f| f.what())),
+                    LlHlsStageOutput::Segment(p) => eprintln!("  -> SEG {} {:?} ids {:?}", p.segment_seq, p.duration, script.ids_in_mdat(&p.bytes)),
+                    _ => {}
+                }
+            }
         out.push((item, stage.part_target()));
     }
 
@@ -139,6 +188,7 @@ fuzz_target!(|data: &[u8]| {
     let mut parts: Vec<(Vec<u32>, Duration, bool, bool, Vec<u8>)> = Vec::new();
     let mut segment_anchor_ticks = 0u64;
     let mut segment_repair = Duration::ZERO;
+    let mut segment_leader: Option<usize> = None;
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
     for (item, advertised) in &out {
@@ -163,11 +213,22 @@ fuzz_target!(|data: &[u8]| {
                 // A segment in which the anchor has time states the anchor's
                 // span, and so does every part of it (#4970).
                 segment_anchor_ticks = segment_anchor_ticks.saturating_add(spans[anchor]);
+                // A segment in which the anchor has no time is led by the
+                // track its first part states, in every part (#4983).
                 let stated = if segment_anchor_ticks > 0 {
                     Some(anchor)
+                } else if segment_leader.is_some() {
+                    segment_leader
                 } else {
-                    stating(&script, anchor, &spans)
+                    segment_leader = stating(&script, anchor, &spans);
+                    segment_leader
                 };
+                let longest = stated.map_or(0, |t| {
+                    ticks_nanos(
+                        longest_sample(&script, &ids, &part_dts, &opens_timeline, t),
+                        script.specs[t].timescale.get(),
+                    )
+                });
                 let repaired = part
                     .finding
                     .as_ref()
@@ -225,6 +286,17 @@ fuzz_target!(|data: &[u8]| {
                 // leaves no way to meet it the segmenter says so on the part;
                 // it never overruns the target silently.
                 if part.duration > *advertised {
+                    // The input allows the target unless one sample of the
+                    // stating track outlasts it on its own, or the anchor
+                    // presents out of decode order in the part (#4980).
+                    let reordered = stated == Some(anchor)
+                        && anchor_samples.windows(2).any(|w| w[1].pts < w[0].pts);
+                    assert!(
+                        tainted || longest > advertised.as_nanos() || reordered,
+                        "part {} lasts {:?}, over PART-TARGET {advertised:?}, though no sample of its stating track does: {ids:?}",
+                        part.part_index.value(),
+                        part.duration
+                    );
                     assert!(
                         part.finding
                             .as_ref()
@@ -318,6 +390,7 @@ fuzz_target!(|data: &[u8]| {
                 parts.clear();
                 segment_anchor_ticks = 0;
                 segment_repair = Duration::ZERO;
+                segment_leader = None;
                 expected_segment += 1;
             }
             _ => {}

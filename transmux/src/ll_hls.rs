@@ -445,6 +445,10 @@ pub struct LlHlsSegmenter {
     /// given to a final part whose samples add none, so the parts still add
     /// up to the segment.
     segment_repair: Duration,
+    /// The track that leads the parts of an open segment in which the anchor
+    /// has no time ([`Self::emit_anchorless_parts`]); its final part states
+    /// that track's span too, so the parts add up to the segment.
+    anchorless_leader: Option<usize>,
     /// `mfhd.sequence_number` of the next part/segment `moof`, 1-based, contiguous.
     next_seq: u32,
     /// 1-based number of the segment currently being built.
@@ -601,6 +605,7 @@ impl LlHlsSegmenter {
             anchor_clock: MediaClock::new(),
             anchor_last_frame: 0,
             segment_repair: Duration::ZERO,
+            anchorless_leader: None,
             next_seq: 1,
             current_segment: 1,
             next_part_index: 0,
@@ -1511,6 +1516,9 @@ impl LlHlsSegmenter {
                 break;
             }
         }
+        if self.anchor_seg_dur == 0 && self.next_part_index == 0 {
+            self.emit_anchorless_parts()?;
+        }
         if self.tracks.iter().any(|t| t.part_start < t.pending.len()) {
             self.emit_part(true, true)?;
         }
@@ -1581,6 +1589,7 @@ impl LlHlsSegmenter {
         }
         self.anchor_seg_dur = 0;
         self.anchor_part_dur = 0;
+        self.anchorless_leader = None;
         self.part_deferred = false;
         self.current_segment += 1;
         self.next_part_index = 0;
@@ -1755,8 +1764,9 @@ impl LlHlsSegmenter {
         }
     }
 
-    /// The finding for a part whose true duration `span_ticks` (anchor ticks,
-    /// starting at decode time `start`) is over the part target, or under 85%
+    /// The finding for a part whose true duration `span_ticks` (ticks of the
+    /// track at index `track`, which places the part, starting at its decode
+    /// time `start`) is over the part target, or under 85%
     /// of it where RFC 8216bis §4.4.4.9 asks for that: no reorder-closed
     /// boundary lies in range, so the caller's part target does not fit this
     /// stream's reorder structure (a part target that is a multiple of the
@@ -1769,6 +1779,7 @@ impl LlHlsSegmenter {
     /// second), so a tick comparison passed parts many times the target.
     fn unfit_part(
         &self,
+        track: usize,
         start: i64,
         span_ticks: u64,
         duration: Duration,
@@ -1784,7 +1795,7 @@ impl LlHlsSegmenter {
         if !(over || under) {
             return None;
         }
-        let timescale = self.tracks[self.anchor].spec.timescale;
+        let timescale = self.tracks[track].spec.timescale;
         let end = start.saturating_add(ticks_to_i64(span_ticks));
         Some(
             Damage::new(
@@ -1794,7 +1805,7 @@ impl LlHlsSegmenter {
             )
             .with_location(
                 DamageLocation::new()
-                    .with_track(self.tracks[self.anchor].spec.track_id)
+                    .with_track(self.tracks[track].spec.track_id)
                     .with_media_time(MediaTimeRange::new(timescale, start, end))
                     .with_ordinal(u64::from(self.next_part_index)),
             ),
@@ -1834,6 +1845,92 @@ impl LlHlsSegmenter {
         )
     }
 
+    /// Per track, where a part led by `leader` (ending before `leader_end` of
+    /// its `pending`) ends: the leader at `leader_end`, every other track
+    /// after the prefix of its un-parted samples whose decode span is within
+    /// the leader's, scaled to its own timescale. So a lower-rate track (audio)
+    /// contributes its samples to *this* part rather than waiting for the
+    /// segment's final one (audit r05-W27).
+    fn ends_beside(&self, leader: usize, leader_end: usize) -> Vec<usize> {
+        let lead_track = &self.tracks[leader];
+        let leader_scale = u128::from(lead_track.spec.timescale.get());
+        let leader_base = lead_track.part_base_decode;
+        let part_span = {
+            let clock = &mut MediaClock::resumed_at(lead_track.part_clock.last_dts());
+            lead_track.span(clock, lead_track.part_start..leader_end)
+        };
+        self.tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                if i == leader {
+                    return leader_end;
+                }
+                let track_scale = u128::from(t.spec.timescale.get());
+                let window = |ticks: u64| u128::from(ticks) * track_scale / leader_scale;
+                let lead = u128::from(t.part_base_decode).saturating_sub(window(leader_base));
+                let target = window(part_span).saturating_sub(lead);
+                if target == 0 {
+                    return t.part_start;
+                }
+                take_span(t, u64::try_from(target).unwrap_or(u64::MAX))
+            })
+            .collect()
+    }
+
+    /// Cut the parts of a segment in which the anchor has no time (no anchor
+    /// sample, or only ones that add none), leaving the final part to
+    /// [`Self::emit_part`]. The track the segment states its duration from
+    /// leads, in parts of at most the part target: every part lasts at most
+    /// the Part Target Duration (RFC 8216bis section 4.4.4.9) and they add up
+    /// to the segment, which states that track's span (section 3: one media
+    /// type's duration; `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`,
+    /// `private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`).
+    /// The leader's own decode times place the parts, also for a follower.
+    fn emit_anchorless_parts(&mut self) -> Result<()> {
+        let unparted = |t: &TrackState| {
+            let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+            t.span(clock, t.part_start..t.pending.len())
+        };
+        let (leader, _) = self.stating_span(|_, t| unparted(t));
+        let leader_scale = self.tracks[leader].spec.timescale;
+        let target_ticks = u64::try_from(
+            self.part_target().as_nanos() * u128::from(leader_scale.get())
+                / u128::from(NANOS_PER_SEC),
+        )
+        .unwrap_or(u64::MAX)
+        .max(1);
+        while unparted(&self.tracks[leader]) > target_ticks {
+            let t = &self.tracks[leader];
+            let span_to = |end: usize| {
+                let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+                t.span(clock, t.part_start..end)
+            };
+            let leader_end = take_span(t, target_ticks);
+            let span = span_to(leader_end);
+            let cut_start = t
+                .pending
+                .get(t.part_start)
+                .and_then(|s| s.timing.and_then(|t| t.dts()))
+                .unwrap_or_else(|| ticks_to_i64(t.part_base_decode));
+            let independent = t.pending[t.part_start..leader_end]
+                .iter()
+                .any(|s| s.flags.is_sync);
+            let duration = ticks_duration(span, leader_scale);
+            let finding = self.unfit_part(leader, cut_start, span, duration, independent, false);
+            let take_ends = self.ends_beside(leader, leader_end);
+            self.anchorless_leader = Some(leader);
+            self.publish_part(
+                &take_ends,
+                duration,
+                independent,
+                finding,
+                (cut_start, leader_scale),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Emit one part covering the samples buffered since the last part. If
     /// `final_part`, drain every remaining sample of every track. Otherwise the
     /// anchor drains every buffered sample and each non-anchor track drains the
@@ -1855,7 +1952,6 @@ impl LlHlsSegmenter {
         // (`anchor_part_dur`). A regular part must not exceed the part target
         // (RFC 8216bis §4.4.4.9), so the drain stops at the first sample that
         // would cross it; the final part of a segment drains everything.
-        let anchor_scale = self.tracks[anchor].spec.timescale.get() as u64;
         let anchor_end = if final_part {
             self.tracks[anchor].pending.len()
         } else {
@@ -1868,42 +1964,11 @@ impl LlHlsSegmenter {
                 PartEnd::At(end) => end,
             }
         };
-        let anchor_base = self.tracks[anchor].part_base_decode;
-        let part_span = if final_part {
-            u64::MAX
+        let take_ends: Vec<usize> = if final_part {
+            self.tracks.iter().map(|t| t.pending.len()).collect()
         } else {
-            let t = &self.tracks[anchor];
-            let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
-            t.span(clock, t.part_start..anchor_end)
+            self.ends_beside(anchor, anchor_end)
         };
-
-        // Per track, the [part_start .. end) sample range this part drains.
-        // Every track drains the prefix of its un-parted samples whose decode
-        // span is within the part span, scaled to its own timescale — so a
-        // lower-rate track (audio) still contributes its samples to *this* part
-        // rather than waiting for the segment's final one (audit r05-W27).
-        let take_ends: Vec<usize> = self
-            .tracks
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                if final_part {
-                    return t.pending.len();
-                }
-                if i == anchor {
-                    return anchor_end;
-                }
-                let track_scale = u128::from(t.spec.timescale.get());
-                let window =
-                    |ticks: u64| u128::from(ticks) * track_scale / u128::from(anchor_scale);
-                let lead = u128::from(t.part_base_decode).saturating_sub(window(anchor_base));
-                let target = window(part_span).saturating_sub(lead);
-                if target == 0 {
-                    return t.part_start;
-                }
-                take_span(t, u64::try_from(target).unwrap_or(u64::MAX))
-            })
-            .collect();
 
         // Nothing new for any track → skip (keeps sequence numbers meaningful).
         if take_ends
@@ -1940,8 +2005,13 @@ impl LlHlsSegmenter {
         // its final part does too, even when the anchor adds nothing to it:
         // another track's leftover time would otherwise break the parts' sum
         // to the segment's duration.
+        let anchorless_leader = self.anchorless_leader.filter(|_| final_part);
         let (stating, stated_ticks) = if final_part && self.anchor_seg_dur > 0 {
             (anchor, anchor_span_ticks)
+        } else if let Some(leader) = anchorless_leader {
+            let t = &self.tracks[leader];
+            let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+            (leader, t.span(clock, t.part_start..take_ends[leader]))
         } else {
             self.stating_span(|i, t| {
                 let end = take_ends[i];
@@ -1978,6 +2048,7 @@ impl LlHlsSegmenter {
                 broadcast_core::timescale::Rounding::Floor,
             );
             let finding = self.unfit_part(
+                anchor,
                 part_start,
                 stated_anchor_ticks,
                 part_duration,
@@ -1986,13 +2057,38 @@ impl LlHlsSegmenter {
             );
             (part_duration, finding)
         };
+        let cut_start = if self.anchor_seg_dur == 0 && stating != anchor {
+            let t = &self.tracks[stating];
+            let first = t
+                .pending
+                .get(t.part_start)
+                .and_then(|s| s.timing.and_then(|t| t.dts()))
+                .unwrap_or_else(|| ticks_to_i64(t.part_base_decode));
+            (first, t.spec.timescale)
+        } else {
+            (part_start, self.tracks[anchor].spec.timescale)
+        };
+        self.publish_part(&take_ends, part_duration, independent, finding, cut_start)
+    }
 
+    /// Build the part over each track's `pending[part_start..take_ends]`,
+    /// advance the part cursors and publish it with its stated `duration`;
+    /// `cut_start` is the decode time a follower cuts it at.
+    fn publish_part(
+        &mut self,
+        take_ends: &[usize],
+        part_duration: Duration,
+        independent: bool,
+        finding: Option<Damage>,
+        cut_start: (i64, Timescale),
+    ) -> Result<()> {
+        let anchor = self.anchor;
         let seq = self.next_seq;
         let part_bytes = {
             let frags: Vec<FragmentTrackData<'_>> = self
                 .tracks
                 .iter()
-                .zip(&take_ends)
+                .zip(take_ends)
                 .filter(|&(t, &end)| end > t.part_start)
                 .map(|(t, &end)| FragmentTrackData {
                     track_id: t.spec.track_id,
@@ -2009,7 +2105,7 @@ impl LlHlsSegmenter {
         // Advance per-track part cursors and part-base decode times. The
         // `[part_start..end)` ranges are contiguous and in decode order across
         // calls, so `part_clock` sees each sample exactly once.
-        for (t, &end) in self.tracks.iter_mut().zip(&take_ends) {
+        for (t, &end) in self.tracks.iter_mut().zip(take_ends) {
             let mut clock = t.part_clock;
             let dur = t.span(&mut clock, t.part_start..end);
             t.part_clock = clock;
@@ -2042,18 +2138,15 @@ impl LlHlsSegmenter {
             finding,
         }));
         if self.record_cuts {
-            self.current_cuts.push(PartCut::new(
-                part_index,
-                part_start,
-                Some(self.tracks[anchor].spec.timescale),
-            ));
+            self.current_cuts
+                .push(PartCut::new(part_index, cut_start.0, Some(cut_start.1)));
         }
         if self.record_part_cuts {
             self.ready_part_cuts.push_back(PartCutReady {
                 msn: MediaSequence::new(u64::from(self.current_segment)),
                 part_index,
-                start_dts: part_start,
-                timescale: self.tracks[anchor].spec.timescale,
+                start_dts: cut_start.0,
+                timescale: cut_start.1,
             });
         }
         Ok(())
@@ -2173,8 +2266,8 @@ impl Stage for LlHlsSegmenter {
 /// [`LlHlsSegmenter::emit_part`] exactly, and stops *before* the sample that
 /// crosses `target_ticks` (a part never over-runs the anchor's part span by a
 /// whole sample; the overhang lands in the next part). Always takes at least one
-/// sample when one is available, so an unusually long sample cannot stall the
-/// drain forever.
+/// sample that adds time when one is available, so an unusually long sample
+/// cannot stall the drain forever.
 fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     if t.part_start >= t.pending.len() {
         return t.part_start;
@@ -2188,15 +2281,18 @@ fn take_span(t: &TrackState, target_ticks: u64) -> usize {
         // target: the part must stay ≤ the target (RFC 8216bis §4.4.4.9), and
         // taking the sample that reaches it would round every part up by one
         // sample (a 334 ms target with 33.3 ms AUs gave 367 ms parts).
-        if end > t.part_start && span + next > target_ticks {
+        if span > 0 && span + next > target_ticks {
             break;
         }
         span += next;
         end += 1;
     }
-    // No forced-take branch is needed: the `end > t.part_start` guard in the
-    // loop never breaks before the first sample, so a single sample longer than
-    // the part target is still carried as its own part and the drain advances.
+    // No forced-take branch is needed: the `span > 0` guard in the loop never
+    // breaks before the first sample that adds time, so a single sample longer
+    // than the part target is still carried as its own part and the drain
+    // advances. Leading samples that add no time (the first after a break)
+    // ride with that sample: a part of them alone would state no time, and
+    // the part would be withheld until the whole span fell to the final part.
     end
 }
 

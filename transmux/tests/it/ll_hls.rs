@@ -3088,3 +3088,49 @@ fn a_final_part_whose_samples_add_no_time_states_a_frame() {
     test_harness::ll_hls::assert_parts_fit("timeless tail", &parts, &segments, seg.part_target());
     assert_eq!(segments[0].duration, Duration::from_millis(440));
 }
+
+/// #4983: a segment flushed with no anchor (video) sample at all stated one
+/// part over its whole audio span, far over `PART-TARGET`. The audio track
+/// leads instead, in parts within the target that add up to the segment.
+#[test]
+fn an_anchorless_segment_is_cut_into_parts_within_the_target() {
+    const AAC_FRAME: u32 = 1024;
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track(), audio_track()],
+        timescale(1000),
+        Duration::from_secs(2),
+        Duration::from_millis(200),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    let audio_scale = i64::from(audio_track().timescale.get());
+    let frames = 60;
+    for i in 0..frames {
+        let dts = i64::from(AAC_FRAME) * i;
+        let sample = Sample::new(
+            vec![i as u8; 8],
+            Some(dts),
+            Some(dts),
+            Some(AAC_FRAME),
+            true,
+        )
+        .expect("timing");
+        seg.push(TrackId::new(2), sample).unwrap();
+    }
+    seg.flush().unwrap();
+    let parts = seg.take_ready_parts();
+    let segments = seg.take_ready_segments();
+    assert_eq!(segments.len(), 1);
+    let expected = Duration::from_nanos(
+        (frames * i64::from(AAC_FRAME)) as u64 * 1_000_000_000 / audio_scale as u64,
+    );
+    assert!(segments[0].duration.abs_diff(expected) < Duration::from_micros(1));
+    assert!(
+        parts.len() > 1,
+        "{:?}",
+        parts.iter().map(|p| p.duration).collect::<Vec<_>>()
+    );
+    test_harness::ll_hls::assert_parts_fit("anchorless", &parts, &segments, seg.part_target());
+    let carried: usize = parts.iter().map(|p| part_sample_count(&p.bytes, 2)).sum();
+    assert_eq!(carried, frames as usize, "every audio frame is in a part");
+}
