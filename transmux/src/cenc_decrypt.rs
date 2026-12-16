@@ -485,6 +485,9 @@ fn decrypt_multi_key(
     if info.width_guessed {
         return Err(Error::CencKeyIndexWidthUnsettled { track });
     }
+    if !info.subsamples.is_empty() {
+        cenc_crypto::validate_keyed_subsample_map(&info.subsamples, sample.data.len())?;
+    }
     let seig_keys = group.keys();
     let mut wanted: BTreeSet<u16> = BTreeSet::new();
     if info.subsamples.is_empty() {

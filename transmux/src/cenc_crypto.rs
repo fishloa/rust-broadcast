@@ -82,7 +82,7 @@ use bytes::{Bytes, BytesMut};
 
 use crate::error::{Error, Result};
 use broadcast_core::cenc::CencScheme;
-use isobmff::cenc::{KEY_LEN, SubSampleEntry, TrackEncryptionBox};
+use isobmff::cenc::{KEY_LEN, KeyedSubSample, SubSampleEntry, TrackEncryptionBox};
 
 /// Rewrite one sample's [`Bytes`] in place (media plane step 2b, G12 —
 /// `docs/superpowers/specs/2026-07-26-media-plane-architecture.md` §4).
@@ -190,6 +190,36 @@ fn validate_subsample_map(subsamples: &[SubSampleEntry], data_len: usize) -> Res
 /// happen. Shared by the encrypt and decrypt paths so both enforce the same
 /// bound; the decrypt path applies this to untrusted wire input.
 const VALID_IV_LENS: [usize; 2] = [8, 16];
+
+/// Validate a multi-key `senc` subsample map against the sample's own length
+/// before per-key shares are built. Each keyed run declares up to `u32::MAX`
+/// protected bytes while occupying only one entry, so a map that overruns the
+/// sample must be refused here, before a share can expand it into filler runs.
+pub(crate) fn validate_keyed_subsample_map(
+    subsamples: &[KeyedSubSample],
+    data_len: usize,
+) -> Result<()> {
+    let mut offset = 0u64;
+    for sub in subsamples {
+        offset = offset
+            .checked_add(u64::from(sub.bytes_of_clear_data))
+            .and_then(|value| value.checked_add(u64::from(sub.bytes_of_protected_data)))
+            .ok_or(Error::InvalidInput("CENC keyed subsample length overflow"))?;
+    }
+    let len = u64::try_from(data_len).map_err(|_| {
+        Error::InvalidInput("CENC keyed subsample sample length does not fit in u64")
+    })?;
+    if offset != len {
+        let need = usize::try_from(offset)
+            .map_err(|_| Error::InvalidInput("CENC keyed subsample range exceeds address space"))?;
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            need,
+            data_len,
+            "CENC keyed subsample range exceeds sample",
+        )));
+    }
+    Ok(())
+}
 
 /// Reject an IV length that is not exactly 8 or 16 bytes.
 fn check_iv_len(len: usize) -> Result<()> {
