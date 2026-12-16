@@ -1,4 +1,6 @@
 mod arq_recovery;
+#[cfg(feature = "crypto")]
+mod connection_crypto_seed;
 mod crypto_handshake;
 mod crypto_vectors;
 mod error_variants;

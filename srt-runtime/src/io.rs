@@ -792,6 +792,26 @@ fn spawn_dedicated_socket_forwarder(
 // Helpers
 // ===========================================================================
 
+#[cfg(feature = "crypto")]
+fn per_connection_handshake(config: &HandshakeConfig) -> Result<HandshakeConfig> {
+    let connection = u64::from(random_u32()?);
+    if config.crypto_seed.is_some() {
+        return config.with_derived_connection_keys(connection);
+    }
+    let Some(crypto) = config.crypto.as_ref() else {
+        return Ok(config.clone());
+    };
+    let seed = random_seed()?;
+    config
+        .clone()
+        .with_crypto_seed(crypto.passphrase.clone(), seed, connection)
+}
+
+#[cfg(not(feature = "crypto"))]
+fn per_connection_handshake(config: &HandshakeConfig) -> Result<HandshakeConfig> {
+    Ok(config.clone())
+}
+
 /// Builds a Handshake rejection packet (`Handshake Type` = `1000 + code`,
 /// §4.3 Table 7) refusing an encryption request with
 /// [`RejectionReason::Unsecure`] ("password required or unexpected", code

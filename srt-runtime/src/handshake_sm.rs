@@ -24,6 +24,8 @@ use alloc::vec::Vec;
 use broadcast_core::error::InvalidField;
 use core::time::Duration;
 #[cfg(feature = "crypto")]
+use sha2::{Digest, Sha256};
+#[cfg(feature = "crypto")]
 use subtle::ConstantTimeEq;
 #[cfg(feature = "crypto")]
 use zeroize::Zeroize;
@@ -320,6 +322,122 @@ impl CryptoConfig {
     }
 }
 
+/// Fewest bytes of caller entropy a per-connection key derivation may use: a shorter seed would
+/// let the publicly derived Salt/SEK be enumerated.
+#[cfg(feature = "crypto")]
+pub const MIN_KEY_SEED_LEN: usize = 16;
+/// Width of a derived value: a SHA-256 digest.
+#[cfg(feature = "crypto")]
+pub const KEY_SEED_DERIVATION_LEN: usize = 32;
+
+#[cfg(feature = "crypto")]
+const SALT_LABEL: &[u8] = b"srt-salt";
+#[cfg(feature = "crypto")]
+const SEK_LABEL: &[u8] = b"srt-sek";
+
+/// One value `seed` derives for `connection` under `label`: the digest of the seed, the label and
+/// the connection number. The seed is secret; the digest is the connection's Salt/SEK material.
+#[cfg(feature = "crypto")]
+fn derive_key_material(
+    seed: &[u8],
+    label: &[u8],
+    connection: u64,
+) -> [u8; KEY_SEED_DERIVATION_LEN] {
+    let mut hash = Sha256::new();
+    hash.update(seed);
+    hash.update(label);
+    hash.update(connection.to_be_bytes());
+    hash.finalize().into()
+}
+
+/// Fresh Salt and SEK for one connection, derived from the caller's secret `seed` and the
+/// connection number. `encryption_field` names the cipher and therefore the SEK length.
+/// Never reuse one `(seed, connection)` pair: the derived AES-CTR keystream would repeat.
+///
+/// # Errors
+/// [`Error::SeedTooShort`] when `seed` is shorter than [`MIN_KEY_SEED_LEN`], and
+/// [`Error::InvalidConfig`] when the passphrase is empty.
+#[cfg(feature = "crypto")]
+pub fn derive_connection_keys(
+    passphrase: Vec<u8>,
+    encryption_field: EncryptionField,
+    seed: &[u8],
+    connection: u64,
+) -> Result<CryptoConfig> {
+    if seed.len() < MIN_KEY_SEED_LEN {
+        return Err(Error::SeedTooShort {
+            len: seed.len(),
+            min: MIN_KEY_SEED_LEN,
+        });
+    }
+    if passphrase.is_empty() {
+        return Err(Error::InvalidConfig {
+            field: "handshake.crypto.passphrase",
+            rule: "a passphrase must not be empty",
+        });
+    }
+    let key_len = match encryption_field {
+        EncryptionField::Aes192 => 24,
+        EncryptionField::Aes256 => 32,
+        EncryptionField::Aes128 => 16,
+        EncryptionField::NoEncryption | EncryptionField::Reserved(_) => {
+            return Err(Error::InvalidConfig {
+                field: "handshake.encryption_field",
+                rule: "key material requires an advertised AES cipher",
+            });
+        }
+    };
+    let mut salt = [0u8; crate::crypto::SALT_LEN];
+    salt.copy_from_slice(
+        &derive_key_material(seed, SALT_LABEL, connection)[..crate::crypto::SALT_LEN],
+    );
+    let sek = derive_key_material(seed, SEK_LABEL, connection)[..key_len].to_vec();
+    Ok(CryptoConfig::new(passphrase, salt, sek))
+}
+
+/// Secret entropy a listener/rendezvous/tokio connection derives its per-connection Salt and SEK
+/// from. Set with [`HandshakeConfig::with_crypto_seed`] instead of supplying raw key material.
+#[cfg(feature = "crypto")]
+#[derive(Clone)]
+pub struct CryptoSeed {
+    pub(crate) passphrase: Vec<u8>,
+    pub(crate) seed: Vec<u8>,
+}
+
+#[cfg(feature = "crypto")]
+impl core::fmt::Debug for CryptoSeed {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("CryptoSeed")
+            .field("passphrase", &"<redacted>")
+            .field("seed", &"<redacted>")
+            .finish()
+    }
+}
+
+#[cfg(feature = "crypto")]
+impl PartialEq for CryptoSeed {
+    fn eq(&self, other: &Self) -> bool {
+        bool::from(
+            self.passphrase
+                .as_slice()
+                .ct_eq(other.passphrase.as_slice())
+                & self.seed.as_slice().ct_eq(other.seed.as_slice()),
+        )
+    }
+}
+
+#[cfg(feature = "crypto")]
+impl Eq for CryptoSeed {}
+
+#[cfg(feature = "crypto")]
+impl Drop for CryptoSeed {
+    fn drop(&mut self) {
+        self.passphrase.zeroize();
+        self.seed.zeroize();
+    }
+}
+
 /// Secret key bytes — a negotiated Stream Encrypting Key.
 ///
 /// Derefs to `&[u8]` for use with [`crate::crypto::aes_ctr_apply`], but is
@@ -444,6 +562,10 @@ pub struct HandshakeConfig {
     #[cfg(feature = "crypto")]
     #[cfg_attr(docsrs, doc(cfg(feature = "crypto")))]
     pub crypto: Option<CryptoConfig>,
+    /// Secret seed for per-connection Salt/SEK derivation on listener, rendezvous and tokio paths.
+    #[cfg(feature = "crypto")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "crypto")))]
+    pub(crate) crypto_seed: Option<CryptoSeed>,
 }
 
 impl HandshakeConfig {
@@ -531,6 +653,24 @@ impl HandshakeConfig {
         self
     }
 
+    /// Re-derive this connection's key material from the stored seed. Every listener, rendezvous
+    /// and tokio connection gets its own `connection` number, so a shared config never repeats
+    /// a Salt/SEK pair.
+    #[cfg(all(feature = "crypto", feature = "tokio"))]
+    pub(crate) fn with_derived_connection_keys(&self, connection: u64) -> Result<Self> {
+        let mut derived = self.clone();
+        let Some(seed) = self.crypto_seed.as_ref() else {
+            return Ok(derived);
+        };
+        derived.crypto = Some(derive_connection_keys(
+            seed.passphrase.clone(),
+            self.encryption_field,
+            &seed.seed,
+            connection,
+        )?);
+        Ok(derived)
+    }
+
     /// Sets [`crypto`](Self::crypto).
     #[cfg(feature = "crypto")]
     #[cfg_attr(docsrs, doc(cfg(feature = "crypto")))]
@@ -538,6 +678,30 @@ impl HandshakeConfig {
     pub fn with_crypto(mut self, crypto: Option<CryptoConfig>) -> Self {
         self.crypto = crypto;
         self
+    }
+
+    /// Set per-connection key material from the caller's secret `seed` and `connection` number.
+    /// The library derives a fresh Salt and SEK from them (reusing the caller path's derivation),
+    /// so a caller that reuses one config across connections cannot repeat the AES-CTR keystream.
+    ///
+    /// The raw [`Self::crypto`] fields are replaced with the derived material.
+    ///
+    /// # Errors
+    /// [`Error::SeedTooShort`] for a seed below [`MIN_KEY_SEED_LEN`], empty included, and
+    /// [`Error::InvalidConfig`] for an empty passphrase or no advertised AES cipher.
+    #[cfg(feature = "crypto")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "crypto")))]
+    pub fn with_crypto_seed(
+        mut self,
+        passphrase: Vec<u8>,
+        seed: Vec<u8>,
+        connection: u64,
+    ) -> Result<Self> {
+        let derived =
+            derive_connection_keys(passphrase.clone(), self.encryption_field, &seed, connection)?;
+        self.crypto = Some(derived);
+        self.crypto_seed = Some(CryptoSeed { passphrase, seed });
+        Ok(self)
     }
 }
 
@@ -583,6 +747,8 @@ impl HandshakeConfig {
             max_retries,
             #[cfg(feature = "crypto")]
             crypto: None,
+            #[cfg(feature = "crypto")]
+            crypto_seed: None,
         }
     }
 }

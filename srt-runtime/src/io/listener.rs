@@ -516,7 +516,7 @@ impl ListenerCore {
             if self.pending.len() >= self.io.listener.max_pending {
                 return Ok(());
             }
-            let mut per_conn_config = self.config.clone();
+            let mut per_conn_config = super::per_connection_handshake(&self.config)?;
             per_conn_config.initial_seq_number = our_initial_seq;
             let created_at = Instant::now();
             self.pending.insert(
@@ -605,7 +605,7 @@ impl ListenerCore {
         let syn_cookie = derive_cookie(&src, hp.srt_socket_id, time_bucket, secret);
         let (own_socket_id, our_initial_seq) =
             self.connection_ids(&src, hp.srt_socket_id, time_bucket, secret);
-        let mut per_conn_config = self.config.clone();
+        let mut per_conn_config = super::per_connection_handshake(&self.config)?;
         per_conn_config.initial_seq_number = our_initial_seq;
         let mut handshake = ListenerHandshake::new(own_socket_id, syn_cookie, per_conn_config);
         for outcome in handshake.feed(&ControlPacket::Handshake(hp.clone()))? {

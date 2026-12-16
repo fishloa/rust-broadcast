@@ -98,7 +98,8 @@
 //! - Connect over UDP with tokio: [`io::SrtListener`], [`io::SrtSocket`],
 //!   [`io::SrtSocketConfig`], `examples/udp_loopback.rs`.
 //! - Encrypt the payload with a passphrase: [`handshake_sm::CryptoConfig`],
-//!   [`HandshakeConfig::with_crypto`], `examples/udp_loopback.rs`.
+//!   [`HandshakeConfig::with_crypto`] (the caller path), [`HandshakeConfig::with_crypto_seed`]
+//!   (listener, rendezvous and tokio), `examples/udp_loopback.rs`.
 //! - Size the socket receive buffer: `broadcast_net::net::UdpOptions`,
 //!   [`io::SrtSocket::recv_buffer_size`]; no example yet (the README section
 //!   "Sizing the receive buffer" gives the rule).

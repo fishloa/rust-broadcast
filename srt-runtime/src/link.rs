@@ -38,7 +38,6 @@ use crate::packet::{
 use crate::tsbpd::{TickOutcome, TsbpdScheduler};
 use sha2::{Digest, Sha256};
 
-use crate::handshake_sm::CryptoConfig;
 use crate::km_refresh::{KeyParity, KmRefreshDriver, KmRefreshEvent, KmRefreshThresholds};
 use crate::packet::handshake::{EXT_TYPE_KMREQ, EXT_TYPE_KMRSP};
 use crate::packet::{KeyMaterial, KmKeyFlag};
@@ -288,11 +287,7 @@ impl CallerParams {
         self.handshake = self
             .handshake
             .with_encryption_field(encryption_field)
-            .with_crypto(Some(CryptoConfig {
-                passphrase,
-                salt: [0; crate::crypto::SALT_LEN],
-                sek: Vec::new(),
-            }));
+            .with_crypto_seed(passphrase, self.key_refresh_seed.to_vec(), 0)?;
         Ok(self)
     }
 
@@ -1952,8 +1947,6 @@ const MAX_OWN_SOCKET_ID: u32 = 0x3FFF_FFFF;
 const SEQ_NUMBER_MASK: u32 = 0x7FFF_FFFF;
 const LABEL_SOCKET_ID: &[u8] = b"srt-socket-id";
 const LABEL_ISN: &[u8] = b"srt-isn";
-const LABEL_SALT: &[u8] = b"srt-salt";
-const LABEL_SEK: &[u8] = b"srt-sek";
 const LABEL_REFRESH_SEED: &[u8] = b"srt-refresh-seed";
 const LABEL_REFRESH_SALT: &[u8] = b"srt-refresh-salt";
 const LABEL_REFRESH_SEK: &[u8] = b"srt-refresh-sek";
@@ -2022,6 +2015,19 @@ impl CallerLink {
     /// [`MIN_KEY_REFRESH_SEED_LEN`] bytes, empty included.
     pub fn new(params: &CallerParams, seed: Vec<u8>, attempt: u64) -> crate::Result<Self> {
         let mut params = params.clone();
+        if params.handshake.encryption_field != EncryptionField::NoEncryption {
+            let Some(seed) = params.handshake.crypto_seed.clone() else {
+                return Err(crate::Error::InvalidConfig {
+                    field: "handshake.crypto.passphrase",
+                    rule: "an advertised cipher requires a non-empty passphrase",
+                });
+            };
+            let passphrase = seed.passphrase.clone();
+            params.handshake =
+                params
+                    .handshake
+                    .with_crypto_seed(passphrase, seed.seed.clone(), attempt)?;
+        }
         check_crypto_config(&params.handshake)?;
         if seed.len() < MIN_KEY_REFRESH_SEED_LEN {
             if params.handshake.encryption_field != EncryptionField::NoEncryption {
@@ -2116,25 +2122,18 @@ impl CallerLink {
         if config.encryption_field == EncryptionField::NoEncryption {
             return Ok(config);
         }
-        // The stream key length follows the advertised cipher; the salt and the SEK derive
-        // from the seed, so every attempt carries fresh ones.
-        let key_len = match config.encryption_field {
-            EncryptionField::Aes192 => 24,
-            EncryptionField::Aes256 => 32,
-            _ => DEFAULT_SEK_LEN,
-        };
-        let mut salt = [0u8; crate::crypto::SALT_LEN];
-        let derived = derive(&self.seed, LABEL_SALT, self.attempt);
-        salt.copy_from_slice(&derived[..crate::crypto::SALT_LEN]);
-        let sek = derive(&self.seed, LABEL_SEK, self.attempt)[..key_len].to_vec();
-        let Some(mut crypto) = config.crypto.clone() else {
+        let Some(seed) = self.params.handshake.crypto_seed.as_ref() else {
             return Err(crate::Error::InvalidConfig {
                 field: "handshake.crypto.passphrase",
                 rule: "an advertised cipher requires a non-empty passphrase",
             });
         };
-        crypto.salt = salt;
-        crypto.sek = sek;
+        let crypto = crate::handshake_sm::derive_connection_keys(
+            seed.passphrase.clone(),
+            config.encryption_field,
+            &seed.seed,
+            self.attempt,
+        )?;
         Ok(config.with_crypto(Some(crypto)))
     }
 
