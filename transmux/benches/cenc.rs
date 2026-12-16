@@ -11,7 +11,7 @@ use bytes::Bytes;
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use transmux::mux_stage::MuxInput;
 use transmux::{
-    CencDecryptStage, CencEncryptStage, CodecConfig, EncryptConfig, KeyMap, Sample,
+    CencDecryptStage, CencEncryptStage, CodecConfig, EncryptConfig, IvGen, KeyMap, Sample,
     SubsamplePolicy, TrackSpec, h264_decrypt_nal, h264_encrypt_nal,
 };
 
@@ -101,7 +101,13 @@ fn bench_cenc(c: &mut Criterion) {
             "cbcs" => broadcast_core::cenc::CencScheme::Cbcs,
             _ => broadcast_core::cenc::CencScheme::Cenc,
         };
-        let cfg = EncryptConfig::new(scheme, KID, SubsamplePolicy::Video).with_pattern(pattern);
+        let cfg = EncryptConfig::new(
+            scheme,
+            KID,
+            SubsamplePolicy::Video,
+            IvGen::Counter { base: 0 },
+        )
+        .with_pattern(pattern);
         let sample = big_sample();
         let mut encryptor = CencEncryptStage::new(KEY, cfg.clone()).expect("encrypt config");
         let encrypted = drive_encrypt(&mut encryptor, &spec, sample.clone());
