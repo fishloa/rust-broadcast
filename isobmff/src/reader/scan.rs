@@ -9,15 +9,19 @@ enum SeenSidx {
 
 fn remember_seen(
     seen: &mut BTreeMap<u64, u32>,
-    high: &mut Option<u64>,
     value: u64,
     max: usize,
+    high: Option<&mut Option<u64>>,
 ) -> SeenSidx {
     if max == 0 {
         return SeenSidx::Unknown;
     }
     let known = seen.contains_key(&value);
-    if !known && high.is_some_and(|high| value < high) {
+    if !known
+        && high
+            .as_deref()
+            .is_some_and(|high| high.is_some_and(|high| value < high))
+    {
         return SeenSidx::Unknown;
     }
     if !known && seen.len() >= max {
@@ -25,8 +29,10 @@ fn remember_seen(
     }
     let entry = seen.entry(value).or_insert(0);
     *entry = entry.saturating_add(1);
-    if high.is_none_or(|high| value > high) {
-        *high = Some(value);
+    if let Some(high) = high {
+        if high.is_none_or(|high| value > high) {
+            *high = Some(value);
+        }
     }
     if known {
         SeenSidx::Known
@@ -91,7 +97,6 @@ impl Reader {
             last_ssix_offset: None,
             seen_sidx_times: BTreeMap::new(),
             seen_sidx_offsets: BTreeMap::new(),
-            sidx_time_high: None,
             sidx_offset_high: None,
             between: Vec::new(),
             pre_moov_between: 0,
@@ -1048,15 +1053,15 @@ impl Reader {
         let max = self.config.limits.max_remembered_indexes;
         let offset_seen = remember_seen(
             &mut self.seen_sidx_offsets,
-            &mut self.sidx_offset_high,
             range.offset(),
             max,
+            Some(&mut self.sidx_offset_high),
         );
         let time_seen = remember_seen(
             &mut self.seen_sidx_times,
-            &mut self.sidx_time_high,
             index.earliest_presentation_time,
             max,
+            None,
         );
         let repeated =
             offset_seen != SeenSidx::New || time_seen != SeenSidx::New || repeated_by_bytes;
@@ -1364,10 +1369,10 @@ mod repeated_sidx_tests {
         );
     }
 
-    fn sidx_bytes(time: u32) -> Vec<u8> {
+    fn sidx_bytes(reference_id: u32, timescale: u32, time: u32) -> Vec<u8> {
         let mut body = Vec::new();
-        body.extend_from_slice(&1u32.to_be_bytes());
-        body.extend_from_slice(&1_000u32.to_be_bytes());
+        body.extend_from_slice(&reference_id.to_be_bytes());
+        body.extend_from_slice(&timescale.to_be_bytes());
         body.extend_from_slice(&time.to_be_bytes());
         body.extend_from_slice(&0u32.to_be_bytes());
         body.extend_from_slice(&0u16.to_be_bytes());
@@ -1388,11 +1393,11 @@ mod repeated_sidx_tests {
         let limits = crate::limits::TEST_LIMITS.with_max_remembered_indexes(2);
         let mut reader = Reader::new(ReaderConfig::new(limits));
         for index in 0..8u32 {
-            let bytes = sidx_bytes(index);
+            let bytes = sidx_bytes(1, 1_000, index);
             let range = ByteRange::new(u64::from(index) * 32, bytes.len() as u64);
             reader.accept_index(range, &bytes).expect("index");
         }
-        let bytes = sidx_bytes(0);
+        let bytes = sidx_bytes(1, 1_000, 0);
         reader.warnings.clear();
         reader
             .accept_index(ByteRange::new(0, bytes.len() as u64), &bytes)
@@ -1404,5 +1409,40 @@ mod repeated_sidx_tests {
             )),
             "a seek back must not spend the carried-index budget again"
         );
+    }
+
+    fn carry_probe(boxes: &[(u32, u32, u32)]) -> Reader {
+        let mut reader = Reader::new(ReaderConfig::new(crate::limits::TEST_LIMITS));
+        for (index, (reference_id, timescale, time)) in boxes.iter().enumerate() {
+            let bytes = sidx_bytes(*reference_id, *timescale, *time);
+            let range = ByteRange::new(
+                u64::try_from(index + 1).expect("index") * 32,
+                bytes.len() as u64,
+            );
+            reader.accept_index(range, &bytes).expect("index");
+        }
+        reader
+    }
+
+    #[test]
+    fn a_lower_presentation_time_with_a_new_offset_is_not_a_repeat() {
+        let reader = carry_probe(&[
+            (1, 1_000, 1_000),
+            (1, 1_000, 500),
+            (1, 1_000, 3_000),
+            (1, 1_000, 1_500),
+        ]);
+        assert_eq!(reader.index.per_fragment_index.len(), 3);
+    }
+
+    #[test]
+    fn muxed_tracks_keep_indexes_in_their_own_timescales() {
+        let reader = carry_probe(&[
+            (1, 90_000, 90_000),
+            (2, 48_000, 48_000),
+            (1, 90_000, 180_000),
+            (2, 48_000, 96_000),
+        ]);
+        assert_eq!(reader.index.per_fragment_index.len(), 3);
     }
 }
