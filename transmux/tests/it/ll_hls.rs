@@ -1828,6 +1828,39 @@ fn a_first_sample_longer_than_the_part_target_is_its_own_part() {
     );
 }
 
+/// Fuzz target `transmux_ll_hls_segmenter` (#4986): a coarse anchor timescale
+/// floors the part target to whole ticks, so a 30 ms target on a 25 Hz track
+/// became one 40 ms tick and every 40 ms part passed as fitting. A part over
+/// the advertised `PART-TARGET` is reported, whatever the track's clock.
+#[test]
+fn a_part_over_the_target_on_a_coarse_clock_is_reported() {
+    let mut spec = video_track();
+    spec.timescale = timescale(25);
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![spec],
+        timescale(1000),
+        Duration::from_secs(60),
+        Duration::from_millis(30),
+        test_harness::pending_limits(),
+    )
+    .expect("LL-HLS segmenter");
+    for i in 0..12i64 {
+        let sample = Sample::new(vec![0; 4], Some(i), Some(i), Some(1), i == 0).unwrap();
+        seg.push(TrackId::new(1), sample).unwrap();
+    }
+    let parts = seg.take_ready_parts();
+    assert!(!parts.is_empty(), "parts are cut");
+    for part in &parts {
+        assert_eq!(part.duration, Duration::from_millis(40));
+        assert!(part.duration > seg.part_target());
+        let finding = part
+            .finding
+            .as_ref()
+            .unwrap_or_else(|| panic!("part {} overruns unreported", part.part_index.value()));
+        assert_eq!(finding.what(), transmux::ll_hls::PART_TARGET_UNFIT);
+    }
+}
+
 #[test]
 fn a_probe_that_gives_up_cuts_parts_without_waiting_for_eight_frames() {
     let mut seg = jittered_segmenter(Duration::from_millis(200));

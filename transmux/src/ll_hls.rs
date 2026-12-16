@@ -1747,17 +1747,25 @@ impl LlHlsSegmenter {
     /// stream's reorder structure (a part target that is a multiple of the
     /// spacing of its closed boundaries does). The part is cut at the closed
     /// boundary and states its true duration; the target is not altered.
+    ///
+    /// The test is on the stated `duration` against the advertised
+    /// [`Self::part_target`], never on anchor ticks: a coarse anchor timescale
+    /// floors the part target to whole ticks (a 1 Hz track has one tick of a
+    /// second), so a tick comparison passed parts many times the target.
     fn unfit_part(
         &self,
         start: i64,
         span_ticks: u64,
+        duration: Duration,
         independent: bool,
         final_part: bool,
     ) -> Option<Damage> {
-        let over = span_ticks > self.part_target_ticks;
+        let target = self.part_target().as_nanos();
+        let stated = duration.as_nanos();
+        let over = stated > target;
         let under = !independent
             && !final_part
-            && span_ticks * PERCENT_SCALE < self.part_target_ticks * PART_MIN_PERCENT;
+            && stated * u128::from(PERCENT_SCALE) < target * u128::from(PART_MIN_PERCENT);
         if !(over || under) {
             return None;
         }
@@ -1914,7 +1922,13 @@ impl LlHlsSegmenter {
             self.tracks[anchor].spec.timescale,
             broadcast_core::timescale::Rounding::Floor,
         );
-        let finding = self.unfit_part(part_start, stated_anchor_ticks, independent, final_part);
+        let finding = self.unfit_part(
+            part_start,
+            stated_anchor_ticks,
+            part_duration,
+            independent,
+            final_part,
+        );
 
         let seq = self.next_seq;
         let part_bytes = {

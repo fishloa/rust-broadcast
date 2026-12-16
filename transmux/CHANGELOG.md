@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An LL-HLS part over the advertised `PART-TARGET` is always reported as `PART_TARGET_UNFIT`: the test compared anchor ticks, and a coarse anchor clock floors the target to whole ticks (a 30 ms target on a 25 Hz track was one 40 ms tick), so such parts passed unreported (#4986).
 - The CLI's `ll-hls` playlist states the segmenter's own `PART-TARGET` (raised to a whole number of frames) instead of the configured one, which its parts could exceed (#4970).
 
 ### Changed

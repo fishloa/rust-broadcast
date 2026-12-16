@@ -10,7 +10,7 @@ use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use libfuzzer_sys::fuzz_target;
 use segmenter_script::{Op, Script, Sent, last_dts, stating, track_spans};
-use transmux::ll_hls::{LlHlsSegmenter, LlHlsStageOutput};
+use transmux::ll_hls::{LlHlsSegmenter, LlHlsStageOutput, PART_TARGET_UNFIT};
 use transmux::mux_stage::MuxInput;
 
 const TARGETS_MS: [u64; 4] = [500, 1_000, 2_000, 6_000];
@@ -52,7 +52,7 @@ fuzz_target!(|data: &[u8]| {
     let mut tainted = false;
     let mut fed: BTreeSet<u32> = BTreeSet::new();
     let mut next_id = 0u32;
-    let mut out: Vec<LlHlsStageOutput> = Vec::new();
+    let mut out: Vec<(LlHlsStageOutput, Duration)> = Vec::new();
     let mut broken = vec![false; script.specs.len()];
     let mut opens_timeline: BTreeSet<u32> = BTreeSet::new();
     for op in &script.ops {
@@ -118,7 +118,7 @@ fuzz_target!(|data: &[u8]| {
             tainted = true;
         }
         while let Some(item) = stage.poll() {
-            out.push(item);
+            out.push((item, stage.part_target()));
         }
         match op {
             Op::Discontinuity(Some(track)) => broken[*track] = true,
@@ -130,17 +130,17 @@ fuzz_target!(|data: &[u8]| {
         tainted = true;
     }
     while let Some(item) = stage.poll() {
-        out.push(item);
+        out.push((item, stage.part_target()));
     }
 
     let mut part_dts: Vec<Option<i64>> = vec![None; script.specs.len()];
     let mut segment_dts: Vec<Option<i64>> = vec![None; script.specs.len()];
     let mut expected_segment = 1u32;
-    let mut parts: Vec<(Vec<u32>, Duration, bool, bool)> = Vec::new();
+    let mut parts: Vec<(Vec<u32>, Duration, bool, bool, Vec<u8>)> = Vec::new();
     let mut segment_anchor_ticks = 0u64;
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
-    for item in &out {
+    for (item, advertised) in &out {
         match item {
             LlHlsStageOutput::Part(part) => {
                 assert_eq!(
@@ -200,7 +200,27 @@ fuzz_target!(|data: &[u8]| {
                         part.duration
                     );
                 }
-                parts.push((ids, part.duration, part.independent, part.finding.is_some()));
+                // RFC 8216bis section 4.4.4.9: a part lasts at most the Part
+                // Target Duration the playlist advertises. Where the input
+                // leaves no way to meet it the segmenter says so on the part;
+                // it never overruns the target silently.
+                if part.duration > *advertised {
+                    assert!(
+                        part.finding
+                            .as_ref()
+                            .is_some_and(|finding| finding.what() == PART_TARGET_UNFIT),
+                        "part {} lasts {:?}, over PART-TARGET {advertised:?}, and is not reported",
+                        part.part_index.value(),
+                        part.duration
+                    );
+                }
+                parts.push((
+                    ids,
+                    part.duration,
+                    part.independent,
+                    part.finding.is_some(),
+                    part.bytes.clone(),
+                ));
             }
             LlHlsStageOutput::Segment(segment) => {
                 assert_eq!(
@@ -263,6 +283,17 @@ fuzz_target!(|data: &[u8]| {
                         "decode order broken"
                     );
                     last_per_track[track] = Some(*id);
+                }
+                // Section 3.2: a Parent Segment and its parts carry the same
+                // samples; the segmenter serves the segment as its parts'
+                // exact concatenation (#4970).
+                if !parts.is_empty() {
+                    let concat: Vec<u8> = parts.iter().flat_map(|p| p.4.iter().copied()).collect();
+                    assert!(
+                        concat == segment.bytes,
+                        "segment {} is not the concatenation of its parts",
+                        segment.segment_seq
+                    );
                 }
                 parts.clear();
                 segment_anchor_ticks = 0;
