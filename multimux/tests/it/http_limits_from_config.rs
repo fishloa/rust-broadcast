@@ -5,8 +5,10 @@
 use std::time::Duration;
 
 use multimux::config::Config;
+use multimux::error::ConfigField;
 use multimux::origin::{
-    DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_QUEUE_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, HttpLimits,
+    DEFAULT_IDLE_WRITE_TIMEOUT, DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP,
+    DEFAULT_QUEUE_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, HttpLimits,
 };
 
 fn config_from_json(json: &str) -> Config {
@@ -19,17 +21,21 @@ fn every_http_limit_comes_from_the_config() {
         r#"{
             "request_timeout_secs": 7.0,
             "max_concurrent_requests": 3,
+            "max_concurrent_requests_per_ip": 2,
             "max_blocking_reloads_per_route": 5,
             "max_request_body_bytes": 123,
-            "concurrency_queue_timeout_secs": 9.0
+            "concurrency_queue_timeout_secs": 9.0,
+            "idle_write_timeout_secs": 11.0
         }"#,
     );
     let limits = HttpLimits::from(&cfg);
     assert_eq!(limits.request_timeout, Duration::from_secs(7));
     assert_eq!(limits.max_concurrent_requests, 3);
+    assert_eq!(limits.max_concurrent_requests_per_ip, 2);
     assert_eq!(limits.max_blocking_reloads_per_route, 5);
     assert_eq!(limits.max_request_body_bytes, 123);
     assert_eq!(limits.queue_timeout, Duration::from_secs(9));
+    assert_eq!(limits.idle_write_timeout, Duration::from_secs(11));
 }
 
 #[test]
@@ -37,7 +43,9 @@ fn zero_timeouts_fall_back_to_the_documented_defaults() {
     let cfg = config_from_json(
         r#"{
             "request_timeout_secs": 0.0,
-            "concurrency_queue_timeout_secs": 0.0
+            "concurrency_queue_timeout_secs": 0.0,
+            "idle_write_timeout_secs": 0.0,
+            "max_concurrent_requests_per_ip": 0
         }"#,
     );
     let limits = HttpLimits::from(&cfg);
@@ -45,5 +53,33 @@ fn zero_timeouts_fall_back_to_the_documented_defaults() {
     assert_eq!(limits.request_timeout, Duration::from_secs(10));
     assert_eq!(limits.queue_timeout, DEFAULT_QUEUE_TIMEOUT);
     assert_eq!(limits.queue_timeout, Duration::from_secs(5));
+    assert_eq!(limits.idle_write_timeout, DEFAULT_IDLE_WRITE_TIMEOUT);
+    assert_eq!(limits.max_concurrent_requests_per_ip, DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP);
     assert_eq!(DEFAULT_MAX_REQUEST_BODY_BYTES, 16_384);
+}
+
+#[test]
+fn zero_request_bounds_are_rejected_by_validation() {
+    let mut cfg = config_from_json(
+        r#"{"routes":[{"name":"cam1","input":{"type":"rtsp","url":"rtsp://host/stream"}}]}"#,
+    );
+    cfg.idle_write_timeout = Duration::ZERO;
+    let err = cfg.validate().expect_err("a zero idle deadline is invalid");
+    assert!(
+        format!("{err:?}").contains("IdleWriteTimeoutSecs"),
+        "validation must name the field: {err:?}"
+    );
+    assert_eq!(ConfigField::IdleWriteTimeoutSecs.name(), "idle_write_timeout_secs");
+
+    let mut cfg = config_from_json(
+        r#"{"routes":[{"name":"cam1","input":{"type":"rtsp","url":"rtsp://host/stream"}}]}"#,
+    );
+    cfg.max_concurrent_requests_per_ip = 0;
+    let err = cfg
+        .validate()
+        .expect_err("a zero per-peer request share is invalid");
+    assert!(
+        format!("{err:?}").contains("MaxConcurrentRequestsPerIp"),
+        "validation must name the field: {err:?}"
+    );
 }

@@ -147,6 +147,9 @@ pub struct HttpLimits {
     pub request_timeout: Duration,
     /// Maximum requests serviced concurrently, across every route.
     pub max_concurrent_requests: usize,
+    /// Maximum concurrent requests from one peer IP (#4953). Keeps one
+    /// client from holding the whole ordinary pool with many h2 streams.
+    pub max_concurrent_requests_per_ip: usize,
     /// Maximum LL-HLS blocking-reload requests parked at once on any one
     /// route; each route has its own pool, so a reload flood on one route
     /// cannot shed another's.
@@ -175,6 +178,16 @@ impl HttpLimits {
     #[must_use]
     pub const fn with_max_concurrent_requests(mut self, max_concurrent_requests: usize) -> Self {
         self.max_concurrent_requests = max_concurrent_requests;
+        self
+    }
+
+    /// Replace [`Self::max_concurrent_requests_per_ip`].
+    #[must_use]
+    pub const fn with_max_concurrent_requests_per_ip(
+        mut self,
+        max_concurrent_requests_per_ip: usize,
+    ) -> Self {
+        self.max_concurrent_requests_per_ip = max_concurrent_requests_per_ip;
         self
     }
 
@@ -218,6 +231,12 @@ pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default concurrent-request bound, across every configured route.
 pub const DEFAULT_MAX_CONCURRENT_REQUESTS: usize = 4096;
 
+/// Default per-peer share of the ordinary request budget (#4953): one eighth
+/// of [`DEFAULT_MAX_CONCURRENT_REQUESTS`], so one source address cannot take
+/// the whole origin, while a many-viewer NAT still gets useful concurrency.
+pub const DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP: usize =
+    limit::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP;
+
 /// Default per-route blocking-reload bound.
 pub const DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE: usize =
     limit::DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE;
@@ -240,6 +259,7 @@ impl Default for HttpLimits {
         HttpLimits {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS,
+            max_concurrent_requests_per_ip: DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP,
             max_blocking_reloads_per_route: DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE,
             max_request_body_bytes: DEFAULT_MAX_REQUEST_BODY_BYTES,
             queue_timeout: DEFAULT_QUEUE_TIMEOUT,
@@ -258,6 +278,11 @@ impl From<&crate::config::Config> for HttpLimits {
         HttpLimits {
             request_timeout: timeout_or_default(cfg.request_timeout, DEFAULT_REQUEST_TIMEOUT),
             max_concurrent_requests: cfg.max_concurrent_requests,
+            max_concurrent_requests_per_ip: if cfg.max_concurrent_requests_per_ip == 0 {
+                DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP
+            } else {
+                cfg.max_concurrent_requests_per_ip
+            },
             max_blocking_reloads_per_route: cfg.max_blocking_reloads_per_route,
             max_request_body_bytes: cfg.max_request_body_bytes,
             queue_timeout: timeout_or_default(cfg.concurrency_queue, DEFAULT_QUEUE_TIMEOUT),
@@ -397,13 +422,7 @@ impl AppState {
 /// drives `router()` directly — a test, or an embedder's own server — gets
 /// the same bound a `serve*` entry point does.
 pub fn router(state: Arc<AppState>) -> Router {
-    let budget = limit::BudgetLimitLayer::new(
-        state.limits.max_concurrent_requests,
-        state.limits.max_blocking_reloads_per_route,
-        state.limits.queue_timeout,
-    )
-    .with_idle_write_timeout(state.limits.idle_write_timeout);
-    router_with_budget(state, budget)
+    router_with_budget(state.clone(), budget_layer_for(state.limits))
 }
 
 /// [`router`] over a caller-owned concurrency budget. The admin registry
@@ -507,6 +526,19 @@ pub fn limit_budget_test_app(ordinary: usize, queue: Duration) -> Router {
     router(Arc::new(state))
 }
 
+/// The ONE construction path for the request budget. Every server entry point
+/// (plain and admin-configured) and every router rebuild takes the layer from
+/// here, so a new limit on `HttpLimits` cannot be applied to only one of them.
+pub(crate) fn budget_layer_for(limits: HttpLimits) -> limit::BudgetLimitLayer {
+    limit::BudgetLimitLayer::new(
+        limits.max_concurrent_requests,
+        limits.max_blocking_reloads_per_route,
+        limits.queue_timeout,
+    )
+    .with_idle_write_timeout(limits.idle_write_timeout)
+    .with_max_per_peer(limits.max_concurrent_requests_per_ip)
+}
+
 /// The local address of the accepted connection, injected per connection by
 /// the server (`serve_hyper_util`; a handler reachable only through an axum
 /// `Router` has no stream to ask).
@@ -527,6 +559,8 @@ impl LocalAddr {
     }
 }
 
+/// The exact 24-byte HTTP/2 connection preface. The origin's protocol sniff
+/// reads at most this much before handing the stream to hyper-util.
 /// How long a client may take to finish its request header before the
 /// connection is closed (SP2.1). `axum::serve` sets none.
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -856,12 +890,21 @@ where
                     return;
                 }
             }
+            let shutdown = limit::ConnectionShutdown::new();
+            let stalled = shutdown.clone();
+            let svc = limit::WithConnectionShutdown::new(svc, shutdown);
             let io = TokioIo::new(stream);
             let conn = builder.serve_connection(io, TowerToHyperService::new(svc));
             // `watch` signals `graceful_shutdown` on the connection and keeps
             // awaiting it, so an in-flight response drains to completion
-            // rather than being cut when the watcher fires.
-            let _ = watcher.watch(conn).await;
+            // rather than being cut when the watcher fires. A response whose
+            // idle-write deadline fired cancels this connection instead: that
+            // drops the unread body (and its pinned bytes) and resets the h2
+            // stream rather than leaving it held by a zero send window.
+            tokio::select! {
+                () = stalled.cancelled() => {}
+                result = watcher.watch(conn) => { let _ = result; }
+            }
         });
     }
 

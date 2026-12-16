@@ -3252,6 +3252,30 @@ mod origin_tests {
                 .unwrap_or("")
         );
 
+        // Releasing the permit alone is not enough: the stalled h2 streams
+        // must actually end, or their pinned bodies stay in memory.
+        let mut ended = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !ended && tokio::time::Instant::now() < deadline {
+            let read = tokio::time::timeout(Duration::from_millis(300), socket.read(&mut buf))
+                .await
+                .unwrap_or(Ok(0))
+                .expect("read");
+            if read == 0 {
+                ended = true;
+                break;
+            }
+            for chunk in buf[..read].chunks(9) {
+                if chunk.len() == 9 && chunk[3] == 3 {
+                    ended = true;
+                }
+            }
+        }
+        assert!(
+            ended,
+            "the stalled h2 streams were not reset or closed after the deadline"
+        );
+
         token.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
     }
@@ -3332,4 +3356,5 @@ mod origin_tests {
     fn make_state_app() -> axum::Router {
         router(make_state())
     }
+
 }

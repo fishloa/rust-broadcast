@@ -2933,6 +2933,12 @@ pub struct Config {
     /// Maximum number of requests serviced concurrently, across every route
     /// — see [`crate::origin::HttpLimits::max_concurrent_requests`].
     pub max_concurrent_requests: usize,
+    /// Maximum requests one peer IP may hold at once, across every route
+    /// (#4953) — see [`crate::origin::HttpLimits::max_concurrent_requests_per_ip`].
+    /// A single peer with many h2 connections cannot take the whole ordinary
+    /// pool. Must be positive and no greater than `max_concurrent_requests`.
+    #[serde(default = "default_max_concurrent_requests_per_ip")]
+    pub max_concurrent_requests_per_ip: usize,
     /// Maximum LL-HLS blocking-reload requests parked at once on any one
     /// route — see [`crate::origin::HttpLimits::max_blocking_reloads_per_route`].
     /// Must be positive.
@@ -3232,6 +3238,13 @@ fn default_max_blocking_reloads_per_route() -> usize {
     crate::origin::DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE
 }
 
+/// Default [`Config::max_concurrent_requests_per_ip`] — one eighth of the
+/// ordinary budget, large enough for a many-viewer NAT yet unable to take the
+/// whole origin from one source address.
+fn default_max_concurrent_requests_per_ip() -> usize {
+    crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP
+}
+
 /// Default [`Config::concurrency_queue`] — the limit's own
 /// default, so the two cannot drift.
 fn default_concurrency_queue_timeout_secs() -> Duration {
@@ -3417,6 +3430,8 @@ impl Default for Config {
             routes: Vec::new(),
             request_timeout: crate::origin::DEFAULT_REQUEST_TIMEOUT,
             max_concurrent_requests: crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS,
+            max_concurrent_requests_per_ip:
+                crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP,
             max_blocking_reloads_per_route: default_max_blocking_reloads_per_route(),
             max_concurrent_warms_per_route: default_max_concurrent_warms_per_route(),
             whep_media_sockets_per_ip: default_whep_media_sockets_per_ip(),
@@ -3502,6 +3517,16 @@ impl Config {
     #[must_use]
     pub fn with_max_concurrent_requests(mut self, max_concurrent_requests: usize) -> Self {
         self.max_concurrent_requests = max_concurrent_requests;
+        self
+    }
+
+    /// Replace [`Self::max_concurrent_requests_per_ip`].
+    #[must_use]
+    pub fn with_max_concurrent_requests_per_ip(
+        mut self,
+        max_concurrent_requests_per_ip: usize,
+    ) -> Self {
+        self.max_concurrent_requests_per_ip = max_concurrent_requests_per_ip;
         self
     }
 
@@ -3844,6 +3869,12 @@ impl Config {
                 reason: "must be positive".into(),
             });
         }
+        if self.max_concurrent_requests_per_ip == 0 {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::MaxConcurrentRequestsPerIp,
+                reason: "must be positive".into(),
+            });
+        }
         if self.whep_media_sockets_per_ip == 0 {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::WhepMediaSocketsPerIp,
@@ -3894,6 +3925,12 @@ impl Config {
         if self.concurrency_queue.is_zero() || self.concurrency_queue > max_timeout() {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::ConcurrencyQueueTimeoutSecs,
+                reason: "must be a finite, positive number of seconds".into(),
+            });
+        }
+        if self.idle_write_timeout.is_zero() || self.idle_write_timeout > max_timeout() {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::IdleWriteTimeoutSecs,
                 reason: "must be a finite, positive number of seconds".into(),
             });
         }
