@@ -40,7 +40,11 @@
 use alloc::vec::Vec;
 
 use crate::annexb::{iter_annexb_nals, iter_length_prefixed_nals};
-use crate::bitreader::BitReader;
+#[cfg(feature = "h264")]
+use crate::bitreader::SLICE_PEEK_BYTES;
+#[cfg(any(feature = "h264", feature = "hevc"))]
+use crate::bitreader::SPS_PEEK_BYTES;
+use crate::bitreader::{BitReader, PPS_PEEK_BYTES};
 use crate::rbsp::{EMULATION_BYTE_RUN_LEN, EMULATION_PREVENTION_BYTE};
 use broadcast_core::wire::Reader;
 
@@ -503,15 +507,15 @@ const AVC_LEVEL_IDC_BITS: usize = 8;
 /// `seq_parameter_set_id`: 24 fixed bits then three Exp-Golomb codes, none of
 /// which looks past bit 130.
 #[cfg(feature = "h264")]
-const AVC_SPS_ID_PREFIX_BYTES: usize = 32;
+const AVC_SPS_ID_PREFIX_BYTES: usize = SPS_PEEK_BYTES;
 /// RBSP bytes of an H.264 slice NAL prefix that are unescaped to reach
 /// `pic_parameter_set_id`: three Exp-Golomb codes, at most bit 130 (the bound
 /// `slice_header` uses).
 #[cfg(feature = "h264")]
-const AVC_SLICE_HEADER_PREFIX_BYTES: usize = 64;
+const AVC_SLICE_HEADER_PREFIX_BYTES: usize = SLICE_PEEK_BYTES;
 /// RBSP bytes of an H.264 PPS prefix that are unescaped to reach
 /// `seq_parameter_set_id`: two Exp-Golomb codes, at most bit 66.
-const AVC_PPS_ID_PREFIX_BYTES: usize = 16;
+const AVC_PPS_ID_PREFIX_BYTES: usize = PPS_PEEK_BYTES;
 /// Largest `sps_seq_parameter_set_id` / `pps_pic_parameter_set_id` /
 /// `pps_seq_parameter_set_id` an H.265 stream codes in `ue(v)` (§7.4.3.2.1:
 /// 0..=15).
@@ -520,7 +524,7 @@ const HEVC_PARAMETER_SET_ID_MAX: u64 = 15;
 /// Bytes of an H.265 parameter set's RBSP prefix that are unescaped to reach
 /// its first two Exp-Golomb codes: they never look past bit 130.
 #[cfg(feature = "hevc")]
-const HEVC_ID_PREFIX_BYTES: usize = 32;
+const HEVC_ID_PREFIX_BYTES: usize = SPS_PEEK_BYTES;
 /// `u(4)` `sps_video_parameter_set_id` (H.265 §7.3.2.2.1).
 #[cfg(feature = "hevc")]
 const HEVC_SPS_VPS_ID_BITS: usize = 4;
@@ -555,7 +559,7 @@ fn parameter_set_id(value: u64) -> Option<u8> {
 pub fn avc_sps_id(nal: &[u8]) -> Option<u8> {
     let end = nal.len().min(AVC_NAL_HEADER_LEN + AVC_SPS_ID_PREFIX_BYTES);
     let body = nal.get(AVC_NAL_HEADER_LEN..end)?;
-    let mut r = BitReader::with_unescape(body, "H.264 SPS").ok()?;
+    let mut r = BitReader::with_unescape_prefix(body, "H.264 SPS").ok()?;
     r.read_bits(AVC_PROFILE_IDC_BITS, "profile_idc").ok()?;
     r.read_bits(AVC_CONSTRAINT_FLAGS_BITS, "constraint_set_flags")
         .ok()?;
@@ -576,7 +580,7 @@ pub fn pps_pic_parameter_set_id(codec: NalCodec, nal: &[u8]) -> Option<u64> {
     };
     let end = nal.len().min(header_len + AVC_PPS_ID_PREFIX_BYTES);
     let body = nal.get(header_len..end)?;
-    let mut r = BitReader::with_unescape(body, "PPS").ok()?;
+    let mut r = BitReader::with_unescape_prefix(body, "PPS").ok()?;
     r.read_ue("pic_parameter_set_id").ok()
 }
 
@@ -587,7 +591,7 @@ pub fn pps_pic_parameter_set_id(codec: NalCodec, nal: &[u8]) -> Option<u64> {
 pub fn avc_pps_ids(nal: &[u8]) -> Option<(u8, u8)> {
     let end = nal.len().min(AVC_NAL_HEADER_LEN + AVC_PPS_ID_PREFIX_BYTES);
     let body = nal.get(AVC_NAL_HEADER_LEN..end)?;
-    let mut r = BitReader::with_unescape(body, "H.264 PPS").ok()?;
+    let mut r = BitReader::with_unescape_prefix(body, "H.264 PPS").ok()?;
     let pps_id = u8::try_from(r.read_ue("pic_parameter_set_id").ok()?).ok()?;
     let sps_id = u8::try_from(r.read_ue("seq_parameter_set_id").ok()?).ok()?;
     Some((pps_id, sps_id))
@@ -602,7 +606,7 @@ pub fn avc_slice_pps_id(nal: &[u8]) -> Option<u8> {
         .len()
         .min(AVC_NAL_HEADER_LEN + AVC_SLICE_HEADER_PREFIX_BYTES);
     let body = nal.get(AVC_NAL_HEADER_LEN..end)?;
-    let mut r = BitReader::with_unescape(body, "H.264 slice header").ok()?;
+    let mut r = BitReader::with_unescape_prefix(body, "H.264 slice header").ok()?;
     r.read_ue("first_mb_in_slice").ok()?;
     r.read_ue("slice_type").ok()?;
     u8::try_from(r.read_ue("pic_parameter_set_id").ok()?).ok()
@@ -639,8 +643,9 @@ pub fn hevc_pps_ids(nal: &[u8]) -> Option<(u8, u8)> {
     if nal.first()? & HEVC_NAL_LAYER_ID_LOW_BIT != HEVC_BASE_LAYER_ID {
         return None;
     }
-    let body = nal.get(HEVC_NAL_HEADER_LEN..)?;
-    let mut r = BitReader::with_unescape(body, "H.265 PPS").ok()?;
+    let end = nal.len().min(HEVC_NAL_HEADER_LEN + PPS_PEEK_BYTES);
+    let body = nal.get(HEVC_NAL_HEADER_LEN..end)?;
+    let mut r = BitReader::with_unescape_prefix(body, "H.265 PPS").ok()?;
     let pps_id = parameter_set_id(r.read_ue("pps_pic_parameter_set_id").ok()?)?;
     let sps_id = parameter_set_id(r.read_ue("pps_seq_parameter_set_id").ok()?)?;
     Some((pps_id, sps_id))
@@ -657,7 +662,8 @@ pub fn hevc_slice_pps_id(nal: &[u8]) -> Option<u8> {
     }
     let end = nal.len().min(HEVC_NAL_HEADER_LEN + HEVC_ID_PREFIX_BYTES);
     let mut r =
-        BitReader::with_unescape(nal.get(HEVC_NAL_HEADER_LEN..end)?, "H.265 slice header").ok()?;
+        BitReader::with_unescape_prefix(nal.get(HEVC_NAL_HEADER_LEN..end)?, "H.265 slice header")
+            .ok()?;
     if !r.read_flag("first_slice_segment_in_pic_flag").ok()? {
         return None;
     }
@@ -1315,7 +1321,7 @@ fn avc_is_i_slice(nal: &[u8]) -> bool {
     // unescape to at least 22 (at most one `emulation_prevention_three_byte`
     // per three bytes), and the RBSP of a prefix is a prefix of the RBSP, so
     // the answer is the same as unescaping all of it.
-    let Ok(mut r) = BitReader::with_unescape(
+    let Ok(mut r) = BitReader::with_unescape_prefix(
         &nal[1..nal.len().min(1 + SLICE_HEADER_PREFIX)],
         "AVC slice header",
     ) else {
