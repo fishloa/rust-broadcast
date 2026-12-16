@@ -217,6 +217,26 @@ fn set_part_target_raises_the_rendered_part_target() {
 }
 
 #[test]
+fn set_part_target_never_shrinks_after_a_reconnect() {
+    let (trunk, writer) = new_trunk(8);
+    let o = origin(&trunk, 8, true);
+    publish(&writer, 1, 4, false);
+    o.set_part_target(Duration::from_secs(1));
+    assert!(playlist(&o).contains("#EXT-X-PART-INF:PART-TARGET=1\n"));
+
+    o.set_part_target(Duration::from_millis(600));
+    let body = playlist(&o);
+    assert!(
+        body.contains("#EXT-X-PART-INF:PART-TARGET=1\n"),
+        "reconnect must not shrink PART-TARGET: {body}"
+    );
+    assert!(
+        !body.contains("PART-TARGET=0.6"),
+        "reconnect announced a smaller PART-TARGET: {body}"
+    );
+}
+
+#[test]
 fn the_hold_back_is_three_times_the_largest_sibling_part_target() {
     let (own_trunk, own_writer) = new_trunk(8);
     let (sibling_trunk, _sibling_writer) = new_trunk(8);
