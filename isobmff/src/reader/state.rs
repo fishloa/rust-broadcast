@@ -99,7 +99,7 @@ pub(super) struct FragmentState {
     pub(super) tried_mdats: usize,
     pub(super) before: Vec<crate::box_support::OpaqueBox>,
     pub(super) before_split: usize,
-    pub(super) layout: Option<crate::frag_layout::FragmentLayout>,
+    pub(super) layout: Option<alloc::sync::Arc<crate::frag_layout::FragmentLayout>>,
 }
 
 impl FragmentState {
@@ -220,7 +220,8 @@ pub(super) enum Unresolved {
 /// A fragment whose samples are resolved and waiting to be handed out.
 #[derive(Debug)]
 pub(super) struct ReadyFragment {
-    pub(super) info: FragmentInfo,
+    pub(super) info: Option<FragmentInfo>,
+    pub(super) moof_offset: u64,
     pub(super) prelude: Vec<FragmentPrelude>,
     pub(super) samples: Vec<SampleRef>,
     pub(super) next: usize,
@@ -303,7 +304,7 @@ pub struct Reader {
     pub(super) pending_prelude: Vec<FragmentPrelude>,
     pub(super) identified_media: Vec<IdentifiedMediaData>,
     pub(super) sample_references: Vec<Vec<DataReferenceBase>>,
-    pub(super) warnings: Vec<Warning>,
+    pub(super) warnings: VecDeque<Warning>,
     pub(super) reports: VecDeque<broadcast_core::damage::Damage>,
     pub(super) deferred_warning: Option<Warning>,
     pub(super) scan: Option<Scan>,
@@ -337,8 +338,9 @@ pub struct Reader {
     pub(super) first_sidx: Option<OpaqueBox>,
     pub(super) first_ssix: Option<OpaqueBox>,
     pub(super) last_ssix_offset: Option<u64>,
-    pub(super) seen_sidx_times: Vec<u64>,
-    pub(super) seen_sidx_offsets: Vec<u64>,
+    pub(super) seen_sidx_times: BTreeMap<u64, u32>,
+    pub(super) seen_sidx_offsets: BTreeMap<u64, u32>,
+    pub(super) sidx_offset_high: Option<u64>,
     pub(super) between: Vec<crate::box_support::OpaqueBox>,
     pub(super) pre_moov_between: usize,
     pub(super) between_at_mdat: usize,

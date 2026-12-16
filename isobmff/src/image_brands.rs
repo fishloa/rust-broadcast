@@ -392,6 +392,14 @@ pub enum ImageFinding {
         /// The extent's declared length.
         length: u64,
     },
+    /// An item's `ipma` repeats one property index; the association is kept
+    /// once and the repetition is reported.
+    RepeatedPropertyAssociation {
+        /// The item whose association repeated.
+        item: crate::item::ItemId,
+        /// The repeated 1-based property index.
+        index: crate::item::PropertyIndex,
+    },
     /// A box declared more bytes than the input holds; it was read to the end
     /// of the input and the cut is reported.
     TruncatedBox {
@@ -425,6 +433,7 @@ impl ImageFinding {
             Self::RegionNamesMissingImage { .. } => "region-names-missing-image",
             Self::RegionMaskReferenceCount { .. } => "region-mask-reference-count",
             Self::ItemDataDropped { .. } => "item-data-dropped",
+            Self::RepeatedPropertyAssociation { .. } => "repeated-property-association",
             Self::TruncatedBox { .. } => "truncated-box",
             Self::GainMapZeroDenominator { .. } => "tmap-zero-denominator",
             Self::UnrepresentableBox { .. } => "unrepresentable-box",

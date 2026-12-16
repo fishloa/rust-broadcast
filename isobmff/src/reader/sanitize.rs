@@ -137,7 +137,7 @@ pub(super) const SANITIZE_CONTAINERS: &[[u8; BOX_TYPE_SIZE]] = &[
 pub(super) const META: [u8; BOX_TYPE_SIZE] = *b"meta";
 
 /// Repair the faults a permissive `moov` walk tolerates.
-pub(super) fn sanitize_moov(data: &mut [u8], base: u64, warnings: &mut Vec<Warning>) {
+pub(super) fn sanitize_moov(data: &mut [u8], base: u64, warnings: &mut VecDeque<Warning>) {
     // The `moov`'s own size field may be the damaged one: the walk clamped the
     // box to the bytes the input holds, so the bytes are made to say the same.
     if data.len() >= BOX_HEADER_MIN_SIZE {
@@ -149,7 +149,7 @@ pub(super) fn sanitize_moov(data: &mut [u8], base: u64, warnings: &mut Vec<Warni
             let mut fourcc = [0u8; BOX_TYPE_SIZE];
             fourcc.copy_from_slice(&data[BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE]);
             data[0..BOX_TYPE_OFFSET].copy_from_slice(&len.to_be_bytes());
-            warnings.push(Warning::ClampedBox {
+            warnings.push_back(Warning::ClampedBox {
                 box_type: fourcc,
                 offset: base,
             });
@@ -166,7 +166,7 @@ pub(super) fn clamp_children(
     start: usize,
     end: usize,
     base: u64,
-    warnings: &mut Vec<Warning>,
+    warnings: &mut VecDeque<Warning>,
     depth: u32,
 ) {
     if depth > SANITIZE_MAX_DEPTH {
@@ -195,7 +195,7 @@ pub(super) fn clamp_children(
                 return;
             };
             data[at..at + BOX_TYPE_OFFSET].copy_from_slice(&clamped32.to_be_bytes());
-            warnings.push(Warning::ClampedBox {
+            warnings.push_back(Warning::ClampedBox {
                 box_type: fourcc,
                 offset: base.saturating_add(u64::try_from(at).unwrap_or(u64::MAX)),
             });

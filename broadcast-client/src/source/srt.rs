@@ -159,15 +159,16 @@ impl SrtCaller {
     }
 
     /// The host has connected a socket: open the caller link on it.
-    pub(crate) fn on_connected(&mut self, now_us: u64) {
+    pub(crate) fn on_connected(&mut self, now_us: u64) -> Result<(), srt_runtime::Error> {
         if self.link.is_some() {
-            return;
+            return Ok(());
         }
-        let mut link = Box::new(CallerLink::new(&self.params(), self.seed(), self.attempt));
+        let mut link = Box::new(CallerLink::new(&self.params(), self.seed(), self.attempt)?);
         let now = Instant::from_micros(now_us);
         link.connect(now);
         link.flush(now, &mut self.out.sends);
         self.link = Some(link);
+        Ok(())
     }
 
     pub(crate) fn on_datagram(&mut self, bytes: &[u8], now_us: u64) {

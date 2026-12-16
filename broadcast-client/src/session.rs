@@ -757,10 +757,21 @@ impl Session {
                 Instant::from_micros(self.now_us),
             );
             self.drain_source();
-            if let Some(d) = self.datagram.as_mut() {
-                d.on_connected(self.now_us);
-            }
+            let link_error = if let Some(d) = self.datagram.as_mut() {
+                d.on_connected(self.now_us).err()
+            } else {
+                None
+            };
             self.datagram_effects(self.now_us);
+            if let Some(error) = link_error {
+                self.on_closed(
+                    conn,
+                    Some(TransportError::Other {
+                        reason: error.to_string(),
+                    }),
+                    Instant::from_micros(self.now_us),
+                );
+            }
         }
     }
 

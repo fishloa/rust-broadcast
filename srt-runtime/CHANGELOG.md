@@ -6,12 +6,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `CallerLink::new` now returns `Result<Self, Error>` and refuses a seed shorter than `link::MIN_KEY_REFRESH_SEED_LEN` when encryption is configured (`Error::SeedTooShort`). Callers must handle the error; the session seed must come from a cryptographically secure generator and be full length before any key is derived. `CallerParams::key_refresh_seed` is the seed for directly built `Link`s only; `CallerLink` replaces it with its per-attempt derivation (#4935).
 ### Fixed
-
+- Reconnects of one caller session no longer reuse AES-CTR keystreams after a key refresh: `CallerLink` derives its refresh seed from the session seed and the attempt number, so each attempt's refreshed SEK and salt are unique (#4935).
 - An out-of-memory path in the ARQ receiver: a sequence at the half-range tie could open a gap spanning almost the whole 31-bit space and enumerate it into the loss list; every gap is now bounded by the caller's flow window before enumeration (#4959).
-
 ### Added
-
 - New fuzz target `sec_srt_link` completes an HSv5 handshake and drives the established `Link` receive and send paths (ARQ, TSBPD, NAK retransmit, ACK feedback) with length-delimited datagrams and monotonic clock steps through an entry shared with the crate seed test (#4944).
 
 ### Changed
