@@ -45,7 +45,9 @@ const AES_256_SEK_LEN: usize = 32;
 
 const LABEL_CONNECTION_SALT: &[u8] = b"srt-salt";
 const LABEL_CONNECTION_SEK: &[u8] = b"srt-sek";
+#[cfg(feature = "link")]
 const LABEL_REFRESH_SALT: &[u8] = b"srt-refresh-salt";
+#[cfg(feature = "link")]
 const LABEL_REFRESH_SEK: &[u8] = b"srt-refresh-sek";
 
 /// The value `seed` derives under `label` for `input`: `SHA-256(seed || label || input)`.
@@ -74,6 +76,7 @@ pub(crate) enum KeyPurpose {
     /// The initial key a handshake sends (§6.1.5).
     Connection,
     /// A refreshed key a link announces (§6.1.6).
+    #[cfg(feature = "link")]
     Refresh,
 }
 
@@ -108,6 +111,7 @@ pub(crate) fn stream_keys(
 ) -> StreamKeys {
     let (salt_label, sek_label) = match purpose {
         KeyPurpose::Connection => (LABEL_CONNECTION_SALT, LABEL_CONNECTION_SEK),
+        #[cfg(feature = "link")]
         KeyPurpose::Refresh => (LABEL_REFRESH_SALT, LABEL_REFRESH_SEK),
     };
     let mut salt_digest = Zeroizing::new(derive(seed, salt_label, input));
@@ -213,6 +217,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "link")]
     fn connection_and_refresh_keys_never_meet() {
         let connection = stream_keys(b"0123456789abcdef", KeyPurpose::Connection, b"x", 16);
         let refresh = stream_keys(b"0123456789abcdef", KeyPurpose::Refresh, b"x", 16);
