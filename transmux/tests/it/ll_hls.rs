@@ -3209,3 +3209,88 @@ fn a_follower_part_after_a_silent_segment_does_not_span_the_silence() {
         );
     }
 }
+
+/// #4980: the stream's first reorder groups (three 30 fps frames, 100 ms)
+/// fit the 100 ms part target, later ones (six frames, 200 ms) do not, so no
+/// part boundary inside the target is reorder closed there. The part used to
+/// run on to the group's end and state 200 ms, over `PART-TARGET`; it now ends
+/// inside the group at the target, states its samples' summed durations (RFC
+/// 8216bis section 3: a segment's duration is the total presentation duration
+/// of its samples) and the parts add up.
+#[test]
+fn a_reorder_group_longer_than_the_target_is_cut_inside() {
+    let mut presentation = vec![0];
+    for group in 0..6 {
+        presentation.extend(closed_only_at_group_end(1 + group * 3, 3));
+    }
+    for group in 0..4 {
+        presentation.extend(closed_only_at_group_end(19 + group * 6, 6));
+    }
+    let parts = cut_reordered(
+        &presentation,
+        0,
+        Duration::from_secs(2),
+        Duration::from_millis(100),
+    );
+    let target = Duration::from_millis(100);
+    for (n, part) in parts.iter().enumerate() {
+        assert!(
+            part.duration <= target,
+            "part {n} states {:?}, over the {target:?} part target",
+            part.duration
+        );
+        let summed = Duration::from_nanos(
+            (part.samples.len() as u64 * FRAME as u64) * 1_000_000_000 / 90_000,
+        );
+        assert!(part.duration.abs_diff(summed) < Duration::from_micros(1));
+    }
+    let carried: usize = parts.iter().map(|p| p.samples.len()).sum();
+    assert_eq!(
+        carried,
+        presentation.len() + 1,
+        "every sample is in a part, with the sync frame after them: the 2 s segment target is not reached"
+    );
+}
+
+/// #4980: every reorder group (six 30 fps frames, 200 ms) is longer than the
+/// configured 100 ms part target. The first groups show it, so the segmenter
+/// states a `PART-TARGET` of one group (RFC 8216bis section 4.4.4.9: a part
+/// lasts at most the Part Target Duration the playlist states) and every part
+/// is one whole group that presents one stretch of time, where parts of 200 ms
+/// overran a 100 ms target before.
+#[test]
+fn reorder_groups_longer_than_the_target_set_the_part_target() {
+    let mut presentation = Vec::new();
+    for group in 0..8 {
+        presentation.extend(closed_only_at_group_end(group * 6, 6));
+    }
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track()],
+        timescale(1000),
+        Duration::from_secs(4),
+        Duration::from_millis(100),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    for (i, pts) in presentation.iter().enumerate() {
+        seg.push(
+            TrackId::new(1),
+            reordered_sample(i as u8, i as i64, *pts, i == 0),
+        )
+        .unwrap();
+    }
+    seg.flush().unwrap();
+    assert_eq!(seg.part_target(), Duration::from_millis(200));
+    let parts = seg.take_ready_parts();
+    let segments = seg.take_ready_segments();
+    test_harness::ll_hls::assert_parts_fit(
+        "six-frame groups",
+        &parts,
+        &segments,
+        seg.part_target(),
+    );
+    for part in &parts {
+        assert!(part.finding.is_none(), "{:?}", part.finding);
+        assert_eq!(part_sample_count(&part.bytes, 1), 6, "one whole group");
+    }
+}
