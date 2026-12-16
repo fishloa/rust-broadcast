@@ -118,7 +118,7 @@ impl SrtCaller {
     /// The parameters the link opens with: the handshake this side advertises (latency, stream id
     /// and §6 cipher), the caller's time bounds, and the payload check that keeps a datagram which
     /// is not whole transport packets out of the demuxer.
-    fn params(&self) -> CallerParams {
+    fn params(&self) -> Result<CallerParams, srt_runtime::Error> {
         let mut config = HandshakeConfig::for_profile(self.profile)
             .with_latency(self.config.latency)
             .with_mtu(self.config.mtu)
@@ -136,6 +136,7 @@ impl SrtCaller {
                 SrtKeyLength::Aes256 => EncryptionField::Aes256,
             });
         }
+        let encryption_field = config.encryption_field;
         let params = CallerParams::new(
             config,
             0,
@@ -151,10 +152,10 @@ impl SrtCaller {
         )
         .with_payload_admits(|payload| is_aligned_ts(payload, SyncCheck::Every));
         match &self.config.encryption {
-            Some(enc) => params
+            Some(enc) => Ok(params
                 .with_cleartext_refused()
-                .with_passphrase(enc.passphrase().to_vec()),
-            None => params,
+                .with_passphrase(enc.passphrase().to_vec(), encryption_field)?),
+            None => Ok(params),
         }
     }
 
@@ -163,9 +164,10 @@ impl SrtCaller {
         if self.link.is_some() {
             return Ok(());
         }
-        let mut link = Box::new(CallerLink::new(&self.params(), self.seed(), self.attempt)?);
+        let params = self.params()?;
+        let mut link = Box::new(CallerLink::new(&params, self.seed(), self.attempt)?);
         let now = Instant::from_micros(now_us);
-        link.connect(now);
+        link.connect(now)?;
         link.flush(now, &mut self.out.sends);
         self.link = Some(link);
         Ok(())
