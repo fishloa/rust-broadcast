@@ -64,6 +64,7 @@ url               = { version = "2", optional = true }
 percent-encoding  = { version = "2", optional = true }
 
 [dev-dependencies]
+test-alloc   = { path = "../test-alloc" }
 test-fixtures = { path = "../test-fixtures" }
 serde_json = { workspace = true }
 # `test-util` for the paused, manually advanced clock the adapter tests use

@@ -107,6 +107,10 @@ TARGETS: dict[str, dict] = {
     "rist_tunnel": {"recipes": (("udp", "any"),)},
     "rmt_flute": {"recipes": (("bin", "flute"),)},
     "rtcp_packet": {"recipes": (("udp", "rtcp"),)},
+    # Empty recipes: `seed-corpus.py` writes scripted session seeds from the
+    # RTMP publish capture and the SRT datagram fixtures (#4944).
+    "sec_rtmp_server_post_hs": {"recipes": ()},
+    "sec_srt_link": {"recipes": ()},
     "rtmp_chunk_amf0": {"recipes": (("flv_tag", "script"),)},
     "rtmp_ertmp_tags": {"recipes": (("flv_head", ""),)},
     "rtmp_flv_tags": {"recipes": (("flv_head", ""),)},
