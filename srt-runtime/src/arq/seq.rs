@@ -37,6 +37,14 @@ pub fn seq_next(seq: u32) -> u32 {
     seq_add(seq, 1)
 }
 
+/// Forward distance from `from` to `to` in the 31-bit sequence space, in
+/// `0..=2^31-1`. Unlike the signed distance this never wraps a half-space
+/// jump into a negative value.
+#[must_use]
+pub fn seq_forward(from: u32, to: u32) -> u32 {
+    SPACE.forward(u64::from(from), u64::from(to)) as u32
+}
+
 /// Signed circular distance `a - b` in the 31-bit sequence space, in
 /// `(-2^30, 2^30]`. Positive means `a` is ahead of `b`.
 pub fn seq_diff(a: u32, b: u32) -> i32 {

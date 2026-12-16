@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import os
 import pathlib
+import struct
 import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -724,8 +725,76 @@ def main() -> int:
     return 0
 
 
+def srt_data_packet(seq: int, payload: bytes) -> bytes:
+    """One SRT data datagram addressed to the link's own socket id (#4944)."""
+    header = struct.pack(">IIII", seq & 0x7FFFFFFF, 0xE0000000, 0, 0x22222222)
+    return header + payload
+
+
+def srt_record(datagram: bytes, step: int, send: bool = False) -> bytes:
+    """Length, clock step and datagram, in the format `sec_srt_link` reads."""
+    body = datagram[:63]
+    return bytes([len(body) | (0x80 if send else 0), step]) + body
+
+
+def seed_ingest_sessions(check_only: bool) -> dict[str, int]:
+    """Mode/config header plus post-handshake bytes for the two ingest targets (#4944)."""
+    results: dict[str, int] = {}
+    keep: dict[str, set[str]] = {}
+    rtmp = REPO / "fixtures/rtmp/obs-publish.bin"
+    if not rtmp.exists():
+        results["sec_rtmp_server_post_hs"] = 0
+    else:
+        out = CORPUS_ROOT / "sec_rtmp_server_post_hs"
+        if check_only:
+            results["sec_rtmp_server_post_hs"] = 2
+        else:
+            out.mkdir(parents=True, exist_ok=True)
+            body = rtmp.read_bytes()[3073:]
+            keep["sec_rtmp_server_post_hs"] = set()
+            for mode in (0, 2):
+                name = f"scenario_mode{mode}"
+                keep["sec_rtmp_server_post_hs"].add(name)
+                (out / name).write_bytes(bytes([mode]) + body)
+            results["sec_rtmp_server_post_hs"] = 2
+
+    srt = REPO / "fixtures/srt/libsrt-keepalive.bin"
+    header = bytes([120, 150, 50, 80, 4, 7])
+    gap_header = bytes([1, header[1], header[2], header[3], header[4], header[5]])
+    scenarios = {
+        "synthetic_arq": gap_header
+        + srt_record(srt_data_packet(7, b"one"), 4)
+        + srt_record(srt_data_packet(8, b"two"), 4)
+        + srt_record(srt_data_packet(10, b"gap"), 4, send=True)
+        + srt_record(srt_data_packet(9, b"recovered"), 4),
+    }
+    if srt.exists() and not check_only:
+        scenarios["fixture_keepalive"] = header + srt_record(srt.read_bytes(), 4)
+    out = CORPUS_ROOT / "sec_srt_link"
+    if check_only:
+        results["sec_srt_link"] = 2 if srt.exists() else 1
+    else:
+        out.mkdir(parents=True, exist_ok=True)
+        keep["sec_srt_link"] = set()
+        for name, blob in scenarios.items():
+            file_name = f"scenario_{name}"
+            keep["sec_srt_link"].add(file_name)
+            (out / file_name).write_bytes(blob)
+        results["sec_srt_link"] = len(scenarios)
+    if not check_only:
+        for target, names in keep.items():
+            out = CORPUS_ROOT / target
+            for path in out.glob("scenario_*"):
+                if path.name not in names:
+                    path.unlink()
+    return results
+
+
 def legacy(check_only: bool) -> list[str]:
     all_missing: list[str] = []
+    for target, count in seed_ingest_sessions(check_only).items():
+        if not check_only:
+            print(f"{target}: {count} session seeds")
     scripted = seed_scripts("broadcast_client", check_only)
     if not check_only:
         print(f"broadcast_client: {scripted} scripted scenario seeds")
