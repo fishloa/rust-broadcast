@@ -117,6 +117,10 @@ struct TrackMux {
     /// A held fragment the next one starts less than this after goes up
     /// with it.
     sliver: Duration,
+    /// Where the track's timeline stood when the source signalled a
+    /// discontinuity: a fragment that starts before it and one that starts
+    /// from it on never go up as one segment (#4989).
+    seam: Option<u64>,
     /// A track added mid-session sends its first fragment at once: the
     /// manifest that names it goes up on that fragment (§6.2 item 16g).
     flush_first: bool,
@@ -365,6 +369,10 @@ fn send_held(
 /// A sliver the next fragment starts just after goes up with it too, also
 /// across a whole second or a re-anchored timeline: a receiver that numbers
 /// by the nearest segment boundary gives the two the same number (#4976).
+/// Neither merge crosses a discontinuity the source signalled: the decode
+/// timeline may jump there, and one segment never holds the jump. A sliver
+/// that ends the old timeline goes up with the fragment before it instead
+/// (#4989).
 fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant) -> usize {
     let mut outputs = Vec::new();
     while let Some(output) = state.mux.poll() {
@@ -379,17 +387,22 @@ fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant
     }
     let mut segments = 0;
     let mut produced = 0;
+    let mut seam_reached = false;
     for output in outputs {
         match output {
             MuxOutput::Init(bytes) => sender.on_header(&state.id, bytes, now),
             MuxOutput::Segment(segment) => {
                 let summary = &segment.summary;
                 let duration = ticks_to_duration(summary.duration, summary.timescale);
+                let length = summary.duration;
                 let slate = std::mem::take(&mut state.slate);
                 let start = crate::ingest::cmaf_sender::first_decode_time(&segment.bytes)
                     .unwrap_or_default();
                 let number = start / u64::from(state.spec.timescale.get());
                 produced += 1;
+                if state.seam.is_some_and(|seam| start >= seam) {
+                    seam_reached = true;
+                }
                 let current = HeldSegment {
                     bytes: segment.bytes.clone(),
                     duration,
@@ -402,7 +415,14 @@ fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant
                         start.saturating_sub(previous.start),
                         state.spec.timescale.get(),
                     );
-                    if previous.number == number || apart < state.sliver {
+                    let across = state
+                        .seam
+                        .is_some_and(|seam| previous.start < seam && start >= seam);
+                    let closes = state
+                        .seam
+                        .is_some_and(|seam| start < seam && start.saturating_add(length) >= seam);
+                    let tail = closes && duration < state.sliver;
+                    if !across && (previous.number == number || apart < state.sliver || tail) {
                         let mut bytes = previous.bytes.to_vec();
                         bytes.extend_from_slice(&current.bytes);
                         held = Some(HeldSegment {
@@ -427,6 +447,9 @@ fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant
         segments += 1;
     }
     state.held = held;
+    if seam_reached {
+        state.seam = None;
+    }
     if produced > 0 {
         state.open = None;
     }
@@ -518,6 +541,7 @@ impl CmafSource {
                 gate: SyncGate::new(video),
                 held: None,
                 sliver: self.target / SLIVER_TARGET_DIVISOR,
+                seam: None,
                 flush_first: !self.muxes.is_empty(),
                 sequence: FIRST_FRAGMENT,
                 offset: None,
@@ -558,10 +582,12 @@ impl CmafSource {
             return;
         };
         let (old, new) = (state.spec.timescale.get(), spec.timescale.get());
-        state.end = state.end.map(|end| {
-            let scaled = (u128::from(end) * u128::from(new)).div_ceil(u128::from(old.max(1)));
+        let rescale = |at: u64| {
+            let scaled = (u128::from(at) * u128::from(new)).div_ceil(u128::from(old.max(1)));
             u64::try_from(scaled).unwrap_or(u64::MAX)
-        });
+        };
+        state.end = state.end.map(rescale);
+        state.seam = state.seam.map(rescale);
         state.video = track.media == CmafMedia::Video;
         state.gate = SyncGate::new(state.video);
         state.mux = mux;
@@ -880,6 +906,7 @@ impl CmafSource {
         for state in self.muxes.values_mut() {
             state.offset = None;
             state.rebase = true;
+            state.seam = state.end;
         }
         self.on_lost(now);
     }

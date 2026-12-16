@@ -831,3 +831,97 @@ fn a_sliver_at_a_wrap_never_goes_up_on_its_own() {
         slivers.first()
     );
 }
+
+/// The `tfdt` of every fragment in an uploaded segment.
+fn fragment_starts(segment: &[u8]) -> Vec<u64> {
+    let mut starts = Vec::new();
+    let mut offset = 0;
+    for item in isobmff::BoxIter::new(segment).filter_map(Result::ok) {
+        let size = item.header.size as usize;
+        if item.header.box_type.is(b"moof") {
+            starts.push(tfdt(&segment[offset..offset + size]));
+        }
+        offset += size;
+    }
+    starts
+}
+
+/// #4989: a fragment held back at a signalled discontinuity never goes up
+/// together with the first fragment of the new timeline, even when that
+/// one starts less than half a target later. With 1 s GOPs and a 2 s
+/// target the video is cut at 2 s; three frames of the next fragment are
+/// open when the source's timeline starts again, and the new timeline is
+/// anchored 200 ms after the old one ended. No uploaded segment holds
+/// fragments from both sides of the jump, and the old timeline's
+/// three-frame tail does not go up on its own either: it goes up with the
+/// fragment before it (#4976).
+#[test]
+fn a_held_fragment_never_merges_across_a_signalled_discontinuity() {
+    let ts = test_fixtures::read("ts/h264-aac.ts");
+    let collected = test_harness::collect::media_from_ts(&ts).expect("demux");
+    let video = collected
+        .tracks
+        .iter()
+        .find(|t| t.spec.config.is_video())
+        .expect("video");
+    let scale = video.spec.timescale.get();
+    let id = video.spec.track_id;
+    let mut s = source_with(
+        std::slice::from_ref(&video.spec),
+        CmafNaming::Manifest,
+        Duration::ZERO,
+    );
+    let before = 53_u64;
+    let jump = 200_u64;
+    for (n, sample) in synthetic(scale, 25, 0, before as usize)
+        .into_iter()
+        .enumerate()
+    {
+        s.on_sample(id, sample, at(n as u64 * 40));
+    }
+    let (mut sent, _) = drain(&mut s, at(before * 40));
+    s.on_discontinuity(at(before * 40));
+    let resumed = before * 40 + jump;
+    for (n, sample) in synthetic(scale, 25, 0, 100).into_iter().enumerate() {
+        s.on_sample(id, sample, at(resumed + n as u64 * 40));
+    }
+    let end = resumed + 100 * 40;
+    s.finish(at(end));
+    sent.extend(drain(&mut s, at(end)).0);
+    assert!(
+        events(&mut s)
+            .iter()
+            .any(|e| matches!(e, CmafSourceEvent::Discontinuity { .. })),
+        "the jump is a discontinuity"
+    );
+    let ticks = |ms: u64| WALL as u64 * u64::from(scale) + ms * u64::from(scale) / 1000;
+    let seam = ticks(resumed);
+    let out = pushed(&sent, "video1");
+    let fragments: Vec<Vec<u64>> = out
+        .segments
+        .iter()
+        .map(|(_, b)| fragment_starts(b))
+        .collect();
+    assert!(
+        fragments.iter().any(|f| f.contains(&ticks(2000))),
+        "the old timeline's tail went up: {fragments:?}"
+    );
+    assert!(
+        fragments.iter().any(|f| f.first() == Some(&seam)),
+        "the new timeline starts a segment: {fragments:?}"
+    );
+    for f in &fragments {
+        assert!(
+            f.iter().all(|t| *t < seam) || f.iter().all(|t| *t >= seam),
+            "a segment holds the jump: {fragments:?}"
+        );
+    }
+    let starts: Vec<u64> = fragments.iter().map(|f| f[0]).collect();
+    let shortest = u64::from(scale) * (TARGET / 2).as_millis() as u64 / 1000;
+    assert!(
+        starts[..starts.len() - 1]
+            .windows(2)
+            .all(|w| w[1] - w[0] >= shortest),
+        "no sliver goes up on its own: {fragments:?}"
+    );
+}
