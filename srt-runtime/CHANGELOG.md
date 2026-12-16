@@ -12,7 +12,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- New fuzz target `sec_srt_link` completes an HSv5 handshake and drives the established `Link` (ARQ, TSBPD, control feedback) with arbitrary datagrams and clock steps (#4944).
+- New fuzz target `sec_srt_link` completes an HSv5 handshake and drives the established `Link` receive and send paths (ARQ, TSBPD, NAK retransmit, ACK feedback) with length-delimited datagrams and monotonic clock steps (#4944).
 
 ### Changed
 

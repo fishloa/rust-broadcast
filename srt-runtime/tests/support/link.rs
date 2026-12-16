@@ -75,7 +75,11 @@ pub fn link(params: srt_runtime::handshake_sm::NegotiatedParams) -> Link {
         vec![7; 32],
         NonZeroU32::new(1000).expect("nonzero drift window"),
     );
-    Link::new(broadcast_core::stage::Instant::from_micros(0), &setup, &caller)
+    Link::new(
+        broadcast_core::stage::Instant::from_micros(0),
+        &setup,
+        &caller,
+    )
 }
 
 pub fn datagram(seq_number: u32) -> Vec<u8> {

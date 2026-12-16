@@ -23,7 +23,7 @@ rustup install nightly      # libFuzzer needs nightly rustc
 | `t2mi_pump`             | `dvb_t2mi::pump::T2miPump` (TS and raw modes) |
 | `bbframe`               | `dvb_bbframe::header::Bbheader::parse` + `up_iter` + `CarryOverExtractor` |
 | `sec_rtmp_server_post_hs` | RTMP `ServerSession` after a valid handshake, with `connect`/`createStream`/`publish` then arbitrary chunk bytes; dictionary `fuzz/dictionaries/dict.rtmp` |
-| `sec_srt_link`          | SRT HSv5 handshake to `NegotiatedParams`, then `Link` ARQ/TSBPD/DROPREQ state fed arbitrary datagrams and clock steps |
+| `sec_srt_link`          | SRT HSv5 handshake to `NegotiatedParams`, then `Link` receive (ARQ/TSBPD/DROPREQ) and send/NAK/ACK paths: input records carry a datagram length up to 63 bytes and a monotonic clock step, with optional `send` per record |
 | `rtsp_headers`          | `rtsp_runtime::{Transport, SessionHeader}` parse + canonical round-trip invariants |
 | `roundtrip`             | parse → serialize → re-parse: asserts serialized bytes are idempotent |
 | `isobmff_reader`        | `isobmff::Reader` over an arbitrary file image: every step served from the input with small `Limits`, both sample orders and both source kinds; no panic |
@@ -66,8 +66,10 @@ python3 fuzz/seed-corpus.py --stats    # ...and print seeds (public, private, le
 python3 fuzz/seed-corpus.py --check    # validate fixtures and the target table; writes nothing
 ```
 
-`sec_rtmp_server_post_hs` and `sec_srt_link` get scripted mode-byte seeds from the RTMP publish capture
-and an SRT datagram capture, so both start past the handshake. The RTMP target uses
+`sec_rtmp_server_post_hs` gets a one-byte mode prefix and the post-handshake tail of the RTMP
+publish capture; `sec_srt_link` gets a six-byte config header followed by length/step/datagram
+records built from SRT data packets and a keepalive fixture, so both start past the handshake.
+The RTMP target and its crate regression test share `fuzz/support/rtmp_post_hs.rs`. The RTMP target uses
 `fuzz/dictionaries/dict.rtmp` with its `-dict` argument:
 `cargo +nightly fuzz run sec_rtmp_server_post_hs -- -dict=dictionaries/dict.rtmp`.
 

@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import os
 import pathlib
+import struct
 import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -724,27 +725,67 @@ def main() -> int:
     return 0
 
 
+def srt_data_packet(seq: int, payload: bytes) -> bytes:
+    """One SRT data datagram addressed to the link's own socket id (#4944)."""
+    header = struct.pack(">IIII", seq & 0x7FFFFFFF, 0xE0000000, 0, 0x22222222)
+    return header + payload
+
+
+def srt_record(datagram: bytes, step: int, send: bool = False) -> bytes:
+    """Length, clock step and datagram, in the format `sec_srt_link` reads."""
+    body = datagram[:63]
+    return bytes([len(body) | (0x80 if send else 0), step]) + body
+
+
 def seed_ingest_sessions(check_only: bool) -> dict[str, int]:
-    """Mode byte plus post-handshake/session bytes for the two ingest targets (#4944)."""
+    """Mode/config header plus post-handshake bytes for the two ingest targets (#4944)."""
     results: dict[str, int] = {}
-    for target, rel, modes, skip in (
-        ("sec_rtmp_server_post_hs", "fixtures/rtmp/obs-publish.bin", (1, 3), 1536 * 2 + 1),
-        ("sec_srt_link", "fixtures/srt/libsrt-keepalive.bin", (1, 3), 0),
-    ):
-        path = REPO / rel
-        if not path.exists():
-            results[target] = 0
-            continue
-        out = CORPUS_ROOT / target
+    keep: dict[str, set[str]] = {}
+    rtmp = REPO / "fixtures/rtmp/obs-publish.bin"
+    if not rtmp.exists():
+        results["sec_rtmp_server_post_hs"] = 0
+    else:
+        out = CORPUS_ROOT / "sec_rtmp_server_post_hs"
         if check_only:
-            results[target] = len(modes)
-            continue
+            results["sec_rtmp_server_post_hs"] = 2
+        else:
+            out.mkdir(parents=True, exist_ok=True)
+            body = rtmp.read_bytes()[3073:]
+            keep["sec_rtmp_server_post_hs"] = set()
+            for mode in (1, 3):
+                name = f"scenario_mode{mode}"
+                keep["sec_rtmp_server_post_hs"].add(name)
+                (out / name).write_bytes(bytes([mode]) + body)
+            results["sec_rtmp_server_post_hs"] = 2
+
+    srt = REPO / "fixtures/srt/libsrt-keepalive.bin"
+    header = bytes([120, 150, 50, 80, 4, 7])
+    scenarios = {
+        "synthetic_arq": header
+        + srt_record(srt_data_packet(7, b"one"), 4)
+        + srt_record(srt_data_packet(8, b"two"), 4)
+        + srt_record(srt_data_packet(10, b"gap"), 4, send=True)
+        + srt_record(srt_data_packet(9, b"recovered"), 4),
+    }
+    if srt.exists() and not check_only:
+        scenarios["fixture_keepalive"] = header + srt_record(srt.read_bytes(), 4)
+    out = CORPUS_ROOT / "sec_srt_link"
+    if check_only:
+        results["sec_srt_link"] = 2 if srt.exists() else 1
+    else:
         out.mkdir(parents=True, exist_ok=True)
-        body = path.read_bytes()[skip:]
-        for mode in modes:
-            header = bytes([mode, 120, 150, 50, 80, 4, 7])
-            (out / f"scenario_mode{mode}").write_bytes(header + body)
-        results[target] = len(modes)
+        keep["sec_srt_link"] = set()
+        for name, blob in scenarios.items():
+            file_name = f"scenario_{name}"
+            keep["sec_srt_link"].add(file_name)
+            (out / file_name).write_bytes(blob)
+        results["sec_srt_link"] = len(scenarios)
+    if not check_only:
+        for target, names in keep.items():
+            out = CORPUS_ROOT / target
+            for path in out.glob("scenario_*"):
+                if path.name not in names:
+                    path.unlink()
     return results
 
 

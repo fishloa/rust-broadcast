@@ -8,7 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- New fuzz target `sec_rtmp_server_post_hs` drives `ServerSession` past a valid handshake into `connect`/`createStream`/`publish` before feeding arbitrary chunk bytes, with the `dict.rtmp` command dictionary (#4944).
+- New fuzz target `sec_rtmp_server_post_hs` drives `ServerSession` past a valid handshake into `connect`/`createStream`/`publish` before feeding arbitrary chunk bytes, with the `dict.rtmp` command dictionary and a shared entry point used by the crate regression test (#4944).
 
 - Enhanced RTMP v2 (Veovera E-RTMP, release v2-2026-11-22-r2, #4534): `flv::ExVideoTag` and `flv::ExAudioTag` parse and serialize the `ExVideoTagHeader`/`ExAudioTagHeader` bodies (FourCC codecs, every packet type, `ModEx` with `TimestampOffsetNano`, `OneTrack`/`ManyTracks`/`ManyTracksManyCodecs` multitrack, command frames, `MultichannelConfig`), and `flv::VideoTag`/`flv::AudioTag` choose between the legacy and the enhanced layout (an empty audio message is `AudioTag::Silence`). `flv::ColorInfo` reads the `colorInfo` metadata frame. `ertmp::EnhancedCaps` reads and writes the `connect` capability properties; the client states them through `RtmpClientConfig::with_enhanced` and reads the server's with `ClientSession::server_caps`, the server reads the client's with `ServerSession::peer_caps` and states its own with `RtmpServerConfig::with_enhanced`. `ServerSession::reconnect_request` sends `NetConnection.Connect.ReconnectRequest` and the client reports `ClientEvent::ReconnectRequest`. `PublishTrack::EnhancedVideo`/`EnhancedAudio` open a publish of a FourCC codec, and `onMetaData` states its FourCC codec id. New fuzz target `rtmp_ertmp_tags`.
 

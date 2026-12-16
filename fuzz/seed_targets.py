@@ -107,6 +107,10 @@ TARGETS: dict[str, dict] = {
     "rist_tunnel": {"recipes": (("udp", "any"),)},
     "rmt_flute": {"recipes": (("bin", "flute"),)},
     "rtcp_packet": {"recipes": (("udp", "rtcp"),)},
+    # Empty recipes: `seed-corpus.py` writes scripted session seeds from the
+    # RTMP publish capture and the SRT datagram fixtures (#4944).
+    "sec_rtmp_server_post_hs": {"recipes": ()},
+    "sec_srt_link": {"recipes": ()},
     "rtmp_chunk_amf0": {"recipes": (("flv_tag", "script"),)},
     "rtmp_ertmp_tags": {"recipes": (("flv_head", ""),)},
     "rtmp_flv_tags": {"recipes": (("flv_head", ""),)},
@@ -177,8 +181,6 @@ NO_SEEDS: dict[str, str] = {
     "media_plane_ingest_driver": STATE,
     "rdd29": "no Dolby Atmos capture exists",
     "rtmp_client_session": "handshake and command scripts; no capture of this kind",
-    "sec_rtmp_server_post_hs": "post-handshake mode byte and RTMP command script; no capture of this kind",
-    "sec_srt_link": "handshake parameters and SRT datagram script; no capture of this kind",
     "rtmp_server_session": "handshake and command scripts; no capture of this kind",
     "rtp_st2110": "ST 2110 payloads, fmtp text and L24 samples; the st2110 fixtures are length-prefixed datagram files no extractor reads",
     "rtsp_headers": "RTSP header text; no capture of this kind",
